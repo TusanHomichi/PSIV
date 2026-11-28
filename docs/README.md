@@ -107,8 +107,8 @@ hardware's behavior through the oracle.
 ## Working with agents
 
 - [Repository instructions for agents](../AGENTS.md) and the
-  [agent workflow](AGENT_WORKFLOW.md): roles, authority, verification,
-  receipts and the correction ladder.
+  [agent workflow](AGENT_WORKFLOW.md): record policy, authority, verification,
+  and safe native runs.
 
 ## Rule owners
 
@@ -125,11 +125,8 @@ Add a row here when a new rule gets an owner.
 | Running a native driver safely: saves, run roots, library rebuilds | [Agent workflow](AGENT_WORKFLOW.md#reproduce-without-damaging-a-save) |
 | Evidence types and what a claim needs | [AGENTS.md](../AGENTS.md#verify-the-claim-you-intend-to-make) |
 | Record policy: where work and its record live (issues, PRs, commits; no ledgers, logs or graphs in docs) | [Agent workflow](AGENT_WORKFLOW.md#where-work-and-its-record-live) |
-| Roles and delegation | [Agent workflow](AGENT_WORKFLOW.md#roles-and-delegation) |
 | Authority, permissions and the effort policy | [Agent workflow](AGENT_WORKFLOW.md#authority-effort-and-continuation) |
-| Correction ladder | [Agent workflow](AGENT_WORKFLOW.md#correction-ladder) |
-| One paved path; gaps as issues; guard before cleanup | [Agent workflow](AGENT_WORKFLOW.md#the-codebase-is-memory) |
-| Receipts and handoff | [Agent workflow](AGENT_WORKFLOW.md#receipt-and-handoff) |
+| One paved path; gaps as issues | [Agent workflow](AGENT_WORKFLOW.md#the-codebase-is-memory) |
 | Toolchain and Godot version; build, pack and launch commands | [Development guide](DEVELOPMENT.md#current-environment) |
 | Gate commands, the heavy-run lock, coverage and repository-owned checks | [Development guide](DEVELOPMENT.md#gate-and-coverage) |
 | File size | [Development guide](DEVELOPMENT.md#file-size) |
