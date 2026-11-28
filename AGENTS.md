@@ -80,65 +80,50 @@ a key that isn't its author's shows as Unverified, and CI fails it.
 
 ## Start here
 
-- **Setting up PSIV for a player?** Follow [docs/PLAYING.md](docs/PLAYING.md#setting-up-with-an-ai-assistant) (download the release archive; don't build from source).
-- **Filing a player bug report?** Follow [docs/REPORTING.md](docs/REPORTING.md).
-- **Contributing from a fork?** Start with [CONTRIBUTING.md](CONTRIBUTING.md) (what runs with vs. without a ROM, PR rules).
+- **Setting up PSIV for a player?** [docs/PLAYING.md](docs/PLAYING.md#setting-up-with-an-ai-assistant) (download the release archive; don't build from source).
+- **Filing a player bug report?** [docs/REPORTING.md](docs/REPORTING.md).
+- **Contributing from a fork?** [CONTRIBUTING.md](CONTRIBUTING.md).
 
-Before editing, check `AGENTS.override.md`, `git status --short --branch`, worktrees and running build or game processes; preserve others' changes. Active work is GitHub issues: state outcome and acceptance first. Read only what the task needs:
-
-- [Feature map](docs/FEATURE_MAP.md): owning paths and focused test per feature.
+Key docs (read only what the task needs):
+- [Feature map](docs/FEATURE_MAP.md): owning paths and focused tests per feature.
 - [Documentation index](docs/README.md): subsystem docs and [rule owners](docs/README.md#rule-owners).
-- [Agent workflow](docs/AGENT_WORKFLOW.md): record policy, roles, authority, verification, safe native runs, receipts, correction ladder.
+- [Agent workflow](docs/AGENT_WORKFLOW.md): record policy, authority, verification table, safe native runs.
 - [Development guide](docs/DEVELOPMENT.md): toolchain, build/launch, gate, and heavy-run lock.
 
 ## Retail and layer boundaries
 
-Each concern stays in the layer [RUNTIME_DESIGN.md](docs/RUNTIME_DESIGN.md#data-and-runtime-layers)
+Keep each concern in the layer [RUNTIME_DESIGN.md](docs/RUNTIME_DESIGN.md#data-and-runtime-layers)
 assigns it, never duplicated in Godot or test drivers. Preserve retail integer
-widths, signedness, flag banks, ordering and RNG semantics. Cite symbols or
-offsets, and record deviations in [the source notes](docs/source-notes/README.md).
-The reference fork has Grand Cross rewrites: confirm US retail bytes, not hack
-scene bodies or fork build-address comments. Ability names and genre
-conventions establish no rules. Follow recorded corrections, and resolve
-conflicts against source and fresh observations.
+widths, signedness, flag banks, ordering, and RNG semantics. Cite symbols or
+offsets and record deliberate deviations in [the source notes](docs/source-notes/README.md).
+Confirm US retail bytes rather than hack/fork rewrites (Grand Cross) or genre
+assumptions.
 
 ## Protect local inputs and evidence
 
-- The ROM, `reference/`, generated packs, saves and raw visual/audio captures
-  are local assets. Honor [.gitignore](.gitignore); do not force-add them. The
-  project's MIT license does not relicense original-game or third-party content.
-- Do not run broad cleanup such as `git clean -fdx`: ignored directories can
-  contain irreplaceable checkpoint evidence. Remove only known disposable
-  outputs created for your task.
-- Never overwrite the only verified save. A native run gets its own copy and
-  its own `PSIV_SAVE_DIR`; how to run one safely is
-  [the workflow's](docs/AGENT_WORKFLOW.md#reproduce-without-damaging-a-save).
+- The ROM, `reference/`, generated packs, saves, and raw captures are local
+  assets — honor [.gitignore](.gitignore) and never force-add them.
+- Never run broad cleanup (`git clean -fdx`); ignored dirs hold checkpoint
+  evidence. Remove only disposable outputs you created.
+- Never overwrite a verified save: copy it and set `PSIV_SAVE_DIR`
+  ([safe native runs](docs/AGENT_WORKFLOW.md#reproduce-without-damaging-a-save)).
 
 ## Verify the claim you intend to make
 
-- State tests prove state. Ordinary native input proves the interaction path.
-  Fresh-process CONTINUE proves persistence. Isolated debug/RAM fixtures are
-  useful, but do not prove a connected campaign route. Neither extraction nor
-  scene transcription establishes campaign completion.
-- Visual parity requires inspected captures against the matching original
-  state. Name the compared frame/region and viewport; an exact crop does not
-  certify a whole scene. Keep state and visual results separate.
-- Keep local, default, browser and hosted results distinct. Never reuse a dated
-  pass as current or alter evidence to make it pass. Label self-review honestly.
-
-Which check to start from, freezing a candidate and what a receipt keeps:
-[the workflow](docs/AGENT_WORKFLOW.md#find-the-smallest-useful-verification).
-Update a document only when what it describes changed, and the README or
-roadmap when a release item closes.
+- State tests prove state; ordinary native input proves interaction; fresh-process
+  CONTINUE proves persistence; visual parity requires inspected captures against
+  the matching original state (naming frame/region and viewport).
+- Keep local, browser, and hosted CI results distinct, and never alter evidence
+  to make a check pass. See [verification](docs/AGENT_WORKFLOW.md#find-the-smallest-useful-verification).
 
 ## Private
 
-The ROM and everything derived from it (packs, extracted tables, graphics, text
-and audio, oracle frames, raw visual/audio captures and fixture PNGs),
-`reference/`, saves, and third-party sources like `oracle/gpgx-src/`. Sanitized
-battle replay fixtures under `rust/psiv-core/src/battle/replay_fixtures/`
-(oracle observation records: observed work-RAM state, party snapshots, roll
-traces and hashes; no ROM tables, script/dialogue text or art) are allowed in Git. See [Protect local inputs and evidence](#protect-local-inputs-and-evidence).
+The ROM and everything derived from it (packs, extracted tables, graphics, text,
+audio, oracle frames, raw visual/audio captures, fixture PNGs), `reference/`,
+saves, and third-party sources like `oracle/gpgx-src/`. Sanitized battle replay
+fixtures under `rust/psiv-core/src/battle/replay_fixtures/` (observed work-RAM
+state, party snapshots, roll traces, hashes; no ROM tables, script text, or art)
+are allowed in Git.
 
 <!-- house:prs v1 begin. Copied from FieldmouseWorks/burrow house/prs.md, verbatim. Change it there, not here: burrow's house sync rewrites everything between these markers. -->
 ## Pull requests
