@@ -92,12 +92,14 @@ judges a PR that changes those.
 
 ## Code Review Rules
 
+<!-- house:review v1 begin. Copied from FieldmouseWorks/burrow house/review.md, verbatim. Change it there, not here: burrow's house sync rewrites everything between these markers. -->
 For reviewers, the review bot included. Flag as P1:
 
 - a change that makes a check pass without fixing the thing it checks
 - tests or checks weakened, skipped or deleted to get green
 - secrets, tokens or personal data in the diff or the logs it adds
 - behavior changed beyond what the PR says it does
+<!-- house:review end -->
 - cartridge content committed: ROM bytes, extracted art, sound, text or tables,
   saves or raw visual/audio captures, or a `.gitignore` entry for a local input
   loosened (sanitized battle replay fixtures under `rust/psiv-core/src/battle/replay_fixtures/` are allowed; see [Private](#private))
