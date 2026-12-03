@@ -947,3 +947,34 @@ fn holding_speak_through_battle_close_does_not_trigger_field_action_on_frame_one
         "a fresh Speak press after release must reach the field"
     );
 }
+
+#[test]
+fn neutral_escape_close_does_not_block_fresh_speak_on_field_frame_one() {
+    let mut session = synthetic_battle_session("escape-close");
+    let opening = session.debug_battle_probe(
+        0,
+        psiv_runtime::BattleTimeline {
+            events: vec![BattleEvent::Ended {
+                outcome: psiv_core::battle::Outcome::Escaped,
+            }],
+            sounds: Vec::new(),
+            animations: Vec::new(),
+        },
+    );
+    assert!(opening.fault.is_none(), "{:?}", opening.fault);
+    let mut closed = false;
+    for _ in 0..200 {
+        let frame = session.frame(Pad::NEUTRAL);
+        if view_of(&frame).is_some_and(|v| v.close_ready) {
+            closed = true;
+            break;
+        }
+    }
+    assert!(closed, "escaped battle closes on neutral frames");
+    assert!(!session.battle_active(), "session returned to field mode");
+    assert_eq!(
+        session.frame(Pad::new(Button::Speak)).field_input,
+        Some(psiv_core::Input::Action),
+        "neutral escape close must not swallow a fresh Speak tap on field frame 1"
+    );
+}

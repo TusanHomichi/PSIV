@@ -561,7 +561,7 @@ impl Session {
                 ..Frame::default()
             };
         }
-        self.accept_blocked = true;
+        self.accept_blocked = pad.held(crate::pad::Button::Speak);
         let events = self.runtime.return_to_field();
         let (events, routed) = self.route(events);
         Frame {
