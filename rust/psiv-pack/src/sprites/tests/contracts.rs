@@ -182,3 +182,80 @@ fn strip_interleaves_multiple_rows_of_distinct_frames() {
     };
     assert_eq!(sheet.strip(), (4, 2, vec![1, 2, 5, 6, 3, 4, 7, 8]));
 }
+
+#[test]
+fn emitted_npc_sheet_line_counts_read_typed_palette_without_panicking() {
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Scratch(PathBuf);
+    impl Scratch {
+        fn new() -> Self {
+            static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
+            let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!(
+                "psiv-pack-sprite-palette-{}-{id}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("create scratch dir");
+            Self(dir)
+        }
+    }
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let make_sheet = |pixel: u8, palette_line: u8| Sheet {
+        frames: vec![Frame {
+            pixels: vec![pixel],
+        }],
+        sequences: Default::default(),
+        bounds: Bounds {
+            left: 0,
+            top: 0,
+            right: 1,
+            bottom: 1,
+        },
+        palette: vec![[0; 3]; 16],
+        palette_line,
+        mirrors: Default::default(),
+    };
+
+    let scratch = Scratch::new();
+    let mut registry = crate::sprites::emit::SheetRegistry::default();
+    registry
+        .register(make_sheet(1, 2), "NpcA", true)
+        .expect("register NpcA #1");
+    registry
+        .register(make_sheet(1, 2), "NpcA", true)
+        .expect("register NpcA #2");
+    registry
+        .register(make_sheet(2, 3), "NpcB", true)
+        .expect("register NpcB");
+    registry
+        .register(make_sheet(3, 1), "NpcC", false)
+        .expect("register NpcC");
+
+    let mut emitted = registry.emit(&scratch.0).expect("emit succeeds");
+    assert_eq!(emitted.len(), 3);
+    assert!(emitted[0].id.starts_with("NpcA_"));
+    assert!(emitted[1].id.starts_with("NpcB_"));
+    assert!(emitted[2].id.starts_with("NpcC_"));
+    for sheet in &emitted {
+        assert!(sheet.palette.is_some());
+        assert!(!sheet.research.contains_key("palette"));
+    }
+    assert_eq!(
+        crate::sprites::emit::npc_line_counts(&emitted),
+        vec![(2, 2), (3, 1), (1, 0)]
+    );
+
+    emitted[0].research.remove("placements");
+    assert_eq!(
+        crate::sprites::emit::npc_line_counts(&emitted[..1]),
+        vec![(2, 0)]
+    );
+}

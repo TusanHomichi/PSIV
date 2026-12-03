@@ -183,7 +183,7 @@ impl SheetRegistry {
         Ok(name)
     }
 
-    fn emit(&self, root: &Path) -> Result<Vec<SheetRecord>, PackError> {
+    pub(super) fn emit(&self, root: &Path) -> Result<Vec<SheetRecord>, PackError> {
         let mut entries = Vec::with_capacity(self.sheets.len());
         for (name, sheet) in &self.sheets {
             let image = sheet_png(sheet)?;
@@ -618,6 +618,21 @@ pub struct SpritesWritten {
     pub npc_lines: Vec<(u8, usize)>,
 }
 
+/// Each NPC sheet's CRAM line and placement count, for the manifest's summary.
+pub(super) fn npc_line_counts(npcs: &[SheetRecord]) -> Vec<(u8, usize)> {
+    npcs.iter()
+        .map(|sheet| {
+            let line = sheet.cram_line().unwrap_or(0);
+            let placed = sheet
+                .research
+                .get("placements")
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as usize;
+            (line, placed)
+        })
+        .collect()
+}
+
 /// Every sheet and the three index files.
 pub fn write_sprites(
     data: &[u8],
@@ -640,14 +655,7 @@ pub fn write_sprites(
         },
     )?;
     let npcs = field.registry.emit(root)?;
-    let npc_lines = npcs
-        .iter()
-        .map(|sheet| {
-            let line = sheet.research["palette"]["cram_line"].as_u64().unwrap_or(0) as u8;
-            let placed = sheet.research["placements"].as_u64().unwrap_or(0) as usize;
-            (line, placed)
-        })
-        .collect();
+    let npc_lines = npc_line_counts(&npcs);
     let npc_count = npcs.len();
     let mut research = Map::new();
     research.insert(
