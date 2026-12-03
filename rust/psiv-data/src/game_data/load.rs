@@ -134,6 +134,10 @@ impl GameData {
         if overlay.is_file(crate::SOUND_TEST_FILE) {
             data.sound_test = Some(crate::SoundTestFile::load_overlay(overlay)?);
         }
+        // Required whenever title assets are present: an older v2 pack predates
+        // the extracted Press Start palette cycle, so refuse it for a rebuild
+        // rather than silently leaving the prompt static (#822).
+        data.title_palette_cycle = crate::TitlePaletteCycle::load_overlay(overlay)?;
         // The message box walks these files, so a pack that has them carries
         // the whole set and a broken one fails here, where the error names the
         // file. A synthetic pack built from parts has no `dialogue/` directory

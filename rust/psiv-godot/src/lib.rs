@@ -565,7 +565,9 @@ impl INode2D for Field {
         let set = session.runtime().dialogue_pack().clone();
         if starts_at_title {
             let assets = self.pack_assets.clone();
-            self.title = title::TitleScreen::build(&assets, &set, self.base_mut());
+            let title_cycle = session.runtime().data().title_palette_cycle().cloned();
+            self.title =
+                title::TitleScreen::build(&assets, &set, title_cycle.as_ref(), self.base_mut());
         }
 
         let mut window = DialogueWindow::new_alloc();
@@ -740,13 +742,16 @@ impl Field {
     /// Presents one title frame.
     fn present_title(&mut self, frame: TitleFrame) {
         if self.title.is_none()
-            && let Some(set) = self
-                .session
-                .as_ref()
-                .map(|s| s.runtime().dialogue_pack().clone())
+            && let Some((set, title_cycle)) = self.session.as_ref().map(|s| {
+                (
+                    s.runtime().dialogue_pack().clone(),
+                    s.runtime().data().title_palette_cycle().cloned(),
+                )
+            })
         {
             let assets = self.pack_assets.clone();
-            self.title = title::TitleScreen::build(&assets, &set, self.base_mut());
+            self.title =
+                title::TitleScreen::build(&assets, &set, title_cycle.as_ref(), self.base_mut());
         }
         if let Some(sound_id) = frame.sound_request
             && let Some(audio) = self.audio.as_mut()

@@ -281,3 +281,83 @@ fn a_pack_without_credits_is_refused_before_runtime_construction() {
         "{error}"
     );
 }
+
+#[test]
+fn a_pack_with_title_palette_cycle_missing_press_start_is_refused_for_a_rebuild() {
+    let pack = TempPack::new("title-missing-press-start");
+    pack.populate(PACK_FORMAT_VERSION);
+    pack.write(crate::TITLE_PALETTE_CYCLE_FILE, r#"{"frames":{"500":{}}}"#);
+    match pack.load() {
+        Err(DataError::ManifestMismatch {
+            field: "press_start",
+            manifest,
+            record,
+            ..
+        }) => {
+            assert!(manifest.contains("rebuild the pack"), "{manifest}");
+            assert!(record.contains("rebuild the pack"), "{record}");
+        }
+        other => panic!("expected a press_start rebuild refusal, got {other:?}"),
+    }
+
+    pack.write(
+        crate::TITLE_PALETTE_CYCLE_FILE,
+        r#"{"frames":{"500":{}},"press_start":{"main_frame_offset":93,"step_frames":0,"cram_words":[3822]}}"#,
+    );
+    assert!(matches!(
+        pack.load(),
+        Err(DataError::ManifestMismatch {
+            field: "press_start",
+            ..
+        })
+    ));
+
+    pack.write(
+        crate::TITLE_PALETTE_CYCLE_FILE,
+        r#"{"frames":{"500":{}},"press_start":{"main_frame_offset":93,"step_frames":4,"cram_words":[]}}"#,
+    );
+    assert!(matches!(
+        pack.load(),
+        Err(DataError::ManifestMismatch {
+            field: "press_start",
+            ..
+        })
+    ));
+}
+
+#[test]
+fn a_pack_with_press_start_art_but_no_palette_cycle_is_refused_for_a_rebuild() {
+    let pack = TempPack::new("title-missing-cycle-file");
+    pack.populate(PACK_FORMAT_VERSION);
+    pack.write("title/press_start.png", "png");
+    match pack.load() {
+        Err(DataError::ManifestMismatch {
+            field: "press_start",
+            manifest,
+            record,
+            ..
+        }) => {
+            assert!(manifest.contains("rebuild the pack"), "{manifest}");
+            assert!(record.contains("rebuild the pack"), "{record}");
+        }
+        other => panic!("expected a press_start rebuild refusal, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_pack_with_valid_title_palette_cycle_loads_press_start_and_sorted_frames() {
+    let pack = TempPack::new("title-valid-cycle");
+    pack.populate(PACK_FORMAT_VERSION);
+    pack.write(
+        crate::TITLE_PALETTE_CYCLE_FILE,
+        r#"{"frames":{"600":{},"25":{},"500":{}},"press_start":{"main_frame_offset":93,"step_frames":4,"cram_words":[3822,3818]}}"#,
+    );
+    let data = pack.load().expect("pack with valid press_start loads");
+    let cycle = data
+        .title_palette_cycle()
+        .expect("title_palette_cycle populated");
+    assert_eq!(cycle.replay_frames, vec![25, 500, 600]);
+    assert_eq!(cycle.press_start.main_frame_offset, 93);
+    assert_eq!(cycle.press_start.step_frames, 4);
+    assert_eq!(cycle.press_start.cram_words, vec![3822, 3818]);
+}

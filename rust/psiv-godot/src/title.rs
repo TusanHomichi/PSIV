@@ -15,7 +15,7 @@ use std::path::Path;
 use godot::classes::{ColorRect, Image, ImageTexture, Sprite2D};
 use godot::obj::BaseMut;
 use godot::prelude::*;
-use psiv_data::{DialogueSet, Role};
+use psiv_data::{DialogueSet, PressStartCycle, Role, TITLE_PALETTE_CYCLE_FILE, TitlePaletteCycle};
 use psiv_runtime::{TitlePhase, TitleView, TitleWindow};
 
 use super::Field;
@@ -74,33 +74,6 @@ struct Visual {
     press_cycle: Vec<Gd<ImageTexture>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
-struct PressStartCycle {
-    main_frame_offset: u32,
-    step_frames: u32,
-    cram_words: Vec<u16>,
-}
-
-impl PressStartCycle {
-    /// Mirrors `DoPressStartButtonCyclingPal`: advance one CRAM word every
-    /// `step_frames` main frames after `main_frame_offset`, wrapping across
-    /// the packed `cram_words` table.
-    fn index(&self, title_frame: u32) -> Option<usize> {
-        if self.step_frames == 0 || self.cram_words.is_empty() {
-            return None;
-        }
-        let main_frame = title_frame.saturating_sub(self.main_frame_offset);
-        Some(((main_frame / self.step_frames) as usize) % self.cram_words.len())
-    }
-}
-
-#[derive(serde::Deserialize)]
-struct TitleReplayManifest {
-    frames: BTreeMap<String, serde_json::Value>,
-    #[serde(default)]
-    press_start: Option<PressStartCycle>,
-}
-
 /// Nodes for the front door, over the field's own.
 ///
 /// The nodes remain children of `Field` so the Godot scene stays untouched;
@@ -111,20 +84,26 @@ struct TitleReplayManifest {
 pub(crate) struct TitleScreen {
     visuals: Vec<Visual>,
     replay_frames: Vec<u32>,
-    press_start: Option<PressStartCycle>,
+    press_start: PressStartCycle,
 }
 
 impl TitleScreen {
     pub(crate) fn build(
         assets: &PackAssets,
         dialogue: &DialogueSet,
+        palette_cycle: Option<&TitlePaletteCycle>,
         mut parent: BaseMut<'_, Field>,
     ) -> Option<TitleScreen> {
-        let (replay_frames, press_start) = load_replay_manifest(assets);
+        let Some(cycle) = palette_cycle else {
+            godot_error!(
+                "title: CRAM replay manifest missing: {TITLE_PALETTE_CYCLE_FILE}; rebuild the pack"
+            );
+            return None;
+        };
         let mut screen = TitleScreen {
             visuals: Vec::new(),
-            replay_frames,
-            press_start,
+            replay_frames: cycle.replay_frames.clone(),
+            press_start: cycle.press_start.clone(),
         };
 
         screen.add_black(&mut parent);
@@ -233,12 +212,7 @@ impl TitleScreen {
             None
         })?;
         let press_cycle = if matches!(surface, Surface::PressStart) {
-            match self.press_start.as_ref() {
-                Some(cycle) if !cycle.cram_words.is_empty() => {
-                    press_start_cycle(&image, &cycle.cram_words)?
-                }
-                _ => Vec::new(),
-            }
+            press_start_cycle(&image, &self.press_start.cram_words)?
         } else {
             Vec::new()
         };
@@ -634,10 +608,7 @@ impl TitleScreen {
                     }
                     if visible
                         && matches!(visual.surface, Surface::PressStart)
-                        && let Some(index) = self
-                            .press_start
-                            .as_ref()
-                            .and_then(|cycle| cycle.index(view.elapsed))
+                        && let Some(index) = self.press_start.index(view.elapsed)
                         && let Some(texture) = visual.press_cycle.get(index)
                     {
                         node.set_texture(texture);
@@ -757,25 +728,6 @@ fn screen_cell(x: i32, y: i32) -> Vector2 {
     )
 }
 
-fn load_replay_manifest(assets: &PackAssets) -> (Vec<u32>, Option<PressStartCycle>) {
-    let rel = "title/palette_cycle.json";
-    let Ok(raw) = assets.read_text(rel) else {
-        godot_warn!("title: CRAM replay manifest missing: {rel}");
-        return (Vec::new(), None);
-    };
-    let Ok(manifest) = serde_json::from_str::<TitleReplayManifest>(&raw) else {
-        godot_error!("title: CRAM replay manifest is invalid: {rel}");
-        return (Vec::new(), None);
-    };
-    let mut frames: Vec<u32> = manifest
-        .frames
-        .keys()
-        .filter_map(|frame| frame.parse().ok())
-        .collect();
-    frames.sort_unstable();
-    (frames, manifest.press_start)
-}
-
 /// `PSIV_DEBUG_TITLE_SHOT=1` with `PSIV_DEBUG_SHOT`: the deterministic title
 /// capture at its pinned clone tick. The phases it lands on are the runtime's
 /// (`TitleView::phase`); the log line carries the same two counters as before
@@ -808,7 +760,7 @@ pub(crate) fn title_debug_shot(field: &Field, anim_tick: u64, title_ticks: u32) 
 
 #[cfg(test)]
 mod tests {
-    use super::{PressStartCycle, TitleReplayManifest};
+    use super::{PressStartCycle, title_cram_color};
 
     #[test]
     fn press_start_cycle_uses_manifest_phase_and_table_length() {
@@ -821,28 +773,15 @@ mod tests {
         assert_eq!(retail.index(550), Some(18));
         assert_eq!(retail.index(600), Some(30));
 
-        // Pack/mod overrides propagate without touching Godot shell code.
-        let modded: TitleReplayManifest = serde_json::from_str(
-            r#"{
-                "frames": {"500": {}},
-                "press_start": {
-                    "main_frame_offset": 100,
-                    "step_frames": 8,
-                    "cram_words": [1, 2, 3, 4]
-                }
-            }"#,
-        )
-        .unwrap();
-        let cycle = modded.press_start.expect("press_start parsed");
-        assert_eq!(cycle.index(100), Some(0));
-        assert_eq!(cycle.index(108), Some(1));
-        assert_eq!(cycle.index(132), Some(0));
-
-        let invalid = PressStartCycle {
-            main_frame_offset: 0,
-            step_frames: 0,
-            cram_words: vec![1],
-        };
-        assert_eq!(invalid.index(10), None);
+        let color = title_cram_color(0x0EEE);
+        assert_eq!(
+            (color.r8(), color.g8(), color.b8(), color.a8()),
+            (255, 255, 255, 255)
+        );
+        let dim = title_cram_color(0x04CE);
+        assert_eq!(
+            (dim.r8(), dim.g8(), dim.b8(), dim.a8()),
+            (255, 219, 73, 255)
+        );
     }
 }
