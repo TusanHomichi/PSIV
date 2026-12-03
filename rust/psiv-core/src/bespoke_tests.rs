@@ -530,6 +530,38 @@ fn barrier_beams_keep_their_timer_visibility_and_pose_between_calls() {
 }
 
 #[test]
+fn barrier_beam_mapping_follows_five_call_animate2_cadence() {
+    let mut map = map_with_object_pair();
+    let mut set = BespokeSet::build(
+        &map,
+        &[
+            (0, BespokeKind::BarrierBeam { even: false }),
+            (1, BespokeKind::PresentationOnly),
+        ],
+    )
+    .unwrap();
+    assert_eq!(set.actors()[0].beam_mapping(), Some(0));
+    assert_eq!(set.actors()[1].beam_mapping(), None);
+
+    let mut rolls = SliceRolls::new(&[]);
+    let mut ctx = context(&[], BespokeFlags::default(), 0);
+    ctx.driver_pixels = (0x2F0, 0x380);
+    // Init writes duration 4; Animate2 decrements before testing, so calls
+    // 1..=4 stay on mapping 0, call 5 advances to 1, call 10 to 2, call 15 to
+    // 3, and call 20 wraps back to 0.
+    for call in 1..=25u64 {
+        set.tick_one_for_npc(0, &mut map, &mut rolls, ctx);
+        let expected = ((call / 5) % 4) as u8;
+        assert_eq!(
+            set.actors()[0].beam_mapping(),
+            Some(expected),
+            "after call {call}"
+        );
+    }
+    assert_eq!(rolls.drawn(), 0);
+}
+
+#[test]
 fn object_cell_follower_tracks_exact_cell_when_target_is_between_steps() {
     // Object 0 = Tinkerbell (`ObjectCell(1)`), Object 1 = Rocky (`Fixed` right).
     let mut map = map_with_object_pair();

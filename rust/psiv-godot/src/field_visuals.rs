@@ -67,7 +67,11 @@ impl Field {
         let beams: Vec<_> = runtime
             .bespoke_actors()
             .iter()
-            .filter_map(|actor| actor.beam_draw().map(|draw| (actor.npc_index(), draw)))
+            .filter_map(|actor| {
+                let (visible, _) = actor.beam_draw()?;
+                let mapping = actor.beam_mapping()?;
+                Some((actor.npc_index(), (visible, mapping)))
+            })
             .collect();
         let torch_objects: Vec<_> = runtime.eclipse_torch_objects().cloned().collect();
         let camera_position = runtime.camera().position();
@@ -266,10 +270,11 @@ impl Field {
             let Some(view) = self.sheet_views.get(&entry.sheet) else {
                 continue;
             };
-            if let Some((_, (_, age))) = beams.iter().find(|(index, _)| *index == entry.index) {
-                // Init writes duration 4; Animate2 decrements before testing,
-                // so call 5 advances to mapping 1 (`ps4.asm:88830-88857`).
-                let frame = view.frame_at("walk_down", *age);
+            if let Some((_, (_, mapping))) = beams.iter().find(|(index, _)| *index == entry.index) {
+                // Driven directly by `BespokeActor::beam_mapping` (`FieldObj_Animate2`,
+                // 5 calls per mapping; `ps4.asm:88830-88855`, `99234`), independent of
+                // the sheet's `walk_down` duration metadata.
+                let frame = view.mapping_frame("walk_down", *mapping).unwrap_or(0);
                 view.apply(&mut entry.node, frame);
                 continue;
             }

@@ -306,6 +306,7 @@ pub struct BespokeActor {
     dialogue: Option<u16>,
     hidden: bool,
     animation_age: u64,
+    beam_animation: Option<crate::ActorAnimation>,
     follow_goal: Option<(i32, i32)>,
 }
 
@@ -327,6 +328,17 @@ impl BespokeActor {
             dialogue: None,
             hidden: matches!(kind, BespokeKind::BarrierBeam { even: true }),
             animation_age: 0,
+            beam_animation: matches!(kind, BespokeKind::BarrierBeam { .. }).then_some(
+                crate::ActorAnimation {
+                    word: 0,
+                    index: 0,
+                    // `FieldObj_BarrierBeam1..4` init writes duration 4 (`ps4.asm:99234`),
+                    // and each sequence (`loc_4C5C6`..`loc_4C5FC`, `ps4.asm:100391-100420`)
+                    // carries 4 mappings with reload duration 4.
+                    duration: 4,
+                    durations: std::borrow::Cow::Borrowed(&[4; 4]),
+                },
+            ),
             follow_goal: None,
         }
     }
@@ -350,6 +362,17 @@ impl BespokeActor {
             Some((!self.hidden, self.animation_age))
         } else {
             None
+        }
+    }
+
+    /// Current `FieldObj_Animate2` mapping index (`0..4`) for a Zio Fort
+    /// `BarrierBeam`, advancing every 5 routine calls (`ps4.asm:88830-88855`,
+    /// `99234`, `100391-100420`).
+    #[must_use]
+    pub const fn beam_mapping(&self) -> Option<u8> {
+        match &self.beam_animation {
+            Some(animation) => Some(animation.index),
+            None => None,
         }
     }
 
@@ -555,6 +578,9 @@ impl BespokeSet {
                 actor.hidden = !actor.hidden;
             }
             actor.animation_age = actor.animation_age.wrapping_add(1);
+            if let Some(animation) = actor.beam_animation.as_mut() {
+                animation.tick();
+            }
             return;
         }
 
