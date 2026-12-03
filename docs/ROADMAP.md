@@ -5,7 +5,9 @@
 
 ## Goal
 
-Post PSIV publicly, let people play and mod it, then maintain it.
+Ship and maintain a cartridge-faithful native Phantasy Star IV on desktop and
+Steam Deck, and grow its modding architecture so players and creators can build
+new side-quests, remixes, and standalone stories in the Algo universe.
 
 ## Decisions (owner, 2026-10-14)
 
@@ -61,14 +63,21 @@ The open items are the
 - A self-check that compares a player's build against the reference results,
   so testers on Windows and macOS can report a verdict
   ([#134](https://github.com/TusanHomichi/PSIV/issues/134)).
-- **Mod support** ([#118](https://github.com/TusanHomichi/PSIV/issues/118)):
-  shareable mod overlay folders, `psiv-pack mod` (`init`/`check`/`diff`), and
-  automatic modded save isolation shipped in
-  [`v1.0.2`](https://github.com/TusanHomichi/PSIV/releases/tag/v1.0.2)
-  ([#784](https://github.com/TusanHomichi/PSIV/pull/784),
-  [modding guide](MODDING.md)); follow-up modding milestones (in-game mod UI,
-  JSON Schema export, adding new records, data-driven scenes) remain tracked
-  on [#118](https://github.com/TusanHomichi/PSIV/issues/118).
+- **Mod support (shipped through [`v1.1.0`](https://github.com/TusanHomichi/PSIV/releases/tag/v1.1.0), [#118](https://github.com/TusanHomichi/PSIV/issues/118)):**
+  shareable mod overlay folders resolved in memory (`PackOverlay`), automatic
+  modded save isolation, in-game Mods manager and error screens, published JSON
+  Schemas (`docs/schemas/`), `psiv-pack mod` (`init`/`check`/`diff`/`schema`),
+  sparse map cell patches, `"$add"` record creation, and the internal
+  data-driven scenes spike ([#793](https://github.com/TusanHomichi/PSIV/issues/793),
+  [modding guide](MODDING.md)).
+- **Story & campaign modding roadmap** ([#814](https://github.com/TusanHomichi/PSIV/issues/814)):
+  incremental path to full original stories and campaigns in the PSIV universe —
+  public label-based mod scenes ([#815](https://github.com/TusanHomichi/PSIV/issues/815)),
+  data-driven map triggers, dialogue hooks, and new dialogue trees/portraits ([#816](https://github.com/TusanHomichi/PSIV/issues/816)),
+  public manga cutscene panels, additive sprites/battle art, and custom audio ([#817](https://github.com/TusanHomichi/PSIV/issues/817)),
+  brand-new maps, additive RPG tables, and campaign mode ([#818](https://github.com/TusanHomichi/PSIV/issues/818)),
+  and mod-namespaced save state, symbolic references, roster expansion, and story
+  test tooling ([#819](https://github.com/TusanHomichi/PSIV/issues/819)).
 - Presentation fidelity: whole-scene staging, ability animations, audio timing
   ([`presentation` issues](https://github.com/TusanHomichi/PSIV/issues?q=is%3Aissue+is%3Aopen+label%3Apresentation)).
 - Selectable battle RNG modes

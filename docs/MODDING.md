@@ -12,6 +12,14 @@ folders** into your `mods/` directory — or by editing a copy of `runtime-pack/
 and running `psiv-pack mod diff` to turn your edits into a compact delta mod
 folder.
 
+> **Looking to build a brand-new story or campaign?** Today's mod system covers
+> data tables, dialogue edits/additions, map patches, NPCs/chests/warps,
+> formations, and custom art. Full story authoring (custom scripted scenes,
+> triggers, manga cutscene panels, custom audio, brand-new maps, and campaign
+> mode) is tracked incrementally on the
+> [story & campaign modding roadmap](https://github.com/TusanHomichi/PSIV/issues/814)
+> (see also the [data-driven scenes spike](scenes/DATA_DRIVEN_SCENES_SPIKE.md)).
+
 ## Quick start: shareable mod folders
 
 A mod is a folder carrying **only your edits and original assets**, never base

@@ -145,12 +145,14 @@ issue (or help fix it via [CONTRIBUTING.md](CONTRIBUTING.md)). Questions go to
 
 ## Status
 
-**Version 1.0.x is out** ([latest release](https://github.com/TusanHomichi/PSIV/releases/latest)):
+**PSIV 1.x is out** ([latest release](https://github.com/TusanHomichi/PSIV/releases/latest)):
 the unmodified US game is completable natively from New Game to the Ending with
 ready-to-play archives for Linux/Steam Deck, Windows, and macOS, plus shareable
-mod folders with automatic save isolation ([modding guide](docs/MODDING.md)).
-Ongoing post-1.0 work is tracked on the [roadmap](docs/ROADMAP.md) and in open
-issues.
+mod folders, an in-game Mods manager, published JSON Schemas, additive table
+records, and automatic save isolation ([modding guide](docs/MODDING.md)).
+Ongoing post-1.0 fidelity work and the **story & campaign modding roadmap**
+([#814](https://github.com/TusanHomichi/PSIV/issues/814)) are tracked on the
+[roadmap](docs/ROADMAP.md) and in open issues.
 
 ## License and third-party code
 
