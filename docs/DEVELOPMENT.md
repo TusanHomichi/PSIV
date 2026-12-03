@@ -102,9 +102,8 @@ The accepted US ROM SHA-256 is:
 511f35cc11f88316f8b8940e28ab298bd75a4da193672a80172884d6eb913b6a
 ```
 
-The full pack includes all 361 real maps. `pack --map` deliberately restricts
-coverage and is useful for development, but is not the full campaign pack.
-The ROM, disassembly checkout and generated pack are
+The full pack includes all 361 real maps (`psiv-pack` always builds the
+complete map set). The ROM, disassembly checkout and generated pack are
 [local inputs](../AGENTS.md#protect-local-inputs-and-evidence).
 
 `generated/` (the extractor's tables and PNGs) is stamped with the extractor
@@ -200,7 +199,7 @@ of every platform from Linux, the
 [third-party notices](../tools/package/notices.py), and an archive per system
 that is checked for exactly the files a release holds and started headless,
 as a first run, on its own system. It runs on every pull request that touches
-the packaging, and pushing a version tag (`v1.0.0`) publishes the archives as
+the packaging, and pushing a version tag (for example `v1.1.0`) publishes the archives as
 that tag's GitHub release.
 
 The notices identify the exact PSIV source revision and pinned Nuked OPN2
@@ -406,9 +405,9 @@ disassembly and the pack, does not run there, so a test in it cannot show it
 fails on a PR's base (the negative check); no ROM or derived asset reaches the
 runner. When the pack builder changes, hosted CI also runs its
 portability tests (the atomic swap and the text-file census) on Windows and
-macOS (`.github/workflows/platforms.yml`), since players build the pack there.
-The rest of [#15](https://github.com/TusanHomichi/PSIV/issues/15) (the other
-ROM-free Python tests, a smoke of the game in Godot) is open.
+macOS (`.github/workflows/platforms.yml`), since players build the pack there,
+and `.github/workflows/release.yml` builds and first-run smoke-tests release
+archives on Linux, Windows and macOS ([#117](https://github.com/TusanHomichi/PSIV/issues/117)).
 Hosted CI also holds each pull request to the house rules a machine can read,
 its title and body included (`.github/workflows/house.yml`).
 On a pull request, the `gate` commit status adds the rest: once the review

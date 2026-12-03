@@ -13,15 +13,19 @@ these crates:
 | Component | Role |
 | --- | --- |
 | [psiv_tools](../psiv_tools/) | Python ROM research tools, table extraction (`generated/`), and oracle and census helpers |
-| [psiv-data](../rust/psiv-data/) | Serde types, pack loading and validation |
-| [psiv-pack](../rust/psiv-pack/) | The sole runtime pack builder, `psiv-pack <rom> <pack>`: the setup screen, release packages, and repository tools all run it |
+| [psiv-data](../rust/psiv-data/) | Serde types, pack loading and validation, in-memory mod overlays (`PackOverlay`), JSON Schema generation (`docs/schemas/`), and internal data-driven scene DTOs ([modding](MODDING.md)) |
+| [psiv-pack](../rust/psiv-pack/) | The sole runtime pack builder (`psiv-pack <rom> <pack>`) and mod CLI (`psiv-pack mod init/check/diff/schema`): the setup screen, release packages, and repository tools all run it |
 | [psiv-core](../rust/psiv-core/) | Deterministic field, battle, event, party and save rules; no dependencies or engine types |
 | [psiv-runtime](../rust/psiv-runtime/) | Pack-to-core conversion, game orchestration, persistence integration and presentation snapshots |
 | [psiv-sound](../rust/psiv-sound/) | Live PSIV driver, FM/PSG/DAC playback and register traces |
-| [psiv-godot](../rust/psiv-godot/) and [godot](../godot/) | Desktop bridge: rendering, pad input and audio output. The runtime `Session` owns every game mode — field, scenes, dialogue, shops, camp, battle, title and game over |
+| [psiv-godot](../rust/psiv-godot/) and [godot](../godot/) | Desktop bridge: rendering, pad input, audio output, first-run ROM setup, per-mod save isolation, and the title Mods manager. The runtime `Session` owns every game mode — field, scenes, dialogue, shops, camp, battle, title and game over |
 | [psiv-campaign](../rust/psiv-campaign/) | The headless campaign runner: plays a route file through `Session::frame(pad)` with ordinary pad input and writes a replayable tape ([campaign runner](campaign/CAMPAIGN_RUNNER.md)) |
+| [psiv-compare](../rust/psiv-compare/) | Presentation comparison (`presentation-rmse`): RGB RMSE of Godot captures against 320×224 oracle frames |
 | [psiv-exit-leaks](../rust/psiv-exit-leaks/) | Godot's leak reports at exit, read from a run's logs: the one check the native verifiers fail a run on ([#123](https://github.com/TusanHomichi/PSIV/issues/123)) |
+| [psiv-float-guard](../rust/psiv-float-guard/) | Source-level float guard scanning Rust tokens and CommonMark Rustdoc examples across `psiv-core`, `psiv-data` and `psiv-runtime` |
 | [psiv-memory-verdict](../rust/psiv-memory-verdict/) | Counter availability and release memory-verdict policy; the Python native verifier calls its JSON bridge |
+| [psiv-native-verify](../rust/psiv-native-verify/) | Native observation contracts, recorded state validation and file identity checks used by the native verifiers |
+| [psiv-scene-loads](../rust/psiv-scene-loads/) | Cartridge scene-load work analysis and observations for presentation timing |
 
 Game rules belong in the core; the runtime coordinates them, and Godot presents
 results and sends input, deciding nothing about game state. Runtime pack
@@ -132,11 +136,9 @@ it, and scene writes update or compare it before Godot receives a chosen
 sound op. Real-session Godot restores read that runtime word without consuming
 it, so repeated battle returns retain the selected track. Boarding also tells
 Godot to retain that sound through scene end without a synthetic restart. A
-one-shot cue survives only for runtime-less debug fixtures. Exact map-load
-replay timing still needs the runtime's `$ECED` music-change edge; the current
-shell can issue a redundant restore when a map transition keeps the track.
-For a still-zero word at a generic restore edge, the shell's existing map
-fallback remains a playback policy, not a claimed cartridge zero/stop rule.
+one-shot cue survives only for runtime-less debug fixtures. See
+[Map-music transition boundary](#map-music-transition-boundary) below for the
+`$ECED` map-load edge and zero-word restore rule.
 The directions and the talk button resolve in the cartridge's order
 (`Pad::field_input`, `rust/psiv-runtime/src/pad.rs`: `FieldObj_MovementsTbl`'s
 sixteen d-pad masks — an opposing pair cancels, a horizontal beats a vertical —
@@ -201,8 +203,12 @@ There is no separate `$F156` flag bank. Earlier disassembly-label readings were
 wrong; the correction and measured evidence remain in
 [docs/source-notes/README.md](source-notes/README.md).
 
-Triggers select retail scene transcriptions. The core's `SceneOp` interpreter
-updates state and emits effects; the runtime owns the dialogue continuation —
+Triggers select retail scene transcriptions (or runtime scene overrides in the
+internal data-driven scenes prototype,
+[data-driven scenes spike](scenes/DATA_DRIVEN_SCENES_SPIKE.md)). The core's
+`SceneOp` interpreter accepts both zero-allocation compiled retail scenes and
+owned data scenes, updating state and emitting effects; the runtime owns the
+dialogue continuation —
 the byte walk, the yes/no answers, the `$FA`/`$F2`/`$F6`/`$F7` codes and every
 frame count that gates them — while Godot handles actor motion and pixels.
 The runtime's `DialogueRunner` (`rust/psiv-runtime/src/dialogue/`) owns the
@@ -223,7 +229,9 @@ require validation against the retail bytes. See [scene research](scenes/README.
 
 Save serialization uses the retail SRAM layout with three local slot files, and
 every slot operation (the title's slot list, CONTINUE, ERASE DATA and the camp's
-STATE > SAVE) runs inside the session's `SaveStore`. See [save format](camp/SAVE_FORMAT.md),
+STATE > SAVE) runs inside the session's `SaveStore`. Modded runs isolate saves
+under `saves/mods/<profile>/` with a `mod_profile.json` sidecar without altering
+`.sram` bytes ([modding](MODDING.md)). See [save format](camp/SAVE_FORMAT.md),
 [field state](field/FIELD_STATE.md) and [party ORDER](camp/PARTY_ORDER.md).
 
 ## RNG design
