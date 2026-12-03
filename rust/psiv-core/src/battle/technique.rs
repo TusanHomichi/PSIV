@@ -50,7 +50,7 @@ impl Technique {
     /// Whether command selection needs a target cursor.
     #[must_use]
     pub const fn single_target(&self) -> bool {
-        matches!(self.targeting & 15, 1 | 4 | 6 | 8)
+        super::targeting::is_single_target(self.targeting)
     }
 }
 
@@ -86,7 +86,7 @@ pub enum TechniqueStat {
 }
 
 pub(super) fn in_range(stats: &Stats, id: FighterId, actor: FighterId, range: u8) -> bool {
-    match range {
+    match super::targeting::target_range(range) {
         0 => true,
         1 | 2 => id.side() == actor.side().opposing(),
         3 => id == actor,

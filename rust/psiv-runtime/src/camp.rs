@@ -11,17 +11,11 @@ mod abilities;
 mod order;
 pub use abilities::{CampAbility, CampAbilityKind};
 
-use psiv_core::battle::{self, EquipmentError};
+use psiv_core::battle::{self, EquipmentError, recovery_effect};
 use psiv_core::{CharId, GameState};
 use psiv_data::BattleFiles;
 
 use crate::{BattleSet, Runtime};
-
-const HEAL_EFFECT: u8 = 0x12;
-const CURE_POISON_EFFECT: u8 = 0x13;
-const CURE_PARALYSIS_EFFECT: u8 = 0x14;
-const REVIVE_EFFECT: u8 = 0x15;
-const FULL_HEAL_EFFECT: u8 = 0x16;
 
 #[derive(Clone)]
 pub(super) struct CampCatalog {
@@ -559,11 +553,11 @@ impl Runtime {
         };
         if !matches!(
             effect.effect_id,
-            HEAL_EFFECT
-                | CURE_POISON_EFFECT
-                | CURE_PARALYSIS_EFFECT
-                | REVIVE_EFFECT
-                | FULL_HEAL_EFFECT
+            recovery_effect::HEAL
+                | recovery_effect::CURE_POISON
+                | recovery_effect::CURE_PARALYSIS
+                | recovery_effect::REVIVE
+                | recovery_effect::FULL_HEAL
         ) {
             return CampUseResult::Unavailable {
                 reason: "ITEM EFFECT UNSUPPORTED".to_owned(),
@@ -580,7 +574,7 @@ impl Runtime {
             .get(&item_id)
             .cloned()
             .unwrap_or_else(|| effect.name.clone());
-        let all_party = effect.targeting == 5;
+        let all_party = battle::is_ally_group_target(effect.targeting);
         let target_ids: Vec<Option<CharId>> = if all_party {
             // ItemUsed_AllAllies rolls before testing the slot's $FF byte,
             // including the first empty slot before its early return.
@@ -596,10 +590,10 @@ impl Runtime {
         let mut outcomes = Vec::with_capacity(target_ids.len());
         for target_id in target_ids {
             let healing = match effect.effect_id {
-                HEAL_EFFECT => {
+                recovery_effect::HEAL => {
                     psiv_core::field_healing(effect.mental_power, effect.item_power, &mut self.rng)
                 }
-                FULL_HEAL_EFFECT => 999,
+                recovery_effect::FULL_HEAL => 999,
                 _ => 0,
             };
             let Some(target_id) = target_id else { break };
@@ -755,16 +749,13 @@ fn apply_item_effect(
     item_name: &str,
     character_name: &str,
 ) -> Option<CampUseResult> {
-    let mask = match effect.effect_id {
-        HEAL_EFFECT => 0x0F,
-        CURE_POISON_EFFECT => 0x0E,
-        CURE_PARALYSIS_EFFECT => 0x0D,
-        REVIVE_EFFECT | FULL_HEAL_EFFECT => 0,
-        _ => return None,
-    };
+    if effect.effect_id == recovery_effect::MEDIC_PW {
+        return None;
+    }
+    let mask = battle::field_recovery_status_mask(effect.effect_id)?;
     // Win_ItemUsedMsg: Repair Kit is android-only; every other field
-    // restorative excludes androids. Target byte 6 identifies the kit.
-    let android_only = effect.targeting & 0x0F == 6;
+    // restorative excludes androids. Target range 6/7 identifies android-only.
+    let android_only = battle::is_android_only_target(effect.targeting);
     let wrong_kind = stats.is_android() != android_only;
     let dead = stats.status & battle::status::DEAD != 0;
     let reason = if wrong_kind {
@@ -773,9 +764,14 @@ fn apply_item_effect(
         } else {
             "NO EFFECT ON ANDROIDS"
         })
-    } else if effect.effect_id == REVIVE_EFFECT && !dead {
+    } else if effect.effect_id == recovery_effect::REVIVE && !dead {
         Some("TARGET IS ALIVE")
-    } else if dead && !matches!(effect.effect_id, REVIVE_EFFECT | FULL_HEAL_EFFECT) {
+    } else if dead
+        && !matches!(
+            effect.effect_id,
+            recovery_effect::REVIVE | recovery_effect::FULL_HEAL
+        )
+    {
         Some("TARGET IS DOWN")
     } else {
         None
@@ -789,7 +785,7 @@ fn apply_item_effect(
     }
     let before_hp = stats.curr_hp;
     let before_status = stats.status;
-    let amount = if effect.effect_id == REVIVE_EFFECT {
+    let amount = if effect.effect_id == recovery_effect::REVIVE {
         stats.max_hp / 4
     } else {
         healing

@@ -2,7 +2,7 @@
 //! Win_TechUsedMsg, loc_61AD4 and GetItemTechSkillEffect in the retail field loop.
 
 use super::{CampUseResult, Runtime, character_name};
-use psiv_core::battle::status;
+use psiv_core::battle::{self, recovery_effect, status};
 use psiv_core::{CharId, field_healing};
 
 /// The resource and learned-slot table used by a camp command.
@@ -37,7 +37,7 @@ impl CampAbility {
     /// Whether confirming requires another party-member selection.
     #[must_use]
     pub fn needs_target(&self) -> bool {
-        matches!(self.targeting & 15, 4 | 6 | 8)
+        battle::is_single_ally_target(self.targeting)
     }
 }
 
@@ -62,15 +62,17 @@ impl Runtime {
                 .iter()
                 .filter_map(|&id| {
                     let tech = set.data.techniques().find(|tech| tech.id == id)?;
-                    (tech.targeting & 0x20 != 0).then(|| CampAbility {
+                    battle::is_field_usable(tech.targeting).then(|| CampAbility {
                         kind,
                         id,
                         name: tech.name.clone(),
                         cost: tech.cost,
                         remaining: stats.curr_tp,
                         targeting: tech.targeting,
-                        supported: (matches!(tech.effect, 18..=22)
-                            && matches!(tech.targeting & 15, 4 | 5))
+                        supported: (matches!(
+                            tech.effect,
+                            recovery_effect::HEAL..=recovery_effect::FULL_HEAL
+                        ) && battle::is_human_only_target(tech.targeting))
                             || (matches!(id, crate::HINAS | crate::RYUKA)
                                 && self.data.travel().is_some()),
                     })
@@ -82,14 +84,17 @@ impl Runtime {
                 .enumerate()
                 .filter_map(|(slot, &id)| {
                     let skill = set.data.skills().find(|skill| skill.id == id)?;
-                    (skill.targeting & 0x20 != 0).then(|| CampAbility {
+                    battle::is_field_usable(skill.targeting).then(|| CampAbility {
                         kind,
                         id,
                         name: skill.name.clone(),
                         cost: 1,
                         remaining: u16::from(stats.curr_skill_uses[slot]),
                         targeting: skill.targeting,
-                        supported: matches!((id, skill.effect), (42..=44 | 54, 18) | (45, 23)),
+                        supported: matches!(
+                            (id, skill.effect),
+                            (42..=44 | 54, recovery_effect::HEAL) | (45, recovery_effect::MEDIC_PW)
+                        ),
                     })
                 })
                 .collect(),
@@ -185,7 +190,7 @@ impl Runtime {
                 )
             }
         };
-        let group = matches!(ability.targeting & 15, 5 | 7 | 9);
+        let group = battle::is_ally_group_target(ability.targeting);
         let self_only = kind == CampAbilityKind::Skill && matches!(id, 42 | 54);
         let target_slot = if self_only { caster_slot } else { target_slot };
         let targets: Vec<Option<CharId>> = if group {
@@ -206,20 +211,17 @@ impl Runtime {
             CampAbilityKind::Technique => caster.curr_tp -= u16::from(ability.cost),
             CampAbilityKind::Skill => caster.curr_skill_uses[skill_slot.unwrap()] -= 1,
         }
-        let mask = match effect {
-            18 => 0x0F,
-            19 => 0x0E,
-            20 => 0x0D,
-            _ => 0,
-        };
+        let mask = battle::field_recovery_status_mask(effect).unwrap_or(0);
         let mut changed = false;
         let mut total = 0u16;
         for target in targets {
             // Both group loops calculate before testing their first $FF slot,
             // and also before skipping full, dead or ineligible targets.
             let healing = match effect {
-                18 | 23 => field_healing(mental, u16::from(power), &mut self.rng),
-                22 => 999,
+                recovery_effect::HEAL | recovery_effect::MEDIC_PW => {
+                    field_healing(mental, u16::from(power), &mut self.rng)
+                }
+                recovery_effect::FULL_HEAL => 999,
                 _ => 0,
             };
             let Some(target) = target else { break };
@@ -236,11 +238,14 @@ impl Runtime {
                 // Medice and Miracle's field routines also heal androids.
                 CampAbilityKind::Skill => false,
             };
-            if wrong_kind || (effect == 21 && !dead) || (dead && !matches!(effect, 21..=23)) {
+            if wrong_kind
+                || (effect == recovery_effect::REVIVE && !dead)
+                || (dead && !matches!(effect, recovery_effect::REVIVE..=recovery_effect::MEDIC_PW))
+            {
                 continue;
             }
             let before = (target.curr_hp, target.status);
-            let healing = if effect == 21 {
+            let healing = if effect == recovery_effect::REVIVE {
                 target.max_hp / 4
             } else {
                 healing

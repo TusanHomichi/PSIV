@@ -97,6 +97,7 @@ mod scripted_flag;
 mod skill;
 mod stats;
 mod tables;
+mod targeting;
 mod technique;
 mod vehicle_attack;
 mod vehicle_skill;
@@ -155,6 +156,11 @@ pub use stats::{
 pub use tables::{
     ELEMENT_NAMES, ELEMENT_OFFSETS, STAT_INDEX_MASK, STAT_OFFSETS, StatSlot, StatWidth,
     WEAPON_ELEMENT_SENTINEL, WORD_STAT_THRESHOLD, element_name, element_offset, stat_slot,
+};
+pub use targeting::{
+    TARGETING_FIELD_USABLE, TARGETING_RANGE_MASK, field_recovery_status_mask, is_ally_group_target,
+    is_android_only_target, is_field_usable, is_human_only_target, is_single_ally_target,
+    is_single_target, recovery_effect, target_range,
 };
 pub use technique::{Technique, TechniqueRejection, TechniqueStat, stat, technique_targets};
 pub use vehicle_attack::{
