@@ -244,8 +244,8 @@ pub(super) fn resolve_technique(
                     damage: Some(damage),
                     remaining_hp: stats.curr_hp,
                 });
-                if stats.curr_hp == 0 {
-                    stats.status |= status::DEAD;
+                if fighter.stats.curr_hp == 0 {
+                    fighter.mark_defeated();
                     events.push(BattleEvent::Died { fighter: target });
                     died.push(target);
                 }
@@ -296,8 +296,7 @@ pub(super) fn resolve_technique(
                 match effect.effect {
                     2 => {
                         // BROSE/VOL/SAVOL completion: loc_39068 (74089-74106).
-                        stats.curr_hp = 0;
-                        stats.status |= status::DEAD;
+                        fighter.mark_defeated();
                         events.push(BattleEvent::Died { fighter: target });
                         died.push(target);
                     }

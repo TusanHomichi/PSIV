@@ -182,9 +182,9 @@ fn apply_damage(
     let signed = i32::from(fighter.stats.curr_hp) - i32::from(damage);
     fighter.stats.curr_hp = signed.max(0) as u16;
     let remaining = fighter.stats.curr_hp;
-    let killed = signed <= 0 && !fighter.stats.is_out();
+    let killed = signed <= 0 && fighter.is_alive();
     if killed {
-        fighter.stats.status |= super::stats::status::DEAD;
+        fighter.mark_defeated();
     }
     events.push(BattleEvent::Resolved {
         actor,
@@ -249,7 +249,7 @@ pub fn resolve_vehicle_skill(
             let Some(fighter) = roster.get(*target) else {
                 continue;
             };
-            if fighter.stats.is_out() {
+            if !fighter.is_alive() {
                 continue;
             }
             // `AbilityEffect_Death` calls `Battle_CalculateChances` with the
@@ -284,7 +284,7 @@ pub fn resolve_vehicle_skill(
     for target in effect_targets {
         if roster
             .get(target)
-            .is_some_and(|fighter| fighter.stats.is_out())
+            .is_some_and(|fighter| !fighter.is_alive())
         {
             continue;
         }
@@ -292,7 +292,7 @@ pub fn resolve_vehicle_skill(
             let fighter = roster
                 .get_mut(target)
                 .expect("vehicle effect target present");
-            fighter.stats.status |= super::stats::status::DEAD;
+            fighter.mark_defeated();
             events.push(BattleEvent::Died { fighter: target });
             died.push(target);
         }

@@ -207,24 +207,25 @@ pub(super) fn resolve_skill(
                     u16::from(skill.power),
                     rolls,
                 ));
-                let stats = &mut roster.get_mut(target).expect("present").stats;
-                stats.curr_hp = stats.curr_hp.saturating_sub(damage);
+                let fighter = roster.get_mut(target).expect("present");
+                fighter.stats.curr_hp = fighter.stats.curr_hp.saturating_sub(damage);
+                let remaining_hp = fighter.stats.curr_hp;
                 events.push(BattleEvent::Resolved {
                     actor,
                     target,
                     verdict: Verdict::Normal,
                     damage: Some(damage),
-                    remaining_hp: stats.curr_hp,
+                    remaining_hp,
                 });
-                if stats.curr_hp == 0 {
-                    stats.status |= status::DEAD;
+                if remaining_hp == 0 {
+                    fighter.mark_defeated();
                     events.push(BattleEvent::Died { fighter: target });
                     died.push(target);
                 }
             }
             15 | 18 | 23 => recovery::resolve(roster, actor, target, skill, power, rolls, events),
             effect => {
-                let stats = &mut roster.get_mut(target).expect("present").stats;
+                let fighter = roster.get_mut(target).expect("present");
                 let effect = Effect {
                     effect,
                     power,
@@ -232,9 +233,9 @@ pub(super) fn resolve_skill(
                     resistance: skill.resistance,
                     element: skill.element,
                 };
-                if !player_effect::lands(stats, &effect, rolls) {
+                if !player_effect::lands(&fighter.stats, &effect, rolls) {
                     if effect.effect == 7
-                        && stats.status & (status::ASLEEP | status::PARALYZED) != 0
+                        && fighter.stats.status & (status::ASLEEP | status::PARALYZED) != 0
                     {
                         events.push(BattleEvent::SkillIneffective { actor, target });
                     } else {
@@ -243,7 +244,7 @@ pub(super) fn resolve_skill(
                             target,
                             verdict: Verdict::Miss,
                             damage: None,
-                            remaining_hp: stats.curr_hp,
+                            remaining_hp: fighter.stats.curr_hp,
                         });
                     }
                     continue;
@@ -253,18 +254,17 @@ pub(super) fn resolve_skill(
                         // SkillObj_Explode through Negatis and Crash call the
                         // chance pass once, then their object tails clear HP
                         // (ps4.asm:15680-15730, 15789-15802; e.g. 77781-77789).
-                        stats.curr_hp = 0;
-                        stats.status |= status::DEAD;
+                        fighter.mark_defeated();
                         events.push(BattleEvent::Died { fighter: target });
                         died.push(target);
                     }
                     7 => {
                         // Earth and the shared loc_3C130 tail set only sleep:
                         // ps4.asm:76737-76742, 78059-78076. No AGI reduction.
-                        stats.status |= status::ASLEEP;
+                        fighter.stats.status |= status::ASLEEP;
                         events.push(BattleEvent::FellAsleep { actor, target });
                     }
-                    _ => player_effect::support(stats, actor, target, &effect, events),
+                    _ => player_effect::support(&mut fighter.stats, actor, target, &effect, events),
                 }
             }
         }

@@ -205,44 +205,47 @@ pub(super) fn resolve_item(
     }
     let mut died = Vec::new();
     for target in targets {
-        let stats = &mut roster.get_mut(target).expect("listed").stats;
-        let before = stats.clone();
+        let fighter = roster.get_mut(target).expect("listed");
+        let before = fighter.stats.clone();
         // Ability_ProcessRange: MoonDew requires death, SolDew/RepairKit allow
         // either state, and other effects exclude downed targets.
         let eligible = match item.effect {
-            21 => stats.is_out(),
+            21 => fighter.stats.is_out(),
             22 => true,
-            _ => !stats.is_out(),
+            _ => !fighter.stats.is_out(),
         };
         // ItemObj_StatUp refuses androids for SwiftHelm/PowShield. The separate
         // MahlayShld dispatcher permits them.
-        if !eligible || (matches!(item.object, 9 | 11) && stats.is_android()) {
+        if !eligible || (matches!(item.object, 9 | 11) && fighter.stats.is_android()) {
             events.push(BattleEvent::ItemIneffective { actor, target });
             continue;
         }
-        match item.effect {
-            1 => {
-                let amount = clamp_damage(calculate_damage(
-                    u16::from(item.actor_power),
-                    stat(stats, item.resistance),
-                    u16::from(stats.element_factor(item.element).unwrap_or(0)),
-                    u16::from(item.power),
-                    rolls,
-                ));
-                stats.curr_hp = stats.curr_hp.saturating_sub(amount);
-                events.push(BattleEvent::Resolved {
-                    actor,
-                    target,
-                    verdict: Verdict::Normal,
-                    damage: Some(amount),
-                    remaining_hp: stats.curr_hp,
-                });
-                if stats.curr_hp == 0 {
-                    stats.status |= status::DEAD;
-                    died.push(target);
-                    events.push(BattleEvent::Died { fighter: target });
-                }
+        if item.effect == 1 {
+            let amount = clamp_damage(calculate_damage(
+                u16::from(item.actor_power),
+                stat(&fighter.stats, item.resistance),
+                u16::from(fighter.stats.element_factor(item.element).unwrap_or(0)),
+                u16::from(item.power),
+                rolls,
+            ));
+            fighter.stats.curr_hp = fighter.stats.curr_hp.saturating_sub(amount);
+            let remaining_hp = fighter.stats.curr_hp;
+            events.push(BattleEvent::Resolved {
+                actor,
+                target,
+                verdict: Verdict::Normal,
+                damage: Some(amount),
+                remaining_hp,
+            });
+            if remaining_hp == 0 {
+                fighter.mark_defeated();
+                died.push(target);
+                events.push(BattleEvent::Died { fighter: target });
             }
+            continue;
+        }
+        let stats = &mut fighter.stats;
+        match item.effect {
             7 => {
                 if stats.status & (status::ASLEEP | status::PARALYZED) == 0
                     && effect_lands(stats, item, rolls)
