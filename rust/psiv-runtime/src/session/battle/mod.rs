@@ -68,7 +68,7 @@ pub use view::{
 };
 pub use view::{Fusion, FusionPiece};
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use psiv_core::Input;
 use psiv_core::battle::{BattleEvent, FighterId, Outcome, Priority, RoundOrders, Side};
@@ -156,6 +156,10 @@ pub(crate) struct BattleMode {
     /// The party strip, in the event-driven order the shell kept it: each
     /// played beat updates its own numbers, not the round's final ones.
     party: Vec<PartyStatus>,
+    /// Party fighter slots whose seated character is an android, so
+    /// `BattleEvent::Died` sets `ANDROID_DEAD` rather than `DEAD`
+    /// (`Character_Dead`, `$84DE`).
+    party_androids: BTreeSet<u8>,
     /// The battle's enemies with the visibility the played beats decided.
     enemies: Vec<EnemyStatus>,
     /// `Battle_Command_Data`'s command byte per party slot: what each pane's
@@ -222,6 +226,7 @@ impl BattleMode {
             names: BTreeMap::new(),
             character_names: BTreeMap::new(),
             party: Vec::new(),
+            party_androids: BTreeSet::new(),
             enemies: Vec::new(),
             command_bytes: [0; 5],
             cursor_memory: menu::CursorMemory::default(),
@@ -619,10 +624,20 @@ impl BattleMode {
         {
             self.fusion = self.start_fusion();
         }
-        if let BattleEvent::EnemyStatsReloaded { fighter, name, .. } = &event {
+        if let BattleEvent::EnemyStatsReloaded {
+            fighter,
+            enemy_id,
+            name,
+            ..
+        } = &event
+        {
             self.names.insert(fighter.get(), name.clone());
             if let Some(enemy) = self.enemies.iter_mut().find(|e| e.fighter == fighter.get()) {
                 enemy.name.clone_from(name);
+                enemy.enemy_id = *enemy_id;
+                if enemy.position.is_none() {
+                    enemy.position = self.positions.get(&enemy.fighter).copied();
+                }
             }
         }
         if let BattleEvent::Started { enemies, .. } = &event {
@@ -765,109 +780,6 @@ impl BattleMode {
             waits_for_confirm: narration::waits_for_confirm(narrate.beat),
         });
         self.command_open = false;
-    }
-
-    /// The party strip follows the beats, not the round: the engine resolves a
-    /// whole round at once, while the strip shows what the player has watched
-    /// so far. This is the shell's own `update_live_party_hp`, moved.
-    fn update_live_party(&mut self, event: &BattleEvent) {
-        let (target, hp, tp) = match event {
-            BattleEvent::TpRestored {
-                target,
-                remaining_tp,
-                ..
-            } => (*target, None, Some(*remaining_tp)),
-            BattleEvent::Resolved {
-                target,
-                remaining_hp,
-                ..
-            }
-            | BattleEvent::Healed {
-                target,
-                remaining_hp,
-                ..
-            }
-            | BattleEvent::Revived {
-                target,
-                remaining_hp,
-                ..
-            } => (*target, Some(*remaining_hp), None),
-            BattleEvent::TechniqueUsed {
-                actor,
-                remaining_tp,
-                ..
-            } => (*actor, None, Some(*remaining_tp)),
-            BattleEvent::ComboUsed { tp_after, .. } => {
-                for &(actor, remaining_tp) in tp_after {
-                    if actor.side() == Side::Party
-                        && let Some(member) =
-                            self.party.iter_mut().find(|m| m.fighter == actor.get())
-                    {
-                        member.tp = remaining_tp;
-                    }
-                }
-                return;
-            }
-            BattleEvent::StatusInflicted { target, status, .. } => {
-                self.update_live_status(*target, |word| {
-                    // `AbilityEffect_Paralyze` clears the sleep bit it finds.
-                    let kept = if *status == psiv_core::battle::status::PARALYZED {
-                        word & !psiv_core::battle::status::ASLEEP
-                    } else {
-                        word
-                    };
-                    kept | *status
-                });
-                return;
-            }
-            BattleEvent::FellAsleep { target, .. } => {
-                self.update_live_status(*target, |word| word | psiv_core::battle::status::ASLEEP);
-                return;
-            }
-            BattleEvent::WokeUp { fighter } => {
-                self.update_live_status(*fighter, |word| {
-                    word & !(psiv_core::battle::status::ASLEEP
-                        | psiv_core::battle::status::ASLEEP_2)
-                });
-                return;
-            }
-            BattleEvent::StatusRestored {
-                target, removed, ..
-            } => {
-                self.update_live_status(*target, |word| word & !*removed);
-                return;
-            }
-            _ => return,
-        };
-        if target.side() != Side::Party {
-            return;
-        }
-        if let Some(member) = self.party.iter_mut().find(|m| m.fighter == target.get()) {
-            if let Some(hp) = hp {
-                member.hp = hp;
-            }
-            if let Some(tp) = tp {
-                member.tp = tp;
-            }
-        }
-    }
-
-    /// The strip's retail status word follows the beats like its HP does, so a
-    /// sleeping, paralyzed or sealed member shows the status the battle has
-    /// reached and not the one it opened with.
-    fn update_live_status(&mut self, target: FighterId, change: impl FnOnce(u8) -> u8) {
-        if target.side() != Side::Party {
-            return;
-        }
-        if let Some(member) = self.party.iter_mut().find(|m| m.fighter == target.get()) {
-            member.status = change(member.status);
-        }
-    }
-
-    /// Whether every party pane is down, which is the defeat that holds the
-    /// last page instead of dwelling on it.
-    fn party_defeated(&self) -> bool {
-        !self.party.is_empty() && self.party.iter().all(|member| member.hp == 0)
     }
 
     /// The battle's epilogue: the round that ended it pays out, its level-up

@@ -63,11 +63,13 @@ pub struct EnemyStatus {
     /// Whether the story still shows this enemy's sprite.
     pub visible: bool,
     /// The enemy record this slot holds now. It changes when Fusion seats a
-    /// MetaSlug in slot 1, which is the shell's cue to draw a different body.
+    /// MetaSlug in slot 1 or an enemy reloads stats (Psycho Wand / Profound
+    /// Darkness form change), which is the shell's cue to draw a different body.
     pub enemy_id: u16,
-    /// The formation position byte of an enemy seated mid-battle (Fusion's
-    /// `$14`); `None` for the formation's own enemies, whose positions the
-    /// shell reads from the formation record.
+    /// The formation position byte of an enemy reseated mid-battle (Fusion's
+    /// `$14` or a reloaded slot's formation position); `None` for the
+    /// formation's initial enemies, whose positions the shell reads from the
+    /// formation record.
     pub position: Option<u8>,
 }
 

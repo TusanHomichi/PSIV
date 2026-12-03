@@ -457,3 +457,125 @@ fn battle_macro_menu_opens_from_macr_row_cancels_and_executes_saved_macro() {
         .unwrap();
     assert!(ran.menu.is_none(), "accepting a valid macro runs the round");
 }
+
+#[test]
+fn instant_death_zeroes_hp_sets_dead_status_and_triggers_zero_dwell_defeat() {
+    let Some(mut runtime) = runtime() else { return };
+    // Seat one human (Chaz, id 0) and one android (Wren, id 6) so both DEAD
+    // and ANDROID_DEAD status paths are covered.
+    runtime
+        .game
+        .set_party([Some(CharId(0)), Some(CharId(6)), None, None, None]);
+    let mut battle = mode(&mut runtime);
+    battle.party[0].hp = 50;
+    battle.party[0].status = status::POISONED | status::TECH_SEALED;
+    battle.party[1].hp = 80;
+    battle.party[1].status = status::PARALYZED;
+
+    // Instant-death event for slot 1 (human) without any preceding Resolved.
+    battle.enqueue(BattleTimeline {
+        events: vec![
+            BattleEvent::Died {
+                fighter: FighterId::new(1).unwrap(),
+            },
+            BattleEvent::Died {
+                fighter: FighterId::new(2).unwrap(),
+            },
+        ],
+        sounds: Vec::new(),
+        animations: Vec::new(),
+    });
+    battle.refresh_panes();
+    assert_eq!(battle.party[0].hp, 0);
+    assert_eq!(battle.party[0].status, status::DEAD | status::TECH_SEALED);
+    assert_eq!((battle.panes[0].icon, battle.panes[0].ink_line), (8, 2));
+    assert!(!battle.party_defeated());
+    assert_eq!(battle.current.unwrap().remaining, BATTLE_DWELL_FRAMES);
+
+    // Second Died kills the last standing member (android) via instant death.
+    battle.current = None;
+    battle.start_next_event();
+    battle.refresh_panes();
+    assert_eq!(battle.party[1].hp, 0);
+    assert_eq!(battle.party[1].status, status::ANDROID_DEAD);
+    assert_eq!((battle.panes[1].icon, battle.panes[1].ink_line), (8, 2));
+    assert!(battle.party_defeated());
+    assert_eq!(battle.message_kind, MessageKind::Wide);
+    assert_eq!(
+        battle.defeated_name.as_deref(),
+        Some(battle.party[1].name.as_str())
+    );
+    assert_eq!(battle.current.unwrap().remaining, 0);
+}
+
+#[test]
+fn revived_event_clears_death_status_bits_for_human_and_android() {
+    let Some(mut runtime) = runtime() else { return };
+    runtime
+        .game
+        .set_party([Some(CharId(0)), Some(CharId(6)), None, None, None]);
+    let mut battle = mode(&mut runtime);
+    battle.update_live_party(&BattleEvent::Died {
+        fighter: FighterId::new(1).unwrap(),
+    });
+    battle.update_live_party(&BattleEvent::Died {
+        fighter: FighterId::new(2).unwrap(),
+    });
+    battle.refresh_panes();
+    assert_eq!((battle.panes[0].icon, battle.panes[0].ink_line), (8, 2));
+    assert_eq!((battle.panes[1].icon, battle.panes[1].ink_line), (8, 2));
+
+    battle.update_live_party(&BattleEvent::Revived {
+        actor: FighterId::new(1).unwrap(),
+        target: FighterId::new(1).unwrap(),
+        remaining_hp: 25,
+    });
+    battle.update_live_party(&BattleEvent::Revived {
+        actor: FighterId::new(1).unwrap(),
+        target: FighterId::new(2).unwrap(),
+        remaining_hp: 40,
+    });
+    battle.refresh_panes();
+    assert_eq!(battle.party[0].hp, 25);
+    assert_eq!(
+        battle.party[0].status & (status::DEAD | status::ANDROID_DEAD),
+        0
+    );
+    assert_eq!((battle.panes[0].icon, battle.panes[0].ink_line), (0, 3));
+    assert_eq!(battle.party[1].hp, 40);
+    assert_eq!(
+        battle.party[1].status & (status::DEAD | status::ANDROID_DEAD),
+        0
+    );
+    assert_eq!((battle.panes[1].icon, battle.panes[1].ink_line), (0, 3));
+}
+
+#[test]
+fn enemy_stats_reloaded_updates_enemy_id_and_position_for_reseat() {
+    let Some(mut runtime) = runtime() else { return };
+    let mut battle = mode(&mut runtime);
+    let expected_position = battle
+        .positions
+        .get(&6)
+        .copied()
+        .expect("formation 0x8A has a position for enemy slot 1");
+    assert_eq!(battle.enemies[0].position, None);
+    let old_id = battle.enemies[0].enemy_id;
+    let new_id = old_id.wrapping_add(1);
+
+    battle.enqueue(BattleTimeline {
+        events: vec![BattleEvent::EnemyStatsReloaded {
+            actor: FighterId::new(1).unwrap(),
+            fighter: FighterId::new(6).unwrap(),
+            enemy_id: new_id,
+            name: "RELOADED".into(),
+            hp: 100,
+        }],
+        sounds: Vec::new(),
+        animations: Vec::new(),
+    });
+    assert_eq!(battle.enemies[0].name, "RELOADED");
+    assert_eq!(battle.enemies[0].enemy_id, new_id);
+    assert_eq!(battle.enemies[0].position, Some(expected_position));
+    assert_eq!(battle.names.get(&6).map(String::as_str), Some("RELOADED"));
+}

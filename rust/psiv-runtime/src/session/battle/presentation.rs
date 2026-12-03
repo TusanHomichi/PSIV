@@ -3,7 +3,7 @@
 //! Split out of `mod.rs` with the S3 node so the loop's own file stays about
 //! the loop. Everything here reads state the mode already decided.
 
-use psiv_core::battle::Side;
+use psiv_core::battle::{BattleEvent, FighterId, Side};
 
 use crate::Runtime;
 
@@ -21,6 +21,9 @@ impl BattleMode {
             self.names.insert(fighter, member.name.clone());
             self.character_names
                 .insert(member.character, member.name.clone());
+            if member.stats.is_android() {
+                self.party_androids.insert(fighter);
+            }
             self.party.push(PartyStatus {
                 fighter,
                 name: member.name.clone(),
@@ -60,6 +63,136 @@ impl BattleMode {
     /// Runs the pane routine over the party strip and keeps what it decided.
     pub(super) fn refresh_panes(&mut self) {
         self.panes = super::panes::refresh(&mut self.command_bytes, &self.party);
+    }
+
+    /// The party strip follows the beats, not the round: the engine resolves a
+    /// whole round at once, while the strip shows what the player has watched
+    /// so far. This is the shell's own `update_live_party_hp`, moved.
+    pub(super) fn update_live_party(&mut self, event: &BattleEvent) {
+        let (target, hp, tp) = match event {
+            BattleEvent::TpRestored {
+                target,
+                remaining_tp,
+                ..
+            } => (*target, None, Some(*remaining_tp)),
+            BattleEvent::Resolved {
+                target,
+                remaining_hp,
+                ..
+            }
+            | BattleEvent::Healed {
+                target,
+                remaining_hp,
+                ..
+            } => (*target, Some(*remaining_hp), None),
+            BattleEvent::Revived {
+                target,
+                remaining_hp,
+                ..
+            } => {
+                if target.side() == Side::Party
+                    && let Some(member) = self.party.iter_mut().find(|m| m.fighter == target.get())
+                {
+                    member.hp = *remaining_hp;
+                    member.status &= !(psiv_core::battle::status::DEAD
+                        | psiv_core::battle::status::ANDROID_DEAD);
+                }
+                return;
+            }
+            BattleEvent::Died { fighter } => {
+                if fighter.side() == Side::Party {
+                    let death = if self.party_androids.contains(&fighter.get()) {
+                        psiv_core::battle::status::ANDROID_DEAD
+                    } else {
+                        psiv_core::battle::status::DEAD
+                    };
+                    if let Some(member) = self.party.iter_mut().find(|m| m.fighter == fighter.get())
+                    {
+                        member.hp = 0;
+                        // `Character_Dead` ($84DE): keep seal, clear other ailments,
+                        // and distinguish android shutdown from human death.
+                        member.status =
+                            (member.status & psiv_core::battle::status::TECH_SEALED) | death;
+                    }
+                }
+                return;
+            }
+            BattleEvent::TechniqueUsed {
+                actor,
+                remaining_tp,
+                ..
+            } => (*actor, None, Some(*remaining_tp)),
+            BattleEvent::ComboUsed { tp_after, .. } => {
+                for &(actor, remaining_tp) in tp_after {
+                    if actor.side() == Side::Party
+                        && let Some(member) =
+                            self.party.iter_mut().find(|m| m.fighter == actor.get())
+                    {
+                        member.tp = remaining_tp;
+                    }
+                }
+                return;
+            }
+            BattleEvent::StatusInflicted { target, status, .. } => {
+                self.update_live_status(*target, |word| {
+                    // `AbilityEffect_Paralyze` clears the sleep bit it finds.
+                    let kept = if *status == psiv_core::battle::status::PARALYZED {
+                        word & !psiv_core::battle::status::ASLEEP
+                    } else {
+                        word
+                    };
+                    kept | *status
+                });
+                return;
+            }
+            BattleEvent::FellAsleep { target, .. } => {
+                self.update_live_status(*target, |word| word | psiv_core::battle::status::ASLEEP);
+                return;
+            }
+            BattleEvent::WokeUp { fighter } => {
+                self.update_live_status(*fighter, |word| {
+                    word & !(psiv_core::battle::status::ASLEEP
+                        | psiv_core::battle::status::ASLEEP_2)
+                });
+                return;
+            }
+            BattleEvent::StatusRestored {
+                target, removed, ..
+            } => {
+                self.update_live_status(*target, |word| word & !*removed);
+                return;
+            }
+            _ => return,
+        };
+        if target.side() != Side::Party {
+            return;
+        }
+        if let Some(member) = self.party.iter_mut().find(|m| m.fighter == target.get()) {
+            if let Some(hp) = hp {
+                member.hp = hp;
+            }
+            if let Some(tp) = tp {
+                member.tp = tp;
+            }
+        }
+    }
+
+    /// The strip's retail status word follows the beats like its HP does, so a
+    /// sleeping, paralyzed or sealed member shows the status the battle has
+    /// reached and not the one it opened with.
+    fn update_live_status(&mut self, target: FighterId, change: impl FnOnce(u8) -> u8) {
+        if target.side() != Side::Party {
+            return;
+        }
+        if let Some(member) = self.party.iter_mut().find(|m| m.fighter == target.get()) {
+            member.status = change(member.status);
+        }
+    }
+
+    /// Whether every party pane is down, which is the defeat that holds the
+    /// last page instead of dwelling on it.
+    pub(super) fn party_defeated(&self) -> bool {
+        !self.party.is_empty() && self.party.iter().all(|member| member.hp == 0)
     }
 
     /// What this frame draws.
