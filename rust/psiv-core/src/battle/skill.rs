@@ -62,7 +62,7 @@ impl Skill {
     /// Whether the skill needs a target cursor.
     #[must_use]
     pub const fn single_target(&self) -> bool {
-        matches!(self.targeting & 15, 1 | 4 | 6 | 8)
+        super::targeting::is_single_target(self.targeting)
     }
 }
 

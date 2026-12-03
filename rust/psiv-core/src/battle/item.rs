@@ -75,7 +75,7 @@ impl BattleItem {
     /// Whether selecting this item requires a target cursor.
     #[must_use]
     pub const fn single_target(&self) -> bool {
-        matches!(self.targeting, 1 | 4 | 6 | 8)
+        super::targeting::is_single_target(self.targeting)
     }
 }
 
