@@ -93,18 +93,26 @@ precedence as the rest of `psiv-pack` / `psiv-data`:
 
 ## Recommended phased rollout
 
-1. **Phase 0 (complete — this spike):** `Cow<'static, [...]>` slices on
+Follow-up work from this spike is tracked on the
+[story & campaign modding roadmap](https://github.com/TusanHomichi/PSIV/issues/814):
+
+1. **Phase 0 (complete — this spike, [#793](https://github.com/TusanHomichi/PSIV/issues/793)):** `Cow<'static, [...]>` slices on
    `SceneOp`, `SceneRunner::from_owned`, shared structural validator, internal
    DTO + pack cross-reference validation, and crate-private `Runtime` override
    hook with equivalence and fail-closed negative-control tests.
-2. **Phase 1 (1.x experimental, opt-in):** Introduce a narrow, label-based
-   public JSON schema under `docs/schemas/` covering only the stable public
-   vocabulary above (dialogue, flags, basic branching, actor movement/facing,
-   waits, camera pan, sound, map load, party/item/money/battle). Support
-   mod-folder `scenes/*.json` loading behind a clear schema version so early
-   modders can override events and add custom side-quests without exposing
-   68k presentation/minigame internals.
-3. **Phase 2 (2.0 stable mod scripting):** Add symbolic names for flags, items,
-   characters, and dialogue trees; support custom map triggers / `$F6` dialogue
-   hooks in map overlays; publish a schema compatibility guarantee alongside
-   the existing pack schemas in `docs/MODDING.md`.
+2. **Phase 1 — Public label-based mod scenes ([#815](https://github.com/TusanHomichi/PSIV/issues/815)):**
+   Introduce a narrow, label-based public JSON schema under `docs/schemas/`
+   covering only the stable public vocabulary above (dialogue, flags, basic
+   branching, actor movement/facing, waits, camera pan, sound, map load,
+   party/item/money/battle). Support mod-folder `scenes/*.json` loading behind a
+   clear schema version so modders can override events and add custom openings
+   without exposing 68k presentation/minigame internals.
+3. **Phase 2+ — Full story & campaign authoring ([#816](https://github.com/TusanHomichi/PSIV/issues/816)–[#819](https://github.com/TusanHomichi/PSIV/issues/819)):**
+   Add data-driven map triggers, `$F6` dialogue hooks, and new dialogue
+   trees/portraits ([#816](https://github.com/TusanHomichi/PSIV/issues/816));
+   public manga cutscene panels, additive sprites/battle art, and custom audio
+   ([#817](https://github.com/TusanHomichi/PSIV/issues/817)); brand-new maps,
+   additive RPG tables, and campaign mode
+   ([#818](https://github.com/TusanHomichi/PSIV/issues/818)); and mod-namespaced
+   save state, symbolic references, roster expansion, and story test tooling
+   ([#819](https://github.com/TusanHomichi/PSIV/issues/819)).
