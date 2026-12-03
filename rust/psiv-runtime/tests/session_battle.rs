@@ -835,30 +835,54 @@ fn first_beat_of_command_round_keeps_full_dwell_frames() {
     let first_beat = view(&commit)
         .current
         .expect("committing RUN starts beat 1 on the commit frame");
-    assert_eq!(
-        first_beat.remaining, first_beat.total,
-        "beat 1 must start at full dwell without losing a frame on commit"
+    assert_dwells_full_round(&mut session, first_beat);
+}
+
+#[test]
+fn first_beat_of_command_round_keeps_full_dwell_frames_without_pack() {
+    let mut session = synthetic_battle_session("dwell");
+    let opening = session.debug_battle(0);
+    assert!(opening.fault.is_none(), "{:?}", opening.fault);
+    wait_for_menu(&mut session);
+    tap(&mut session, Button::Down);
+    tap(&mut session, Button::Down);
+    let commit = tap(&mut session, Button::Speak);
+    let first_beat = view(&commit)
+        .current
+        .expect("committing RUN starts beat 1 on the commit frame");
+    assert_dwells_full_round(&mut session, first_beat);
+}
+
+#[test]
+fn holding_speak_through_battle_close_blocks_field_action_without_pack() {
+    let mut session = synthetic_battle_session("close-latch");
+    let opening = session.debug_battle_probe(
+        0,
+        psiv_runtime::BattleTimeline {
+            events: vec![BattleEvent::Ended {
+                outcome: psiv_core::battle::Outcome::Victory,
+            }],
+            sounds: Vec::new(),
+            animations: Vec::new(),
+        },
     );
-    assert_eq!(first_beat.total, psiv_runtime::BATTLE_DWELL_FRAMES);
-    let mut frames_on_first_beat = 1u16;
-    for _ in 0..psiv_runtime::BATTLE_DWELL_FRAMES {
-        let frame = tick(&mut session, Pad::NEUTRAL);
-        let Some(beat) = view(&frame).current else {
-            break;
-        };
-        if beat.beat == first_beat.beat
-            && beat.total == first_beat.total
-            && beat.remaining == first_beat.total - frames_on_first_beat
-        {
-            frames_on_first_beat += 1;
-        } else {
-            break;
-        }
-    }
+    assert!(opening.fault.is_none(), "{:?}", opening.fault);
+    let _ = session.frame(Pad::NEUTRAL);
+    let closing = session.frame(Pad::new(Button::Speak));
+    assert!(view(&closing).close_ready, "Speak closes the terminal beat");
+    assert!(!session.battle_active(), "session returned to field mode");
+
+    let first_field = session.frame(Pad::new(Button::Speak));
     assert_eq!(
-        frames_on_first_beat,
-        psiv_runtime::BATTLE_DWELL_FRAMES,
-        "beat 1 must dwell for every configured frame, matching subsequent beats"
+        first_field.field_input,
+        Some(psiv_core::Input::Neutral),
+        "held Speak across battle close must be swallowed on field frame 1"
+    );
+    let _ = session.frame(Pad::NEUTRAL);
+    assert_eq!(
+        session.frame(Pad::new(Button::Speak)).field_input,
+        Some(psiv_core::Input::Action),
+        "fresh Speak press after release must reach the field"
     );
 }
 
