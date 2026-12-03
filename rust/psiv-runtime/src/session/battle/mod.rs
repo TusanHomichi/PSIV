@@ -287,13 +287,18 @@ impl BattleMode {
         if runtime.battle_active() {
             let _ = runtime.tick(Input::Neutral);
         }
-        self.run_uncommanded_round(runtime);
-        let orders = self.take_command(runtime, previous, pad);
-        if let Some(orders) = orders {
+        let started_round = if self.run_uncommanded_round(runtime) {
+            true
+        } else if let Some(orders) = self.take_command(runtime, previous, pad) {
             self.run_round(runtime, &orders);
+            true
+        } else {
+            false
+        };
+        if !started_round {
+            self.advance(previous, pad);
         }
-        self.advance(previous, pad);
-        self.run_uncommanded_round(runtime);
+        let _ = self.run_uncommanded_round(runtime);
         self.service_finish(runtime);
         self.refresh_panes();
         let close_ready = std::mem::take(&mut self.close_ready);
@@ -458,7 +463,7 @@ impl BattleMode {
     /// can leave the gate open before the first battle frame. Normal and
     /// preemptive rounds still take menu input. A failed RUN's enemy-only turn
     /// is already resolved inside the RUN round, without reopening this gate.
-    fn run_uncommanded_round(&mut self, runtime: &mut Runtime) {
+    fn run_uncommanded_round(&mut self, runtime: &mut Runtime) -> bool {
         if !self.command_open
             || self.current.is_some()
             || !self.queue.is_empty()
@@ -466,11 +471,12 @@ impl BattleMode {
             || self.finish_request.is_some()
             || runtime.battle_pending_priority() != Some(Priority::Ambush)
         {
-            return;
+            return false;
         }
         self.command_open = false;
         self.window = None;
         self.run_round(runtime, &RoundOrders::attack_all());
+        true
     }
 
     /// Queues a timeline and starts its first event when nothing is playing.

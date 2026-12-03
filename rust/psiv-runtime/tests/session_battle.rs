@@ -815,3 +815,166 @@ fn a_sealed_member_may_choose_a_technique_and_the_cast_is_wasted() {
     );
     assert_eq!(free_tp, 40 - 6);
 }
+
+#[test]
+fn first_beat_of_command_round_keeps_full_dwell_frames() {
+    let Some(pack) = pack() else { return };
+    let files = BattleFiles::load(pack).expect("battle files load");
+    let mut session = Session::start(GameData::load(pack).expect("pack loads"))
+        .with_battles(files)
+        .field()
+        .expect("the pack boots");
+    let opening = session.debug_battle_window(TAPE_07_FORMATION, "top");
+    assert!(opening.fault.is_none(), "{:?}", opening.fault);
+    wait_for_menu(&mut session);
+    // Select RUN (row 2) to commit a command round from Top options once the
+    // window finishes shrinking (`tap` stops on the exact commit frame).
+    tap(&mut session, Button::Down);
+    tap(&mut session, Button::Down);
+    let commit = tap(&mut session, Button::Speak);
+    let first_beat = view(&commit)
+        .current
+        .expect("committing RUN starts beat 1 on the commit frame");
+    assert_dwells_full_round(&mut session, first_beat);
+}
+
+#[test]
+fn first_beat_of_command_round_keeps_full_dwell_frames_without_pack() {
+    let mut session = synthetic_battle_session("dwell");
+    let opening = session.debug_battle(0);
+    assert!(opening.fault.is_none(), "{:?}", opening.fault);
+    wait_for_menu(&mut session);
+    tap(&mut session, Button::Down);
+    tap(&mut session, Button::Down);
+    let commit = tap(&mut session, Button::Speak);
+    let first_beat = view(&commit)
+        .current
+        .expect("committing RUN starts beat 1 on the commit frame");
+    assert_dwells_full_round(&mut session, first_beat);
+}
+
+#[test]
+fn holding_speak_through_battle_close_blocks_field_action_without_pack() {
+    let mut session = synthetic_battle_session("close-latch");
+    let opening = session.debug_battle_probe(
+        0,
+        psiv_runtime::BattleTimeline {
+            events: vec![BattleEvent::Ended {
+                outcome: psiv_core::battle::Outcome::Victory,
+            }],
+            sounds: Vec::new(),
+            animations: Vec::new(),
+        },
+    );
+    assert!(opening.fault.is_none(), "{:?}", opening.fault);
+    let _ = session.frame(Pad::NEUTRAL);
+    let closing = session.frame(Pad::new(Button::Speak));
+    assert!(view(&closing).close_ready, "Speak closes the terminal beat");
+    assert!(!session.battle_active(), "session returned to field mode");
+
+    let first_field = session.frame(Pad::new(Button::Speak));
+    assert_eq!(
+        first_field.field_input,
+        Some(psiv_core::Input::Neutral),
+        "held Speak across battle close must be swallowed on field frame 1"
+    );
+    let _ = session.frame(Pad::NEUTRAL);
+    assert_eq!(
+        session.frame(Pad::new(Button::Speak)).field_input,
+        Some(psiv_core::Input::Action),
+        "fresh Speak press after release must reach the field"
+    );
+}
+
+#[test]
+fn holding_speak_through_battle_close_does_not_trigger_field_action_on_frame_one() {
+    let Some(pack) = pack() else { return };
+    let mut session = basement_session(pack);
+    settle(&mut session);
+    let _formation = walk_until_encounter(&mut session);
+    // Fight until the battle's closing confirm page, then hold Speak continuously
+    // through close into the first field frame.
+    let mut closed = false;
+    for _ in 0..20_000 {
+        let battle_view = session.frame(Pad::NEUTRAL).battle.and_then(|b| b.view);
+        let Some(current) = battle_view else {
+            closed = true;
+            break;
+        };
+        if current.close_ready {
+            closed = true;
+            break;
+        }
+        if current.finishing && current.current.is_some_and(|b| b.waits_for_confirm) {
+            // Keep Speak held across the final confirm until battle closes.
+            for _ in 0..600 {
+                let frame = session.frame(Pad::new(Button::Speak));
+                if frame
+                    .battle
+                    .as_ref()
+                    .and_then(|b| b.view.as_ref())
+                    .is_some_and(|v| v.close_ready)
+                {
+                    closed = true;
+                    break;
+                }
+            }
+            break;
+        }
+        let press = fight_press(&current);
+        if press != Pad::NEUTRAL {
+            let _ = session.frame(press);
+        }
+    }
+    assert!(closed, "the battle must reach close_ready");
+    assert!(!session.battle_active(), "session returned to field mode");
+
+    // First field frame while Speak is still held: must be swallowed to Neutral.
+    let first_field = session.frame(Pad::new(Button::Speak));
+    assert_eq!(
+        first_field.field_input,
+        Some(psiv_core::Input::Neutral),
+        "held Speak from battle close must not fire a field action on frame 1"
+    );
+    assert!(!session.runtime().dialogue_open());
+
+    // Releasing Speak unblocks the latch; a fresh Speak press reaches the field.
+    let _ = session.frame(Pad::NEUTRAL);
+    let fresh_press = session.frame(Pad::new(Button::Speak));
+    assert_eq!(
+        fresh_press.field_input,
+        Some(psiv_core::Input::Action),
+        "a fresh Speak press after release must reach the field"
+    );
+}
+
+#[test]
+fn neutral_escape_close_does_not_block_fresh_speak_on_field_frame_one() {
+    let mut session = synthetic_battle_session("escape-close");
+    let opening = session.debug_battle_probe(
+        0,
+        psiv_runtime::BattleTimeline {
+            events: vec![BattleEvent::Ended {
+                outcome: psiv_core::battle::Outcome::Escaped,
+            }],
+            sounds: Vec::new(),
+            animations: Vec::new(),
+        },
+    );
+    assert!(opening.fault.is_none(), "{:?}", opening.fault);
+    let mut closed = false;
+    for _ in 0..200 {
+        let frame = session.frame(Pad::NEUTRAL);
+        if view_of(&frame).is_some_and(|v| v.close_ready) {
+            closed = true;
+            break;
+        }
+    }
+    assert!(closed, "escaped battle closes on neutral frames");
+    assert!(!session.battle_active(), "session returned to field mode");
+    assert_eq!(
+        session.frame(Pad::new(Button::Speak)).field_input,
+        Some(psiv_core::Input::Action),
+        "neutral escape close must not swallow a fresh Speak tap on field frame 1"
+    );
+}
