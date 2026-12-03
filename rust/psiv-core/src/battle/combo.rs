@@ -337,7 +337,7 @@ pub(super) fn resolve_combo(
                         remaining_hp: enemy.stats.curr_hp,
                     });
                     if enemy.stats.curr_hp == 0 {
-                        enemy.stats.status |= status::DEAD;
+                        enemy.mark_defeated();
                         events.push(BattleEvent::Died { fighter: target });
                         died.push(target);
                     }
@@ -383,8 +383,7 @@ pub(super) fn resolve_combo(
                         rolls,
                     );
                     if verdict != Verdict::Miss {
-                        enemy.stats.curr_hp = 0;
-                        enemy.stats.status |= status::DEAD;
+                        enemy.mark_defeated();
                         events.push(BattleEvent::Died { fighter: target });
                         died.push(target);
                     } else {

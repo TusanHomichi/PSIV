@@ -293,3 +293,293 @@ fn the_new_reloads_seat_their_inline_records() {
         assert_eq!(side, seated, "{carrier}");
     }
 }
+
+#[test]
+fn non_attack_kills_of_profound_darkness_3_skip_rewards_via_mark_defeated() {
+    use crate::Inventory;
+    use crate::battle::{
+        BattleItem, ComboRecord, Command, ItemSource, RoundOrders, Skill, Technique,
+        resolve_vehicle_skill,
+    };
+
+    let pd3 = EnemyRecord {
+        id: 0x87,
+        name: "DARKNESS3".into(),
+        hp: 1,
+        experience: 9999,
+        meseta: 8888,
+        ..fixtures::zoran_bult()
+    };
+    let paying = EnemyRecord {
+        id: 0x86,
+        name: "DARKNESS2".into(),
+        hp: 1,
+        experience: 1200,
+        meseta: 600,
+        ..fixtures::zoran_bult()
+    };
+    let dmg_tech = Technique {
+        id: 1,
+        name: "FOI".into(),
+        effect: 1,
+        cost: 2,
+        targeting: 0x11,
+        power: 32,
+        resistance: 0,
+        element: 1,
+    };
+    let death_tech = Technique {
+        id: 2,
+        name: "VOL".into(),
+        effect: 2,
+        cost: 4,
+        targeting: 0x11,
+        power: 0,
+        resistance: 0,
+        element: 1,
+    };
+    let dmg_skill = Skill {
+        id: 1,
+        name: "CROSSCUT".into(),
+        effect: 1,
+        power_stat: 1,
+        requires_weapon: false,
+        targeting: 0x11,
+        power: 32,
+        resistance: 0,
+        element: 1,
+    };
+    let death_skill = Skill {
+        id: 20,
+        name: "EXPLODE".into(),
+        effect: 2,
+        power_stat: 2,
+        requires_weapon: false,
+        targeting: 0x11,
+        power: 0,
+        resistance: 0,
+        element: 1,
+    };
+    let dmg_item = BattleItem {
+        id: 125,
+        name: "FLAME".into(),
+        effect: 1,
+        actor_power: 40,
+        targeting: 1,
+        power: 32,
+        resistance: 0,
+        element: 1,
+        object: 3,
+        consumable: true,
+    };
+    let dmg_combo = ComboRecord {
+        id: 1,
+        name: "FIRESTORM".into(),
+        effect: 1,
+        range: 2,
+        power: 0,
+        resistance: 0,
+        element: 1,
+        participants: 2,
+        ordered: false,
+        setups: vec![vec![1, 0x80 | 1]],
+    };
+    let death_combo = ComboRecord {
+        id: 2,
+        name: "BLACKHOLE".into(),
+        effect: 2,
+        range: 2,
+        power: 0,
+        resistance: 0,
+        element: 1,
+        participants: 2,
+        ordered: false,
+        setups: vec![vec![2, 0x80 | 20]],
+    };
+    let data = fixtures::data()
+        .with_enemies([pd3.clone(), paying])
+        .with_techniques([dmg_tech, death_tech])
+        .with_skills([dmg_skill, death_skill])
+        .with_battle_items([dmg_item])
+        .with_combos([dmg_combo, death_combo]);
+
+    enum KillPath {
+        DamageTech,
+        DeathTech,
+        DamageSkill,
+        DeathSkill,
+        DamageItem,
+        DamageCombo,
+        DeathCombo,
+    }
+
+    let run = |enemy_id: u16, path: KillPath| -> (u16, u16, u8, bool) {
+        let mut battle = start(&data, &[enemy_id]);
+        battle.scripted_latch = false;
+        for slot in [1u8, 2] {
+            let actor = battle.roster.get_mut(id(slot)).unwrap();
+            actor.stats.curr_tp = 99;
+            actor.stats.techniques[0] = 1;
+            actor.stats.techniques[1] = 2;
+            actor.stats.skills[0] = 1;
+            actor.stats.skills[1] = 20;
+            actor.stats.curr_skill_uses = [9; 8];
+            actor.stats.mental.battle = 99;
+            actor.stats.strength.battle = 99;
+            actor.stats.agility.battle = 120 - slot * 10;
+        }
+        let mut inventory = Inventory::new();
+        inventory.add(125).unwrap();
+        let orders = match path {
+            KillPath::DamageTech => RoundOrders::Commands(vec![
+                Command::Technique {
+                    technique: 1,
+                    target: Some(id(6)),
+                },
+                Command::Defend,
+                Command::Defend,
+            ]),
+            KillPath::DeathTech => RoundOrders::Commands(vec![
+                Command::Technique {
+                    technique: 2,
+                    target: Some(id(6)),
+                },
+                Command::Defend,
+                Command::Defend,
+            ]),
+            KillPath::DamageSkill => RoundOrders::Commands(vec![
+                Command::Skill {
+                    skill: 1,
+                    target: Some(id(6)),
+                },
+                Command::Defend,
+                Command::Defend,
+            ]),
+            KillPath::DeathSkill => RoundOrders::Commands(vec![
+                Command::Skill {
+                    skill: 20,
+                    target: Some(id(6)),
+                },
+                Command::Defend,
+                Command::Defend,
+            ]),
+            KillPath::DamageItem => RoundOrders::Commands(vec![
+                Command::Item {
+                    item: 125,
+                    source: ItemSource::Inventory(0),
+                    target: Some(id(6)),
+                },
+                Command::Defend,
+                Command::Defend,
+            ]),
+            KillPath::DamageCombo => RoundOrders::Commands(vec![
+                Command::Technique {
+                    technique: 1,
+                    target: Some(id(6)),
+                },
+                Command::Skill {
+                    skill: 1,
+                    target: Some(id(6)),
+                },
+                Command::Defend,
+            ]),
+            KillPath::DeathCombo => RoundOrders::Commands(vec![
+                Command::Technique {
+                    technique: 2,
+                    target: Some(id(6)),
+                },
+                Command::Skill {
+                    skill: 20,
+                    target: Some(id(6)),
+                },
+                Command::Defend,
+            ]),
+        };
+        let draws = vec![63u16; 256];
+        let mut rolls = SliceRolls::new(&draws);
+        let events = battle
+            .round_with_inventory(&orders, &data, &mut inventory, &mut rolls)
+            .unwrap();
+        assert!(
+            events.iter().any(|e| matches!(
+                e,
+                BattleEvent::Ended {
+                    outcome: Outcome::Victory
+                }
+            )),
+            "enemy {enemy_id:#x} must be defeated"
+        );
+        let enemy = battle.roster.get(id(6)).unwrap();
+        let (xp, meseta) = events
+            .iter()
+            .find_map(|e| match e {
+                BattleEvent::Rewarded {
+                    experience_total,
+                    meseta,
+                    ..
+                } => Some((*experience_total, *meseta)),
+                _ => None,
+            })
+            .unwrap_or((0, 0));
+        (xp, meseta, enemy.stats.status, enemy.is_alive())
+    };
+
+    for path in [
+        KillPath::DamageTech,
+        KillPath::DeathTech,
+        KillPath::DamageSkill,
+        KillPath::DeathSkill,
+        KillPath::DamageItem,
+        KillPath::DamageCombo,
+        KillPath::DeathCombo,
+    ] {
+        let (xp, meseta, enemy_status, alive) = run(0x87, path);
+        assert_eq!(
+            (xp, meseta),
+            (0, 0),
+            "ProfoundDarkness3 must pay no rewards"
+        );
+        assert_eq!(
+            enemy_status & status::DEAD,
+            0,
+            "death_object_pays(0x87) is false"
+        );
+        assert!(!alive, "ProfoundDarkness3 must still be inactive/not alive");
+    }
+
+    // Vehicle skill (damage & death effect) also routes through mark_defeated.
+    for (skill_id, hp) in [(1u8, 1u16), (7u8, 999u16)] {
+        let mut roster = Roster::new();
+        let vehicle = crate::vehicle::battle_member_with_hp(
+            1,
+            crate::VehicleRecord {
+                current_hp: 500,
+                max_hp: 500,
+                skill_mask: 0xFF,
+                current_skill_uses: [1; 8],
+                max_skill_uses: [1; 8],
+                ..crate::VehicleRecord::default()
+            },
+        )
+        .expect("Land Rover");
+        roster.add_party_member(vehicle.character, vehicle.name, vehicle.stats);
+        let mut target = pd3.clone();
+        target.hp = hp;
+        roster.add_enemy(1, &target);
+        let draws = vec![63u16; 64];
+        let mut rolls = SliceRolls::new(&draws);
+        let mut events = Vec::new();
+        let died = resolve_vehicle_skill(&mut roster, id(1), skill_id, &mut rolls, &mut events);
+        assert_eq!(died, vec![id(6)]);
+        let enemy = roster.get(id(6)).unwrap();
+        assert_eq!(enemy.stats.curr_hp, 0);
+        assert_eq!(enemy.stats.status & status::DEAD, 0);
+        assert!(!enemy.is_alive());
+    }
+
+    // Negative control: a paying enemy (0x86) sets DEAD and pays rewards.
+    let (xp, meseta, enemy_status, alive) = run(0x86, KillPath::DamageTech);
+    assert_eq!((xp, meseta), (1200, 600));
+    assert_ne!(enemy_status & status::DEAD, 0);
+    assert!(!alive);
+}
