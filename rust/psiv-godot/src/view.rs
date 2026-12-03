@@ -72,6 +72,8 @@ pub(crate) fn camp_receipt_frame(index: usize, sheet: &str) -> Option<i32> {
     (crate::boot::debug_camp_fixture() && index == 0 && sheet == CAMP_RECEIPT_SHEET).then_some(1)
 }
 
+type SheetSequences = BTreeMap<String, (Vec<(i32, u32)>, u32)>;
+
 /// A sheet made drawable: its texture plus the geometry and sequences the
 /// pack declares. Copied out of `psiv-data` so nodes never borrow `GameData`.
 ///
@@ -86,7 +88,7 @@ pub(crate) struct SheetView {
     pub(crate) origin_x: i32,
     pub(crate) origin_y: i32,
     /// name -> (frames as (index, duration_ticks), total duration)
-    pub(crate) sequences: BTreeMap<String, (Vec<(i32, u32)>, u32)>,
+    pub(crate) sequences: SheetSequences,
 }
 
 impl SheetView {
@@ -135,6 +137,12 @@ impl SheetView {
             remaining -= duration;
         }
         frames.last().map_or(0, |(index, _)| *index)
+    }
+
+    /// Lookup by runtime mapping index, independent of the sheet's
+    /// `duration_ticks` metadata.
+    pub(crate) fn mapping_frame(&self, sequence: &str, mapping: u8) -> Option<i32> {
+        mapping_frame(&self.sequences, sequence, mapping)
     }
 
     /// Configures a sprite node to show one frame of this strip.
@@ -186,11 +194,39 @@ pub(crate) fn sequence_name(kind: &str, facing: Direction) -> String {
     format!("{kind}_{dir}")
 }
 
+fn mapping_frame(sequences: &SheetSequences, sequence: &str, mapping: u8) -> Option<i32> {
+    sequences
+        .get(sequence)
+        .and_then(|(frames, _)| frames.get(usize::from(mapping)))
+        .map(|(index, _)| *index)
+}
+
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use psiv_core::Cell;
 
-    use super::{motion_pixel_position, npc_pixel_position};
+    use super::{mapping_frame, motion_pixel_position, npc_pixel_position};
+
+    #[test]
+    fn mapping_frame_uses_mapping_index_regardless_of_sequence_durations() {
+        let mut sequences = BTreeMap::new();
+        // Deliberately non-5 durations: mapping lookup must follow the
+        // runtime's mapping index rather than re-interpreting age by duration.
+        sequences.insert(
+            "walk_down".into(),
+            (vec![(0, 12), (1, 12), (2, 12), (3, 12)], 48),
+        );
+        for mapping in 0..4u8 {
+            assert_eq!(
+                mapping_frame(&sequences, "walk_down", mapping),
+                Some(i32::from(mapping))
+            );
+        }
+        assert_eq!(mapping_frame(&sequences, "walk_down", 4), None);
+        assert_eq!(mapping_frame(&sequences, "missing", 0), None);
+    }
 
     #[test]
     fn a_moving_object_counts_its_half_cell_anchor_once() {
