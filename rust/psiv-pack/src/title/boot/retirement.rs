@@ -113,15 +113,30 @@ fn derived_cycle_shape_and_prompt_offset_and_fail_closed_paths() {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../psiv-godot/src/title.rs"),
     )
     .unwrap();
-    let offset: u32 = source
-        .split_once("const TITLE_MAIN_FRAME_OFFSET: u32 = ")
+    assert!(
+        !source.contains("PRESS_START_PALETTE") && !source.contains("TITLE_MAIN_FRAME_OFFSET"),
+        "title.rs must drive the Press Start cycle from title/palette_cycle.json, not literals"
+    );
+    let offset = d["press_start"]["main_frame_offset"].as_u64().unwrap() as u32;
+    let step_frames = d["press_start"]["step_frames"].as_u64().unwrap() as u32;
+    let cram_words: Vec<u64> = d["press_start"]["cram_words"]
+        .as_array()
         .unwrap()
-        .1
-        .split(';')
-        .next()
-        .unwrap()
-        .parse()
-        .unwrap();
+        .iter()
+        .map(|w| w.as_u64().unwrap())
+        .collect();
+    assert_eq!(step_frames, 4);
+    assert_eq!(cram_words.len(), 32);
+    for sample_frame in [500u32, 550, 600] {
+        let index = ((sample_frame - offset) / step_frames) as usize % cram_words.len();
+        assert_eq!(
+            cram_words[index],
+            d["frames"][sample_frame.to_string()]["lines"]["2"][5]
+                .as_u64()
+                .unwrap(),
+            "derived press_start word must match CRAM line 2 entry 5 at frame {sample_frame}"
+        );
+    }
     let prompt_offsets = |b: &Boot<'_>| {
         let first = b.entries["TitleRoutine_PressStartButton"];
         let last = b.entries["loc_42C0E"];

@@ -60,6 +60,7 @@ mod shops;
 pub mod sound;
 mod sound_test;
 mod sprites;
+mod title;
 mod travel;
 
 pub use battle::{
@@ -136,6 +137,7 @@ pub use shops::{
 pub use sound::{SoundFiles, SoundRecord, SoundTrackKind, SoundTrackRecord};
 pub use sound_test::{SOUND_TEST_FILE, SoundTestFile, SoundTestRepeatOverride, SoundTestTrack};
 pub use sprites::{Sequence, SequenceFrame, Sheet, SheetFile, SheetPalette, VehiclePaletteVariant};
+pub use title::{PressStartCycle, TITLE_PALETTE_CYCLE_FILE, TitlePaletteCycle};
 pub use travel::{
     DungeonDestination, PlaceEntry, TownDestination, TravelData, TravelFile, TravelMessages,
     WorldMapAsset,

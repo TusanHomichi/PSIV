@@ -120,6 +120,12 @@ fn rol(word: u16, count: u32) -> u16 {
     word.rotate_left(count)
 }
 
+struct PressStartCycle {
+    main_frame_offset: u32,
+    step_frames: u32,
+    cram_words: Vec<u16>,
+}
+
 /// `_TitleBoot`: the buffer when the game next waits after each VInt.
 struct Boot<'a> {
     rom: &'a [u8],
@@ -134,6 +140,7 @@ struct Boot<'a> {
     routine_mfc: u32,
     lag: &'a [(&'a str, &'a [(u32, u32)])],
     start_held: &'a [(u32, u32)],
+    press_start: Option<PressStartCycle>,
     #[cfg(test)]
     entries: std::collections::BTreeMap<&'static str, u32>,
 }
@@ -153,6 +160,7 @@ impl<'a> Boot<'a> {
             routine_mfc: 0,
             lag: &LAG,
             start_held: &START_HELD,
+            press_start: None,
             #[cfg(test)]
             entries: std::collections::BTreeMap::new(),
         }
@@ -536,6 +544,16 @@ impl<'a> Boot<'a> {
         let phase = u32::from(imm(rom, 0x42CD6, 0x0240, "andi.w #$7C, d0")?);
         expect(rom, 0x42CDA, 0xE248, "lsr.w #1, d0")?;
         let at = usize::from(imm(rom, 0x42CE0, 0x3352, "move.w (a2), $4A(a1)")? / 2);
+        let step_frames = every + 1;
+        let word_count = ((phase / step_frames) + 1) as usize;
+        let cram_words = (0..word_count)
+            .map(|i| w(rom, table + i * 2))
+            .collect::<Result<Vec<u16>, _>>()?;
+        self.press_start = Some(PressStartCycle {
+            main_frame_offset: self.frame - self.mfc,
+            step_frames,
+            cram_words,
+        });
         loop {
             if self.mfc & every == 0 {
                 self.pal[at] = w(rom, table + ((self.mfc & phase) >> 1) as usize)?;
@@ -620,6 +638,9 @@ pub fn derive(rom: &[u8]) -> Result<(Json, Vec<FrameWords>), PackError> {
         words.push((frame, palette));
         previous = Some(palette);
     }
+    let press_start = boot.press_start.as_ref().ok_or_else(|| {
+        PackError("title boot never reached TitleRoutine_PressStartButton".into())
+    })?;
     Ok((
         Json::object()
             .with("format_version", 1u8)
@@ -627,6 +648,13 @@ pub fn derive(rom: &[u8]) -> Result<(Json, Vec<FrameWords>), PackError> {
             .with("line_count", 4u8)
             .with("colors_per_line", 16u8)
             .with("note", NOTE)
+            .with(
+                "press_start",
+                Json::object()
+                    .with("main_frame_offset", press_start.main_frame_offset)
+                    .with("step_frames", press_start.step_frames)
+                    .with("cram_words", press_start.cram_words.clone()),
+            )
             .with("frames", frames),
         words,
     ))

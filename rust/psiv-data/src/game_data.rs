@@ -66,6 +66,8 @@ pub struct GameData {
     battle_backgrounds: Option<crate::BattleBackgrounds>,
     /// Post-clear Title Sound Test tracks (`title/sound_test.json`).
     sound_test: Option<crate::SoundTestFile>,
+    /// Title CRAM replay manifest and Press Start cycle (`title/palette_cycle.json`).
+    title_palette_cycle: Option<crate::TitlePaletteCycle>,
 }
 
 impl GameData {
@@ -110,6 +112,7 @@ impl GameData {
             ending_credits: None,
             battle_backgrounds: None,
             sound_test: None,
+            title_palette_cycle: None,
         })
     }
 
@@ -118,6 +121,13 @@ impl GameData {
     #[must_use]
     pub fn sound_test(&self) -> Option<&crate::SoundTestFile> {
         self.sound_test.as_ref()
+    }
+
+    /// Validated `title/palette_cycle.json` data; absent only in synthetic
+    /// packs built from parts or without title art.
+    #[must_use]
+    pub fn title_palette_cycle(&self) -> Option<&crate::TitlePaletteCycle> {
+        self.title_palette_cycle.as_ref()
     }
 
     /// The palette words scenes read from the ROM and the panel palette

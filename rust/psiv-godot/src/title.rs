@@ -15,7 +15,7 @@ use std::path::Path;
 use godot::classes::{ColorRect, Image, ImageTexture, Sprite2D};
 use godot::obj::BaseMut;
 use godot::prelude::*;
-use psiv_data::{DialogueSet, Role};
+use psiv_data::{DialogueSet, PressStartCycle, Role, TITLE_PALETTE_CYCLE_FILE, TitlePaletteCycle};
 use psiv_runtime::{TitlePhase, TitleView, TitleWindow};
 
 use super::Field;
@@ -32,17 +32,6 @@ const CELL: f32 = 8.0;
 /// the transfer (oracle tape 25). Presentation only — the phase's own length is
 /// the runtime's.
 const TITLE_ART_APPEAR_TICKS: u32 = 248;
-
-/// `Main_Frame_Count` is 93 frames behind the tape frame number when the
-/// title routine starts in the Grand Cross build. The oracle receipts at
-/// frames 500/550/600 therefore sample counts 407/457/507. The prompt's
-/// palette table is indexed from that counter, not from the title phase.
-const TITLE_MAIN_FRAME_OFFSET: u32 = 93;
-const PRESS_START_PALETTE: [u16; 32] = [
-    0x04EE, 0x04EE, 0x04EE, 0x04EE, 0x04EE, 0x04EE, 0x04EE, 0x04EE, 0x04CE, 0x04AE, 0x048E, 0x046E,
-    0x044E, 0x042E, 0x040E, 0x020C, 0x000A, 0x000A, 0x000A, 0x000A, 0x000A, 0x000A, 0x000A, 0x000A,
-    0x020C, 0x040E, 0x042E, 0x044E, 0x046E, 0x048E, 0x04AE, 0x04CE,
-];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MenuKind {
@@ -85,11 +74,6 @@ struct Visual {
     press_cycle: Vec<Gd<ImageTexture>>,
 }
 
-#[derive(serde::Deserialize)]
-struct TitleReplayManifest {
-    frames: BTreeMap<String, serde_json::Value>,
-}
-
 /// Nodes for the front door, over the field's own.
 ///
 /// The nodes remain children of `Field` so the Godot scene stays untouched;
@@ -100,17 +84,26 @@ struct TitleReplayManifest {
 pub(crate) struct TitleScreen {
     visuals: Vec<Visual>,
     replay_frames: Vec<u32>,
+    press_start: PressStartCycle,
 }
 
 impl TitleScreen {
     pub(crate) fn build(
         assets: &PackAssets,
         dialogue: &DialogueSet,
+        palette_cycle: Option<&TitlePaletteCycle>,
         mut parent: BaseMut<'_, Field>,
     ) -> Option<TitleScreen> {
+        let Some(cycle) = palette_cycle else {
+            godot_error!(
+                "title: CRAM replay manifest missing: {TITLE_PALETTE_CYCLE_FILE}; rebuild the pack"
+            );
+            return None;
+        };
         let mut screen = TitleScreen {
             visuals: Vec::new(),
-            replay_frames: load_replay_frames(assets),
+            replay_frames: cycle.replay_frames.clone(),
+            press_start: cycle.press_start.clone(),
         };
 
         screen.add_black(&mut parent);
@@ -219,7 +212,7 @@ impl TitleScreen {
             None
         })?;
         let press_cycle = if matches!(surface, Surface::PressStart) {
-            press_start_cycle(&image)?
+            press_start_cycle(&image, &self.press_start.cram_words)?
         } else {
             Vec::new()
         };
@@ -615,9 +608,8 @@ impl TitleScreen {
                     }
                     if visible
                         && matches!(visual.surface, Surface::PressStart)
-                        && let Some(texture) = visual
-                            .press_cycle
-                            .get(press_start_palette_index(view.elapsed))
+                        && let Some(index) = self.press_start.index(view.elapsed)
+                        && let Some(texture) = visual.press_cycle.get(index)
                     {
                         node.set_texture(texture);
                     }
@@ -679,10 +671,10 @@ fn menu_kind(view: &TitleView) -> Option<MenuKind> {
     }
 }
 
-fn press_start_cycle(image: &Gd<Image>) -> Option<Vec<Gd<ImageTexture>>> {
+fn press_start_cycle(image: &Gd<Image>, cram_words: &[u16]) -> Option<Vec<Gd<ImageTexture>>> {
     const BASE_PROMPT: (u8, u8, u8) = (238, 238, 65);
-    let mut textures = Vec::with_capacity(PRESS_START_PALETTE.len());
-    for word in PRESS_START_PALETTE {
+    let mut textures = Vec::with_capacity(cram_words.len());
+    for &word in cram_words {
         let mut frame = image.duplicate_resource();
         let color = title_cram_color(word);
         for y in 0..frame.get_height() {
@@ -696,14 +688,6 @@ fn press_start_cycle(image: &Gd<Image>) -> Option<Vec<Gd<ImageTexture>>> {
         textures.push(ImageTexture::create_from_image(&frame)?);
     }
     Some(textures)
-}
-
-/// Mirrors `DoPressStartButtonCyclingPal`: update only on every fourth main
-/// frame, then select a word through the `$7C`/`>>1` byte offset. The table is
-/// word-aligned, so its word index is the equivalent `>>2` expression.
-fn press_start_palette_index(title_frame: u32) -> usize {
-    let main_frame = title_frame.saturating_sub(TITLE_MAIN_FRAME_OFFSET);
-    ((main_frame & 0x7C) >> 2) as usize
 }
 
 fn title_cram_color(word: u16) -> Color {
@@ -744,25 +728,6 @@ fn screen_cell(x: i32, y: i32) -> Vector2 {
     )
 }
 
-fn load_replay_frames(assets: &PackAssets) -> Vec<u32> {
-    let rel = "title/palette_cycle.json";
-    let Ok(raw) = assets.read_text(rel) else {
-        godot_warn!("title: CRAM replay manifest missing: {rel}");
-        return Vec::new();
-    };
-    let Ok(manifest) = serde_json::from_str::<TitleReplayManifest>(&raw) else {
-        godot_error!("title: CRAM replay manifest is invalid: {rel}");
-        return Vec::new();
-    };
-    let mut frames: Vec<u32> = manifest
-        .frames
-        .keys()
-        .filter_map(|frame| frame.parse().ok())
-        .collect();
-    frames.sort_unstable();
-    frames
-}
-
 /// `PSIV_DEBUG_TITLE_SHOT=1` with `PSIV_DEBUG_SHOT`: the deterministic title
 /// capture at its pinned clone tick. The phases it lands on are the runtime's
 /// (`TitleView::phase`); the log line carries the same two counters as before
@@ -795,12 +760,28 @@ pub(crate) fn title_debug_shot(field: &Field, anim_tick: u64, title_ticks: u32) 
 
 #[cfg(test)]
 mod tests {
-    use super::press_start_palette_index;
+    use super::{PressStartCycle, title_cram_color};
 
     #[test]
-    fn press_start_cycle_uses_retail_main_frame_phase() {
-        assert_eq!(press_start_palette_index(500), 5);
-        assert_eq!(press_start_palette_index(550), 18);
-        assert_eq!(press_start_palette_index(600), 30);
+    fn press_start_cycle_uses_manifest_phase_and_table_length() {
+        let retail = PressStartCycle {
+            main_frame_offset: 93,
+            step_frames: 4,
+            cram_words: vec![0; 32],
+        };
+        assert_eq!(retail.index(500), Some(5));
+        assert_eq!(retail.index(550), Some(18));
+        assert_eq!(retail.index(600), Some(30));
+
+        let color = title_cram_color(0x0EEE);
+        assert_eq!(
+            (color.r8(), color.g8(), color.b8(), color.a8()),
+            (255, 255, 255, 255)
+        );
+        let dim = title_cram_color(0x04CE);
+        assert_eq!(
+            (dim.r8(), dim.g8(), dim.b8(), dim.a8()),
+            (255, 219, 73, 255)
+        );
     }
 }
