@@ -561,6 +561,7 @@ impl Session {
                 ..Frame::default()
             };
         }
+        self.accept_blocked = true;
         let events = self.runtime.return_to_field();
         let (events, routed) = self.route(events);
         Frame {
