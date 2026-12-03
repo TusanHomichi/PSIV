@@ -1,6 +1,5 @@
 """Numeric title layout and runtime-pack front-door contracts."""
 
-import re
 import unittest
 from pathlib import Path
 
@@ -63,14 +62,6 @@ TAPE = REPO / "oracle" / "tapes" / "25_title_boot.tape"
 # Oracle evidence only: tape 25's captured Palette_Table_Buffer words. It is an
 # ignored local capture, so the comparison skips on a clone without it.
 CAPTURE = REPO / "oracle" / "layouts" / "title" / "palette_cycle.json"
-
-
-def _title_rs_main_frame_offset():
-    source = (REPO / "rust" / "psiv-godot" / "src" / "title.rs").read_text(encoding="utf-8")
-    match = re.search(r"const TITLE_MAIN_FRAME_OFFSET: u32 = (\d+);", source)
-    if match is None:
-        raise AssertionError("title.rs no longer declares TITLE_MAIN_FRAME_OFFSET")
-    return int(match.group(1))
 
 
 def _tape_start_frames(path):
