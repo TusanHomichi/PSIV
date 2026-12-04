@@ -46,11 +46,13 @@
 //! pair — are `docs/battle/ENEMY_EFFECT_ABILITIES.md` and
 //! `docs/battle/ENEMY_EFFECT_ABILITIES.md` section 10.
 
+use super::fighters::ENEMY_SLOTS;
+use super::rng::REROLL_BOUND;
 use super::stats::status;
 use super::technique::{TechniqueStat, stat};
 use super::{
-    BattleData, BattleEvent, EnemySkill, Fighter, FighterId, Rolls, Roster, Side, Stats, Verdict,
-    calculate_chances,
+    BattleData, BattleEvent, EnemySkill, Fighter, FighterId, Rolls, Roster, STAT_INDEX_MASK, Side,
+    Stats, Verdict, calculate_chances,
 };
 
 #[cfg(test)]
@@ -357,7 +359,7 @@ pub(super) fn resolve_effect_skill(
         }
     };
     // `$7F`: `Effect_SetupSkillParams` masks the selector before the stat table.
-    let power = stat(&caster.stats, skill.power_stat & 0x7F);
+    let power = stat(&caster.stats, skill.power_stat & STAT_INDEX_MASK);
     let sealed = route.sealable && caster.stats.status & status::TECH_SEALED != 0;
     events.push(BattleEvent::EnemySkillUsed {
         actor,
@@ -373,15 +375,17 @@ pub(super) fn resolve_effect_skill(
         // `loc_25100`: `rand & 3` until it names an enemy fighter whose
         // object word is set - a fallen enemy's is cleared at the end of its
         // death object (`loc_2D960`, `ps4.asm:59631`).
-        let occupied: Vec<bool> = (6..=9u8)
-            .map(|slot| {
-                FighterId::new(slot)
-                    .and_then(|id| roster.get(id))
-                    .is_some_and(Fighter::is_alive)
-            })
-            .collect();
-        if occupied.iter().any(|o| *o) {
-            while !occupied[usize::from(rolls.next_roll() & 3)] {}
+        let occupied: [bool; ENEMY_SLOTS] = std::array::from_fn(|index| {
+            FighterId::new(6 + index as u8)
+                .and_then(|id| roster.get(id))
+                .is_some_and(Fighter::is_alive)
+        });
+        if occupied.contains(&true) {
+            for _ in 0..REROLL_BOUND {
+                if occupied[usize::from(rolls.next_roll() & 3)] {
+                    break;
+                }
+            }
         }
     }
     for target in visited(route.range, actor, intended) {
@@ -455,7 +459,10 @@ fn landed(skill: &EnemySkill, power: u16, stats: &Stats, rolls: &mut impl Rolls)
     }
     calculate_chances(
         power as i16,
-        stat(stats, skill.resistance & 0x7F) as i16,
+        // `Effect_SetupSkillParams` masks the power selector but not this
+        // one (`move.b $4(a0,d0.w), d2 / add.w d2, d2`, `ps4.asm:9604-9606`),
+        // as `enemy_damage` reads it.
+        stat(stats, skill.resistance) as i16,
         i16::from(stats.element_factor(skill.element).unwrap_or(0)),
         i16::from(skill.power),
         i16::from(skill.effect),
@@ -481,10 +488,8 @@ fn apply(
     };
     match handler {
         Handler::Death => {
-            // `btst #StatusDead` ends the handler before the roll.
-            if stats.status & status::DEAD != 0 {
-                return;
-            }
+            // The handler's own `btst #StatusDead` guard never fires here:
+            // `Ability_ProcessRange` already skipped an out fighter above.
             if landed(skill, power, stats, rolls) {
                 fighter.mark_defeated();
                 events.push(BattleEvent::Died { fighter: target });
@@ -639,13 +644,7 @@ fn apply(
             // `bsr.s Battle_ProcessEffect`, answer unread.
             landed(skill, power, stats, rolls);
             stats.element_props = stats.element_shadow;
-            stats.strength.battle = stats.strength.modified;
-            stats.mental.battle = stats.mental.modified;
-            stats.agility.battle = stats.agility.modified;
-            stats.dexterity.battle = stats.dexterity.modified;
-            stats.attack.battle = stats.attack.derived;
-            stats.defence.battle = stats.defence.derived;
-            stats.mental_defence.battle = stats.mental_defence.derived;
+            stats.refresh_battle_stats();
             events.push(BattleEvent::StatsRestored { actor, target });
         }
         Handler::Paralyze => {

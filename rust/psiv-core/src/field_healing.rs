@@ -3,19 +3,21 @@
 use crate::battle::Rolls;
 
 /// Compute one field healing amount. Sixteen accepted values in 0..7 are
-/// accumulated; the previous value starts at zero and equal rolls retry.
+/// accumulated; the previous value starts at zero and equal rolls retry, up to
+/// `REROLL_BOUND` draws per value (see `battle::rng`).
 /// Power and integer operation order follow the field routine.
 #[must_use]
 pub fn field_healing(mental: u8, power: u16, rolls: &mut impl Rolls) -> u16 {
     let mut previous = 0;
     let mut sum = 0u16;
     for _ in 0..16 {
-        let value = loop {
-            let value = rolls.next_roll() & 7;
+        let mut value = rolls.next_roll() & 7;
+        for _ in 1..crate::battle::REROLL_BOUND {
             if value != previous {
-                break value;
+                break;
             }
-        };
+            value = rolls.next_roll() & 7;
+        }
         previous = value;
         sum += value;
     }
@@ -45,5 +47,14 @@ mod tests {
         assert_eq!(field_healing(25, 24, &mut low), 39);
         assert_eq!(field_healing(25, 24, &mut high), 57);
         assert_eq!((low.drawn(), high.drawn()), (16, 16));
+    }
+
+    #[test]
+    fn a_generator_stuck_on_the_previous_value_settles_after_the_bound() {
+        // Retail's loop has no bound; the port settles after `REROLL_BOUND`
+        // draws so a degenerate generator cannot hang camp healing.
+        let mut rolls = SliceRolls::new(&[0]);
+        assert_eq!(field_healing(24, 24, &mut rolls), 37);
+        assert_eq!(rolls.drawn(), 16 * crate::battle::REROLL_BOUND);
     }
 }

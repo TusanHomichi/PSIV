@@ -147,6 +147,7 @@ pub use rewards::{
     ITEM_DROP_ROLL_MASK, MAX_LEVEL, POOL_CAP, Pools, Split, level_up, level_up_absent,
     roll_item_drop, split_rewards,
 };
+pub(crate) use rng::REROLL_BOUND;
 pub use rng::{HV_SURROGATE, Lcg41, RESEED, Rng2, Rolls, RoundRng, SliceRolls};
 pub use skill::{Skill, SkillRejection, skill_targets};
 pub use stats::{

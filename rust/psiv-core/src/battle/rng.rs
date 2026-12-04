@@ -14,6 +14,16 @@
 //! to substitute is an open design question; this module refuses to answer it
 //! and lets the caller supply the source.
 
+/// How many draws a "roll until it differs" loop may spend before it settles
+/// for its last draw.
+///
+/// The cartridge's own loops (`choose_ability`'s index reroll, `loc_25100`'s
+/// random-enemy pick, `CalcHealingValue`'s repeat rejection) have no bound and
+/// end only because the masked values vary. The port bounds them so a
+/// degenerate generator cannot hang a turn; with any generator whose low bits
+/// vary the bound is never reached.
+pub(crate) const REROLL_BOUND: usize = 64;
+
 /// A source of raw 16-bit rolls.
 ///
 /// Implementations return the whole word. Masking belongs to the formula.
