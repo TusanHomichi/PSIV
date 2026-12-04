@@ -233,6 +233,20 @@ const OFFER: usize = GONE_LINE + 5;
 const FAREWELL: usize = OFFER + 8;
 const LINGER: usize = FAREWELL + 1;
 
+/// Every leg [`GuildOp::Dispatch`] can start, for the scene reachability test.
+#[cfg(test)]
+pub(crate) const DISPATCH_TARGETS: [usize; 5] = [IN_PROGRESS, RETIRED, REWARD, NO_JOBS, BOARD];
+/// Every leg [`GuildOp::BranchChoice`] can start, Cancel's included.
+#[cfg(test)]
+pub(crate) const CHOICE_TARGETS: [usize; 6] = [
+    DONE_LINE,
+    NOT_YET_LINE,
+    FIRST_GONE_LINE,
+    GONE_LINE,
+    OFFER,
+    FAREWELL,
+];
+
 /// [`GuildOp::Dispatch`]'s target, and the row the leg reads.
 pub(crate) fn dispatch_target(jobs: &GuildJobs, is_set: impl Fn(u8) -> bool) -> (usize, usize) {
     match dispatch(jobs, is_set) {
