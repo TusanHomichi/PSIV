@@ -142,10 +142,14 @@ impl DestinationScreen {
         self.arrival = arrival.map(str::to_owned);
         match view {
             Some(view) => {
-                self.view = Some(view.clone());
-                self.rebuild_picture();
+                if self.view.as_ref() != Some(view) {
+                    self.view = Some(view.clone());
+                }
+                // The node draws only the picture.
+                if self.rebuild_picture() {
+                    self.base_mut().queue_redraw();
+                }
                 self.base_mut().set_visible(true);
-                self.base_mut().queue_redraw();
             }
             None => {
                 if self.view.take().is_some() {
@@ -156,7 +160,6 @@ impl DestinationScreen {
                 }
                 if self.arrival.is_some() {
                     self.base_mut().set_visible(true);
-                    self.base_mut().queue_redraw();
                 } else {
                     self.base_mut().set_visible(false);
                 }
@@ -165,21 +168,21 @@ impl DestinationScreen {
     }
 
     /// The planetary map for the view's cover set and palette state, built
-    /// only when either changes.
-    fn rebuild_picture(&mut self) {
+    /// only when either changes. True when the picture changed.
+    fn rebuild_picture(&mut self) -> bool {
         let (Some(view), Some(menu)) = (self.view.as_ref(), self.menu.as_ref()) else {
-            return;
+            return false;
         };
         let key = (view.covers(), view.palette(), self.fading_palette);
         if self.picture_key == Some(key) {
-            return;
+            return false;
         }
         let Some(pixels) = key.2.map_or_else(
             || menu.render(key.0, key.1),
             |words| menu.render_cram(key.0, &words),
         ) else {
             godot_error!("destination menu: no background for cover set {}", key.0);
-            return;
+            return false;
         };
         let bytes = PackedByteArray::from(pixels);
         let image = Image::create_from_data(
@@ -191,6 +194,7 @@ impl DestinationScreen {
         );
         self.picture = image.and_then(|image| ImageTexture::create_from_image(&image));
         self.picture_key = Some(key);
+        true
     }
 
     /// The windows, text and cursor boxes, in the order the cartridge wrote

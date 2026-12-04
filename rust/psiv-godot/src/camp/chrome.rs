@@ -26,6 +26,16 @@ pub(crate) struct Quad {
     pub(crate) src: Rect2,
 }
 
+impl Quad {
+    /// Whether `other` draws the same region of the same texture to the
+    /// same place.
+    pub(crate) fn same(&self, other: &Quad) -> bool {
+        self.texture.instance_id_unchecked() == other.texture.instance_id_unchecked()
+            && self.dest == other.dest
+            && self.src == other.src
+    }
+}
+
 pub(crate) struct CampChrome {
     tiles: BTreeMap<&'static str, Gd<ImageTexture>>,
     window_words: BTreeMap<(u16, bool, bool), Gd<ImageTexture>>,

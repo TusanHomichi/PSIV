@@ -115,9 +115,12 @@ impl ShopWindow {
                         .and_then(|png| self.load_portrait(png));
                     self.portrait_for = Some(view.counter.id);
                 }
-                self.view = Some(view.clone());
                 self.base_mut().set_visible(true);
-                self.base_mut().queue_redraw();
+                // The portrait follows the counter, which is in the view.
+                if self.view.as_ref() != Some(view) {
+                    self.view = Some(view.clone());
+                    self.base_mut().queue_redraw();
+                }
             }
             None => {
                 if self.view.take().is_some() {

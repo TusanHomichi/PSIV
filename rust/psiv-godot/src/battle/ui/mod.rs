@@ -341,8 +341,13 @@ impl BattleScreen {
             }
         }
         self.draw_fusion(&view.fusion);
+        // The plane is drawn from the view alone (`draw::compose`); `begin`
+        // redraws for a new stage.
+        let changed = self.view.as_ref() != Some(&view);
         self.view = Some(view);
-        self.base_mut().queue_redraw();
+        if changed {
+            self.base_mut().queue_redraw();
+        }
     }
 
     /// The first enemy's overlay clocks, for the capture log: the oracle's

@@ -214,8 +214,8 @@ impl INode2D for DialogueWindow {
         if self.snapshot.is_none() {
             return;
         }
+        // Placing moves the node; what it draws changes only with the view.
         self.place();
-        self.base_mut().queue_redraw();
     }
 
     fn draw(&mut self) {
@@ -243,7 +243,10 @@ impl DialogueWindow {
         self.pack_assets = assets.clone();
         self.choice_view = choice::ChoiceView::build(assets, set);
         match WindowView::build(assets, set) {
-            Some(view) => self.view = Some(view),
+            Some(view) => {
+                self.view = Some(view);
+                self.base_mut().queue_redraw();
+            }
             None => {
                 godot_error!(
                     "dialogue: window or font art failed to load from {}",
@@ -259,9 +262,12 @@ impl DialogueWindow {
             self.cache_portrait(portrait);
         }
         let visible = snapshot.is_some();
+        let changed = self.snapshot != snapshot;
         self.snapshot = snapshot;
         self.base_mut().set_visible(visible);
-        self.base_mut().queue_redraw();
+        if changed {
+            self.base_mut().queue_redraw();
+        }
     }
 
     /// Whether a window is on screen. The shell gates input on the runtime's

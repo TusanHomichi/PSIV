@@ -46,8 +46,18 @@ impl WindowLayer {
         layer
     }
 
-    /// Draws `quads` from the next frame on.
+    /// Draws `quads` from the next frame on; the same quads again draw
+    /// nothing new.
     pub(crate) fn show(&mut self, quads: Vec<Quad>) {
+        let same = self.quads.len() == quads.len()
+            && self
+                .quads
+                .iter()
+                .zip(&quads)
+                .all(|(shown, next)| shown.same(next));
+        if same {
+            return;
+        }
         self.quads = quads;
         self.base_mut().queue_redraw();
     }
