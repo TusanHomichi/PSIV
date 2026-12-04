@@ -490,6 +490,9 @@ mod tests {
     use crate::DataError;
     use crate::mods::PackOverlay;
     use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static NEXT_ABSENT_ID: AtomicUsize = AtomicUsize::new(0);
 
     /// An overlay whose base pack does not exist, holding only `files`.
     fn overlay(files: &[(&str, &str)]) -> PackOverlay {
@@ -501,7 +504,11 @@ mod tests {
     }
 
     fn absent_pack() -> PathBuf {
-        std::env::temp_dir().join("psiv-data-sound-tests-absent-pack")
+        std::env::temp_dir().join(format!(
+            "psiv-data-sound-tests-absent-pack-{}-{}",
+            std::process::id(),
+            NEXT_ABSENT_ID.fetch_add(1, Ordering::Relaxed),
+        ))
     }
 
     #[test]
