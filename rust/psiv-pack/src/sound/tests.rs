@@ -17,6 +17,46 @@ fn notes_take_a_delay_only_below_0x80() {
 }
 
 #[test]
+fn a_bare_delay_falls_through_to_the_next_token() {
+    // `ProcessFMTrack` (`loc_D01FA` -> `loc_D0210`), `ProcessDACTrack` and
+    // `ProcessPSGTrack` send a token below 0x80 to `TickMultiplier` and store
+    // the pointer past it: the next byte is the next token.
+    for (track, states, fm, ends) in [
+        // delay, note+delay, end
+        (&[0x05, 0x81, 0x10, 0xF2][..], 3, &[][..], true),
+        // note+delay, delay, instrument, end (music:81:fm:0's `9C 03 03 EE`)
+        (&[0x81, 0x10, 0x03, 0xEF, 0x02, 0xF2], 4, &[2], true),
+        // note, hold, delay, rest+delay, end (music:82:fm:1's `C9 E7 24 80 0C`)
+        (&[0xC9, 0xE7, 0x24, 0x80, 0x0C, 0xF2], 5, &[], true),
+        // note+delay, two delays, end
+        (&[0x81, 0x10, 0x20, 0x30, 0xF2], 4, &[], true),
+        // a delay inside a GOSUB body before its RETURN
+        (&[0xF8, 0x00, 0x02, 0xF2, 0x18, 0xF9], 4, &[], true),
+        // a delay before a loop back to the start
+        (&[0x81, 0x10, 0x0C, 0xF6, 0xFF, 0xFB], 3, &[], false),
+    ] {
+        let decoded = walk(track).unwrap();
+        assert_eq!(decoded.states, states, "{track:02X?}");
+        assert_eq!(decoded.covered.len(), track.len(), "{track:02X?}");
+        assert_eq!(
+            decoded.fm_instruments.iter().copied().collect::<Vec<u8>>(),
+            fm,
+            "{track:02X?}"
+        );
+        assert_eq!(decoded.has_track_end, ends, "{track:02X?}");
+    }
+}
+
+#[test]
+fn a_bare_delay_cannot_be_the_last_byte_of_a_track() {
+    // The driver would read the next token past the track.
+    assert_eq!(
+        walk(&[0x81, 0x10, 0x05]).err().map(|e| e.0).as_deref(),
+        Some("t: 0x05 at 0x000002 targets outside track at 0x000003")
+    );
+}
+
+#[test]
 fn a_loop_walks_both_ways_and_a_call_returns() {
     let track = [
         0xF7, 0x00, 0x02, 0xFF, 0xFC, // 0: loop to 4-4 = 0, or on to 5

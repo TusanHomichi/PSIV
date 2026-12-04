@@ -217,7 +217,12 @@ def _decode_track(
         opcode = rom[pos]
         successors: list[tuple[int, tuple[int, ...]]] = []
         if opcode < 0x80:
+            # A delay token on its own: ProcessFMTrack (loc_D01FA -> loc_D0210),
+            # ProcessDACTrack (loc_D010E -> loc_D0124) and ProcessPSGTrack
+            # (loc_D0E38 -> loc_D0E4C) pass it to TickMultiplier and store the
+            # pointer past it, so the next byte is the next token.
             size = 1
+            successors.append((pos + size, call_stack))
         elif opcode < 0xE0:
             # A note/rest is followed by a delay only when the next byte has
             # bit 7 clear.  A high byte is the next token; the 68k driver backs

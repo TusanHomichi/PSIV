@@ -35,7 +35,47 @@ class TruncatedCommands(unittest.TestCase):
                     track = bytes([opcode]) + b"\x00" * (length - 2)
                     with self.assertRaisesRegex(SoundError, "truncates"):
                         _decode_track(track + tail, 0, len(track), "t")
-DOC = Path(__file__).resolve().parents[1] / "docs" / "sound" / "SOUND_EXTRACTION.md"
+
+
+class BareDelays(unittest.TestCase):
+    """A token below 0x80 is a delay on its own: ProcessFMTrack
+    (loc_D01FA -> loc_D0210), ProcessDACTrack and ProcessPSGTrack pass it to
+    TickMultiplier and store the pointer past it, so the next byte is the next
+    token. psiv-pack's sound tests hold the Rust walker to the same cases."""
+
+    def test_a_bare_delay_falls_through_to_the_next_token(self):
+        from psiv_tools.sound import _decode_track
+        cases = (
+            # delay, note+delay, end
+            (bytes([0x05, 0x81, 0x10, 0xF2]), 3, set(), True),
+            # note+delay, delay, instrument, end (music:81:fm:0's 9C 03 03 EE)
+            (bytes([0x81, 0x10, 0x03, 0xEF, 0x02, 0xF2]), 4, {2}, True),
+            # note, hold, delay, rest+delay, end (music:82:fm:1's C9 E7 24 80 0C)
+            (bytes([0xC9, 0xE7, 0x24, 0x80, 0x0C, 0xF2]), 5, set(), True),
+            # note+delay, two delays, end
+            (bytes([0x81, 0x10, 0x20, 0x30, 0xF2]), 4, set(), True),
+            # a delay inside a GOSUB body before its RETURN
+            (bytes([0xF8, 0x00, 0x02, 0xF2, 0x18, 0xF9]), 4, set(), True),
+            # a delay before a loop back to the start
+            (bytes([0x81, 0x10, 0x0C, 0xF6, 0xFF, 0xFB]), 3, set(), False),
+        )
+        for track, states, fm, ends in cases:
+            with self.subTest(track=track.hex()):
+                decoded = _decode_track(track, 0, len(track), "t")
+                self.assertEqual(decoded.states, states)
+                self.assertEqual(len(decoded.covered), len(track))
+                self.assertEqual(decoded.fm_instruments, fm)
+                self.assertEqual(decoded.has_track_end, ends)
+
+    def test_a_bare_delay_cannot_be_the_last_byte_of_a_track(self):
+        from psiv_tools.sound import _decode_track
+        with self.assertRaisesRegex(
+            SoundError, "^t: 0x05 at 0x000002 targets outside track at 0x000003$"
+        ):
+            _decode_track(bytes([0x81, 0x10, 0x05]), 0, 3, "t")
+
+
+DOC =Path(__file__).resolve().parents[1] / "docs" / "sound" / "SOUND_EXTRACTION.md"
 
 
 @unittest.skipUnless(ROM.exists(), f"ROM fixture not present at {ROM}")
