@@ -157,12 +157,12 @@ fn list(value: &Json, key: &str) -> Vec<Json> {
     }
 }
 
-fn operands(segment: &Json) -> Vec<i128> {
+fn operands(segment: &Json) -> Result<Vec<i128>, PackError> {
     list(segment, "operands")
         .iter()
         .map(|o| match o {
-            Json::Int(n) => *n,
-            _ => 0,
+            Json::Int(n) => Ok(*n),
+            other => refuse(format!("control operand {other:?} is not a byte")),
         })
         .collect()
 }
@@ -173,8 +173,12 @@ fn operands(segment: &Json) -> Vec<i128> {
 
 /// `control_segment`: a decoded control record as a typed renderer segment.
 fn control_segment(segment: &Json) -> Result<Json, PackError> {
-    let code_text = string(segment, "ctrl").unwrap_or_default();
-    let code = u8::from_str_radix(code_text.trim_start_matches("0x"), 16).unwrap_or(0);
+    let code_text =
+        string(segment, "ctrl").ok_or_else(|| PackError("a control segment has no code".into()))?;
+    let code = code_text
+        .strip_prefix("0x")
+        .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+        .ok_or_else(|| PackError(format!("control code {code_text:?} is not a 0x byte")))?;
     if code == 0xFB {
         return refuse(
             "control code $FB occurs in the script, but the retail jump table sends $FB to \
@@ -187,9 +191,22 @@ fn control_segment(segment: &Json) -> Result<Json, PackError> {
     let name = CONTROLS
         .iter()
         .find(|(c, _, _)| *c == code)
-        .map_or("", |(_, name, _)| name);
-    let ops = operands(segment);
-    let op = |i: usize| Json::Int(ops.get(i).copied().unwrap_or(0));
+        .map(|(_, name, _)| *name)
+        .ok_or_else(|| PackError(format!("control code {code_text} has no retail handler")))?;
+    let ops = operands(segment)?;
+    let op = |i: usize| {
+        ops.get(i)
+            .copied()
+            .ok_or_else(|| PackError(format!("control code {code_text} has no operand {i}")))
+    };
+    // A big-endian word from the first two operands.
+    let word = || Ok::<_, PackError>((op(0)? << 8) | op(1)?);
+    let present = |key: &str| {
+        segment
+            .get(key)
+            .cloned()
+            .ok_or_else(|| PackError(format!("control code {code_text} has no {key}")))
+    };
     let mut out = Json::object()
         .with("ctrl", name)
         .with("code", code_text)
@@ -199,29 +216,20 @@ fn control_segment(segment: &Json) -> Result<Json, PackError> {
         );
     match code {
         0xF2 => {
-            let action = string(segment, "action").unwrap_or_default().to_owned();
-            out.insert("action", action.as_str());
-            out.insert(
-                "action_id",
-                segment.get("action_id").cloned().unwrap_or(Json::Null),
-            );
-            match action.as_str() {
-                "load_panel" => out.insert(
-                    "panel",
-                    Json::Int(
-                        (ops.first().copied().unwrap_or(0) << 8) | ops.get(1).copied().unwrap_or(0),
-                    ),
-                ),
-                "load_sound" | "load_sound_2" => out.insert("sound", op(0)),
-                "set_event_flag" => out.insert("flag", op(0)),
+            let action = string(segment, "action")
+                .ok_or_else(|| PackError(format!("control code {code_text} has no action")))?;
+            out.insert("action", action);
+            out.insert("action_id", present("action_id")?);
+            match action {
+                "load_panel" => out.insert("panel", word()?),
+                "load_sound" | "load_sound_2" => out.insert("sound", op(0)?),
+                "set_event_flag" => out.insert("flag", op(0)?),
                 _ => {}
             }
         }
         0xF4 => {
-            out.insert(
-                "id",
-                segment.get("portrait_id").cloned().unwrap_or(Json::Null),
-            );
+            out.insert("id", present("portrait_id")?);
+            // A one-byte $F4 names no position.
             out.insert(
                 "position",
                 segment
@@ -231,16 +239,13 @@ fn control_segment(segment: &Json) -> Result<Json, PackError> {
             );
         }
         0xF5 => {
-            out.insert("yes_entry", op(0));
-            out.insert("no_entry", op(1));
+            out.insert("yes_entry", op(0)?);
+            out.insert("no_entry", op(1)?);
         }
-        0xF6 => out.insert(
-            "id",
-            Json::Int((ops.first().copied().unwrap_or(0) << 8) | ops.get(1).copied().unwrap_or(0)),
-        ),
+        0xF6 => out.insert("id", word()?),
         0xF9 => {
             // `subq.b #1,d7` then `dbf`: a zero operand waits 256 frames.
-            let frames = ops.first().copied().unwrap_or(0);
+            let frames = op(0)?;
             out.insert(
                 "frames",
                 Json::Int(if frames == 0 { 0x100 } else { frames }),
@@ -248,8 +253,8 @@ fn control_segment(segment: &Json) -> Result<Json, PackError> {
         }
         0xFA => {
             out.insert("scope", "event_flag");
-            out.insert("flag", op(0));
-            out.insert("then_entry", op(1));
+            out.insert("flag", op(0)?);
+            out.insert("then_entry", op(1)?);
         }
         _ => {}
     }
@@ -339,10 +344,10 @@ impl Pager<'_> {
 
 /// `paginate`: one entry split into windows exactly as
 /// `RunText_CharacterLoop` does.
-fn paginate(segments: &[Json]) -> Vec<Json> {
+fn paginate(segments: &[Json]) -> Result<Vec<Json>, PackError> {
     let (start, is_event) = split_preamble(segments);
     if is_event {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let mut p = Pager {
         segments,
@@ -368,7 +373,7 @@ fn paginate(segments: &[Json]) -> Vec<Json> {
                 if at_run_end && p.peek() == Some("0xF5") {
                     p.index += 1;
                     p.close("choice");
-                    return p.pages;
+                    return Ok(p.pages);
                 }
                 p.line += 1;
                 if at_run_end && p.peek() == Some("0xFC") {
@@ -379,12 +384,15 @@ fn paginate(segments: &[Json]) -> Vec<Json> {
                 } else if !at_run_end {
                     p.close("full");
                 } else if p.interrupt("full") {
-                    return p.pages;
+                    return Ok(p.pages);
                 }
             }
             continue;
         }
-        match string(segment, "ctrl").unwrap_or_default() {
+        let Some(code) = string(segment, "ctrl") else {
+            return refuse("a segment is neither text nor a control code".into());
+        };
+        match code {
             "0xFC" => {
                 p.column = 0;
                 p.line += 1;
@@ -394,21 +402,21 @@ fn paginate(segments: &[Json]) -> Vec<Json> {
             }
             "0xFD" => {
                 if p.interrupt("wait") {
-                    return p.pages;
+                    return Ok(p.pages);
                 }
             }
             "0xF7" => p.close("close"),
             "0xFE" | "0xFF" => {
                 p.close("end");
-                return p.pages;
+                return Ok(p.pages);
             }
             "0xF5" => {
                 p.close("choice");
-                return p.pages;
+                return Ok(p.pages);
             }
             "0xF0" | "0xF1" | "0xF3" | "0xF8" | "0xFB" => {
                 p.close("end");
-                return p.pages;
+                return Ok(p.pages);
             }
             _ => {}
         }
@@ -418,23 +426,24 @@ fn paginate(segments: &[Json]) -> Vec<Json> {
         p.pages
             .push(Json::object().with("lines", lines).with("end", "end"));
     }
-    p.pages
+    Ok(p.pages)
 }
 
-/// One decoded string as an entry: text, raw bytes, typed segments, pages.
-fn entry(decoded: &Json) -> Result<(Json, Vec<Json>), PackError> {
+/// One decoded string as an entry: `head`'s fields, then its text, raw bytes,
+/// typed segments and pages.
+fn entry(decoded: &Json, head: Json) -> Result<Json, PackError> {
     let raw = list(decoded, "segments");
-    Ok((
-        Json::object()
-            .with("text", decoded.get("text").cloned().unwrap_or(Json::Null))
-            .with(
-                "raw_hex",
-                decoded.get("raw_hex").cloned().unwrap_or(Json::Null),
-            )
-            .with("segments", entry_segments(&raw)?)
-            .with("pages", paginate(&raw)),
-        raw,
-    ))
+    let field = |key: &str| {
+        decoded
+            .get(key)
+            .cloned()
+            .ok_or_else(|| PackError(format!("a decoded string has no {key}")))
+    };
+    Ok(head
+        .with("text", field("text")?)
+        .with("raw_hex", field("raw_hex")?)
+        .with("segments", entry_segments(&raw)?)
+        .with("pages", paginate(&raw)?))
 }
 
 // ---------------------------------------------------------------------------
@@ -460,7 +469,7 @@ fn trees(rom: &[u8], decodes: &Decodes) -> Result<(Vec<Json>, usize, Json), Pack
             split_terminated(block, 0xFF)?.into_iter().enumerate()
         {
             let decoded = decode_string(payload, DIALOGUE, operand_bytes)?;
-            let (mut record, _) = entry(&decoded)?;
+            let mut record = entry(&decoded, Json::object())?;
             record.insert("id", index);
             record.insert("block_offset", format!("0x{block_offset:04X}"));
             entries.push(record);
@@ -518,20 +527,17 @@ fn cannot_get_off(rom: &[u8]) -> Result<Json, PackError> {
         ));
     };
     let decoded = decode_string(&rom[offset..end], WINDOW, 1)?;
-    let (record, _) = entry(&decoded)?;
-    if list(&record, "segments")
-        .iter()
-        .any(|s| s.get("text").is_none())
-    {
-        return refuse(format!("{CANNOT_GET_OFF_LABEL} holds a control code"));
-    }
-    let mut out = Json::object()
+    let head = Json::object()
         .with("id", 0u8)
         .with("label", CANNOT_GET_OFF_LABEL)
         .with("rom_offset", hex6(offset))
         .with("charset", WINDOW);
-    for key in ["text", "raw_hex", "segments", "pages"] {
-        out.insert(key, record.get(key).cloned().unwrap_or(Json::Null));
+    let out = entry(&decoded, head)?;
+    if list(&out, "segments")
+        .iter()
+        .any(|s| s.get("text").is_none())
+    {
+        return refuse(format!("{CANNOT_GET_OFF_LABEL} holds a control code"));
     }
     Ok(out)
 }
@@ -547,8 +553,14 @@ fn system_messages(rom: &[u8]) -> Result<Json, PackError> {
             ));
         };
         let decoded = decode_string(&rom[offset..end], DIALOGUE, 1)?;
-        let (record, _) = entry(&decoded)?;
-        let first_portrait = list(&record, "segments")
+        let head = Json::object()
+            .with("id", index)
+            .with("character_id", index)
+            .with("portrait", index + 1)
+            .with("portrait_symbol", *speaker)
+            .with("rom_offset", hex6(offset));
+        let message = entry(&decoded, head)?;
+        let first_portrait = list(&message, "segments")
             .iter()
             .find(|s| string(s, "ctrl") == Some("portrait"))
             .and_then(|s| s.get("id").cloned());
@@ -558,15 +570,6 @@ fn system_messages(rom: &[u8]) -> Result<Json, PackError> {
                  portrait {}",
                 index + 1
             ));
-        }
-        let mut message = Json::object()
-            .with("id", index)
-            .with("character_id", index)
-            .with("portrait", index + 1)
-            .with("portrait_symbol", *speaker)
-            .with("rom_offset", hex6(offset));
-        for key in ["text", "raw_hex", "segments", "pages"] {
-            message.insert(key, record.get(key).cloned().unwrap_or(Json::Null));
         }
         messages.push(message);
         offset = end + 1;
@@ -871,6 +874,7 @@ mod tests {
 
     fn pages(segments: &[Json]) -> Vec<(Vec<String>, String)> {
         paginate(segments)
+            .unwrap()
             .iter()
             .map(|p| {
                 let v = serde_json::Value::try_from(p).unwrap();
@@ -919,6 +923,23 @@ mod tests {
         let out = serde_json::Value::try_from(&control_segment(&seg).unwrap()).unwrap();
         assert_eq!(out["frames"], 256);
         assert!(control_segment(&code("0xFB")).is_err());
+    }
+
+    #[test]
+    fn a_control_missing_its_code_operand_or_field_is_refused_not_zeroed() {
+        let refused = |segment: Json| control_segment(&segment).unwrap_err().0;
+        assert!(refused(Json::object()).contains("has no code"));
+        assert!(refused(code("F9")).contains("not a 0x byte"));
+        assert!(refused(code("0xF9")).contains("has no operand 0"));
+        let one = |c: &str| code(c).with("operands", vec![1u8]);
+        assert!(refused(one("0xF6")).contains("has no operand 1"));
+        assert!(refused(one("0xF4")).contains("has no portrait_id"));
+        assert!(refused(one("0xF2")).contains("has no action"));
+        assert!(
+            refused(code("0xF5").with("operands", vec![Json::Null, Json::Null]))
+                .contains("is not a byte")
+        );
+        assert!(paginate(&[Json::object()]).is_err());
     }
 }
 

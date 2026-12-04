@@ -9,7 +9,7 @@ fn code(c: &str) -> Json {
     Json::object().with("ctrl", c)
 }
 fn expect(segments: Vec<Json>, lines: Value, endings: Value) {
-    let pages = Value::try_from(&Json::from(paginate(&segments))).unwrap();
+    let pages = Value::try_from(&Json::from(paginate(&segments).unwrap())).unwrap();
     let pages = pages.as_array().unwrap();
     assert_eq!(
         pages.iter().map(|p| p["lines"].clone()).collect::<Vec<_>>(),
@@ -117,7 +117,7 @@ fn decoded_controls_keep_typed_operands_and_talk_slots() {
     ];
     for (bytes, slots, expected) in cases {
         let decoded = decode_string(bytes, DIALOGUE, *slots).unwrap();
-        let typed = Value::try_from(&entry(&decoded).unwrap().0).unwrap();
+        let typed = Value::try_from(&entry(&decoded, Json::object()).unwrap()).unwrap();
         let segment = &typed["segments"][0];
         assert_eq!(segment["code"], format!("0x{:02X}", bytes[0]));
         assert_eq!(
@@ -358,7 +358,7 @@ fn system_messages_follow_rom_terminators_leader_portraits_and_vehicle_lea() {
 #[test]
 fn action_payloads_and_entry_locations_survive_emission_and_census() {
     let decoded = decode_string(&[0xF2, 0, 0, 0x30, 0xF2, 3, 0xFE, 1], DIALOGUE, 1).unwrap();
-    let mut record = entry(&decoded).unwrap().0;
+    let mut record = entry(&decoded, Json::object()).unwrap();
     record.insert("id", 3);
     let typed = Value::try_from(&record).unwrap();
     assert_eq!(typed["segments"][0]["panel"], 48);

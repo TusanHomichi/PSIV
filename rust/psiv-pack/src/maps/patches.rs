@@ -394,6 +394,8 @@ pub fn resolve_map_effects(
             // can stamp both (`-$1000(a1)` off a BG pointer), and the picture
             // of either write is the VDP's, FG over BG (#38).
             let mut after: BTreeMap<(i128, i128), [u8; 2]> = BTreeMap::new();
+            // Each layout write's chunk, in order, for the pass below.
+            let mut written = Vec::new();
             for write in items(path, "writes") {
                 if text(write, "kind") != "layout_write" {
                     continue;
@@ -422,7 +424,9 @@ pub fn resolve_map_effects(
                     .entry((x, y))
                     .or_insert([decoded.fg.chunk_at(ux, uy), decoded.bg.chunk_at(ux, uy)]);
                 cell[usize::from(text(write, "plane") == "bg")] = chunk_id as u8;
+                written.push((x, y));
             }
+            let mut written = written.into_iter();
             let mut writes = Vec::new();
             for write in items(path, "writes") {
                 if text(write, "kind") != "layout_write" {
@@ -469,10 +473,12 @@ pub fn resolve_map_effects(
                 counts.cells += cells.len();
                 counts.map_change_cells += values.iter().filter(|&&v| v == 1).count();
                 chunk_ids.push(chunk_id as u8);
-                let key = (
-                    int(write, "chunk_x").unwrap_or_default(),
-                    int(write, "chunk_y").unwrap_or_default(),
-                );
+                let Some(key) = written.next() else {
+                    return refuse(format!(
+                        "layout_write at {} was not read with the others",
+                        text(write, "at")
+                    ));
+                };
                 let [fg, bg] = after[&key];
                 writes.push(
                     write

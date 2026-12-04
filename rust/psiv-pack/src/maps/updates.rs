@@ -695,7 +695,11 @@ pub fn extract_map_updates<'a>(
     }
     let mut catalog = Vec::with_capacity(NAMES.len());
     for (index, &address) in addresses.iter().enumerate() {
-        let end = addresses.get(index + 1).copied().unwrap_or(address + 4);
+        // MapUpdate_NoUpdate7 ends the table: it is only the zero return.
+        let end = match addresses.get(index + 1) {
+            Some(&next) => next,
+            None => address + NO_OP.len(),
+        };
         let Some(region) = rom.get(address..end) else {
             return refuse(format!("update {index:#x} runs outside the ROM"));
         };
