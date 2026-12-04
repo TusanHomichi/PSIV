@@ -87,7 +87,10 @@ fn pinned<'a>(
 ) -> Result<&'a [u8], PackError> {
     let bytes = slice(rom, at, len, what)?;
     if sha256(bytes) != digest {
-        return refuse(format!("{refusal} ({})", hex(bytes)));
+        return refuse(format!(
+            "{refusal} ({})",
+            crate::rom::pin_mismatch(rom, at, len)
+        ));
     }
     Ok(bytes)
 }
@@ -744,7 +747,11 @@ mod tests {
         );
         assert_eq!(pinned(&rom, 0, pin, "x", "changed").unwrap(), [1, 2]);
         let error = pinned(&rom, 1, pin, "x", "changed").err().unwrap();
-        assert_eq!(error.0, "changed (0203)");
+        // The refusal names what is there by digest, never by its bytes.
+        assert_eq!(
+            error.0,
+            "changed (sha256 ee9040f65c341855e070ff438eb0ea9d5b831b2a2c270fb7ef592d750408e3b3)"
+        );
         assert!(pinned(&rom, 3, pin, "x", "changed").is_err());
     }
 

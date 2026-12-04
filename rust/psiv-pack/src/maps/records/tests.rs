@@ -189,7 +189,7 @@ fn a_rom_without_the_table_is_refused() {
         "{error}"
     );
     let error = check_pointer_table(&[0; 16]).unwrap_err().0;
-    assert!(error.ends_with(", got "), "{error}");
+    assert!(error.ends_with(", got the ROM ends first"), "{error}");
 }
 
 #[test]

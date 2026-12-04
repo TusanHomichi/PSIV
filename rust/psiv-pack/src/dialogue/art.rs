@@ -280,7 +280,7 @@ pub fn scroll_arrow(rom: &[u8], root: &Path, palette: &[[u8; 3]]) -> Result<Json
     if sha256(mapping) != ARROW_MAPPING_PIN.1 {
         return refuse(format!(
             "Mappings_ScrollTextArrow bytes drifted: got {}",
-            crate::png::hex(mapping)
+            crate::rom::pin_mismatch(rom, ARROW_MAPPING, ARROW_MAPPING_PIN.0)
         ));
     }
     let (left, right) = (&tiles[ARROW_TILE], &tiles[ARROW_TILE + 1]);

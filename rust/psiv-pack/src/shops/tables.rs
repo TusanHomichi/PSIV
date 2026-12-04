@@ -108,10 +108,9 @@ fn hex(bytes: &[u8]) -> String {
 pub fn inventories(rom: &[u8]) -> Result<Vec<Inventory>, PackError> {
     let start = INVENTORIES_START;
     if !crate::rom::matches_pin(rom, start, SIGNATURE_PIN) {
-        let found = rom.get(start..start + SIGNATURE_PIN.0);
         return Err(error(format!(
             "ShopInventories signature mismatch at 0x{start:06X}: got {}",
-            hex(found.unwrap_or_default())
+            crate::rom::pin_mismatch(rom, start, SIGNATURE_PIN.0)
         )));
     }
     parse_inventories(rom)

@@ -925,15 +925,14 @@ pub fn walk_map(
 pub fn check_pointer_table(data: &[u8]) -> Result<Json, PackError> {
     let start = FIELD_MAP_PTRS;
     let end = start + MAP_COUNT * POINTER_SIZE;
-    let actual = data.get(start..start + SIGNATURE_PIN.0);
     if !crate::rom::matches_pin(data, start, SIGNATURE_PIN) {
         return Err(PackError(format!(
             "FieldMapPtrs signature mismatch at {}: digest mismatch, got {}",
             hex6(start),
-            hex(actual.unwrap_or_default())
+            crate::rom::pin_mismatch(data, start, SIGNATURE_PIN.0)
         )));
     }
-    let verified = actual.expect("verified slice");
+    let verified = &data[start..start + SIGNATURE_PIN.0];
     let first = be32(data, start) as usize;
     if first != end {
         return Err(PackError(format!(

@@ -25,10 +25,23 @@ pub fn sha256(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
 
+/// `rom[at..at + len]`, if the ROM holds all of it.
+fn region(rom: &[u8], at: usize, len: usize) -> Option<&[u8]> {
+    rom.get(at..at.checked_add(len)?)
+}
+
 /// Whether `rom[at..at + len]` exists and matches `digest`.
 pub fn matches_pin(rom: &[u8], at: usize, (len, digest): (usize, &str)) -> bool {
-    rom.get(at..at + len)
-        .is_some_and(|bytes| sha256(bytes) == digest)
+    region(rom, at, len).is_some_and(|bytes| sha256(bytes) == digest)
+}
+
+/// What `rom[at..at + len]` holds instead of its pin, for a refusal: its
+/// SHA-256, never the bytes themselves (#461), or that the ROM ends first.
+pub fn pin_mismatch(rom: &[u8], at: usize, len: usize) -> String {
+    region(rom, at, len).map_or_else(
+        || "the ROM ends first".to_owned(),
+        |bytes| format!("sha256 {}", sha256(bytes)),
+    )
 }
 
 /// Return `rom[at..at + len]` if it matches `digest`, otherwise refuse.
@@ -38,7 +51,7 @@ pub fn pinned<'a>(
     (len, digest): (usize, &str),
     what: &str,
 ) -> Result<&'a [u8], PackError> {
-    let bytes = rom.get(at..at + len).ok_or_else(|| {
+    let bytes = region(rom, at, len).ok_or_else(|| {
         PackError(format!(
             "{what} at 0x{at:06X} (+{len}) runs past the end of the ROM"
         ))
@@ -46,7 +59,7 @@ pub fn pinned<'a>(
     if sha256(bytes) != digest {
         return Err(PackError(format!(
             "{what} at 0x{at:06X}: retail digest mismatch (got {})",
-            hex(bytes)
+            pin_mismatch(rom, at, len)
         )));
     }
     Ok(bytes)
@@ -147,11 +160,15 @@ mod tests {
         assert!(!matches_pin(&rom, 3, pin));
         assert_eq!(pinned(&rom, 0, pin, "region").unwrap(), &[1, 2]);
         let err = pinned(&rom, 1, pin, "region").unwrap_err();
-        assert!(
-            err.0.contains("retail digest mismatch (got 0203)"),
-            "{}",
-            err.0
+        // The refusal names what is there by digest, never by its bytes.
+        assert_eq!(
+            err.0,
+            "region at 0x000001: retail digest mismatch (got sha256 \
+             ee9040f65c341855e070ff438eb0ea9d5b831b2a2c270fb7ef592d750408e3b3)"
         );
         assert!(pinned(&rom, 3, pin, "region").is_err());
+        assert!(pinned(&rom, usize::MAX, pin, "region").is_err());
+        assert!(!matches_pin(&rom, usize::MAX, pin));
+        assert_eq!(pin_mismatch(&rom, 3, 2), "the ROM ends first");
     }
 }
