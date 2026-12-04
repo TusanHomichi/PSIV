@@ -328,12 +328,10 @@ impl Field {
                 .sync_flight_caption(flight.as_ref().and_then(|view| view.caption.as_deref()));
         }
         if (view.is_some() || arrival.is_some())
-            && let Some(camera) = self.camera.as_ref()
+            && let Some(top_left) = self.surface_top_left()
+            && let Some(screen) = self.destination.as_mut()
         {
-            let center = camera.get_position();
-            if let Some(screen) = self.destination.as_mut() {
-                screen.set_position(center - Vector2::new(160.0, 112.0));
-            }
+            screen.set_position(top_left);
         }
     }
 }

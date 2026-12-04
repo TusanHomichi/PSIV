@@ -197,11 +197,11 @@ impl Field {
         if let Some(screen) = self.world_map.as_mut() {
             screen.bind_mut().sync(view);
         }
-        if visible && let Some(camera) = self.camera.as_ref() {
-            let center = camera.get_position();
-            if let Some(screen) = self.world_map.as_mut() {
-                screen.set_position(center - Vector2::new(160.0, 112.0));
-            }
+        if visible
+            && let Some(top_left) = self.surface_top_left()
+            && let Some(screen) = self.world_map.as_mut()
+        {
+            screen.set_position(top_left);
         }
     }
 }

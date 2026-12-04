@@ -12,7 +12,6 @@ use godot::prelude::*;
 use psiv_runtime::CramView;
 
 use crate::Field;
-use crate::battle::{BATTLE_FRAME_HEIGHT, BATTLE_FRAME_WIDTH};
 
 /// Above the dialogue window and the menus (z 1000).
 const DISPLAY_OFF_Z: i32 = 1001;
@@ -42,11 +41,10 @@ impl Field {
             return;
         };
         // The authentic 320x224 frame; the letterbox masks the rest.
-        let Some(camera) = self.camera.as_ref() else {
+        let Some(top_left) = self.surface_top_left() else {
             return;
         };
-        let frame = Vector2::new(BATTLE_FRAME_WIDTH, BATTLE_FRAME_HEIGHT);
-        let top_left = camera.get_position() - frame / 2.0;
+        let frame = crate::retail_surface::SURFACE;
         if self.display_off.is_none() {
             let mut node = ColorRect::new_alloc();
             node.set_z_index(DISPLAY_OFF_Z);

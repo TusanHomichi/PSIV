@@ -17,16 +17,26 @@ impl Field {
     /// Starts one retail-timed transition. The caller owns the semantic
     /// trigger; this layer only owns the cover and its frame cadence.
     pub(super) fn start_transition(&mut self, kind: TransitionKind) {
-        self.transition = Some(Transition::new(kind));
-        self.ensure_transition_nodes();
-        self.sync_transition();
+        self.show_transition(Transition::new(kind));
     }
 
     /// A transition whose length the runtime measured (a teleport's load).
     pub(super) fn start_transition_frames(&mut self, kind: TransitionKind, frames: u16) {
-        self.transition = Some(Transition::with_frames(kind, frames));
+        self.show_transition(Transition::with_frames(kind, frames));
+    }
+
+    fn show_transition(&mut self, transition: Transition) {
+        self.transition = Some(transition);
         self.ensure_transition_nodes();
         self.sync_transition();
+    }
+
+    /// The top-left of the retail surface the camera centres, in world
+    /// pixels: where the modal screens (camp, shop, job board, destination,
+    /// world map) put themselves.
+    pub(crate) fn surface_top_left(&self) -> Option<Vector2> {
+        let camera = self.camera.as_ref()?;
+        Some(camera.get_position() - super::retail_surface::SURFACE / 2.0)
     }
 
     /// Whether the runtime's CRAM is the cartridge's, so its fades draw

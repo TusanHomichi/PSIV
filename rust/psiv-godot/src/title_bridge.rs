@@ -169,7 +169,7 @@ impl Field {
         self.presentation.reload_field_objects();
         self.presentation.reset_scene();
         if let Some(board) = self.job_board.as_mut() {
-            board.bind_mut().sync(None, Vector2::ZERO);
+            board.bind_mut().sync(None, None);
         }
         if let Some(shop) = self.shop.as_mut() {
             shop.bind_mut().sync(None);

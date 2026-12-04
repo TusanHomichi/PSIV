@@ -110,8 +110,9 @@ impl JobBoardScreen {
         }
     }
 
-    /// Shows the session's board, or hides the node when there is none.
-    pub(crate) fn sync(&mut self, view: Option<&JobBoardView>, center: Vector2) {
+    /// Shows the session's board, or hides the node when there is none, at
+    /// the retail surface's top-left.
+    pub(crate) fn sync(&mut self, view: Option<&JobBoardView>, top_left: Option<Vector2>) {
         if view != self.view.as_ref() {
             self.view = view.cloned();
             let quads = self.quads();
@@ -122,9 +123,8 @@ impl JobBoardScreen {
         }
         let visible = view.is_some_and(|view| view.columns > 0);
         self.base_mut().set_visible(visible);
-        if visible {
-            self.base_mut()
-                .set_position(center - Vector2::new(160.0, 112.0));
+        if visible && let Some(top_left) = top_left {
+            self.base_mut().set_position(top_left);
         }
     }
 
@@ -192,12 +192,9 @@ impl Field {
             .as_ref()
             .and_then(|session| session.job_board_view())
             .cloned();
-        let center = self
-            .camera
-            .as_ref()
-            .map_or(Vector2::ZERO, |camera| camera.get_position());
+        let top_left = self.surface_top_left();
         if let Some(screen) = self.job_board.as_mut() {
-            screen.bind_mut().sync(view.as_ref(), center);
+            screen.bind_mut().sync(view.as_ref(), top_left);
         }
     }
 }

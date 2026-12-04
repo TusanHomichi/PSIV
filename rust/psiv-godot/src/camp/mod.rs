@@ -220,13 +220,11 @@ impl Field {
     }
 
     fn place_camp_menu(&mut self) {
-        let Some(camera) = self.camera.as_ref() else {
+        let Some(top_left) = self.surface_top_left() else {
             return;
         };
-        let center = camera.get_position();
-        let position = center - Vector2::new(160.0, 112.0);
         if let Some(menu) = self.camp_menu.as_mut() {
-            menu.set_position(position);
+            menu.set_position(top_left);
         }
     }
 }

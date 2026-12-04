@@ -157,12 +157,11 @@ impl crate::Field {
     }
 
     pub(crate) fn place_shop_window(&mut self) {
-        let Some(camera) = self.camera.as_ref() else {
+        let Some(top_left) = self.surface_top_left() else {
             return;
         };
-        let center = camera.get_position();
         if let Some(shop) = self.shop.as_mut() {
-            shop.set_position(center - Vector2::new(160.0, 112.0));
+            shop.set_position(top_left);
         }
     }
 }
