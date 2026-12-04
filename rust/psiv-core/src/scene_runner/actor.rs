@@ -502,7 +502,7 @@ mod tests {
     fn meeting_hahn_steps_toward_leader_from_either_side() {
         let grid = CollisionGrid::new(8, 4, vec![0; 32]).unwrap();
         let map = FieldMap::new(MapId(0x12), grid, vec![], vec![]).unwrap();
-        for (leader_x, hahn_x) in [(4u16, 3u16), (2u16, 3u16)] {
+        for (leader_x, hahn_x) in [(4u16, 3u16), (3u16, 3u16), (2u16, 3u16)] {
             let mut state = GameState::new();
             state.set_party([
                 Some(crate::CharId(1)),
@@ -523,23 +523,20 @@ mod tests {
                 ],
                 StepFrames::default(),
             );
-            let mut arrived = false;
-            for _ in 0..30 {
+            // Tick to the hiring line, past every walk the branches start:
+            // stopping at the first arrival would miss a second, wrong step.
+            let mut talking = false;
+            for _ in 0..64 {
                 let effects = runner.tick(&map, &mut state, SceneInput::None);
-                if effects.iter().any(|e| {
-                    matches!(
-                        e,
-                        SceneEffect::ActorArrived {
-                            actor: ActorRef::Npc(0),
-                            ..
-                        }
-                    )
-                }) {
-                    arrived = true;
+                if effects
+                    .iter()
+                    .any(|e| matches!(e, SceneEffect::DialogueOpen(_)))
+                {
+                    talking = true;
                     break;
                 }
             }
-            assert!(arrived, "Hahn must finish his alignment step");
+            assert!(talking, "the hiring line must open");
             assert_eq!(
                 runner.actor(ActorRef::Npc(0)).unwrap().cell.x,
                 leader_x,

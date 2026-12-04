@@ -195,12 +195,12 @@ pub static SUSPICION_ON_PRINCIPAL: Scene = Scene {
 static MEETING_HAHN_OPS: &[SceneOp] = &[
     // 0: let any in-progress motion settle before staging.
     SceneOp::WaitForActor { actor: NPC_0 },
-    // 1: already on the leader's column -> skip the walk.
+    // 1: already on the leader's column -> skip the walk (`beq.w loc_6B42A`).
     SceneOp::BranchIfAligned {
         a: NPC_0,
         b: LEADER,
         axis: Axis::X,
-        if_aligned: 5,
+        if_aligned: 6,
         if_not: 2,
     },
     // 2: `cmp.w hahn_x, leader_x / bhi` (`ps4.asm:144630-144640`) branches on
@@ -219,7 +219,7 @@ static MEETING_HAHN_OPS: &[SceneOp] = &[
         b: NPC_0,
         axis: Axis::X,
         if_greater: 3,
-        if_not: 4,
+        if_not: 5,
     },
     // 3: leader is to Hahn's right -> step right (command 8) onto leader's column.
     SceneOp::MoveActorCommand {
@@ -227,26 +227,28 @@ static MEETING_HAHN_OPS: &[SceneOp] = &[
         command: 8,
         wait: true,
     },
-    SceneOp::Jump { to: 5 },
-    // 4: leader is to Hahn's left -> step left (command 4) onto leader's column.
+    // 4: past the other arm to `loc_6B42A` (retail shares one walk loop at
+    //    `loc_6B400`; the two commands are two ops here).
+    SceneOp::Jump { to: 6 },
+    // 5: leader is to Hahn's left -> step left (command 4) onto leader's column.
     SceneOp::MoveActorCommand {
         actor: NPC_0,
         command: 4,
         wait: true,
     },
-    // 5: FacingDir_Down.
+    // 6: `loc_6B42A`, FacingDir_Down.
     SceneOp::Face {
         actor: NPC_0,
         facing: Direction::Down,
     },
-    // 5: tree 33 entry $11 — the hiring conversation.
+    // 7: tree 33 entry $11 — the hiring conversation.
     SceneOp::RunDialogue {
         source: DialogueSource::Entry(DialogueId(0x11)),
         window: DialogueWindow::Standard,
     },
-    // 6: `move.b #$2,$F40C` — Current_Party_Slot_3 = CharID_Hahn.
+    // 8: `move.b #$2,$F40C` — Current_Party_Slot_3 = CharID_Hahn.
     SceneOp::JoinParty { slot: 2, who: HAHN },
-    // 7: build field-Hahn: obj id $C, art tile $544, facing down.
+    // 9: build field-Hahn: obj id $C, art tile $544, facing down.
     SceneOp::PromoteNpcToChar {
         npc: 0,
         char_id: HAHN,
@@ -254,22 +256,22 @@ static MEETING_HAHN_OPS: &[SceneOp] = &[
         art_tile: 0x544,
         facing: Direction::Down,
     },
-    // 8: `bset #1,$ECFE` — Char_Move_Flags bit 1, the movement-order bit.
+    // 10: `bset #1,$ECFE` — Char_Move_Flags bit 1, the movement-order bit.
     SceneOp::SetFollowMode { bits: 0b10 },
-    // 9: Event_AddMacro with d0 = CharID_Hahn.
+    // 11: Event_AddMacro with d0 = CharID_Hahn.
     SceneOp::JoinParty { slot: 2, who: HAHN },
-    // 10: `trap #0` with d7 = $2F — 48 longwords = **three** objects. Map $12
+    // 12: `trap #0` with d7 = $2F — 48 longwords = **three** objects. Map $12
     //     NPC 0 is Hahn and NPCs 1-2 are the InvisibleBlock pair fencing him
     //     in; clearing one would leave two invisible walls in the corridor.
     SceneOp::DespawnNpc {
         npc_index: 0,
         count: 3,
     },
-    // 11: `addi.l #100,$F438`.
+    // 13: `addi.l #100,$F438`.
     SceneOp::AddMoney { amount: 100 },
-    // 12: Map_Palettes_Addr -> Palette_Table_Buffer, 48 words in two copies.
+    // 14: Map_Palettes_Addr -> Palette_Table_Buffer, 48 words in two copies.
     SceneOp::ReloadMapPalette,
-    // 13: EventFlag_HahnJoined.
+    // 15: EventFlag_HahnJoined.
     SceneOp::SetFlag {
         flag: Flag::event(0x0A),
         value: true,
