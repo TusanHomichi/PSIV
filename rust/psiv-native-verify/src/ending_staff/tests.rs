@@ -1,4 +1,8 @@
+use serde_json::json;
+
 use super::*;
+use crate::ending_shared::pinned;
+use crate::sha256;
 
 fn captures() -> Value {
     json!([
@@ -27,18 +31,21 @@ fn negative() -> Value {
 
 #[test]
 fn all_six_phases_require_ordered_ticks_palette_visibility_and_viewport() {
-    assert!(validate_observations(&captures()).is_ok());
+    assert!(STAFF.validate_observations(&captures()).is_ok());
     for field in ["label", "tick", "word47", "visible", "viewport"] {
         let mut bad = captures();
         bad[2].as_object_mut().unwrap().remove(field);
-        assert!(validate_observations(&bad).is_err(), "missing {field}");
+        assert!(
+            STAFF.validate_observations(&bad).is_err(),
+            "missing {field}"
+        );
     }
     for bad in [Value::Null, json!([]), json!([captures()[0]])] {
-        assert!(validate_observations(&bad).is_err());
+        assert!(STAFF.validate_observations(&bad).is_err());
     }
     let mut bad = captures();
     bad.as_array_mut().unwrap().swap(0, 1);
-    assert!(validate_observations(&bad).is_err());
+    assert!(STAFF.validate_observations(&bad).is_err());
     for (field, wrong) in [
         ("tick", json!(0)),
         ("tick", json!(1.5)),
@@ -50,19 +57,23 @@ fn all_six_phases_require_ordered_ticks_palette_visibility_and_viewport() {
     ] {
         let mut bad = captures();
         bad[2][field] = wrong;
-        assert!(validate_observations(&bad).is_err(), "{field}: {bad}");
+        assert!(STAFF.validate_observations(&bad).is_err(), "{field}: {bad}");
     }
     let mut bad = captures();
     bad[5]["visible"] = json!(true);
     assert!(
-        validate_observations(&bad).is_err(),
+        STAFF.validate_observations(&bad).is_err(),
         "clear must remove text"
     );
 }
 
 #[test]
 fn missing_reordered_or_nonzero_comparisons_never_pass() {
-    assert!(validate_comparisons(&comparisons(), &negative(), &json!([])).is_ok());
+    assert!(
+        STAFF
+            .validate_comparisons(&comparisons(), &negative(), &json!([]))
+            .is_ok()
+    );
     for metric in [
         Value::Null,
         json!(0),
@@ -72,15 +83,31 @@ fn missing_reordered_or_nonzero_comparisons_never_pass() {
     ] {
         let mut bad = comparisons();
         bad[1]["rmse"] = metric;
-        assert!(validate_comparisons(&bad, &negative(), &json!([])).is_err());
+        assert!(
+            STAFF
+                .validate_comparisons(&bad, &negative(), &json!([]))
+                .is_err()
+        );
     }
     let mut reordered = comparisons();
     reordered.as_array_mut().unwrap().swap(1, 2);
-    assert!(validate_comparisons(&reordered, &negative(), &json!([])).is_err());
-    assert!(validate_comparisons(&json!([]), &negative(), &json!([])).is_err());
+    assert!(
+        STAFF
+            .validate_comparisons(&reordered, &negative(), &json!([]))
+            .is_err()
+    );
+    assert!(
+        STAFF
+            .validate_comparisons(&json!([]), &negative(), &json!([]))
+            .is_err()
+    );
     let mut missing_report = comparisons();
     missing_report[0]["comparison"] = json!("");
-    assert!(validate_comparisons(&missing_report, &negative(), &json!([])).is_err());
+    assert!(
+        STAFF
+            .validate_comparisons(&missing_report, &negative(), &json!([]))
+            .is_err()
+    );
 }
 
 #[test]
@@ -95,10 +122,22 @@ fn negative_control_must_fail_with_a_finite_positive_metric() {
         json!("not a metric"),
     ] {
         let bad = json!({"rmse":metric,"comparison":"report"});
-        assert!(validate_comparisons(&comparisons(), &bad, &json!([])).is_err());
+        assert!(
+            STAFF
+                .validate_comparisons(&comparisons(), &bad, &json!([]))
+                .is_err()
+        );
     }
-    assert!(validate_comparisons(&comparisons(), &negative(), &json!(["leak"])).is_err());
-    assert!(validate_comparisons(&comparisons(), &negative(), &Value::Null).is_err());
+    assert!(
+        STAFF
+            .validate_comparisons(&comparisons(), &negative(), &json!(["leak"]))
+            .is_err()
+    );
+    assert!(
+        STAFF
+            .validate_comparisons(&comparisons(), &negative(), &Value::Null)
+            .is_err()
+    );
 }
 
 #[test]

@@ -15,11 +15,7 @@ use psiv_campaign::runner::{RunConfig, run};
 use common::{MAIN_ROUTE, pack, pack_dir};
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("probe")
-        .join(name);
-    let _ = std::fs::remove_dir_all(&dir);
-    dir
+    common::scratch(PathBuf::from("probe").join(name))
 }
 
 /// Two trials of the Holt chapter from the academy save: both complete, the
@@ -82,4 +78,37 @@ fn a_missing_chapter_or_save_is_a_setup_error() {
     };
     assert!(probe(&config("no-such-chapter", "/nonexistent")).is_err());
     assert!(probe(&config("holt", "/nonexistent/slot_1.sram")).is_err());
+}
+
+/// A chapter whose battle policy the runner does not define, or a spacing
+/// whose last lead overflows, is a setup error before any trial runs or the
+/// pack is read.
+#[test]
+fn an_unknown_policy_or_an_overflowing_lead_is_a_setup_error() {
+    let route = Route::parse(&std::fs::read_to_string(MAIN_ROUTE).unwrap()).unwrap();
+    let dir = scratch("refused");
+    std::fs::create_dir_all(&dir).unwrap();
+    let save = dir.join("slot_1.sram");
+    std::fs::write(&save, [0_u8; 16]).unwrap();
+    let config = |route: Route, trials: u32, spacing: u64| ProbeConfig {
+        route,
+        pack: PathBuf::from("/nonexistent/psiv-campaign-pack"),
+        chapter: "holt".to_owned(),
+        save: save.clone(),
+        trials,
+        spacing,
+        work_dir: dir.join("work"),
+    };
+    let mut unknown = route.clone();
+    let holt = unknown
+        .chapters
+        .iter_mut()
+        .find(|c| c.id == "holt")
+        .unwrap();
+    holt.random_battle_policy = "berserk".to_owned();
+    let error = probe(&config(unknown, 1, 0)).unwrap_err();
+    assert!(error.0.contains("\"berserk\""), "{error}");
+    let error = probe(&config(route, 3, u64::MAX)).unwrap_err();
+    assert!(error.0.contains("spacing"), "{error}");
+    assert!(!dir.join("work").exists());
 }

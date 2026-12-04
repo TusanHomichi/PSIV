@@ -106,5 +106,13 @@
   {
     "info": "text rust{.a}",
     "rust": false
+  },
+  {
+    "info": "rust }{",
+    "rust": false
+  },
+  {
+    "info": "}{ rust",
+    "rust": false
   }
 ]

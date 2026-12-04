@@ -103,19 +103,7 @@ fn cmd_save_probe_tape(args: &[String]) -> ExitCode {
             hash: fnv1a64(&bytes),
         });
         tape.pads.resize(frames, 0);
-        let path = Path::new(output);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
-        }
-        use std::io::Write;
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path)
-            .map_err(|e| format!("cannot create {output}: {e}"))?;
-        file.write_all(tape.render().as_bytes())
-            .map_err(|e| format!("cannot write {output}: {e}"))?;
+        create_new_file(Path::new(output), &tape.render())?;
         println!("CONTINUE probe {output}: {frames} neutral pads from {source}");
         Ok(())
     })();
@@ -132,7 +120,10 @@ fn cmd_save_probe_tape(args: &[String]) -> ExitCode {
 /// receipt (`psiv_campaign::verify_continue`).
 fn cmd_verify_continue(args: &[String]) -> ExitCode {
     let inputs = (|| -> Result<_, String> {
-        let args = Args::parse(args)?;
+        let args = Args::parse(
+            args,
+            &["source", "source-sha256", "resaved", "receipt", "out"],
+        )?;
         let read = |name: &str| -> Result<(String, Vec<u8>), String> {
             let path = args.require(name)?;
             let bytes = std::fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))?;
@@ -169,14 +160,8 @@ fn cmd_verify_continue(args: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let text = format!("{report:#}\n");
-    let written = out
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| std::fs::write(&out, &text));
-    if let Err(error) = written {
-        eprintln!("cannot write {}: {error}", out.display());
+    if let Err(error) = write_file(&out, &format!("{report:#}\n")) {
+        eprintln!("{error}");
         return ExitCode::from(2);
     }
     println!("{report}");
@@ -198,7 +183,15 @@ struct Args {
 }
 
 impl Args {
-    fn parse(args: &[String]) -> Result<Args, String> {
+    /// Parses `args`, refusing any option `allowed` does not name: a
+    /// misspelt option is an error, never silently ignored.
+    fn parse(args: &[String], allowed: &[&str]) -> Result<Args, String> {
+        let parsed = Args::parse_any(args)?;
+        parsed.reject_unknown(allowed)?;
+        Ok(parsed)
+    }
+
+    fn parse_any(args: &[String]) -> Result<Args, String> {
         let mut parsed = Args {
             positional: Vec::new(),
             options: Vec::new(),
@@ -215,6 +208,17 @@ impl Args {
             }
         }
         Ok(parsed)
+    }
+
+    fn reject_unknown(&self, allowed: &[&str]) -> Result<(), String> {
+        match self
+            .options
+            .iter()
+            .find(|(name, _)| !allowed.contains(&name.as_str()))
+        {
+            Some((name, _)) => Err(format!("unknown option --{name}\n{USAGE}")),
+            None => Ok(()),
+        }
     }
 
     fn one(&self, name: &str) -> Option<&str> {
@@ -254,8 +258,35 @@ fn pack_dir(args: &Args) -> PathBuf {
     }
 }
 
+fn create_parent(path: &Path) -> Result<(), String> {
+    match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => std::fs::create_dir_all(parent)
+            .map_err(|e| format!("cannot create {}: {e}", parent.display())),
+        _ => Ok(()),
+    }
+}
+
+/// Writes `text` to `path`, creating its directory.
+fn write_file(path: &Path, text: &str) -> Result<(), String> {
+    create_parent(path)?;
+    std::fs::write(path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
+/// [`write_file`] to a file that must not exist yet.
+fn create_new_file(path: &Path, text: &str) -> Result<(), String> {
+    use std::io::Write;
+    create_parent(path)?;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|e| format!("cannot create {}: {e}", path.display()))?
+        .write_all(text.as_bytes())
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
 fn load_pack(dir: &Path) -> Result<GameData, String> {
-    GameData::load(dir).map_err(|e| format!("cannot load pack {}: {e}", dir.display()))
+    psiv_campaign::start::load_data(dir).map_err(|e| e.to_string())
 }
 
 fn parse_map(text: &str) -> Result<u16, String> {
@@ -276,7 +307,7 @@ fn parse_cell(text: &str) -> Result<Cell, String> {
 }
 
 fn cmd_validate(args: &[String]) -> Result<ExitCode, String> {
-    let args = Args::parse(args)?;
+    let args = Args::parse(args, &["pack"])?;
     let [path] = args.positional.as_slice() else {
         return Err(USAGE.to_owned());
     };
@@ -311,14 +342,30 @@ fn cmd_validate(args: &[String]) -> Result<ExitCode, String> {
 }
 
 fn cmd_plan(args: &[String]) -> Result<ExitCode, String> {
-    let args = Args::parse(args)?;
+    let args = Args::parse(
+        args,
+        &[
+            "from-map",
+            "from-cell",
+            "from-save",
+            "to-map",
+            "to-cell",
+            "flag",
+            "vehicle",
+            "pack",
+        ],
+    )?;
     // `--from-save` plans from a chapter save's position and flags; `--flag`
-    // adds to them.
+    // adds to them. The pack it reads them over is the one planned over.
+    let mut loaded = None;
     let saved = match args.one("from-save") {
-        Some(path) => Some(
-            psiv_campaign::inspect::save_position(&pack_dir(&args), Path::new(path))
-                .map_err(|e| e.to_string())?,
-        ),
+        Some(path) => {
+            let data = load_pack(&pack_dir(&args))?;
+            let position = psiv_campaign::inspect::save_position_with(&data, Path::new(path))
+                .map_err(|e| e.to_string())?;
+            loaded = Some(data);
+            Some(position)
+        }
         None => None,
     };
     let from = match (&saved, args.one("from-map"), args.one("from-cell")) {
@@ -348,7 +395,10 @@ fn cmd_plan(args: &[String]) -> Result<ExitCode, String> {
     for text in args.all("flag") {
         flags.push(FlagRef::try_from(text.to_owned())?.0);
     }
-    let data = load_pack(&pack_dir(&args))?;
+    let data = match loaded {
+        Some(data) => data,
+        None => load_pack(&pack_dir(&args))?,
+    };
     let mover = match args.one("vehicle") {
         Some(text) => match text
             .parse::<u16>()
@@ -440,5 +490,11 @@ mod save_probe_tests {
         assert!(probe_frame_count(Some(&"601".to_owned())).is_err());
         assert!(probe_frame_count(Some(&"-1".to_owned())).is_err());
         assert!(probe_frame_count(Some(&"not-a-count".to_owned())).is_err());
+    }
+
+    #[test]
+    fn create_parent_skips_empty_parent_for_bare_filenames() {
+        assert_eq!(create_parent(Path::new("report.json")), Ok(()));
+        assert_eq!(create_parent(Path::new("")), Ok(()));
     }
 }

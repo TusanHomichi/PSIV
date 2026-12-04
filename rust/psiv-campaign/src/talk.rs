@@ -7,7 +7,7 @@
 //! the route named. That is how a route's `verify` object indices get settled:
 //! by playing them.
 
-use psiv_core::{Cell, CollisionType, Direction};
+use psiv_core::{Cell, CollisionType, Direction, FieldMap};
 use psiv_runtime::{Button, Routed};
 
 use crate::cell_plan::Flood;
@@ -30,6 +30,25 @@ pub enum Opened {
 
 /// Walks toward a talk target before giving up on one that keeps moving off.
 const TALK_REPLANS: u32 = 8;
+
+/// The cells to talk to an object at `object` from, each with the facing:
+/// for each facing, the cell behind the object, then the one behind that
+/// across a counter cell.
+fn talk_cells(map: &FieldMap, object: Cell) -> impl Iterator<Item = (Direction, Cell)> + '_ {
+    Direction::ALL.into_iter().flat_map(move |facing| {
+        let next_to = map.neighbor(object, facing.opposite());
+        let behind = next_to
+            .filter(|cell| {
+                map.collision_at(*cell)
+                    .is_some_and(|c| c == CollisionType::Shop)
+            })
+            .and_then(|cell| map.neighbor(cell, facing.opposite()));
+        [next_to, behind]
+            .into_iter()
+            .flatten()
+            .map(move |stand| (facing, stand))
+    })
+}
 
 impl Driver {
     /// Walks next to object `npc` of the current map, faces it and presses
@@ -97,26 +116,13 @@ impl Driver {
         let flood =
             Flood::new(map, here).map_err(|e| Halt::new(HaltKind::Unreachable, e.to_string()))?;
         let mut best: Option<(usize, Cell, Direction)> = None;
-        for facing in Direction::ALL {
-            let Some(next_to) = map.neighbor(object.cell, facing.opposite()) else {
+        for (facing, stand) in talk_cells(map, object.cell) {
+            let Some(plan) = flood.cell_plan(stand) else {
                 continue;
             };
-            let mut candidates = vec![next_to];
-            if map
-                .collision_at(next_to)
-                .is_some_and(|c| c == CollisionType::Shop)
-                && let Some(behind) = map.neighbor(next_to, facing.opposite())
-            {
-                candidates.push(behind);
-            }
-            for stand in candidates {
-                let Some(plan) = flood.cell_plan(stand) else {
-                    continue;
-                };
-                let cost = plan.steps.len();
-                if best.is_none_or(|(c, _, _)| cost < c) {
-                    best = Some((cost, stand, facing));
-                }
+            let cost = plan.steps.len();
+            if best.is_none_or(|(c, _, _)| cost < c) {
+                best = Some((cost, stand, facing));
             }
         }
         best.map(|(_, stand, facing)| (stand, facing))
@@ -136,7 +142,18 @@ impl Driver {
     /// Whether object `npc` is no longer one cell ahead of the party, facing
     /// `face`: it stepped off since the plan.
     fn object_moved(&self, npc: usize, face: Direction) -> Res<bool> {
-        Ok(self.standing_place(npc)? != (self.cell(), face))
+        // Still in place without a flood: when the party stands on a talk
+        // cell, the walk there is empty, so the first talk cell it stands on
+        // is where `standing_place` would send it.
+        let map = self.runtime().map();
+        let here = self.cell();
+        if map.normalize(here) == Some(here)
+            && let Some(object) = map.npcs().get(npc)
+            && talk_cells(map, object.cell).find(|(_, stand)| *stand == here) == Some((face, here))
+        {
+            return Ok(false);
+        }
+        Ok(self.standing_place(npc)? != (here, face))
     }
 
     /// Whether the last Speak press reached nothing.

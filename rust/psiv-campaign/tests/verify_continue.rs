@@ -6,8 +6,7 @@
 //! native slot written before the marker (#129), and a cartridge image. Each
 //! control is one way a run, or the writer, can go wrong.
 
-use std::path::PathBuf;
-use std::process::Command;
+mod common;
 
 use psiv_campaign::verify_continue::{sha256_hex, verify};
 use psiv_core::{
@@ -482,16 +481,9 @@ fn a_coordinate_must_be_a_whole_cell_in_range() {
     assert!(run(bottom).unwrap_err().contains("not one cell down"));
 }
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
 #[test]
 fn the_command_writes_its_report_and_exits_by_the_verdict() {
-    let dir = scratch("verify-continue-cli");
+    let dir = common::scratch_dir("verify-continue-cli");
     let source = cartridge(&[0], 18);
     std::fs::write(dir.join("source.sram"), &source).unwrap();
     std::fs::write(dir.join("resaved.sram"), resave(&source, 0)).unwrap();
@@ -499,7 +491,7 @@ fn the_command_writes_its_report_and_exits_by_the_verdict() {
     std::fs::write(dir.join("receipt.json"), receipt(18).to_string()).unwrap();
     std::fs::write(dir.join("godot.json"), godot_receipt(18).0).unwrap();
     let run_with = |resaved: &str, receipt: &str, out: &str| {
-        Command::new(env!("CARGO_BIN_EXE_psiv-campaign"))
+        common::bin()
             .arg("verify-continue")
             .args(["--source", dir.join("source.sram").to_str().unwrap()])
             .args(["--source-sha256", &sha256_hex(&source)])

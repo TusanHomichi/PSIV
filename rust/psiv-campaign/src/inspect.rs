@@ -9,8 +9,9 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use psiv_core::{Flag, FlagBank};
+use psiv_data::GameData;
 
-use crate::start::{SetupError, StartPoint, open_session};
+use crate::start::{SetupError, StartPoint, field_session, load_data, open_session};
 
 /// A text report of the save at `save`: position, purse, party with
 /// equipment, inventory and the event flags that are set.
@@ -113,7 +114,21 @@ pub fn save_position(
     pack: &Path,
     save: &Path,
 ) -> Result<(u16, psiv_core::Cell, Vec<Flag>), SetupError> {
-    let (session, _) = open_session(pack, &StartPoint::Save(save.to_path_buf()))?;
+    save_position_with(&load_data(pack)?, save)
+}
+
+/// [`save_position`] over a pack already loaded, so a caller that plans over
+/// the same data reads the pack once. The position and the flags are field
+/// state, which the battle files do not touch.
+///
+/// # Errors
+///
+/// [`SetupError`] when the save cannot be opened.
+pub fn save_position_with(
+    data: &GameData,
+    save: &Path,
+) -> Result<(u16, psiv_core::Cell, Vec<Flag>), SetupError> {
+    let session = field_session(data.clone(), save)?;
     let runtime = session.runtime();
     let cell = crate::driver::standing_cell(runtime);
     let game = runtime.game();

@@ -1,3 +1,5 @@
+use serde_json::json;
+
 use super::*;
 
 fn captures() -> Value {
@@ -43,7 +45,7 @@ fn negative() -> Value {
 
 #[test]
 fn all_eight_phases_require_ordered_ticks_state_cram_and_viewport() {
-    assert!(validate_observations(&captures()).is_ok());
+    assert!(CREDITS.validate_observations(&captures()).is_ok());
     for field in [
         "label",
         "tick",
@@ -61,14 +63,17 @@ fn all_eight_phases_require_ordered_ticks_state_cram_and_viewport() {
     ] {
         let mut bad = captures();
         bad[2].as_object_mut().unwrap().remove(field);
-        assert!(validate_observations(&bad).is_err(), "missing {field}");
+        assert!(
+            CREDITS.validate_observations(&bad).is_err(),
+            "missing {field}"
+        );
     }
     for bad in [Value::Null, json!([]), json!([captures()[0]])] {
-        assert!(validate_observations(&bad).is_err());
+        assert!(CREDITS.validate_observations(&bad).is_err());
     }
     let mut reordered = captures();
     reordered.as_array_mut().unwrap().swap(2, 3);
-    assert!(validate_observations(&reordered).is_err());
+    assert!(CREDITS.validate_observations(&reordered).is_err());
     for (field, wrong) in [
         ("tick", json!(0)),
         ("stage", json!(1)),
@@ -79,22 +84,41 @@ fn all_eight_phases_require_ordered_ticks_state_cram_and_viewport() {
     ] {
         let mut bad = captures();
         bad[2][field] = wrong;
-        assert!(validate_observations(&bad).is_err(), "{field}: {bad}");
+        assert!(
+            CREDITS.validate_observations(&bad).is_err(),
+            "{field}: {bad}"
+        );
     }
 }
 
 #[test]
 fn missing_reordered_or_nonzero_comparisons_and_leaks_never_pass() {
-    assert!(validate_comparisons(&comparisons(), &negative(), &json!([])).is_ok());
+    assert!(
+        CREDITS
+            .validate_comparisons(&comparisons(), &negative(), &json!([]))
+            .is_ok()
+    );
     for metric in [Value::Null, json!(0), json!("0.000001"), json!("NaN")] {
         let mut bad = comparisons();
         bad[4]["rmse"] = metric;
-        assert!(validate_comparisons(&bad, &negative(), &json!([])).is_err());
+        assert!(
+            CREDITS
+                .validate_comparisons(&bad, &negative(), &json!([]))
+                .is_err()
+        );
     }
     let mut bad_control = negative();
     bad_control["rmse"] = json!("0.000000");
-    assert!(validate_comparisons(&comparisons(), &bad_control, &json!([])).is_err());
-    assert!(validate_comparisons(&comparisons(), &negative(), &json!(["leak"])).is_err());
+    assert!(
+        CREDITS
+            .validate_comparisons(&comparisons(), &bad_control, &json!([]))
+            .is_err()
+    );
+    assert!(
+        CREDITS
+            .validate_comparisons(&comparisons(), &negative(), &json!(["leak"]))
+            .is_err()
+    );
 }
 
 #[test]

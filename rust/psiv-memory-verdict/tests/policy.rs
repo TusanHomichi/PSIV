@@ -174,3 +174,49 @@ fn sample_local_preparation_failures_do_not_invent_a_bracket_failure() {
     assert!(output["error"].is_string());
     assert!(output.get("bracket").is_none());
 }
+
+/// A failure diagnostic carries `pass: false` and a string reason; a reason
+/// beside any other pass, or a reason that is not text, is no diagnostic and
+/// can never come back as a pass.
+#[test]
+fn a_bracket_reason_returns_early_only_as_a_failure() {
+    let mut failure = bracket_request(false);
+    failure["verdict"] = json!({"pass": false, "reason": "end probe has no samples"});
+    assert_eq!(evaluate(failure.clone()), failure["verdict"]);
+    for verdict in [
+        json!({"pass": true, "reason": "unsettled"}),
+        json!({"reason": "unsettled"}),
+        json!({"pass": false, "reason": 7}),
+        json!({"pass": null, "reason": "unsettled"}),
+    ] {
+        let mut input = bracket_request(false);
+        input["verdict"] = verdict.clone();
+        let output = evaluate(input);
+        assert!(output["error"].is_string(), "{verdict}: {output}");
+        assert_ne!(output["pass"], true, "{verdict}");
+    }
+}
+
+/// A probe with no samples says nothing about the static counter: its
+/// orphan monitor's declared availability is its capability, not a debug
+/// engine invented by default.
+#[test]
+fn an_empty_probe_takes_its_capability_from_its_orphan_monitor() {
+    let mut input = request(false);
+    for name in ["start", "end"] {
+        input["probes"][name]["samples"] = json!([]);
+    }
+    let output = evaluate(input);
+    assert!(output.get("error").is_none(), "{output}");
+    assert_eq!(output["static_available"], false);
+    let mut input = request(false);
+    input["samples"] = json!([]);
+    let output = evaluate(input);
+    assert!(output.get("error").is_none(), "{output}");
+    assert_eq!(output["static_available"], false);
+    // No evidence anywhere keeps the historical capability.
+    assert_eq!(
+        evaluate(json!({"operation": "prepare"}))["static_available"],
+        true
+    );
+}

@@ -26,7 +26,7 @@ use psiv_data::{BattleFiles, GameData};
 
 use crate::cell_plan::{Flood, Mover};
 use crate::map_plan::{MapGraph, Plan, PlanError, Position, Target};
-use crate::route::{Chapter, Expectation, MAX_WAIT_FRAMES, NameOrId, Objective, Route};
+use crate::route::{Chapter, Expectation, MAX_WAIT_FRAMES, NameOrId, Objective, Route, Xy};
 
 /// One problem, located.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,6 +103,9 @@ struct Run<'a> {
     /// How the party moves, as the route's `vehicle` assertions claim it;
     /// `None` after a scene loaded a map, until an `expect` names `vehicle`.
     mover: Option<Mover>,
+    /// The warp graph of `flags` and `opened`, kept across objectives with
+    /// the maps and floods it has built; dropped whenever either changes.
+    graph: Option<MapGraph<'a>>,
 }
 
 impl<'a> Run<'a> {
@@ -116,6 +119,7 @@ impl<'a> Run<'a> {
             flags: BTreeSet::new(),
             opened: BTreeMap::new(),
             mover: Some(Mover::Foot),
+            graph: None,
         }
     }
 
@@ -207,19 +211,41 @@ impl<'a> Run<'a> {
 
     /// The warp graph a walk plans on: the claimed flags, the opened cells
     /// and the party's mover.
-    fn graph(&self) -> Result<MapGraph<'a>, String> {
-        Ok(self.layout()?.with_mover(self.mover()?))
+    fn graph(&mut self) -> Result<&mut MapGraph<'a>, String> {
+        // A bad flag is reported before an unknown mover.
+        self.layout()?;
+        let mover = self.mover()?;
+        let graph = self.layout()?;
+        graph.set_mover(mover);
+        Ok(graph)
     }
 
     /// The same graph for questions that do not walk (is a cell on the map),
     /// which hold whether the party rides or not.
-    fn layout(&self) -> Result<MapGraph<'a>, String> {
-        let flags: Vec<Flag> = self.flags.iter().copied().collect();
-        let mut graph = MapGraph::new(self.data, &flags).map_err(|e| e.to_string())?;
-        for (map, cells) in &self.opened {
-            graph.open_cells(*map, cells.clone());
+    fn layout(&mut self) -> Result<&mut MapGraph<'a>, String> {
+        let graph = match self.graph.take() {
+            Some(graph) => graph,
+            None => {
+                let flags: Vec<Flag> = self.flags.iter().copied().collect();
+                let mut graph = MapGraph::new(self.data, &flags).map_err(|e| e.to_string())?;
+                for (map, cells) in &self.opened {
+                    graph.open_cells(*map, cells.clone());
+                }
+                graph
+            }
+        };
+        Ok(self.graph.insert(graph))
+    }
+
+    /// Cells `opens` declares open on `map`, which the graph must see.
+    fn open(&mut self, map: u16, opens: &[Xy]) {
+        if !opens.is_empty() {
+            self.opened
+                .entry(map)
+                .or_default()
+                .extend(opens.iter().map(|c| c.cell()));
+            self.graph = None;
         }
-        Ok(graph)
     }
 
     fn require_map(&self, map: u16) -> Result<(), String> {
@@ -236,12 +262,24 @@ impl<'a> Run<'a> {
         })
     }
 
+    /// Forgets where the party is. What was opened closes with it: the
+    /// party may have left the map, so a later `expect` that pins it there
+    /// again does not bring the opened cells back.
+    fn clear_pos(&mut self) {
+        self.pos = None;
+        if !self.opened.is_empty() {
+            self.opened.clear();
+            self.graph = None;
+        }
+    }
+
     /// Moves the tracked position; leaving a map closes what was opened on it.
     fn move_to(&mut self, to: Position) {
         if let Some(from) = self.pos
             && from.map != to.map
+            && self.opened.remove(&from.map).is_some()
         {
-            self.opened.remove(&from.map);
+            self.graph = None;
         }
         self.pos = Some(to);
     }
@@ -275,7 +313,7 @@ impl<'a> Run<'a> {
                 if *arrival_scene {
                     // The scene the load starts moves the party: where it ends,
                     // and whether it still rides, is the next `expect`'s claim.
-                    self.pos = None;
+                    self.clear_pos();
                     self.mover = None;
                 }
                 Ok(())
@@ -284,10 +322,7 @@ impl<'a> Run<'a> {
                 if (1..=MAX_WAIT_FRAMES).contains(frames) {
                     if !opens.is_empty() {
                         let here = self.here("wait with opens")?;
-                        self.opened
-                            .entry(here.map)
-                            .or_default()
-                            .extend(opens.iter().map(|c| c.cell()));
+                        self.open(here.map, opens);
                     }
                     Ok(())
                 } else {
@@ -300,12 +335,7 @@ impl<'a> Run<'a> {
                 let here = self.here("talk")?;
                 let count = self.record_of(here.map)?.npcs.len();
                 if (*npc as usize) < count {
-                    if !opens.is_empty() {
-                        self.opened
-                            .entry(here.map)
-                            .or_default()
-                            .extend(opens.iter().map(|c| c.cell()));
-                    }
+                    self.open(here.map, opens);
                     Ok(())
                 } else {
                     Err(format!(
@@ -346,10 +376,7 @@ impl<'a> Run<'a> {
                     map: here.map,
                     cell: cell.cell(),
                 })?;
-                if !opens.is_empty() {
-                    self.opened
-                        .insert(here.map, opens.iter().map(|c| c.cell()).collect());
-                }
+                self.open(here.map, opens);
                 Ok(())
             }
             Objective::Patrol {
@@ -487,8 +514,7 @@ impl<'a> Run<'a> {
                 from.map
             ));
         }
-        let mut graph = self.graph()?;
-        let field = graph.field_map(map).map_err(|e| plan_reason(&e))?;
+        let field = self.graph()?.field_map(map).map_err(|e| plan_reason(&e))?;
         let mover = self.mover()?;
         let flood = Flood::for_mover(&field, from.cell, mover)
             .map_err(|e| plan_reason(&PlanError::Cells(map, e)))?;
@@ -500,13 +526,13 @@ impl<'a> Run<'a> {
             )
         })?;
         self.report.planned_steps += plan.steps.len();
-        self.pos = None;
+        self.clear_pos();
         Ok(())
     }
 
     fn go_to_map(&mut self, map: u16, via_warp: Option<u32>) -> Result<(), String> {
         let from = self.here("go_to_map")?;
-        let mut graph = self.graph()?;
+        let graph = self.graph()?;
         let (mut steps, mut warps, mut at) = (0, 0, from);
         if let Some(index) = via_warp {
             let leg = graph
@@ -566,7 +592,7 @@ impl<'a> Run<'a> {
             } else if self.pos.is_some_and(|p| p.map != map) {
                 // The route claims a different map and no cell: position is
                 // honestly unknown until a later expect pins it.
-                self.pos = None;
+                self.clear_pos();
             }
         }
         if let Some(party) = &expect.party {
@@ -577,14 +603,18 @@ impl<'a> Run<'a> {
                 }
             }
         }
-        for item in expect.items_held.iter().chain(&expect.items_absent) {
-            self.item(item)?;
-        }
-        if let Some(both) = expect
+        // Compared by id: a name in another case, or a number, is the same item.
+        let held = expect
             .items_held
             .iter()
-            .find(|held| expect.items_absent.contains(held))
-        {
+            .map(|item| Ok((item, self.item(item)?)))
+            .collect::<Result<Vec<_>, String>>()?;
+        let absent = expect
+            .items_absent
+            .iter()
+            .map(|item| self.item(item))
+            .collect::<Result<BTreeSet<u8>, String>>()?;
+        if let Some((both, _)) = held.iter().find(|(_, id)| absent.contains(id)) {
             return Err(format!("item {both} is both held and absent"));
         }
         if let Some(vehicle) = expect.vehicle {
@@ -597,11 +627,15 @@ impl<'a> Run<'a> {
                 Mover::Vehicle(vehicle)
             });
         }
+        let mut changed = false;
         for flag in &expect.flags_set {
-            self.flags.insert(flag.0);
+            changed |= self.flags.insert(flag.0);
         }
         for flag in &expect.flags_clear {
-            self.flags.remove(&flag.0);
+            changed |= self.flags.remove(&flag.0);
+        }
+        if changed {
+            self.graph = None;
         }
         Ok(())
     }

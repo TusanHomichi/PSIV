@@ -209,8 +209,7 @@ fn decorate_block(chars: Mapped) -> Mapped {
     }
     result
 }
-fn documentation(source: &str) -> Result<Vec<Vec<Fragment>>, String> {
-    let stream = tokens(source);
+fn documentation(stream: &[Token<'_>]) -> Result<Vec<Vec<Fragment>>, String> {
     let mut groups = Vec::new();
     let mut group = Vec::new();
     let mut style = None;
@@ -254,9 +253,13 @@ fn documentation(source: &str) -> Result<Vec<Vec<Fragment>>, String> {
                 ));
             }
             TokenKind::Pound => {
+                // `#` then at most one `!` then a bracket group. Anything else
+                // at the top, a `]` included (`[#]` in a macro body), means the
+                // `#` starts no attribute.
                 let mut j = i + 1;
                 let mut parts = Vec::new();
-                let mut depth = 0;
+                let mut depth = 0_usize;
+                let mut closed = false;
                 while j < stream.len() {
                     let part = stream[j];
                     j += 1;
@@ -266,18 +269,19 @@ fn documentation(source: &str) -> Result<Vec<Vec<Fragment>>, String> {
                     parts.push(part);
                     match part.text {
                         "[" => depth += 1,
-                        "]" => {
+                        "]" if depth > 0 => {
                             depth -= 1;
                             if depth == 0 {
+                                closed = true;
                                 break;
                             }
                         }
-                        "!" if depth == 0 => {}
+                        "!" if depth == 0 && parts.len() == 1 => {}
                         _ if depth == 0 => break,
                         _ => {}
                     }
                 }
-                if parts.last().is_some_and(|t| t.text == "]") {
+                if closed {
                     i = j - 1;
                     let inner = parts[0].text == "!";
                     let attr = if inner { &parts[1..] } else { &parts[..] };
@@ -379,6 +383,11 @@ fn rust_info(info: &str) -> bool {
             braces += 1;
         }
         if !quoted && ch == '}' {
+            // A brace that closes before one opened ends no group: Rustdoc
+            // rejects the whole info string (`unexpected character '}'`).
+            if braces == 0 {
+                return false;
+            }
             braces -= 1;
             continue;
         }
@@ -421,8 +430,13 @@ fn rust_info(info: &str) -> bool {
 }
 
 pub fn examples(source: &str) -> Result<Vec<Example>, String> {
+    examples_in(&tokens(source))
+}
+
+/// [`examples`] over an already-lexed source, so a scan lexes each file once.
+pub(crate) fn examples_in(stream: &[Token<'_>]) -> Result<Vec<Example>, String> {
     let mut result = Vec::new();
-    for fragments in documentation(source)? {
+    for fragments in documentation(stream)? {
         for group in alternatives(&fragments)? {
             let text: String = group.iter().map(|(ch, _)| ch).collect();
             let mut source_lines = vec![group.first().map_or(1, |(_, line)| *line)];
@@ -432,6 +446,9 @@ pub fn examples(source: &str) -> Result<Vec<Example>, String> {
                 }
             }
             let mut current: Option<(String, Mapped)> = None;
+            // (byte offset, newlines before it): text events arrive in order,
+            // so each counts only the newlines since the last one.
+            let mut cursor = (0, 0);
             for (event, range) in Parser::new(&text).into_offset_iter() {
                 match event {
                     Event::Start(Tag::CodeBlock(kind)) => {
@@ -445,7 +462,17 @@ pub fn examples(source: &str) -> Result<Vec<Example>, String> {
                     }
                     Event::Text(value) => {
                         if let Some((code, mapping)) = &mut current {
-                            let line = text[..range.start].bytes().filter(|&b| b == b'\n').count();
+                            let (from, before) = if range.start >= cursor.0 {
+                                cursor
+                            } else {
+                                (0, 0)
+                            };
+                            let line = before
+                                + text[from..range.start]
+                                    .bytes()
+                                    .filter(|&b| b == b'\n')
+                                    .count();
+                            cursor = (range.start, line);
                             let mut index = line;
                             for ch in value.chars() {
                                 mapping.push((

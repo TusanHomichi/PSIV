@@ -287,3 +287,45 @@ fn an_unmapped_doorway_row_beside_a_warp_is_walked_through() {
     assert!(psiv_campaign::cell_plan::borders_warp(&m, Cell::new(1, 1)));
     assert!(!psiv_campaign::cell_plan::borders_warp(&m, Cell::new(0, 0)));
 }
+
+/// On a torus a warp footprint may run past the seam: a cell beside the part
+/// that wrapped to the other edge borders the warp as much as one beside the
+/// part that did not.
+#[test]
+fn a_cell_beside_a_wrapped_warp_footprint_borders_it() {
+    let rows = ["0000", "0000", "0000"];
+    let width = u16::try_from(rows[0].len()).unwrap();
+    // Columns 3 and (wrapped) 0 of row 0.
+    let warp = ground_warp(CellRect::new(3, 0, 2, 1), 9);
+    let globe = FieldMap::with_topology(
+        MapId(7),
+        grid(width, &rows),
+        vec![warp],
+        vec![],
+        psiv_core::Topology::Torus,
+    )
+    .unwrap();
+    assert!(globe.rect_contains(warp.source, Cell::new(0, 0)));
+    // (0,1) and (1,0) touch only the wrapped cell (0,0).
+    assert!(psiv_campaign::cell_plan::borders_warp(
+        &globe,
+        Cell::new(0, 1)
+    ));
+    assert!(psiv_campaign::cell_plan::borders_warp(
+        &globe,
+        Cell::new(1, 0)
+    ));
+    // (3,1) touches the unwrapped cell (3,0); (1,1) and (2,1) touch neither.
+    assert!(psiv_campaign::cell_plan::borders_warp(
+        &globe,
+        Cell::new(3, 1)
+    ));
+    assert!(!psiv_campaign::cell_plan::borders_warp(
+        &globe,
+        Cell::new(1, 1)
+    ));
+    assert!(!psiv_campaign::cell_plan::borders_warp(
+        &globe,
+        Cell::new(2, 1)
+    ));
+}

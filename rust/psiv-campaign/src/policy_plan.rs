@@ -204,6 +204,23 @@ pub(crate) fn ranks_above(a: Value, a_spend: Spend, b: Value, b_spend: Spend) ->
     a > b || (a == b && a_spend < b_spend)
 }
 
+/// Each free member's [`Planner::worth`] within one cure pass: the book does
+/// not change while the offers are weighed, so each member is priced once
+/// however many of their abilities are on offer.
+#[derive(Default)]
+struct Prices(Vec<(u8, Value)>);
+
+impl Prices {
+    fn of(&mut self, planner: &Planner, board: &Board, id: u8) -> Value {
+        if let Some((_, value)) = self.0.iter().find(|(member, _)| *member == id) {
+            return *value;
+        }
+        let value = planner.worth(board, id);
+        self.0.push((id, value));
+        value
+    }
+}
+
 /// A cure on offer: who casts what, on whom, and how it ranks.
 struct Offer<'a> {
     member: u8,
@@ -286,7 +303,7 @@ impl Planner {
     }
 
     fn plan_round(&mut self, board: &Board) {
-        if std::env::var_os("PSIV_CAMPAIGN_TRACE").is_some() {
+        if crate::tracing() {
             let enemies: Vec<_> = board.enemies.iter().map(|e| (e.id(), e.hp())).collect();
             eprintln!("  plan round enemies {enemies:?}");
         }
@@ -307,7 +324,7 @@ impl Planner {
             trial.orders.insert(*id, intent);
         }
         if board.enemies.iter().all(|e| trial.surely_left(e) == 0) {
-            if std::env::var_os("PSIV_CAMPAIGN_TRACE").is_some() {
+            if crate::tracing() {
                 let hp: Vec<(u8, u16)> = board.enemies.iter().map(|e| (e.id(), e.hp())).collect();
                 let sure: Vec<(u8, Value)> = trial
                     .book
@@ -320,9 +337,17 @@ impl Planner {
             *self = trial;
             return;
         }
-        while let Some((member, intent)) = self.next_cure(board, &free) {
+        let mut cure = self.next_cure(board, &free);
+        if cure.is_none() {
+            // No cure is on offer, so every free member takes the offence the
+            // trial already ordered and booked, in the same order.
+            *self = trial;
+            return;
+        }
+        while let Some((member, intent)) = cure {
             self.orders.insert(member, intent);
             free.retain(|id| *id != member);
+            cure = self.next_cure(board, &free);
         }
         for id in free {
             let intent = self.offence(board, id);
@@ -338,7 +363,7 @@ impl Planner {
         match pick {
             Some(pick) => {
                 self.commit(kit.expect("a pick has a kit"), &pick);
-                if std::env::var_os("PSIV_CAMPAIGN_TRACE").is_some() {
+                if crate::tracing() {
                     eprintln!("  value {id} -> {:?} ({} HP)", pick.intent, pick.value / HP);
                 }
                 pick.intent
@@ -392,11 +417,12 @@ impl Planner {
 
     /// The most urgent cure some free member can give, booked.
     fn next_cure(&mut self, board: &Board, free: &[u8]) -> Option<(u8, Intent)> {
+        let mut prices = Prices::default();
         let offers = self
-            .group_offers(board, free)
-            .or_else(|| self.single_offers(board, free))
-            .or_else(|| self.revive_offers(board, free))
-            .or_else(|| self.status_offers(board, free))?;
+            .group_offers(board, free, &mut prices)
+            .or_else(|| self.single_offers(board, free, &mut prices))
+            .or_else(|| self.revive_offers(board, free, &mut prices))
+            .or_else(|| self.status_offers(board, free, &mut prices))?;
         let best = offers.into_iter().min_by_key(|o| o.rank)?;
         let class = best.ability.class();
         match class {
@@ -438,7 +464,12 @@ impl Planner {
             .map_or(0, |p| p.value)
     }
 
-    fn group_offers<'a>(&self, board: &'a Board, free: &[u8]) -> Option<Vec<Offer<'a>>> {
+    fn group_offers<'a>(
+        &self,
+        board: &'a Board,
+        free: &[u8],
+        prices: &mut Prices,
+    ) -> Option<Vec<Offer<'a>>> {
         if !self.scripted && self.book.group_cures > 0 {
             return None;
         }
@@ -467,7 +498,7 @@ impl Planner {
                     rank: (
                         amount < Value::from(need) * HP,
                         0,
-                        self.worth(board, kit.id),
+                        prices.of(self, board, kit.id),
                         Spend::of(ability, None),
                         kit.id,
                     ),
@@ -477,7 +508,12 @@ impl Planner {
         (!offers.is_empty()).then_some(offers)
     }
 
-    fn single_offers<'a>(&self, board: &'a Board, free: &[u8]) -> Option<Vec<Offer<'a>>> {
+    fn single_offers<'a>(
+        &self,
+        board: &'a Board,
+        free: &[u8],
+        prices: &mut Prices,
+    ) -> Option<Vec<Offer<'a>>> {
         if !self.scripted && self.book.single_cures > 0 {
             return None;
         }
@@ -517,7 +553,7 @@ impl Planner {
                     rank: (
                         amount < Value::from(need) * HP,
                         0,
-                        self.worth(board, kit.id),
+                        prices.of(self, board, kit.id),
                         Spend::of(ability, Some(patient.id())),
                         kit.id,
                     ),
@@ -527,7 +563,12 @@ impl Planner {
         (!offers.is_empty()).then_some(offers)
     }
 
-    fn revive_offers<'a>(&self, board: &'a Board, free: &[u8]) -> Option<Vec<Offer<'a>>> {
+    fn revive_offers<'a>(
+        &self,
+        board: &'a Board,
+        free: &[u8],
+        prices: &mut Prices,
+    ) -> Option<Vec<Offer<'a>>> {
         if !self.scripted || self.rounds_left(board) < 2 {
             return None;
         }
@@ -571,7 +612,7 @@ impl Planner {
                     rank: (
                         false,
                         class_rank,
-                        self.worth(board, kit.id),
+                        prices.of(self, board, kit.id),
                         Spend::of(ability, Some(first)),
                         kit.id,
                     ),
@@ -581,7 +622,12 @@ impl Planner {
         (!offers.is_empty()).then_some(offers)
     }
 
-    fn status_offers<'a>(&self, board: &'a Board, free: &[u8]) -> Option<Vec<Offer<'a>>> {
+    fn status_offers<'a>(
+        &self,
+        board: &'a Board,
+        free: &[u8],
+        prices: &mut Prices,
+    ) -> Option<Vec<Offer<'a>>> {
         if !self.scripted || self.rounds_left(board) < 2 {
             return None;
         }
@@ -613,7 +659,7 @@ impl Planner {
                     rank: (
                         false,
                         0,
-                        self.worth(board, kit.id),
+                        prices.of(self, board, kit.id),
                         Spend::of(ability, Some(patient.id())),
                         kit.id,
                     ),

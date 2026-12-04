@@ -81,7 +81,7 @@ fn wanted_button(driver: &Driver, policy: &mut dyn Policy) -> Option<Button> {
             } else {
                 0
             };
-            if row == 2 && *cursor == 2 && std::env::var_os("PSIV_CAMPAIGN_TRACE").is_some() {
+            if row == 2 && *cursor == 2 && crate::tracing() {
                 let party: Vec<String> = view
                     .party
                     .iter()

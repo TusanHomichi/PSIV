@@ -2,18 +2,7 @@
 
 mod common;
 
-use std::path::PathBuf;
-use std::process::Command;
-
-use common::{MAIN_ROUTE, pack};
-
-fn bin() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_psiv-campaign"))
-}
-
-fn scratch(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name)
-}
+use common::{MAIN_ROUTE, bin, pack, scratch};
 
 #[test]
 fn usage_errors_exit_two() {
@@ -42,6 +31,102 @@ fn usage_errors_exit_two() {
         .unwrap();
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("bad map id"));
+}
+
+/// A misspelt option is refused by name before the command reads anything,
+/// with the command's own usage status, instead of being ignored (a run that
+/// silently drops `--until-chaper` plays the whole route).
+#[test]
+fn an_unknown_option_is_refused_by_name() {
+    let pack = "/nonexistent/psiv-campaign-pack";
+    let saves = scratch("unknown-option");
+    let saves = saves.to_str().unwrap();
+    let cases: [(&[&str], i32); 7] = [
+        (&["validate", MAIN_ROUTE, "--bogus", "x", "--pack", pack], 2),
+        (
+            &[
+                "plan",
+                "--from-map",
+                "0",
+                "--from-cell",
+                "1,2",
+                "--to-map",
+                "3",
+                "--bogus",
+                "x",
+                "--pack",
+                pack,
+            ],
+            2,
+        ),
+        (
+            &[
+                "run",
+                MAIN_ROUTE,
+                "--until-chaper",
+                "academy",
+                "--save-dir",
+                saves,
+                "--pack",
+                pack,
+            ],
+            1,
+        ),
+        (
+            &[
+                "replay",
+                "/nonexistent/run.tape",
+                "--bogus",
+                "x",
+                "--pack",
+                pack,
+            ],
+            1,
+        ),
+        (
+            &[
+                "inspect",
+                "/nonexistent/slot_1.sram",
+                "--bogus",
+                "x",
+                "--pack",
+                pack,
+            ],
+            1,
+        ),
+        (
+            &[
+                "probe",
+                MAIN_ROUTE,
+                "--chapter",
+                "holt",
+                "--from-save",
+                "/nonexistent/slot_1.sram",
+                "--trials",
+                "1",
+                "--bogus",
+                "x",
+                "--pack",
+                pack,
+            ],
+            1,
+        ),
+        (&["verify-continue", "--bogus", "x"], 2),
+    ];
+    for (args, code) in cases {
+        let out = bin().args(args).output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let name = args
+            .iter()
+            .find(|a| *a == &"--bogus" || *a == &"--until-chaper")
+            .unwrap();
+        assert_eq!(out.status.code(), Some(code), "{args:?}: {stderr}");
+        assert!(
+            stderr.contains(&format!("unknown option {name}")),
+            "{args:?}: {stderr}"
+        );
+    }
+    assert!(!std::path::Path::new(saves).exists());
 }
 
 #[test]

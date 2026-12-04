@@ -5,23 +5,13 @@
 mod common;
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use psiv_campaign::tape::{Tape, TapeStart, fnv1a64};
 
-use common::{MAIN_ROUTE, pack};
-
-fn bin() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_psiv-campaign"))
-}
+use common::{MAIN_ROUTE, bin, pack};
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("split")
-        .join(name);
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+    common::scratch_dir(PathBuf::from("split").join(name))
 }
 
 fn split(tape: &Path, report: &Path, out: &Path) -> std::process::Output {

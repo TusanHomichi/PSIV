@@ -2,16 +2,16 @@ use super::*;
 
 fn fixture() -> (Value, Value) {
     let mut rows: Vec<_> = (1..=50).map(|n| json!({"label":format!("zema-page-{n:02}"),"frame":n,
-        "capture":"page.png","state":{"map":36.0,"dialogue_page":{"ready":true,"tree":105,"lines":[n.to_string()]}}})).collect();
+        "capture":format!("/run/zema-page-{n:02}.png"),"state":{"map":36.0,"dialogue_page":{"ready":true,"tree":105,"lines":[n.to_string()]}}})).collect();
     for (label, y) in [("igglanova-halfway", 176), ("igglanova-arrived", 192)] {
         rows.push(
-            json!({"label":label,"capture":"page.png","state":{"map":36.0,
+            json!({"label":label,"capture":format!("/run/{label}.png"),"state":{"map":36.0,
             "temporary_objects":[{"id":392.0,"position":[480.0,y]}]}}),
         );
     }
     let mut words = vec![json!(0); 48];
     words.extend((0..16).map(|n| json!(n)));
-    rows.push(json!({"label":"zema-restored","capture":"page.png","state":{"map":36.0,"flags":[55.0],
+    rows.push(json!({"label":"zema-restored","capture":"/run/zema-restored.png","state":{"map":36.0,"flags":[55.0],
         "active_npcs":(0..7).map(|n|json!(f64::from(n))).collect::<Vec<_>>(),
         "npc_sheets":(0..7).map(|n|json!({"index":f64::from(n),"sheet":format!("normal-{n}")})).collect::<Vec<_>>(),
         "cram":{"live":true,"words":words}}}));
@@ -168,4 +168,49 @@ fn replacement_mapping_must_cover_seven_distinct_active_residents() {
         .unwrap()
         .pop();
     assert!(zema(&native, &bad).is_err());
+}
+
+/// Every observation Zema hands on for decoding is the capture its own label
+/// wrote (`<label>.png`, as [`receipt`] pins it): a missing capture, another
+/// observation's file or a non-path is refused before Pillow opens anything.
+#[test]
+fn zema_captures_are_each_observations_own_file() {
+    let (native, map) = fixture();
+    let result = zema(&native, &map).unwrap();
+    assert_eq!(result["captures"][0]["path"], "/run/zema-page-01.png");
+    for (index, capture) in [
+        (0, Value::Null),
+        (0, json!("/run/zema-page-02.png")),
+        (0, json!("")),
+        (0, json!(7)),
+        (50, json!("/run/page.png")),
+        (52, Value::Null),
+    ] {
+        let mut bad = native.clone();
+        bad["observations"][index]["capture"] = capture.clone();
+        let error = zema(&bad, &map).unwrap_err();
+        assert!(error.contains("capture"), "{index} {capture}: {error}");
+    }
+    let mut missing = native.clone();
+    missing["observations"][3]
+        .as_object_mut()
+        .unwrap()
+        .remove("capture");
+    assert!(zema(&missing, &map).unwrap_err().contains("capture"));
+}
+
+/// A capture directory whose path is not UTF-8 can name no capture a JSON
+/// report could match: refused, not compared as two absent strings.
+#[cfg(unix)]
+#[test]
+fn a_capture_path_that_is_not_utf8_is_refused() {
+    use std::os::unix::ffi::OsStrExt;
+    let root = Path::new(std::ffi::OsStr::from_bytes(b"run-\xff"));
+    let wants = json!([{"label":"shot","frame":2,"capture":true}]);
+    // The report names no capture path at all; the check fails before opening
+    // disk, so macOS APFS does not have to create a non-UTF-8 path.
+    let report = json!({"observations":[{"label":"shot","frame":2,"state":{"map":0,"cell":[0,0]},
+        "capture_file_sha256":sha256(b"png")}]});
+    let error = receipt(&wants, &report, root).unwrap_err();
+    assert!(error.contains("UTF-8"), "{error}");
 }

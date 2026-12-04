@@ -22,7 +22,8 @@
 //!
 //! The party fights only when the copies lose strictly less often fighting.
 //! A battle neither choice loses (a free escape, a harmless formation) is run
-//! from, as before.
+//! from, as before. The policy asks [`should_fight`], which gives the same
+//! answer and stops playing ATTAC copies once the rest cannot change it.
 
 use psiv_core::battle::{Battle, BattleData, Lcg41, Outcome, RoundOrders};
 
@@ -72,25 +73,32 @@ impl Choice {
     }
 }
 
+/// Whether copy number `copy` of `battle`, with `orders` every round, ends
+/// in a defeat. Each copy has its own seed, so a copy's answer does not
+/// depend on which copies were played before it.
+fn defeated(battle: &Battle, data: &BattleData, orders: &RoundOrders, copy: u32) -> bool {
+    // Spread the seeds over the generator's period; any fixed set would do,
+    // so long as it never comes from the session.
+    let mut rolls = Lcg41::new(0x9E37_79B9_u32.wrapping_mul(copy + 1) | 1);
+    let mut copy = battle.clone();
+    for _ in 0..ROLLOUT_ROUNDS {
+        if copy.outcome().is_some() || copy.round(orders, data, &mut rolls).is_err() {
+            break;
+        }
+    }
+    copy.outcome() == Some(Outcome::Defeat)
+}
+
 /// Plays `copies` copies of `battle` with `orders` every round.
 #[must_use]
 pub fn losses(battle: &Battle, data: &BattleData, orders: &RoundOrders, copies: u32) -> Losses {
-    let mut defeats = 0;
-    for copy in 0..copies {
-        // Spread the seeds over the generator's period; any fixed set would
-        // do, so long as it never comes from the session.
-        let mut rolls = Lcg41::new(0x9E37_79B9_u32.wrapping_mul(copy + 1) | 1);
-        let mut copy = battle.clone();
-        for _ in 0..ROLLOUT_ROUNDS {
-            if copy.outcome().is_some() || copy.round(orders, data, &mut rolls).is_err() {
-                break;
-            }
-        }
-        if copy.outcome() == Some(Outcome::Defeat) {
-            defeats += 1;
-        }
+    let defeats = (0..copies)
+        .filter(|copy| defeated(battle, data, orders, *copy))
+        .count();
+    Losses {
+        defeats: u32::try_from(defeats).expect("no more defeats than copies"),
+        copies,
     }
-    Losses { defeats, copies }
 }
 
 /// RUN against ATTAC from `battle` as it stands.
@@ -100,6 +108,33 @@ pub fn weigh(battle: &Battle, data: &BattleData) -> Choice {
         run: losses(battle, data, &RoundOrders::Run, RUN_ROLLOUTS),
         fight: losses(battle, data, &RoundOrders::attack_all(), FIGHT_ROLLOUTS),
     }
+}
+
+/// [`weigh`]'s [`Choice::fight`], without the ATTAC copies that cannot change
+/// it: the RUN copies are played first, and the ATTAC copies stop as soon as
+/// the defeats so far already tie running's rate (a RUN) or could not reach it
+/// even if every copy left were lost (a fight). With no RUN copy lost, no ATTAC
+/// copy is played at all.
+#[must_use]
+pub fn should_fight(battle: &Battle, data: &BattleData) -> bool {
+    let run = losses(battle, data, &RoundOrders::Run, RUN_ROLLOUTS);
+    // Fight when fight_defeats / FIGHT_ROLLOUTS < run.defeats / RUN_ROLLOUTS.
+    let bar = u64::from(run.defeats) * u64::from(FIGHT_ROLLOUTS);
+    let scale = u64::from(run.copies);
+    let attack = RoundOrders::attack_all();
+    let mut defeats = 0_u64;
+    for copy in 0..FIGHT_ROLLOUTS {
+        if defeats * scale >= bar {
+            return false;
+        }
+        if (defeats + u64::from(FIGHT_ROLLOUTS - copy)) * scale < bar {
+            return true;
+        }
+        if defeated(battle, data, &attack, copy) {
+            defeats += 1;
+        }
+    }
+    defeats * scale < bar
 }
 
 #[cfg(test)]
@@ -199,6 +234,32 @@ mod tests {
         let choice = weigh(&battle, &data);
         assert_eq!((choice.run.defeats, choice.fight.defeats), (0, 0));
         assert!(!choice.fight(), "a tie runs");
+    }
+
+    /// The early-out answers what the full count answers, on formations that
+    /// run, fight, and tie.
+    #[test]
+    fn should_fight_agrees_with_the_full_count() {
+        let mut seen = [false; 2];
+        for (attack, count, run_chance) in [
+            (1, 1, 40),
+            (350, 4, 40),
+            (500, 4, 40),
+            (300, 2, 0),
+            (420, 3, 200),
+            (700, 1, 40),
+        ] {
+            let data = BattleData::new().with_enemies([swinger(1, 60, attack)]);
+            let battle = mounted(&formation(1, count, run_chance), &data);
+            let choice = weigh(&battle, &data);
+            assert_eq!(
+                should_fight(&battle, &data),
+                choice.fight(),
+                "attack {attack}, {count} enemies, run byte {run_chance}: {choice:?}"
+            );
+            seen[usize::from(choice.fight())] = true;
+        }
+        assert_eq!(seen, [true, true], "both answers are covered");
     }
 
     #[test]

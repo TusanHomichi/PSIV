@@ -9,9 +9,8 @@
 mod common;
 
 use std::path::PathBuf;
-use std::process::Command;
 
-use common::pack;
+use common::{bin, pack};
 use psiv_campaign::driver::Driver;
 use psiv_campaign::exec::{Memory, execute};
 use psiv_campaign::halt::{HaltKind, Res};
@@ -336,14 +335,9 @@ fn a_scene_before_the_load_does_not_count() {
     );
 }
 
-fn bin() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_psiv-campaign"))
-}
-
 /// Writes a save of `session` as `<dir>/slot_1.sram`.
 fn write_save(session: &Session, name: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = common::scratch(name);
     session
         .runtime()
         .save_slot(&dir, 1)

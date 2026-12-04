@@ -29,8 +29,8 @@ use crate::driver::Driver;
 use crate::exec::Memory;
 use crate::halt::HaltKind;
 use crate::route::Route;
-use crate::runner::{Failure, RunConfig, play_chapter};
-use crate::start::{SetupError, StartPoint, open_session};
+use crate::runner::{Failure, RunConfig, known_policy, play_chapter};
+use crate::start::{Pack, SetupError, read_save};
 
 /// Everything a probe needs.
 #[derive(Debug, Clone)]
@@ -172,8 +172,9 @@ fn outcome_of(result: Result<(), Failure>) -> Outcome {
 ///
 /// # Errors
 ///
-/// [`SetupError`] for an unknown chapter, a missing save or a pack that will
-/// not load. A trial's halt is a result, not an error.
+/// [`SetupError`] for an unknown chapter, a battle policy the runner does not
+/// define, a spacing whose last lead overflows, a missing save or a pack that
+/// will not load. A trial's halt is a result, not an error.
 pub fn probe(config: &ProbeConfig) -> Result<ProbeResult, SetupError> {
     let index = config
         .route
@@ -182,6 +183,18 @@ pub fn probe(config: &ProbeConfig) -> Result<ProbeResult, SetupError> {
         .position(|c| c.id == config.chapter)
         .ok_or_else(|| SetupError(format!("the route has no chapter {:?}", config.chapter)))?;
     let chapter = &config.route.chapters[index];
+    known_policy(chapter)?;
+    if u64::from(config.trials.saturating_sub(1))
+        .checked_mul(config.spacing)
+        .is_none()
+    {
+        return Err(SetupError(format!(
+            "--spacing {} over {} trials puts the last lead past {} frames",
+            config.spacing,
+            config.trials,
+            u64::MAX
+        )));
+    }
     if !config.save.is_file() {
         return Err(SetupError(format!(
             "the probe starts from {} and it does not exist",
@@ -189,9 +202,16 @@ pub fn probe(config: &ProbeConfig) -> Result<ProbeResult, SetupError> {
         )));
     }
     let mut trials = Vec::with_capacity(config.trials as usize);
+    if config.trials == 0 {
+        return Ok(ProbeResult { trials });
+    }
+    // Every trial starts from the same pack and save: read them once.
+    let pack = Pack::load(&config.pack)?;
+    let save = read_save(&config.save)?;
     for trial in 0..config.trials {
+        // Checked above: no trial's lead overflows.
         let lead = u64::from(trial) * config.spacing;
-        let (session, _) = open_session(&config.pack, &StartPoint::Save(config.save.clone()))?;
+        let session = pack.clone().from_save_bytes(&config.save, &save)?;
         let save_dir = config.work_dir.join(format!("trial-{trial:03}"));
         let mut driver = Driver::new(session, Some(save_dir.clone()));
         let mut outcome = None;

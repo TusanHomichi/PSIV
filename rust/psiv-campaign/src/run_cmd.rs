@@ -16,7 +16,7 @@ use psiv_campaign::runner::{RunConfig, run};
 use psiv_campaign::split::{ChapterCut, chapters_of, report_chapters, split_tape};
 use psiv_campaign::tape::Tape;
 
-use super::{Args, pack_dir};
+use super::{Args, pack_dir, write_file};
 
 /// The save directory when `--save-dir` is not given: under `build/`, which the
 /// repository ignores.
@@ -35,7 +35,17 @@ pub fn cmd_run(args: &[String]) -> ExitCode {
 }
 
 fn run_inner(args: &[String]) -> Result<ExitCode, String> {
-    let args = Args::parse(args)?;
+    let args = Args::parse(
+        args,
+        &[
+            "from-chapter",
+            "until-chapter",
+            "save-dir",
+            "tape",
+            "report",
+            "pack",
+        ],
+    )?;
     let [path] = args.positional.as_slice() else {
         return Err(super::USAGE.to_owned());
     };
@@ -142,7 +152,7 @@ pub fn cmd_replay(args: &[String]) -> ExitCode {
 }
 
 fn replay_inner(args: &[String]) -> Result<ExitCode, String> {
-    let args = Args::parse(args)?;
+    let args = Args::parse(args, &["from-save", "pack", "map-every"])?;
     let [path] = args.positional.as_slice() else {
         return Err(super::USAGE.to_owned());
     };
@@ -283,7 +293,7 @@ fn prefix_inputs(
 
 /// `inspect <slot.sram> [--pack DIR]`: the save's position, party, pack and flags.
 pub fn cmd_inspect(args: &[String]) -> ExitCode {
-    let result = Args::parse(args).and_then(|args| {
+    let result = Args::parse(args, &["pack"]).and_then(|args| {
         let [path] = args.positional.as_slice() else {
             return Err(super::USAGE.to_owned());
         };
@@ -300,14 +310,6 @@ pub fn cmd_inspect(args: &[String]) -> ExitCode {
             ExitCode::from(1)
         }
     }
-}
-
-fn write_file(path: &Path, text: &str) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
-    }
-    std::fs::write(path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
 /// The probe's default spacing between trials' streams, in frames. An idle
@@ -331,7 +333,18 @@ pub fn cmd_probe(args: &[String]) -> ExitCode {
 }
 
 fn probe_inner(args: &[String]) -> Result<(), String> {
-    let args = Args::parse(args)?;
+    let args = Args::parse(
+        args,
+        &[
+            "chapter",
+            "from-save",
+            "trials",
+            "spacing",
+            "work-dir",
+            "report",
+            "pack",
+        ],
+    )?;
     let [path] = args.positional.as_slice() else {
         return Err(super::USAGE.to_owned());
     };

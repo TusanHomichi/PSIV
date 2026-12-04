@@ -22,22 +22,23 @@ fn write(path: &Path, value: &impl Serialize) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+const USAGE: &str = "usage: psiv-scene-loads verify ROM | analyze ROM OUT SCENE ...";
+
 fn run(args: &[String]) -> Result<(), String> {
-    let [mode, rom_path, rest @ ..] = args else {
-        return Err("usage: psiv-scene-loads verify ROM | analyze ROM OUT SCENE ...".into());
+    // The command line is checked whole before the ROM is read.
+    let (rom_path, analyze) = match args {
+        [mode, rom] if mode == "verify" => (rom, None),
+        [mode, rom, out, scenes @ ..] if mode == "analyze" && !scenes.is_empty() => {
+            (rom, Some((out, scenes)))
+        }
+        _ => return Err(USAGE.into()),
     };
     let rom = Rom::read(Path::new(rom_path)).map_err(|e| e.to_string())?;
     identity::verify(rom.bytes())?;
-    if mode == "verify" && rest.is_empty() {
+    let Some((out, scenes)) = analyze else {
         println!("{}", analysis::config());
         return Ok(());
-    }
-    let [out, scenes @ ..] = rest else {
-        return Err("analyze needs OUT and SCENE ...".into());
     };
-    if mode != "analyze" || scenes.is_empty() {
-        return Err("analyze needs OUT and SCENE ...".into());
-    }
     let out = Path::new(out);
     let mut summary = BTreeMap::new();
     let mut work = BTreeMap::<String, Value>::new();
@@ -94,5 +95,30 @@ fn main() {
     if let Err(error) = run(&std::env::args().skip(1).collect::<Vec<_>>()) {
         eprintln!("psiv-scene-loads: {error}");
         std::process::exit(2);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{USAGE, run};
+
+    /// A malformed command line is a usage error before the ROM is opened:
+    /// an unknown mode or a `verify` with stray arguments says what the tool
+    /// takes instead of failing on the ROM or naming the other mode.
+    #[test]
+    fn a_malformed_command_line_is_a_usage_error() {
+        let missing = "/nonexistent/psiv-scene-loads/rom.bin";
+        for args in [
+            vec!["bogus", missing],
+            vec!["bogus", missing, "out", "46"],
+            vec!["verify", missing, "extra"],
+            vec!["analyze", missing, "out"],
+            vec!["analyze", missing],
+            vec!["verify"],
+            vec![],
+        ] {
+            let args: Vec<String> = args.into_iter().map(str::to_owned).collect();
+            assert_eq!(run(&args), Err(USAGE.to_owned()), "{args:?}");
+        }
     }
 }

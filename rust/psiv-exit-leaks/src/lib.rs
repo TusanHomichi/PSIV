@@ -47,15 +47,19 @@ pub fn exit_leaks(text: &str) -> Vec<String> {
 /// `exit_leaks` over each of a run's logs that exists (its captured stdout and
 /// stderr, its `--log-file`), each line once, in the order first seen. Godot
 /// writes its report both to stderr and to its log file, so the same line in
-/// two logs is one report. A log that was never written is skipped; one that
-/// exists but cannot be read is an error, not a clean run. Bytes that are not
-/// UTF-8 are replaced, never refused.
+/// two logs is one report. A log that was never written (nothing at its path,
+/// or a directory) is skipped; one that cannot be examined or read is an
+/// error, not a clean run. Bytes that are not UTF-8 are replaced, never
+/// refused.
 pub fn logged_exit_leaks<P: AsRef<Path>>(logs: &[P]) -> io::Result<Vec<String>> {
     let mut found: Vec<String> = Vec::new();
     for log in logs {
         let path = log.as_ref();
-        if !path.is_file() {
-            continue;
+        match fs::metadata(path) {
+            Ok(meta) if meta.is_file() => {}
+            Ok(_) => continue,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
         }
         let bytes = fs::read(path)?;
         for line in exit_leaks(&String::from_utf8_lossy(&bytes)) {
