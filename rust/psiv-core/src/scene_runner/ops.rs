@@ -16,35 +16,33 @@ impl SceneRunner {
     pub(super) fn step_op(
         &mut self,
         map: &crate::map::FieldMap,
-        op: SceneOp,
+        op: &SceneOp,
         state: &mut GameState,
         effects: &mut Vec<SceneEffect>,
     ) -> Option<SceneFault> {
-        match op {
+        match *op {
             SceneOp::CommitDestination => {
-                effects.push(SceneEffect::Presentation { op });
+                effects.push(SceneEffect::Presentation { op: op.clone() });
                 self.pc += 1;
             }
             SceneOp::FlightPlanet => {
-                effects.push(SceneEffect::Presentation { op });
+                effects.push(SceneEffect::Presentation { op: op.clone() });
                 self.pc += 1;
                 self.blocked = Blocked::Map;
             }
             SceneOp::FlightPan | SceneOp::PanCamera { .. } => {
-                effects.push(SceneEffect::Presentation { op });
+                effects.push(SceneEffect::Presentation { op: op.clone() });
                 self.pc += 1;
                 self.blocked = Blocked::Camera;
             }
             SceneOp::MoveActor { actor, to } => {
-                let Some(walker) = self.actor_mut(actor) else {
-                    return Some(SceneFault::UnknownActor { actor });
-                };
-                walker.target = Some(to);
-                effects.push(SceneEffect::ActorMoveStarted { actor, to });
-                self.pc += 1;
+                return self.start_actor_move(actor, to, false, effects);
             }
-            SceneOp::SetActorAnimation { actor, animation } => {
-                if let Some(fault) = self.select_actor_animation(actor, animation) {
+            SceneOp::SetActorAnimation {
+                actor,
+                ref animation,
+            } => {
+                if let Some(fault) = self.select_actor_animation(actor, animation.clone()) {
                     return Some(fault);
                 }
                 self.pc += 1;
@@ -84,7 +82,7 @@ impl SceneRunner {
                 self.pc += 1;
             }
             SceneOp::RunDialogueResume | SceneOp::RunDialogueResumeWithWindow { .. } => {
-                if let SceneOp::RunDialogueResumeWithWindow { window } = op {
+                if let SceneOp::RunDialogueResumeWithWindow { window } = *op {
                     self.dialogue_window = window;
                 }
                 effects.push(SceneEffect::DialogueResume);
@@ -127,10 +125,7 @@ impl SceneRunner {
                     MoneyTest::Unsigned => state.money() < amount,
                 };
                 let target = if below { if_below } else { if_not };
-                if target > self.scene.len() {
-                    return Some(SceneFault::BadJump { target });
-                }
-                self.pc = target;
+                return self.jump_to(target);
             }
             SceneOp::BranchIfInventoryFull { if_full, if_not } => {
                 let target = if state.inventory().is_full() {
@@ -138,20 +133,14 @@ impl SceneRunner {
                 } else {
                     if_not
                 };
-                if target > self.scene.len() {
-                    return Some(SceneFault::BadJump { target });
-                }
-                self.pc = target;
+                return self.jump_to(target);
             }
             SceneOp::BranchOnRngLow2 { targets } => {
                 let Some(rng) = self.rng.as_mut() else {
                     return Some(SceneFault::NoRng);
                 };
                 let target = targets[usize::from(rng.step() & 3)];
-                if target > self.scene.len() {
-                    return Some(SceneFault::BadJump { target });
-                }
-                self.pc = target;
+                return self.jump_to(target);
             }
             SceneOp::SetVehicleIndex { index } => {
                 state.set_vehicle_index(index);
@@ -231,7 +220,7 @@ impl SceneRunner {
             SceneOp::LoadMap { .. }
             | SceneOp::LoadFlightMap { .. }
             | SceneOp::TakeMapTransition => {
-                effects.push(SceneEffect::MapRequested { op });
+                effects.push(SceneEffect::MapRequested { op: op.clone() });
                 self.pc += 1;
                 // The runtime must load the new map and recast the runner
                 // before any following op can name a map-local NPC. Retail
@@ -242,17 +231,7 @@ impl SceneRunner {
                 self.blocked = Blocked::Map;
             }
             SceneOp::MoveActorTo { actor, x, y, wait } => {
-                let Some(walker) = self.actor_mut(actor) else {
-                    return Some(SceneFault::UnknownActor { actor });
-                };
-                let to = pixel_cell(x, y);
-                walker.target = Some(to);
-                let walking = walker.is_walking();
-                effects.push(SceneEffect::ActorMoveStarted { actor, to });
-                self.pc += 1;
-                if wait && walking {
-                    self.blocked = Blocked::Actor(actor);
-                }
+                return self.start_actor_move(actor, pixel_cell(x, y), wait, effects);
             }
             SceneOp::MoveActorToActor {
                 actor,
@@ -262,16 +241,7 @@ impl SceneRunner {
                 let Some(to) = self.actor(target).map(|a| a.cell) else {
                     return Some(SceneFault::UnknownActor { actor: target });
                 };
-                let Some(walker) = self.actor_mut(actor) else {
-                    return Some(SceneFault::UnknownActor { actor });
-                };
-                walker.target = Some(to);
-                let walking = walker.is_walking();
-                effects.push(SceneEffect::ActorMoveStarted { actor, to });
-                self.pc += 1;
-                if wait && walking {
-                    self.blocked = Blocked::Actor(actor);
-                }
+                return self.start_actor_move(actor, to, wait, effects);
             }
             SceneOp::MoveActorToActorAxis {
                 actor,
@@ -290,16 +260,7 @@ impl SceneRunner {
                     Axis::X => to.x = target_actor.cell.x,
                     Axis::Y => to.y = target_actor.cell.y,
                 }
-                let Some(walker) = self.actor_mut(actor) else {
-                    return Some(SceneFault::UnknownActor { actor });
-                };
-                walker.target = Some(to);
-                let walking = walker.is_walking();
-                effects.push(SceneEffect::ActorMoveStarted { actor, to });
-                self.pc += 1;
-                if wait && walking {
-                    self.blocked = Blocked::Actor(actor);
-                }
+                return self.start_actor_move(actor, to, wait, effects);
             }
             SceneOp::MoveActorOffset {
                 actor,
@@ -315,23 +276,15 @@ impl SceneRunner {
                 let y = (i32::from(walker.cell.y) + dy.div_euclid(crate::geom::CELL_PIXELS))
                     .clamp(0, i32::from(u16::MAX)) as u16;
                 let to = crate::geom::Cell::new(x, y);
-                let Some(walker) = self.actor_mut(actor) else {
-                    return Some(SceneFault::UnknownActor { actor });
-                };
-                walker.target = Some(to);
-                let walking = walker.is_walking();
-                effects.push(SceneEffect::ActorMoveStarted { actor, to });
-                self.pc += 1;
-                if wait && walking {
-                    self.blocked = Blocked::Actor(actor);
-                }
+                return self.start_actor_move(actor, to, wait, effects);
             }
-            op @ SceneOp::MoveActorCommand {
+            SceneOp::MoveActorCommand {
                 actor,
                 command,
                 wait,
             } => {
-                if let Some(fault) = self.move_actor_command(map, actor, command, wait, op, effects)
+                if let Some(fault) =
+                    self.move_actor_command(map, actor, command, wait, op.clone(), effects)
                 {
                     return Some(fault);
                 }
@@ -362,19 +315,14 @@ impl SceneRunner {
                 self.pc += 1;
             }
             SceneOp::SetActorDest { actor, x, y } => {
-                let cell = pixel_cell(x, y);
-                let Some(walker) = self.actor_mut(actor) else {
-                    return Some(SceneFault::UnknownActor { actor });
-                };
-                walker.target = Some(cell);
-                effects.push(SceneEffect::ActorMoveStarted { actor, to: cell });
-                self.pc += 1;
+                return self.start_actor_move(actor, pixel_cell(x, y), false, effects);
             }
-            SceneOp::RestoreMapChunks { chunks } => {
+            SceneOp::RestoreMapChunks { ref chunks } => {
+                let chunks = chunks.clone();
                 effects.push(SceneEffect::MapChunksRestored { chunks });
                 self.pc += 1;
             }
-            SceneOp::WriteActorMapChunks { actor, chunks } => {
+            SceneOp::WriteActorMapChunks { actor, ref chunks } => {
                 let Some(walker) = self.actor(actor) else {
                     return Some(SceneFault::UnknownActor { actor });
                 };
@@ -391,9 +339,9 @@ impl SceneRunner {
                 effects.push(SceneEffect::MapChunksWritten { chunks: writes });
                 self.pc += 1;
             }
-            SceneOp::WriteMapChunks { chunks } => {
+            SceneOp::WriteMapChunks { ref chunks } => {
                 effects.push(SceneEffect::MapChunksWritten {
-                    chunks: chunks.into_owned(),
+                    chunks: chunks.to_vec(),
                 });
                 self.pc += 1;
             }
@@ -422,10 +370,10 @@ impl SceneRunner {
                 if if_ended > self.scene.len() {
                     return Some(SceneFault::BadJump { target: if_ended });
                 }
-                self.pc = if self.dialogue_ended {
-                    if_ended
+                return if self.dialogue_ended {
+                    self.jump_to(if_ended)
                 } else {
-                    self.pc + 1
+                    self.skip_by(0)
                 };
             }
             SceneOp::BranchIfActorGreater {
@@ -444,16 +392,13 @@ impl SceneRunner {
                     Axis::Y => first.cell.y > second.cell.y,
                 };
                 let target = if greater { if_greater } else { if_not };
-                if target > self.scene.len() {
-                    return Some(SceneFault::BadJump { target });
-                }
-                self.pc = target;
+                return self.jump_to(target);
             }
             // The three-way `trap #1` exchanges the two character OBJECTS —
             // positions and walk state travel with the object contents, which
             // is how `Event_GameStart` puts Alys (and her doorstep position)
             // in front after the party-slot rewrite.
-            op @ SceneOp::SwapCharSlots { a, b } => {
+            SceneOp::SwapCharSlots { a, b } => {
                 let ia = self
                     .actors
                     .iter()
@@ -468,7 +413,7 @@ impl SceneRunner {
                     self.actors[ia].actor = self.actors[ib].actor;
                     self.actors[ib].actor = name;
                 }
-                effects.push(SceneEffect::Presentation { op });
+                effects.push(SceneEffect::Presentation { op: op.clone() });
                 self.pc += 1;
             }
             SceneOp::OverlapCharacters => {
@@ -485,7 +430,7 @@ impl SceneRunner {
                         *actor = ScriptedActor::new(ActorRef::PartyMember(slot), cell, facing);
                     }
                 }
-                effects.push(SceneEffect::Presentation { op });
+                effects.push(SceneEffect::Presentation { op: op.clone() });
                 self.pc += 1;
             }
             SceneOp::AlignVehicleBoarding { index } => {
@@ -527,21 +472,21 @@ impl SceneRunner {
             | SceneOp::SetSavedMusic { .. }
             | SceneOp::SetDialogueTree { .. }
             | SceneOp::SetRenderSpritesInCutscene { .. } => {
-                effects.push(SceneEffect::Presentation { op });
+                effects.push(SceneEffect::Presentation { op: op.clone() });
                 self.pc += 1;
             }
-            op @ SceneOp::SetStepOffset { value } => {
+            SceneOp::SetStepOffset { value } => {
                 self.set_step_offset(value);
-                effects.push(SceneEffect::Presentation { op });
+                effects.push(SceneEffect::Presentation { op: op.clone() });
                 self.pc += 1;
             }
             // Bit 0 turns the party follow chain off, bit 1 flips walk
             // ordering to Y-first; the camera-lock bit stays a runtime
             // concern, so the op is consumed here AND forwarded.
-            op @ SceneOp::SetFollowMode { bits } => {
+            SceneOp::SetFollowMode { bits } => {
                 self.follow_chain = bits & 0b1 == 0;
                 self.y_first = bits & 0b10 != 0;
-                effects.push(SceneEffect::Presentation { op });
+                effects.push(SceneEffect::Presentation { op: op.clone() });
                 self.pc += 1;
             }
             SceneOp::RecoverStats => {
@@ -549,7 +494,7 @@ impl SceneRunner {
                 for who in state.party_members() {
                     effects.push(SceneEffect::RosterChanged { who });
                 }
-                effects.push(SceneEffect::Presentation { op });
+                effects.push(SceneEffect::Presentation { op: op.clone() });
                 self.pc += 1;
             }
             SceneOp::MarkGameCleared => {
@@ -560,12 +505,12 @@ impl SceneRunner {
             // DMA, then end in `VInt_Prepare`: one frame, no map or object
             // update (`scenes/dma_census.rs` ties each op to such a call).
             SceneOp::DmaPlanes => {
-                effects.push(SceneEffect::Presentation { op });
+                effects.push(SceneEffect::Presentation { op: op.clone() });
                 self.pc += 1;
                 self.blocked = Blocked::Ticks(1);
             }
-            op @ (SceneOp::WaitFrames { frames } | SceneOp::StepFieldObject { frames, .. }) => {
-                effects.push(SceneEffect::Presentation { op });
+            SceneOp::WaitFrames { frames } | SceneOp::StepFieldObject { frames, .. } => {
+                effects.push(SceneEffect::Presentation { op: op.clone() });
                 self.pc += 1;
                 if frames > 0 {
                     self.blocked = Blocked::Ticks(frames);
@@ -673,7 +618,7 @@ impl SceneRunner {
                 }
             }
             SceneOp::WaitForStart => {
-                effects.push(SceneEffect::Presentation { op });
+                effects.push(SceneEffect::Presentation { op: op.clone() });
                 self.pc += 1;
                 self.blocked = Blocked::EndingContinue;
             }
@@ -683,10 +628,7 @@ impl SceneRunner {
                 if_clear,
             } => {
                 let target = if state.is_set(flag) { if_set } else { if_clear };
-                if target > self.scene.len() {
-                    return Some(SceneFault::BadJump { target });
-                }
-                self.pc = target;
+                return self.jump_to(target);
             }
             SceneOp::BranchChoice { if_yes, if_no } => {
                 if if_yes > self.scene.len() || if_no > self.scene.len() {
@@ -706,10 +648,7 @@ impl SceneRunner {
                 } else {
                     if_mounted
                 };
-                if target > self.scene.len() {
-                    return Some(SceneFault::BadJump { target });
-                }
-                self.pc = target;
+                return self.jump_to(target);
             }
             SceneOp::BranchIfAligned {
                 a,
@@ -727,10 +666,7 @@ impl SceneRunner {
                     Axis::Y => first.cell.y == second.cell.y,
                 };
                 let target = if aligned { if_aligned } else { if_not };
-                if target > self.scene.len() {
-                    return Some(SceneFault::BadJump { target });
-                }
-                self.pc = target;
+                return self.jump_to(target);
             }
             SceneOp::BranchIfActorCoord {
                 actor,
@@ -748,10 +684,7 @@ impl SceneRunner {
                 } else {
                     if_false
                 };
-                if target > self.scene.len() {
-                    return Some(SceneFault::BadJump { target });
-                }
-                self.pc = target;
+                return self.jump_to(target);
             }
             SceneOp::BranchIfSavedDialogueByte {
                 at,
@@ -768,10 +701,7 @@ impl SceneRunner {
                 } else {
                     if_not
                 };
-                if target > self.scene.len() {
-                    return Some(SceneFault::BadJump { target });
-                }
-                self.pc = target;
+                return self.jump_to(target);
             }
             SceneOp::StepObjectAlongFacing {
                 actor,
@@ -787,8 +717,8 @@ impl SceneRunner {
                     self.blocked = Blocked::Ticks(frames);
                 }
             }
-            SceneOp::DriftNpcs { drifts, frames } => {
-                if let Some(actor) = self.start_drift(&drifts, frames) {
+            SceneOp::DriftNpcs { ref drifts, frames } => {
+                if let Some(actor) = self.start_drift(drifts, frames) {
                     return Some(SceneFault::UnknownActor { actor });
                 }
                 self.pc += 1;
@@ -815,25 +745,25 @@ impl SceneRunner {
                 effects.push(SceneEffect::CharSlotCopied { from, to });
                 self.pc += 1;
             }
-            op @ SceneOp::SetArtTile { actor, .. } => {
+            SceneOp::SetArtTile { actor, .. } => {
                 if self.actor(actor).is_none() {
                     return Some(SceneFault::UnknownActor { actor });
                 }
-                effects.push(SceneEffect::Presentation { op });
+                effects.push(SceneEffect::Presentation { op: op.clone() });
                 self.pc += 1;
             }
-            op @ SceneOp::RemoveItem { item } => {
+            SceneOp::RemoveItem { item } => {
                 let _ = state.inventory_mut().take_unchecked(item);
                 effects.push(SceneEffect::InventoryChanged);
-                effects.push(SceneEffect::Presentation { op });
+                effects.push(SceneEffect::Presentation { op: op.clone() });
                 self.pc += 1;
             }
-            op @ SceneOp::Presentation {
+            SceneOp::Presentation {
                 op:
                     crate::PresentationOp::FadeToRed { lines: delay }
                     | crate::PresentationOp::FadeFromRed { lines: delay },
             } => {
-                effects.push(SceneEffect::Presentation { op });
+                effects.push(SceneEffect::Presentation { op: op.clone() });
                 self.pc += 1;
                 self.blocked = Blocked::Ticks(8 * (u16::from(delay) + 1));
             }
@@ -841,14 +771,14 @@ impl SceneRunner {
             SceneOp::Presentation {
                 op: crate::PresentationOp::EnableDisplay,
             } => {
-                effects.push(SceneEffect::Presentation { op });
+                effects.push(SceneEffect::Presentation { op: op.clone() });
                 self.pc += 1;
                 self.blocked = Blocked::Ticks(1);
             }
-            op @ SceneOp::Presentation {
+            SceneOp::Presentation {
                 op: crate::PresentationOp::BarrierBeamUpdates { frames, .. },
             } => {
-                effects.push(SceneEffect::Presentation { op });
+                effects.push(SceneEffect::Presentation { op: op.clone() });
                 self.pc += 1;
                 if frames > 0 {
                     self.blocked = Blocked::Ticks(frames);
@@ -860,7 +790,7 @@ impl SceneRunner {
             // spends in it ([`crate::PresentationOp::palette_loop_frames`]).
             SceneOp::Presentation {
                 op:
-                    palette @ (crate::PresentationOp::PaletteRampFromTable { .. }
+                    ref palette @ (crate::PresentationOp::PaletteRampFromTable { .. }
                     | crate::PresentationOp::PaletteCycleFromTable { .. }
                     | crate::PresentationOp::RykrosPaletteCycle { .. }
                     | crate::PresentationOp::CounterPaletteCycle { .. }
@@ -868,7 +798,9 @@ impl SceneRunner {
             } => {
                 let frames = palette.palette_loop_frames().unwrap_or(0);
                 effects.push(SceneEffect::Presentation {
-                    op: SceneOp::Presentation { op: palette },
+                    op: SceneOp::Presentation {
+                        op: palette.clone(),
+                    },
                 });
                 self.pc += 1;
                 if frames > 0 {
@@ -889,24 +821,24 @@ impl SceneRunner {
                     | crate::PresentationOp::EndingStaffRollFadeIn { .. }
                     | crate::PresentationOp::EndingCreditsPaletteRamp { .. },
             } => {
-                effects.push(SceneEffect::Presentation { op });
+                effects.push(SceneEffect::Presentation { op: op.clone() });
                 self.pc += 1;
                 self.blocked = Blocked::Palette;
             }
             SceneOp::Presentation {
                 op: crate::PresentationOp::EndingCreditsStage { .. },
             } => {
-                effects.push(SceneEffect::Presentation { op });
+                effects.push(SceneEffect::Presentation { op: op.clone() });
                 self.pc += 1;
                 self.blocked = Blocked::Credits;
             }
-            op @ SceneOp::Presentation {
+            SceneOp::Presentation {
                 op: crate::PresentationOp::AddMacro { slot },
             } => {
                 if let Ok(id) = u8::try_from(slot) {
                     state.add_to_macros(CharId(id));
                 }
-                effects.push(SceneEffect::Presentation { op });
+                effects.push(SceneEffect::Presentation { op: op.clone() });
                 self.pc += 1;
             }
             SceneOp::PanelCreate { .. }
@@ -917,7 +849,7 @@ impl SceneRunner {
             | SceneOp::ObjectAnimation { .. }
             | SceneOp::Presentation { .. }
             | SceneOp::SetMapLoadFlags { .. } => {
-                effects.push(SceneEffect::Presentation { op });
+                effects.push(SceneEffect::Presentation { op: op.clone() });
                 self.pc += 1;
             }
             SceneOp::FifthCharacter(fifth) => return self.fifth_op(fifth, state, effects),
@@ -929,8 +861,8 @@ impl SceneRunner {
                     return Some(fault);
                 }
             }
-            op @ SceneOp::JobBoard(step) => {
-                effects.push(SceneEffect::Presentation { op });
+            SceneOp::JobBoard(step) => {
+                effects.push(SceneEffect::Presentation { op: op.clone() });
                 self.pc += 1;
                 use crate::scene::JobBoardStep as Step;
                 match step {
@@ -941,31 +873,29 @@ impl SceneRunner {
                     Step::Begin | Step::Boxes | Step::Close => {}
                 }
             }
-            SceneOp::DestinationMenu { .. } => {
+            SceneOp::DestinationMenu { cancel_skip, .. } => {
                 // The pc stays on this op: the answer decides where the scene
-                // resumes (`unblock`), the way `BranchChoice`'s does. The
-                // request travels as the op itself; the session opens the menu.
-                effects.push(SceneEffect::Presentation { op });
+                // resumes (`unblock`), the way `BranchChoice`'s does, so the
+                // cancel arm is bounds-checked here. The request travels as
+                // the op itself; the session opens the menu.
+                let target = self.pc + 1 + usize::from(cancel_skip);
+                if target > self.scene.len() {
+                    return Some(SceneFault::BadJump { target });
+                }
+                effects.push(SceneEffect::Presentation { op: op.clone() });
                 self.blocked = Blocked::Destination;
             }
             SceneOp::SetWorldIndex { world } => {
                 effects.push(SceneEffect::WorldIndexSet { world });
                 self.pc += 1;
             }
-            SceneOp::SkipUnlessMap { maps, skip } => {
-                self.pc += 1;
-                if !maps.contains(&self.map_id) {
-                    self.pc += usize::from(skip);
-                }
+            SceneOp::SkipUnlessMap { ref maps, skip } => {
+                let skip = if maps.contains(&self.map_id) { 0 } else { skip };
+                return self.skip_by(usize::from(skip));
             }
-            SceneOp::SkipOps { count } => {
-                self.pc += 1 + usize::from(count);
-            }
+            SceneOp::SkipOps { count } => return self.skip_by(usize::from(count)),
             SceneOp::Jump { to } => {
-                if to > self.scene.len() {
-                    return Some(SceneFault::BadJump { target: to });
-                }
-                self.pc = to;
+                return self.jump_to(to);
             }
             SceneOp::ToggleFlag { .. }
             | SceneOp::BranchIfPartyMember { .. }

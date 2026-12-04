@@ -16,15 +16,11 @@ impl SceneRunner {
                 if_blocked,
                 if_clear,
             } => {
-                let target = usize::from(if self.dismount_clear {
+                return self.jump_to(usize::from(if self.dismount_clear {
                     if_clear
                 } else {
                     if_blocked
-                });
-                if target > self.scene.len() {
-                    return Some(SceneFault::BadJump { target });
-                }
-                self.pc = target;
+                }));
             }
             GetOffOp::PlayMapMusic => {
                 effects.push(SceneEffect::Presentation {

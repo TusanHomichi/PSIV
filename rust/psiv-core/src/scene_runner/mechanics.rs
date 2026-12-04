@@ -94,21 +94,18 @@ impl SceneRunner {
     /// the op cannot run.
     pub(super) fn step_mechanic_op(
         &mut self,
-        op: SceneOp,
+        op: &SceneOp,
         state: &mut GameState,
         effects: &mut Vec<SceneEffect>,
     ) -> Option<SceneFault> {
-        match op {
+        match *op {
             SceneOp::Item(ItemOp::Take { item, if_missing }) => {
                 if let Some(slot) = state.inventory().find_item(item) {
                     let _ = state.inventory_mut().remove_in_field(slot);
                     effects.push(SceneEffect::InventoryChanged);
                     self.pc += 1;
                 } else {
-                    if if_missing > self.scene.len() {
-                        return Some(SceneFault::BadJump { target: if_missing });
-                    }
-                    self.pc = if_missing;
+                    return self.jump_to(if_missing);
                 }
             }
             SceneOp::ToggleFlag { flag } => {
@@ -126,10 +123,7 @@ impl SceneRunner {
             } => {
                 let present = state.party().contains(&Some(who));
                 let target = if present { if_present } else { if_absent };
-                if target > self.scene.len() {
-                    return Some(SceneFault::BadJump { target });
-                }
-                self.pc = target;
+                return self.jump_to(target);
             }
             SceneOp::Object(ObjectOp::PlacePartyFormation { positions, facing }) => {
                 for (slot, &(x, y)) in positions.iter().enumerate() {
@@ -188,7 +182,7 @@ impl SceneRunner {
                     cell,
                     solid,
                 });
-                effects.push(SceneEffect::Presentation { op });
+                effects.push(SceneEffect::Presentation { op: op.clone() });
                 self.pc += 1;
             }
             SceneOp::FaceParty { facing } => {

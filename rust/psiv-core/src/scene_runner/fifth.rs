@@ -3,7 +3,7 @@
 
 use super::{Blocked, SceneRunner, pixel_cell};
 use crate::geom::Cell;
-use crate::scene::{ActorRef, DialogueId, FifthOp, SceneEffect, SceneFault, ScriptedActor};
+use crate::scene::{ActorRef, FifthOp, SceneEffect, SceneFault, ScriptedActor};
 use crate::scenes::fifth_character::{FIRST_OBJECT, FifthRow, FifthTable};
 use crate::state::{CharId, Flag, GameState, PARTY_SLOTS};
 
@@ -89,11 +89,11 @@ impl SceneRunner {
                 self.open_line(entry, effects);
             }
             FifthOp::BranchFifthSlotFree { if_free, if_taken } => {
-                self.pc = if state.party_slot(FIFTH_SLOT).is_none() {
+                return self.jump_to(if state.party_slot(FIFTH_SLOT).is_none() {
                     if_free
                 } else {
                     if_taken
-                };
+                });
             }
             FifthOp::PickLeaver => {
                 let Some(found) = leaver(&table, state.party()) else {
@@ -128,14 +128,6 @@ impl SceneRunner {
             }
         }
         None
-    }
-
-    /// `Event_GetAndRunDialogue` on a row's line.
-    fn open_line(&mut self, entry: u16, effects: &mut Vec<SceneEffect>) {
-        effects.push(SceneEffect::DialogueOpen(DialogueId(entry)));
-        self.dialogue_window = crate::scene::DialogueWindow::Standard;
-        self.blocked = Blocked::Dialogue;
-        self.pc += 1;
     }
 
     /// Whether any party object is still moving: the `$28(a4)` / `$2A(a4)` test
