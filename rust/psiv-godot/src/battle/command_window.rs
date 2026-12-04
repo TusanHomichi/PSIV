@@ -11,6 +11,7 @@ use psiv_runtime::{CommandMenuView, MenuPage};
 use super::chrome::{BattleChrome, FlippedWord, Quad, WindowRect};
 use super::layout::tile_dest;
 use super::tiles::{CURSOR_FIRST_TILE, CommandTiles};
+use super::window_lines::CursorWords;
 
 /// First plane column of the strip for each acting slot. `loc_17A4`
 /// (`ps4.asm:2410`) adds `$06, $1E, $12, $12, $1E` bytes to `$FFFF8880`
@@ -63,10 +64,6 @@ const ENTRY_FIRST_ROW: i32 = 13;
 const ENTRY_PITCH: i32 = 2;
 /// The page arrow: window art tile `$6E6`, drawn into a corner cell.
 const ARROW_TILE: u16 = 0x6E6;
-
-/// The cursor tiles of a red-cursor row (`$6E8` red, `$6E7` blue).
-pub(super) const RED_CURSOR: u16 = 0x6E8;
-pub(super) const BLUE_CURSOR: u16 = 0x6E7;
 
 /// CRAM line of an entry's text: line 3 when it can be chosen, line 2 when the
 /// routine ORs `$C000` into its tile words (`ps4.asm:2543`).
@@ -219,11 +216,7 @@ pub(super) fn draw_list(
     }
     for row in 0..4usize {
         let y = ENTRY_FIRST_ROW + ENTRY_PITCH * row as i32;
-        let pattern = if row == usize::from(list.cursor) && red {
-            RED_CURSOR
-        } else {
-            BLUE_CURSOR
-        };
+        let pattern = CursorWords::ON_FOOT.word(row == usize::from(list.cursor), red);
         if let Some(quad) = chrome.window_word(pattern, tile_dest(column + 1, y)) {
             quads.push(quad);
         }

@@ -3,11 +3,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use godot::classes::{Image, ImageTexture, image::Format};
 use godot::prelude::*;
 
-use psiv_data::{DamageDigitArt, DialogueSet};
+use psiv_data::{CommandUiArt, DamageDigitArt, DialogueSet, Role};
 
+use super::window_lines::{
+    CursorWords, FLIP_H, FLIP_V, FrameWords, WindowLines, frame_word, recolor_rgba,
+};
 use crate::pack_assets::PackAssets;
 pub(super) use crate::window_chrome::Quad;
-use crate::window_chrome::{WindowTiles, cut_word, nine_slice};
+use crate::window_chrome::{cut_word, nine_slice};
 
 const FONT_BASE_TILE: u16 = 0x7c0;
 
@@ -40,7 +43,7 @@ impl FlippedWord {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct WindowRect {
     pub(super) x: f32,
     pub(super) y: f32,
@@ -59,17 +62,28 @@ impl WindowRect {
     }
 }
 
+/// Which art a battle's windows draw with: on foot, or with `Vehicle_Index`
+/// set, when `Battle_SetupWindow` frames them with `loc_740E`'s tiles and
+/// `Battle_UpdateRedCursor` blinks its cursor in them.
+#[derive(Clone, Copy)]
+pub(super) enum WindowArt<'a> {
+    OnFoot,
+    Mounted(&'a CommandUiArt),
+}
+
 pub(super) struct BattleChrome {
-    tiles: WindowTiles,
-    /// The unflipped window words per CRAM line: `[line][pattern]`.
+    /// `Battle_SetupWindow`'s nine words, indexed by `Role as usize`.
+    frame: [Gd<ImageTexture>; 9],
+    /// The unflipped window words per CRAM line: `[line][pattern]`. A
+    /// mounted chrome's line 3 also holds the vehicle cursor words.
     window_words: [BTreeMap<u16, Gd<ImageTexture>>; 4],
     /// [`FlippedWord`]s, on line 3.
     flipped_words: BTreeMap<FlippedWord, Gd<ImageTexture>>,
     damage_words: BTreeMap<DamageWord, Gd<ImageTexture>>,
     /// The menu font per CRAM line. Every glyph pixel is CRAM index 14 (the
-    /// window fill, `$0600` on every line) or 15 (the ink), so a line only
-    /// changes the ink (`ps4.asm:11056`, `Battle_DrawCommandIcons`, picks
-    /// the line from the status byte).
+    /// window fill) or 15 (the ink), so a line changes those two
+    /// (`ps4.asm:11056`, `Battle_DrawCommandIcons`, picks the line from the
+    /// status byte).
     fonts: [Gd<ImageTexture>; 4],
     glyph_at: BTreeMap<char, Vector2>,
     glyph: Vector2,
@@ -77,69 +91,60 @@ pub(super) struct BattleChrome {
 }
 
 impl BattleChrome {
-    /// Uses the same pack assets and role flips as `dialogue.rs`, without
-    /// borrowing the dialogue renderer or changing its >1k-line module.
+    /// Uses the same pack assets as `dialogue.rs`, without borrowing the
+    /// dialogue renderer or changing its >1k-line module.
     ///
-    /// `line_ink` is CRAM index 15 of lines 0 to 3 as RGB: the ink the font
-    /// and the HP/TP labels take on each line.
+    /// The window and font PNGs bake the dialogue palette; `lines` says what
+    /// each battle CRAM line draws each index as. Retail's battle lines set
+    /// index 14 (the window fill) to CRAM `$0600` — pure blue, no green —
+    /// where the field dialogue line uses `$0620` (receipt:
+    /// `oracle/states/battle_command_idle_vdp_25000.json`, slot 14 of every
+    /// line), and index 15 to each line's ink.
     pub(super) fn build(
         assets: &PackAssets,
         set: &DialogueSet,
-        line_ink: [Color; 4],
+        lines: &WindowLines,
+        art: WindowArt<'_>,
     ) -> Option<BattleChrome> {
-        let mut strip = assets.load_image(&set.window.png)?;
-        // The window tile art is shared with dialogue, but retail's battle
-        // palette line sets colour index 14 (the window fill) to CRAM $0600
-        // — pure blue, no green — where the field dialogue line uses $0620.
-        // Receipt: oracle/states/battle_command_idle_vdp_25000.json, slot 14
-        // of every line. The pack bakes the dialogue palette into the PNG,
-        // so the battle chrome remaps that one colour at load.
-        remap_color(
-            &mut strip,
-            Color::from_rgba8(0, 32, 98, 255),
-            Color::from_rgba8(0, 0, 98, 255),
-        );
-        let tiles = WindowTiles::cut(&strip, set)?;
-
+        let dialogue: [[u8; 3]; 16] = set.window.palette.colors.clone().try_into().ok()?;
+        let strip = Rgba::of(&assets.load_image(&set.window.png)?)?;
         // Battle/menu text is the retail 8x8 ArtNem_Font, not the 8x16
         // dialogue font. The pack asset is preferred; the generated copy is
         // a development fallback until older packs are regenerated.
-        let mut menu_image = assets.load_menu_font_image()?;
-        // Same $0620 → $0600 battle-palette remap as the window strip: the
-        // font sheet bakes the dialogue fill behind its glyphs.
-        remap_color(
-            &mut menu_image,
-            Color::from_rgba8(0, 32, 98, 255),
-            Color::from_rgba8(0, 0, 98, 255),
-        );
+        let font = Rgba::of(&assets.load_menu_font_image()?)?;
+        let line_3 = |index: usize| lines.color(&dialogue, 3, index);
         let mut fonts = Vec::new();
         let mut window_words = Vec::new();
         let mut flipped_words = BTreeMap::new();
-        for (line, ink) in line_ink.into_iter().enumerate() {
-            // `Gd::clone` shares the image; a line needs its own pixels.
-            let mut font = copy_image(&menu_image)?;
-            let mut line_strip = copy_image(&strip)?;
-            if ink != Color::from_rgba8(238, 238, 238, 255) {
-                remap_color(&mut font, Color::from_rgba8(238, 238, 238, 255), ink);
-                remap_color(&mut line_strip, Color::from_rgba8(238, 238, 238, 255), ink);
-            }
-            fonts.push(ImageTexture::create_from_image(&font)?);
+        let mut frame = None;
+        for line in 0..4 {
+            let table = lines.recolor_table(&dialogue, line)?;
+            fonts.push(ImageTexture::create_from_image(&font.recolored(&table)?)?);
+            let line_strip = strip.recolored(&table)?;
             let mut words = BTreeMap::new();
             for pattern in WINDOW_WORDS {
                 words.insert(pattern, cut_word(&line_strip, pattern, false, false)?);
             }
-            window_words.push(words);
             if line == 3 {
                 for flipped in FlippedWord::ALL {
                     let (pattern, flip_h, flip_v) = flipped.word();
                     flipped_words.insert(flipped, cut_word(&line_strip, pattern, flip_h, flip_v)?);
                 }
+                if let WindowArt::Mounted(art) = art {
+                    let cursor = CursorWords::MOUNTED;
+                    for pattern in [cursor.red, cursor.blue] {
+                        let rows = art.mounted_tile(pattern)?;
+                        words.insert(pattern, tile_texture(&rows, line_3, false, false)?);
+                    }
+                }
+                frame = Some(frame_textures(&line_strip, art, line_3)?);
             }
+            window_words.push(words);
         }
         let fonts: [Gd<ImageTexture>; 4] = fonts.try_into().ok()?;
         let window_words: [BTreeMap<_, _>; 4] = window_words.try_into().ok()?;
         let damage_words = match DamageDigitArt::load_overlay(assets.overlay()) {
-            Ok(art) => retail_damage_words(&art)?,
+            Ok(art) => retail_damage_words(&art, line_3)?,
             Err(error) => {
                 godot_error!("battle: damage-number art failed to load: {error}");
                 return None;
@@ -147,7 +152,7 @@ impl BattleChrome {
         };
         let glyph_at = crate::menu_font::retail_glyphs();
         Some(BattleChrome {
-            tiles,
+            frame: frame?,
             window_words,
             flipped_words,
             damage_words,
@@ -214,7 +219,7 @@ impl BattleChrome {
             nine_slice(cols, rows)
                 .filter(|&(_, x, y)| !is_excluded(x, y))
                 .map(|(role, x, y)| Quad {
-                    texture: self.tiles.get(role).clone(),
+                    texture: self.frame[role as usize].clone(),
                     dest: at(x, y),
                     src,
                 })
@@ -576,55 +581,118 @@ pub(super) fn damage_words_drawn() -> BTreeSet<DamageWord> {
     words
 }
 
+/// The CRAM indices a damage number's patterns draw with: index 14 the
+/// battle window fill, 15 the white ink and 2 the grey rule.
+pub(super) const DAMAGE_INDICES: [u8; 3] = [2, 14, 15];
+
 /// The damage-number words [`damage_words_drawn`] names, each in its own
 /// flip, from the pack's `battle/art/damage_digits.json` (the stream the
-/// battle setup loads to tile `$5E4`).
-///
-/// The pixels are CRAM indices; the damage numbers use three. Index 14 is the
-/// battle window fill (`$0600`, as for the font), 15 the white ink and 2 the
-/// grey rule. Any other index in these patterns is a pack this renderer does not
-/// know, and refuses.
-fn retail_damage_words(art: &DamageDigitArt) -> Option<BTreeMap<DamageWord, Gd<ImageTexture>>> {
+/// battle setup loads to tile `$5E4`), on line 3 (`loc_25EC`'s `$E5E4`
+/// words), whose colours `line_3` gives. Any index outside
+/// [`DAMAGE_INDICES`] is a pack this renderer does not know, and refuses.
+fn retail_damage_words(
+    art: &DamageDigitArt,
+    line_3: impl Fn(usize) -> [u8; 3],
+) -> Option<BTreeMap<DamageWord, Gd<ImageTexture>>> {
     let mut words = BTreeMap::new();
     for word @ (pattern, flip_h, flip_v) in damage_words_drawn() {
         let rows = art.tile(pattern)?;
-        let mut bytes = Vec::with_capacity(8 * 8 * 4);
-        for y in 0..8 {
-            for x in 0..8 {
-                let row = rows[if flip_v { 7 - y } else { y }];
-                let index = row[if flip_h { 7 - x } else { x }];
-                bytes.extend_from_slice(match index {
-                    14 => &[0, 0, 98, 255],
-                    2 => &[172, 170, 172, 255],
-                    15 => &[238, 238, 238, 255],
-                    _ => return None,
-                });
-            }
+        if rows
+            .iter()
+            .flatten()
+            .any(|index| !DAMAGE_INDICES.contains(index))
+        {
+            return None;
         }
-        let image =
-            Image::create_from_data(8, 8, false, Format::RGBA8, &PackedByteArray::from(bytes))?;
-        words.insert(word, ImageTexture::create_from_image(&image)?);
+        words.insert(word, tile_texture(&rows, &line_3, flip_h, flip_v)?);
     }
     Some(words)
 }
 
-/// A deep copy of an image: [`Gd::clone`] only shares it.
-fn copy_image(image: &Gd<Image>) -> Option<Gd<Image>> {
-    image.get_region(Rect2i::new(
-        Vector2i::ZERO,
-        Vector2i::new(image.get_width(), image.get_height()),
-    ))
-}
-
-/// Replaces every exactly-matching opaque pixel of `from` with `to` — the
-/// baked-palette equivalent of pointing a tile at a different CRAM line.
-fn remap_color(image: &mut Gd<Image>, from: Color, to: Color) {
-    let (width, height) = (image.get_width(), image.get_height());
-    for y in 0..height {
-        for x in 0..width {
-            if image.get_pixel(x, y) == from {
-                image.set_pixel(x, y, to);
+/// One 8x8 pattern of CRAM indices as a texture in `colors`, with a plane
+/// word's flips; index 0 is transparent.
+fn tile_texture(
+    rows: &[[u8; 8]; 8],
+    colors: impl Fn(usize) -> [u8; 3],
+    flip_h: bool,
+    flip_v: bool,
+) -> Option<Gd<ImageTexture>> {
+    let mut bytes = Vec::with_capacity(8 * 8 * 4);
+    for y in 0..8 {
+        let row = rows[if flip_v { 7 - y } else { y }];
+        for x in 0..8 {
+            match usize::from(row[if flip_h { 7 - x } else { x }]) {
+                0 => bytes.extend_from_slice(&[0, 0, 0, 0]),
+                index => {
+                    bytes.extend_from_slice(&colors(index));
+                    bytes.push(255);
+                }
             }
         }
+    }
+    let image = Image::create_from_data(8, 8, false, Format::RGBA8, &PackedByteArray::from(bytes))?;
+    ImageTexture::create_from_image(&image)
+}
+
+/// `Battle_SetupWindow`'s nine words for `art` as textures, indexed by
+/// `Role as usize`: the window strip's patterns cut from `line_strip`, the
+/// mounted tiles drawn in `line_3`'s colours.
+fn frame_textures(
+    line_strip: &Gd<Image>,
+    art: WindowArt<'_>,
+    line_3: impl Fn(usize) -> [u8; 3],
+) -> Option<[Gd<ImageTexture>; 9]> {
+    let words = match art {
+        WindowArt::OnFoot => FrameWords::ON_FOOT,
+        WindowArt::Mounted(_) => FrameWords::MOUNTED,
+    };
+    let mut textures: [Option<Gd<ImageTexture>>; 9] = Default::default();
+    for role in Role::ALL {
+        let word = frame_word(role, words);
+        let (pattern, flip_h, flip_v) = (word & 0x07FF, word & FLIP_H != 0, word & FLIP_V != 0);
+        textures[role as usize] = Some(match art {
+            WindowArt::Mounted(art) if pattern != 0x680 => {
+                tile_texture(&art.mounted_tile(pattern)?, &line_3, flip_h, flip_v)?
+            }
+            _ => cut_word(line_strip, pattern, flip_h, flip_v)?,
+        });
+    }
+    let textures: Vec<_> = textures.into_iter().collect::<Option<_>>()?;
+    textures.try_into().ok()
+}
+
+/// An image's pixels as RGBA8 bytes, to recolour per CRAM line.
+struct Rgba {
+    width: i32,
+    height: i32,
+    bytes: Vec<u8>,
+}
+
+impl Rgba {
+    fn of(image: &Gd<Image>) -> Option<Rgba> {
+        // A deep copy: [`Gd::clone`] only shares the image.
+        let mut copy = image.get_region(Rect2i::new(
+            Vector2i::ZERO,
+            Vector2i::new(image.get_width(), image.get_height()),
+        ))?;
+        copy.convert(Format::RGBA8);
+        Some(Rgba {
+            width: copy.get_width(),
+            height: copy.get_height(),
+            bytes: copy.get_data().to_vec(),
+        })
+    }
+
+    /// A new image of these pixels, recoloured by `table` ([`recolor_rgba`]).
+    fn recolored(&self, table: &[([u8; 3], [u8; 3])]) -> Option<Gd<Image>> {
+        let mut bytes = self.bytes.clone();
+        recolor_rgba(&mut bytes, table);
+        Image::create_from_data(
+            self.width,
+            self.height,
+            false,
+            Format::RGBA8,
+            &PackedByteArray::from(bytes),
+        )
     }
 }

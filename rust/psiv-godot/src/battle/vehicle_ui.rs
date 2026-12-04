@@ -6,19 +6,18 @@
 //! a row): `$FFFF050C` is row 10, column 6, the same cell as `$FFFF850C`,
 //! which `Battle_VehSkills` blinks.
 //!
-//! Retail draws this window, as every mounted window, with the vehicle frame
-//! (`Battle_SetupWindow` picks `$E198`-`$E19A` when `Vehicle_Index` is set)
-//! and blinks its cursor between `$E197` and `$E196`
-//! (`Battle_UpdateRedCursor`). The battle chrome builds only the on-foot
-//! words, so this window uses the on-foot frame and `$6E8`/`$6E7` cursor, as
-//! the mounted main options do (#857).
+//! It draws, as every mounted window does, with the mounted chrome:
+//! `Battle_SetupWindow`'s vehicle frame and `Battle_UpdateRedCursor`'s
+//! `$E197`/`$E196` cursor ([`CursorWords::MOUNTED`]), over the main options
+//! the routine leaves open under it.
 
 use godot::prelude::godot_error;
 use psiv_runtime::SkillSlotView;
 
 use super::chrome::{BattleChrome, Quad, WindowRect};
-use super::command_window::{BLUE_CURSOR, RED_CURSOR, entry_line};
+use super::command_window::entry_line;
 use super::layout::tile_dest;
+use super::window_lines::CursorWords;
 
 /// `VehicleAttackNames`, `ps4.asm:321193-321201`.
 ///
@@ -48,6 +47,9 @@ pub(super) const WINDOW_HEIGHT: i32 = 5;
 pub(super) const ENTRY_ROWS: [i32; 2] = [10, 12];
 /// The cursor cell, `$050C`/`$060C`: `move.w #$E6E7, (a1)`.
 pub(super) const CURSOR_COLUMN: i32 = 6;
+/// The word `Battle_VehOpenSkills` seeds each cursor cell with: the on-foot
+/// blue cursor, `$E6E7` (US ROM `$50FC`, `$5146`), not the mounted one.
+pub(super) const SEED_CURSOR: u16 = 0x6E7;
 /// The name's first cell, two on (`addq.w #4, a1`): `$0510`/`$0610`. The
 /// longest `VehicleAttackNames` entry, seven letters, ends at column 14.
 pub(super) const NAME_COLUMN: i32 = 8;
@@ -89,8 +91,14 @@ pub(super) fn uses_word(current: u8) -> u16 {
 /// The cells `Battle_VehOpenSkills` and `Battle_VehSkills` leave over the
 /// frame, entry by entry.
 ///
-/// Both rows carry a cursor: the open routine writes `$E6E7` to each, and
-/// `Battle_VehSkills` turns the selected one red while the blink is on (`red`).
+/// Both rows carry a cursor: the open routine seeds each with
+/// [`SEED_CURSOR`]. `Battle_VehSkills` blinks the selected row between
+/// `$E197` and `$E196` (`red`), and `Battle_UpdateRedCursor` writes `$E196`
+/// to a row the cursor leaves (`ps4.asm:1567`), so a row keeps the seed until
+/// the cursor first reaches it. The view carries no cursor history (#863):
+/// the window opens on the first entry, so a row before the cursor has been
+/// left and a row after it not yet reached, retail's word on every path but
+/// the one the source notes record.
 /// The name, separator and uses take `$E000` (line 3), or `$C000` (line 2)
 /// when no uses are left (`ps4.asm:7405-7408`); `Battle_VehSkills` refuses
 /// that entry by reading the `$C000` word back (`ps4.asm:7472-7474`). An id
@@ -98,10 +106,10 @@ pub(super) fn uses_word(current: u8) -> u16 {
 pub(super) fn cells(slots: &[SkillSlotView], cursor: usize, red: bool) -> Vec<Cell> {
     let mut cells = Vec::new();
     for (index, (slot, row)) in slots.iter().zip(ENTRY_ROWS).enumerate() {
-        let cursor_word = if index == cursor && red {
-            RED_CURSOR
-        } else {
-            BLUE_CURSOR
+        let cursor_word = match index.cmp(&cursor) {
+            std::cmp::Ordering::Equal => CursorWords::MOUNTED.word(true, red),
+            std::cmp::Ordering::Less => CursorWords::MOUNTED.blue,
+            std::cmp::Ordering::Greater => SEED_CURSOR,
         };
         cells.push(Cell {
             column: CURSOR_COLUMN,

@@ -1,4 +1,5 @@
-//! `battle/art/command_ui.json`: the battle's command icon and cursor tiles.
+//! `battle/art/command_ui.json`: the battle's command icon and cursor tiles,
+//! and the mounted battle's window tiles.
 //!
 //! `loc_7382` (`ps4.asm:10978`) decompresses two Nemesis streams into VRAM as a
 //! battle loads: 30 icon tiles at ROM `$27D860` to tile `$15E` and 8 cursor
@@ -6,6 +7,11 @@
 //! eight rows of eight CRAM indices. `loc_7634` copies `loc_76A4` to CRAM line
 //! 3, indices 1-15; that palette lives in the same pack file. The plane word
 //! or sprite attribute that draws a tile picks the palette line.
+//!
+//! With `Vehicle_Index` set, `loc_7382` branches to `loc_740E`
+//! (`ps4.asm:11017`) instead, which decompresses ROM `$27D152` to tile `$196`:
+//! the nine window tiles every mounted window draws with
+//! ([`MountedWindowArt`]).
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -22,6 +28,10 @@ const FIRST_TILE: u16 = 0x15E;
 const LAST_TILE: u16 = 0x183;
 const REQUIRED_TILES: usize = (LAST_TILE - FIRST_TILE + 1) as usize;
 const PALETTE_WORDS: usize = 15;
+/// The mounted window tiles: `$196` blue and `$197` red cursor, `$198`
+/// corner, `$199` and `$19A` edges, `$19B`-`$19E` the frame-merged marks.
+const MOUNTED_FIRST_TILE: u16 = 0x196;
+const MOUNTED_LAST_TILE: u16 = 0x19E;
 
 /// One 8x8 pattern, keyed by the VRAM tile the cartridge loads it to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -43,6 +53,29 @@ pub struct CommandUiArt {
     pub palette_line_3: Vec<u16>,
     /// The tiles, in VRAM order.
     pub tiles: Vec<CommandUiTile>,
+    /// The mounted battle's window art. Optional only so that a pack written
+    /// before it can be named and refused ([`CommandUiArt::load`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mounted_window: Option<MountedWindowArt>,
+}
+
+/// What a mounted battle's windows draw with besides the font and fill.
+///
+/// `Battle_SetupWindow` (`ps4.asm:311176`) frames every window with the
+/// words `$E198`/`$E199`/`$E19A` instead of `$E6E9`/`$E6EA`/`$E6F3` while
+/// `Vehicle_Index` is set, and `Battle_UpdateRedCursor` (`ps4.asm:1567`)
+/// blinks `$E197`/`$E196`: the tiles `loc_740E` loads. `loc_7634`
+/// (`ps4.asm:11212`) also gives CRAM line 2 the mounted fill and ink, which a
+/// spent vehicle skill's `$C000` words draw with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MountedWindowArt {
+    /// VRAM tiles `$196..$19E`, in VRAM order.
+    pub tiles: Vec<CommandUiTile>,
+    /// CRAM line 2 index 14 while mounted: the high word of
+    /// `move.l #$046008A0, (Palette_Table_Buffer+$5C).w`.
+    pub line_2_fill: u16,
+    /// CRAM line 2 index 15 while mounted: that instruction's low word.
+    pub line_2_ink: u16,
 }
 
 impl CommandUiArt {
@@ -51,7 +84,10 @@ impl CommandUiArt {
     /// # Errors
     /// [`DataError`] for an unreadable or malformed file, a format-version
     /// mismatch, a missing required VRAM tile, an invalid palette word, or a
-    /// row that is not eight hex digits.
+    /// row that is not eight hex digits. A pack written before the mounted
+    /// window art is refused with [`DataError::ManifestMismatch`] naming
+    /// `"rebuild the pack"`: drawing mounted windows from the on-foot tiles
+    /// (or none) is what that art replaces.
     pub fn load(pack_dir: &Path) -> Result<CommandUiArt, DataError> {
         Self::load_overlay(&crate::mods::PackOverlay::base(pack_dir))
     }
@@ -110,13 +146,47 @@ impl CommandUiArt {
                 "index 15 is zero".into(),
             ));
         }
-        validate_tiles(path, &self.tiles, FIRST_TILE, LAST_TILE)
+        validate_tiles(path, &self.tiles, FIRST_TILE, LAST_TILE)?;
+        let Some(mounted) = self.mounted_window.as_ref() else {
+            return Err(invalid(
+                "mounted_window",
+                format!(
+                    "the mounted window tiles ${MOUNTED_FIRST_TILE:X}..${MOUNTED_LAST_TILE:X} \
+                     and line 2 words; rebuild the pack"
+                ),
+                "absent; rebuild the pack".into(),
+            ));
+        };
+        for (name, word) in [
+            ("line_2_fill", mounted.line_2_fill),
+            ("line_2_ink", mounted.line_2_ink),
+        ] {
+            if word & !0x0EEE != 0 {
+                return Err(invalid(
+                    "mounted_window",
+                    "12-bit Mega Drive CRAM words".into(),
+                    format!("{name} is ${word:04X}"),
+                ));
+            }
+        }
+        validate_tiles(path, &mounted.tiles, MOUNTED_FIRST_TILE, MOUNTED_LAST_TILE)
     }
 
     /// The pattern the cartridge loads to `vram_tile`, as CRAM indices.
     #[must_use]
     pub fn tile(&self, vram_tile: u16) -> Option<[[u8; 8]; 8]> {
         lookup_tile(&self.tiles, FIRST_TILE, vram_tile)
+    }
+
+    /// The mounted window pattern at `vram_tile` (`$196..$19E`), as CRAM
+    /// indices.
+    #[must_use]
+    pub fn mounted_tile(&self, vram_tile: u16) -> Option<[[u8; 8]; 8]> {
+        lookup_tile(
+            &self.mounted_window.as_ref()?.tiles,
+            MOUNTED_FIRST_TILE,
+            vram_tile,
+        )
     }
 }
 
@@ -249,6 +319,10 @@ mod tests {
     }
 
     fn complete_art() -> CommandUiArt {
+        let tile = |vram_tile| CommandUiTile {
+            vram_tile,
+            rows: vec!["00000000".into(); 8],
+        };
         CommandUiArt {
             format_version: PACK_FORMAT_VERSION,
             tile_count: REQUIRED_TILES,
@@ -257,12 +331,12 @@ mod tests {
                 words[14] = 0x0002;
                 words
             },
-            tiles: (FIRST_TILE..=LAST_TILE)
-                .map(|vram_tile| CommandUiTile {
-                    vram_tile,
-                    rows: vec!["00000000".into(); 8],
-                })
-                .collect(),
+            tiles: (FIRST_TILE..=LAST_TILE).map(tile).collect(),
+            mounted_window: Some(MountedWindowArt {
+                tiles: (MOUNTED_FIRST_TILE..=MOUNTED_LAST_TILE).map(tile).collect(),
+                line_2_fill: 0x0460,
+                line_2_ink: 0x08A0,
+            }),
         }
     }
 
@@ -362,6 +436,94 @@ mod tests {
         let mut art = valid;
         art.tiles[12].rows.pop();
         assert_rejected(&pack, &art, "tiles");
+    }
+
+    /// A pack written before the mounted window art, in the shape the
+    /// extractor wrote then: icons, cursor and palette, no `mounted_window`.
+    /// It must ask for a rebuild rather than load, so a mounted battle can
+    /// never draw with the on-foot tiles, or no tiles, in their place.
+    #[test]
+    fn a_pack_without_the_mounted_window_art_asks_for_a_rebuild() {
+        let pack = TempArt::new();
+        let mut palette = vec![0u16; PALETTE_WORDS];
+        palette[14] = 0x0EEE;
+        let rows = vec!["00000000"; 8];
+        let tiles: Vec<_> = (FIRST_TILE..=LAST_TILE)
+            .map(|vram_tile| serde_json::json!({"vram_tile": vram_tile, "rows": rows}))
+            .collect();
+        let old = serde_json::json!({
+            "kind": "battle_command_ui_art",
+            "format_version": PACK_FORMAT_VERSION,
+            "tile_count": REQUIRED_TILES,
+            "palette_line_3": palette,
+            "tiles": tiles,
+        });
+        std::fs::write(
+            pack.dir.join(COMMAND_UI_ART_PATH),
+            serde_json::to_vec(&old).expect("serialize the old shape"),
+        )
+        .expect("write command art");
+        let error = CommandUiArt::load(&pack.dir).expect_err("an old pack must not load");
+        assert!(
+            matches!(
+                &error,
+                DataError::ManifestMismatch { field: "mounted_window", record, .. }
+                    if record.contains("rebuild the pack")
+            ),
+            "{error:?}"
+        );
+        assert!(error.to_string().contains("rebuild the pack"), "{error}");
+    }
+
+    #[test]
+    fn public_load_requires_every_mounted_window_tile_and_cram_words() {
+        let pack = TempArt::new();
+        let valid = complete_art();
+        fn mounted(art: &mut CommandUiArt) -> &mut MountedWindowArt {
+            art.mounted_window
+                .as_mut()
+                .expect("complete art is mounted")
+        }
+
+        let mut art = valid.clone();
+        mounted(&mut art).tiles.remove(4);
+        assert_rejected(&pack, &art, "missing $19A");
+
+        let mut art = valid.clone();
+        mounted(&mut art).tiles[0].vram_tile = MOUNTED_LAST_TILE + 1;
+        assert_rejected(&pack, &art, "out-of-range $19F");
+
+        let mut art = valid.clone();
+        mounted(&mut art).tiles[8].rows[3] = "0000000".into();
+        assert_rejected(&pack, &art, "eight rows of eight hex digits");
+
+        let mut art = valid.clone();
+        mounted(&mut art).line_2_ink = 0x08A1;
+        assert_rejected(&pack, &art, "line_2_ink");
+
+        let mut art = valid;
+        mounted(&mut art).line_2_fill = 0x1460;
+        assert_rejected(&pack, &art, "line_2_fill");
+    }
+
+    #[test]
+    fn a_mounted_window_tile_is_read_apart_from_the_command_art() {
+        let mut art = complete_art();
+        let mounted = art
+            .mounted_window
+            .as_mut()
+            .expect("complete art is mounted");
+        mounted.tiles[1].rows = vec!["2FFFFFF2".into(); 8];
+        assert_eq!(
+            art.mounted_tile(0x197).unwrap()[0],
+            [2, 15, 15, 15, 15, 15, 15, 2]
+        );
+        assert_eq!(art.mounted_tile(0x196).unwrap()[0], [0; 8]);
+        assert!(art.mounted_tile(0x195).is_none(), "before the first");
+        assert!(art.mounted_tile(0x19F).is_none(), "past the last");
+        assert!(art.tile(0x197).is_none(), "not command art");
+        art.mounted_window = None;
+        assert!(art.mounted_tile(0x197).is_none());
     }
 
     #[test]

@@ -10,20 +10,31 @@ use godot::prelude::*;
 use psiv_runtime::{BattleView, MenuView, MessageKind};
 
 use super::{
-    BATTLE_CELL_PIXELS, BattleScreen, COMMAND_CURSOR_WORDS, COMMAND_RECT, COMMAND_TEXT_RECT,
-    DAMAGE_HEIGHT, DAMAGE_WIDTH, ENEMY_DAMAGE_Y, ENEMY_NAME_RECT, ENEMY_NAME_TEXT_RECT,
-    LONG_TRANSIENT_MESSAGE_RECT, PARTY_DAMAGE_Y, TRANSIENT_MESSAGE_RECT, VICTORY_RECT,
-    VICTORY_TEXT_RECT, WIDE_MESSAGE_RECT,
+    BATTLE_CELL_PIXELS, BattleScreen, DAMAGE_HEIGHT, DAMAGE_WIDTH, ENEMY_DAMAGE_Y, ENEMY_NAME_RECT,
+    ENEMY_NAME_TEXT_RECT, LONG_TRANSIENT_MESSAGE_RECT, PARTY_DAMAGE_Y, TRANSIENT_MESSAGE_RECT,
+    VICTORY_RECT, VICTORY_TEXT_RECT, WIDE_MESSAGE_RECT,
 };
 use crate::battle::chrome::WindowRect;
 use crate::battle::layout::{DEFAULT_TRANSIENT_COLUMN, append_status_quads, tile_dest};
-use crate::battle::{command_window, layout, menu_draw, vehicle_ui};
+use crate::battle::{command_window, layout, menu_draw, options, vehicle_ui};
 
 /// Builds this frame's quads and paints them.
 pub(super) fn compose(screen: &mut BattleScreen) {
     let mut quads = Vec::new();
     let mut sprites = Vec::new();
-    if let (Some(chrome), Some(view)) = (screen.chrome.as_ref(), screen.view.as_ref()) {
+    let mounted = screen.vehicle_index.is_some();
+    // Every window `Battle_SetupWindow` frames takes the mounted art while
+    // `Vehicle_Index` is set. The status strip is not one of them: retail
+    // draws the vehicle's own panel there (`loc_740E`), which the port does
+    // not yet (#863), so the strip keeps the on-foot art rather than pass for
+    // it.
+    let windows = match screen.vehicle_index {
+        Some(vehicle) => screen.mounted_chromes.get(&vehicle),
+        None => screen.chrome.as_ref(),
+    };
+    if let (Some(chrome), Some(status_chrome), Some(view)) =
+        (windows, screen.chrome.as_ref(), screen.view.as_ref())
+    {
         let cell = chrome.cell;
         // The enemy name window is up for the main options and for every
         // per-character window opened from them.
@@ -45,16 +56,20 @@ pub(super) fn compose(screen: &mut BattleScreen) {
             if let Some(frame) = frame {
                 quads.extend(frame);
             }
-        } else if (view.opening_name_width.is_some()
-            || matches!(
-                view.menu.as_ref(),
-                Some(MenuView::Top { .. } | MenuView::Commands(_))
-            ))
+        } else if (view.opening_name_width.is_some() || options::names_enemy(view.menu.as_ref()))
             && let Some(frame) = chrome.frame(ENEMY_NAME_RECT)
         {
             quads.extend(frame);
             let name = first_visible_enemy(view).map_or("", String::as_str);
             quads.extend(chrome.text(name, ENEMY_NAME_TEXT_RECT));
+        }
+        // The main options whole, first: OPTIN goes from
+        // `Battle_VehMainOptions` straight to routine `$36` (`ps4.asm:2036`)
+        // without closing them, so the mounted skill window draws over them.
+        if let Some((cursor, red)) =
+            options::whole(view.menu.as_ref(), view.cursor, view.cursor_red)
+        {
+            options::draw(chrome, mounted, cursor, red, &mut quads);
         }
         match view.menu.as_ref() {
             // The main options opening or closing: an empty window centred on
@@ -65,43 +80,14 @@ pub(super) fn compose(screen: &mut BattleScreen) {
                 full_width,
                 ..
             }) => {
-                if *width > 0 {
-                    let offset = f32::from((full_width.saturating_sub(*width) & !1) / 2);
-                    if let Some(frame) = chrome.frame(WindowRect {
-                        x: COMMAND_RECT.x + offset * cell,
-                        y: COMMAND_RECT.y,
-                        w: f32::from(*width) * cell,
-                        h: COMMAND_RECT.h,
-                    }) {
-                        quads.extend(frame);
-                    }
-                }
-            }
-            Some(MenuView::Top { cursor, .. }) => {
-                if let Some(frame) = chrome.frame(COMMAND_RECT) {
+                if *width > 0
+                    && let Some(frame) =
+                        chrome.frame(options::growing_rect(mounted, *width, *full_width, cell))
+                {
                     quads.extend(frame);
-                    let labels = if screen.vehicle_index.is_some() {
-                        "ATTAC\nOPTIN\nRUN"
-                    } else {
-                        "COMD\nMACR\nRUN"
-                    };
-                    quads.extend(chrome.text_with_pitch(labels, COMMAND_TEXT_RECT, 16.0));
-                }
-                for row in 0..COMMAND_CURSOR_WORDS.len() {
-                    let pattern = if row == *cursor && view.cursor_red {
-                        0x6e8
-                    } else {
-                        0x6e7
-                    };
-                    if let Some(quad) =
-                        chrome.window_word(pattern, tile_dest(4, 6 + row as i32 * 2))
-                    {
-                        // `0x6e8` is the selected command; `0x6e7` is the
-                        // retail blue disabled/unselected form for the others.
-                        quads.push(quad);
-                    }
                 }
             }
+            Some(MenuView::Top { .. }) => {}
             // A window still opening: the strip under a list stays, the
             // opening window is an empty box, and no cursor shows (the list
             // routines clear the strip's cursor object as they open,
@@ -231,7 +217,7 @@ pub(super) fn compose(screen: &mut BattleScreen) {
             MessageKind::None | MessageKind::Transient | MessageKind::Wide => {}
         }
         if view.opening_name_width != Some(0) {
-            append_status_quads(chrome, &mut screen.tiles, view, &mut quads);
+            append_status_quads(status_chrome, &mut screen.tiles, view, &mut quads);
         }
         if let Some(damage) = view.damage
             && let Some(column) = screen.damage_column(damage.target)

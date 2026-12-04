@@ -16,6 +16,18 @@ const DAMAGE_DIGIT_STREAM: (&str, usize, usize, usize) = ("digits", 0x27D778, 28
 /// `loc_7634` copies fifteen words from `loc_76A4` into CRAM line 3.
 const COMMAND_UI_PALETTE: usize = 0x76A4;
 const COMMAND_UI_PALETTE_WORDS: usize = 15;
+/// The stream `loc_740E` decompresses to tile `$196` (VRAM `$32C0`) when
+/// `Vehicle_Index` is set, in place of `loc_7382`'s two: the mounted window
+/// frame, cursor and frame-merged mark tiles.
+const MOUNTED_WINDOW_STREAM: (&str, usize, usize, usize) = ("mounted_window", 0x27D152, 9, 0x196);
+/// `loc_7634`'s mounted line-2 write, `move.l #$046008A0,
+/// (Palette_Table_Buffer+$5C).w`: the ROM offset of the instruction, which is
+/// read back before its immediate is believed.
+const MOUNTED_LINE_2_SITE: usize = 0x769A;
+/// `move.l #imm, (xxx).w`.
+const MOVE_L_IMMEDIATE_TO_SHORT: u16 = 0x21FC;
+/// `Palette_Table_Buffer+$5C`: CRAM line 2, index 14, as a short address.
+const LINE_2_INDEX_14: u16 = 0xFB5C;
 
 /// One tile's eight rows, one hex digit per pixel, as the VDP reads 4bpp.
 fn rows(tile: &[u8]) -> Vec<String> {
@@ -84,7 +96,40 @@ pub fn command_ui(rom: &[u8]) -> Result<Json, PackError> {
         .with("palette_line_3", palette)
         .with("streams", streams)
         .with("tile_count", tiles.len())
+        .with("tiles", tiles)
+        .with("mounted_window", mounted_window(rom)?))
+}
+
+/// The mounted window tiles and `loc_7634`'s mounted line-2 fill and ink.
+fn mounted_window(rom: &[u8]) -> Result<Json, PackError> {
+    let (stream, tiles) = stream_tiles(rom, MOUNTED_WINDOW_STREAM)?;
+    let (fill, ink) = mounted_line_2(rom)?;
+    Ok(Json::object()
+        .with(
+            "source",
+            "loc_740E (ps4.asm:11017): NemDecomp to VRAM $32C0 when Vehicle_Index is set; \
+             loc_7634 (ps4.asm:11246): line 2 indices 14 and 15",
+        )
+        .with("stream", stream)
+        .with("line_2_fill", fill)
+        .with("line_2_ink", ink)
         .with("tiles", tiles))
+}
+
+/// The two words `loc_7634` writes to CRAM line 2 indices 14 and 15 while
+/// mounted, read from the instruction at [`MOUNTED_LINE_2_SITE`] once its
+/// opcode and destination are the ones the disassembly names.
+fn mounted_line_2(rom: &[u8]) -> Result<(u16, u16), PackError> {
+    let word = |at: usize| crate::m68k::w(rom, at);
+    let at = MOUNTED_LINE_2_SITE;
+    let (opcode, fill, ink, destination) = (word(at)?, word(at + 2)?, word(at + 4)?, word(at + 6)?);
+    if opcode != MOVE_L_IMMEDIATE_TO_SHORT || destination != LINE_2_INDEX_14 {
+        return Err(PackError(format!(
+            "0x{at:06X}: expected `move.l #imm,(Palette_Table_Buffer+$5C).w` but found opcode \
+             0x{opcode:04X} destination 0x{destination:04X}"
+        )));
+    }
+    Ok((fill, ink))
 }
 
 /// `build_damage_digits`.
@@ -101,6 +146,23 @@ pub fn damage_digits(rom: &[u8]) -> Result<Json, PackError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_mounted_line_2_words_are_read_only_from_their_instruction() {
+        let mut rom = vec![0u8; MOUNTED_LINE_2_SITE + 8];
+        rom[MOUNTED_LINE_2_SITE..]
+            .copy_from_slice(&[0x21, 0xFC, 0x04, 0x60, 0x08, 0xA0, 0xFB, 0x5C]);
+        assert_eq!(mounted_line_2(&rom).unwrap(), (0x0460, 0x08A0));
+        rom[MOUNTED_LINE_2_SITE + 7] = 0x5E;
+        assert!(mounted_line_2(&rom).is_err(), "another destination");
+        rom[MOUNTED_LINE_2_SITE + 7] = 0x5C;
+        rom[MOUNTED_LINE_2_SITE + 1] = 0xFD;
+        assert!(mounted_line_2(&rom).is_err(), "another opcode");
+        assert!(
+            mounted_line_2(&rom[..MOUNTED_LINE_2_SITE + 6]).is_err(),
+            "past the ROM"
+        );
+    }
 
     #[test]
     fn a_tile_row_is_its_pixels_high_nibble_first() {

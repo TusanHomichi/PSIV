@@ -51,6 +51,57 @@ fn command_and_damage_streams_retain_vram_addresses_rows_and_palette() {
     assert_eq!(e.indexes["command_ui"]["palette_line_3"], json!(words));
 }
 
+/// `loc_740E`'s stream (ROM `$27D152`, nine tiles from `$196`) rides in
+/// `command_ui.json` apart from `loc_7382`'s, so the on-foot tiles and their
+/// count keep matching the on-foot VRAM, and the line-2 words are the
+/// immediates of `loc_7634`'s `move.l` at ROM `$769A`.
+#[test]
+fn the_mounted_window_stream_and_line_2_words_are_the_retail_ones() {
+    let Some(e) = emission() else { return };
+    let r = retail().unwrap();
+    let mounted = &e.indexes["command_ui"]["mounted_window"];
+    let stream = &mounted["stream"];
+    assert_eq!(stream["name"], "mounted_window");
+    assert_eq!(stream["rom_offset"], "0x27D152");
+    assert_eq!(stream["tile_count"], 9);
+    assert_eq!(stream["first_vram_tile"], 0x196);
+    let (raw, _) = crate::decode::nemesis::decompress(&r.rom, 0x27D152).unwrap();
+    let tiles = array(&mounted["tiles"]);
+    assert_eq!(tiles.len(), 9);
+    for (index, tile) in tiles.iter().enumerate() {
+        assert_eq!(tile["vram_tile"], 0x196 + index);
+        let rows: String = array(&tile["rows"])
+            .iter()
+            .map(|row| row.as_str().unwrap())
+            .collect();
+        let expected: String = raw[index * 32..index * 32 + 32]
+            .iter()
+            .map(|byte| format!("{byte:02X}"))
+            .collect();
+        assert_eq!(rows, expected, "tile ${:X}", 0x196 + index);
+    }
+    assert_eq!(
+        e.indexes["command_ui"]["tile_count"], 38,
+        "on-foot tiles only"
+    );
+    let word = |at| crate::battle::image_tests::word(&r.rom, at);
+    assert_eq!(word(0x769A), 0x21FC);
+    assert_eq!(word(0x76A0), 0xFB5C);
+    assert_eq!(mounted["line_2_fill"], 0x0460);
+    assert_eq!(mounted["line_2_ink"], 0x08A0);
+    let art: psiv_data::CommandUiArt =
+        serde_json::from_value(e.indexes["command_ui"].clone()).unwrap();
+    // `$197`, the red cursor, fills white; `$196`, the blue one, does not.
+    let white = |tile| {
+        art.mounted_tile(tile)
+            .unwrap()
+            .iter()
+            .flatten()
+            .any(|&i| i == 15)
+    };
+    assert!(white(0x197) && !white(0x196));
+}
+
 #[test]
 fn local_oracle_vram_and_cram_match_emitted_command_and_digit_tiles() {
     let Some(e) = emission() else { return };
