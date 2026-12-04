@@ -24,36 +24,9 @@ pub fn age(rom: &[u8], character: usize) -> Result<u16, PackError> {
     Ok(crate::m68k::w(rom, AGE_TABLE + character * 2)?)
 }
 
-/// `planes.compose` over one portrait's cells: each word's pattern, flipped as
-/// it says, on its CRAM line; pattern index 0 shows the backdrop.
+/// `planes.compose` over one portrait's cells.
 fn compose(words: &[u16], tiles: &[[u8; 64]]) -> Result<Vec<u8>, PackError> {
-    let width = COLUMNS * 8;
-    let mut pixels = vec![0u8; width * (words.len() / COLUMNS) * 8];
-    for (index, &word) in words.iter().enumerate() {
-        let tile = word & 0x07FF;
-        let art = tile
-            .checked_sub(ART_VRAM_TILE)
-            .map(usize::from)
-            .and_then(|i| tiles.get(i))
-            .ok_or_else(|| {
-                PackError(format!(
-                    "Cell {index} references VRAM tile 0x{tile:03X}, which is outside the \
-                     {}-pattern blob loaded at VRAM tile 0x{ART_VRAM_TILE:03X}",
-                    tiles.len()
-                ))
-            })?;
-        let (h_flip, v_flip) = (word & 0x0800 != 0, word & 0x1000 != 0);
-        let line = ((word >> 13) & 3) as u8 * 16;
-        let (ox, oy) = ((index % COLUMNS) * 8, (index / COLUMNS) * 8);
-        for y in 0..8 {
-            for x in 0..8 {
-                let sx = if h_flip { 7 - x } else { x };
-                let sy = if v_flip { 7 - y } else { y };
-                let p = art[sy * 8 + sx];
-                pixels[(oy + y) * width + ox + x] = if p == 0 { 0 } else { line + p };
-            }
-        }
-    }
+    let (_, _, pixels) = gfx::compose(words, COLUMNS, tiles, usize::from(ART_VRAM_TILE))?;
     Ok(pixels)
 }
 
