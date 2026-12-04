@@ -5,8 +5,9 @@
 
 use std::collections::BTreeSet;
 
-use super::{hex6, int, long, string, word};
+use super::{int, long, string, word};
 use crate::json::Json;
+use crate::rom::hex6;
 
 const FIGHTER_X: u16 = 0x2C;
 const FIGHTER_Y: u16 = 0x2E;

@@ -11,9 +11,11 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use super::{compose, safe};
+use super::compose;
 use crate::decode::enigma;
 use crate::json::Json;
+use crate::rom::hex6;
+use crate::rom::safe_filename;
 use crate::{PackError, gfx, png};
 
 /// `BATTLE_BG_TABLE`: art, plane mapping and palette pointers per entry.
@@ -124,10 +126,6 @@ const MOTA_STORED_BIAS: u8 = 1;
 
 fn refuse<T>(message: String) -> Result<T, PackError> {
     Err(PackError(message))
-}
-
-fn hex6(value: usize) -> String {
-    format!("0x{value:06X}")
 }
 
 fn slice(rom: &[u8], at: usize, len: usize) -> Result<&[u8], PackError> {
@@ -380,7 +378,7 @@ pub fn write(rom: &[u8], root: &Path) -> Result<Json, PackError> {
                 (art_record.tile_count, image, image_sha256)
             }
         };
-        let path = format!("{PNG_DIRECTORY}/{index:02}_{}.png", safe(symbol));
+        let path = format!("{PNG_DIRECTORY}/{index:02}_{}.png", safe_filename(symbol));
         crate::write_file(root, &path, &image)?;
         let counts = reachable.get(&(index as u8)).copied().unwrap_or_default();
         let selected = Json::object()
@@ -438,7 +436,7 @@ pub fn write(rom: &[u8], root: &Path) -> Result<Json, PackError> {
         );
     }
     Ok(Json::object()
-        .with("format_version", crate::battle::FORMAT_VERSION)
+        .with("format_version", crate::PACK_FORMAT_VERSION)
         .with("kind", "battle_backgrounds")
         .with("count", entries.len())
         .with(

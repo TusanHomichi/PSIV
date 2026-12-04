@@ -16,17 +16,14 @@ use super::names::{
     Display, PROPERTIES, basic_attack_status, display, element, enemy_symbols, named_byte,
     property_level,
 };
-use super::{FORMAT_VERSION, range, serialize};
+use super::{range, serialize};
 use crate::PackError;
 use crate::json::{Json, overlay};
+use crate::rom::hex6;
 
 /// `TABLES["enemies"]`.
 const ENEMIES: usize = 0x2816BC;
 const RECORD_BYTES: usize = 48;
-
-fn hex6(value: usize) -> String {
-    format!("0x{value:06X}")
-}
 
 /// One 48-byte record.
 fn enemy(id: u16, symbol: &str, record: &[u8]) -> Enemy {
@@ -145,7 +142,7 @@ pub fn build(rom: &[u8], names: &Display) -> Result<Json, PackError> {
         .collect();
     let census = census(&enemies);
     let file = EnemiesFile {
-        format_version: FORMAT_VERSION,
+        format_version: crate::PACK_FORMAT_VERSION,
         count: enemies.len() as u32,
         properties: properties.into_iter().collect(),
         enemies,

@@ -14,12 +14,13 @@ use sha2::{Digest, Sha256};
 
 use super::draw::{CHUNK_BYTES, CHUNK_PIXELS, CHUNK_TILES, CHUNK_WORDS, TILE_PIXELS, VRAM_TILES};
 use super::draw::{collision_flag, tile_index, vdp_word};
-use super::records::{MapRecord, hex6};
+use super::records::MapRecord;
 use crate::PackError;
 use crate::decode::{Call, Decoded, Decodes};
 use crate::gfx::{self, Color};
 use crate::json::Json;
 use crate::png::hex;
+use crate::rom::hex6;
 
 /// `GetChunkAndCollision` picks a quadrant with bit 1 of the tile coordinate,
 /// so one collision cell covers 2x2 tiles.

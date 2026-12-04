@@ -5,6 +5,24 @@ use crate::PackError;
 use crate::json::Json;
 
 const COLLISION_CELL_PIXELS: i32 = 16;
+/// `XYRangeJmpTbl`'s routines, by range id, less their `XYRange_` prefix.
+pub const XY_RANGES: [&str; 15] = [
+    "Null",
+    "XYPlus40",
+    "XYPlus20",
+    "XYExact",
+    "XLower",
+    "XHigher",
+    "YLower",
+    "YHigher",
+    "XYLowerWithPlayerY",
+    "XPlus20_YPlus10",
+    "XPlus10_YPlus60",
+    "XPlus40_YPlus20",
+    "XPlus10_YPlus20",
+    "XPlus60_YPlus10",
+    "XPlus40_YPlus10",
+];
 /// `GetChunkAndCollision`: `addi.w #$10,d6` before the shift down to a cell.
 pub const STANDING_CELL_Y_OFFSET: i32 = 1;
 /// `XYRange_XYLowerWithPlayerY` needs the player's Y strictly past $2A0.
@@ -41,35 +59,26 @@ fn out_of_table(range_id: u16) -> PackError {
 }
 
 /// The eight box routines: their size in pixels, as `addi.w` spells it.
-fn box_range(range_id: u16) -> Option<(&'static str, i32, i32)> {
+fn box_range(range_id: u16) -> Option<(i32, i32)> {
     Some(match range_id {
-        0x1 => ("XYPlus40", 0x40, 0x40),
-        0x2 => ("XYPlus20", 0x20, 0x20),
-        0x9 => ("XPlus20_YPlus10", 0x20, 0x10),
-        0xA => ("XPlus10_YPlus60", 0x10, 0x60),
-        0xB => ("XPlus40_YPlus20", 0x40, 0x20),
-        0xC => ("XPlus10_YPlus20", 0x10, 0x20),
-        0xD => ("XPlus60_YPlus10", 0x60, 0x10),
-        0xE => ("XPlus40_YPlus10", 0x40, 0x10),
+        0x1 => (0x40, 0x40),
+        0x2 => (0x20, 0x20),
+        0x9 => (0x20, 0x10),
+        0xA => (0x10, 0x60),
+        0xB => (0x40, 0x20),
+        0xC => (0x10, 0x20),
+        0xD => (0x60, 0x10),
+        0xE => (0x40, 0x10),
         _ => return None,
     })
 }
 
 /// `xy_range_name`.
 pub fn xy_range_name(range_id: u16) -> Result<&'static str, PackError> {
-    if let Some((name, _, _)) = box_range(range_id) {
-        return Ok(name);
-    }
-    Ok(match range_id {
-        0x0 => "Null",
-        0x3 => "XYExact",
-        0x4 => "XLower",
-        0x5 => "XHigher",
-        0x6 => "YLower",
-        0x7 => "YHigher",
-        0x8 => "XYLowerWithPlayerY",
-        _ => return Err(out_of_table(range_id)),
-    })
+    XY_RANGES
+        .get(usize::from(range_id))
+        .copied()
+        .ok_or_else(|| out_of_table(range_id))
 }
 
 /// The cells a transition record covers, clipped to its map; `None` when it
@@ -88,7 +97,7 @@ pub fn warp_rect(
     }
     let x = x_byte;
     let y = y_byte + STANDING_CELL_Y_OFFSET;
-    let (x0, y0, x1, y1) = if let Some((_, pixels_x, pixels_y)) = box_range(range_id) {
+    let (x0, y0, x1, y1) = if let Some((pixels_x, pixels_y)) = box_range(range_id) {
         (
             x,
             y,

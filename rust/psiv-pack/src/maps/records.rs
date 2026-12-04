@@ -7,6 +7,7 @@ use crate::PackError;
 use crate::json::Json;
 use crate::map_symbols::{FIELD_OBJECT_SYMBOLS, MAP_SYMBOLS};
 use crate::png::hex;
+use crate::rom::hex6;
 use crate::sound_defs::MUSIC_NAMES;
 
 mod output;
@@ -50,23 +51,6 @@ const FIELD_OBJECT_STRIDE: u16 = 4;
 const INTERACTION_ROUTINES: u8 = 8;
 
 const MUSIC_ID_BASE: i32 = 0x81;
-pub(crate) const XY_RANGES: [&str; 15] = [
-    "Null",
-    "XYPlus40",
-    "XYPlus20",
-    "XYExact",
-    "XLower",
-    "XHigher",
-    "YLower",
-    "YHigher",
-    "XYLowerWithPlayerY",
-    "XPlus20_YPlus10",
-    "XPlus10_YPlus60",
-    "XPlus40_YPlus20",
-    "XPlus10_YPlus20",
-    "XPlus60_YPlus10",
-    "XPlus40_YPlus10",
-];
 /// Chest byte 3 of a meseta chest counts hundreds (`loc_66BEE`).
 const CHEST_MESETA_MULTIPLIER: u32 = 100;
 
@@ -83,10 +67,6 @@ fn be32(data: &[u8], offset: usize) -> u32 {
     ])
 }
 
-pub(crate) fn hex6(value: usize) -> String {
-    format!("0x{value:06X}")
-}
-
 /// `_map_reference`: the id, its hex form and its symbol, if any.
 pub fn map_reference(map_id: usize) -> Json {
     Json::object()
@@ -96,9 +76,10 @@ pub fn map_reference(map_id: usize) -> Json {
 }
 
 fn xy_range(value: u16) -> Json {
-    Json::object()
-        .with("id", value)
-        .with("name", XY_RANGES.get(usize::from(value)).copied())
+    Json::object().with("id", value).with(
+        "name",
+        crate::warps::XY_RANGES.get(usize::from(value)).copied(),
+    )
 }
 
 /// Where a section sits, the part of its JSON every section shares.

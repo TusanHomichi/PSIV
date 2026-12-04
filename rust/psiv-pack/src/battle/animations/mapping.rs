@@ -3,8 +3,9 @@
 //! `_frame_sequence_evidence` from `battle_animations.py`, which resolves each
 //! selected record's patterns against the enemy bank and the attack PLC art.
 
-use super::{hex6, int, string};
+use super::{int, string};
 use crate::json::Json;
+use crate::rom::hex6;
 
 pub const HEADER_BYTES: usize = 1;
 pub const ENTRY_BYTES: usize = 6;

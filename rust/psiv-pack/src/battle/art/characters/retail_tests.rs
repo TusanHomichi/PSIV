@@ -78,7 +78,10 @@ fn every_pose_png_uses_the_first_36_cells_and_on_foot_palette() {
     for vehicle in 0..4 {
         let mut expected = vec![[0; 3]];
         expected.extend(palette(rom, 0x76A4 + 30 * vehicle, 15));
-        assert_eq!(rgb(&cram_line(rom, vehicle).unwrap()).unwrap(), expected);
+        assert_eq!(
+            gfx::palette_words_rgb(&cram_line(rom, vehicle).unwrap()),
+            expected
+        );
         assert_eq!(
             emitted["palette"]["variants"][vehicle]["colors"],
             serde_json::json!(expected)
@@ -170,7 +173,7 @@ fn local_disassembly_names_every_pose_and_bounds_every_art_blob() {
         for (index, pose) in record.poses.iter().enumerate() {
             let name = &names[&pose.mapping];
             let action = name
-                .strip_prefix(&format!("{} ", CHARACTERS[record.index]))
+                .strip_prefix(&format!("{} ", CHARACTER_SYMBOLS[record.index]))
                 .unwrap();
             assert_eq!(action.replace(' ', ""), POSE_LABELS[record.index][index]);
             if index == 0 {

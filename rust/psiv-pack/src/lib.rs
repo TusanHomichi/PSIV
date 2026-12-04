@@ -96,8 +96,9 @@ pub struct Section {
     pub build: fn(&Rom, &Path) -> Result<json::Json, PackError>,
 }
 
-/// `PACK_FORMAT_VERSION`: every pack file's `format_version`.
-pub const PACK_FORMAT_VERSION: u32 = 2;
+/// `PACK_FORMAT_VERSION`: every pack file's `format_version`, the one
+/// `psiv-data` reads.
+pub use psiv_data::PACK_FORMAT_VERSION;
 
 /// The manifest, written once every section has finished.
 pub const MANIFEST_NAME: &str = "manifest.json";

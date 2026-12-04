@@ -26,9 +26,6 @@ use std::path::Path;
 use crate::json::Json;
 use crate::{PackError, Rom};
 
-/// `PACK_FORMAT_VERSION`: one pack is one version.
-const FORMAT_VERSION: u32 = 2;
-
 /// `_range`: `{"min": .., "max": ..}`, null for no values.
 fn range(values: impl Iterator<Item = u64> + Clone) -> Json {
     Json::object()

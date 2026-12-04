@@ -9,11 +9,12 @@ use std::collections::BTreeMap;
 
 use sha2::{Digest, Sha256};
 
-use super::records::{MapRecord, hex6};
+use super::records::MapRecord;
 use crate::PackError;
 use crate::json::Json;
 use crate::m68k::{bra_target, l, self_bounded_bra_table, sw, w};
 use crate::png::hex;
+use crate::rom::hex6;
 
 #[cfg(test)]
 mod retail_tests;

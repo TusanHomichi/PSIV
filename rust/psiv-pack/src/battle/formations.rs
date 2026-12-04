@@ -19,12 +19,13 @@ use psiv_data::{
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 
-use super::{FORMAT_VERSION, range, serialize};
+use super::{range, serialize};
 use crate::PackError;
 use crate::decode::{Call, Decodes};
 use crate::json::{Json, overlay};
 use crate::maps::encounters::extract_encounter_binding;
 use crate::png::hex;
+use crate::rom::hex6;
 
 const HEADER_SIZE: usize = 7;
 const TERMINATOR: u8 = 0xFF;
@@ -99,10 +100,6 @@ const INLINE: [(&str, usize, &str); 5] = [
 ];
 /// The longest inline record: the header and four enemies.
 const INLINE_MAX: usize = HEADER_SIZE + 4 * 2 + 1;
-
-fn hex6(value: usize) -> String {
-    format!("0x{value:06X}")
-}
 
 fn typed<T: DeserializeOwned>(value: &Json, what: &str) -> Result<T, PackError> {
     value
@@ -467,7 +464,7 @@ pub fn build(rom: &[u8], decodes: &Decodes) -> Result<Json, PackError> {
         );
 
     let file = FormationsFile {
-        format_version: FORMAT_VERSION,
+        format_version: crate::PACK_FORMAT_VERSION,
         formation_count: normal.len() as u32,
         boss_formation_count: bosses.len() as u32,
         formations: normal.iter().map(|r| r.formation.clone()).collect(),

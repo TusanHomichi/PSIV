@@ -20,9 +20,6 @@ use crate::json::Json;
 use crate::rom::sha256;
 use crate::{PackError, Rom, gfx};
 
-/// `DIALOGUE_FORMAT_VERSION`, which tracks the pack's.
-const FORMAT_VERSION: u8 = 2;
-
 /// `Pal_Init_Line_3`, and line 2 of `Pal_Init`, which it must copy.
 const PAL_INIT_LINE_3: usize = 0x296300;
 const PAL_INIT: usize = 0x09F2BC;
@@ -302,7 +299,7 @@ pub fn build(rom: &Rom, root: &Path) -> Result<Json, PackError> {
         role_tiles.insert(name.clone(), role.at(&["tile"])?.clone());
     }
     let fragment = Json::object()
-        .with("format_version", FORMAT_VERSION)
+        .with("format_version", crate::PACK_FORMAT_VERSION)
         .with("directory", "dialogue")
         .with(
             "trees",

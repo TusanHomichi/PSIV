@@ -5,9 +5,10 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use super::records::{FACINGS, hex6, s8_at, s16_at, tile_props_line, u8_at, u16_at, u32_at};
+use super::records::{FACINGS, s8_at, s16_at, tile_props_line, u8_at, u16_at, u32_at};
 use crate::PackError;
 use crate::map_symbols::FIELD_OBJECT_SYMBOLS;
+use crate::rom::hex6;
 
 pub const FIELD_OBJECTS_JMP_TBL: usize = 0x04AA6C;
 pub const FIELD_OBJECT_COUNT: usize = 222;

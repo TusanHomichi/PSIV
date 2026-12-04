@@ -8,6 +8,8 @@ use super::enemy_palette;
 use crate::battle::animations::mapping::{decode_record, entries_of};
 use crate::decode::nemesis;
 use crate::json::Json;
+use crate::m68k;
+use crate::rom::hex6;
 use crate::{PackError, png};
 
 /// `BattleObj_Fusion`, its first-run test and `jsr loc_12618`, pinned by
@@ -34,14 +36,6 @@ fn refuse<T>(message: String) -> Result<T, PackError> {
     Err(PackError(message))
 }
 
-fn hex6(value: usize) -> String {
-    format!("0x{value:06X}")
-}
-
-fn word(rom: &[u8], at: usize) -> Result<u16, PackError> {
-    Ok(crate::m68k::w(rom, at)?)
-}
-
 /// `fusion_mappings`: the distinct records `move.l #record,$C(a4)` selects.
 fn mappings(rom: &[u8]) -> Result<Vec<usize>, PackError> {
     let tail = ROUTINE + HEAD_PIN.0 + 2;
@@ -55,7 +49,7 @@ fn mappings(rom: &[u8]) -> Result<Vec<usize>, PackError> {
     }
     let mut found = Vec::new();
     for at in (ROUTINE..ROUTINE_BOUND - 7).step_by(2) {
-        if word(rom, at)? != 0x297C || word(rom, at + 6)? != MAPPING_FIELD {
+        if m68k::w(rom, at)? != 0x297C || m68k::w(rom, at + 6)? != MAPPING_FIELD {
             continue;
         }
         let pointer = crate::m68k::l(rom, at + 2)? as usize;
@@ -74,7 +68,7 @@ fn mappings(rom: &[u8]) -> Result<Vec<usize>, PackError> {
 
 /// `fusion_art_offset`: the Nemesis stream `loc_10796` loads.
 fn art_offset(rom: &[u8]) -> Result<usize, PackError> {
-    if word(rom, ART_LEA)? != 0x41F9 || word(rom, ART_LEA + 6)? != 0x4EB9 {
+    if m68k::w(rom, ART_LEA)? != 0x41F9 || m68k::w(rom, ART_LEA + 6)? != 0x4EB9 {
         return refuse(format!(
             "loc_10796 at {} is not `lea (art).l, a0` / `jsr (NemDecomp).l`",
             hex6(ART_LEA)

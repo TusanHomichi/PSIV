@@ -24,13 +24,13 @@ use psiv_data::{
 };
 
 use crate::json::{Json, overlay};
+use crate::rom::hex6;
 use crate::text::decode_string;
 use crate::{PackError, Rom};
 
 use flow::{Flow, MAX_PARTY, PRICE_OFFSET, read_flow, sell_price};
 use tables::{INN_GROUP, Inventory, Location, SHOP_COUNT, item_symbol};
 
-const FORMAT_VERSION: u32 = 2;
 const FILE: &str = "shops.json";
 /// The farewell a shopkeeper says when Cancel leaves the BUY/SELL menu
 /// (`Win_ShopBuySell`'s `loc_65014`, `ps4.asm:135009-135045`): `loc_682A4`'s
@@ -103,10 +103,6 @@ fn item_names(rom: &Rom) -> Result<HashMap<u64, String>, PackError> {
         .flatten()
         .filter_map(|entry| Some((entry["id"].as_u64()?, entry["name"].as_str()?.to_owned())))
         .collect())
-}
-
-fn hex6(value: usize) -> String {
-    format!("0x{value:06X}")
 }
 
 fn type_json(kind: u8) -> Json {
@@ -302,7 +298,7 @@ pub fn build(rom: &Rom, root: &Path, maps: &[ShopMap]) -> Result<Json, PackError
     };
     let mut out = serialize(&typed, "the shops")?;
     let research = Json::object()
-        .with("format_version", FORMAT_VERSION)
+        .with("format_version", crate::PACK_FORMAT_VERSION)
         .with("kind", "shops")
         .with("counter_count", counters.len())
         .with("inventory_count", lists.len())

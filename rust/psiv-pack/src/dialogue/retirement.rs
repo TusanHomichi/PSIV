@@ -86,9 +86,11 @@ fn emitted_references_versions_signatures_and_rebuild_are_consistent() {
     let Some(e) = emission() else { return };
     check_references(&e.fragment, &e.files).unwrap();
     assert_eq!(e.files.len(), 47);
-    assert_eq!(u32::from(FORMAT_VERSION), crate::PACK_FORMAT_VERSION);
     for name in ["trees", "font", "window", "portraits"] {
-        assert_eq!(e.document(name)["format_version"], FORMAT_VERSION);
+        assert_eq!(
+            e.document(name)["format_version"],
+            crate::PACK_FORMAT_VERSION
+        );
     }
     assert_eq!(
         e.fragment["signatures"],

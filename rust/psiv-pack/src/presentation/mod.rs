@@ -14,6 +14,7 @@ use std::path::Path;
 
 use crate::decode::{enigma, nemesis};
 use crate::json::Json;
+use crate::rom::hex6;
 use crate::sprites::objects::facing_table_extents;
 use crate::{PackError, Rom, gfx, png};
 
@@ -131,10 +132,6 @@ const PALETTE_REQUESTS: [(usize, usize); 25] = [
 
 fn refuse<T>(message: String) -> Result<T, PackError> {
     Err(PackError(message))
-}
-
-fn hex6(value: usize) -> String {
-    format!("0x{value:06X}")
 }
 
 /// Every panel id decoded into the presentation pack, sorted and distinct:

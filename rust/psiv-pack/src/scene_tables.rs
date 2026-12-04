@@ -12,6 +12,8 @@
 use std::path::Path;
 
 use crate::json::Json;
+use crate::m68k;
+use crate::rom::hex6;
 use crate::ship_menu::WIN_GROUP_EVENT;
 use crate::text::{WINDOW, decode_name};
 use crate::{PackError, Rom, gfx};
@@ -27,14 +29,6 @@ const TABLE_FORMAT_VERSION: u8 = 1;
 
 fn refuse<T>(message: String) -> Result<T, PackError> {
     Err(PackError(message))
-}
-
-fn hex6(value: usize) -> String {
-    format!("0x{value:06X}")
-}
-
-fn word(rom: &[u8], at: usize) -> Result<u16, PackError> {
-    Ok(crate::m68k::w(rom, at)?)
 }
 
 fn long(rom: &[u8], at: usize) -> Result<usize, PackError> {
@@ -88,10 +82,10 @@ fn job_name(rom: &[u8], at: usize) -> Result<String, PackError> {
 
 /// `extract_guild`.
 fn guild(rom: &[u8], rom_sha256: &str) -> Result<Json, PackError> {
-    if word(rom, GUILD_EVENT)? != LEA_ABS_A0 || long(rom, GUILD_EVENT + 2)? != GUILD_DATA {
+    if m68k::w(rom, GUILD_EVENT)? != LEA_ABS_A0 || long(rom, GUILD_EVENT + 2)? != GUILD_DATA {
         return refuse("Event_HuntersGuild does not open with its table's lea".into());
     }
-    if word(rom, PENDING_LEA)? != LEA_ABS_A0 || long(rom, PENDING_LEA + 2)? != PENDING {
+    if m68k::w(rom, PENDING_LEA)? != LEA_ABS_A0 || long(rom, PENDING_LEA + 2)? != PENDING {
         return refuse("the list loop does not name GuildText_ListingPending".into());
     }
     if long(rom, MAP_PALETTE_POINTER)? != MAP_PALETTE {
@@ -103,7 +97,7 @@ fn guild(rom: &[u8], rom_sha256: &str) -> Result<Json, PackError> {
     };
     let names = (0..GUILD_ROWS)
         .map(|row| {
-            let offset = usize::from(word(rom, GUILD_NAME_OFFSETS + row * 2)?);
+            let offset = usize::from(m68k::w(rom, GUILD_NAME_OFFSETS + row * 2)?);
             job_name(rom, GUILD_NAME_OFFSETS + offset)
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -164,7 +158,7 @@ const CHARACTER_STATS: usize = 0xFFFF_F500;
 const RECORD_BYTES: usize = 0x80;
 
 fn lea_a0(rom: &[u8], at: usize, what: &str) -> Result<usize, PackError> {
-    if word(rom, at)? != LEA_ABS_A0 {
+    if m68k::w(rom, at)? != LEA_ABS_A0 {
         return refuse(format!("no `lea (...).l, a0` naming {what} at 0x{at:06X}"));
     }
     long(rom, at + 2)
@@ -172,7 +166,7 @@ fn lea_a0(rom: &[u8], at: usize, what: &str) -> Result<usize, PackError> {
 
 /// `extract_fifth`.
 fn fifth(rom: &[u8], rom_sha256: &str) -> Result<Json, PackError> {
-    if word(rom, FIFTH_EVENT)? != JSR_ABS || long(rom, FIFTH_EVENT + 2)? != CALC_PARTY_NUMBER {
+    if m68k::w(rom, FIFTH_EVENT)? != JSR_ABS || long(rom, FIFTH_EVENT + 2)? != CALC_PARTY_NUMBER {
         return refuse("Event_PickingFifthCharacter does not open with jsr CalcPartyNumber".into());
     }
     let rows_at = lea_a0(rom, ROWS_LEA, "loc_72182")?;
@@ -185,8 +179,8 @@ fn fifth(rom: &[u8], rom_sha256: &str) -> Result<Json, PackError> {
         flags.push(raw[6]);
         rows.push(
             Json::object()
-                .with("x", word(rom, at)?)
-                .with("y", word(rom, at + 2)?)
+                .with("x", m68k::w(rom, at)?)
+                .with("y", m68k::w(rom, at + 2)?)
                 .with("character", raw[4])
                 .with("first_line", raw[5])
                 .with("picked_flag", raw[6]),
@@ -197,8 +191,8 @@ fn fifth(rom: &[u8], rom_sha256: &str) -> Result<Json, PackError> {
     let mut cleared = Vec::new();
     for n in 0..FIFTH_ROWS {
         let at = CLEARS + n * 10;
-        if word(rom, at)? != MOVE_B_IMM_D0
-            || word(rom, at + 4)? != JSR_ABS
+        if m68k::w(rom, at)? != MOVE_B_IMM_D0
+            || m68k::w(rom, at + 4)? != JSR_ABS
             || long(rom, at + 6)? != EVENT_FLAGS_CLEAR
         {
             return refuse(format!(

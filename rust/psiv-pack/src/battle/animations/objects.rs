@@ -6,9 +6,10 @@
 
 use std::collections::BTreeSet;
 
-use super::{hex6, int, long, string, word};
+use super::{int, long, string, word};
 use crate::decode::nemesis;
 use crate::json::Json;
+use crate::rom::hex6;
 
 const FRAME_HELPERS: [(i64, &str); 5] = [
     (0x025270, "loc_25270"),

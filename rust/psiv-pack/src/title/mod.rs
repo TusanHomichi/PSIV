@@ -13,6 +13,7 @@ use std::path::Path;
 
 use crate::decode::enigma;
 use crate::json::Json;
+use crate::rom::hex6;
 use crate::rom::sha256;
 use crate::{PackError, Rom, gfx, png};
 use boot::FrameWords;
@@ -201,10 +202,6 @@ const TRANSFER: Spec = background(
     8,
     "TitleRoutine_FadingText, ps4.asm:86291 (revision != 0 branch)",
 );
-
-fn hex6(value: usize) -> String {
-    format!("0x{value:06X}")
-}
 
 fn rgb_lists(colours: &[[u8; 3]]) -> Json {
     Json::from(colours.iter().map(|c| c.to_vec()).collect::<Vec<_>>())
@@ -451,8 +448,7 @@ fn replay(
         changed,
     } in frames
     {
-        let raw: Vec<u8> = words.iter().flat_map(|w| w.to_be_bytes()).collect();
-        let colours = gfx::palette_rgb(&gfx::decode_palette(&raw)?);
+        let colours = gfx::palette_words_rgb(words);
         let directory = format!("title/replay/frame_{frame}");
         for surface in surfaces {
             let image = png::recolor_indexed(&surface.png, &colours)?;

@@ -1,6 +1,12 @@
-//! `psiv_tools/symbols.py`: the disassembly's names for the map and field
-//! object ids and the overworld's event flags. Symbols, not cartridge text.
+//! `psiv_tools/symbols.py`: the disassembly's names for the characters, map
+//! and field object ids, items and the overworld's event flags. Symbols, not cartridge text.
 //! Symbol tables retain the disassembly's naming, independent of pack output.
+
+/// `CHARACTER_NAMES`: the eleven characters by id, which is also each one's
+/// party slot, field art pointer and `DIALOGUE_PORTRAIT_SYMBOLS` 1..=11.
+pub const CHARACTER_SYMBOLS: [&str; 11] = [
+    "Chaz", "Alys", "Hahn", "Rune", "Gryz", "Rika", "Demi", "Wren", "Raja", "Kyra", "Seth",
+];
 
 /// `EVENT_FLAG_SYMBOLS`: the eight flags the overworld page hooks test.
 pub fn event_flag_symbol(flag: u16) -> Option<&'static str> {

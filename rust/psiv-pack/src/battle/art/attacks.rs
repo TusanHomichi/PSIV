@@ -11,9 +11,11 @@ use std::collections::hash_map::Entry;
 use std::path::Path;
 
 use super::enemies::{attack_bank, bounds, records};
-use super::{enemy_palette, safe};
+use super::enemy_palette;
 use crate::battle::animations::objects::plc_art;
 use crate::json::Json;
+use crate::rom::hex6;
+use crate::rom::safe_filename;
 use crate::{PackError, png};
 use sha2::{Digest, Sha256};
 
@@ -21,10 +23,6 @@ const BASE_OBJECT_Y: i128 = 0x00D8;
 const PNG_DIRECTORY: &str = "battle/art/enemy_attacks";
 const RECEIPT_FRAMES_DEFERRED: &str = "oracle receipt frames are shared across routine bodies, \
 so they are not this routine's art; deferred until its effect objects render from the ROM";
-
-fn hex6(value: usize) -> String {
-    format!("0x{value:06X}")
-}
 
 fn int(value: &Json, key: &str) -> Option<i128> {
     match value.get(key) {
@@ -365,7 +363,10 @@ pub fn write(rom: &[u8], root: &Path, animations: &Json) -> Result<Json, PackErr
         // a low layer that is the whole frame): encode each picture once.
         let mut encoded: HashMap<Vec<u8>, (Vec<u8>, String)> = HashMap::new();
         for (index, mapping_record) in mapping_records.iter().enumerate() {
-            let stem = format!("{PNG_DIRECTORY}/{id:03}_{}_frame{index:02}", safe(&symbol));
+            let stem = format!(
+                "{PNG_DIRECTORY}/{id:03}_{}_frame{index:02}",
+                safe_filename(&symbol)
+            );
             let mut frame = Json::object()
                 .with("index", index)
                 .with("mapping_rom_offset", field(mapping_record, "rom_offset"))
@@ -446,7 +447,7 @@ pub fn write(rom: &[u8], root: &Path, animations: &Json) -> Result<Json, PackErr
         .map(|s| field(s, "rom_sha256"))
         .unwrap_or(Json::Null);
     Ok(Json::object()
-        .with("format_version", crate::battle::FORMAT_VERSION)
+        .with("format_version", crate::PACK_FORMAT_VERSION)
         .with("kind", "battle_enemy_attack_art")
         .with("count", entries.len())
         .with(

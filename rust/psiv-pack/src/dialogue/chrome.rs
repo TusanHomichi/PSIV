@@ -5,8 +5,9 @@
 
 use std::path::Path;
 
-use super::{DIALOGUE_CRAM_LINE, FORMAT_VERSION, PAL_INIT_LINE_3, colours, refuse, slice};
+use super::{DIALOGUE_CRAM_LINE, PAL_INIT_LINE_3, colours, refuse, slice};
 use crate::json::Json;
+use crate::rom::hex6;
 use crate::{PackError, gfx, png};
 
 /// `ArtNem_WindowTiles` and the VRAM tile `Title_ArtPtrs` loads it at.
@@ -52,10 +53,6 @@ const CHARS_PER_LINE: usize = 32;
 const LINES_PER_WINDOW: usize = 2;
 const GLYPH_WIDTH: usize = 8;
 const GLYPH_HEIGHT: usize = 16;
-
-fn hex6(value: usize) -> String {
-    format!("0x{value:06X}")
-}
 
 /// `pattern_word`.
 fn pattern_word(word: u16) -> Json {
@@ -239,7 +236,7 @@ pub fn write(
     }
     let [px, py, pw, ph] = records[PORTRAIT_WINDOW].1;
     let document = Json::object()
-        .with("format_version", FORMAT_VERSION)
+        .with("format_version", crate::PACK_FORMAT_VERSION)
         .with("kind", "dialogue_window")
         .with("png", "dialogue/window.png")
         .with("png_sha256", image_sha256)

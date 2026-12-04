@@ -29,10 +29,11 @@ use crate::PackError;
 use crate::decode::Decodes;
 use crate::json::Json;
 use crate::map_symbols::MAP_SYMBOLS;
+use crate::rom::hex6;
 use crate::text::dialogue_tree_specs;
 use encounters::{extract_encounter_binding, formation_group_count};
 use records::{
-    ERROR_TRAP, FIELD_MAP_PTRS, MAP_COUNT, MapRecord, POINTER_SIZE, check_pointer_table, hex6,
+    ERROR_TRAP, FIELD_MAP_PTRS, MAP_COUNT, MapRecord, POINTER_SIZE, check_pointer_table,
     map_reference, walk_map,
 };
 

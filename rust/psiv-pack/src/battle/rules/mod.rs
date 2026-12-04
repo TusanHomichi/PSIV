@@ -22,6 +22,7 @@ use crate::PackError;
 use crate::json::Json;
 use crate::m68k::{expect, l, w};
 use crate::rom;
+use crate::rom::hex6;
 
 /// `EQUIPMENT_SLOTS`, in record order.
 pub const SLOTS: [&str; 4] = ["right_hand", "left_hand", "head", "body"];
@@ -141,10 +142,6 @@ fn refuse<T>(message: String) -> Result<T, PackError> {
 
 fn hex2(value: impl Into<u64>) -> String {
     format!("0x{:02X}", value.into())
-}
-
-fn hex6(value: usize) -> String {
-    format!("0x{value:06X}")
 }
 
 fn byte(rom: &[u8], at: usize) -> Result<u8, PackError> {

@@ -24,6 +24,27 @@ pub const EXPECTED_SHA256: &str =
 /// Held by digest rather than raw bytes so source carries no cartridge content (#461).
 pub type Pin = (usize, &'static str);
 
+/// A ROM offset or address as the pack writes it: `0x` and six upper-case
+/// hex digits.
+pub fn hex6(value: usize) -> String {
+    format!("0x{value:06X}")
+}
+
+/// `_safe`: a label as a file name, each character but letters, digits,
+/// `-` and `_` made `_`.
+pub fn safe_filename(label: &str) -> String {
+    label
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
 /// SHA-256 of `bytes`, as lowercase hex.
 pub fn sha256(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))

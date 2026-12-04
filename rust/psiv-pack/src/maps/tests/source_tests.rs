@@ -1,10 +1,10 @@
 //! Optional disassembly checks from tests/test_maps.py. The reference fork is
 //! a symbol oracle only; record behavior is checked against verified retail.
 
-use super::records::XY_RANGES;
 use super::retail_tests::{array, retail};
 use crate::map_symbols::FIELD_OBJECT_SYMBOLS;
 use crate::sound_defs::MUSIC_NAMES;
+use crate::warps::XY_RANGES;
 
 fn source(name: &str) -> Option<String> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

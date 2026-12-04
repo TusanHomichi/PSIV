@@ -38,20 +38,6 @@ pub const UI_COLOR_SITES: [(usize, usize, usize, u16); 3] = [
     (0x00767E, 2, 15, 0x062E),
 ];
 
-/// `_safe`: a label as a file name.
-pub fn safe(label: &str) -> String {
-    label
-        .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect()
-}
-
 /// `enemy_palette_words`: the eleven words `loc_27FFA2` holds for an enemy.
 pub fn enemy_palette_words(rom: &[u8], enemy_id: usize) -> Result<Vec<u16>, PackError> {
     let at = ENEMY_PALETTE_TABLE + enemy_id * ENEMY_PALETTE_STRIDE;
@@ -80,8 +66,7 @@ pub fn enemy_palette(rom: &[u8], enemy_id: usize) -> Result<Vec<[u8; 3]>, PackEr
         words[ENEMY_PALETTE_FIRST_INDEX + i] = word;
     }
     words[14] = UI_COLOR_14;
-    let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_be_bytes()).collect();
-    let mut colors = gfx::palette_rgb(&gfx::decode_palette(&bytes)?);
+    let mut colors = gfx::palette_words_rgb(&words);
     colors[TRANSPARENT_INDEX] = [0, 0, 0];
     colors[LINE_DEPENDENT_INDEX] = [0, 0, 0];
     Ok(colors)
@@ -96,7 +81,7 @@ fn write_checked<T: serde::de::DeserializeOwned>(
     value: &Json,
 ) -> Result<String, PackError> {
     let mut checked = value.clone();
-    checked.insert("format_version", super::FORMAT_VERSION);
+    checked.insert("format_version", crate::PACK_FORMAT_VERSION);
     checked
         .deserialize::<T>()
         .map_err(|error| PackError(format!("{relative} does not read back: {error}")))?;

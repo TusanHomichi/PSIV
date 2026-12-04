@@ -227,10 +227,6 @@ fn compose_background(
     Ok(out)
 }
 
-fn rgb(word: u16) -> [u8; 3] {
-    gfx::Color::decode(word).rgb()
-}
-
 fn window(rom: &[u8], id: u8, offset: usize) -> Result<(ShipWindow, Json), PackError> {
     let Some(&[width, height, x, y]) = rom.get(offset..offset + 4) else {
         return refuse(format!("window {id} runs past the ROM"));
@@ -282,7 +278,9 @@ pub fn extract_ship_menu(
         .collect();
     let palette: Vec<PaletteEntry> = words
         .iter()
-        .map(|&w| PaletteEntry { rgb: rgb(w) })
+        .map(|&w| PaletteEntry {
+            rgb: gfx::cram_rgb(w),
+        })
         .collect();
     let palette_notes: Vec<Json> = words
         .iter()
@@ -329,8 +327,8 @@ pub fn extract_ship_menu(
             .map_err(|error| PackError(format!("the ROM's hash doesn't read: {error}")))?,
         palette,
         colors: Colors {
-            highlight: rgb(0x0EEE),
-            dark: rgb(0x0400),
+            highlight: gfx::cram_rgb(0x0EEE),
+            dark: gfx::cram_rgb(0x0400),
         },
         windows,
         prompt: decode_name(until(rom, PROMPT_OFFSET, 0xFE)?, "window")?,

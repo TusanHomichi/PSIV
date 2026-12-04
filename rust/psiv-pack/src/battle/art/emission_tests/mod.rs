@@ -147,7 +147,7 @@ fn assert_inventory(e: &Emission) {
         let bytes = e.blobs.get(&path).expect("manifest names an absent index");
         assert_eq!(entry["sha256"], png::hex(&Sha256::digest(bytes)));
         let value = &e.indexes[key];
-        assert_eq!(value["format_version"], crate::battle::FORMAT_VERSION);
+        assert_eq!(value["format_version"], crate::PACK_FORMAT_VERSION);
         assert!(
             *bytes == (serde_json::to_string_pretty(value).unwrap() + "\n").as_bytes(),
             "index is not canonical newline-terminated JSON"

@@ -308,7 +308,7 @@ fn system_messages_follow_rom_terminators_leader_portraits_and_vehicle_lea() {
         );
         assert_eq!(m["id"], i);
         assert_eq!(m["portrait"], i + 1);
-        assert_eq!(m["portrait_symbol"], SPEAKERS[i]);
+        assert_eq!(m["portrait_symbol"], CHARACTER_SYMBOLS[i]);
         assert_eq!(m["segments"][0]["id"], i + 1);
         assert_eq!(m["pages"].as_array().unwrap().len(), 1);
         let lines = m["pages"][0]["lines"].as_array().unwrap();

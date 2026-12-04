@@ -16,12 +16,13 @@ use super::layouts::{
     decode_chunks, decode_collision, decode_layout_section, decode_tilesets, layout_spec,
     spec_with_planes,
 };
-use super::records::{MapRecord, hex6};
+use super::records::MapRecord;
 use crate::PackError;
 use crate::decode::Decodes;
 use crate::json::Json;
 use crate::map_symbols::event_flag_symbol;
 use crate::png::hex;
+use crate::rom::hex6;
 
 pub mod patches;
 pub use patches::{LayoutPatch, PatchWrite, decode_patches};

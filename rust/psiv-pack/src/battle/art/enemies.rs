@@ -12,11 +12,13 @@ use std::path::Path;
 use super::{
     ENEMY_FIXED_COLORS, ENEMY_PALETTE_COLORS, ENEMY_PALETTE_FIRST_INDEX, ENEMY_PALETTE_STRIDE,
     ENEMY_PALETTE_TABLE, LINE_DEPENDENT_INDEX, TRANSPARENT_INDEX, UI_COLOR_14, UI_COLOR_SITES,
-    compose, enemy_palette, enemy_palette_words, safe,
+    compose, enemy_palette, enemy_palette_words,
 };
 use crate::battle::names::enemy_symbols;
 use crate::decode::{enigma, nemesis};
 use crate::json::Json;
+use crate::rom::hex6;
+use crate::rom::safe_filename;
 use crate::{PackError, gfx, png};
 
 #[cfg(test)]
@@ -35,10 +37,6 @@ const PNG_DIRECTORY: &str = "battle/art/enemies";
 
 fn refuse<T>(message: String) -> Result<T, PackError> {
     Err(PackError(message))
-}
-
-fn hex6(value: usize) -> String {
-    format!("0x{value:06X}")
 }
 
 /// One graphics record (`enemy_records`).
@@ -302,7 +300,7 @@ pub fn write(rom: &[u8], root: &Path) -> Result<Json, PackError> {
         let path = format!(
             "{PNG_DIRECTORY}/{:03}_{}.png",
             record.id,
-            safe(record.symbol)
+            safe_filename(record.symbol)
         );
         crate::write_file(root, &path, &image)?;
         let rows = usize::from(record.height);
@@ -386,7 +384,7 @@ pub fn write(rom: &[u8], root: &Path) -> Result<Json, PackError> {
                 ),
         )
         .with("enemies", entries)
-        .with("format_version", crate::battle::FORMAT_VERSION))
+        .with("format_version", crate::PACK_FORMAT_VERSION))
 }
 
 #[cfg(test)]

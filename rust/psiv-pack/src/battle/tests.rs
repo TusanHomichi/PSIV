@@ -97,7 +97,7 @@ fn every_file_declares_the_pack_version_and_its_kind() {
     let Some(retail) = retail() else { return };
     for (key, path, kind) in RECORD_FILES {
         let file = retail.file(key);
-        assert_eq!(file["format_version"], super::FORMAT_VERSION, "{key}");
+        assert_eq!(file["format_version"], crate::PACK_FORMAT_VERSION, "{key}");
         assert_eq!(file["kind"], kind, "{key}");
         assert_eq!(retail.fragment["files"][key]["file"], path, "{key}");
         assert!(path.starts_with("battle/"));

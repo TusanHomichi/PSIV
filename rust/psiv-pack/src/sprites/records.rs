@@ -2,6 +2,7 @@
 //! `psiv_tools/sprites/records.py`, whose package docstring is the transcription.
 
 use crate::PackError;
+use crate::rom::hex6;
 
 pub const FACINGS: [(u8, &str); 4] = [(0, "down"), (4, "up"), (8, "right"), (0xC, "left")];
 pub const TILE_INDEX_MASK: u16 = 0x07FF;
@@ -67,10 +68,6 @@ pub(super) fn u32_at(rom: &[u8], offset: usize) -> Result<u32, PackError> {
         rom[offset + 2],
         rom[offset + 3],
     ]))
-}
-
-pub(super) fn hex6(value: usize) -> String {
-    format!("0x{value:06X}")
 }
 
 /// One six-byte sprite piece of a mapping record.

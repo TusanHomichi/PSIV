@@ -31,6 +31,7 @@ use crate::maps::layouts::{decode_tilesets, map_palette_rgb};
 use crate::maps::patches::resolve_palette_effects;
 use crate::maps::pictures::MapInputs;
 use crate::maps::records::MapRecord;
+use crate::rom::safe_filename;
 use crate::{PackError, png};
 
 const PARTY_DIRECTORY: &str = "sprites/party";
@@ -39,8 +40,6 @@ const VEHICLE_DIRECTORY: &str = "sprites/vehicles";
 const PARTY_NAME: &str = "sprites/party.json";
 pub const NPC_NAME: &str = "sprites/npcs.json";
 const VEHICLE_NAME: &str = "sprites/vehicles.json";
-/// `PACK_FORMAT_VERSION`.
-const FORMAT_VERSION: u32 = 2;
 const SPRITE_TRANSPARENT_INDEX: u8 = 0;
 const SHEET_ID_LENGTH: usize = 8;
 
@@ -146,19 +145,6 @@ fn sheet_record(
     })
 }
 
-fn safe(label: &str) -> String {
-    label
-        .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect()
-}
-
 /// `SheetRegistry`: deduplicates sheets across maps and names their files.
 #[derive(Default)]
 pub struct SheetRegistry {
@@ -180,7 +166,7 @@ impl SheetRegistry {
         let name = match self.by_identity.get(&identity) {
             Some(name) => name.clone(),
             None => {
-                let name = format!("{}_{}", safe(symbol), &identity[..SHEET_ID_LENGTH]);
+                let name = format!("{}_{}", safe_filename(symbol), &identity[..SHEET_ID_LENGTH]);
                 if self.sheets.contains_key(&name) {
                     return Err(PackError(format!(
                         "two different sheets both want the name '{name}'; the \
@@ -389,7 +375,7 @@ fn emit_party(
     let mut entries = Vec::new();
     for sprite in party_sprites(rom, routines)? {
         let (image, image_sha256) = sheet_png(&sprite.sheet)?;
-        let path = format!("{PARTY_DIRECTORY}/{}.png", safe(sprite.symbol));
+        let path = format!("{PARTY_DIRECTORY}/{}.png", safe_filename(sprite.symbol));
         crate::write_file(root, &path, &image)?;
         let research = json!({
             "slot": sprite.slot,
@@ -452,7 +438,7 @@ fn emit_vehicles(
             }
         };
         let label = format!("{}{suffix}", sprite.symbol);
-        let path = format!("{VEHICLE_DIRECTORY}/{}.png", safe(&label));
+        let path = format!("{VEHICLE_DIRECTORY}/{}.png", safe_filename(&label));
         crate::write_file(root, &path, &image)?;
         let research = json!({
             "vehicle_index": sprite.vehicle_index,
@@ -521,7 +507,7 @@ fn vehicle_file(
         "each selected map palette, CRAM line 3; base is first selected map".into(),
     );
     Ok(SheetFile {
-        format_version: FORMAT_VERSION,
+        format_version: crate::PACK_FORMAT_VERSION,
         kind: Some("field_vehicles".into()),
         sheet_count: entries.len() as u32,
         sheets: entries,
@@ -709,7 +695,7 @@ pub fn write_sprites(
         root,
         PARTY_NAME,
         &SheetFile {
-            format_version: FORMAT_VERSION,
+            format_version: crate::PACK_FORMAT_VERSION,
             kind: Some("field_party".into()),
             sheet_count: party.len() as u32,
             sheets: party,
@@ -729,7 +715,7 @@ pub fn write_sprites(
         root,
         NPC_NAME,
         &SheetFile {
-            format_version: FORMAT_VERSION,
+            format_version: crate::PACK_FORMAT_VERSION,
             kind: Some("field_npcs".into()),
             sheet_count: npcs.len() as u32,
             sheets: npcs,

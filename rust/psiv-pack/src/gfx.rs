@@ -14,7 +14,7 @@ pub const COLORS_PER_LINE: usize = 16;
 pub const CRAM_DEFINED_MASK: u16 = 0x0EEE;
 
 /// `GPGX_RGB565_RAMP`: each channel's eight levels (`psiv_data::color`).
-pub use psiv_data::color::{RAMP_B, RAMP_G, RAMP_R};
+pub use psiv_data::color::{RAMP_B, RAMP_G, RAMP_R, cram_rgb};
 
 /// `GRAYSCALE_RAMP`: the fallback for art whose palette line is not pinned.
 pub const GRAYSCALE_RAMP: [[u8; 3]; 16] = {
@@ -75,8 +75,7 @@ impl Color {
 
     /// The colour widened through the ramp (`palette_rgb` of one entry).
     pub fn rgb(&self) -> [u8; 3] {
-        let [r, g, b] = self.levels.map(usize::from);
-        [RAMP_R[r], RAMP_G[g], RAMP_B[b]]
+        cram_rgb(self.raw)
     }
 
     /// The record `decode_color` returns.
@@ -141,6 +140,11 @@ pub fn decode_palette(raw: &[u8]) -> Result<Vec<Color>, GraphicsError> {
 /// `palette_rgb`.
 pub fn palette_rgb(colors: &[Color]) -> Vec<[u8; 3]> {
     colors.iter().map(Color::rgb).collect()
+}
+
+/// `palette_rgb` of CRAM words already read, as `cram_rgb` widens each.
+pub fn palette_words_rgb(words: &[u16]) -> Vec<[u8; 3]> {
+    words.iter().map(|&word| cram_rgb(word)).collect()
 }
 
 /// `decode_tile`: one pattern into 64 palette indices, row-major.

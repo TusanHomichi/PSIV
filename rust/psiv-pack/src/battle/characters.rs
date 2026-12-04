@@ -21,25 +21,23 @@ use psiv_data::{
 
 use super::equipment::Item;
 use super::names::{
-    CHARACTERS, Display, PROFESSIONS, PROPERTIES, SKILLS, TECHNIQUES, display, element, named_byte,
+    Display, PROFESSIONS, PROPERTIES, SKILLS, TECHNIQUES, display, element, named_byte,
     property_level,
 };
 use super::rules::{
     CHARACTER_BYTES, CHARACTER_TABLE, CharInit, ElementRules, Rules, SLOTS, TypeRule,
 };
-use super::{FORMAT_VERSION, range, serialize};
+use super::{range, serialize};
 use crate::PackError;
 use crate::json::{Json, overlay};
+use crate::map_symbols::CHARACTER_SYMBOLS;
 use crate::png::hex;
+use crate::rom::hex6;
 
 const APPLIED_NOTE: &str = "runs once for all eleven characters whether or not they are in \
 the party, and finishes each with UpdateCharModStats and UpdateCharElems";
 
 const STATS: [&str; 4] = ["strength", "mental", "agility", "dexterity"];
-
-fn hex6(value: usize) -> String {
-    format!("0x{value:06X}")
-}
 
 /// The display-name tables this file reads.
 pub struct Names<'a> {
@@ -355,7 +353,7 @@ pub fn build(
     let mut characters = Vec::new();
     let mut extra = Vec::new();
     let mut known_counts = Vec::new();
-    for (id, symbol) in CHARACTERS.iter().enumerate() {
+    for (id, symbol) in CHARACTER_SYMBOLS.iter().enumerate() {
         let offset = CHARACTER_TABLE + id * CHARACTER_BYTES;
         let raw = rom
             .get(offset..offset + CHARACTER_BYTES)
@@ -482,7 +480,7 @@ pub fn build(
         )));
     }
     let file = CharactersFile {
-        format_version: FORMAT_VERSION,
+        format_version: crate::PACK_FORMAT_VERSION,
         count: characters.len() as u32,
         characters,
     };

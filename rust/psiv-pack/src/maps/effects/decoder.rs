@@ -21,8 +21,8 @@ use super::anchors::{
 use crate::json::Json;
 use crate::map_symbols::event_flag_symbol;
 use crate::maps::layouts::Plane;
-use crate::maps::records::hex6;
 use crate::png::hex;
+use crate::rom::hex6;
 
 const STEPS: usize = 4000;
 const MAX_PATHS: usize = 256;

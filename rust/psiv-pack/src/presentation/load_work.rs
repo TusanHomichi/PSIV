@@ -2,9 +2,10 @@
 //! are not yet emitted. Intrinsic Nemesis CPU work is not elapsed load time:
 //! a panel also backs up tiles, decodes Enigma maps and draws its layers.
 
-use super::{PANEL_RECORD_SIZE, be, hex6, panel_record_offset, slice};
+use super::{PANEL_RECORD_SIZE, be, panel_record_offset, slice};
 use crate::decode::{enigma, nemesis};
 use crate::json::Json;
+use crate::rom::hex6;
 use crate::{PackError, png};
 use sha2::{Digest, Sha256};
 

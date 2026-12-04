@@ -11,7 +11,7 @@ use super::layouts::{collision_type_name, unloaded_patterns};
 use super::overworld::{MapSection, check_code_sites, opening_patches};
 use super::patches::ATLAS_TILE_PIXELS;
 use super::pictures::{Pictures, map_stem};
-use super::records::{MapRecord, XY_RANGES, map_reference};
+use super::records::{MapRecord, map_reference};
 use super::{ExtractedMaps, MapEntry};
 use crate::PackError;
 use crate::json::Json;
@@ -19,6 +19,7 @@ use crate::sprites::emit::{FieldSprites, SpritesWritten};
 use crate::sprites::field::{MAP_PALETTE_LINE_ORDER, PAL_INIT_LINE_3_CRAM_LINE};
 use crate::sprites::objects::{FIELD_OBJECT_COUNT, FIELD_OBJECTS_JMP_TBL};
 use crate::sprites::records::FACINGS;
+use crate::warps::XY_RANGES;
 
 const COLLISION_CELL_PIXELS: usize = 16;
 const STANDING_CELL_Y_OFFSET: usize = 1;

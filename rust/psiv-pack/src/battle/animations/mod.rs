@@ -19,6 +19,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::names::{Display, display, enemy_symbols};
 use crate::json::Json;
+use crate::rom::hex6;
 use crate::sound_defs::SFX_NAMES;
 use crate::{PackError, rom::EXPECTED_SHA256};
 
@@ -53,10 +54,6 @@ const ENEMY_ART_STRIDE: usize = 20;
 
 fn refuse<T>(message: String) -> Result<T, PackError> {
     Err(PackError(message))
-}
-
-pub(crate) fn hex6(value: usize) -> String {
-    format!("0x{value:06X}")
 }
 
 pub(crate) fn word(rom: &[u8], at: usize) -> Option<u16> {
@@ -810,7 +807,7 @@ pub fn build(rom: &[u8], names: &Display) -> Result<Json, PackError> {
     }
     let census = census(&animations, &routines);
     let out = Json::object()
-        .with("format_version", super::FORMAT_VERSION)
+        .with("format_version", crate::PACK_FORMAT_VERSION)
         .with("kind", "battle_enemy_animations")
         .with("count", animations.len())
         .with("source", source(tables, before_table, after_table))

@@ -4,10 +4,12 @@
 //! `selection.py`, and of `window_json` and `interaction_json` in
 //! [retired window](https://github.com/TusanHomichi/PSIV/blob/902868b517fd6b8eb0aee15b5dd500623cc7954c/psiv_tools/dialogue_pack/window.py). Those modules' docs give the reasons.
 
-use super::{DIALOGUE_CRAM_LINE, FORMAT_VERSION, refuse, slice};
+use super::{DIALOGUE_CRAM_LINE, refuse, slice};
 use crate::PackError;
 use crate::decode::{Call, Decodes};
 use crate::json::Json;
+use crate::map_symbols::CHARACTER_SYMBOLS;
+use crate::rom::hex6;
 use crate::rom::sha256;
 use crate::text::{
     DIALOGUE, DIALOGUE_BLOB_ALIGNMENT, DIALOGUE_REGION_START, WINDOW, decode_string,
@@ -101,10 +103,6 @@ const SYSTEM_MESSAGES_PAD: u8 = 1;
 const CANNOT_GET_OFF_LEA: usize = 0x06BFEC;
 const CANNOT_GET_OFF_LABEL: &str = "CannotGetOffString";
 const LEA_ABS_A0: [u8; 2] = [0x41, 0xF9];
-/// `DIALOGUE_PORTRAIT_SYMBOLS` 1..=11: the system messages' speakers.
-const SPEAKERS: [&str; 11] = [
-    "Chaz", "Alys", "Hahn", "Rune", "Gryz", "Rika", "Demi", "Wren", "Raja", "Kyra", "Seth",
-];
 
 /// `Interaction_DisplayDialogue`: its opcode runs, pinned by length and
 /// digest, and the data between them (the cutoff, the override offset and
@@ -133,10 +131,6 @@ const SELECTION_PINS: [(usize, usize, &str); 4] = [
     ),
 ];
 const WORLD_COUNT: usize = 6;
-
-fn hex6(value: usize) -> String {
-    format!("0x{value:06X}")
-}
 
 fn string<'a>(value: &'a Json, key: &str) -> Option<&'a str> {
     match value.get(key) {
@@ -541,7 +535,12 @@ fn cannot_get_off(rom: &[u8]) -> Result<Json, PackError> {
 fn system_messages(rom: &[u8]) -> Result<Json, PackError> {
     let mut offset = SYSTEM_MESSAGES;
     let mut messages = Vec::new();
-    for (index, speaker) in SPEAKERS.iter().enumerate().take(SYSTEM_MESSAGE_COUNT) {
+    // The speakers are `DIALOGUE_PORTRAIT_SYMBOLS` 1..=11, the characters.
+    for (index, speaker) in CHARACTER_SYMBOLS
+        .iter()
+        .enumerate()
+        .take(SYSTEM_MESSAGE_COUNT)
+    {
         let Some(end) = terminator(rom, offset) else {
             return refuse(format!(
                 "{SYSTEM_MESSAGES_LABEL} message {index} at 0x{offset:06X} has no $FF terminator"
@@ -825,7 +824,7 @@ pub fn write(
         );
     }
     let payload = Json::object()
-        .with("format_version", FORMAT_VERSION)
+        .with("format_version", crate::PACK_FORMAT_VERSION)
         .with("kind", "dialogue_trees")
         .with("region", region)
         .with("tree_count", trees.len())

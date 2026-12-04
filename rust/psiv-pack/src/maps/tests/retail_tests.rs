@@ -148,7 +148,7 @@ fn records_close_the_graph_and_bind_trees_items_interactions_and_totals() {
                 assert!(id < maps.len() && maps[id]["is_null"] == false);
                 assert_eq!(
                     t["range"]["name"],
-                    records::XY_RANGES[num(&t["range"]["id"])]
+                    crate::warps::XY_RANGES[num(&t["range"]["id"])]
                 );
                 targets.insert(id);
                 transitions += 1;

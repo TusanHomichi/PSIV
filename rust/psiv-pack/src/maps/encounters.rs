@@ -3,11 +3,12 @@
 
 use std::collections::BTreeSet;
 
-use super::records::{MAP_COUNT, hex6, map_reference};
+use super::records::{MAP_COUNT, map_reference};
 use crate::PackError;
 use crate::decode::{Call, Decodes};
 use crate::json::Json;
 use crate::map_symbols::MAP_SYMBOLS;
+use crate::rom::hex6;
 
 /// `Battle_EnemyFormationIndexes`: one byte per map id, one short of the map
 /// space, read with no bounds check.

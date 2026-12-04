@@ -5,8 +5,10 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use super::{DIALOGUE_CRAM_LINE, FORMAT_VERSION, PAL_INIT_LINE_3, colours, refuse, sha256, slice};
+use super::{DIALOGUE_CRAM_LINE, PAL_INIT_LINE_3, colours, refuse, sha256, slice};
 use crate::json::Json;
+use crate::rom::hex6;
+use crate::rom::safe_filename;
 use crate::text::dialogue_charset;
 use crate::{PackError, gfx, png};
 
@@ -96,23 +98,6 @@ const PORTRAIT_SYMBOLS: [Option<&str>; PORTRAIT_ENTRIES] = [
     Some("Sekreas"),
 ];
 
-fn hex6(value: usize) -> String {
-    format!("0x{value:06X}")
-}
-
-fn safe(label: &str) -> String {
-    label
-        .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect()
-}
-
 // ---------------------------------------------------------------------------
 // Font
 // ---------------------------------------------------------------------------
@@ -173,7 +158,7 @@ pub fn font(rom: &[u8], root: &Path, palette: &[[u8; 3]]) -> Result<(Json, Strin
         by_char_json.insert(c.as_str(), *byte);
     }
     let json = Json::object()
-        .with("format_version", FORMAT_VERSION)
+        .with("format_version", crate::PACK_FORMAT_VERSION)
         .with("kind", "dialogue_font")
         .with("png", "dialogue/font.png")
         .with("png_sha256", image_sha256)
@@ -394,7 +379,7 @@ pub fn portraits(
         let (width, height, pixels) = gfx::compose_sheet(&tiles, PORTRAIT_COLUMNS)?;
         let (image, image_sha256) =
             png::encode_indexed_with_sha256(width as u32, height as u32, &pixels, palette, &[0])?;
-        let name = safe(symbol.unwrap_or(&format!("Portrait{index:02X}")));
+        let name = safe_filename(symbol.unwrap_or(&format!("Portrait{index:02X}")));
         let path = format!("dialogue/portraits/{index:02X}_{name}.png");
         crate::write_file(root, &path, &image)?;
         bytes += image.len();
@@ -420,7 +405,7 @@ pub fn portraits(
         first_by_offset.entry(pointer).or_insert(index);
     }
     let json = Json::object()
-        .with("format_version", FORMAT_VERSION)
+        .with("format_version", crate::PACK_FORMAT_VERSION)
         .with("kind", "dialogue_portraits")
         .with(
             "table",

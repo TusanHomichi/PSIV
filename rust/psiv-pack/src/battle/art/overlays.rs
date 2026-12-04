@@ -12,9 +12,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use super::enemies::{Record, Source, bank, bounds, mapping, records};
-use super::{compose, enemy_palette, safe};
+use super::{compose, enemy_palette};
 use crate::json::Json;
 use crate::png::hex;
+use crate::rom::hex6;
+use crate::rom::safe_filename;
 use crate::rom::sha256;
 use crate::{PackError, png};
 
@@ -46,10 +48,6 @@ const DISABLED: u32 = 0x8000_0000;
 
 fn refuse<T>(message: String) -> Result<T, PackError> {
     Err(PackError(message))
-}
-
-fn hex6(value: usize) -> String {
-    format!("0x{value:06X}")
 }
 
 fn slice<'a>(rom: &'a [u8], at: usize, len: usize, what: &str) -> Result<&'a [u8], PackError> {
@@ -665,7 +663,7 @@ pub fn write(rom: &[u8], rom_sha256: &str, root: &Path) -> Result<Json, PackErro
             let prefix = format!(
                 "{PNG_DIRECTORY}/{:03}_{}_piece{:02}",
                 enemy.id,
-                safe(enemy.symbol),
+                safe_filename(enemy.symbol),
                 piece.index
             );
             let palette = enemy_palette(rom, enemy.id)?;
@@ -717,7 +715,7 @@ pub fn write(rom: &[u8], rom_sha256: &str, root: &Path) -> Result<Json, PackErro
     }
     let blocks: BTreeSet<usize> = enemies.iter().map(|e| e.block).collect();
     Ok(Json::object()
-        .with("format_version", crate::battle::FORMAT_VERSION)
+        .with("format_version", crate::PACK_FORMAT_VERSION)
         .with("kind", "battle_enemy_overlay_art")
         .with(
             "table",

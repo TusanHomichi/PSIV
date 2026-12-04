@@ -14,6 +14,7 @@ use crate::json::Json;
 use crate::maps::ExtractedMaps;
 use crate::maps::layouts::{decode_tilesets, map_palette_rgb};
 use crate::maps::records::MapRecord;
+use crate::rom::hex6;
 use crate::rom::sha256;
 use crate::sprites::compose::{Reading, Sheet, TileSource, compose_frame, mapping_box};
 use crate::sprites::emit::sheet_png;
@@ -366,10 +367,6 @@ const SHOPKEEPER_PORTRAIT_MAPPING: usize = 0x2A2B36;
 const SHOPKEEPER_PORTRAIT_TILE: u16 = 0x055C;
 const SHOPKEEPER_PORTRAIT_TILES: usize = 36;
 const SHOPKEEPER_PORTRAIT_PALETTE: usize = 0x296300;
-
-fn hex6(value: usize) -> String {
-    format!("0x{value:06X}")
-}
 
 /// What the scene objects read: the map records, the field-object routines
 /// and their facing tables.
