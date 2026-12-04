@@ -348,7 +348,8 @@ mod tests {
     fn a_shop_table_whose_rows_do_not_resolve_is_refused() {
         let good = serde_json::to_value(sample()).unwrap();
         assert_eq!(load_value("good", &good).unwrap(), sample());
-        let cases: [(&str, fn(&mut serde_json::Value), &str); 9] = [
+        type Case = (&'static str, fn(&mut serde_json::Value), &'static str);
+        let cases: [Case; 9] = [
             (
                 "dup-counter",
                 |v| v["counters"][2]["id"] = 0.into(),

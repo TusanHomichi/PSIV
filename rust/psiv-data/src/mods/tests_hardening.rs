@@ -157,6 +157,14 @@ fn map_redirect_staleness_normalizes_both_paths() {
     ] {
         assert!(overlay.map_redirect_is_stale(image, index), "{image}");
     }
+    // A path that cannot name a pack file is never a stale redirect, even one
+    // a lenient reading would resolve to the replaced image.
+    for image in ["maps\\x\\..\\010_Piata.png", "/maps/010_Piata.png"] {
+        assert!(
+            !overlay.map_redirect_is_stale(image, "maps/010_Piata_indices.png"),
+            "{image}"
+        );
+    }
 
     let both = new_mod(&root, "both", 10);
     write(&both, "assets/maps/010_Piata.png", b"png");
@@ -164,8 +172,6 @@ fn map_redirect_staleness_normalizes_both_paths() {
     let overlay = PackOverlay::load(&base, &[loaded(&both)]).unwrap();
     assert!(!overlay.map_redirect_is_stale("maps/010_Piata.png", "./maps/010_Piata_indices.png"));
     assert!(!overlay.map_redirect_is_stale("maps//010_Piata.png", "maps\\010_Piata_indices.png"));
-    // A path that cannot name a pack file is never a stale redirect.
-    assert!(!overlay.map_redirect_is_stale("../010_Piata.png", "maps/010_Piata_indices.png"));
 
     let _ = fs::remove_dir_all(&root);
 }

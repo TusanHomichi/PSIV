@@ -427,7 +427,8 @@ fn guild_and_fifth_refusals_name_the_field() {
         serde_json::from_str(&std::fs::read_to_string(pack.dir.join(rel)).unwrap()).unwrap()
     };
     let (guild, fifth) = (read("guild/guild.json"), read("fifth/fifth.json"));
-    let cases: [(&str, fn(&mut serde_json::Value), &str); 6] = [
+    type Case = (&'static str, fn(&mut serde_json::Value), &'static str);
+    let cases: [Case; 6] = [
         (
             "guild/guild.json",
             |v| v["format_version"] = 2.into(),
