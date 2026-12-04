@@ -121,7 +121,8 @@ fn a_report_in_either_log_fails_once() {
 
 /// A log path whose metadata cannot be read for a reason other than its
 /// absence is an error, not a log that was never written: here a path under a
-/// regular file (`ENOTDIR`), which no file can be created at either.
+/// regular file (`ENOTDIR` on Unix, whereas Windows maps that to `NotFound`).
+#[cfg(unix)]
 #[test]
 fn a_log_that_cannot_be_examined_is_an_error_not_a_clean_run() {
     let dir = log_dir("unexaminable");
@@ -130,6 +131,25 @@ fn a_log_that_cannot_be_examined_is_an_error_not_a_clean_run() {
     let error = logged_exit_leaks(&[&under]).unwrap_err();
     assert_ne!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
     assert_eq!(run(&[&under]).0, Some(2));
+}
+
+/// On Windows, an invalid filename (`ERROR_INVALID_NAME`) fails metadata lookup
+/// for a reason other than absence, so it is reported as an error.
+#[cfg(windows)]
+#[test]
+fn a_log_that_cannot_be_examined_is_an_error_not_a_clean_run() {
+    let dir = log_dir("unexaminable");
+    let bad = dir.join("bad<name>.log");
+    let error = logged_exit_leaks(&[&bad]).unwrap_err();
+    assert_ne!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
+    assert_eq!(run(&[&bad]).0, Some(2));
+}
+
+/// An embedded NUL makes a path invalid to examine on any platform, not absent.
+#[test]
+fn a_log_path_with_nul_is_an_error_not_a_clean_run() {
+    let error = logged_exit_leaks(&[Path::new("run\0.log")]).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput, "{error}");
 }
 
 /// A symbolic link that loops is no missing log either.

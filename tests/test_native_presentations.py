@@ -65,15 +65,22 @@ class Zema(unittest.TestCase):
                   'affects': {'npc_sheets': [{'npc_index': n, 'to': f'normal-{n}'} for n in range(7)]}}
         (root / 'maps/024_Zema.json').write_text(json.dumps(
             {'map_effects': [{'paths': [{'deferred_effects': [effect]}]}]}))
-        shot = root / 'shot.png'
-        Image.new('RGB', (1280, 800), (238, 0, 0)).save(shot)
+        png = io.BytesIO()
+        Image.new('RGB', (1280, 800), (238, 0, 0)).save(png, format='PNG')
+        png_bytes = png.getvalue()
+
+        def shot(label):
+            path = root / f'{label}.png'
+            path.write_bytes(png_bytes)
+            return str(path)
+
         rows = [{'label': f'zema-page-{n:02d}', 'frame': n,
-                 'capture': str(shot), 'state': {'map': 0x24, 'dialogue_page':
+                 'capture': shot(f'zema-page-{n:02d}'), 'state': {'map': 0x24, 'dialogue_page':
                  {'ready': True, 'tree': 105, 'lines': [str(n)]}}} for n in range(1, 51)]
         for label, y in [('igglanova-halfway', 176), ('igglanova-arrived', 192)]:
-            rows.append({'label': label, 'capture': str(shot), 'state': {'map': 0x24,
+            rows.append({'label': label, 'capture': shot(label), 'state': {'map': 0x24,
                          'temporary_objects': [{'id': 0x188, 'position': [480, y]}]}})
-        rows.append({'label': 'zema-restored', 'capture': str(shot), 'state': {
+        rows.append({'label': 'zema-restored', 'capture': shot('zema-restored'), 'state': {
             'map': 0x24, 'flags': [0x37], 'active_npcs': list(range(7)),
             'cram': {'live': True, 'words': [0]*48 + words},
             'npc_sheets': [{'index': n, 'sheet': f'normal-{n}'} for n in range(7)]}})
@@ -86,6 +93,7 @@ class Zema(unittest.TestCase):
             self.assertTrue(zema.verify(good, root)['pass'])
             mutations = [
                 lambda rows: rows.pop(0),
+                lambda rows: rows[0].update(capture=rows[1]['capture']),
                 lambda rows: rows[0]['state']['dialogue_page'].update(ready=False),
                 lambda rows: rows[1].update(frame=1),
                 lambda rows: rows[50]['state']['temporary_objects'][0].update(position=[480, 175]),
