@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 
 #include "tape.h"
+#include "parse_u64.h"
 
 #include <errno.h>
 #include <stdarg.h>
@@ -35,6 +36,18 @@ static char *trim_tape(char *s)
 	                 e[-1] == '\n'))
 		*--e = 0;
 	return s;
+}
+
+/* A positive count that fits a step's uint32_t frames, or 0. */
+static uint32_t parse_count(const char *text)
+{
+	uint64_t value;
+
+	while (*text == ' ' || *text == '\t')
+		text++;
+	if (parse_u64(text, 10, '\0', &value) != 0 || value > UINT32_MAX)
+		return 0;
+	return (uint32_t)value;
 }
 
 static int parse_buttons(const char *s, uint32_t *out)
@@ -92,9 +105,10 @@ int psiv_tape_load(const char *path)
 				fclose(f);
 				return -1;
 			}
-			repeat_count = (uint32_t)strtoul(p + 7, NULL, 10);
+			repeat_count = parse_count(p + 7);
 			if (repeat_count == 0) {
-				failf("tape line %d: repeat count must be >= 1", lineno);
+				failf("tape line %d: repeat count must be a number >= 1",
+				      lineno);
 				fclose(f);
 				return -1;
 			}
@@ -140,9 +154,10 @@ int psiv_tape_load(const char *path)
 		tok = strtok_r(p, " \t", &save);
 		if (!tok)
 			continue;
-		st->frames = (uint32_t)strtoul(tok, NULL, 10);
+		st->frames = parse_count(tok);
 		if (st->frames == 0) {
-			failf("tape line %d: frame count must be >= 1", lineno);
+			failf("tape line %d: frame count must be a number >= 1",
+			      lineno);
 			fclose(f);
 			return -1;
 		}

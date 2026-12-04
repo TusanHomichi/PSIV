@@ -41,6 +41,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests import scratch_git
+from tests.scratch_git import git_env
 from tests.test_feature_map import check_map
 from tools import check_docs, size_guard
 from tools.repo_files import RepoFilesError, ignored_paths, repo_files
@@ -60,12 +61,6 @@ MAP_TABLE = (
 #: The owning path, the focused-test module and the broken link the cases use.
 NEW_OWNER = "rust/psiv-core/src/new.rs"
 NEW_TESTS = "tests/test_new.py"
-
-
-def git_env(home):
-    """The environment that keeps a case's Git answers its own."""
-    return dict(os.environ, HOME=str(home), GIT_CONFIG_NOSYSTEM="1",
-                GIT_CONFIG_GLOBAL=os.devnull)
 
 
 def lines(*parts):

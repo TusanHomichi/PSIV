@@ -19,6 +19,22 @@ from psiv_tools.sound import (
 
 
 ROM = Path(__file__).resolve().parents[1] / "Phantasy Star IV (USA).md"
+
+
+class TruncatedCommands(unittest.TestCase):
+    """A command cut off by its track's end is reported as truncated before any
+    of its operands is read, even when the bytes after the track would supply
+    them (the next track's) or the ROM ends inside it."""
+
+    def test_jump_loop_and_gosub_operands_past_the_track_end(self):
+        from psiv_tools.sound import _decode_track
+        for opcode in (0xF6, 0xF7, 0xF8):
+            length = int(COMMAND_SPECS[opcode]["length"])
+            for tail in (b"", b"\x00" * 8):  # the ROM ends here, or another track follows
+                with self.subTest(opcode=hex(opcode), tail=len(tail)):
+                    track = bytes([opcode]) + b"\x00" * (length - 2)
+                    with self.assertRaisesRegex(SoundError, "truncates"):
+                        _decode_track(track + tail, 0, len(track), "t")
 DOC = Path(__file__).resolve().parents[1] / "docs" / "sound" / "SOUND_EXTRACTION.md"
 
 

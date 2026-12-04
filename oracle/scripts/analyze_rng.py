@@ -9,8 +9,9 @@ That turns the log into a behavioural census of RNG consumers without needing
 to instrument the emulator or read every caller in the disassembly.
 """
 import argparse
-import csv
 from collections import Counter
+
+from oracle.checks import load as load_rows
 
 M32 = 0xFFFFFFFF
 
@@ -55,8 +56,7 @@ def calls_between(a, b, max_calls=32):
 
 
 def load(path):
-    rows = list(csv.DictReader(
-        [l for l in open(path) if not l.startswith('#')]))
+    rows = load_rows(path)
     return rows, {int(r['frame']): r for r in rows}
 
 

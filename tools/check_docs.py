@@ -105,9 +105,9 @@ except ModuleNotFoundError:  # reported by `main`: the checker cannot run withou
     yaml = None
 
 try:  # imported as `tools.check_docs`: the suite, and the gate's `PYTHONPATH=.`
-    from tools.repo_files import ignored_paths, repo_files
+    from tools.repo_files import ignored_paths, repo_files, select
 except ModuleNotFoundError:  # `python3 tools/check_docs.py` puts `tools/` itself on sys.path
-    from repo_files import ignored_paths, repo_files
+    from repo_files import ignored_paths, repo_files, select
 
 CHECKED_PATH_PREFIXES = (
     "docs/",
@@ -224,10 +224,19 @@ def git_stdout(*args: str) -> str:
     return proc.stdout
 
 
+#: The answers `is_ignored` has given during one `check_tree` run, which reads
+#: a tree that does not change under it; None outside a run.
+_ignored_answers: dict[str, bool] | None = None
+
+
 def is_ignored(path: str) -> bool:
     """True when git ignores `path`, which marks it a local input
     (`tools/repo_files.py` `ignored_paths`, asked at the repository root)."""
-    return path in ignored_paths([path])
+    if _ignored_answers is None:
+        return path in ignored_paths([path])
+    if path not in _ignored_answers:
+        _ignored_answers[path] = path in ignored_paths([path])
+    return _ignored_answers[path]
 
 
 def iter_fenced_lines(lines: list[str]):
@@ -376,6 +385,8 @@ def check_link(
         return [], 0, 0
     path, fragment = parsed
     target = os.path.normpath(os.path.join(os.path.dirname(source), path)) if path else source
+    if target == os.pardir or target.startswith(os.pardir + os.sep):
+        return [f"{source}:{line}: link climbs out of the repository: {raw.strip()}"], 1, 0
     if path and not Path(target).exists():
         if is_ignored(target):
             return [], 1, 0
@@ -531,8 +542,12 @@ def _quote_aware_comment(line: str, marker: str, state: dict) -> str | None:
     return " ".join(found) or None
 
 
-def code_comments(name: str, text: str):
-    """`(line, text)` of every comment and docstring line in the code `name`."""
+def code_comments(name: str, text: str, needles: tuple[str, ...] = ()):
+    """`(line, text)` of every comment and docstring line in the code `name`.
+
+    With `needles`, a caller looking only for comments that hold one of them
+    gets those alone: a line holding none is not read for a comment, beyond
+    what a Rust `/* */` block needs to be followed across it."""
     lines = text.splitlines()
     if name.endswith(".py"):
         import ast
@@ -560,21 +575,30 @@ def code_comments(name: str, text: str):
     marker = "//" if name.endswith(".rs") else "#"
     state: dict = {}
     for number, line in enumerate(lines, 1):
+        if needles and not any(needle in line for needle in needles) and (
+                marker == "#" or ("*/" if state.get("block") else "/*") not in line):
+            continue  # no needle, and the line cannot open or close a block
         comment = _quote_aware_comment(line, marker, state)
         if comment:
             yield number, comment
 
 
-def lane_name_problems(root: Path) -> list[str]:
-    """Lane names in the comments and docstrings of tracked code (issue #120)."""
+def lane_name_problems(root: Path, files: list[str] | None = None) -> list[str]:
+    """Lane names in the comments and docstrings of tracked code (issue #120).
+    `files` is `repo_files(root)` when the caller has listed it."""
     problems, matched = [], set()
-    for name in repo_files(root, CODE_PATTERNS):
+    code = select(files, CODE_PATTERNS) if files is not None else repo_files(root, CODE_PATTERNS)
+    for name in code:
         try:
             text = (root / name).read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
+        # Every match holds "lane" or "Lane", and a comment is text of its
+        # line: a file without either has nothing to tokenize.
+        if "lane" not in text and "Lane" not in text:
+            continue
         lines = text.splitlines()
-        for number, comment in code_comments(name, text):
+        for number, comment in code_comments(name, text, ("lane", "Lane")):
             if not LANE_NAME_RE.search(comment):
                 continue
             key = (name, lines[number - 1].strip())
@@ -591,17 +615,80 @@ def lane_name_problems(root: Path) -> list[str]:
     return problems
 
 
-def check_tree() -> tuple[list[str], list[int]]:
+def check_tree(files: list[str] | None = None) -> tuple[list[str], list[int]]:
     """Every problem in the tree, and the files/links/anchors/paths counts.
 
     The tree is the working directory, which `main` has checked is the
-    repository root; `repo_files` lists the files of the change there.
+    repository root; `files` is `repo_files` there, listed here when the
+    caller has not. Whether Git ignores a path is asked once per path.
     """
-    root = Path.cwd()
-    markdown = repo_files(root, ("*.md",))
-    files = repo_files(root)
+    global _ignored_answers
+    _ignored_answers = {}
+    try:
+        return _check_tree(Path.cwd(), files)
+    finally:
+        _ignored_answers = None
+
+
+def _markdown_problems(name: str, lines: list[str], slugs: dict[str, set[str]],
+                       pins: dict[str, re.Pattern], files: list[str],
+                       counts: list[int]) -> list[str]:
+    """One Markdown file's problems, read in one pass over its lines."""
+    problems = [message for message in (record_name_problem(name),
+                                        record_title_problem(name, lines)) if message]
+    home, evidence, fenced, dated = [], [], [], []
+    block = None  # (opening line, body) of the yaml block being read
+    for index, text, info, delimiter in iter_fenced_lines(lines):
+        line = index + 1
+        for path in host_home_paths(text):
+            home.append(f"{name}:{line}: host-absolute home path: {path}")
+        for pin, pattern in pins.items():
+            found = pattern.search(text)
+            if found:
+                home.append(f"{name}:{line}: pinned version {found.group(0)} "
+                            f"written out: point at {pin}, its one owner")
+        for found in EVIDENCE_PATH_RE.findall(text):
+            evidence.append(f"{name}:{line}: run evidence path ({found}): receipts "
+                            "belong in commits, issues and pull requests")
+        for found in LANE_NAME_RE.findall(text):
+            evidence.append(f"{name}:{line}: lane name ({found}): say what was found "
+                            "and how to reproduce it; who found it is in the Git log")
+        if info is not None and fence_language(info) in YAML_FENCE_LANGS:
+            if not delimiter:
+                block[1].append(text)
+            elif block is None:
+                block = (line, [])
+            else:
+                counts[4] += 1
+                message = check_yaml(name, *block)
+                if message:
+                    fenced.append(message)
+                block = None
+        elif info is None:
+            if DATED_ROW_RE.match(text):
+                dated.append(line)
+            for raw in link_targets(strip_inline_code(text)):
+                found, links, anchors = check_link(name, line, raw, slugs)
+                fenced += found
+                counts[1] += links
+                counts[2] += anchors
+        elif fence_language(info) in COMMAND_FENCE_LANGS:
+            for path in command_paths(text):
+                counts[3] += 1
+                message = check_path(path, files)
+                if message:
+                    fenced.append(f"{name}:{line}: {message}")
+    if len(dated) >= DATED_ROWS_LIMIT:
+        evidence.append(f"{name}:{dated[0]}: dated receipt ledger ({len(dated)} table rows "
+                        "open with a date): runs and receipts belong in commits, issues "
+                        "and pull requests")
+    return problems + home + evidence + fenced
+
+
+def _check_tree(root: Path, files: list[str] | None) -> tuple[list[str], list[int]]:
+    files = repo_files(root) if files is None else files
     texts = {}
-    for name in markdown:
+    for name in select(files, ("*.md",)):
         try:
             texts[name] = Path(name).read_text(encoding="utf-8").splitlines()
         except (OSError, UnicodeDecodeError):
@@ -612,57 +699,8 @@ def check_tree() -> tuple[list[str], list[int]]:
     problems: list[str] = []
     counts = [len(texts), 0, 0, 0, 0]  # files, links, anchors, command paths, yaml blocks
     for name, lines in texts.items():
-        for message in (record_name_problem(name), record_title_problem(name, lines)):
-            if message:
-                problems.append(message)
-        for index, text in enumerate(lines):
-            for path in host_home_paths(text):
-                problems.append(f"{name}:{index + 1}: host-absolute home path: {path}")
-            for pin, pattern in pins.items():
-                found = pattern.search(text)
-                if found:
-                    problems.append(f"{name}:{index + 1}: pinned version {found.group(0)} "
-                                    f"written out: point at {pin}, its one owner")
-        dated = [index + 1 for index, text, info, _ in iter_fenced_lines(lines)
-                 if info is None and DATED_ROW_RE.match(text)]
-        for index, text in enumerate(lines):
-            for found in EVIDENCE_PATH_RE.findall(text):
-                problems.append(f"{name}:{index + 1}: run evidence path ({found}): receipts "
-                                "belong in commits, issues and pull requests")
-            for found in LANE_NAME_RE.findall(text):
-                problems.append(f"{name}:{index + 1}: lane name ({found}): say what was found "
-                                "and how to reproduce it; who found it is in the Git log")
-        if len(dated) >= DATED_ROWS_LIMIT:
-            problems.append(f"{name}:{dated[0]}: dated receipt ledger ({len(dated)} table rows "
-                            "open with a date): runs and receipts belong in commits, issues "
-                            "and pull requests")
-        block = None  # (opening line, body) of the yaml block being read
-        for index, text, info, delimiter in iter_fenced_lines(lines):
-            line = index + 1
-            if info is not None and fence_language(info) in YAML_FENCE_LANGS:
-                if not delimiter:
-                    block[1].append(text)
-                elif block is None:
-                    block = (line, [])
-                else:
-                    counts[4] += 1
-                    message = check_yaml(name, *block)
-                    if message:
-                        problems.append(message)
-                    block = None
-            elif info is None:
-                for raw in link_targets(strip_inline_code(text)):
-                    found, links, anchors = check_link(name, line, raw, slugs)
-                    problems += found
-                    counts[1] += links
-                    counts[2] += anchors
-            elif fence_language(info) in COMMAND_FENCE_LANGS:
-                for path in command_paths(text):
-                    counts[3] += 1
-                    message = check_path(path, files)
-                    if message:
-                        problems.append(f"{name}:{line}: {message}")
-    problems += lane_name_problems(root)
+        problems += _markdown_problems(name, lines, slugs, pins, files, counts)
+    problems += lane_name_problems(root, files)
     return problems, counts
 
 
@@ -676,25 +714,26 @@ def main() -> int:
         print("check_docs: PyYAML is required to parse yaml blocks (docs/DEVELOPMENT.md)",
               file=sys.stderr)
         return 2
-    problems, counts = check_tree()
+    files = repo_files(root)
+    problems, counts = check_tree(files)
     # Imported here: check_paths reads this module's slug rules at its import.
     try:
         from tools.check_paths import check as check_code_paths
     except ModuleNotFoundError:
         from check_paths import check as check_code_paths
-    code_problems, code_paths = check_code_paths(root)
+    code_problems, code_paths = check_code_paths(root, files=files)
     problems += code_problems
     try:
         from tools.check_citations import run as check_citations
     except ModuleNotFoundError:
         from check_citations import run as check_citations
-    citation_problems, citations = check_citations(root)
+    citation_problems, citations = check_citations(root, files=files)
     problems += citation_problems
     try:
         from tools.check_rom_tables import run as check_rom_tables
     except ModuleNotFoundError:
         from check_rom_tables import run as check_rom_tables
-    table_problems, tables = check_rom_tables(root)
+    table_problems, tables = check_rom_tables(root, files=files)
     problems += table_problems
     for problem in problems:
         print(problem)

@@ -55,11 +55,13 @@ try:  # imported as `tools.verify_native_flash_attack` by tests
     from tools.godot import (GodotError, create_run_root, exit_leaks_binary, godot_command,
                              logged_exit_leaks, require as require_godot)
     from tools.heavy_lock import EXTENSION, GODOT as GODOT_CLASS, hold_heavy_lock
+    from tools.verify_native_tape import read_json_report
 except ModuleNotFoundError:  # direct `python3 tools/verify_native_flash_attack.py`
     from gate import display_path, git_info, utc_stamp
     from godot import (GodotError, create_run_root, exit_leaks_binary, godot_command,
                        logged_exit_leaks, require as require_godot)
     from heavy_lock import EXTENSION, GODOT as GODOT_CLASS, hold_heavy_lock
+    from verify_native_tape import read_json_report
 
 ROOT = Path(__file__).resolve().parents[1]
 DRIVER = ROOT / "tools/native/native_flash_attack.gd"
@@ -149,7 +151,7 @@ def run_case(name: str, formation: int, run_root, receipt: Path) -> tuple[dict |
         code = subprocess.run(command, cwd=ROOT, env=case_env(formation, saves, report, run_root.pack),
                               stdout=handle, stderr=subprocess.STDOUT).returncode
     seconds = round(time.monotonic() - started, 1)
-    loaded = json.loads(report.read_text()) if report.is_file() else None
+    loaded = read_json_report(report, receipt / f"{name}-run.log")
     return loaded, code, seconds
 
 

@@ -83,6 +83,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Sequence
 
 from . import png
+from .decode_cache import scoped
 from .enigma import decompress as enigma_decompress
 from .enigma import read_header as enigma_header
 from .enigma import words_to_bytes
@@ -799,6 +800,7 @@ def _safe_name(label: str) -> str:
     return "".join(c if c.isalnum() or c in "-_" else "_" for c in label)
 
 
+@scoped  # shared blobs (an enemy's art, a panel's tiles) decode once per export
 def export_plane_pngs(data: bytes, out_dir: str | Path) -> list[dict[str, Any]]:
     """Compose every located plane mapping to a PNG. Returns what was written.
 

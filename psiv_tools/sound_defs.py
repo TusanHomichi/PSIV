@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from .symbols import MUSIC_SYMBOLS
+
 
 # DefCFlag.txt. Length includes the opcode; FF is the meta escape.
 COMMAND_SPECS: dict[int, dict[str, Any]] = {
@@ -60,20 +62,8 @@ META_SPECS: dict[int, dict[str, Any]] = {
     },
 }
 
-MUSIC_NAMES = (
-    "TonoeDePon", "Inn", "MotabiaVillage", "MotabiaTown", "OrganicBeat",
-    "DezorisTown1", "NowOnSale", "BehindTheCircuit", "MachineCenter",
-    "InTheCave", "Winners", "FieldMotabia", "LandMaster", "RequiemForLutz",
-    "MeetThemHeadOn", "RyucrossField", "DungeonArrange1", "Fal",
-    "TempleNgangbius", "Thray", "DefeatAtABlow", "CyberneticCarnival",
-    "TerribleSight", "EdgeOfDarkness", "DezorisField1", "Tower",
-    "TakeOffLandeel", "DezorisTown2", "DezorisField2", "AHappySettlement",
-    "Suspicion", "TheKingOfTerrors", "TheAgeOfFables", "Abyss",
-    "EnemyAppearance", "HerLastBreath", "Pain", "JijyNoRag",
-    "DungeonArrange2Cont", "TheBlackBlood", "RedAlert", "Laughter", "Mystery",
-    "EndOfTheMillennium", "Explosion", "StaffRoll", "ThePromisingFuture1",
-    "PaoPao", "DungeonArrange2", "ThePromisingFuture2", "DezorisDeDon", "Ooze",
-)
+#: MusicID_* names, ids $81 on: the one list in `symbols`.
+MUSIC_NAMES = tuple(MUSIC_SYMBOLS)
 
 SFX_NAMES = (
     "Rod", "Shot", "Slasher", "AttackMiss", "EnemyKilled", "EnemyAttack1",

@@ -9,8 +9,9 @@ formula gets fitted against, so nothing here interprets or fits - it only
 reports what the cartridge did and lines the numbers up.
 """
 import argparse
-import csv
 import pathlib
+
+from oracle.checks import load
 
 # Battle_Routine values, from BattleRoutines (ps4.asm:7524).
 BATTLE_ROUTINE = {
@@ -43,11 +44,6 @@ def load_hex_fields():
     doc = json.loads((pathlib.Path(__file__).resolve().parents[2]
                       / 'oracle' / 'ram_map.json').read_text())
     return {f['name'] for f in doc['fields'] if f.get('hex')}
-
-
-def load(path):
-    return list(csv.DictReader(
-        [l for l in open(path) if not l.startswith('#')]))
 
 
 def num(r, k):
@@ -225,10 +221,35 @@ def actions(log):
               f"  ambush={m.get('enemy_ambush_chance')}")
         prev_actor, act_start = None, None
         hp_at = {k: s16(num(byf[bf], k)) for k, _ in HPK}
+
+        def close_action(r):
+            """Print the action `prev_actor` began at `act_start`, its HP
+            effect read at row `r`; returns the HP it leaves."""
+            hp_now = {k: s16(num(r, k)) for k, _ in HPK}
+            moved = [(n, hp_at[k], hp_now[k]) for k, n in HPK
+                     if hp_now[k] != hp_at[k]]
+            rr = byf.get(act_start, r)
+            ci = prev_actor - 1
+            cmd = (num(rr, f'cmd{ci}_index')
+                   if 0 <= ci < 5 and f'cmd{ci}_index' in rr else None)
+            flags = ' '.join(rr.get(f'hit_{i:02d}', '') for i in range(9))
+            label = FIGHT.get(prev_actor, f'#{prev_actor}')
+            if moved:
+                eff = ", ".join(f"{n} {a0}->{b0} ({b0 - a0:+d})"
+                                for n, a0, b0 in moved)
+            else:
+                eff = "NO HP CHANGE (miss, defend, or non-damaging)"
+            print(f"  f{act_start:<7} {label:7s} "
+                  f"cmd={CMD.get(cmd, cmd)}  {eff}")
+            print(f"           hit_flags {flags}  rng={rr.get('rng_seed')}")
+            return hp_now
+
+        last_row = None
         for f in range(bf, bl + 1):
             r = byf.get(f)
             if not r:
                 continue
+            last_row = r
             a = num(r, 'battle_actor') if 'battle_actor' in r else 0
             # Before the battle initialises, $FFFF4142 holds leftover data;
             # only 1-9 are real fighter indices (5 party then 4 enemies).
@@ -236,32 +257,16 @@ def actions(log):
                 a = prev_actor
             if a != prev_actor:
                 if prev_actor:
-                    # Close out the previous action.
-                    hp_now = {k: s16(num(r, k)) for k, _ in HPK}
-                    moved = [(n, hp_at[k], hp_now[k]) for k, n in HPK
-                             if hp_now[k] != hp_at[k]]
-                    rr = byf.get(act_start, r)
-                    ci = prev_actor - 1
-                    cmd = (num(rr, f'cmd{ci}_index')
-                           if 0 <= ci < 5 and f'cmd{ci}_index' in rr else None)
-                    flags = ' '.join(rr.get(f'hit_{i:02d}', '') for i in range(9))
-                    label = FIGHT.get(prev_actor, f'#{prev_actor}')
-                    if moved:
-                        eff = ", ".join(f"{n} {a0}->{b0} ({b0 - a0:+d})"
-                                        for n, a0, b0 in moved)
-                    else:
-                        eff = "NO HP CHANGE (miss, defend, or non-damaging)"
-                    print(f"  f{act_start:<7} {label:7s} "
-                          f"cmd={CMD.get(cmd, cmd)}  {eff}")
-                    print(f"           hit_flags {flags}  rng={rr.get('rng_seed')}")
-                    hp_at = hp_now
+                    hp_at = close_action(r)
                 prev_actor, act_start = a, f
+        if prev_actor and last_row is not None:
+            close_action(last_row)  # the battle's last action has no successor
         end = byf.get(min(bl + 300, int(rows[-1]['frame'])), rows[-1])
+        exp_total = (f", exp_total={num(end, 'battle_exp_total')}"
+                     if 'battle_exp_total' in rows[0] else "")
         print("  rewards: " + ", ".join(
             f"{c} exp +{num(end, f'{c}_exp') - num(byf[bf], f'{c}_exp')}"
-            for c in CHAR_SLOTS if f'{c}_exp' in rows[0])
-            + f", exp_total={num(end, 'battle_exp_total')}"
-            if 'battle_exp_total' in rows[0] else "")
+            for c in CHAR_SLOTS if f'{c}_exp' in rows[0]) + exp_total)
 
 
 if __name__ == '__main__':

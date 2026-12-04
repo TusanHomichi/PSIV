@@ -124,7 +124,12 @@ static int load_save_ram_file(const char *path, void *memory, size_t capacity)
 		return -1;
 	}
 	count = (size_t)length;
-	if (fread(memory, 1, count, file) != count || fclose(file) != 0) {
+	if (fread(memory, 1, count, file) != count) {
+		fprintf(stderr, "psiv_oracle: cannot read SRAM %s\n", path);
+		fclose(file);
+		return -1;
+	}
+	if (fclose(file) != 0) {
 		fprintf(stderr, "psiv_oracle: cannot read SRAM %s\n", path);
 		return -1;
 	}
@@ -487,6 +492,7 @@ int main(int argc, char **argv)
 	struct retro_game_info game;
 	uint8_t *rom = NULL;
 	size_t rom_size = 0;
+	long rom_length;
 	FILE *rf;
 	int i, step, frame_dump_status;
 	uint64_t frame = 0;
@@ -662,12 +668,18 @@ int main(int argc, char **argv)
 		        strerror(errno));
 		return 1;
 	}
-	fseek(rf, 0, SEEK_END);
-	rom_size = (size_t)ftell(rf);
-	fseek(rf, 0, SEEK_SET);
+	if (fseek(rf, 0, SEEK_END) != 0 || (rom_length = ftell(rf)) <= 0 ||
+	    fseek(rf, 0, SEEK_SET) != 0) {
+		fprintf(stderr, "psiv_oracle: cannot size rom %s\n", rom_path);
+		fclose(rf);
+		return 1;
+	}
+	rom_size = (size_t)rom_length;
 	rom = malloc(rom_size);
 	if (!rom || fread(rom, 1, rom_size, rf) != rom_size) {
 		fprintf(stderr, "psiv_oracle: cannot read rom\n");
+		free(rom);
+		fclose(rf);
 		return 1;
 	}
 	fclose(rf);
@@ -777,6 +789,14 @@ int main(int argc, char **argv)
 	}
 	if (ram_patch_validate_total(psiv_tape_total_frames()) != 0) {
 		fprintf(stderr, "psiv_oracle: %s\n", ram_patch_error());
+		return 2;
+	}
+	if (ram_dump_validate_total(psiv_tape_total_frames()) != 0) {
+		fprintf(stderr, "psiv_oracle: %s\n", ram_dump_error());
+		return 2;
+	}
+	if (state_dump_validate_total(psiv_tape_total_frames()) != 0) {
+		fprintf(stderr, "psiv_oracle: %s\n", state_dump_error());
 		return 2;
 	}
 	if (pc_trace_path &&

@@ -26,6 +26,10 @@ static char g_directory[FRAME_PATH_MAX];
 static unsigned g_width;
 static unsigned g_height;
 static enum retro_pixel_format g_pixel_format = RETRO_PIXEL_FORMAT_0RGB1555;
+/* The last active frame as the core sent it, rows packed without the pitch,
+ * in g_last_format; it is converted to RGB only when a request writes it. */
+static uint8_t *g_last_raw;
+static enum retro_pixel_format g_last_format;
 static uint8_t *g_last_rgb;
 static int g_last_valid;
 static uint64_t g_current_frame;
@@ -318,7 +322,8 @@ int frame_dump_set_geometry(unsigned base_width, unsigned base_height)
 		return -1;
 	}
 	g_last_rgb = calloc(pixels, 3);
-	if (!g_last_rgb) {
+	g_last_raw = calloc(pixels, 4);
+	if (!g_last_rgb || !g_last_raw) {
 		failf("out of memory for %ux%u frame buffer", g_width, g_height);
 		return -1;
 	}
@@ -364,13 +369,15 @@ static int requested_index(uint64_t frame)
 	return -1;
 }
 
-static int convert_frame(const void *data, unsigned width, unsigned height,
-	                        size_t pitch)
+/* Keeps the active frame's bytes; convert_last_frame() turns them into RGB
+ * once a requested frame is written, so frames nobody asked for cost a copy. */
+static int save_frame(const void *data, unsigned width, unsigned height,
+                      size_t pitch)
 {
 	const uint8_t *src = data;
 	size_t source_bpp;
 	size_t row_bytes;
-	unsigned x, y;
+	unsigned y;
 
 	if (width != g_width || height != g_height) {
 		failf("video callback geometry is %ux%u; AV base is %ux%u",
@@ -388,39 +395,48 @@ static int convert_frame(const void *data, unsigned width, unsigned height,
 	g_callback_height = height;
 	g_callback_pitch = pitch;
 	g_callback_seen = 1;
-	for (y = 0; y < height; y++) {
-		const uint8_t *row = src + y * pitch;
-		uint8_t *dst = g_last_rgb + (size_t)y * width * 3;
-		for (x = 0; x < width; x++) {
-			uint32_t pixel;
-			uint8_t r, g, b;
-
-			if (source_bpp == 2) {
-				uint16_t p;
-				memcpy(&p, row + x * 2, sizeof p);
-				pixel = p;
-				if (g_pixel_format == RETRO_PIXEL_FORMAT_RGB565) {
-					r = (uint8_t)(((pixel >> 11) & 0x1F) * 255 / 31);
-					g = (uint8_t)(((pixel >> 5) & 0x3F) * 255 / 63);
-					b = (uint8_t)((pixel & 0x1F) * 255 / 31);
-				} else {
-					r = (uint8_t)(((pixel >> 10) & 0x1F) * 255 / 31);
-					g = (uint8_t)(((pixel >> 5) & 0x1F) * 255 / 31);
-					b = (uint8_t)((pixel & 0x1F) * 255 / 31);
-				}
-			} else {
-				memcpy(&pixel, row + x * 4, sizeof pixel);
-				r = (uint8_t)(pixel >> 16);
-				g = (uint8_t)(pixel >> 8);
-				b = (uint8_t)pixel;
-			}
-			dst[x * 3 + 0] = r;
-			dst[x * 3 + 1] = g;
-			dst[x * 3 + 2] = b;
-		}
-	}
+	for (y = 0; y < height; y++)
+		memcpy(g_last_raw + (size_t)y * row_bytes, src + y * pitch, row_bytes);
+	g_last_format = g_pixel_format;
 	g_last_valid = 1;
 	return 0;
+}
+
+static void convert_last_frame(void)
+{
+	size_t source_bpp = g_last_format == RETRO_PIXEL_FORMAT_XRGB8888 ? 4 : 2;
+	size_t pixels = (size_t)g_width * g_height;
+	size_t i;
+
+	for (i = 0; i < pixels; i++) {
+		const uint8_t *src = g_last_raw + i * source_bpp;
+		uint8_t *dst = g_last_rgb + i * 3;
+		uint32_t pixel;
+		uint8_t r, g, b;
+
+		if (source_bpp == 2) {
+			uint16_t p;
+			memcpy(&p, src, sizeof p);
+			pixel = p;
+			if (g_last_format == RETRO_PIXEL_FORMAT_RGB565) {
+				r = (uint8_t)(((pixel >> 11) & 0x1F) * 255 / 31);
+				g = (uint8_t)(((pixel >> 5) & 0x3F) * 255 / 63);
+				b = (uint8_t)((pixel & 0x1F) * 255 / 31);
+			} else {
+				r = (uint8_t)(((pixel >> 10) & 0x1F) * 255 / 31);
+				g = (uint8_t)(((pixel >> 5) & 0x1F) * 255 / 31);
+				b = (uint8_t)((pixel & 0x1F) * 255 / 31);
+			}
+		} else {
+			memcpy(&pixel, src, sizeof pixel);
+			r = (uint8_t)(pixel >> 16);
+			g = (uint8_t)(pixel >> 8);
+			b = (uint8_t)pixel;
+		}
+		dst[0] = r;
+		dst[1] = g;
+		dst[2] = b;
+	}
 }
 
 static int write_request(int index)
@@ -435,6 +451,7 @@ static int write_request(int index)
 		      (unsigned long long)g_requests[index].frame);
 		return -1;
 	}
+	convert_last_frame();
 	if (write_png_rgb(path, g_width, g_height, g_last_rgb) != 0)
 		return -1;
 	g_requests[index].captured = 1;
@@ -462,7 +479,7 @@ void frame_dump_video_refresh(const void *data, unsigned width,
 	index = requested_index(g_current_frame);
 	if (data) {
 		if (width == g_width && height == g_height) {
-			if (convert_frame(data, width, height, pitch) != 0)
+			if (save_frame(data, width, height, pitch) != 0)
 				return;
 		} else if (width == 256 && height == 192) {
 			/* The core emits one reset-mode frame before the VDP registers
@@ -523,4 +540,6 @@ void frame_dump_shutdown(void)
 {
 	free(g_last_rgb);
 	g_last_rgb = NULL;
+	free(g_last_raw);
+	g_last_raw = NULL;
 }

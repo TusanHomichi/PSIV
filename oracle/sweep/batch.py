@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import json
+import os
 import pathlib
 import threading
 
@@ -150,5 +151,12 @@ class Sweep:
         """The record as it stands: what happened to each formation so far."""
         document = self.document()
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps(document, indent=1) + "\n")
+        # Written beside and renamed over, so a reader (or an interrupted
+        # sweep resuming) never sees half a record.
+        temp = self.path.with_name(f".{self.path.name}.{os.getpid()}.tmp")
+        try:
+            temp.write_text(json.dumps(document, indent=1) + "\n")
+            os.replace(temp, self.path)
+        finally:
+            temp.unlink(missing_ok=True)
         return document

@@ -40,10 +40,6 @@ def _s16(value: int) -> int:
     return value - 0x10000 if value & 0x8000 else value
 
 
-def _s32(value: int) -> int:
-    return value - 0x100000000 if value & 0x80000000 else value
-
-
 def _hex(value: int) -> str:
     return f"0x{value:06X}"
 
@@ -107,17 +103,6 @@ def _pointer_assignments(rom: bytes, start: int, end: int) -> list[dict[str, Any
             "pointer_value": pointer,
         })
     return assignments
-
-
-def _latest_assignment(
-    assignments: list[dict[str, Any]], field: str, call_offset: int
-) -> dict[str, Any] | None:
-    eligible = [
-        assignment for assignment in assignments
-        if assignment["field"] == field
-        and int(assignment["rom_offset"], 16) <= call_offset
-    ]
-    return eligible[-1] if eligible else None
 
 
 def _valid_pointer(rom: bytes, pointer: int) -> bool:
@@ -248,7 +233,6 @@ def frame_sequences(
     calls = helper_calls(rom, start, end)
     candidates: list[dict[str, Any]] = []
     for call in calls:
-        call_offset = int(call["rom_offset"], 16)
         data_assignments = [
             assignment for assignment in assignments if assignment["field"] == "$08(a4)"
         ]

@@ -37,6 +37,7 @@ import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 from pathlib import Path
 
 from oracle import host_binary
@@ -145,8 +146,7 @@ def run_one(map_id: int, saved: int, tape: Path, out: Path, bits: int = 0,
     inputs = {"rom": ROOT / ROM, "core": ROOT / CORE,
               "pack_manifest": PACK / "manifest.json", "tape": retained_tape,
               "ram_map": ROOT / "oracle/ram_map.tsv", "host": Path(command[0])}
-    hashes = {name: hashlib.sha256(path.read_bytes()).hexdigest()
-              for name, path in inputs.items()}
+    hashes = {name: input_sha256(path) for name, path in inputs.items()}
     started = time.monotonic()
     done = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     (attempt / "stdout.log").write_bytes(done.stdout)
@@ -159,6 +159,18 @@ def run_one(map_id: int, saved: int, tape: Path, out: Path, bits: int = 0,
     with log.open() as handle:
         rows = list(csv.DictReader(line for line in handle if not line.startswith("#")))
     return reload_rows(rows, LOAD_FRAME if first_load else CUTSCENE_FRAME)
+
+
+@lru_cache(maxsize=None)
+def _cached_sha256(path: str, size: int, mtime_ns: int) -> str:
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def input_sha256(path: Path) -> str:
+    """A file's SHA-256, hashed once per (path, size, mtime) for the run's
+    unchanging inputs (ROM, core, host) instead of once per attempt."""
+    stat = path.stat()
+    return _cached_sha256(str(path.resolve()), stat.st_size, stat.st_mtime_ns)
 
 
 def candidate_cells(map_id: int, count: int = 12) -> list[tuple[int, int]]:

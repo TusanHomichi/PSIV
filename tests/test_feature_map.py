@@ -36,6 +36,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tools.check_docs import heading_slugs
 from tools.repo_files import repo_files
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -84,29 +85,6 @@ def resolves(token: str, tracked: list[str], names: set[str]) -> bool:
 def covers(pattern: str, path: str) -> bool:
     """True when a map token names `path`, literally or as a glob."""
     return pattern == path or (has_glob(pattern) and fnmatch.fnmatchcase(path, pattern))
-
-
-def heading_slugs(text: str) -> set[str]:
-    """GitHub's anchors for one Markdown file, the way `tools/check_docs.py` reads them."""
-    slugs = set()
-    fence = None
-    for line in text.splitlines():
-        if fence is not None:
-            if re.match(rf"\A {{0,3}}{re.escape(fence)}+\s*\Z", line):
-                fence = None
-            continue
-        opened = re.match(r"\A {0,3}(`{3,}|~{3,})", line)
-        if opened:
-            fence = opened[1]
-            continue
-        heading = re.match(r"\A {0,3}#{1,6}[ \t]+(?P<text>.*?)[ \t]*#*\s*\Z", line)
-        if heading is None:
-            continue
-        kept = [char for char in heading["text"].lower() if char.isalnum() or char in " -_"]
-        slug = "".join(kept).replace(" ", "-")
-        if slug:
-            slugs.add(slug)
-    return slugs
 
 
 # -------------------------------------------------------------------- parsing
@@ -242,7 +220,7 @@ def link_problems(target: str, text: str, documents: Path, names: set[str]) -> l
     """Every way one ledger link fails to resolve under `documents`."""
     path, _, fragment = target.partition("#")
     if not path:  # an anchor in the map itself
-        if fragment and fragment not in heading_slugs(text):
+        if fragment and fragment not in heading_slugs(text.splitlines()):
             return [f"ledger anchor is gone: #{fragment}"]
         return []
     resolved = (documents / path).resolve()
@@ -256,7 +234,7 @@ def link_problems(target: str, text: str, documents: Path, names: set[str]) -> l
         return [f"ledger link is not tracked: {target}"]
     if not relative.startswith(DOCS_PREFIX):
         return [f"ledger link is outside {DOCS_PREFIX}: {target}"]
-    if fragment and fragment not in heading_slugs(resolved.read_text(encoding="utf-8")):
+    if fragment and fragment not in heading_slugs(resolved.read_text(encoding="utf-8").splitlines()):
         return [f"ledger anchor is gone: {target}"]
     return []
 

@@ -88,6 +88,7 @@ def plan(maps, start, goal_map, blocked=frozenset()):
     seen = {start: None}
     q = collections.deque([start])
     goal = None
+    warps = {}  # map id -> warps_at(map), built once per map, not once per cell
     while q:
         cur = q.popleft()
         mid, x, y, just_warped = cur
@@ -97,7 +98,9 @@ def plan(maps, start, goal_map, blocked=frozenset()):
         m = maps.get(mid)
         if m is None:
             continue
-        wm = warps_at(m)
+        wm = warps.get(mid)
+        if wm is None:
+            wm = warps[mid] = warps_at(m)
         if (x, y) in wm and not just_warped:
             t, dx, dy = wm[(x, y)]
             nxt = (t, dx, dy, True)

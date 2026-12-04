@@ -71,7 +71,8 @@ def main(argv=None):
     arguments = parser.parse_args(argv)
 
     trace_rows = load_rows(arguments.trace)
-    log = Log(load_rows(arguments.log), load_ram_map(arguments.ram_map))
+    ram_map = load_ram_map(arguments.ram_map)
+    log = Log(load_rows(arguments.log), ram_map)
     # Every name a fixture records is the file's own, never the path this run
     # was given: the same capture extracted into another directory, or from
     # another directory, has to yield the same bytes (`oracle/fixture/logs.py`
@@ -86,7 +87,7 @@ def main(argv=None):
         "trace_header": provenance_lines(arguments.trace),
         "log_header": provenance_lines(arguments.log),
     }
-    fixture = build_fixture(trace_rows, log, load_ram_map(arguments.ram_map),
+    fixture = build_fixture(trace_rows, log, ram_map,
                             arguments.battle_first, arguments.battle_last, meta,
                             max_rounds=arguments.max_rounds,
                             hp_patch=arguments.hp_patch or None)

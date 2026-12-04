@@ -24,7 +24,6 @@ Every case builds its own repository: the checker answers from
 `tools/repo_files.py` and `git check-ignore`, so it needs a real repository and
 a clean Git environment to be tested hermetically.
 """
-import os
 import re
 import subprocess
 import sys
@@ -33,6 +32,7 @@ import unittest
 from pathlib import Path
 
 from tests import scratch_git
+from tests.scratch_git import git_env
 from tools.repo_files import repo_files
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,12 +44,6 @@ SUMMARY_RE = re.compile(
     r"(?P<yaml>\d+) yaml blocks, (?P<code>\d+) code paths; "
     r"(?P<problems>\d+) problem\(s\)"
 )
-
-
-def git_env(home):
-    """The environment that keeps a case's Git answers its own."""
-    return dict(os.environ, HOME=str(home), GIT_CONFIG_NOSYSTEM="1",
-                GIT_CONFIG_GLOBAL=os.devnull)
 
 
 def lines(*parts):
@@ -290,6 +284,17 @@ class NegativeControls(RepoCase):
         })
         self.assertEqual(code, 1, out)
         self.assertIn("docs/report.md:3: broken link target: ../notes/gone.md", out)
+
+    def test_a_link_that_leaves_the_repository_is_refused_even_when_it_resolves(self):
+        """Out through the parent and back in by the checkout's own directory
+        name: the file exists from here, but no other checkout has it there."""
+        escape = f"../../{self.root.name}/docs/other.md"
+        code, out = self.check({
+            "docs/report.md": lines("# Report", "", f"[out]({escape})"),
+            "docs/other.md": lines("# Other"),
+        })
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"docs/report.md:3: link climbs out of the repository: {escape}", out)
 
 
 class AcceptedCases(RepoCase):
@@ -621,6 +626,16 @@ class LaneNamesInCode(RepoCase):
                       "a.rs:3: lane name (lane S7)", "b.gd:1: lane name (lane O1)",
                       "c.sh:2: lane name (lanes C4)"):
             self.assertIn(where, out)
+
+    def test_a_block_comment_is_followed_across_lines_without_the_word(self):
+        code, out = self.check({
+            "README.md": lines("# R"),
+            "a.rs": lines("/* a block", "   that runs on", "   past the C8-lane */ let x = 1;"),
+            "b.rs": lines("/* closed */ let x = 1;", 'let s = "C8-lane";'),
+        })
+        self.assertEqual(code, 1, out)
+        self.assertIn("a.rs:3: lane name (C8-lane)", out)
+        self.assertNotIn("b.rs", out)
 
     def test_a_stale_exemption_is_reported(self):
         from unittest import mock

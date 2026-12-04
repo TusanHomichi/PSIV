@@ -100,14 +100,15 @@ def roll_arithmetic(row):
 
 def group_frames(rows):
     """{frame: [rows]} in file order, insisting the file groups frames."""
-    frames = []
+    grouped, last = {}, None
     for row in rows:
         frame = int(row["frame"])
-        if not frames or frames[-1] != frame:
-            if frame in frames:
+        if frame != last:
+            if frame in grouped:
                 raise Mismatch(f"frame {frame} rows are not written together")
-            frames.append(frame)
-    return {f: [r for r in rows if int(r["frame"]) == f] for f in frames}
+            grouped[frame], last = [], frame
+        grouped[frame].append(row)
+    return grouped
 
 
 def check_frame(frame, rows, log, state):

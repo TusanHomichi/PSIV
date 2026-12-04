@@ -221,6 +221,23 @@ class Refusals(Checkout):
             godot.remove_run_root(self.source)
         self.assertTrue((self.source / "godot/project.godot").is_file())
 
+    @unittest.skipIf(os.geteuid() == 0, "root writes through read-only directories")
+    def test_read_only_directories_in_a_run_root_are_removed(self):
+        made = self.create()
+        locked = made.project / ".godot" / "locked"
+        locked.mkdir(parents=True)
+        (locked / "file").write_text("kept by a run")
+        locked.chmod(0o555)
+        made.project.chmod(0o555)
+
+        def unlock():
+            for directory in (made.project, locked):
+                if directory.exists():
+                    directory.chmod(0o755)
+        self.addCleanup(unlock)
+        godot.remove_run_root(made.root)
+        self.assertFalse(made.root.exists())
+
     def test_a_run_root_that_fails_part_way_is_removed(self):
         """The reviewer's reproduction: `prepare` failing on the second project."""
         calls = []

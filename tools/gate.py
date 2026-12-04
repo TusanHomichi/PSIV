@@ -98,6 +98,8 @@ from flock_holders import WHEN_UNSEEN  # noqa: E402
 from heavy_lock import (EXCLUSIVE, HELD_ENV, RUNNER_WAIT_ENV, gate_lock_path,  # noqa: E402
                         heavy_lock_path, hold_heavy_lock, lock_holders, wait_reporting)
 from tree_rss import below, cpu_mhz, load_1m  # noqa: E402
+#: The cores this process may run on (what cargo's defaults count), at least 1.
+from py_suite import available_cores  # noqa: E402
 
 EXIT_OK = 0
 EXIT_FAILED = 1
@@ -399,14 +401,6 @@ def _clock_summary(clocks):
         return None
     return {"mean": round(sum(clocks) / len(clocks)), "min": round(min(clocks)),
             "max": round(max(clocks)), "samples": len(clocks)}
-
-
-def available_cores():
-    """The cores this process may run on (what cargo's defaults count), at least 1."""
-    try:
-        return max(1, len(os.sched_getaffinity(0)))
-    except AttributeError:  # not Linux
-        return max(1, os.cpu_count() or 1)
 
 
 def cargo_parallelism(cores):

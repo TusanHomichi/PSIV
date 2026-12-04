@@ -7,28 +7,29 @@ The renderer samples the index, never guesses a CRAM slot from an RGB value.
 
 from __future__ import annotations
 
-import struct
-
 from . import png
 
 
 def index_png(data: bytes) -> bytes:
-    """Preserve IDAT, dimensions and transparency; encode the CRAM index in R."""
+    """Preserve IDAT, dimensions and transparency; encode the CRAM index in R.
+    A chunk that runs past the end of `data`, or an IHDR shorter than its 13
+    bytes, raises `ValueError`."""
     if not data.startswith(png.PNG_SIGNATURE):
         raise ValueError("palette-index input is not a PNG")
     output = bytearray(data[:8])
-    at, found = 8, False
-    while at < len(data):
-        size = struct.unpack_from(">I", data, at)[0]
-        kind = data[at + 4:at + 8]
-        if kind == b"IHDR" and data[at + 17] != 3:
-            raise ValueError("palette-index input must be an indexed PNG")
+    found = False
+    for at, kind, payload in png.parse_chunks(data, check_crc=False):
+        if kind == b"IHDR":
+            if len(payload) < 13:
+                raise ValueError(f"palette-index input has a {len(payload)}-byte IHDR")
+            if payload[9] != 3:
+                raise ValueError("palette-index input must be an indexed PNG")
         if kind == b"PLTE":
-            output += png._chunk(kind, bytes(v for i in range(size // 3) for v in (i, 0, 0)))
+            output += png.chunk(kind, bytes(v for i in range(len(payload) // 3)
+                                            for v in (i, 0, 0)))
             found = True
         else:
-            output += data[at:at + size + 12]
-        at += size + 12
+            output += data[at:at + len(payload) + 12]
     if not found:
         raise ValueError("palette-index input has no palette")
     return bytes(output)

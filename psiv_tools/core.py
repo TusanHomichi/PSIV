@@ -115,14 +115,10 @@ def i8(value: int) -> int:
 
 
 def genesis_checksum(data: bytes) -> int:
-    total = 0
+    """The header checksum: the 16-bit sum of the big-endian words from $200,
+    an odd last byte counting as a word's high byte."""
     payload = data[0x200:]
-    for i in range(0, len(payload), 2):
-        word = payload[i] << 8
-        if i + 1 < len(payload):
-            word |= payload[i + 1]
-        total = (total + word) & 0xFFFF
-    return total
+    return ((sum(payload[0::2]) << 8) + sum(payload[1::2])) & 0xFFFF
 
 
 def hash_info(data: bytes) -> dict[str, str]:

@@ -52,7 +52,20 @@ RUST_PATCHES = ROOT / "rust" / "psiv-pack" / "src" / "maps" / "patches.rs"
 ROM = ROOT / "Phantasy Star IV (USA).md"
 PACK = Path(os.environ.get("PSIV_RUNTIME_PACK", ROOT / "runtime-pack"))
 
-WRITE_RE = re.compile(r"WriteMapChunks\s*\{\s*chunks:\s*&\[(.*?)\]\s*,?\s*\}", re.S)
+# `chunks` is a `Cow` (#805): a bare `&[...]`, a borrowed `&[...]` (either
+# path), or a borrowed chunk-slice const. `WRITE_OP_RE` counts every op, so
+# a spelling this does not read is refused rather than dropped.
+WRITE_RE = re.compile(
+    r"WriteMapChunks\s*\{\s*chunks:\s*(?:"
+    r"&\[(?P<bare>[^\]]*)\]"
+    r"|(?:std::borrow::)?Cow::Borrowed\(\s*"
+    r"(?:&\[(?P<borrowed>[^\]]*)\]|(?P<symbol>[A-Z_][A-Z_0-9]*))\s*,?\s*\)"
+    r")\s*,?\s*\}"
+)
+WRITE_OP_RE = re.compile(r"WriteMapChunks\s*\{")
+CHUNK_CONST_RE = re.compile(
+    r"const ([A-Z_][A-Z_0-9]*):\s*&\[\(\s*u32\s*,\s*u32\s*,\s*u16\s*\)\]\s*=\s*&\[([^\]]*)\]\s*;"
+)
 TUPLE_RE = re.compile(r"\(\s*(0x[0-9A-Fa-f]+|\d+)\s*,\s*(0x[0-9A-Fa-f]+|\d+)\s*,\s*(0x[0-9A-Fa-f]+|\d+)\s*\)")
 
 
@@ -116,17 +129,36 @@ def python_rows(
     )
 
 
+def write_blocks(scene: str, ops: str, slices: dict[str, str]) -> list[str]:
+    """The tuple list of each `WriteMapChunks` in `ops`; every op must parse."""
+    blocks = []
+    for match in WRITE_RE.finditer(ops):
+        if match["symbol"] is None:
+            blocks.append(match["bare"] if match["bare"] is not None else match["borrowed"])
+        elif match["symbol"] in slices:
+            blocks.append(slices[match["symbol"]])
+        else:
+            raise ValueError(f"{scene} writes chunk slice {match['symbol']}, which no scene source defines")
+    if len(blocks) != len(WRITE_OP_RE.findall(ops)):
+        raise ValueError(f"a {scene} WriteMapChunks op does not parse")
+    return blocks
+
+
 def registry_writes(sources: dict[str, str] | None = None) -> dict[str, list[tuple[int, int, int]]]:
     """Scene name -> every `(chunk x, chunk y, chunk id)` its `WriteMapChunks` ops write."""
     sources = sources if sources is not None else {
         path.name: path.read_text(encoding="utf-8") for path in SCENES_DIR.glob("*.rs")
     }
     bodies: dict[str, str] = {}
+    slices: dict[str, str] = {}
     for text in sources.values():
         for name, body in OPS_STATIC_RE.findall(text):
             bodies[name] = body
         for name, body in OPS_FN_RE.findall(text):
             bodies[name] = body
+        for name, body in CHUNK_CONST_RE.findall(text):
+            if slices.setdefault(name, body) != body:
+                raise ValueError(f"chunk slice {name} has two definitions")
     found: dict[str, list[tuple[int, int, int]]] = {}
     for text in sources.values():
         for _, body in STATIC_RE.findall(text):
@@ -137,7 +169,7 @@ def registry_writes(sources: dict[str, str] | None = None) -> dict[str, list[tup
             ops = bodies.get(symbol.group(1), "") if symbol else body
             writes = [
                 tuple(int(v, 0) for v in match)
-                for block in WRITE_RE.findall(ops)
+                for block in write_blocks(name.group(1), ops, slices)
                 for match in TUPLE_RE.findall(block)
             ]
             if re.search(r"ops:\s*&platform\(", ops):
@@ -280,6 +312,77 @@ class PlatformBuilderWrites(unittest.TestCase):
                     f"ExamplePlatform: chunk ${missing:02X} does not resolve in the atlas "
                     "of map $001 (fixture); rebuild the pack"
                 ])
+
+
+class BorrowedChunkWrites(unittest.TestCase):
+    """Every spelling of a `WriteMapChunks` slice is read; none is dropped.
+
+    `chunks` became a `Cow` (#805), so the registry writes
+    `Cow::Borrowed(&[...])`, `std::borrow::Cow::Borrowed(&[...])` and
+    `Cow::Borrowed(CONST)` where it once wrote `&[...]`.
+    """
+
+    SOURCE = '''const CLOSED: &[(u32, u32, u16)] =
+    &[(12, 9, 0x16), (13, 9, 0x16)];
+
+pub static EXAMPLE: Scene = Scene {
+    name: "ExampleWrites",
+    ops: &[
+        SceneOp::WriteMapChunks {
+            chunks: &[(1, 2, 0x03)],
+        },
+        SceneOp::WriteMapChunks {
+            chunks: Cow::Borrowed(&[(4, 5, 0x06), (7, 8, 0x09)]),
+        },
+        SceneOp::WriteMapChunks {
+            chunks: std::borrow::Cow::Borrowed(&[
+                (15, 8, 0x54),
+                (16, 8, 0x55),
+            ]),
+        },
+        SceneOp::WriteMapChunks {
+            chunks: Cow::Borrowed(CLOSED),
+        },
+    ],
+};'''
+    WRITES = [(1, 2, 0x03), (4, 5, 0x06), (7, 8, 0x09), (15, 8, 0x54),
+              (16, 8, 0x55), (12, 9, 0x16), (13, 9, 0x16)]
+    ROW = map_patches.SceneChunkWrite(
+        scene="ExampleWrites", map_id=1, citation="synthetic parser fixture",
+        chunks=(0x03, 0x06, 0x09, 0x54, 0x55, 0x16),
+    )
+
+    def test_every_spelling_is_read(self) -> None:
+        self.assertEqual(registry_writes({"fixture": self.SOURCE}),
+                         {"ExampleWrites": self.WRITES})
+
+    def test_an_uncited_write_in_each_spelling_is_named(self) -> None:
+        for old, new, where in (
+            ("(1, 2, 0x03)", "(1, 2, 0x63)", "(1,2)"),
+            ("(7, 8, 0x09)", "(7, 8, 0x63)", "(7,8)"),
+            ("(16, 8, 0x55)", "(16, 8, 0x63)", "(16,8)"),
+            ("(13, 9, 0x16)", "(13, 9, 0x63)", "(13,9)"),
+        ):
+            with self.subTest(write=old):
+                self.assertEqual(self.SOURCE.count(old), 1, old)
+                writes = registry_writes({"fixture": self.SOURCE.replace(old, new)})
+                self.assertEqual(uncited_writes(writes, (self.ROW,)), [
+                    f"ExampleWrites writes chunk $63 at {where} and "
+                    "SCENE_CHUNK_WRITES has no row for it"
+                ])
+
+    def test_a_const_that_is_not_defined_is_refused(self) -> None:
+        source = self.SOURCE.replace("Cow::Borrowed(CLOSED)", "Cow::Borrowed(OPENED)")
+        with self.assertRaisesRegex(ValueError, "ExampleWrites.*OPENED"):
+            registry_writes({"fixture": source})
+
+    def test_a_write_that_does_not_parse_is_refused(self) -> None:
+        source = self.SOURCE.replace(
+            "Cow::Borrowed(&[(4, 5, 0x06), (7, 8, 0x09)])",
+            "Cow::Owned(vec![(4, 5, 0x06), (7, 8, 0x09)])",
+        )
+        with self.assertRaisesRegex(ValueError, "ExampleWrites"):
+            registry_writes({"fixture": source})
 
 
 class RustBuilderRows(unittest.TestCase):

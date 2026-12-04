@@ -21,7 +21,7 @@ from unittest import mock
 from oracle.force.errors import ForceError
 from oracle.force.pack import Pack
 from oracle.sweep import coverage, route_abilities
-from psiv_tools import core, dialogue_census
+from psiv_tools import core, decode_cache, dialogue_census
 from psiv_tools import extract_stamp as stamp
 from psiv_tools.extract_stamp import StaleExtractError, load_table
 from tests.stamp_fixture import write_table_stamp
@@ -359,17 +359,19 @@ class Producers(TempDirectory):
         from psiv_tools.gfx import export_art_pngs
         from psiv_tools.planes import export_plane_pngs
 
-        for kind, export in (("gfx", export_art_pngs), ("planes", export_plane_pngs),
-                             ("battle_art", export_battle_art_pngs)):
-            with self.subTest(kind=kind):
-                target = self.root / kind
-                written = export(self.data, target)
-                stamp.check_png_directory(target, kind)
-                record = json.loads((target / stamp.STAMP_FILE).read_text())
-                self.assertEqual(len(record["files"]), len(written))
-                (target / "orphan.png").write_bytes(b"x")
-                with self.assertRaises(StaleExtractError):
+        # One decode scope, as a research export shares it across the three.
+        with decode_cache.scope():
+            for kind, export in (("gfx", export_art_pngs), ("planes", export_plane_pngs),
+                                 ("battle_art", export_battle_art_pngs)):
+                with self.subTest(kind=kind):
+                    target = self.root / kind
+                    written = export(self.data, target)
                     stamp.check_png_directory(target, kind)
+                    record = json.loads((target / stamp.STAMP_FILE).read_text())
+                    self.assertEqual(len(record["files"]), len(written))
+                    (target / "orphan.png").write_bytes(b"x")
+                    with self.assertRaises(StaleExtractError):
+                        stamp.check_png_directory(target, kind)
 
 
 class WriteExtract(TempDirectory):
@@ -655,8 +657,10 @@ def bare_reads(source: str) -> list[tuple[int, str]]:
                 tainted.update(names)
         if report:
             for node in nodes:
-                if isinstance(node, ast.Call) and mentions(node, tainted) and (
-                        is_read(node) or (isinstance(node.func, ast.Name) and node.func.id in helpers)):
+                # The read test is cheap; `mentions` unparses, so it goes last.
+                if isinstance(node, ast.Call) and (
+                        is_read(node) or (isinstance(node.func, ast.Name) and node.func.id in helpers)
+                ) and mentions(node, tainted):
                     found.append((node.lineno, ast.unparse(node)))
         attributes = {name for name in tainted - inherited if name.startswith("self.")}
         children = [n for n in nodes if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef))]

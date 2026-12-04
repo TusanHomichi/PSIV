@@ -340,9 +340,6 @@ class RunCase(unittest.TestCase):
         self.assertNotIn(str(os.getpid()), pids)  # never in the parent
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class FlakyCase(unittest.TestCase):
     """Under burrow's flaky step a failed test runs once more; without it, nothing changes."""
@@ -414,3 +411,7 @@ class FlakyCase(unittest.TestCase):
         with ThrowawaySuite({"alpha": PASSING, "broken": BROKEN_IMPORT}) as suite:
             code, text, counts, entries = suite.flaky()
         self.assertEqual((code, counts["errors"], entries), (1, 1, []), text)
+
+
+if __name__ == "__main__":
+    unittest.main()

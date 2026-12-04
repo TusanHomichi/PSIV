@@ -568,8 +568,3 @@ def extract_dialogue(data: bytes) -> dict[str, Any]:
         "total_entries": total_entries,
         "trees": trees,
     }
-
-
-def extract_text(data: bytes) -> dict[str, Any]:
-    """Everything this module owns, in one record."""
-    return {"names": extract_names(data), "dialogue": extract_dialogue(data)}

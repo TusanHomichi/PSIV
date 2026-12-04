@@ -135,7 +135,7 @@ its `deferred` notes and no writes, never dropped:
 |---|---|---|
 | at least one of the kinds in the table above | 99 of the 117 decoded entries (several also carry a deferred note below) | yes |
 | `Palette_Table_Buffer` words (`$FFFFFB02`..`$FFFFFB2A`) | `$13`, `$27`, `$40`, `$44` | no: deferred |
-| a postincrement or `trap #1` block copy (palette lines) | `$05`, `$0D`, `$0F`, `$26`, `$28`, `$2A`..`$2E`, `$30`, `$34`, `$37`, `$40`, `$41`, `$5B` | the three NPC-line copies only (`resolve_palette_effects`) |
+| a postincrement or `trap #1` block copy (palette lines) | `$05`, `$0D`, `$0F`, `$26`, `$28`, `$2A`..`$2E`, `$30`, `$34`, `$37`, `$40`, `$41`, `$5B` | the three NPC-line copies only (`resolve_palette_effects` in `rust/psiv-pack/src/maps/patches/palette.rs`) |
 | `Camera_Y_Pos_BG`/`Camera_X_Pos_BG` | `$33` | no: deferred |
 | `$FFFFECF4` | `$46` | no: deferred |
 | a call outside the flag doors | `$1A`, `$23`, `$3D`, `$3E` | no: deferred |
@@ -305,7 +305,7 @@ US retail `loc_53D16` at `$053D16..$053D39` tests event `$35`, clears FG chunk
 `(84..85,66..67)` change from water `$9` to normal `$0`
 ([the northern bridge](TRAVEL.md#the-northern-bridge-after-rika-joins)).
 
-`resolve_overworld_patches` retains the raw hook list and emits a separate
+`resolve_overworld_patches` (`rust/psiv-pack/src/maps/patches.rs`) retains the raw hook list and emits a separate
 `overworld_patches` list. Each flag group folds its ordered plane writes over
 the base FG/BG pair at every touched coordinate. The resolved tile carries
 both final chunk IDs, four collision nibbles, the collision-authoritative raw

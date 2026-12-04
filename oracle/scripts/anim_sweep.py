@@ -12,11 +12,11 @@ The measurement is Text_Buffer ($FFFF7000) writes, not the window flag: the
 flag cannot distinguish a consumed press from a dropped one, and both a real
 talk and the "nothing here" whiff open a window.
 """
-import csv
 import pathlib
 import subprocess
 
 from oracle import host_binary
+from oracle.checks import load as load_rows
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 O = ROOT / "oracle"
@@ -53,11 +53,11 @@ def run(gap):
     tape = O / "tmp_anim.tape"
     tape.write_text(HEAD + body)
     out = O / "logs" / "anim_sweep.csv"
-    subprocess.run([str(host_binary.ensure()), "--core", str(CORE),
+    subprocess.run([str(host_binary.ensure_once()), "--core", str(CORE),
                     "--rom", str(ROM),
                     "--map", str(PROBE_MAP), "--tape", str(tape),
                     "--out", str(out)], check=True, capture_output=True)
-    rows = list(csv.DictReader([l for l in open(out) if not l.startswith('#')]))
+    rows = load_rows(out)
     byf = {int(r['frame']): r for r in rows}
     speak = next(int(r['frame']) for r in rows if r['mark'] == 'speak')
     press = next((int(r['frame']) for r in rows if r['mark'] == 'press'), None)

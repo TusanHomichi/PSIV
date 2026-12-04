@@ -27,15 +27,26 @@ static int read_at(FILE *file, void *buffer, size_t size, long offset)
 	return 0;
 }
 
-static int local_symbol_address(const char *path, uintptr_t base,
-	                                const char *wanted, uintptr_t *address)
+/* Resolves every name in `wanted` (each to its first definition, in section
+ * order) in one pass over the ELF, so binding several symbols opens and
+ * parses the core image once. */
+static int local_symbol_addresses(const char *path, uintptr_t base,
+                                  const char *const *wanted,
+                                  uintptr_t *addresses, size_t wanted_count)
 {
 	FILE *file = NULL;
 	Elf64_Ehdr header;
 	Elf64_Shdr *sections = NULL;
 	char *strings = NULL;
+	unsigned char found[8] = {0};
+	size_t remaining = wanted_count;
 	int result = -1;
 	uint16_t section;
+
+	if (wanted_count == 0 || wanted_count > sizeof found) {
+		failf("unsupported core ELF symbol request");
+		return -1;
+	}
 
 	file = fopen(path, "rb");
 	if (!file) {
@@ -84,7 +95,9 @@ static int local_symbol_address(const char *path, uintptr_t base,
 		    symbol_section.sh_offset > (uint64_t)LONG_MAX ||
 		    string_section.sh_offset > (uint64_t)LONG_MAX)
 			continue;
-		strings = malloc((size_t)string_section.sh_size);
+		/* One byte more than the table, always NUL, so a malformed table
+		 * without its final terminator cannot run strcmp past the end. */
+		strings = malloc((size_t)string_section.sh_size + 1);
 		if (!strings) {
 			failf("out of memory reading the core ELF strings");
 			goto done;
@@ -92,6 +105,7 @@ static int local_symbol_address(const char *path, uintptr_t base,
 		if (read_at(file, strings, (size_t)string_section.sh_size,
 		            (long)string_section.sh_offset) != 0)
 			goto done;
+		strings[string_section.sh_size] = '\0';
 		count = (size_t)(symbol_section.sh_size / sizeof(Elf64_Sym));
 		if (symbol_section.sh_size > (size_t)LONG_MAX) {
 			free(strings);
@@ -108,25 +122,34 @@ static int local_symbol_address(const char *path, uintptr_t base,
 			free(symbols);
 			goto done;
 		}
-		for (i = 0; i < count; i++) {
+		for (i = 0; i < count && remaining; i++) {
 			Elf64_Sym symbol = symbols[i];
+			size_t name;
+
 			if (symbol.st_name >= string_section.sh_size ||
-			    symbol.st_shndx == SHN_UNDEF ||
-			    strcmp(strings + symbol.st_name, wanted) != 0)
+			    symbol.st_shndx == SHN_UNDEF)
 				continue;
-			*address = base + (uintptr_t)symbol.st_value;
-			result = 0;
-			break;
+			for (name = 0; name < wanted_count; name++) {
+				if (found[name] ||
+				    strcmp(strings + symbol.st_name, wanted[name]) != 0)
+					continue;
+				addresses[name] = base + (uintptr_t)symbol.st_value;
+				found[name] = 1;
+				remaining--;
+				break;
+			}
 		}
 		free(symbols);
 		free(strings);
 		strings = NULL;
-		if (result == 0)
+		if (!remaining)
 			break;
 	}
 
-	if (result != 0)
+	if (remaining)
 		failf("the core ELF has no requested VDP symbol");
+	else
+		result = 0;
 done:
 	free(strings);
 	free(sections);
@@ -143,14 +166,17 @@ int core_symbol_bind(void *core_anchor, const char *name, uintptr_t *address)
 		failf("cannot locate the loaded core symbol");
 		return -1;
 	}
-	return local_symbol_address(info.dli_fname, (uintptr_t)info.dli_fbase,
-	                            name, address);
+	return local_symbol_addresses(info.dli_fname, (uintptr_t)info.dli_fbase,
+	                              &name, address, 1);
 }
 
 int core_vdp_bind(void *core_anchor, struct core_vdp *vdp)
 {
+	static const char *const names[] = {
+		"reg", "vram", "vsram", "hscb", "hscroll_mask",
+	};
+	uintptr_t addresses[sizeof names / sizeof names[0]];
 	Dl_info info;
-	uintptr_t address;
 
 	if (!vdp || !core_anchor || !dladdr(core_anchor, &info) ||
 	    !info.dli_fname || !info.dli_fbase) {
@@ -158,26 +184,15 @@ int core_vdp_bind(void *core_anchor, struct core_vdp *vdp)
 		return -1;
 	}
 	memset(vdp, 0, sizeof *vdp);
-	if (local_symbol_address(info.dli_fname, (uintptr_t)info.dli_fbase,
-	                        "reg", &address) != 0)
+	if (local_symbol_addresses(info.dli_fname, (uintptr_t)info.dli_fbase,
+	                           names, addresses,
+	                           sizeof names / sizeof names[0]) != 0)
 		return -1;
-	vdp->registers = (const uint8_t *)address;
-	if (local_symbol_address(info.dli_fname, (uintptr_t)info.dli_fbase,
-	                        "vram", &address) != 0)
-		return -1;
-	vdp->vram = (const uint8_t *)address;
-	if (local_symbol_address(info.dli_fname, (uintptr_t)info.dli_fbase,
-	                        "vsram", &address) != 0)
-		return -1;
-	vdp->vsram = (const uint8_t *)address;
-	if (local_symbol_address(info.dli_fname, (uintptr_t)info.dli_fbase,
-                        "hscb", &address) != 0)
-		return -1;
-	vdp->hscroll_base = (const uint16_t *)address;
-	if (local_symbol_address(info.dli_fname, (uintptr_t)info.dli_fbase,
-	                        "hscroll_mask", &address) != 0)
-		return -1;
-	vdp->hscroll_mask = (const uint8_t *)address;
+	vdp->registers = (const uint8_t *)addresses[0];
+	vdp->vram = (const uint8_t *)addresses[1];
+	vdp->vsram = (const uint8_t *)addresses[2];
+	vdp->hscroll_base = (const uint16_t *)addresses[3];
+	vdp->hscroll_mask = (const uint8_t *)addresses[4];
 	return 0;
 }
 

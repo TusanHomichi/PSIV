@@ -290,7 +290,7 @@ class _Decoder:
             if op in (0x4278, 0x11FC, 0x31FC):
                 address = self.w(pc + 2 if op == 0x4278 else pc + 4)
                 value = None if op == 0x4278 else self.w(pc + 2)
-                size = 4 if op == 0x4278 else (6 if op == 0x31FC else 6)
+                size = 4 if op == 0x4278 else 6
                 width = "b" if op == 0x11FC else "w"
                 layout_value = 0 if op == 0x4278 else (value & 0xFF if width == "b" else value)
                 if not self._layout_absolute(pc, address, layout_value, width, writes, deferred):
@@ -399,7 +399,7 @@ class _Decoder:
 
     def _absolute(self, pc, address, value, is_clear, writes, deferred) -> None:
         """A store straight to an absolute short address."""
-        if FIELD_OBJ_SECONDARY <= address <= FIELD_OBJ_LAST + OBJECT_DIALOGUE_OFFSET:
+        if FIELD_OBJ_SECONDARY <= address < FIELD_OBJ_LAST + FIELD_OBJ_STRIDE:
             index, within = divmod(address - FIELD_OBJ_SECONDARY, FIELD_OBJ_STRIDE)
             if within == 0 and (is_clear or value == 0):
                 writes.append(Write("object_despawn", pc, {"object_index": index}))
@@ -441,7 +441,7 @@ class _Decoder:
         address = base + disp
         if self._layout_absolute(pc, address, value, value_size, writes, deferred):
             return size
-        if FIELD_OBJ_SECONDARY <= address <= FIELD_OBJ_LAST + OBJECT_DIALOGUE_OFFSET:
+        if FIELD_OBJ_SECONDARY <= address < FIELD_OBJ_LAST + FIELD_OBJ_STRIDE:
             index, within = divmod(address - FIELD_OBJ_SECONDARY, FIELD_OBJ_STRIDE)
             if within == 0 and value_size is None:
                 writes.append(Write("object_despawn", pc, {"object_index": index}))

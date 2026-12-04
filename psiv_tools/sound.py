@@ -246,6 +246,11 @@ def _decode_track(
                 raise SoundError(f"{track_id}: undocumented command {_hx(opcode)} at {_rom_offset(pos)}")
             result.command_counts[opcode] += 1
             size = int(spec["length"])
+            if pos + size > end:  # before any operand below is read
+                raise SoundError(
+                    f"{track_id}: {_hx(opcode)} at {_rom_offset(pos)} truncates at "
+                    f"{_rom_offset(end)}"
+                )
             if opcode == 0xEF:
                 if pos + 1 >= end:
                     raise SoundError(f"{track_id}: EF at {_rom_offset(pos)} lacks instrument")
@@ -290,27 +295,6 @@ def _decode_track(
                 )
             work.append((successor, successor_stack))
     return result
-
-
-def decode_track(rom: bytes, start: int, end: int, track_id: str = "track") -> dict[str, Any]:
-    """Public JSON-shaped verifier for one raw sequence range."""
-    decoded = _decode_track(rom, start, end, track_id)
-    return {
-        "track_id": track_id,
-        "rom_offset": _rom_offset(start),
-        "end_offset_exclusive": _rom_offset(end),
-        "reachable_instruction_states": decoded.states,
-        "reachable_byte_count": len(decoded.covered),
-        "command_opcodes_seen": [f"0x{value:02X}" for value in sorted(decoded.command_counts)],
-        "command_counts": _format_decode_counts(decoded.command_counts),
-        "meta_opcodes_seen": [f"0x{value:02X}" for value in sorted(decoded.meta_counts)],
-        "meta_counts": _format_decode_counts(decoded.meta_counts),
-        "fm_instruments": sorted(decoded.fm_instruments),
-        "psg_instruments": sorted(decoded.psg_instruments),
-        "sequence_byte_values_seen": [f"0x{value:02X}" for value in sorted(decoded.byte_values)],
-        "max_call_depth": decoded.max_call_depth,
-        "has_track_end": decoded.has_track_end,
-    }
 
 
 def _voice_json(rom: bytes, start: int, index: int) -> dict[str, Any]:

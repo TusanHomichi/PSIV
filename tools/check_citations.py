@@ -41,6 +41,7 @@ clone without the disassembly) and folds the mismatches into its exit code.
 from __future__ import annotations
 
 import argparse
+import bisect
 import re
 import sys
 from pathlib import Path
@@ -122,32 +123,37 @@ PAIRS = (
 AFTER = 2
 
 
-def labels(path: Path) -> dict[str, tuple[int, int]]:
+def labels(path: Path, rows: list[str] | None = None) -> dict[str, tuple[int, int]]:
     """`name -> (label line, body end)`, the body being the routine the label
-    opens or sits in.
+    opens or sits in. `rows` is the file's lines when the caller has read them.
 
     A retail routine carries its own branch targets (`loc_51818`,
     `Title_LoadArtPtrsLoop`), so the body does not end at the next label: it
     ends before the next separator comment (`; ----`, `; ====`) or the next
     label that is not local (`LOCAL`), whichever comes first, and at the
     file's end for the last."""
-    rows = path.read_text(errors="replace").splitlines()
+    if rows is None:
+        rows = path.read_text(errors="replace").splitlines()
     found = []
-    for number, line in enumerate(rows, start=1):
+    separators = []  # 0-based rows holding a separator comment, ascending
+    for row, line in enumerate(rows):
         match = LABEL.match(line)
         if match:
-            found.append((match.group(1), number))
+            found.append((match.group(1), row + 1))
+        if SEPARATOR.match(line):
+            separators.append(row)
     ends = {}
-    for index, (name, number) in enumerate(found):
-        end = len(rows)
-        for later_name, later in found[index + 1:]:
-            if not LOCAL.search(later_name):
-                end = later - 1
-                break
-        for row in range(number, end):  # 0-based `row` is line `row + 1`
-            if SEPARATOR.match(rows[row]):
-                end = row
-                break
+    following = None  # line of the next label that is not local, scanning back
+    bounds = []
+    for name, number in reversed(found):
+        bounds.append(len(rows) if following is None else following - 1)
+        if not LOCAL.search(name):
+            following = number
+    for (name, number), end in zip(found, reversed(bounds)):
+        # The first separator at 0-based row `number` (line number + 1) or later.
+        index = bisect.bisect_left(separators, number)
+        if index < len(separators) and separators[index] < end:
+            end = separators[index]
         ends.setdefault(name, (number, end))
     return ends
 
@@ -199,8 +205,8 @@ def run(root: Path = Path("."), disasm: Path | None = None,
     disasm = disasm or root / DISASM
     if not disasm.is_file():
         return [], f"citations: skipped (no {DISASM})"
-    bodies = labels(disasm)
     disasm_lines = disasm.read_text(errors="replace").splitlines()
+    bodies = labels(disasm, disasm_lines)
     lines_total = len(disasm_lines)
     citations = verified = use_sites = unverified = 0
     mismatches = []

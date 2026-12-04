@@ -22,7 +22,8 @@ from tools.heavy_lock import (HEAVY_LOCK_ENV, HELD_CLASS_ENV, HELD_ENV, HELD_SLO
                               PRIORITY_ENV)
 from tests.test_native_rss import bracket, samples
 from tools.verify_native_tape import (file_identity, host_power, identities_stable,
-                                      source_identity, terminate_process_group)
+                                      read_json_report, source_identity,
+                                      terminate_process_group)
 
 
 #: Every case's heavy lock is a throwaway file, never the repository's own: the
@@ -171,6 +172,18 @@ class NativeTapeIdentityGuard(unittest.TestCase):
                     else:
                         if state not in {"Z", "X"}:
                             os.kill(child_pid, signal.SIGKILL)
+
+
+class NativeReport(unittest.TestCase):
+    def test_a_truncated_report_names_the_file_and_the_log(self):
+        with tempfile.TemporaryDirectory() as temp:
+            report, log = Path(temp) / "report.json", Path(temp) / "run.log"
+            self.assertIsNone(read_json_report(report, log))
+            report.write_text('{"camp_save_acks": [1, ')
+            with self.assertRaisesRegex(ValueError, "report.json is not valid JSON.*run.log"):
+                read_json_report(report, log)
+            report.write_text('{"pass": true}')
+            self.assertEqual(read_json_report(report, log), {"pass": True})
 
 
 class NativeTapeHostPower(unittest.TestCase):
