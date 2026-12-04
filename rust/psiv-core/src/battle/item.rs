@@ -3,7 +3,7 @@
 
 use super::fighters::{multi_target_bit, reaction};
 use super::retarget;
-use super::technique::{in_range, stat};
+use super::technique::{commanded_in_range, in_range, stat};
 use super::{
     BattleData, BattleEvent, FighterId, Rolls, Roster, Side, Stats, TechniqueStat, Verdict,
 };
@@ -155,9 +155,7 @@ pub(super) fn resolve_item(
         }
         Some(item)
             if item.single_target()
-                && !intended
-                    .and_then(|t| roster.get(t))
-                    .is_some_and(|f| in_range(&f.stats, f.id, actor, item.targeting)) =>
+                && !commanded_in_range(roster, actor, intended, item.targeting) =>
         {
             Some(ItemRejection::InvalidTarget)
         }

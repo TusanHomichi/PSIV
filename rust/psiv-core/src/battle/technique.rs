@@ -98,6 +98,30 @@ pub(super) fn in_range(stats: &Stats, id: FighterId, actor: FighterId, range: u8
     }
 }
 
+/// Whether a single-target command's aim is one its range accepts.
+///
+/// A single-enemy aim (range 1) is checked by side alone: `loc_5A98` sends a
+/// slot that no longer holds a fighter — one Fusion or COMBINE emptied this
+/// round — to the re-aim scan rather than refusing the command (`tst.w (a0)` /
+/// `beq.s loc_5ACE`, `ps4.asm:8330-8340`), and [`retarget::ability_target`]
+/// is that scan. Every other range needs a fighter in the slot.
+pub(super) fn commanded_in_range(
+    roster: &Roster,
+    actor: FighterId,
+    intended: Option<FighterId>,
+    targeting: u8,
+) -> bool {
+    let Some(target) = intended else {
+        return false;
+    };
+    if super::targeting::target_range(targeting) == 1 {
+        return target.side() == actor.side().opposing();
+    }
+    roster
+        .get(target)
+        .is_some_and(|f| in_range(&f.stats, f.id, actor, targeting))
+}
+
 /// Eligible targets, in fighter-id order. Revival also permits downed allies.
 /// Shared with command menus; an ineligible living REVER target still spends TP.
 #[must_use]
@@ -152,10 +176,7 @@ pub(super) fn resolve_technique(
             Some(TechniqueRejection::InsufficientTp)
         }
         Some(t)
-            if t.single_target()
-                && !intended
-                    .and_then(|target| roster.get(target))
-                    .is_some_and(|f| in_range(&f.stats, f.id, actor, t.targeting & 15)) =>
+            if t.single_target() && !commanded_in_range(roster, actor, intended, t.targeting) =>
         {
             Some(TechniqueRejection::InvalidTarget)
         }
@@ -220,8 +241,9 @@ pub(super) fn resolve_technique(
                 // enemy it damages, and bit 4 joins when the command covered
                 // the whole side (`Current_Target_Index` negative).
                 if target.side() == Side::Enemy {
-                    fighter.reaction_flags |=
-                        reaction::MAGIC | reaction::TECHNIQUE | multi_target_bit(tech.single_target());
+                    fighter.reaction_flags |= reaction::MAGIC
+                        | reaction::TECHNIQUE
+                        | multi_target_bit(tech.single_target());
                 }
                 let element = u16::from(stats.element_factor(tech.element).unwrap_or(0));
                 let damage = clamp_damage(calculate_damage(

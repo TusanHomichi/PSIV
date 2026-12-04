@@ -127,6 +127,37 @@ fn foi_uses_mental_element_and_magic_defense_without_a_hit_roll() {
 }
 
 #[test]
+fn an_aim_at_an_emptied_enemy_slot_re_aims_instead_of_refusing() {
+    // Fusion or COMBINE can empty a slot between command and turn. `loc_5A98`
+    // sends an empty slot to the re-aim scan (`tst.w (a0)` / `beq.s loc_5ACE`,
+    // `ps4.asm:8330-8340`), so FOI still spends its TP and lands on a survivor.
+    let data = data();
+    let mut roster = roster(&data);
+    assert!(roster.get(id(8)).is_none(), "slot 3 was never seated");
+    let mut rolls = SliceRolls::new(&[0]);
+    let mut events = Vec::new();
+    resolve_technique(
+        &mut roster,
+        id(2),
+        1,
+        Some(id(8)),
+        &data,
+        &mut rolls,
+        &mut events,
+    );
+    assert_eq!(roster.get(id(2)).unwrap().stats.curr_tp, 37, "TP is spent");
+    // One tie draw between the two unhurt enemies (even keeps slot 1), then
+    // sixteen damage draws.
+    assert_eq!(rolls.drawn(), 17);
+    assert!(roster.get(id(6)).unwrap().stats.curr_hp < 25);
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, BattleEvent::TechniqueRejected { .. }))
+    );
+}
+
+#[test]
 fn invalid_commands_do_not_spend_tp_or_roll_or_become_attacks() {
     for (tech, target, reason) in [
         (99, Some(id(1)), TechniqueRejection::Unavailable),

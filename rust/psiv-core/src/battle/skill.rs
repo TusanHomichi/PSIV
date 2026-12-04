@@ -9,7 +9,7 @@
 use super::fighters::{multi_target_bit, reaction};
 use super::player_effect::{self, Effect};
 use super::retarget;
-use super::technique::{in_range, stat};
+use super::technique::{commanded_in_range, in_range, stat};
 #[path = "skill_recovery.rs"]
 mod recovery;
 use super::{BattleData, BattleDataError, BattleEvent, FighterId, Rolls, Roster, Side, Verdict};
@@ -119,10 +119,7 @@ pub(super) fn resolve_skill(
             Some(SkillRejection::Exhausted)
         }
         Some(s)
-            if s.single_target()
-                && !intended
-                    .and_then(|target| roster.get(target))
-                    .is_some_and(|f| in_range(&f.stats, f.id, actor, s.targeting & 15)) =>
+            if s.single_target() && !commanded_in_range(roster, actor, intended, s.targeting) =>
         {
             Some(SkillRejection::InvalidTarget)
         }
@@ -316,7 +313,10 @@ pub(super) fn recover_round_status(
             });
         }
     }
-    for fighter in roster.iter_mut().filter(|f| f.id.side() == Side::Enemy && f.is_alive()) {
+    for fighter in roster
+        .iter_mut()
+        .filter(|f| f.id.side() == Side::Enemy && f.is_alive())
+    {
         if fighter.stats.status & status::PARALYZED != 0 {
             fighter.stats.status &= !status::PARALYZED;
             events.push(BattleEvent::ParalysisCleared {

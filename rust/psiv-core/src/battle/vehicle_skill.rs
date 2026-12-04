@@ -347,8 +347,8 @@ mod tests {
         // No hit rolls: `loc_B6A2` sends a command-7 skill to `loc_B75A`
         // (`ps4.asm:17513-17517`), which marks every living enemy a normal hit.
         // Draws that would have missed as hit rolls are spent on damage.
-        let draws = std::iter::repeat_n(0u16, 2 * super::super::damage::DAMAGE_DRAWS)
-            .collect::<Vec<_>>();
+        let draws =
+            std::iter::repeat_n(0u16, 2 * super::super::damage::DAMAGE_DRAWS).collect::<Vec<_>>();
         let mut rolls = SliceRolls::new(&draws);
         let died = resolve_vehicle_skill(&mut roster, id(1), 1, &mut rolls, &mut events);
         assert!(died.is_empty());
