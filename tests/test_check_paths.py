@@ -13,7 +13,6 @@ section name, the far end of a range, a climbing `../` path, a path built on
 `EXEMPT` entry. The
 accepted cases pin what the checker lets through on purpose.
 """
-import os
 import subprocess
 import sys
 import tempfile
@@ -21,17 +20,12 @@ import unittest
 from pathlib import Path
 
 from tests import scratch_git
+from tests.scratch_git import git_env
 from tools import check_paths
 
 ROOT = Path(__file__).resolve().parents[1]
 CHECKER = ROOT / "tools" / "check_paths.py"
 DOCS_CHECKER = ROOT / "tools" / "check_docs.py"
-
-
-def git_env(home):
-    """The environment that keeps a case's Git answers its own."""
-    return dict(os.environ, HOME=str(home), GIT_CONFIG_NOSYSTEM="1",
-                GIT_CONFIG_GLOBAL=os.devnull)
 
 
 class RepoCase(unittest.TestCase):

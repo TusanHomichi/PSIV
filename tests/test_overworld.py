@@ -15,7 +15,6 @@ from psiv_tools.layouts import (
 )
 from psiv_tools.maps import extract_maps
 from psiv_tools.overworld import (
-    MAP_CHANGE_COLLISION_TYPE,
     DEZOLIS,
     GET_MAP_LAYOUT_CHUNK_BG,
     GET_MAP_LAYOUT_CHUNK_FG,
@@ -98,7 +97,7 @@ class TestGeometry(unittest.TestCase):
         )
 
     def test_the_map_change_type_is_the_one_the_pack_names(self):
-        self.assertEqual(MAP_CHANGE_COLLISION_TYPE, MAP_CHANGE_COLLISION_TYPE)
+        self.assertEqual(MAP_CHANGE_COLLISION_TYPE, 1)
         self.assertEqual(collision_type_name(MAP_CHANGE_COLLISION_TYPE), "map_change")
         self.assertFalse(is_blocking(MAP_CHANGE_COLLISION_TYPE))
 
@@ -688,6 +687,7 @@ class DisassemblyOracleTest(unittest.TestCase):
     def setUpClass(cls):
         cls.source = (REFERENCE / "ps4.asm").read_text(errors="replace")
         cls.constants = (REFERENCE / "ps4.constants.asm").read_text(errors="replace")
+        cls.both = cls.source + cls.constants
 
     def test_the_branch_that_skips_the_layout_pointers(self):
         self.assertIn("loc_539E2:", self.source)
@@ -717,7 +717,7 @@ class DisassemblyOracleTest(unittest.TestCase):
         for value, symbol in EVENT_FLAG_SYMBOLS.items():
             with self.subTest(symbol=symbol):
                 literal = f"${value:X}" if value > 9 else str(value)
-                self.assertIn(f"{symbol} = {literal}", self.source + self.constants)
+                self.assertIn(f"{symbol} = {literal}", self.both)
 
     def test_the_overworld_map_data_manager_entries_touch_no_layout(self):
         # Both records list entry $14; Dezolis also lists $26. Neither writes

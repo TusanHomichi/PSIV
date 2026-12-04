@@ -572,6 +572,16 @@ class TestWalkTiming(unittest.TestCase):
 # ---------------------------------------------------------------------------
 # Against the public disassembly.
 # ---------------------------------------------------------------------------
+def lines_after(text: str, position: int):
+    """The lines that follow the one holding `position`, read one at a time
+    rather than splitting the rest of a listing of several megabytes."""
+    start = text.find("\n", position)
+    while start != -1:
+        end = text.find("\n", start + 1)
+        yield text[start + 1:] if end == -1 else text[start + 1:end]
+        start = end
+
+
 def parse_labelled_bytes(text: str, label: str) -> bytes:
     """The `dc.b` payload under one label, stopping at the next label.
 
@@ -583,7 +593,7 @@ def parse_labelled_bytes(text: str, label: str) -> bytes:
     if match is None:
         raise AssertionError(f"{label} is not in the disassembly")
     out = bytearray()
-    for line in text[match.end():].splitlines()[1:]:
+    for line in lines_after(text, match.end()):
         stripped = line.split(";")[0].strip()
         if not stripped:
             continue
@@ -824,14 +834,15 @@ class TestInteractableAgainstTheDisassembly(unittest.TestCase):
             r"\tbne\.s\s+([.\w+]+)\s*\n",
             re.M,
         )
+        anonymous = re.compile(r"^\+", re.M)
         for match in pattern.finditer(text):
             label, target = match.group(1), match.group(2)
-            rest = text[match.end():]
-            stop = (
-                re.search(r"^\+", rest, re.M) if target.startswith("+")
-                else re.search(rf"^{re.escape(target)}\b", rest, re.M)
-            )
-            bodies[label] = rest[:stop.start()] if stop else rest[:2000]
+            # Search from the match in place: slicing the rest of the listing
+            # copies megabytes per routine.
+            start = match.end()
+            stop = (anonymous if target.startswith("+")
+                    else re.compile(rf"^{re.escape(target)}\b", re.M)).search(text, start)
+            bodies[label] = text[start:stop.start()] if stop else text[start:start + 2000]
 
         checked = 0
         for routine in scan_field_objects(data):

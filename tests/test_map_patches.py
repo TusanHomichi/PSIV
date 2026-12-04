@@ -6,10 +6,12 @@ cover no map-change cell in the stored layout are exactly the five a
 type-1 cell. That is the thing the pack could not express before.
 """
 
+import functools
 import unittest
 from pathlib import Path
 
 
+from psiv_tools import decode_cache
 from psiv_tools.core import read_rom
 from psiv_tools.layouts import ChunkTable, chunk_palette
 from psiv_tools.map_effects import extract_map_effects
@@ -73,9 +75,16 @@ BIRTH_VALLEY_ROUTINE = 0x0520A4
 ZEMA_DOOR_CHUNK = 0x5A
 
 
+@functools.cache
+def _maps(rom: bytes) -> list[dict]:
+    """The map table, extracted once per ROM image for the module (read only)."""
+    with decode_cache.scope():
+        return extract_maps(rom)["maps"]
+
+
 def _decoded(rom, symbol):
     record = next(
-        m for m in extract_maps(rom)["maps"]
+        m for m in _maps(rom)
         if not m["is_null"] and m["symbol"] == symbol
     )
     spec = layout_spec(record)
@@ -271,7 +280,7 @@ class TestTheCollisionPlane(unittest.TestCase):
         # GetMapLayoutOffset, which selects BG -- the same plane Zema's scroll
         # mode makes collision-authoritative. The doors are real, not painted.
         record, _, decoded = _decoded(self.data, "Zema")
-        effects = extract_map_effects(self.data, extract_maps(self.data)["maps"])
+        effects = extract_map_effects(self.data, _maps(self.data))
         resolved, _, counts = resolve_map_effects(decoded, effects["per_map"][record["id"]])
         doors = [
             w for e in resolved for p in e["paths"] for w in p["writes"]
@@ -365,7 +374,7 @@ class TestEveryMapThatPatches(unittest.TestCase):
 
     def test_thirteen_maps_patch_and_every_chunk_resolves(self):
         data = read_rom(ROM)
-        records = extract_maps(data)["maps"]
+        records = _maps(data)
         effects = extract_map_effects(data, records)
         totals = {"layout_writes": 0, "cells": 0, "map_change_cells": 0}
         maps = 0

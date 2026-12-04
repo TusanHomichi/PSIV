@@ -25,7 +25,6 @@ subdirectory, an argument the guard does not take - and `Documentation` pins
 docs/DEVELOPMENT.md's list of globs to the guard's `EXEMPT`, so the doc and the
 rule cannot drift apart.
 """
-import os
 import re
 import subprocess
 import sys
@@ -34,17 +33,12 @@ import unittest
 from pathlib import Path
 
 from tests import scratch_git
+from tests.scratch_git import git_env
 from tools.size_guard import BINARY_SNIFF_BYTES, EXEMPT, MAX_LINES, over_limit, scan
 
 ROOT = Path(__file__).resolve().parents[1]
 GUARD = ROOT / "tools" / "size_guard.py"
 DEVELOPMENT = ROOT / "docs" / "DEVELOPMENT.md"
-
-
-def git_env(home):
-    """The environment that keeps a case's Git answers its own."""
-    return dict(os.environ, HOME=str(home), GIT_CONFIG_NOSYSTEM="1",
-                GIT_CONFIG_GLOBAL=os.devnull)
 
 
 def text_lines(count, tag="line"):

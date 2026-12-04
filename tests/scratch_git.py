@@ -29,3 +29,10 @@ def init(path: str | os.PathLike, *, branch: str | None = "main",
         if done.returncode:
             raise RuntimeError(f"{args} exited {done.returncode}: {done.stderr.strip()}")
     return path
+
+
+def git_env(home: str | os.PathLike) -> dict[str, str]:
+    """The environment that keeps a case's Git answers its own: `home` as
+    `HOME`, and neither the system nor the user's global config read."""
+    return dict(os.environ, HOME=str(home), GIT_CONFIG_NOSYSTEM="1",
+                GIT_CONFIG_GLOBAL=os.devnull)

@@ -24,7 +24,6 @@ Every case builds its own repository: the checker answers from
 `tools/repo_files.py` and `git check-ignore`, so it needs a real repository and
 a clean Git environment to be tested hermetically.
 """
-import os
 import re
 import subprocess
 import sys
@@ -33,6 +32,7 @@ import unittest
 from pathlib import Path
 
 from tests import scratch_git
+from tests.scratch_git import git_env
 from tools.repo_files import repo_files
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,12 +44,6 @@ SUMMARY_RE = re.compile(
     r"(?P<yaml>\d+) yaml blocks, (?P<code>\d+) code paths; "
     r"(?P<problems>\d+) problem\(s\)"
 )
-
-
-def git_env(home):
-    """The environment that keeps a case's Git answers its own."""
-    return dict(os.environ, HOME=str(home), GIT_CONFIG_NOSYSTEM="1",
-                GIT_CONFIG_GLOBAL=os.devnull)
 
 
 def lines(*parts):

@@ -167,6 +167,18 @@ class MentionCase(unittest.TestCase):
                 self.assertFalse(offending(line))
 
 
+#: Hosts compiled once for the module from the unchanged sources, copied into
+#: each case's tree that starts from one: `current` through `ensure()`, `hand`
+#: by `hand_build`. A compile is the slow step of these cases.
+_SHARED: dict[str, pathlib.Path] = {}
+_SHARED_DIR: list[tempfile.TemporaryDirectory] = []
+
+
+def tearDownModule():
+    for directory in _SHARED_DIR:
+        directory.cleanup()
+
+
 class HostTreeCase(unittest.TestCase):
     """A throwaway `oracle/` tree: a copy of the sources and a place to build."""
 
@@ -184,18 +196,37 @@ class HostTreeCase(unittest.TestCase):
     def ensure(self, **kwargs):
         return host_binary.ensure(binary=self.binary, host_dir=self.host, **kwargs)
 
-    def hand_build(self) -> None:
+    def hand_build(self, binary: pathlib.Path | None = None) -> None:
         """Compile the sources the way a lane without the entry point would.
 
         No `-DPSIV_ORACLE_BUILD_ID`, so the binary answers `unknown`: the shape
         of the host #61 found, built by hand and free to fall behind.
         """
+        binary = binary or self.binary
         command = [arg for arg in build_host.compile_command(
-            self.binary, self.host, "unused")
+            binary, self.host, "unused")
             if not arg.startswith(f"-D{host_binary.BUILD_ID_DEFINE}")]
-        self.binary.parent.mkdir(parents=True, exist_ok=True)
+        binary.parent.mkdir(parents=True, exist_ok=True)
         built = subprocess.run(command, capture_output=True, text=True)
         self.assertEqual(0, built.returncode, built.stderr)
+
+    def install(self, kind: str) -> None:
+        """Put a `current` or `hand` built host at this case's binary path.
+
+        Each is compiled once for the module from a pristine copy of the
+        sources (call this before changing any), then copied in.
+        """
+        if kind not in _SHARED:
+            if not _SHARED_DIR:
+                _SHARED_DIR.append(tempfile.TemporaryDirectory(prefix="psiv-host-shared-"))
+            target = pathlib.Path(_SHARED_DIR[0].name) / kind / HOST_NAME
+            if kind == "hand":
+                self.hand_build(target)
+            else:
+                host_binary.ensure(binary=target, host_dir=self.host, rebuild=True)
+            _SHARED[kind] = target
+        self.binary.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(_SHARED[kind], self.binary)
 
     def flip_a_byte(self, path: pathlib.Path) -> bytes:
         original = path.read_bytes()
@@ -275,7 +306,7 @@ class HelperCase(HostTreeCase):
 
     @needs_gcc
     def test_a_hand_built_host_is_replaced(self):
-        self.hand_build()
+        self.install("hand")
         self.assertEqual("unknown", host_binary.reported_build_id(self.binary))
         self.assertEqual(self.binary, self.ensure(rebuild=True))
         self.assertEqual(host_binary.source_fingerprint(self.host),
@@ -283,7 +314,8 @@ class HelperCase(HostTreeCase):
 
     @needs_gcc
     def test_a_host_from_changed_sources_is_replaced(self):
-        self.ensure(rebuild=True)
+        self.install("current")
+        self.assertEqual(self.binary, self.ensure(rebuild=True))
         first = host_binary.reported_build_id(self.binary)
         self.change_a_comment(self.host / "tape.c")
         self.assertEqual(self.binary, self.ensure(rebuild=True))
@@ -295,6 +327,7 @@ class HelperCase(HostTreeCase):
     def test_a_current_host_is_returned_untouched(self):
         """The check is cheap, and the rebuild only happens on a mismatch: the
         binary's own mtime is what says no second compile ran."""
+        self.install("current")
         self.ensure(rebuild=True)
         stamp = self.binary.stat().st_mtime_ns
         self.ensure(rebuild=True)
@@ -312,7 +345,7 @@ class HelperCase(HostTreeCase):
 
     @needs_gcc
     def test_the_environment_can_turn_rebuilding_off(self):
-        self.hand_build()
+        self.install("hand")
         proc = self.helper_run("--path", NO_REBUILD="1")
         self.assertEqual(1, proc.returncode, proc.stdout + proc.stderr)
         self.assertIn(host_binary.source_fingerprint(self.host), proc.stderr)
@@ -329,6 +362,7 @@ class HelperCase(HostTreeCase):
 
     @needs_gcc
     def test_the_helper_prints_the_build_id_the_host_reports(self):
+        self.install("current")
         proc = self.helper_run("--build-id")
         self.assertEqual(0, proc.returncode, proc.stderr)
         self.assertEqual([host_binary.source_fingerprint(self.host)],

@@ -21,6 +21,7 @@ import sys
 import tempfile
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
@@ -264,21 +265,29 @@ class OracleCase(unittest.TestCase):
         out.mkdir(parents=True)
         print(f"reload fixture evidence: {out}", flush=True)
         tape = reload_frames.reload_tape(out)
+        # Build or check the host once, before the captures share it.
+        reload_frames.host_binary.ensure()
+        music = {map_id: reload_frames.raw_music(map_id) for map_id in ANCHORS}
+        # The captures are independent host runs, each in its own attempt
+        # directory: run them side by side.
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            counts = {(map_id, saved): pool.submit(reload_frames.run_one, map_id, saved, tape, out)
+                      for map_id in ANCHORS
+                      for saved in (music[map_id], (music[map_id] + 1) & 0xFF)}
+            # Bit 7 of Map_Load_Flags skips Pal_FadeIn's 16 frames; bit 0 keeps
+            # the music branch from running at all.
+            flagged = 0x14
+            skipped = pool.submit(reload_frames.run_one, flagged, music[flagged], tape, out,
+                                  bits=0x80)
+            bit0 = pool.submit(reload_frames.run_one, flagged, (music[flagged] + 1) & 0xFF,
+                               tape, out, bits=0x01)
         for map_id in ANCHORS:
-            music = reload_frames.raw_music(map_id)
-            same = reload_frames.run_one(map_id, music, tape, out)
-            other = reload_frames.run_one(map_id, (music + 1) & 0xFF, tape, out)
+            same = counts[map_id, music[map_id]].result()
+            other = counts[map_id, (music[map_id] + 1) & 0xFF].result()
             self.assertEqual((same, other), FIXTURE_ANCHORS[map_id],
                              f"{map_id:#x} forced fixture (not organic)")
-        # Bit 7 of Map_Load_Flags skips Pal_FadeIn's 16 frames.
-        map_id = 0x14
-        music = reload_frames.raw_music(map_id)
-        skipped = reload_frames.run_one(map_id, music, tape, out, bits=0x80)
-        self.assertEqual(skipped, rows[map_id][0] - 16)
-        # Bit 0 keeps the music branch from running at all.
-        bit0 = reload_frames.run_one(map_id, (music + 1) & 0xFF, tape, out, bits=0x01)
-        self.assertEqual(bit0, rows[map_id][0])
-
+        self.assertEqual(skipped.result(), rows[flagged][0] - 16)
+        self.assertEqual(bit0.result(), rows[flagged][0])
 
 if __name__ == "__main__":
     unittest.main()
