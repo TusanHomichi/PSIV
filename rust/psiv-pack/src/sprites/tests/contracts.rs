@@ -249,13 +249,17 @@ fn emitted_npc_sheet_line_counts_read_typed_palette_without_panicking() {
         assert!(!sheet.research.contains_key("palette"));
     }
     assert_eq!(
-        crate::sprites::emit::npc_line_counts(&emitted),
+        registry.line_counts().unwrap(),
         vec![(2, 2), (3, 1), (1, 0)]
     );
-
+    // The summary comes from the registry, not read back from what the
+    // records' research says.
     emitted[0].research.remove("placements");
     assert_eq!(
-        crate::sprites::emit::npc_line_counts(&emitted[..1]),
-        vec![(2, 0)]
+        registry.line_counts().unwrap(),
+        vec![(2, 2), (3, 1), (1, 0)]
     );
+    let mut past = crate::sprites::emit::SheetRegistry::default();
+    past.register(make_sheet(4, 4), "NpcD", true).unwrap();
+    assert!(past.line_counts().is_err(), "a fifth CRAM line is refused");
 }
