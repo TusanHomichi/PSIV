@@ -30,9 +30,9 @@ pub use trace::{Chip, RegisterLog, RegisterWrite};
 pub const SAMPLE_RATE: u32 = 44_100;
 /// The NTSC Mega Drive master clock divided by seven, used as the YM clock.
 pub const YM_CLOCK_HZ: u32 = 7_670_454;
-/// The driver's ten-byte update cadence is exposed as a tick, not a guessed
-/// wall-clock duration.  A sequence's tempo byte determines how often tracks
-/// advance on that cadence.
+/// `UpdateSound` runs once per frame; the driver exposes that as a tick, not
+/// a guessed wall-clock duration. A song's tempo byte slows its tracks on
+/// that cadence (`DoTempo`; see [`SoundSequence::tempo`]).
 pub const DRIVER_TICK_HZ: u32 = 60;
 
 /// One interleaved stereo frame in the native mixer format.
@@ -119,15 +119,21 @@ impl SoundMachine {
     /// Renders native-rate stereo frames.  The driver tick is scheduled from
     /// the exact sample clock so Godot does not become the sequencer clock.
     pub fn render_frames(&mut self, count: usize) -> Vec<StereoFrame> {
-        let mut frames = Vec::with_capacity(count);
-        for _ in 0..count {
+        let mut frames = vec![StereoFrame::default(); count];
+        self.render_into(&mut frames);
+        frames
+    }
+
+    /// Renders native-rate stereo frames into a caller-owned buffer, one per
+    /// slot, so a caller that reuses its buffer allocates nothing.
+    pub fn render_into(&mut self, out: &mut [StereoFrame]) {
+        for frame in out {
             if self.driver.samples_until_tick == 0 {
                 self.driver.tick(&mut self.ym, &mut self.psg, &mut self.log);
             }
-            frames.push(self.render_one());
+            *frame = self.render_one();
             self.driver.samples_until_tick = self.driver.samples_until_tick.saturating_sub(1);
         }
-        frames
     }
 
     /// Returns and clears the write trace since the previous call.

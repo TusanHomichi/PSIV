@@ -38,12 +38,19 @@ static void clock_once(PsivYm *ym) {
     OPN2_Clock(&ym->chip, ignored);
 }
 
+/* `OPN2_SetChipType` writes the core's process-wide chip-type global, so it
+ * must not run while another chip is being built or clocked on another
+ * thread. The Rust wrapper calls this once, behind a `std::sync::Once`,
+ * before the first `psiv_ym_new`. */
+void psiv_ym_init_chip_type(void) {
+    OPN2_SetChipType(ym3438_mode_ym2612);
+}
+
 PsivYm *psiv_ym_new(uint32_t sample_rate) {
     PsivYm *ym = (PsivYm *)calloc(1, sizeof(PsivYm));
     if (ym != NULL) {
         if (sample_rate == 0) sample_rate = 44100;
         ym->source_step = PSIV_YM_NATIVE_RATE / (double)sample_rate;
-        OPN2_SetChipType(ym3438_mode_ym2612);
         OPN2_Reset(&ym->chip);
     }
     return ym;

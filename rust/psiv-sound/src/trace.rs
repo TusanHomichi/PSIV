@@ -24,7 +24,7 @@ pub struct RegisterWrite {
 ///
 /// Tracing is opt-in ([`SoundMachine::with_register_trace`](crate::SoundMachine::with_register_trace)).
 /// A traced machine appends one record per write, and a DAC sample writes
-/// YM `$2A` about 21,000 times a second, so an untraced machine — the live
+/// YM `$2A` up to about 10,000 times a second, so an untraced machine — the live
 /// game's — must record nothing: an always-on trace grew without bound for
 /// the life of the process (#92).
 #[derive(Clone, Debug, Default)]

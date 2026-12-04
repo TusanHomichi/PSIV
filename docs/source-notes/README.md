@@ -584,6 +584,62 @@ agility and dexterity, and enemy paralysis clearing each turn.
   Juza now preserves all eight table phases and their 56 explicit DMA frames;
   this does not establish CPU refresh parity or the grave's event-return timing.
 
+- **Sound driver: guarded paths and retained approximations.** `psiv-sound`
+  follows the SMPS driver (`reference/ps4disasm/sound/ps4.sound_driver.asm`)
+  and the Z80 DAC driver (`ps4.dac_driver.asm`) except where listed below.
+  Guarded paths take malformed data where retail misreads it. A soak with a
+  counter on each path played every music and effect record for 3,600
+  frames, and retail data reached none of them:
+  - `cfE9_SetLFO` (`ps4.sound_driver.asm:1585`) writes `$22` and the
+    AMS/FMS bits of `$B4`. For each bit set in its operand's top nibble,
+    retail also sets the AM-enable bit of an operator's `$60` register,
+    reading those bytes through a pointer it does not set up for this
+    (`movea.l $20(a6), a1` / `adda.w #9, a0`); the port writes none.
+  - On a PSG track, `E9` writes nothing where retail would send its channel
+    byte through `WriteFMMain_Z`. Likewise, `E6` changes the volume without
+    `RefreshFMVol`'s FM writes.
+  - `cfFE_SpcFM3Mode` (`:1946-1962`) indexes `FM3_FreqVals` (`:1964`) with
+    any byte; a selector above 3 reads the code after the table. The port
+    stops the track with `SequenceError::InvalidFm3Selector` instead.
+  - FM frequencies are written as 14 bits (block and F-number). Retail's
+    detune and modulation add (`DoModulationEnv`, `:335`) can carry into
+    `$A4` bits 6-7, which the YM2612 ignores.
+  - The loader and `SoundSequence::validate` refuse data that retail would
+    misread rather than play it:
+    - a music FM index past 5 (the second DAC slot `$160(a6)`);
+    - an effect channel byte other than `0-2`, `4-6`, `$80`, `$A0`, `$C0`
+      or `$E0`;
+    - a volume envelope the sequence lacks.
+  - A volume-envelope read past the envelope's bytes sends nothing.
+  - A DAC pitch past `$9D` reads past `zPitchJumpTbl`; it plays at the
+    slowest rate.
+
+  Two differences are reached by retail data:
+  - `GetPSGFreq` (`:1346`) reads the 68k code after `PSGFreqs` as periods
+    for note indexes past its 70 entries. The port sends period 0 there,
+    the value of the table's last entry.
+    - This reaches the noise percussion of music `$94` and `$AA`, and a few
+      notes of `$83`, `$8C` and `$8F`.
+    - The noise tracks sound the same: their `F3 E4` noise rate ignores
+      tone 3's period.
+    - The few tone notes are inaudible instead of a stray pitch.
+  - DAC sample rates come from the Z80 loops' instruction timings:
+    - `zDoDACSample` through `zDoSampleDelay` takes 339 T-states plus 4
+      for each NOP waited (`ps4.dac_driver.asm:68-300`).
+    - `zDAC_VolCtrl` takes 463-469 (`:304-418`).
+
+    Retail reads samples through the 68k bank window, and the bus waits
+    that adds are not counted, so the port's rates are slightly high.
+
+  Retail data also reaches paths the port has not yet ported:
+  - modulation (`DoModulation`, `:277`, with its per-note reload and its
+    envelopes);
+  - the pan animation `FF 00` (`:1967`);
+  - the fade-out `$FB` (`FadeOut`/`DoFadeOut`, `:1000-1049`);
+  - the special effects `$F8-$FA` and their own stop `$FD`.
+
+  [#851](https://github.com/TusanHomichi/PSIV/issues/851) owns them.
+
 ## Public reverse-engineering references used
 
 - `squidfeatures/ps4disasm` (`ps4.asm`, `ps4.constants.asm`), including the documented record layouts and stable symbolic IDs.

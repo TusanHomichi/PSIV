@@ -47,6 +47,8 @@ fn fixture_fm_register_trace_is_deterministic() {
             (0, 0x44, 0x10),
             (0, 0x4c, 0x10),
             (0, 0xb4, 0xc0),
+            // DoFMNoteOff before the note, then SendFMFreq and DoFMNoteOn.
+            (0, 0x28, 0x00),
             (0, 0xa4, 0x0a),
             (0, 0xa0, 0x5e),
             (0, 0x28, 0xf0),
@@ -59,7 +61,7 @@ fn fixture_fm_register_trace_is_deterministic() {
 fn fixture_psg_trace_contains_latch_and_data_writes() {
     let sequence = SoundSequence::new(
         0x81,
-        1,
+        0,
         Vec::new(),
         Vec::new(),
         vec![SoundTrack::psg(0, vec![0x81, 0x04, 0x08, 0xf2])],
@@ -76,30 +78,49 @@ fn fixture_psg_trace_contains_latch_and_data_writes() {
     assert!(log.iter().all(|write| write.chip == Chip::Sn76489));
 }
 
+/// `F7 00 02 FF F8` loops back to the first note once: the displacement
+/// counts from its own second byte (`cfF6_GoTo`), so `-8` from byte 10 is
+/// byte 2. Counting from the byte after the operands, as this driver once
+/// did, lands on the first note's duration and re-sounds the second note.
 #[test]
 fn command_loop_and_goto_are_executed() {
     let sequence = SoundSequence::new(
         0x81,
-        1,
+        0,
         vec![crate::FmVoice::fixture()],
         Vec::new(),
         vec![SoundTrack::fm(
             0,
-            vec![0xef, 0, 0x81, 1, 0xf7, 0, 2, 0xff, 0xf9, 0xf2],
+            vec![0xef, 0, 0x81, 1, 0x8d, 1, 0xf7, 0, 2, 0xff, 0xf8, 0xf2],
         )],
     );
     let mut machine = SoundMachine::with_register_trace();
     machine.load(sequence);
     machine.start();
-    let _ = machine.tick();
+    for _ in 0..5 {
+        let _ = machine.tick();
+    }
     assert!(machine.last_error().is_none());
+    // 0x81 -> FMFreqs[1] = $284; 0x8D -> FMFreqs[1] in octave 1 = $A84.
+    assert_eq!(
+        fm_frequencies(&machine.take_register_log()),
+        vec![0x284, 0xa84, 0x284, 0xa84]
+    );
+}
+
+/// Each `$A4`/`$A0` pair in a log, as the 14-bit block+F-number written.
+pub(super) fn fm_frequencies(log: &[crate::RegisterWrite]) -> Vec<u16> {
+    log.windows(2)
+        .filter(|pair| pair[0].register & 0xfc == 0xa4 && pair[1].register & 0xfc == 0xa0)
+        .map(|pair| (u16::from(pair[0].value) << 8) | u16::from(pair[1].value))
+        .collect()
 }
 
 #[test]
 fn disabled_pan_animation_consumes_only_its_count_byte() {
     let sequence = SoundSequence::new(
         0x81,
-        1,
+        0,
         Vec::new(),
         Vec::new(),
         vec![SoundTrack::fm(0, vec![0xff, 0x00, 0x00, 0xf2])],
@@ -115,7 +136,7 @@ fn disabled_pan_animation_consumes_only_its_count_byte() {
 fn eb_sequence_sound_dispatch_overlays_music_deterministically() {
     let music = SoundSequence::new(
         0x81,
-        1,
+        0,
         vec![crate::FmVoice::fixture()],
         Vec::new(),
         vec![SoundTrack::fm(
@@ -125,7 +146,7 @@ fn eb_sequence_sound_dispatch_overlays_music_deterministically() {
     );
     let sfx = SoundSequence::new(
         0xb5,
-        1,
+        0,
         vec![crate::FmVoice::fixture()],
         Vec::new(),
         vec![SoundTrack::fm(0, vec![0xef, 0, 0x20, 0x20, 0xf2])],
@@ -165,9 +186,9 @@ fn battle_action_sfx_dispatch_order_is_deterministic_over_theme() {
     let track = |voice| SoundTrack::fm(0, vec![0xef, 0, 0x81, 0x20, 0xf2]).voice(voice);
     let bank = crate::SoundBank::new(
         vec![
-            SoundSequence::new(0x81, 1, vec![music_voice], Vec::new(), vec![track(0)]),
-            SoundSequence::new(0xf5, 1, vec![sword_voice], Vec::new(), vec![track(0)]),
-            SoundSequence::new(0xb8, 1, vec![miss_voice], Vec::new(), vec![track(0)]),
+            SoundSequence::new(0x81, 0, vec![music_voice], Vec::new(), vec![track(0)]),
+            SoundSequence::new(0xf5, 0, vec![sword_voice], Vec::new(), vec![track(0)]),
+            SoundSequence::new(0xb8, 0, vec![miss_voice], Vec::new(), vec![track(0)]),
         ],
         Vec::new(),
     );
@@ -214,8 +235,8 @@ fn distinct_enemy_attack_sfx_register_log_is_ordered_and_deterministic() {
     let track = |voice| SoundTrack::fm(0, vec![0xef, 0, 0x81, 0x20, 0xf2]).voice(voice);
     let bank = crate::SoundBank::new(
         vec![
-            SoundSequence::new(0xD8, 1, vec![zoran_voice], Vec::new(), vec![track(0)]),
-            SoundSequence::new(0xD6, 1, vec![gunner_voice], Vec::new(), vec![track(0)]),
+            SoundSequence::new(0xD8, 0, vec![zoran_voice], Vec::new(), vec![track(0)]),
+            SoundSequence::new(0xD6, 0, vec![gunner_voice], Vec::new(), vec![track(0)]),
         ],
         Vec::new(),
     );
