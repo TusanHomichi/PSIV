@@ -13,8 +13,8 @@ M32 = 0xFFFFFFFF
 
 def load(path):
     """A log as a list of row dicts, minus the provenance comment lines."""
-    return list(csv.DictReader(
-        [l for l in open(path) if not l.startswith('#')]))
+    with open(path) as handle:
+        return list(csv.DictReader(line for line in handle if not line.startswith('#')))
 
 
 def by_frame(rows):

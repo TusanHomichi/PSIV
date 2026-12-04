@@ -31,7 +31,7 @@ def variant(text, mark, frames):
 
 
 def run(tape, out):
-    cmd = [str(host_binary.ensure()),
+    cmd = [str(host_binary.ensure_once()),
            '--core', str(ORACLE / 'core' / 'genesis_plus_gx_libretro.so'),
            '--rom', str(ROOT / 'Phantasy Star IV (USA).md'),
            '--map', str(ORACLE / 'ram_map.tsv'),
@@ -77,8 +77,9 @@ def main():
             tp = tmp / f'v{v}.tape'
             tp.write_text(variant(text, args.mark, v))
             procs.append((v, tp, tmp / f'v{v}.csv', run(tp, tmp / f'v{v}.csv')))
-        for v, _, csv, p in procs:
-            p.wait()
+        for v, tape, csv, p in procs:
+            if p.wait() != 0:  # a dead host leaves no log, or a short one
+                sys.exit(f'{args.mark}={v}: the oracle host exited {p.returncode} on {tape}')
             battles, cell, hit = verdict(csv, want)
             print(f'{args.mark}={v:5d}  battles={battles}  end={cell}  '
                   f'{"CLEAN" if hit and not battles else ""}', flush=True)

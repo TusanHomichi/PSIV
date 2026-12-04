@@ -16,11 +16,11 @@ ordinary static tape with no runtime feedback in it at all, so it still
 replays byte-identically like every other tape in oracle/tapes/.
 """
 import argparse
-import csv
 import pathlib
 import subprocess
 
 from oracle import host_binary
+from oracle.checks import load as load_rows
 from oracle import route as R
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -54,12 +54,11 @@ def write_probe_map(path):
 
 
 def run(tape, out, probe_map):
-    subprocess.run([str(host_binary.ensure()), "--core", str(CORE),
+    subprocess.run([str(host_binary.ensure_once()), "--core", str(CORE),
                     "--rom", str(ROM),
                     "--map", str(probe_map), "--tape", str(tape),
                     "--out", str(out)], check=True, capture_output=True)
-    rows = list(csv.DictReader(
-        [l for l in open(out) if not l.startswith("#")]))
+    rows = load_rows(out)
     last = rows[-1]
     occupied = set()
     for i in range(OBJ_COUNT):

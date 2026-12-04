@@ -12,11 +12,12 @@ Everything is deterministic, so the patrol length that produced a battle here
 produces the same battle on every replay.
 """
 import argparse
-import csv
 import pathlib
 import subprocess
 
 from oracle import host_binary
+from oracle.force.tape import emit_tape, expand_tape, trim_tape
+from oracle.checks import load as load_rows
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 ORACLE = ROOT / "oracle"
@@ -35,11 +36,11 @@ def patrol(cells, reps):
 def run(tape_text, out, groups="core,pos,battle,rng"):
     tape = ORACLE / "tmp_findbattle.tape"
     tape.write_text(tape_text)
-    subprocess.run([str(host_binary.ensure()), "--core", str(CORE),
+    subprocess.run([str(host_binary.ensure_once()), "--core", str(CORE),
                     "--rom", str(ROM),
                     "--map", str(MAP), "--tape", str(tape), "--groups", groups,
                     "--out", str(out)], check=True, capture_output=True)
-    return list(csv.DictReader([l for l in open(out) if not l.startswith('#')]))
+    return load_rows(out)
 
 
 def first_battle(rows):
@@ -82,12 +83,14 @@ def main():
           f"game_mode={r.get('game_mode')})")
 
     # Rebuild the tape so it stops walking as soon as the battle starts, then
-    # fights. The patrol is deterministic, so trimming it to the lap that
-    # triggered the encounter keeps the same battle.
-    fight = ("\n120 . battle_start\n"
+    # fights. The patrol is deterministic, so trimming it to the frame that
+    # triggered the encounter keeps the same battle, and no patrol input is
+    # left to play into the fight.
+    fight = ("120 . battle_start\n"
              f"repeat {a.fight_presses}\n4 C\n12 .\nend\n"
              "600 . battle_done\n")
-    pathlib.Path(a.out).write_text(prelude + walk + fight)
+    walked = emit_tape(trim_tape(expand_tape(prelude + walk), f))
+    pathlib.Path(a.out).write_text(walked + fight)
     print(f"wrote {a.out}")
     return 0
 

@@ -202,6 +202,19 @@ def ensure(binary=BINARY, host_dir=HOST_DIR,
     return binary
 
 
+_ensured: pathlib.Path | None = None
+
+
+def ensure_once() -> pathlib.Path:
+    """`ensure()` for the default host, checked on the first call and reused
+    after: for a script that runs the host in a loop, so each run does not hash
+    the sources and ask the binary for its build id again."""
+    global _ensured
+    if _ensured is None:
+        _ensured = ensure()
+    return _ensured
+
+
 def _rebuild(binary, host_dir, problem) -> None:
     """Run the build entry point, as a module, from the repository root."""
     argv = [sys.executable, "-m", "oracle.build_host",

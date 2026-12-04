@@ -109,8 +109,9 @@ def rolls_in_window(rows, first, last):
 
 def group_by_frame(rolls):
     """[(frame, [roll, ...])] in frame order, frames ascending and unique."""
-    frames = []
-    for frame, _ in rolls:
+    frames, by_frame = [], {}
+    for frame, roll in rolls:
         if not frames or frames[-1] != frame:
             frames.append(frame)
-    return [(frame, [roll for f, roll in rolls if f == frame]) for frame in frames]
+        by_frame.setdefault(frame, []).append(roll)
+    return [(frame, by_frame[frame]) for frame in frames]

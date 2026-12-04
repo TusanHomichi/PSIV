@@ -24,10 +24,15 @@ def load_rows(path):
 
 
 def header_lines(path):
-    """The `#` provenance lines an oracle CSV opens with, verbatim."""
+    """The `#` provenance lines an oracle CSV opens with, verbatim: read up to
+    the first line that is not one, never the rows after it."""
+    lines = []
     with open(path) as handle:
-        return [line.rstrip("\n") for line in handle
-                if line.startswith("#")]
+        for line in handle:
+            if not line.startswith("#"):
+                break
+            lines.append(line.rstrip("\n"))
+    return lines
 
 
 #: The header fields that name a file the capture was *given*, with the tail
@@ -92,12 +97,12 @@ class Log:
         self.by_frame = {}
         for row in rows:
             self.by_frame[int(row["frame"])] = row
+        #: Every column some row carries, so `has` is one lookup.
+        self._columns = frozenset().union(*rows)
 
     def has(self, name):
         """Whether the log carries the column at all (its group was on)."""
-        if name not in self.map:
-            return False
-        return any(name in row for row in self.rows)
+        return name in self.map and name in self._columns
 
     def raw(self, frame, name):
         """The column's text, as the host wrote it."""

@@ -18,6 +18,7 @@ import subprocess
 from collections import defaultdict
 
 from oracle import host_binary
+from oracle.checks import load as load_rows
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 O = ROOT / "oracle"
@@ -50,12 +51,12 @@ def run(shift, tag, head, tail):
     tape = O / 'tmp_census.tape'
     tape.write_text(f"{head}{120 + shift} . battle_start{tail}")
     out = O / 'logs' / 'census.csv'
-    subprocess.run([str(host_binary.ensure()), '--core', str(CORE),
+    subprocess.run([str(host_binary.ensure_once()), '--core', str(CORE),
                     '--rom', str(ROM),
                     '--map', str(MAP), '--tape', str(tape),
                     '--groups', 'core,battle,bhit,enemy,chars', '--out', str(out)],
                    check=True, capture_output=True)
-    rows = list(csv.DictReader([l for l in open(out) if not l.startswith('#')]))
+    rows = load_rows(out)
     byf = {int(r['frame']): r for r in rows}
     inb = [r for r in rows if r['game_mode'] in ('0010', '0014')]
     if not inb:
