@@ -39,6 +39,7 @@ use psiv_data::color::IndexLayout;
 
 use crate::cram_art::{IndexedArt, SharedCram};
 use crate::pack_assets::PackAssets;
+use crate::window_chrome::WindowTiles;
 
 use manifest::SceneAssets;
 pub(crate) use temporary_sprite_asset::TemporarySpriteAsset;
@@ -75,7 +76,7 @@ pub(crate) struct CutsceneLayer {
     opening_screen_y: f32,
     opening_visible: bool,
     text_layer: Option<Gd<TextPlaneLayer>>,
-    window_tiles: BTreeMap<&'static str, Gd<ImageTexture>>,
+    window_tiles: Option<WindowTiles>,
     generic_window_rect: Rect2,
     generic_window_visible: bool,
     generic_portrait: Option<Gd<ImageTexture>>,
@@ -110,7 +111,7 @@ impl INode2D for CutsceneLayer {
             opening_screen_y: 40.0,
             opening_visible: false,
             text_layer: None,
-            window_tiles: BTreeMap::new(),
+            window_tiles: None,
             generic_window_rect: Rect2::new(Vector2::new(24.0, 160.0), Vector2::new(272.0, 48.0)),
             generic_window_visible: false,
             generic_portrait: None,
@@ -159,7 +160,9 @@ impl CutsceneLayer {
         if let Some(rect) = assets.generic_window_rect {
             self.generic_window_rect = rect;
         }
-        self.window_tiles.extend(assets.window_tiles);
+        if assets.window_tiles.is_some() {
+            self.window_tiles = assets.window_tiles;
+        }
         self.pictures.extend(assets.pictures);
 
         let mut text = TextPlaneLayer::new_alloc();

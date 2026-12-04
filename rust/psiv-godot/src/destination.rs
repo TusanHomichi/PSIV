@@ -16,11 +16,13 @@
 //! the map under them itself: the map is lines 0 and 1, which the screen's
 //! own palette state colours (`ShipMenu::render`).
 
+use std::rc::Rc;
+
 use godot::classes::image::Format;
 use godot::classes::{INode2D, Image, ImageTexture, Node2D};
 use godot::prelude::*;
 
-use psiv_data::{DialogueSet, ShipMenu, ShipPalette};
+use psiv_data::{ShipMenu, ShipPalette};
 use psiv_runtime::{DestinationPhase, DestinationView};
 
 use crate::Field;
@@ -46,7 +48,7 @@ const MESSAGE_LINE_ROWS: i32 = 2;
 #[class(base=Node2D)]
 pub(crate) struct DestinationScreen {
     base: Base<Node2D>,
-    chrome: Option<CampChrome>,
+    chrome: Option<Rc<CampChrome>>,
     menu: Option<ShipMenu>,
     /// The session's menu, as of the last frame; `None` while closed.
     view: Option<DestinationView>,
@@ -96,10 +98,10 @@ impl DestinationScreen {
     pub(crate) fn configure(
         &mut self,
         assets: &crate::pack_assets::PackAssets,
-        set: &DialogueSet,
+        chrome: Option<Rc<CampChrome>>,
         menu: Option<ShipMenu>,
     ) {
-        self.chrome = CampChrome::build(assets, set);
+        self.chrome = chrome;
         if self.chrome.is_none() {
             godot_error!(
                 "destination menu: window art failed to load from {}",

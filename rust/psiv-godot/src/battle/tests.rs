@@ -1,28 +1,29 @@
 //! Pure checks of the battle presentation's retail tables.
 
-use super::chrome::{DAMAGE_PATTERNS, damage_digit};
+use std::collections::BTreeSet;
+
+use super::chrome::{damage_cells, damage_words_drawn};
 use super::vehicle_ui::{SKILL_NAMES, skill_name};
 
 /// Every word a damage number draws is one the chrome builds: a digit whose
 /// patterns were missing fell back to plain text for the whole number
 /// (3, 4, 7 and 8 draw `$5EB`-`$5ED` and `$5F0`-`$5F2`, `loc_25EC`).
 #[test]
-fn every_damage_digit_draws_from_a_built_pattern() {
-    for digit in 0..10 {
-        let (top, bottom) = damage_digit(digit);
-        for (pattern, _, _) in [top, bottom] {
+fn every_damage_number_draws_from_a_built_word() {
+    let built = damage_words_drawn();
+    for amount in 0..=1000 {
+        for word in damage_cells(amount) {
             assert!(
-                DAMAGE_PATTERNS.contains(&pattern),
-                "digit {digit} draws {pattern:#05x}, which the chrome never builds"
+                built.contains(&word),
+                "{amount} draws {word:x?}, which the chrome never builds"
             );
         }
     }
-    // The leading blank and the frame.
-    for pattern in [0x5e4, 0x5e5] {
-        assert!(DAMAGE_PATTERNS.contains(&pattern));
-    }
-    // The healing half (ink index 11) is not the damage window's.
-    assert!(DAMAGE_PATTERNS.iter().all(|&pattern| pattern < 0x5f3));
+    // The build reads, and checks the inks of, every pattern of the damage
+    // half, `$5E4`-`$5F2`; the healing half (ink index 11) is not the damage
+    // window's.
+    let patterns: BTreeSet<u16> = built.iter().map(|&(pattern, _, _)| pattern).collect();
+    assert_eq!(patterns, (0x5e4..=0x5f2).collect::<BTreeSet<u16>>());
 }
 
 /// A skill id past `VehicleAttackNames` names nothing instead of panicking

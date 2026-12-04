@@ -9,7 +9,7 @@
 use godot::classes::{INode2D, Node2D};
 use godot::prelude::*;
 
-use crate::camp::chrome::Quad;
+use crate::window_chrome::Quad;
 
 /// One line's window quads.
 #[derive(GodotClass)]

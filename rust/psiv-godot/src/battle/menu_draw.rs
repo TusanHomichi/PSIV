@@ -41,8 +41,6 @@ pub(super) fn draw(chrome: &BattleChrome, menu: &CommandMenuView, quads: &mut Ve
         let pattern = if i == menu.cursor { 0x6e8 } else { 0x6e7 };
         if let Some(quad) = chrome.window_word(
             pattern,
-            false,
-            false,
             Rect2::new(Vector2::new(104.0, y), Vector2::new(8.0, 8.0)),
         ) {
             quads.push(quad);

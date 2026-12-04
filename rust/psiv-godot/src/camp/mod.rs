@@ -18,6 +18,7 @@ mod status;
 use godot::classes::{INode2D, ImageTexture, Node2D};
 use godot::prelude::*;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use psiv_runtime::{CampView, Frame, FrameMode};
 
@@ -46,7 +47,7 @@ struct DrawList {
 #[class(base=Node2D)]
 pub(crate) struct CampMenu {
     base: Base<Node2D>,
-    chrome: Option<CampChrome>,
+    chrome: Option<Rc<CampChrome>>,
     portraits: BTreeMap<u8, Gd<ImageTexture>>,
     /// The session's menu, as of the last frame; `None` while closed.
     view: Option<CampView>,
@@ -88,9 +89,9 @@ impl CampMenu {
     pub(crate) fn configure(
         &mut self,
         assets: &crate::pack_assets::PackAssets,
-        set: &psiv_data::DialogueSet,
+        chrome: Option<Rc<CampChrome>>,
     ) {
-        self.chrome = CampChrome::build(assets, set);
+        self.chrome = chrome;
         if self.chrome.is_none() {
             godot_error!("camp menu chrome failed to load");
         }

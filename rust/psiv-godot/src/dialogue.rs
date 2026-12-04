@@ -23,6 +23,7 @@ use psiv_data::{CHARS_PER_LINE, DialogueSet, LINES_PER_WINDOW, Role};
 use psiv_runtime::DialogueView;
 
 use crate::pack_assets::PackAssets;
+use crate::window_chrome::{Quad, WindowTiles};
 
 /// The Genesis's visible frame. The pack states window positions in it, so a
 /// wider viewport keeps the box's margins rather than its coordinates.
@@ -46,9 +47,8 @@ mod choice;
 /// The dialogue pack's art and metrics, copied out of [`DialogueSet`] so the
 /// node never borrows it -- the same shape as `SpriteStrip` in `view.rs`.
 struct WindowView {
-    /// The nine roles, pre-flipped: the plane word's H/V flips are baked in at
-    /// load, so drawing is one blit per cell with no flip flags to get wrong.
-    tiles: BTreeMap<&'static str, Gd<ImageTexture>>,
+    /// The nine frame roles, pre-flipped.
+    tiles: WindowTiles,
     font: Gd<ImageTexture>,
     /// Character -> the top-left of its cell in the strip.
     glyph_at: HashMap<char, Vector2>,
@@ -77,22 +77,7 @@ struct WindowView {
 impl WindowView {
     fn build(assets: &PackAssets, set: &DialogueSet) -> Option<WindowView> {
         let strip = assets.load_image(&set.window.png)?;
-        let mut tiles = BTreeMap::new();
-        for role in Role::ALL {
-            let tile = set.window.role(role)?;
-            let region = Rect2i::new(
-                Vector2i::new(tile.x, tile.y),
-                Vector2i::new(tile.width as i32, tile.height as i32),
-            );
-            let mut cell = strip.get_region(region)?;
-            if tile.flip_h {
-                cell.flip_x();
-            }
-            if tile.flip_v {
-                cell.flip_y();
-            }
-            tiles.insert(role.as_str(), ImageTexture::create_from_image(&cell)?);
-        }
+        let tiles = WindowTiles::cut(&strip, set)?;
 
         let font = assets.load_texture(&set.font.png)?;
         let glyph_at = set
@@ -140,10 +125,6 @@ impl WindowView {
         })
     }
 
-    fn tile(&self, role: Role) -> Option<&Gd<ImageTexture>> {
-        self.tiles.get(role.as_str())
-    }
-
     /// The box in cells, frame included.
     fn cells(&self) -> (i32, i32) {
         (
@@ -153,20 +134,13 @@ impl WindowView {
     }
 }
 
-/// One blit: a texture, where it goes, and which part of it to use.
-struct Quad {
-    texture: Gd<ImageTexture>,
-    dest: Rect2,
-    src: Rect2,
-}
-
 /// One frame of the window, in local coordinates with (0, 0) at the box's
 /// top-left corner. Built before anything touches the base node, because gdext
 /// will not lend out the base while `self` is borrowed.
 struct DrawList {
     /// The interior, tiled with the fill cell. Drawn first: the glyph strip is
     /// transparent where the cartridge fills colour index $E.
-    fill: Option<(Gd<ImageTexture>, Rect2)>,
+    fill: (Gd<ImageTexture>, Rect2),
     /// Frame cells, then glyphs, then the portrait.
     quads: Vec<Quad>,
     /// The retail scroll-arrow sprite, when the page is waiting.
@@ -222,9 +196,8 @@ impl INode2D for DialogueWindow {
         let Some(list) = self.draw_list() else {
             return;
         };
-        if let Some((texture, rect)) = list.fill {
-            self.base_mut().draw_texture_rect(&texture, rect, true);
-        }
+        let (texture, rect) = list.fill;
+        self.base_mut().draw_texture_rect(&texture, rect, true);
         for quad in list.quads {
             self.base_mut()
                 .draw_texture_rect_region(&quad.texture, quad.dest, quad.src);
@@ -328,19 +301,20 @@ impl DialogueWindow {
         // corner, W-2 edge, corner; H-2 rows of edge, fill, edge; and again.
         let bottom = (height_cells - 1) as f32 * cell;
         let right = (width_cells - 1) as f32 * cell + left;
-        blit(view.tile(Role::CornerTopLeft)?, left, 0.0);
-        blit(view.tile(Role::CornerTopRight)?, right, 0.0);
-        blit(view.tile(Role::CornerBottomLeft)?, left, bottom);
-        blit(view.tile(Role::CornerBottomRight)?, right, bottom);
+        let tiles = &view.tiles;
+        blit(tiles.get(Role::CornerTopLeft), left, 0.0);
+        blit(tiles.get(Role::CornerTopRight), right, 0.0);
+        blit(tiles.get(Role::CornerBottomLeft), left, bottom);
+        blit(tiles.get(Role::CornerBottomRight), right, bottom);
         for column in 1..width_cells - 1 {
             let x = left + column as f32 * cell;
-            blit(view.tile(Role::EdgeTop)?, x, 0.0);
-            blit(view.tile(Role::EdgeBottom)?, x, bottom);
+            blit(tiles.get(Role::EdgeTop), x, 0.0);
+            blit(tiles.get(Role::EdgeBottom), x, bottom);
         }
         for row in 1..height_cells - 1 {
             let y = row as f32 * cell;
-            blit(view.tile(Role::EdgeLeft)?, left, y);
-            blit(view.tile(Role::EdgeRight)?, right, y);
+            blit(tiles.get(Role::EdgeLeft), left, y);
+            blit(tiles.get(Role::EdgeRight), right, y);
         }
 
         let interior = Rect2::new(
@@ -350,9 +324,7 @@ impl DialogueWindow {
                 (height_cells - 2) as f32 * cell,
             ),
         );
-        let fill = view
-            .tile(Role::Fill)
-            .map(|texture| (texture.clone(), interior));
+        let fill = (tiles.get(Role::Fill).clone(), interior);
 
         let mut arrow = None;
         if width_cells == full_cells {

@@ -12,11 +12,13 @@
 //! the open names on `Window`, the collected names on `Done`, the others on
 //! `Closed`.
 
+use std::rc::Rc;
+
 use godot::classes::{INode2D, Node2D};
 use godot::prelude::*;
 
 use psiv_core::JobColour;
-use psiv_data::{DialogueSet, GuildBoard};
+use psiv_data::GuildBoard;
 use psiv_runtime::JobBoardView;
 
 use crate::Field;
@@ -49,7 +51,7 @@ struct Layers {
 #[class(base=Node2D)]
 pub(crate) struct JobBoardScreen {
     base: Base<Node2D>,
-    chrome: Option<CampChrome>,
+    chrome: Option<Rc<CampChrome>>,
     guild: Option<GuildBoard>,
     view: Option<JobBoardView>,
     layers: Option<Layers>,
@@ -77,13 +79,8 @@ impl INode2D for JobBoardScreen {
 
 impl JobBoardScreen {
     /// Loads the shared window art and keeps the pack's board.
-    pub(crate) fn configure(
-        &mut self,
-        assets: &crate::pack_assets::PackAssets,
-        set: &DialogueSet,
-        guild: Option<GuildBoard>,
-    ) {
-        self.chrome = CampChrome::build(assets, set);
+    pub(crate) fn configure(&mut self, chrome: Option<Rc<CampChrome>>, guild: Option<GuildBoard>) {
+        self.chrome = chrome;
         self.guild = guild;
     }
 
@@ -133,7 +130,7 @@ impl JobBoardScreen {
 
     fn quads(&self) -> BoardQuads {
         let (Some(chrome), Some(guild), Some(view)) = (
-            self.chrome.as_ref(),
+            self.chrome.as_deref(),
             self.guild.as_ref(),
             self.view.as_ref(),
         ) else {

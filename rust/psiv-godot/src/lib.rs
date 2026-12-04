@@ -4,6 +4,7 @@
 //! they exist only between the engine's integer state and the screen.
 
 use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
 
 use godot::classes::{
     Camera2D, ColorRect, INode2D, Node2D, Sprite2D, notify::CanvasItemNotification,
@@ -51,12 +52,14 @@ mod title;
 mod title_bridge;
 mod transitions;
 mod view;
+mod window_chrome;
 mod window_layer;
 mod window_palette;
 mod world_map;
 use battle::BattleScreen;
 use boot::title_bypassed;
 use camp::CampMenu;
+use camp::chrome::CampChrome;
 use cutscene::{CutsceneLayer, PresentationState};
 use debug_config::DebugVar;
 use destination::DestinationScreen;
@@ -584,36 +587,41 @@ impl INode2D for Field {
         self.base_mut().add_child(&window);
         self.dialogue = Some(window);
 
+        // One copy of the menu windows' art for the five screens that draw
+        // them.
+        let menu_chrome = CampChrome::build(&self.pack_assets, &set).map(Rc::new);
         let mut shop = ShopWindow::new_alloc();
-        shop.bind_mut().configure(&self.pack_assets, &set);
+        shop.bind_mut()
+            .configure(&self.pack_assets, menu_chrome.clone());
         self.base_mut().add_child(&shop);
         self.shop = Some(shop);
 
         let mut destination = DestinationScreen::new_alloc();
         destination.bind_mut().configure(
             &self.pack_assets,
-            &set,
+            menu_chrome.clone(),
             session.runtime().data().ship_menu().cloned(),
         );
         self.base_mut().add_child(&destination);
         self.destination = Some(destination);
 
         let mut world_map = WorldMapScreen::new_alloc();
-        world_map.bind_mut().configure(&self.pack_assets, &set);
+        world_map
+            .bind_mut()
+            .configure(&self.pack_assets, menu_chrome.clone());
         self.base_mut().add_child(&world_map);
         self.world_map = Some(world_map);
 
         let mut job_board = JobBoardScreen::new_alloc();
         job_board.bind_mut().configure(
-            &self.pack_assets,
-            &set,
+            menu_chrome.clone(),
             session.runtime().data().guild().cloned(),
         );
         self.base_mut().add_child(&job_board);
         self.job_board = Some(job_board);
 
         let mut camp = CampMenu::new_alloc();
-        camp.bind_mut().configure(&self.pack_assets, &set);
+        camp.bind_mut().configure(&self.pack_assets, menu_chrome);
         self.base_mut().add_child(&camp);
         self.camp_menu = Some(camp);
 

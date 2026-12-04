@@ -10,17 +10,18 @@
 //! without changing scenes or save serialization.
 
 use crate::debug_config::{self, DebugVar};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use godot::classes::{ColorRect, Image, ImageTexture, Sprite2D};
 use godot::obj::BaseMut;
 use godot::prelude::*;
-use psiv_data::{DialogueSet, PressStartCycle, Role, TITLE_PALETTE_CYCLE_FILE, TitlePaletteCycle};
+use psiv_data::{DialogueSet, PressStartCycle, TITLE_PALETTE_CYCLE_FILE, TitlePaletteCycle};
 use psiv_runtime::{TitlePhase, TitleView, TitleWindow};
 
 use super::Field;
 use crate::pack_assets::PackAssets;
+use crate::window_chrome::{WindowTiles, nine_slice};
 
 const SCREEN_WIDTH: f32 = 320.0;
 const SCREEN_HEIGHT: f32 = 224.0;
@@ -249,27 +250,13 @@ impl TitleScreen {
             godot_error!("title: could not load window art {}", set.window.png);
             return false;
         };
-        let mut roles = HashMap::new();
-        for role in Role::ALL {
-            let Some(tile) = set.window.role(role) else {
-                continue;
-            };
-            let Some(mut image) = window.get_region(Rect2i::new(
-                Vector2i::new(tile.x, tile.y),
-                Vector2i::new(tile.width as i32, tile.height as i32),
-            )) else {
-                continue;
-            };
-            if tile.flip_h {
-                image.flip_x();
-            }
-            if tile.flip_v {
-                image.flip_y();
-            }
-            if let Some(texture) = ImageTexture::create_from_image(&image) {
-                roles.insert(role.as_str(), texture);
-            }
-        }
+        let Some(roles) = WindowTiles::cut(&window, set) else {
+            godot_error!(
+                "title: could not cut the window tiles from {}",
+                set.window.png
+            );
+            return false;
+        };
         self.add_frame(parent, &roles, MenuKind::NoSave, (13, 12, 14, 3));
         self.add_frame(parent, &roles, MenuKind::SaveOptions, (13, 10, 14, 7));
         self.add_frame(parent, &roles, MenuKind::Slots, (13, 10, 14, 7));
@@ -333,7 +320,7 @@ impl TitleScreen {
         &mut self,
         parent: &mut BaseMut<'_, Field>,
         assets: &PackAssets,
-        roles: &HashMap<&'static str, Gd<ImageTexture>>,
+        roles: &WindowTiles,
         font: &MenuFont,
     ) {
         self.add_frame(parent, roles, MenuKind::SoundTest, (9, 2, 22, 4));
@@ -370,43 +357,23 @@ impl TitleScreen {
     fn add_frame(
         &mut self,
         parent: &mut BaseMut<'_, Field>,
-        roles: &HashMap<&'static str, Gd<ImageTexture>>,
+        roles: &WindowTiles,
         kind: MenuKind,
         rect: (i32, i32, i32, i32),
     ) {
         let (x, y, width, height) = rect;
-        let mut add = |name: &'static str, cell_x: i32, cell_y: i32| {
-            let Some(texture) = roles.get(name) else {
-                return;
-            };
+        for (role, column, row) in nine_slice(width, height) {
             self.add_menu_sprite(
                 parent,
-                texture,
+                roles.get(role),
                 kind,
                 None,
                 Vector2::new(
-                    (cell_x as f32 * CELL) - SCREEN_WIDTH / 2.0,
-                    (cell_y as f32 * CELL) - SCREEN_HEIGHT / 2.0,
+                    ((x + column) as f32 * CELL) - SCREEN_WIDTH / 2.0,
+                    ((y + row) as f32 * CELL) - SCREEN_HEIGHT / 2.0,
                 ),
             );
-        };
-        for row in 1..height - 1 {
-            for column in 1..width - 1 {
-                add("fill", x + column, y + row);
-            }
         }
-        for column in 1..width - 1 {
-            add("edge_top", x + column, y);
-            add("edge_bottom", x + column, y + height - 1);
-        }
-        for row in 1..height - 1 {
-            add("edge_left", x, y + row);
-            add("edge_right", x + width - 1, y + row);
-        }
-        add("corner_top_left", x, y);
-        add("corner_top_right", x + width - 1, y);
-        add("corner_bottom_left", x, y + height - 1);
-        add("corner_bottom_right", x + width - 1, y + height - 1);
     }
 
     fn add_menu_sprite(

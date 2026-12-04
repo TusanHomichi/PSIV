@@ -94,7 +94,7 @@ pub(super) fn compose(screen: &mut BattleScreen) {
                         0x6e7
                     };
                     if let Some(quad) =
-                        chrome.window_word(pattern, false, false, tile_dest(4, 6 + row as i32 * 2))
+                        chrome.window_word(pattern, tile_dest(4, 6 + row as i32 * 2))
                     {
                         // `0x6e8` is the selected command; `0x6e7` is the
                         // retail blue disabled/unselected form for the others.
@@ -138,7 +138,7 @@ pub(super) fn compose(screen: &mut BattleScreen) {
                     } else {
                         0x6e7
                     };
-                    if let Some(quad) = chrome.window_word(pattern, false, false, tile_dest(5, y)) {
+                    if let Some(quad) = chrome.window_word(pattern, tile_dest(5, y)) {
                         quads.push(quad);
                     }
                     let line = match slot.state {

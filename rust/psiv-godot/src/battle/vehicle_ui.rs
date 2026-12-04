@@ -75,8 +75,6 @@ pub(super) fn draw(
             let pattern = if slot.current > 0 { 0x6e8 } else { 0x6e7 };
             if let Some(quad) = chrome.window_word(
                 pattern,
-                false,
-                false,
                 tile_dest(3 + (column as i32 * 7), 5 + row as i32 * 2),
             ) {
                 quads.push(quad);

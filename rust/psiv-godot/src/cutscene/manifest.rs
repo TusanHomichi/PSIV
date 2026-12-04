@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use godot::classes::ImageTexture;
 use godot::prelude::*;
-use psiv_data::{DialogueSet, Role};
+use psiv_data::DialogueSet;
 use serde::Deserialize;
 
 use super::picture::PictureAsset;
@@ -18,6 +18,7 @@ use super::temporary_sprite_asset::TemporarySpriteAsset;
 use crate::cram_art::IndexedArt;
 use crate::pack_assets::PackAssets;
 use crate::view::{SpriteStrip, sprite_sequences};
+use crate::window_chrome::WindowTiles;
 use psiv_data::color::IndexLayout;
 
 #[derive(Debug, Deserialize)]
@@ -152,7 +153,7 @@ pub(super) struct SceneAssets {
     /// `true` when the manifest named the generic portrait at all: the layer
     /// then takes the load result as its portrait whether or not it decoded.
     pub(super) generic_portrait_named: bool,
-    pub(super) window_tiles: BTreeMap<&'static str, Gd<ImageTexture>>,
+    pub(super) window_tiles: Option<WindowTiles>,
     pub(super) generic_window_rect: Option<Rect2>,
     /// The plane-A pictures, by the ROM address of their cells.
     pub(super) pictures: BTreeMap<u32, PictureAsset>,
@@ -170,7 +171,7 @@ impl SceneAssets {
             opening_background_path: None,
             generic_portrait: None,
             generic_portrait_named: false,
-            window_tiles: BTreeMap::new(),
+            window_tiles: None,
             generic_window_rect: None,
             pictures: BTreeMap::new(),
         };
@@ -286,25 +287,12 @@ impl SceneAssets {
         assets.opening_background_path = Some(background.to_owned());
 
         if let Some(window) = pack.load_image(&set.window.png) {
-            for role in Role::ALL {
-                let Some(tile) = set.window.role(role) else {
-                    continue;
-                };
-                let Some(mut image) = window.get_region(Rect2i::new(
-                    Vector2i::new(tile.x, tile.y),
-                    Vector2i::new(tile.width as i32, tile.height as i32),
-                )) else {
-                    continue;
-                };
-                if tile.flip_h {
-                    image.flip_x();
-                }
-                if tile.flip_v {
-                    image.flip_y();
-                }
-                if let Some(texture) = ImageTexture::create_from_image(&image) {
-                    assets.window_tiles.insert(role.as_str(), texture);
-                }
+            assets.window_tiles = WindowTiles::cut(&window, set);
+            if assets.window_tiles.is_none() {
+                godot_error!(
+                    "generic scene window tiles failed to cut: {}",
+                    set.window.png
+                );
             }
             let rect = set.window.text_window.rect;
             assets.generic_window_rect = Some(Rect2::new(
