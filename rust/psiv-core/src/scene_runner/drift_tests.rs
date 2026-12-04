@@ -495,3 +495,149 @@ fn a_subcell_placement_preserves_its_pixel_remainder_across_vertical_steps() {
     assert_eq!(stepped.pixel_pos(), crate::PixelPos { x: 0x1E8, y: 0x1B0 });
     assert_eq!(stepped.render_offset_16ths(frames), (8, 0));
 }
+
+/// Object row zero is pixel Y `-16` (`PixelPos::from_cell`), so a `PlaceActor`
+/// at `y = -8` stands in row 0 with an 8-pixel slide, not in row 1 with a
+/// negative one: the inverse floors, as `curr_y_pos + $10 >> 4` does.
+#[test]
+fn place_actor_on_row_zero_floors_into_row_zero() {
+    static OPS: &[SceneOp] = &[SceneOp::PlaceActor {
+        actor: ActorRef::Npc(0),
+        x: 0x48,
+        y: -8,
+    }];
+    let map = map_of(&[(4, 4)]);
+    let mut state = GameState::new();
+    let mut runner = SceneRunner::new(OPS, cast(1), StepFrames::default());
+    runner.tick(&map, &mut state, SceneInput::None);
+    let placed = runner.actor(ActorRef::Npc(0)).unwrap();
+    assert_eq!(placed.cell, Cell::new(4, 0));
+    assert_eq!(placed.slide, (8, 8));
+    assert_eq!(placed.pixel_pos(), crate::PixelPos { x: 0x48, y: -8 });
+    assert_eq!(pixel_cell(-1, -1), Cell::new(0, 0));
+    assert_eq!(
+        pixel_cell(-16, -17),
+        Cell::new(0, 0),
+        "clamped, not wrapped"
+    );
+    assert_eq!(pixel_cell(0x10, -16), Cell::new(1, 0));
+}
+
+/// A `PlaceActor` on a drifted object replaces the drift's overlay: the next
+/// coordinate branch reads where the object was put, not where it drifted.
+#[test]
+fn place_actor_replaces_a_drifted_objects_overlay() {
+    static DRIFTS: &[NpcDrift] = &[NpcDrift {
+        npc: 0,
+        step_x: 0x1_0000,
+        step_y: 0,
+    }];
+    static OPS: &[SceneOp] = &[
+        SceneOp::DriftNpcs {
+            drifts: Cow::Borrowed(DRIFTS),
+            frames: 2,
+        },
+        SceneOp::PlaceActor {
+            actor: ActorRef::Npc(0),
+            x: 0x200,
+            y: 0x100,
+        },
+        SceneOp::Wait { ticks: 1 },
+        SceneOp::BranchIfActorCoord {
+            actor: ActorRef::Npc(0),
+            axis: Axis::X,
+            cmp: CoordCmp::Equal,
+            value: 0x200,
+            if_true: 5,
+            if_false: 6,
+        },
+        SceneOp::End,
+        SceneOp::SetFlag {
+            flag: Flag::event(0x01),
+            value: true,
+        },
+    ];
+    // No runtime applies the reports: the overlay alone carries positions.
+    let map = map_of(&[(18, 25)]);
+    let mut state = GameState::new();
+    let mut runner = SceneRunner::new(OPS, cast(1), StepFrames::default());
+    for _ in 0..10 {
+        runner.tick(&map, &mut state, SceneInput::None);
+        if runner.is_finished() {
+            break;
+        }
+    }
+    assert!(runner.is_finished());
+    assert!(state.is_set(Flag::event(0x01)), "the branch read x = $200");
+}
+
+/// `PlaceActor` and `PlacePartyFormation` are absolute writes: a walk step in
+/// flight is dropped with the old position, or it would finish from there.
+#[test]
+fn absolute_placements_drop_a_step_in_flight() {
+    static OPS: &[SceneOp] = &[
+        SceneOp::PlaceActor {
+            actor: ActorRef::Npc(0),
+            x: 0x80,
+            y: 0x70,
+        },
+        SceneOp::Object(crate::ObjectOp::PlacePartyFormation {
+            positions: [(0x40, 0x30); crate::PARTY_SLOTS],
+            facing: Direction::Left,
+        }),
+    ];
+    let map = map_of(&[(4, 4)]);
+    let mut state = GameState::new();
+    let mut leader = ScriptedActor::new(ActorRef::PartyMember(0), Cell::new(9, 9), Direction::Up);
+    leader.step = Some((Direction::Up, Cell::new(9, 10), 3));
+    let mut npc = ScriptedActor::new(ActorRef::Npc(0), Cell::new(2, 2), Direction::Up);
+    npc.step = Some((Direction::Up, Cell::new(2, 3), 3));
+    let mut runner = SceneRunner::new(OPS, vec![leader, npc], StepFrames::default());
+    runner.tick(&map, &mut state, SceneInput::None);
+    for actor in [ActorRef::Npc(0), ActorRef::PartyMember(0)] {
+        let placed = runner.actor(actor).unwrap();
+        assert_eq!(placed.step, None, "{actor:?}");
+        assert!(!placed.is_walking(), "{actor:?}");
+    }
+    assert_eq!(
+        runner.actor(ActorRef::Npc(0)).unwrap().cell,
+        Cell::new(8, 8)
+    );
+    assert_eq!(
+        runner.actor(ActorRef::PartyMember(0)).unwrap().cell,
+        Cell::new(4, 4)
+    );
+}
+
+/// `ObjectOp::Spawn` into a slot the cast already has is a fresh object: the
+/// old one's slide, pace and animation go with it.
+#[test]
+fn a_spawn_into_a_cast_slot_starts_a_fresh_object() {
+    static OPS: &[SceneOp] = &[SceneOp::Object(crate::ObjectOp::Spawn {
+        slot: 0,
+        routine: 0x38,
+        art_tile: 0,
+        x: 0x60,
+        y: 0x50,
+        solid: true,
+    })];
+    let map = map_of(&[(4, 4)]);
+    let mut state = GameState::new();
+    let mut old = ScriptedActor::new(ActorRef::Npc(0), Cell::new(2, 2), Direction::Up);
+    old.slide = (5, -3);
+    old.pace = StepFrames::new(4).ok();
+    old.animation = Some(crate::ActorAnimation {
+        word: 0,
+        index: 0,
+        duration: 2,
+        durations: Cow::Borrowed(&[2]),
+    });
+    let mut runner = SceneRunner::new(OPS, vec![old], StepFrames::default());
+    runner.tick(&map, &mut state, SceneInput::None);
+    let fresh = runner.actor(ActorRef::Npc(0)).unwrap();
+    assert_eq!(fresh.cell, Cell::new(6, 6));
+    assert_eq!(fresh.slide, (0, 0));
+    assert_eq!(fresh.pace, None);
+    assert_eq!(fresh.animation, None);
+    assert_eq!(fresh.facing, Direction::Down);
+}

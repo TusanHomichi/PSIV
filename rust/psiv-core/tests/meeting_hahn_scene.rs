@@ -7,7 +7,7 @@ mod common;
 
 use common::map;
 use psiv_core::{
-    ActorRef, Cell, CharId, Direction, DialogueId, GameState, SCENES, SceneEffect, SceneInput,
+    ActorRef, Cell, CharId, DialogueId, Direction, GameState, SCENES, SceneEffect, SceneInput,
     SceneRunner, ScriptedActor, StepFrames,
 };
 

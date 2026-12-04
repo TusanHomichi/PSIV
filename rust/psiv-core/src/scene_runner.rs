@@ -50,10 +50,14 @@ mod wreckage;
 
 use crate::state::{CharId, GameState, PARTY_SLOTS};
 
-/// The cell a pixel position names, undoing the standing-cell shift.
+/// The cell a pixel position names, undoing the standing-cell shift. The
+/// division floors, as the cartridge's `lsr`/`asr` on the word does, so object
+/// row zero (`y` in `-16..=-1`) is row 0 with a non-negative slide.
 fn pixel_cell(x: i32, y: i32) -> Cell {
-    let cx = (x / crate::geom::CELL_PIXELS).clamp(0, i32::from(u16::MAX));
-    let cy = ((y / crate::geom::CELL_PIXELS) + 1).clamp(0, i32::from(u16::MAX));
+    let cx = x
+        .div_euclid(crate::geom::CELL_PIXELS)
+        .clamp(0, i32::from(u16::MAX));
+    let cy = (y.div_euclid(crate::geom::CELL_PIXELS) + 1).clamp(0, i32::from(u16::MAX));
     Cell::new(cx as u16, cy as u16)
 }
 

@@ -310,7 +310,11 @@ impl SceneRunner {
                 // remainder (e.g. Demi at `($1E8, $1C0)` in `Cutscene_ZioDefeated`).
                 walker.place_at_pixel((x, y));
                 walker.target = None;
+                walker.step = None;
                 let cell = walker.cell;
+                if let ActorRef::Npc(npc) = actor {
+                    self.overlay_npc_pixel(npc, (x, y));
+                }
                 effects.push(SceneEffect::ActorPlaced { actor, at: cell });
                 self.pc += 1;
             }

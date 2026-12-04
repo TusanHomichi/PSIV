@@ -131,6 +131,7 @@ impl SceneRunner {
                     if let Some(member) = self.actor_mut(actor) {
                         member.place_at_pixel((x, y));
                         member.target = None;
+                        member.step = None;
                         member.facing = facing;
                         member.animation = None;
                         let cell = member.cell;
@@ -165,11 +166,12 @@ impl SceneRunner {
                 };
                 let actor = ActorRef::Npc(slot);
                 match self.actor_mut(actor) {
+                    // A fresh object in the slot: nothing of the old one's
+                    // walk, slide, pace or sequence survives.
                     Some(object) => {
-                        object.cell = cell;
-                        object.target = None;
-                        object.step = None;
-                        object.facing = Direction::Down;
+                        object.park(cell, Direction::Down);
+                        object.pace = None;
+                        object.animation = None;
                     }
                     None => {
                         self.actors

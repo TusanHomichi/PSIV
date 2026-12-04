@@ -179,10 +179,9 @@ impl SceneRunner {
         }
     }
 
-    /// A map object's new whole-pixel position: the overlay coordinate
-    /// branches read, and the per-frame `NpcPixelPosition` the runtime writes
-    /// to the field map.
-    fn record_npc_pixel(&mut self, npc: usize, at: (i32, i32), effects: &mut Vec<SceneEffect>) {
+    /// Lays a map object's whole-pixel position over the map's, for the
+    /// coordinate branches: a drift's step or an absolute `PlaceActor` write.
+    pub(super) fn overlay_npc_pixel(&mut self, npc: usize, at: (i32, i32)) {
         match self.drifted.iter_mut().find(|(index, _)| *index == npc) {
             Some(entry) => entry.1 = at,
             None => self.drifted.push((npc, at)),
@@ -190,6 +189,13 @@ impl SceneRunner {
         if let Some(slot) = self.npc_pixels.get_mut(npc) {
             *slot = at;
         }
+    }
+
+    /// A map object's new whole-pixel position: the overlay coordinate
+    /// branches read, and the per-frame `NpcPixelPosition` the runtime writes
+    /// to the field map.
+    fn record_npc_pixel(&mut self, npc: usize, at: (i32, i32), effects: &mut Vec<SceneEffect>) {
+        self.overlay_npc_pixel(npc, at);
         effects.push(SceneEffect::Presentation {
             op: SceneOp::Presentation {
                 op: PresentationOp::NpcPixelPosition {
