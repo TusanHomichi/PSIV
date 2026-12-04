@@ -6,7 +6,8 @@
 //! file provenance; [`schema`] is the files' shape, shared with the pack
 //! builder.
 
-use serde_json::Value;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -28,7 +29,9 @@ pub enum SoundTrackKind {
 pub struct SoundTrackRecord {
     /// FM or PSG family.
     pub kind: SoundTrackKind,
-    /// Physical channel, after SFX channel-byte decoding.
+    /// Logical channel: FM `0..=5` for FM1..FM6 (the music DAC track is FM6),
+    /// PSG `0..=2` for the tone channels and `3` for noise. Decoded from the
+    /// SFX channel byte or the music descriptor's position.
     pub channel: u8,
     /// Complete raw record bytes, retained so relative calls can reach shared
     /// subroutines before the track pointer.
@@ -45,7 +48,7 @@ pub struct SoundTrackRecord {
     pub psg_envelope: Option<usize>,
     /// Header tick multiplier.
     pub tick_multiplier: u8,
-    /// True for the dedicated music DAC track.
+    /// True for the music DAC track, the first FM descriptor (`UpdateDACTrack`).
     pub dac: bool,
 }
 
@@ -85,12 +88,14 @@ impl SoundFiles {
         let root = overlay.logical_path("sound");
         let index_path = overlay.logical_path("sound/index.json");
         if !overlay.is_file("sound/index.json") {
-            if root.exists() {
+            if overlay_has_sound(overlay) {
                 return Err(sound_error(index_path, "sound directory has no index.json"));
             }
             return Ok(Self::default());
         }
-        let _index: schema::IndexFile = read_file(overlay, "sound/index.json")?;
+        // The game reads nothing from the index but its version.
+        let index_text = overlay.read_text_data("sound/index.json")?;
+        check_header(&index_path, &index_text)?;
 
         let driver: schema::DriverFile = read_file(overlay, "sound/driver.json")?;
         let volume_envelopes = load_volume_envelopes(overlay, &root, &driver.driver.envelopes)?;
@@ -210,41 +215,22 @@ fn load_track(
             format!("track pointer {offset} is outside its raw record"),
         ));
     }
-    let (kind, channel) = if is_sfx {
+    let (kind, channel, dac) = if is_sfx {
         let channel_byte = initial.channel_byte.ok_or_else(|| {
             sound_error(root.to_owned(), "channel_byte is not an unsigned integer")
         })?;
-        if channel_byte & 0x80 != 0 {
-            let channel = (channel_byte >> 5).saturating_sub(4);
-            (SoundTrackKind::Psg, channel)
-        } else {
-            (SoundTrackKind::Fm, channel_byte)
-        }
+        let (kind, channel) =
+            sfx_channel(channel_byte).map_err(|message| sound_error(root.to_owned(), message))?;
+        (kind, channel, false)
     } else {
-        match value.kind {
-            schema::TrackFamily::Psg => (SoundTrackKind::Psg, value.index),
-            schema::TrackFamily::Fm => (SoundTrackKind::Fm, value.index),
-            schema::TrackFamily::Sfx => {
-                return Err(sound_error(
-                    root.to_owned(),
-                    "unknown music track kind \"sfx\"",
-                ));
-            }
-        }
+        music_channel(value.kind, value.index)
+            .map_err(|message| sound_error(root.to_owned(), message))?
     };
     let initial_voice = value.instruments_used.first().copied();
     let psg_envelope = initial
         .volume_envelope
         .and_then(|value| value.checked_sub(1))
         .map(usize::from);
-    let dac = !is_sfx
-        && kind == SoundTrackKind::Fm
-        && value.decode.command_opcodes_seen.iter().any(|opcode| {
-            matches!(
-                opcode.as_str(),
-                "0xE3" | "0xE4" | "0xED" | "0xEE" | "0xFA" | "0xFC"
-            )
-        });
     Ok(SoundTrackRecord {
         kind,
         channel,
@@ -257,6 +243,50 @@ fn load_track(
         tick_multiplier,
         dac,
     })
+}
+
+/// Decodes an SFX descriptor's channel byte (`PlaySFX`,
+/// `ps4.sound_driver.asm:757-825`).
+///
+/// With bit 7 clear it is the YM2612 key-on channel code: `0..=2` for FM1-3
+/// and `4..=6` for FM4-6, as `$28` and `WriteFMMain` read it; `3` and `7`
+/// name no channel. With bit 7 set it is a PSG latch, `$80`/`$A0`/`$C0` for
+/// the tone channels and `$E0` for noise.
+fn sfx_channel(channel_byte: u8) -> Result<(SoundTrackKind, u8), String> {
+    if channel_byte & 0x80 != 0 {
+        if channel_byte & 0x1f != 0 {
+            return Err(format!(
+                "PSG channel byte {channel_byte:#04x} is not a channel latch"
+            ));
+        }
+        return Ok((SoundTrackKind::Psg, (channel_byte >> 5) & 0x03));
+    }
+    match channel_byte {
+        0..=2 | 4..=6 => {
+            let bank = if channel_byte & 0x04 != 0 { 3 } else { 0 };
+            Ok((SoundTrackKind::Fm, (channel_byte & 0x03) + bank))
+        }
+        _ => Err(format!(
+            "FM channel byte {channel_byte:#04x} names no YM2612 channel"
+        )),
+    }
+}
+
+/// Maps a music descriptor to its channel (`PlayMusic`'s `FMInitBytes` and
+/// `PSGInitBytes`, `ps4.sound_driver.asm:635-755`): the first FM descriptor
+/// is the DAC track on FM6, the next five are FM1-FM5, and the PSG
+/// descriptors are the three tone channels in order.
+fn music_channel(
+    family: schema::TrackFamily,
+    index: u8,
+) -> Result<(SoundTrackKind, u8, bool), String> {
+    match (family, index) {
+        (schema::TrackFamily::Fm, 0) => Ok((SoundTrackKind::Fm, 5, true)),
+        (schema::TrackFamily::Fm, 1..=5) => Ok((SoundTrackKind::Fm, index - 1, false)),
+        (schema::TrackFamily::Psg, 0..=2) => Ok((SoundTrackKind::Psg, index, false)),
+        (schema::TrackFamily::Sfx, _) => Err("unknown music track kind \"sfx\"".into()),
+        (_, _) => Err(format!("music track index {index} has no channel")),
+    }
 }
 
 fn parse_voices(voices: &[schema::Voice], root: &Path) -> Result<Vec<Vec<u8>>, crate::DataError> {
@@ -336,46 +366,262 @@ fn insert_record(
     Ok(())
 }
 
-/// Read a sound file: its `format_version` is checked before its shape, so
-/// a pack from another version is refused as one.
-fn read_file<T: serde::de::DeserializeOwned>(
+/// A sound file whose `format_version` gates its shape.
+trait SoundFile: DeserializeOwned {
+    fn format_version(&self) -> u32;
+}
+
+impl SoundFile for schema::DriverFile {
+    fn format_version(&self) -> u32 {
+        self.format_version
+    }
+}
+
+impl SoundFile for schema::MusicFile {
+    fn format_version(&self) -> u32 {
+        self.format_version
+    }
+}
+
+impl SoundFile for schema::SfxFile {
+    fn format_version(&self) -> u32 {
+        self.format_version
+    }
+}
+
+/// Only a file's `format_version`; serde skips every other field.
+#[derive(Deserialize)]
+struct VersionHeader {
+    #[serde(default)]
+    format_version: Option<serde_json::Number>,
+}
+
+/// Whether the pack has anything under `sound/`, in the base pack or a mod.
+fn overlay_has_sound(overlay: &crate::mods::PackOverlay) -> bool {
+    overlay.logical_path("sound").is_dir()
+        || overlay
+            .override_keys()
+            .any(|rel_path| rel_path.starts_with("sound/"))
+}
+
+/// Read a sound file straight into its type. The version is still checked
+/// before the shape: a file that does not fit is re-read for its version
+/// alone, so a pack from another version is refused as one.
+fn read_file<T: SoundFile>(
     overlay: &crate::mods::PackOverlay,
     rel: &str,
 ) -> Result<T, crate::DataError> {
     let path = overlay.logical_path(rel);
     let text = overlay.read_text_data(rel)?;
-    let value: Value =
-        serde_json::from_str(&text).map_err(|error| crate::DataError::json(&path, error))?;
-    let found = value
-        .get("format_version")
-        .and_then(Value::as_u64)
-        .ok_or_else(|| sound_error(path.clone(), "format_version is missing"))?
-        as u32;
+    match serde_json::from_str::<T>(&text) {
+        Ok(file) => {
+            check_version(&path, u64::from(file.format_version()))?;
+            Ok(file)
+        }
+        Err(error) => {
+            check_header(&path, &text)?;
+            Err(crate::DataError::json(&path, error))
+        }
+    }
+}
+
+/// Checks a file's `format_version` without deserializing the rest of it.
+fn check_header(path: &Path, text: &str) -> Result<(), crate::DataError> {
+    let header: VersionHeader =
+        serde_json::from_str(text).map_err(|error| crate::DataError::json(path, error))?;
+    let found = header
+        .format_version
+        .and_then(|number| number.as_u64())
+        .ok_or_else(|| sound_error(path.to_owned(), "format_version is missing"))?;
+    check_version(path, found)
+}
+
+fn check_version(path: &Path, found: u64) -> Result<(), crate::DataError> {
+    let found = u32::try_from(found).map_err(|_| {
+        sound_error(
+            path.to_owned(),
+            format!("format_version {found} does not fit a u32"),
+        )
+    })?;
     if found != SOUND_FORMAT_VERSION {
         return Err(crate::DataError::FormatVersion {
             found,
             expected: SOUND_FORMAT_VERSION,
         });
     }
-    serde_json::from_value(value).map_err(|error| crate::DataError::json(&path, error))
+    Ok(())
 }
 
+/// Lowercase or uppercase hex pairs. Works on bytes, so a mod's non-ASCII
+/// text is an error rather than a slice through a UTF-8 character.
 fn parse_hex(raw: &str) -> Result<Vec<u8>, String> {
-    if !raw.len().is_multiple_of(2) {
+    let (pairs, odd) = raw.as_bytes().as_chunks::<2>();
+    if !odd.is_empty() {
         return Err("hex payload has odd length".into());
     }
-    (0..raw.len())
-        .step_by(2)
-        .map(|index| {
-            u8::from_str_radix(&raw[index..index + 2], 16)
-                .map_err(|_| format!("invalid hex byte at offset {index}"))
+    pairs
+        .iter()
+        .enumerate()
+        .map(|(pair, &[high, low])| {
+            let invalid = || format!("invalid hex byte at offset {}", pair * 2);
+            let high = hex_digit(high).ok_or_else(invalid)?;
+            let low = hex_digit(low).ok_or_else(invalid)?;
+            Ok((high << 4) | low)
         })
         .collect()
+}
+
+fn hex_digit(digit: u8) -> Option<u8> {
+    char::from(digit)
+        .to_digit(16)
+        .and_then(|value| u8::try_from(value).ok())
 }
 
 fn sound_error(path: PathBuf, message: impl Into<String>) -> crate::DataError {
     crate::DataError::Sound {
         path,
         message: message.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SoundFiles, SoundTrackKind, music_channel, parse_hex, schema, sfx_channel};
+    use crate::DataError;
+    use crate::mods::PackOverlay;
+    use std::path::{Path, PathBuf};
+
+    /// An overlay whose base pack does not exist, holding only `files`.
+    fn overlay(files: &[(&str, &str)]) -> PackOverlay {
+        let mut overlay = PackOverlay::base(absent_pack());
+        for (rel_path, text) in files {
+            overlay.insert_memory_override((*rel_path).to_owned(), (*text).to_owned());
+        }
+        overlay
+    }
+
+    fn absent_pack() -> PathBuf {
+        std::env::temp_dir().join("psiv-data-sound-tests-absent-pack")
+    }
+
+    #[test]
+    fn hex_is_parsed_by_bytes() {
+        assert_eq!(parse_hex("0aFf"), Ok(vec![0x0a, 0xff]));
+        assert!(parse_hex("0a0").is_err());
+        assert!(parse_hex("0g").is_err());
+        // A two-byte character straddles the first pair: an error, not a
+        // slice through the character.
+        assert!(parse_hex("0\u{e9}0").is_err());
+    }
+
+    #[test]
+    fn sfx_channel_bytes_decode_to_logical_channels() {
+        let fm = |channel| Ok((SoundTrackKind::Fm, channel));
+        let psg = |channel| Ok((SoundTrackKind::Psg, channel));
+        assert_eq!(sfx_channel(0), fm(0));
+        assert_eq!(sfx_channel(2), fm(2));
+        assert_eq!(sfx_channel(4), fm(3));
+        assert_eq!(sfx_channel(5), fm(4));
+        assert_eq!(sfx_channel(6), fm(5));
+        assert_eq!(sfx_channel(0x80), psg(0));
+        assert_eq!(sfx_channel(0xc0), psg(2));
+        assert_eq!(sfx_channel(0xe0), psg(3));
+        for invalid in [3, 7, 8, 0x7f, 0x81, 0xcf] {
+            assert!(sfx_channel(invalid).is_err(), "{invalid:#04x}");
+        }
+    }
+
+    #[test]
+    fn music_descriptors_map_the_dac_track_to_fm6() {
+        use schema::TrackFamily::{Fm, Psg, Sfx};
+        assert_eq!(music_channel(Fm, 0), Ok((SoundTrackKind::Fm, 5, true)));
+        for index in 1..=5 {
+            assert_eq!(
+                music_channel(Fm, index),
+                Ok((SoundTrackKind::Fm, index - 1, false))
+            );
+        }
+        for index in 0..=2 {
+            assert_eq!(
+                music_channel(Psg, index),
+                Ok((SoundTrackKind::Psg, index, false))
+            );
+        }
+        assert!(music_channel(Fm, 6).is_err());
+        assert!(music_channel(Psg, 3).is_err());
+        assert!(music_channel(Sfx, 0).is_err());
+    }
+
+    #[test]
+    fn a_version_past_u32_is_refused_not_truncated() {
+        // 2^32 + 1 would truncate to version 1.
+        let overlay = overlay(&[("sound/index.json", r#"{"format_version": 4294967297}"#)]);
+        match SoundFiles::load_overlay(&overlay) {
+            Err(DataError::Sound { message, .. }) => assert!(message.contains("u32"), "{message}"),
+            other => panic!("expected a sound error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn another_version_is_refused_before_its_shape() {
+        let overlay = overlay(&[
+            ("sound/index.json", r#"{"format_version": 1}"#),
+            ("sound/driver.json", r#"{"format_version": 9, "driver": 1}"#),
+        ]);
+        assert!(matches!(
+            SoundFiles::load_overlay(&overlay),
+            Err(DataError::FormatVersion { found: 9, .. })
+        ));
+        let overlay = overlay_without_version();
+        match SoundFiles::load_overlay(&overlay) {
+            Err(DataError::Sound { message, .. }) => assert!(message.contains("missing")),
+            other => panic!("expected a missing-version error, got {other:?}"),
+        }
+    }
+
+    fn overlay_without_version() -> PackOverlay {
+        overlay(&[
+            ("sound/index.json", r#"{"format_version": 1}"#),
+            ("sound/driver.json", r#"{"driver": 1}"#),
+        ])
+    }
+
+    /// A mod that adds sound files without an index is an error, even when
+    /// the base pack has no `sound/` directory.
+    #[test]
+    fn mod_sound_files_without_an_index_are_refused() {
+        assert_eq!(
+            SoundFiles::load_overlay(&overlay(&[])).ok(),
+            Some(SoundFiles::default())
+        );
+        let overlay = overlay(&[("sound/music.json", "{}")]);
+        match SoundFiles::load_overlay(&overlay) {
+            Err(DataError::Sound { message, .. }) => assert!(message.contains("index.json")),
+            other => panic!("expected a missing-index error, got {other:?}"),
+        }
+    }
+
+    /// The real pack's first music descriptor is the DAC track on FM6, and
+    /// the SFX channel bytes `$04`/`$05` land on FM4/FM5.
+    #[test]
+    fn the_real_pack_decodes_retail_channels() {
+        let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime-pack");
+        if !pack.join("manifest.json").is_file() {
+            eprintln!("runtime pack not present; skipping");
+            return;
+        }
+        let sound = SoundFiles::load(&pack).expect("sound/ loads");
+        for record in sound.music_records() {
+            let dac: Vec<_> = record.tracks.iter().filter(|track| track.dac).collect();
+            assert_eq!(dac.len(), 1, "{:#04x}", record.id);
+            assert_eq!((dac[0].kind, dac[0].channel), (SoundTrackKind::Fm, 5));
+        }
+        let fm_channels: std::collections::BTreeSet<u8> = sound
+            .sfx_records()
+            .flat_map(|record| &record.tracks)
+            .filter(|track| track.kind == SoundTrackKind::Fm)
+            .map(|track| track.channel)
+            .collect();
+        assert_eq!(fm_channels.into_iter().collect::<Vec<_>>(), vec![3, 4]);
     }
 }

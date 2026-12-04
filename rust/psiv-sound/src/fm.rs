@@ -7,12 +7,15 @@
 //! oracle trace will compare, while the oscillator itself is not a hand-wavy
 //! sine approximation.
 
+use std::sync::Once;
+
 #[repr(C)]
 struct PsivYm {
     _private: [u8; 0],
 }
 
 unsafe extern "C" {
+    fn psiv_ym_init_chip_type();
     fn psiv_ym_new(sample_rate: u32) -> *mut PsivYm;
     fn psiv_ym_free(ym: *mut PsivYm);
     fn psiv_ym_reset(ym: *mut PsivYm);
@@ -20,14 +23,24 @@ unsafe extern "C" {
     fn psiv_ym_render_sample(ym: *mut PsivYm, out: *mut i16);
 }
 
+/// Selects the core's YM2612 mode exactly once per process.
+///
+/// Nuked OPN2 keeps the chip type in a file-scope global that every chip
+/// reads while it clocks. Setting it from each constructor raced with a chip
+/// rendering on another thread (the Godot audio thread and a test or loader
+/// thread can both own a machine), a C11 data race even though every call
+/// stored the same value.
+static CHIP_TYPE: Once = Once::new();
+
 /// A YM2612 register surface backed by Nuked OPN2 in YM2612 mode.
 pub struct Ym2612 {
     chip: *mut PsivYm,
 }
 
 impl Ym2612 {
-    pub(crate) fn new(_sample_rate: u32) -> Self {
-        let chip = unsafe { psiv_ym_new(_sample_rate) };
+    pub(crate) fn new(sample_rate: u32) -> Self {
+        CHIP_TYPE.call_once(|| unsafe { psiv_ym_init_chip_type() });
+        let chip = unsafe { psiv_ym_new(sample_rate) };
         assert!(!chip.is_null(), "Nuked OPN2 allocation failed");
         Self { chip }
     }

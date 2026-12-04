@@ -1,10 +1,22 @@
 //! Extraction-neutral PSIV sound records and validation.
 
 pub(crate) const FM_CHANNELS: usize = 6;
+/// PSG channel slots: three tone channels; the noise channel shares tone 3's.
 pub(crate) const PSG_CHANNELS: usize = 3;
+/// The PSG noise channel, retail channel byte `$E0`.
+pub(crate) const PSG_NOISE_CHANNEL: u8 = 3;
 
-/// The physical track family. FM channel numbers are 0..5; PSG channel
-/// numbers are 0..2. A track may request no channel and use allocation.
+/// The slot a PSG channel holds. Noise (`$E0`) shares tone 3's (`$C0`): the
+/// driver's `BGMChnPtrs` sends both to the PSG3 music track, and noise mode 3
+/// runs at tone 3's rate.
+pub(crate) fn psg_slot(channel: u8) -> usize {
+    usize::from(channel.min(PSG_NOISE_CHANNEL - 1))
+}
+
+/// The physical track family. FM channel numbers are 0..5, in YM2612 order
+/// (FM1..FM6; the music DAC track is FM6, channel 5); PSG channel numbers
+/// are 0..2 for the tone channels and 3 for noise. A track may request no
+/// channel and use allocation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TrackKind {
     Fm,
@@ -50,33 +62,25 @@ impl FmVoice {
     }
 }
 
-/// A PSG envelope slice. `values` is retained as a convenient view for simple
-/// callers; `controls` is the byte-exact retail stream, including RESET/HOLD/
-/// JUMP/OFF controls.
+/// A PSG volume envelope: the byte-exact retail stream, steps below `$80`
+/// and the RESET/HOLD/JUMP/OFF controls `$80..$83`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PsgEnvelope {
-    pub values: Vec<i8>,
     pub controls: Vec<u8>,
 }
 
 impl PsgEnvelope {
+    /// An envelope of plain steps, with no control bytes.
     pub fn new(values: impl Into<Vec<i8>>) -> Self {
-        let values = values.into();
         Self {
-            controls: values.iter().map(|value| *value as u8).collect(),
-            values,
+            controls: values.into().into_iter().map(|value| value as u8).collect(),
         }
     }
 
     pub fn from_bytes(bytes: impl Into<Vec<u8>>) -> Self {
-        let controls = bytes.into();
-        let values = controls
-            .iter()
-            .copied()
-            .filter(|value| *value < 0x80)
-            .map(|value| value as i8)
-            .collect();
-        Self { values, controls }
+        Self {
+            controls: bytes.into(),
+        }
     }
 }
 
@@ -96,6 +100,8 @@ pub struct SoundTrack {
     pub initial_volume: i8,
     pub psg_envelope: Option<usize>,
     pub tick_multiplier: u8,
+    /// The music DAC track (`UpdateDACTrack`): notes drive the Z80 DAC
+    /// driver instead of an FM channel.
     pub dac: bool,
 }
 
@@ -209,7 +215,7 @@ impl SoundSequence {
             if let Some(channel) = track.channel {
                 let limit = match track.kind {
                     TrackKind::Fm => FM_CHANNELS,
-                    TrackKind::Psg => PSG_CHANNELS,
+                    TrackKind::Psg => usize::from(PSG_NOISE_CHANNEL) + 1,
                 };
                 if usize::from(channel) >= limit {
                     return Err(SequenceError::InvalidChannel {
@@ -259,19 +265,46 @@ impl SoundBank {
 /// becoming a silent stream divergence.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SequenceError {
-    InvalidVoiceLength { actual: usize },
-    InvalidChannel { kind: TrackKind, channel: u8 },
-    InvalidStartOffset { offset: usize },
+    InvalidVoiceLength {
+        actual: usize,
+    },
+    InvalidChannel {
+        kind: TrackKind,
+        channel: u8,
+    },
+    InvalidStartOffset {
+        offset: usize,
+    },
     ZeroTickMultiplier,
-    UnexpectedEnd { command: u8, cursor: usize },
-    InvalidJump { cursor: usize, target: isize },
+    UnexpectedEnd {
+        command: u8,
+        cursor: usize,
+    },
+    InvalidJump {
+        cursor: usize,
+        target: isize,
+    },
     CallStackOverflow,
     CallStackUnderflow,
-    UnsupportedMeta { value: u8 },
-    CommandBudgetExceeded { cursor: usize },
-    MissingVoice { index: usize },
-    MissingEnvelope { index: usize },
-    MissingSequence { id: u8 },
+    UnsupportedMeta {
+        value: u8,
+    },
+    CommandBudgetExceeded {
+        cursor: usize,
+    },
+    MissingVoice {
+        index: usize,
+    },
+    MissingEnvelope {
+        index: usize,
+    },
+    MissingSequence {
+        id: u8,
+    },
+    /// `FE` selected an operator offset outside `FM3_FreqVals`.
+    InvalidFm3Selector {
+        value: u8,
+    },
 }
 
 impl std::fmt::Display for SequenceError {

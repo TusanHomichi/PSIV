@@ -76,6 +76,10 @@ fn fixture_psg_trace_contains_latch_and_data_writes() {
     assert!(log.iter().all(|write| write.chip == Chip::Sn76489));
 }
 
+/// `F7 00 02 FF F8` loops back to the first note once: the displacement
+/// counts from its own second byte (`cfF6_GoTo`), so `-8` from byte 10 is
+/// byte 2. Counting from the byte after the operands, as this driver once
+/// did, lands on the first note's duration and re-sounds the second note.
 #[test]
 fn command_loop_and_goto_are_executed() {
     let sequence = SoundSequence::new(
@@ -85,14 +89,29 @@ fn command_loop_and_goto_are_executed() {
         Vec::new(),
         vec![SoundTrack::fm(
             0,
-            vec![0xef, 0, 0x81, 1, 0xf7, 0, 2, 0xff, 0xf9, 0xf2],
+            vec![0xef, 0, 0x81, 1, 0x8d, 1, 0xf7, 0, 2, 0xff, 0xf8, 0xf2],
         )],
     );
     let mut machine = SoundMachine::with_register_trace();
     machine.load(sequence);
     machine.start();
-    let _ = machine.tick();
+    for _ in 0..5 {
+        let _ = machine.tick();
+    }
     assert!(machine.last_error().is_none());
+    // 0x81 -> FMFreqs[1] = $284; 0x8D -> FMFreqs[1] in octave 1 = $A84.
+    assert_eq!(
+        fm_frequencies(&machine.take_register_log()),
+        vec![0x284, 0xa84, 0x284, 0xa84]
+    );
+}
+
+/// Each `$A4`/`$A0` pair in a log, as the 14-bit block+F-number written.
+pub(super) fn fm_frequencies(log: &[crate::RegisterWrite]) -> Vec<u16> {
+    log.windows(2)
+        .filter(|pair| pair[0].register & 0xfc == 0xa4 && pair[1].register & 0xfc == 0xa0)
+        .map(|pair| (u16::from(pair[0].value) << 8) | u16::from(pair[1].value))
+        .collect()
 }
 
 #[test]

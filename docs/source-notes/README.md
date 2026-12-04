@@ -584,6 +584,28 @@ agility and dexterity, and enemy paralysis clearing each turn.
   Juza now preserves all eight table phases and their 56 explicit DMA frames;
   this does not establish CPU refresh parity or the grave's event-return timing.
 
+- **Sound driver: four guarded or approximated paths.** `psiv-sound` follows
+  the SMPS driver (`reference/ps4disasm/sound/ps4.sound_driver.asm`) and the
+  Z80 DAC driver (`ps4.dac_driver.asm`) except here. Retail sound data never
+  uses `E9` or `FE`; `E3 FF` selects the volume-controlled DAC loop.
+  - `cfE9_SetLFO` (`ps4.sound_driver.asm:1585`) writes `$22` and the
+    AMS/FMS bits of `$B4`, but not the AM-enable bit on each operator's
+    `$60` register: retail reads those four bytes through a pointer it does
+    not set up for this (`movea.l $20(a6), a1` / `adda.w #9, a0`), so their
+    values are not defined. A PSG track's `E9` writes nothing; retail would
+    send its channel byte through `WriteFMMain_Z`.
+  - `cfFE_SpcFM3Mode` (`:1946-1962`) indexes `FM3_FreqVals` (`:1964`) with
+    any byte; a selector above 3 reads the code after the table. The port
+    stops the track with `SequenceError::InvalidFm3Selector` instead.
+  - FM frequencies are written as 14 bits (block and F-number). Retail's
+    detune and modulation add (`DoModulationEnv`, `:335`) can carry into
+    `$A4` bits 6-7, which the YM2612 ignores, so the chip sees the same
+    value; the register trace shows the masked one.
+  - The volume-controlled DAC loop (`zDAC_VolCtrl`, `ps4.dac_driver.asm:304`)
+    has no `zDoSampleDelay` (`:68`) wait: its rate is its own instruction
+    count, which is not measured. The port plays it at the `$1F02` pitch's
+    `zPitchJumpTbl` rate, as it does the raw loop.
+
 ## Public reverse-engineering references used
 
 - `squidfeatures/ps4disasm` (`ps4.asm`, `ps4.constants.asm`), including the documented record layouts and stable symbolic IDs.

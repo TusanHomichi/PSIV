@@ -2,16 +2,20 @@
 
 use crate::{DacSample, SAMPLE_RATE, SoundBank, SoundMachine, SoundSequence, SoundTrack};
 
-/// A music record whose only track turns DAC looping on (`$E4 01`) and starts
-/// sample `$81` (`$EE 81`): the DAC then writes YM `$2A` at its pitch rate
-/// for as long as the machine renders, the densest trace the driver makes.
+/// A music record whose only track enables the DAC (`$E3 01`), turns
+/// looping on (`$E4 01`) and starts sample `$81` (`$EE 81`): the DAC then
+/// writes YM `$2A` at its pitch rate for as long as the machine renders, the
+/// densest trace the driver makes.
 fn looping_dac_bank() -> SoundBank {
     let music = SoundSequence::new(
         0x81,
         1,
         vec![crate::FmVoice::fixture()],
         Vec::new(),
-        vec![SoundTrack::fm(0, vec![0xe4, 0x01, 0xee, 0x81, 0xf2])],
+        vec![SoundTrack::fm(
+            0,
+            vec![0xe3, 0x01, 0xe4, 0x01, 0xee, 0x81, 0xf2],
+        )],
     );
     // A battle SFX over it: an FM hit that also retriggers the DAC.
     let sfx = SoundSequence::new(

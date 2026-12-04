@@ -119,15 +119,21 @@ impl SoundMachine {
     /// Renders native-rate stereo frames.  The driver tick is scheduled from
     /// the exact sample clock so Godot does not become the sequencer clock.
     pub fn render_frames(&mut self, count: usize) -> Vec<StereoFrame> {
-        let mut frames = Vec::with_capacity(count);
-        for _ in 0..count {
+        let mut frames = vec![StereoFrame::default(); count];
+        self.render_into(&mut frames);
+        frames
+    }
+
+    /// Renders native-rate stereo frames into a caller-owned buffer, one per
+    /// slot, so a caller that reuses its buffer allocates nothing.
+    pub fn render_into(&mut self, out: &mut [StereoFrame]) {
+        for frame in out {
             if self.driver.samples_until_tick == 0 {
                 self.driver.tick(&mut self.ym, &mut self.psg, &mut self.log);
             }
-            frames.push(self.render_one());
+            *frame = self.render_one();
             self.driver.samples_until_tick = self.driver.samples_until_tick.saturating_sub(1);
         }
-        frames
     }
 
     /// Returns and clears the write trace since the previous call.
