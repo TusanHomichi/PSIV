@@ -83,7 +83,7 @@ from dataclasses import dataclass
 from typing import Any, Sequence
 
 from . import png
-from .gfx import decode_palette, palette_rgb
+from .gfx import decode_palette
 from .chunk_draw import (
     CHUNK_PIXELS_X,
     CHUNK_PIXELS_Y,
@@ -538,70 +538,6 @@ def compose_overworld_chunk(decoded, fg_id: int, bg_id: int) -> tuple[bytearray,
     return base, over, bg_count + fg_count
 
 
-def resolve_overworld_patches(decoded, overworld) -> tuple[list[dict[str, Any]], list[tuple[int, int]]]:
-    """Resolve paged-loader hooks separately from MapDataManager effects.
-
-    Retail replays these hooks when pages stream. The current native map is a
-    full baked layout, so this emits the same flag-selected result at map
-    construction/refresh. No mid-map flag change is implied by this record.
-    Distinct flags must not touch one chunk: otherwise a single precomposed
-    tile would conceal an unmodelled combination of active hooks.
-    """
-    if overworld is None:
-        return [], []
-    width, height = decoded.bg.width_chunks, decoded.bg.height_chunks
-    if (decoded.fg.width_chunks, decoded.fg.height_chunks) != (width, height):
-        raise MapPatchError("overworld planes have different dimensions")
-    collision_plane = decoded.spec.collision_plane_name
-    if collision_plane not in ("fg", "bg"):
-        raise MapPatchError(f"unknown overworld collision plane {collision_plane!r}")
-    by_flag: dict[int, dict[tuple[int, int], dict[str, int]]] = {}
-    owner: dict[tuple[int, int], int] = {}
-    for patch in overworld.patches:
-        flag = patch.event_flag
-        if not 0 <= flag < 512:
-            raise MapPatchError(f"overworld event flag {flag} is outside the event bank")
-        chunks = by_flag.setdefault(flag, {})
-        for write in patch.writes:
-            if write.plane not in ("fg", "bg"):
-                raise MapPatchError(f"unknown overworld write plane {write.plane!r}")
-            if not write.chunk_ids:
-                raise MapPatchError("overworld hook contains an empty chunk write")
-            for step, chunk_id in enumerate(write.chunk_ids):
-                x, y = write.chunk_x + step, write.chunk_y
-                if not (0 <= x < width and 0 <= y < height):
-                    raise MapPatchError(f"overworld patch chunk ({x},{y}) is outside {width}x{height}")
-                if not 0 <= chunk_id < len(decoded.chunks.words):
-                    raise MapPatchError(f"overworld patch chunk {chunk_id:#04x} is not loaded")
-                previous = owner.setdefault((x, y), flag)
-                if previous != flag:
-                    raise MapPatchError(
-                        f"overworld chunk ({x},{y}) has overlapping flags {previous:#x}/{flag:#x}"
-                    )
-                pair = chunks.setdefault((x, y), {
-                    "fg": decoded.fg.chunk_at(x, y),
-                    "bg": decoded.bg.chunk_at(x, y),
-                })
-                pair[write.plane] = chunk_id
-    groups: list[dict[str, Any]] = []
-    pairs: set[tuple[int, int]] = set()
-    for flag, chunks in by_flag.items():
-        tiles = []
-        for (x, y), pair in sorted(chunks.items()):
-            fg_id, bg_id = pair["fg"], pair["bg"]
-            collision_id = pair[collision_plane]
-            cells = [value for _, _, value in chunk_collision_cells(decoded.chunks[collision_id])]
-            tiles.append({
-                "chunk_x": x, "chunk_y": y,
-                "fg_chunk_id": fg_id, "bg_chunk_id": bg_id,
-                "collision_chunk_id": collision_id,
-                "collision": cells,
-            })
-            pairs.add((fg_id, bg_id))
-        groups.append({"event_flag": flag, "tiles": tiles})
-    return groups, sorted(pairs)
-
-
 def _atlas(tiles: Sequence[bytearray], palette: Sequence[RGB], transparent) -> bytes:
     width = ATLAS_TILE_PIXELS * len(tiles)
     pixels = bytearray(width * ATLAS_TILE_PIXELS)
@@ -789,19 +725,6 @@ def index_writes(effects: Sequence[dict[str, Any]], entries: Sequence[dict[str, 
                     write["patch_tile"] = by_pair[(write["fg_chunk_id"], write["bg_chunk_id"])]
 
 
-def index_overworld_patches(
-    patches: Sequence[dict[str, Any]], entries: Sequence[dict[str, Any]]
-) -> None:
-    """Bind composed page-hook tiles without pretending they are raw chunks."""
-    by_pair = {
-        (entry["fg_chunk_id"], entry["bg_chunk_id"]): entry["index"]
-        for entry in entries if entry["chunk_id"] is None
-    }
-    for patch in patches:
-        for tile in patch["tiles"]:
-            tile["patch_tile"] = by_pair[(tile["fg_chunk_id"], tile["bg_chunk_id"])]
-
-
 def collision_summary(cells: Sequence[dict[str, Any]]) -> dict[str, int]:
     """How many of each collision type a set of resolved cells carries."""
     counts: dict[str, int] = {}
@@ -883,101 +806,3 @@ def palette_copy_colors(rom: bytes, effect: dict[str, Any]) -> list[dict[str, An
     return decode_palette(rom[source:source + CRAM_LINE_BYTES])
 
 
-def resolve_palette_effects(
-    rom: bytes,
-    record: dict[str, Any],
-    decoded,
-    effects: list[dict[str, Any]],
-    npcs: Sequence[Any],
-    routines: Sequence[Any],
-    extents: dict[int, int],
-    registry: Any,
-    census: Any,
-    map_palette: Sequence[RGB],
-    dispatch: int,
-) -> dict[str, int]:
-    """Attach each palette copy to the sprite sheets it repaints.
-
-    The effect is hung on the *path*, not on a write: two of the three copies
-    sit on paths whose only writes are `object_despawn`, so anything keyed to a
-    `layout_write` would drop them.
-
-    An affected NPC is re-resolved under the post-copy palette and the result
-    registered in the same sheet registry, which keys on content -- palette
-    included -- so an alternate is a real sheet with the same pixels and
-    different colours, deduplicated against every other map exactly like a base
-    sheet. The path then names `from` and `to` per NPC and the runtime picks by
-    the gate already on that path.
-    """
-    from .map_effects import routine_address
-    from .sprites import object_sprite, stage_map_art, tile_source_from_patterns
-
-    counts = {"palette_copies": 0, "alternate_sheets": 0, "repainted_npcs": 0}
-    by_id = {routine.object_id: routine for routine in routines}
-    art = None
-    for effect in effects:
-        for path in effect.get("paths", ()):
-            if PALETTE_COPY_INSTRUCTION not in path.get("deferred", ()):
-                continue
-            resolved = decode_palette_copy(
-                rom, routine_address(rom, dispatch, effect["entry"])
-            )
-            if resolved is None:
-                continue
-            counts["palette_copies"] += 1
-            colors = palette_copy_colors(rom, resolved)
-            line = resolved["cram_line"]
-            # The map's 48-colour blob with the copied line substituted; only
-            # lines 0, 1 and 3 are in it, in that order.
-            position = MAP_PALETTE_LINE_ORDER.index(line)
-            after = list(map_palette)
-            after[position * CRAM_LINE_COLORS:(position + 1) * CRAM_LINE_COLORS] = (
-                palette_rgb(colors)
-            )
-
-            repainted = []
-            for entry, meta in zip(record["objects"]["entries"], npcs):
-                routine = by_id.get(entry["object_id"])
-                if routine is None or routine.palette_line != line or meta.sprite is None:
-                    continue
-                if art is None:
-                    art = stage_map_art(
-                        rom, record, tile_source_from_patterns(decoded.patterns)
-                    )
-                alternate = object_sprite(
-                    rom, routine, extents, art, after,
-                    facing=entry["facing_dir"], art_tile=entry["art_tile"], census=census,
-                )
-                if alternate.sheet is None:
-                    continue
-                sheet_id = registry.register(
-                    alternate.sheet, entry["symbol"] or "FieldObj", placed=False
-                )
-                if sheet_id == meta.sprite["sheet"]:
-                    continue
-                repainted.append({
-                    "npc_index": entry["index"],
-                    "symbol": entry["symbol"],
-                    "from": meta.sprite["sheet"],
-                    "to": sheet_id,
-                })
-            counts["repainted_npcs"] += len(repainted)
-            counts["alternate_sheets"] += len({r["to"] for r in repainted})
-            path["deferred_effects"] = [{
-                **resolved,
-                "colors": [list(color) for color in palette_rgb(colors)],
-                "words_hex": [color["raw"] for color in colors],
-                # A chunk word carries one palette bit, so map tiles reach CRAM
-                # lines 0 and 1 only. A write to any other line cannot change
-                # the baked render, and re-rendering under it is byte-identical.
-                "affects": {
-                    "map_pixels": 0,
-                    "map_render_identical": True,
-                    "reason": (
-                        "chunk tiles reach CRAM lines 0 and 1 only; bit 14 is "
-                        "the collision flag and never reaches the VDP"
-                    ),
-                    "npc_sheets": repainted,
-                },
-            }]
-    return counts

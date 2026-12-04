@@ -37,7 +37,7 @@ import subprocess
 import sys
 import tempfile
 import zlib
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Optional
 
 # `python3 tools/pack_diff.py` puts `tools/` on sys.path, not the repository.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -528,9 +528,6 @@ def main(argv: Optional[list[str]] = None) -> int:
         args = parser.parse_args(argv)
     except SystemExit as exc:
         return exc.code if isinstance(exc.code, int) else 2
-
-    if args.self_test:
-        return run_self_test()
 
     if not args.pack_a or not args.pack_b:
         sys.stderr.write("Error: Both <pack_a> and <pack_b> directory arguments are required.\n\n")

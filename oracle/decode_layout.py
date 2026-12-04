@@ -15,7 +15,7 @@ import argparse
 import json
 from collections import Counter
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from psiv_tools.text import WINDOW_CHARSET
 from oracle.scroll_state import (
@@ -261,16 +261,6 @@ def _find_rectangles(words: list[list[int]]) -> list[dict[str, Any]]:
                     })
     rectangles.sort(key=lambda rect: (rect["y_cell"], rect["x_cell"]))
     return rectangles
-
-
-def _interior_cells(rect: dict[str, Any]) -> Iterable[tuple[int, int]]:
-    x = rect["x_cell"] + 1
-    y = rect["y_cell"] + 1
-    width = rect["width_cells"] - 2
-    height = rect["height_cells"] - 2
-    for yy in range(y, y + height):
-        for xx in range(x, x + width):
-            yield xx, yy
 
 
 def _find_text_runs(words: list[list[int]], rectangles: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -562,7 +552,6 @@ def _title_rect_summary(
     palette_lines = sorted({(word >> 13) & 0x03 for word in nonzero})
     expected_count = spec["columns"] * spec["rows"]
     expected_low, expected_high = spec["pattern_range"]
-    observed = sorted(patterns)
     # The Sega and title mappings overlap at VRAM $010.  The phase is the
     # disambiguator for that one deliberate reuse; the state still reports
     # the raw observed count and range so this never becomes screenshot lore.

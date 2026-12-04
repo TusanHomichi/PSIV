@@ -51,6 +51,7 @@ from pathlib import Path
 from typing import Any, Iterable, Sequence
 
 from . import png
+from .decode_cache import scoped
 from .extract_stamp import begin_png_export, write_png_stamp
 from .nemesis import TILE_SIZE, decompress, read_header
 
@@ -675,6 +676,7 @@ def _safe_name(label: str) -> str:
     return "".join(c if c.isalnum() or c in "-_" else "_" for c in label)
 
 
+@scoped  # shared blobs (an enemy's art, a panel's tiles) decode once per export
 def export_art_pngs(data: bytes, out_dir: str | Path, columns: int = 16) -> list[dict[str, Any]]:
     """Write one PNG per located art blob. Returns what was written.
 

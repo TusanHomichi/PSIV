@@ -18,24 +18,20 @@ sprite slot.
 from __future__ import annotations
 
 import hashlib
-import json
 from dataclasses import dataclass
 from typing import Any, Sequence
 
-from . import planes, png
+from . import planes
 from .battle_art import (
     BLANK_PATTERN,
     ENEMY_COUNT,
     ENEMY_CRAM_LINES,
-    ENEMY_PALETTE_TABLE,
     BattleArtError,
     build_tile_bank,
     enemy_art_bounds,
-    enemy_cram_line,
     enemy_mapping,
     enemy_records,
 )
-from .gfx import decode_palette, palette_rgb
 
 
 ENEMY_SPRITE_MAPPING_TABLE: dict[str, Any] = {
@@ -545,39 +541,3 @@ def extract_enemy_overlays(data: bytes) -> dict[str, Any]:
     """Return strict, metadata-only overlay extraction for all enemies."""
     provenance, decoded = decode_enemy_overlay_records(data)
     return overlay_payload(provenance, decoded)
-
-
-def _line_palette(data: bytes, enemy_id: int) -> list[tuple[int, int, int]]:
-    words = enemy_cram_line(data, enemy_id, 1)
-    colors = palette_rgb(decode_palette(b"".join(word.to_bytes(2, "big") for word in words)))
-    # Pack consumers replace these with the battle backdrop/line-specific UI
-    # values.  Keeping the same indexed convention as enemy_body_png makes
-    # piece frames directly interchangeable with body PNGs.
-    colors[0] = (0, 0, 0)
-    colors[15] = (0, 0, 0)
-    return colors
-
-
-def render_overlay_piece_frame(
-    data: bytes, enemy: DecodedEnemyOverlay, piece: OverlayPiece, source_pattern: int
-) -> bytes:
-    """Render one descriptor state as a full body-sized replacement frame."""
-    if not piece.enabled:
-        raise BattleArtError(f"enemy 0x{enemy.enemy_id:02X} piece {piece.index} is disabled")
-    if source_pattern + piece.tile_count > len(enemy.art2_tiles):
-        raise BattleArtError(
-            f"enemy 0x{enemy.enemy_id:02X} piece {piece.index}: source frame "
-            f"{source_pattern}+{piece.tile_count} is outside Art #2"
-        )
-    tiles = list(enemy.tiles)
-    for index in range(piece.tile_count):
-        tiles[piece.destination_tile + index] = enemy.art2_tiles[source_pattern + index]
-    cells = planes.decode_cells(enemy.words)
-    width, height, pixels = planes.compose(cells, enemy.columns, tiles)
-    return png.encode_indexed(
-        width,
-        height,
-        pixels,
-        _line_palette(data, enemy.enemy_id),
-        (0,),
-    )

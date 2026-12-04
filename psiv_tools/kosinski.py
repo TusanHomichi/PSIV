@@ -72,14 +72,25 @@ class _BitReader:
 
 
 def _copy_match(out: bytearray, displacement: int, count: int) -> None:
-    """KosDecomp_MatchLoop: byte-by-byte, so overlapping runs self-extend."""
+    """KosDecomp_MatchLoop: byte-by-byte, so overlapping runs self-extend.
+
+    Copied in slices with the same result: a match that ends before the
+    output's end is one slice, and an overlapping one repeats the `-displacement`
+    bytes it starts from, which is what the byte loop writes."""
     start = len(out) + displacement
     if start < 0:
         raise KosinskiError(
             f"Match displacement {displacement} points before start of output"
         )
-    for i in range(count):
-        out.append(out[start + i])
+    if count <= 0:
+        return
+    distance = -displacement
+    if distance >= count:
+        out += out[start:start + count]
+        return
+    pattern = out[start:]
+    repeats, rest = divmod(count, distance)
+    out += pattern * repeats + pattern[:rest]
 
 
 @memoized()
