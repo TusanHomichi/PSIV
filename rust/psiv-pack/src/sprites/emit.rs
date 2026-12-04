@@ -17,7 +17,7 @@ use serde_json::{Map, Value, json};
 use super::compose::{Sheet, SpriteCensus};
 use super::field::{
     ObjectSprite, PAL_INIT_LINE_3_CRAM_LINE, PARTY_ART_BYTES, PARTY_ART_TILES, StagedArt,
-    VehicleSprite, chest_sprite, object_sprite, party_sprites, stage_map_art,
+    VehicleSprite, chest_sprite, object_sprite, party_sprites, sprite_palette, stage_map_art,
     tile_source_from_patterns, vehicle_sprites,
 };
 use super::objects::{
@@ -44,8 +44,9 @@ const FORMAT_VERSION: u32 = 2;
 const SPRITE_TRANSPARENT_INDEX: u8 = 0;
 const SHEET_ID_LENGTH: usize = 8;
 
-/// `sheet_png`: frames left to right, the object's CRAM line baked in.
-pub(crate) fn sheet_png(sheet: &Sheet) -> Result<Vec<u8>, PackError> {
+/// `sheet_png`: frames left to right, the object's CRAM line baked in, and
+/// the image's digest.
+pub(crate) fn sheet_png(sheet: &Sheet) -> Result<(Vec<u8>, String), PackError> {
     let (width, height, pixels) = sheet.strip();
     if sheet.palette.len() != 16 {
         return Err(PackError(format!(
@@ -53,7 +54,7 @@ pub(crate) fn sheet_png(sheet: &Sheet) -> Result<Vec<u8>, PackError> {
             sheet.palette.len()
         )));
     }
-    Ok(png::encode_indexed(
+    Ok(png::encode_indexed_with_sha256(
         width as u32,
         height as u32,
         &pixels,
@@ -62,16 +63,31 @@ pub(crate) fn sheet_png(sheet: &Sheet) -> Result<Vec<u8>, PackError> {
     )?)
 }
 
+/// `sheet_png` for a sheet drawn with the pixels of the one `base` holds:
+/// only the palette changes, so the image data is `base`'s.
+fn recoloured_sheet_png(sheet: &Sheet, base: &[u8]) -> Result<(Vec<u8>, String), PackError> {
+    let (width, height, pixels) = sheet.strip();
+    let image = png::recolor_indexed(base, &sheet.palette)?;
+    let image_sha256 = png::indexed_sha256(
+        width as u32,
+        height as u32,
+        &pixels,
+        &sheet.palette,
+        &[SPRITE_TRANSPARENT_INDEX],
+    )?;
+    Ok((image, image_sha256))
+}
+
 /// `sheet_json`: the geometry, timing and palette a renderer needs. `research`
 /// comes in holding what the caller adds.
 fn sheet_record(
     sheet: &Sheet,
     id: String,
     path: String,
-    image: &[u8],
+    image_sha256: String,
     mut research: Map<String, Value>,
 ) -> Result<SheetRecord, PackError> {
-    research.insert("png_sha256".into(), png::image_sha256(image)?.into());
+    research.insert("png_sha256".into(), image_sha256.into());
     let palette = Some(SheetPalette {
         cram_line: Some(sheet.palette_line),
         source: Some(
@@ -208,12 +224,18 @@ impl SheetRegistry {
     pub(super) fn emit(&self, root: &Path) -> Result<Vec<SheetRecord>, PackError> {
         let mut entries = Vec::with_capacity(self.sheets.len());
         for (name, sheet) in &self.sheets {
-            let image = sheet_png(sheet)?;
+            let (image, image_sha256) = sheet_png(sheet)?;
             let path = format!("{NPC_DIRECTORY}/{name}.png");
             crate::write_file(root, &path, &image)?;
             let mut research = Map::new();
             research.insert("placements".into(), self.users[name].into());
-            entries.push(sheet_record(sheet, name.clone(), path, &image, research)?);
+            entries.push(sheet_record(
+                sheet,
+                name.clone(),
+                path,
+                image_sha256,
+                research,
+            )?);
         }
         Ok(entries)
     }
@@ -366,7 +388,7 @@ fn emit_party(
 ) -> Result<Vec<SheetRecord>, PackError> {
     let mut entries = Vec::new();
     for sprite in party_sprites(rom, routines)? {
-        let image = sheet_png(&sprite.sheet)?;
+        let (image, image_sha256) = sheet_png(&sprite.sheet)?;
         let path = format!("{PARTY_DIRECTORY}/{}.png", safe(sprite.symbol));
         crate::write_file(root, &path, &image)?;
         let research = json!({
@@ -389,21 +411,41 @@ fn emit_party(
             &sprite.sheet,
             sprite.symbol.to_owned(),
             path,
-            &image,
+            image_sha256,
             research,
         )?);
     }
     Ok(entries)
 }
 
+/// The vehicle sheets written under `suffix`, and their PNGs. Under
+/// `recolour`, each is the sheet whose PNG is at the same place in the list,
+/// drawn with another CRAM line 3.
 fn emit_vehicles(
     root: &Path,
     vehicles: &[VehicleSprite],
     suffix: &str,
-) -> Result<Vec<SheetRecord>, PackError> {
+    recolour: Option<(&[[u8; 3]], &[Vec<u8>])>,
+) -> Result<(Vec<SheetRecord>, Vec<Vec<u8>>), PackError> {
     let mut entries = Vec::with_capacity(vehicles.len());
-    for sprite in vehicles {
-        let image = sheet_png(&sprite.sheet)?;
+    let mut images = Vec::with_capacity(vehicles.len());
+    for (number, sprite) in vehicles.iter().enumerate() {
+        let recoloured;
+        let (sheet, (image, image_sha256)) = match recolour {
+            None => (&sprite.sheet, sheet_png(&sprite.sheet)?),
+            Some((palette, bases)) => {
+                let base = bases.get(number).ok_or_else(|| {
+                    PackError(format!(
+                        "vehicle sheet {number} has no base PNG to recolour"
+                    ))
+                })?;
+                recoloured = Sheet {
+                    palette: palette.to_vec(),
+                    ..sprite.sheet.clone()
+                };
+                (&recoloured, recoloured_sheet_png(&recoloured, base)?)
+            }
+        };
         let label = format!("{}{suffix}", sprite.symbol);
         let path = format!("{VEHICLE_DIRECTORY}/{}.png", safe(&label));
         crate::write_file(root, &path, &image)?;
@@ -423,9 +465,10 @@ fn emit_vehicles(
         let Value::Object(research) = research else {
             unreachable!("json! of an object");
         };
-        entries.push(sheet_record(&sprite.sheet, label, path, &image, research)?);
+        entries.push(sheet_record(sheet, label, path, image_sha256, research)?);
+        images.push(image);
     }
-    Ok(entries)
+    Ok((entries, images))
 }
 
 /// `emit_vehicle_index`: the base sheets and every distinct selected-map palette.
@@ -436,19 +479,24 @@ fn vehicle_file(
     base_palette: &[[u8; 3]],
     variants: &[(Vec<[u8; 3]>, Vec<u16>)],
 ) -> Result<SheetFile, PackError> {
-    let entries = emit_vehicles(root, &vehicle_sprites(rom, decodes, base_palette)?, "")?;
+    let base = vehicle_sprites(rom, decodes, base_palette)?;
+    let (entries, images) = emit_vehicles(root, &base, "", None)?;
     let base_key = &base_palette[32..48];
     let mut palette_variants = Vec::with_capacity(variants.len());
     for (number, (key, map_ids)) in variants.iter().enumerate() {
         let (sheets, sheet_ids): (Vec<SheetRecord>, Vec<String>) = if key == base_key {
             (Vec::new(), entries.iter().map(|e| e.id.clone()).collect())
         } else {
+            // The same art and mappings under another map palette: the
+            // sheets' pixels are the base ones.
             let mut palette = vec![[0u8; 3]; 32];
             palette.extend_from_slice(key);
-            let sheets = emit_vehicles(
+            let line = sprite_palette(rom, &palette, 3)?;
+            let (sheets, _) = emit_vehicles(
                 root,
-                &vehicle_sprites(rom, decodes, &palette)?,
+                &base,
                 &format!("_pal{number:02}"),
+                Some((&line, &images)),
             )?;
             let ids = sheets.iter().map(|e| e.id.clone()).collect();
             (sheets, ids)

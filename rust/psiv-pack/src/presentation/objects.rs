@@ -425,7 +425,8 @@ fn preview(
         )?,
         None => pal_init_line_3(rom)?,
     };
-    let image = png::encode_indexed(width as u32, height as u32, &pixels, &palette, &[0])?;
+    let (image, image_sha256) =
+        png::encode_indexed_with_sha256(width as u32, height as u32, &pixels, &palette, &[0])?;
     crate::write_file(root, path, &image)?;
     let symbols: Vec<&str> = spec
         .object_ids
@@ -434,7 +435,7 @@ fn preview(
         .collect();
     Ok(Json::object()
         .with("png", path)
-        .with("png_sha256", png::image_sha256(&image)?)
+        .with("png_sha256", image_sha256)
         .with("size_pixels", vec![width, height])
         .with("tile_count", tiles.len())
         .with("preview_palette_line", PREVIEW_PALETTE_LINE)
@@ -543,7 +544,7 @@ fn partial_sheet(
 }
 
 /// `sheet_json`, in its own key order.
-fn sheet_json(sheet: &Sheet, path: &str, image: &[u8]) -> Result<Json, PackError> {
+fn sheet_json(sheet: &Sheet, path: &str, image_sha256: &str) -> Result<Json, PackError> {
     let source = if sheet.palette_line == PAL_INIT_LINE_3_CRAM_LINE {
         "Pal_Init_Line_3"
     } else {
@@ -582,7 +583,7 @@ fn sheet_json(sheet: &Sheet, path: &str, image: &[u8]) -> Result<Json, PackError
     );
     Ok(Json::object()
         .with("png", path)
-        .with("png_sha256", png::image_sha256(image)?)
+        .with("png_sha256", image_sha256)
         .with("frame_width", sheet.bounds.width())
         .with("frame_height", sheet.bounds.height())
         .with("frame_count", sheet.frames.len())
@@ -720,7 +721,7 @@ pub fn temporary_objects(rom: &[u8], root: &Path, inputs: &Inputs) -> Result<Vec
                 rendered.reason.unwrap_or_default()
             )));
         };
-        let image = sheet_png(&sheet)?;
+        let (image, image_sha256) = sheet_png(&sheet)?;
         let path = format!(
             "presentation/temporary_objects/temporary_{:04x}_{:03x}.png",
             spec.object_id, spec.art_tile
@@ -732,7 +733,7 @@ pub fn temporary_objects(rom: &[u8], root: &Path, inputs: &Inputs) -> Result<Vec
             .with("source_consumed", consumed)
             .with("render_status", status)
             .with("missing_patterns", missing);
-        crate::json::overlay(&mut record, &sheet_json(&sheet, &path, &image)?);
+        crate::json::overlay(&mut record, &sheet_json(&sheet, &path, &image_sha256)?);
         let rune_line = spec.scene == "Event_RuneFlaeli" && sheet.palette_line == 3;
         if let Some(source) = palette_source.filter(|_| rune_line || spec.object_id == IGGLANOVA)
             && let Json::Object(pairs) = &mut record
@@ -756,7 +757,7 @@ pub fn portrait(rom: &[u8], root: &Path) -> Result<Json, PackError> {
         )));
     }
     let (width, height, pixels) = gfx::compose_sheet(&tiles, 6)?;
-    let image = png::encode_indexed(
+    let (image, image_sha256) = png::encode_indexed_with_sha256(
         width as u32,
         height as u32,
         &pixels,
@@ -768,7 +769,7 @@ pub fn portrait(rom: &[u8], root: &Path) -> Result<Json, PackError> {
     Ok(Json::object()
         .with("id", "shopkeeper_2")
         .with("png", path)
-        .with("png_sha256", png::image_sha256(&image)?)
+        .with("png_sha256", image_sha256)
         .with("size_pixels", vec![width, height])
         .with("art", hex6(SHOPKEEPER_PORTRAIT_ART))
         .with("art_consumed", consumed)

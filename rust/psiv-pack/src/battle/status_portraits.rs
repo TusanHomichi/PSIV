@@ -79,12 +79,18 @@ pub fn write(rom: &[u8], root: &Path) -> Result<Vec<Json>, PackError> {
             }
             let pixels = compose(&words, &gfx::decode_tiles(&raw)?)?;
             let (width, height) = (COLUMNS * 8, CELLS / COLUMNS * 8);
-            let image = png::encode_indexed(width as u32, height as u32, &pixels, &palette, &[0])?;
+            let (image, image_sha256) = png::encode_indexed_with_sha256(
+                width as u32,
+                height as u32,
+                &pixels,
+                &palette,
+                &[0],
+            )?;
             let relative = format!("battle/status_portraits/{character:02x}.png");
             crate::write_file(root, &relative, &image)?;
             Ok(Json::object()
                 .with("png", relative)
-                .with("png_sha256", png::image_sha256(&image)?)
+                .with("png_sha256", image_sha256)
                 .with("art", format!("0x{art:06X}"))
                 .with("mapping", format!("0x{mapping:06X}"))
                 .with("source_consumed", consumed)

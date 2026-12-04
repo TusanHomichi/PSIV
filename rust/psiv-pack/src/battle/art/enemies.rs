@@ -275,7 +275,7 @@ pub fn write(rom: &[u8], root: &Path) -> Result<Json, PackError> {
         }
         let (width, height, pixels) = compose(&words, columns, &tiles, 0)?;
         seen.extend(pixels.iter().copied());
-        let image = png::encode_indexed(
+        let (image, image_sha256) = png::encode_indexed_with_sha256(
             width as u32,
             height as u32,
             &pixels,
@@ -304,7 +304,7 @@ pub fn write(rom: &[u8], root: &Path) -> Result<Json, PackError> {
                 .with("id", record.id)
                 .with("symbol", record.symbol)
                 .with("png", path.as_str())
-                .with("png_sha256", png::image_sha256(&image)?)
+                .with("png_sha256", image_sha256)
                 .with("record_offset", hex6(record.offset))
                 .with("half_width_cells", record.half_width)
                 .with("width_cells", columns)

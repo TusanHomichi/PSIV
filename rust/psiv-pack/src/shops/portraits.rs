@@ -55,11 +55,17 @@ pub fn write(rom: &[u8], root: &Path) -> Result<Vec<Portrait>, PackError> {
                 )));
             }
             let (width, height, pixels) = gfx::compose_sheet(&tiles, COLUMNS)?;
-            let image = png::encode_indexed(width as u32, height as u32, &pixels, &palette, &[0])?;
+            let (image, image_sha256) = png::encode_indexed_with_sha256(
+                width as u32,
+                height as u32,
+                &pixels,
+                &palette,
+                &[0],
+            )?;
             let relative = format!("shops/portraits/{address:06x}.png");
             crate::write_file(root, &relative, &image)?;
             let research = Json::object()
-                .with("png_sha256", png::image_sha256(&image)?)
+                .with("png_sha256", image_sha256)
                 .with("source_consumed", consumed)
                 .with("mapping", format!("0x{MAPPING:06X}"))
                 .with("size_pixels", vec![width, height])

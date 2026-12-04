@@ -268,7 +268,7 @@ fn pose_png(
     pose: &Pose,
     patterns: usize,
     palette: &[[u8; 3]],
-) -> Result<Vec<u8>, PackError> {
+) -> Result<(Vec<u8>, String), PackError> {
     let raw = rom.get(pose.art..pose.art + patterns * 32).ok_or_else(|| {
         PackError(format!(
             "character art 0x{:06X} at 0x{:06X} (+{}) runs past the end of the ROM",
@@ -287,7 +287,7 @@ fn pose_png(
         ));
     }
     let (width, height, pixels) = compose(&words, COLUMNS, &tiles, 0)?;
-    Ok(png::encode_indexed(
+    Ok(png::encode_indexed_with_sha256(
         width as u32,
         height as u32,
         &pixels,
@@ -309,7 +309,7 @@ pub fn write(rom: &[u8], root: &Path) -> Result<Json, PackError> {
         let labels = POSE_LABELS[record.index];
         let mut poses = Vec::new();
         for (number, pose) in record.poses.iter().enumerate() {
-            let image = pose_png(rom, pose, extents[&pose.art], &palette)?;
+            let (image, image_sha256) = pose_png(rom, pose, extents[&pose.art], &palette)?;
             let path = format!("{PNG_DIRECTORY}/{}_pose{number}.png", safe(symbol));
             crate::write_file(root, &path, &image)?;
             total_poses += 1;
@@ -320,7 +320,7 @@ pub fn write(rom: &[u8], root: &Path) -> Result<Json, PackError> {
                     .with("label", labels.get(number).copied())
                     .with("label_source", LABEL_SOURCE)
                     .with("png", path.as_str())
-                    .with("png_sha256", png::image_sha256(&image)?)
+                    .with("png_sha256", image_sha256)
                     .with("mapping_rom_offset", hex6(pose.mapping))
                     .with("mapping_consumed", consumed)
                     .with("cell_count", words.len())

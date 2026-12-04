@@ -210,7 +210,8 @@ pub fn write(
         ));
     }
     let (width, height, pixels) = gfx::compose_sheet(&tiles, tiles.len())?;
-    let image = png::encode_indexed(width as u32, height as u32, &pixels, palette, &[])?;
+    let (image, image_sha256) =
+        png::encode_indexed_with_sha256(width as u32, height as u32, &pixels, palette, &[])?;
     crate::write_file(root, "dialogue/window.png", &image)?;
 
     let records = window_records(rom)?;
@@ -241,7 +242,7 @@ pub fn write(
         .with("format_version", FORMAT_VERSION)
         .with("kind", "dialogue_window")
         .with("png", "dialogue/window.png")
-        .with("png_sha256", png::image_sha256(&image)?)
+        .with("png_sha256", image_sha256)
         .with(
             "source",
             Json::object()
