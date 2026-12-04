@@ -226,6 +226,36 @@ fn dormant_neighbors_keep_stats_but_are_absent_from_targets_and_turns() {
     }));
 }
 
+#[test]
+fn an_ambush_marks_only_the_enemy_objects_that_exist() {
+    // `loc_B62A`'s tail tests each enemy object before `bset #3, $2A(a0)`
+    // (`ps4.asm:17456-17460`); Igglanova's init leaves its neighbours empty.
+    let data = data();
+    let member = PartyMember::seat(&fixtures::alys(), &data).unwrap();
+    let formation = FormationRecord {
+        id: 0,
+        ambush_chance: 0xF0,
+        run_chance: 254,
+        drop_rate: 0,
+        drop_item: None,
+        enemies: [(1, 11), (2, 12), (3, 11)]
+            .map(|(slot, enemy_id)| FormationEnemy {
+                slot,
+                enemy_id,
+                position: 20,
+            })
+            .to_vec(),
+    };
+    let (battle, _) =
+        Battle::start(&formation, vec![member], &data, false, &mut SliceRolls::new(&[0]))
+            .unwrap();
+    assert_eq!(battle.pending_priority(), crate::battle::Priority::Ambush);
+    let flags = |n| battle.roster().get(id(n)).unwrap().reaction_flags;
+    assert_eq!(flags(7), crate::battle::fighters::reaction::AMBUSH);
+    assert_eq!(flags(6), 0, "a dormant neighbour is not an object");
+    assert_eq!(flags(8), 0, "a dormant neighbour is not an object");
+}
+
 /// `$14` WARNING on 45 CommndBall is the refill family's third record: the same
 /// effect byte, the same `loc_14CBE`, a different alarm in front of it.
 #[test]
