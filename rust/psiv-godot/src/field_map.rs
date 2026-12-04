@@ -4,12 +4,16 @@
 //! one-thousand-line maintenance limit. The party sprite and the per-frame
 //! animation half of the same drawing path stay in `field_visuals.rs`.
 
+use std::borrow::Cow;
+
 use godot::classes::image::Format;
 use godot::classes::{Image, ImageTexture, Material, Shader, ShaderMaterial, Sprite2D};
 use godot::prelude::*;
 
 use super::pack_assets::PackAssets;
-use super::view::{NpcNode, SheetView, camp_receipt_frame, camp_receipt_sheet, npc_pixel_position};
+use super::view::{
+    NpcNode, SpriteStrip, StripNode, camp_receipt_frame, camp_receipt_sheet, npc_pixel_position,
+};
 use super::{Field, Session};
 
 impl Field {
@@ -318,8 +322,7 @@ impl Field {
                 .collect();
             for sheet_id in missing {
                 if let Some(sheet) = runtime.data().sheet(&sheet_id) {
-                    if let Some(view) = SheetView::build(&self.pack_assets, sheet, Some(&self.cram))
-                    {
+                    if let Some(view) = SpriteStrip::from_sheet(&self.pack_assets, sheet) {
                         self.sheet_views.insert(sheet_id, view);
                     } else {
                         godot_error!("sheet {sheet_id} png failed to load");
@@ -339,23 +342,21 @@ impl Field {
             let base = live.map_or((draw.x, draw.y), |(cell, offset)| {
                 npc_pixel_position(cell, offset)
             });
-            let mut node = Sprite2D::new_alloc();
-            node.set_centered(false);
-            node.set_z_index(5);
+            let mut node = StripNode::alloc(5);
             let frame = camp_receipt_frame(draw.index, &draw.sheet)
                 .unwrap_or_else(|| view.frame_at(&draw.idle, 0));
-            view.apply(&mut node, frame);
+            view.apply(&mut node, frame, &self.cram.borrow());
             // "Draw a frame at (object_x - origin_x, object_y - origin_y) and
             // it lands exactly where the VDP would put it."
             node.set_position(Vector2::new(
                 (base.0 - view.origin_x) as f32,
                 (base.1 - view.origin_y + view.frame_height) as f32,
             ));
-            self.base_mut().add_child(&node);
+            self.base_mut().add_child(node.node());
             self.npc_nodes.push(NpcNode {
                 node,
                 sheet: draw.sheet,
-                idle: draw.idle,
+                idle: Cow::Owned(draw.idle),
                 index: draw.index,
                 base,
             });

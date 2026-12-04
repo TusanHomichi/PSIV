@@ -1,14 +1,16 @@
 //! Per-frame field drawing, split from the Godot bridge so the bridge stays
 //! below the repository's one-thousand-line maintenance limit.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
+use std::rc::Rc;
 
-use godot::classes::Sprite2D;
 use godot::prelude::*;
 
-use psiv_core::{Cell, Direction, SCREEN_HEIGHT, SCREEN_WIDTH};
+use psiv_core::{Cell, Direction, PARTY_SLOTS, SCREEN_HEIGHT, SCREEN_WIDTH};
 
-use super::view::{SheetView, camp_receipt_frame, sequence_name};
+use super::cutscene::TemporarySpriteAsset;
+use super::view::{SpriteStrip, StripNode, camp_receipt_frame, sequence_name};
 use super::window_palette::{WINDOW_LINE_ROM, WindowFamily, WindowLine, WindowNode, unlit_line};
 use super::{Field, Session};
 
@@ -35,6 +37,16 @@ impl Field {
 }
 
 impl Field {
+    /// Makes the sprite node a scene object in `slot` draws through, on its
+    /// first draw; `temporary_nodes` holds it from then on.
+    pub(crate) fn ensure_temporary_node(&mut self, slot: usize) {
+        if !self.temporary_nodes.contains_key(&slot) {
+            let node = StripNode::alloc(5);
+            self.base_mut().add_child(node.node());
+            self.temporary_nodes.insert(slot, node);
+        }
+    }
+
     /// Places and animates the party sprite, animates NPCs, moves the camera.
     pub(super) fn sync_visuals(&mut self, walking: bool) {
         self.sync_map_palette();
@@ -54,7 +66,7 @@ impl Field {
         let cell = state.cell();
         let offset = state.render_offset_16ths();
         let scene_actors: Vec<psiv_core::ScriptedActor> = runtime.scene_actor_draws();
-        let party_visible: Vec<bool> = rt_party_visibility(runtime, &self.presentation);
+        let party_visible = rt_party_visibility(runtime, &self.presentation);
         let scene_sprites_visible = self
             .presentation
             .sprites_visible(runtime.scene_event(), runtime.panel_dialogue_mode());
@@ -75,21 +87,16 @@ impl Field {
         // facing, and walk state all come from the scripted actor, so the
         // walk to the door is a walk and not a freeze-then-teleport.
         let leader_scripted = runtime.scene_party_actor(0).cloned();
-        let (kind, party_facing, party_cell, party_offset) = match &leader_scripted {
+        let (party_walking, party_facing, party_cell, party_offset) = match &leader_scripted {
             Some(actor) => (
-                if actor.is_walking() { "walk" } else { "idle" },
+                actor.is_walking(),
                 actor.facing,
                 actor.cell,
                 actor.render_offset_16ths(step_frames),
             ),
-            None => (
-                if walking { "walk" } else { "idle" },
-                state.facing(),
-                cell,
-                offset,
-            ),
+            None => (walking, state.facing(), cell, offset),
         };
-        let sequence = sequence_name(kind, party_facing);
+        let sequence = sequence_name(party_walking, party_facing);
         let camp_field_anchor = self
             .camp_menu
             .as_ref()
@@ -97,17 +104,16 @@ impl Field {
         // A paralysed or dead member, or one a conveyor belt carries, holds
         // its sequence's first frame (`FieldObj_UpdateStatus`); it starts
         // the sequence over when it thaws.
-        let frozen: Vec<bool> = (0..psiv_core::PARTY_SLOTS)
-            .map(|slot| runtime.member_walk_frozen(slot))
-            .collect();
+        let frozen: [bool; PARTY_SLOTS] =
+            std::array::from_fn(|slot| runtime.member_walk_frozen(slot));
         if sequence != self.party_sequence || frozen[0] {
             self.party_sequence = sequence;
             self.party_seq_start = self.anim_tick;
         }
 
         if let (Some(party), Some(view)) = (self.party.as_mut(), self.party_view.as_ref()) {
-            let frame = view.frame_at(&self.party_sequence, self.anim_tick - self.party_seq_start);
-            view.apply(party, frame);
+            let frame = view.frame_at(self.party_sequence, self.anim_tick - self.party_seq_start);
+            view.apply(party, frame, &self.cram.borrow());
             let position = if camp_field_anchor {
                 view.draw_pos_camp(party_cell, party_offset)
             } else {
@@ -127,25 +133,20 @@ impl Field {
             if let Some(sheet_id) = sheet_id {
                 if !self.sheet_views.contains_key(&sheet_id)
                     && let Some(sheet) = runtime.data().sheet(&sheet_id)
-                    && let Some(view) = SheetView::build(&self.pack_assets, sheet, Some(&self.cram))
+                    && let Some(view) = SpriteStrip::from_sheet(&self.pack_assets, sheet)
                 {
                     self.sheet_views.insert(sheet_id.clone(), view);
                 }
                 if let Some(view) = self.sheet_views.get(&sheet_id)
                     && let Some(node) = self.vehicle.as_mut()
                 {
-                    let kind = if vehicle_state.is_moving() {
-                        "walk"
-                    } else {
-                        "idle"
-                    };
-                    let name = sequence_name(kind, vehicle_state.facing());
+                    let name = sequence_name(vehicle_state.is_moving(), vehicle_state.facing());
                     if name != self.vehicle_sequence {
-                        self.vehicle_sequence = name.clone();
+                        self.vehicle_sequence = name;
                         self.vehicle_seq_start = self.anim_tick;
                     }
-                    let frame = view.frame_at(&name, self.anim_tick - self.vehicle_seq_start);
-                    view.apply(node, frame);
+                    let frame = view.frame_at(name, self.anim_tick - self.vehicle_seq_start);
+                    view.apply(node, frame, &self.cram.borrow());
                     node.set_position(
                         view.draw_pos(vehicle_state.cell(), vehicle_state.render_offset_16ths()),
                     );
@@ -159,7 +160,7 @@ impl Field {
         // exist yet, so this is forward wiring, not a guess shipped).
         struct FollowerDraw {
             sheet_id: String,
-            kind: &'static str,
+            walking: bool,
             facing: Direction,
             cell: Cell,
             offset: (i32, i32),
@@ -181,7 +182,7 @@ impl Field {
                 fdraws.push(sheet_id.map(|sheet_id| match scripted {
                     Some(actor) => FollowerDraw {
                         sheet_id,
-                        kind: if actor.is_walking() { "walk" } else { "idle" },
+                        walking: actor.is_walking(),
                         facing: actor.facing,
                         cell: actor.cell,
                         offset: actor.render_offset_16ths(step_frames),
@@ -192,7 +193,7 @@ impl Field {
                     // followers glide like the dead.
                     None => FollowerDraw {
                         sheet_id,
-                        kind: if walking { "walk" } else { "idle" },
+                        walking,
                         facing: member.facing,
                         cell: member.cell,
                         offset: member.render_offset_16ths,
@@ -207,22 +208,20 @@ impl Field {
                 .collect();
             for sheet_id in missing {
                 if let Some(sheet) = runtime.data().sheet(&sheet_id)
-                    && let Some(view) = SheetView::build(&self.pack_assets, sheet, Some(&self.cram))
+                    && let Some(view) = SpriteStrip::from_sheet(&self.pack_assets, sheet)
                 {
                     self.sheet_views.insert(sheet_id, view);
                 }
             }
         }
         while self.follower_nodes.len() < fdraws.len() {
-            let mut node = Sprite2D::new_alloc();
-            node.set_centered(false);
-            node.set_z_index(5);
-            self.base_mut().add_child(&node);
-            self.follower_nodes.push((node, String::new(), 0));
+            let node = StripNode::alloc(5);
+            self.base_mut().add_child(node.node());
+            self.follower_nodes.push((node, "", 0));
             // Equal feet positions still need a stable sprite priority.
             // Followers start overlapped on save/load; the party leader must
             // be in front instead of being covered by the last added member.
-            if let Some(party) = self.party.clone() {
+            if let Some(party) = self.party.as_ref().map(|party| party.node().clone()) {
                 self.base_mut().move_child(&party, -1);
             }
         }
@@ -232,13 +231,13 @@ impl Field {
                 continue;
             };
             let (node, seq, start) = &mut self.follower_nodes[idx];
-            let name = sequence_name(draw.kind, draw.facing);
+            let name = sequence_name(draw.walking, draw.facing);
             if *seq != name || frozen.get(idx + 1).copied().unwrap_or(false) {
                 *seq = name;
                 *start = self.anim_tick;
             }
             let frame = view.frame_at(seq, self.anim_tick - *start);
-            view.apply(node, frame);
+            view.apply(node, frame, &self.cram.borrow());
             node.set_position(view.draw_pos(draw.cell, draw.offset));
         }
 
@@ -251,16 +250,20 @@ impl Field {
             .runtime()
             .map(psiv_runtime::Runtime::object_motions)
             .unwrap_or_default();
-        let npc_offsets: Vec<(i32, i32)> = self
-            .runtime()
-            .map(|rt| {
-                rt.map()
-                    .npcs()
-                    .iter()
-                    .map(|npc| (i32::from(npc.offset.x), i32::from(npc.offset.y)))
-                    .collect()
-            })
-            .unwrap_or_default();
+        // Only a moved object reads its live sub-cell anchor.
+        let npc_offsets: Vec<(i32, i32)> = if motions.is_empty() {
+            Vec::new()
+        } else {
+            self.runtime()
+                .map(|rt| {
+                    rt.map()
+                        .npcs()
+                        .iter()
+                        .map(|npc| (i32::from(npc.offset.x), i32::from(npc.offset.y)))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
         for entry in &mut self.npc_nodes {
             let Some(view) = self.sheet_views.get(&entry.sheet) else {
                 continue;
@@ -270,20 +273,19 @@ impl Field {
                 // 5 calls per mapping; `ps4.asm:88830-88855`, `99234`), independent of
                 // the sheet's `walk_down` duration metadata.
                 let frame = view.mapping_frame("walk_down", *mapping).unwrap_or(0);
-                view.apply(&mut entry.node, frame);
+                view.apply(&mut entry.node, frame, &self.cram.borrow());
                 continue;
             }
             let motion = motions.iter().find(|m| m.npc_index == entry.index);
             match motion {
                 Some(w) => {
-                    let kind = if w.stepping { "walk" } else { "idle" };
-                    let name = sequence_name(kind, w.facing);
+                    let name = sequence_name(w.stepping, w.facing);
                     let npc_offset = npc_offsets.get(w.npc_index).copied().unwrap_or((0, 0));
                     // Not every sheet animates every way; frame 0 is the
                     // sheet's own fallback, same as the cartridge's art.
                     let frame = camp_receipt_frame(entry.index, &entry.sheet)
-                        .unwrap_or_else(|| view.frame_at(&name, self.anim_tick));
-                    view.apply(&mut entry.node, frame);
+                        .unwrap_or_else(|| view.frame_at(name, self.anim_tick));
+                    view.apply(&mut entry.node, frame, &self.cram.borrow());
                     let (x, y) =
                         super::view::motion_pixel_position(w.cell, npc_offset, w.offset_16ths);
                     entry.node.set_position(Vector2::new(
@@ -298,11 +300,11 @@ impl Field {
                         rt.map().npcs().get(entry.index)
                     });
                     if let Some(npc) = npc {
-                        entry.idle = sequence_name("idle", npc.facing);
+                        entry.idle = Cow::Borrowed(sequence_name(false, npc.facing));
                     }
                     let frame = camp_receipt_frame(entry.index, &entry.sheet)
                         .unwrap_or_else(|| view.frame_at(&entry.idle, self.anim_tick));
-                    view.apply(&mut entry.node, frame);
+                    view.apply(&mut entry.node, frame, &self.cram.borrow());
                 }
             }
         }
@@ -322,8 +324,7 @@ impl Field {
                 if entry.index == index
                     && let Some(view) = self.sheet_views.get(&entry.sheet)
                 {
-                    let kind = if actor.is_walking() { "walk" } else { "idle" };
-                    entry.idle = sequence_name(kind, actor.facing);
+                    entry.idle = Cow::Borrowed(sequence_name(actor.is_walking(), actor.facing));
                     let frame = match &actor.animation {
                         Some(animation) => view
                             .sequences
@@ -332,7 +333,7 @@ impl Field {
                             .map_or(0, |(frame, _)| *frame),
                         None => view.frame_at(&entry.idle, self.anim_tick),
                     };
-                    view.apply(&mut entry.node, frame);
+                    view.apply(&mut entry.node, frame, &self.cram.borrow());
                     entry.node.set_position(
                         view.draw_pos(actor.cell, actor.render_offset_16ths(step_frames)),
                     );
@@ -344,7 +345,15 @@ impl Field {
         // map sprite.  The pack carries their decoded Nemesis/field-art sheet;
         // map sprites remain a fallback only for an unrecognised asset.
         let mut custom_slots = HashSet::new();
-        for (slot, object) in self.presentation.temporary_draws() {
+        struct TemporaryDraw {
+            slot: usize,
+            asset: Rc<TemporarySpriteAsset>,
+            frame: i32,
+            position: (i32, i32),
+            z_index: i32,
+        }
+        let mut temporary_draws = Vec::new();
+        for (&slot, object) in self.presentation.temporary_draws() {
             let asset = self.cutscene_layer.as_ref().and_then(|layer| {
                 layer
                     .bind()
@@ -359,7 +368,7 @@ impl Field {
                     continue;
                 };
                 let frame = view.frame_at("idle_down", self.anim_tick);
-                view.apply(&mut entry.node, frame);
+                view.apply(&mut entry.node, frame, &self.cram.borrow());
                 if let Some((x, y)) = object.destination {
                     entry.node.set_position(Vector2::new(
                         (x - view.origin_x) as f32,
@@ -376,67 +385,66 @@ impl Field {
             else {
                 continue;
             };
-            if !self.temporary_nodes.contains_key(&slot) {
-                let mut node = Sprite2D::new_alloc();
-                node.set_centered(false);
-                node.set_z_index(5);
-                self.base_mut().add_child(&node);
-                self.temporary_nodes.insert(slot, node);
-            }
-            if let Some(node) = self.temporary_nodes.get_mut(&slot) {
+            let strip = &asset.strip;
+            let facing_seq = object
+                .facing_word
+                .map(|w| format!("walk_facing_0x{w:02X}"))
+                .filter(|name| strip.has_sequence(name));
+            let walk_seq = object
+                .walk_dir
+                .map(|dir| sequence_name(object.is_walking(), dir))
+                .filter(|name| strip.has_sequence(name));
+            let cast_seq = object
+                .destination
+                .is_none()
+                .then(|| {
+                    scene_actors
+                        .iter()
+                        .find(
+                            |a| matches!(a.actor, psiv_core::ActorRef::Npc(index) if index == slot),
+                        )
+                        .map(|actor| sequence_name(actor.is_walking(), actor.facing))
+                })
+                .flatten()
+                .filter(|name| strip.has_sequence(name));
+            let sequence = facing_seq
+                .as_deref()
+                .or(walk_seq)
+                .or(cast_seq)
+                .or(asset.playback_sequence.as_deref())
+                .unwrap_or("idle_down");
+            let age = if asset.playback_sequence.is_some()
+                && facing_seq.is_none()
+                && walk_seq.is_none()
+                && cast_seq.is_none()
+            {
+                object.elapsed
+            } else {
+                self.anim_tick
+            };
+            let frame = asset.frame_at(sequence, age);
+            temporary_draws.push(TemporaryDraw {
+                slot,
+                frame,
+                position,
                 // Moving platforms (`$124`, `#99`) ride under the party and
                 // followers (z-index 5) and above the map/belts (0..=1).
-                node.set_z_index(if object.object_id == 0x0124 { 4 } else { 5 });
-                let facing_seq = object
-                    .facing_word
-                    .map(|w| format!("walk_facing_0x{w:02X}"))
-                    .filter(|name| asset.has_sequence(name));
-                let walk_seq = object
-                    .walk_dir
-                    .map(|dir| {
-                        let kind = if object.is_walking() { "walk" } else { "idle" };
-                        sequence_name(kind, dir)
-                    })
-                    .filter(|name| asset.has_sequence(name));
-                let cast_seq = object
-                    .destination
-                    .is_none()
-                    .then(|| {
-                        scene_actors
-                            .iter()
-                            .find(|a| {
-                                matches!(a.actor, psiv_core::ActorRef::Npc(index) if index == slot)
-                            })
-                            .map(|actor| {
-                                let kind = if actor.is_walking() { "walk" } else { "idle" };
-                                sequence_name(kind, actor.facing)
-                            })
-                    })
-                    .flatten()
-                    .filter(|name| asset.has_sequence(name));
-                let sequence = facing_seq
-                    .as_deref()
-                    .or(walk_seq.as_deref())
-                    .or(cast_seq.as_deref())
-                    .or(asset.playback_sequence.as_deref())
-                    .unwrap_or("idle_down");
-                let age = if asset.playback_sequence.is_some()
-                    && facing_seq.is_none()
-                    && walk_seq.is_none()
-                    && cast_seq.is_none()
-                {
-                    object.elapsed
-                } else {
-                    self.anim_tick
-                };
-                let frame = asset.frame_at(sequence, age);
-                asset.apply(node, frame, &self.cram.borrow());
+                z_index: if object.object_id == 0x0124 { 4 } else { 5 },
+                asset,
+            });
+        }
+        for draw in temporary_draws {
+            self.ensure_temporary_node(draw.slot);
+            if let Some(node) = self.temporary_nodes.get_mut(&draw.slot) {
+                let strip = &draw.asset.strip;
+                node.set_z_index(draw.z_index);
+                strip.apply(node, draw.frame, &self.cram.borrow());
                 node.set_position(Vector2::new(
-                    (position.0 - asset.origin_x) as f32,
-                    (position.1 - asset.origin_y + asset.frame_height) as f32,
+                    (draw.position.0 - strip.origin_x) as f32,
+                    (draw.position.1 - strip.origin_y + strip.frame_height) as f32,
                 ));
                 node.set_visible(scene_sprites_visible);
-                custom_slots.insert(slot);
+                custom_slots.insert(draw.slot);
             }
         }
 
@@ -452,11 +460,7 @@ impl Field {
             camera.set_position(center);
         }
         if let Some(party) = self.party.as_mut() {
-            party.set_visible(
-                scene_sprites_visible
-                    && vehicle_state.is_none()
-                    && party_visible.first().copied().unwrap_or(true),
-            );
+            party.set_visible(scene_sprites_visible && vehicle_state.is_none() && party_visible[0]);
         }
         for (index, follower) in self.follower_nodes.iter_mut().enumerate() {
             follower.0.set_visible(
@@ -624,16 +628,17 @@ impl Field {
     }
 }
 
+/// Whether each party slot's character shows; an empty slot shows.
 fn rt_party_visibility(
     runtime: &psiv_runtime::Runtime,
     presentation: &super::PresentationState,
-) -> Vec<bool> {
-    runtime
-        .game()
-        .party_members()
-        .iter()
-        .map(|id| presentation.character_visible(id.0))
-        .collect()
+) -> [bool; PARTY_SLOTS] {
+    let members = runtime.game().party_members();
+    std::array::from_fn(|slot| {
+        members
+            .get(slot)
+            .is_none_or(|id| presentation.character_visible(id.0))
+    })
 }
 
 fn temporary_position(

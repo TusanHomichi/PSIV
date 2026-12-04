@@ -15,7 +15,6 @@ impl Field {
     /// emitted it. State-changing scene ops remain in the runtime; this only
     /// updates the shell's drawable/audio surfaces.
     pub(crate) fn consume_scene_op(&mut self, op: SceneOp, panel_dialogue_mode: bool) {
-        self.presentation.op_count = self.presentation.op_count.saturating_add(1);
         // The tick prefix is what lets a debug capture be paired with an
         // oracle tape frame: the op log becomes a timeline, not just an order.
         if std::env::var_os("PSIV_DEBUG_SCENE_TICKS").is_some() {
@@ -55,7 +54,6 @@ impl Field {
             // The runtime's CRAM model applies the words from the pack and
             // lists any palette the pack lacks (`Runtime::cram`).
             SceneOp::LoadPalette { rom_addr, words, .. } => {
-                self.presentation.loaded_palettes.insert(rom_addr, words);
                 godot_print!("scene palette: {words} words from {rom_addr:#08x}");
             }
             SceneOp::LoadArt { rom_addr, tile } => {

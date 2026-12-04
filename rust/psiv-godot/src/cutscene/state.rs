@@ -1,12 +1,13 @@
 //! Renderer state the runtime deliberately does not hold.
 //!
-//! Panel planes, temporary objects, hidden characters, loaded palettes and art
-//! and a runtime-less debug playback cue are bookkeeping between the ordered
+//! Panel planes, temporary objects, hidden characters, loaded art and a
+//! runtime-less debug playback cue are bookkeeping between the ordered
 //! `SceneOp`s the runtime emits. Runtime owns the persistent retail
 //! `Saved_Sound_Index` word; this module cannot decide or consume it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+#[cfg(test)]
 use psiv_data::DialogueSet;
 
 /// Renderer state that has no place in `psiv-runtime`'s field semantics.
@@ -19,14 +20,13 @@ pub(crate) struct PresentationState {
     debug_saved_music: Option<u8>,
     scene_music_retained: bool,
     pub(super) temporary_objects: BTreeMap<usize, TemporaryObject>,
-    pub(super) hidden_characters: std::collections::BTreeSet<u8>,
-    pub(super) loaded_palettes: BTreeMap<u32, u16>,
-    loaded_art: BTreeMap<(u32, u16), u64>,
+    pub(super) hidden_characters: BTreeSet<u8>,
+    loaded_art: BTreeSet<(u32, u16)>,
     npc_art_tiles: BTreeMap<usize, u16>,
     rewritten_since: BTreeMap<usize, u64>,
     pub(super) current_dialogue_tree: Option<u32>,
+    #[cfg(test)]
     dialogue_trees: BTreeMap<u32, u8>,
-    pub(super) op_count: u64,
 }
 
 /// The literal fields of a retail temporary object.  A matching map sprite is
@@ -107,11 +107,11 @@ impl PresentationState {
     }
 
     pub(crate) fn load_art(&mut self, rom_addr: u32, tile: u16) {
-        self.loaded_art.insert((rom_addr, tile), self.op_count);
+        self.loaded_art.insert((rom_addr, tile));
     }
 
     pub(crate) fn art_loaded(&self, rom_addr: u32, tile: u16) -> bool {
-        self.loaded_art.contains_key(&(rom_addr, tile))
+        self.loaded_art.contains(&(rom_addr, tile))
     }
 
     pub(crate) fn set_npc_art_tile(&mut self, slot: usize, tile: u16) {
@@ -129,6 +129,7 @@ impl PresentationState {
         tick.saturating_sub(start)
     }
 
+    #[cfg(test)]
     pub(crate) fn configure_dialogue_trees(&mut self, set: &DialogueSet) {
         self.dialogue_trees = set
             .trees
@@ -140,13 +141,13 @@ impl PresentationState {
 
     /// The dialogue tree a running scene's entries index into.
     ///
-    /// The runtime resolves a scene's *dialogue entries* itself now
+    /// The runtime resolves a scene's *dialogue entries* itself
     /// (`Runtime::scene_dialogue_tree`, from the same `SetDialogueTree` op);
-    /// this presentation-side lookup is what
+    /// this test-only lookup is what
     /// `every_scene_dialogue_tree_resolves_from_the_original_pack` drives, the
     /// pack census that proves all 43 trees are reachable from the scene
     /// ops' recorded addresses.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(crate) fn scene_dialogue_tree(&self, fallback: u8) -> Option<u8> {
         match self.current_dialogue_tree {
             Some(address) => self.dialogue_trees.get(&address).copied(),
@@ -181,11 +182,8 @@ impl PresentationState {
         self.scene_music_retained
     }
 
-    pub(crate) fn temporary_draws(&self) -> Vec<(usize, TemporaryObject)> {
-        self.temporary_objects
-            .iter()
-            .map(|(&slot, &object)| (slot, object))
-            .collect()
+    pub(crate) fn temporary_draws(&self) -> &BTreeMap<usize, TemporaryObject> {
+        &self.temporary_objects
     }
 
     pub(super) fn object_animation(

@@ -64,7 +64,7 @@ use job_board::JobBoardScreen;
 use save_dir::session_store;
 use shop::ShopWindow;
 use transitions::TransitionKind;
-use view::{NpcNode, SheetView};
+use view::{NpcNode, SpriteStrip, StripNode};
 use world_map::WorldMapScreen;
 
 use psiv_core::StepFrames;
@@ -200,18 +200,18 @@ struct Field {
     belt_tile_x: HashMap<u32, i32>,
     belt_tile_edge: i32,
     belt_revision: u64,
-    party: Option<Gd<Sprite2D>>,
-    party_view: Option<SheetView>,
-    vehicle: Option<Gd<Sprite2D>>,
+    party: Option<StripNode>,
+    party_view: Option<SpriteStrip>,
+    vehicle: Option<StripNode>,
     /// One entry per visible NPC on the current map.
     npc_nodes: Vec<NpcNode>,
     /// Follower sprites (party members after the leader), created on demand.
     /// (node, active sequence, sequence start tick) per follower.
-    follower_nodes: Vec<(Gd<Sprite2D>, String, u64)>,
+    follower_nodes: Vec<(StripNode, &'static str, u64)>,
     /// Scene-owned objects have no map NPC index; their nodes live by scene
     /// slot and are hidden as soon as the presentation state expires them.
-    temporary_nodes: BTreeMap<usize, Gd<Sprite2D>>,
-    sheet_views: HashMap<String, SheetView>,
+    temporary_nodes: BTreeMap<usize, StripNode>,
+    sheet_views: HashMap<String, SpriteStrip>,
     /// The live palette sprite sheets and scene panels draw from
     /// (`cram_art`), refreshed from `Runtime::cram` every drawn frame.
     cram: cram_art::SharedCram,
@@ -267,9 +267,9 @@ struct Field {
     /// The party's active sequence and the tick it started, so animation
     /// phase restarts at frame 0 on a sequence change — matching
     /// `FieldObj_Move`'s reset-to-frame-0 rather than free-phase modulo.
-    party_sequence: String,
+    party_sequence: &'static str,
     party_seq_start: u64,
-    vehicle_sequence: String,
+    vehicle_sequence: &'static str,
     vehicle_seq_start: u64,
     audio: Option<audio::AudioOutput>,
 }
@@ -387,9 +387,9 @@ impl INode2D for Field {
             display_off: None,
             field_reload_presented: false,
             leader_char: 0,
-            party_sequence: String::new(),
+            party_sequence: "",
             party_seq_start: 0,
-            vehicle_sequence: String::new(),
+            vehicle_sequence: "",
             vehicle_seq_start: 0,
             audio: None,
         }
@@ -553,16 +553,12 @@ impl INode2D for Field {
         self.base_mut().add_child(&overlay_sprite);
         self.overlay_sprite = Some(overlay_sprite);
 
-        let mut party = Sprite2D::new_alloc();
-        party.set_centered(false);
-        party.set_z_index(5);
-        self.base_mut().add_child(&party);
+        let party = StripNode::alloc(5);
+        self.base_mut().add_child(party.node());
         self.party = Some(party);
 
-        let mut vehicle = Sprite2D::new_alloc();
-        vehicle.set_centered(false);
-        vehicle.set_z_index(5);
-        self.base_mut().add_child(&vehicle);
+        let vehicle = StripNode::alloc(5);
+        self.base_mut().add_child(vehicle.node());
         self.vehicle = Some(vehicle);
 
         let mut camera = Camera2D::new_alloc();
@@ -585,7 +581,6 @@ impl INode2D for Field {
         }
 
         let mut window = DialogueWindow::new_alloc();
-        self.presentation.configure_dialogue_trees(&set);
         window.bind_mut().configure(&self.pack_assets, &set);
         window.set_z_index(30);
         self.base_mut().add_child(&window);
@@ -822,7 +817,7 @@ impl Field {
             let view = self
                 .runtime()
                 .and_then(|runtime| runtime.data().party_sheet(leader as usize))
-                .and_then(|sheet| SheetView::build(&self.pack_assets, sheet, Some(&self.cram)));
+                .and_then(|sheet| SpriteStrip::from_sheet(&self.pack_assets, sheet));
             self.party_view = view;
             if self.party_view.is_some() {
                 godot_print!("party leader is now sheet {leader}");

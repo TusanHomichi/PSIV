@@ -44,7 +44,7 @@ mod choice;
 // ---------------------------------------------------------------------------
 
 /// The dialogue pack's art and metrics, copied out of [`DialogueSet`] so the
-/// node never borrows it -- the same shape as `SheetView` in `lib.rs`.
+/// node never borrows it -- the same shape as `SpriteStrip` in `view.rs`.
 struct WindowView {
     /// The nine roles, pre-flipped: the plane word's H/V flips are baked in at
     /// load, so drawing is one blit per cell with no flip flags to get wrong.

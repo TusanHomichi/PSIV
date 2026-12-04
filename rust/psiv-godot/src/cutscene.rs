@@ -30,6 +30,7 @@ mod text_layer;
 mod text_plane;
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use godot::classes::{INode2D, ImageTexture, Node2D, Sprite2D};
 use godot::prelude::*;
@@ -40,7 +41,7 @@ use crate::cram_art::{IndexedArt, SharedCram};
 use crate::pack_assets::PackAssets;
 
 use manifest::SceneAssets;
-use temporary_sprite_asset::TemporarySpriteAsset;
+pub(crate) use temporary_sprite_asset::TemporarySpriteAsset;
 use text_layer::TextPlaneLayer;
 
 pub(crate) use state::{MusicRestore, PresentationState};
@@ -62,7 +63,7 @@ pub(crate) struct CutsceneLayer {
     panel_art: BTreeMap<u16, Option<IndexedArt>>,
     /// The field's live palette; `None` until the field hands it over.
     cram: Option<SharedCram>,
-    temporary_assets: BTreeMap<(u16, u16), TemporarySpriteAsset>,
+    temporary_assets: BTreeMap<(u16, u16), Rc<TemporarySpriteAsset>>,
     panels: panel_stack::PanelStack,
     opening_background: Option<Gd<ImageTexture>>,
     /// The background's indexed PNG, and its indices once first drawn in the
@@ -194,7 +195,7 @@ impl CutsceneLayer {
         &self,
         object_id: u16,
         art_tile: u16,
-    ) -> Option<TemporarySpriteAsset> {
+    ) -> Option<Rc<TemporarySpriteAsset>> {
         self.temporary_assets.get(&(object_id, art_tile)).cloned()
     }
 }

@@ -5,7 +5,6 @@
 //! PNGs beside it into the texture tables the layer draws from. It decides no
 //! scene semantics: what is on screen is the runtime's op order.
 
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -18,6 +17,7 @@ use super::picture::PictureAsset;
 use super::temporary_sprite_asset::TemporarySpriteAsset;
 use crate::cram_art::IndexedArt;
 use crate::pack_assets::PackAssets;
+use crate::view::{SpriteStrip, sprite_sequences};
 use psiv_data::color::IndexLayout;
 
 #[derive(Debug, Deserialize)]
@@ -143,7 +143,7 @@ pub(super) struct SceneAssets {
     /// Each panel's PNG and the lines its layers draw from, for the live
     /// palette (`cram_art`); loaded on the panel's first draw.
     pub(super) indexed_panels: BTreeMap<u16, (String, IndexLayout)>,
-    pub(super) temporary_assets: BTreeMap<(u16, u16), TemporarySpriteAsset>,
+    pub(super) temporary_assets: BTreeMap<(u16, u16), Rc<TemporarySpriteAsset>>,
     pub(super) opening_background: Option<Gd<ImageTexture>>,
     /// The opening background's indexed PNG, drawn in the live palette
     /// (`IndexLayout::Plane`) once one is known.
@@ -208,23 +208,19 @@ impl SceneAssets {
                         continue;
                     };
                     // The sheet's indices on its line, for the live palette.
-                    let indexed = temporary.layout().and_then(|layout| {
-                        let art = IndexedArt::load(pack, &temporary.png, layout)?;
-                        Some(Rc::new(RefCell::new(art)))
-                    });
-                    let sequences = temporary
-                        .sequences
-                        .into_iter()
-                        .map(|(name, sequence)| {
-                            let frames: Vec<(i32, u32)> = sequence
+                    let indexed = temporary
+                        .layout()
+                        .and_then(|layout| IndexedArt::load(pack, &temporary.png, layout));
+                    let sequences = sprite_sequences(temporary.sequences.into_iter().map(
+                        |(name, sequence)| {
+                            let frames = sequence
                                 .frames
                                 .into_iter()
                                 .map(|frame| (frame.index, frame.duration_ticks))
                                 .collect();
-                            let total: u32 = frames.iter().map(|(_, duration)| *duration).sum();
-                            (name, (frames, total.max(1)))
-                        })
-                        .collect();
+                            (name, frames)
+                        },
+                    ));
                     let load_art = temporary.load_art.and_then(|load| {
                         let source = parse_hex(&load.source_rom_addr)?;
                         let tile = parse_hex(&load.destination_tile)? as u16;
@@ -232,18 +228,18 @@ impl SceneAssets {
                     });
                     assets.temporary_assets.insert(
                         (temporary.object_id, temporary.art_tile),
-                        TemporarySpriteAsset {
-                            texture,
-                            indexed,
-                            frame_width: temporary.frame_width,
-                            frame_height: temporary.frame_height,
-                            origin_x: temporary.origin_x,
-                            origin_y: temporary.origin_y,
-                            sequences,
+                        Rc::new(TemporarySpriteAsset {
+                            strip: SpriteStrip::new(
+                                texture,
+                                indexed,
+                                (temporary.frame_width, temporary.frame_height),
+                                (temporary.origin_x, temporary.origin_y),
+                                sequences,
+                            ),
                             load_art,
                             playback_sequence: temporary.playback_sequence,
                             playback_once: temporary.playback_once,
-                        },
+                        }),
                     );
                 }
                 for picture in manifest.scene_pictures {
