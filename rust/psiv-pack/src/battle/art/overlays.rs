@@ -7,7 +7,8 @@
 //! with bit 31 set are decoded but not drawn: the init routine disables
 //! their sprite slot.
 
-use std::collections::BTreeSet;
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use sha2::{Digest, Sha256};
@@ -585,8 +586,14 @@ fn coverage(enemies: &[Enemy]) -> Json {
         .with("remaining_holes_by_destination", remaining)
 }
 
-/// `render_overlay_piece_frame`: the body with one state's tiles in place.
-fn frame(rom: &[u8], enemy: &Enemy, piece: &Piece, source: u8) -> Result<Vec<u8>, PackError> {
+/// `render_overlay_piece_frame`: the body with one state's tiles in place,
+/// and the image's digest.
+fn frame(
+    enemy: &Enemy,
+    palette: &[[u8; 3]],
+    piece: &Piece,
+    source: u8,
+) -> Result<(Vec<u8>, String), PackError> {
     let source = usize::from(source);
     if source + piece.count > enemy.art2.1 {
         return refuse(format!(
@@ -594,16 +601,17 @@ fn frame(rom: &[u8], enemy: &Enemy, piece: &Piece, source: u8) -> Result<Vec<u8>
             enemy.id, piece.index, piece.count
         ));
     }
+    // `decode` keeps the destination run and Art #2 inside the bank.
+    let from = enemy.art2.0 + source;
     let mut tiles = enemy.tiles.clone();
-    for i in 0..piece.count {
-        tiles[piece.destination + i] = enemy.tiles[enemy.art2.0 + source + i];
-    }
+    tiles[piece.destination..piece.destination + piece.count]
+        .copy_from_slice(&enemy.tiles[from..from + piece.count]);
     let (width, height, pixels) = compose(&enemy.words, enemy.columns, &tiles, 0)?;
-    Ok(png::encode_indexed(
+    Ok(png::encode_indexed_with_sha256(
         width as u32,
         height as u32,
         &pixels,
-        &enemy_palette(rom, enemy.id)?,
+        palette,
         &[0],
     )?)
 }
@@ -668,16 +676,23 @@ pub fn write(rom: &[u8], root: &Path) -> Result<Json, PackError> {
                 safe(enemy.symbol),
                 piece.index
             );
-            let initial = frame(rom, enemy, piece, piece.initial())?;
+            let palette = enemy_palette(rom, enemy.id)?;
+            let (initial, initial_sha256) = frame(enemy, &palette, piece, piece.initial())?;
             let initial_path = format!("{prefix}_initial.png");
             crate::write_file(root, &initial_path, &initial)?;
             meta.insert("initial_png", initial_path);
-            meta.insert("initial_png_sha256", png::image_sha256(&initial)?);
+            meta.insert("initial_png_sha256", initial_sha256.as_str());
+            // A frame is its source state: the initial one is frame 0's, and
+            // a sequence may come back to a state.
+            let mut drawn = BTreeMap::from([(piece.initial(), (initial, initial_sha256))]);
             let mut frames = Vec::new();
             for (number, &source) in piece.sequence.sources.iter().enumerate() {
-                let image = frame(rom, enemy, piece, source)?;
+                let (image, image_sha256) = match drawn.entry(source) {
+                    Entry::Occupied(known) => known.into_mut(),
+                    Entry::Vacant(new) => new.insert(frame(enemy, &palette, piece, source)?),
+                };
                 let path = format!("{prefix}_frame{number:02}.png");
-                crate::write_file(root, &path, &image)?;
+                crate::write_file(root, &path, image)?;
                 let duration = piece.sequence.durations[number];
                 frames.push(
                     Json::object()
@@ -686,7 +701,7 @@ pub fn write(rom: &[u8], root: &Path) -> Result<Json, PackError> {
                         .with("duration", duration)
                         .with("duration_ticks", u16::from(duration) + 1)
                         .with("png", path)
-                        .with("png_sha256", png::image_sha256(&image)?),
+                        .with("png_sha256", image_sha256.as_str()),
                 );
             }
             meta.insert("frames", frames);
