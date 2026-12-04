@@ -17,7 +17,7 @@
 //! | main options, `Battle_MainOptions` (`ps4.asm:1916`) | `ButtonSpeak\|ButtonCamp` (`ps4.asm:1926`) | none | Up/Down, wrapping (`Battle_UpdateRedCursor2`, `ps4.asm:1572`) |
 //! | character command, `Battle_CharCommand` (`ps4.asm:2192`) | `ButtonSpeak\|ButtonCamp` (`ps4.asm:2210`) | `ButtonCancel` (`ps4.asm:2206`) | Left/Right, wrapping (`Battle_UpdateCursor`, `ps4.asm:70646`, `d1=4`) |
 //! | technique/skill/item windows, `Battle_TechWindow` (`ps4.asm:2593`) and twins | `ButtonSpeak\|ButtonCamp` (`ps4.asm:2614`) | `ButtonCancel` (`ps4.asm:2610`) | Up/Down inside a four-row page (`Battle_UpdateRedCursor2`), Left/Right flip pages |
-//! | mounted skills, `Battle_VehSkills` (`ps4.asm:7461`) | `ButtonSpeak\|ButtonCamp` (`ps4.asm:7465`) | `ButtonCancel` (`ps4.asm:7463`) | Left/Right (`Battle_UpdateRedCursor`), `d1=1` |
+//! | mounted skills, `Battle_VehSkills` (`ps4.asm:7461`) | `ButtonSpeak\|ButtonCamp` (`ps4.asm:7468`) | `ButtonCancel` (`ps4.asm:7466`) | Up/Down over two rows, wrapping (`Battle_UpdateRedCursor`, `ps4.asm:1567`, `d1=1`) |
 //!
 //! The per-character strip and the three list windows follow the cartridge's
 //! direction tests (decoded in `docs/battle/BATTLE_COMMAND_UI.md`). Only the
@@ -35,7 +35,7 @@
 //! attack to the engine's own `TurnSkipped::Unarmed`, which the cartridge
 //! reaches through the same command path.
 
-use psiv_core::battle::{Command, RoundOrders, Side};
+use psiv_core::battle::{Command, RoundOrders, Side, Stats};
 
 use crate::Runtime;
 use crate::pad::{Button, Pad};
@@ -43,13 +43,16 @@ use crate::session::cursor::{SFX_MOVING_CURSOR, SFX_SELECTION};
 
 use super::view::{MenuView, SkillSlotView};
 
-/// The `VehicleAttackNames` slots a mounted record can carry
-/// (`ps4.asm:321193`). The shell owns the display names; the runtime only
-/// counts the slots.
-const VEHICLE_SKILL_SLOTS: usize = 8;
+/// The mounted skill window's rows: `Battle_VehOpenSkills` (`ps4.asm:7386`)
+/// draws the mask's first two skills, one a row, and `Battle_VehSkills`
+/// (`ps4.asm:7461`) wraps its cursor at `d1 = 1`. The shell owns the display
+/// names; the runtime only counts the rows.
+const VEHICLE_SKILL_ROWS: usize = 2;
 
 mod commands;
 pub(crate) mod macros;
+#[cfg(test)]
+mod vehicle_tests;
 pub(crate) mod window_phase;
 
 pub(crate) use commands::CommandsMenu;
@@ -163,37 +166,48 @@ pub(crate) struct VehicleWindow {
 }
 
 impl VehicleWindow {
-    /// Reads one frame of the mounted skill window.
-    ///
-    /// The cartridge's `Battle_VehSkills` (`ps4.asm:7461`) runs a
-    /// one-dimensional cursor over two slots with Left/Right; this port's
-    /// window lays every learned slot out in two columns, so it keeps the
-    /// shell's own mapping: up/down step a row, left/right step a column.
+    /// Reads one frame of the mounted skill window: the orders an accept
+    /// gave, and the sound the frame writes.
     pub(crate) fn input(
         &mut self,
         runtime: &Runtime,
         previous: Pad,
         pad: Pad,
-    ) -> Option<RoundOrders> {
-        let slots = vehicle_slots(runtime);
-        let last = slots.len().saturating_sub(1);
-        if pad.is_pressed(previous, Button::Up) {
-            self.cursor = self.cursor.saturating_sub(2);
-        }
-        if pad.is_pressed(previous, Button::Down) {
-            self.cursor = (self.cursor + 2).min(last);
-        }
-        if pad.is_pressed(previous, Button::Left) {
-            self.cursor = self.cursor.saturating_sub(1);
-        }
-        if pad.is_pressed(previous, Button::Right) {
-            self.cursor = (self.cursor + 1).min(last);
-        }
-        if !accept_pressed(previous, pad) {
-            return None;
-        }
-        let slot = slots.get(self.cursor).filter(|slot| slot.current > 0)?;
-        Some(RoundOrders::Commands(vec![Command::VehicleSkill(slot.id)]))
+    ) -> (Option<RoundOrders>, Option<u8>) {
+        self.input_over(&vehicle_slots(runtime), previous, pad)
+    }
+
+    /// [`Self::input`] over the window's rows.
+    ///
+    /// `Battle_VehSkills` (`ps4.asm:7461`) steps one column of two rows with
+    /// `Battle_UpdateRedCursor` (`ps4.asm:1567`, `d1 = 1`): Up, else Down,
+    /// each writing `$F2` and wrapping past either end; Left and Right do
+    /// nothing. The accept then reads the row the step left
+    /// (`ps4.asm:7470`), refuses one whose uses are spent (its `$C000` word,
+    /// `ps4.asm:7472-7474`) and writes `$F3` for one it takes
+    /// (`ps4.asm:7476`).
+    fn input_over(
+        &mut self,
+        slots: &[SkillSlotView],
+        previous: Pad,
+        pad: Pad,
+    ) -> (Option<RoundOrders>, Option<u8>) {
+        let rows = slots.len().max(1);
+        let stepped = if pad.is_pressed(previous, Button::Up) {
+            self.cursor = (self.cursor + rows - 1) % rows;
+            true
+        } else if pad.is_pressed(previous, Button::Down) {
+            self.cursor = (self.cursor + 1) % rows;
+            true
+        } else {
+            false
+        };
+        let orders = slots
+            .get(self.cursor)
+            .filter(|slot| accept_pressed(previous, pad) && slot.current > 0)
+            .map(|slot| RoundOrders::Commands(vec![Command::VehicleSkill(slot.id)]));
+        let sound = window_sound(stepped, orders.is_some());
+        (orders, sound)
     }
 
     /// What the window draws.
@@ -206,7 +220,7 @@ impl VehicleWindow {
     }
 }
 
-/// The mounted record's skill slots, read live from the battle roster.
+/// The mounted record's skill rows, read live from the battle roster.
 ///
 /// This is the S3 fidelity fix the brief names: the shell kept its own copy of
 /// the mounted record's skills and subtracted a use when the window closed
@@ -217,24 +231,30 @@ impl VehicleWindow {
 /// Reading the roster means the window shows the record, and the absorbed
 /// record carries the count back into game state at battle end.
 pub(crate) fn vehicle_slots(runtime: &Runtime) -> Vec<SkillSlotView> {
-    let Some(fighter) = runtime
+    runtime
         .battle_roster()
         .and_then(|roster| roster.side(Side::Party).next())
-    else {
-        return Vec::new();
-    };
-    fighter
-        .stats
+        .map_or_else(Vec::new, |fighter| vehicle_rows(&fighter.stats))
+}
+
+/// The rows `Battle_VehOpenSkills` (`ps4.asm:7386`) draws from a mounted
+/// fighter: the mask's first two skills, each with the uses of its **use
+/// slot**, `$6A(a2)` for the first (`ps4.asm:7406`) and `$6C(a2)` for the
+/// second (`ps4.asm:7429`). The battle member lists its ids in that order
+/// (`psiv_core::vehicle::battle_member_with_hp`), so an id's place in
+/// `skills` is the slot whose uses it shows.
+fn vehicle_rows(stats: &Stats) -> Vec<SkillSlotView> {
+    stats
         .skills
         .iter()
         .copied()
         .enumerate()
-        .take(VEHICLE_SKILL_SLOTS)
         .filter(|(_, id)| *id != 0)
+        .take(VEHICLE_SKILL_ROWS)
         .map(|(slot, id)| SkillSlotView {
             id,
-            current: fighter.stats.curr_skill_uses[slot],
-            max: fighter.stats.max_skill_uses[slot],
+            current: stats.curr_skill_uses[slot],
+            max: stats.max_skill_uses[slot],
         })
         .collect()
 }

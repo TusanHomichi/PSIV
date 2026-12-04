@@ -36,7 +36,7 @@ pub enum VehicleSkillResistance {
 /// One decoded eight-byte `VehicleSkillData` record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VehicleSkillData {
-    /// One-based skill id and vehicle skill slot.
+    /// One-based skill id: its mask bit plus one, not its use slot.
     pub id: u8,
     /// Retail display name from `VehicleAttackNames`.
     pub name: &'static str,

@@ -369,10 +369,7 @@ impl BattleMode {
                     if pad.is_pressed(previous, Button::Cancel) {
                         (None, false, None)
                     } else {
-                        let orders = skills.input(runtime, previous, pad);
-                        let stepped =
-                            pressed(&[Button::Up, Button::Down, Button::Left, Button::Right]);
-                        let sound = menu::window_sound(stepped, orders.is_some());
+                        let (orders, sound) = skills.input(runtime, previous, pad);
                         let keep = orders.is_none();
                         (orders, keep, sound)
                     }

@@ -132,8 +132,9 @@ pub enum Command {
     },
     /// Spend one saved vehicle skill use and resolve the turn.
     ///
-    /// The engine validates the selected slot against the mounted member's
-    /// skill mask, decrements the current use count, then hands the record to
+    /// The payload is the one-based vehicle skill id (a `VehicleSkillData`
+    /// record), not a use slot. The engine finds the id among the mounted
+    /// member's skills, decrements the use slot it sits in, then hands the record to
     /// [`resolve_vehicle_skill`](crate::battle::resolve_vehicle_skill). An
     /// effect id outside the proven table stops at
     /// [`BattleEvent::VehicleSkillEffectUnavailable`]; a vehicle skill is never
@@ -763,24 +764,29 @@ impl Battle {
                         return Ok(());
                     }
                     Command::VehicleSkill(skill) => {
-                        let valid = self.vehicle
-                            && skill
-                                .checked_sub(1)
-                                .and_then(|slot| {
-                                    fighter
-                                        .stats
-                                        .skills
-                                        .get(slot as usize)
-                                        .zip(fighter.stats.curr_skill_uses.get(slot as usize))
-                                })
-                                .is_some_and(|(&known, &uses)| known == skill && uses > 0);
-                        if !valid {
+                        // `loc_68C0` (`ps4.asm:9889`) writes the id of the
+                        // window row's skill, and `loc_B20A`
+                        // (`ps4.asm:17037`) spends that row's use slot. The
+                        // member lists its ids in row order
+                        // (`vehicle::battle_member_with_hp`), so the id's
+                        // place is its use slot, found as `loc_9C2C`
+                        // (`ps4.asm:15288`) finds a character's.
+                        let slot = fighter
+                            .stats
+                            .skills
+                            .iter()
+                            .position(|&known| known == skill)
+                            .filter(|&slot| {
+                                self.vehicle
+                                    && skill != 0
+                                    && fighter.stats.curr_skill_uses[slot] > 0
+                            });
+                        let Some(slot) = slot else {
                             events.push(BattleEvent::VehicleSkillRejected { actor, skill });
                             return Ok(());
-                        }
+                        };
 
                         let fighter = self.roster.get_mut(actor).expect("present");
-                        let slot = usize::from(skill - 1);
                         fighter.stats.curr_skill_uses[slot] -= 1;
                         events.push(BattleEvent::VehicleSkillUsed {
                             actor,
