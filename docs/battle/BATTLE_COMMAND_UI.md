@@ -257,6 +257,35 @@ state/visual certification, not naturally drawn priority or campaign input
 proof. Other rosters and mounted cases retain the explicitly recorded
 [upload approximation](../source-notes/battle-party.md#preemptive-opening-implementation-limits).
 
+### Mounted windows (#857)
+
+With `Vehicle_Index` set every window `Battle_SetupWindow` (`ps4.asm:311176`)
+frames takes the vehicle's words: `$E198`, `$E199` and `$E19A` (US ROM
+`$27DB10`) for the corner, the top and bottom edge and the side, in place of
+`$E6E9`, `$E6EA` and `$E6F3`; the interior stays `$E680`. Line 3 is the
+vehicle's own, so the frames, fills and white ink draw in its colours, and
+line 2 takes the mounted fill and ink a spent skill's `$C000` words use (see
+[the art](#the-art-comes-from-the-pack)).
+
+`Battle_VehOpenMainOptions` (`ps4.asm:1972`) opens a 9x7 main options window
+at `$FFFF8286`, one cell wider than the on-foot 8x7, for ATTAC, OPTIN and RUN,
+writing `$E196` before each label. `Battle_VehMainOptions` (`ps4.asm:2036`)
+blinks the selected row through `Battle_UpdateRedCursor` (`ps4.asm:1567`):
+`$E197` red, `$E196` blue, where on-foot windows blink `$E6E8`/`$E6E7`
+(`Battle_UpdateRedCursor2`). Accept shows the red word on the frame it is
+pressed, and OPTIN goes straight to the skill window without closing the main
+options, so the 9x7 window stays under it with OPTIN red; the skill window
+covers its lower rows but not RUN's cursor cell.
+`Battle_VehOpenSkills` (`ps4.asm:7386`) seeds each row's cursor cell with
+`$E6E7`, and `Battle_VehSkills` (`ps4.asm:7461`) blinks the same `$E197`/`$E196`
+pair as the main options. `Battle_VehExitSkills` (`ps4.asm:7485`) closes only
+the skill window. The enemy name window opens with every battle
+(`EnemyGroup_SetupNames`, `ps4.asm:17136`) and stays up over both windows.
+The [source notes](../source-notes/README.md#other-recorded-deviations) record
+the skill row the port cannot tell apart and the vehicle panel it does not
+draw. `rust/psiv-godot/src/battle/tests.rs` pins the words, the rectangle, the
+lines and the name window.
+
 ### Not modelled, named
 
 - The ambush handoff retains the port's narration timing pending
@@ -402,6 +431,17 @@ the grey rule). Without the file the battle chrome does not build and the error
 names it. `test_damage_digit_art_matches_oracle_vram` compares every tile to the
 same oracle state. No tile is written as pixels in the tree:
 `tools/check_rom_tables.py` fails one (#149).
+
+A mounted battle loads one more stream: `loc_740E` (`ps4.asm:11017`)
+decompresses 9 tiles at ROM `$27D152` to VRAM tile `$196`, the vehicle
+window's cursor pair `$196`/`$197` and its frame `$198`-`$19A` among them.
+`loc_7634` (`ps4.asm:11212`) copies the vehicle's line 3 from `loc_76A4` plus
+30 bytes per `Vehicle_Index`, and its `move.l` at ROM `$769A` writes line 2's
+indices 14 and 15. The extractor writes the tiles and those two words to
+`command_ui.json` as `mounted_window`; `psiv-data` refuses a pack without them
+and asks for a rebuild, and `rust/psiv-godot/src/battle/chrome.rs` builds one
+window chrome per vehicle when the battle is configured, its line 3 the
+vehicle's palette variant in `battle/art/characters.json`.
 
 ## Pins
 

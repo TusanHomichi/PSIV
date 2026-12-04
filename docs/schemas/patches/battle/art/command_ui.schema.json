@@ -1,5 +1,30 @@
 {
   "$defs": {
+    "CommandUiTile": {
+      "additionalProperties": false,
+      "description": "One 8x8 pattern, keyed by the VRAM tile the cartridge loads it to.",
+      "properties": {
+        "rows": {
+          "description": "Eight rows of eight hex digits, one CRAM index per pixel.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "vram_tile": {
+          "description": "The VRAM tile index (`$15E..$17B` icons, `$17C..$183` cursor).",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "vram_tile",
+        "rows"
+      ],
+      "type": "object"
+    },
     "CommandUiTilePatch": {
       "additionalProperties": false,
       "description": "One 8x8 pattern, keyed by the VRAM tile the cartridge loads it to.",
@@ -32,6 +57,37 @@
       "format": "uint32",
       "minimum": 0,
       "type": "integer"
+    },
+    "mounted_window": {
+      "additionalProperties": false,
+      "description": "What a mounted battle's windows draw with besides the font and fill.\n\n`Battle_SetupWindow` (`ps4.asm:311176`) frames every window with the\nwords `$E198`/`$E199`/`$E19A` instead of `$E6E9`/`$E6EA`/`$E6F3` while\n`Vehicle_Index` is set, and `Battle_UpdateRedCursor` (`ps4.asm:1567`)\nblinks `$E197`/`$E196`: the tiles `loc_740E` loads. `loc_7634`\n(`ps4.asm:11212`) also gives CRAM line 2 the mounted fill and ink, which a\nspent vehicle skill's `$C000` words draw with.",
+      "properties": {
+        "line_2_fill": {
+          "description": "CRAM line 2 index 14 while mounted: the high word of\n`move.l #$046008A0, (Palette_Table_Buffer+$5C).w`.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "line_2_ink": {
+          "description": "CRAM line 2 index 15 while mounted: that instruction's low word.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tiles": {
+          "description": "VRAM tiles `$196..$19E`, in VRAM order.",
+          "items": {
+            "$ref": "#/$defs/CommandUiTile"
+          },
+          "type": "array"
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
     },
     "palette_line_3": {
       "description": "CRAM line 3, indices 1-15, copied from `loc_76A4` by `loc_7634`.",

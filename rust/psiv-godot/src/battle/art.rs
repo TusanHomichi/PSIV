@@ -17,6 +17,7 @@ use super::enemy_overlay::{
     AnimationPiece, AttackAnimation, EnemyAnimation, EnemyAttackArtFile, EnemyAttackArtFileEntry,
     EnemyOverlayFile, EnemyOverlayFileEntry,
 };
+use super::window_lines::WindowLines;
 use crate::pack_assets::PackAssets;
 
 /// Parsed battle art, with no Godot objects retained between battles.
@@ -27,6 +28,10 @@ pub(crate) struct BattleArt {
     enemy_overlays: BTreeMap<u16, EnemyOverlayFileEntry>,
     enemy_attacks: BTreeMap<u16, EnemyAttackArtFileEntry>,
     enemy_palette: EnemyPaletteLayout,
+    /// CRAM line 3 by `Vehicle_Index`, indices 1-15: `loc_76A4`'s entries,
+    /// which `loc_7634` copies 30 bytes apart (`characters.json`'s
+    /// `palette.variants`).
+    line_3_by_vehicle: BTreeMap<u16, [u16; 15]>,
     /// The Zol slugs' Fusion frames, which `psiv_data::FusionArt` owns.
     fusion: psiv_data::FusionArt,
 }
@@ -90,6 +95,18 @@ struct EnemyPaletteFileLayout {
 #[derive(Deserialize)]
 struct CharacterFile {
     characters: Vec<CharacterFileEntry>,
+    palette: CharacterPaletteFile,
+}
+
+#[derive(Deserialize)]
+struct CharacterPaletteFile {
+    variants: Vec<CharacterPaletteVariant>,
+}
+
+#[derive(Deserialize)]
+struct CharacterPaletteVariant {
+    vehicle_index: u16,
+    words: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -172,6 +189,27 @@ impl BattleArt {
             })
             .collect::<Result<BTreeMap<_, _>, String>>()?;
 
+        let line_3_by_vehicle = character_file
+            .palette
+            .variants
+            .iter()
+            .map(|variant| {
+                let words = variant
+                    .words
+                    .iter()
+                    .map(String::as_str)
+                    .map(parse_word)
+                    .collect::<Result<Vec<_>, _>>()?;
+                let words: [u16; 15] = words.try_into().map_err(|words: Vec<u16>| {
+                    format!(
+                        "character palette variant {} has {} words, expected 15",
+                        variant.vehicle_index,
+                        words.len()
+                    )
+                })?;
+                Ok((variant.vehicle_index, words))
+            })
+            .collect::<Result<BTreeMap<_, _>, String>>()?;
         let characters = character_file
             .characters
             .into_iter()
@@ -237,6 +275,7 @@ impl BattleArt {
                 ui_color_14: parse_word(&ui_color_14)?,
                 index_15_by_line,
             },
+            line_3_by_vehicle,
             fusion,
         })
     }
@@ -260,11 +299,11 @@ impl BattleArt {
             .collect()
     }
 
-    /// CRAM index 15 of lines 0 to 3: the ink the menu font and the HP/TP
-    /// labels take on each line. Lines 0 to 2 are the layout's per-line
-    /// words (`ps4.asm:7654`, `loc_7634`); line 3 is the window palette's
-    /// white (`loc_76A4`).
-    pub(crate) fn line_ink(&self) -> [Color; 4] {
+    /// The on-foot battle's lines for the window and font art: index 14 is
+    /// `UI_COLOR_14` on lines 0 to 2, and index 15 the ink the menu font and
+    /// the HP/TP labels take on each line, the layout's per-line words
+    /// (`ps4.asm:7654`, `loc_7634`).
+    pub(crate) fn window_lines(&self) -> WindowLines {
         let word = |line: u8| {
             self.enemy_palette
                 .index_15_by_line
@@ -272,12 +311,20 @@ impl BattleArt {
                 .copied()
                 .unwrap_or(0x0EEE)
         };
-        [
-            cram_color(word(0)),
-            cram_color(word(1)),
-            cram_color(word(2)),
-            cram_color(0x0EEE),
-        ]
+        WindowLines::on_foot(self.enemy_palette.ui_color_14, [word(0), word(1), word(2)])
+    }
+
+    /// CRAM line 3 with `Vehicle_Index` `vehicle`, indices 1-15.
+    pub(crate) fn vehicle_line_3(&self, vehicle: u16) -> Option<[u16; 15]> {
+        self.line_3_by_vehicle.get(&vehicle).copied()
+    }
+
+    /// Every `Vehicle_Index` with a line 3 of its own: each but on foot (0).
+    pub(crate) fn vehicle_indices(&self) -> impl Iterator<Item = u16> + '_ {
+        self.line_3_by_vehicle
+            .keys()
+            .copied()
+            .filter(|&vehicle| vehicle != 0)
     }
 
     pub(crate) fn background_path_by_index(&self, index: u8) -> Option<&str> {

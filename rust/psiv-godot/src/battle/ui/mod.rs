@@ -28,7 +28,7 @@ use psiv_runtime::{BattleView, CommandMenuView, MenuView, PartyStatus};
 use super::BattleSetup;
 use super::art::BattleArt;
 use super::attack::EnemySprite;
-use super::chrome::BattleChrome;
+use super::chrome::{BattleChrome, WindowArt};
 use crate::pack_assets::PackAssets;
 
 /// Plane cells are 8x8 pixels, per `docs/battle/BATTLE_GEOMETRY.md` §1.
@@ -79,9 +79,18 @@ pub(super) const COMMAND_RECT: super::chrome::WindowRect = super::chrome::Window
     w: 64.0,
     h: 56.0,
 };
+/// The mounted main options: `Battle_VehOpenMainOptions` (`ps4.asm:1972`)
+/// opens a `moveq #9, d1` by `moveq #7, d2` window at `$FFFF8286`, the cell
+/// of [`COMMAND_RECT`], one cell wider for `ATTAC` and `OPTIN`.
+pub(super) const MOUNTED_COMMAND_RECT: super::chrome::WindowRect = super::chrome::WindowRect {
+    w: 72.0,
+    ..COMMAND_RECT
+};
 /// `oracle/layouts/battle_command_idle.json`: `planes.plane_a.text_runs` runs
 /// `COMD`, `MACR`, and `RUN`, beginning at cell `(6,6)` / pixel `(48,48)`;
-/// the decoded line pitch is 16 pixels.
+/// the decoded line pitch is 16 pixels. The mounted labels start at the same
+/// cell: `Battle_VehOpenMainOptions` writes `$E196` at `$FFFF0308` and the
+/// label four bytes on.
 pub(super) const COMMAND_TEXT_RECT: super::chrome::WindowRect = super::chrome::WindowRect {
     x: 48.0,
     y: 48.0,
@@ -146,7 +155,7 @@ pub(super) const STATUS_TP_Y: f32 = 200.0;
 
 /// `oracle/layouts/battle_command_idle.json`: selected/disabled command cursor
 /// tile runs at row 6/8/10, local command cell x=1 (screen x=32).
-pub(super) const COMMAND_CURSOR_WORDS: [u16; 3] = [0x6e8, 0x6e7, 0x6e7];
+pub(super) const COMMAND_CURSOR_CELLS: [(i32, i32); 3] = [(4, 6), (4, 8), (4, 10)];
 /// `oracle/layouts/battle_command_idle.json`: separator special cells at
 /// global columns 9,16,23,30, rows 21..26, with patterns 0x6f4/0x6f5 and the
 /// bottom vertical flip. These holes belong to one status window, not five.
@@ -167,6 +176,9 @@ pub(crate) struct BattleScreen {
     pack_assets: PackAssets,
     art: Option<BattleArt>,
     chrome: Option<BattleChrome>,
+    /// A mounted battle's windows, by `Vehicle_Index`: the vehicle frame and
+    /// cursor tiles in the vehicle's CRAM lines. Built with the on-foot one.
+    mounted_chromes: BTreeMap<u16, BattleChrome>,
     /// The command icon and cursor art, built as the planes ask for it.
     tiles: super::tiles::CommandTiles,
     background: Option<Gd<Sprite2D>>,
@@ -192,6 +204,7 @@ impl INode2D for BattleScreen {
             pack_assets: PackAssets::default(),
             art: None,
             chrome: None,
+            mounted_chromes: BTreeMap::new(),
             tiles: super::tiles::CommandTiles::default(),
             background: None,
             load: None,
@@ -236,7 +249,6 @@ impl BattleScreen {
         command_art: psiv_data::CommandUiArt,
     ) {
         self.pack_assets = assets.clone();
-        self.tiles = super::tiles::CommandTiles::new(command_art);
         self.art = match BattleArt::load(assets) {
             Ok(art) => Some(art),
             Err(error) => {
@@ -247,14 +259,21 @@ impl BattleScreen {
                 None
             }
         };
-        let ink = self
-            .art
-            .as_ref()
-            .map_or([Color::BLACK; 4], |art| art.line_ink());
-        self.chrome = BattleChrome::build(assets, set, ink);
+        // Without the art tables the inks are unknown: lines 0-2 draw black.
+        let lines = self.art.as_ref().map_or_else(
+            || super::window_lines::WindowLines::on_foot(0x0600, [0; 3]),
+            BattleArt::window_lines,
+        );
+        self.chrome = BattleChrome::build(assets, set, &lines, WindowArt::OnFoot);
         if self.chrome.is_none() {
             godot_error!("battle: dialogue chrome/font art failed to load");
         }
+        self.mounted_chromes = self
+            .art
+            .as_ref()
+            .map(|art| mounted_chromes(assets, set, art, &lines, &command_art))
+            .unwrap_or_default();
+        self.tiles = super::tiles::CommandTiles::new(command_art);
     }
 
     /// Rebuilds the art for one battle and shows the node.
@@ -264,6 +283,11 @@ impl BattleScreen {
     pub(crate) fn begin(&mut self, setup: BattleSetup) {
         self.clear_sprites();
         self.enemy_positions.clear();
+        if let Some(vehicle) = setup.vehicle_index
+            && !self.mounted_chromes.contains_key(&vehicle)
+        {
+            godot_error!("battle: no mounted window art for Vehicle_Index {vehicle}");
+        }
         self.vehicle_index = setup.vehicle_index;
         self.view = None;
         self.build_background(&setup);
@@ -460,6 +484,35 @@ impl BattleScreen {
             .get(target.get().checked_sub(1)? as usize)
             .copied()
     }
+}
+
+/// The windows of each vehicle `art` has a CRAM line 3 for: `lines` with that
+/// line 3 and `loc_7634`'s mounted line 2, framed with `command_art`'s mounted
+/// tiles. A vehicle whose chrome cannot be built is named and left out.
+fn mounted_chromes(
+    assets: &PackAssets,
+    set: &DialogueSet,
+    art: &BattleArt,
+    lines: &super::window_lines::WindowLines,
+    command_art: &psiv_data::CommandUiArt,
+) -> BTreeMap<u16, BattleChrome> {
+    let Some(mounted) = command_art.mounted_window.as_ref() else {
+        godot_error!("battle: the command art has no mounted window art; rebuild the pack");
+        return BTreeMap::new();
+    };
+    art.vehicle_indices()
+        .filter_map(|vehicle| {
+            let line_3 = art.vehicle_line_3(vehicle)?;
+            let lines = lines.mounted(line_3, mounted.line_2_fill, mounted.line_2_ink);
+            let chrome = BattleChrome::build(assets, set, &lines, WindowArt::Mounted(command_art));
+            if chrome.is_none() {
+                godot_error!(
+                    "battle: mounted window art for Vehicle_Index {vehicle} failed to build"
+                );
+            }
+            Some((vehicle, chrome?))
+        })
+        .collect()
 }
 
 /// The debug probe's `menu` object, spelled the way the native drivers parse

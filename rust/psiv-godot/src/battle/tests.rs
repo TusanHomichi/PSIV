@@ -1,14 +1,21 @@
 //! Pure checks of the battle presentation's retail tables.
 
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 
-use psiv_runtime::SkillSlotView;
+use psiv_data::Role;
+use psiv_data::color::cram_rgb;
+use psiv_runtime::{MenuView, SkillSlotView};
 
-use super::chrome::{damage_cells, damage_words_drawn};
+use super::chrome::{DAMAGE_INDICES, damage_cells, damage_words_drawn};
+use super::options;
+use super::ui::{COMMAND_CURSOR_CELLS, COMMAND_RECT, COMMAND_TEXT_RECT, MOUNTED_COMMAND_RECT};
 use super::vehicle_ui::{
-    CURSOR_COLUMN, Cell, ENTRY_ROWS, NAME_COLUMN, SKILL_NAMES, SLASH_COLUMN, USES_COLUMN,
-    WINDOW_COLUMN, WINDOW_HEIGHT, WINDOW_ROW, WINDOW_WIDTH, Word, cells, skill_name, uses_word,
+    CURSOR_COLUMN, Cell, ENTRY_ROWS, NAME_COLUMN, SEED_CURSOR, SKILL_NAMES, SLASH_COLUMN,
+    USES_COLUMN, WINDOW_COLUMN, WINDOW_HEIGHT, WINDOW_ROW, WINDOW_WIDTH, Word, cells, skill_name,
+    uses_word,
 };
+use super::window_lines::{CursorWords, FrameWords, WindowLines, frame_word, recolor_rgba};
 
 /// Every word a damage number draws is one the chrome builds: a digit whose
 /// patterns were missing fell back to plain text for the whole number
@@ -162,8 +169,8 @@ fn a_vehicle_skill_entry_shows_a_slash_tile_and_one_current_uses_digit() {
 }
 
 /// An entry with no uses left takes `$C000` (line 2) on its name, separator
-/// and digit; one with uses takes `$E000` (line 3). The cursor is always
-/// `$E6E7`/`$E6E8`, line 3.
+/// and digit; one with uses takes `$E000` (line 3). The cursor is always on
+/// line 3.
 #[test]
 fn a_spent_vehicle_skill_dims_to_line_two() {
     let cells = cells(&[slot(1, 0, 8), slot(2, 4, 8)], 0, true);
@@ -180,22 +187,393 @@ fn a_spent_vehicle_skill_dims_to_line_two() {
     }
 }
 
-/// Both entries carry a cursor word; the selected one is red only while the
-/// blink is on, whatever its uses.
+/// Both entries carry a cursor word, on line 3. The selected one blinks
+/// `Battle_UpdateRedCursor`'s `$E197`/`$E196`, whatever its uses; the row
+/// the cursor left takes `$E196`, and the row it has not reached keeps the
+/// `$E6E7` `Battle_VehOpenSkills` seeded it with.
 #[test]
-fn the_vehicle_skill_cursor_blinks_on_the_selected_entry() {
+fn the_vehicle_skill_cursor_blinks_the_mounted_words_over_the_seed() {
     let cursor_words = |slots: &[SkillSlotView], cursor, red| {
         let cells = cells(slots, cursor, red);
         ENTRY_ROWS.map(|row| at(&cells, CURSOR_COLUMN, row).map(|cell| (cell.word, cell.line)))
     };
-    let red = Some((Word::Window(0x6E8), 3));
-    let blue = Some((Word::Window(0x6E7), 3));
-    assert_eq!(cursor_words(&land_rover(), 0, true), [red, blue]);
+    let red = Some((Word::Window(0x197), 3));
+    let blue = Some((Word::Window(0x196), 3));
+    let seed = Some((Word::Window(0x6E7), 3));
+    assert_eq!(SEED_CURSOR, 0x6E7);
+    assert_eq!(cursor_words(&land_rover(), 0, true), [red, seed]);
     assert_eq!(cursor_words(&land_rover(), 1, true), [blue, red]);
-    assert_eq!(cursor_words(&land_rover(), 0, false), [blue, blue]);
+    assert_eq!(cursor_words(&land_rover(), 0, false), [blue, seed]);
     assert_eq!(cursor_words(&land_rover(), 1, false), [blue, blue]);
     let spent = [slot(1, 0, 8), slot(2, 0, 8)];
     assert_eq!(cursor_words(&spent, 1, true), [blue, red]);
+}
+
+/// `Battle_SetupWindow` (`ps4.asm:311176`) frames with `$E198`/`$E199`/
+/// `$E19A` while mounted, each role in the flips `Battle_SetupWindow2`
+/// gives it; the interior is `$E680` either way.
+#[test]
+fn a_mounted_window_frames_with_the_vehicle_words_in_retail_flips() {
+    let mounted = [
+        (Role::CornerTopLeft, 0xE198),
+        (Role::EdgeTop, 0xE199),
+        (Role::CornerTopRight, 0xE998),
+        (Role::EdgeLeft, 0xE19A),
+        (Role::Fill, 0xE680),
+        (Role::EdgeRight, 0xE99A),
+        (Role::CornerBottomLeft, 0xF198),
+        (Role::EdgeBottom, 0xF199),
+        (Role::CornerBottomRight, 0xF998),
+    ];
+    for (role, word) in mounted {
+        assert_eq!(frame_word(role, FrameWords::MOUNTED), word, "{role:?}");
+        // Priority and line 3, as on foot.
+        assert_eq!(frame_word(role, FrameWords::ON_FOOT) & 0xE000, 0xE000);
+    }
+    assert_eq!(
+        frame_word(Role::CornerBottomRight, FrameWords::ON_FOOT),
+        0xFEE9
+    );
+    assert_eq!(frame_word(Role::EdgeRight, FrameWords::ON_FOOT), 0xEEF3);
+}
+
+/// The local runtime pack, or `None` (and a note) without one.
+fn local_pack() -> Option<PathBuf> {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let pack = std::env::var_os("PSIV_RUNTIME_PACK")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("runtime-pack"));
+    if pack.exists() {
+        Some(pack)
+    } else {
+        eprintln!("runtime pack not present at {}; skipping", pack.display());
+        None
+    }
+}
+
+/// On foot the battle frame is the window art it was before: each of
+/// `Battle_SetupWindow`'s on-foot words names the strip cell and flips
+/// `dialogue/window.json` gives that role. A missing pack skips.
+#[test]
+fn the_on_foot_battle_frame_is_the_window_strip_cells_the_roles_name() {
+    let Some(pack) = local_pack() else { return };
+    let text = std::fs::read_to_string(pack.join("dialogue/window.json")).expect("window.json");
+    let window: serde_json::Value = serde_json::from_str(&text).expect("window.json parses");
+    for role in Role::ALL {
+        let tile = &window["roles"][role.as_str()];
+        let word = frame_word(role, FrameWords::ON_FOOT);
+        let pattern = i64::from(word & 0x07FF);
+        assert_eq!(tile["vram_tile"].as_i64(), Some(pattern), "{role:?}");
+        assert_eq!(tile["x"].as_i64(), Some((pattern - 0x680) * 8), "{role:?}");
+        assert_eq!(tile["y"].as_i64(), Some(0), "{role:?}");
+        assert_eq!(
+            tile["flip_h"].as_bool(),
+            Some(word & 0x0800 != 0),
+            "{role:?}"
+        );
+        assert_eq!(
+            tile["flip_v"].as_bool(),
+            Some(word & 0x1000 != 0),
+            "{role:?}"
+        );
+    }
+}
+
+/// The two red-cursor pairs: `Battle_UpdateRedCursor2`'s on foot,
+/// `Battle_UpdateRedCursor`'s (`ps4.asm:1567`) mounted.
+#[test]
+fn the_mounted_cursor_blinks_e197_and_e196() {
+    assert_eq!(
+        CursorWords::of(true),
+        CursorWords {
+            red: 0x197,
+            blue: 0x196
+        }
+    );
+    assert_eq!(
+        CursorWords::of(false),
+        CursorWords {
+            red: 0x6E8,
+            blue: 0x6E7
+        }
+    );
+}
+
+/// The mounted main options are `Battle_VehOpenMainOptions`' 9x7 window at
+/// `$FFFF8286` (`ps4.asm:1972`), each row seeded `$E196` and the selected
+/// one blinking `$E197`; on foot they stay the 8x7 window and `$6E8`/`$6E7`.
+#[test]
+fn the_mounted_main_options_are_nine_by_seven_with_vehicle_cursors() {
+    let cells = |rect: super::chrome::WindowRect| {
+        ((rect.x / 8.0, rect.y / 8.0), (rect.w / 8.0, rect.h / 8.0))
+    };
+    let (origin, _) = cells(options::rect(true));
+    assert_eq!(origin, {
+        let (column, row) = plane_cell(0xFFFF_8286);
+        (column as f32, row as f32)
+    });
+    assert_eq!(cells(options::rect(true)).1, (9.0, 7.0));
+    assert_eq!(cells(options::rect(false)), cells(COMMAND_RECT));
+    assert_eq!(cells(options::rect(false)).1, (8.0, 7.0));
+    assert_eq!(cells(MOUNTED_COMMAND_RECT), cells(options::rect(true)));
+    // `$FFFF8308`, `$8408`, `$8508`: the cursor cells, mounted or not.
+    assert_eq!(
+        COMMAND_CURSOR_CELLS,
+        [0x8308, 0x8408, 0x8508].map(|offset| plane_cell(0xFFFF_0000 + offset))
+    );
+    assert_eq!(options::cursor_words(true, 0, true), [0x197, 0x196, 0x196]);
+    assert_eq!(options::cursor_words(true, 2, true), [0x196, 0x196, 0x197]);
+    assert_eq!(options::cursor_words(true, 1, false), [0x196; 3]);
+    assert_eq!(options::cursor_words(false, 1, true), [0x6E7, 0x6E8, 0x6E7]);
+    assert_eq!(options::labels(true), "ATTAC\nOPTIN\nRUN");
+    // Each window's labels end at or before its right edge column, which
+    // `ATTAC` and `OPTIN` reach only in the mounted ninth column.
+    let fits = |mounted: bool, labels: &str| {
+        let rect = options::rect(mounted);
+        let text_column = (COMMAND_TEXT_RECT.x / 8.0) as usize;
+        let right_edge = ((rect.x + rect.w) / 8.0) as usize - 1;
+        let longest = labels.lines().map(str::len).max().unwrap();
+        text_column + longest <= right_edge
+    };
+    assert!(fits(true, options::labels(true)));
+    assert!(fits(false, options::labels(false)));
+    assert!(
+        !fits(false, options::labels(true)),
+        "ATTAC needs the ninth column"
+    );
+}
+
+/// Choosing OPTIN leaves the main options open under the skill window, so
+/// the skill window draws over them: OPTIN's cursor red (the frame accept
+/// was pressed on, `ps4.asm:2036`), the others `$E196`. The skill window
+/// covers rows 9-11 of them but not the RUN cursor's cell left of it.
+#[test]
+fn the_mounted_main_options_stay_under_the_skill_window() {
+    let skills = MenuView::VehicleSkills {
+        slots: land_rover().to_vec(),
+        cursor: 1,
+    };
+    // OPTIN is the main options' second row; the blink does not reach it.
+    for blink in [false, true] {
+        assert_eq!(options::whole(Some(&skills), 1, blink), Some((1, true)));
+    }
+    assert_eq!(options::cursor_words(true, 1, true), [0x196, 0x197, 0x196]);
+    let (column, row) = (
+        (options::rect(true).x / 8.0) as i32,
+        (options::rect(true).y / 8.0) as i32,
+    );
+    let options_rows = row..row + 7;
+    let skill_rows = WINDOW_ROW..WINDOW_ROW + WINDOW_HEIGHT;
+    let skill_columns = WINDOW_COLUMN..WINDOW_COLUMN + WINDOW_WIDTH;
+    assert!(options_rows.clone().any(|row| skill_rows.contains(&row)));
+    assert!((column..column + 9).any(|column| skill_columns.contains(&column)));
+    let (run_column, run_row) = COMMAND_CURSOR_CELLS[2];
+    assert!(skill_rows.contains(&run_row) && !skill_columns.contains(&run_column));
+}
+
+/// The main options draw whole with their own blink, and under no window
+/// but the mounted skill window; while they grow or close they are an empty
+/// box centred on the whole window, nine cells mounted.
+#[test]
+fn the_main_options_draw_whole_only_on_their_own_or_under_the_skill_window() {
+    let top = |width| MenuView::Top {
+        cursor: 2,
+        width,
+        full_width: 9,
+    };
+    assert_eq!(options::whole(Some(&top(None)), 2, true), Some((2, true)));
+    assert_eq!(options::whole(Some(&top(None)), 2, false), Some((2, false)));
+    assert_eq!(options::whole(Some(&top(Some(5))), 2, true), None);
+    let macros = MenuView::Macros {
+        cursor: 0,
+        slots: Vec::new(),
+    };
+    assert_eq!(options::whole(Some(&macros), 1, true), None);
+    assert_eq!(options::whole(None, 1, true), None);
+
+    let growing = options::growing_rect(true, 5, 9, 8.0);
+    let whole = options::rect(true);
+    assert_eq!((growing.y, growing.h), (whole.y, whole.h));
+    assert_eq!(
+        growing.x,
+        whole.x + 16.0,
+        "two cells in: (9 - 5) & !1 bytes"
+    );
+    assert_eq!(growing.w, 40.0);
+    assert_eq!(options::growing_rect(false, 8, 8, 8.0), COMMAND_RECT);
+}
+
+/// The enemy name window opens with every battle, mounted or not
+/// (`EnemyGroup_SetupNames`), and stays over the mounted skill window as it
+/// does over the main options and per-character windows.
+#[test]
+fn the_enemy_name_window_stays_over_the_mounted_skill_window() {
+    let skills = MenuView::VehicleSkills {
+        slots: land_rover().to_vec(),
+        cursor: 0,
+    };
+    assert!(options::names_enemy(Some(&skills)));
+    let top = MenuView::Top {
+        cursor: 0,
+        width: None,
+        full_width: 9,
+    };
+    assert!(options::names_enemy(Some(&top)));
+    let macros = MenuView::Macros {
+        cursor: 0,
+        slots: Vec::new(),
+    };
+    assert!(!options::names_enemy(Some(&macros)));
+    assert!(!options::names_enemy(None));
+}
+
+/// The lines a mounted battle draws its windows with: all of line 3 is the
+/// vehicle's (`loc_76A4` plus 30 bytes an index), line 2 takes `loc_7634`'s
+/// `$0460`/`$08A0`, and lines 0-1 keep the on-foot fill and ink.
+#[test]
+fn a_mounted_battle_recolours_lines_two_and_three() {
+    let on_foot = WindowLines::on_foot(0x0600, [0x02CE, 0x0CC4, 0x062E]);
+    for line in 0..4 {
+        assert_eq!(on_foot.word(line, 14), Some(0x0600), "line {line} fill");
+    }
+    assert_eq!(
+        [0, 1, 2, 3].map(|line| on_foot.word(line, 15)),
+        [Some(0x02CE), Some(0x0CC4), Some(0x062E), Some(0x0EEE)]
+    );
+    assert_eq!(on_foot.word(3, 2), None, "the dialogue colour");
+    let rover = vehicle_line_3();
+    let mounted = on_foot.mounted(rover, 0x0460, 0x08A0);
+    for (index, word) in rover.into_iter().enumerate() {
+        assert_eq!(mounted.word(3, index + 1), Some(word));
+    }
+    assert_eq!(
+        (mounted.word(2, 14), mounted.word(2, 15)),
+        (Some(0x0460), Some(0x08A0))
+    );
+    for line in 0..2 {
+        assert_eq!(mounted.word(line, 14), on_foot.word(line, 14));
+        assert_eq!(mounted.word(line, 15), on_foot.word(line, 15));
+    }
+}
+
+/// A stand-in for the dialogue palette the window and font PNGs bake
+/// (`Pal_Init_Line_3`): distinct made-up colours, index 0 sharing index 1's
+/// as black does there, and the two the chrome remaps, the fill `$0620` at
+/// index 14 and white at 15.
+fn dialogue() -> [[u8; 3]; 16] {
+    let mut colors: [[u8; 3]; 16] = std::array::from_fn(|index| {
+        let value = u8::try_from(index * 10).unwrap();
+        [value, value + 1, value + 2]
+    });
+    colors[0] = colors[1];
+    colors[14] = cram_rgb(0x0620);
+    colors[15] = cram_rgb(0x0EEE);
+    colors
+}
+
+/// A stand-in vehicle line 3, indices 1-15: made-up words, ending with the
+/// mounted fill `$0460` and the white every vehicle's line ends with.
+fn vehicle_line_3() -> [u16; 15] {
+    [
+        0x0002, 0x0004, 0x0006, 0x0008, 0x000A, 0x000C, 0x000E, 0x0020, 0x0040, 0x0060, 0x0080,
+        0x00A0, 0x00C0, 0x0460, 0x0EEE,
+    ]
+}
+
+/// On foot the recolour is the two remaps the chrome always made: the
+/// dialogue fill `$0620` to the battle's `$0600` on every line, and white to
+/// each line's ink. Mounted, line 3 also takes the vehicle's colours for the
+/// frame's index 2 and every other index it draws.
+#[test]
+fn the_on_foot_recolour_only_moves_the_fill_and_the_ink() {
+    let dialogue = dialogue();
+    let on_foot = WindowLines::on_foot(0x0600, [0x02CE, 0x0CC4, 0x062E]);
+    let blue = cram_rgb(0x0600);
+    assert_eq!(
+        on_foot.recolor_table(&dialogue, 3).unwrap(),
+        vec![(dialogue[14], blue)]
+    );
+    assert_eq!(
+        on_foot.recolor_table(&dialogue, 1).unwrap(),
+        vec![(dialogue[14], blue), (dialogue[15], cram_rgb(0x0CC4))]
+    );
+    let rover = vehicle_line_3();
+    let mounted = on_foot.mounted(rover, 0x0460, 0x08A0);
+    let table = mounted.recolor_table(&dialogue, 3).unwrap();
+    assert!(table.contains(&(dialogue[2], cram_rgb(rover[1]))));
+    assert!(table.contains(&(dialogue[14], cram_rgb(0x0460))));
+    assert_eq!(mounted.color(&dialogue, 3, 15), dialogue[15]);
+    // Two drawn indices baking one colour cannot be told apart.
+    let mut ambiguous = dialogue;
+    ambiguous[5] = ambiguous[9];
+    assert!(on_foot.recolor_table(&ambiguous, 3).is_none());
+}
+
+/// The pack's dialogue palette bakes one colour per drawn index, so every
+/// line's recolour is defined and the chrome builds, on foot and mounted. A
+/// missing pack skips.
+#[test]
+fn the_pack_dialogue_palette_recolours_every_line() {
+    let Some(pack) = local_pack() else { return };
+    let text = std::fs::read_to_string(pack.join("dialogue/window.json")).expect("window.json");
+    let window: serde_json::Value = serde_json::from_str(&text).expect("window.json parses");
+    let colors: Vec<[u8; 3]> =
+        serde_json::from_value(window["palette"]["colors"].clone()).expect("palette colours");
+    let dialogue: [[u8; 3]; 16] = colors.try_into().expect("sixteen colours");
+    let on_foot = WindowLines::on_foot(0x0600, [0x02CE, 0x0CC4, 0x062E]);
+    let mounted = on_foot.mounted(vehicle_line_3(), 0x0460, 0x08A0);
+    for line in 0..4 {
+        assert!(
+            on_foot.recolor_table(&dialogue, line).is_some(),
+            "line {line}"
+        );
+        assert!(
+            mounted.recolor_table(&dialogue, line).is_some(),
+            "line {line}"
+        );
+    }
+}
+
+/// A recolour is one pass: a pixel already recoloured is not recoloured
+/// again by a later entry, and a transparent pixel is left alone.
+#[test]
+fn a_recolour_never_chains_and_skips_transparent_pixels() {
+    let (a, b, c) = ([1, 2, 3], [4, 5, 6], [7, 8, 9]);
+    let mut bytes = vec![1, 2, 3, 255, 4, 5, 6, 255, 1, 2, 3, 0];
+    recolor_rgba(&mut bytes, &[(a, b), (b, c)]);
+    assert_eq!(bytes, vec![4, 5, 6, 255, 7, 8, 9, 255, 1, 2, 3, 0]);
+}
+
+/// Every pixel of the mounted window tiles is an index a mounted line 3
+/// sets, so none draws in a dialogue colour; and the damage digits, drawn on
+/// line 3 too, take the mounted fill. A missing pack skips.
+#[test]
+fn the_mounted_tiles_draw_only_indices_the_vehicle_line_sets() {
+    let Some(pack) = local_pack() else { return };
+    let art = psiv_data::CommandUiArt::load(&pack).expect("the local pack's command art loads");
+    let rover = vehicle_line_3();
+    let mounted =
+        WindowLines::on_foot(0x0600, [0x02CE, 0x0CC4, 0x062E]).mounted(rover, 0x0460, 0x08A0);
+    for pattern in 0x196..=0x19E {
+        let rows = art.mounted_tile(pattern).expect("a mounted tile");
+        for index in rows.iter().flatten() {
+            assert!(
+                *index == 0 || mounted.word(3, usize::from(*index)).is_some(),
+                "${pattern:X} draws index {index}"
+            );
+        }
+    }
+    let red = art.mounted_tile(0x197).unwrap();
+    let blue = art.mounted_tile(0x196).unwrap();
+    let draws = |rows: &[[u8; 8]; 8], index: u8| rows.iter().flatten().any(|&i| i == index);
+    assert!(draws(&red, 15) && !draws(&blue, 15), "red fills white");
+    assert!(draws(&blue, 14), "blue shows the fill");
+    assert_eq!(mounted.color(&dialogue(), 3, 14), cram_rgb(0x0460));
+    assert!(
+        DAMAGE_INDICES
+            .iter()
+            .all(|index| mounted.word(3, usize::from(*index)).is_some())
+    );
 }
 
 /// No two cells share a plane cell, and every one sits inside the frame
