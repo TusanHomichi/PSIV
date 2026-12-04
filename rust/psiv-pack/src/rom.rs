@@ -68,6 +68,7 @@ pub fn pinned<'a>(
 /// The verified ROM image.
 pub struct Rom {
     bytes: Vec<u8>,
+    sha256: String,
 }
 
 impl Rom {
@@ -80,21 +81,27 @@ impl Rom {
 
     /// Refuse `bytes`, read from `path`, unless they are the US retail image.
     pub fn verify(path: &Path, bytes: Vec<u8>) -> Result<Self, PackError> {
-        let sha = hex(&Sha256::digest(&bytes));
-        if sha != EXPECTED_SHA256 {
-            return Err(PackError(wrong_rom(path, &sha)));
+        let sha256 = hex(&Sha256::digest(&bytes));
+        if sha256 != EXPECTED_SHA256 {
+            return Err(PackError(wrong_rom(path, &sha256)));
         }
-        Ok(Rom { bytes })
+        Ok(Rom { bytes, sha256 })
     }
 
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
     }
 
+    /// The image's SHA-256, lowercase hex, hashed once when it was read.
+    pub fn sha256(&self) -> &str {
+        &self.sha256
+    }
+
     /// Unchecked bytes, for tests of the machinery around the sections.
     #[cfg(test)]
     pub(crate) fn for_tests(bytes: Vec<u8>) -> Self {
-        Rom { bytes }
+        let sha256 = hex(&Sha256::digest(&bytes));
+        Rom { bytes, sha256 }
     }
 }
 

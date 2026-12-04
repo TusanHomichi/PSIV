@@ -11,8 +11,6 @@
 
 use std::path::Path;
 
-use sha2::{Digest, Sha256};
-
 use crate::json::Json;
 use crate::ship_menu::WIN_GROUP_EVENT;
 use crate::text::{WINDOW, decode_name};
@@ -46,10 +44,6 @@ fn long(rom: &[u8], at: usize) -> Result<usize, PackError> {
 fn bytes(rom: &[u8], at: usize, len: usize) -> Result<&[u8], PackError> {
     rom.get(at..at + len)
         .ok_or_else(|| PackError(format!("0x{at:06X} (+{len}) runs past the end of the ROM")))
-}
-
-fn sha256(rom: &[u8]) -> String {
-    crate::png::hex(&Sha256::digest(rom))
 }
 
 // ---------------------------------------------------------------------------
@@ -93,7 +87,7 @@ fn job_name(rom: &[u8], at: usize) -> Result<String, PackError> {
 }
 
 /// `extract_guild`.
-fn guild(rom: &[u8]) -> Result<Json, PackError> {
+fn guild(rom: &[u8], rom_sha256: &str) -> Result<Json, PackError> {
     if word(rom, GUILD_EVENT)? != LEA_ABS_A0 || long(rom, GUILD_EVENT + 2)? != GUILD_DATA {
         return refuse("Event_HuntersGuild does not open with its table's lea".into());
     }
@@ -119,7 +113,7 @@ fn guild(rom: &[u8]) -> Result<Json, PackError> {
     Ok(Json::object()
         .with("format_version", TABLE_FORMAT_VERSION)
         .with("kind", "guild")
-        .with("rom_sha256", sha256(rom))
+        .with("rom_sha256", rom_sha256)
         .with(
             "window",
             Json::object()
@@ -177,7 +171,7 @@ fn lea_a0(rom: &[u8], at: usize, what: &str) -> Result<usize, PackError> {
 }
 
 /// `extract_fifth`.
-fn fifth(rom: &[u8]) -> Result<Json, PackError> {
+fn fifth(rom: &[u8], rom_sha256: &str) -> Result<Json, PackError> {
     if word(rom, FIFTH_EVENT)? != JSR_ABS || long(rom, FIFTH_EVENT + 2)? != CALC_PARTY_NUMBER {
         return refuse("Event_PickingFifthCharacter does not open with jsr CalcPartyNumber".into());
     }
@@ -235,7 +229,7 @@ fn fifth(rom: &[u8]) -> Result<Json, PackError> {
     Ok(Json::object()
         .with("format_version", TABLE_FORMAT_VERSION)
         .with("kind", "fifth")
-        .with("rom_sha256", sha256(rom))
+        .with("rom_sha256", rom_sha256)
         .with("rows", rows)
         .with("records", records)
         .with(
@@ -251,8 +245,8 @@ fn fifth(rom: &[u8]) -> Result<Json, PackError> {
 /// `guild/guild.json` and `fifth/fifth.json`.
 pub fn build(rom: &Rom, root: &Path) -> Result<Json, PackError> {
     let data = rom.bytes();
-    let guild_sha = crate::write_json(root, "guild/guild.json", &guild(data)?)?;
-    let fifth_sha = crate::write_json(root, "fifth/fifth.json", &fifth(data)?)?;
+    let guild_sha = crate::write_json(root, "guild/guild.json", &guild(data, rom.sha256())?)?;
+    let fifth_sha = crate::write_json(root, "fifth/fifth.json", &fifth(data, rom.sha256())?)?;
     let mut part = crate::file_part("guild", "guild/guild.json", guild_sha);
     crate::json::overlay(
         &mut part,
@@ -276,7 +270,7 @@ mod tests {
             return;
         };
         let data = rom.bytes();
-        let record = value(&guild(data).unwrap());
+        let record = value(&guild(data, rom.sha256()).unwrap());
         for key in ["names", "rows", "money"] {
             assert_eq!(record[key].as_array().unwrap().len(), 8, "{key}");
         }
@@ -298,7 +292,7 @@ mod tests {
         for offset in [GUILD_EVENT + 2, PENDING_LEA + 2, MAP_PALETTE_POINTER] {
             let mut broken = data.to_vec();
             broken[offset] ^= 0xFF;
-            assert!(guild(&broken).is_err(), "0x{offset:X}");
+            assert!(guild(&broken, rom.sha256()).is_err(), "0x{offset:X}");
         }
     }
 
@@ -309,7 +303,7 @@ mod tests {
             return;
         };
         let data = rom.bytes();
-        let record = value(&fifth(data).unwrap());
+        let record = value(&fifth(data, rom.sha256()).unwrap());
         let rows = record["rows"].as_array().unwrap();
         assert_eq!(rows.len(), FIFTH_ROWS);
         let mut characters: Vec<String> = rows.iter().map(|r| r["character"].to_string()).collect();
@@ -369,7 +363,7 @@ mod tests {
         for offset in [FIFTH_EVENT + 2, ROWS_LEA, RECORDS_LEA, CLEARS, CLEARS + 3] {
             let mut broken = data.to_vec();
             broken[offset] ^= 0xFF;
-            assert!(fifth(&broken).is_err(), "0x{offset:X}");
+            assert!(fifth(&broken, rom.sha256()).is_err(), "0x{offset:X}");
         }
         // A record that is no character is refused.
         let at = usize::from_str_radix(
@@ -382,7 +376,7 @@ mod tests {
         .unwrap();
         let mut broken = data.to_vec();
         broken[at + 3] ^= 0x01;
-        assert!(fifth(&broken).is_err());
+        assert!(fifth(&broken, rom.sha256()).is_err());
     }
 
     /// Ported from the two files' manifest-entry tests: each part names the
