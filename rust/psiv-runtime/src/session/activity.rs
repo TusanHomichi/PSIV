@@ -53,6 +53,38 @@ impl Activity {
             Activity::Field => "field",
         }
     }
+
+    /// Whether the field's objects run their routines on a frame this owns.
+    ///
+    /// `Field_UpdateObjects` (`ps4.asm:88893`) runs them on the field's own
+    /// frame (`FieldRoutine_Controls`, `ps4.asm:116779`) and through a scene's
+    /// waits (`DoMainUpdatesLoop`, `ps4.asm:120971-120981`). The title and the
+    /// battle loop are other game modes (`GameModePtrs`, `ps4.asm:419-426`),
+    /// and a defeat goes back to the title from the battle
+    /// (`Battle_DefeatedMsg`, `ps4.asm:6458`) or the field's
+    /// `DisplayPerishedMessage` fade (`ps4.asm:117087-117115`). The menus spin
+    /// their own loops on `Window_Update` and a plane DMA until the last window
+    /// closes: the camp's `Field_MenuLoop` (`ps4.asm:117143-117148`; the object
+    /// call above it is the hack build's `bugfixes` block), the shop's
+    /// (`loc_65D58`, `ps4.asm:136076-136081`), the destination menu's
+    /// (`loc_63D20`, `ps4.asm:133604-133614`) and the planet map's
+    /// (`loc_66888`, `ps4.asm:137138-137157`).
+    ///
+    /// A message box keeps them running here, as the certified scene captures
+    /// were taken.
+    #[must_use]
+    pub fn runs_field_objects(self) -> bool {
+        match self {
+            Activity::Title
+            | Activity::GameOver
+            | Activity::Battle
+            | Activity::Destination
+            | Activity::WorldMap
+            | Activity::Shop
+            | Activity::Camp => false,
+            Activity::Scene | Activity::Dialogue | Activity::Field => true,
+        }
+    }
 }
 
 impl Session {
@@ -128,6 +160,31 @@ mod tests {
         let _ = session.debug_battle(0x8a);
         assert_eq!(session.activity(), Activity::Battle);
         assert_eq!(Activity::Battle.name(), "battle");
+    }
+
+    /// The field and a scene's frames run the field's objects; the title, the
+    /// battle loop, the defeat fade and every menu's own loop do not.
+    #[test]
+    fn only_the_field_and_its_scenes_run_the_field_objects() {
+        let running: Vec<Activity> = [
+            Activity::Title,
+            Activity::GameOver,
+            Activity::Battle,
+            Activity::Destination,
+            Activity::WorldMap,
+            Activity::Shop,
+            Activity::Camp,
+            Activity::Scene,
+            Activity::Dialogue,
+            Activity::Field,
+        ]
+        .into_iter()
+        .filter(|activity| activity.runs_field_objects())
+        .collect();
+        assert_eq!(
+            running,
+            [Activity::Scene, Activity::Dialogue, Activity::Field]
+        );
     }
 
     #[test]
