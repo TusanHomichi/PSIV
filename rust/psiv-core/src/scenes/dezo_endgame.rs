@@ -260,10 +260,9 @@ pub static REFAZE: Scene = Scene {
         SceneOp::PlaySound { id: 0x9F },
         SceneOp::RunDialogueResume,
         SceneOp::BranchChoice {
-            if_yes: 18,
-            if_no: 25,
+            if_yes: 17,
+            if_no: 24,
         },
-        SceneOp::Jump { to: 18 },
         SceneOp::LearnTechnique {
             character: 0,
             technique: 0x10,

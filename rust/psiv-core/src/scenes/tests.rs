@@ -46,7 +46,7 @@ fn every_scene_matches_its_docs_op_count() {
         ("Event_ZemaOldMan", 3),
         ("Event_ZemaOldManAfterMission", 3),
         ("Event_MeetingSaya", 18),
-        ("Event_TonoeBasementDoor", 19),
+        ("Event_TonoeBasementDoor", 18),
         ("Event_BioPlantAlarm", 6),
         ("Event_BioPlantDoorOpening", 8),
         ("Event_ElevatorDoorOpening", 9),
@@ -154,7 +154,7 @@ fn every_scene_matches_its_docs_op_count() {
         ("Event_CourageTowerTop", 18),
         ("Event_DeVars", 4),
         ("Event_SaLews", 4),
-        ("Event_ReFaze", 28),
+        ("Event_ReFaze", 27),
         ("Event_DeVarsDefeated", 5),
         ("Event_SaLewsDefeated", 5),
         ("Cutscene_BeforeElsydeonCave", 17),
@@ -358,27 +358,8 @@ fn successors(op: &SceneOp, index: usize) -> Vec<usize> {
 }
 
 /// Ops no path from op 0 reaches, kept on purpose: `(scene, op, why)`.
-///
-/// Neither has a retail instruction behind it, so neither runs; removing one
-/// renumbers what the scene's record pins, which is its own change.
-const UNREACHABLE_ON_PURPOSE: &[(&str, usize, &str)] = &[
-    (
-        "Event_TonoeBasementDoor",
-        18,
-        "a second `Return { value: 1 }` after op 17's `Return { value: 0 }`; \
-         retail ends both arms at `rts` (`loc_6F2E8` and the `jmp EventFlags_Set` \
-         tail), and which value the flag-clear arm should hand the runtime is a \
-         behaviour question, not dead-code removal",
-    ),
-    (
-        "Event_ReFaze",
-        17,
-        "a `Jump { to: 18 }` behind op 16's `BranchChoice`; retail's \
-         `beq.w loc_7173C` falls into the YES path with no `bra`, and \
-         `docs/scenes/79_ReFaze.md` pins 28 ops and the op ranges 18-24 and \
-         25-27 that removing it would renumber",
-    ),
-];
+/// None today; a new entry needs the retail reason it stays.
+const UNREACHABLE_ON_PURPOSE: &[(&str, usize, &str)] = &[];
 
 /// Every scene passes the load-time validator (jumps and skips in range among
 /// the rest), and every op is reachable from op 0 unless it is listed with
