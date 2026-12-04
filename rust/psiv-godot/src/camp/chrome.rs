@@ -23,7 +23,7 @@ use crate::window_chrome::{WindowTiles, cut_word, nine_slice};
 pub(super) const STATUS_SLASH_PATTERN: u16 = 0x6F7;
 
 /// The window words the menus draw, unflipped.
-const WINDOW_WORDS: [u16; 10] = [
+const WINDOW_WORDS: [u16; 9] = [
     0x680,
     0x6E6,
     0x6E7,
@@ -33,7 +33,6 @@ const WINDOW_WORDS: [u16; 10] = [
     0x6F8,
     0x6F9,
     0x6FA,
-    0x6B4,
 ];
 
 pub(crate) struct CampChrome {
