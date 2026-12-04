@@ -136,10 +136,17 @@ pub(crate) fn load_index_image(assets: &PackAssets, rel_path: &str) -> Option<Gd
 #[derive(Debug, Clone)]
 pub(crate) struct IndexedPixels {
     layout: IndexLayout,
-    indices: Vec<u8>,
-    alpha: Vec<u8>,
+    /// Shared by every layout the same file is drawn through.
+    planes: Rc<IndexPlanes>,
     /// The generation the last [`IndexedPixels::recolor`] drew, if any.
     drawn: Option<u64>,
+}
+
+/// One index and one alpha byte per pixel.
+#[derive(Debug)]
+struct IndexPlanes {
+    indices: Vec<u8>,
+    alpha: Vec<u8>,
 }
 
 impl IndexedPixels {
@@ -147,8 +154,16 @@ impl IndexedPixels {
     pub(crate) fn new(layout: IndexLayout, indices: Vec<u8>, alpha: Vec<u8>) -> Self {
         Self {
             layout,
-            indices,
-            alpha,
+            planes: Rc::new(IndexPlanes { indices, alpha }),
+            drawn: None,
+        }
+    }
+
+    /// The same pixels read through `layout`, not yet drawn.
+    fn with_layout(&self, layout: IndexLayout) -> Self {
+        Self {
+            layout,
+            planes: Rc::clone(&self.planes),
             drawn: None,
         }
     }
@@ -162,8 +177,8 @@ impl IndexedPixels {
         }
         let layout = self.layout;
         let rgba = recolor(
-            &self.indices,
-            &self.alpha,
+            &self.planes.indices,
+            &self.planes.alpha,
             |index| layout.slot(index),
             &cram.words,
         );
@@ -177,6 +192,8 @@ pub(crate) struct IndexedArt {
     pixels: IndexedPixels,
     width: i32,
     height: i32,
+    /// The image a recolour uploads through, reused across recolours.
+    image: Gd<Image>,
     texture: Gd<ImageTexture>,
 }
 
@@ -185,20 +202,38 @@ impl IndexedArt {
     /// laid out by `layout`. `None` (reported) for a file that is missing or
     /// not indexed.
     pub(crate) fn load(assets: &PackAssets, rel_path: &str, layout: IndexLayout) -> Option<Self> {
+        Self::load_layouts(assets, rel_path, &[layout])?.pop()
+    }
+
+    /// As [`IndexedArt::load`], once per layout in `layouts`, decoding the
+    /// file once: the drawings share its indices, each with its own texture.
+    pub(crate) fn load_layouts(
+        assets: &PackAssets,
+        rel_path: &str,
+        layouts: &[IndexLayout],
+    ) -> Option<Vec<Self>> {
         let mut image = load_index_image(assets, rel_path)?;
         image.convert(Format::RGBA8);
         let data = image.get_data();
-        let pixels = data.as_slice();
-        let (rgba, _) = pixels.as_chunks::<4>();
+        let (rgba, _) = data.as_slice().as_chunks::<4>();
         let indices = rgba.iter().map(|pixel| pixel[0]).collect();
         let alpha = rgba.iter().map(|pixel| pixel[3]).collect();
-        let texture = ImageTexture::create_from_image(&image)?;
-        Some(Self {
-            pixels: IndexedPixels::new(layout, indices, alpha),
-            width: image.get_width(),
-            height: image.get_height(),
-            texture,
-        })
+        let first = layouts.first()?;
+        let pixels = IndexedPixels::new(*first, indices, alpha);
+        let (width, height) = (image.get_width(), image.get_height());
+        layouts
+            .iter()
+            .map(|&layout| {
+                let texture = ImageTexture::create_from_image(&image)?;
+                Some(Self {
+                    pixels: pixels.with_layout(layout),
+                    width,
+                    height,
+                    image: Image::new_gd(),
+                    texture,
+                })
+            })
+            .collect()
     }
 
     /// The texture in `cram`'s colours, recoloured first when the words
@@ -208,14 +243,14 @@ impl IndexedArt {
             return None;
         }
         if let Some(rgba) = self.pixels.recolor(cram) {
-            let image = Image::create_from_data(
+            self.image.set_data(
                 self.width,
                 self.height,
                 false,
                 Format::RGBA8,
                 &PackedByteArray::from(rgba.as_slice()),
-            )?;
-            self.texture.update(&image);
+            );
+            self.texture.update(&self.image);
         }
         Some(self.texture.clone())
     }

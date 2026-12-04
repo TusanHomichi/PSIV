@@ -1,5 +1,6 @@
 //! Draw the loader's two planes from their uploaded rows and live palette.
 use super::BattleScreen;
+use godot::classes::image::Format;
 use godot::classes::{Image, ImageTexture, Sprite2D};
 use godot::prelude::*;
 use psiv_data::color::{RAMP_B, RAMP_G, RAMP_R, cram_rgb};
@@ -15,31 +16,30 @@ struct Plane {
 
 impl Plane {
     fn from_sprite(sprite: &Gd<Sprite2D>) -> Option<Self> {
-        let image = sprite.get_texture()?.get_image()?;
-        let mut pixels = Vec::new();
-        for y in 0..image.get_height() {
-            for x in 0..image.get_width() {
-                let color = image.get_pixel(x, y);
-                let word = if color.a == 0.0 {
-                    None
-                } else {
-                    let component = |value: f32, ramp: &[u8; 8]| {
-                        ramp.iter()
-                            .position(|&v| v == (value * 255.0).round() as u8)
-                    };
-                    Some(
-                        (component(color.r, &RAMP_R)? as u16) << 1
-                            | (component(color.g, &RAMP_G)? as u16) << 5
-                            | (component(color.b, &RAMP_B)? as u16) << 9,
-                    )
-                };
-                pixels.push(word);
-            }
-        }
+        let mut image = sprite.get_texture()?.get_image()?;
+        image.convert(Format::RGBA8);
+        let (width, height) = (image.get_width() as usize, image.get_height() as usize);
+        let data = image.get_data();
+        let (rgba, _) = data.as_slice().as_chunks::<4>();
+        let pixels = rgba
+            .iter()
+            .take(width * height)
+            .map(|&[r, g, b, a]| {
+                if a == 0 {
+                    return None;
+                }
+                let component = |value: u8, ramp: &[u8; 8]| ramp.iter().position(|&v| v == value);
+                Some(
+                    (component(r, &RAMP_R)? as u16) << 1
+                        | (component(g, &RAMP_G)? as u16) << 5
+                        | (component(b, &RAMP_B)? as u16) << 9,
+                )
+            })
+            .collect();
         let position = sprite.get_position();
         Some(Self {
-            width: image.get_width() as usize,
-            height: image.get_height() as usize,
+            width,
+            height,
             pixels,
             x: position.x as i32,
             y: position.y as i32,
@@ -59,7 +59,14 @@ pub(super) struct LoadingStage {
     node: Gd<Sprite2D>,
     background: Option<Plane>,
     enemies: Vec<Plane>,
+    /// The frame's pixels, and the image and texture they upload through,
+    /// kept across frames so a frame makes no new texture.
+    rgba: Vec<u8>,
+    surface: Option<(Gd<Image>, Gd<ImageTexture>)>,
 }
+
+const LOAD_WIDTH: i32 = 320;
+const LOAD_HEIGHT: i32 = 224;
 
 impl BattleScreen {
     pub(crate) fn loading(&self) -> bool {
@@ -90,14 +97,19 @@ impl BattleScreen {
                     .filter(|enemy| view.enemy_visible(enemy.fighter))
                     .filter_map(|enemy| Plane::from_sprite(&enemy.node))
                     .collect(),
+                rgba: Vec::with_capacity((LOAD_WIDTH * LOAD_HEIGHT * 4) as usize),
+                surface: None,
             });
         }
-        let load = self.load.as_mut().unwrap();
-        let mut rgba = Vec::with_capacity(320 * 224 * 4);
-        for y in 0..224 {
+        let Some(load) = self.load.as_mut() else {
+            return;
+        };
+        let rgba = &mut load.rgba;
+        rgba.clear();
+        for y in 0..LOAD_HEIGHT {
             let by = (y + i32::from(view.background_y)) & 255;
             let ay = (y + i32::from(view.foreground_y)) & 255;
-            for x in 0..320 {
+            for x in 0..LOAD_WIDTH {
                 let mut word = 0;
                 if by >= i32::from(view.background_first_row) * 16 {
                     word = load
@@ -117,15 +129,21 @@ impl BattleScreen {
                 rgba.extend_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
             }
         }
-        if let Some(image) = Image::create_from_data(
-            320,
-            224,
-            false,
-            godot::classes::image::Format::RGBA8,
-            &PackedByteArray::from(rgba.as_slice()),
-        ) && let Some(texture) = ImageTexture::create_from_image(&image)
-        {
-            load.node.set_texture(&texture);
+        let bytes = PackedByteArray::from(rgba.as_slice());
+        match load.surface.as_mut() {
+            Some((image, texture)) => {
+                image.set_data(LOAD_WIDTH, LOAD_HEIGHT, false, Format::RGBA8, &bytes);
+                texture.update(&*image);
+            }
+            None => {
+                if let Some(image) =
+                    Image::create_from_data(LOAD_WIDTH, LOAD_HEIGHT, false, Format::RGBA8, &bytes)
+                    && let Some(texture) = ImageTexture::create_from_image(&image)
+                {
+                    load.node.set_texture(&texture);
+                    load.surface = Some((image, texture));
+                }
+            }
         }
     }
 }

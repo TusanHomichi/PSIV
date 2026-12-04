@@ -20,6 +20,9 @@ pub(crate) struct AudioOutput {
     music_paused: bool,
     debug_track: Option<u8>,
     debug_tone: bool,
+    /// The frames `fill` hands the generator, reused so a fill allocates no
+    /// engine array.
+    buffer: PackedVector2Array,
 }
 
 impl AudioOutput {
@@ -41,6 +44,7 @@ impl AudioOutput {
             music_paused: false,
             debug_track: parse_sound_id("PSIV_DEBUG_TRACK"),
             debug_tone: std::env::var("PSIV_DEBUG_TONE").is_ok_and(|value| value == "1"),
+            buffer: PackedVector2Array::new(),
         }
     }
 
@@ -124,11 +128,11 @@ impl AudioOutput {
         }
 
         let frames = self.machine.render_frames(available as usize);
-        let mut buffer = PackedVector2Array::new();
-        for frame in frames {
-            buffer.push(Vector2::new(frame.left, frame.right));
+        self.buffer.resize(frames.len());
+        for (slot, frame) in self.buffer.as_mut_slice().iter_mut().zip(frames) {
+            *slot = Vector2::new(frame.left, frame.right);
         }
-        playback.push_buffer(&buffer);
+        playback.push_buffer(&self.buffer);
     }
 }
 

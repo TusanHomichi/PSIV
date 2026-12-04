@@ -18,7 +18,8 @@ pub(super) struct TextPlaneLayer {
     font: Option<Gd<ImageTexture>>,
     set: Option<DialogueSet>,
     plane: TextPlane,
-    live_fonts: Vec<Option<IndexedArt>>,
+    /// The font on CRAM lines 0-3, one decode shared by the four.
+    live_fonts: Vec<IndexedArt>,
     cram: Option<SharedCram>,
     intro: bool,
     flight_caption: Option<String>,
@@ -77,8 +78,9 @@ impl INode2D for TextPlaneLayer {
                     let Some(cram) = self.cram.as_ref() else {
                         continue;
                     };
-                    let Some(live) = self.live_fonts[usize::from(cell.line)]
-                        .as_mut()
+                    let Some(live) = self
+                        .live_fonts
+                        .get_mut(usize::from(cell.line))
                         .and_then(|art| art.texture(&cram.borrow()))
                     else {
                         continue;
@@ -147,9 +149,9 @@ impl TextPlaneLayer {
     }
     pub(super) fn configure(&mut self, assets: &crate::pack_assets::PackAssets, set: DialogueSet) {
         self.font = assets.load_texture(&set.font.png);
-        self.live_fonts = (0..4)
-            .map(|line| IndexedArt::load(assets, &set.font.png, IndexLayout::Line(line)))
-            .collect();
+        self.live_fonts =
+            IndexedArt::load_layouts(assets, &set.font.png, &[0, 1, 2, 3].map(IndexLayout::Line))
+                .unwrap_or_default();
         self.set = Some(set);
         self.base_mut().set_visible(false);
     }
