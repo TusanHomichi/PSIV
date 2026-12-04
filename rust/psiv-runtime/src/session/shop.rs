@@ -755,7 +755,7 @@ mod tests {
             buy_price: 20,
             display_name: "Monomate".to_owned(),
             symbol: "Monomate".to_owned(),
-            description: String::new(),
+            description: "A weak medicine that\nrestores HP.".to_owned(),
         });
         for (data, sound) in [(empty, None), (stocked, Some(0xF3))] {
             let mut view = ShopView::open(&data.counters[1], &data, &runtime);
