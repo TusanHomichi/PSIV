@@ -66,24 +66,30 @@ pub const REUNION_FLAG: u16 = 0xDA;
 
 /// The dead bits in `status`, masked as `andi.b #$44, d0` — `StatusDead` (bit
 /// 2) and the android dead bit (6). A character with either gains no
-/// experience.
-pub const DEAD_STATUS_MASK: u8 = 0x44;
+/// experience. The same mask battle calls [`status::OUT`](crate::battle::status::OUT).
+pub const DEAD_STATUS_MASK: u8 = crate::battle::status::OUT;
 
 /// The eleven character records.
 ///
 /// A seat is `None` before the pack has been read; the new-game initialiser
 /// fills all eleven at once, so in a running game every seat is occupied.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CharacterRoster {
-    seats: Vec<Option<Stats>>,
+    seats: [Option<Stats>; CHARACTER_COUNT],
+}
+
+impl Default for CharacterRoster {
+    fn default() -> CharacterRoster {
+        CharacterRoster::new()
+    }
 }
 
 impl CharacterRoster {
     /// An empty roster: eleven unseated slots.
     #[must_use]
-    pub fn new() -> CharacterRoster {
+    pub const fn new() -> CharacterRoster {
         CharacterRoster {
-            seats: vec![None; CHARACTER_COUNT],
+            seats: [const { None }; CHARACTER_COUNT],
         }
     }
 

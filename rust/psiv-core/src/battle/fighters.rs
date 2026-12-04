@@ -209,17 +209,23 @@ pub const fn death_object_pays(enemy_id: u16) -> bool {
 }
 
 /// The nine slots, occupied or not.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Roster {
-    slots: Vec<Option<Fighter>>,
+    slots: [Option<Fighter>; FIGHTER_SLOTS],
+}
+
+impl Default for Roster {
+    fn default() -> Roster {
+        Roster::new()
+    }
 }
 
 impl Roster {
     /// An empty battlefield.
     #[must_use]
-    pub fn new() -> Roster {
+    pub const fn new() -> Roster {
         Roster {
-            slots: vec![None; FIGHTER_SLOTS],
+            slots: [const { None }; FIGHTER_SLOTS],
         }
     }
 
