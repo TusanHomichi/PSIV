@@ -155,7 +155,10 @@ fn piatas_written_image_is_the_two_plane_composition() {
     let palette = super::layouts::map_palette_rgb(rom, d.spec.palette).unwrap();
     assert_eq!(
         e.piata_png,
-        super::draw::render_layout(&d.chunks, &d.bg, &d.fg, &d.patterns, &palette).unwrap()
+        super::draw::render_layout(&d.chunks, &d.bg, &d.fg, &d.patterns, &palette)
+            .unwrap()
+            .encode()
+            .unwrap()
     );
 }
 

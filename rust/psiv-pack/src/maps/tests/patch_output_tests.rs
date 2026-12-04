@@ -433,14 +433,24 @@ fn bridge_two_plane_patch_matches_full_map_base_and_priority_crops() {
         &palette,
     )
     .unwrap();
-    let (over, _) = draw::priority_overlay(&patched, &palette).unwrap();
+    let (over, _) = draw::priority_overlay(
+        &patched.chunks,
+        &patched.bg,
+        &patched.fg,
+        &patched.patterns,
+        &palette,
+    )
+    .unwrap();
     let atlas = &m["patch_tiles"];
     let at = num(&tile["patch_tile"]);
     let entry = &atlas["tiles"][at];
     assert!(entry["chunk_id"].is_null());
     assert_eq!(entry["fg_chunk_id"], 0);
     assert_eq!(entry["bg_chunk_id"], 0x48);
-    for (key, full) in [("png", full), ("png_over", over.unwrap())] {
+    for (key, full) in [
+        ("png", full.encode().unwrap()),
+        ("png_over", over.unwrap().encode().unwrap()),
+    ] {
         let full = png::decode(&full).unwrap();
         let small = png::decode(&e.patch_images[atlas[key].as_str().unwrap()]).unwrap();
         assert_eq!(full.plte, small.plte);

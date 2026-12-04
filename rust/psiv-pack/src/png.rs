@@ -7,7 +7,7 @@
 //! PNG matches the Python builder's by [`image_sha256`], taken over what the
 //! file decodes to, never by the file's own SHA-256.
 
-use std::io::{Read as _, Write as _};
+use std::io::{BufWriter, Read as _, Write as _};
 
 use flate2::Compression;
 use flate2::read::ZlibDecoder;
@@ -21,6 +21,9 @@ const COLOR_TYPE_INDEXED: u8 = 3;
 /// the speed/size balance zlib picks by default.
 const LEVEL: u32 = 6;
 const IMAGE_DIGEST_DOMAIN: &[u8] = b"psiv-image-sha256-v1\0";
+/// How much of the filtered rows reaches the deflater at once: one call per
+/// row (and one per filter byte) costs more than compressing them.
+const DEFLATE_BUFFER: usize = 64 * 1024;
 
 /// A PNG the encoder refuses to write, or a file the digest cannot read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,40 +48,127 @@ fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], payload: &[u8]) {
     out.extend_from_slice(&crc.sum().to_be_bytes());
 }
 
-fn ihdr(out: &mut Vec<u8>, width: u32, height: u32, color_type: u8) -> Result<(), PngError> {
+/// The IHDR payload: 8-bit, deflate, adaptive filtering, no interlace.
+fn ihdr(width: u32, height: u32, color_type: u8) -> Result<[u8; 13], PngError> {
     if width == 0 || height == 0 {
         return Err(PngError(format!(
             "Image dimensions must be positive, got {width}x{height}"
         )));
     }
-    let mut payload = Vec::with_capacity(13);
-    payload.extend_from_slice(&width.to_be_bytes());
-    payload.extend_from_slice(&height.to_be_bytes());
-    // bit depth 8, deflate, adaptive filtering, no interlace
-    payload.extend_from_slice(&[8, color_type, 0, 0, 0]);
-    chunk(out, b"IHDR", &payload);
-    Ok(())
+    let mut payload = [0u8; 13];
+    payload[..4].copy_from_slice(&width.to_be_bytes());
+    payload[4..8].copy_from_slice(&height.to_be_bytes());
+    payload[8..].copy_from_slice(&[8, color_type, 0, 0, 0]);
+    Ok(payload)
 }
 
-fn idat(out: &mut Vec<u8>, pixels: &[u8], stride: usize, height: usize) -> Result<(), PngError> {
-    if pixels.len() != stride * height {
+/// Refuse a pixel buffer that is not `height` rows of `stride` bytes.
+fn check_rows(pixels: &[u8], stride: usize, height: usize) -> Result<(), PngError> {
+    let expected = stride.checked_mul(height);
+    if expected != Some(pixels.len()) {
         return Err(PngError(format!(
             "Pixel buffer is {} bytes, expected {} ({height} rows of {stride})",
             pixels.len(),
-            stride * height
+            expected.map_or_else(|| "more than memory holds".to_owned(), |n| n.to_string())
         )));
     }
-    let mut encoder = ZlibEncoder::new(
+    Ok(())
+}
+
+/// One IDAT: every row behind filter type 0, deflated once.
+fn idat(out: &mut Vec<u8>, pixels: &[u8], stride: usize) {
+    let encoder = ZlibEncoder::new(
         Vec::with_capacity(pixels.len() / 2 + 64),
         Compression::new(LEVEL),
     );
+    // Never flushed: a flush would end a deflate block early. `into_inner`
+    // only writes what is buffered.
+    let mut rows = BufWriter::with_capacity(DEFLATE_BUFFER, encoder);
     for row in pixels.chunks_exact(stride) {
-        encoder.write_all(&[0]).expect("writing to a Vec");
-        encoder.write_all(row).expect("writing to a Vec");
+        rows.write_all(&[0]).expect("writing to a Vec");
+        rows.write_all(row).expect("writing to a Vec");
     }
-    let compressed = encoder.finish().expect("writing to a Vec");
+    let compressed = rows
+        .into_inner()
+        .map_err(|e| e.into_error())
+        .and_then(ZlibEncoder::finish)
+        .expect("writing to a Vec");
     chunk(out, b"IDAT", &compressed);
-    Ok(())
+}
+
+/// What an indexed image's PNG says besides its rows: IHDR, PLTE and the
+/// tRNS cut after its last transparent entry (empty when every entry is
+/// opaque). Refused exactly as [`encode_indexed`] refuses.
+struct Indexed {
+    ihdr: [u8; 13],
+    plte: Vec<u8>,
+    trns: Vec<u8>,
+}
+
+impl Indexed {
+    fn new(
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+        palette: &[[u8; 3]],
+        transparent: &[u8],
+    ) -> Result<Self, PngError> {
+        if !(1..=256).contains(&palette.len()) {
+            return Err(PngError(format!(
+                "Palette must hold 1..256 colours, got {}",
+                palette.len()
+            )));
+        }
+        // The largest index is the one an out-of-range image is refused by.
+        if let Some(&index) = pixels.iter().max()
+            && usize::from(index) >= palette.len()
+        {
+            return Err(PngError(format!(
+                "Pixel index {index} has no palette entry ({} colours)",
+                palette.len()
+            )));
+        }
+        let ihdr = ihdr(width, height, COLOR_TYPE_INDEXED)?;
+        let mut alpha = vec![255u8; palette.len()];
+        for &index in transparent {
+            if usize::from(index) >= palette.len() {
+                return Err(PngError(format!(
+                    "Transparent index {index} is outside the palette"
+                )));
+            }
+            alpha[usize::from(index)] = 0;
+        }
+        // tRNS may be truncated after the last non-opaque entry.
+        alpha.truncate(
+            alpha
+                .iter()
+                .rposition(|&a| a != 255)
+                .map_or(0, |last| last + 1),
+        );
+        check_rows(pixels, width as usize, height as usize)?;
+        Ok(Indexed {
+            ihdr,
+            plte: palette.as_flattened().to_vec(),
+            trns: alpha,
+        })
+    }
+
+    fn encode(&self, pixels: &[u8], width: u32) -> Vec<u8> {
+        let mut out = Vec::with_capacity(pixels.len() / 2 + self.plte.len() + 128);
+        out.extend_from_slice(SIGNATURE);
+        chunk(&mut out, b"IHDR", &self.ihdr);
+        chunk(&mut out, b"PLTE", &self.plte);
+        if !self.trns.is_empty() {
+            chunk(&mut out, b"tRNS", &self.trns);
+        }
+        idat(&mut out, pixels, width as usize);
+        chunk(&mut out, b"IEND", b"");
+        out
+    }
+
+    fn sha256(&self, pixels: &[u8]) -> String {
+        digest(&self.ihdr, &self.plte, &self.trns, pixels)
+    }
 }
 
 /// An 8-bit indexed image: `pixels` row-major, one palette index each;
@@ -90,42 +180,74 @@ pub fn encode_indexed(
     palette: &[[u8; 3]],
     transparent: &[u8],
 ) -> Result<Vec<u8>, PngError> {
-    if !(1..=256).contains(&palette.len()) {
-        return Err(PngError(format!(
-            "Palette must hold 1..256 colours, got {}",
-            palette.len()
-        )));
+    Ok(Indexed::new(width, height, pixels, palette, transparent)?.encode(pixels, width))
+}
+
+/// [`encode_indexed`] and the file's [`image_sha256`], the digest taken from
+/// what the file is made of rather than by decoding it again.
+pub fn encode_indexed_with_sha256(
+    width: u32,
+    height: u32,
+    pixels: &[u8],
+    palette: &[[u8; 3]],
+    transparent: &[u8],
+) -> Result<(Vec<u8>, String), PngError> {
+    let image = Indexed::new(width, height, pixels, palette, transparent)?;
+    Ok((image.encode(pixels, width), image.sha256(pixels)))
+}
+
+/// The [`image_sha256`] of the file [`encode_indexed`] would write, without
+/// writing it.
+pub fn indexed_sha256(
+    width: u32,
+    height: u32,
+    pixels: &[u8],
+    palette: &[[u8; 3]],
+    transparent: &[u8],
+) -> Result<String, PngError> {
+    Ok(Indexed::new(width, height, pixels, palette, transparent)?.sha256(pixels))
+}
+
+/// An indexed PNG this encoder wrote, under another palette of the same
+/// length: the file [`encode_indexed`] writes for the same pixels and
+/// transparency under `palette`, byte for byte, without deflating the rows
+/// again. Only PLTE and its CRC change.
+pub fn recolor_indexed(png: &[u8], palette: &[[u8; 3]]) -> Result<Vec<u8>, PngError> {
+    if png.len() < 8 || &png[..8] != SIGNATURE {
+        return Err(PngError("missing PNG signature".into()));
     }
-    if let Some(&index) = pixels
-        .iter()
-        .filter(|&&p| usize::from(p) >= palette.len())
-        .max()
-    {
-        return Err(PngError(format!(
-            "Pixel index {index} has no palette entry ({} colours)",
-            palette.len()
-        )));
-    }
-    let mut out = Vec::with_capacity(pixels.len() / 2 + 3 * palette.len() + 128);
-    out.extend_from_slice(SIGNATURE);
-    ihdr(&mut out, width, height, COLOR_TYPE_INDEXED)?;
-    chunk(&mut out, b"PLTE", palette.as_flattened());
-    let mut alpha = vec![255u8; palette.len()];
-    for &index in transparent {
-        if usize::from(index) >= palette.len() {
-            return Err(PngError(format!(
-                "Transparent index {index} is outside the palette"
-            )));
+    let mut pos = 8;
+    let mut indexed = false;
+    while pos + 12 <= png.len() {
+        let length = u32::from_be_bytes(png[pos..pos + 4].try_into().unwrap()) as usize;
+        let kind = &png[pos + 4..pos + 8];
+        let end = pos + 12 + length;
+        if end > png.len() {
+            break;
         }
-        alpha[usize::from(index)] = 0;
+        match kind {
+            b"IHDR" => indexed = length == 13 && png[pos + 8 + 9] == COLOR_TYPE_INDEXED,
+            b"PLTE" if indexed => {
+                if length != 3 * palette.len() {
+                    return Err(PngError(format!(
+                        "a palette of {} colours cannot replace one of {}",
+                        palette.len(),
+                        length / 3
+                    )));
+                }
+                let mut out = Vec::with_capacity(png.len());
+                out.extend_from_slice(&png[..pos]);
+                chunk(&mut out, b"PLTE", palette.as_flattened());
+                out.extend_from_slice(&png[end..]);
+                return Ok(out);
+            }
+            _ => {}
+        }
+        pos = end;
     }
-    if let Some(last) = alpha.iter().rposition(|&a| a != 255) {
-        // tRNS may be truncated after the last non-opaque entry.
-        chunk(&mut out, b"tRNS", &alpha[..=last]);
-    }
-    idat(&mut out, pixels, width as usize, height as usize)?;
-    chunk(&mut out, b"IEND", b"");
-    Ok(out)
+    Err(PngError(
+        "only an indexed PNG with a palette can be recoloured".into(),
+    ))
 }
 
 /// `index_png`: an indexed PNG with its palette replaced by `(index, 0, 0)`,
@@ -138,10 +260,13 @@ pub fn index_png(data: &[u8]) -> Result<Vec<u8>, PngError> {
 
 /// An 8-bit-per-channel truecolour image; `pixels` is RGB triples.
 pub fn encode_rgb(width: u32, height: u32, pixels: &[u8]) -> Result<Vec<u8>, PngError> {
+    let header = ihdr(width, height, COLOR_TYPE_RGB)?;
+    let stride = width as usize * 3;
+    check_rows(pixels, stride, height as usize)?;
     let mut out = Vec::with_capacity(pixels.len() / 2 + 128);
     out.extend_from_slice(SIGNATURE);
-    ihdr(&mut out, width, height, COLOR_TYPE_RGB)?;
-    idat(&mut out, pixels, width as usize * 3, height as usize)?;
+    chunk(&mut out, b"IHDR", &header);
+    idat(&mut out, pixels, stride);
     chunk(&mut out, b"IEND", b"");
     Ok(out)
 }
@@ -308,16 +433,22 @@ pub fn decode(data: &[u8]) -> Result<Image<'_>, PngError> {
 /// same digest whichever deflate wrote it. 8-bit, non-interlaced images only.
 pub fn image_sha256(data: &[u8]) -> Result<String, PngError> {
     let image = decode(data)?;
+    Ok(digest(image.header, image.plte, image.trns, &image.pixels))
+}
+
+/// The image digest of its parts: what [`image_sha256`] reads out of a file
+/// and [`encode_indexed_with_sha256`] already holds.
+fn digest(header: &[u8], plte: &[u8], trns: &[u8], pixels: &[u8]) -> String {
     let mut digest = Sha256::new();
     digest.update(IMAGE_DIGEST_DOMAIN);
-    digest.update(image.header);
-    for (kind, payload) in [(b"PLTE", image.plte), (b"tRNS", image.trns)] {
+    digest.update(header);
+    for (kind, payload) in [(b"PLTE", plte), (b"tRNS", trns)] {
         digest.update(kind);
         digest.update((payload.len() as u32).to_be_bytes());
         digest.update(payload);
     }
-    digest.update(&image.pixels);
-    Ok(hex(&digest.finalize()))
+    digest.update(pixels);
+    hex(&digest.finalize())
 }
 
 /// Lowercase hex, as Python's `hexdigest()`.
@@ -403,6 +534,133 @@ mod tests {
         assert!(encode_indexed(0, 1, &[], &palette, &[]).is_err());
         assert!(encode_indexed(2, 1, &[0], &palette, &[]).is_err());
         assert!(encode_rgb(1, 1, &[0, 0]).is_err());
+    }
+
+    /// The rows deflated one `write_all` at a time, as the encoder did
+    /// before it buffered them.
+    fn unbuffered_idat(pixels: &[u8], stride: usize) -> Vec<u8> {
+        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::new(LEVEL));
+        for row in pixels.chunks_exact(stride) {
+            encoder.write_all(&[0]).unwrap();
+            encoder.write_all(row).unwrap();
+        }
+        encoder.finish().unwrap()
+    }
+
+    /// A deterministic image with long runs and noise, `width` x `height`.
+    fn sample(width: usize, height: usize, colours: usize) -> Vec<u8> {
+        let mut state = 0x2545_F491_u32;
+        (0..width * height)
+            .map(|i| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                if (i / 97) % 3 == 0 {
+                    (state as usize % colours) as u8
+                } else {
+                    ((i / 211) % colours) as u8
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn buffered_rows_deflate_to_the_same_bytes() {
+        // Rows far smaller and far larger than the buffer, and a total that
+        // spans several buffers.
+        for (width, height) in [(1, 1), (7, 3), (320, 224), (4096, 40), (70_000, 3)] {
+            let pixels = sample(width, height, 64);
+            let palette = [[1, 2, 3]; 64];
+            let png = encode_indexed(width as u32, height as u32, &pixels, &palette, &[0]).unwrap();
+            let mut expected = Vec::new();
+            chunk(&mut expected, b"IDAT", &unbuffered_idat(&pixels, width));
+            let tail = expected.len() + 12;
+            assert_eq!(
+                &png[png.len() - tail..png.len() - 12],
+                expected,
+                "{width}x{height}"
+            );
+            assert_eq!(decode(&png).unwrap().pixels, pixels);
+            let rgb: Vec<u8> = pixels.iter().flat_map(|&p| [p, p ^ 1, 3]).collect();
+            let png = encode_rgb(width as u32, height as u32, &rgb).unwrap();
+            let mut expected = Vec::new();
+            chunk(&mut expected, b"IDAT", &unbuffered_idat(&rgb, width * 3));
+            let tail = expected.len() + 12;
+            assert_eq!(
+                &png[png.len() - tail..png.len() - 12],
+                expected,
+                "{width}x{height} rgb"
+            );
+        }
+    }
+
+    #[test]
+    fn the_digest_of_the_parts_is_the_digest_of_the_file() {
+        let cases: [(u32, u32, usize, &[u8]); 6] = [
+            (1, 1, 1, &[]),
+            (3, 2, 3, &[0]),
+            (16, 16, 16, &[0, 5]),
+            (8, 4, 256, &[255]),
+            (33, 7, 17, &[3, 16, 1]),
+            (320, 224, 64, &[]),
+        ];
+        for (width, height, colours, transparent) in cases {
+            let pixels = sample(width as usize, height as usize, colours);
+            let palette: Vec<[u8; 3]> = (0..colours)
+                .map(|i| [i as u8, (i * 7) as u8, (i * 13) as u8])
+                .collect();
+            let png = encode_indexed(width, height, &pixels, &palette, transparent).unwrap();
+            let (fused, sha) =
+                encode_indexed_with_sha256(width, height, &pixels, &palette, transparent).unwrap();
+            assert_eq!(fused, png, "{width}x{height}");
+            assert_eq!(sha, image_sha256(&png).unwrap(), "{width}x{height}");
+            assert_eq!(
+                indexed_sha256(width, height, &pixels, &palette, transparent).unwrap(),
+                sha
+            );
+        }
+        // Refused as the encoder refuses.
+        let palette = [[0, 0, 0]];
+        for (w, h, pixels, alpha) in [
+            (1, 1, &[1u8][..], &[][..]),
+            (1, 1, &[0], &[1]),
+            (0, 1, &[], &[]),
+            (2, 1, &[0], &[]),
+        ] {
+            let refused = encode_indexed(w, h, pixels, &palette, alpha).unwrap_err();
+            assert_eq!(
+                encode_indexed_with_sha256(w, h, pixels, &palette, alpha).unwrap_err(),
+                refused
+            );
+            assert_eq!(
+                indexed_sha256(w, h, pixels, &palette, alpha).unwrap_err(),
+                refused
+            );
+        }
+    }
+
+    #[test]
+    fn a_recoloured_file_is_the_file_encoded_under_the_new_palette() {
+        let pixels = sample(40, 9, 16);
+        let first: Vec<[u8; 3]> = (0..16).map(|i| [i, 0, 255 - i]).collect();
+        let second: Vec<[u8; 3]> = (0..16).map(|i| [0, i * 3, i]).collect();
+        for transparent in [&[][..], &[0][..], &[2, 15][..]] {
+            let png = encode_indexed(40, 9, &pixels, &first, transparent).unwrap();
+            let expected = encode_indexed(40, 9, &pixels, &second, transparent).unwrap();
+            let recoloured = recolor_indexed(&png, &second).unwrap();
+            assert_eq!(recoloured, expected);
+            assert_eq!(
+                image_sha256(&recoloured).unwrap(),
+                indexed_sha256(40, 9, &pixels, &second, transparent).unwrap()
+            );
+        }
+        let png = encode_indexed(40, 9, &pixels, &first, &[0]).unwrap();
+        assert!(
+            recolor_indexed(&png, &second[..15]).is_err(),
+            "a shorter palette"
+        );
+        assert!(recolor_indexed(&encode_rgb(1, 1, &[1, 2, 3]).unwrap(), &second).is_err());
+        assert!(recolor_indexed(b"not a png", &second).is_err());
     }
 
     #[test]

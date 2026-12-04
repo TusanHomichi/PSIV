@@ -1,7 +1,7 @@
 //! Pixel and priority contracts retained from tests/test_layouts.py and tests/test_render.py.
 use super::tests::{layout, patterns};
 use super::*;
-use crate::maps::layouts::Plane;
+use crate::maps::layouts::{MapLayout, Plane};
 
 #[test]
 fn pattern_fields_separate_collision_priority_palette_and_geometry() {
@@ -111,8 +111,16 @@ fn emitted_base_and_overlay_preserve_priority_order_and_transparency() {
         &palette,
     )
     .unwrap();
-    let (over, counts) = priority_overlay(&decoded, &palette).unwrap();
+    let (over, counts) = priority_overlay(
+        &decoded.chunks,
+        &decoded.bg,
+        &decoded.fg,
+        &decoded.patterns,
+        &palette,
+    )
+    .unwrap();
     let over = over.unwrap();
+    let (base, over) = (base.encode().unwrap(), over.encode().unwrap());
     let base = png::decode(&base).unwrap();
     let over = png::decode(&over).unwrap();
     assert_eq!((over.width, over.height), (32, 32));
@@ -161,8 +169,9 @@ fn piata_priority_pixels_match_the_tile_footprint_and_share_the_base_palette() {
     let p = &r.maps[0];
     let palette = crate::maps::layouts::chunk_palette(r.rom.bytes(), p.spec.palette).unwrap();
     let base = render_layout(&p.chunks, &p.bg, &p.fg, &p.patterns, &palette).unwrap();
-    let (over, counts) = priority_overlay(p, &palette).unwrap();
+    let (over, counts) = priority_overlay(&p.chunks, &p.bg, &p.fg, &p.patterns, &palette).unwrap();
     let over = over.unwrap();
+    let (base, over) = (base.encode().unwrap(), over.encode().unwrap());
     let base = png::decode(&base).unwrap();
     let over = png::decode(&over).unwrap();
     assert_eq!((base.width, base.height), (1024, 1024));

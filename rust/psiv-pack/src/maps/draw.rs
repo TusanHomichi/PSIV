@@ -8,7 +8,7 @@
 //! whether its colour is 0: that is the transparency test of a compositing
 //! draw, with no separate mask.
 
-use super::layouts::{ChunkTable, Layout, MAX_CHUNKS, MapLayout, TilePatterns};
+use super::layouts::{ChunkTable, Layout, MAX_CHUNKS, TilePatterns};
 use crate::PackError;
 use crate::json::Json;
 use crate::png;
@@ -178,16 +178,52 @@ fn line_colours(palette: &[[u8; 3]]) -> &[[u8; 3]] {
     &palette[..palette.len().min(32)]
 }
 
+/// An indexed map image before it is a PNG: what [`Picture::encode`] writes.
+/// Two pictures of one map under one palette are the same file exactly when
+/// their pixels are the same.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Picture {
+    pub width: usize,
+    pub height: usize,
+    pub pixels: Vec<u8>,
+    pub palette: Vec<[u8; 3]>,
+    pub transparent: &'static [u8],
+}
+
+impl Picture {
+    /// The PNG.
+    pub fn encode(&self) -> Result<Vec<u8>, PackError> {
+        Ok(png::encode_indexed(
+            self.width as u32,
+            self.height as u32,
+            &self.pixels,
+            &self.palette,
+            self.transparent,
+        )?)
+    }
+
+    /// The PNG and its image digest, from one encode.
+    pub fn encode_with_sha256(&self) -> Result<(Vec<u8>, String), PackError> {
+        Ok(png::encode_indexed_with_sha256(
+            self.width as u32,
+            self.height as u32,
+            &self.pixels,
+            &self.palette,
+            self.transparent,
+        )?)
+    }
+}
+
 /// `render_layout`: plane `layout` with plane `overlay` composited over it, as
-/// an indexed PNG. Plane A is always in front of plane B, so pass the BG as
-/// `layout` and the FG as `overlay`.
+/// an indexed picture. Plane A is always in front of plane B, so pass the BG
+/// as `layout` and the FG as `overlay`.
 pub fn render_layout(
     chunks: &ChunkTable,
     layout: &Layout,
     overlay: &Layout,
     patterns: &TilePatterns,
     palette: &[[u8; 3]],
-) -> Result<Vec<u8>, PackError> {
+) -> Result<Picture, PackError> {
     let mut prepared = no_prepared_chunks();
     let pixels = compose_layout(chunks, layout, patterns, None, &mut prepared)?;
     if (overlay.width_chunks, overlay.height_chunks) != (layout.width_chunks, layout.height_chunks)
@@ -198,13 +234,13 @@ pub fn render_layout(
         )));
     }
     let pixels = compose_layout(chunks, overlay, patterns, Some(pixels), &mut prepared)?;
-    Ok(png::encode_indexed(
-        layout.width_pixels() as u32,
-        layout.height_pixels() as u32,
-        &pixels,
-        line_colours(palette),
-        &[],
-    )?)
+    Ok(Picture {
+        width: layout.width_pixels(),
+        height: layout.height_pixels(),
+        pixels,
+        palette: line_colours(palette).to_vec(),
+        transparent: &[],
+    })
 }
 
 /// What went into a priority overlay.
@@ -278,41 +314,32 @@ fn draw_priority_plane(
     placed
 }
 
-/// `priority_overlay`: the above-sprites layer of one map as a PNG, `None`
-/// when the map has no priority pixels, plus what went into it. A renderer
-/// draws base, then sprites, then this.
+/// `priority_overlay`: the above-sprites layer of one map as a picture,
+/// `None` when the map has no priority pixels, plus what went into it. A
+/// renderer draws base, then sprites, then this.
 pub fn priority_overlay(
-    decoded: &MapLayout,
+    chunks: &ChunkTable,
+    bg: &Layout,
+    fg: &Layout,
+    patterns: &TilePatterns,
     palette: &[[u8; 3]],
-) -> Result<(Option<Vec<u8>>, PriorityCounts), PackError> {
-    let (width, height) = (decoded.bg.width_pixels(), decoded.bg.height_pixels());
-    if (decoded.fg.width_pixels(), decoded.fg.height_pixels()) != (width, height) {
+) -> Result<(Option<Picture>, PriorityCounts), PackError> {
+    let (width, height) = (bg.width_pixels(), bg.height_pixels());
+    if (fg.width_pixels(), fg.height_pixels()) != (width, height) {
         return Err(PackError(format!(
             "map planes are {}x{} and {width}x{height}; an overlay has to line up with the base \
              render",
-            decoded.fg.width_pixels(),
-            decoded.fg.height_pixels()
+            fg.width_pixels(),
+            fg.height_pixels()
         )));
     }
-    let tiles_by_chunk = priority_tiles(&decoded.chunks);
+    let tiles_by_chunk = priority_tiles(chunks);
     let mut pixels = vec![0u8; width * height];
     // Both planes draw a chunk's same priority tiles, so they share drawings.
     let mut prepared = no_prepared_chunks();
     // Plane B first, plane A over it, as the base render and the VDP do.
-    let tiles_bg = draw_priority_plane(
-        &decoded.bg,
-        &tiles_by_chunk,
-        &decoded.patterns,
-        &mut pixels,
-        &mut prepared,
-    );
-    let tiles_fg = draw_priority_plane(
-        &decoded.fg,
-        &tiles_by_chunk,
-        &decoded.patterns,
-        &mut pixels,
-        &mut prepared,
-    );
+    let tiles_bg = draw_priority_plane(bg, &tiles_by_chunk, patterns, &mut pixels, &mut prepared);
+    let tiles_fg = draw_priority_plane(fg, &tiles_by_chunk, patterns, &mut pixels, &mut prepared);
     let counts = PriorityCounts {
         tiles_fg,
         tiles_bg,
@@ -322,13 +349,13 @@ pub fn priority_overlay(
     if counts.opaque_pixels == 0 {
         return Ok((None, counts));
     }
-    let image = png::encode_indexed(
-        width as u32,
-        height as u32,
-        &pixels,
-        line_colours(palette),
-        &OVERLAY_TRANSPARENT_INDICES,
-    )?;
+    let image = Picture {
+        width,
+        height,
+        pixels,
+        palette: line_colours(palette).to_vec(),
+        transparent: &OVERLAY_TRANSPARENT_INDICES,
+    };
     Ok((Some(image), counts))
 }
 

@@ -116,14 +116,25 @@ fn layout_variants(
         collision,
         patterns: decoded.patterns.clone(),
     };
-    let image = render_layout(
+    let picture = render_layout(
         &variant.chunks,
         &variant.bg,
         &variant.fg,
         &variant.patterns,
         palette,
     )?;
-    let (overlay, counts) = priority_overlay(&variant, palette)?;
+    let (over_picture, counts) = priority_overlay(
+        &variant.chunks,
+        &variant.bg,
+        &variant.fg,
+        &variant.patterns,
+        palette,
+    )?;
+    let (image, image_sha256) = picture.encode_with_sha256()?;
+    let overlay = over_picture
+        .as_ref()
+        .map(super::draw::Picture::encode_with_sha256)
+        .transpose()?;
     let png_name = format!("maps/{stem}_variant.png");
     let over_name = overlay
         .is_some()
@@ -142,10 +153,10 @@ fn layout_variants(
         .with("planes", changed)
         .with("png", png_name.as_str())
         .with("png_over", over_name.as_deref())
-        .with("png_sha256", png::image_sha256(&image)?)
+        .with("png_sha256", image_sha256)
         .with(
             "png_over_sha256",
-            overlay.as_deref().map(png::image_sha256).transpose()?,
+            overlay.as_ref().map(|(_, sha)| sha.as_str()),
         )
         .with("priority_tiles", counts.tiles_fg + counts.tiles_bg)
         .with("unloaded_patterns", unloaded_patterns(&variant)?)
@@ -167,10 +178,8 @@ fn layout_variants(
                 .with("rows", rows(&layout.cells, layout.width_chunks)),
         )
         .with("differs_from_base_cells", differs);
-    let base_ref = image.clone();
-    let over_ref = overlay.clone();
     files.push((png_name.clone(), image));
-    if let (Some(name), Some(image)) = (over_name.clone(), overlay) {
+    if let (Some(name), Some((image, _))) = (over_name.clone(), overlay) {
         files.push((name, image));
     }
     if let Some(dma) = dma {
@@ -179,9 +188,9 @@ fn layout_variants(
             palette,
             dma,
             &png_name,
-            &base_ref,
+            &picture,
             over_name.as_deref(),
-            over_ref.as_deref(),
+            over_picture.as_ref(),
             files,
             art_cycle_images,
         )?;
@@ -191,8 +200,12 @@ fn layout_variants(
 
 /// One map's pictures and the JSON that goes with them.
 pub struct Pictures {
-    /// `(pack-relative path, PNG)`, every picture this map has.
+    /// `(pack-relative path, PNG)`, every picture this map has; the base
+    /// render first, then its above-sprites layer when it has one.
     pub files: Vec<(String, Vec<u8>)>,
+    /// The base render's and its above-sprites layer's image digests.
+    pub base_sha256: String,
+    pub over_sha256: Option<String>,
     pub map_effects: Vec<Json>,
     pub patch_counts: PatchCounts,
     pub overworld_patches: Vec<Json>,
@@ -248,37 +261,47 @@ pub fn map_pictures(
         .get(&record.id)
         .map_or(&[][..], Vec::as_slice);
     let dma = extract_tile_dma_frames(rom, decodes, record, programs, &decoded.patterns)?;
-    let image = render_layout(
+    let picture = render_layout(
         &decoded.chunks,
         &decoded.bg,
         &decoded.fg,
         &decoded.patterns,
         &palette,
     )?;
-    let (overlay, priority) = priority_overlay(decoded, &palette)?;
+    let (over_picture, priority) = priority_overlay(
+        &decoded.chunks,
+        &decoded.bg,
+        &decoded.fg,
+        &decoded.patterns,
+        &palette,
+    )?;
     let base_png_name = format!("maps/{stem}.png");
     let over_png_name = format!("maps/{stem}_over.png");
-    let base_ref = dma.as_ref().map(|_| image.clone());
-    let over_ref = dma.as_ref().and_then(|_| overlay.clone());
+    let (image, base_sha256) = picture.encode_with_sha256()?;
     let mut files = vec![(base_png_name.clone(), image)];
-    let has_overlay = overlay.is_some();
-    if let Some(overlay) = overlay {
-        files.push((over_png_name.clone(), overlay));
+    let has_overlay = over_picture.is_some();
+    let mut over_sha256 = None;
+    if let Some(overlay) = &over_picture {
+        let (image, sha) = overlay.encode_with_sha256()?;
+        files.push((over_png_name.clone(), image));
+        over_sha256 = Some(sha);
     }
     let mut art_cycle_images = BTreeMap::new();
-    if let (Some(dma), Some(base_bytes)) = (dma.as_ref(), base_ref.as_deref()) {
+    if let Some(dma) = dma.as_ref() {
         render_art_cycle_frames(
             decoded,
             &palette,
             dma,
             &base_png_name,
-            base_bytes,
+            &picture,
             has_overlay.then_some(over_png_name.as_str()),
-            over_ref.as_deref(),
+            over_picture.as_ref(),
             &mut files,
             &mut art_cycle_images,
         )?;
     }
+    // Only an art cycle compares against the pixels: free them before the rest.
+    drop((picture, over_picture));
 
     let replacements: Vec<&Json> = effects
         .replacements
@@ -341,13 +364,13 @@ pub fn map_pictures(
         patch_tiles = Some(atlas_json(
             tiles,
             &base_name,
-            &base,
+            &base.1,
             over_name.as_deref(),
-            over.as_deref(),
-        )?);
-        files.push((base_name, base));
+            over.as_ref().map(|(_, sha)| sha.as_str()),
+        ));
+        files.push((base_name, base.0));
         atlas_over = over.is_some();
-        if let (Some(name), Some(image)) = (over_name, over) {
+        if let (Some(name), Some((image, _))) = (over_name, over) {
             files.push((name, image));
         }
     }
@@ -366,6 +389,8 @@ pub fn map_pictures(
     }
     Ok(Pictures {
         files,
+        base_sha256,
+        over_sha256,
         map_effects,
         patch_counts,
         overworld_patches,

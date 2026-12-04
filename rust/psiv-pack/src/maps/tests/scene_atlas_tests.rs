@@ -323,8 +323,9 @@ fn crash_landing_uses_the_temple_bg_stride_and_all_five_animation_frames() {
         )
         .unwrap();
         let base = png::encode_indexed(32, 32, &pixels, &palette[..32], &[]).unwrap();
-        let (over, _) = draw::priority_overlay(&one, &palette).unwrap();
-        let over = over.unwrap_or_else(|| {
+        let (over, _) =
+            draw::priority_overlay(&one.chunks, &one.bg, &one.fg, &one.patterns, &palette).unwrap();
+        let over = over.map(|p| p.encode().unwrap()).unwrap_or_else(|| {
             png::encode_indexed(
                 32,
                 32,
