@@ -222,6 +222,18 @@ pub struct Npc {
 }
 
 impl Npc {
+    /// `curr_x_pos`/`curr_y_pos`'s integer words: the cell's position
+    /// ([`crate::PixelPos::from_cell`], object row zero at `-16`) plus the
+    /// sub-cell offset.
+    #[must_use]
+    pub const fn pixel_pos(&self) -> crate::trigger::PixelPos {
+        let origin = crate::trigger::PixelPos::from_cell(self.cell);
+        crate::trigger::PixelPos {
+            x: origin.x + self.offset.x as i32,
+            y: origin.y + self.offset.y as i32,
+        }
+    }
+
     /// Constructs a cell-aligned NPC — the common case (864 of the
     /// cartridge's 949 objects).
     #[must_use]

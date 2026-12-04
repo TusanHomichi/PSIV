@@ -641,3 +641,19 @@ fn an_explicit_speed_is_the_speed_reported() {
         assert_eq!(walker.step_frames(), speed.frames());
     }
 }
+
+/// Built in any order, the set ticks and looks up in object order.
+#[test]
+fn a_set_built_out_of_order_keeps_object_order() {
+    let grid = CollisionGrid::filled(8, 8, 0).unwrap();
+    let npcs = (0..4)
+        .map(|i| Npc::new(NpcId(i), Cell::new(i * 2, 1), Direction::Down))
+        .collect();
+    let map = FieldMap::new(MapId(0), grid, vec![], npcs).unwrap();
+    let set = WanderSet::build(&map, &[(3, WanderKind::Type2), (1, WanderKind::Type3)]).unwrap();
+    let order: Vec<usize> = set.wanderers().iter().map(Wanderer::npc_index).collect();
+    assert_eq!(order, [1, 3]);
+    assert_eq!(set.get(3).unwrap().kind(), WanderKind::Type2);
+    assert_eq!(set.get(1).unwrap().kind(), WanderKind::Type3);
+    assert!(set.get(2).is_none());
+}

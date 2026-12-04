@@ -405,3 +405,17 @@ fn an_empty_wrapping_extent_does_not_divide_by_zero() {
     assert_eq!(across_seam(0x30, 0x10, 0), 0x20 + SPRITE_ORIGIN);
     assert_eq!(across_seam(0x30, 0x10, 0x100), 0x20 + SPRITE_ORIGIN);
 }
+
+/// `type_tests_visibility` binary-searches the gated types, so the table must
+/// stay strictly ascending; the search agrees with a scan for every id.
+#[test]
+fn the_visibility_gated_types_are_strictly_ascending() {
+    assert!(VISIBILITY_GATED_TYPES.windows(2).all(|w| w[0] < w[1]));
+    for id in 0..=u16::MAX {
+        assert_eq!(
+            type_tests_visibility(id),
+            VISIBILITY_GATED_TYPES.contains(&(id & 0x7FFC)),
+            "{id:#06x}"
+        );
+    }
+}

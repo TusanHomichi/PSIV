@@ -483,7 +483,17 @@ impl BespokeSet {
             }
             actors.push(BespokeActor::new(npc_index, kind));
         }
+        // Object order is tick order, and the lookups below search it.
+        actors.sort_by_key(|actor| actor.npc_index);
         Ok(BespokeSet { actors })
+    }
+
+    /// Where object `npc_index`'s actor sits; the first, should two share it.
+    fn index_of(&self, npc_index: usize) -> Option<usize> {
+        let at = self
+            .actors
+            .partition_point(|actor| actor.npc_index < npc_index);
+        (self.actors.get(at)?.npc_index == npc_index).then_some(at)
     }
 
     /// Gives object `npc_index` the routine `kind`, replacing whatever ran it
@@ -493,9 +503,7 @@ impl BespokeSet {
         self.remove(npc_index);
         let at = self
             .actors
-            .iter()
-            .position(|actor| actor.npc_index > npc_index)
-            .unwrap_or(self.actors.len());
+            .partition_point(|actor| actor.npc_index <= npc_index);
         self.actors.insert(at, BespokeActor::new(npc_index, kind));
     }
 
@@ -513,9 +521,7 @@ impl BespokeSet {
     /// Finds the actor for one map-object slot.
     #[must_use]
     pub fn get(&self, npc_index: usize) -> Option<&BespokeActor> {
-        self.actors
-            .iter()
-            .find(|actor| actor.npc_index == npc_index)
+        self.index_of(npc_index).map(|index| &self.actors[index])
     }
 
     /// Whether this map has no bespoke actors.
@@ -557,11 +563,7 @@ impl BespokeSet {
         rolls: &mut impl Rolls,
         context: BespokeContext<'_>,
     ) {
-        let Some(index) = self
-            .actors
-            .iter()
-            .position(|actor| actor.npc_index == npc_index)
-        else {
+        let Some(index) = self.index_of(npc_index) else {
             return;
         };
         if !map.npcs().get(npc_index).is_some_and(|npc| npc.active) {
@@ -619,19 +621,13 @@ impl BespokeSet {
             // `FieldObj_Tinkerbell` (`ps4.asm:96643-96649`): record the
             // target object's exact pixel position (`$30/$34 -> $38/$3A`)
             // whenever the target is between steps (`$28 | $2A == 0`).
-            let target_idle = self
-                .actors
-                .iter()
-                .find(|a| a.npc_index == target_index)
-                .is_none_or(|a| a.step.is_none());
+            let target_idle = self.get(target_index).is_none_or(|a| a.step.is_none());
             if target_idle
                 && let Some(target_npc) = map.npcs().get(target_index)
                 && target_npc.active
             {
-                self.actors[index].follow_goal = Some((
-                    i32::from(target_npc.cell.x) * 16 + i32::from(target_npc.offset.x),
-                    (i32::from(target_npc.cell.y) - 1) * 16 + i32::from(target_npc.offset.y),
-                ));
+                let at = target_npc.pixel_pos();
+                self.actors[index].follow_goal = Some((at.x, at.y));
             }
         }
 

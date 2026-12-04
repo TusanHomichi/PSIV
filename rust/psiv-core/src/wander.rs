@@ -523,7 +523,15 @@ impl WanderSet {
             }
             wanderers.push(Wanderer::new_with_speed(npc_index, kind, speed));
         }
+        // Object order is tick order, and the lookups below search it.
+        wanderers.sort_by_key(|wanderer| wanderer.npc_index);
         Ok(WanderSet { wanderers })
+    }
+
+    /// Where object `npc_index`'s walker sits; the first, should two share it.
+    fn index_of(&self, npc_index: usize) -> Option<usize> {
+        let at = self.wanderers.partition_point(|w| w.npc_index < npc_index);
+        (self.wanderers.get(at)?.npc_index == npc_index).then_some(at)
     }
 
     /// The wanderers, in tick order.
@@ -535,7 +543,7 @@ impl WanderSet {
     /// One wanderer by its object index.
     #[must_use]
     pub fn get(&self, npc_index: usize) -> Option<&Wanderer> {
-        self.wanderers.iter().find(|w| w.npc_index == npc_index)
+        self.index_of(npc_index).map(|index| &self.wanderers[index])
     }
 
     /// Whether the set is empty.
@@ -555,12 +563,13 @@ impl WanderSet {
     /// [`MapError::NpcIndexOutOfRange`] when no wanderer drives that object.
     pub fn restore(&mut self, npc_index: usize, state: WanderState) -> Result<(), MapError> {
         let count = self.wanderers.len();
-        let Some(wanderer) = self.wanderers.iter_mut().find(|w| w.npc_index == npc_index) else {
+        let Some(index) = self.index_of(npc_index) else {
             return Err(MapError::NpcIndexOutOfRange {
                 index: npc_index,
                 count,
             });
         };
+        let wanderer = &mut self.wanderers[index];
         wanderer.timer = state.timer;
         wanderer.leash = state.leash;
         wanderer.step = state.step.map(|(dir, progress, from)| WanderStep {
@@ -578,9 +587,7 @@ impl WanderSet {
         self.remove(npc_index);
         let at = self
             .wanderers
-            .iter()
-            .position(|wanderer| wanderer.npc_index > npc_index)
-            .unwrap_or(self.wanderers.len());
+            .partition_point(|wanderer| wanderer.npc_index <= npc_index);
         self.wanderers.insert(at, Wanderer::new(npc_index, kind));
     }
 
@@ -768,11 +775,7 @@ impl WanderSet {
         party: &[Cell],
         driver_pixels: (i32, i32),
     ) {
-        let Some(index) = self
-            .wanderers
-            .iter()
-            .position(|wanderer| wanderer.npc_index == npc_index)
-        else {
+        let Some(index) = self.index_of(npc_index) else {
             return;
         };
         if self.wanderers[index].kind == WanderKind::Xanafalgue && driver_pixels.1 > 0x100 {

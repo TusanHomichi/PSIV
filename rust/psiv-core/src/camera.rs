@@ -882,7 +882,8 @@ const VISIBILITY_GATED_TYPES: [u16; 87] = [
 /// with `$7FFC` to index `FieldObjectsJmpTbl`, so the same mask applies here.
 #[must_use]
 pub fn type_tests_visibility(id: u16) -> bool {
-    VISIBILITY_GATED_TYPES.contains(&(id & 0x7FFC))
+    // The table is in ascending order (`camera_tests.rs` holds it there).
+    VISIBILITY_GATED_TYPES.binary_search(&(id & 0x7FFC)).is_ok()
 }
 
 /// `FieldObj_OnScreenTest` (`ps4.asm:96661`), in sprite coordinates.

@@ -699,3 +699,21 @@ fn bespoke_random_timers_wrap_like_subq_w() {
         assert_eq!(set.get(0).unwrap().timer(), i16::MAX, "{kind:?}");
     }
 }
+
+/// Built in any order, the set ticks and looks up in object order.
+#[test]
+fn a_set_built_out_of_order_keeps_object_order() {
+    let map = map_with_object_pair();
+    let set = BespokeSet::build(
+        &map,
+        &[
+            (1, BespokeKind::SceneDriven),
+            (0, BespokeKind::StaticAnimation),
+        ],
+    )
+    .unwrap();
+    let order: Vec<usize> = set.actors().iter().map(|actor| actor.npc_index).collect();
+    assert_eq!(order, [0, 1]);
+    assert_eq!(set.get(1).unwrap().kind, BespokeKind::SceneDriven);
+    assert!(set.get(2).is_none());
+}
