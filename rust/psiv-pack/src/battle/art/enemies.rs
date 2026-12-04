@@ -169,6 +169,13 @@ fn bank_order(
 pub fn mapping(rom: &[u8], record: &Record) -> Result<(Vec<u16>, &'static str, usize), PackError> {
     let columns = 2 * usize::from(record.half_width);
     let expected = columns * usize::from(record.height);
+    // Every consumer divides the body into rows of `columns` cells.
+    if expected == 0 {
+        return refuse(format!(
+            "enemy 0x{:02X} ({}): a {}x{} half-size body has no cells",
+            record.id, record.symbol, record.half_width, record.height
+        ));
+    }
     let (words, format) = if RAW_MAPPING_IDS.contains(&record.id) {
         let words = (0..expected)
             .map(|i| crate::m68k::w(rom, record.mapping + 2 * i))
@@ -419,5 +426,18 @@ mod tests {
         };
         let (words, format, columns) = mapping(&rom, &record).unwrap();
         assert_eq!((words, format, columns), (vec![1, 2, 3, 4], "raw_words", 2));
+        for (half_width, height) in [(0, 2), (1, 0)] {
+            let empty = Record {
+                half_width,
+                height,
+                ..record
+            };
+            assert!(
+                mapping(&rom, &empty)
+                    .unwrap_err()
+                    .0
+                    .contains("has no cells")
+            );
+        }
     }
 }
