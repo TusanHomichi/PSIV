@@ -190,7 +190,10 @@ fn a_profile_sidecar_from_another_format_version_is_refused() {
 fn a_hashed_profile_slug_never_splits_a_multibyte_id() {
     // 'a' then two-byte characters: byte 16 falls inside the eighth 'é'.
     let id = format!("a{}", "é".repeat(30));
-    let many = [ModManifest::new(id, "x", "1"), ModManifest::new("b", "b", "1")];
+    let many = [
+        ModManifest::new(id, "x", "1"),
+        ModManifest::new("b", "b", "1"),
+    ];
     let slug = mod_save_profile_slug(&many).expect("two mods");
     let (prefix, _) = slug.split_once('~').expect("hashed form");
     assert_eq!(prefix, format!("a{}", "é".repeat(7)));
@@ -234,8 +237,12 @@ fn dialogue_shorthands_refuse_empty_matches_mixed_forms_and_empty_pages() {
         (json!({"lines": [["One"], []]}), "lines[1]"),
     ] {
         let mut trees = one_entry_trees();
-        let err = apply_json_patch(&mut trees, &entry_patch(patch.clone()), "dialogue/trees.json")
-            .expect_err("malformed shorthand must fail closed");
+        let err = apply_json_patch(
+            &mut trees,
+            &entry_patch(patch.clone()),
+            "dialogue/trees.json",
+        )
+        .expect_err("malformed shorthand must fail closed");
         assert!(err.contains(needle), "{patch}: {err}");
         assert_eq!(trees, one_entry_trees(), "{patch}: nothing applied");
     }
@@ -301,16 +308,28 @@ fn layout_variant_collision_rows_stay_numeric_nibbles() {
         "png": "maps/v.png",
         "collision": {"width_cells": 2, "height_cells": 1, "rows": [[0, 1]]}
     }]});
-    let edit = |rows: Value| json!({"layout_variants": {"maps/v.png": {"collision": {"rows": rows}}}});
+    let edit =
+        |rows: Value| json!({"layout_variants": {"maps/v.png": {"collision": {"rows": rows}}}});
 
     let mut map = base.clone();
-    apply_json_patch(&mut map, &edit(json!({"cells": [[0, 1, 15]]})), "maps/010_Piata.json")
-        .unwrap();
-    assert_eq!(map["layout_variants"][0]["collision"]["rows"], json!([[0, 15]]));
+    apply_json_patch(
+        &mut map,
+        &edit(json!({"cells": [[0, 1, 15]]})),
+        "maps/010_Piata.json",
+    )
+    .unwrap();
+    assert_eq!(
+        map["layout_variants"][0]["collision"]["rows"],
+        json!([[0, 15]])
+    );
 
     // `VariantCollision.rows` is numbers: the base grid's hex-string form, or a
     // value past a nibble, would only fail later, at load.
-    for rows in [json!(["0f"]), json!([[0, 16]]), json!({"cells": [[0, 0, 16]]})] {
+    for rows in [
+        json!(["0f"]),
+        json!([[0, 16]]),
+        json!({"cells": [[0, 0, 16]]}),
+    ] {
         let mut map = base.clone();
         let err = apply_json_patch(&mut map, &edit(rows.clone()), "maps/010_Piata.json")
             .expect_err("a variant row the loader cannot read must fail closed");

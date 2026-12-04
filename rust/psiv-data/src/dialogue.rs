@@ -283,10 +283,7 @@ impl DialogueSet {
                 format!(
                     "text_window size overflows a screen coordinate: {} glyphs of {}px on {} \
                      lines of {}px inside a {border}-cell border of {cell}px cells",
-                    text.chars_per_line,
-                    text.glyph_width,
-                    text.lines_per_window,
-                    text.glyph_height
+                    text.chars_per_line, text.glyph_width, text.lines_per_window, text.glyph_height
                 ),
             )
         };

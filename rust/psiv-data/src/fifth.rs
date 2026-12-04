@@ -58,20 +58,29 @@ impl FifthTable {
         file: &FifthFile,
         rom: &RomHash,
     ) -> Result<FifthTable, DataError> {
-        let path = overlay.logical_path(&file.path);
         let json: FifthJson = overlay.read_json_data(&file.path)?;
-        let refused = || DataError::ManifestMismatch {
-            path: path.clone(),
-            field: "fifth",
-            manifest: "fifth/1 with matching ROM, five rows and five records".into(),
-            record: "wrong version, kind, ROM hash or a count".into(),
+        let refuse = |field, manifest: String, record: String| DataError::ManifestMismatch {
+            path: overlay.logical_path(&file.path),
+            field,
+            manifest,
+            record,
         };
-        if json.format_version != 1 || json.kind != "fifth" || json.rom_sha256 != *rom {
-            return Err(refused());
-        }
+        crate::guild::check_identity(
+            &json.kind,
+            json.format_version,
+            &json.rom_sha256,
+            "fifth",
+            rom,
+        )
+        .map_err(|(field, manifest, record)| refuse(field, manifest, record))?;
+        let count = |field, found: usize| refuse(field, format!("{FIFTH_ROWS}"), found.to_string());
+        let (rows, records) = (json.rows.len(), json.records.len());
         Ok(FifthTable {
-            rows: json.rows.try_into().map_err(|_| refused())?,
-            records: json.records.try_into().map_err(|_| refused())?,
+            rows: json.rows.try_into().map_err(|_| count("rows", rows))?,
+            records: json
+                .records
+                .try_into()
+                .map_err(|_| count("records", records))?,
         })
     }
 }

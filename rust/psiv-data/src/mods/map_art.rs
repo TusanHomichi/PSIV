@@ -111,7 +111,9 @@ pub(super) fn reconcile_replaced_map_update_images(
         // A map can only hold a stale redirect if its text names a replaced
         // image; most do not, and skipping them saves parsing every map.
         if !text.contains("\"map_update_images\"")
-            || !replaced_names.iter().any(|name| text.contains(name.as_str()))
+            || !replaced_names
+                .iter()
+                .any(|name| text.contains(name.as_str()))
         {
             continue;
         }

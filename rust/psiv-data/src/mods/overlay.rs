@@ -258,8 +258,15 @@ impl PackOverlay {
 
         for (rel_str, tree) in patched {
             let rendered = serde_json::to_string(&tree).map_err(|error| {
-                let owner = overlay.provenance.get(&rel_str).map_or("overlay", String::as_str);
-                ModError::new(owner, &rel_str, format!("could not serialize JSON: {error}"))
+                let owner = overlay
+                    .provenance
+                    .get(&rel_str)
+                    .map_or("overlay", String::as_str);
+                ModError::new(
+                    owner,
+                    &rel_str,
+                    format!("could not serialize JSON: {error}"),
+                )
             })?;
             overlay
                 .overrides

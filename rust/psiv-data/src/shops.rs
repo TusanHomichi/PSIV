@@ -163,8 +163,9 @@ pub struct ShopLines {
 impl ShopData {
     pub(crate) fn load_overlay(overlay: &crate::mods::PackOverlay) -> Result<ShopData, DataError> {
         let data: ShopData = overlay.read_json_data(SHOPS_FILE)?;
-        data.validate()
-            .map_err(|message| DataError::invalid_table(overlay.logical_path(SHOPS_FILE), message))?;
+        data.validate().map_err(|message| {
+            DataError::invalid_table(overlay.logical_path(SHOPS_FILE), message)
+        })?;
         Ok(data)
     }
 
@@ -334,8 +335,7 @@ mod tests {
     }
 
     fn load_value(name: &str, value: &serde_json::Value) -> Result<ShopData, DataError> {
-        let dir =
-            std::env::temp_dir().join(format!("psiv-shops-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("psiv-shops-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(SHOPS_FILE), value.to_string()).unwrap();
@@ -349,27 +349,66 @@ mod tests {
         let good = serde_json::to_value(sample()).unwrap();
         assert_eq!(load_value("good", &good).unwrap(), sample());
         let cases: [(&str, fn(&mut serde_json::Value), &str); 9] = [
-            ("dup-counter", |v| v["counters"][2]["id"] = 0.into(), "counter id 0"),
-            ("kind", |v| v["counters"][2]["kind"] = "bank".into(), "\"bank\""),
-            ("inn-no-rate", |v| v["counters"][0]["inn_index"] = serde_json::Value::Null, "inn_index"),
-            ("inn-sells", |v| v["counters"][0]["shop_inventory_index"] = 0.into(), "shop_inventory_index"),
-            ("shop-no-stock", |v| v["counters"][2]["shop_inventory_index"] = serde_json::Value::Null, "shop_inventory_index"),
-            ("missing-stock", |v| v["counters"][2]["shop_inventory_index"] = 9.into(), "inventory 9"),
-            ("missing-rate", |v| v["counters"][0]["inn_index"] = 9.into(), "inn 9"),
-            ("dup-stock", |v| {
-                let copy = v["inventories"][0].clone();
-                v["inventories"].as_array_mut().unwrap().push(copy);
-            }, "inventory index 0"),
-            ("dup-rate", |v| {
-                let copy = v["inns"][0].clone();
-                v["inns"].as_array_mut().unwrap().push(copy);
-            }, "inn index 0"),
+            (
+                "dup-counter",
+                |v| v["counters"][2]["id"] = 0.into(),
+                "counter id 0",
+            ),
+            (
+                "kind",
+                |v| v["counters"][2]["kind"] = "bank".into(),
+                "\"bank\"",
+            ),
+            (
+                "inn-no-rate",
+                |v| v["counters"][0]["inn_index"] = serde_json::Value::Null,
+                "inn_index",
+            ),
+            (
+                "inn-sells",
+                |v| v["counters"][0]["shop_inventory_index"] = 0.into(),
+                "shop_inventory_index",
+            ),
+            (
+                "shop-no-stock",
+                |v| v["counters"][2]["shop_inventory_index"] = serde_json::Value::Null,
+                "shop_inventory_index",
+            ),
+            (
+                "missing-stock",
+                |v| v["counters"][2]["shop_inventory_index"] = 9.into(),
+                "inventory 9",
+            ),
+            (
+                "missing-rate",
+                |v| v["counters"][0]["inn_index"] = 9.into(),
+                "inn 9",
+            ),
+            (
+                "dup-stock",
+                |v| {
+                    let copy = v["inventories"][0].clone();
+                    v["inventories"].as_array_mut().unwrap().push(copy);
+                },
+                "inventory index 0",
+            ),
+            (
+                "dup-rate",
+                |v| {
+                    let copy = v["inns"][0].clone();
+                    v["inns"].as_array_mut().unwrap().push(copy);
+                },
+                "inn index 0",
+            ),
         ];
         for (name, edit, needle) in cases {
             let mut value = good.clone();
             edit(&mut value);
             let err = load_value(name, &value).expect_err(name).to_string();
-            assert!(err.contains(SHOPS_FILE) && err.contains(needle), "{name}: {err}");
+            assert!(
+                err.contains(SHOPS_FILE) && err.contains(needle),
+                "{name}: {err}"
+            );
         }
     }
 

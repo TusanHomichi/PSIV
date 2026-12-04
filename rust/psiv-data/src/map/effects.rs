@@ -79,9 +79,10 @@ impl PaletteEffect {
             .words_hex
             .iter()
             .map(|word| {
-                word.strip_prefix("0x")
-                    .filter(|hex| hex.len() == 4)
-                    .and_then(|hex| u16::from_str_radix(hex, 16).ok())
+                // A CRAM word is written as exactly four digits.
+                (word.len() == 6)
+                    .then(|| crate::hex::parse_prefixed_u16(word))
+                    .flatten()
             })
             .collect::<Option<Vec<u16>>>()?;
         Some((self.cram_line * LINE_WORDS, words))

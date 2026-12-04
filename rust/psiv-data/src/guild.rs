@@ -58,30 +58,73 @@ pub struct GuildBoard {
     pub closed_line: GuildLine,
 }
 
+/// A versioned table's identity: format 1, its `kind`, and the ROM the pack
+/// was built from. The first that disagrees, as `(field, expected, found)`.
+pub(crate) fn check_identity(
+    kind: &str,
+    format_version: u32,
+    rom_sha256: &RomHash,
+    expected_kind: &str,
+    rom: &RomHash,
+) -> Result<(), (&'static str, String, String)> {
+    if format_version != 1 {
+        return Err(("format_version", "1".into(), format_version.to_string()));
+    }
+    if kind != expected_kind {
+        return Err(("kind", format!("{expected_kind:?}"), format!("{kind:?}")));
+    }
+    if rom_sha256 != rom {
+        return Err((
+            "rom_sha256",
+            format!("the pack's ROM {rom}"),
+            rom_sha256.to_string(),
+        ));
+    }
+    Ok(())
+}
+
 impl GuildBoard {
     pub(crate) fn load_overlay(
         overlay: &crate::mods::PackOverlay,
         file: &GuildFile,
         rom: &RomHash,
     ) -> Result<GuildBoard, DataError> {
-        let path = overlay.logical_path(&file.path);
         let json: GuildJson = overlay.read_json_data(&file.path)?;
-        let well_formed = json.format_version == 1
-            && json.kind == "guild"
-            && json.rom_sha256 == *rom
-            && json.names.len() == GUILD_JOBS
-            && json.rows.len() == GUILD_JOBS
-            && json.money.len() == GUILD_JOBS
-            && [&json.font_line, &json.done_line, &json.closed_line]
-                .iter()
-                .all(|line| line.len() == 16);
-        if !well_formed {
-            return Err(DataError::ManifestMismatch {
-                path,
-                field: "guild",
-                manifest: "guild/1 with matching ROM, eight jobs, three 16-colour lines".into(),
-                record: "wrong version, kind, ROM hash or a count".into(),
-            });
+        let refuse = |field, manifest: String, record: String| DataError::ManifestMismatch {
+            path: overlay.logical_path(&file.path),
+            field,
+            manifest,
+            record,
+        };
+        check_identity(
+            &json.kind,
+            json.format_version,
+            &json.rom_sha256,
+            "guild",
+            rom,
+        )
+        .map_err(|(field, manifest, record)| refuse(field, manifest, record))?;
+        for (field, count) in [
+            ("names", json.names.len()),
+            ("rows", json.rows.len()),
+            ("money", json.money.len()),
+        ] {
+            if count != GUILD_JOBS {
+                return Err(refuse(
+                    field,
+                    format!("{GUILD_JOBS} jobs"),
+                    count.to_string(),
+                ));
+            }
+        }
+        for (field, line) in [
+            ("font_line", &json.font_line),
+            ("done_line", &json.done_line),
+            ("closed_line", &json.closed_line),
+        ] {
+            if line.len() != 16 {
+                return Err(refuse(field, "16 colours".into(), line.len().to_string()));
+            }
         }
         Ok(GuildBoard {
             window: json.window,

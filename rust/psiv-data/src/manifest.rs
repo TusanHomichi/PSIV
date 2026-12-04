@@ -1,6 +1,6 @@
 //! `manifest.json`: what ROM the pack came from and what is in it.
 //!
-//! Field names are `psiv_tools.pack`'s. The manifest carries a good deal of
+//! Field names are `psiv-pack`'s (`write_manifest`). The manifest carries a good deal of
 //! self-description the runtime does not need -- the collision vocabulary, the
 //! `XYRangeJmpTbl` names, anomaly reports -- which is deliberate: the pack is
 //! meant to be readable without the extractor beside it. This module models the
@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 /// The pack format this build reads. A pack that declares anything else is
 /// refused outright rather than parsed hopefully.
 ///
-/// Kept in step with `psiv_tools.pack.PACK_FORMAT_VERSION`, which moves
+/// Kept in step with `psiv-pack`'s `PACK_FORMAT_VERSION`, which moves
 /// whenever an emitted field changes meaning or disappears.
 pub const PACK_FORMAT_VERSION: u32 = 2;
 

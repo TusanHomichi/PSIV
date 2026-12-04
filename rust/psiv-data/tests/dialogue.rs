@@ -807,8 +807,12 @@ fn a_portrait_id_listed_twice_stops_the_load() {
 /// The tree body from `trees_json`, renumbered.
 fn tree_body(number: u32) -> String {
     let fixture = trees_json();
-    let start = fixture.find(r#"    {
-      "tree": 1,"#).expect("tree start");
+    let start = fixture
+        .find(
+            r#"    {
+      "tree": 1,"#,
+        )
+        .expect("tree start");
     let end = fixture.rfind("\n  ]\n}").expect("trees end");
     fixture[start..end].replace(r#""tree": 1,"#, &format!(r#""tree": {number},"#))
 }
@@ -829,9 +833,12 @@ fn more_trees_or_entries_than_the_id_widths_hold_stop_the_load() {
             .next()
             .expect("header")
             .replace(r#""tree_count": 1"#, r#""tree_count": 256"#)
-            .replace(r#""entry_count": 2,
-  "window""#, r#""entry_count": 512,
-  "window""#),
+            .replace(
+                r#""entry_count": 2,
+  "window""#,
+                r#""entry_count": 512,
+  "window""#
+            ),
         trees.join(",\n")
     );
     rejects("dialogue_tree_256", fixture, "256 trees");
@@ -844,12 +851,18 @@ fn more_trees_or_entries_than_the_id_widths_hold_stop_the_load() {
         .collect();
     let empty_entry = r#"{"id": 1, "text": "", "segments": [], "pages": []}"#;
     let fixture = trees_json()
-        .replace(r#""entry_count": 2,
-  "window""#, r#""entry_count": 65537,
-  "window""#)
-        .replace(r#""entry_count": 2,
-      "entries""#, r#""entry_count": 65537,
-      "entries""#)
+        .replace(
+            r#""entry_count": 2,
+  "window""#,
+            r#""entry_count": 65537,
+  "window""#,
+        )
+        .replace(
+            r#""entry_count": 2,
+      "entries""#,
+            r#""entry_count": 65537,
+      "entries""#,
+        )
         .replace(empty_entry, &entries[1..].join(",\n"));
     rejects("dialogue_entries_65537", fixture, "entries[65536]");
 }

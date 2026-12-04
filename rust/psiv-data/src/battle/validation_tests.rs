@@ -59,7 +59,8 @@ fn boss_and_inline_formations_need_enemies_in_distinct_slots() {
     with.formations.boss_formations.push(boss);
     with.formations.boss_formation_count = 1;
     with.formations.inline_formations.push(inline);
-    with.validate(&dir).expect("well-formed boss and inline formations");
+    with.validate(&dir)
+        .expect("well-formed boss and inline formations");
 
     let breaks: [(fn(&mut Formation), &str); 4] = [
         (|f| f.enemies.clear(), "empty enemy list"),

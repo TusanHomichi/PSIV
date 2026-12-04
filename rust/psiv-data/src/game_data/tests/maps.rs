@@ -309,12 +309,8 @@ fn rows(width: usize, height: usize, value: u16) -> serde_json::Value {
 
 #[test]
 fn layout_variants_and_chunk_grids_must_fit_the_map() {
-    let collision = |w: u32, h: u32, grid: serde_json::Value| {
-        serde_json::json!({"plane": "bg", "width_cells": w, "height_cells": h, "rows": grid})
-    };
-    let chunks = |w: u32, h: u32, grid: serde_json::Value| {
-        serde_json::json!({"plane": "bg", "width_chunks": w, "height_chunks": h, "rows": grid})
-    };
+    let collision = |w: u32, h: u32, grid: serde_json::Value| serde_json::json!({"plane": "bg", "width_cells": w, "height_cells": h, "rows": grid});
+    let chunks = |w: u32, h: u32, grid: serde_json::Value| serde_json::json!({"plane": "bg", "width_chunks": w, "height_chunks": h, "rows": grid});
     assemble_with_fields(layout_variant(
         collision(4, 4, rows(4, 4, 1)),
         chunks(2, 2, rows(2, 2, 300)),

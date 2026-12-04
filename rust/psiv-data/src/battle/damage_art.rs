@@ -12,7 +12,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::CommandUiTile;
-use super::command_art::validate_tiles;
+use super::command_art::{lookup_tile, validate_tiles};
 use crate::error::DataError;
 use crate::manifest::PACK_FORMAT_VERSION;
 
@@ -69,10 +69,7 @@ impl DamageDigitArt {
     /// The pattern the cartridge loads to `vram_tile`, as CRAM indices.
     #[must_use]
     pub fn tile(&self, vram_tile: u16) -> Option<[[u8; 8]; 8]> {
-        self.tiles
-            .iter()
-            .find(|tile| tile.vram_tile == vram_tile)
-            .and_then(CommandUiTile::pixels)
+        lookup_tile(&self.tiles, FIRST_TILE, vram_tile)
     }
 }
 

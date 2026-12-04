@@ -337,10 +337,6 @@ impl Equipment {
     /// record or its shared `Stats` interface.
     #[must_use]
     pub fn usable_by_mask(&self) -> Option<u16> {
-        let raw = self
-            .equippable_by_mask
-            .strip_prefix("0x")
-            .or_else(|| self.equippable_by_mask.strip_prefix("0X"))?;
-        u16::from_str_radix(raw, 16).ok()
+        crate::hex::parse_prefixed_u16(&self.equippable_by_mask)
     }
 }

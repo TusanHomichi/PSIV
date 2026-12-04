@@ -10,11 +10,11 @@
 //! every modeled optional field automatically and tolerating retail packer
 //! provenance fields that already existed in the unmodified base pack.
 
+use serde::Deserialize as _;
 use serde::de::{
     self, DeserializeOwned, DeserializeSeed, Deserializer as _, EnumAccess, IntoDeserializer,
     MapAccess, SeqAccess, VariantAccess, Visitor,
 };
-use serde::Deserialize as _;
 use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::BTreeSet;

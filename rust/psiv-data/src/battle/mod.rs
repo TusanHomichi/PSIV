@@ -1,6 +1,6 @@
 //! `battle/`: enemies, formations, level tables and ability records.
 //!
-//! Field names are `psiv_tools.battle_pack`'s. As in [`crate::Manifest`], this
+//! Field names are `psiv-pack`'s (`rust/psiv-pack/src/battle/`). As in [`crate::Manifest`], this
 //! models the parts the runtime consumes and lets the rest — census blocks,
 //! ROM offsets, encounter position grids — pass by, so a new report added to
 //! the pack never breaks a load.
@@ -457,8 +457,7 @@ fn check_formation_shape(dir: &Path, formation: &Formation) -> Result<(), DataEr
             "empty enemy list".into(),
         ));
     }
-    if formation.count_matches_entries && usize::from(formation.count) != formation.enemies.len()
-    {
+    if formation.count_matches_entries && usize::from(formation.count) != formation.enemies.len() {
         return Err(mismatch(
             "count",
             format!("{} (count {})", formation.key(), formation.count),
@@ -694,7 +693,7 @@ mod tests {
 
     #[test]
     fn an_enemy_record_round_trips_through_serde() {
-        // The shapes are what `psiv_tools.battle_pack.build_enemies` emits, so
+        // The shapes are what `psiv-pack`'s `battle::enemies::build` emits, so
         // a drift on either side shows up here rather than at load time.
         let json = r#"{
             "id": 10,

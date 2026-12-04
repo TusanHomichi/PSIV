@@ -68,11 +68,7 @@ pub(super) fn validate_overworld_patches(record: &MapRecord) -> Result<(), DataE
                 format!("{flag} is outside event flags"),
             ));
         }
-        let hex = patch
-            .event_flag
-            .id_hex
-            .strip_prefix("0x")
-            .and_then(|s| u16::from_str_radix(s, 16).ok());
+        let hex = crate::hex::parse_prefixed_u16(&patch.event_flag.id_hex);
         if hex != Some(flag) {
             return Err(fail(
                 format!("{field}.event_flag.id_hex"),
@@ -115,15 +111,12 @@ pub(super) fn validate_overworld_patches(record: &MapRecord) -> Result<(), DataE
                         format!("chunk ({x},{y}) is outside the map"),
                     ));
                 }
-                let chunk = raw
-                    .strip_prefix("0x")
-                    .and_then(|s| u8::from_str_radix(s, 16).ok())
-                    .ok_or_else(|| {
-                        fail(
-                            format!("{place}.chunk_ids[{step}]"),
-                            format!("{raw:?} is not a raw chunk byte"),
-                        )
-                    })?;
+                let chunk = crate::hex::parse_prefixed_u8(raw).ok_or_else(|| {
+                    fail(
+                        format!("{place}.chunk_ids[{step}]"),
+                        format!("{raw:?} is not a raw chunk byte"),
+                    )
+                })?;
                 if let Some(previous) = owner.insert((x, y), flag)
                     && previous != flag
                 {

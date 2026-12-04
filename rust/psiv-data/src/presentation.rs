@@ -122,9 +122,12 @@ impl ScenePalettes {
                 if art_tile == 0xFFFF {
                     continue;
                 }
-                let rom_addr = palette.as_deref().and_then(crate::hex::parse_prefixed_u32).ok_or_else(|| {
-                    fail(format!("panel {:#05x} names no palette address", panel.id))
-                })?;
+                let rom_addr = palette
+                    .as_deref()
+                    .and_then(crate::hex::parse_prefixed_u32)
+                    .ok_or_else(|| {
+                        fail(format!("panel {:#05x} names no palette address", panel.id))
+                    })?;
                 if words.get(&rom_addr).is_none_or(|w: &Vec<u16>| w.len() < 16) {
                     return Err(fail(format!(
                         "panel {:#05x} palette {rom_addr:#08x} has no sixteen-word record",
@@ -200,8 +203,7 @@ mod tests {
     }
 
     fn load_value(name: &str, value: &serde_json::Value) -> Result<ScenePalettes, DataError> {
-        let dir =
-            std::env::temp_dir().join(format!("psiv-panels-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("psiv-panels-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("presentation")).unwrap();
         std::fs::write(dir.join(PRESENTATION_FILE), value.to_string()).unwrap();

@@ -1,7 +1,7 @@
 //! The 4-bit collision grid: one type per 16x16-pixel cell.
 
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
-use serde::de::{self, SeqAccess, Visitor};
+use serde::de::{self, DeserializeSeed, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::borrow::Cow;
 use std::fmt;
@@ -285,106 +285,105 @@ impl CollisionGrid {
     }
 }
 
-/// Turn parsed rows into a grid, rejecting a ragged one.
-fn grid_from_rows(rows: Vec<Vec<CollisionType>>) -> Result<CollisionGrid, String> {
-    let height = rows.len() as u32;
-    let width = rows.first().map(Vec::len).unwrap_or(0) as u32;
-    // A ragged grid has no meaningful width, so this is caught here rather than
-    // left for the dimension check, which could only report the first row's
-    // length and call the map the wrong size.
-    for (index, row) in rows.iter().enumerate() {
-        if row.len() as u32 != width {
-            return Err(format!(
-                "collision row {index} has {} cells but row 0 has {width}",
-                row.len()
-            ));
-        }
-    }
-    CollisionGrid::new(width, height, rows.into_iter().flatten().collect())
-}
-
-fn parse_hex_row(text: &str, row: usize) -> Result<Vec<CollisionType>, String> {
-    text.chars()
-        .enumerate()
-        .map(|(x, c)| {
-            let code = c
-                .to_digit(16)
-                .ok_or_else(|| format!("row {row}, cell {x}: {c:?} is not a hex digit"))?;
-            CollisionType::try_from(code as u8).map_err(|e| format!("row {row}, cell {x}: {e}"))
-        })
-        .collect()
-}
-
-/// One row on the way in. `psiv_tools.pack` emits an array of numeric codes per
-/// row; a string of hex nibbles is accepted too, since a 4-bit type is exactly
-/// one hex character, and that compact form is what serialising a grid produces.
-enum RawRow {
-    Hex(String),
-    Codes(Vec<u8>),
-}
-
-impl<'de> Deserialize<'de> for RawRow {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct RawRowVisitor;
-
-        impl<'de> Visitor<'de> for RawRowVisitor {
-            type Value = RawRow;
-
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("a hex-nibble string or an array of collision codes")
-            }
-
-            fn visit_str<E: de::Error>(self, value: &str) -> Result<RawRow, E> {
-                Ok(RawRow::Hex(value.to_owned()))
-            }
-
-            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<RawRow, A::Error> {
-                let mut codes = Vec::with_capacity(seq.size_hint().unwrap_or(0));
-                while let Some(code) = seq.next_element::<u8>()? {
-                    codes.push(code);
-                }
-                Ok(RawRow::Codes(codes))
-            }
-        }
-
-        deserializer.deserialize_any(RawRowVisitor)
-    }
+/// A grid's rows, read straight into one row-major buffer.
+///
+/// `psiv-pack` emits an array of numeric codes per row; a string of hex nibbles
+/// is accepted too, since a 4-bit type is exactly one hex character, and that
+/// compact form is what serialising a grid produces. Each row is checked
+/// against the first as it arrives: a ragged grid has no meaningful width, so
+/// it fails on the row that breaks it rather than at the dimension check,
+/// which could only report the first row's length and call the map the wrong
+/// size.
+fn deserialize_grid<'de, D: Deserializer<'de>>(deserializer: D) -> Result<CollisionGrid, D::Error> {
+    deserializer.deserialize_seq(RowsVisitor)
 }
 
 struct RowsVisitor;
 
 impl<'de> Visitor<'de> for RowsVisitor {
-    type Value = Vec<Vec<CollisionType>>;
+    type Value = CollisionGrid;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("an array of collision rows, each a hex-nibble string or an array of codes")
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
-        let mut rows: Vec<Vec<CollisionType>> = Vec::with_capacity(seq.size_hint().unwrap_or(0));
-        while let Some(raw) = seq.next_element::<RawRow>()? {
-            let index = rows.len();
-            let row = match raw {
-                RawRow::Hex(text) => parse_hex_row(&text, index).map_err(de::Error::custom)?,
-                RawRow::Codes(codes) => codes
-                    .into_iter()
-                    .enumerate()
-                    .map(|(x, code)| {
-                        CollisionType::try_from(code)
-                            .map_err(|e| de::Error::custom(format!("row {index}, cell {x}: {e}")))
-                    })
-                    .collect::<Result<Vec<_>, A::Error>>()?,
-            };
-            rows.push(row);
+        let rows_hint = seq.size_hint().unwrap_or(0);
+        let mut cells = Vec::new();
+        let mut width = None;
+        let mut height = 0_usize;
+        while let Some(len) = seq.next_element_seed(RowSeed {
+            cells: &mut cells,
+            row: height,
+        })? {
+            match width {
+                None => {
+                    width = Some(len);
+                    cells.reserve(len.saturating_mul(rows_hint.saturating_sub(1)));
+                }
+                Some(first) if first != len => {
+                    return Err(de::Error::custom(format!(
+                        "collision row {height} has {len} cells but row 0 has {first}"
+                    )));
+                }
+                Some(_) => {}
+            }
+            height += 1;
         }
-        Ok(rows)
+        let too_large = || de::Error::custom("the collision grid is too large to address");
+        let width = u32::try_from(width.unwrap_or(0)).map_err(|_| too_large())?;
+        let height = u32::try_from(height).map_err(|_| too_large())?;
+        CollisionGrid::new(width, height, cells).map_err(de::Error::custom)
     }
 }
 
-fn deserialize_rows<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Vec<Vec<CollisionType>>, D::Error> {
-    deserializer.deserialize_seq(RowsVisitor)
+/// One row, its cells appended to the grid's buffer; yields the row's length.
+struct RowSeed<'a> {
+    cells: &'a mut Vec<CollisionType>,
+    row: usize,
+}
+
+impl<'de> DeserializeSeed<'de> for RowSeed<'_> {
+    type Value = usize;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<usize, D::Error> {
+        deserializer.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for RowSeed<'_> {
+    type Value = usize;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a hex-nibble string or an array of collision codes")
+    }
+
+    fn visit_str<E: de::Error>(self, text: &str) -> Result<usize, E> {
+        let row = self.row;
+        let mut len = 0;
+        for (x, c) in text.chars().enumerate() {
+            let code = c.to_digit(16).ok_or_else(|| {
+                E::custom(format!("row {row}, cell {x}: {c:?} is not a hex digit"))
+            })?;
+            let kind = CollisionType::try_from(code as u8)
+                .map_err(|e| E::custom(format!("row {row}, cell {x}: {e}")))?;
+            self.cells.push(kind);
+            len += 1;
+        }
+        Ok(len)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<usize, A::Error> {
+        let row = self.row;
+        let mut len = 0;
+        while let Some(code) = seq.next_element::<u8>()? {
+            let kind = CollisionType::try_from(code)
+                .map_err(|e| de::Error::custom(format!("row {row}, cell {len}: {e}")))?;
+            self.cells.push(kind);
+            len += 1;
+        }
+        Ok(len)
+    }
 }
 
 impl<'de> Deserialize<'de> for CollisionGrid {
@@ -394,12 +393,11 @@ impl<'de> Deserialize<'de> for CollisionGrid {
         // stay hard errors -- absence is the dangerous direction, not surplus.
         #[derive(Deserialize)]
         struct Raw {
-            #[serde(deserialize_with = "deserialize_rows")]
-            rows: Vec<Vec<CollisionType>>,
+            #[serde(deserialize_with = "deserialize_grid")]
+            rows: CollisionGrid,
         }
 
-        let raw = Raw::deserialize(deserializer)?;
-        grid_from_rows(raw.rows).map_err(de::Error::custom)
+        Ok(Raw::deserialize(deserializer)?.rows)
     }
 }
 
@@ -411,12 +409,12 @@ impl<'de> Deserialize<'de> for Collision {
             plane_byte: u8,
             width_cells: u32,
             height_cells: u32,
-            #[serde(deserialize_with = "deserialize_rows")]
-            rows: Vec<Vec<CollisionType>>,
+            #[serde(deserialize_with = "deserialize_grid")]
+            rows: CollisionGrid,
         }
 
         let raw = Raw::deserialize(deserializer)?;
-        let grid = grid_from_rows(raw.rows).map_err(de::Error::custom)?;
+        let grid = raw.rows;
         // The section states its own size as well as spelling it out in rows.
         // Disagreement is local and cheap to catch here, so it never reaches the
         // map-level dimension check as a confusing second-order failure.

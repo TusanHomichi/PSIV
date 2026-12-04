@@ -18,6 +18,7 @@
 mod compat;
 mod dialogue_patch;
 mod diff;
+mod fs_util;
 mod grid;
 #[cfg(test)]
 mod guide_tests;

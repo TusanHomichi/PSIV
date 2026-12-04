@@ -366,7 +366,8 @@ fn a_pack_with_valid_title_palette_cycle_loads_press_start_and_sorted_frames() {
 fn title_palette_cycle_frame_keys_must_be_canonical_frame_numbers() {
     let pack = TempPack::new("title-bad-frame-key");
     pack.populate(PACK_FORMAT_VERSION);
-    let press_start = r#""press_start":{"main_frame_offset":93,"step_frames":4,"cram_words":[3822]}"#;
+    let press_start =
+        r#""press_start":{"main_frame_offset":93,"step_frames":4,"cram_words":[3822]}"#;
     for key in ["abc", "0100", "+100", "-1", "4294967296", ""] {
         pack.write(
             crate::TITLE_PALETTE_CYCLE_FILE,
@@ -376,7 +377,10 @@ fn title_palette_cycle_frame_keys_must_be_canonical_frame_numbers() {
             .load()
             .expect_err("a frame key that is not a frame number must not be dropped")
             .to_string();
-        assert!(error.contains(crate::TITLE_PALETTE_CYCLE_FILE), "{key:?}: {error}");
+        assert!(
+            error.contains(crate::TITLE_PALETTE_CYCLE_FILE),
+            "{key:?}: {error}"
+        );
         assert!(error.contains(&format!("{key:?}")), "{key:?}: {error}");
     }
 }
@@ -406,6 +410,66 @@ fn a_vehicle_palette_naming_an_unknown_sheet_is_refused() {
     pack.load().expect("a palette naming loaded sheets loads");
 
     pack.write("sprites/vehicles.json", &vehicles(&["car_red", "car_blue"]));
-    let error = pack.load().expect_err("car_blue names no sheet").to_string();
+    let error = pack
+        .load()
+        .expect_err("car_blue names no sheet")
+        .to_string();
     assert!(error.contains("car_blue"), "{error}");
+}
+
+/// A guild or fifth table that does not fit names the field that does not,
+/// so the rebuild hint points at something.
+#[test]
+fn guild_and_fifth_refusals_name_the_field() {
+    let pack = TempPack::new("guild-fifth-fields");
+    pack.populate(PACK_FORMAT_VERSION);
+    let read = |rel: &str| -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(pack.dir.join(rel)).unwrap()).unwrap()
+    };
+    let (guild, fifth) = (read("guild/guild.json"), read("fifth/fifth.json"));
+    let cases: [(&str, fn(&mut serde_json::Value), &str); 6] = [
+        (
+            "guild/guild.json",
+            |v| v["format_version"] = 2.into(),
+            "format_version",
+        ),
+        ("guild/guild.json", |v| v["kind"] = "fifth".into(), "kind"),
+        (
+            "guild/guild.json",
+            |v| v["money"].as_array_mut().unwrap().truncate(7),
+            "money",
+        ),
+        (
+            "guild/guild.json",
+            |v| v["done_line"].as_array_mut().unwrap().truncate(15),
+            "done_line",
+        ),
+        (
+            "fifth/fifth.json",
+            |v| v["rom_sha256"] = "0".repeat(64).into(),
+            "rom_sha256",
+        ),
+        (
+            "fifth/fifth.json",
+            |v| v["records"].as_array_mut().unwrap().truncate(4),
+            "records",
+        ),
+    ];
+    for (rel, edit, field) in cases {
+        let mut value = if rel.starts_with("guild") {
+            guild.clone()
+        } else {
+            fifth.clone()
+        };
+        edit(&mut value);
+        pack.write(rel, &value.to_string());
+        let error = pack.load().expect_err(field).to_string();
+        assert!(
+            error.contains(rel) && error.contains(field),
+            "{field}: {error}"
+        );
+        pack.write("guild/guild.json", &guild.to_string());
+        pack.write("fifth/fifth.json", &fifth.to_string());
+    }
+    pack.load().expect("the restored tables load");
 }

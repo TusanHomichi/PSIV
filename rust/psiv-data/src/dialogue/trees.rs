@@ -5,9 +5,14 @@
 //! The control-code census is closed: see [`Ctrl`].
 
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
-use serde::de::Error as _;
+use serde::de::value::MapAccessDeserializer;
+use serde::de::{
+    DeserializeSeed, Error as _, IgnoredAny, IntoDeserializer as _, MapAccess, Visitor,
+};
 use serde::{Deserialize, Deserializer};
 use std::borrow::Cow;
+use std::cell::Cell;
+use std::fmt;
 
 use super::PixelRect;
 use crate::hex::deserialize_prefixed_u8;
@@ -275,22 +280,118 @@ impl<'de> Deserialize<'de> for Segment {
     /// Text segments are `{"text": ...}` and control segments are tagged by
     /// `ctrl`. Hand-written rather than `#[serde(untagged)]` so an unknown
     /// control name reports itself instead of "data did not match any variant".
+    ///
+    /// Read as a stream: the first key decides. `text` first is a text run; any
+    /// other first key starts a control segment, which reads on through
+    /// [`Ctrl`]'s own rules with that key handed back to it. A `text` key met
+    /// later, as when keys arrive sorted, still marks a text run with keys it
+    /// does not carry.
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let value = serde_json::Value::deserialize(deserializer)?;
-        if let Some(text) = value.get("text") {
-            if value.as_object().is_some_and(|map| map.len() > 1) {
-                return Err(D::Error::custom(
-                    "a text segment carries nothing but `text`",
-                ));
+        deserializer.deserialize_map(SegmentVisitor)
+    }
+}
+
+const TEXT_ONLY: &str = "a text segment carries nothing but `text`";
+
+struct SegmentVisitor;
+
+impl<'de> Visitor<'de> for SegmentVisitor {
+    type Value = Segment;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a text segment `{\"text\": ...}` or a control segment tagged by `ctrl`")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Segment, A::Error> {
+        let first = map.next_key::<String>()?;
+        if first.as_deref() == Some("text") {
+            let text = map.next_value_seed(TextSeed)?;
+            if map.next_key::<IgnoredAny>()?.is_some() {
+                return Err(A::Error::custom(TEXT_ONLY));
             }
-            let text = text
-                .as_str()
-                .ok_or_else(|| D::Error::custom("segment `text` must be a string"))?;
-            return Ok(Segment::Text(text.to_owned()));
+            return Ok(Segment::Text(text));
         }
-        serde_json::from_value(value)
+        let saw_text = Cell::new(false);
+        let rest = FirstKeyThen {
+            first,
+            rest: map,
+            saw_text: &saw_text,
+        };
+        Ctrl::deserialize(MapAccessDeserializer::new(rest))
             .map(Segment::Control)
-            .map_err(D::Error::custom)
+            .map_err(|error| {
+                if saw_text.get() {
+                    A::Error::custom(TEXT_ONLY)
+                } else {
+                    error
+                }
+            })
+    }
+}
+
+/// A text segment's `text`, which must be a string.
+struct TextSeed;
+
+impl<'de> DeserializeSeed<'de> for TextSeed {
+    type Value = String;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<String, D::Error> {
+        deserializer.deserialize_string(self)
+    }
+}
+
+impl Visitor<'_> for TextSeed {
+    type Value = String;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("segment `text` as a string")
+    }
+
+    fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<String, E> {
+        Ok(text.to_owned())
+    }
+
+    fn visit_string<E: serde::de::Error>(self, text: String) -> Result<String, E> {
+        Ok(text)
+    }
+}
+
+/// A map whose first key was already read: yields that key again, then the
+/// rest, noting whether any of them is `text`.
+struct FirstKeyThen<'a, A> {
+    first: Option<String>,
+    rest: A,
+    saw_text: &'a Cell<bool>,
+}
+
+impl<'de, A: MapAccess<'de>> MapAccess<'de> for FirstKeyThen<'_, A> {
+    type Error = A::Error;
+
+    fn next_key_seed<K: DeserializeSeed<'de>>(
+        &mut self,
+        seed: K,
+    ) -> Result<Option<K::Value>, A::Error> {
+        let key = match self.first.take() {
+            Some(key) => key,
+            None => match self.rest.next_key::<String>()? {
+                Some(key) => key,
+                None => return Ok(None),
+            },
+        };
+        if key == "text" {
+            self.saw_text.set(true);
+        }
+        seed.deserialize(key.into_deserializer()).map(Some)
+    }
+
+    fn next_value_seed<V: DeserializeSeed<'de>>(&mut self, seed: V) -> Result<V::Value, A::Error> {
+        self.rest.next_value_seed(seed)
+    }
+
+    fn size_hint(&self) -> Option<usize> {
+        self.rest
+            .size_hint()
+            .map(|rest| rest + usize::from(self.first.is_some()))
     }
 }
 
@@ -567,6 +668,57 @@ pub enum FlagScope {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_segment_reads_the_same_from_file_order_and_sorted_keys() {
+        let wait = Segment::Control(Ctrl::Wait {
+            code: 0xFD,
+            operands: vec![],
+        });
+        for text in [
+            r#"{"code": "0xFD", "ctrl": "wait", "operands": []}"#,
+            r#"{"operands": [], "ctrl": "wait", "code": "0xFD"}"#,
+        ] {
+            assert_eq!(
+                serde_json::from_str::<Segment>(text).unwrap(),
+                wait,
+                "{text}"
+            );
+            let value: serde_json::Value = serde_json::from_str(text).unwrap();
+            assert_eq!(
+                serde_json::from_value::<Segment>(value).unwrap(),
+                wait,
+                "{text}"
+            );
+        }
+        assert_eq!(
+            serde_json::from_str::<Segment>(r#"{"text": "Hi"}"#).unwrap(),
+            Segment::Text("Hi".into())
+        );
+        // A text run with a key it does not carry, wherever `text` falls.
+        for text in [
+            r#"{"text": "Hi", "color": 3}"#,
+            r#"{"color": 3, "text": "Hi"}"#,
+        ] {
+            let err = serde_json::from_str::<Segment>(text)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("carries nothing but `text`"), "{text}: {err}");
+            let value: serde_json::Value = serde_json::from_str(text).unwrap();
+            let err = serde_json::from_value::<Segment>(value)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("carries nothing but `text`"), "{text}: {err}");
+        }
+        let err = serde_json::from_str::<Segment>(r#"{"text": 5}"#)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("segment `text` as a string"), "{err}");
+        let err = serde_json::from_str::<Segment>("{}")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("ctrl"), "{err}");
+    }
 
     fn sample_talk_options() -> TalkOptions {
         TalkOptions {
