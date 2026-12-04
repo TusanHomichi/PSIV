@@ -115,6 +115,17 @@ agility and dexterity, and enemy paralysis clearing each turn.
 
 ## Other recorded deviations
 
+- **Mounted battle windows currently use on-foot frame and cursor art.**
+  When `Vehicle_Index` is set, retail draws mounted battle windows with the
+  vehicle frame tiles (`$E198`–`$E19A`, `Battle_SetupWindow`) and blinks the
+  selection cursor between `$E197` and `$E196` (`Battle_UpdateRedCursor`),
+  including `Battle_VehOpenSkills` (`ps4.asm:7386-7457`). Because
+  `BattleChrome` currently loads only the on-foot window tiles, mounted battle
+  windows (`rust/psiv-godot/src/battle/vehicle_ui.rs` and the mounted main
+  options) use the on-foot frame and `$6E8`/`$6E7` cursor tiles until
+  [#857](https://github.com/TusanHomichi/PSIV/issues/857) wires the
+  mounted-battle tile set.
+
 - **A key-item handover with an empty bag writes nothing.** The story scenes
   that take a key item (`SceneOp::RemoveItem`: the Control Key, the Eclipse
   Torch twice, the Alshline and the Canceller, `ps4.asm:147487`, `150185`,
