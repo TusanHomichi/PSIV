@@ -294,6 +294,8 @@ pub struct Wanderer {
     leash: Leash,
     timer: i16,
     step: Option<WanderStep>,
+    /// The `FieldObj_UpdateStepDuration` selector it was built with.
+    speed: WanderSpeed,
     frames: StepFrames,
 }
 
@@ -322,6 +324,7 @@ impl Wanderer {
             leash: kind.leash(),
             timer: 0,
             step: None,
+            speed,
             frames: StepFrames::new(speed.frames()).unwrap_or(StepFrames::DEFAULT),
         }
     }
@@ -338,10 +341,11 @@ impl Wanderer {
         self.kind
     }
 
-    /// The extracted speed-table record this object uses.
+    /// The extracted speed-table record this object uses: its kind's, or the
+    /// one [`Wanderer::new_with_speed`] was given.
     #[must_use]
     pub const fn speed(&self) -> WanderSpeed {
-        self.kind.speed()
+        self.speed
     }
 
     /// Frames in one committed step.

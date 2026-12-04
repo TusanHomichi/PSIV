@@ -130,6 +130,12 @@ pub enum GuildChoice {
 }
 
 /// `.selectjobselected`.
+///
+/// # Panics
+///
+/// When `row` is not one of the board's eight rows: the cursor that picks it
+/// never leaves them, and [`GuildOp::BranchChoice`] reduces the runtime's
+/// answer into them first.
 pub fn choice(jobs: &GuildJobs, row: usize, is_set: impl Fn(u8) -> bool) -> GuildChoice {
     let job = jobs[row];
     if is_set(job.paid) {
@@ -166,6 +172,10 @@ pub enum JobColour {
 /// `.loadjobtextloop`: a collected job keeps its name in `$A000` and skips the
 /// other tests; the two others write `$E000`, and only "not offered" swaps
 /// the name.
+///
+/// # Panics
+///
+/// When `row` is not one of the board's eight rows, as for [`choice`].
 pub fn job_row(jobs: &GuildJobs, row: usize, is_set: impl Fn(u8) -> bool) -> JobRow {
     let job = jobs[row];
     if is_set(job.paid) {

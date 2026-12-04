@@ -150,19 +150,26 @@ impl SceneRunner {
         let (slot, leaving_row) = self.fifth_leaver;
         let row = table.rows[self.fifth_row];
         let leaving = table.rows[leaving_row];
-        // `jsr Event_RemoveCharFromMacros`.
-        state.remove_from_macros(leaving.who);
-        // The party object's struct over the leaver's home object, which then
-        // takes dialogue `$19` and the home stand (`Event_MoveObjectStatic`).
+        // Every object the exchange moves must exist before anything is
+        // written, so a fault leaves the macros and the cast as they were.
         let party_actor = ActorRef::PartyMember(slot);
         let Some(facing) = self.actor(party_actor).map(|actor| actor.facing) else {
             return Some(SceneFault::UnknownActor { actor: party_actor });
         };
         let home = ActorRef::Npc(FIRST_OBJECT + leaving_row);
-        let Some(object) = self.actor_mut(home) else {
-            return Some(SceneFault::UnknownActor { actor: home });
-        };
-        object.park(home_cell(&leaving), facing);
+        let picked = ActorRef::Npc(FIRST_OBJECT + self.fifth_row);
+        for actor in [home, picked] {
+            if self.actor(actor).is_none() {
+                return Some(SceneFault::UnknownActor { actor });
+            }
+        }
+        // `jsr Event_RemoveCharFromMacros`.
+        state.remove_from_macros(leaving.who);
+        // The party object's struct over the leaver's home object, which then
+        // takes dialogue `$19` and the home stand (`Event_MoveObjectStatic`).
+        if let Some(object) = self.actor_mut(home) {
+            object.park(home_cell(&leaving), facing);
+        }
         effects.push(SceneEffect::NpcRestored {
             npc_index: FIRST_OBJECT + leaving_row,
             facing,
@@ -282,5 +289,45 @@ mod tests {
             assert_eq!(row_ahead(&table, home_cell(row)), Some(index));
         }
         assert_eq!(row_ahead(&table, Cell::new(1, 1)), None);
+    }
+
+    /// `Exchange` with the picked friend's object missing faults before it
+    /// writes anything: no macro removed, no home object parked or restored.
+    #[test]
+    fn an_exchange_missing_an_object_faults_before_writing() {
+        static OPS: &[crate::SceneOp] = &[crate::SceneOp::FifthCharacter(FifthOp::Exchange)];
+        let table = synthetic();
+        let grid = crate::CollisionGrid::filled(16, 16, 0).unwrap();
+        let map = crate::FieldMap::new(crate::MapId(1), grid, vec![], vec![]).unwrap();
+        let mut state = GameState::new();
+        state.set_party([Some(CHAZ), Some(RUNE), None, None, None]);
+        state.add_to_macros(RUNE);
+        let before = *state.macros();
+        let home = ActorRef::Npc(FIRST_OBJECT + 1);
+        let cast = vec![
+            ScriptedActor::new(
+                ActorRef::PartyMember(1),
+                Cell::new(2, 2),
+                crate::Direction::Up,
+            ),
+            ScriptedActor::new(home, Cell::new(9, 9), crate::Direction::Up),
+        ];
+        let mut runner = super::SceneRunner::new(OPS, cast, crate::StepFrames::default());
+        runner.set_fifth_table(table);
+        runner.fifth_leaver = (1, 1);
+        runner.fifth_row = 2;
+        let effects = runner.tick(&map, &mut state, crate::SceneInput::None);
+        assert!(
+            effects.contains(&SceneEffect::Faulted(SceneFault::UnknownActor {
+                actor: ActorRef::Npc(FIRST_OBJECT + 2),
+            }))
+        );
+        assert!(
+            !effects
+                .iter()
+                .any(|effect| matches!(effect, SceneEffect::NpcRestored { .. }))
+        );
+        assert_eq!(*state.macros(), before, "the macros are untouched");
+        assert_eq!(runner.actor(home).unwrap().cell, Cell::new(9, 9));
     }
 }

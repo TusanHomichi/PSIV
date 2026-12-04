@@ -616,15 +616,15 @@ impl Camera {
             CameraPlane::Foreground => (&mut self.step_x, &mut self.step_y),
             CameraPlane::Background => (&mut self.step_x_bg, &mut self.step_y_bg),
         };
-        *x = x.wrapping_sub(*x >> x_shift);
-        *y = y.wrapping_sub(*y >> y_shift);
+        *x = x.wrapping_sub(asr(*x, x_shift));
+        *y = y.wrapping_sub(asr(*y, y_shift));
     }
 
     /// Zio tunnels replace BG's X step with its arithmetic quarter ($054C0C).
     pub fn shift_x_step(&mut self, plane: CameraPlane, shift: u8) {
         match plane {
-            CameraPlane::Foreground => self.step_x >>= shift,
-            CameraPlane::Background => self.step_x_bg >>= shift,
+            CameraPlane::Foreground => self.step_x = asr(self.step_x, shift),
+            CameraPlane::Background => self.step_x_bg = asr(self.step_x_bg, shift),
         }
     }
 
@@ -781,11 +781,22 @@ const fn settle_plane(
                 *step_y = 0;
             }
         }
+        // An empty extent has no period to wrap by (the degenerate default).
         CameraEdges::Wrapping => {
-            *pos_x = pos_x.rem_euclid(bounds.width * ONE_PIXEL);
-            *pos_y = pos_y.rem_euclid(bounds.height * ONE_PIXEL);
+            if bounds.width > 0 {
+                *pos_x = pos_x.rem_euclid(bounds.width * ONE_PIXEL);
+            }
+            if bounds.height > 0 {
+                *pos_y = pos_y.rem_euclid(bounds.height * ONE_PIXEL);
+            }
         }
     }
+}
+
+/// `asr.l` by a register count: past 31 every bit is the sign, exactly what a
+/// shift by 31 leaves, so the count saturates there instead of overflowing.
+const fn asr(value: i32, shift: u8) -> i32 {
+    value >> if shift > 31 { 31 } else { shift as u32 }
 }
 
 /// The one-sided latch, per axis.
@@ -823,6 +834,10 @@ const fn latch(velocity: i32, driver_sprite: i32, threshold: i32) -> i32 {
 /// the space behind the camera, it is really ahead of it across the seam, so
 /// shift the camera back by a full map before subtracting.
 const fn across_seam(obj: i32, camera: i32, extent: i32) -> i32 {
+    if extent <= 0 {
+        // No period: the plain subtraction of a clamped map.
+        return obj - camera + SPRITE_ORIGIN;
+    }
     let obj = obj.rem_euclid(extent);
     let camera = if obj < camera / 2 {
         camera - extent
