@@ -80,7 +80,13 @@ pub(super) fn decode_track(
         let mut successors: Vec<(isize, Vec<usize>)> = Vec::new();
         let size;
         if opcode < 0x80 {
+            // A delay token on its own: `ProcessFMTrack` (`loc_D01FA` ->
+            // `loc_D0210`), `ProcessDACTrack` (`loc_D010E` -> `loc_D0124`) and
+            // `ProcessPSGTrack` (`loc_D0E38` -> `loc_D0E4C`) pass it to
+            // `TickMultiplier` and store the pointer past it, so the next byte
+            // is the next token.
             size = 1;
+            successors.push(((pos + size) as isize, call_stack.clone()));
         } else if opcode < 0xE0 {
             // A note or rest takes a delay only when the next byte has bit 7
             // clear; a high byte is the next token, and the driver backs its
