@@ -303,8 +303,9 @@ TAPE_43_TONE = {
 TAPE_43_PORTRAIT = {**TAPE_43, "frames": [8216]}
 
 # Zio Fort's second ramp row, with the frozen post-reveal beam mapping.
-# The reload reaches control at 7173; entering at 7202 gives the native
-# selector's thirty field-object calls before the scene. No pose is patched.
+# Reload fade-in (`0x001C`) keeps `Beam1.timer = 1` through 7180; field
+# control (`0x0000`) runs 7181..7201 so 7202 enters Event `$30` at 21
+# beam calls, and 57 in-scene calls reach `timer = 78` (`idx = 3`) at 7462.
 TAPE_44 = {
     "tape": "oracle/tapes/44_zio_barrier_palette.tape",
     "patches": ["7000:FFFFEC28:0082", "7000:FFFFEC2A:0000", "7000:FFFFEC4E:02",
@@ -549,7 +550,9 @@ PAIRS = [
     ("rykros-portrait", {"PSIV_DEBUG_EVENT": "0x801b", **SCENE}, 1004,
      "build/certify/oracle/rykros-portrait/frame_8216.png",
      "23d700fb35f7b30e03f6a4ebc256dbd3a4463f54bc51963cbfb8da90ce9497e3", TAPE_43_PORTRAIT),
-    ("zio-barrier-ramp", {"PSIV_DEBUG_EVENT": "0x30", **SCENE}, 270,
+    # Enter at tick 42 (41 pre-scene calls, 41 == 21 mod 20) so 57 in-scene
+    # calls (after #784's 16-frame SetStepOffset(0)) reach age 98 == 78 mod 20 at 290.
+    ("zio-barrier-ramp", {"PSIV_DEBUG_EVENT": "0x30", "PSIV_DEBUG_EVENT_FRAME": "42", **SCENE}, 290,
      "build/certify/oracle/zio-barrier-ramp/frame_7462.png",
      "61d204e36a877cb9508e5da5218e9f21292a2d1f6924a6749bee8e1c15869e3f", TAPE_44),
     # A `Retained` window's last page, typed by tick 509; its text returns

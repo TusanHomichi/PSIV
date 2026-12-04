@@ -77,7 +77,7 @@ The table-driven scenes have two further pairs
 | pair | rmse | pairing |
 |---|---:|---|
 | `rykros-palette-cycle` | **0.000000** | clone t1327 (`PSIV_DEBUG_EVENT=0x801B`) ↔ tape-43 frame 8580: third nine-word row, planet visible but still dark; full 320×224 surface. The first three rows run ticks 1312-1333 against frames 8565-8586, including the fixed fades ([#637](https://github.com/TusanHomichi/PSIV/issues/637)) and four explicit panel DMA frames ([#595](https://github.com/TusanHomichi/PSIV/issues/595)) |
-| `zio-barrier-ramp` | **0.000000** | clone t270 (`PSIV_DEBUG_EVENT=0x30`) ↔ tape-44 frame 7462: second three-word row, `$AAA/$0A8/$066`, and the scene's frozen beam mapping; region `1,1,319,223` (#409) |
+| `zio-barrier-ramp` | **0.000000** | clone t290 (`PSIV_DEBUG_EVENT=0x30`, `PSIV_DEBUG_EVENT_FRAME=42`) ↔ tape-44 frame 7462: second three-word row, `$AAA/$0A8/$066`, and the scene's frozen beam mapping (41 pre-scene calls, 41 ≡ 21 mod 20, plus 57 in-scene calls after [#784](https://github.com/TusanHomichi/PSIV/pull/784) implemented retail's 16-frame `SetStepOffset(0)` reach age 98 ≡ 78 mod 20); region `1,1,319,223` (#409) |
 
 Rykros's tone before that cycle joined them on 2026-11-14
 ([#534](https://github.com/TusanHomichi/PSIV/issues/534)), from the same tape

@@ -202,7 +202,8 @@ class PairTableCase(unittest.TestCase):
         rykros = pairs["rykros-palette-cycle"]
         zio = pairs["zio-barrier-ramp"]
         self.assertEqual((rykros[1]["PSIV_DEBUG_EVENT"], rykros[2]), ("0x801b", 1327))
-        self.assertEqual((zio[1]["PSIV_DEBUG_EVENT"], zio[2]), ("0x30", 270))
+        self.assertEqual((zio[1]["PSIV_DEBUG_EVENT"], zio[2]), ("0x30", 290))
+        self.assertEqual(zio[1]["PSIV_DEBUG_EVENT_FRAME"], "42")
         self.assertNotIn("region", rykros[5])
         portrait = pairs["rykros-portrait"]
         self.assertEqual((portrait[1]["PSIV_DEBUG_EVENT"], portrait[2]), ("0x801b", 1004))
