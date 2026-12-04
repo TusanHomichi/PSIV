@@ -624,3 +624,78 @@ fn object_cell_follower_tracks_exact_cell_when_target_is_between_steps() {
     );
     assert_eq!(rolls.drawn(), 0);
 }
+
+fn filtered_cardinal() -> BespokeKind {
+    BespokeKind::Random {
+        kind: BespokeRandom::FilteredCardinal,
+        speed: WanderSpeed::Selector0,
+        leash: Leash {
+            x_max: 16,
+            y_max: 16,
+            x: 8,
+            y: 8,
+        },
+    }
+}
+
+/// `loc_49E20` (`ps4.asm:96963-96965`): `subq.w #1, $1C(a4) / bpl` returns
+/// before `loc_49E34`'s draw loop while the rolled timer runs down, exactly
+/// as `loc_49DCA` (mouse) and `loc_49CEA` (Igglanova) do.
+#[test]
+fn the_filtered_cardinal_walker_waits_out_its_timer_before_drawing() {
+    let mut map = map_with_npc(Cell::new(4, 4));
+    let mut set = BespokeSet::build(&map, &[(0, filtered_cardinal())]).unwrap();
+    // `$0B & 7` is 3, left, accepted at once; `$0B & $3F` arms 11 frames.
+    let mut rolls = SliceRolls::new(&[0x0B]);
+    let tick = |set: &mut BespokeSet, map: &mut FieldMap, rolls: &mut SliceRolls<'_>| {
+        set.tick_one_for_npc(0, map, rolls, context(&[], BespokeFlags::default(), 0));
+    };
+    tick(&mut set, &mut map, &mut rolls);
+    assert_eq!(rolls.drawn(), 1);
+    assert_eq!(set.get(0).unwrap().timer(), 0x0B);
+    assert_eq!(map.npcs()[0].cell, Cell::new(3, 4));
+
+    // Finish the step, then the twelve countdown frames (11 down to -1):
+    // only the last one draws again.
+    let step = usize::from(set.actors[0].frames) - 1;
+    for _ in 0..step + 11 {
+        tick(&mut set, &mut map, &mut rolls);
+    }
+    assert_eq!(rolls.drawn(), 1, "no draw while the timer is non-negative");
+    tick(&mut set, &mut map, &mut rolls);
+    assert_eq!(rolls.drawn(), 2, "the timer passing below zero draws");
+}
+
+/// The cartridge's `subq.w` wraps; a timer restored at `i16::MIN` must not
+/// panic the debug build.
+#[test]
+fn bespoke_random_timers_wrap_like_subq_w() {
+    for kind in [
+        BespokeRandom::Mouse,
+        BespokeRandom::Igglanova,
+        BespokeRandom::FilteredCardinal,
+    ] {
+        let mut map = map_with_npc(Cell::new(4, 4));
+        let routine = BespokeKind::Random {
+            kind,
+            speed: WanderSpeed::Selector0,
+            leash: Leash {
+                x_max: 16,
+                y_max: 16,
+                x: 8,
+                y: 8,
+            },
+        };
+        let mut set = BespokeSet::build(&map, &[(0, routine)]).unwrap();
+        set.actors[0].timer = i16::MIN;
+        let mut rolls = SliceRolls::new(&[0x0B]);
+        set.tick_one_for_npc(
+            0,
+            &mut map,
+            &mut rolls,
+            context(&[], BespokeFlags::default(), 0),
+        );
+        assert_eq!(rolls.drawn(), 0, "{kind:?}: i16::MIN - 1 wraps positive");
+        assert_eq!(set.get(0).unwrap().timer(), i16::MAX, "{kind:?}");
+    }
+}

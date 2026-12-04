@@ -782,7 +782,7 @@ impl BespokeSet {
         match kind {
             BespokeRandom::Mouse => {
                 let actor = &mut self.actors[index];
-                actor.timer -= 1;
+                actor.timer = actor.timer.wrapping_sub(1);
                 if actor.timer >= 0 {
                     return 0;
                 }
@@ -798,7 +798,7 @@ impl BespokeSet {
             }
             BespokeRandom::Igglanova => {
                 let actor = &mut self.actors[index];
-                actor.timer -= 1;
+                actor.timer = actor.timer.wrapping_sub(1);
                 if actor.timer >= 0 {
                     return 0;
                 }
@@ -806,14 +806,22 @@ impl BespokeSet {
                 actor.timer = (roll & 0x3F) as i16;
                 (roll & 7) as u8
             }
-            BespokeRandom::FilteredCardinal => loop {
-                let roll = rolls.next_roll();
-                self.actors[index].timer = (roll & 0x3F) as i16;
-                let command = (roll & 7) as u8;
-                if command == 3 || command == 4 {
-                    break command;
+            BespokeRandom::FilteredCardinal => {
+                // `loc_49E20`: `subq.w #1, $1C(a4) / bpl` before the draw loop.
+                let actor = &mut self.actors[index];
+                actor.timer = actor.timer.wrapping_sub(1);
+                if actor.timer >= 0 {
+                    return 0;
                 }
-            },
+                loop {
+                    let roll = rolls.next_roll();
+                    self.actors[index].timer = (roll & 0x3F) as i16;
+                    let command = (roll & 7) as u8;
+                    if command == 3 || command == 4 {
+                        break command;
+                    }
+                }
+            }
             BespokeRandom::Prisoner => {
                 if rolls.next_roll() & 0x3F != 0 {
                     2
