@@ -92,7 +92,7 @@ pub fn coordinate_sites(rom: &[u8], start: usize, end: usize, object_id: i128) -
             }
             continue;
         }
-        if opcode & 0xF1FF == 0xD0AC && opcode & 0x00C0 == 0x0080 {
+        if opcode & 0xF1FF == 0xD0AC {
             let field = w(at + 2);
             if field == FIXED_X || field == FIXED_Y {
                 sites.push(
