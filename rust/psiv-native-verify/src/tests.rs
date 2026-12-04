@@ -205,15 +205,12 @@ fn zema_captures_are_each_observations_own_file() {
 #[test]
 fn a_capture_path_that_is_not_utf8_is_refused() {
     use std::os::unix::ffi::OsStrExt;
-    let base = std::env::temp_dir().join(format!("psiv-native-verify-utf8-{}", std::process::id()));
-    let root = base.join(std::ffi::OsStr::from_bytes(b"run-\xff"));
-    std::fs::create_dir_all(&root).unwrap();
-    std::fs::write(root.join("shot.png"), b"png").unwrap();
+    let root = Path::new(std::ffi::OsStr::from_bytes(b"run-\xff"));
     let wants = json!([{"label":"shot","frame":2,"capture":true}]);
-    // The report names no capture path at all, and the bytes match.
+    // The report names no capture path at all; the check fails before opening
+    // disk, so macOS APFS does not have to create a non-UTF-8 path.
     let report = json!({"observations":[{"label":"shot","frame":2,"state":{"map":0,"cell":[0,0]},
         "capture_file_sha256":sha256(b"png")}]});
-    let error = receipt(&wants, &report, &root).unwrap_err();
-    std::fs::remove_dir_all(&base).unwrap();
+    let error = receipt(&wants, &report, root).unwrap_err();
     assert!(error.contains("UTF-8"), "{error}");
 }

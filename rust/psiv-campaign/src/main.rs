@@ -260,9 +260,9 @@ fn pack_dir(args: &Args) -> PathBuf {
 
 fn create_parent(path: &Path) -> Result<(), String> {
     match path.parent() {
-        Some(parent) => std::fs::create_dir_all(parent)
+        Some(parent) if !parent.as_os_str().is_empty() => std::fs::create_dir_all(parent)
             .map_err(|e| format!("cannot create {}: {e}", parent.display())),
-        None => Ok(()),
+        _ => Ok(()),
     }
 }
 
@@ -490,5 +490,11 @@ mod save_probe_tests {
         assert!(probe_frame_count(Some(&"601".to_owned())).is_err());
         assert!(probe_frame_count(Some(&"-1".to_owned())).is_err());
         assert!(probe_frame_count(Some(&"not-a-count".to_owned())).is_err());
+    }
+
+    #[test]
+    fn create_parent_skips_empty_parent_for_bare_filenames() {
+        assert_eq!(create_parent(Path::new("report.json")), Ok(()));
+        assert_eq!(create_parent(Path::new("")), Ok(()));
     }
 }
