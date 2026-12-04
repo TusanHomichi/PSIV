@@ -1,6 +1,6 @@
 //! `battle/`: enemies, formations, level tables and ability records.
 //!
-//! Field names are `psiv_tools.battle_pack`'s. As in [`crate::Manifest`], this
+//! Field names are `psiv-pack`'s (`rust/psiv-pack/src/battle/`). As in [`crate::Manifest`], this
 //! models the parts the runtime consumes and lets the rest — census blocks,
 //! ROM offsets, encounter position grids — pass by, so a new report added to
 //! the pack never breaks a load.
@@ -292,6 +292,43 @@ impl BattleFiles {
             }
         }
 
+        // One record per id: every lookup finds the first, so a second
+        // record under the same id would be silently unreachable.
+        unique_ids(
+            dir.join("equipment.json"),
+            self.equipment.items.iter().map(|item| item.id),
+        )?;
+        unique_ids(
+            dir.join("characters.json"),
+            self.characters
+                .characters
+                .iter()
+                .map(|character| character.character_id),
+        )?;
+        unique_ids(
+            dir.join("levels.json"),
+            self.levels
+                .characters
+                .iter()
+                .map(|table| table.character_id),
+        )?;
+        let abilities = &self.abilities;
+        for table in [
+            &abilities.techniques,
+            &abilities.skills,
+            &abilities.enemy_skills,
+            &abilities.item_effects,
+        ] {
+            unique_ids(
+                dir.join("abilities.json"),
+                table.iter().map(|ability| ability.id),
+            )?;
+        }
+        unique_ids(
+            dir.join("abilities.json"),
+            abilities.combos.iter().map(|combo| combo.id),
+        )?;
+
         let equipment: BTreeSet<u8> = self.equipment.items.iter().map(|item| item.id).collect();
 
         // Normal formations carry unique ids, non-empty slot-valid enemy lists,
@@ -314,43 +351,16 @@ impl BattleFiles {
                     record: format!("formation {fid}"),
                 });
             }
-            if formation.enemies.is_empty() {
-                return Err(DataError::ManifestMismatch {
-                    path: dir.join("formations.json"),
-                    field: "enemies",
-                    manifest: formation.key(),
-                    record: "empty enemy list".into(),
-                });
-            }
-            if formation.count_matches_entries
-                && usize::from(formation.count) != formation.enemies.len()
-            {
-                return Err(DataError::ManifestMismatch {
-                    path: dir.join("formations.json"),
-                    field: "count",
-                    manifest: format!("{} (count {})", formation.key(), formation.count),
-                    record: format!("{} enemies", formation.enemies.len()),
-                });
-            }
-            let mut seen_slots = BTreeSet::new();
-            for slot in &formation.enemies {
-                if !(1..=4).contains(&slot.slot) {
-                    return Err(DataError::ManifestMismatch {
-                        path: dir.join("formations.json"),
-                        field: "slot",
-                        manifest: format!("{} slot 1..=4", formation.key()),
-                        record: slot.slot.to_string(),
-                    });
-                }
-                if !seen_slots.insert(slot.slot) {
-                    return Err(DataError::ManifestMismatch {
-                        path: dir.join("formations.json"),
-                        field: "slot",
-                        manifest: format!("{} unique slots", formation.key()),
-                        record: slot.slot.to_string(),
-                    });
-                }
-            }
+            check_formation_shape(&dir, formation)?;
+        }
+        // Boss and inline formations seat their enemies the same way.
+        for formation in self.formations.boss_formations.iter().chain(
+            self.formations
+                .inline_formations
+                .iter()
+                .map(|inline| &inline.formation),
+        ) {
+            check_formation_shape(&dir, formation)?;
         }
 
         // A formation naming an enemy or drop item with no record would produce
@@ -431,6 +441,69 @@ impl BattleFiles {
     }
 }
 
+/// A formation's enemy list: non-empty, its declared count when the record
+/// says the count matches, and each enemy in its own slot of `1..=4`.
+fn check_formation_shape(dir: &Path, formation: &Formation) -> Result<(), DataError> {
+    let mismatch = |field, manifest, record| DataError::ManifestMismatch {
+        path: dir.join("formations.json"),
+        field,
+        manifest,
+        record,
+    };
+    if formation.enemies.is_empty() {
+        return Err(mismatch(
+            "enemies",
+            formation.key(),
+            "empty enemy list".into(),
+        ));
+    }
+    if formation.count_matches_entries && usize::from(formation.count) != formation.enemies.len() {
+        return Err(mismatch(
+            "count",
+            format!("{} (count {})", formation.key(), formation.count),
+            format!("{} enemies", formation.enemies.len()),
+        ));
+    }
+    let mut seen_slots = BTreeSet::new();
+    for slot in &formation.enemies {
+        if !(1..=4).contains(&slot.slot) {
+            return Err(mismatch(
+                "slot",
+                format!("{} slot 1..=4", formation.key()),
+                slot.slot.to_string(),
+            ));
+        }
+        if !seen_slots.insert(slot.slot) {
+            return Err(mismatch(
+                "slot",
+                format!("{} unique slots", formation.key()),
+                slot.slot.to_string(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Refuses a table whose `ids` repeat one.
+fn unique_ids<T: Ord + std::fmt::Display>(
+    path: std::path::PathBuf,
+    ids: impl IntoIterator<Item = T>,
+) -> Result<(), DataError> {
+    let mut seen = BTreeSet::new();
+    for id in ids {
+        if seen.contains(&id) {
+            return Err(DataError::ManifestMismatch {
+                path,
+                field: "id",
+                manifest: "unique".into(),
+                record: id.to_string(),
+            });
+        }
+        seen.insert(id);
+    }
+    Ok(())
+}
+
 fn read<T: for<'de> Deserialize<'de> + Versioned>(
     overlay: &PackOverlay,
     name: &str,
@@ -501,6 +574,8 @@ mod formations;
 mod fusion_art;
 mod levels;
 mod party;
+#[cfg(test)]
+mod validation_tests;
 
 pub use abilities::{AbilitiesFile, Ability, AbilityTargeting, Combo, EffectTable};
 pub use animations::{
@@ -618,7 +693,7 @@ mod tests {
 
     #[test]
     fn an_enemy_record_round_trips_through_serde() {
-        // The shapes are what `psiv_tools.battle_pack.build_enemies` emits, so
+        // The shapes are what `psiv-pack`'s `battle::enemies::build` emits, so
         // a drift on either side shows up here rather than at load time.
         let json = r#"{
             "id": 10,

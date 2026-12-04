@@ -6,14 +6,13 @@
 //! updating a mod keeps the player's progress). A small `mod_profile.json`
 //! sidecar lives next to `slot_1..3.sram` without touching any `.sram` bytes.
 
+use crate::mods::fs_util::atomic_write_json;
 use crate::mods::{ModError, ModManifest};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Write as _;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Filename of the sidecar written alongside modded save slots.
 pub const MOD_PROFILE_FILE: &str = "mod_profile.json";
@@ -162,12 +161,22 @@ impl ModProfile {
                 format!("invalid JSON: {error}"),
             )
         })?;
+        if profile.format_version != MOD_PROFILE_FORMAT_VERSION {
+            return Err(ModError::new(
+                "save-profile",
+                MOD_PROFILE_FILE,
+                format!(
+                    "format_version {} is not supported; this build reads version \
+                     {MOD_PROFILE_FORMAT_VERSION}",
+                    profile.format_version
+                ),
+            ));
+        }
         Ok(Some(profile))
     }
 
     /// Atomically writes `mod_profile.json` into `dir`.
     pub fn write_to_dir(&self, dir: &Path) -> Result<(), ModError> {
-        static COUNTER: AtomicU64 = AtomicU64::new(0);
         fs::create_dir_all(dir).map_err(|error| {
             ModError::new(
                 "save-profile",
@@ -175,44 +184,7 @@ impl ModProfile {
                 format!("could not create save dir: {error}"),
             )
         })?;
-        let mut json = serde_json::to_string_pretty(self).map_err(|error| {
-            ModError::new(
-                "save-profile",
-                MOD_PROFILE_FILE,
-                format!("encode failed: {error}"),
-            )
-        })?;
-        json.push('\n');
-
-        let path = dir.join(MOD_PROFILE_FILE);
-        let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let tmp = dir.join(format!(
-            "{MOD_PROFILE_FILE}.tmp.{}.{seq}",
-            std::process::id()
-        ));
-        let write_result = (|| -> std::io::Result<()> {
-            let mut file = fs::File::create(&tmp)?;
-            file.write_all(json.as_bytes())?;
-            file.sync_all()?;
-            Ok(())
-        })();
-        if let Err(error) = write_result {
-            let _ = fs::remove_file(&tmp);
-            return Err(ModError::new(
-                "save-profile",
-                MOD_PROFILE_FILE,
-                format!("write failed: {error}"),
-            ));
-        }
-        if let Err(error) = fs::rename(&tmp, &path) {
-            let _ = fs::remove_file(&tmp);
-            return Err(ModError::new(
-                "save-profile",
-                MOD_PROFILE_FILE,
-                format!("rename failed: {error}"),
-            ));
-        }
-        Ok(())
+        atomic_write_json(dir, MOD_PROFILE_FILE, self, "save-profile")
     }
 }
 
@@ -249,8 +221,10 @@ pub fn mod_save_profile_slug(active: &[ModManifest]) -> Option<String> {
             if joined.len() <= MAX_PLAIN_PROFILE_SLUG_LEN {
                 return Some(joined);
             }
-            let prefix_len = many[0].id.len().min(16);
-            let prefix = &many[0].id[..prefix_len];
+            // At most 16 bytes, cut on a character boundary: ids are validated
+            // `[a-z0-9_-]`, but the slug must not panic on one that is not.
+            let first = &many[0].id;
+            let prefix = &first[..first.floor_char_boundary(16)];
             let hash = fnv1a_64_ordered_ids(many);
             Some(format!("{prefix}~{}mods~{hash:016x}", many.len()))
         }

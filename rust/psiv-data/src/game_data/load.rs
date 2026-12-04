@@ -160,18 +160,14 @@ impl GameData {
             ("sprites/npcs.json", false, false, false),
             ("sprites/vehicles.json", false, true, true),
         ] {
-            let path = overlay.logical_path(name);
-            let text = match overlay.read_text(name) {
-                Ok(text) => text,
-                Err(error) if optional && error.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(error) => return Err(DataError::io(&path, error)),
-            };
-            let file: crate::sprites::SheetFile =
-                serde_json::from_str(&text).map_err(|e| DataError::json(&path, e))?;
+            if optional && !overlay.is_file(name) {
+                continue;
+            }
+            let file: crate::sprites::SheetFile = overlay.read_json_data(name)?;
             check_version(file.format_version)?;
             if file.sheet_count as usize != file.sheets.len() {
                 return Err(DataError::ManifestMismatch {
-                    path,
+                    path: overlay.logical_path(name),
                     field: "sheet_count",
                     manifest: file.sheet_count.to_string(),
                     record: file.sheets.len().to_string(),
@@ -234,6 +230,18 @@ impl GameData {
                         }
                     }
                 }
+            }
+        }
+        // A palette swaps a vehicle's sheets for the ones it names; a name no
+        // index defines would leave that vehicle with no art on those maps.
+        for (map_id, sheet_ids) in &data.vehicle_map_sheet_ids {
+            if let Some(missing) = sheet_ids.iter().find(|id| !data.sheets.contains_key(*id)) {
+                return Err(DataError::Sprite {
+                    who: format!("vehicle palette for map {map_id:#05x}"),
+                    message: format!(
+                        "sprites/vehicles.json names sheet {missing:?}, which no sprite index defines"
+                    ),
+                });
             }
         }
         data.party_sheet_ids = party_ids;

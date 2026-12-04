@@ -131,10 +131,13 @@ impl EndingCreditsAssets {
             path: path.clone(),
             message: format!("{message}; rebuild the pack with psiv-pack"),
         };
-        let bytes = overlay
-            .read_asset_bytes(CREDITS_FILE)
-            .map_err(|e| fail(e.to_string()))?;
-        let value: Self = serde_json::from_slice(&bytes).map_err(|e| fail(e.to_string()))?;
+        // `fail` already names the file; keep only what went wrong with it.
+        let value: Self = overlay.read_json_data(CREDITS_FILE).map_err(|error| {
+            fail(
+                std::error::Error::source(&error)
+                    .map_or_else(|| error.to_string(), ToString::to_string),
+            )
+        })?;
         value.validate(sha256).map_err(fail)?;
         Ok(value)
     }

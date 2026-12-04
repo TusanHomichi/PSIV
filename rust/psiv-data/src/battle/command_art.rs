@@ -116,11 +116,24 @@ impl CommandUiArt {
     /// The pattern the cartridge loads to `vram_tile`, as CRAM indices.
     #[must_use]
     pub fn tile(&self, vram_tile: u16) -> Option<[[u8; 8]; 8]> {
-        self.tiles
-            .iter()
-            .find(|tile| tile.vram_tile == vram_tile)
-            .and_then(CommandUiTile::pixels)
+        lookup_tile(&self.tiles, FIRST_TILE, vram_tile)
     }
+}
+
+/// The pattern at `vram_tile` among `tiles`, which a file of `battle/art/`
+/// holds in VRAM order from `first`: slot `vram_tile - first` is tried before
+/// a scan, so a validated file answers without one.
+pub(super) fn lookup_tile(
+    tiles: &[CommandUiTile],
+    first: u16,
+    vram_tile: u16,
+) -> Option<[[u8; 8]; 8]> {
+    vram_tile
+        .checked_sub(first)
+        .and_then(|offset| tiles.get(usize::from(offset)))
+        .filter(|tile| tile.vram_tile == vram_tile)
+        .or_else(|| tiles.iter().find(|tile| tile.vram_tile == vram_tile))
+        .and_then(CommandUiTile::pixels)
 }
 
 /// Every VRAM tile `first..=last` exactly once, each eight rows of eight hex
@@ -175,14 +188,25 @@ impl CommandUiTile {
             return None;
         }
         let mut out = [[0u8; 8]; 8];
-        for (y, row) in self.rows.iter().enumerate() {
-            let digits: Vec<u8> = row
-                .chars()
-                .map(|c| c.to_digit(16).map(|d| d as u8))
-                .collect::<Option<_>>()?;
-            out[y] = digits.try_into().ok()?;
+        for (pixels, row) in out.iter_mut().zip(&self.rows) {
+            if row.len() != 8 {
+                return None;
+            }
+            for (pixel, &digit) in pixels.iter_mut().zip(row.as_bytes()) {
+                *pixel = hex_digit(digit)?;
+            }
         }
         Some(out)
+    }
+}
+
+/// One hex digit's value: a pixel's CRAM index.
+fn hex_digit(digit: u8) -> Option<u8> {
+    match digit {
+        b'0'..=b'9' => Some(digit - b'0'),
+        b'a'..=b'f' => Some(digit - b'a' + 10),
+        b'A'..=b'F' => Some(digit - b'A' + 10),
+        _ => None,
     }
 }
 
@@ -268,6 +292,35 @@ mod tests {
         assert!(tile(&rows).pixels().is_none(), "a short row");
         rows[2] = "0123456G";
         assert!(tile(&rows).pixels().is_none(), "a non-hex digit");
+        rows[2] = "0123456\u{e9}";
+        assert!(
+            tile(&rows).pixels().is_none(),
+            "eight characters, nine bytes"
+        );
+        rows[2] = "89abcdeF";
+        assert_eq!(
+            tile(&rows).pixels().unwrap()[2],
+            [8, 9, 10, 11, 12, 13, 14, 15]
+        );
+    }
+
+    #[test]
+    fn a_tile_is_found_in_its_slot_or_by_scanning() {
+        let at = |vram_tile: u16, digit: &str| CommandUiTile {
+            vram_tile,
+            rows: vec![digit.repeat(8); 8],
+        };
+        let in_order = [at(0x15E, "1"), at(0x15F, "2")];
+        let shuffled = [at(0x15F, "2"), at(0x15E, "1")];
+        for tiles in [&in_order[..], &shuffled[..]] {
+            assert_eq!(lookup_tile(tiles, 0x15E, 0x15E).unwrap()[0][0], 1);
+            assert_eq!(lookup_tile(tiles, 0x15E, 0x15F).unwrap()[0][0], 2);
+            assert!(
+                lookup_tile(tiles, 0x15E, 0x15D).is_none(),
+                "before the first"
+            );
+            assert!(lookup_tile(tiles, 0x15E, 0x160).is_none(), "past the last");
+        }
     }
 
     #[test]

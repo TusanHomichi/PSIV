@@ -26,11 +26,9 @@
 //! # Ok::<(), psiv_data::DataError>(())
 //! ```
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::path::Path;
-
-use serde::de::Error as _;
-use serde::{Deserialize, Deserializer};
 
 use crate::error::DataError;
 
@@ -113,9 +111,17 @@ impl DialogueSet {
     }
 
     /// One tree by its 1-based number, the way a map record binds it.
+    ///
+    /// A loaded set stores tree `n` at index `n - 1` (validated on load), so
+    /// this is an index; a hand-built set that is not in order is scanned.
     #[must_use]
     pub fn tree(&self, tree: u8) -> Option<&DialogueTree> {
-        self.trees.trees.iter().find(|t| t.tree == tree)
+        let trees = &self.trees.trees;
+        usize::from(tree)
+            .checked_sub(1)
+            .and_then(|at| trees.get(at))
+            .filter(|t| t.tree == tree)
+            .or_else(|| trees.iter().find(|t| t.tree == tree))
     }
 
     /// One entry: the map's `dialogue_tree` (1-based) and an NPC's
@@ -131,9 +137,17 @@ impl DialogueSet {
     }
 
     /// A portrait by `$F4` id. Id 0 is the null entry: it hides the window.
+    ///
+    /// The table lists portrait `n` at index `n - 1`; any other order is
+    /// scanned.
     #[must_use]
     pub fn portrait(&self, id: u8) -> Option<&Portrait> {
-        self.portraits.portraits.iter().find(|p| p.id == id)
+        let portraits = &self.portraits.portraits;
+        usize::from(id)
+            .checked_sub(1)
+            .and_then(|at| portraits.get(at))
+            .filter(|p| p.id == id)
+            .or_else(|| portraits.iter().find(|p| p.id == id))
     }
 
     /// The party leader's "Nothing here" line — the cartridge's answer to an
@@ -156,10 +170,17 @@ impl DialogueSet {
     }
 
     /// Where `ch` sits in the glyph strip.
+    ///
+    /// `glyphs` lists every cell of the strip, so byte `b` is index `b`; a
+    /// font listed in another order is scanned.
     #[must_use]
     pub fn glyph(&self, ch: char) -> Option<&Glyph> {
         let byte = *self.font.by_char.get(&ch)?;
-        self.font.glyphs.iter().find(|g| g.byte == byte)
+        let glyphs = &self.font.glyphs;
+        glyphs
+            .get(usize::from(byte))
+            .filter(|g| g.byte == byte)
+            .or_else(|| glyphs.iter().find(|g| g.byte == byte))
     }
 
     /// Every rule that spans two files or two records. Called by
@@ -225,19 +246,60 @@ impl DialogueSet {
             }
         }
 
-        let cell = i32::try_from(self.window.geometry.cell_pixels).unwrap_or(i32::MAX);
-        let border = i32::try_from(self.window.geometry.border_cells).unwrap_or(i32::MAX);
+        let text = &self.window.text_window;
+        if text.chars_per_line as usize != CHARS_PER_LINE
+            || text.lines_per_window as usize != LINES_PER_WINDOW
+        {
+            return Err(defect(
+                path,
+                format!(
+                    "text_window is {}x{} characters; the routine's masks fix it at \
+                     {CHARS_PER_LINE}x{LINES_PER_WINDOW}",
+                    text.chars_per_line, text.lines_per_window
+                ),
+            ));
+        }
+
+        let geometry = &self.window.geometry;
+        let coordinate = |name: &str, value: u32| {
+            i32::try_from(value).map_err(|_| {
+                defect(
+                    path,
+                    format!("geometry {name} {value} does not fit a screen coordinate"),
+                )
+            })
+        };
+        let cell = coordinate("cell_pixels", geometry.cell_pixels)?;
+        let border = coordinate("border_cells", geometry.border_cells)?;
         if cell == 0 {
             return Err(defect(path, "geometry cell_pixels is 0"));
         }
 
-        let text = &self.window.text_window;
-        let interior_w = i32::try_from(text.chars_per_line * text.glyph_width)
-            .expect("32 glyphs of 8 pixels fits in i32");
-        let interior_h = i32::try_from(text.lines_per_window * text.glyph_height)
-            .expect("2 lines of 16 pixels fits in i32");
-        let expected_w = interior_w + 2 * border * cell;
-        let expected_h = interior_h + 2 * border * cell;
+        // The pack's own numbers, so every step is checked: a hand-edited
+        // window is refused by name, never wrapped.
+        let overflow = || {
+            defect(
+                path,
+                format!(
+                    "text_window size overflows a screen coordinate: {} glyphs of {}px on {} \
+                     lines of {}px inside a {border}-cell border of {cell}px cells",
+                    text.chars_per_line, text.glyph_width, text.lines_per_window, text.glyph_height
+                ),
+            )
+        };
+        let span = |count: u32, size: u32| {
+            count
+                .checked_mul(size)
+                .and_then(|pixels| i32::try_from(pixels).ok())
+        };
+        let frame = border
+            .checked_mul(cell)
+            .and_then(|pixels| pixels.checked_mul(2))
+            .ok_or_else(overflow)?;
+        let interior_w = span(text.chars_per_line, text.glyph_width).ok_or_else(overflow)?;
+        let interior_h = span(text.lines_per_window, text.glyph_height).ok_or_else(overflow)?;
+        let expected_w = interior_w.checked_add(frame).ok_or_else(overflow)?;
+        let expected_h = interior_h.checked_add(frame).ok_or_else(overflow)?;
         if text.rect.width != expected_w || text.rect.height != expected_h {
             return Err(defect(
                 path,
@@ -253,19 +315,7 @@ impl DialogueSet {
                 ),
             ));
         }
-        if text.chars_per_line as usize != CHARS_PER_LINE
-            || text.lines_per_window as usize != LINES_PER_WINDOW
-        {
-            return Err(defect(
-                path,
-                format!(
-                    "text_window is {}x{} characters; the routine's masks fix it at \
-                     {CHARS_PER_LINE}x{LINES_PER_WINDOW}",
-                    text.chars_per_line, text.lines_per_window
-                ),
-            ));
-        }
-        if self.window.geometry.open_animation.step_cells == 0 {
+        if geometry.open_animation.step_cells == 0 {
             return Err(defect(
                 path,
                 "open_animation step_cells is 0: it never opens",
@@ -295,7 +345,9 @@ impl DialogueSet {
 
     /// Everything the trees promise about themselves and about the other three
     /// files: counts, dense ids, in-range jumps, portraits that resolve,
-    /// characters that have glyphs, pages that fit the window.
+    /// characters that have glyphs, pages that fit the window. The system
+    /// messages are drawn by the same window, so they answer to the same entry
+    /// rules; they belong to no tree, so they cannot jump.
     fn validate_trees(&self, path: &Path) -> Result<(), DataError> {
         let trees = &self.trees.trees;
         if trees.len() != self.trees.tree_count as usize {
@@ -332,7 +384,17 @@ impl DialogueSet {
                     ));
                 }
             }
-            let number = u8::try_from(index + 1).unwrap_or(u8::MAX);
+            let number = u8::try_from(index + 1).map_err(|_| {
+                defect(
+                    path,
+                    format!(
+                        "the file holds {} trees, but a tree number is a byte: trees[{index}] \
+                         would be tree {}",
+                        trees.len(),
+                        index + 1
+                    ),
+                )
+            })?;
             if tree.tree != number {
                 return Err(defect(
                     path,
@@ -355,8 +417,18 @@ impl DialogueSet {
                     ),
                 ));
             }
+            let entries = Some(u32::try_from(tree.entries.len()).unwrap_or(u32::MAX));
             for (position, entry) in tree.entries.iter().enumerate() {
-                let expected = u16::try_from(position).unwrap_or(u16::MAX);
+                let expected = u16::try_from(position).map_err(|_| {
+                    defect(
+                        path,
+                        format!(
+                            "{}: entries[{position}] is past the last id a word holds ({})",
+                            tree.label,
+                            u16::MAX
+                        ),
+                    )
+                })?;
                 if entry.id != expected {
                     return Err(defect(
                         path,
@@ -367,20 +439,34 @@ impl DialogueSet {
                         ),
                     ));
                 }
-                self.validate_entry(path, tree, entry)?;
+                let label = format!("{} entry {}", tree.label, entry.id);
+                self.validate_entry(path, &label, entries, entry)?;
+            }
+        }
+
+        if let Some(system) = &self.trees.system_messages {
+            for (slot, entry) in system.messages.iter().enumerate() {
+                let label = format!("system_messages.messages[{slot}]");
+                self.validate_entry(path, &label, None, entry)?;
+            }
+            if let Some(entry) = &system.cannot_get_off {
+                self.validate_entry(path, "system_messages.cannot_get_off", None, entry)?;
             }
         }
         Ok(())
     }
 
+    /// One entry's segments and pages. `entries` is the size of the tree its
+    /// jumps land in; `None` for a message outside every tree, which may not
+    /// jump at all.
     fn validate_entry(
         &self,
         path: &Path,
-        tree: &DialogueTree,
+        label: &str,
+        entries: Option<u32>,
         entry: &DialogueEntry,
     ) -> Result<(), DataError> {
-        let entries = tree.entries.len() as u32;
-        let where_ = |what: &str| format!("{} entry {}: {what}", tree.label, entry.id);
+        let where_ = |what: &str| format!("{label}: {what}");
 
         for (index, segment) in entry.segments.iter().enumerate() {
             match segment {
@@ -510,7 +596,17 @@ impl DialogueSet {
                 ),
             ));
         }
+        let mut ids = BTreeSet::new();
         for portrait in &self.portraits.portraits {
+            if !ids.insert(portrait.id) {
+                return Err(defect(
+                    path,
+                    format!(
+                        "portrait id {} is listed twice ({}); $F4 resolves a portrait by id",
+                        portrait.id, portrait.symbol
+                    ),
+                ));
+            }
             if portrait.id == PORTRAIT_HIDE {
                 return Err(defect(
                     path,
@@ -539,47 +635,36 @@ fn check_entry_ref(
     path: &Path,
     where_: &dyn Fn(&str) -> String,
     target: u16,
-    entries: u32,
+    entries: Option<u32>,
     index: usize,
     field: &str,
 ) -> Result<(), DataError> {
-    if u32::from(target) >= entries {
-        return Err(defect(
+    match entries {
+        Some(entries) if u32::from(target) < entries => Ok(()),
+        Some(entries) => Err(defect(
             path,
             where_(&format!(
                 "segments[{index}] {field} is {target} but the tree has {entries} entries"
             )),
-        ));
+        )),
+        None => Err(defect(
+            path,
+            where_(&format!(
+                "segments[{index}] {field} is {target}, but a system message belongs to no \
+                 tree it could jump in"
+            )),
+        )),
     }
-    Ok(())
 }
 // ---------------------------------------------------------------------------
 // Plumbing
 // ---------------------------------------------------------------------------
 
-/// A dialogue defect, reported against the file that holds it.
-///
-/// `DataError::Validation` needs a `MapId` and nothing here has one, so these
-/// ride on the `Json` variant: the message reads
-/// `could not parse <file>: <tree> entry <id>: <what>`. A `DataError::Dialogue`
-/// variant would say it plainer -- error.rs belongs to another lane, so that is
-/// a proposal in this lane's report, and this function is the only place it
-/// would change.
+/// A dialogue defect, reported against the file that holds it: the message
+/// reads `dialogue pack <file>: <tree> entry <id>: <what>`.
 fn defect(path: &Path, message: impl fmt::Display) -> DataError {
     DataError::Dialogue {
         path: path.to_path_buf(),
         message: message.to_string(),
     }
-}
-
-/// `"0xFA"` -> `0xFA`. The pack writes code bytes as hex strings so a reader
-/// sees the same notation the disassembly uses.
-fn hex_byte<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u8, D::Error> {
-    let raw = String::deserialize(deserializer)?;
-    let digits = raw
-        .strip_prefix("0x")
-        .or_else(|| raw.strip_prefix("0X"))
-        .ok_or_else(|| D::Error::custom(format!("control code {raw:?} is not 0x-prefixed")))?;
-    u8::from_str_radix(digits, 16)
-        .map_err(|e| D::Error::custom(format!("control code {raw:?} is not a byte: {e}")))
 }

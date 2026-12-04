@@ -28,6 +28,9 @@ pub(crate) enum CellValueKind {
     /// 4-bit retail collision nibble (`0..=15`); base rows may be numeric
     /// arrays or hex-nibble strings (`Collision` serialization format).
     CollisionNibble,
+    /// 4-bit collision nibble in numeric rows only: a layout variant's
+    /// `VariantCollision.rows` is `Vec<Vec<u8>>`, which reads no hex strings.
+    NumericNibble,
     /// Unsigned 8-bit cell code (`0..=255`).
     U8,
     /// Unsigned 16-bit chunk/tile code (`0..=65535`).
@@ -35,9 +38,9 @@ pub(crate) enum CellValueKind {
 }
 
 impl CellValueKind {
-    fn max_value(self) -> u64 {
+    pub(crate) fn max_value(self) -> u64 {
         match self {
-            Self::CollisionNibble => 0xF,
+            Self::CollisionNibble | Self::NumericNibble => 0xF,
             Self::U8 => u64::from(u8::MAX),
             Self::U16 => u64::from(u16::MAX),
         }
@@ -45,7 +48,7 @@ impl CellValueKind {
 
     fn label(self) -> &'static str {
         match self {
-            Self::CollisionNibble => "4-bit collision code (0..=15)",
+            Self::CollisionNibble | Self::NumericNibble => "4-bit collision code (0..=15)",
             Self::U8 => "u8 cell code (0..=255)",
             Self::U16 => "u16 chunk id (0..=65535)",
         }
@@ -80,7 +83,7 @@ pub(crate) const CELL_GRIDS: &[CellGridSpec] = &[
     CellGridSpec {
         file: MAPS_JSON,
         path: &["layout_variants", "*", "collision", "rows"],
-        kind: CellValueKind::CollisionNibble,
+        kind: CellValueKind::NumericNibble,
     },
     CellGridSpec {
         file: MAPS_JSON,

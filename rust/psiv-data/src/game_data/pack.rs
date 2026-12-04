@@ -48,8 +48,9 @@ pub(super) fn validate_manifest(
             ));
         }
     }
+    // `seen` already indexes every id the manifest lists, by section.
     for id in maps.keys() {
-        if !manifest.packs(*id) {
+        if seen.get(id) != Some(&"maps") {
             return Err(DataError::validation(
                 *id,
                 "manifest.maps",

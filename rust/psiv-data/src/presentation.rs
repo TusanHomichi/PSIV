@@ -72,10 +72,6 @@ struct PanelRecord {
     palette_b: Option<String>,
 }
 
-fn address(text: &str) -> Option<u32> {
-    u32::from_str_radix(text.strip_prefix("0x")?, 16).ok()
-}
-
 fn decode(hex: &str) -> Option<Vec<u16>> {
     if !hex.len().is_multiple_of(4) {
         return None;
@@ -100,7 +96,7 @@ impl ScenePalettes {
         };
         let mut words = BTreeMap::new();
         for record in file.palettes {
-            let at = address(&record.rom_addr)
+            let at = crate::hex::parse_prefixed_u32(&record.rom_addr)
                 .ok_or_else(|| fail(format!("palette address {:?}", record.rom_addr)))?;
             let decoded = decode(&record.raw_hex)
                 .filter(|decoded| decoded.len() == record.words)
@@ -110,7 +106,11 @@ impl ScenePalettes {
                         record.words
                     ))
                 })?;
-            words.insert(at, decoded);
+            // `Panel_Draw` copies from one address; two records for it would
+            // leave which words a panel shows to file order.
+            if words.insert(at, decoded).is_some() {
+                return Err(fail(format!("palette {at:#08x} is listed twice")));
+            }
         }
         let mut panels = BTreeMap::new();
         for panel in file.panels {
@@ -122,9 +122,12 @@ impl ScenePalettes {
                 if art_tile == 0xFFFF {
                     continue;
                 }
-                let rom_addr = palette.as_deref().and_then(address).ok_or_else(|| {
-                    fail(format!("panel {:#05x} names no palette address", panel.id))
-                })?;
+                let rom_addr = palette
+                    .as_deref()
+                    .and_then(crate::hex::parse_prefixed_u32)
+                    .ok_or_else(|| {
+                        fail(format!("panel {:#05x} names no palette address", panel.id))
+                    })?;
                 if words.get(&rom_addr).is_none_or(|w: &Vec<u16>| w.len() < 16) {
                     return Err(fail(format!(
                         "panel {:#05x} palette {rom_addr:#08x} has no sixteen-word record",
@@ -133,7 +136,9 @@ impl ScenePalettes {
                 }
                 layers.push(PanelPalette { art_tile, rom_addr });
             }
-            panels.insert(panel.id, layers);
+            if panels.insert(panel.id, layers).is_some() {
+                return Err(fail(format!("panel {:#05x} is listed twice", panel.id)));
+            }
         }
         Ok(ScenePalettes { words, panels })
     }
@@ -197,12 +202,41 @@ mod tests {
         assert_eq!(at(0x3000), 24);
     }
 
+    fn load_value(name: &str, value: &serde_json::Value) -> Result<ScenePalettes, DataError> {
+        let dir = std::env::temp_dir().join(format!("psiv-panels-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("presentation")).unwrap();
+        std::fs::write(dir.join(PRESENTATION_FILE), value.to_string()).unwrap();
+        let result = ScenePalettes::load_overlay(&crate::mods::PackOverlay::base(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
+        result
+    }
+
+    #[test]
+    fn a_palette_or_panel_listed_twice_is_refused() {
+        let words = "0eee".repeat(16);
+        let palette = serde_json::json!({"rom_addr": "0x296300", "words": 16, "raw_hex": words});
+        let panel = serde_json::json!({"id": 5, "art_tile_a": 0x8100, "palette_a": "0x296300",
+                                       "art_tile_b": 0xFFFF, "palette_b": null});
+        let good = serde_json::json!({"palettes": [palette], "panels": [panel]});
+        let loaded = load_value("good", &good).unwrap();
+        assert_eq!(loaded.panel(5).map(<[PanelPalette]>::len), Some(1));
+
+        let twice = serde_json::json!({"palettes": [palette, palette], "panels": [panel]});
+        let err = load_value("palette-twice", &twice).unwrap_err().to_string();
+        assert!(err.contains("palette 0x296300"), "{err}");
+
+        let twice = serde_json::json!({"palettes": [palette], "panels": [panel, panel]});
+        let err = load_value("panel-twice", &twice).unwrap_err().to_string();
+        assert!(err.contains("panel 0x005"), "{err}");
+    }
+
     #[test]
     fn hex_decodes_big_endian_words() {
         assert_eq!(decode("0eee0000"), Some(vec![0x0EEE, 0]));
         assert_eq!(decode("0eee0"), None);
-        assert_eq!(address("0x296300"), Some(0x29_6300));
-        assert_eq!(address("296300"), None);
+        assert_eq!(crate::hex::parse_prefixed_u32("0x296300"), Some(0x29_6300));
+        assert_eq!(crate::hex::parse_prefixed_u32("296300"), None);
     }
 
     #[test]

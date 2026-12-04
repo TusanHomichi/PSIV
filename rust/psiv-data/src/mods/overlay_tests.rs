@@ -37,7 +37,7 @@ fn write_file(root: &Path, rel: &str, bytes: &[u8]) {
 /// Writes a minimal, fully valid synthetic pack that passes `GameData::load`
 /// and `BattleFiles::load`, including dialogue, live-palette map redirects,
 /// and enemy battle tables.
-pub(super) fn write_synthetic_pack(base: &Path) {
+pub(crate) fn write_synthetic_pack(base: &Path) {
     let version = PACK_FORMAT_VERSION;
     let piata = MapJson::default();
     let academy = MapJson::academy();

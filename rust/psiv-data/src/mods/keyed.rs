@@ -28,6 +28,37 @@ pub(crate) fn value_key_string(record: &Value, key_field: &str) -> Option<String
     }
 }
 
+/// Position of each record by its stringified key. The first record wins on a
+/// duplicate key, as a front-to-back scan would.
+fn key_index(records: &[Value], key_field: &str) -> BTreeMap<String, usize> {
+    let mut index = BTreeMap::new();
+    for (at, record) in records.iter().enumerate() {
+        if let Some(key) = value_key_string(record, key_field) {
+            index.entry(key).or_insert(at);
+        }
+    }
+    index
+}
+
+/// Refuses an edit that left the record under a different key than the one
+/// it was found by: every later mod, the touched-record checks and `diff`
+/// match records by that key, so rewriting it would detach the edit from the
+/// record's identity.
+fn ensure_key_kept(
+    record: &Value,
+    key_field: &str,
+    id_key: &str,
+    table_label: &str,
+) -> Result<(), String> {
+    if value_key_string(record, key_field).as_deref() == Some(id_key) {
+        return Ok(());
+    }
+    Err(format!(
+        "{table_label}.{id_key}: an edit cannot change the record's `{key_field}`, which is how \
+         every mod finds it"
+    ))
+}
+
 /// Applies an ID-keyed patch (object form with optional `"$add"` list, or
 /// edit-only array form) onto `base_arr`.
 ///
@@ -57,18 +88,19 @@ pub(crate) fn apply_keyed_array(
 
             // Collect keys targeted by ordinary edits first so we reject any
             // patch that tries to both edit and add the same ID in one pass.
+            // Edits keep every key (checked below), so the index stays valid.
+            let index = key_index(base_arr, key_field);
             let mut edited_keys = BTreeSet::new();
             for (id_key, entry_patch) in by_id {
                 if id_key == ADD_RECORDS_KEY {
                     continue;
                 }
-                let Some(record) = base_arr.iter_mut().find(|item| {
-                    value_key_string(item, key_field).as_deref() == Some(id_key.as_str())
-                }) else {
+                let Some(&at) = index.get(id_key) else {
                     return Err(format!(
                         "{table_label}: no record with {key_field}={id_key}"
                     ));
                 };
+                let record = &mut base_arr[at];
                 edited_keys.insert(id_key.clone());
                 let mut child_display: Vec<&str> = display_path.to_vec();
                 child_display.push(id_key.as_str());
@@ -80,6 +112,7 @@ pub(crate) fn apply_keyed_array(
                     &child_display,
                     ctx,
                 )?;
+                ensure_key_kept(record, key_field, id_key, &table_label)?;
                 ctx.record_touched(rel_file, &table_label, id_key);
             }
 
@@ -95,10 +128,7 @@ pub(crate) fn apply_keyed_array(
                 ));
             }
 
-            let existing_keys: BTreeSet<String> = base_arr
-                .iter()
-                .filter_map(|item| value_key_string(item, key_field))
-                .collect();
+            let existing_keys = index;
             let mut seen_new = BTreeSet::new();
             let mut prepared = Vec::with_capacity(new_items.len());
             let mut prepared_keys = Vec::with_capacity(new_items.len());
@@ -124,7 +154,7 @@ pub(crate) fn apply_keyed_array(
                         "{table_label}: cannot both edit and add record {key_field}={id_key} in the same patch"
                     ));
                 }
-                if existing_keys.contains(&id_key) {
+                if existing_keys.contains_key(&id_key) {
                     if let Some(owner) = ctx.added_record_owner(rel_file, &table_label, &id_key) {
                         return Err(format!(
                             "{table_label}: conflicting new record {key_field}={id_key} (already added by mod `{owner}`)"
@@ -168,19 +198,19 @@ pub(crate) fn apply_keyed_array(
             Ok(true)
         }
         Value::Array(items) => {
+            let index = key_index(base_arr, key_field);
             for (idx, entry_patch) in items.iter().enumerate() {
                 let Some(id_key) = value_key_string(entry_patch, key_field) else {
                     return Err(format!(
                         "{table_label}[{idx}]: patch entry must carry `{key_field}`"
                     ));
                 };
-                let Some(record) = base_arr.iter_mut().find(|item| {
-                    value_key_string(item, key_field).as_deref() == Some(id_key.as_str())
-                }) else {
+                let Some(&at) = index.get(&id_key) else {
                     return Err(format!(
                         "{table_label}: no record with {key_field}={id_key}"
                     ));
                 };
+                let record = &mut base_arr[at];
                 let mut child_display: Vec<&str> = display_path.to_vec();
                 child_display.push(id_key.as_str());
                 apply_at_slice(
@@ -191,6 +221,7 @@ pub(crate) fn apply_keyed_array(
                     &child_display,
                     ctx,
                 )?;
+                ensure_key_kept(record, key_field, &id_key, &table_label)?;
                 ctx.record_touched(rel_file, &table_label, &id_key);
             }
             Ok(false)
@@ -347,15 +378,14 @@ pub(crate) fn walk_keyed_array_whole_base_arrays(
 ) {
     let mut child_schema: Vec<&str> = schema_path.to_vec();
     child_schema.push("*");
+    let index = key_index(base_arr, key_field);
     match patch {
         Value::Object(by_id) => {
             for (id_key, entry_patch) in by_id {
                 if id_key == ADD_RECORDS_KEY {
                     continue;
                 }
-                if let Some(record) = base_arr.iter().find(|item| {
-                    value_key_string(item, key_field).as_deref() == Some(id_key.as_str())
-                }) {
+                if let Some(record) = index.get(id_key).map(|&at| &base_arr[at]) {
                     let mut child_display: Vec<&str> = display_path.to_vec();
                     child_display.push(id_key.as_str());
                     walk_whole_base_arrays(
@@ -372,9 +402,7 @@ pub(crate) fn walk_keyed_array_whole_base_arrays(
         Value::Array(items) => {
             for entry_patch in items {
                 if let Some(id_key) = value_key_string(entry_patch, key_field)
-                    && let Some(record) = base_arr.iter().find(|item| {
-                        value_key_string(item, key_field).as_deref() == Some(id_key.as_str())
-                    })
+                    && let Some(record) = index.get(&id_key).map(|&at| &base_arr[at])
                 {
                     let mut child_display: Vec<&str> = display_path.to_vec();
                     child_display.push(id_key.as_str());

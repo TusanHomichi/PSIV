@@ -10,6 +10,7 @@
 //! every modeled optional field automatically and tolerating retail packer
 //! provenance fields that already existed in the unmodified base pack.
 
+use serde::Deserialize as _;
 use serde::de::{
     self, DeserializeOwned, DeserializeSeed, Deserializer as _, EnumAccess, IntoDeserializer,
     MapAccess, SeqAccess, VariantAccess, Visitor,
@@ -18,7 +19,7 @@ use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 
-use super::tables::MAPS_JSON;
+use super::tables::{MAPS_JSON, SPRITES_JSON};
 
 /// Verifies that one newly added record in an additive-capable ID-keyed table
 /// satisfies its full `psiv-data` Rust `Deserialize` schema (all required fields
@@ -171,6 +172,7 @@ macro_rules! for_each_patchable_table {
                 ("travel.json", "patches/travel.schema.json", crate::travel::TravelData),
                 ("ship_menu/ship_menu.json", "patches/ship_menu/ship_menu.schema.json", crate::ship_menu::ShipMenuJson),
                 ("title/sound_test.json", "patches/title/sound_test.schema.json", crate::sound_test::SoundTestFile),
+                ("title/palette_cycle.json", "patches/title/palette_cycle.schema.json", crate::title::TitlePaletteCycleFile),
                 ("presentation/panels.json", "patches/presentation/panels.schema.json", crate::presentation::File),
                 ("presentation/credits.json", "patches/presentation/credits.schema.json", crate::EndingCreditsAssets),
             ],
@@ -180,6 +182,23 @@ macro_rules! for_each_patchable_table {
     };
 }
 pub(crate) use for_each_patchable_table;
+
+/// Whether `rel_file` is a pack table: a path the patch schema check reads
+/// with one of `psiv-data`'s record types.
+pub(crate) fn is_patchable_table(rel_file: &str) -> bool {
+    macro_rules! known {
+        (
+            exact: [ $( ($pack:literal, $schema:literal, $ty:ty) ),+ $(,)? ],
+            maps: ($map_sample:literal, $map_schema:literal, $map_ty:ty),
+            sprites: ($sprite_sample:literal, $sprite_schema:literal, $sprite_ty:ty),
+        ) => {
+            matches!(rel_file, $( $pack )|+ | "manifest.json")
+                || MAPS_JSON.matches(rel_file)
+                || SPRITES_JSON.matches(rel_file)
+        };
+    }
+    for_each_patchable_table!(known)
+}
 
 fn collect_ignored_for_file(
     rel_file: &str,
@@ -195,9 +214,7 @@ fn collect_ignored_for_file(
                 $( $pack => Some(ignored_paths::<$ty>(value)), )+
                 "manifest.json" => Some(ignored_paths::<crate::manifest::Manifest>(value)),
                 file if MAPS_JSON.matches(file) => Some(ignored_paths::<$map_ty>(value)),
-                file if file.starts_with("sprites/") && file.ends_with(".json") => {
-                    Some(ignored_paths::<$sprite_ty>(value))
-                }
+                file if SPRITES_JSON.matches(file) => Some(ignored_paths::<$sprite_ty>(value)),
                 _ => None,
             }
         };
@@ -209,9 +226,8 @@ fn collect_ignored_for_file(
 /// `research` maps and `InlineFormation`) that bypass `deserialize_ignored_any`.
 fn collect_flatten_keys(rel_file: &str, value: &Value) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
-    if rel_file.starts_with("sprites/")
-        && rel_file.ends_with(".json")
-        && let Ok(file) = serde_json::from_value::<crate::sprites::SheetFile>(value.clone())
+    if SPRITES_JSON.matches(rel_file)
+        && let Ok(file) = crate::sprites::SheetFile::deserialize(value)
     {
         for key in file.research.keys() {
             out.insert(key.clone());
@@ -290,16 +306,6 @@ struct TrackedValue<'a, 'b> {
     value: &'a Value,
     path: &'b mut Vec<String>,
     ignored: &'b RefCell<BTreeSet<String>>,
-}
-
-impl<'a, 'b> TrackedValue<'a, 'b> {
-    fn child<'c>(&'c mut self, value: &'a Value) -> TrackedValue<'a, 'c> {
-        TrackedValue {
-            value,
-            path: self.path,
-            ignored: self.ignored,
-        }
-    }
 }
 
 impl<'de, 'b> de::Deserializer<'de> for TrackedValue<'de, 'b> {
@@ -613,12 +619,11 @@ impl<'de, 'b> VariantAccess<'de> for TrackedVariantAccess<'de, 'b> {
         seed: T,
     ) -> Result<T::Value, Self::Error> {
         self.path.push(self.variant.to_owned());
-        let mut tracked = TrackedValue {
+        let res = seed.deserialize(TrackedValue {
             value: self.payload,
-            path: self.path,
+            path: &mut *self.path,
             ignored: self.ignored,
-        };
-        let res = seed.deserialize(tracked.child(self.payload));
+        });
         self.path.pop();
         res
     }

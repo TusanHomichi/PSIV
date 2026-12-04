@@ -12,25 +12,42 @@
 //! PNG: indexed PNGs use live CRAM colours, and ordinary RGB/RGBA PNGs fall
 //! back cleanly to baked colours.
 
+use super::overlay::normalize_pack_rel_path;
 use super::{ModError, PackOverlay};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 
-/// Whether a `map_update_images` redirect `image_key -> index_path` is stale
+/// Whether a `map_update_images` redirect `image_rel -> index_rel` is stale
 /// under `asset_layers` (the `.png` was replaced by a mod at a strictly newer
 /// layer than its mapped `_indices.png`, including when `_indices.png` was not
 /// replaced by any mod).
+///
+/// Both paths are compared in their normalized pack-relative form, the form
+/// `asset_layers` is keyed by; a path that cannot name a pack file is never a
+/// stale redirect.
 pub(super) fn redirect_is_stale(
     asset_layers: &BTreeMap<String, usize>,
-    image_key: &str,
-    index_path: &str,
+    image_rel: &str,
+    index_rel: &str,
 ) -> bool {
-    let Some(png_layer) = asset_layers.get(image_key) else {
+    let (Some(image), Some(index)) = (
+        normalize_pack_rel_path(image_rel),
+        normalize_pack_rel_path(index_rel),
+    ) else {
         return false;
     };
-    let index_layer = asset_layers.get(index_path);
-    index_layer.is_none_or(|idx_layer| idx_layer < png_layer)
+    let Some(png_layer) = asset_layers.get(&image) else {
+        return false;
+    };
+    asset_layers
+        .get(&index)
+        .is_none_or(|index_layer| index_layer < png_layer)
+}
+
+/// Whether `image_rel` names an asset a mod replaced.
+fn is_replaced(asset_layers: &BTreeMap<String, usize>, image_rel: &str) -> bool {
+    normalize_pack_rel_path(image_rel).is_some_and(|image| asset_layers.contains_key(&image))
 }
 
 /// Removes stale `map_update_images` entries in memory for `maps/*.json` inside
@@ -40,7 +57,16 @@ pub(super) fn redirect_is_stale(
 pub(super) fn reconcile_replaced_map_update_images(
     overlay: &mut PackOverlay,
 ) -> Result<(), ModError> {
-    if overlay.asset_layers().is_empty() {
+    // Every map image lives under `maps/`; with none replaced there is no
+    // redirect to drop, and no map file needs reading.
+    let replaced_names: BTreeSet<String> = overlay
+        .asset_layers()
+        .keys()
+        .filter_map(|rel| rel.strip_prefix("maps/"))
+        .filter_map(|rest| rest.rsplit('/').next())
+        .map(str::to_owned)
+        .collect();
+    if replaced_names.is_empty() {
         return Ok(());
     }
 
@@ -82,7 +108,13 @@ pub(super) fn reconcile_replaced_map_update_images(
         let text = overlay.read_text(&rel).map_err(|error| {
             ModError::new("overlay", &rel, format!("could not read map JSON: {error}"))
         })?;
-        if !text.contains("\"map_update_images\"") {
+        // A map can only hold a stale redirect if its text names a replaced
+        // image; most do not, and skipping them saves parsing every map.
+        if !text.contains("\"map_update_images\"")
+            || !replaced_names
+                .iter()
+                .any(|name| text.contains(name.as_str()))
+        {
             continue;
         }
         // Leave malformed JSON untouched so `GameData::load_overlay` attributes
@@ -101,7 +133,7 @@ pub(super) fn reconcile_replaced_map_update_images(
             .filter_map(|(image_key, index_val)| {
                 let stale = match index_val.as_str() {
                     Some(idx_path) => redirect_is_stale(&asset_layers, image_key, idx_path),
-                    None => asset_layers.contains_key(image_key),
+                    None => is_replaced(&asset_layers, image_key),
                 };
                 stale.then(|| image_key.clone())
             })

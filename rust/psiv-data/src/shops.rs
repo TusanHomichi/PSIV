@@ -9,6 +9,8 @@
 //! This module is the schema only. The rules that use it — what a counter
 //! opens, what a night costs — live in `psiv-runtime`.
 
+use std::collections::BTreeSet;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -160,7 +162,78 @@ pub struct ShopLines {
 
 impl ShopData {
     pub(crate) fn load_overlay(overlay: &crate::mods::PackOverlay) -> Result<ShopData, DataError> {
-        overlay.read_json_data(SHOPS_FILE)
+        let data: ShopData = overlay.read_json_data(SHOPS_FILE)?;
+        data.validate().map_err(|message| {
+            DataError::invalid_table(overlay.logical_path(SHOPS_FILE), message)
+        })?;
+        Ok(data)
+    }
+
+    /// Every row resolves the way `Shop_FindCounter` (`0x065D12`) and the
+    /// windows it opens read it: one row per counter id, an inn naming one
+    /// rate word and a shop one stock list, each of which the table holds
+    /// once. A row that resolves to nothing would open an empty window.
+    fn validate(&self) -> Result<(), String> {
+        let mut inventories = BTreeSet::new();
+        for inventory in &self.inventories {
+            if !inventories.insert(inventory.index) {
+                return Err(format!(
+                    "inventory index {} is listed twice",
+                    inventory.index
+                ));
+            }
+        }
+        let mut inns = BTreeSet::new();
+        for inn in &self.inns {
+            if !inns.insert(inn.index) {
+                return Err(format!("inn index {} is listed twice", inn.index));
+            }
+        }
+        let mut counters = BTreeSet::new();
+        for counter in &self.counters {
+            let id = counter.id;
+            if !counters.insert(id) {
+                return Err(format!("counter id {id} is listed twice"));
+            }
+            match (
+                counter.kind.as_str(),
+                counter.inn_index,
+                counter.shop_inventory_index,
+            ) {
+                ("inn", Some(inn), None) => {
+                    if !inns.contains(&inn) {
+                        return Err(format!(
+                            "counter id {id} charges the rate of inn {inn}, which the table lacks"
+                        ));
+                    }
+                }
+                ("shop", None, Some(stock)) => {
+                    if !inventories.contains(&stock) {
+                        return Err(format!(
+                            "counter id {id} sells inventory {stock}, which the table lacks"
+                        ));
+                    }
+                }
+                ("inn", _, _) => {
+                    return Err(format!(
+                        "counter id {id} is an inn: it names an inn_index and no \
+                         shop_inventory_index"
+                    ));
+                }
+                ("shop", _, _) => {
+                    return Err(format!(
+                        "counter id {id} is a shop: it names a shop_inventory_index and no \
+                         inn_index"
+                    ));
+                }
+                (kind, _, _) => {
+                    return Err(format!(
+                        "counter id {id} has kind {kind:?}; a row is an \"inn\" or a \"shop\""
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The shopkeeper portraits, by art address.
@@ -259,6 +332,85 @@ mod tests {
             "inns": [{"index": 0, "rate_per_character": 5}]
         }))
         .unwrap()
+    }
+
+    fn load_value(name: &str, value: &serde_json::Value) -> Result<ShopData, DataError> {
+        let dir = std::env::temp_dir().join(format!("psiv-shops-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(SHOPS_FILE), value.to_string()).unwrap();
+        let result = ShopData::load_overlay(&crate::mods::PackOverlay::base(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
+        result
+    }
+
+    #[test]
+    fn a_shop_table_whose_rows_do_not_resolve_is_refused() {
+        let good = serde_json::to_value(sample()).unwrap();
+        assert_eq!(load_value("good", &good).unwrap(), sample());
+        type Case = (&'static str, fn(&mut serde_json::Value), &'static str);
+        let cases: [Case; 9] = [
+            (
+                "dup-counter",
+                |v| v["counters"][2]["id"] = 0.into(),
+                "counter id 0",
+            ),
+            (
+                "kind",
+                |v| v["counters"][2]["kind"] = "bank".into(),
+                "\"bank\"",
+            ),
+            (
+                "inn-no-rate",
+                |v| v["counters"][0]["inn_index"] = serde_json::Value::Null,
+                "inn_index",
+            ),
+            (
+                "inn-sells",
+                |v| v["counters"][0]["shop_inventory_index"] = 0.into(),
+                "shop_inventory_index",
+            ),
+            (
+                "shop-no-stock",
+                |v| v["counters"][2]["shop_inventory_index"] = serde_json::Value::Null,
+                "shop_inventory_index",
+            ),
+            (
+                "missing-stock",
+                |v| v["counters"][2]["shop_inventory_index"] = 9.into(),
+                "inventory 9",
+            ),
+            (
+                "missing-rate",
+                |v| v["counters"][0]["inn_index"] = 9.into(),
+                "inn 9",
+            ),
+            (
+                "dup-stock",
+                |v| {
+                    let copy = v["inventories"][0].clone();
+                    v["inventories"].as_array_mut().unwrap().push(copy);
+                },
+                "inventory index 0",
+            ),
+            (
+                "dup-rate",
+                |v| {
+                    let copy = v["inns"][0].clone();
+                    v["inns"].as_array_mut().unwrap().push(copy);
+                },
+                "inn index 0",
+            ),
+        ];
+        for (name, edit, needle) in cases {
+            let mut value = good.clone();
+            edit(&mut value);
+            let err = load_value(name, &value).expect_err(name).to_string();
+            assert!(
+                err.contains(SHOPS_FILE) && err.contains(needle),
+                "{name}: {err}"
+            );
+        }
     }
 
     #[test]

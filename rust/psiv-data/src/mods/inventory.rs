@@ -3,13 +3,12 @@
 //! Shares candidate directory scanning and manifest reading with [`super::discover_mods`]
 //! so runtime discovery and in-game UI always agree on which folders exist under `mods/`.
 
+use crate::mods::fs_util::atomic_write_json;
 use crate::mods::{
     DiscoveredMod, MOD_MANIFEST_FILE, ModError, ModManifest, reject_duplicate_mod_ids,
 };
 use std::fs;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 /// One candidate mod directory discovered under `mods/`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -226,7 +225,6 @@ pub(crate) fn discover_enabled_mods(mods_dir: &Path) -> Result<Vec<DiscoveredMod
 /// preserving its existing fields so players can recover in-game without losing
 /// metadata.
 pub fn set_mod_enabled(mod_dir: &Path, enabled: bool) -> Result<ModManifest, ModError> {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
     let manifest_path = mod_dir.join(MOD_MANIFEST_FILE);
     let mut raw = read_manifest_json(mod_dir)?;
     let mut manifest = if enabled {
@@ -259,38 +257,7 @@ pub fn set_mod_enabled(mod_dir: &Path, enabled: bool) -> Result<ModManifest, Mod
         ));
     };
     obj.insert("enabled".to_owned(), serde_json::Value::Bool(enabled));
-    let mut json = serde_json::to_string_pretty(&raw).map_err(|error| {
-        ModError::new(&owner, MOD_MANIFEST_FILE, format!("encode failed: {error}"))
-    })?;
-    json.push('\n');
-
-    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let tmp = mod_dir.join(format!(
-        "{MOD_MANIFEST_FILE}.tmp.{}.{seq}",
-        std::process::id()
-    ));
-    let write_result = (|| -> std::io::Result<()> {
-        let mut file = fs::File::create(&tmp)?;
-        file.write_all(json.as_bytes())?;
-        file.sync_all()?;
-        Ok(())
-    })();
-    if let Err(error) = write_result {
-        let _ = fs::remove_file(&tmp);
-        return Err(ModError::new(
-            &owner,
-            MOD_MANIFEST_FILE,
-            format!("write failed: {error}"),
-        ));
-    }
-    if let Err(error) = fs::rename(&tmp, &manifest_path) {
-        let _ = fs::remove_file(&tmp);
-        return Err(ModError::new(
-            &owner,
-            MOD_MANIFEST_FILE,
-            format!("rename failed: {error}"),
-        ));
-    }
+    atomic_write_json(mod_dir, MOD_MANIFEST_FILE, &raw, &owner)?;
     Ok(manifest)
 }
 

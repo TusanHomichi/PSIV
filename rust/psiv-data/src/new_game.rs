@@ -118,7 +118,7 @@ impl NewGame {
             manifest: expected.to_owned(),
             record: actual,
         };
-        // `psiv_tools.pack` stamps this file with the pack's version.
+        // `psiv-pack` stamps this file with the pack's version.
         if file.format_version != PACK_FORMAT_VERSION || file.kind != "game_start" {
             return Err(mismatch(
                 "kind/version",
@@ -144,8 +144,7 @@ impl NewGame {
                 .set
                 .into_iter()
                 .map(|text| {
-                    text.strip_prefix("0x")
-                        .and_then(|hex| u16::from_str_radix(hex, 16).ok())
+                    crate::hex::parse_prefixed_u16(&text)
                         .filter(|id| (min..max).contains(id))
                         .ok_or_else(|| mismatch(field, "hex flag in its declared bank", text))
                 })

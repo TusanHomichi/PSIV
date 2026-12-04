@@ -1,9 +1,9 @@
 //! The per-map runtime record, `maps/<id>_<symbol>.json`.
 //!
-//! Field names here are `psiv_tools.pack`'s, exactly. That module's docstring
-//! calls the emitted JSON "a versioned interface, so field names here are
-//! stable and `format_version` moves when they are not"; this is the other end
-//! of that interface, and the way to change either is to change both.
+//! Field names here are the packer's (`psiv-pack`, `rust/psiv-pack/src/maps/`),
+//! exactly. The emitted JSON is a versioned interface: field names are stable,
+//! and `format_version` moves when they are not. This is the other end of that
+//! interface, and the way to change either is to change both.
 //!
 //! # Coordinates
 //!

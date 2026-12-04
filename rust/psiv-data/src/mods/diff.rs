@@ -222,6 +222,15 @@ pub fn diff_packs_with_options(
             derived_items.push(format!("{MOD_ASSETS_DIR}/{rel_str}"));
         }
 
+        // A new file becomes an asset; refuse here the ones the overlay would
+        // refuse to load, rather than export a mod that cannot be enabled.
+        if let Some(detail) = super::overlay::json_asset_conflict(base_pack, &rel_str) {
+            return Err(ModError::new(
+                &manifest.id,
+                &rel_str,
+                format!("cannot export this new file as an asset: {detail}"),
+            ));
+        }
         changed_assets.insert(rel_str.clone());
         staged_assets.push((rel, rel_str, edited_bytes));
     }
