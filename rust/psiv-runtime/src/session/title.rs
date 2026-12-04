@@ -383,9 +383,11 @@ impl TitleMode {
 
     /// Moves the cursor over the phase's rows. The option and ARE YOU SURE?
     /// windows run `Win_UpdateCursorUpDown` (`ps4.asm:87529`, `:87574`,
-    /// `:87920`), whose every step writes `$F2`; the slot list's
-    /// `FieldObj_SaveSlotCursor` writes it only when the cursor moves
-    /// (`:91880-91912`).
+    /// `:87920`), whose every step writes `$F2`. The slot list's
+    /// `FieldObj_SaveSlotCursor` steps on Left/Right, stops at either end and
+    /// writes `$F2` only when it moves (`:91880-91912`); this port's slot list
+    /// steps on Up/Down and wraps, so its every step moves and sounds, and a
+    /// Left/Right press there neither moves nor sounds.
     fn move_menu(&mut self, direction: Direction) {
         let before = self.cursor;
         self.step_menu(direction);

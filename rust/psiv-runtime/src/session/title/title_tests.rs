@@ -251,7 +251,7 @@ fn the_title_windows_sound_their_steps_and_picks() {
     assert_eq!(
         title.take_sound(),
         None,
-        "a press that does not move the row"
+        "a press the port's slot list does not read"
     );
     title.frame(Pad::NEUTRAL);
     title.frame(Pad::new(Button::Down));
