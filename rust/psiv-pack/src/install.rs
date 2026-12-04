@@ -24,7 +24,8 @@ use std::hash::{BuildHasher as _, Hasher as _};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::PackError;
 
@@ -212,8 +213,27 @@ fn stamp_of(time: SystemTime) -> String {
     )
 }
 
+/// The last microsecond [`stamp`] gave in this process.
+static LAST_STAMP: AtomicU64 = AtomicU64::new(0);
+
+/// Now as [`stamp_of`] writes it, strictly later than every earlier stamp
+/// this process took: two in one microsecond would name one directory twice
+/// (a replaced directory's kept name and the new version's, or two installs').
 fn stamp() -> String {
-    stamp_of(SystemTime::now())
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_micros();
+    let now = u64::try_from(now).unwrap_or(u64::MAX);
+    let mut last = LAST_STAMP.load(Ordering::Relaxed);
+    let micros = loop {
+        let next = now.max(last.saturating_add(1));
+        match LAST_STAMP.compare_exchange_weak(last, next, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => break next,
+            Err(seen) => last = seen,
+        }
+    };
+    stamp_of(UNIX_EPOCH + Duration::from_micros(micros))
 }
 
 /// Eight hex digits, unique enough to keep two builds in one process apart.
@@ -228,8 +248,12 @@ fn token() -> String {
     format!("{}-{:08x}", std::process::id(), hasher.finish() as u32)
 }
 
-/// True while process `pid` exists, whoever owns it.
+/// True while process `pid` exists, whoever owns it. No process is 0: on
+/// unix `kill(0, 0)` would ask about the caller's process group instead.
 pub fn alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
     if pid == std::process::id() {
         return true;
     }
@@ -373,7 +397,8 @@ fn prune_with(
     Ok(removed)
 }
 
-/// Removes the staging directory unless the build reached its version.
+/// Removes the directory it holds unless disarmed: the staging directory
+/// until it becomes the version, then the version until `output` names it.
 struct Staging<'a>(Option<&'a Path>);
 
 impl Drop for Staging<'_> {
@@ -440,8 +465,12 @@ fn install_with<T>(
     let version = parent.join(format!(".{name}.v{}-{pid}", stamp()));
     // Registered before the version exists, so no prune sees it unprotected.
     let pending = Pending::register(&version);
+    // Declared after `pending`, so on a failure or a panic before the
+    // commit the finished version is removed while still pending.
+    let mut uncommitted = Staging(None);
     std::fs::rename(&staging, &version).map_err(|e| io_error("rename", &staging, e))?;
     guard.0 = None;
+    uncommitted.0 = Some(&version);
     before_commit();
     let link = parent.join(format!(".{name}.link-{token}"));
     // The commit point is inside each: an error is returned only before it.
@@ -456,6 +485,7 @@ fn install_with<T>(
         replace_directory(&output, &version, &link)?
     };
     // Committed: `output` names the version, which protects it from here.
+    uncommitted.0 = None;
     drop(pending);
     if let Err(error) = prune(&output, if LINKS { KEEP_VERSIONS } else { 0 }) {
         warnings.push(format!(

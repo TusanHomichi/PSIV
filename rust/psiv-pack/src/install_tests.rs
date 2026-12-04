@@ -49,6 +49,49 @@ fn stamp_is_utc_with_microseconds() {
 }
 
 #[test]
+fn stamps_in_one_process_strictly_increase() {
+    // Two installs in one microsecond must not share a version name, nor
+    // may a replaced directory's name equal the new version's.
+    let stamps: Vec<String> = (0..10_000).map(|_| stamp()).collect();
+    for pair in stamps.windows(2) {
+        assert!(pair[0] < pair[1], "{} then {}", pair[0], pair[1]);
+        let name = format!(".p.v{}-1", pair[1]);
+        assert_eq!(classify("p", &name), Some((Kind::Version, 1)), "{name}");
+    }
+}
+
+#[test]
+fn pid_zero_is_never_alive() {
+    // kill(0, 0) asks about the caller's process group, which always
+    // exists: a name carrying pid 0 must read as abandoned, not live.
+    assert!(!alive(0));
+}
+
+#[test]
+fn a_failure_before_the_commit_removes_the_finished_version() {
+    let root = scratch("precommit");
+    let output = root.join("pack");
+    install_atomically(&output, |dir| write_marker(dir, "old")).unwrap();
+    let before = names(&root);
+    let panicked = std::panic::catch_unwind(|| {
+        install_with(
+            &output,
+            |dir| write_marker(dir, "new"),
+            || panic!("failed between the version and the commit"),
+        )
+    });
+    assert!(panicked.is_err());
+    assert_eq!(names(&root), before, "no full pack is left beside it");
+    assert_eq!(
+        std::fs::read_to_string(output.join("marker")).unwrap(),
+        "old"
+    );
+    let here = dir_id(&root);
+    assert!(PENDING.lock().unwrap().iter().all(|key| key.parent != here));
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn installs_and_keeps_three_versions() {
     let root = scratch("install");
     let output = root.join("pack");
