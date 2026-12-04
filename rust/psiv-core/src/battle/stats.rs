@@ -18,8 +18,10 @@
 //! than tidying it up, so a bug that reads the wrong copy shows up in a test
 //! instead of in a damage number.
 
+use std::borrow::Borrow;
+
 use super::records::{
-    Bonuses, CharacterRecord, ELEMENT_SLOTS, EQUIPMENT_SLOTS, EnemyRecord, ItemKind, ItemRecord,
+    CharacterRecord, ELEMENT_SLOTS, EQUIPMENT_SLOTS, EnemyRecord, ItemKind, ItemRecord,
     SKILL_SLOTS, TECHNIQUE_SLOTS,
 };
 
@@ -327,6 +329,15 @@ impl Stats {
         record: &CharacterRecord,
         item: impl Fn(u8) -> Option<ItemRecord>,
     ) -> Stats {
+        Self::from_character_with(record, item)
+    }
+
+    /// [`Stats::from_character`] over a lookup that may lend its records
+    /// instead of cloning them.
+    pub(crate) fn from_character_with<R: Borrow<ItemRecord>>(
+        record: &CharacterRecord,
+        item: impl Fn(u8) -> Option<R>,
+    ) -> Stats {
         let mut stats = Stats {
             name_bytes: encode_character_name(&record.name),
             profession: record.profession,
@@ -356,8 +367,8 @@ impl Stats {
             enemy_id: 0,
             gain_exp_flag: false,
         };
-        stats.update_mod_stats(&item);
-        stats.update_char_elems(&item);
+        stats.update_mod_stats_with(&item);
+        stats.update_char_elems_with(&item);
         stats
     }
 
@@ -406,6 +417,14 @@ impl Stats {
     /// The fallback pass keys on the high byte still being zero, which is why a
     /// granted `1` survives it and an untouched slot does not.
     pub fn update_char_elems(&mut self, item: &impl Fn(u8) -> Option<ItemRecord>) {
+        self.update_char_elems_with(item);
+    }
+
+    /// [`Stats::update_char_elems`] over a lookup that may lend its records.
+    pub(crate) fn update_char_elems_with<R: Borrow<ItemRecord>>(
+        &mut self,
+        item: &impl Fn(u8) -> Option<R>,
+    ) {
         self.element_props = [0; ELEMENT_SLOTS];
         self.weapon_elements = [0; 2];
 
@@ -415,6 +434,7 @@ impl Stats {
                 continue;
             }
             let Some(record) = item(*id) else { continue };
+            let record = record.borrow();
             // A hand holding anything but a shield sets that hand's attack
             // element; every other case grants a resistance.
             if slot < 2 && record.kind != ItemKind::Shield {
@@ -458,34 +478,56 @@ impl Stats {
     /// This also refreshes the `battle` copies, matching `FillBattleStats`
     /// (`ps4.asm:11272`), which is what a fighter enters a battle holding.
     pub fn update_mod_stats(&mut self, item: &impl Fn(u8) -> Option<ItemRecord>) {
-        let equipped: Vec<Bonuses> = self
-            .equipment
-            .iter()
-            .filter(|id| **id != 0)
-            .filter_map(|id| item(*id))
-            .map(|record| record.bonuses)
-            .collect();
+        self.update_mod_stats_with(item);
+    }
 
-        let sum_byte = |base: u8, pick: fn(&Bonuses) -> i8| {
-            equipped
-                .iter()
-                .fold(base, |acc, b| acc.wrapping_add(pick(b) as u8))
-        };
-        let sum_word = |base: u8, a: fn(&Bonuses) -> i8, b: fn(&Bonuses) -> i8| {
-            equipped.iter().fold(i32::from(base), |acc, bonus| {
-                acc + i32::from(a(bonus)) + i32::from(b(bonus))
-            }) as u16
-        };
+    /// [`Stats::update_mod_stats`] over a lookup that may lend its records.
+    ///
+    /// One walk over the slots stands in for retail's seven: a byte add wraps
+    /// the same in any order, and the word sums cannot leave `i32`.
+    pub(crate) fn update_mod_stats_with<R: Borrow<ItemRecord>>(
+        &mut self,
+        item: &impl Fn(u8) -> Option<R>,
+    ) {
+        let mut small = [
+            self.strength.base,
+            self.mental.base,
+            self.agility.base,
+            self.dexterity.base,
+        ];
+        let mut words = [
+            i32::from(self.strength.base),
+            i32::from(self.agility.base),
+            i32::from(self.mental.base),
+        ];
+        for id in self.equipment.into_iter().filter(|id| *id != 0) {
+            let Some(record) = item(id) else { continue };
+            let b = record.borrow().bonuses;
+            for (acc, bonus) in small
+                .iter_mut()
+                .zip([b.strength, b.mental, b.agility, b.dexterity])
+            {
+                *acc = acc.wrapping_add(bonus as u8);
+            }
+            let pairs = [
+                (b.strength, b.attack),
+                (b.agility, b.defence),
+                (b.mental, b.mental_defence),
+            ];
+            for (acc, (stat, extra)) in words.iter_mut().zip(pairs) {
+                *acc += i32::from(stat) + i32::from(extra);
+            }
+        }
 
-        self.strength.modified = sum_byte(self.strength.base, |b| b.strength);
-        self.mental.modified = sum_byte(self.mental.base, |b| b.mental);
-        self.agility.modified = sum_byte(self.agility.base, |b| b.agility);
-        self.dexterity.modified = sum_byte(self.dexterity.base, |b| b.dexterity);
-
-        self.attack.derived = sum_word(self.strength.base, |b| b.strength, |b| b.attack);
-        self.defence.derived = sum_word(self.agility.base, |b| b.agility, |b| b.defence);
-        self.mental_defence.derived =
-            sum_word(self.mental.base, |b| b.mental, |b| b.mental_defence);
+        let [strength, mental, agility, dexterity] = small;
+        self.strength.modified = strength;
+        self.mental.modified = mental;
+        self.agility.modified = agility;
+        self.dexterity.modified = dexterity;
+        let [attack, defence, mental_defence] = words;
+        self.attack.derived = attack as u16;
+        self.defence.derived = defence as u16;
+        self.mental_defence.derived = mental_defence as u16;
 
         self.refresh_battle_stats();
     }
@@ -540,7 +582,7 @@ impl Stats {
     /// `move.b $31(a3), physical_prop(a3)`.
     ///
     /// Only the physical slot. The other thirteen are restored by
-    /// `AbilityEffect_RestoreStats`, which is Tier 2.
+    /// `AbilityEffect_RestoreStats`, which the enemy-skill dispatcher runs.
     ///
     /// # A ratified bug fix
     ///
@@ -590,7 +632,7 @@ fn encode_character_name(name: &str) -> [u8; 6] {
 mod tests {
     use super::*;
     use crate::battle::fixtures;
-    use crate::battle::records::{BattleData, ItemKind};
+    use crate::battle::records::{BattleData, Bonuses, ItemKind};
 
     /// The fixture item table, in the shape `update_mod_stats` wants.
     fn lookup(id: u8) -> Option<ItemRecord> {

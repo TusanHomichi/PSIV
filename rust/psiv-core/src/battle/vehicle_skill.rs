@@ -1,4 +1,4 @@
-//! Retail vehicle-skill records and their Tier-2 battle dispatcher.
+//! Retail vehicle-skill records and their battle dispatcher.
 //!
 //! The records are `VehicleSkillData` at `ps4.asm:321275`. A damage record's
 //! hit flags come from `loc_B6A2`'s no-roll arm (`loc_B75A`), then

@@ -412,8 +412,8 @@ pub(super) fn resolve_aimed_attack(
                 }
             }
         }
-        // Tier 1 enemies only ever throw a plain single-target attack; the
-        // multi-target abilities arrive with the ability dispatch in Tier 2.
+        // An enemy's plain swing is single-target. Its abilities dispatch in
+        // `Battle::roll_enemy_ability` and never reach this pass.
         Side::Enemy => Reach::Single,
     };
 

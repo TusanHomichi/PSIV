@@ -68,6 +68,9 @@ pub(super) struct MatchedCombo<'a> {
     pub steps: Vec<ComboStep>,
 }
 
+/// The most consecutive turns `loc_27DE7C` inspects.
+const MAX_STEPS: usize = 4;
+
 /// `loc_27DE7C` (`ps4.asm:315760`): inspects up to four consecutive ready party
 /// turns at the front of `queue_tail` and returns the first matching retail combo.
 pub(super) fn detect_combo<'a>(
@@ -79,8 +82,11 @@ pub(super) fn detect_combo<'a>(
     if data.combos_empty() || queue_tail.len() < 2 {
         return Ok(None);
     }
-    let mut steps = Vec::with_capacity(4);
-    for entry in queue_tail.iter().take(4) {
+    // At most four steps, so they and their codes live on the stack; only a
+    // match copies its steps out.
+    let mut steps: [Option<ComboStep>; MAX_STEPS] = [None; MAX_STEPS];
+    let mut len = 0;
+    for entry in queue_tail.iter().take(MAX_STEPS) {
         let actor = entry.fighter;
         if actor.side() != Side::Party {
             break;
@@ -124,12 +130,13 @@ pub(super) fn detect_combo<'a>(
                 if fighter.stats.curr_tp < u16::from(tech.cost) {
                     break;
                 }
-                steps.push(ComboStep {
+                steps[len] = Some(ComboStep {
                     fighter: actor,
                     ability: ComboAbility::Technique(technique),
                     target,
                     code: technique,
                 });
+                len += 1;
             }
             Command::Skill { skill, target } => {
                 // `loc_27DF1E`: must know skill, have uses > 0, and hold a weapon if required.
@@ -145,31 +152,32 @@ pub(super) fn detect_combo<'a>(
                 if skill_rec.requires_weapon && weapon_reach(&fighter.stats, data)?.is_none() {
                     break;
                 }
-                steps.push(ComboStep {
+                steps[len] = Some(ComboStep {
                     fighter: actor,
                     ability: ComboAbility::Skill(skill),
                     target,
                     code: 0x80 | skill,
                 });
+                len += 1;
             }
             _ => break,
         }
     }
 
-    if steps.len() < 2 {
+    if len < 2 {
         return Ok(None);
     }
+    let codes: [u8; MAX_STEPS] = std::array::from_fn(|i| steps[i].map_or(0, |step| step.code));
 
     for combo in data.combos() {
         let count = usize::from(combo.participants);
-        if count < 2 || steps.len() < count {
+        if count < 2 || len < count {
             continue;
         }
-        let codes: Vec<u8> = steps[..count].iter().map(|s| s.code).collect();
-        if matches_combo(combo, &codes) {
+        if matches_combo(combo, &codes[..count]) {
             return Ok(Some(MatchedCombo {
                 combo,
-                steps: steps[..count].to_vec(),
+                steps: steps[..count].iter().flatten().copied().collect(),
             }));
         }
     }

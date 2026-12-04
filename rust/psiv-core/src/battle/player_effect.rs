@@ -24,6 +24,17 @@ pub(super) fn lands(stats: &Stats, effect: &Effect, rolls: &mut impl Rolls) -> b
     {
         return false;
     }
+    chance_lands(stats, effect, rolls)
+}
+
+/// The chance draw every ability effect shares (`Effect_DoTechnique`,
+/// `Effect_DoSkill`, `Effect_DoEnemySkill`, `ps4.asm:9546-9610`): no roll and
+/// a landing when the record names no resistance stat (`loc_6564`), otherwise
+/// [`calculate_chances`] with the target's selected stat and element factor.
+///
+/// The resistance selector is read unmasked; `Effect_SetupSkillParams` masks
+/// only the power selector (`ps4.asm:9604-9606`).
+pub(super) fn chance_lands(stats: &Stats, effect: &Effect, rolls: &mut impl Rolls) -> bool {
     effect.resistance == 0
         || calculate_chances(
             effect.power as i16,
@@ -123,4 +134,68 @@ pub(super) fn support(
         value,
     });
     Some(())
+}
+
+/// What a recovery effect can change on its recipient: HP, the status byte,
+/// and the agility and dexterity a cure resets. Five bytes, copied before the
+/// effect so the events can report the difference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct RecoverySnapshot {
+    curr_hp: u16,
+    status: u8,
+    agility: u8,
+    dexterity: u8,
+}
+
+impl RecoverySnapshot {
+    pub(super) const fn of(stats: &Stats) -> RecoverySnapshot {
+        RecoverySnapshot {
+            curr_hp: stats.curr_hp,
+            status: stats.status,
+            agility: stats.agility.battle,
+            dexterity: stats.dexterity.battle,
+        }
+    }
+
+    /// Reports what the effect changed since the snapshot, in event order: a
+    /// revival or a heal, the ailments removed, and — for a cure, which resets
+    /// them — restored agility and dexterity. Returns whether anything changed.
+    pub(super) fn report(
+        self,
+        stats: &Stats,
+        (actor, target): (FighterId, FighterId),
+        cure: bool,
+        events: &mut Vec<BattleEvent>,
+    ) -> bool {
+        let before = self;
+        if before.status & status::OUT != 0 && !stats.is_out() {
+            events.push(BattleEvent::Revived {
+                actor,
+                target,
+                remaining_hp: stats.curr_hp,
+            });
+        } else if stats.curr_hp > before.curr_hp {
+            events.push(BattleEvent::Healed {
+                actor,
+                target,
+                amount: stats.curr_hp.wrapping_sub(before.curr_hp),
+                remaining_hp: stats.curr_hp,
+            });
+        }
+        let removed = before.status & !stats.status;
+        if removed != 0 {
+            events.push(BattleEvent::StatusRestored {
+                actor,
+                target,
+                removed,
+            });
+        }
+        if cure
+            && (before.agility != stats.agility.battle
+                || before.dexterity != stats.dexterity.battle)
+        {
+            events.push(BattleEvent::StatsRestored { actor, target });
+        }
+        RecoverySnapshot::of(stats) != before
+    }
 }

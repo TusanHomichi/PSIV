@@ -2,7 +2,7 @@
 //! recipients; animation completion calls the shared healing routine.
 
 use super::*;
-use crate::battle::calc_healing;
+use crate::battle::{add_healing, calc_healing};
 
 pub(super) fn resolve(
     roster: &mut Roster,
@@ -20,7 +20,7 @@ pub(super) fn resolve(
     let amount = calc_healing(power, u16::from(skill.power), rolls);
     if skill.id == 46 {
         let before = stats.curr_tp;
-        stats.curr_tp = stats.curr_tp.wrapping_add(amount).min(stats.max_tp);
+        stats.curr_tp = add_healing(stats.curr_tp, amount, stats.max_tp);
         events.push(BattleEvent::TpRestored {
             actor,
             target,
@@ -31,7 +31,7 @@ pub(super) fn resolve(
     }
     let before = stats.curr_hp;
     let was_out = stats.is_out();
-    stats.curr_hp = stats.curr_hp.wrapping_add(amount).min(stats.max_hp);
+    stats.curr_hp = add_healing(stats.curr_hp, amount, stats.max_hp);
     // MEDIC PW includes downed humans, then its child clears status with
     // ANDI.B #$90 (ps4.asm:78736-78761). It does not restore AGI or DEX.
     if skill.id == 45 {

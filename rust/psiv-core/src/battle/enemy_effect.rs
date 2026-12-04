@@ -47,13 +47,14 @@
 //! `docs/battle/ENEMY_EFFECT_ABILITIES.md` section 10.
 
 use super::fighters::ENEMY_SLOTS;
+use super::player_effect::{Effect, chance_lands};
 use super::rng::REROLL_BOUND;
 use super::stats::status;
 use super::targeting::target_range;
 use super::technique::{TechniqueStat, stat};
 use super::{
     BattleData, BattleEvent, EnemySkill, Fighter, FighterId, Rolls, Roster, STAT_INDEX_MASK, Side,
-    Stats, Verdict, calculate_chances,
+    Stats,
 };
 
 #[cfg(test)]
@@ -453,22 +454,16 @@ fn visited(range: u8, actor: FighterId, intended: Option<FighterId>) -> Vec<Figh
 /// roll, or none when the record names no resistance stat. Returns whether the
 /// effect landed — `tst.w d0 / bmi` in every handler that tests it.
 fn landed(skill: &EnemySkill, power: u16, stats: &Stats, rolls: &mut impl Rolls) -> bool {
-    if skill.resistance == 0 {
-        // `loc_6564`: the effect word is written without a roll, and `d0` still
-        // holds the non-negative `ability << 3`.
-        return true;
-    }
-    calculate_chances(
-        power as i16,
-        // `Effect_SetupSkillParams` masks the power selector but not this
-        // one (`move.b $4(a0,d0.w), d2 / add.w d2, d2`, `ps4.asm:9604-9606`),
-        // as `enemy_damage` reads it.
-        stat(stats, skill.resistance) as i16,
-        i16::from(stats.element_factor(skill.element).unwrap_or(0)),
-        i16::from(skill.power),
-        i16::from(skill.effect),
-        rolls,
-    ) != Verdict::Miss
+    // With no resistance stat (`loc_6564`) the effect word is written without a
+    // roll, and `d0` still holds the non-negative `ability << 3`.
+    let effect = Effect {
+        effect: skill.effect,
+        power,
+        threshold: skill.power,
+        resistance: skill.resistance,
+        element: skill.element,
+    };
+    chance_lands(stats, &effect, rolls)
 }
 
 /// One handler on one visited fighter.

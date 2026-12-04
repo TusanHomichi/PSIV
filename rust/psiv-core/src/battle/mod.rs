@@ -1,8 +1,8 @@
-//! The battle engine — Tiers 0 and 1 of `docs/battle/BATTLE_RULES.md` §15.
+//! The battle engine (`docs/battle/BATTLE_RULES.md`).
 //!
-//! Integer-only and I/O-free like the rest of the crate. Tier 0 is the math
-//! kernel: damage, healing, the chance roll, the two selection tables. Tier 1
-//! is a battle you can win — formation to rewards, with Attack, Defend and Run.
+//! Integer-only and I/O-free like the rest of the crate. The math kernel —
+//! damage, healing, the chance roll, the two selection tables — sits under a
+//! battle that runs from formation to rewards.
 //!
 //! # Rolls
 //!
@@ -46,24 +46,16 @@
 //! | [`split_rewards`] | `ps4.asm:4705` | §10 |
 //! | [`level_up`] | `ps4.asm:5993` | §10 |
 //!
-//! # What this tier does not do
+//! # Explicit boundaries
 //!
-//! Unimplemented technique effects, ordinary skills, items, combos, macros, most status effects,
-//! drops and boss formations are Tier 2 and later. The proven retail vehicle
-//! skill records and their damage/death dispatcher are included below; unknown
-//! future effect ids still stop at an explicit boundary. Enemy AI
-//! rolls its ability but implements only the plain attack; anything else raises
-//! [`BattleEvent::UnsupportedAbility`] and falls back rather than inventing a
-//! number. Vehicle selection and saved-use consumption are exposed on the
-//! battle surface, and an unproven vehicle effect raises
-//! [`BattleEvent::VehicleSkillEffectUnavailable`] rather than faking a physical
-//! attack. The broader 44-entry ability-effect dispatch is absent, as is the
-//! weapon-element fallback for physical skills; [`ability_element_factor`]
-//! exists for that future dispatcher.
-//!
-//! Player damage, healing and stat-support techniques now execute through
-//! [`Technique`], including TP payment and target validation. The Godot shell
-//! selects individual commands; unsupported technique effects are rejected.
+//! Party techniques, skills, items, combos and macros, the traced enemy
+//! abilities, and the proven vehicle attack and skill records all resolve
+//! here. What the port has not traced stops at a marker instead of inventing a
+//! number: an untraced enemy AI arm or ability raises
+//! [`BattleEvent::UnsupportedAbility`] and falls back to the swing, an unknown
+//! vehicle effect id raises [`BattleEvent::VehicleSkillEffectUnavailable`], and
+//! an unsupported technique effect is rejected. The weapon-element fallback for
+//! physical skills is absent; [`ability_element_factor`] exists for it.
 
 mod action;
 mod ai;
@@ -122,8 +114,8 @@ pub use ai::{ABILITY_ROLL_MASK, TARGET_RATES, choose_ability, choose_target, tar
 pub use chances::{CHANCE_ROLL_MASK, ESCAPE, PHYSICAL, START_PRIORITY, Verdict, calculate_chances};
 pub use combo::ComboRecord;
 pub use damage::{
-    DAMAGE_DRAWS, DAMAGE_ROLL_MASK, MAX_DAMAGE, MIN_DAMAGE, calc_healing, calculate_damage,
-    clamp_damage,
+    DAMAGE_DRAWS, DAMAGE_ROLL_MASK, MAX_DAMAGE, MIN_DAMAGE, add_healing, calc_healing,
+    calculate_damage, clamp_damage,
 };
 pub use enemy_ai::{CONDITION_SLOTS, CONDITIONS, EnemyAiCondition};
 pub use engine::{Battle, Command, PartyMember, PreparedBattle, RoundOrders};

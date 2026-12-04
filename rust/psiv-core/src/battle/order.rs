@@ -31,8 +31,8 @@ pub enum Priority {
 ///
 /// Highest living party agility against the formation's byte 0, scale 2,
 /// ambush at or below `$C`, preemptive above `$74`. A boss battle
-/// (`Event_Battle_Index >= 0`) forces [`Priority::Normal`]; Tier 1 has no boss
-/// battles, so `boss` is threaded through rather than assumed.
+/// (`Event_Battle_Index >= 0`) forces [`Priority::Normal`]; the caller says
+/// which through `boss`.
 ///
 /// Draws exactly one roll.
 pub fn roll_priority(

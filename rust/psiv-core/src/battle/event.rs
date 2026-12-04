@@ -459,7 +459,8 @@ pub enum BattleEvent {
         /// stored value go negative; this reports what a player would see.
         remaining_hp: u16,
     },
-    /// An enemy's ability roll landed on something Tier 1 does not implement.
+    /// An enemy's ability roll landed on an AI arm or ability the port has not
+    /// traced.
     ///
     /// The enemy falls back to a plain physical attack. Emitted so a wrong
     /// number can never pass silently for a right one; 53 of the 153 enemy

@@ -116,6 +116,10 @@ pub fn equipment_candidates(
     item: &impl Fn(u8) -> Option<ItemRecord>,
     usable_by_mask: &impl Fn(u8) -> Option<u16>,
 ) -> Vec<EquipmentCandidate> {
+    // No usable-by mask has a bit for a character past the sixteenth.
+    if u32::from(character_id) >= u16::BITS {
+        return Vec::new();
+    }
     inventory
         .slots()
         .iter()
@@ -129,9 +133,6 @@ pub fn equipment_candidates(
                 return None;
             }
             let mask = usable_by_mask(item_id)?;
-            if u32::from(character_id) >= u16::BITS {
-                return None;
-            }
             if mask & (1u16 << character_id) == 0 {
                 return None;
             }

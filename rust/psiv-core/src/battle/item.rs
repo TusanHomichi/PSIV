@@ -2,12 +2,13 @@
 //! Gameplay uses the item's power bytes, never the user's mental stat.
 
 use super::fighters::{multi_target_bit, reaction};
+use super::player_effect::{Effect, RecoverySnapshot, chance_lands};
 use super::retarget::{self, AimSource};
 use super::technique::{commanded_in_range, in_range, stat};
 use super::{
     BattleData, BattleEvent, FighterId, Rolls, Roster, Side, Stats, TechniqueStat, Verdict,
 };
-use super::{calc_healing, calculate_chances, calculate_damage, clamp_damage, status};
+use super::{add_healing, calc_healing, calculate_damage, clamp_damage, status};
 use crate::Inventory;
 
 #[cfg(test)]
@@ -206,7 +207,7 @@ pub(super) fn resolve_item(
     let mut died = Vec::new();
     for target in targets {
         let fighter = roster.get_mut(target).expect("listed");
-        let before = fighter.stats.clone();
+        let before = RecoverySnapshot::of(&fighter.stats);
         // Ability_ProcessRange: MoonDew requires death, SolDew/RepairKit allow
         // either state, and other effects exclude downed targets.
         let eligible = match item.effect {
@@ -285,7 +286,7 @@ pub(super) fn resolve_item(
             18 => {
                 let amount =
                     calc_healing(u16::from(item.actor_power), u16::from(item.power), rolls);
-                stats.curr_hp = stats.curr_hp.saturating_add(amount).min(stats.max_hp);
+                stats.curr_hp = add_healing(stats.curr_hp, amount, stats.max_hp);
             }
             19..=22 => {
                 // Retail cures also reset AGI/DEX. Preserve this documented
@@ -323,35 +324,13 @@ pub(super) fn resolve_item(
             }
             _ => unreachable!("validated dispatcher"),
         }
-        if before.is_out() && !stats.is_out() {
-            events.push(BattleEvent::Revived {
-                actor,
-                target,
-                remaining_hp: stats.curr_hp,
-            });
-        } else if stats.curr_hp > before.curr_hp {
-            events.push(BattleEvent::Healed {
-                actor,
-                target,
-                amount: stats.curr_hp - before.curr_hp,
-                remaining_hp: stats.curr_hp,
-            });
-        }
-        let removed = before.status & !stats.status;
-        if removed != 0 {
-            events.push(BattleEvent::StatusRestored {
-                actor,
-                target,
-                removed,
-            });
-        }
-        if matches!(item.effect, 19..=22)
-            && (before.agility.battle != stats.agility.battle
-                || before.dexterity.battle != stats.dexterity.battle)
-        {
-            events.push(BattleEvent::StatsRestored { actor, target });
-        }
-        if *stats == before && !matches!(item.effect, 1 | 9 | 10 | 12 | 39) {
+        let changed = before.report(
+            stats,
+            (actor, target),
+            matches!(item.effect, 19..=22),
+            events,
+        );
+        if !changed && !matches!(item.effect, 1 | 9 | 10 | 12 | 39) {
             events.push(BattleEvent::ItemIneffective { actor, target });
         }
     }
@@ -384,13 +363,12 @@ pub(super) fn resolve_item(
 }
 
 fn effect_lands(stats: &Stats, item: &BattleItem, rolls: &mut impl Rolls) -> bool {
-    item.resistance == 0
-        || calculate_chances(
-            i16::from(item.actor_power),
-            stat(stats, item.resistance) as i16,
-            i16::from(stats.element_factor(item.element).unwrap_or(0)),
-            i16::from(item.power),
-            i16::from(item.effect),
-            rolls,
-        ) != Verdict::Miss
+    let effect = Effect {
+        effect: item.effect,
+        power: u16::from(item.actor_power),
+        threshold: item.power,
+        resistance: item.resistance,
+        element: item.element,
+    };
+    chance_lands(stats, &effect, rolls)
 }

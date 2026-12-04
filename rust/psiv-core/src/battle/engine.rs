@@ -86,11 +86,10 @@ impl PartyMember {
                 data.item(id)?;
             }
         }
-        let item = |id: u8| data.item(id).ok().cloned();
         Ok(PartyMember {
             character: record.id,
             name: record.name.clone(),
-            stats: Stats::from_character(record, item),
+            stats: Stats::from_character_with(record, |id| data.item(id).ok()),
         })
     }
 }
@@ -133,11 +132,12 @@ pub enum Command {
     },
     /// Spend one saved vehicle skill use and resolve the turn.
     ///
-    /// The skill effect itself remains a Tier-2 seam. The engine owns the
-    /// cartridge-visible part of the command: it validates the selected slot
-    /// against the mounted member's skill mask, decrements the current use
-    /// count, and emits an explicit effect-boundary marker. It never converts
-    /// a vehicle skill into a physical attack.
+    /// The engine validates the selected slot against the mounted member's
+    /// skill mask, decrements the current use count, then hands the record to
+    /// [`resolve_vehicle_skill`](crate::battle::resolve_vehicle_skill). An
+    /// effect id outside the proven table stops at
+    /// [`BattleEvent::VehicleSkillEffectUnavailable`]; a vehicle skill is never
+    /// converted into a physical attack.
     VehicleSkill(u8),
 }
 
@@ -517,9 +517,10 @@ impl Battle {
         // `loc_56A8`: four `Enemy_TargetCharacter` calls, one per enemy slot,
         // occupied or not — four rolls regardless of how many enemies live.
         let living = targetable_party(&self.roster);
-        let enemy_targets: Vec<Option<FighterId>> = (0..ENEMY_SLOTS)
-            .map(|_| choose_target(&living, rolls))
-            .collect();
+        let mut enemy_targets: [Option<FighterId>; ENEMY_SLOTS] = [None; ENEMY_SLOTS];
+        for target in &mut enemy_targets {
+            *target = choose_target(&living, rolls);
+        }
 
         events.push(BattleEvent::RoundBegan {
             round: self.round,

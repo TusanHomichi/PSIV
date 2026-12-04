@@ -6,11 +6,11 @@
 //! Unsupported effects fail before payment; they never become an attack.
 
 use super::fighters::{multi_target_bit, reaction};
-use super::player_effect::{self, Effect};
+use super::player_effect::{self, Effect, RecoverySnapshot};
 use super::retarget::{self, AimSource};
 use super::targeting::target_range;
 use super::{BattleData, BattleEvent, FighterId, Roster, Side, Stats, Verdict};
-use super::{Rolls, calc_healing, calculate_damage, clamp_damage, status};
+use super::{Rolls, add_healing, calc_healing, calculate_damage, clamp_damage, status};
 
 #[cfg(test)]
 #[path = "technique_tests.rs"]
@@ -266,14 +266,12 @@ pub(super) fn resolve_technique(
             }
             18 => {
                 let before = stats.curr_hp;
-                stats.curr_hp = stats
-                    .curr_hp
-                    .saturating_add(calc_healing(power, u16::from(tech.power), rolls))
-                    .min(stats.max_hp);
+                let amount = calc_healing(power, u16::from(tech.power), rolls);
+                stats.curr_hp = add_healing(stats.curr_hp, amount, stats.max_hp);
                 events.push(BattleEvent::Healed {
                     actor,
                     target,
-                    amount: stats.curr_hp - before,
+                    amount: stats.curr_hp.wrapping_sub(before),
                     remaining_hp: stats.curr_hp,
                 });
             }
@@ -344,7 +342,7 @@ fn resolve_recovery(
         events.push(BattleEvent::TechniqueIneffective { actor, target });
         return;
     }
-    let before = stats.clone();
+    let before = RecoverySnapshot::of(stats);
     stats.agility.battle = stats.agility.modified;
     stats.dexterity.battle = stats.dexterity.modified;
     match effect {
@@ -362,34 +360,7 @@ fn resolve_recovery(
         }
         _ => unreachable!("recovery effects only"),
     }
-    if before.is_out() && !stats.is_out() {
-        events.push(BattleEvent::Revived {
-            actor,
-            target,
-            remaining_hp: stats.curr_hp,
-        });
-    } else if stats.curr_hp > before.curr_hp {
-        events.push(BattleEvent::Healed {
-            actor,
-            target,
-            amount: stats.curr_hp - before.curr_hp,
-            remaining_hp: stats.curr_hp,
-        });
-    }
-    let removed = before.status & !stats.status;
-    if removed != 0 {
-        events.push(BattleEvent::StatusRestored {
-            actor,
-            target,
-            removed,
-        });
-    }
-    if before.agility.battle != stats.agility.battle
-        || before.dexterity.battle != stats.dexterity.battle
-    {
-        events.push(BattleEvent::StatsRestored { actor, target });
-    }
-    if *stats == before {
+    if !before.report(stats, (actor, target), true, events) {
         events.push(BattleEvent::TechniqueIneffective { actor, target });
     }
 }
