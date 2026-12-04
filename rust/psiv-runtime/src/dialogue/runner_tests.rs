@@ -498,3 +498,104 @@ mod portraits;
 mod text3;
 
 mod actions;
+
+#[test]
+fn an_action_without_its_payload_logs_the_retail_action_kind() {
+    let mut runner = DialogueRunner::new();
+    let mut game = GameState::new();
+    let load_panel = Segment::Control(Ctrl::Action {
+        code: 0xF2,
+        operands: vec![0],
+        action: ActionKind::LoadPanel,
+        action_id: 0,
+        sound: None,
+        panel: None,
+        flag: None,
+    });
+    assert!(runner.open_resolved(&entry(vec![load_panel, text("hi")]), &game));
+    let mut signals = runner.drain_signals();
+    for _ in 0..8 {
+        signals.extend(frame(&mut runner, &mut game, Pad::NEUTRAL));
+    }
+    let logs: Vec<&str> = signals
+        .iter()
+        .filter_map(|signal| match signal {
+            DialogueSignal::Log(line) => Some(line.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        logs.iter().any(|line| line.contains("LoadPanel")),
+        "the log names the action: {logs:?}"
+    );
+}
+
+#[test]
+fn a_resolved_entry_does_not_inherit_a_scenes_panel_layout() {
+    let mut runner = DialogueRunner::new();
+    let game = GameState::new();
+    runner.cutscene_portrait = true;
+    assert!(runner.open_resolved(&entry(vec![text("hi")]), &game));
+    assert!(!runner.cutscene_portrait, "the last scene's panel layout");
+}
+
+#[test]
+fn closing_the_window_drops_its_lag_frames() {
+    let mut runner = DialogueRunner::new();
+    let game = GameState::new();
+    assert!(runner.open_resolved(&entry(vec![text("hi")]), &game));
+    runner.lag = 2;
+    runner.close_window();
+    assert!(
+        !runner.lag_frame(),
+        "a closed window's lag would eat a press"
+    );
+}
+
+#[test]
+fn a_resumed_scene_text_starts_without_a_portrait_slot() {
+    use super::text_flow::{Opening, TextFlow};
+    let game = GameState::new();
+    let slotted = Segment::Control(Ctrl::Portrait {
+        code: 0xF4,
+        operands: vec![5, 1],
+        id: 5,
+        position: Some(1),
+    });
+    let close = Segment::Control(Ctrl::Close {
+        code: 0xF7,
+        operands: Vec::new(),
+    });
+    let opened = TextFlow::open_at(&entry(vec![slotted, text("a"), close, text("b")]), &game);
+    let Opening::Window(flow) = opened else {
+        panic!("a window");
+    };
+    assert_eq!(flow.portrait_slot(), Some(1));
+    let Opening::Window(flow) = flow.resume_scene(&game) else {
+        panic!("the resumed window");
+    };
+    assert_eq!(flow.portrait_slot(), None, "the destroy took the portrait");
+}
+
+#[test]
+fn a_field_status_notice_dismisses_on_camp() {
+    // `DisplayDeadCharacterMessage` waits for `ButtonCancel|ButtonSpeak|
+    // ButtonCamp` (`ps4.asm:117104-117105`).
+    let Some(mut runner) = packed_runner() else {
+        return;
+    };
+    let mut game = GameState::new();
+    let lines = vec!["Chaz is on the verge".to_owned(), "of Death.".to_owned()];
+    assert!(runner.open_status(&lines, &game));
+    for _ in 0..64 {
+        if runner.view().expect("a window").dismissable {
+            break;
+        }
+        runner.input(&mut game, Pad::NEUTRAL, true);
+        runner.window(&mut game);
+        runner.drain_signals();
+    }
+    runner.input(&mut game, Pad::new(Button::Camp), true);
+    runner.window(&mut game);
+    assert!(!runner.is_open(), "Camp dismisses a field-status notice");
+}

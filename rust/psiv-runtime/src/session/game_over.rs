@@ -30,7 +30,7 @@ pub struct GameOverFrame {
     pub title_restored: bool,
 }
 
-use super::title::{TitleFrame, TitleMode};
+use super::title::TitleFrame;
 use super::{Frame, FrameMode, Mode, Session};
 
 /// The fade's own state.
@@ -77,25 +77,7 @@ impl Session {
                 ..Frame::default()
             };
         }
-        let slots = self.save_slots();
-        let game_cleared = self.game_cleared();
-        let sound_test_tracks = self
-            .runtime
-            .data()
-            .sound_test()
-            .map_or(0, |st| st.tracks.len());
-        let autostart = self.title_autostart;
-        self.mode = Mode::Title(Box::new(TitleMode::new(
-            slots,
-            game_cleared,
-            sound_test_tracks,
-            autostart,
-        )));
-        self.accept_blocked = true;
-        let view = match &self.mode {
-            Mode::Title(mode) => mode.view(),
-            _ => unreachable!("the title was just installed"),
-        };
+        let view = self.enter_title();
         Frame {
             mode: FrameMode::GameOver,
             game_over: Some(fade),

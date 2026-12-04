@@ -44,6 +44,7 @@ use psiv_core::Input;
 use crate::pad::{Button, Pad};
 use crate::{InnOpening, Runtime, ShopBuyResult, ShopSellResult};
 
+use super::cursor::wrap_index;
 use super::menu_scene::MenuScene;
 use super::{Frame, FrameMode, Session};
 
@@ -217,7 +218,9 @@ impl ShopView {
         view
     }
 
-    /// Re-reads the purse, the party's items and the inn's bill.
+    /// Re-reads the purse, the party's items and the inn's bill: on open and
+    /// after a purchase, sale or night's stay, the only frames that change
+    /// them while the field is suspended under the window.
     fn refresh(&mut self, runtime: &Runtime) {
         let game = runtime.game();
         self.money = game.money();
@@ -253,7 +256,6 @@ impl ShopView {
             if self.cancel(runtime) {
                 return ShopOutcome::Closed;
             }
-            self.refresh(runtime);
             return ShopOutcome::Open;
         }
         if self.accept_blocked {
@@ -261,12 +263,11 @@ impl ShopView {
             if !pad.held(Button::Speak) {
                 self.accept_blocked = false;
             }
-            self.refresh(runtime);
             return ShopOutcome::Open;
         }
         let up = pressed.held(Button::Up);
         let down = pressed.held(Button::Down);
-        let accept = pressed.held(Button::Speak) || pressed.held(Button::Camp);
+        let accept = pressed.any_held(&[Button::Speak, Button::Camp]);
         match self.page {
             ShopPage::Greeting => {
                 if accept {
@@ -281,9 +282,9 @@ impl ShopView {
             }
             ShopPage::Root => {
                 if up {
-                    self.root_selection = wrap(self.root_selection, 2, false);
+                    self.root_selection = wrap_index(self.root_selection, 2, false);
                 } else if down {
-                    self.root_selection = wrap(self.root_selection, 2, true);
+                    self.root_selection = wrap_index(self.root_selection, 2, true);
                 } else if accept {
                     if self.root_selection == 0 {
                         self.page = ShopPage::BuyList;
@@ -299,9 +300,9 @@ impl ShopView {
             ShopPage::BuyList => {
                 let count = self.stock.len();
                 if up {
-                    self.item_selection = wrap(self.item_selection, count, false);
+                    self.item_selection = wrap_index(self.item_selection, count, false);
                 } else if down {
-                    self.item_selection = wrap(self.item_selection, count, true);
+                    self.item_selection = wrap_index(self.item_selection, count, true);
                 } else if accept && count > 0 {
                     self.confirm_selection = 0;
                     self.page = ShopPage::BuyConfirm;
@@ -313,6 +314,7 @@ impl ShopView {
                 } else if accept {
                     if self.confirm_selection == 0 {
                         self.confirm_buy(runtime);
+                        self.refresh(runtime);
                     } else {
                         self.page = ShopPage::BuyList;
                     }
@@ -321,9 +323,9 @@ impl ShopView {
             ShopPage::SellList => {
                 let count = self.items.len();
                 if up {
-                    self.item_selection = wrap(self.item_selection, count, false);
+                    self.item_selection = wrap_index(self.item_selection, count, false);
                 } else if down {
-                    self.item_selection = wrap(self.item_selection, count, true);
+                    self.item_selection = wrap_index(self.item_selection, count, true);
                 } else if accept && count > 0 {
                     self.confirm_selection = 0;
                     self.page = ShopPage::SellConfirm;
@@ -335,6 +337,7 @@ impl ShopView {
                 } else if accept {
                     if self.confirm_selection == 0 {
                         self.confirm_sell(runtime);
+                        self.refresh(runtime);
                     } else {
                         self.page = ShopPage::SellList;
                     }
@@ -346,6 +349,7 @@ impl ShopView {
                 } else if accept {
                     if self.confirm_selection == 0 {
                         self.confirm_inn(runtime);
+                        self.refresh(runtime);
                     } else {
                         self.farewell(runtime);
                     }
@@ -365,7 +369,6 @@ impl ShopView {
                 }
             }
         }
-        self.refresh(runtime);
         ShopOutcome::Open
     }
 
@@ -516,19 +519,6 @@ fn price_word(runtime: &Runtime, item: u8) -> u32 {
         .unwrap_or(0)
 }
 
-pub(crate) fn wrap(current: usize, count: usize, forward: bool) -> usize {
-    if count == 0 {
-        return 0;
-    }
-    if forward {
-        (current + 1) % count
-    } else if current == 0 {
-        count - 1
-    } else {
-        current - 1
-    }
-}
-
 impl Session {
     /// One frame of the shop or inn window, and the scene a rest handed the
     /// party to.
@@ -568,6 +558,9 @@ impl Session {
         if outcome == ShopOutcome::Closed {
             self.shop = None;
             self.runtime.set_field_suspended(false);
+            // The press that closed the window must not talk to the counter
+            // again on the field's next frame.
+            self.accept_blocked = pad.held(Button::Speak);
             return Frame {
                 mode: FrameMode::Shop,
                 ..Frame::default()

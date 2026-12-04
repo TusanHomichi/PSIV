@@ -58,6 +58,8 @@ mod new_game;
 mod pad;
 mod progression;
 pub use progression::ProgressionRepair;
+#[cfg(test)]
+mod runtime_guard_tests;
 mod runtime_seams;
 mod save;
 mod scene_control;
@@ -152,7 +154,8 @@ use psiv_data::GameData;
 /// either; the two `compile_fail` cases on [`Session`]'s module cover that
 /// half.
 pub struct Runtime {
-    data: GameData,
+    /// The pack, shared: a front-door rebuild and a slot probe reuse it.
+    data: std::sync::Arc<GameData>,
     map: FieldMap,
     party: Party,
     game: GameState,
@@ -303,11 +306,11 @@ struct CameraGlide {
 
 /// Everything encounters need, converted from the pack once.
 struct BattleSet {
-    data: psiv_core::battle::BattleData,
+    /// Shared with the battle menu, which reads it every round.
+    data: std::sync::Arc<psiv_core::battle::BattleData>,
     table: EncounterTable,
     clock: EncounterClock,
-    /// Display names by character id, for battle timelines.
-    names: std::collections::BTreeMap<u8, String>,
+    /// The camp's records, character display names included.
     camp: camp::CampCatalog,
     loot: std::collections::BTreeMap<u8, loot::LootItem>,
     /// Event battle index -> boss formation. Boss records have no normal id.
@@ -319,12 +322,13 @@ struct BattleSet {
 impl Runtime {
     /// Starts on `map_id` at `spawn`, facing `facing`.
     pub(crate) fn new(
-        data: GameData,
+        data: impl Into<std::sync::Arc<GameData>>,
         map_id: u16,
         spawn: Cell,
         facing: Direction,
         step_frames: StepFrames,
     ) -> Result<Runtime, BridgeError> {
+        let data = data.into();
         // Seed persistent state FIRST: map effects are evaluated against the
         // flag state at load, exactly the cartridge's MapDataManager order.
         let mut game = data

@@ -4,7 +4,7 @@ use psiv_core::battle::EquipSlot;
 
 use crate::{CampEquipResult, Runtime};
 
-use super::{CampPage, CampView, wrap};
+use super::{CampPage, CampView, wrap_index};
 
 impl CampView {
     pub(super) fn equipment_frame(
@@ -20,21 +20,20 @@ impl CampView {
                     self.page = CampPage::EquipResult;
                     self.message = "NO PARTY MEMBER".to_owned();
                 } else if up {
-                    self.equipment_character_selection = wrap(
+                    self.equipment_character_selection = wrap_index(
                         self.equipment_character_selection,
                         self.snapshot.party.len(),
                         false,
                     );
                 } else if down {
-                    self.equipment_character_selection = wrap(
+                    self.equipment_character_selection = wrap_index(
                         self.equipment_character_selection,
                         self.snapshot.party.len(),
                         true,
                     );
                 } else if accept {
                     self.equipment_slot_selection = 0;
-                    self.equipment_options =
-                        runtime.camp_equipment(self.equipment_character_selection);
+                    self.equipment_options = self.selected_equipment(runtime);
                     self.page = CampPage::EquipStats;
                 }
             }
@@ -43,9 +42,11 @@ impl CampView {
                     self.page = CampPage::EquipResult;
                     self.message = "NO PARTY MEMBER".to_owned();
                 } else if up {
-                    self.equipment_slot_selection = wrap(self.equipment_slot_selection, 4, false);
+                    self.equipment_slot_selection =
+                        wrap_index(self.equipment_slot_selection, 4, false);
                 } else if down {
-                    self.equipment_slot_selection = wrap(self.equipment_slot_selection, 4, true);
+                    self.equipment_slot_selection =
+                        wrap_index(self.equipment_slot_selection, 4, true);
                 } else if accept {
                     self.confirm_equipment_slot(runtime);
                 }
@@ -55,13 +56,13 @@ impl CampView {
                     self.page = CampPage::EquipResult;
                     self.message = "NO EQUIPMENT".to_owned();
                 } else if up {
-                    self.equipment_item_selection = wrap(
+                    self.equipment_item_selection = wrap_index(
                         self.equipment_item_selection,
                         self.equipment_options.len(),
                         false,
                     );
                 } else if down {
-                    self.equipment_item_selection = wrap(
+                    self.equipment_item_selection = wrap_index(
                         self.equipment_item_selection,
                         self.equipment_options.len(),
                         true,
@@ -104,7 +105,7 @@ impl CampView {
         let result = runtime.unequip_camp_item(character.party_slot, raw_slot);
         self.message = equip_result_message(result);
         self.page = CampPage::EquipResult;
-        self.sync(runtime);
+        self.dirty = true;
     }
 
     fn equip_selected_item(&mut self, runtime: &mut Runtime) {
@@ -136,7 +137,7 @@ impl CampView {
         };
         self.message = equip_result_message(result);
         self.page = CampPage::EquipResult;
-        self.sync(runtime);
+        self.dirty = true;
     }
 }
 

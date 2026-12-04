@@ -154,6 +154,12 @@ impl Pad {
         self.0 != 0
     }
 
+    /// Whether any of `buttons` is down.
+    #[must_use]
+    pub(crate) fn any_held(self, buttons: &[Button]) -> bool {
+        buttons.iter().any(|&button| self.held(button))
+    }
+
     /// `Joypad_Pressed`: the buttons that went down between `previous` and
     /// this pad. A button that was already held is not pressed again — the
     /// edge the cartridge's menus and interactions act on.

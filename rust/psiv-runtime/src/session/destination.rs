@@ -42,6 +42,7 @@ use psiv_data::{COVER_AIR_CASTLE, COVER_KURAN, COVER_RYKROS, ShipPalette};
 use crate::Runtime;
 use crate::pad::{Button, Pad};
 
+use super::cursor::{RedCursorBlink, wrap_index};
 use super::{Frame, FrameMode, Session};
 
 /// `SFXID_MovingCursor` (`ps4.constants.asm:1038`).
@@ -59,9 +60,6 @@ const MASK_RYKROS: u8 = 0x20;
 const MASK_KURAN: u8 = 0x08;
 /// Mask bit 2: the Air Castle (`:133914`).
 const MASK_AIR_CASTLE: u8 = 0x04;
-/// The default `Message_Speed` (`ps4.asm:88668`): the loop after each typed
-/// character runs `d0 + 1` frames.
-const MESSAGE_SPEED: u8 = 2;
 /// The wait after the message, `moveq #$3B, d0` and a `dbf` loop
 /// (`ps4.asm:133797-133803`).
 const CONFIRM_WAIT_FRAMES: u16 = 60;
@@ -74,11 +72,6 @@ const CONFIRM_PRE_FADE_FRAMES: u16 = 7;
 const CANCEL_PRE_FADE_FRAMES: u16 = 12;
 /// Two slide-open windows plus prompt/list DMA: tape 35, frames 7246..7257.
 const OPEN_FRAMES: u8 = 12;
-/// `FieldObj_RedCursor`'s timers (`ps4.asm:141817-141843`): the first update
-/// leaves `$19`, a flip reloads `$F` and an invisible stretch adds `$A`.
-const CURSOR_START_TIMER: i16 = 0x19;
-const CURSOR_FLIP_TIMER: i16 = 0x0F;
-const CURSOR_INVISIBLE_EXTRA: i16 = 0x0A;
 
 /// Where the menu is in its run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -185,7 +178,7 @@ pub(crate) enum DestinationOutcome {
 pub(crate) struct DestinationMode {
     view: DestinationView,
     /// The cursor object's timer.
-    cursor_timer: i16,
+    cursor_blink: RedCursorBlink,
     /// The whole confirm message, `\n` for `$FC`.
     message: Vec<char>,
     /// Characters typed so far.
@@ -220,7 +213,7 @@ impl DestinationMode {
                 cursor_visible: true,
                 typed: String::new(),
             },
-            cursor_timer: CURSOR_START_TIMER,
+            cursor_blink: RedCursorBlink::started(),
             message: Vec::new(),
             typed: 0,
             char_wait: 0,
@@ -248,7 +241,7 @@ impl DestinationMode {
                 (DestinationOutcome::Open, None)
             }
             DestinationPhase::Choosing => self.choose(runtime, pressed),
-            DestinationPhase::Confirmed => (self.confirmed_frame(pad), None),
+            DestinationPhase::Confirmed => (self.confirmed_frame(runtime, pad), None),
             DestinationPhase::Closing => (self.closing_frame(), None),
             DestinationPhase::Fading => (DestinationOutcome::Open, None),
         }
@@ -310,12 +303,12 @@ impl DestinationMode {
         let mut sound = None;
         if count > 0 {
             if pressed.held(Button::Up) {
-                self.view.cursor = (self.view.cursor + count - 1) % count;
+                self.view.cursor = wrap_index(self.view.cursor, count, false);
                 sound = Some(SFX_MOVING_CURSOR);
                 self.reset_cursor_object();
             }
             if pressed.held(Button::Down) {
-                self.view.cursor = (self.view.cursor + 1) % count;
+                self.view.cursor = wrap_index(self.view.cursor, count, true);
                 sound = Some(SFX_MOVING_CURSOR);
                 self.reset_cursor_object();
             }
@@ -325,24 +318,16 @@ impl DestinationMode {
 
     /// `RedCursor_Main` (`ps4.asm:91868-91876`).
     fn update_cursor_object(&mut self) {
-        self.cursor_timer -= 1;
-        if self.cursor_timer < 0 {
-            self.cursor_timer = CURSOR_FLIP_TIMER;
-            self.view.cursor_visible = !self.view.cursor_visible;
-            if !self.view.cursor_visible {
-                self.cursor_timer += CURSOR_INVISIBLE_EXTRA;
-            }
-        }
+        self.cursor_blink.tick(&mut self.view.cursor_visible);
     }
 
     /// The Up/Down handlers' `move.w #$19, $1C(a4); bclr #1, $2(a4)`.
     fn reset_cursor_object(&mut self) {
-        self.cursor_timer = CURSOR_START_TIMER;
-        self.view.cursor_visible = true;
+        self.cursor_blink.restart(&mut self.view.cursor_visible);
     }
 
     /// The typed message and the wait behind it.
-    fn confirmed_frame(&mut self, pad: Pad) -> DestinationOutcome {
+    fn confirmed_frame(&mut self, runtime: &Runtime, pad: Pad) -> DestinationOutcome {
         if let Some(left) = self.tail {
             if left <= 1 {
                 self.view.phase = DestinationPhase::Closing;
@@ -358,7 +343,7 @@ impl DestinationMode {
                 self.tail = Some(CONFIRM_WAIT_FRAMES);
                 return DestinationOutcome::Open;
             }
-            self.type_next_character(pad);
+            self.type_next_character(pad, runtime.game().message_speed());
         }
         self.char_wait = self.char_wait.saturating_sub(1);
         DestinationOutcome::Open
@@ -380,7 +365,10 @@ impl DestinationMode {
 
     /// Writes one character, as `LoadWindowTiles` does, and starts its wait.
     /// A newline (`$FC`) costs no frames.
-    fn type_next_character(&mut self, pad: Pad) {
+    ///
+    /// The wait is the player's `Message_Speed` (`0..=4`; `ps4.asm:88668`
+    /// seeds it with 2), the same word the message box reads.
+    fn type_next_character(&mut self, pad: Pad, message_speed: u16) {
         let held_mask = [Button::Cancel, Button::Speak, Button::Camp, Button::Start];
         while let Some(&character) = self.message.get(self.typed) {
             self.typed += 1;
@@ -391,7 +379,11 @@ impl DestinationMode {
             // `Joypad_Held & (Cancel|Speak|Camp|Start)` is read once per
             // character: held, the loop runs once; otherwise `Message_Speed + 1`.
             let held = held_mask.iter().any(|&button| pad.held(button));
-            self.char_wait = if held { 1 } else { MESSAGE_SPEED + 1 };
+            self.char_wait = if held {
+                1
+            } else {
+                (message_speed.min(4) as u8) + 1
+            };
             return;
         }
     }

@@ -64,7 +64,9 @@ impl Session {
                     arrival,
                 });
             }
-            RuntimeEvent::MapChanged { .. } | RuntimeEvent::SceneEnded => self.flight = None,
+            RuntimeEvent::MapChanged { .. }
+            | RuntimeEvent::SceneEnded
+            | RuntimeEvent::SceneFaulted { .. } => self.flight = None,
             _ => {}
         }
     }

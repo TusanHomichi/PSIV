@@ -91,8 +91,6 @@ pub(crate) enum FieldItemAction {
     MapScreen,
     /// A vehicle's boarding action (`ps4.asm:123419-123465`).
     Board {
-        /// The selector the boarding event writes, `1`..`3`.
-        selector: u16,
         /// The bit `Vehicle_Boarding_Flags` must hold, `0`..`2`.
         flag_bit: u8,
         /// The `Event_Index` the action writes when it accepts.
@@ -140,7 +138,6 @@ const ITEM_ACTIONS: [(u8, FieldItemAction); 11] = [
     (
         LAND_ROVER,
         FieldItemAction::Board {
-            selector: 1,
             flag_bit: 0,
             event: EVENT_BOARDING_LAND_ROVER,
         },
@@ -148,7 +145,6 @@ const ITEM_ACTIONS: [(u8, FieldItemAction); 11] = [
     (
         ICE_DIGGER,
         FieldItemAction::Board {
-            selector: 2,
             flag_bit: 1,
             event: EVENT_BOARDING_ICE_DIGGER,
         },
@@ -156,7 +152,6 @@ const ITEM_ACTIONS: [(u8, FieldItemAction); 11] = [
     (
         HYDROFOIL,
         FieldItemAction::Board {
-            selector: 3,
             flag_bit: 2,
             event: EVENT_BOARDING_HYDROFOIL,
         },
@@ -219,8 +214,8 @@ pub(crate) enum ItemUseOutcome {
         event: u16,
     },
     /// The action accepted and asked for the overworld map screen
-    /// (`Routine_Exit_Flags` bit 2, `ps4.asm:117170-117175`). The port has no
-    /// map screen; the ITEM page says so instead of inventing a refusal.
+    /// (`Routine_Exit_Flags` bit 2, `ps4.asm:117170-117175`): the camp closes
+    /// and the session hands the field to `FieldRoutine_WorldMap`.
     MapScreen,
     /// The action refused: the cartridge's own line for the item.
     Refused {
@@ -255,18 +250,12 @@ impl Runtime {
                 ItemUseOutcome::Scene { event }
             }
             Some(FieldItemAction::Home { .. }) => self.refusal(item),
-            Some(FieldItemAction::Board {
-                selector,
-                flag_bit,
-                event,
-            }) => {
+            Some(FieldItemAction::Board { flag_bit, event }) => {
                 let overworld = map & 0xFFF0 == 0;
                 let flags = self.boarding_flags();
                 if overworld && flags & (1 << flag_bit) != 0 {
                     // The action writes `Vehicle_Index` only indirectly, in the
-                    // event it starts; the selector is carried for the test and
-                    // for the log line.
-                    let _ = selector;
+                    // event it starts.
                     ItemUseOutcome::Scene { event }
                 } else {
                     self.refusal(item)
@@ -311,7 +300,6 @@ mod tests {
         assert_eq!(
             field_item_action(LAND_ROVER),
             Some(FieldItemAction::Board {
-                selector: 1,
                 flag_bit: 0,
                 event: 0x09
             })
@@ -319,7 +307,6 @@ mod tests {
         assert_eq!(
             field_item_action(ICE_DIGGER),
             Some(FieldItemAction::Board {
-                selector: 2,
                 flag_bit: 1,
                 event: 0x0A
             })
@@ -327,7 +314,6 @@ mod tests {
         assert_eq!(
             field_item_action(HYDROFOIL),
             Some(FieldItemAction::Board {
-                selector: 3,
                 flag_bit: 2,
                 event: 0x0B
             })

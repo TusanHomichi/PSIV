@@ -38,20 +38,9 @@ impl Runtime {
                 .map_err(|e| BridgeError::Rejected(e.to_string()))?;
         }
         self.battles = Some(BattleSet {
-            data,
+            data: std::sync::Arc::new(data),
             table: EncounterTable::from_files(files)?,
             clock: EncounterClock::new(),
-            names: files
-                .characters
-                .characters
-                .iter()
-                .map(|c| {
-                    (
-                        c.character_id,
-                        c.display_name.clone().unwrap_or_else(|| c.symbol.clone()),
-                    )
-                })
-                .collect(),
             camp: camp::catalog(files),
             loot: loot::catalog(files),
             boss_formations: boss_battles::boss_formation_records(files)?,
@@ -86,7 +75,10 @@ impl Runtime {
                 let stats = self.game.roster().get(id)?.clone();
                 Some(psiv_core::battle::PartyMember {
                     character: id.0,
-                    name: set.names.get(&id.0).cloned().unwrap_or_default(),
+                    name: set
+                        .character_name(id.0)
+                        .map(str::to_owned)
+                        .unwrap_or_default(),
                     stats,
                 })
             })
@@ -196,12 +188,14 @@ impl Runtime {
                 }
             }
             if battle.is_vehicle() {
-                let index = self.vehicle_index().unwrap_or(0);
+                // `Vehicle_Index` 0 is on foot: no saved record is the
+                // machine's, so nothing is written back.
+                let slot = self
+                    .vehicle_index()
+                    .and_then(|index| usize::from(index).checked_sub(1));
                 if let Some(member) = battle.into_party().into_iter().next()
-                    && let Some(record) = self
-                        .game
-                        .vehicles_mut()
-                        .get_mut(index.saturating_sub(1) as usize)
+                    && let Some(record) =
+                        slot.and_then(|slot| self.game.vehicles_mut().get_mut(slot))
                 {
                     // Retail's battle end copies only the skill uses back
                     // (`Vehicle_Stats+$6A` to `Saved_Vehicle_Stats+6`,
@@ -292,11 +286,7 @@ impl Runtime {
         let Some(set) = self.battles.as_ref() else {
             return std::collections::BTreeMap::new();
         };
-        let record = match start {
-            crate::session::BattleStart::Encounter(id) => set.table.formation(id),
-            crate::session::BattleStart::EventBattle(index) => set.boss_formations.get(&index),
-        };
-        record
+        set.formation_for(start)
             .map(|record| {
                 record
                     .enemies

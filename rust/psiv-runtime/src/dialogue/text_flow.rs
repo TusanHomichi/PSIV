@@ -441,6 +441,7 @@ impl TextFlow {
         self.column = 0;
         // The window's destroy took the portrait with it.
         self.portrait = None;
+        self.portrait_slot = None;
         self.portrait_changes.clear();
         self.portrait_hold = false;
         self.stop = None;
@@ -688,13 +689,13 @@ impl TextFlow {
                 true
             }
             Ctrl::Action {
-                action,
+                action: kind,
                 sound,
                 panel,
                 flag,
                 ..
             } => {
-                let action = match action {
+                let action = match kind {
                     ActionKind::LoadPanel => panel.map(DialogueAction::LoadPanel),
                     ActionKind::DestroyLastPanel => Some(DialogueAction::DestroyLastPanel),
                     ActionKind::DestroyAllPanels => Some(DialogueAction::DestroyAllPanels),
@@ -715,7 +716,7 @@ impl TextFlow {
                     true
                 } else {
                     self.log.push(format!(
-                        "action {action:?} has an invalid or missing retail payload"
+                        "action {kind:?} has an invalid or missing retail payload"
                     ));
                     false
                 }

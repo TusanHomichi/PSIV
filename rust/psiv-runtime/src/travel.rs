@@ -3,6 +3,7 @@
 use psiv_core::{Cell, CharId, Direction, Flag, MapId, WarpTrigger};
 use psiv_data::TownDestination;
 
+use crate::geometry::direction_from_facing_byte;
 use crate::{BridgeError, CampAbilityKind, Runtime, RuntimeEvent};
 
 /// Retail technique IDs, distinct from SHIFT/SANER at 30/31.
@@ -242,7 +243,12 @@ impl Runtime {
         }
         match payment {
             TravelPayment::Technique(who, cost) => {
-                self.game.roster_mut().get_mut(who).unwrap().curr_tp -= cost;
+                let caster = self
+                    .game
+                    .roster_mut()
+                    .get_mut(who)
+                    .ok_or("NO PARTY MEMBER")?;
+                caster.curr_tp = caster.curr_tp.saturating_sub(cost);
             }
             TravelPayment::Item(slot) => {
                 self.game
@@ -286,13 +292,8 @@ impl Runtime {
                     .find(|exit| exit.index != 0 && exit.index == self.dungeon_exit_index)
             })
             .ok_or(CANNOT_TELEPORT_HERE)?;
-        let facing = match exit.facing {
-            0 => Direction::Down,
-            4 => Direction::Up,
-            8 => Direction::Right,
-            12 => Direction::Left,
-            _ => unreachable!("validated travel facing"),
-        };
+        let facing =
+            direction_from_facing_byte(u16::from(exit.facing)).expect("validated travel facing");
         Ok(PendingTravel {
             map: exit.map,
             previous_map: self.map.id().0,
@@ -333,14 +334,10 @@ impl Runtime {
         if !matches!(id, TELEPIPE | ESCAPIPE) {
             return Err("NOT A TRAVEL ITEM".into());
         }
-        let name = self
-            .camp_state()
-            .inventory
-            .into_iter()
-            .find(|item| item.slot == slot)
-            .map(|item| item.name)
-            .ok_or("ITEM DATA UNAVAILABLE")?;
-        Ok((id, name))
+        if self.battles.is_none() {
+            return Err("ITEM DATA UNAVAILABLE".into());
+        }
+        Ok((id, self.item_name(id)))
     }
 
     /// Field ITEM USE bypasses character selection for both pipes. ESCAPIPE
@@ -476,5 +473,34 @@ mod start_cell_tests {
         assert_eq!(start_cell(76, 116), Cell::new(38, 59));
         assert_eq!(start_cell(0x3C, 0x44), Cell::new(30, 35));
         assert_eq!(start_cell(1, 1), Cell::new(0, 1));
+    }
+}
+
+#[cfg(test)]
+mod payment_tests {
+    use super::*;
+    use psiv_core::StepFrames;
+
+    #[test]
+    fn a_technique_payment_for_a_missing_caster_is_refused() {
+        let pack = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack"));
+        if !pack.join("manifest.json").is_file() {
+            eprintln!("runtime pack not present; skipping");
+            return;
+        }
+        let data = psiv_data::GameData::load(pack).expect("decoded runtime pack");
+        let at = Cell::new(48, 19);
+        let mut runtime = Runtime::new(data, 0x13, at, Direction::Down, StepFrames::default())
+            .expect("field runtime");
+        let destination = PendingTravel {
+            map: 0x13,
+            previous_map: 0x13,
+            cell: at,
+            facing: Direction::Down,
+        };
+        let payment = TravelPayment::Technique(CharId(0x30), 4);
+        let result = runtime.prepare_travel(payment, "RYUKA".to_owned(), destination);
+        assert!(result.is_err(), "no record to pay from");
+        assert!(runtime.pending_travel.is_none());
     }
 }

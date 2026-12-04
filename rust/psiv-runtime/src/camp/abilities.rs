@@ -61,7 +61,7 @@ impl Runtime {
                 .techniques
                 .iter()
                 .filter_map(|&id| {
-                    let tech = set.data.techniques().find(|tech| tech.id == id)?;
+                    let tech = set.data.technique(id)?;
                     battle::is_field_usable(tech.targeting).then(|| CampAbility {
                         kind,
                         id,
@@ -83,7 +83,7 @@ impl Runtime {
                 .iter()
                 .enumerate()
                 .filter_map(|(slot, &id)| {
-                    let skill = set.data.skills().find(|skill| skill.id == id)?;
+                    let skill = set.data.skill(id)?;
                     battle::is_field_usable(skill.targeting).then(|| CampAbility {
                         kind,
                         id,
@@ -170,11 +170,11 @@ impl Runtime {
         let set = self.battles.as_ref().expect("ability has catalog");
         let (effect, mental, power, skill_slot) = match kind {
             CampAbilityKind::Technique => {
-                let tech = set.data.techniques().find(|tech| tech.id == id).unwrap();
+                let tech = set.data.technique(id).unwrap();
                 (tech.effect, stats.mental.modified, tech.power, None)
             }
             CampAbilityKind::Skill => {
-                let skill = set.data.skills().find(|skill| skill.id == id).unwrap();
+                let skill = set.data.skill(id).unwrap();
                 let mental = match skill.power_stat & 15 {
                     1 => stats.strength.modified,
                     2 => stats.mental.modified,

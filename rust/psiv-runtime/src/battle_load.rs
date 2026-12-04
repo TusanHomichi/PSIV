@@ -2,7 +2,7 @@
 use crate::session::BattleStart;
 use crate::{BridgeError, Runtime};
 use psiv_core::battle::{
-    Battle, ENEMY_SLOTS, FighterId, PARTY_SLOTS, PartyMember, PreparedBattle, Side,
+    Battle, ENEMY_SLOTS, FighterId, FormationRecord, PARTY_SLOTS, PartyMember, PreparedBattle, Side,
 };
 
 /// The loader's submitted plane and palette state. The shell draws this view;
@@ -64,6 +64,17 @@ impl BattleLoadView {
     }
 }
 
+impl crate::BattleSet {
+    /// The formation `start` seats: a random encounter's record, or an event
+    /// battle's boss record (which has no normal id).
+    pub(crate) fn formation_for(&self, start: BattleStart) -> Option<&FormationRecord> {
+        match start {
+            BattleStart::Encounter(id) => self.table.formation(id),
+            BattleStart::EventBattle(index) => self.boss_formations.get(&index),
+        }
+    }
+}
+
 impl Runtime {
     pub(crate) fn prepare_battle_load(
         &self,
@@ -74,11 +85,9 @@ impl Runtime {
             .battles
             .as_ref()
             .ok_or_else(|| BridgeError::Rejected("battles not enabled".into()))?;
-        let record = match start {
-            BattleStart::Encounter(id) => set.table.formation(id),
-            BattleStart::EventBattle(index) => set.boss_formations.get(&index),
-        }
-        .ok_or_else(|| BridgeError::Rejected(format!("unknown battle {start:?}")))?;
+        let record = set
+            .formation_for(start)
+            .ok_or_else(|| BridgeError::Rejected(format!("unknown battle {start:?}")))?;
         if party.is_empty() {
             return Err(BridgeError::Rejected(
                 "battle requested with an empty party".into(),

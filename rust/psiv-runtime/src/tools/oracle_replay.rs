@@ -17,6 +17,7 @@ use psiv_core::{
 use psiv_data::GameData;
 
 use crate::Runtime;
+use crate::geometry::direction_from_facing_byte;
 
 /// What to replay, and the state the engine cannot derive.
 pub struct ReplayRequest {
@@ -238,17 +239,11 @@ fn restore_objects_from(
         };
         let x_px: i32 = x_px.parse().map_err(|_| format!("slot {slot}: bad x_px"))?;
         let y_px: i32 = y_px.parse().map_err(|_| format!("slot {slot}: bad y_px"))?;
-        let facing = match facing.parse::<u16>() {
-            Ok(0) => Direction::Down,
-            Ok(4) => Direction::Up,
-            Ok(8) => Direction::Right,
-            Ok(12) => Direction::Left,
-            _ => {
-                return Err(format!(
-                    "slot {slot}: facing {facing:?} is not one of 0/4/8/12"
-                ));
-            }
-        };
+        let facing = facing
+            .parse::<u16>()
+            .ok()
+            .and_then(direction_from_facing_byte)
+            .ok_or_else(|| format!("slot {slot}: facing {facing:?} is not one of 0/4/8/12"))?;
         let timer: i16 = read("timer").and_then(|v| v.parse().ok()).unwrap_or(0);
         let x_dur: u32 = read("xdur").and_then(|v| v.parse().ok()).unwrap_or(0);
         let y_dur: u32 = read("ydur").and_then(|v| v.parse().ok()).unwrap_or(0);

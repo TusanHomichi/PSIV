@@ -730,12 +730,18 @@ fn inventory_snapshot(game: &GameState, set: &BattleSet) -> Vec<CampItem> {
         .collect()
 }
 
+impl BattleSet {
+    /// A character's display name from the pack (its symbol when unnamed).
+    pub(crate) fn character_name(&self, id: u8) -> Option<&str> {
+        self.camp.names.get(&id).map(String::as_str)
+    }
+}
+
+/// The camp's label for a character, with a placeholder for one the pack
+/// does not name.
 fn character_name(set: &BattleSet, id: CharId) -> String {
-    set.camp
-        .names
-        .get(&id.0)
-        .cloned()
-        .unwrap_or_else(|| format!("CHAR-{:02X}", id.0))
+    set.character_name(id.0)
+        .map_or_else(|| format!("CHAR-{:02X}", id.0), str::to_owned)
 }
 
 fn equipment_error_message(error: EquipmentError) -> String {

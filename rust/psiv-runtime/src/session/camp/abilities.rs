@@ -3,7 +3,7 @@
 
 use crate::{CampAbilityKind, CampUseResult, Runtime};
 
-use super::{CampPage, CampView, wrap};
+use super::{CampPage, CampView, wrap_index};
 
 impl CampView {
     pub(super) fn ability_frame(
@@ -29,7 +29,7 @@ impl CampView {
             _ => return,
         };
         if up || down {
-            *selection = wrap(*selection, count, down);
+            *selection = wrap_index(*selection, count, down);
             return;
         }
         if !accept || count == 0 {

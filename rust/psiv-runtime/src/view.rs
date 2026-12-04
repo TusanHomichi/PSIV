@@ -76,6 +76,12 @@ impl Runtime {
         &self.data
     }
 
+    /// The same pack as [`Runtime::data`], shared: a runtime the session
+    /// builds next (START, CONTINUE, a slot probe) reuses it uncopied.
+    pub(crate) fn shared_data(&self) -> &std::sync::Arc<GameData> {
+        &self.data
+    }
+
     /// The current map's record, for presentation-layer queries (NPC sprite
     /// bindings and the like).
     #[must_use]

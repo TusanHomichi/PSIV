@@ -1,7 +1,7 @@
 //! The battle's event queue: one runtime timeline, paired with the retail
 //! sound and animation cues keyed to each event.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 
 use psiv_core::battle::BattleEvent;
 
@@ -20,44 +20,38 @@ pub(crate) struct QueuedEvent {
 
 /// Pairs a runtime timeline with its event-indexed cues, in event order.
 pub(crate) fn queue_timeline(timeline: BattleTimeline) -> QueuedQueue {
-    let mut by_event = BTreeMap::<usize, Vec<u8>>::new();
-    let mut animations_by_event = BTreeMap::<usize, Vec<BattleAnimationEvent>>::new();
+    let mut queued: Vec<QueuedEvent> = timeline
+        .events
+        .into_iter()
+        .map(|event| QueuedEvent {
+            event,
+            sounds: Vec::new(),
+            animations: Vec::new(),
+        })
+        .collect();
+    let len = queued.len();
     for BattleSoundEvent { event_index, id } in timeline.sounds {
-        if event_index < timeline.events.len() {
-            by_event.entry(event_index).or_default().push(id);
+        if let Some(entry) = queued.get_mut(event_index) {
+            entry.sounds.push(id);
         } else {
             debug_assert!(
                 false,
-                "battle sound event index {event_index} exceeds timeline length {}",
-                timeline.events.len()
+                "battle sound event index {event_index} exceeds timeline length {len}"
             );
         }
     }
     for animation in timeline.animations {
-        if animation.event_index < timeline.events.len() {
-            animations_by_event
-                .entry(animation.event_index)
-                .or_default()
-                .push(animation);
+        let event_index = animation.event_index;
+        if let Some(entry) = queued.get_mut(event_index) {
+            entry.animations.push(animation);
         } else {
             debug_assert!(
                 false,
-                "battle animation event index {} exceeds timeline length {}",
-                animation.event_index,
-                timeline.events.len()
+                "battle animation event index {event_index} exceeds timeline length {len}"
             );
         }
     }
-    timeline
-        .events
-        .into_iter()
-        .enumerate()
-        .map(|(event_index, event)| QueuedEvent {
-            event,
-            sounds: by_event.remove(&event_index).unwrap_or_default(),
-            animations: animations_by_event.remove(&event_index).unwrap_or_default(),
-        })
-        .collect()
+    queued.into()
 }
 
 #[cfg(test)]

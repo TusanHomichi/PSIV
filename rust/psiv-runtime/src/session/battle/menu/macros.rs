@@ -6,18 +6,47 @@ use psiv_core::{MACRO_COUNT, MacroCommand, MacroRecord};
 
 use crate::Runtime;
 use crate::pad::{Button, Pad};
+use crate::session::cursor::wrap_index;
 
 use super::super::view::{MacroEntryView, MacroSlotState, MacroSlotView, MenuView};
 use super::accept_pressed;
 
 /// The battle macro selection window (`A`..`H` + active macro's character list).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MacroWindow {
     /// Selected macro index (`0..8`, `Battle_Macro_Index`).
     pub(crate) cursor: usize,
+    /// The eight slots, evaluated when the window opens: the roster, pack and
+    /// records they read do not change while it waits for a choice.
+    slots: Vec<MacroSlotView>,
+}
+
+/// Which window's rules a macro slot's commands are read under.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MacroSlots {
+    /// The battle `MACR` selector: each command against the live roster.
+    Battle,
+    /// The camp's macro list, which shows every saved command as ready.
+    Camp,
+}
+
+/// The eight macro slots (`loc_4C72` + `loc_4E22`).
+pub(crate) fn build_macro_slots(runtime: &Runtime, rules: MacroSlots) -> Vec<MacroSlotView> {
+    let macros = runtime.game().macros();
+    (0..MACRO_COUNT)
+        .map(|index| build_slot_view(index, &macros[index], runtime, rules))
+        .collect()
 }
 
 impl MacroWindow {
+    /// Opens the selector on slot `A` over the battle's live state.
+    pub(crate) fn open(runtime: &Runtime) -> MacroWindow {
+        MacroWindow {
+            cursor: 0,
+            slots: build_macro_slots(runtime, MacroSlots::Battle),
+        }
+    }
+
     /// Reads one frame of input (`Battle_MacroWindows`, `ps4.asm:7260`).
     ///
     /// Up/Down wrap across all 8 slots (`A`..`H`). Accept chooses any non-empty
@@ -30,10 +59,10 @@ impl MacroWindow {
         pad: Pad,
     ) -> Option<RoundOrders> {
         if pad.is_pressed(previous, Button::Up) {
-            self.cursor = (self.cursor + MACRO_COUNT - 1) % MACRO_COUNT;
+            self.cursor = wrap_index(self.cursor, MACRO_COUNT, false);
         }
         if pad.is_pressed(previous, Button::Down) {
-            self.cursor = (self.cursor + 1) % MACRO_COUNT;
+            self.cursor = wrap_index(self.cursor, MACRO_COUNT, true);
         }
         if !accept_pressed(previous, pad) {
             return None;
@@ -46,14 +75,10 @@ impl MacroWindow {
     }
 
     /// Snapshot of all 8 macro slots for presentation (`loc_4C72` + `loc_4E22`).
-    pub(crate) fn view(self, runtime: &Runtime) -> MenuView {
-        let macros = runtime.game().macros();
-        let slots = (0..MACRO_COUNT)
-            .map(|index| build_slot_view(index, &macros[index], runtime))
-            .collect();
+    pub(crate) fn view(&self) -> MenuView {
         MenuView::Macros {
             cursor: self.cursor.min(MACRO_COUNT - 1),
-            slots,
+            slots: self.slots.clone(),
         }
     }
 }
@@ -63,8 +88,14 @@ pub(crate) fn macro_is_empty(record: &MacroRecord) -> bool {
 }
 
 /// Evaluates one macro slot against the live battle roster and shared pack
-/// (`loc_4C72..loc_4DEA`, `ps4.asm:6977-7135`).
-fn build_slot_view(index: usize, record: &MacroRecord, runtime: &Runtime) -> MacroSlotView {
+/// (`loc_4C72..loc_4DEA`, `ps4.asm:6977-7135`); the camp's list names the
+/// members from the save roster and marks every command ready.
+fn build_slot_view(
+    index: usize,
+    record: &MacroRecord,
+    runtime: &Runtime,
+    rules: MacroSlots,
+) -> MacroSlotView {
     let letter = (b'A' + index as u8) as char;
     if macro_is_empty(record) {
         return MacroSlotView {
@@ -73,7 +104,10 @@ fn build_slot_view(index: usize, record: &MacroRecord, runtime: &Runtime) -> Mac
             entries: Vec::new(),
         };
     }
-    let roster = runtime.battle_roster();
+    let roster = match rules {
+        MacroSlots::Battle => runtime.battle_roster(),
+        MacroSlots::Camp => None,
+    };
     let data = runtime.battle_data();
     let inventory = runtime.game().inventory().slots();
     let mut reserved_inv = [false; 40];
@@ -99,11 +133,12 @@ fn build_slot_view(index: usize, record: &MacroRecord, runtime: &Runtime) -> Mac
             })
             .unwrap_or_else(|| format!("C{}", cmd.character_id));
         let command_label = macro_command_label(*cmd, data);
-        let available = match (fighter, data) {
-            (Some(fighter), Some(data)) => {
+        let available = match (rules, fighter, data) {
+            (MacroSlots::Camp, ..) => true,
+            (MacroSlots::Battle, Some(fighter), Some(data)) => {
                 command_available(fighter, *cmd, data, inventory, &mut reserved_inv)
             }
-            _ => false,
+            (MacroSlots::Battle, ..) => false,
         };
         if !available {
             all_available = false;

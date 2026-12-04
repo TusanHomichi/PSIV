@@ -111,6 +111,7 @@
 mod activity;
 mod battle;
 mod camp;
+mod cursor;
 mod debug;
 #[cfg(test)]
 mod debug_tests;
@@ -126,6 +127,8 @@ mod route;
 mod saves;
 mod shop;
 mod start;
+#[cfg(test)]
+mod tests;
 mod title;
 mod world_map;
 
@@ -480,11 +483,7 @@ impl Session {
             let events = self.runtime.tick(Input::Neutral);
             let battle = self.begin_battle(&events);
             Frame {
-                mode: if battle.is_some() {
-                    FrameMode::Battle
-                } else {
-                    FrameMode::Field
-                },
+                mode: self.frame_mode_after_battle_start(),
                 events,
                 battle,
                 ..Frame::default()
@@ -657,11 +656,7 @@ impl Session {
         // have opened it.
         let window_signals = self.runtime.dialogue_tick();
         Frame {
-            mode: if battle.is_some() {
-                FrameMode::Battle
-            } else {
-                FrameMode::Field
-            },
+            mode: self.frame_mode_after_battle_start(),
             events,
             routed,
             signals,
@@ -671,6 +666,19 @@ impl Session {
             battle,
             ..Frame::default()
         }
+    }
+
+    /// Closes every window and menu mode the field had up. A new runtime, the
+    /// title and a defeat's return to it leave none of them behind.
+    fn clear_modals(&mut self) {
+        self.shop = None;
+        self.camp = None;
+        self.menu_scene = None;
+        self.destination = None;
+        self.reset_job_board();
+        self.world_map = None;
+        self.flight = None;
+        self.notice_open = false;
     }
 
     /// Opens the camp menu as the debug hook does, with no button. Refused
@@ -706,6 +714,16 @@ impl Session {
     #[must_use]
     pub fn battle_active(&self) -> bool {
         matches!(self.mode, Mode::Battle(_))
+    }
+
+    /// The mode of a frame that may have begun a battle: an encounter that
+    /// could not start reports its fault on a frame the field still owns.
+    fn frame_mode_after_battle_start(&self) -> FrameMode {
+        if self.battle_active() {
+            FrameMode::Battle
+        } else {
+            FrameMode::Field
+        }
     }
 
     /// Ends the current battle as escaped and gives the field the next frame.

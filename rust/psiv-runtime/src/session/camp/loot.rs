@@ -5,7 +5,7 @@ use psiv_core::ChestOutcome;
 
 use crate::{LootResult, Runtime};
 
-use super::{CampPage, CampView, MenuInput, wrap};
+use super::{CampPage, CampView, MenuInput, wrap_index};
 
 impl CampView {
     /// Opens the chest or full-pack battle-drop window over the camp's own state.
@@ -82,9 +82,9 @@ impl CampView {
             CampPage::LootItems => {
                 let len = self.snapshot.inventory.len();
                 if up {
-                    self.item_selection = wrap(self.item_selection, len, false);
+                    self.item_selection = wrap_index(self.item_selection, len, false);
                 } else if down {
-                    self.item_selection = wrap(self.item_selection, len, true);
+                    self.item_selection = wrap_index(self.item_selection, len, true);
                 } else if left {
                     self.item_selection = self.item_selection.saturating_sub(8);
                 } else if right {
@@ -133,6 +133,6 @@ impl CampView {
             }
             _ => {}
         }
-        self.sync(runtime);
+        self.dirty = true;
     }
 }

@@ -16,7 +16,14 @@ impl Runtime {
     /// The battle records the engine reads, when battles are armed.
     #[must_use]
     pub fn battle_data(&self) -> Option<&psiv_core::battle::BattleData> {
-        self.battles.as_ref().map(|set| &set.data)
+        self.battles.as_ref().map(|set| &*set.data)
+    }
+
+    /// The same records, shared: the command window holds them for a round.
+    pub(crate) fn battle_catalog(&self) -> Option<std::sync::Arc<psiv_core::battle::BattleData>> {
+        self.battles
+            .as_ref()
+            .map(|set| std::sync::Arc::clone(&set.data))
     }
 
     /// The technique ids member `fighter`'s TECH window would enable if it

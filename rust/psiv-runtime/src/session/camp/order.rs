@@ -3,8 +3,9 @@
 //! count (`loc_5E5A0` commits a complete permutation).
 
 use crate::Runtime;
+use crate::session::cursor::RedCursorBlink;
 
-use super::{CampPage, CampView, wrap};
+use super::{CampPage, CampView, wrap_index};
 
 /// Frames the "only one of you" page stays up on its own, and the committed
 /// page after a three-member pick: the cartridge's wait counts.
@@ -21,7 +22,7 @@ pub struct OrderDraft {
     /// The character ids placed so far, front slot first.
     pub chosen: Vec<u8>,
     removed_indices: Vec<usize>,
-    cursor_timer: u8,
+    cursor_blink: RedCursorBlink,
     /// Whether the red cursor is in its visible half of the blink.
     pub cursor_visible: bool,
 }
@@ -30,21 +31,14 @@ impl OrderDraft {
     fn new(members: Vec<u8>) -> Self {
         Self {
             remaining: members,
-            cursor_timer: 25,
+            cursor_blink: RedCursorBlink::started(),
             cursor_visible: true,
             ..Self::default()
         }
     }
 
     fn tick_cursor(&mut self) {
-        // RedCursor_Main uses the OLD visibility bit after bchg: hidden
-        // lasts 26 ticks, visible lasts 16 (26 initially or after movement).
-        if self.cursor_timer == 0 {
-            self.cursor_visible = !self.cursor_visible;
-            self.cursor_timer = if self.cursor_visible { 15 } else { 25 };
-        } else {
-            self.cursor_timer -= 1;
-        }
+        self.cursor_blink.tick(&mut self.cursor_visible);
     }
 
     fn choose(&mut self) -> Option<Vec<u8>> {
@@ -107,9 +101,9 @@ impl CampView {
             }
         } else if up || down {
             self.sound_request = Some(0xF2); // SFXID_MovingCursor
-            self.order_draft.cursor_timer = 25;
-            self.order_draft.cursor_visible = true;
-            self.order_draft.cursor = wrap(
+            let draft = &mut self.order_draft;
+            draft.cursor_blink.restart(&mut draft.cursor_visible);
+            self.order_draft.cursor = wrap_index(
                 self.order_draft.cursor,
                 self.order_draft.remaining.len(),
                 down,

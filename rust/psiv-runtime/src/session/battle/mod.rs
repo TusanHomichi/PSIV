@@ -420,7 +420,7 @@ impl BattleMode {
                 }
             }
             menu::TopChoice::Macros => {
-                self.window = Some(Window::Macros(menu::MacroWindow::default()));
+                self.window = Some(Window::Macros(menu::MacroWindow::open(runtime)));
                 None
             }
             menu::TopChoice::VehicleSkills => {
@@ -569,8 +569,6 @@ impl BattleMode {
                     // the whole command table before it.
                     self.command_bytes = [0; 5];
                     self.cursor_memory.end_round();
-                }
-                if !self.command_open {
                     // `Battle_OpenMainOptions` grows the window open.
                     self.top_phase = Some(menu::window_phase::Phase::grow());
                 }
@@ -699,13 +697,13 @@ impl BattleMode {
                 actor.get()
             ));
         }
-        if let BattleEvent::Rewarded { meseta, .. } = &event {
-            self.reward_meseta = *meseta;
-        }
         if let BattleEvent::Rewarded {
-            experience_each, ..
+            meseta,
+            experience_each,
+            ..
         } = &event
         {
+            self.reward_meseta = *meseta;
             self.reward_each = *experience_each;
         }
         self.message = narrate.line;

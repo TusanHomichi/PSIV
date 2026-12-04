@@ -309,9 +309,11 @@ pub(super) fn field_map_retaining_objects(
         });
         let object_id = outcome
             .and_then(|o| {
+                // `MapDataManager` writes in list order, so the last
+                // rewrite of an object is the id it keeps.
                 o.rewrites
                     .iter()
-                    .find(|(i, _)| *i == index)
+                    .rfind(|(i, _)| *i == index)
                     .map(|(_, id)| *id)
             })
             .unwrap_or(object.id.0);

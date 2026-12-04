@@ -5,7 +5,7 @@ use psiv_data::TravelMessages;
 use crate::{CampTravelMenu, Runtime};
 
 use super::teardown::{self, WindowTeardown};
-use super::{CampPage, CampView, MenuInput, wrap};
+use super::{CampPage, CampView, MenuInput, wrap_index};
 
 /// The first town-list record for a TELEPIPE (`ps4.asm:140344`) and for
 /// RYUKA (`ps4.asm:140488`).
@@ -192,7 +192,7 @@ impl CampView {
         let page = self.travel_selection / TOWN_PAGE_ROWS;
         let rows = town_page_rows(count, page);
         if input.up || input.down {
-            let row = wrap(self.travel_selection % TOWN_PAGE_ROWS, rows, input.down);
+            let row = wrap_index(self.travel_selection % TOWN_PAGE_ROWS, rows, input.down);
             self.travel_selection = page * TOWN_PAGE_ROWS + row;
         }
         if input.right_held && page < last_page {

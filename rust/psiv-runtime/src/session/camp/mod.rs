@@ -211,7 +211,8 @@ pub struct CampView {
     pub equipment_hand_selection: usize,
     /// The items the selected member can equip.
     pub equipment_options: Vec<CampItem>,
-    /// The roster, the pack and the purse, refreshed every frame.
+    /// The roster, the pack and the purse, refreshed after every frame whose
+    /// input or command could change them.
     pub snapshot: CampState,
     /// The result line of the last command.
     pub message: String,
@@ -228,6 +229,9 @@ pub struct CampView {
     pub(crate) talk_requested: bool,
     /// Overworld planet map screen (`ItemAction_Map`, #122) requested on close.
     pub(crate) world_map_requested: bool,
+    /// Whether this frame's input or command may have changed the snapshot or
+    /// a cursor; the session refreshes the view once, after the frame's tick.
+    pub(crate) dirty: bool,
 }
 
 /// One frame of the menu, as the session needs it.
@@ -263,18 +267,36 @@ impl MenuInput {
             down: pressed.held(Button::Down),
             left: pressed.held(Button::Left),
             right: pressed.held(Button::Right),
-            accept: pressed.held(Button::Speak) || pressed.held(Button::Camp),
+            accept: pressed.any_held(&[Button::Speak, Button::Camp]),
             cancel: pressed.held(Button::Cancel),
             start: pressed.held(Button::Start),
             left_held: held.held(Button::Left),
             right_held: held.held(Button::Right),
         }
     }
+
+    /// Whether the pad did anything a page reads this frame.
+    pub(crate) fn any(self) -> bool {
+        self.up
+            || self.down
+            || self.left
+            || self.right
+            || self.accept
+            || self.cancel
+            || self.start
+            || self.left_held
+            || self.right_held
+    }
 }
 
 impl CampView {
     /// Opens the camp on its root page.
     pub(crate) fn open(runtime: &Runtime) -> CampView {
+        let snapshot = runtime.camp_state();
+        let equipment_options = snapshot
+            .party
+            .first()
+            .map_or_else(Vec::new, |member| runtime.camp_equipment(member.party_slot));
         CampView {
             page: CampPage::Root,
             root_selection: 0,
@@ -305,8 +327,8 @@ impl CampView {
             equipment_slot_selection: 0,
             equipment_item_selection: 0,
             equipment_hand_selection: 0,
-            equipment_options: runtime.camp_equipment(0),
-            snapshot: runtime.camp_state(),
+            equipment_options,
+            snapshot,
             message: String::new(),
             order_wait: 0,
             sound_request: None,
@@ -316,6 +338,7 @@ impl CampView {
             scene_event: None,
             talk_requested: false,
             world_map_requested: false,
+            dirty: false,
         }
     }
 
@@ -368,8 +391,26 @@ impl CampView {
         };
     }
 
-    /// Refreshes the snapshot and clamps every cursor to it.
-    pub(crate) fn sync(&mut self, runtime: &Runtime) {
+    /// Refreshes the view once after a frame that may have changed it; an idle
+    /// frame changes nothing it shows, since the field is parked under it.
+    pub(crate) fn sync_if_dirty(&mut self, runtime: &Runtime) {
+        if std::mem::take(&mut self.dirty) {
+            self.sync(runtime);
+        }
+    }
+
+    /// The equipment list for the member under EQUIP's cursor, by the
+    /// member's party slot.
+    fn selected_equipment(&self, runtime: &Runtime) -> Vec<CampItem> {
+        self.snapshot
+            .party
+            .get(self.equipment_character_selection)
+            .map_or_else(Vec::new, |member| runtime.camp_equipment(member.party_slot))
+    }
+
+    /// Refreshes the snapshot and clamps every cursor to it. The ability and
+    /// equipment lists are rebuilt only on the pages that draw them.
+    fn sync(&mut self, runtime: &Runtime) {
         if self.closed {
             return;
         }
@@ -389,17 +430,47 @@ impl CampView {
             .equipment_character_selection
             .min(self.snapshot.party.len().saturating_sub(1));
         self.equipment_slot_selection = self.equipment_slot_selection.min(3);
-        if let Some(character) = self.snapshot.party.get(self.ability_character_selection) {
+        if self.shows_abilities()
+            && let Some(character) = self.snapshot.party.get(self.ability_character_selection)
+        {
             self.ability_options = runtime.camp_abilities(character.party_slot, self.ability_kind);
             self.ability_selection = self
                 .ability_selection
                 .min(self.ability_options.len().saturating_sub(1));
         }
-        self.equipment_options = runtime.camp_equipment(self.equipment_character_selection);
-        self.equipment_item_selection = self
-            .equipment_item_selection
-            .min(self.equipment_options.len().saturating_sub(1));
+        if self.shows_equipment() {
+            self.equipment_options = self.selected_equipment(runtime);
+            self.equipment_item_selection = self
+                .equipment_item_selection
+                .min(self.equipment_options.len().saturating_sub(1));
+        }
         self.sync_macros(runtime);
+    }
+
+    /// TECH/SKILL's pages, and a spell's town list and teleport line over
+    /// them.
+    fn shows_abilities(&self) -> bool {
+        matches!(
+            self.page,
+            CampPage::AbilityCharacters
+                | CampPage::AbilityList
+                | CampPage::AbilityTarget
+                | CampPage::AbilityResult
+                | CampPage::TravelTowns
+                | CampPage::TravelReady
+        )
+    }
+
+    /// EQUIP's pages.
+    fn shows_equipment(&self) -> bool {
+        matches!(
+            self.page,
+            CampPage::EquipCharacters
+                | CampPage::EquipStats
+                | CampPage::EquipItems
+                | CampPage::EquipHands
+                | CampPage::EquipResult
+        )
     }
 
     /// Drains what the frame produced for the session.
@@ -415,7 +486,7 @@ impl CampView {
     }
 }
 
-pub(crate) use crate::session::shop::wrap;
+pub(crate) use crate::session::cursor::wrap_index;
 
 impl Session {
     /// One frame of the camp menu or a chest window; `None` when neither is up
@@ -490,7 +561,7 @@ impl Session {
         let events = self.runtime.tick(Input::Neutral);
         let (events, routed) = self.route(events);
         if let Some(camp) = self.camp.as_mut() {
-            camp.sync(&self.runtime);
+            camp.sync_if_dirty(&self.runtime);
         }
         Some(Frame {
             mode: FrameMode::Camp,

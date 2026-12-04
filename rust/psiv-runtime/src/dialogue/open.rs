@@ -190,6 +190,9 @@ impl DialogueRunner {
         self.set_text3(false);
         self.suspended = None;
         self.scene_dialogue = false;
+        // A pre-resolved line is never a panel cutscene's: the layout a scene
+        // line chose does not carry over.
+        self.cutscene_portrait = false;
         let opening = TextFlow::open_at(entry, game);
         if let Opening::Jump(next) = opening {
             // System messages never jump; a jump here means a caller fed a
@@ -207,6 +210,7 @@ impl DialogueRunner {
         self.note_stop();
         self.flow = None;
         self.loading_panel = None;
+        self.lag = 0;
         self.open_cells = 0;
         self.clear_portrait_change();
         self.scene_dialogue = false;

@@ -61,10 +61,11 @@
 //! - Cancel on the option window opens the cartridge's sound test
 //!   (`ps4.asm:87517-87526`); this port ignores Cancel.
 
-use psiv_core::{Direction, Input};
+use psiv_core::{Direction, Input, RETAIL_SLOT_COUNT};
 
 use crate::pad::{Button, Pad};
 
+use super::cursor::wrap_index;
 use super::{Frame, FrameMode, Mode, Session};
 
 /// `TitleRoutine_PressStartButton`'s own countdown: `#$233` frames
@@ -136,7 +137,7 @@ pub struct TitleView {
     /// The row the cursor is on (or the selected Sound Test track index).
     pub cursor: usize,
     /// The three visible slots: `true` where a valid save sits.
-    pub slots: [bool; 3],
+    pub slots: [bool; RETAIL_SLOT_COUNT],
     /// Frames this phase has run: the shell's press-start palette and its
     /// replay samples count from it.
     pub ticks: u32,
@@ -167,7 +168,7 @@ pub(crate) struct TitleMode {
     ticks: u32,
     elapsed: u32,
     cursor: usize,
-    slots: [bool; 3],
+    slots: [bool; RETAIL_SLOT_COUNT],
     /// Retail `Game_Cleared_Flag`: unlocks Sound Test via Cancel on `Menu`.
     game_cleared: bool,
     /// Number of tracks in `title/sound_test.json` (48 in US retail).
@@ -191,7 +192,7 @@ pub(crate) struct TitleMode {
 impl TitleMode {
     /// The title over `slots`, at its first frame.
     pub(crate) fn new(
-        slots: [bool; 3],
+        slots: [bool; RETAIL_SLOT_COUNT],
         game_cleared: bool,
         sound_test_tracks: usize,
         autostart: bool,
@@ -378,24 +379,20 @@ impl TitleMode {
             if count == 0 {
                 return;
             }
-            self.cursor = match direction {
-                Direction::Up | Direction::Left if self.cursor == 0 => count - 1,
-                Direction::Up | Direction::Left => self.cursor - 1,
-                Direction::Down | Direction::Right => (self.cursor + 1) % count,
-            };
+            let forward = matches!(direction, Direction::Down | Direction::Right);
+            self.cursor = wrap_index(self.cursor, count, forward);
             return;
         }
         let count = match self.phase {
             TitlePhase::Menu if self.slots.iter().any(|slot| *slot) => 3,
             TitlePhase::Menu => 1,
-            TitlePhase::Slots | TitlePhase::EraseSlots => 3,
+            TitlePhase::Slots | TitlePhase::EraseSlots => RETAIL_SLOT_COUNT,
             TitlePhase::EraseConfirm => 2,
             _ => return,
         };
         self.cursor = match direction {
-            Direction::Up if self.cursor == 0 => count - 1,
-            Direction::Up => self.cursor - 1,
-            Direction::Down => (self.cursor + 1) % count,
+            Direction::Up => wrap_index(self.cursor, count, false),
+            Direction::Down => wrap_index(self.cursor, count, true),
             _ => self.cursor,
         };
     }
@@ -544,6 +541,13 @@ impl Session {
     /// behind. The title owns every frame from here until START or CONTINUE
     /// enters the game.
     pub fn start_title(&mut self) -> TitleView {
+        self.enter_title()
+    }
+
+    /// Installs the front door over whatever the field had up — a power-on's
+    /// and a defeat's one way in. Every window closes, and the press that
+    /// brought the title up is blocked until it is released.
+    pub(crate) fn enter_title(&mut self) -> TitleView {
         let slots = self.save_slots();
         let game_cleared = self.game_cleared();
         let sound_test_tracks = self
@@ -552,13 +556,14 @@ impl Session {
             .sound_test()
             .map_or(0, |st| st.tracks.len());
         let autostart = self.title_autostart;
-        self.reset_job_board();
+        self.clear_modals();
         self.mode = Mode::Title(Box::new(TitleMode::new(
             slots,
             game_cleared,
             sound_test_tracks,
             autostart,
         )));
+        self.accept_blocked = true;
         match &self.mode {
             Mode::Title(mode) => mode.view(),
             _ => unreachable!("the title was just installed"),

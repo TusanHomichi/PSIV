@@ -143,12 +143,25 @@ pub(crate) fn layout_replace_variant(record: &MapRecord, source: u32) -> Result<
 /// One shared mutation path for `Chunk_Table` 16-word chunk-definition copies
 /// (`#676`): updates every affected `(chunk_x, chunk_y)` cell's collision and
 /// patch-atlas blit while preserving `Map_Layout` chunk bytes.
+///
+/// A chunk the copy writes drops every earlier patch of it, and of two writes
+/// to one chunk the later wins, so the patches are filtered once against the
+/// copy's chunks and only each chunk's last tile is pushed.
 pub(crate) fn apply_chunk_def_copy(out: &mut EffectOutcome, copy: &psiv_data::ChunkDefCopy) {
-    for tile in &copy.tiles {
-        out.cell_patches
-            .retain(|&(cx, cy, _)| (cx / 2, cy / 2) != (tile.chunk_x, tile.chunk_y));
-        out.patch_blits
-            .retain(|&(cx, cy, _)| (cx, cy) != (tile.chunk_x, tile.chunk_y));
+    let last: BTreeMap<(u32, u32), usize> = copy
+        .tiles
+        .iter()
+        .enumerate()
+        .map(|(index, tile)| ((tile.chunk_x, tile.chunk_y), index))
+        .collect();
+    out.cell_patches
+        .retain(|&(cx, cy, _)| !last.contains_key(&(cx / 2, cy / 2)));
+    out.patch_blits
+        .retain(|&(cx, cy, _)| !last.contains_key(&(cx, cy)));
+    for (index, tile) in copy.tiles.iter().enumerate() {
+        if last[&(tile.chunk_x, tile.chunk_y)] != index {
+            continue;
+        }
         for (index, collision) in tile.collision.iter().copied().enumerate() {
             out.cell_patches.push((
                 tile.chunk_x * 2 + index as u32 % 2,
