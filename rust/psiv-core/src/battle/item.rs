@@ -234,19 +234,8 @@ pub(super) fn resolve_item(
                 u16::from(item.power),
                 rolls,
             ));
-            fighter.stats.curr_hp = fighter.stats.curr_hp.saturating_sub(amount);
-            let remaining_hp = fighter.stats.curr_hp;
-            events.push(BattleEvent::Resolved {
-                actor,
-                target,
-                verdict: Verdict::Normal,
-                damage: Some(amount),
-                remaining_hp,
-            });
-            if remaining_hp == 0 {
-                fighter.mark_defeated();
+            if fighter.apply_damage(actor, Verdict::Normal, amount, events) {
                 died.push(target);
-                events.push(BattleEvent::Died { fighter: target });
             }
             continue;
         }

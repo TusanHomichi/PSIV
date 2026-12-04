@@ -13,6 +13,7 @@
 //! variables hold **ids** (one-based). [`FighterId::slot`] is the only place
 //! that conversion happens.
 
+use super::chances::Verdict;
 use super::event::BattleEvent;
 use super::records::EnemyRecord;
 use super::stats::Stats;
@@ -190,6 +191,51 @@ impl Fighter {
             // Its death object takes it off the field without `loc_2D960`.
             self.active = false;
         }
+    }
+
+    /// Lands one hit of `damage` (already clamped) from `actor` and reports
+    /// it: a [`BattleEvent::Resolved`], then a [`BattleEvent::Died`] when the
+    /// hit killed. Returns whether it killed.
+    ///
+    /// `sub.w d1, curr_hp(a0)` lets the stored word go negative; the death test
+    /// is `tst.w / bgt`, "not strictly positive". The port floors the reported
+    /// HP at zero. A fighter already out takes the HP but does not die twice.
+    pub(super) fn apply_damage(
+        &mut self,
+        actor: FighterId,
+        verdict: Verdict,
+        damage: u16,
+        events: &mut Vec<BattleEvent>,
+    ) -> bool {
+        let signed = i32::from(self.stats.curr_hp) - i32::from(damage);
+        self.stats.curr_hp = signed.max(0) as u16;
+        let killed = signed <= 0 && !self.stats.is_out();
+        if killed {
+            self.mark_defeated();
+        }
+        events.push(BattleEvent::Resolved {
+            actor,
+            target: self.id,
+            verdict,
+            damage: Some(damage),
+            remaining_hp: self.stats.curr_hp,
+        });
+        if killed {
+            events.push(BattleEvent::Died { fighter: self.id });
+        }
+        killed
+    }
+
+    /// Reports a hit from `actor` that missed this fighter: no damage, HP as
+    /// it stands.
+    pub(super) fn report_miss(&self, actor: FighterId, events: &mut Vec<BattleEvent>) {
+        events.push(BattleEvent::Resolved {
+            actor,
+            target: self.id,
+            verdict: Verdict::Miss,
+            damage: None,
+            remaining_hp: self.stats.curr_hp,
+        });
     }
 
     /// Whether this fighter is still standing.

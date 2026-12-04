@@ -450,14 +450,9 @@ pub(super) fn resolve_aimed_attack(
 
     for (target, verdict) in pass.verdicts {
         if verdict == Verdict::Miss {
-            let remaining = roster.get(target).map_or(0, |f| f.stats.curr_hp);
-            events.push(BattleEvent::Resolved {
-                actor,
-                target,
-                verdict,
-                damage: None,
-                remaining_hp: remaining,
-            });
+            if let Some(fighter) = roster.get(target) {
+                fighter.report_miss(actor, events);
+            }
             continue;
         }
         hit_targets.push(target);
@@ -493,31 +488,11 @@ pub(super) fn resolve_aimed_attack(
             0
         };
 
-        let raw = calculate_damage(attack, defence, element, bonus, rolls);
-        let damage = clamp_damage(raw);
-
-        let fighter = roster.get_mut(target).expect("target present");
+        let damage = clamp_damage(calculate_damage(attack, defence, element, bonus, rolls));
         // `sub.w d1, curr_hp(a0)` — the stored value is allowed to go negative,
         // which is why a comparator reading enemy HP unsigned sees 65534.
-        // Saturating here reports what a player sees; the death test is the
-        // cartridge's `tst.w / bgt`, i.e. "not strictly positive".
-        let signed = fighter.stats.curr_hp as i32 - i32::from(damage);
-        fighter.stats.curr_hp = signed.max(0) as u16;
-        let remaining = fighter.stats.curr_hp;
-        let killed = signed <= 0 && !fighter.stats.is_out();
-        if killed {
-            fighter.mark_defeated();
-        }
-
-        events.push(BattleEvent::Resolved {
-            actor,
-            target,
-            verdict,
-            damage: Some(damage),
-            remaining_hp: remaining,
-        });
-        if killed {
-            events.push(BattleEvent::Died { fighter: target });
+        let fighter = roster.get_mut(target).expect("target present");
+        if fighter.apply_damage(actor, verdict, damage, events) {
             died.push(target);
         }
     }

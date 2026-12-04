@@ -330,17 +330,7 @@ pub(super) fn resolve_combo(
                     let damage = clamp_damage(calculate_damage(
                         attack_sum, defence, element, power_sum, rolls,
                     ));
-                    enemy.stats.curr_hp = enemy.stats.curr_hp.saturating_sub(damage);
-                    events.push(BattleEvent::Resolved {
-                        actor: lead,
-                        target,
-                        verdict: Verdict::Normal,
-                        damage: Some(damage),
-                        remaining_hp: enemy.stats.curr_hp,
-                    });
-                    if enemy.stats.curr_hp == 0 {
-                        enemy.mark_defeated();
-                        events.push(BattleEvent::Died { fighter: target });
+                    if enemy.apply_damage(lead, Verdict::Normal, damage, events) {
                         died.push(target);
                     }
                 }
@@ -389,13 +379,7 @@ pub(super) fn resolve_combo(
                         events.push(BattleEvent::Died { fighter: target });
                         died.push(target);
                     } else {
-                        events.push(BattleEvent::Resolved {
-                            actor: lead,
-                            target,
-                            verdict: Verdict::Miss,
-                            damage: None,
-                            remaining_hp: enemy.stats.curr_hp,
-                        });
+                        enemy.report_miss(lead, events);
                     }
                 }
             }

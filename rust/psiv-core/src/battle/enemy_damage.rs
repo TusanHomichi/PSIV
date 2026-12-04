@@ -564,16 +564,5 @@ fn damage_one_target(
         u16::from(skill.power),
         rolls,
     ));
-    fighter.stats.curr_hp = fighter.stats.curr_hp.saturating_sub(damage);
-    events.push(BattleEvent::Resolved {
-        actor,
-        target,
-        verdict: super::Verdict::Normal,
-        damage: Some(damage),
-        remaining_hp: fighter.stats.curr_hp,
-    });
-    if fighter.stats.curr_hp == 0 {
-        fighter.mark_defeated();
-        events.push(BattleEvent::Died { fighter: target });
-    }
+    fighter.apply_damage(actor, super::Verdict::Normal, damage, events);
 }

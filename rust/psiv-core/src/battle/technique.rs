@@ -260,17 +260,7 @@ pub(super) fn resolve_technique(
                     u16::from(tech.power),
                     rolls,
                 ));
-                stats.curr_hp = stats.curr_hp.saturating_sub(damage);
-                events.push(BattleEvent::Resolved {
-                    actor,
-                    target,
-                    verdict: Verdict::Normal,
-                    damage: Some(damage),
-                    remaining_hp: stats.curr_hp,
-                });
-                if fighter.stats.curr_hp == 0 {
-                    fighter.mark_defeated();
-                    events.push(BattleEvent::Died { fighter: target });
+                if fighter.apply_damage(actor, Verdict::Normal, damage, events) {
                     died.push(target);
                 }
             }
@@ -307,13 +297,7 @@ pub(super) fn resolve_technique(
                     {
                         events.push(BattleEvent::TechniqueIneffective { actor, target });
                     } else {
-                        events.push(BattleEvent::Resolved {
-                            actor,
-                            target,
-                            verdict: Verdict::Miss,
-                            damage: None,
-                            remaining_hp: stats.curr_hp,
-                        });
+                        fighter.report_miss(actor, events);
                     }
                     continue;
                 }

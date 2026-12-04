@@ -166,24 +166,7 @@ fn apply_damage(
     // whole-side aim `loc_B1A6` walks (`Current_Target_Index` negative,
     // `ps4.asm:16999-17004`) adds the multi-target bit.
     fighter.reaction_flags |= reaction::MAGIC | reaction::MULTI_TARGET;
-    let signed = i32::from(fighter.stats.curr_hp) - i32::from(damage);
-    fighter.stats.curr_hp = signed.max(0) as u16;
-    let remaining = fighter.stats.curr_hp;
-    let killed = signed <= 0 && fighter.is_alive();
-    if killed {
-        fighter.mark_defeated();
-    }
-    events.push(BattleEvent::Resolved {
-        actor,
-        target,
-        verdict: Verdict::Normal,
-        damage: Some(damage),
-        remaining_hp: remaining,
-    });
-    if killed {
-        events.push(BattleEvent::Died { fighter: target });
-    }
-    killed
+    fighter.apply_damage(actor, Verdict::Normal, damage, events)
 }
 
 /// Resolves a proven vehicle-skill record against every living enemy.

@@ -327,16 +327,9 @@ pub fn resolve_vehicle_attack(
     let mut died = Vec::new();
     for (target, verdict) in pass.verdicts {
         if verdict == Verdict::Miss {
-            let remaining = roster
-                .get(target)
-                .map_or(0, |fighter| fighter.stats.curr_hp);
-            events.push(BattleEvent::Resolved {
-                actor,
-                target,
-                verdict,
-                damage: None,
-                remaining_hp: remaining,
-            });
+            if let Some(fighter) = roster.get(target) {
+                fighter.report_miss(actor, events);
+            }
             continue;
         }
 
@@ -367,23 +360,7 @@ pub fn resolve_vehicle_attack(
         // never zero. `Character_DamageEnemy` therefore takes `loc_27D4`
         // (`ps4.asm:3944-3945`, `3988-3989`): a magic hit on a named target.
         fighter.reaction_flags |= super::fighters::reaction::MAGIC;
-        let signed = i32::from(fighter.stats.curr_hp) - i32::from(damage);
-        fighter.stats.curr_hp = signed.max(0) as u16;
-        let remaining = fighter.stats.curr_hp;
-        let killed = signed <= 0 && !fighter.stats.is_out();
-        if killed {
-            fighter.mark_defeated();
-        }
-
-        events.push(BattleEvent::Resolved {
-            actor,
-            target,
-            verdict,
-            damage: Some(damage),
-            remaining_hp: remaining,
-        });
-        if killed {
-            events.push(BattleEvent::Died { fighter: target });
+        if fighter.apply_damage(actor, verdict, damage, events) {
             died.push(target);
         }
     }

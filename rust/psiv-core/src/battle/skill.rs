@@ -209,18 +209,7 @@ pub(super) fn resolve_skill(
                     rolls,
                 ));
                 let fighter = roster.get_mut(target).expect("present");
-                fighter.stats.curr_hp = fighter.stats.curr_hp.saturating_sub(damage);
-                let remaining_hp = fighter.stats.curr_hp;
-                events.push(BattleEvent::Resolved {
-                    actor,
-                    target,
-                    verdict: Verdict::Normal,
-                    damage: Some(damage),
-                    remaining_hp,
-                });
-                if remaining_hp == 0 {
-                    fighter.mark_defeated();
-                    events.push(BattleEvent::Died { fighter: target });
+                if fighter.apply_damage(actor, Verdict::Normal, damage, events) {
                     died.push(target);
                 }
             }
@@ -240,13 +229,7 @@ pub(super) fn resolve_skill(
                     {
                         events.push(BattleEvent::SkillIneffective { actor, target });
                     } else {
-                        events.push(BattleEvent::Resolved {
-                            actor,
-                            target,
-                            verdict: Verdict::Miss,
-                            damage: None,
-                            remaining_hp: fighter.stats.curr_hp,
-                        });
+                        fighter.report_miss(actor, events);
                     }
                     continue;
                 }
