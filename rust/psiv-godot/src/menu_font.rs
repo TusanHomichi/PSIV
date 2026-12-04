@@ -82,4 +82,29 @@ mod glyph_tests {
         assert_eq!((glyphs[&'a'].x, glyphs[&'a'].y), at(0x39));
         assert_eq!((glyphs[&'z'].x, glyphs[&'z'].y), at(0x52));
     }
+
+    /// Every line a counter's buy list can show draws in this font: the window
+    /// draws a character the font lacks as its `?` (`CampChrome::glyph`).
+    #[test]
+    fn every_stocked_description_draws_in_the_menu_font() {
+        let pack = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack"));
+        if !pack.join("manifest.json").is_file() {
+            eprintln!("runtime pack not present; skipping");
+            return;
+        }
+        let data = psiv_data::GameData::load(pack).unwrap();
+        let shops = data.shops().expect("the pack has shops");
+        let glyphs = retail_glyphs();
+        for inventory in &shops.inventories {
+            for item in &inventory.items {
+                for ch in item
+                    .description
+                    .chars()
+                    .filter(|ch| !matches!(ch, ' ' | '\n'))
+                {
+                    assert!(glyphs.contains_key(&ch), "{ch:?} in item {}", item.item_id);
+                }
+            }
+        }
+    }
 }
