@@ -1,7 +1,8 @@
 //! Typed loading for the extracted `runtime-pack/sound` records.
 //!
 //! This module stops at resolved cartridge data: raw track tails, local FM
-//! voices, retail PSG envelope bytes, and DAC sample banks. The sound crate
+//! voices, retail PSG volume and modulation envelope bytes, and DAC sample
+//! banks. The sound crate
 //! owns interpretation and chip output; this crate owns the pack schema and
 //! file provenance; [`schema`] is the files' shape, shared with the pack
 //! builder.
@@ -46,6 +47,9 @@ pub struct SoundTrackRecord {
     pub initial_volume: i8,
     /// PSG volume-envelope table index, if this is a PSG track.
     pub psg_envelope: Option<usize>,
+    /// Modulation-envelope table index a music PSG descriptor starts with
+    /// (its `+4` byte, 1-based, `0` for none), if it selects one.
+    pub modulation_envelope: Option<usize>,
     /// Header tick multiplier.
     pub tick_multiplier: u8,
     /// True for the music DAC track, the first FM descriptor (`UpdateDACTrack`).
@@ -74,6 +78,7 @@ pub struct SoundFiles {
     music: BTreeMap<u8, SoundRecord>,
     sfx: BTreeMap<u8, SoundRecord>,
     volume_envelopes: Vec<Vec<u8>>,
+    modulation_envelopes: Vec<Vec<u8>>,
     dac_samples: BTreeMap<u8, Vec<u8>>,
 }
 
@@ -99,7 +104,10 @@ impl SoundFiles {
         check_header(&index_path, &index_text)?;
 
         let driver: schema::DriverFile = read_file(overlay, "sound/driver.json")?;
-        let volume_envelopes = load_volume_envelopes(overlay, &root, &driver.driver.envelopes)?;
+        let envelopes = &driver.driver.envelopes;
+        let volume_envelopes = load_envelopes(overlay, &root, &envelopes.volume, "volume")?;
+        let modulation_envelopes =
+            load_envelopes(overlay, &root, &envelopes.modulation, "modulation")?;
         let dac_samples = load_dac_samples(overlay, &driver.driver.dac)?;
 
         let music_path = overlay.logical_path("sound/music.json");
@@ -132,6 +140,7 @@ impl SoundFiles {
             music,
             sfx,
             volume_envelopes,
+            modulation_envelopes,
             dac_samples,
         })
     }
@@ -159,6 +168,12 @@ impl SoundFiles {
     /// Raw volume-envelope streams, indexed by the retail `F5` selector.
     pub fn volume_envelopes(&self) -> &[Vec<u8>] {
         &self.volume_envelopes
+    }
+
+    /// Raw modulation-envelope streams (`ModEnvPtrs`), indexed by the retail
+    /// `F1`/`F4` selector minus one.
+    pub fn modulation_envelopes(&self) -> &[Vec<u8>] {
+        &self.modulation_envelopes
     }
 
     /// Raw DAC sample streams keyed by their Z80-visible sound ID (`$81..$91`).
@@ -231,6 +246,8 @@ fn load_track(
         .volume_envelope
         .and_then(|value| value.checked_sub(1))
         .map(usize::from);
+    let modulation_envelope = modulation_envelope(initial.modulation_envelope)
+        .map_err(|message| sound_error(root.to_owned(), message))?;
     Ok(SoundTrackRecord {
         kind,
         channel,
@@ -240,9 +257,23 @@ fn load_track(
         initial_transpose: initial.transpose as i8,
         initial_volume: initial.volume as i8,
         psg_envelope,
+        modulation_envelope,
         tick_multiplier,
         dac,
     })
+}
+
+/// A music PSG descriptor's `+4` byte, which `PlayMusic` copies to `$A(a5)`:
+/// the low seven bits select a modulation envelope, 1-based. Bit 7 would
+/// turn the `F0` sweep on with no `F0` behind it, so retail would read its
+/// parameters through a null pointer; that is refused.
+fn modulation_envelope(byte: Option<u8>) -> Result<Option<usize>, String> {
+    match byte {
+        Some(byte) if byte & 0x80 != 0 => Err(format!(
+            "modulation envelope byte {byte:#04x} turns modulation on without F0"
+        )),
+        byte => Ok(byte.and_then(|byte| byte.checked_sub(1)).map(usize::from)),
+    }
 }
 
 /// Decodes an SFX descriptor's channel byte (`PlaySFX`,
@@ -306,12 +337,13 @@ fn parse_voices(voices: &[schema::Voice], root: &Path) -> Result<Vec<Vec<u8>>, c
         .collect()
 }
 
-fn load_volume_envelopes(
+/// One envelope table, each stream at its index; `kind` names it in errors.
+fn load_envelopes(
     overlay: &crate::mods::PackOverlay,
     root: &Path,
-    envelopes: &schema::Envelopes,
+    values: &[schema::Envelope],
+    kind: &str,
 ) -> Result<Vec<Vec<u8>>, crate::DataError> {
-    let values = &envelopes.volume;
     let mut loaded = vec![Vec::new(); values.len()];
     for value in values {
         let index = value.index as usize;
@@ -321,7 +353,7 @@ fn load_volume_envelopes(
         if index >= loaded.len() {
             return Err(sound_error(
                 path,
-                format!("envelope index {index} is out of order"),
+                format!("{kind} envelope index {index} is out of order"),
             ));
         }
         loaded[index] = bytes;
@@ -329,7 +361,7 @@ fn load_volume_envelopes(
     if loaded.iter().any(Vec::is_empty) {
         return Err(sound_error(
             root.to_owned(),
-            "volume-envelope table has a missing stream",
+            format!("{kind}-envelope table has a missing stream"),
         ));
     }
     Ok(loaded)
@@ -486,7 +518,10 @@ fn sound_error(path: PathBuf, message: impl Into<String>) -> crate::DataError {
 
 #[cfg(test)]
 mod tests {
-    use super::{SoundFiles, SoundTrackKind, music_channel, parse_hex, schema, sfx_channel};
+    use super::{
+        SoundFiles, SoundTrackKind, modulation_envelope, music_channel, parse_hex, schema,
+        sfx_channel,
+    };
     use crate::DataError;
     use crate::mods::PackOverlay;
     use std::path::{Path, PathBuf};
@@ -535,6 +570,20 @@ mod tests {
         assert_eq!(sfx_channel(0xe0), psg(3));
         for invalid in [3, 7, 8, 0x7f, 0x81, 0xcf] {
             assert!(sfx_channel(invalid).is_err(), "{invalid:#04x}");
+        }
+    }
+
+    /// A music PSG descriptor's `+4` byte is a 1-based envelope selector;
+    /// zero selects none, and a set bit 7 (modulation on with no `F0`) is
+    /// refused.
+    #[test]
+    fn modulation_envelope_bytes_select_by_index() {
+        assert_eq!(modulation_envelope(None), Ok(None));
+        assert_eq!(modulation_envelope(Some(0)), Ok(None));
+        assert_eq!(modulation_envelope(Some(1)), Ok(Some(0)));
+        assert_eq!(modulation_envelope(Some(0x7f)), Ok(Some(0x7e)));
+        for byte in [0x80, 0x81, 0xff] {
+            assert!(modulation_envelope(Some(byte)).is_err(), "{byte:#04x}");
         }
     }
 

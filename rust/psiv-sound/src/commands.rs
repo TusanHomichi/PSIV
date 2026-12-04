@@ -4,14 +4,12 @@
 use super::output::{
     apply_voice, emit_fm_channel, emit_fm_global, emit_psg, note_off, refresh_fm_volume,
 };
-use super::{ChipBus, Modulation, TickContext, TrackState};
+use super::pan::PanAnimation;
+use super::{ChipBus, Role, TickContext, TrackState};
 use crate::sequence::{PSG_NOISE_CHANNEL, SequenceError, SoundSequence, TrackKind};
 
 /// `FM3_FreqVals`: the operator offsets `cfFE_SpcFM3Mode` selects.
 const FM3_FREQ_VALS: [u16; 4] = [0x0000, 0x0180, 0x01f4, 0x0260];
-/// `cf00_PanAnim`'s operands after its type byte: the animation table,
-/// start step, length, and the step delay (stored to both `$23` and `$24`).
-const PAN_ANIMATION_OPERANDS: usize = 4;
 
 pub(super) fn command(
     sequence: &SoundSequence,
@@ -91,29 +89,33 @@ pub(super) fn command(
             let index = usize::from(take_byte(state, opcode)?);
             apply_voice(sequence, state, index, bus)?;
         }
+        // cfF0_ModSetup: wait, step wait, step and steps, kept for every
+        // later note.
         0xf0 => {
-            let wait = take_byte(state, opcode)?;
-            let step_wait = take_byte(state, opcode)?;
-            let step = take_byte(state, opcode)? as i8;
-            let steps = take_byte(state, opcode)?;
-            state.modulation = Some(Modulation {
-                wait,
-                step_wait,
-                step,
-                steps: steps >> 1,
-                offset: 0,
-            });
+            let mut operands = [0; 4];
+            for operand in &mut operands {
+                *operand = take_byte(state, opcode)?;
+            }
+            state.modulation.set_up(operands);
         }
         // cfF1_ModTypePFM: like E5, the first operand is the PSG value and
         // an FM track falls into cfF4_ModType on the second.
         0xf1 => {
             let psg_type = take_byte(state, opcode)?;
             let fm_type = take_byte(state, opcode)?;
-            state.modulation_type = if fm { fm_type } else { psg_type };
+            let value = if fm { fm_type } else { psg_type };
+            state.modulation.set_control(sequence, value)?;
         }
+        // cfF2_TrkEnd: the track stops and its note is cut (the hold bit is
+        // cleared first); a regular effect then hands its channel back,
+        // which the driver does before the next track runs.
         0xf2 => {
+            state.hold = false;
             note_off(state, bus);
             state.active = false;
+            if state.role == Role::Sfx {
+                context.release = Some((state.source.kind, state.channel));
+            }
             return Ok(false);
         }
         // cfF3_PSGNoise: the track moves to the noise channel ($E0) and the
@@ -126,7 +128,10 @@ pub(super) fn command(
                 emit_psg(bus, value);
             }
         }
-        0xf4 => state.modulation_type = take_byte(state, opcode)?,
+        0xf4 => {
+            let value = take_byte(state, opcode)?;
+            state.modulation.set_control(sequence, value)?;
+        }
         // cfF5_SetPSGIns: only the envelope changes; the next note restarts
         // its index (`FinishTrkUpdate`).
         0xf5 => {
@@ -154,7 +159,7 @@ pub(super) fn command(
         0xfc => bus.dac.set_volume(take_byte(state, opcode)?),
         0xfd => bus.dac.set_mode(take_byte(state, opcode)?),
         // cfFE_SpcFM3Mode (`ps4.sound_driver.asm:1946-1962`): four operator
-        // offsets into the music or SFX table (music also raises the
+        // offsets into the music or effect table (music also raises the
         // special-mode flag), then $27 = $40 on port 0. The FM3 operator
         // frequencies are written when FM3 next sends its frequency.
         0xfe => {
@@ -165,11 +170,11 @@ pub(super) fn command(
                     .get(usize::from(selector))
                     .ok_or(SequenceError::InvalidFm3Selector { value: selector })?;
             }
-            if state.is_sfx {
-                bus.fm3.sfx = offsets;
-            } else {
+            if state.role == Role::Music {
                 bus.fm3.music = offsets;
                 bus.fm3.enabled = true;
+            } else {
+                bus.fm3.sfx = offsets;
             }
             emit_fm_global(bus, 0x27, 0x40);
         }
@@ -178,13 +183,20 @@ pub(super) fn command(
             if meta != 0 {
                 return Err(SequenceError::UnsupportedMeta { value: meta });
             }
-            // cf00_PanAnim (`ps4.sound_driver.asm:1967-1975`): a zero type
-            // ends it; any other type is followed by four operands.
-            if take_byte(state, opcode)? != 0 {
-                for _ in 0..PAN_ANIMATION_OPERANDS {
-                    let _ = take_byte(state, opcode)?;
+            // cf00_PanAnim (`ps4.sound_driver.asm:1967-1975`): the type, then
+            // the table, first step, last step and delay. Retail branches
+            // into the data after the handler on a zero type (`loc_D1534`);
+            // here it turns the animation off and reads nothing more.
+            let kind = take_byte(state, opcode)?;
+            state.pan_animation = if kind == 0 {
+                PanAnimation::default()
+            } else {
+                let mut operands = [0; 4];
+                for operand in &mut operands {
+                    *operand = take_byte(state, opcode)?;
                 }
-            }
+                PanAnimation::new(kind, operands)?
+            };
         }
         _ => {}
     }

@@ -399,6 +399,22 @@ fn the_sound_files_load_through_their_schema() {
     assert_eq!(sound.music_records().count(), 52);
     assert_eq!(sound.sfx_records().count(), 67 + 3);
     assert_eq!(sound.volume_envelopes().len(), 10);
+    // `ModEnvPtrs`: eight streams, each through a terminal `$80` (restart)
+    // or `$83` (stop), the bytes `F1`/`F4` select.
+    let modulation = sound.modulation_envelopes();
+    assert_eq!(modulation.len(), 8);
+    assert!(
+        modulation
+            .iter()
+            .all(|bytes| matches!(bytes.last(), Some(0x80 | 0x83)))
+    );
+    // No retail music PSG descriptor starts its track with an envelope.
+    assert!(
+        sound
+            .music_records()
+            .flat_map(|record| &record.tracks)
+            .all(|track| track.modulation_envelope.is_none())
+    );
     assert_eq!(sound.dac_samples().count(), 17);
     assert!(
         sound

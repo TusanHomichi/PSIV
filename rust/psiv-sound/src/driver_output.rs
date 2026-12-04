@@ -6,7 +6,7 @@
 //! `WriteFMMain` offsets by the track's channel), so a caller cannot write an
 //! already-offset register a second time or send a global to port 1.
 
-use super::{ChipBus, TrackState};
+use super::{ChipBus, Role, TrackState};
 use crate::sequence::{SequenceError, SoundSequence, TrackKind};
 use crate::{Chip, RegisterWrite};
 
@@ -44,23 +44,12 @@ const ENVELOPE_READS: usize = 8;
 /// `GetFMFreq` (`ps4.sound_driver.asm:193-209`): the note above `$80` plus
 /// transpose, masked to seven bits, split into semitone and octave; the
 /// octave is masked to the three block bits before it lands at bit 11.
-/// Detune is not part of the stored frequency; [`fm_written_frequency`]
-/// adds it when the frequency is written.
+/// Detune is not part of the stored frequency; `DoModulationEnv` adds it
+/// when the frequency is written.
 pub(super) fn fm_frequency(note: u8, transpose: i8) -> u16 {
     let index = note.wrapping_sub(0x80).wrapping_add(transpose as u8) & 0x7f;
     let octave = u16::from(index / 12) & 0x07;
     FM_FREQS[usize::from(index % 12)] | (octave << 11)
-}
-
-/// The value `DoModulationEnv` hands the frequency writers: the stored
-/// frequency plus the sign-extended detune and modulation offset, as a
-/// 16-bit add, kept to the chip's 14 bits.
-pub(super) fn fm_written_frequency(state: &TrackState, modulation_offset: i16) -> u16 {
-    state
-        .frequency
-        .wrapping_add(i16::from(state.detune) as u16)
-        .wrapping_add(modulation_offset as u16)
-        & FM_FREQUENCY_MASK
 }
 
 /// `GetPSGFreq` (`ps4.sound_driver.asm:1346-1354`): the note above `$81`
@@ -108,18 +97,20 @@ pub(super) fn emit_fm_channel(state: &TrackState, bus: &mut ChipBus<'_>, base: u
     emit_ym(bus, port, base + channel, value);
 }
 
-/// `SendFMFreq`/`RefreshFMFreq` for one written frequency: FM3 in special
-/// mode gets its four operator frequencies (`SendSpcFM3Freq`), any other
-/// channel `$A4` then `$A0`.
+/// `SendFMFreq`/`RefreshFMFreq` for one `DoModulationEnv` word, kept to the
+/// chip's 14 bits: FM3 in special mode gets its four operator frequencies
+/// (`SendSpcFM3Freq`, with the music offsets for a music track and the
+/// effect offsets for any other), any other channel `$A4` then `$A0`.
 pub(super) fn emit_fm_frequency(state: &TrackState, bus: &mut ChipBus<'_>, frequency: u16) {
     if bus.muted {
         return;
     }
+    let frequency = frequency & FM_FREQUENCY_MASK;
     if state.channel == 2 && bus.fm3.enabled {
-        let offsets = if state.is_sfx {
-            bus.fm3.sfx
-        } else {
+        let offsets = if state.role == Role::Music {
             bus.fm3.music
+        } else {
+            bus.fm3.sfx
         };
         for ((high, low), offset) in SPC_FM3_REGS.into_iter().zip(offsets) {
             let value = frequency.wrapping_add(offset) & FM_FREQUENCY_MASK;
@@ -195,6 +186,18 @@ pub(super) fn key_on(state: &TrackState, bus: &mut ChipBus<'_>) {
     emit_fm_global(bus, 0x28, 0xf0 | fm_key_channel(state.channel));
 }
 
+/// `DoFMNoteOff`/`DoPSGNoteOff`/`DoDACNoteStop`'s `MuteDAC`: the FM key-off
+/// skips a held note (`btst #4`), the PSG and DAC ones do not; all skip a
+/// suppressed track.
+pub(super) fn do_note_off(state: &TrackState, bus: &mut ChipBus<'_>) {
+    if state.source.kind == TrackKind::Fm && !state.source.dac && state.hold {
+        return;
+    }
+    note_off(state, bus);
+}
+
+/// `FMNoteOff`/`PSGNoteOff`/`MuteDAC`, held or not; a suppressed track still
+/// writes nothing.
 pub(super) fn note_off(state: &TrackState, bus: &mut ChipBus<'_>) {
     // DoFMNoteOff/DoPSGNoteOff/DoDACNoteStop skip a suppressed track.
     if bus.muted {
@@ -211,12 +214,13 @@ pub(super) fn note_off(state: &TrackState, bus: &mut ChipBus<'_>) {
     }
 }
 
-/// `RefreshPSGFreq`: the noise channel's frequency goes to tone 3 (`$C0`),
-/// whose rate noise mode 3 follows.
-pub(super) fn emit_psg_frequency(state: &TrackState, bus: &mut ChipBus<'_>) {
+/// `SendPSGFreq`/`RefreshPSGFreq` for one `DoModulationEnv` word: the noise
+/// channel's period goes to tone 3 (`$C0`), whose rate noise mode 3
+/// follows; bits past the ten-bit period are dropped.
+pub(super) fn emit_psg_frequency(state: &TrackState, bus: &mut ChipBus<'_>, period: u16) {
     let channel = state.channel.min(2) << 5;
-    let low = 0x80 | channel | (state.frequency as u8 & 0x0f);
-    let high = (state.frequency >> 4) as u8 & 0x3f;
+    let low = 0x80 | channel | (period as u8 & 0x0f);
+    let high = (period >> 4) as u8 & 0x3f;
     emit_psg(bus, low);
     emit_psg(bus, high);
 }
@@ -301,7 +305,7 @@ fn envelope_step(
 /// attenuation ORed with the channel byte, plus `$10` for the volume latch.
 /// Retail adds rather than ORs, so a volume of `$10` or more sent without an
 /// envelope spills into the latch's channel bits; that is kept.
-fn send_psg_volume(state: &TrackState, bus: &mut ChipBus<'_>, attenuation: u8) {
+pub(super) fn send_psg_volume(state: &TrackState, bus: &mut ChipBus<'_>, attenuation: u8) {
     if state.rest || (state.hold && state.note_stop_length != 0 && state.note_stop == 0) {
         return;
     }
@@ -312,7 +316,7 @@ fn send_psg_volume(state: &TrackState, bus: &mut ChipBus<'_>, attenuation: u8) {
 }
 
 /// `$1(a5)` on a PSG track: `$80`, `$A0`, `$C0`, or `$E0` for noise.
-fn psg_channel_byte(channel: u8) -> u8 {
+pub(super) fn psg_channel_byte(channel: u8) -> u8 {
     0x80 | (channel << 5)
 }
 

@@ -84,6 +84,27 @@ impl PsgEnvelope {
     }
 }
 
+/// A modulation envelope (`ModEnvPtrs`): the byte-exact retail stream, steps
+/// below `$80` or past `$84`, and the controls `$80` RESET, `$81` HOLD, `$82`
+/// LOOP (to the index the next byte names), `$83` STOP and `$84` CHG_MULT
+/// (adds the next byte to the multiplier) that `DoModulationEnv` reads.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ModulationEnvelope {
+    pub bytes: Vec<u8>,
+}
+
+impl ModulationEnvelope {
+    pub fn from_bytes(bytes: impl Into<Vec<u8>>) -> Self {
+        Self {
+            bytes: bytes.into(),
+        }
+    }
+}
+
+/// The modulation envelopes a track can select: `$A(a5)` keeps the selector
+/// in seven bits, 1-based, beside the modulation flag in bit 7.
+const MODULATION_ENVELOPE_SELECTORS: usize = 0x7f;
+
 /// Raw command bytes plus the channel-local metadata resolved by extraction.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SoundTrack {
@@ -99,6 +120,10 @@ pub struct SoundTrack {
     pub initial_transpose: i8,
     pub initial_volume: i8,
     pub psg_envelope: Option<usize>,
+    /// The modulation envelope a music PSG descriptor starts with (its `+4`
+    /// byte, loaded into `$A(a5)` by `PlayMusic`), as an index into
+    /// [`SoundSequence::modulation_envelopes`].
+    pub modulation_envelope: Option<usize>,
     pub tick_multiplier: u8,
     /// The music DAC track (`UpdateDACTrack`): notes drive the Z80 DAC
     /// driver instead of an FM channel.
@@ -133,6 +158,7 @@ impl SoundTrack {
             initial_transpose: 0,
             initial_volume: 0,
             psg_envelope: None,
+            modulation_envelope: None,
             tick_multiplier: 1,
             dac: false,
         }
@@ -155,6 +181,11 @@ impl SoundTrack {
 
     pub fn envelope(mut self, index: usize) -> Self {
         self.psg_envelope = Some(index);
+        self
+    }
+
+    pub fn modulation_envelope(mut self, index: usize) -> Self {
+        self.modulation_envelope = Some(index);
         self
     }
 
@@ -181,6 +212,9 @@ pub struct SoundSequence {
     pub tempo: u8,
     pub fm_voices: Vec<FmVoice>,
     pub psg_envelopes: Vec<PsgEnvelope>,
+    /// The driver's modulation envelopes (`ModEnvPtrs`), which `F1`/`F4` and
+    /// a music PSG descriptor select.
+    pub modulation_envelopes: Vec<ModulationEnvelope>,
     pub tracks: Vec<SoundTrack>,
 }
 
@@ -197,8 +231,14 @@ impl SoundSequence {
             tempo,
             fm_voices,
             psg_envelopes,
+            modulation_envelopes: Vec::new(),
             tracks,
         }
+    }
+
+    pub fn with_modulation_envelopes(mut self, envelopes: Vec<ModulationEnvelope>) -> Self {
+        self.modulation_envelopes = envelopes;
+        self
     }
 
     pub fn fixture_tone() -> Self {
@@ -241,6 +281,22 @@ impl SoundSequence {
             {
                 return Err(SequenceError::MissingEnvelope { index });
             }
+            if let Some(index) = track.modulation_envelope {
+                self.check_modulation_envelope(index)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// A modulation envelope this sequence has and `$A(a5)` can select.
+    pub(crate) fn check_modulation_envelope(&self, index: usize) -> Result<(), SequenceError> {
+        if index
+            >= self
+                .modulation_envelopes
+                .len()
+                .min(MODULATION_ENVELOPE_SELECTORS)
+        {
+            return Err(SequenceError::MissingModulationEnvelope { index });
         }
         Ok(())
     }
@@ -306,6 +362,29 @@ pub enum SequenceError {
     },
     MissingEnvelope {
         index: usize,
+    },
+    /// A modulation envelope the sequence lacks: `ModEnvPtrs` has no entry
+    /// for the selector.
+    MissingModulationEnvelope {
+        index: usize,
+    },
+    /// `DoModulationEnv` read past the envelope's bytes, or its controls
+    /// looped without reaching a step: retail reads on into ROM or hangs.
+    ModulationEnvelopeOverrun {
+        index: usize,
+    },
+    /// `F1`/`F4` set the modulation flag before any `F0`: retail reads its
+    /// parameters through a null `$14(a5)`, from ROM address 0.
+    MissingModulationSetup,
+    /// `FF 00` with a type past 3: `StartPanAnim` jumps past its table into
+    /// code.
+    UnsupportedPanAnimation {
+        kind: u8,
+    },
+    /// A pan animation step outside `PanAnimPtrs`' tables (`loc_D053C`).
+    InvalidPanAnimation {
+        table: u8,
+        step: u8,
     },
     MissingSequence {
         id: u8,

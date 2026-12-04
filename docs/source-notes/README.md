@@ -600,7 +600,8 @@ agility and dexterity, and enemy paralysis clearing each turn.
   and the Z80 DAC driver (`ps4.dac_driver.asm`) except where listed below.
   Guarded paths take malformed data where retail misreads it. A soak with a
   counter on each path played every music and effect record for 3,600
-  frames, and retail data reached none of them:
+  frames, and retail data reached none of them (the paths that stop a track
+  are soaked again by `every_retail_sound_runs_a_minute_without_an_error`):
   - `cfE9_SetLFO` (`ps4.sound_driver.asm:1585`) writes `$22` and the
     AMS/FMS bits of `$B4`. For each bit set in its operand's top nibble,
     retail also sets the AM-enable bit of an operator's `$60` register,
@@ -624,8 +625,40 @@ agility and dexterity, and enemy paralysis clearing each turn.
   - A volume-envelope read past the envelope's bytes sends nothing.
   - A DAC pitch past `$9D` reads past `zPitchJumpTbl`; it plays at the
     slowest rate.
+  - Modulation stops the track (`SequenceError`) where retail would misread:
+    - `F1`/`F4` selecting an envelope `ModEnvPtrs` lacks (retail reads the
+      pointers after it);
+    - `F1`/`F4` turning the sweep on with no `F0` before it (retail reads
+      its operands through a null pointer);
+    - an envelope read past its bytes, or one that loops without reaching
+      a step (retail hangs).
 
-  Two differences are reached by retail data:
+    The loader refuses a music PSG descriptor's `+4` byte with bit 7 set,
+    which would be such a sweep.
+  - `cf00_PanAnim` (`:1967`) with type 0 branches into the data at
+    `loc_D1534`; the port turns the animation off and reads only that
+    byte. A type past 3 jumps past `StartPanAnim`'s table, and a table or
+    step past `PanAnimPtrs`' nine bytes reads the code after them; the port
+    stops the track. A step past its own table into the next is retail's
+    and kept: `$91`, `$92` and `$95` step into table 3's first byte.
+  - An effect on FM6 (channel byte 6) holds the music DAC track and mutes
+    its sample; retail's `BGMChnPtrs` (`:826`) would mark music PSG1. One on
+    FM1 or FM2 holds that music track, where retail indexes before the
+    table. Retail effects use FM4, FM5 and `$C0` only.
+
+  These differences are reached in play:
+  - `PlayMusic` ends with `addq.w #4, sp` (`:743`), so retail updates no
+    track in the frame a song starts and its tracks read their first notes
+    a frame later. The port starts them in the request's frame.
+  - `StopSFX` (`:910`) hands each FM channel back to its music slot even
+    when no song is loaded. Retail then sends a voice read through a null
+    pointer to FM1. The port writes nothing.
+  - The game's only direct fade write (`loc_75748`, `ps4.asm:154861`) sets
+    `$4(a6)` to `$1F` before requesting `$FB`. Retail therefore raises the
+    music volume once in that frame, before `FadeOut` resets the count. The
+    port has only the `$FB` request, so that fade has one step fewer.
+  - `DoFadeIn` (`:1258`) runs only while `$28(a6)` is set, and nothing
+    outside it writes `$28(a6)`, so the port has no fade-in.
   - `GetPSGFreq` (`:1346`) reads the 68k code after `PSGFreqs` as periods
     for note indexes past its 70 entries. The port sends period 0 there,
     the value of the table's last entry.
@@ -641,15 +674,6 @@ agility and dexterity, and enemy paralysis clearing each turn.
 
     Retail reads samples through the 68k bank window, and the bus waits
     that adds are not counted, so the port's rates are slightly high.
-
-  Retail data also reaches paths the port has not yet ported:
-  - modulation (`DoModulation`, `:277`, with its per-note reload and its
-    envelopes);
-  - the pan animation `FF 00` (`:1967`);
-  - the fade-out `$FB` (`FadeOut`/`DoFadeOut`, `:1000-1049`);
-  - the special effects `$F8-$FA` and their own stop `$FD`.
-
-  [#851](https://github.com/TusanHomichi/PSIV/issues/851) owns them.
 
 ## Public reverse-engineering references used
 
