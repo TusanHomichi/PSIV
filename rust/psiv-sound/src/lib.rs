@@ -22,7 +22,8 @@ mod trace;
 pub use fm::Ym2612;
 pub use psg::Sn76489;
 pub use sequence::{
-    DacSample, FmVoice, PsgEnvelope, SequenceError, SoundBank, SoundSequence, SoundTrack, TrackKind,
+    DacSample, FmVoice, ModulationEnvelope, PsgEnvelope, SequenceError, SoundBank, SoundSequence,
+    SoundTrack, TrackKind,
 };
 pub use trace::{Chip, RegisterLog, RegisterWrite};
 

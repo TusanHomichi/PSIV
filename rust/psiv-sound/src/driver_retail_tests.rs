@@ -81,7 +81,7 @@ fn modulation_keeps_the_block_of_an_octave_two_note() {
         vec![FmVoice::fixture()],
         vec![SoundTrack::fm(
             0,
-            vec![0xef, 0, 0xf0, 0, 0, 1, 8, note, 0x10, 0xf2],
+            vec![0xef, 0, 0xf0, 0, 1, 1, 8, note, 0x10, 0xf2],
         )],
         8,
     );

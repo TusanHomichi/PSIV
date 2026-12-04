@@ -17,13 +17,20 @@ use crate::{RegisterLog, Sn76489, Ym2612};
 
 #[path = "commands.rs"]
 mod commands;
+#[path = "driver_effects.rs"]
+mod effects;
+#[path = "driver_modulation.rs"]
+mod modulation;
 #[path = "driver_output.rs"]
 mod output;
+#[path = "driver_pan.rs"]
+mod pan;
 
+use modulation::Modulation;
 use output::{
-    apply_voice, emit_fm_frequency, emit_psg, emit_psg_frequency, fm_frequency,
-    fm_written_frequency, key_on, note_off, psg_frequency, psg_note_on, psg_volume_envelope,
+    apply_voice, do_note_off, fm_frequency, key_on, psg_frequency, psg_note_on, psg_volume_envelope,
 };
+use pan::PanAnimation;
 
 const CALL_STACK: usize = 4;
 /// `GetPSGFreq`'s rest (`move.w #$FFFF, $10(a5)`), told from a period by its
@@ -33,10 +40,31 @@ const PSG_REST_BIT: u16 = 0x8000;
 const COMMAND_BUDGET: usize = 128;
 const SAMPLES_PER_TICK: usize = crate::SAMPLE_RATE as usize / crate::DRIVER_TICK_HZ as usize;
 
+/// Which part of sound RAM a track lives in, and so what `$E(a6)` holds while
+/// `UpdateSound` runs it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Role {
+    /// `$40..$1F0`, `$E(a6) = 0`.
+    Music,
+    /// A regular effect (`PlaySFX`), `$220..$310`, `$E(a6) = $80`.
+    Sfx,
+    /// A special effect (`PlaySpecialSFX`, `$F8..$FA`): `$340` for FM and
+    /// `$370` for PSG, `$E(a6) = $40`.
+    Special,
+}
+
 struct TrackState {
     source: SoundTrack,
     sequence_id: u8,
-    is_sfx: bool,
+    role: Role,
+    /// The sound RAM slot the track was set up in: its FM channel, or its
+    /// PSG slot ([`psg_slot`]), fixed even when `F3` moves a PSG track to
+    /// noise. An effect's channel byte names the music slot it holds
+    /// (`BGMChnPtrs`) and the effect slot it takes (`SFXChnPtrs`).
+    slot: u8,
+    /// Bit 2 of `(a5)`: another track holds the channel. The track runs, but
+    /// its channel writes and key events are dropped. Set by `PlaySFX` and
+    /// `PlaySpecialSFX`, cleared only where retail hands the channel back.
     suppressed: bool,
     channel: u8,
     cursor: usize,
@@ -57,10 +85,11 @@ struct TrackState {
     frequency: u16,
     /// `$10(a5)` on a DAC track: the last note byte.
     dac_note: u8,
-    /// Bit 1 of `(a5)`: the track rests (a rest note, a spent note stop, or a
-    /// volume envelope's OFF) and sends no PSG volume or DAC strike.
+    /// Bit 1 of `(a5)`: the track rests (a rest note, a spent note stop, or an
+    /// envelope's OFF) and sends no frequency, PSG volume or DAC strike.
     rest: bool,
     transpose: i8,
+    /// `$1E(a5)`: added to every written FM frequency or PSG period.
     detune: i8,
     /// `$9(a5)`: the track volume, one byte for FM and PSG alike. FM adds it
     /// to the carriers' total levels; PSG sends it as attenuation.
@@ -75,7 +104,7 @@ struct TrackState {
     /// `$25(a5)` on an FM track: the voice's algorithm/feedback byte, which
     /// picks the carriers volume changes move.
     fm_algorithm: u8,
-    /// `$B(a5)`: the voice last selected, re-sent when an SFX hands the
+    /// `$B(a5)`: the voice last selected, re-sent when an effect hands the
     /// channel back.
     fm_voice: Option<usize>,
     fm_levels: [u8; 4],
@@ -83,34 +112,30 @@ struct TrackState {
     loop_counters: [u8; 8],
     call_stack: [usize; CALL_STACK],
     call_depth: usize,
-    modulation: Option<Modulation>,
+    modulation: Modulation,
+    pan_animation: PanAnimation,
     initialized: bool,
-    modulation_type: u8,
-}
-
-#[derive(Clone, Copy)]
-struct Modulation {
-    wait: u8,
-    step_wait: u8,
-    step: i8,
-    steps: u8,
-    offset: i16,
 }
 
 impl TrackState {
-    fn new(source: SoundTrack, channel: u8, sequence_id: u8, is_sfx: bool) -> Self {
-        let initial_volume = source.initial_volume;
-        let psg_envelope = source.psg_envelope;
-        let start_offset = source.start_offset;
+    fn new(source: SoundTrack, channel: u8, sequence_id: u8, role: Role) -> Self {
+        let slot = match source.kind {
+            TrackKind::Fm => channel,
+            TrackKind::Psg => psg_slot(channel) as u8,
+        };
         Self {
             sequence_id,
-            is_sfx,
+            role,
+            slot,
             suppressed: false,
             transpose: source.initial_transpose,
             pan: source.initial_pan,
+            volume: source.initial_volume,
+            psg_envelope: source.psg_envelope,
+            modulation: Modulation::new(source.modulation_envelope),
+            cursor: source.start_offset,
             source,
             channel,
-            cursor: start_offset,
             // `PlayMusic`/`PlaySFX` start `$E` at 1: the first frame reads.
             delay: 1,
             length: 0,
@@ -122,8 +147,6 @@ impl TrackState {
             dac_note: 0x80,
             rest: false,
             detune: 0,
-            volume: initial_volume,
-            psg_envelope,
             envelope_cursor: 0,
             noise: 0,
             fm_algorithm: 0,
@@ -133,15 +156,24 @@ impl TrackState {
             loop_counters: [0; 8],
             call_stack: [0; CALL_STACK],
             call_depth: 0,
-            modulation: None,
+            pan_animation: PanAnimation::default(),
             initialized: false,
-            modulation_type: 0,
+        }
+    }
+
+    /// `UpdateSound`'s order: music in descriptor order, then the effect
+    /// slots (FM before PSG, by channel), then the special FM and PSG slots.
+    fn update_order(&self) -> (u8, bool, u8) {
+        match self.role {
+            Role::Music => (0, false, 0),
+            Role::Sfx => (1, self.source.kind == TrackKind::Psg, self.slot),
+            Role::Special => (2, self.source.kind == TrackKind::Psg, 0),
         }
     }
 }
 
 /// `cfFE_SpcFM3Mode` state in sound RAM: the special-mode flag `$F(a6)` and
-/// the four operator offsets for music (`$10(a6)`) and SFX (`$18(a6)`).
+/// the four operator offsets for music (`$10(a6)`) and effects (`$18(a6)`).
 #[derive(Clone, Copy, Default)]
 struct Fm3Special {
     enabled: bool,
@@ -149,11 +181,69 @@ struct Fm3Special {
     sfx: [u16; 4],
 }
 
+/// The rest of sound RAM (`$FF5000`): the tracks and the driver-wide bytes
+/// the effects and the tempo keep.
+#[derive(Default)]
+struct SoundRam {
+    /// Every track set up, in [`TrackState::update_order`]. Music tracks and
+    /// the special slots stay after they end, as their RAM does; a finished
+    /// regular effect is dropped, since nothing reads its slot again.
+    tracks: Vec<TrackState>,
+    /// `$2(a6)`: see [`SoundSequence::tempo`].
+    tempo: u8,
+    /// `$1(a6)`: frames until `DoTempo` next delays the music.
+    tempo_counter: u8,
+    /// `$4(a6)`: `DoFadeOut` steps left.
+    fade_steps: u8,
+    /// `$6(a6)`: frames until the next fade step.
+    fade_delay: u8,
+}
+
+impl SoundRam {
+    /// `PlayMusic`'s track setup after `ClearMusicTrks`: the new tracks
+    /// replace the music slots, and the tempo and fade bytes start over.
+    fn install_music(&mut self, tracks: Vec<TrackState>, tempo: u8) {
+        self.tracks.retain(|state| state.role != Role::Music);
+        let effects = std::mem::replace(&mut self.tracks, tracks);
+        self.tracks.extend(effects);
+        self.tempo = tempo;
+        self.tempo_counter = tempo;
+        self.fade_steps = 0;
+        self.fade_delay = 0;
+    }
+
+    fn sort(&mut self) {
+        self.tracks.sort_by_key(TrackState::update_order);
+    }
+
+    /// `DoTempo` (`ps4.sound_driver.asm:1050-1066`): a nonzero tempo counts
+    /// `$1(a6)` down every frame; when it runs out it reloads, and every
+    /// playing music track waits one frame more. Effects are not slowed.
+    fn do_tempo(&mut self) {
+        if self.tempo == 0 {
+            return;
+        }
+        self.tempo_counter = self.tempo_counter.wrapping_sub(1);
+        if self.tempo_counter != 0 {
+            return;
+        }
+        self.tempo_counter = self.tempo;
+        for state in &mut self.tracks {
+            if state.active && state.role == Role::Music {
+                state.delay += 1;
+            }
+        }
+    }
+}
+
 struct TickContext {
     /// A tempo `cfEA_SetTempo` set this frame.
     tempo: Option<u8>,
     pending_sound: Option<u8>,
     error: Option<SequenceError>,
+    /// A regular effect track's `cfF2_TrkEnd`: its kind and channel, whose
+    /// owner gets the channel back before the next track runs.
+    release: Option<(TrackKind, u8)>,
 }
 
 impl TickContext {
@@ -183,15 +273,10 @@ struct ChipBus<'a> {
 pub(crate) struct Driver {
     sequences: BTreeMap<u8, SoundSequence>,
     music_id: Option<u8>,
-    tracks: Vec<TrackState>,
+    ram: SoundRam,
     pending_sound: Option<u8>,
-    started: bool,
     pub(crate) samples_until_tick: usize,
     tick_count: u64,
-    /// `$2(a6)`: see [`SoundSequence::tempo`].
-    tempo: u8,
-    /// `$1(a6)`: frames until `DoTempo` next delays the music.
-    tempo_counter: u8,
     last_error: Option<SequenceError>,
     dac: DacPlayer,
     fm3: Fm3Special,
@@ -202,13 +287,10 @@ impl Driver {
         Self {
             sequences: BTreeMap::new(),
             music_id: None,
-            tracks: Vec::new(),
+            ram: SoundRam::default(),
             pending_sound: None,
-            started: false,
             samples_until_tick: 0,
             tick_count: 0,
-            tempo: 0,
-            tempo_counter: 0,
             last_error: None,
             dac: DacPlayer::new(),
             fm3: Fm3Special::default(),
@@ -242,12 +324,24 @@ impl Driver {
         );
     }
 
+    /// Sets the loaded sequence's tracks up as music, writing nothing: the
+    /// fixture seam behind [`crate::SoundMachine::start`]. A queued music id
+    /// goes through `PlayMusic` instead.
     pub(crate) fn start(&mut self) {
         let Some(id) = self.music_id else {
-            self.started = false;
             return;
         };
-        self.install_music(id);
+        match build_tracks(&self.sequences, id, Role::Music) {
+            Ok(tracks) => {
+                let tempo = self.sequences.get(&id).map_or(0, |sequence| sequence.tempo);
+                self.ram.tracks.clear();
+                self.ram.install_music(tracks, tempo);
+                self.dac.reset_session();
+                self.fm3 = Fm3Special::default();
+                self.tick_count = 0;
+            }
+            Err(error) => self.last_error = Some(error),
+        }
         self.samples_until_tick = 0;
     }
 
@@ -268,54 +362,83 @@ impl Driver {
         }
     }
 
+    /// `UpdateSound` (`ps4.sound_driver.asm:1-71`): `DoTempo`, `DoFadeOut`,
+    /// the request, then every playing track in sound RAM order, music,
+    /// effects and special effects. `DoFadeIn` runs first in retail, but
+    /// nothing sets its flag `$28(a6)`, so it never acts.
     pub(crate) fn tick(&mut self, ym: &mut Ym2612, psg: &mut Sn76489, log: &mut RegisterLog) {
         self.samples_until_tick = SAMPLES_PER_TICK;
-        // `UpdateSound` runs `DoTempo` before the sound queue.
-        self.do_tempo();
-        if let Some(id) = self.pending_sound.take() {
-            self.dispatch(id, ym, psg, log);
-            // Only a dispatch changes which channels an SFX holds between
-            // the previous tick's end and this one's tracks.
-            self.update_suppression(ym, psg, log);
-        }
-        if !self.started {
-            return;
-        }
+        let Self {
+            sequences,
+            music_id,
+            ram,
+            pending_sound,
+            tick_count,
+            dac,
+            fm3,
+            ..
+        } = self;
+        let mut bus = ChipBus {
+            tick: *tick_count,
+            ym,
+            psg,
+            log,
+            dac,
+            fm3,
+            muted: false,
+        };
         let mut context = TickContext {
             tempo: None,
             pending_sound: None,
             error: None,
+            release: None,
         };
-        let sequences = &self.sequences;
-        let mut bus = ChipBus {
-            tick: self.tick_count,
-            ym,
-            psg,
-            log,
-            dac: &mut self.dac,
-            fm3: &mut self.fm3,
-            muted: false,
-        };
-        for state in &mut self.tracks {
+        ram.do_tempo();
+        // `StopAllSound` at the fade's end also clears the request bytes
+        // `DoSoundQueue` has not read yet.
+        if effects::do_fade_out(ram, &mut bus) {
+            *pending_sound = None;
+            *music_id = None;
+        }
+        if let Some(id) = pending_sound.take() {
+            bus.muted = false;
+            match effects::dispatch(id, ram, sequences, &mut bus) {
+                Ok(effects::Dispatched::Music) => {
+                    *music_id = Some(id);
+                    *tick_count = 0;
+                    bus.tick = 0;
+                }
+                Ok(effects::Dispatched::StoppedAll) => *music_id = None,
+                Ok(effects::Dispatched::Other) => {}
+                Err(error) => context.error = Some(error),
+            }
+        }
+        for index in 0..ram.tracks.len() {
+            let state = &mut ram.tracks[index];
             if !state.active {
                 continue;
             }
-            // A suppressed music track keeps its place in the song while an
-            // effect holds its channel; only its writes are dropped.
             bus.muted = state.suppressed;
-            let Some(sequence) = sequences.get(&state.sequence_id) else {
-                context.error = Some(SequenceError::MissingSequence {
-                    id: state.sequence_id,
-                });
-                state.active = false;
-                continue;
-            };
-            tick_track(sequence, state, &mut context, &mut bus);
+            match sequences.get(&state.sequence_id) {
+                Some(sequence) => tick_track(sequence, state, &mut context, &mut bus),
+                None => {
+                    context.error = Some(SequenceError::MissingSequence {
+                        id: state.sequence_id,
+                    });
+                    state.active = false;
+                }
+            }
+            if let Some((kind, channel)) = context.release.take()
+                && let Err(error) = effects::release(ram, sequences, kind, channel, &mut bus)
+            {
+                context.error = Some(error);
+            }
         }
-        self.tracks.retain(|state| !state.is_sfx || state.active);
+        ram.tracks
+            .retain(|state| state.role != Role::Sfx || state.active);
         if let Some(tempo) = context.tempo {
-            self.tempo = tempo;
-            self.tempo_counter = tempo;
+            ram.tempo = tempo;
+            ram.tempo_counter = tempo;
         }
         if let Some(id) = context.pending_sound {
             self.queue_sound(id);
@@ -323,28 +446,7 @@ impl Driver {
         if context.error.is_some() {
             self.last_error = context.error;
         }
-        self.started = self.tracks.iter().any(|state| state.active);
-        self.update_suppression(ym, psg, log);
         self.tick_count = self.tick_count.saturating_add(1);
-    }
-
-    /// `DoTempo` (`ps4.sound_driver.asm:1050-1066`): a nonzero tempo counts
-    /// `$1(a6)` down every frame; when it runs out it reloads, and every
-    /// playing music track waits one frame more. Effects are not slowed.
-    fn do_tempo(&mut self) {
-        if self.tempo == 0 {
-            return;
-        }
-        self.tempo_counter = self.tempo_counter.wrapping_sub(1);
-        if self.tempo_counter != 0 {
-            return;
-        }
-        self.tempo_counter = self.tempo;
-        for state in &mut self.tracks {
-            if state.active && !state.is_sfx {
-                state.delay += 1;
-            }
-        }
     }
 
     pub(crate) fn render_dac(&mut self, ym: &mut Ym2612, log: &mut RegisterLog) {
@@ -359,204 +461,57 @@ impl Driver {
         self.last_error.as_ref()
     }
 
-    fn dispatch(&mut self, id: u8, ym: &mut Ym2612, psg: &mut Sn76489, log: &mut RegisterLog) {
-        match id {
-            0x00..=0x7f | 0xfe => self.stop_all(ym, psg, log),
-            0x80 => {}
-            0x81..=0xb4 if self.sequences.contains_key(&id) => {
-                self.stop_all(ym, psg, log);
-                self.install_music(id);
-            }
-            0xb5..=0xfa if self.sequences.contains_key(&id) => {
-                self.start_sfx(id, ym, psg, log);
-            }
-            0xfb => {
-                for state in &mut self.tracks {
-                    state.volume = state.volume.saturating_add(1);
-                }
-            }
-            0xfc | 0xfd => self.stop_sfx(ym, psg, log),
-            0xff => {}
-            0x81..=0xfa => {}
-        }
-    }
-
-    /// `StopAllSound` also clears sound RAM, the DAC mode and FM3 special
-    /// mode with it.
-    fn stop_all(&mut self, ym: &mut Ym2612, psg: &mut Sn76489, log: &mut RegisterLog) {
-        let mut bus = ChipBus {
-            tick: self.tick_count,
-            ym,
-            psg,
-            log,
-            dac: &mut self.dac,
-            fm3: &mut self.fm3,
-            muted: false,
-        };
-        for state in &self.tracks {
-            if state.active {
-                note_off(state, &mut bus);
-            }
-        }
-        self.tracks.clear();
-        self.dac.stop();
-        self.dac.reset_session();
-        self.fm3 = Fm3Special::default();
-        self.music_id = None;
-        self.started = false;
-    }
-
     fn reset_playback(&mut self) {
-        self.tracks.clear();
-        self.started = false;
+        self.ram = SoundRam::default();
+        self.fm3 = Fm3Special::default();
         self.pending_sound = None;
         self.samples_until_tick = 0;
         self.tick_count = 0;
     }
+}
 
-    /// `PlayMusic`. The sample clock is left alone: a dispatch runs inside a
-    /// tick that has already scheduled the next one.
-    fn install_music(&mut self, id: u8) {
-        let tracks = match self.build_tracks(id, false) {
-            Ok(tracks) => tracks,
-            Err(error) => {
-                self.last_error = Some(error);
-                self.started = false;
-                return;
-            }
-        };
-        let Some(sequence) = self.sequences.get(&id) else {
-            return;
-        };
-        self.music_id = Some(id);
-        self.tempo = sequence.tempo;
-        self.tempo_counter = sequence.tempo;
-        self.tracks = tracks;
-        // `ClearMusicTrks` clears the DAC mode, the saved DAC sound and the
-        // FM3 special-mode flag with the rest of sound RAM.
-        self.dac.reset_session();
-        self.fm3 = Fm3Special::default();
-        self.tick_count = 0;
-        self.started = true;
-    }
-
-    fn start_sfx(&mut self, id: u8, ym: &mut Ym2612, psg: &mut Sn76489, log: &mut RegisterLog) {
-        let tracks = match self.build_tracks(id, true) {
-            Ok(tracks) => tracks,
-            Err(error) => {
-                self.last_error = Some(error);
-                return;
-            }
-        };
-        self.stop_sfx(ym, psg, log);
-        self.tracks.extend(tracks);
-        self.started = true;
-    }
-
-    fn stop_sfx(&mut self, ym: &mut Ym2612, psg: &mut Sn76489, log: &mut RegisterLog) {
-        let mut bus = ChipBus {
-            tick: self.tick_count,
-            ym,
-            psg,
-            log,
-            dac: &mut self.dac,
-            fm3: &mut self.fm3,
-            muted: false,
-        };
-        for state in &mut self.tracks {
-            if state.is_sfx && state.active {
-                note_off(state, &mut bus);
-                state.active = false;
-            }
-        }
-        self.tracks.retain(|state| !state.is_sfx);
-        self.started = self.tracks.iter().any(|state| state.active);
-    }
-
-    fn build_tracks(&self, id: u8, is_sfx: bool) -> Result<Vec<TrackState>, SequenceError> {
-        let Some(sequence) = self.sequences.get(&id) else {
-            return Err(SequenceError::MissingSequence { id });
-        };
-        sequence.validate()?;
-        let mut fm_used = [false; FM_CHANNELS];
-        let mut psg_used = [false; PSG_CHANNELS];
-        let mut tracks = Vec::with_capacity(sequence.tracks.len());
-        for source in &sequence.tracks {
-            let channel = match source.kind {
-                TrackKind::Fm => {
-                    let channel = source
-                        .channel
-                        .map(usize::from)
-                        .filter(|channel| !fm_used[*channel])
-                        .or_else(|| fm_used.iter().position(|occupied| !occupied));
-                    channel.inspect(|channel| fm_used[*channel] = true)
-                }
-                // The noise channel shares tone 3's slot (`BGMChnPtrs` maps
-                // `$E0` to the PSG3 track).
-                TrackKind::Psg => source
+/// A sound's tracks, set up as `role`, each on its descriptor's channel or
+/// the first free one of its family.
+fn build_tracks(
+    sequences: &BTreeMap<u8, SoundSequence>,
+    id: u8,
+    role: Role,
+) -> Result<Vec<TrackState>, SequenceError> {
+    let Some(sequence) = sequences.get(&id) else {
+        return Err(SequenceError::MissingSequence { id });
+    };
+    sequence.validate()?;
+    let mut fm_used = [false; FM_CHANNELS];
+    let mut psg_used = [false; PSG_CHANNELS];
+    let mut tracks = Vec::with_capacity(sequence.tracks.len());
+    for source in &sequence.tracks {
+        let channel = match source.kind {
+            TrackKind::Fm => {
+                let channel = source
                     .channel
-                    .filter(|channel| !psg_used[psg_slot(*channel)])
                     .map(usize::from)
-                    .or_else(|| psg_used.iter().position(|occupied| !occupied))
-                    .inspect(|channel| psg_used[psg_slot(*channel as u8)] = true),
-            };
-            let Some(channel) = channel else {
-                return Err(SequenceError::InvalidChannel {
-                    kind: source.kind,
-                    channel: source.channel.unwrap_or(u8::MAX),
-                });
-            };
-            tracks.push(TrackState::new(source.clone(), channel as u8, id, is_sfx));
-        }
-        Ok(tracks)
-    }
-
-    fn update_suppression(&mut self, ym: &mut Ym2612, psg: &mut Sn76489, log: &mut RegisterLog) {
-        let mut fm = [false; FM_CHANNELS];
-        let mut psg_channels = [false; PSG_CHANNELS];
-        for state in &self.tracks {
-            if state.is_sfx && state.active {
-                match state.source.kind {
-                    TrackKind::Fm => fm[usize::from(state.channel)] = true,
-                    TrackKind::Psg => psg_channels[psg_slot(state.channel)] = true,
-                }
+                    .filter(|channel| !fm_used[*channel])
+                    .or_else(|| fm_used.iter().position(|occupied| !occupied));
+                channel.inspect(|channel| fm_used[*channel] = true)
             }
-        }
-        let mut error = None;
-        let sequences = &self.sequences;
-        let mut bus = ChipBus {
-            tick: self.tick_count,
-            ym,
-            psg,
-            log,
-            dac: &mut self.dac,
-            fm3: &mut self.fm3,
-            muted: false,
+            // The noise channel shares tone 3's slot (`BGMChnPtrs` maps
+            // `$E0` to the PSG3 track).
+            TrackKind::Psg => source
+                .channel
+                .filter(|channel| !psg_used[psg_slot(*channel)])
+                .map(usize::from)
+                .or_else(|| psg_used.iter().position(|occupied| !occupied))
+                .inspect(|channel| psg_used[psg_slot(*channel as u8)] = true),
         };
-        for state in &mut self.tracks {
-            if state.is_sfx {
-                continue;
-            }
-            let suppressed = match state.source.kind {
-                TrackKind::Fm => fm[usize::from(state.channel)],
-                TrackKind::Psg => psg_channels[psg_slot(state.channel)],
-            };
-            if suppressed == state.suppressed {
-                continue;
-            }
-            if suppressed {
-                note_off(state, &mut bus);
-            } else if let Some(sequence) = sequences.get(&state.sequence_id)
-                && let Err(failed) = resume_track(sequence, state, &mut bus)
-            {
-                error = Some(failed);
-            }
-            state.suppressed = suppressed;
-        }
-        if error.is_some() {
-            self.last_error = error;
-        }
+        let Some(channel) = channel else {
+            return Err(SequenceError::InvalidChannel {
+                kind: source.kind,
+                channel: source.channel.unwrap_or(u8::MAX),
+            });
+        };
+        tracks.push(TrackState::new(source.clone(), channel as u8, id, role));
     }
+    Ok(tracks)
 }
 
 fn sound_priority(id: u8) -> u8 {
@@ -588,49 +543,68 @@ fn tick_track(
     if state.delay > 0 {
         state.delay -= 1;
     }
-    if state.delay > 0 {
-        // Between notes (`loc_D0E10`): DoNoteStop, then DoVolumeEnv and
-        // DoModulation unless the note stop just ran out.
-        if !update_note_stop(state, bus) {
-            if state.source.kind == TrackKind::Psg {
-                psg_volume_envelope(sequence, state, bus);
-            }
-            advance_modulation(state, bus);
-        }
-        return;
+    let result = if state.delay > 0 {
+        between_notes(sequence, state, bus)
+    } else {
+        read_note(sequence, state, context, bus)
+    };
+    if let Err(error) = result {
+        context.error = Some(error);
+        state.active = false;
     }
+}
 
+/// Between notes (`loc_D01D2`, `loc_D0E10`, `loc_D00F0`): `DoNoteStop`, and
+/// unless it just ran out (or the track is the DAC's), `DoPanAnim` on FM or
+/// `DoVolumeEnv` on PSG, then `DoModulation` and the frequency refresh.
+fn between_notes(
+    sequence: &SoundSequence,
+    state: &mut TrackState,
+    bus: &mut ChipBus<'_>,
+) -> Result<(), SequenceError> {
+    if update_note_stop(state, bus) || state.source.dac {
+        return Ok(());
+    }
+    match state.source.kind {
+        TrackKind::Fm => pan::update(state, bus)?,
+        TrackKind::Psg => psg_volume_envelope(sequence, state, bus),
+    }
+    state.modulation.advance();
+    modulation::refresh_frequency(sequence, state, bus)
+}
+
+/// `ProcessFMTrack`/`ProcessPSGTrack`/`ProcessDACTrack`: commands up to the
+/// next note or duration byte.
+fn read_note(
+    sequence: &SoundSequence,
+    state: &mut TrackState,
+    context: &mut TickContext,
+    bus: &mut ChipBus<'_>,
+) -> Result<(), SequenceError> {
     state.hold = false;
     // `ProcessDACTrack`/`ProcessPSGTrack` clear the rest bit before they read.
     state.rest = false;
     for _ in 0..COMMAND_BUDGET {
         let Some(&value) = state.source.bytes.get(state.cursor) else {
             state.active = false;
-            return;
+            return Ok(());
         };
         state.cursor += 1;
         if value >= 0xe0 {
-            match commands::command(sequence, state, context, value, bus) {
-                Ok(true) => continue,
-                Ok(false) => return,
-                Err(error) => {
-                    context.error = Some(error);
-                    state.active = false;
-                    return;
-                }
+            if commands::command(sequence, state, context, value, bus)? {
+                continue;
             }
+            return Ok(());
         }
         if state.source.dac {
             update_dac_track(state, value, bus);
-        } else {
-            update_tone_track(sequence, state, value, bus);
+            return Ok(());
         }
-        return;
+        return update_tone_track(sequence, state, value, bus);
     }
-    context.error = Some(SequenceError::CommandBudgetExceeded {
+    Err(SequenceError::CommandBudgetExceeded {
         cursor: state.cursor,
-    });
-    state.active = false;
+    })
 }
 
 /// `ProcessDACTrack` then the rest of `UpdateDACTrack`
@@ -665,72 +639,60 @@ fn update_dac_track(state: &mut TrackState, value: u8, bus: &mut ChipBus<'_>) {
     }
 }
 
-/// `ProcessFMTrack`/`ProcessPSGTrack` then `SendFMFreq` + `DoFMNoteOn` or
-/// `SendPSGFreq` + `DoPSGNoteOn`. Only FM keys off before every byte
-/// (`loc_D01FA`); a PSG rest silences the channel (`GetPSGFreq`'s
-/// `DoPSGNoteOff`). A duration byte with no note re-sounds the current one,
-/// or keeps resting after a rest (`SendPSGFreq` on `$FFFF`).
+/// `ProcessFMTrack`/`ProcessPSGTrack` then `SendFMFreq`, `StartPanAnim` and
+/// `DoFMNoteOn`, or `SendPSGFreq` and `DoPSGNoteOn`. Only FM keys off before
+/// every byte (`loc_D01FA`, `DoFMNoteOff`, which skips a held note); a PSG
+/// rest silences the channel (`GetPSGFreq`'s `DoPSGNoteOff`). A duration
+/// byte with no note re-sounds the current one, or keeps resting after a
+/// rest.
 fn update_tone_track(
     sequence: &SoundSequence,
     state: &mut TrackState,
     value: u8,
     bus: &mut ChipBus<'_>,
-) {
+) -> Result<(), SequenceError> {
     let kind = state.source.kind;
-    // DoFMNoteOff (`ps4.sound_driver.asm:1186`) keys off unless the note
-    // is held, resting or not.
-    if kind == TrackKind::Fm && !state.hold {
-        note_off(state, bus);
+    if kind == TrackKind::Fm {
+        do_note_off(state, bus);
     }
     if value < 0x80 {
         state.delay = set_length(state, value);
     } else {
-        if value == 0x80 {
-            state.frequency = match kind {
-                TrackKind::Fm => 0,
-                TrackKind::Psg => {
-                    note_off(state, bus);
-                    PSG_REST
-                }
-            };
-        } else {
-            state.frequency = match kind {
-                TrackKind::Fm => fm_frequency(value, state.transpose),
-                TrackKind::Psg => psg_frequency(value, state.transpose),
-            };
-        }
+        state.frequency = match (kind, value) {
+            (TrackKind::Fm, 0x80) => 0,
+            (TrackKind::Psg, 0x80) => {
+                do_note_off(state, bus);
+                PSG_REST
+            }
+            (TrackKind::Fm, note) => fm_frequency(note, state.transpose),
+            (TrackKind::Psg, note) => psg_frequency(note, state.transpose),
+        };
         state.delay = duration_from_stream(state);
     }
     finish_track_update(state);
-    state.rest = match kind {
-        TrackKind::Fm => state.frequency == 0,
-        TrackKind::Psg => state.frequency & PSG_REST_BIT != 0,
-    };
+    modulation::send_frequency(sequence, state, bus)?;
     match kind {
         TrackKind::Fm => {
+            pan::start(state, bus)?;
             if !state.rest {
-                emit_fm_frequency(state, bus, fm_written_frequency(state, 0));
                 key_on(state, bus);
             }
         }
-        TrackKind::Psg => {
-            if !state.rest {
-                emit_psg_frequency(state, bus);
-            }
-            // DoPSGNoteOn steps the envelope even at rest; SendPSGVol then
-            // writes nothing.
-            psg_note_on(sequence, state, bus);
-        }
+        // DoPSGNoteOn steps the envelope even at rest; SendPSGVol then
+        // writes nothing.
+        TrackKind::Psg => psg_note_on(sequence, state, bus),
     }
+    Ok(())
 }
 
 /// `FinishTrkUpdate` (`ps4.sound_driver.asm:230-250`): unless the note is
-/// held (`cfE7_Hold`), every note or duration byte reloads the note stop
-/// and restarts the volume envelope.
+/// held (`cfE7_Hold`), every note or duration byte reloads the note stop,
+/// restarts the volume and modulation envelopes and reloads the sweep.
 fn finish_track_update(state: &mut TrackState) {
     if !state.hold {
         state.note_stop = state.note_stop_length;
         state.envelope_cursor = 0;
+        state.modulation.restart();
     }
 }
 
@@ -763,38 +725,11 @@ fn duration_from_stream(state: &mut TrackState) -> u16 {
     frames(state.length)
 }
 
-/// Hands a channel back to its music track when the SFX that held it ends.
-/// `StopSFX`/`cfF2_TrkEnd` (`ps4.sound_driver.asm:910-964, 1783-1853`) clear
-/// the suppress bit, set the rest bit and re-send the music track's voice
-/// with `SendFMIns`; a music track on the noise channel gets its noise mode
-/// back. Nothing is keyed on: the track stays at rest until its next note.
-fn resume_track(
-    sequence: &SoundSequence,
-    state: &mut TrackState,
-    bus: &mut ChipBus<'_>,
-) -> Result<(), SequenceError> {
-    if state.source.dac {
-        return Ok(());
-    }
-    state.rest = true;
-    match state.source.kind {
-        TrackKind::Fm => match state.fm_voice {
-            Some(index) => apply_voice(sequence, state, index, bus),
-            None => Ok(()),
-        },
-        TrackKind::Psg => {
-            if state.channel == crate::sequence::PSG_NOISE_CHANNEL {
-                emit_psg(bus, state.noise);
-            }
-            Ok(())
-        }
-    }
-}
-
 /// `DoNoteStop`/`DoDACNoteStop` (`ps4.sound_driver.asm:251-276`): count the
 /// note stop down; when it runs out the track rests and its note is
-/// silenced, and `DoNoteStop` drops the rest of that frame's update
-/// (`addq.w #4, sp`). Returns whether it ran out.
+/// silenced (`DoFMNoteOff` passes over a held FM note), and `DoNoteStop`
+/// drops the rest of that frame's update (`addq.w #4, sp`). Returns whether
+/// it ran out.
 fn update_note_stop(state: &mut TrackState, bus: &mut ChipBus<'_>) -> bool {
     if state.note_stop == 0 {
         return false;
@@ -804,31 +739,8 @@ fn update_note_stop(state: &mut TrackState, bus: &mut ChipBus<'_>) -> bool {
         return false;
     }
     state.rest = true;
-    note_off(state, bus);
+    do_note_off(state, bus);
     true
-}
-
-fn advance_modulation(state: &mut TrackState, bus: &mut ChipBus<'_>) {
-    let Some(mut modulation) = state.modulation else {
-        return;
-    };
-    if modulation.wait > 0 {
-        modulation.wait -= 1;
-    } else if modulation.steps > 0 {
-        if modulation.step_wait > 0 {
-            modulation.step_wait -= 1;
-        } else {
-            modulation.offset = modulation.offset.wrapping_add(i16::from(modulation.step));
-            modulation.steps -= 1;
-            modulation.step_wait = 1;
-            // RefreshFMFreq writes nothing while the track rests.
-            if state.source.kind == TrackKind::Fm && !state.rest {
-                let frequency = fm_written_frequency(state, modulation.offset);
-                emit_fm_frequency(state, bus, frequency);
-            }
-        }
-    }
-    state.modulation = Some(modulation);
 }
 
 #[cfg(test)]
@@ -846,3 +758,15 @@ mod driver_psg_tests;
 #[cfg(test)]
 #[path = "driver_timing_tests.rs"]
 mod driver_timing_tests;
+
+#[cfg(test)]
+#[path = "driver_modulation_tests.rs"]
+mod driver_modulation_tests;
+
+#[cfg(test)]
+#[path = "driver_effects_tests.rs"]
+mod driver_effects_tests;
+
+#[cfg(test)]
+#[path = "driver_pan_tests.rs"]
+mod driver_pan_tests;
