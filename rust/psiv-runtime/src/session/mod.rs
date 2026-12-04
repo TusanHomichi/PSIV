@@ -111,7 +111,7 @@
 mod activity;
 mod battle;
 mod camp;
-mod cursor;
+pub(crate) mod cursor;
 mod debug;
 #[cfg(test)]
 mod debug_tests;
@@ -163,7 +163,10 @@ pub use camp::{
     CampPage, CampView, MACRO_ACTIONS, MacroDraft, OrderDraft, ROOT_OPTIONS, SYSTEM_OPTIONS,
     TOWN_PAGE_ROWS, TeardownView, WindowRecord, WindowRect, WindowTeardown, town_page_rows,
 };
-pub use shop::{ShopCounterView, ShopOwnedItem, ShopPage, ShopStock, ShopView};
+pub use shop::{
+    SHOP_CONFIRM_ROWS, SHOP_MENU_ROWS, ShopCounterView, ShopOwnedItem, ShopPage, ShopStock,
+    ShopView,
+};
 
 use battle::BattleMode;
 use destination::DestinationMode;
@@ -589,6 +592,7 @@ impl Session {
         // here, before the field tick below.
         let window_was_open = self.runtime.dialogue_open();
         let signals = self.runtime.dialogue_frame(pad);
+        let window_sound = self.runtime.take_dialogue_sound();
         // A `$F6` the dialogue fired becomes a running scene. The window half
         // of the frame it was fired in already shut the box, so the field sees
         // it on this frame and spends one tick entering the scene.
@@ -655,6 +659,7 @@ impl Session {
         // The window's own half of the same frame, after the events above may
         // have opened it.
         let window_signals = self.runtime.dialogue_tick();
+        let sound = route::interaction_sound(&routed).or(window_sound);
         Frame {
             mode: self.frame_mode_after_battle_start(),
             events,
@@ -663,6 +668,7 @@ impl Session {
             scene_started,
             field_input: (!window_was_open).then_some(field_input),
             window_signals,
+            sound,
             battle,
             ..Frame::default()
         }

@@ -83,7 +83,7 @@ fn walking_an_encounter_map_rolls_a_formation_from_its_group() {
     'walk: for _ in 0..32_000 {
         for event in rt.tick(Input::Direction(dir)) {
             match event {
-                RuntimeEvent::EncounterRolled { formation } => {
+                RuntimeEvent::EncounterRolled { formation, .. } => {
                     rolled = Some(formation);
                     break 'walk;
                 }

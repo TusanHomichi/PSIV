@@ -25,13 +25,9 @@ use psiv_core::{Input, JobBoardStep, JobRow, job_row};
 use crate::Runtime;
 use crate::pad::{Button, Pad};
 
-use super::cursor::RedCursorBlink;
+use super::cursor::{RedCursorBlink, SFX_MOVING_CURSOR, SFX_SELECTION};
 use super::{Frame, FrameMode, Session};
 
-/// `SFXID_MovingCursor`.
-const SFX_MOVING_CURSOR: u8 = 0xF2;
-/// `SFXID_Selection`, written after a pick that is not Cancel.
-const SFX_SELECTION: u8 = 0xF3;
 /// `move.w #$3B, d0` / `DoMapUpdate_JoypadLoop`, a `dbf` loop.
 const HOLD_FRAMES: u16 = 60;
 const JOBS: u8 = 8;

@@ -599,3 +599,52 @@ fn a_field_status_notice_dismisses_on_camp() {
     runner.window(&mut game);
     assert!(!runner.is_open(), "Camp dismisses a field-status notice");
 }
+
+/// `TextCtrlCode_YesNo` (`ps4.asm:142780-142810`): a step writes `$F2` and
+/// the pick `$F3`. A press before the prompt can be answered, Cancel's NO, a
+/// direction on a plain page and a page's own advance write nothing.
+#[test]
+fn the_yes_no_window_sounds_its_steps_and_its_pick_and_nothing_else() {
+    fn until_ready(runner: &mut DialogueRunner, game: &mut GameState) {
+        for _ in 0..2_000 {
+            let ready = runner.view().and_then(|view| view.choice);
+            if ready.is_some_and(|choice| choice.ready) {
+                return;
+            }
+            frame(runner, game, Pad::NEUTRAL);
+        }
+        panic!("the prompt never became answerable");
+    }
+    let mut game = GameState::new();
+    let mut runner = DialogueRunner::new();
+    assert!(runner.open_resolved(&entry(vec![text("well?"), yes_no()]), &game));
+    frame(&mut runner, &mut game, Pad::new(Button::Down));
+    assert_eq!(runner.take_sound(), None, "the prompt is still opening");
+    until_ready(&mut runner, &mut game);
+    frame(&mut runner, &mut game, Pad::new(Button::Down));
+    assert_eq!(runner.take_sound(), Some(0xF2), "a step once it is up");
+    frame(&mut runner, &mut game, Pad::NEUTRAL);
+    assert_eq!(runner.take_sound(), None);
+    let signals = frame(&mut runner, &mut game, Pad::new(Button::Speak));
+    assert!(signals.contains(&DialogueSignal::ChoiceAnswered(false)));
+    assert_eq!(runner.take_sound(), Some(0xF3), "the pick");
+
+    let mut runner = DialogueRunner::new();
+    assert!(runner.open_resolved(&entry(vec![text("well?"), yes_no()]), &game));
+    until_ready(&mut runner, &mut game);
+    let signals = frame(&mut runner, &mut game, Pad::new(Button::Cancel));
+    assert!(signals.contains(&DialogueSignal::ChoiceAnswered(false)));
+    assert_eq!(runner.take_sound(), None, "Cancel's NO is silent");
+
+    let mut runner = DialogueRunner::new();
+    assert!(runner.open_resolved(&entry(vec![text("one"), wait(), text("two")]), &game));
+    for _ in 0..200 {
+        frame(&mut runner, &mut game, Pad::NEUTRAL);
+    }
+    frame(&mut runner, &mut game, Pad::new(Button::Down));
+    assert_eq!(runner.take_sound(), None, "a text page has no cursor");
+    frame(&mut runner, &mut game, Pad::NEUTRAL);
+    frame(&mut runner, &mut game, Pad::new(Button::Speak));
+    assert_eq!(runner.view().expect("a window").lines, ["two"]);
+    assert_eq!(runner.take_sound(), None, "RunText turns a page silently");
+}

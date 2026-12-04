@@ -11,10 +11,28 @@
 use psiv_core::InteractReach;
 use psiv_data::ShopCounter;
 
-use crate::{RuntimeEvent, SceneDialogueOpen};
+use crate::{NpcDialogueOpen, RuntimeEvent, SceneDialogueOpen};
 
+use super::cursor::SFX_SELECTION;
 use super::shop::ShopView;
 use super::{Routed, Session};
+
+/// The `Sound_Index` write a talk made. `Interaction_ProcessDialogueTree`
+/// writes `SFXID_Selection` as it opens an object's text window, after a
+/// `$F6` has branched away (`ps4.asm:118649`), and `Interaction_ChkShop` and
+/// `Interaction_DoShop` as they hand the party to `FieldRoutine_Shop`
+/// (`:118272`, `:118516`). The leader's "nothing here" line writes none
+/// (`Interaction_DoPlayerNothingMsg`, `:118709`).
+pub(super) fn interaction_sound(routed: &[Routed]) -> Option<u8> {
+    routed.iter().find_map(|routed| match routed {
+        Routed::Talk {
+            outcome: NpcDialogueOpen::Opened,
+            ..
+        }
+        | Routed::ShopOpened { .. } => Some(SFX_SELECTION),
+        _ => None,
+    })
+}
 
 impl Session {
     /// Applies the events that open windows and hands back the rest, in order,
@@ -141,5 +159,44 @@ impl Session {
     /// runtime's panel byte is up and the running scene is a high-bit cutscene.
     fn panel_layout(&self) -> bool {
         self.runtime.panel_dialogue_mode()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use psiv_core::Cell;
+
+    use super::interaction_sound;
+    use crate::NpcDialogueOpen;
+    use crate::session::Routed;
+
+    /// A talk writes `$F3` only when it opens a text window or the counter;
+    /// an object with no text or a `$F6` preamble, and the leader's "nothing
+    /// here", write none.
+    #[test]
+    fn a_talk_sounds_only_when_it_opens_a_window_or_a_shop() {
+        let talk = |outcome| Routed::Talk {
+            npc_index: 0,
+            cell: Cell::new(1, 1),
+            outcome,
+        };
+        assert_eq!(
+            interaction_sound(&[talk(NpcDialogueOpen::Opened)]),
+            Some(0xF3)
+        );
+        assert_eq!(
+            interaction_sound(&[Routed::ShopOpened { counter: 12 }]),
+            Some(0xF3)
+        );
+        for silent in [
+            talk(NpcDialogueOpen::NoBinding),
+            talk(NpcDialogueOpen::Nothing),
+            Routed::NothingHere,
+            Routed::CounterWithoutShop {
+                cell: Cell::new(1, 1),
+            },
+        ] {
+            assert_eq!(interaction_sound(&[silent]), None, "{silent:?}");
+        }
     }
 }

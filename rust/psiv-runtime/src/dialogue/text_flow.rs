@@ -112,6 +112,37 @@ pub enum DialogueAction {
     ElsydeonBroken,
 }
 
+/// `SFXID_Brose` (`$CB`).
+const SFX_BROSE: u8 = 0xCB;
+/// `SFXID_Alarm` (`$DB`).
+const SFX_ALARM: u8 = 0xDB;
+
+impl DialogueAction {
+    /// The id this action writes to `Sound_Index`; the shell plays it when it
+    /// dispatches the action. `TextAction_LoadSound` skips a zero byte
+    /// (`beq.s loc_6A5DA`, `ps4.asm:143178`), `TextAction_LoadSound2` writes
+    /// its byte as it is (`:143186`), `TextAction_ZioEyesRed` writes
+    /// `SFXID_Brose` (`:143206`) and `TextAction_SabotageAlarmRedPal` writes
+    /// `SFXID_Alarm` (`:143255`, first of its six writes, one per fade).
+    #[must_use]
+    pub const fn sound(self) -> Option<u8> {
+        match self {
+            Self::LoadSound(0) => None,
+            Self::LoadSound(id) | Self::LoadSound2(id) => Some(id),
+            Self::ZioEyesRed => Some(SFX_BROSE),
+            Self::SabotageAlarmRedPalette => Some(SFX_ALARM),
+            Self::LoadPanel(_)
+            | Self::DestroyLastPanel
+            | Self::DestroyAllPanels
+            | Self::UpdatePalette
+            | Self::PauseMusic
+            | Self::ResumeMusic
+            | Self::SetEventFlag(_)
+            | Self::ElsydeonBroken => None,
+        }
+    }
+}
+
 /// `RunText_CharacterLoop`, one page at a time.
 ///
 /// The rules are the routine's, not a reimplementation of them: the column

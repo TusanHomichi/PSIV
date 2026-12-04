@@ -39,6 +39,7 @@ use psiv_core::battle::{Command, RoundOrders, Side};
 
 use crate::Runtime;
 use crate::pad::{Button, Pad};
+use crate::session::cursor::{SFX_MOVING_CURSOR, SFX_SELECTION};
 
 use super::view::{MenuView, SkillSlotView};
 
@@ -104,6 +105,22 @@ pub(crate) fn top_input(cursor: &mut usize, vehicle: bool, previous: Pad, pad: P
         (1, true) => TopChoice::VehicleSkills,
         (2, _) => TopChoice::Run,
         _ => TopChoice::Nothing,
+    }
+}
+
+/// The sound a battle window's frame writes: `$F3` when a pick took
+/// (`Battle_MainOptions` `ps4.asm:1928`, `Battle_VehMainOptions` `:2043`,
+/// the command strip's `:2260`-`:2369`, the lists' `:2629`, `:2970`, `:3385`,
+/// the target pickers' `:1235`, `:1375`, `Battle_MacroWindows` `:7324`,
+/// `Battle_VehSkills` `:7476`), else `$F2` when the cursor stepped
+/// (`Battle_UpdateRedCursor2`, `Battle_UpdateCursor`). Cancel writes none.
+pub(crate) const fn window_sound(stepped: bool, picked: bool) -> Option<u8> {
+    if picked {
+        Some(SFX_SELECTION)
+    } else if stepped {
+        Some(SFX_MOVING_CURSOR)
+    } else {
+        None
     }
 }
 

@@ -355,7 +355,17 @@ impl Field {
     pub(crate) fn tick_cutscene_presentation(&mut self) {
         // The session owns the ending's Start gate: the pad's Start edge is
         // part of the frame it sends, and the shell only draws the result.
-        self.presentation.advance_objects();
+        // The scene's objects move only on a frame the field or a scene owns:
+        // the title, the battle loop and the menus' own loops hold them
+        // (`Activity::runs_field_objects`). A runtime-less fixture has no
+        // owner to ask, and keeps them moving.
+        if self
+            .session
+            .as_ref()
+            .is_none_or(|session| session.activity().runs_field_objects())
+        {
+            self.presentation.advance_objects();
+        }
         if let Some(layer) = self.cutscene_layer.as_mut() {
             layer.bind_mut().tick();
             layer.bind_mut().place();

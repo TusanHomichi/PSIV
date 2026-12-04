@@ -341,33 +341,44 @@ impl BattleMode {
             // `Battle_VehSkills` (`ps4.asm:7463`): B leaves the mounted
             // window; the shell's own copy reset its cursor and reopened the
             // main options, which is what dropping the window does here.
-            let (orders, keep) = match &mut window {
+            let pressed = |buttons: &[Button]| {
+                buttons
+                    .iter()
+                    .any(|&button| pad.is_pressed(previous, button))
+            };
+            let (orders, keep, sound) = match &mut window {
                 Window::Commands(commands) => {
                     let orders = commands.input(previous, pad);
                     let keep = commands.open;
                     self.command_bytes = commands.command_bytes();
                     self.cursor_memory = commands.cursor_memory();
-                    (orders, keep)
+                    (orders, keep, commands.take_sound())
                 }
                 Window::Macros(macros) => {
                     if pad.is_pressed(previous, Button::Cancel) {
-                        (None, false)
+                        (None, false, None)
                     } else {
                         let orders = macros.input(runtime, previous, pad);
+                        let stepped = pressed(&[Button::Up, Button::Down]);
+                        let sound = menu::window_sound(stepped, orders.is_some());
                         let keep = orders.is_none();
-                        (orders, keep)
+                        (orders, keep, sound)
                     }
                 }
                 Window::VehicleSkills(skills) => {
                     if pad.is_pressed(previous, Button::Cancel) {
-                        (None, false)
+                        (None, false, None)
                     } else {
                         let orders = skills.input(runtime, previous, pad);
+                        let stepped =
+                            pressed(&[Button::Up, Button::Down, Button::Left, Button::Right]);
+                        let sound = menu::window_sound(stepped, orders.is_some());
                         let keep = orders.is_none();
-                        (orders, keep)
+                        (orders, keep, sound)
                     }
                 }
             };
+            self.sounds.extend(sound);
             if keep {
                 self.window = Some(window);
             } else if orders.is_none() {
@@ -382,12 +393,19 @@ impl BattleMode {
         }
         let vehicle = runtime.vehicle_active();
         let full = menu::top_width(vehicle);
+        let stepped = [Button::Up, Button::Down]
+            .into_iter()
+            .any(|button| pad.is_pressed(previous, button));
         let choice = match self.top_phase.as_mut().map(|phase| phase.step(full)) {
             None => match menu::top_input(&mut self.cursor, vehicle, previous, pad) {
-                menu::TopChoice::Nothing => return None,
+                menu::TopChoice::Nothing => {
+                    self.sounds.extend(menu::window_sound(stepped, false));
+                    return None;
+                }
                 // The window closes before the choice happens
                 // (`Battle_DestroyWindow`, `ps4.asm:1950`).
                 choice => {
+                    self.sounds.extend(menu::window_sound(stepped, true));
                     self.top_phase = Some(menu::window_phase::Phase::shrink(full, choice));
                     return None;
                 }
@@ -534,6 +552,9 @@ impl BattleMode {
                 if !menu::confirm_pressed(previous, pad) {
                     return;
                 }
+                // `Battle_VictoryMessage` and the results pages write `$F3`
+                // on the press (`ps4.asm:4709`, `:6084`, `:6341`).
+                self.sounds.extend(menu::window_sound(false, true));
                 active.remaining = 1;
             }
             if active.remaining > 1 {

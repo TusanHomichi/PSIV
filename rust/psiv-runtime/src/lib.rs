@@ -30,7 +30,7 @@ pub use data_scene::{
 mod dialogue;
 mod effects;
 mod encounters;
-pub use battle_entry::EventBattleBand;
+pub use battle_entry::{EventBattleBand, encounter_music, event_battle_music};
 mod events;
 #[cfg(test)]
 mod field_entry_tests;
@@ -104,11 +104,12 @@ pub use session::{
     FrameMode, Fusion, FusionPiece, GAME_OVER_FADE_FRAMES, GameOverFrame, GrowingWindow,
     JobBoardView, MACRO_ACTIONS, MacroDraft, MacroEntryView, MacroSlotState, MacroSlotView,
     MenuPage, MenuRow, MenuView, MessageKind, OrderDraft, PartyStatus, ROOT_OPTIONS, Routed,
-    SYSTEM_OPTIONS, SceneStart, Session, ShopCounterView, ShopOwnedItem, ShopPage, ShopStock,
-    ShopView, SkillEntry, SkillSlotView, Start, TOWN_PAGE_ROWS, TargetKind, TeardownView,
-    TechniqueEntry, TitleEntry, TitleErase, TitleFailure, TitleFrame, TitlePhase, TitleView,
-    TitleWindow, WindowRecord, WindowRect, WindowTeardown, WorldMapView, battle_dwell_frames,
-    camp_fixture, camp_travel_fixture, encounter_entry_fixture, scene_fixture, town_page_rows,
+    SHOP_CONFIRM_ROWS, SHOP_MENU_ROWS, SYSTEM_OPTIONS, SceneStart, Session, ShopCounterView,
+    ShopOwnedItem, ShopPage, ShopStock, ShopView, SkillEntry, SkillSlotView, Start, TOWN_PAGE_ROWS,
+    TargetKind, TeardownView, TechniqueEntry, TitleEntry, TitleErase, TitleFailure, TitleFrame,
+    TitlePhase, TitleView, TitleWindow, WindowRecord, WindowRect, WindowTeardown, WorldMapView,
+    battle_dwell_frames, camp_fixture, camp_travel_fixture, encounter_entry_fixture, scene_fixture,
+    town_page_rows,
 };
 pub use shop::{InnOpening, ShopBuyResult, ShopSellResult};
 pub use view::ObjectMotion;

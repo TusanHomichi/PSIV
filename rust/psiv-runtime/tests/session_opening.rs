@@ -71,7 +71,7 @@ impl Player {
                 | RuntimeEvent::WarpUnmapped { .. } => panic!("opening faulted: {event:?}"),
                 // Battles are never armed here: the academy rolls no
                 // encounters, so a rolled one would be a pack change.
-                RuntimeEvent::EncounterRolled { formation } => {
+                RuntimeEvent::EncounterRolled { formation, .. } => {
                     panic!("the academy rolled formation {formation:#06x}")
                 }
                 _ => {}

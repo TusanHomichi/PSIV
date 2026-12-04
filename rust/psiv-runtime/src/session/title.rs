@@ -65,7 +65,7 @@ use psiv_core::{Direction, Input, RETAIL_SLOT_COUNT};
 
 use crate::pad::{Button, Pad};
 
-use super::cursor::wrap_index;
+use super::cursor::{SFX_MOVING_CURSOR, SFX_SELECTION, wrap_index};
 use super::{Frame, FrameMode, Mode, Session};
 
 /// `TitleRoutine_PressStartButton`'s own countdown: `#$233` frames
@@ -187,6 +187,8 @@ pub(crate) struct TitleMode {
     /// The debug harness's switch (`PSIV_DEBUG_TITLE_AUTOSTART`): walk the
     /// phases with synthetic accepts and select START.
     autostart: bool,
+    /// The `Sound_Index` write this frame's step or pick made.
+    sound: Option<u8>,
 }
 
 impl TitleMode {
@@ -214,7 +216,13 @@ impl TitleMode {
             start_down: false,
             direction_down: false,
             autostart,
+            sound: None,
         }
+    }
+
+    /// The step's or pick's sound this frame, once.
+    pub(crate) fn take_sound(&mut self) -> Option<u8> {
+        self.sound.take()
     }
 
     pub(crate) fn view(&self) -> TitleView {
@@ -243,6 +251,7 @@ impl TitleMode {
 
     /// One title frame.
     pub(crate) fn frame(&mut self, pad: Pad) -> TitleAction {
+        self.sound = None;
         self.ticks = self.ticks.saturating_add(1);
         self.elapsed = self.elapsed.saturating_add(1);
         // Debug-only fix-loop selector, same family as PSIV_DEBUG_EVENT: walk
@@ -372,8 +381,29 @@ impl TitleMode {
         choice
     }
 
-    /// Moves the cursor over the phase's rows.
+    /// Moves the cursor over the phase's rows. The option and ARE YOU SURE?
+    /// windows run `Win_UpdateCursorUpDown` (`ps4.asm:87529`, `:87574`,
+    /// `:87920`), whose every step writes `$F2`. The slot list's
+    /// `FieldObj_SaveSlotCursor` steps on Left/Right, stops at either end and
+    /// writes `$F2` only when it moves (`:91880-91912`); this port's slot list
+    /// steps on Up/Down and wraps, so its every step moves and sounds, and a
+    /// Left/Right press there neither moves nor sounds.
     fn move_menu(&mut self, direction: Direction) {
+        let before = self.cursor;
+        self.step_menu(direction);
+        let stepped = match self.phase {
+            TitlePhase::Menu | TitlePhase::EraseConfirm => {
+                matches!(direction, Direction::Up | Direction::Down)
+            }
+            TitlePhase::Slots | TitlePhase::EraseSlots => self.cursor != before,
+            _ => false,
+        };
+        if stepped {
+            self.sound = Some(SFX_MOVING_CURSOR);
+        }
+    }
+
+    fn step_menu(&mut self, direction: Direction) {
         if self.phase == TitlePhase::SoundTest {
             let count = self.sound_test_tracks;
             if count == 0 {
@@ -397,8 +427,23 @@ impl TitleMode {
         };
     }
 
-    /// An accepted row.
+    /// An accepted row. `TitleRoutine_PickOption` writes `$F3` as Start
+    /// leaves the prompt (`ps4.asm:87456`); the option windows on their pick
+    /// (`:87534`, `:87579`); the slot lists on a row that holds a save
+    /// (`:87676`, `:87836`); and ARE YOU SURE? on YES (`:87928`), not on NO
+    /// (`loc_43AF8`).
     fn accept(&mut self) -> TitleAction {
+        let picked = match self.phase {
+            TitlePhase::PressStart | TitlePhase::Menu => true,
+            TitlePhase::Slots | TitlePhase::EraseSlots => {
+                self.slots.get(self.cursor).copied().unwrap_or(false)
+            }
+            TitlePhase::EraseConfirm => self.cursor == 0,
+            TitlePhase::Sega | TitlePhase::Reveal | TitlePhase::SoundTest => false,
+        };
+        if picked {
+            self.sound = Some(SFX_SELECTION);
+        }
         match self.phase {
             TitlePhase::Sega => {
                 self.phase = TitlePhase::Reveal;
@@ -478,8 +523,9 @@ pub struct TitleFrame {
     pub erased: Option<TitleErase>,
     /// Why a row could not complete, for the shell's log. The title stays up.
     pub failure: Option<TitleFailure>,
-    /// Retail `Sound_Index` byte requested by `Title_SoundTest` (track id,
-    /// `$FB` stop music, or `$FE` stop/fade all).
+    /// Retail `Sound_Index` byte this frame wrote: a window's cursor step or
+    /// pick (`$F2`/`$F3`), or `Title_SoundTest`'s track id, `$FB` stop music
+    /// or `$FE` stop/fade all.
     pub sound_request: Option<u8>,
 }
 
@@ -601,14 +647,14 @@ impl Session {
     /// with no round trip through the shell, and the shell learns what happened
     /// from [`TitleFrame`].
     pub(crate) fn title_frame(&mut self, pad: Pad) -> Frame {
-        let action = match &mut self.mode {
-            Mode::Title(mode) => mode.frame(pad),
+        let (action, step_sound) = match &mut self.mode {
+            Mode::Title(mode) => (mode.frame(pad), mode.take_sound()),
             _ => unreachable!("title_frame runs only in title mode"),
         };
         let mut entered = None;
         let mut erased = None;
         let mut failure = None;
-        let mut sound_request = None;
+        let mut sound_request = step_sound;
         match action {
             TitleAction::None => {}
             TitleAction::SoundCommand(id) => sound_request = Some(id),

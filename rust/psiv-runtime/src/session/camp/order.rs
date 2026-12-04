@@ -3,7 +3,7 @@
 //! count (`loc_5E5A0` commits a complete permutation).
 
 use crate::Runtime;
-use crate::session::cursor::RedCursorBlink;
+use crate::session::cursor::{RedCursorBlink, SFX_MOVING_CURSOR, SFX_SELECTION};
 
 use super::{CampPage, CampView, wrap_index};
 
@@ -100,7 +100,7 @@ impl CampView {
                 }
             }
         } else if up || down {
-            self.sound_request = Some(0xF2); // SFXID_MovingCursor
+            self.sound_request = Some(SFX_MOVING_CURSOR);
             let draft = &mut self.order_draft;
             draft.cursor_blink.restart(&mut draft.cursor_visible);
             self.order_draft.cursor = wrap_index(
@@ -109,7 +109,7 @@ impl CampView {
                 down,
             );
         } else if accept {
-            self.sound_request = Some(0xF3); // SFXID_Selection
+            self.sound_request = Some(SFX_SELECTION);
             if let Some(order) = self.order_draft.choose() {
                 match runtime.order_camp_party(&order) {
                     Ok(events) => {

@@ -4,14 +4,130 @@ use crate::item_action::ItemUseOutcome;
 use crate::{CampAbilityKind, CampUseResult, Runtime};
 
 use super::{CampPage, CampView, MenuInput, ROOT_OPTIONS, SYSTEM_OPTIONS, wrap_index};
+use crate::session::cursor::{SFX_MOVING_CURSOR, SFX_SELECTION};
+
+/// The cursor routine a page's window runs, which decides the `$F2` a step
+/// and the `$F3` a pick write (`session/cursor.rs`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PageCursor {
+    /// `Win_UpdateCursorUpDown`: the root (`Win_MenuOptionsMain`,
+    /// `ps4.asm:117257`, pick `:117272`), the item list and its target
+    /// (`:122385`/`:122442`, `:122747`/`:122758`), the technique and skill
+    /// casters, lists and targets (`:128510`/`:128521`, `:128747`/`:128801`,
+    /// `:129114`/`:129125`, `:130327`/`:130338`, `:130571`/`:130582`,
+    /// `:130753`/`:130764`), EQUIP's windows (`:126662`/`:126676`,
+    /// `:127299`/`:127314`, `:127463`/`:127525`, `:128059`/`:128109`), STATE
+    /// (`:124349`/`:124360`), SAVE (`:119550`/`:119554`), the system menu
+    /// (`:119452`/`:119456`) and MACRO's windows (`:131445`-`:133159`).
+    Rows,
+    /// STATUS's member list (`Win_StatusCharList`, `:124476`), where the
+    /// port's page reads no pick.
+    RowsOnly,
+    /// `Win_UpdateCursorLeftRight`: the two speed bars (`:119905`/`:119909`,
+    /// `:119972`/`:119976`).
+    Columns,
+    /// A result line's wait, or a page whose own frame writes its sounds
+    /// (ORDER, the town list, a chest's pages).
+    Silent,
+}
+
+impl CampPage {
+    fn cursor(self) -> PageCursor {
+        match self {
+            CampPage::Root
+            | CampPage::ItemList
+            | CampPage::ItemTarget
+            | CampPage::AbilityCharacters
+            | CampPage::AbilityList
+            | CampPage::AbilityTarget
+            | CampPage::EquipCharacters
+            | CampPage::EquipStats
+            | CampPage::EquipItems
+            | CampPage::EquipHands
+            | CampPage::State
+            | CampPage::SaveSlots
+            | CampPage::SystemRoot
+            | CampPage::MacroList
+            | CampPage::MacroEraseConfirm
+            | CampPage::MacroPickMember
+            | CampPage::MacroPickAction
+            | CampPage::MacroPickAbility => PageCursor::Rows,
+            CampPage::Status => PageCursor::RowsOnly,
+            CampPage::SystemMessageSpeed | CampPage::SystemBattleSpeed => PageCursor::Columns,
+            CampPage::LootMessage
+            | CampPage::LootItems
+            | CampPage::LootDiscardConfirm
+            | CampPage::LootReturnConfirm
+            | CampPage::LootBlocked
+            | CampPage::ItemEmpty
+            | CampPage::ItemResult
+            | CampPage::AbilityResult
+            | CampPage::TravelTowns
+            | CampPage::TravelReady
+            | CampPage::EquipResult
+            | CampPage::Order
+            | CampPage::OrderDone
+            | CampPage::OrderAlone
+            | CampPage::SaveResult
+            | CampPage::MacroNotice
+            | CampPage::Unsupported => PageCursor::Silent,
+        }
+    }
+}
 
 impl CampView {
     /// Handles one frame of camp input and the runtime commands it fires.
+    ///
+    /// The page's cursor sound is written first, so a command's own sound
+    /// (a cast, a teleport, a chest) replaces it as a later `Sound_Index`
+    /// write does.
     pub(crate) fn frame(&mut self, runtime: &mut Runtime, input: MenuInput) {
         let page = self.page;
+        if let Some(sound) = self.cursor_sound(input) {
+            self.sound_request = Some(sound);
+        }
         self.dispatch(runtime, input);
         if input.any() || self.page != page || self.teardown.is_some() {
             self.dirty = true;
+        }
+    }
+
+    /// The sound this frame's step or pick writes on the page as it stands.
+    /// Cancel and Start write none: the port takes either before a step or a
+    /// pick. An empty list/party page writes none (`ability_frame` and the
+    /// list pages return early without moving or picking). A chest's pages and
+    /// the teleport's closing windows are [`PageCursor::Silent`].
+    fn cursor_sound(&self, input: MenuInput) -> Option<u8> {
+        if input.cancel || input.start || self.cursor_rows_empty() {
+            return None;
+        }
+        let (step, pick) = match self.page.cursor() {
+            PageCursor::Rows => (input.up || input.down, input.accept),
+            PageCursor::RowsOnly => (input.up || input.down, false),
+            PageCursor::Columns => (input.left || input.right, input.accept),
+            PageCursor::Silent => return None,
+        };
+        if step {
+            Some(SFX_MOVING_CURSOR)
+        } else if pick {
+            Some(SFX_SELECTION)
+        } else {
+            None
+        }
+    }
+
+    fn cursor_rows_empty(&self) -> bool {
+        match self.page {
+            CampPage::AbilityList => self.ability_options.is_empty(),
+            CampPage::ItemList => self.snapshot.inventory.is_empty(),
+            CampPage::EquipItems => self.equipment_options.is_empty(),
+            CampPage::ItemTarget
+            | CampPage::AbilityCharacters
+            | CampPage::AbilityTarget
+            | CampPage::EquipCharacters
+            | CampPage::EquipStats
+            | CampPage::Status => self.snapshot.party.is_empty(),
+            _ => false,
         }
     }
 

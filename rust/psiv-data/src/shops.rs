@@ -108,6 +108,11 @@ pub struct ShopItem {
     pub display_name: String,
     /// The disassembly's symbol.
     pub symbol: String,
+    /// What the buy list says of the item under its cursor: the item's
+    /// `InventoryDescriptions` line (`ps4.asm:344143`), which `loc_65BCC`
+    /// finds by the item id less one (`ps4.asm:135947-135957`).
+    #[serde(default)]
+    pub description: String,
 }
 
 /// One `ShopInventories` list.
@@ -161,8 +166,30 @@ pub struct ShopLines {
 }
 
 impl ShopData {
+    /// Reads and validates `shops.json` through a [`crate::PackOverlay`].
+    ///
+    /// Returns `Err(DataError::ManifestMismatch)` with `"rebuild the pack"`
+    /// when any stocked item lacks a non-empty `description` (for instance,
+    /// an older v2 pack predating `InventoryDescriptions` extraction), so
+    /// installs trigger a pack rebuild rather than rendering blank BUY
+    /// prompts.
     pub(crate) fn load_overlay(overlay: &crate::mods::PackOverlay) -> Result<ShopData, DataError> {
         let data: ShopData = overlay.read_json_data(SHOPS_FILE)?;
+        for inventory in &data.inventories {
+            for item in &inventory.items {
+                if item.description.trim().is_empty() {
+                    return Err(DataError::ManifestMismatch {
+                        path: overlay.logical_path(SHOPS_FILE),
+                        field: "description",
+                        manifest: "non-empty for every stocked item; rebuild the pack".into(),
+                        record: format!(
+                            "inventory {} item {} ({}) has no description; rebuild the pack",
+                            inventory.index, item.item_id, item.symbol
+                        ),
+                    });
+                }
+            }
+        }
         data.validate().map_err(|message| {
             DataError::invalid_table(overlay.logical_path(SHOPS_FILE), message)
         })?;
@@ -327,7 +354,8 @@ mod tests {
                  "greeting": {"trade_fragment": 1}}
             ],
             "inventories": [{"index": 0, "items": [
-                {"item_id": 125, "buy_price": 20, "display_name": "MONOMATE", "symbol": "Monomate"}
+                {"item_id": 125, "buy_price": 20, "display_name": "MONOMATE", "symbol": "Monomate",
+                 "description": "A weak medicine that\nrestores HP."}
             ]}],
             "inns": [{"index": 0, "rate_per_character": 5}]
         }))
@@ -437,5 +465,32 @@ mod tests {
             Some("dialogue/portraits/12_Baker.png")
         );
         assert!(data.counters()[0].is_inn());
+    }
+
+    #[test]
+    fn a_shop_table_missing_item_descriptions_asks_for_a_rebuild() {
+        for (name, blank) in [("missing-description", false), ("blank-description", true)] {
+            let mut value = serde_json::to_value(sample()).unwrap();
+            let item = value["inventories"][0]["items"][0].as_object_mut().unwrap();
+            if blank {
+                item.insert("description".to_owned(), "   ".into());
+            } else {
+                item.remove("description");
+            }
+            match load_value(name, &value) {
+                Err(DataError::ManifestMismatch {
+                    field: "description",
+                    manifest,
+                    record,
+                    ..
+                }) => {
+                    assert!(manifest.contains("rebuild the pack"), "{name}: {manifest}");
+                    assert!(record.contains("rebuild the pack"), "{name}: {record}");
+                }
+                other => {
+                    panic!("{name}: expected ManifestMismatch asking for rebuild, got {other:?}")
+                }
+            }
+        }
     }
 }

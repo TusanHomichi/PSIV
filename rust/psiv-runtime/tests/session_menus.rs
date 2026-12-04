@@ -582,6 +582,56 @@ fn start_closes_the_camp_from_a_cursor_page_and_dismisses_a_result() {
     assert_ne!(camp_page(&player), CampPage::ItemResult);
 }
 
+/// The camp's `Sound_Index` writes: a root step and pick
+/// (`Win_MenuOptionsMain`, `ps4.asm:117257`, `:117272`) and the item list's
+/// (`Win_ItemListMain`, `:122385`, `:122442`). The opening Camp press, a
+/// result line's wait, and a Cancel or Start pressed with a step or pick
+/// write none.
+#[test]
+fn the_camp_sounds_its_steps_and_picks_and_nothing_else() {
+    if !pack_present() {
+        eprintln!("runtime pack not present; skipping");
+        return;
+    }
+    let mut game = camp_game();
+    game.inventory_mut().add(0x39).unwrap();
+    let mut player = Player::new(ITEM_SHOP, &game);
+    assert_eq!(player.press(Button::Camp).sound, None, "the menu opens");
+    assert_eq!(camp_page(&player), CampPage::Root);
+    assert_eq!(player.press(Button::Down).sound, Some(0xF2), "a step");
+    assert_eq!(player.press(Button::Up).sound, Some(0xF2), "a step back");
+    assert_eq!(player.press(Button::Speak).sound, Some(0xF3), "ITEM");
+    assert_eq!(camp_page(&player), CampPage::ItemList);
+    let wand = player
+        .session
+        .camp_view()
+        .unwrap()
+        .snapshot
+        .inventory
+        .iter()
+        .position(|item| item.id == 0x39)
+        .expect("the pack holds the Psyco-Wand");
+    player.down_to(|s| s.camp_view().unwrap().item_selection, wand);
+    assert_eq!(player.press(Button::Speak).sound, Some(0xF3), "the wand");
+    assert_eq!(camp_page(&player), CampPage::ItemResult);
+    assert_eq!(player.press(Button::Speak).sound, None, "the result's wait");
+    assert_eq!(camp_page(&player), CampPage::ItemList);
+    let cancel = player.tick(Pad::of(&[Button::Cancel, Button::Speak]));
+    player.tick(Pad::NEUTRAL);
+    assert_eq!(
+        cancel.sound, None,
+        "Cancel with Speak acts, and sounds, as Cancel"
+    );
+    assert_eq!(camp_page(&player), CampPage::Root);
+    let start = player.tick(Pad::of(&[Button::Start, Button::Down]));
+    player.tick(Pad::NEUTRAL);
+    assert_eq!(
+        start.sound, None,
+        "Start with Down closes the menu silently"
+    );
+    assert!(player.session.camp_view().is_none());
+}
+
 /// The negative control for the Camp button: while a scene runs, the button
 /// does not open the menu.
 #[test]
@@ -929,6 +979,8 @@ fn start_opens_field_system_menu_adjusts_speeds_and_dialogue_cadence_and_saves()
     );
 }
 
+#[path = "session_menus/abilities.rs"]
+mod abilities;
 #[path = "session_menus/hand_cancel.rs"]
 mod hand_cancel;
 #[path = "session_menus/macros.rs"]

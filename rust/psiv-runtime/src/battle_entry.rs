@@ -50,6 +50,39 @@ const WHITE_FROM: u16 = 14;
 /// `GameMode_LoadBattle`'s white: every palette word `$EEE`.
 pub const ENTRY_WHITE: u16 = 0x0EEE;
 
+/// `MusicID_MeetThemHeadOn` (`$8F`): `FieldRoutine_Battle`'s theme on foot.
+const MUSIC_MEET_THEM_HEAD_ON: u8 = 0x8F;
+/// `MusicID_CyberneticCarnival` (`$96`): its theme while `Vehicle_Index` is set.
+const MUSIC_CYBERNETIC_CARNIVAL: u8 = 0x96;
+
+/// `EventBattleMusicData` (`ps4.asm:120820-120847`): the theme
+/// `RunEventBattle` (`ps4.asm:120803`) requests per `Event_Battle_Index`.
+/// `$95` is `DefeatAtABlow`, `$8F` `MeetThemHeadOn`, `$AA` `Laughter`, `$A0`
+/// `TheKingOfTerrors`, `$A4` `HerLastBreath` and `$A2` `Abyss`.
+const EVENT_BATTLE_MUSIC: [u8; 27] = [
+    0x95, 0x95, 0x8F, 0x95, 0xAA, 0x95, 0xAA, 0x8F, 0x95, 0xA0, 0x95, 0x8F, 0x95, 0x8F, 0x95, 0x8F,
+    0xAA, 0xA0, 0xA0, 0x95, 0x8F, 0x95, 0x95, 0x95, 0xA4, 0x95, 0xA2,
+];
+
+/// The theme `FieldRoutine_Battle` (`ps4.asm:117926-117934`) requests for a
+/// random encounter: `MeetThemHeadOn` on foot, `CyberneticCarnival` when
+/// `Vehicle_Index` is set. The shell's debug battles ask the same rule.
+#[must_use]
+pub const fn encounter_music(vehicle: bool) -> u8 {
+    if vehicle {
+        MUSIC_CYBERNETIC_CARNIVAL
+    } else {
+        MUSIC_MEET_THEM_HEAD_ON
+    }
+}
+
+/// The theme `RunEventBattle` requests for event battle `index`, or `None`
+/// past the 27 entries of `EventBattleMusicData`.
+#[must_use]
+pub fn event_battle_music(index: u16) -> Option<u8> {
+    EVENT_BATTLE_MUSIC.get(usize::from(index)).copied()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EntryKind {
     Event(u16),
@@ -167,13 +200,19 @@ impl Runtime {
     /// A scene asked for event battle `index`: the entry runs before it starts.
     pub(crate) fn begin_battle_entry(&mut self, index: u16) -> RuntimeEvent {
         self.battle_entry = Some(BattleEntry::new(index));
-        RuntimeEvent::EventBattleEntered { index }
+        RuntimeEvent::EventBattleEntered {
+            index,
+            music: event_battle_music(index),
+        }
     }
 
     /// An encounter fired: retain its formation while the entry runs.
     pub(crate) fn begin_encounter_entry(&mut self, formation: u16) -> RuntimeEvent {
         self.battle_entry = Some(BattleEntry::encounter(formation));
-        RuntimeEvent::EncounterRolled { formation }
+        RuntimeEvent::EncounterRolled {
+            formation,
+            music: encounter_music(self.vehicle_active()),
+        }
     }
 
     /// One frame of a battle's entry, when one runs: the field and the
@@ -385,5 +424,29 @@ mod tests {
                 .map(|f| (f.0 + 25, f.1, f.2))
                 .collect::<Vec<_>>()[..]
         );
+    }
+
+    /// `FieldRoutine_Battle` tests `Vehicle_Index` and nothing else: tape 07's
+    /// on-foot encounter requests `$8F`, a mounted one `$96`.
+    #[test]
+    fn an_encounter_requests_the_vehicle_or_foot_theme() {
+        assert_eq!(encounter_music(false), 0x8F);
+        assert_eq!(encounter_music(true), 0x96);
+    }
+
+    /// `EventBattleMusicData` has 27 entries; the shell asks the runtime for
+    /// each and plays nothing past them.
+    #[test]
+    fn event_battles_request_their_table_theme() {
+        let themes: Vec<_> = (0..27)
+            .map(|index| event_battle_music(index).unwrap())
+            .collect();
+        assert_eq!(themes[7], 0x8F, "tape 45's battle 7");
+        assert_eq!(themes[4], 0xAA);
+        assert_eq!(themes[9], 0xA0);
+        assert_eq!(themes[0x18], 0xA4);
+        assert_eq!(themes[usize::from(PROFOUND_DARKNESS)], 0xA2);
+        assert_eq!(themes.iter().filter(|&&id| id == 0x95).count(), 13);
+        assert_eq!(event_battle_music(27), None);
     }
 }

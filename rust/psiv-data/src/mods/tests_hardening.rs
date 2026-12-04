@@ -268,7 +268,8 @@ fn shops_json(item_id: u8) -> Value {
         "counters": [{"id": 0, "map_id": 16, "kind": "shop", "x_cell": 1, "y_cell": 1,
                       "shop_inventory_index": 0, "portrait": "0xAA"}],
         "inventories": [{"index": 0, "items": [
-            {"item_id": item_id, "buy_price": 20, "display_name": "MONOMATE", "symbol": "Monomate"}
+            {"item_id": item_id, "buy_price": 20, "display_name": "MONOMATE", "symbol": "Monomate",
+             "description": "Restores HP."}
         ]}],
         "inns": []
     })
@@ -286,7 +287,8 @@ fn a_shop_item_must_name_an_equipment_record() {
         &good,
         "patches/shops.json",
         br#"{"inventories": {"0": {"items": [
-            {"item_id": 125, "buy_price": 5, "display_name": "MONOMATE", "symbol": "Monomate"}
+            {"item_id": 125, "buy_price": 5, "display_name": "MONOMATE", "symbol": "Monomate",
+             "description": "Restores HP."}
         ]}}}"#,
     );
     PackOverlay::load(&base, &[loaded(&good)]).expect("a known item loads");
@@ -296,7 +298,8 @@ fn a_shop_item_must_name_an_equipment_record() {
         &bad,
         "patches/shops.json",
         br#"{"inventories": {"0": {"items": [
-            {"item_id": 250, "buy_price": 5, "display_name": "NOTHING", "symbol": "Nothing"}
+            {"item_id": 250, "buy_price": 5, "display_name": "NOTHING", "symbol": "Nothing",
+             "description": "Nothing."}
         ]}}}"#,
     );
     let err = PackOverlay::load(&base, &[loaded(&bad)])

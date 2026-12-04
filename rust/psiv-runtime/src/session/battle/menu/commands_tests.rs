@@ -263,6 +263,7 @@ fn incapacitated_slots_are_skipped_and_group_tech_needs_no_target_cursor() {
         pending: None,
         whole_unread: false,
         open: true,
+        sound: None,
     };
     menu.actors = menu
         .roster
@@ -498,7 +499,11 @@ fn item_targets_include_downed_allies_and_unusable_items_stay_disabled() {
     menu.inventory.add(132).unwrap();
     menu.roster.get_mut(id(3)).unwrap().stats.status = status::DEAD;
     select_item(&mut menu, ItemSource::Inventory(0));
-    menu.accept_settled();
+    menu.take_sound();
+    assert_eq!(menu.accept(), None);
+    // The pick's `$F3` follows the row's test (`ps4.asm:2617-2629`).
+    assert_eq!(menu.take_sound(), Some(0xF3), "a usable item's press");
+    menu.settle();
     assert_eq!(
         menu.targets(TargetKind::Item {
             item: 130,
@@ -518,7 +523,9 @@ fn item_targets_include_downed_allies_and_unusable_items_stay_disabled() {
     );
     select_item(&mut menu, ItemSource::Inventory(1));
     assert!(!menu.rows()[menu.cursor].1);
+    menu.take_sound();
     assert_eq!(menu.accept_settled(), None);
+    assert_eq!(menu.take_sound(), None, "an unusable item's press");
 }
 
 /// The main options are the cartridge's own window: Up/Down wrap

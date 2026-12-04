@@ -6,6 +6,7 @@ use crate::{CampTravelMenu, Runtime};
 
 use super::teardown::{self, WindowTeardown};
 use super::{CampPage, CampView, MenuInput, wrap_index};
+use crate::session::cursor::{SFX_MOVING_CURSOR, SFX_SELECTION};
 
 /// The first town-list record for a TELEPIPE (`ps4.asm:140344`) and for
 /// RYUKA (`ps4.asm:140488`).
@@ -192,6 +193,8 @@ impl CampView {
         let page = self.travel_selection / TOWN_PAGE_ROWS;
         let rows = town_page_rows(count, page);
         if input.up || input.down {
+            // `Win_UpdateCursorUpDown` (`ps4.asm:124110`, `:129331`).
+            self.sound_request = Some(SFX_MOVING_CURSOR);
             let row = wrap_index(self.travel_selection % TOWN_PAGE_ROWS, rows, input.down);
             self.travel_selection = page * TOWN_PAGE_ROWS + row;
         }
@@ -206,6 +209,9 @@ impl CampView {
             return;
         }
         if input.accept {
+            // TELEPIPE writes `SFXID_Selection` (`ps4.asm:124164`); RYUKA
+            // overwrites this with `$BD` inside `show_travel_result`.
+            self.sound_request = Some(SFX_SELECTION);
             self.select_travel_town(runtime);
         }
     }
@@ -228,9 +234,6 @@ fn retail_travel_refusal(messages: Option<&TravelMessages>, reason: String) -> S
 /// Rows in one town-list window: `$FFFFE270` holds the towns in groups of
 /// five, one group per page window.
 pub const TOWN_PAGE_ROWS: usize = 5;
-
-/// `SFXID_MovingCursor` (`ps4.constants.asm:1038`).
-const SFX_MOVING_CURSOR: u8 = 0xF2;
 
 /// The rows on `page` of a list of `count` towns: five, except the last.
 #[must_use]

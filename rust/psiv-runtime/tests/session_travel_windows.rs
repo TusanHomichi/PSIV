@@ -421,3 +421,50 @@ fn a_cancelled_town_list_does_not_follow_the_next_cast() {
     assert_eq!(page(&session), CampPage::AbilityResult);
     assert!(session.camp_view().unwrap().travel_towns.is_empty());
 }
+
+fn press_sound(session: &mut Session, button: Button) -> Option<u8> {
+    let sound = session.frame(Pad::new(button)).sound;
+    session.frame(Pad::NEUTRAL);
+    sound
+}
+
+#[test]
+fn the_town_list_sounds_its_row_steps_and_pick() {
+    let Some(mut telepipe) = session() else {
+        return;
+    };
+    open_town_list(&mut telepipe);
+    assert_eq!(
+        press_sound(&mut telepipe, Button::Down),
+        Some(0xF2),
+        "TELEPIPE row step down"
+    );
+    assert_eq!(
+        press_sound(&mut telepipe, Button::Up),
+        Some(0xF2),
+        "TELEPIPE row step up"
+    );
+    assert_eq!(
+        press_sound(&mut telepipe, Button::Speak),
+        Some(0xF3),
+        "TELEPIPE town pick"
+    );
+    assert_eq!(page(&telepipe), CampPage::TravelReady);
+
+    let Some(mut ryuka) = session_with(&[], 50) else {
+        return;
+    };
+    cast(&mut ryuka, RYUKA);
+    assert_eq!(page(&ryuka), CampPage::TravelTowns);
+    assert_eq!(
+        press_sound(&mut ryuka, Button::Down),
+        Some(0xF2),
+        "RYUKA row step down"
+    );
+    assert_eq!(
+        press_sound(&mut ryuka, Button::Speak),
+        Some(0xBD),
+        "RYUKA town pick"
+    );
+    assert_eq!(page(&ryuka), CampPage::TravelReady);
+}

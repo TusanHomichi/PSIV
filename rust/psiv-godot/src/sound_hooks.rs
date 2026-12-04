@@ -1,5 +1,4 @@
 use crate::cutscene::MusicRestore;
-use godot::classes::Input;
 use godot::prelude::*;
 
 use super::{Field, audio};
@@ -74,33 +73,6 @@ impl Field {
                 "music: map request {id:#04x} {}",
                 symbol.unwrap_or_default()
             );
-        }
-    }
-
-    pub(super) fn service_ui_audio(&mut self) {
-        let modal = self.battle_presentation_active()
-            || self
-                .dialogue
-                .as_ref()
-                .is_some_and(|window| window.bind().is_open())
-            || self.shop.as_ref().is_some_and(|shop| shop.bind().is_open())
-            || self
-                .camp_menu
-                .as_ref()
-                .is_some_and(|camp| camp.bind().is_open());
-        if !modal {
-            return;
-        }
-        let input = Input::singleton();
-        let moved = ["ui_up", "ui_down", "ui_left", "ui_right"]
-            .into_iter()
-            .any(|action| input.is_action_just_pressed(action));
-        if moved {
-            self.play_sound(0xf2);
-        } else if input.is_action_just_pressed("ui_accept")
-            || input.is_action_just_pressed("ui_cancel")
-        {
-            self.play_sound(0xf3);
         }
     }
 }
