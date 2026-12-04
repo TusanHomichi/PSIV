@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 
 #include "ram_dump.h"
+#include "parse_u64.h"
 
 #include <errno.h>
 #include <stdarg.h>
@@ -32,7 +33,6 @@ static void failf(const char *fmt, ...)
 int ram_dump_add_spec(const char *spec)
 {
 	const char *colon;
-	char *end;
 	uint64_t frame;
 	size_t path_len;
 
@@ -45,9 +45,7 @@ int ram_dump_add_spec(const char *spec)
 		failf("--dump-ram wants <frame>:<path> (max %d)", MAX_RAM_DUMPS);
 		return -1;
 	}
-	errno = 0;
-	frame = strtoull(spec, &end, 10);
-	if (errno == ERANGE || end != colon || frame == 0) {
+	if (parse_u64(spec, 10, ':', &frame) != 0 || frame == 0) {
 		failf("--dump-ram frame is not a positive decimal number: %.*s",
 		      (int)(colon - spec), spec);
 		return -1;
@@ -60,6 +58,21 @@ int ram_dump_add_spec(const char *spec)
 	g_dumps[g_ndumps].frame = frame;
 	memcpy(g_dumps[g_ndumps].path, colon + 1, path_len + 1);
 	g_ndumps++;
+	return 0;
+}
+
+int ram_dump_validate_total(uint64_t total_frames)
+{
+	int i;
+
+	for (i = 0; i < g_ndumps; i++) {
+		if (g_dumps[i].frame > total_frames) {
+			failf("--dump-ram frame %llu is past tape end %llu",
+			      (unsigned long long)g_dumps[i].frame,
+			      (unsigned long long)total_frames);
+			return -1;
+		}
+	}
 	return 0;
 }
 

@@ -243,6 +243,8 @@ int rng_trace_begin(void *core, const char *path)
 	        RNG_HV_PC_FIRST, RNG_HV_PC_LAST);
 	if (ferror(g_out)) {
 		failf("cannot write the rng trace header to %s", path);
+		fclose(g_out);
+		g_out = NULL;
 		return -1;
 	}
 	core_trace_reset();
@@ -269,10 +271,9 @@ int rng_trace_frame(uint64_t frame, uint32_t seed_before,
 
 	g_records_total += count;
 	g_records_unmatched += count; /* matched records leave again below */
-	if (dropped) {
-		g_records_dropped += dropped;
-		core_trace_reset();
-	}
+	/* The records still in the buffer are drained below; the reset at the
+	 * end of the frame clears them and the dropped count together. */
+	g_records_dropped += dropped;
 
 	/* Main_Frame_Count and the seed's UpdateRNGSeed are bumped by the same
 	 * block of the VBlank handler, so a step of one is what says the frame's
@@ -370,6 +371,7 @@ int rng_trace_finish(void)
 
 	if (!g_out)
 		return 0;
+	core_trace_enable(0);
 	if (fclose(g_out) != 0) {
 		failf("cannot close %s: %s", g_path, strerror(errno));
 		g_out = NULL;

@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 
 #include "ram_patch.h"
+#include "parse_u64.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -43,10 +44,9 @@ int ram_patch_add_spec(const char *spec)
 {
 	char *copy, *frame_text, *address_text, *bytes_text, *save;
 	struct ram_patch *patch;
-	char *end;
 	size_t length, i;
-	unsigned long long frame;
-	unsigned long address;
+	uint64_t frame;
+	uint64_t address;
 
 	if (g_npatches >= MAX_RAM_PATCHES) {
 		failf("too many --ram-patch options (max %d)", MAX_RAM_PATCHES);
@@ -65,8 +65,7 @@ int ram_patch_add_spec(const char *spec)
 		free(copy);
 		return -1;
 	}
-	frame = strtoull(frame_text, &end, 10);
-	if (*frame_text == 0 || *end != 0 || frame == 0) {
+	if (parse_u64(frame_text, 10, '\0', &frame) != 0 || frame == 0) {
 		failf("--ram-patch frame is not a positive decimal number: %s", frame_text);
 		free(copy);
 		return -1;
@@ -74,8 +73,8 @@ int ram_patch_add_spec(const char *spec)
 	if (address_text[0] == '$') address_text++;
 	else if (address_text[0] == '0' &&
 	         (address_text[1] == 'x' || address_text[1] == 'X')) address_text += 2;
-	address = strtoul(address_text, &end, 16);
-	if (*address_text == 0 || *end != 0 || address > 0xFFFFFFFFUL) {
+	if (parse_u64(address_text, 16, '\0', &address) != 0 ||
+	    address > 0xFFFFFFFFULL) {
 		failf("--ram-patch address is not hexadecimal: %s", address_text);
 		free(copy);
 		return -1;

@@ -204,6 +204,11 @@ class HostTreeCase(unittest.TestCase):
         path.write_bytes(bytes(changed))
         return original
 
+    def change_a_comment(self, path: pathlib.Path) -> None:
+        """A source change that still compiles, wherever the file's middle
+        byte falls."""
+        path.write_bytes(path.read_bytes() + b"\n/* changed */\n")
+
 
 class FingerprintCase(HostTreeCase):
     """The number the build takes from the sources, and what moves it."""
@@ -280,7 +285,7 @@ class HelperCase(HostTreeCase):
     def test_a_host_from_changed_sources_is_replaced(self):
         self.ensure(rebuild=True)
         first = host_binary.reported_build_id(self.binary)
-        self.flip_a_byte(self.host / "tape.c")
+        self.change_a_comment(self.host / "tape.c")
         self.assertEqual(self.binary, self.ensure(rebuild=True))
         second = host_binary.reported_build_id(self.binary)
         self.assertNotEqual(first, second)
