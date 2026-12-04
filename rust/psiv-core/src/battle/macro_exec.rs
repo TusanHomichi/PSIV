@@ -2,7 +2,7 @@
 //! (`loc_55DE`, `MacroSpecialActionTable @ 0x5838`, `MacroSpecialActionOffs`,
 //! `loc_5A98`, `ps4.asm:7824-8409`).
 
-use crate::state::{MacroCommand, MacroRecord};
+use crate::state::{COMMAND_ATTACK, MacroCommand, MacroRecord};
 
 use super::action::{Reach, weapon_reach};
 use super::engine::Command;
@@ -77,18 +77,14 @@ pub(super) fn command_entry(
         .find(|c| c.character_id == character_id)
 }
 
-/// The plain attack `Event_AddMacro` (`ps4.asm:133467`) writes for a joiner.
-const MACRO_ATTACK: u8 = 1;
-
 /// Translates `actor`'s entry in `macro_rec` into a concrete [`Command`] with
 /// retail macro auto-targeting (`MacroSpecialActionTable` + `loc_5A98`), and
 /// who chose its aim: [`AimSource::Scanned`] only when this turn's deficit scan
 /// did, so the resolver does not scan again.
 ///
-/// A member the macro has no command for takes the plain attack
-/// `Event_AddMacro` gives every joiner; only a macro that was already full,
-/// which the cartridge traps on, can lack one (the macro traps in
-/// `docs/source-notes/README.md`).
+/// A member the macro has no command for, such as one a full macro could not
+/// take (the macro traps in `docs/source-notes/README.md`), takes the plain
+/// attack `Event_AddMacro` (`ps4.asm:133467`) gives every joiner.
 pub(super) fn resolve_macro_command(
     roster: &Roster,
     inventory: &crate::Inventory,
@@ -98,11 +94,11 @@ pub(super) fn resolve_macro_command(
     rolls: &mut impl Rolls,
 ) -> (Command, AimSource) {
     let (command_index, id) = command_entry(roster, actor, macro_rec)
-        .map_or((MACRO_ATTACK, 0), |entry| {
+        .map_or((COMMAND_ATTACK, 0), |entry| {
             (entry.command_index, entry.ability_id)
         });
     match command_index {
-        MACRO_ATTACK => macro_swing(roster, actor, data, rolls),
+        COMMAND_ATTACK => macro_swing(roster, actor, data, rolls),
         2 => {
             let record = data.technique(id).map(|t| (t.targeting, t.effect));
             let (target, source) = ability_aim(roster, actor, (2, id), record, rolls);

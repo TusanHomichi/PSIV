@@ -255,7 +255,7 @@ pub const MACRO_COUNT: usize = 8;
 pub const MACRO_COMMANDS: usize = 5;
 
 /// `Command_Attack`, the command a macro's new member starts on.
-const COMMAND_ATTACK: u8 = 1;
+pub(crate) const COMMAND_ATTACK: u8 = 1;
 
 /// Number of saved vehicle records at `$FA80`.
 pub const VEHICLE_COUNT: usize = 3;

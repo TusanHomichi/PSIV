@@ -378,8 +378,8 @@ agility and dexterity, and enemy paralysis clearing each turn.
   - **Macro traps.** `Event_RemoveCharFromMacros` (`ps4.asm:133433`) jumps to `ErrorTrap` on a macro in use
     that lacks the leaver, and `Event_AddMacro` (`ps4.asm:133467`) does on one with no free command. The port
     wires every story join/leave through `GameState::add_to_macros` and `remove_from_macros` and leaves a
-    missing or already-full macro alone instead of trapping. In an AUTO round, a member that such a macro
-    lacks takes the plain attack `Event_AddMacro` would have written, aimed by the same largest-deficit scan
+    missing or already-full macro alone instead of trapping. In an AUTO round, a member a macro has no
+    command for takes the plain attack `Event_AddMacro` would have written, aimed by the same largest-deficit scan
     as any macro swing (`ps4.asm:8328-8329`, `macro_exec::resolve_macro_command`).
   - **The trail.** A party object whose destination is more than a step away walks there
     (`FieldObj_GetAutoInput`, `ps4.asm:93232`); the port's trail otherwise snaps a follower that is not
