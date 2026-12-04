@@ -74,7 +74,7 @@ fn be16(data: &[u8], offset: usize) -> u16 {
     u16::from_be_bytes([data[offset], data[offset + 1]])
 }
 
-pub(crate) fn be32(data: &[u8], offset: usize) -> u32 {
+fn be32(data: &[u8], offset: usize) -> u32 {
     u32::from_be_bytes([
         data[offset],
         data[offset + 1],
@@ -781,7 +781,12 @@ pub fn walk_map(
     pointer: usize,
     dialogue_trees: &[(usize, usize)],
 ) -> Result<MapRecord, PackError> {
-    let symbol = MAP_SYMBOLS[map_id];
+    let symbol = MAP_SYMBOLS.get(map_id).copied().ok_or_else(|| {
+        PackError(format!(
+            "map 0x{map_id:03X} is past the {} named maps",
+            MAP_SYMBOLS.len()
+        ))
+    })?;
     let mut c = Cursor {
         data,
         offset: pointer,

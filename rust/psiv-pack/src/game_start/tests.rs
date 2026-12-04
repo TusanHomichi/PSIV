@@ -46,6 +46,14 @@ fn a_pattern_must_match_the_expected_number_of_times() {
         (windowed.rom_offset, windowed.value().unwrap()),
         (6, 0x5678)
     );
+    assert!(
+        read(2, 2)
+            .unwrap_err()
+            .0
+            .contains("cannot pick match 2 of 2")
+    );
+    let backwards = move_w(&rom, 0xEC28, "x", Some((12, 6))).unwrap_err();
+    assert!(backwards.0.contains("runs backwards"), "{}", backwards.0);
 }
 
 #[test]

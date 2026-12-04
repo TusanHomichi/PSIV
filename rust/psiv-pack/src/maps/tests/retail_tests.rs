@@ -64,7 +64,7 @@ fn pointer_geometry_sections_raw_bytes_and_nonoverlapping_records() {
         let null = MAP_SYMBOLS[id].starts_with("Null");
         assert_eq!(m["is_null"], null);
         assert_eq!(
-            be32(r.rom.bytes(), FIELD_MAP_PTRS + id * 4) as usize == ERROR_TRAP,
+            crate::m68k::l(r.rom.bytes(), FIELD_MAP_PTRS + id * 4).unwrap() as usize == ERROR_TRAP,
             null
         );
         if null {

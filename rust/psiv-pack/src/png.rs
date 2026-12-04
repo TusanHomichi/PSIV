@@ -285,12 +285,21 @@ fn paeth(left: u8, up: u8, corner: u8) -> u8 {
     }
 }
 
+/// The bytes `height` filtered rows of `stride` take, or an error when they
+/// cannot be counted.
+fn filtered_size(stride: usize, height: usize) -> Result<usize, PngError> {
+    stride
+        .checked_add(1)
+        .and_then(|row| row.checked_mul(height))
+        .ok_or_else(|| PngError(format!("{height} rows of {stride} bytes are too many")))
+}
+
 fn unfilter(raw: &[u8], stride: usize, height: usize, bpp: usize) -> Result<Vec<u8>, PngError> {
-    if raw.len() != (stride + 1) * height {
+    let expected = filtered_size(stride, height)?;
+    if raw.len() != expected {
         return Err(PngError(format!(
-            "IDAT inflates to {} bytes, expected {} ({height} rows of 1 + {stride})",
+            "IDAT inflates to {} bytes, expected {expected} ({height} rows of 1 + {stride})",
             raw.len(),
-            (stride + 1) * height
         )));
     }
     let mut out = vec![0u8; stride * height];
@@ -412,11 +421,18 @@ pub fn decode(data: &[u8]) -> Result<Image<'_>, PngError> {
              colour type {colour} interlace {interlace}"
         )));
     }
+    let stride = width
+        .checked_mul(bpp)
+        .ok_or_else(|| PngError(format!("a row of {width} pixels is too wide")))?;
+    // Inflate no more than the header's rows need, and one byte to tell that
+    // there is more.
+    let limit = filtered_size(stride, height)? as u64 + 1;
     let mut raw = Vec::new();
     ZlibDecoder::new(compressed.as_slice())
+        .take(limit)
         .read_to_end(&mut raw)
         .map_err(|e| PngError(format!("IDAT does not inflate: {e}")))?;
-    let pixels = unfilter(&raw, width * bpp, height, bpp)?;
+    let pixels = unfilter(&raw, stride, height, bpp)?;
     Ok(Image {
         header,
         width,
@@ -592,6 +608,20 @@ mod tests {
                 "{width}x{height} rgb"
             );
         }
+    }
+
+    #[test]
+    fn a_header_too_large_to_count_is_refused_before_inflating() {
+        let mut header = Vec::new();
+        header.extend_from_slice(&u32::MAX.to_be_bytes());
+        header.extend_from_slice(&u32::MAX.to_be_bytes());
+        header.extend_from_slice(&[8, 6, 0, 0, 0]);
+        let mut png = SIGNATURE.to_vec();
+        chunk(&mut png, b"IHDR", &header);
+        chunk(&mut png, b"IDAT", &unbuffered_idat(&[0, 0, 0, 0], 4));
+        chunk(&mut png, b"IEND", b"");
+        let error = decode(&png).err().unwrap();
+        assert!(error.0.contains("too many"), "{}", error.0);
     }
 
     #[test]

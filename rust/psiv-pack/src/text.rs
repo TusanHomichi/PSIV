@@ -668,13 +668,17 @@ pub fn vehicle_names(item_entries: &[Json]) -> Result<Vec<Json>, TextError> {
                         "vehicle {vehicle_id} expects item id 0x{item_id:02X}"
                     ))
                 })?;
-            let copy = |key: &str| field(item, key).cloned().unwrap_or(Json::Null);
+            let copy = |key: &str| {
+                field(item, key)
+                    .cloned()
+                    .ok_or_else(|| error(format!("item 0x{item_id:02X} has no {key}")))
+            };
             Ok(Json::object()
                 .with("id", vehicle_id)
-                .with("name", copy("name"))
+                .with("name", copy("name")?)
                 .with("item_id", item_id)
-                .with("rom_offset", copy("rom_offset"))
-                .with("raw_hex", copy("raw_hex"))
+                .with("rom_offset", copy("rom_offset")?)
+                .with("raw_hex", copy("raw_hex")?)
                 .with("source", "InventoryNames"))
         })
         .collect()
@@ -700,7 +704,9 @@ pub fn extract_names(data: &[u8]) -> Result<Json, TextError> {
     let mut item_entries = Vec::new();
     for spec in &NAME_TABLES {
         let table = extract_name_table(data, spec)?;
-        let listed = field(&table, "entries").cloned().unwrap_or(Json::Null);
+        let listed = field(&table, "entries")
+            .cloned()
+            .ok_or_else(|| error(format!("{} has no entries", spec.label)))?;
         if spec.name == "item_names"
             && let Json::Array(items) = &listed
         {

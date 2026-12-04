@@ -162,6 +162,16 @@ pub(super) fn read_pattern(
     pick: usize,
 ) -> Result<Read, PackError> {
     let (start, end) = window.unwrap_or((0, rom.len()));
+    // A window clips to the ROM as a Python slice does; a backwards one is a
+    // mistake, not an empty match.
+    if start > end {
+        return refuse(format!(
+            "{label}: window 0x{start:06X}..0x{end:06X} runs backwards"
+        ));
+    }
+    if pick >= expect {
+        return refuse(format!("{label}: cannot pick match {pick} of {expect}"));
+    }
     let span = &rom[start.min(rom.len())..end.min(rom.len())];
     let length: usize = parts
         .iter()

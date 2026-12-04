@@ -172,7 +172,14 @@ pub(crate) fn table_sequences(
     } else {
         facings
     };
-    let mut selectors = FACINGS[..facings].to_vec();
+    let mut selectors = FACINGS
+        .get(..facings)
+        .ok_or_else(|| {
+            PackError(format!(
+                "a facing table holds at most 4 facings, not {facings}"
+            ))
+        })?
+        .to_vec();
     // Grave scene $06FD0E/$06FD50 selects two additional sequence pointers.
     if table == 0x04DF1C {
         selectors.extend([(0x10, "facing_0x10"), (0x14, "facing_0x14")]);
@@ -651,5 +658,6 @@ mod scripted_sequences_tests {
             &[("facing_0x10".into(), 0x104), ("facing_0x14".into(), 0x105)]
         );
         assert_eq!(table_sequences(&rom, 0x4df18, 4).unwrap().len(), 4);
+        assert!(table_sequences(&rom, 0x4df18, 5).is_err());
     }
 }
