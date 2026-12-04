@@ -118,6 +118,12 @@ RSS_SAMPLE_KEYS = ("frame", "elapsed_ms", "rss_kb", "static_kb", "objects", "map
                    "rust_live_bytes")
 
 
+def _is_int(value) -> bool:
+    """An integer sample field: JSON `true` is a bool, which Python counts
+    as an int, and is not a reading."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def floor_samples_for(cadence: int, floor_frames: int = FLOOR_FRAMES) -> int:
     """Field samples per floor window at `cadence` frames between samples."""
     return math.ceil(floor_frames / cadence)
@@ -126,6 +132,8 @@ def floor_samples_for(cadence: int, floor_frames: int = FLOOR_FRAMES) -> int:
 def cadence_error(cadence: int, floor_frames: int = FLOOR_FRAMES) -> str | None:
     """Why `cadence` cannot be judged, or None. A floor needs at least
     `MIN_FLOOR_SAMPLES` samples inside `floor_frames`."""
+    if cadence < 1:
+        return f"sample cadence {cadence} frames: samples must advance at least one frame"
     if cadence * MIN_FLOOR_SAMPLES > floor_frames:
         return (f"sample cadence {cadence} frames is coarser than "
                 f"{floor_frames // MIN_FLOOR_SAMPLES} (a {floor_frames}-frame floor needs "
@@ -251,7 +259,7 @@ def probe_caches(sample: dict) -> dict | None:
             # Godot's JSON reads every number back as a float.
             if isinstance(value, float) and value.is_integer():
                 value = int(value)
-            if not isinstance(value, int) or isinstance(value, bool):
+            if not _is_int(value):
                 return None
             values[key] = value
         out[name] = values
@@ -280,7 +288,7 @@ def probe_floor(probe: dict | None) -> tuple[dict | None, str | None]:
     if not isinstance(samples, list) or len(samples) < PROBE_SAMPLES:
         return None, f"fewer than {PROBE_SAMPLES} samples"
     if not all(isinstance(item, dict) and item.get("activity") == FIELD
-               and all(isinstance(item.get(key), int)
+               and all(_is_int(item.get(key))
                        for key in PROBE_KEYS + ("orphan_nodes", "rust_live_bytes"))
                and item["rss_kb"] > 0 for item in samples):
         return None, "a sample off the open field or unreadable"
@@ -307,7 +315,7 @@ def probe_floor(probe: dict | None) -> tuple[dict | None, str | None]:
     # Rust heap (the allocators' retained pages, stacks, mapped code).
     floor["residual_kb"] = min(item["rss_kb"] - item["static_kb"] - item["rust_live_bytes"] / 1024
                                for item in samples)
-    if all(isinstance(item.get("nodes"), int) for item in samples):
+    if all(_is_int(item.get("nodes")) for item in samples):
         floor["nodes"] = min(item["nodes"] for item in samples)
     floor["caches"] = caches[-1]
     floor["objects_per_texture"] = per_texture
@@ -438,8 +446,11 @@ def rss_verdict(samples: list | None, warmup_frames: int, bound_mb: float,
                "object_bound": object_bound, "floor_frames": floor_frames,
                "gap_limit_frames": gap_limit_frames, "samples": len(samples)}
     readable = all(isinstance(item, dict) and isinstance(item.get("activity"), str)
-                   and all(isinstance(item.get(key), int) for key in RSS_SAMPLE_KEYS)
+                   and all(_is_int(item.get(key)) for key in RSS_SAMPLE_KEYS)
                    for item in samples)
+    # Frames must strictly increase: a repeated or earlier frame makes a zero
+    # or negative cadence, which no floor window can be cut from.
+    readable = readable and all(b["frame"] > a["frame"] for a, b in zip(samples, samples[1:]))
     warmup = [item for item in samples if readable and item["frame"] < warmup_frames]
     measured = [item for item in samples if readable and item["frame"] >= warmup_frames]
     verdict["samples_after_warmup"] = len(measured)

@@ -286,6 +286,23 @@ class Bracket(unittest.TestCase):
         self.assertFalse(leaking["pass"])
         self.assertFalse(leaking["rust_heap"]["pass"])
 
+    def test_samples_that_do_not_advance_or_read_a_bool_are_unreadable(self):
+        # A repeated frame made a zero cadence (ZeroDivisionError cutting the
+        # floor window); an earlier one a negative window. JSON `true` is a
+        # Python int, but not a reading.
+        for name, change in (("repeated frame", lambda rows: rows[3].update(frame=rows[2]["frame"])),
+                             ("earlier frame", lambda rows: rows[3].update(frame=rows[2]["frame"] - 1)),
+                             ("bool objects", lambda rows: rows[3].update(objects=True))):
+            with self.subTest(name):
+                rows = samples(*visits(WARM, *SWING))
+                change(rows)
+                verdict = rss_verdict(rows, WARMUP, 16, probes=bracket())
+                self.assertFalse(verdict["pass"])
+                self.assertIn("unreadable", verdict["reason"])
+
+    def test_a_zero_cadence_is_refused(self):
+        self.assertIn("at least one frame", cadence_error(0))
+
 
 class Floors(unittest.TestCase):
     """Per-map field floors: diagnostics between the probes that still fail on

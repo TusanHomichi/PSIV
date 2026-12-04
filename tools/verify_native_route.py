@@ -182,7 +182,7 @@ def continue_probe(chapter: dict, probe_dir: Path, campaign_bin: Path, pack: Pat
         "--out", str(probe_dir / "native"), "--timeout", str(timeout),
         "--library", str(library)])
     receipt_path = probe_dir / "native" / "receipt.json"
-    receipt = json.loads(receipt_path.read_text()) if receipt_path.is_file() else {}
+    receipt = verify_native_tape.read_json_report(receipt_path) or {}
     return {"chapter": label, "pass": bool(code == 0 and receipt.get("pass")),
             "wall_s": round(time.monotonic() - started, 3),
             "save_sha256": receipt.get("source_sha256_before"),
@@ -338,7 +338,7 @@ def verify_route(args: argparse.Namespace) -> int:
     code = verify_native_tape.main(tape_args)
     wall_s = time.monotonic() - started
     receipt_path = out / "native-tape" / "receipt.json"
-    tape_receipt = json.loads(receipt_path.read_text()) if receipt_path.is_file() else None
+    tape_receipt = verify_native_tape.read_json_report(receipt_path)
     native = tape_receipt.get("native_report") if tape_receipt else None
     receipts = chapter_receipts(chapters, native)
     chapters_dir = out / "chapters"

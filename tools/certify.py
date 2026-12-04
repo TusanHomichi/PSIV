@@ -737,11 +737,16 @@ def xvfb_display(log):
     so concurrent workers (in this run or another worktree's) never collide.
     """
     read_end, write_end = os.pipe()
-    with open(log, "w") as handle:
-        server = subprocess.Popen([*XVFB_COMMAND, "-displayfd", str(write_end), *XVFB_ARGS],
-                                  pass_fds=(write_end,), stdout=handle,
-                                  stderr=subprocess.STDOUT, preexec_fn=die_with_parent())
-    os.close(write_end)
+    try:
+        with open(log, "w") as handle:
+            server = subprocess.Popen([*XVFB_COMMAND, "-displayfd", str(write_end), *XVFB_ARGS],
+                                      pass_fds=(write_end,), stdout=handle,
+                                      stderr=subprocess.STDOUT, preexec_fn=die_with_parent())
+    except BaseException:  # no server: neither end has an owner
+        os.close(read_end)
+        raise
+    finally:
+        os.close(write_end)
     try:
         number = b""
         deadline = time.monotonic() + XVFB_START_S

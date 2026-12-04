@@ -23,6 +23,7 @@ import stat
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 
 try:  # imported as `tools.verify_native_tape` by tests
     from tools.heavy_lock import GODOT as GODOT_CLASS, heavy_lock_path, hold_heavy_lock
@@ -106,6 +107,37 @@ def source_identity(root: Path = ROOT) -> dict:
             "dirty_status": dirty_status,
             "diff_sha256": hashlib.sha256(git("diff", "--no-ext-diff", "--binary", "HEAD")).hexdigest(),
             "repository_entries": repository_entries}
+
+
+def read_json_report(path: Path, log: Path | None = None):
+    """The JSON report a native run wrote at `path`, or None when it wrote
+    none. A report that does not parse (a run killed mid-write) raises a
+    `ValueError` naming the file and the run's log, not a bare decode error."""
+    if not path.is_file():
+        return None
+    try:
+        return json.loads(path.read_text())
+    except ValueError as error:
+        where = f"; the run's log is {log}" if log is not None else ""
+        raise ValueError(f"{path} is not valid JSON ({error}){where}") from error
+
+
+@contextmanager
+def sigterm_raises():
+    """For the block, SIGTERM raises `SystemExit` instead of ending the
+    interpreter on the spot, so cleanup in `except`/`finally` runs as it does
+    for Ctrl-C. Outside the main thread signals cannot be set: a no-op there."""
+    def raise_exit(signum, _frame):
+        raise SystemExit(128 + signum)
+    try:
+        previous = signal.signal(signal.SIGTERM, raise_exit)
+    except ValueError:
+        yield
+        return
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
 
 
 def terminate_process_group(process: subprocess.Popen, grace_s: float = 2.0) -> None:
@@ -412,22 +444,27 @@ def replay_from(args, run_root, tape, source, expected, written, pack, probe_sav
     start = time.monotonic()
     started_at_utc = datetime.now(timezone.utc).isoformat()
     mapped = None
-    with run_log.open("w") as handle:
+    with run_log.open("w") as handle, sigterm_raises():
         process = subprocess.Popen(command, cwd=ROOT, env=env, stdout=handle,
                                    stderr=subprocess.STDOUT, start_new_session=True)
         deadline = start + args.timeout
-        # A positive receipt must bind the code on disk to the library mapped
-        # by this Godot process, not just to a later file with the same name.
-        while process.poll() is None and time.monotonic() < deadline:
-            mapped = mapped_extension_in_process_tree(process.pid, library.resolve())
-            if mapped is not None:
-                break
-            time.sleep(0.02)
         try:
-            code = process.wait(timeout=max(0, deadline - time.monotonic()))
-        except subprocess.TimeoutExpired:
-            terminate_process_group(process)
-            code = 124
+            # A positive receipt must bind the code on disk to the library mapped
+            # by this Godot process, not just to a later file with the same name.
+            while process.poll() is None and time.monotonic() < deadline:
+                mapped = mapped_extension_in_process_tree(process.pid, library.resolve())
+                if mapped is not None:
+                    break
+                time.sleep(0.02)
+            try:
+                code = process.wait(timeout=max(0, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                terminate_process_group(process)
+                code = 124
+        except BaseException:  # SIGINT/SIGTERM or an error: leave no Godot or Xvfb behind
+            if process.returncode is None:
+                terminate_process_group(process, grace_s=0.5)
+            raise
     elapsed = time.monotonic() - start
     ended_at_utc = datetime.now(timezone.utc).isoformat()
     code_after = {name: file_identity(path) for name, path in code_paths.items()}
@@ -448,7 +485,7 @@ def replay_from(args, run_root, tape, source, expected, written, pack, probe_sav
     # With the bracket, slot 1 holds the probe save again after the run; the
     # driver kept the run's own slot file beside it.
     live_slot = saves / (native_rss.RUN_SLOT_FILE if probe_save else "slot_1.sram")
-    result = json.loads(native_report.read_text()) if native_report.is_file() else None
+    result = read_json_report(native_report, run_log)
     save_acks = result.get("camp_save_acks") if isinstance(result, dict) else None
     acknowledged = (isinstance(save_acks, list) and len(save_acks) == 3
                     and isinstance(save_acks[0], int) and save_acks[0] > 0)

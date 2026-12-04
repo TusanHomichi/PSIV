@@ -540,18 +540,26 @@ def _take_files(lock, kind, count, cap, env, label=None):
         return []
     _check_cap(lock, kind, cap, env)
     held = []
-    for index in range(cap):
-        if len(held) == count:
-            break
-        handle = os.open(f"{lock}.{kind}{index}", os.O_RDWR | os.O_CREAT, 0o644)
-        try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            os.close(handle)
-        else:
+    try:
+        for index in range(cap):
+            if len(held) == count:
+                break
+            handle = os.open(f"{lock}.{kind}{index}", os.O_RDWR | os.O_CREAT, 0o644)
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                os.close(handle)
+                continue
+            except BaseException:
+                os.close(handle)
+                raise
+            held.append(handle)
             os.ftruncate(handle, 0)
             os.pwrite(handle, (f"{cap} {label}" if label else str(cap)).encode(), 0)
-            held.append(handle)
+    except BaseException:  # a failed write or an interrupt: no slot stays taken
+        for handle in held:
+            os.close(handle)
+        raise
     if len(held) == count:
         return held
     for handle in held:
@@ -570,8 +578,12 @@ def _take_class_file(lock, lock_class):
         except BlockingIOError:
             os.close(handle)
             continue
-        os.ftruncate(handle, 0)
-        os.pwrite(handle, f"{NO_BUDGET} {lock_class}".encode(), 0)
+        try:
+            os.ftruncate(handle, 0)
+            os.pwrite(handle, f"{NO_BUDGET} {lock_class}".encode(), 0)
+        except BaseException:
+            os.close(handle)
+            raise
         return handle
 
 
@@ -614,7 +626,11 @@ class _Blocker:
         self._guard = threading.Lock()
         self._abandoned = False
         self._error = None
-        threading.Thread(target=self._wait, args=(mode,), daemon=True).start()
+        try:
+            threading.Thread(target=self._wait, args=(mode,), daemon=True).start()
+        except BaseException:  # no thread owns the handle yet
+            os.close(self.handle)
+            raise
 
     def _wait(self, mode):
         try:
