@@ -100,8 +100,23 @@ fn derived_cycle_shape_and_prompt_offset_and_fail_closed_paths() {
         d["frames"]["25"]["changed_entries_from_previous"],
         serde_json::json!([])
     );
-    assert_eq!(frames.iter().map(|(f, _)| *f).collect::<Vec<_>>(), FRAMES);
-    for (f, words) in frames {
+    assert_eq!(frames.iter().map(|f| f.frame).collect::<Vec<_>>(), FRAMES);
+    for (
+        i,
+        FrameWords {
+            frame: f,
+            words,
+            changed,
+        },
+    ) in frames.into_iter().enumerate()
+    {
+        assert_eq!(
+            d["frames"][f.to_string()]["changed_entries_from_previous"],
+            serde_json::json!(changed)
+        );
+        if i == 0 {
+            assert!(changed.is_empty());
+        }
         for i in 0..4 {
             assert_eq!(
                 d["frames"][f.to_string()]["lines"][i.to_string()],

@@ -603,8 +603,13 @@ impl<'a> Boot<'a> {
     }
 }
 
-/// One sampled frame's 64 CRAM words.
-pub type FrameWords = (u32, [u16; PALETTE_WORDS]);
+/// One sampled frame: its 64 CRAM words and the entries that changed since
+/// the sample before it.
+pub struct FrameWords {
+    pub frame: u32,
+    pub words: [u16; PALETTE_WORDS],
+    pub changed: Vec<usize>,
+}
 
 /// `derive_palette_cycle`: the four CRAM lines at each sampled frame, and
 /// each frame's words.
@@ -633,9 +638,13 @@ pub fn derive(rom: &[u8]) -> Result<(Json, Vec<FrameWords>), PackError> {
             frame.to_string(),
             Json::object()
                 .with("lines", lines)
-                .with("changed_entries_from_previous", changed),
+                .with("changed_entries_from_previous", changed.clone()),
         );
-        words.push((frame, palette));
+        words.push(FrameWords {
+            frame,
+            words: palette,
+            changed,
+        });
         previous = Some(palette);
     }
     let press_start = boot.press_start.as_ref().ok_or_else(|| {
