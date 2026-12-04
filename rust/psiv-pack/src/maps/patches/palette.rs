@@ -70,6 +70,46 @@ pub(super) fn decode_palette_copy(
     }))
 }
 
+/// What `copy` installs: its CRAM line, the line's colours as the ROM holds
+/// them, and `map_palette` after it. A source that runs past the image, a
+/// line outside the map palette or a palette too short to hold it is
+/// refused, never applied as a shorter line.
+pub(super) fn copied_line(
+    rom: &[u8],
+    copy: &PaletteCopy,
+    map_palette: &[[u8; 3]],
+) -> Result<(usize, Vec<gfx::Color>, Vec<[u8; 3]>), PackError> {
+    let raw = copy
+        .source
+        .checked_add(CRAM_LINE_BYTES)
+        .and_then(|end| rom.get(copy.source..end))
+        .ok_or_else(|| {
+            PackError(format!(
+                "the bulk copy at 0x{:06X} reads a CRAM line at 0x{:06X}, past the end of the ROM",
+                copy.at, copy.source
+            ))
+        })?;
+    let colors = gfx::decode_palette(raw)?;
+    let line = copy.offset / CRAM_LINE_BYTES;
+    let Some(position) = MAP_PALETTE_LINE_ORDER
+        .iter()
+        .position(|&l| usize::from(l) == line)
+    else {
+        return refuse(format!("{line} is not in a map palette blob"));
+    };
+    let span = position * 16..(position + 1) * 16;
+    if map_palette.len() < span.end {
+        return refuse(format!(
+            "a map palette of {} colours has no CRAM line {line} for the bulk copy at 0x{:06X}",
+            map_palette.len(),
+            copy.at
+        ));
+    }
+    let mut after = map_palette.to_vec();
+    after.splice(span, gfx::palette_rgb(&colors));
+    Ok((line, colors, after))
+}
+
 /// `resolve_palette_effects`: attach each palette copy to the sprite sheets it
 /// repaints. The effect hangs on the path, because two of the three copies sit
 /// on paths whose only writes are `object_despawn`. An affected NPC is resolved
@@ -102,26 +142,21 @@ pub fn resolve_palette_effects(
             if !copies {
                 continue;
             }
-            let index = entry.unwrap_or(0) as usize;
+            let index = entry
+                .and_then(|entry| usize::try_from(entry).ok())
+                .ok_or_else(|| {
+                    PackError(format!(
+                        "map 0x{:03X}: a path that bulk-copies a palette has no MapDataManager entry",
+                        record.id
+                    ))
+                })?;
             let routine = routine_address(rom, dispatch, index)?;
             let Some(copy) = decode_palette_copy(rom, routine)? else {
                 continue;
             };
             counts[0] += 1;
-            let raw = rom
-                .get(copy.source..copy.source + CRAM_LINE_BYTES)
-                .unwrap_or(&[]);
-            let colors = gfx::decode_palette(raw)?;
+            let (line, colors, after) = copied_line(rom, &copy, map_palette)?;
             let rgb = gfx::palette_rgb(&colors);
-            let line = copy.offset / CRAM_LINE_BYTES;
-            let Some(position) = MAP_PALETTE_LINE_ORDER
-                .iter()
-                .position(|&l| usize::from(l) == line)
-            else {
-                return refuse(format!("{line} is not in a map palette blob"));
-            };
-            let mut after = map_palette.to_vec();
-            after.splice(position * 16..(position + 1) * 16, rgb.iter().copied());
             let mut repainted = Vec::new();
             let mut alternates = BTreeSet::new();
             for (npc_index, (object, meta)) in record.objects.entries.iter().zip(npcs).enumerate() {
@@ -203,4 +238,50 @@ pub fn resolve_palette_effects(
         }
     }
     Ok(counts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn copy(source: usize, offset: usize) -> PaletteCopy {
+        PaletteCopy {
+            at: 0x100,
+            source,
+            offset,
+            words: 16,
+        }
+    }
+
+    #[test]
+    fn a_copied_line_replaces_its_sixteen_colours_and_nothing_else() {
+        let mut rom = vec![0u8; 64];
+        rom[32..64].fill(0x0E);
+        let map = vec![[1, 2, 3]; 48];
+        let line = MAP_PALETTE_LINE_ORDER[1];
+        let (got, colors, after) =
+            copied_line(&rom, &copy(32, usize::from(line) * 32), &map).unwrap();
+        assert_eq!(got, usize::from(line));
+        assert_eq!(colors.len(), 16);
+        assert_eq!(after.len(), 48);
+        assert_eq!(after[16..32], gfx::palette_rgb(&colors)[..]);
+        assert_eq!(after[..16], map[..16]);
+        assert_eq!(after[32..], map[32..]);
+    }
+
+    #[test]
+    fn a_copy_past_the_rom_or_the_palette_is_refused_not_shortened() {
+        let rom = vec![0u8; 64];
+        let map = vec![[1, 2, 3]; 48];
+        let line = usize::from(MAP_PALETTE_LINE_ORDER[0]) * 32;
+        // Half a line before the end: the old fallback dropped 16 colours.
+        let error = copied_line(&rom, &copy(48, line), &map).unwrap_err().0;
+        assert!(error.contains("past the end of the ROM"), "{error}");
+        assert!(copied_line(&rom, &copy(usize::MAX - 4, line), &map).is_err());
+        let last = usize::from(MAP_PALETTE_LINE_ORDER[2]) * 32;
+        let error = copied_line(&rom, &copy(0, last), &map[..32]).unwrap_err().0;
+        assert!(error.contains("a map palette of 32 colours"), "{error}");
+        // CRAM line 2 is not one a map palette loads.
+        assert!(copied_line(&rom, &copy(0, 2 * 32), &map).is_err());
+    }
 }
