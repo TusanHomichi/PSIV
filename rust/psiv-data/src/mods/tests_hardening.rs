@@ -367,3 +367,29 @@ fn the_title_palette_cycle_is_a_registered_patchable_table() {
     .expect_err("a misspelt press_start field must fail closed");
     assert!(err.contains("step_frame"), "{err}");
 }
+
+#[test]
+fn diff_refuses_to_export_a_table_the_overlay_would_refuse() {
+    let root = scratch("diff-table");
+    let base = root.join("runtime-pack");
+    write_synthetic_pack(&base);
+    // The edited pack is the base plus new files.
+    let edited = root.join("edited");
+    write_synthetic_pack(&edited);
+    let out = root.join("mods").join("exported");
+    write(&edited, "maps/0FF_Nowhere.json", b"{}");
+    let manifest = ModManifest::new("exported", "Exported", "1.0.0");
+    let err = diff_packs(&base, &edited, &out, &manifest)
+        .expect_err("a new table-shaped file cannot be exported as an asset");
+    assert_eq!(err.file, "maps/0FF_Nowhere.json");
+    assert!(err.detail.contains("pack table"), "{err}");
+
+    // New JSON outside the tables still exports, and the export loads.
+    fs::remove_file(edited.join("maps/0FF_Nowhere.json")).unwrap();
+    write(&edited, "extra/notes.json", br#"{"note": 1}"#);
+    let summary = diff_packs(&base, &edited, &out, &manifest).unwrap();
+    assert_eq!(summary.assets, ["extra/notes.json"]);
+    PackOverlay::load(&base, &[loaded(&out)]).expect("the exported mod loads");
+
+    let _ = fs::remove_dir_all(&root);
+}

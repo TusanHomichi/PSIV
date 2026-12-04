@@ -663,7 +663,7 @@ fn parse_map_id_from_who(who: &str) -> Option<MapId> {
 /// patched copy. A table path the base pack lacks has no record to check an
 /// asset against. Other new JSON, which `diff_packs` exports as an asset, is
 /// allowed.
-fn json_asset_conflict(base_pack: &Path, rel: &str) -> Option<String> {
+pub(super) fn json_asset_conflict(base_pack: &Path, rel: &str) -> Option<String> {
     if !rel.ends_with(".json") {
         return None;
     }
