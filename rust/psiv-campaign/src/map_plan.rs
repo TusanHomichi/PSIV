@@ -199,9 +199,17 @@ impl<'a> MapGraph<'a> {
     /// keeps `Vehicle_Index` through a map change.
     #[must_use]
     pub fn with_mover(mut self, mover: Mover) -> MapGraph<'a> {
-        self.mover = mover;
-        self.floods.clear();
+        self.set_mover(mover);
         self
+    }
+
+    /// [`MapGraph::with_mover`] in place: the maps stay built, and the
+    /// floods stay cached unless the mover changes.
+    pub fn set_mover(&mut self, mover: Mover) {
+        if self.mover != mover {
+            self.mover = mover;
+            self.floods.clear();
+        }
     }
 
     /// Declares `cells` of `map` walkable (collision 0, and free of any object
@@ -359,11 +367,13 @@ fn hop_of(record: &MapRecord, index: usize, load: FieldLoad) -> Hop {
     }
 }
 
-/// One reached position: the cheapest known cost and the leg that got there.
+/// One reached position: the cheapest known cost and how it got there (the
+/// node it came from, the warp it fired and that warp's load). The search
+/// keeps only that; [`MapGraph::finish`] walks the chosen legs out.
 struct Node {
     at: Position,
     cost: usize,
-    via: Option<(usize, Leg)>,
+    via: Option<(usize, usize, FieldLoad)>,
 }
 
 /// Heap entry `(cost, sequence, node, finish)`. `finish` marks the virtual
@@ -413,11 +423,10 @@ impl MapGraph<'_> {
             }
             let flood = self.flood(here)?;
             let map = self.field_map(here.map)?;
-            let record = self
-                .record(here.map)
+            self.record(here.map)
                 .ok_or(PlanError::UnknownMap(here.map))?;
             for warp in flood.warps() {
-                let Some(plan) = flood.warp_plan(warp) else {
+                let Some(steps) = flood.warp_steps(warp) else {
                     continue;
                 };
                 let load = self.warp_load(here.map, map.warps()[warp]);
@@ -428,7 +437,7 @@ impl MapGraph<'_> {
                     map: load.map.0,
                     cell: load.cell,
                 };
-                let next_cost = cost + plan.steps.len();
+                let next_cost = cost + steps;
                 let slot = *index.entry(arrival).or_insert_with(|| {
                     nodes.push(Node {
                         at: arrival,
@@ -441,15 +450,7 @@ impl MapGraph<'_> {
                     continue;
                 }
                 nodes[slot].cost = next_cost;
-                nodes[slot].via = Some((
-                    n,
-                    Leg {
-                        map: here.map,
-                        from: here.cell,
-                        steps: plan.steps,
-                        hop: hop_of(record, warp, load),
-                    },
-                ));
+                nodes[slot].via = Some((n, warp, load));
                 seq += 1;
                 heap.push(Reverse((next_cost, seq, slot, false)));
             }
@@ -464,9 +465,22 @@ impl MapGraph<'_> {
     fn finish(&mut self, nodes: &[Node], last: usize, target: Target) -> Result<Plan, PlanError> {
         let mut legs = Vec::new();
         let mut at = last;
-        while let Some((prev, leg)) = &nodes[at].via {
-            legs.push(leg.clone());
-            at = *prev;
+        while let Some((prev, warp, load)) = nodes[at].via {
+            let here = nodes[prev].at;
+            let record = self
+                .record(here.map)
+                .ok_or(PlanError::UnknownMap(here.map))?;
+            let plan = self
+                .flood(here)?
+                .warp_plan(warp)
+                .ok_or(PlanError::Cells(here.map, CellPlanError::Unreachable))?;
+            legs.push(Leg {
+                map: here.map,
+                from: here.cell,
+                steps: plan.steps,
+                hop: hop_of(record, warp, load),
+            });
+            at = prev;
         }
         legs.reverse();
         let from = nodes[at].at;

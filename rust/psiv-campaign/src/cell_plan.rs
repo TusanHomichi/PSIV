@@ -41,7 +41,7 @@
 //! a warp is reached fixes its parent, so ties between equally short paths
 //! always resolve the same way: the path found first by that search order.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 
 use psiv_core::{
@@ -62,25 +62,13 @@ impl Mover {
     /// would move that way (the landing is not yet checked for a warp).
     #[must_use]
     pub fn landing(self, map: &FieldMap, at: Cell, direction: Direction) -> Option<Cell> {
-        match self {
-            Mover::Foot => map
-                .neighbor(at, direction)
-                .filter(|next| map.is_walkable(*next)),
-            Mover::Vehicle(index) => {
-                let anchor = map.neighbor(at, direction)?;
-                let next = map.neighbor(anchor, direction)?;
-                can_enter(index, map, at, direction).then_some(next)
-            }
-        }
+        self.lands(&mut &*map, at, direction)
     }
 
     /// The warp, if any, that landing on `next` from `at` fires.
     #[must_use]
     pub fn firing_warp(self, map: &FieldMap, at: Cell, next: Cell) -> Option<usize> {
-        match self {
-            Mover::Foot => firing_warp(map, at, next),
-            Mover::Vehicle(_) => vehicle_firing_warp(map, at, next),
-        }
+        self.fires(&mut &*map, at, next)
     }
 
     /// Whether landing on `next` from `at` enters a map-change cell that no
@@ -89,13 +77,218 @@ impl Mover {
     /// unless the cell is a doorway row ([`borders_warp`]).
     #[must_use]
     pub fn enters_unmapped(self, map: &FieldMap, at: Cell, next: Cell) -> bool {
-        let map_change = |cell: Cell| match self {
+        self.unmapped(&mut &*map, at, next)
+    }
+
+    fn lands(self, ground: &mut impl Ground, at: Cell, direction: Direction) -> Option<Cell> {
+        let map = ground.map();
+        match self {
             Mover::Foot => map
-                .collision_at(cell)
-                .is_some_and(CollisionType::is_map_change),
-            Mover::Vehicle(_) => standing_collision(map, cell) == 1,
+                .neighbor(at, direction)
+                .filter(|next| ground.walkable(*next)),
+            Mover::Vehicle(index) => {
+                let anchor = map.neighbor(at, direction)?;
+                let next = map.neighbor(anchor, direction)?;
+                can_enter(index, map, at, direction).then_some(next)
+            }
+        }
+    }
+
+    fn fires(self, ground: &mut impl Ground, at: Cell, next: Cell) -> Option<usize> {
+        match self {
+            Mover::Foot => foot_fires(ground, at, next),
+            Mover::Vehicle(_) => vehicle_fires(ground, at, next),
+        }
+    }
+
+    fn unmapped(self, ground: &mut impl Ground, at: Cell, next: Cell) -> bool {
+        let mut map_change = |cell: Cell| match self {
+            Mover::Foot => ground.map_change(cell),
+            Mover::Vehicle(_) => ground.standing(cell) == 1,
         };
-        map_change(next) && !map_change(at) && map.warp_at(next, WarpTrigger::MapChange).is_none()
+        map_change(next)
+            && !map_change(at)
+            && ground.first_warp(next, WarpTrigger::MapChange).is_none()
+    }
+}
+
+/// What the firing rule reads of a map. A [`FieldMap`] answers each question
+/// directly; a flood asks through [`Memo`], which reads each cell once.
+trait Ground {
+    fn map(&self) -> &FieldMap;
+    /// [`FieldMap::is_walkable`].
+    fn walkable(&mut self, cell: Cell) -> bool;
+    /// Whether [`FieldMap::collision_at`] is a map change (type 1).
+    fn map_change(&mut self, cell: Cell) -> bool;
+    /// [`standing_collision`].
+    fn standing(&mut self, cell: Cell) -> u8;
+    /// The index of [`FieldMap::warp_at`] in [`FieldMap::warps`].
+    fn first_warp(&mut self, cell: Cell, trigger: WarpTrigger) -> Option<usize>;
+    /// Whether any warp's footprint covers `cell` ([`FieldMap::rect_contains`]).
+    fn covered(&mut self, cell: Cell) -> bool;
+}
+
+impl Ground for &FieldMap {
+    fn map(&self) -> &FieldMap {
+        self
+    }
+
+    fn walkable(&mut self, cell: Cell) -> bool {
+        self.is_walkable(cell)
+    }
+
+    fn map_change(&mut self, cell: Cell) -> bool {
+        self.collision_at(cell)
+            .is_some_and(CollisionType::is_map_change)
+    }
+
+    fn standing(&mut self, cell: Cell) -> u8 {
+        standing_collision(self, cell)
+    }
+
+    fn first_warp(&mut self, cell: Cell, trigger: WarpTrigger) -> Option<usize> {
+        let found = self.warp_at(cell, trigger)?;
+        self.warps().iter().position(|w| std::ptr::eq(w, found))
+    }
+
+    fn covered(&mut self, cell: Cell) -> bool {
+        self.warps()
+            .iter()
+            .any(|warp| self.rect_contains(warp.source, cell))
+    }
+}
+
+/// No warp stamped on a cell.
+const UNSET: u32 = u32::MAX;
+/// A cell not read yet.
+const UNREAD: u8 = u8::MAX;
+
+/// One map read for one flood: every warp footprint stamped onto its cells up
+/// front (the first warp of each trigger wins, and a footprint wraps a torus
+/// seam, as [`FieldMap::warp_at`] reads them), and each cell's walkability and
+/// collision read once, the first time a step asks. A cell off the grid is
+/// answered by the map itself.
+struct Memo<'m> {
+    map: &'m FieldMap,
+    width: usize,
+    height: usize,
+    /// First warp index by cell, per trigger.
+    change: Vec<u32>,
+    ground: Vec<u32>,
+    walkable: Vec<u8>,
+    map_change: Vec<u8>,
+    standing: Vec<u8>,
+}
+
+impl<'m> Memo<'m> {
+    fn new(map: &'m FieldMap) -> Memo<'m> {
+        let (width, height) = (usize::from(map.width()), usize::from(map.height()));
+        let cells = width * height;
+        let mut memo = Memo {
+            map,
+            width,
+            height,
+            change: vec![UNSET; cells],
+            ground: vec![UNSET; cells],
+            walkable: vec![UNREAD; cells],
+            map_change: vec![UNREAD; cells],
+            standing: vec![UNREAD; cells],
+        };
+        for (index, warp) in map.warps().iter().enumerate() {
+            let layer = match warp.trigger {
+                WarpTrigger::MapChange => &mut memo.change,
+                WarpTrigger::NormalGround => &mut memo.ground,
+            };
+            let rect = warp.source;
+            for dy in 0..usize::from(rect.height) {
+                for dx in 0..usize::from(rect.width) {
+                    let (mut x, mut y) = (usize::from(rect.x) + dx, usize::from(rect.y) + dy);
+                    if map.wraps() {
+                        (x, y) = (x % width, y % height);
+                    } else if x >= width || y >= height {
+                        continue;
+                    }
+                    let slot = &mut layer[y * width + x];
+                    if *slot == UNSET {
+                        // A map's warps are a short table: no index nears UNSET.
+                        *slot = index as u32;
+                    }
+                }
+            }
+        }
+        memo
+    }
+
+    fn slot(&self, cell: Cell) -> Option<usize> {
+        let (x, y) = (usize::from(cell.x), usize::from(cell.y));
+        (x < self.width && y < self.height).then_some(y * self.width + x)
+    }
+
+    /// The slot of `cell` as [`FieldMap::normalize`] places it (a grid cell
+    /// is its own normal form).
+    fn normalized_slot(&self, cell: Cell) -> Option<usize> {
+        self.slot(cell)
+            .or_else(|| self.map.normalize(cell).and_then(|c| self.slot(c)))
+    }
+
+    /// `read(cell)` once per grid cell, kept in `layer` (a `u8` other than
+    /// [`UNREAD`]); a cell off the grid is read every time.
+    fn once(
+        &mut self,
+        cell: Cell,
+        layer: for<'a> fn(&'a mut Memo<'m>) -> &'a mut Vec<u8>,
+        read: impl FnOnce(&FieldMap, Cell) -> u8,
+    ) -> u8 {
+        let Some(slot) = self.slot(cell) else {
+            return read(self.map, cell);
+        };
+        let map = self.map;
+        let value = &mut layer(self)[slot];
+        if *value == UNREAD {
+            *value = read(map, cell);
+        }
+        *value
+    }
+}
+
+impl Ground for Memo<'_> {
+    fn map(&self) -> &FieldMap {
+        self.map
+    }
+
+    fn walkable(&mut self, cell: Cell) -> bool {
+        self.once(
+            cell,
+            |m| &mut m.walkable,
+            |map, cell| u8::from(map.is_walkable(cell)),
+        ) == 1
+    }
+
+    fn map_change(&mut self, cell: Cell) -> bool {
+        self.once(
+            cell,
+            |m| &mut m.map_change,
+            |mut map, cell| u8::from(map.map_change(cell)),
+        ) == 1
+    }
+
+    fn standing(&mut self, cell: Cell) -> u8 {
+        // Raw collision is four bits: UNREAD is never a reading.
+        self.once(cell, |m| &mut m.standing, standing_collision)
+    }
+
+    fn first_warp(&mut self, cell: Cell, trigger: WarpTrigger) -> Option<usize> {
+        let slot = self.normalized_slot(cell)?;
+        let index = match trigger {
+            WarpTrigger::MapChange => self.change[slot],
+            WarpTrigger::NormalGround => self.ground[slot],
+        };
+        (index != UNSET).then_some(index as usize)
+    }
+
+    fn covered(&mut self, cell: Cell) -> bool {
+        self.normalized_slot(cell)
+            .is_some_and(|slot| self.change[slot] != UNSET || self.ground[slot] != UNSET)
     }
 }
 
@@ -107,15 +300,20 @@ impl Mover {
 /// fault. The runner's halt rule and the planner's edges both ask this.
 #[must_use]
 pub fn borders_warp(map: &FieldMap, cell: Cell) -> bool {
-    [(0, -1), (0, 1), (-1, 0), (1, 0)]
-        .into_iter()
-        .filter_map(|(dx, dy)| map.normalize_signed(i32::from(cell.x) + dx, i32::from(cell.y) + dy))
-        .any(|beside| {
-            // A footprint may run past a torus seam and wrap.
-            map.warps()
-                .iter()
-                .any(|warp| map.rect_contains(warp.source, beside))
-        })
+    borders(&mut &*map, cell)
+}
+
+fn borders(ground: &mut impl Ground, cell: Cell) -> bool {
+    for (dx, dy) in [(0, -1), (0, 1), (-1, 0), (1, 0)] {
+        let beside = ground
+            .map()
+            .normalize_signed(i32::from(cell.x) + dx, i32::from(cell.y) + dy);
+        // A footprint may run past a torus seam and wrap.
+        if beside.is_some_and(|beside| ground.covered(beside)) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Where a leg ends.
@@ -180,23 +378,20 @@ impl std::error::Error for CellPlanError {}
 /// walkable. Returns the index into [`FieldMap::warps`].
 #[must_use]
 pub fn firing_warp(map: &FieldMap, at: Cell, next: Cell) -> Option<usize> {
-    let trigger = if map
-        .collision_at(next)
-        .is_some_and(CollisionType::is_map_change)
-    {
+    foot_fires(&mut &*map, at, next)
+}
+
+fn foot_fires(ground: &mut impl Ground, at: Cell, next: Cell) -> Option<usize> {
+    let trigger = if ground.map_change(next) {
         // A doorway fires once on entering type 1, never when already on it.
-        if map
-            .collision_at(at)
-            .is_some_and(CollisionType::is_map_change)
-        {
+        if ground.map_change(at) {
             return None;
         }
         WarpTrigger::MapChange
     } else {
         WarpTrigger::NormalGround
     };
-    let found = map.warp_at(next, trigger)?;
-    map.warps().iter().position(|w| std::ptr::eq(w, found))
+    ground.first_warp(next, trigger)
 }
 
 /// `VehicleState::transition_effect`: a landing whose footprint reads collision
@@ -204,9 +399,13 @@ pub fn firing_warp(map: &FieldMap, at: Cell, next: Cell) -> Option<usize> {
 /// stop; any other landing that does not block fires the ground warp.
 #[must_use]
 pub fn vehicle_firing_warp(map: &FieldMap, at: Cell, next: Cell) -> Option<usize> {
-    let raw = standing_collision(map, next);
+    vehicle_fires(&mut &*map, at, next)
+}
+
+fn vehicle_fires(ground: &mut impl Ground, at: Cell, next: Cell) -> Option<usize> {
+    let raw = ground.standing(next);
     let trigger = if raw == 1 {
-        if standing_collision(map, at) == 1 {
+        if ground.standing(at) == 1 {
             return None;
         }
         WarpTrigger::MapChange
@@ -215,8 +414,7 @@ pub fn vehicle_firing_warp(map: &FieldMap, at: Cell, next: Cell) -> Option<usize
     } else {
         WarpTrigger::NormalGround
     };
-    let found = map.warp_at(next, trigger)?;
-    map.warps().iter().position(|w| std::ptr::eq(w, found))
+    ground.first_warp(next, trigger)
 }
 
 /// One breadth-first flood from a start cell: the shortest walk to every
@@ -225,13 +423,31 @@ pub fn vehicle_firing_warp(map: &FieldMap, at: Cell, next: Cell) -> Option<usize
 #[derive(Debug, Clone)]
 pub struct Flood {
     start: Cell,
-    /// Cell -> (parent, step that reached it). The start has no entry.
-    parent: HashMap<Cell, (Cell, Direction)>,
+    width: usize,
+    height: usize,
+    /// By grid cell (`y * width + x`): the cell it was stepped onto from and
+    /// the step. The start, and every cell not reached, has none.
+    parent: Vec<Option<(Cell, Direction)>>,
     /// Cells in discovery order (start first).
     order: Vec<Cell>,
-    /// Warp index -> (cell stepped from, direction, cell stepped onto); the
-    /// first (shortest) firing step found.
-    terminals: BTreeMap<usize, (Cell, Direction, Cell)>,
+    /// Warp index -> the first (shortest) firing step found.
+    terminals: BTreeMap<usize, Terminal>,
+}
+
+/// The step that fires a warp: from `from`, `direction`, onto `onto`, the
+/// last of `steps` from the start.
+#[derive(Debug, Clone, Copy)]
+struct Terminal {
+    from: Cell,
+    direction: Direction,
+    onto: Cell,
+    steps: usize,
+}
+
+/// What a flood has just found, for a search that stops at its goal.
+enum Found {
+    Cell(Cell),
+    Warp(usize),
 }
 
 impl Flood {
@@ -253,41 +469,86 @@ impl Flood {
         let start = map
             .normalize(start)
             .ok_or(CellPlanError::StartOffMap(start))?;
+        Ok(Flood::until(map, start, mover, |_| false))
+    }
+
+    /// The flood from the normalized `start`, stopped as soon as `done`
+    /// accepts a find. Whatever it found by then is exactly what the whole
+    /// flood has for it: a cell's parent and a warp's firing step are fixed
+    /// when first found, and so is every step on the walk back to the start.
+    fn until(
+        map: &FieldMap,
+        start: Cell,
+        mover: Mover,
+        mut done: impl FnMut(Found) -> bool,
+    ) -> Flood {
+        let (width, height) = (usize::from(map.width()), usize::from(map.height()));
         let mut flood = Flood {
             start,
-            parent: HashMap::new(),
+            width,
+            height,
+            parent: vec![None; width * height],
             order: vec![start],
             terminals: BTreeMap::new(),
         };
-        let mut queue = VecDeque::from([start]);
-        while let Some(at) = queue.pop_front() {
+        if done(Found::Cell(start)) {
+            return flood;
+        }
+        let mut ground = Memo::new(map);
+        let mut queue = VecDeque::from([(start, 0_usize)]);
+        while let Some((at, depth)) = queue.pop_front() {
             for direction in Direction::ALL {
-                let Some(next) = mover.landing(map, at, direction) else {
+                let Some(next) = mover.lands(&mut ground, at, direction) else {
                     continue;
                 };
                 // Firing depends on where the step comes from, not only on the
                 // cell, so a cell already reached (the start included) is
                 // still checked: a doorway entered from a doorway does not
                 // fire, but the same doorway entered from open ground does.
-                if let Some(warp) = mover.firing_warp(map, at, next) {
-                    flood.terminals.entry(warp).or_insert((at, direction, next));
+                if let Some(warp) = mover.fires(&mut ground, at, next) {
+                    if let std::collections::btree_map::Entry::Vacant(entry) =
+                        flood.terminals.entry(warp)
+                    {
+                        entry.insert(Terminal {
+                            from: at,
+                            direction,
+                            onto: next,
+                            steps: depth + 1,
+                        });
+                        if done(Found::Warp(warp)) {
+                            return flood;
+                        }
+                    }
                     continue;
                 }
                 // A map-change cell no warp covers is a halt for the runner
                 // (`WarpUnmapped`), so the walk goes around it; a doorway row
                 // is the exception both share.
-                if mover.enters_unmapped(map, at, next) && !borders_warp(map, next) {
+                if mover.unmapped(&mut ground, at, next) && !borders(&mut ground, next) {
                     continue;
                 }
-                if next == start || flood.parent.contains_key(&next) {
+                let Some(slot) = flood.slot(next) else {
+                    continue;
+                };
+                if next == start || flood.parent[slot].is_some() {
                     continue;
                 }
-                flood.parent.insert(next, (at, direction));
+                flood.parent[slot] = Some((at, direction));
                 flood.order.push(next);
-                queue.push_back(next);
+                if done(Found::Cell(next)) {
+                    return flood;
+                }
+                queue.push_back((next, depth + 1));
             }
         }
-        Ok(flood)
+        flood
+    }
+
+    /// The grid slot of `cell`; none for a cell off the grid, which no flood
+    /// reaches.
+    fn slot(&self, cell: Cell) -> Option<usize> {
+        let (x, y) = (usize::from(cell.x), usize::from(cell.y));
+        (x < self.width && y < self.height).then_some(y * self.width + x)
     }
 
     /// The flood's start cell.
@@ -299,7 +560,10 @@ impl Flood {
     /// Whether `cell` is reachable without firing a warp (the start counts).
     #[must_use]
     pub fn reaches(&self, cell: Cell) -> bool {
-        cell == self.start || self.parent.contains_key(&cell)
+        cell == self.start
+            || self
+                .slot(cell)
+                .is_some_and(|slot| self.parent[slot].is_some())
     }
 
     /// Cells reachable without firing a warp, in discovery order.
@@ -320,7 +584,7 @@ impl Flood {
         let mut steps = Vec::new();
         let mut at = cell;
         while at != self.start {
-            let (from, direction) = self.parent[&at];
+            let (from, direction) = self.slot(at).and_then(|slot| self.parent[slot])?;
             steps.push(direction);
             at = from;
         }
@@ -341,14 +605,21 @@ impl Flood {
     /// The plan whose last step fires `warp`.
     #[must_use]
     pub fn warp_plan(&self, warp: usize) -> Option<CellPlan> {
-        let &(from, direction, onto) = self.terminals.get(&warp)?;
-        let mut steps = self.path_to(from)?;
-        steps.push(direction);
+        let terminal = self.terminals.get(&warp)?;
+        let mut steps = self.path_to(terminal.from)?;
+        steps.push(terminal.direction);
         Some(CellPlan {
             steps,
-            end: onto,
+            end: terminal.onto,
             fires: Some(warp),
         })
+    }
+
+    /// How many steps [`Flood::warp_plan`] takes for `warp`, without walking
+    /// it back.
+    #[must_use]
+    pub fn warp_steps(&self, warp: usize) -> Option<usize> {
+        self.terminals.get(&warp).map(|terminal| terminal.steps)
     }
 
     /// The plan whose last step lands on `cell` and starts the scene there.
@@ -440,21 +711,45 @@ pub fn plan_cells_for(
     start: Cell,
     goal: Goal,
 ) -> Result<CellPlan, CellPlanError> {
-    let flood = Flood::for_mover(map, start, mover)?;
+    let start = map
+        .normalize(start)
+        .ok_or(CellPlanError::StartOffMap(start))?;
+    // One goal: the flood stops once it has found it.
     match goal {
         Goal::Cell(cell) => {
             let cell = map
                 .normalize(cell)
                 .filter(|c| mover != Mover::Foot || map.is_walkable(*c))
                 .ok_or(CellPlanError::GoalNotWalkable(cell))?;
-            flood.cell_plan(cell).ok_or(CellPlanError::Unreachable)
+            Flood::until(
+                map,
+                start,
+                mover,
+                |found| matches!(found, Found::Cell(c) if c == cell),
+            )
+            .cell_plan(cell)
+            .ok_or(CellPlanError::Unreachable)
         }
-        Goal::Rect(rect) => flood.rect_plan(map, rect).ok_or(CellPlanError::Unreachable),
+        Goal::Rect(rect) => Flood::until(
+            map,
+            start,
+            mover,
+            |found| matches!(found, Found::Cell(c) if map.rect_contains(rect, c)),
+        )
+        .rect_plan(map, rect)
+        .ok_or(CellPlanError::Unreachable),
         Goal::Warp(index) => {
             if index >= map.warps().len() {
                 return Err(CellPlanError::NoSuchWarp(index));
             }
-            flood.warp_plan(index).ok_or(CellPlanError::Unreachable)
+            Flood::until(
+                map,
+                start,
+                mover,
+                |found| matches!(found, Found::Warp(w) if w == index),
+            )
+            .warp_plan(index)
+            .ok_or(CellPlanError::Unreachable)
         }
     }
 }
