@@ -22,7 +22,7 @@ use super::field::{
 };
 use super::objects::{
     FIELD_OBJ_DO_OBJ_COLLISION, FIELD_OBJECTS_JMP_TBL, FieldObjectRoutine, INTERACTION_CHK_OBJECTS,
-    RENDER_FLAG_CAMERA_BYPASS, RENDER_FLAG_INTERACTABLE, facing_table_extents, scan_field_objects,
+    RENDER_FLAG_CAMERA_BYPASS, RENDER_FLAG_INTERACTABLE, facing_table_extents,
 };
 use crate::decode::Decodes;
 use crate::json::Json;
@@ -591,9 +591,9 @@ pub fn field_sprites(
     rom: &[u8],
     decodes: &Decodes,
     inputs: &MapInputs,
+    routines: &[FieldObjectRoutine],
 ) -> Result<FieldSprites, PackError> {
-    let routines = scan_field_objects(rom)?;
-    let extents = facing_table_extents(&routines);
+    let extents = facing_table_extents(routines);
     let dispatch = Anchors::read(rom)?.table;
     let mut registry = SheetRegistry::default();
     let mut census = SpriteCensus::default();
@@ -616,7 +616,7 @@ pub fn field_sprites(
             record,
             &art,
             &palette,
-            &routines,
+            routines,
             &extents,
             &mut registry,
             &mut census,
@@ -636,7 +636,7 @@ pub fn field_sprites(
             &art,
             &mut effects,
             &npcs,
-            &routines,
+            routines,
             &extents,
             &mut registry,
             &mut census,
@@ -659,7 +659,7 @@ pub fn field_sprites(
         });
     }
     Ok(FieldSprites {
-        routines,
+        routines: routines.to_vec(),
         registry,
         census,
         vehicle_palette,

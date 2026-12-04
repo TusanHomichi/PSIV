@@ -19,10 +19,8 @@ use psiv_data::{
 };
 use sha2::{Digest, Sha256};
 
-use crate::decode::Decodes;
 use crate::json::{Json, overlay};
 use crate::map_symbols::{MAP_SYMBOLS, event_flag_symbol};
-use crate::maps::extract_maps;
 use crate::maps::records::MapRecord;
 use crate::png::hex;
 use crate::sound_defs::MUSIC_NAMES;
@@ -858,9 +856,7 @@ pub fn extract_new_game<'a>(
 /// The section.
 pub fn build(rom: &Rom, root: &Path) -> Result<crate::json::Json, PackError> {
     let data = rom.bytes();
-    let decodes = Decodes::new(data);
-    let maps = extract_maps(data, &decodes)?;
-    let (typed, research) = extract_new_game(data, maps.real())?;
+    let (typed, research) = extract_new_game(data, rom.maps()?.real())?;
     let value = serde_json::to_value(&typed)
         .map_err(|error| PackError(format!("cannot serialize game_start.json: {error}")))?;
     let mut file = Json::from(&value);

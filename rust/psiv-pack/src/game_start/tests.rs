@@ -4,6 +4,8 @@ use std::collections::BTreeSet;
 
 use super::chain::*;
 use super::*;
+use crate::decode::Decodes;
+use crate::maps::extract_maps;
 
 #[test]
 fn flags_pack_most_significant_bit_first_and_round_trip() {
@@ -544,8 +546,10 @@ fn retail_start_cell_is_walkable_on_the_packed_start_map() {
     let Some((rom, doc)) = retail() else { return };
     let control = &doc["first_control"];
     let decodes = Decodes::new(rom);
-    let inputs = crate::maps::pictures::map_inputs(rom, &decodes).unwrap();
-    let field = crate::sprites::emit::field_sprites(rom, &decodes, &inputs).unwrap();
+    let maps = extract_maps(rom, &decodes).unwrap();
+    let inputs = crate::maps::pictures::map_inputs(rom, &maps).unwrap();
+    let routines = crate::sprites::objects::scan_field_objects(rom).unwrap();
+    let field = crate::sprites::emit::field_sprites(rom, &decodes, &inputs, &routines).unwrap();
     let (record, sprites) = inputs
         .maps
         .real()

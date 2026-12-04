@@ -218,7 +218,8 @@ mod tests {
         };
         let data = rom.bytes();
         let decodes = Decodes::new(data);
-        let inputs = map_inputs(data, &decodes).unwrap();
+        let maps = crate::maps::extract_maps(data, &decodes).unwrap();
+        let inputs = map_inputs(data, &maps).unwrap();
 
         for id in [0x19A, 0x19C, 0x19D, 0x19E, 0x19F] {
             let record = inputs.maps.real().find(|m| m.id == id).unwrap();

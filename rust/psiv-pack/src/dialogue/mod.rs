@@ -277,7 +277,7 @@ pub fn build(rom: &Rom, root: &Path) -> Result<Json, PackError> {
     let (menu_sha, menu_tiles) = art::menu_font(data, root, &palette)?;
     let scroll_arrow = art::scroll_arrow(data, root, &palette)?;
     let (window, window_sha) = chrome::write(data, root, &palette, &scroll_arrow)?;
-    let (trees, trees_sha) = trees::write(data, root, &scroll_arrow)?;
+    let (trees, trees_sha) = trees::write(data, rom.decodes(), root, &scroll_arrow)?;
     let (portraits, portraits_sha, portrait_bytes) = art::portraits(data, root, &palette)?;
 
     let mut census = census::Census::default();

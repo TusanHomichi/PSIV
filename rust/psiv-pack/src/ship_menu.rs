@@ -395,8 +395,8 @@ pub fn extract_ship_menu(
 
 /// The section.
 pub fn build(rom: &Rom, root: &Path) -> Result<Json, PackError> {
-    let decodes = Decodes::new(rom.bytes());
-    let (record, research, backgrounds) = extract_ship_menu(rom.bytes(), &decodes, rom.sha256())?;
+    let (record, research, backgrounds) =
+        extract_ship_menu(rom.bytes(), rom.decodes(), rom.sha256())?;
     for (covers, data) in backgrounds.iter().enumerate() {
         crate::write_file(root, &format!("{DIRECTORY}/background_{covers}.idx"), data)?;
     }

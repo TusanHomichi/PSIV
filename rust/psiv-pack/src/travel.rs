@@ -210,7 +210,7 @@ pub fn extract_travel(rom: &[u8], stamp: &str) -> Result<(TravelData, Json), Pac
 /// The section.
 pub fn build(rom: &Rom, root: &Path) -> Result<Json, PackError> {
     let (mut data, research) = extract_travel(rom.bytes(), rom.sha256())?;
-    data.world_maps = world_map::extract_and_write(rom.bytes(), root)?;
+    data.world_maps = world_map::extract_and_write(rom.bytes(), rom.decodes(), root)?;
     let value = serde_json::to_value(&data)
         .map_err(|error| PackError(format!("cannot serialize travel.json: {error}")))?;
     let mut file = Json::from(&value);

@@ -99,17 +99,24 @@ pub fn run(rom: &[u8], call: Call) -> Result<Decoded, DecodeError> {
 
 type Slot = Arc<OnceLock<Result<Arc<Decoded>, DecodeError>>>;
 
+/// The image a [`Decodes`] reads: borrowed, or shared with the
+/// [`crate::Rom`] that keeps the build's one table.
+enum Image<'rom> {
+    Borrowed(&'rom [u8]),
+    Shared(Arc<[u8]>),
+}
+
 /// One build's decodes: each call runs once, whichever section asks first,
 /// and every other asker (on any thread) waits for and shares its result.
 pub struct Decodes<'rom> {
-    rom: &'rom [u8],
+    rom: Image<'rom>,
     slots: Mutex<HashMap<Call, Slot>>,
 }
 
 impl<'rom> Decodes<'rom> {
     pub fn new(rom: &'rom [u8]) -> Self {
         Decodes {
-            rom,
+            rom: Image::Borrowed(rom),
             slots: Mutex::new(HashMap::new()),
         }
     }
@@ -119,8 +126,11 @@ impl<'rom> Decodes<'rom> {
             let mut slots = self.slots.lock().unwrap_or_else(|e| e.into_inner());
             Arc::clone(slots.entry(call).or_default())
         };
-        slot.get_or_init(|| run(self.rom, call).map(Arc::new))
-            .clone()
+        let rom = match &self.rom {
+            Image::Borrowed(rom) => rom,
+            Image::Shared(rom) => &rom[..],
+        };
+        slot.get_or_init(|| run(rom, call).map(Arc::new)).clone()
     }
 
     /// How many distinct calls have been asked for.
@@ -130,6 +140,16 @@ impl<'rom> Decodes<'rom> {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+}
+
+impl Decodes<'static> {
+    /// The table for a ROM image held elsewhere too.
+    pub(crate) fn shared(rom: Arc<[u8]>) -> Self {
+        Decodes {
+            rom: Image::Shared(rom),
+            slots: Mutex::new(HashMap::new()),
+        }
     }
 }
 

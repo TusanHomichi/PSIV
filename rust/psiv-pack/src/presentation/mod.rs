@@ -12,10 +12,9 @@ mod objects;
 use std::collections::HashMap;
 use std::path::Path;
 
-use crate::decode::{Decodes, enigma, nemesis};
+use crate::decode::{enigma, nemesis};
 use crate::json::Json;
-use crate::maps::extract_maps;
-use crate::sprites::objects::{facing_table_extents, scan_field_objects};
+use crate::sprites::objects::facing_table_extents;
 use crate::{PackError, Rom, gfx, png};
 
 const ROM_PANEL_TABLE: usize = 0x07B000;
@@ -475,16 +474,14 @@ pub fn build(rom: &Rom, root: &Path) -> Result<Json, PackError> {
         drawn.push(palettes);
     }
     let opening = opening(data, root)?;
-    let decodes = Decodes::new(data);
-    let maps = extract_maps(data, &decodes)?;
-    let routines = scan_field_objects(data)?;
-    let extents = facing_table_extents(&routines);
+    let routines = rom.field_object_routines()?;
+    let extents = facing_table_extents(routines);
     let inputs = objects::Inputs {
-        decodes: &decodes,
-        maps: &maps,
+        decodes: rom.decodes(),
+        maps: rom.maps()?,
         routines: routines
-            .into_iter()
-            .map(|routine| (routine.object_id(), routine))
+            .iter()
+            .map(|routine| (routine.object_id(), routine.clone()))
             .collect::<HashMap<_, _>>(),
         extents,
     };

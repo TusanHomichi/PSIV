@@ -511,9 +511,7 @@ pub fn emit(rom: &[u8], map_music_ids: &[u8], root: &Path) -> Result<crate::json
 
 /// The section: every field map's music id, then `sound/`.
 pub fn build(rom: &Rom, root: &Path) -> Result<crate::json::Json, PackError> {
-    let decodes = crate::decode::Decodes::new(rom.bytes());
-    let maps = crate::maps::extract_maps(rom.bytes(), &decodes)?;
-    let ids: Vec<u8> = maps.real().map(|record| record.music_id).collect();
+    let ids: Vec<u8> = rom.maps()?.real().map(|record| record.music_id).collect();
     emit(rom.bytes(), &ids, root)
 }
 

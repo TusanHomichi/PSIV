@@ -120,9 +120,10 @@ impl Indexed {
             )));
         }
         // The largest index is the one an out-of-range image is refused by.
-        if let Some(&index) = pixels.iter().max()
-            && usize::from(index) >= palette.len()
-        {
+        // A fold, unlike `max`, need not find which pixel holds it, so it
+        // runs vectorised.
+        let index = pixels.iter().fold(0, |largest, &pixel| largest.max(pixel));
+        if usize::from(index) >= palette.len() {
             return Err(PngError(format!(
                 "Pixel index {index} has no palette entry ({} colours)",
                 palette.len()

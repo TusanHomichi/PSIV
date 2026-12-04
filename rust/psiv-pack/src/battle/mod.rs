@@ -23,7 +23,6 @@ mod tests;
 
 use std::path::Path;
 
-use crate::decode::Decodes;
 use crate::json::Json;
 use crate::{PackError, Rom};
 
@@ -49,7 +48,7 @@ fn serialize<T: serde::Serialize>(value: &T, what: &str) -> Result<Json, PackErr
 /// `battle/enemy_animations.json`, and [`art`]'s part of `battle/art/`.
 pub fn build(rom: &Rom, root: &Path) -> Result<Json, PackError> {
     let data = rom.bytes();
-    let decodes = Decodes::new(data);
+    let decodes = rom.decodes();
     let display = names::display_names(data)?;
     let enemy_names = display.get("enemies").cloned().unwrap_or_default();
     let mut written = Written::new(root);
@@ -72,7 +71,7 @@ pub fn build(rom: &Rom, root: &Path) -> Result<Json, PackError> {
     written.write(
         "formations",
         "battle/formations.json",
-        formations::build(data, &decodes)?,
+        formations::build(data, decodes)?,
     )?;
     written.write("levels", "battle/levels.json", levels::build(data)?)?;
 

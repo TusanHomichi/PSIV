@@ -11,6 +11,7 @@ use std::sync::{Mutex, PoisonError};
 
 use sha2::{Digest, Sha256};
 
+use super::ExtractedMaps;
 use super::art_cycle::{TileDmaFrames, extract_tile_dma_frames, render_art_cycle_frames};
 use super::chunk_def_copy::resolve_chunk_def_copies;
 use super::draw::{PriorityCounts, priority_overlay, render_layout};
@@ -27,7 +28,6 @@ use super::patches::{
 };
 use super::records::MapRecord;
 use super::updates::{MapUpdates, conveyor_belt_chunks, extract_map_updates};
-use super::{ExtractedMaps, extract_maps};
 use crate::decode::{Call, Decodes};
 use crate::json::Json;
 use crate::png::{self, hex};
@@ -409,15 +409,14 @@ pub fn map_pictures(
 }
 
 /// Everything every map's pictures read.
-pub struct MapInputs {
-    pub maps: ExtractedMaps,
+pub struct MapInputs<'a> {
+    pub maps: &'a ExtractedMaps,
     pub effects: MapEffects,
     pub updates: MapUpdates,
 }
 
-/// Read the records and programs once.
-pub fn map_inputs(rom: &[u8], decodes: &Decodes) -> Result<MapInputs, PackError> {
-    let maps = extract_maps(rom, decodes)?;
+/// Read the programs once, for `maps`.
+pub fn map_inputs<'a>(rom: &[u8], maps: &'a ExtractedMaps) -> Result<MapInputs<'a>, PackError> {
     let effects = extract_map_effects(rom, maps.real())?;
     let updates = extract_map_updates(rom, maps.real())?;
     Ok(MapInputs {
@@ -432,10 +431,10 @@ pub fn map_inputs(rom: &[u8], decodes: &Decodes) -> Result<MapInputs, PackError>
 /// running ones end.
 pub fn build(rom: &Rom, root: &Path) -> Result<crate::json::Json, PackError> {
     let data = rom.bytes();
-    let decodes = Decodes::new(data);
-    let inputs = map_inputs(data, &decodes)?;
-    let field = field_sprites(data, &decodes, &inputs)?;
-    let written = write_sprites(data, &decodes, root, &field)?;
+    let decodes = rom.decodes();
+    let inputs = map_inputs(data, rom.maps()?)?;
+    let field = field_sprites(data, decodes, &inputs, rom.field_object_routines()?)?;
+    let written = write_sprites(data, decodes, root, &field)?;
     let records: Vec<(&MapRecord, &MapSprites)> = inputs.maps.real().zip(&field.maps).collect();
     let next = AtomicUsize::new(0);
     let stop = AtomicBool::new(false);
@@ -451,7 +450,7 @@ pub fn build(rom: &Rom, root: &Path) -> Result<crate::json::Json, PackError> {
                     else {
                         break;
                     };
-                    match write_map(data, &decodes, root, record, sprites, &inputs) {
+                    match write_map(data, decodes, root, record, sprites, &inputs) {
                         Ok(map) => shop_maps
                             .lock()
                             .unwrap_or_else(PoisonError::into_inner)
@@ -483,7 +482,7 @@ pub fn build(rom: &Rom, root: &Path) -> Result<crate::json::Json, PackError> {
         root,
         parts,
         manifest::Inputs {
-            maps: &inputs.maps,
+            maps: inputs.maps,
             field: &field,
             sprites: written,
             effects_census: &inputs.effects.census,

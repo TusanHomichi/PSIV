@@ -817,11 +817,11 @@ fn interaction() -> Json {
 /// Returns the document and its digest.
 pub fn write(
     rom: &[u8],
+    decodes: &Decodes,
     root: &std::path::Path,
     scroll_arrow: &Json,
 ) -> Result<(Json, String), PackError> {
-    let decodes = Decodes::new(rom);
-    let (trees, total, region) = trees(rom, &decodes)?;
+    let (trees, total, region) = trees(rom, decodes)?;
     let mut controls = Json::object();
     for (code, name, note) in CONTROLS {
         controls.insert(
@@ -842,8 +842,8 @@ pub fn write(
         .with("font", "dialogue/font.json")
         .with("chrome", "dialogue/window.json")
         .with("system_messages", system_messages(rom)?)
-        .with("world_interaction", selection(rom, &decodes)?)
-        .with("talk_options", talk_options(rom, &decodes)?)
+        .with("world_interaction", selection(rom, decodes)?)
+        .with("talk_options", talk_options(rom, decodes)?)
         .with("portraits", "dialogue/portraits.json")
         .with("trees", trees);
     let sha = crate::write_json(root, "dialogue/trees.json", &payload)?;

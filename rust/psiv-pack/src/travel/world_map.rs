@@ -175,10 +175,13 @@ fn render_planet(
 }
 
 /// Decodes and writes the Motavia and Dezolis world-map PNGs under `travel/`.
-pub fn extract_and_write(rom: &[u8], root: &Path) -> Result<Vec<WorldMapAsset>, PackError> {
+pub fn extract_and_write(
+    rom: &[u8],
+    decodes: &Decodes,
+    root: &Path,
+) -> Result<Vec<WorldMapAsset>, PackError> {
     check_guards(rom)?;
-    let decodes = Decodes::new(rom);
-    let trees: Vec<(usize, usize)> = dialogue_tree_specs(rom, &decodes)?
+    let trees: Vec<(usize, usize)> = dialogue_tree_specs(rom, decodes)?
         .iter()
         .map(|spec| (spec.start, spec.tree))
         .collect();
@@ -211,7 +214,7 @@ mod tests {
             return;
         };
         let root = scratch("world_map");
-        let assets = extract_and_write(rom.bytes(), &root).unwrap();
+        let assets = extract_and_write(rom.bytes(), rom.decodes(), &root).unwrap();
         assert_eq!(assets.len(), 2);
         assert_eq!(
             (

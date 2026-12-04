@@ -6,11 +6,15 @@
 //! wrong and unreadable ROMs without changing the output.
 
 use std::path::Path;
+use std::sync::{Arc, OnceLock};
 
 use sha2::{Digest as _, Sha256};
 
 use crate::PackError;
+use crate::decode::Decodes;
+use crate::maps::{ExtractedMaps, extract_maps};
 use crate::png::hex;
+use crate::sprites::objects::{FieldObjectRoutine, scan_field_objects};
 
 /// SHA-256 of the US retail image, as `psiv_tools/core.py` states it.
 pub const EXPECTED_SHA256: &str =
@@ -65,10 +69,14 @@ pub fn pinned<'a>(
     Ok(bytes)
 }
 
-/// The verified ROM image.
+/// The verified ROM image, and what several sections read from it, worked
+/// out once for the build by whichever section asks first.
 pub struct Rom {
-    bytes: Vec<u8>,
+    bytes: Arc<[u8]>,
     sha256: String,
+    decodes: OnceLock<Decodes<'static>>,
+    maps: OnceLock<Result<ExtractedMaps, PackError>>,
+    routines: OnceLock<Result<Vec<FieldObjectRoutine>, PackError>>,
 }
 
 impl Rom {
@@ -85,7 +93,17 @@ impl Rom {
         if sha256 != EXPECTED_SHA256 {
             return Err(PackError(wrong_rom(path, &sha256)));
         }
-        Ok(Rom { bytes, sha256 })
+        Ok(Rom::new(bytes, sha256))
+    }
+
+    fn new(bytes: Vec<u8>, sha256: String) -> Self {
+        Rom {
+            bytes: bytes.into(),
+            sha256,
+            decodes: OnceLock::new(),
+            maps: OnceLock::new(),
+            routines: OnceLock::new(),
+        }
     }
 
     pub fn bytes(&self) -> &[u8] {
@@ -97,11 +115,35 @@ impl Rom {
         &self.sha256
     }
 
+    /// The build's one decode table, so a stream several sections read is
+    /// decoded once.
+    pub fn decodes(&self) -> &Decodes<'_> {
+        self.decodes
+            .get_or_init(|| Decodes::shared(Arc::clone(&self.bytes)))
+    }
+
+    /// Every `FieldMapPtrs` record, walked once.
+    pub fn maps(&self) -> Result<&ExtractedMaps, PackError> {
+        self.maps
+            .get_or_init(|| extract_maps(&self.bytes, self.decodes()))
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    /// The field object routines, scanned once.
+    pub fn field_object_routines(&self) -> Result<&[FieldObjectRoutine], PackError> {
+        self.routines
+            .get_or_init(|| scan_field_objects(&self.bytes))
+            .as_ref()
+            .map(Vec::as_slice)
+            .map_err(Clone::clone)
+    }
+
     /// Unchecked bytes, for tests of the machinery around the sections.
     #[cfg(test)]
     pub(crate) fn for_tests(bytes: Vec<u8>) -> Self {
         let sha256 = hex(&Sha256::digest(&bytes));
-        Rom { bytes, sha256 }
+        Rom::new(bytes, sha256)
     }
 }
 
