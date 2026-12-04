@@ -94,10 +94,11 @@ impl CampView {
 
     /// The sound this frame's step or pick writes on the page as it stands.
     /// Cancel and Start write none: the port takes either before a step or a
-    /// pick. A chest's pages and the teleport's closing windows are
-    /// [`PageCursor::Silent`].
+    /// pick. An empty list/party page writes none (`ability_frame` and the
+    /// list pages return early without moving or picking). A chest's pages and
+    /// the teleport's closing windows are [`PageCursor::Silent`].
     fn cursor_sound(&self, input: MenuInput) -> Option<u8> {
-        if input.cancel || input.start {
+        if input.cancel || input.start || self.cursor_rows_empty() {
             return None;
         }
         let (step, pick) = match self.page.cursor() {
@@ -112,6 +113,21 @@ impl CampView {
             Some(SFX_SELECTION)
         } else {
             None
+        }
+    }
+
+    fn cursor_rows_empty(&self) -> bool {
+        match self.page {
+            CampPage::AbilityList => self.ability_options.is_empty(),
+            CampPage::ItemList => self.snapshot.inventory.is_empty(),
+            CampPage::EquipItems => self.equipment_options.is_empty(),
+            CampPage::ItemTarget
+            | CampPage::AbilityCharacters
+            | CampPage::AbilityTarget
+            | CampPage::EquipCharacters
+            | CampPage::EquipStats
+            | CampPage::Status => self.snapshot.party.is_empty(),
+            _ => false,
         }
     }
 
