@@ -70,15 +70,18 @@ pub(super) fn decode_palette_copy(
     }))
 }
 
-/// What `copy` installs: its CRAM line, the line's colours as the ROM holds
-/// them, and `map_palette` after it. A source that runs past the image, a
-/// line outside the map palette or a palette too short to hold it is
-/// refused, never applied as a shorter line.
+/// What a palette copy installs: its CRAM line, the line's colours as the
+/// ROM holds them, and the map palette after it.
+pub(super) type CopiedLine = (usize, Vec<gfx::Color>, Vec<[u8; 3]>);
+
+/// What `copy` installs. A source that runs past the image, a line outside
+/// the map palette or a palette too short to hold it is refused, never
+/// applied as a shorter line.
 pub(super) fn copied_line(
     rom: &[u8],
     copy: &PaletteCopy,
     map_palette: &[[u8; 3]],
-) -> Result<(usize, Vec<gfx::Color>, Vec<[u8; 3]>), PackError> {
+) -> Result<CopiedLine, PackError> {
     let raw = copy
         .source
         .checked_add(CRAM_LINE_BYTES)

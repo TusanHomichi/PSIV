@@ -418,22 +418,27 @@ fn emit_party(
     Ok(entries)
 }
 
-/// The vehicle sheets written under `suffix`, and their PNGs. Under
-/// `recolour`, each is the sheet whose PNG is at the same place in the list,
-/// drawn with another CRAM line 3.
+/// Vehicle sheets drawn with another CRAM line 3: `palette`, over the base
+/// sheets' PNGs, `bases`, in the same order.
+struct Recolour<'a> {
+    palette: &'a [[u8; 3]],
+    bases: &'a [Vec<u8>],
+}
+
+/// The vehicle sheets written under `suffix`, and their PNGs.
 fn emit_vehicles(
     root: &Path,
     vehicles: &[VehicleSprite],
     suffix: &str,
-    recolour: Option<(&[[u8; 3]], &[Vec<u8>])>,
+    recolour: Option<Recolour>,
 ) -> Result<(Vec<SheetRecord>, Vec<Vec<u8>>), PackError> {
     let mut entries = Vec::with_capacity(vehicles.len());
     let mut images = Vec::with_capacity(vehicles.len());
     for (number, sprite) in vehicles.iter().enumerate() {
         let recoloured;
-        let (sheet, (image, image_sha256)) = match recolour {
+        let (sheet, (image, image_sha256)) = match &recolour {
             None => (&sprite.sheet, sheet_png(&sprite.sheet)?),
-            Some((palette, bases)) => {
+            Some(Recolour { palette, bases }) => {
                 let base = bases.get(number).ok_or_else(|| {
                     PackError(format!(
                         "vehicle sheet {number} has no base PNG to recolour"
@@ -496,7 +501,10 @@ fn vehicle_file(
                 root,
                 &base,
                 &format!("_pal{number:02}"),
-                Some((&line, &images)),
+                Some(Recolour {
+                    palette: &line,
+                    bases: &images,
+                }),
             )?;
             let ids = sheets.iter().map(|e| e.id.clone()).collect();
             (sheets, ids)
