@@ -36,6 +36,7 @@ use psiv_core::{Cell, Direction, RetailSave, StepFrames};
 use psiv_data::{BattleFiles, GameData};
 
 use crate::Runtime;
+use crate::geometry::direction_from_facing_byte;
 use crate::save::SaveStore;
 
 use super::Session;
@@ -361,11 +362,6 @@ fn game_start_placement(data: &GameData) -> (u16, Cell, Direction) {
         return FALLBACK_SPAWN;
     };
     let cell = Cell::new(start.x_cell as u16, start.y_cell as u16);
-    let facing = match start.facing.id {
-        0x4 => Direction::Up,
-        0x8 => Direction::Right,
-        0xC => Direction::Left,
-        _ => Direction::Down,
-    };
+    let facing = direction_from_facing_byte(u16::from(start.facing.id)).unwrap_or(Direction::Down);
     (start.map.id, cell, facing)
 }

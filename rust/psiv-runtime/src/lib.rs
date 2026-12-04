@@ -310,8 +310,7 @@ struct BattleSet {
     data: std::sync::Arc<psiv_core::battle::BattleData>,
     table: EncounterTable,
     clock: EncounterClock,
-    /// Display names by character id, for battle timelines.
-    names: std::collections::BTreeMap<u8, String>,
+    /// The camp's records, character display names included.
     camp: camp::CampCatalog,
     loot: std::collections::BTreeMap<u8, loot::LootItem>,
     /// Event battle index -> boss formation. Boss records have no normal id.

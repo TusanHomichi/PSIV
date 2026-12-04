@@ -111,6 +111,7 @@
 mod activity;
 mod battle;
 mod camp;
+mod cursor;
 mod debug;
 #[cfg(test)]
 mod debug_tests;

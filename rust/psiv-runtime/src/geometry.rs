@@ -1,10 +1,22 @@
 //! Map and camera geometry shared by the runtime shell and save seam.
 
 use psiv_core::{
-    BespokeActor, Camera, CameraBounds, CameraEdges, CameraGates, Driver, FieldMap, FieldState,
-    Npc, ONE_PIXEL, PixelPos, Topology, Wanderer,
+    BespokeActor, Camera, CameraBounds, CameraEdges, CameraGates, Direction, Driver, FieldMap,
+    FieldState, Npc, ONE_PIXEL, PixelPos, Topology, Wanderer,
 };
 use psiv_data::MapRecord;
+
+/// The direction a retail facing byte names: `0`, `4`, `8` and `$C` face
+/// down, up, right and left; any other byte names none.
+pub(crate) const fn direction_from_facing_byte(byte: u16) -> Option<Direction> {
+    match byte {
+        0x0 => Some(Direction::Down),
+        0x4 => Some(Direction::Up),
+        0x8 => Some(Direction::Right),
+        0xC => Some(Direction::Left),
+        _ => None,
+    }
+}
 
 /// The camera bounds a map imposes: its pixel extent, and whether the edges
 /// clamp or wrap.

@@ -3,7 +3,7 @@
 use crate::item_action::ItemUseOutcome;
 use crate::{CampAbilityKind, CampUseResult, Runtime};
 
-use super::{CampPage, CampView, MenuInput, ROOT_OPTIONS, SYSTEM_OPTIONS, wrap};
+use super::{CampPage, CampView, MenuInput, ROOT_OPTIONS, SYSTEM_OPTIONS, wrap_index};
 
 impl CampView {
     /// Handles one frame of camp input and the runtime commands it fires.
@@ -68,9 +68,10 @@ impl CampView {
             CampPage::TravelTowns => self.travel_towns_frame(runtime, input),
             CampPage::Root => {
                 if up {
-                    self.root_selection = wrap(self.root_selection, ROOT_OPTIONS.len(), false);
+                    self.root_selection =
+                        wrap_index(self.root_selection, ROOT_OPTIONS.len(), false);
                 } else if down {
-                    self.root_selection = wrap(self.root_selection, ROOT_OPTIONS.len(), true);
+                    self.root_selection = wrap_index(self.root_selection, ROOT_OPTIONS.len(), true);
                 } else if accept {
                     self.confirm_root(runtime);
                 }
@@ -85,10 +86,10 @@ impl CampView {
                     self.page = CampPage::ItemEmpty;
                 } else if up {
                     self.item_selection =
-                        wrap(self.item_selection, self.snapshot.inventory.len(), false);
+                        wrap_index(self.item_selection, self.snapshot.inventory.len(), false);
                 } else if down {
                     self.item_selection =
-                        wrap(self.item_selection, self.snapshot.inventory.len(), true);
+                        wrap_index(self.item_selection, self.snapshot.inventory.len(), true);
                 } else if accept {
                     self.confirm_item(runtime);
                 }
@@ -99,10 +100,10 @@ impl CampView {
                     self.message = "NO PARTY MEMBER".to_owned();
                 } else if up {
                     self.target_selection =
-                        wrap(self.target_selection, self.snapshot.party.len(), false);
+                        wrap_index(self.target_selection, self.snapshot.party.len(), false);
                 } else if down {
                     self.target_selection =
-                        wrap(self.target_selection, self.snapshot.party.len(), true);
+                        wrap_index(self.target_selection, self.snapshot.party.len(), true);
                 } else if accept {
                     self.use_selected_item(runtime);
                 }
@@ -123,9 +124,9 @@ impl CampView {
             | CampPage::EquipHands => self.equipment_frame(runtime, up, down, accept),
             CampPage::State => {
                 if up {
-                    self.state_selection = wrap(self.state_selection, 3, false);
+                    self.state_selection = wrap_index(self.state_selection, 3, false);
                 } else if down {
-                    self.state_selection = wrap(self.state_selection, 3, true);
+                    self.state_selection = wrap_index(self.state_selection, 3, true);
                 } else if accept {
                     if self.state_selection == 0 {
                         self.status_selection = 0;
@@ -143,9 +144,10 @@ impl CampView {
             CampPage::SystemRoot => {
                 if up {
                     self.system_selection =
-                        wrap(self.system_selection, SYSTEM_OPTIONS.len(), false);
+                        wrap_index(self.system_selection, SYSTEM_OPTIONS.len(), false);
                 } else if down {
-                    self.system_selection = wrap(self.system_selection, SYSTEM_OPTIONS.len(), true);
+                    self.system_selection =
+                        wrap_index(self.system_selection, SYSTEM_OPTIONS.len(), true);
                 } else if accept {
                     match self.system_selection {
                         0 => {
@@ -202,10 +204,10 @@ impl CampView {
                     self.page = CampPage::State;
                 } else if up {
                     self.status_selection =
-                        wrap(self.status_selection, self.snapshot.party.len(), false);
+                        wrap_index(self.status_selection, self.snapshot.party.len(), false);
                 } else if down {
                     self.status_selection =
-                        wrap(self.status_selection, self.snapshot.party.len(), true);
+                        wrap_index(self.status_selection, self.snapshot.party.len(), true);
                 }
             }
             CampPage::MacroNotice
@@ -223,9 +225,9 @@ impl CampView {
             }
             CampPage::SaveSlots => {
                 if up {
-                    self.save_selection = wrap(self.save_selection, 3, false);
+                    self.save_selection = wrap_index(self.save_selection, 3, false);
                 } else if down {
-                    self.save_selection = wrap(self.save_selection, 3, true);
+                    self.save_selection = wrap_index(self.save_selection, 3, true);
                 } else if accept {
                     // The write is the session's: it owns the save directory.
                     // The result line arrives with `finish_save`.

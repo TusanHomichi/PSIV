@@ -25,6 +25,7 @@ use psiv_core::{Input, JobBoardStep, JobRow, job_row};
 use crate::Runtime;
 use crate::pad::{Button, Pad};
 
+use super::cursor::RedCursorBlink;
 use super::{Frame, FrameMode, Session};
 
 /// `SFXID_MovingCursor`.
@@ -34,10 +35,6 @@ const SFX_SELECTION: u8 = 0xF3;
 /// `move.w #$3B, d0` / `DoMapUpdate_JoypadLoop`, a `dbf` loop.
 const HOLD_FRAMES: u16 = 60;
 const JOBS: u8 = 8;
-/// `FieldObj_RedCursor`'s timers, as the destination menu reads them.
-const CURSOR_START_TIMER: i16 = 0x19;
-const CURSOR_FLIP_TIMER: i16 = 0x0F;
-const CURSOR_INVISIBLE_EXTRA: i16 = 0x0A;
 /// `Window_Draw`'s first pass uploads two columns, each later one four.
 const FIRST_COLUMNS: u8 = 2;
 const STEP_COLUMNS: u8 = 4;
@@ -71,7 +68,7 @@ enum Phase {
 pub(crate) struct JobBoardMode {
     view: JobBoardView,
     phase: Phase,
-    cursor_timer: i16,
+    cursor_blink: RedCursorBlink,
     cursor_visible: bool,
     width: u8,
     /// A Hold began on this frame, whose tick the text window had suspended.
@@ -93,7 +90,7 @@ impl JobBoardMode {
                 stamped: None,
             },
             phase: Phase::Idle,
-            cursor_timer: CURSOR_START_TIMER,
+            cursor_blink: RedCursorBlink::started(),
             cursor_visible: false,
             width,
             hold_entered: false,
@@ -101,20 +98,12 @@ impl JobBoardMode {
     }
 
     fn start_cursor(&mut self) {
-        self.cursor_timer = CURSOR_START_TIMER;
-        self.cursor_visible = true;
+        self.cursor_blink.restart(&mut self.cursor_visible);
     }
 
     /// `RedCursor_Main`, as `Win_UpdateCursorUpDown` runs it first.
     fn update_cursor(&mut self) {
-        self.cursor_timer -= 1;
-        if self.cursor_timer < 0 {
-            self.cursor_timer = CURSOR_FLIP_TIMER;
-            self.cursor_visible = !self.cursor_visible;
-            if !self.cursor_visible {
-                self.cursor_timer += CURSOR_INVISIBLE_EXTRA;
-            }
-        }
+        self.cursor_blink.tick(&mut self.cursor_visible);
     }
 
     /// Up then Down, each testing its own edge. A move shows the cursor.
@@ -135,11 +124,11 @@ impl JobBoardMode {
 
     /// One frame; the answer for the scene once this phase is over.
     fn frame(&mut self, pressed: Pad) -> (Option<JobAnswer>, Option<u8>) {
-        let any = |buttons: &[Button]| buttons.iter().any(|&button| pressed.held(button));
         match self.phase {
             Phase::Idle => (None, None),
             Phase::Hold(left) => {
-                let pressed = any(&[Button::Cancel, Button::Speak, Button::Camp, Button::Start]);
+                let pressed =
+                    pressed.any_held(&[Button::Cancel, Button::Speak, Button::Camp, Button::Start]);
                 if pressed || left <= 1 {
                     (Some(JobAnswer::Done), None)
                 } else {
@@ -161,7 +150,7 @@ impl JobBoardMode {
                 }
             }
             Phase::Choose => {
-                if any(&[Button::Cancel, Button::Speak, Button::Camp]) {
+                if pressed.any_held(&[Button::Cancel, Button::Speak, Button::Camp]) {
                     self.view.stamped = Some(self.view.cursor);
                     self.cursor_visible = false;
                     // `btst #ButtonCancel` decides; Cancel plays no selection.
@@ -178,7 +167,7 @@ impl JobBoardMode {
                 (None, self.move_cursor(pressed))
             }
             Phase::Linger => {
-                if any(&[Button::Cancel, Button::Speak, Button::Camp]) {
+                if pressed.any_held(&[Button::Cancel, Button::Speak, Button::Camp]) {
                     return (Some(JobAnswer::Done), None);
                 }
                 let sound = self.move_cursor(pressed);

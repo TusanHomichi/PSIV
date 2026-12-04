@@ -6,6 +6,7 @@ use psiv_core::{MACRO_COUNT, MacroCommand, MacroRecord};
 
 use crate::Runtime;
 use crate::pad::{Button, Pad};
+use crate::session::cursor::wrap_index;
 
 use super::super::view::{MacroEntryView, MacroSlotState, MacroSlotView, MenuView};
 use super::accept_pressed;
@@ -58,10 +59,10 @@ impl MacroWindow {
         pad: Pad,
     ) -> Option<RoundOrders> {
         if pad.is_pressed(previous, Button::Up) {
-            self.cursor = (self.cursor + MACRO_COUNT - 1) % MACRO_COUNT;
+            self.cursor = wrap_index(self.cursor, MACRO_COUNT, false);
         }
         if pad.is_pressed(previous, Button::Down) {
-            self.cursor = (self.cursor + 1) % MACRO_COUNT;
+            self.cursor = wrap_index(self.cursor, MACRO_COUNT, true);
         }
         if !accept_pressed(previous, pad) {
             return None;

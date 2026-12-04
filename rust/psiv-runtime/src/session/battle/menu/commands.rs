@@ -11,6 +11,7 @@ use psiv_core::battle::{
 
 use crate::Runtime;
 use crate::pad::{Button, Pad};
+use crate::session::cursor::wrap_index;
 
 use super::super::view::{
     CommandMenuView, GrowingWindow, ListEntry, ListView, MenuPage, MenuRow, PartyStatus,
@@ -866,9 +867,9 @@ impl CommandsMenu {
         let base = self.cursor / PAGE_ROWS * PAGE_ROWS;
         let mut row = self.cursor % PAGE_ROWS;
         if pad.is_pressed(previous, Button::Up) {
-            row = (row + PAGE_ROWS - 1) % PAGE_ROWS;
+            row = wrap_index(row, PAGE_ROWS, false);
         } else if pad.is_pressed(previous, Button::Down) {
-            row = (row + 1) % PAGE_ROWS;
+            row = wrap_index(row, PAGE_ROWS, true);
         }
         self.cursor = base + row;
         let entries = self.row_count();

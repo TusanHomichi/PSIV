@@ -59,7 +59,7 @@ impl ChoiceState {
 
     /// The cursor movement this frame's presses ask for.
     pub(crate) fn move_cursor(&mut self, pressed: Pad) {
-        if pressed.held(Button::Up) || pressed.held(Button::Down) {
+        if pressed.any_held(&[Button::Up, Button::Down]) {
             self.cursor = if self.is_yes() { Self::NO } else { Self::YES };
         }
     }

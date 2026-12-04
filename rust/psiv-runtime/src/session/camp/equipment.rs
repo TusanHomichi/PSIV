@@ -4,7 +4,7 @@ use psiv_core::battle::EquipSlot;
 
 use crate::{CampEquipResult, Runtime};
 
-use super::{CampPage, CampView, wrap};
+use super::{CampPage, CampView, wrap_index};
 
 impl CampView {
     pub(super) fn equipment_frame(
@@ -20,13 +20,13 @@ impl CampView {
                     self.page = CampPage::EquipResult;
                     self.message = "NO PARTY MEMBER".to_owned();
                 } else if up {
-                    self.equipment_character_selection = wrap(
+                    self.equipment_character_selection = wrap_index(
                         self.equipment_character_selection,
                         self.snapshot.party.len(),
                         false,
                     );
                 } else if down {
-                    self.equipment_character_selection = wrap(
+                    self.equipment_character_selection = wrap_index(
                         self.equipment_character_selection,
                         self.snapshot.party.len(),
                         true,
@@ -42,9 +42,11 @@ impl CampView {
                     self.page = CampPage::EquipResult;
                     self.message = "NO PARTY MEMBER".to_owned();
                 } else if up {
-                    self.equipment_slot_selection = wrap(self.equipment_slot_selection, 4, false);
+                    self.equipment_slot_selection =
+                        wrap_index(self.equipment_slot_selection, 4, false);
                 } else if down {
-                    self.equipment_slot_selection = wrap(self.equipment_slot_selection, 4, true);
+                    self.equipment_slot_selection =
+                        wrap_index(self.equipment_slot_selection, 4, true);
                 } else if accept {
                     self.confirm_equipment_slot(runtime);
                 }
@@ -54,13 +56,13 @@ impl CampView {
                     self.page = CampPage::EquipResult;
                     self.message = "NO EQUIPMENT".to_owned();
                 } else if up {
-                    self.equipment_item_selection = wrap(
+                    self.equipment_item_selection = wrap_index(
                         self.equipment_item_selection,
                         self.equipment_options.len(),
                         false,
                     );
                 } else if down {
-                    self.equipment_item_selection = wrap(
+                    self.equipment_item_selection = wrap_index(
                         self.equipment_item_selection,
                         self.equipment_options.len(),
                         true,

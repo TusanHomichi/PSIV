@@ -90,9 +90,9 @@ impl Runtime {
         chunks: &[(u32, u32, u16)],
     ) -> Result<(), crate::BridgeError> {
         let reject = |message: String| crate::BridgeError::Rejected(message);
-        // The pack field alone, so the controllers stay borrowable below.
-        let record = self
-            .data
+        // A shared handle on the pack, so the runtime stays borrowable below.
+        let data = std::sync::Arc::clone(&self.data);
+        let record = data
             .map(psiv_data::MapId(self.map.id().0))
             .ok_or(crate::BridgeError::NotPacked(self.map.id().0))?;
         let atlas = record
@@ -159,19 +159,7 @@ impl Runtime {
             effects.chunk_patches.push((x, y, id));
             effects.patch_blits.push((x, y, tile.index));
         }
-        let mut map =
-            crate::bridge::field_map_retaining_objects(record, Some(&effects), self.map.npcs())?;
-        crate::bridge::attach_chests(&mut map, record, &self.game, self.map.npcs(), &effects)?;
-        crate::bridge::reconcile_controllers(
-            self.map.npcs(),
-            &map,
-            record,
-            &mut self.wander,
-            &mut self.bespoke,
-        );
-        self.map = map;
-        self.effects = effects;
-        Ok(())
+        self.rebuild_map_retaining_objects(record, effects)
     }
 
     /// `SceneOp::CopyChunkDefinition`: apply one 16-word `Chunk_Table` copy
@@ -206,8 +194,8 @@ impl Runtime {
         };
         let source_chunk = chunk_of(source_addr, "source")?;
         let dest_chunk = chunk_of(dest_addr, "destination")?;
-        let record = self
-            .data
+        let data = std::sync::Arc::clone(&self.data);
+        let record = data
             .map(psiv_data::MapId(self.map.id().0))
             .ok_or(crate::BridgeError::NotPacked(self.map.id().0))?;
         let copy = record
@@ -222,19 +210,7 @@ impl Runtime {
             })?;
         let mut effects = self.effects.clone();
         crate::effects::apply_chunk_def_copy(&mut effects, copy);
-        let mut map =
-            crate::bridge::field_map_retaining_objects(record, Some(&effects), self.map.npcs())?;
-        crate::bridge::attach_chests(&mut map, record, &self.game, self.map.npcs(), &effects)?;
-        crate::bridge::reconcile_controllers(
-            self.map.npcs(),
-            &map,
-            record,
-            &mut self.wander,
-            &mut self.bespoke,
-        );
-        self.map = map;
-        self.effects = effects;
-        Ok(())
+        self.rebuild_map_retaining_objects(record, effects)
     }
 
     /// `SceneOp::ReplaceMapLayout`: install the pack's layout variant decoded
@@ -248,9 +224,9 @@ impl Runtime {
         bg: u32,
     ) -> Result<(), crate::BridgeError> {
         let reject = |message: String| crate::BridgeError::Rejected(message);
-        // The pack field alone, so the controllers stay borrowable below.
-        let record = self
-            .data
+        // A shared handle on the pack, so the runtime stays borrowable below.
+        let data = std::sync::Arc::clone(&self.data);
+        let record = data
             .map(psiv_data::MapId(self.map.id().0))
             .ok_or(crate::BridgeError::NotPacked(self.map.id().0))?;
         let mut variant = None;
@@ -275,19 +251,7 @@ impl Runtime {
         effects.cell_patches.clear();
         effects.chunk_patches.clear();
         effects.patch_blits.clear();
-        let mut map =
-            crate::bridge::field_map_retaining_objects(record, Some(&effects), self.map.npcs())?;
-        crate::bridge::attach_chests(&mut map, record, &self.game, self.map.npcs(), &effects)?;
-        crate::bridge::reconcile_controllers(
-            self.map.npcs(),
-            &map,
-            record,
-            &mut self.wander,
-            &mut self.bespoke,
-        );
-        self.map = map;
-        self.effects = effects;
-        Ok(())
+        self.rebuild_map_retaining_objects(record, effects)
     }
 
     /// `loc_6DBAC` is an explicit live layout write, independent of the
@@ -297,9 +261,9 @@ impl Runtime {
         &mut self,
         chunks: &[(u32, u32, u16)],
     ) -> Result<(), crate::BridgeError> {
-        // The pack field alone, so the controllers stay borrowable below.
-        let record = self
-            .data
+        // A shared handle on the pack, so the runtime stays borrowable below.
+        let data = std::sync::Arc::clone(&self.data);
+        let record = data
             .map(psiv_data::MapId(self.map.id().0))
             .ok_or(crate::BridgeError::NotPacked(self.map.id().0))?;
         let base = record.vehicle_battle.as_ref().ok_or_else(|| {
@@ -324,18 +288,6 @@ impl Runtime {
             .retain(|&(x, y, _)| !contains(x / 2, y / 2));
         effects.chunk_patches.retain(|&(x, y, _)| !contains(x, y));
         effects.patch_blits.retain(|&(x, y, _)| !contains(x, y));
-        let mut map =
-            crate::bridge::field_map_retaining_objects(record, Some(&effects), self.map.npcs())?;
-        crate::bridge::attach_chests(&mut map, record, &self.game, self.map.npcs(), &effects)?;
-        crate::bridge::reconcile_controllers(
-            self.map.npcs(),
-            &map,
-            record,
-            &mut self.wander,
-            &mut self.bespoke,
-        );
-        self.map = map;
-        self.effects = effects;
-        Ok(())
+        self.rebuild_map_retaining_objects(record, effects)
     }
 }

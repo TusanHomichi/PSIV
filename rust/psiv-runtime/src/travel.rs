@@ -3,6 +3,7 @@
 use psiv_core::{Cell, CharId, Direction, Flag, MapId, WarpTrigger};
 use psiv_data::TownDestination;
 
+use crate::geometry::direction_from_facing_byte;
 use crate::{BridgeError, CampAbilityKind, Runtime, RuntimeEvent};
 
 /// Retail technique IDs, distinct from SHIFT/SANER at 30/31.
@@ -291,13 +292,8 @@ impl Runtime {
                     .find(|exit| exit.index != 0 && exit.index == self.dungeon_exit_index)
             })
             .ok_or(CANNOT_TELEPORT_HERE)?;
-        let facing = match exit.facing {
-            0 => Direction::Down,
-            4 => Direction::Up,
-            8 => Direction::Right,
-            12 => Direction::Left,
-            _ => unreachable!("validated travel facing"),
-        };
+        let facing =
+            direction_from_facing_byte(u16::from(exit.facing)).expect("validated travel facing");
         Ok(PendingTravel {
             map: exit.map,
             previous_map: self.map.id().0,

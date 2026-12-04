@@ -397,7 +397,7 @@ impl DialogueRunner {
                 self.answer_choice(yes, game);
             }
         } else if pressed.held(Button::Speak)
-            || (notice_up && (pressed.held(Button::Cancel) || pressed.held(Button::Camp)))
+            || (notice_up && pressed.any_held(&[Button::Cancel, Button::Camp]))
         {
             // A field-status notice also takes Cancel and Camp
             // (`ButtonCancel|ButtonSpeak|ButtonCamp`, `ps4.asm:117104-117105`).
@@ -735,9 +735,6 @@ impl DialogueRunner {
                 // $F7 destroys the window; the next page opens a new one, so
                 // the animation runs again.
                 self.open_cells = 0;
-                self.revealed = 0;
-                self.reveal_tick = 0;
-                self.step_due = false;
             }
             return;
         }

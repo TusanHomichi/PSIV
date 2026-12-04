@@ -231,8 +231,8 @@ impl Runtime {
         target: MapId,
         enable_display: bool,
     ) -> Result<(), BridgeError> {
-        let record = self
-            .data
+        let data = std::sync::Arc::clone(&self.data);
+        let record = data
             .map(psiv_data::MapId(target.0))
             .ok_or(BridgeError::NotPacked(target.0))?;
         let mut effects = effects::evaluate(record, &mut self.game);
@@ -245,6 +245,18 @@ impl Runtime {
         if enable_display {
             effects.cram.enable_display();
         }
+        self.rebuild_map_retaining_objects(record, effects)
+    }
+
+    /// Builds `record`'s map under `effects` over the live objects, keeps
+    /// their chests and walkers, and installs both: the one tail every
+    /// object-retaining rebuild (a re-walk, a scene's chunk, layout or chunk
+    /// definition write) shares.
+    pub(crate) fn rebuild_map_retaining_objects(
+        &mut self,
+        record: &psiv_data::MapRecord,
+        effects: crate::EffectOutcome,
+    ) -> Result<(), BridgeError> {
         let mut map = bridge::field_map_retaining_objects(record, Some(&effects), self.map.npcs())?;
         bridge::attach_chests(&mut map, record, &self.game, self.map.npcs(), &effects)?;
         bridge::reconcile_controllers(

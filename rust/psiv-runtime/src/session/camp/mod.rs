@@ -267,7 +267,7 @@ impl MenuInput {
             down: pressed.held(Button::Down),
             left: pressed.held(Button::Left),
             right: pressed.held(Button::Right),
-            accept: pressed.held(Button::Speak) || pressed.held(Button::Camp),
+            accept: pressed.any_held(&[Button::Speak, Button::Camp]),
             cancel: pressed.held(Button::Cancel),
             start: pressed.held(Button::Start),
             left_held: held.held(Button::Left),
@@ -486,7 +486,7 @@ impl CampView {
     }
 }
 
-pub(crate) use crate::session::shop::wrap;
+pub(crate) use crate::session::cursor::wrap_index;
 
 impl Session {
     /// One frame of the camp menu or a chest window; `None` when neither is up

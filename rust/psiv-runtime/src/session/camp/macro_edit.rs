@@ -8,7 +8,7 @@ use crate::Runtime;
 use crate::session::battle::MacroSlotView;
 use crate::session::battle::menu::macros::{MacroSlots, build_macro_slots, macro_is_empty};
 
-use super::{CampPage, CampView, wrap};
+use super::{CampPage, CampView, wrap_index};
 
 /// The five action labels offered when building a macro entry.
 pub const MACRO_ACTIONS: [&str; 5] = ["ATTACK", "TECH", "SKILL", "ITEM", "DEFENSE"];
@@ -85,9 +85,9 @@ impl CampView {
             }
             CampPage::MacroList => {
                 if up {
-                    self.macro_draft.slot = wrap(self.macro_draft.slot, MACRO_COUNT, false);
+                    self.macro_draft.slot = wrap_index(self.macro_draft.slot, MACRO_COUNT, false);
                 } else if down {
-                    self.macro_draft.slot = wrap(self.macro_draft.slot, MACRO_COUNT, true);
+                    self.macro_draft.slot = wrap_index(self.macro_draft.slot, MACRO_COUNT, true);
                 } else if accept {
                     let record = runtime.game().macros()[self.macro_draft.slot];
                     if !macro_is_empty(&record) {
@@ -117,10 +117,10 @@ impl CampView {
                     self.commit_macro_draft(runtime);
                 } else if up {
                     self.macro_draft.member_cursor =
-                        wrap(self.macro_draft.member_cursor, len, false);
+                        wrap_index(self.macro_draft.member_cursor, len, false);
                 } else if down {
                     self.macro_draft.member_cursor =
-                        wrap(self.macro_draft.member_cursor, len, true);
+                        wrap_index(self.macro_draft.member_cursor, len, true);
                 } else if accept {
                     let (char_id, _) =
                         self.macro_draft.remaining_members[self.macro_draft.member_cursor];
@@ -132,10 +132,10 @@ impl CampView {
             CampPage::MacroPickAction => {
                 if up {
                     self.macro_draft.action_cursor =
-                        wrap(self.macro_draft.action_cursor, MACRO_ACTIONS.len(), false);
+                        wrap_index(self.macro_draft.action_cursor, MACRO_ACTIONS.len(), false);
                 } else if down {
                     self.macro_draft.action_cursor =
-                        wrap(self.macro_draft.action_cursor, MACRO_ACTIONS.len(), true);
+                        wrap_index(self.macro_draft.action_cursor, MACRO_ACTIONS.len(), true);
                 } else if accept {
                     let Some(char_id) = self.macro_draft.selected_character else {
                         self.page = CampPage::MacroPickMember;
@@ -164,10 +164,10 @@ impl CampView {
                     self.page = CampPage::MacroPickAction;
                 } else if up {
                     self.macro_draft.ability_cursor =
-                        wrap(self.macro_draft.ability_cursor, len, false);
+                        wrap_index(self.macro_draft.ability_cursor, len, false);
                 } else if down {
                     self.macro_draft.ability_cursor =
-                        wrap(self.macro_draft.ability_cursor, len, true);
+                        wrap_index(self.macro_draft.ability_cursor, len, true);
                 } else if accept {
                     let Some(char_id) = self.macro_draft.selected_character else {
                         self.page = CampPage::MacroPickMember;
