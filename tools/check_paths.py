@@ -76,10 +76,10 @@ from pathlib import Path
 
 try:  # imported as `tools.check_paths`: the suite, and the gate's `PYTHONPATH=.`
     from tools.check_docs import LINK_RE, heading_slugs, iter_fenced_lines, slugify
-    from tools.repo_files import RepoFilesError, ignored_paths, repo_files
+    from tools.repo_files import RepoFilesError, ignored_paths, repo_files, select
 except ModuleNotFoundError:  # `python3 tools/check_paths.py` puts `tools/` itself on sys.path
     from check_docs import LINK_RE, heading_slugs, iter_fenced_lines, slugify
-    from repo_files import RepoFilesError, ignored_paths, repo_files
+    from repo_files import RepoFilesError, ignored_paths, repo_files, select
 
 #: The sources scanned: code, and the routes whose note strings cite docs.
 SOURCE_PATTERNS = ("*.rs", "*.gd", "*.py", "*.sh", "*.c", "*.h", "*.md",
@@ -200,9 +200,9 @@ def _crate_root(source: str, crates: set[str]) -> str | None:
 class Tree:
     """The change's files and directories, and the anchors of its Markdown."""
 
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, files: list[str] | None = None):
         self.root = root
-        self.files = set(repo_files(root))
+        self.files = set(repo_files(root) if files is None else files)
         self.dirs = {path.rsplit("/", 1)[0] for path in self.files if "/" in path}
         for directory in list(self.dirs):
             while "/" in directory:
@@ -428,8 +428,10 @@ def scan(tree: Tree, sources: Iterable[str],
 
 
 def check(root: Path | str = Path("."),
-          exempt_table: dict[str, frozenset[str] | None] | None = None) -> tuple[list[str], int]:
+          exempt_table: dict[str, frozenset[str] | None] | None = None,
+          files: list[str] | None = None) -> tuple[list[str], int]:
     """Every problem in the change at `root`, and the number of paths read.
+    `files` is `repo_files(root)` when the caller has listed it.
 
     `exempt_table` replaces `EXEMPT`. The table describes the repository this
     checker ships in, so its entries are verified against that tree only (any
@@ -437,10 +439,10 @@ def check(root: Path | str = Path("."),
     a table passed in is always verified.
     """
     root = Path(root)
-    tree = Tree(root)
+    tree = Tree(root, files)
     verify = exempt_table is not None or root.resolve() == Path(__file__).resolve().parents[1]
     exempt_table = EXEMPT if exempt_table is None else exempt_table
-    sources = sorted(repo_files(root, SOURCE_PATTERNS))
+    sources = sorted(select(tree.files, SOURCE_PATTERNS))
     references, count = scan(tree, sources, exempt_table)
 
     problems = []

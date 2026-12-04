@@ -291,6 +291,17 @@ class NegativeControls(RepoCase):
         self.assertEqual(code, 1, out)
         self.assertIn("docs/report.md:3: broken link target: ../notes/gone.md", out)
 
+    def test_a_link_that_leaves_the_repository_is_refused_even_when_it_resolves(self):
+        """Out through the parent and back in by the checkout's own directory
+        name: the file exists from here, but no other checkout has it there."""
+        escape = f"../../{self.root.name}/docs/other.md"
+        code, out = self.check({
+            "docs/report.md": lines("# Report", "", f"[out]({escape})"),
+            "docs/other.md": lines("# Other"),
+        })
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"docs/report.md:3: link climbs out of the repository: {escape}", out)
+
 
 class AcceptedCases(RepoCase):
     """What the checker deliberately reads past, and what it must still catch."""
@@ -621,6 +632,16 @@ class LaneNamesInCode(RepoCase):
                       "a.rs:3: lane name (lane S7)", "b.gd:1: lane name (lane O1)",
                       "c.sh:2: lane name (lanes C4)"):
             self.assertIn(where, out)
+
+    def test_a_block_comment_is_followed_across_lines_without_the_word(self):
+        code, out = self.check({
+            "README.md": lines("# R"),
+            "a.rs": lines("/* a block", "   that runs on", "   past the C8-lane */ let x = 1;"),
+            "b.rs": lines("/* closed */ let x = 1;", 'let s = "C8-lane";'),
+        })
+        self.assertEqual(code, 1, out)
+        self.assertIn("a.rs:3: lane name (C8-lane)", out)
+        self.assertNotIn("b.rs", out)
 
     def test_a_stale_exemption_is_reported(self):
         from unittest import mock
