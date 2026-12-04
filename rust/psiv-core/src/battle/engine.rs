@@ -737,6 +737,14 @@ impl Battle {
                         return Ok(());
                     }
                     Command::Technique { technique, target } => {
+                        if self.vehicle {
+                            events.push(BattleEvent::TechniqueRejected {
+                                actor,
+                                technique,
+                                reason: super::technique::TechniqueRejection::Unavailable,
+                            });
+                            return Ok(());
+                        }
                         let died = super::technique::resolve_technique(
                             &mut self.roster,
                             actor,

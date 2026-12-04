@@ -201,12 +201,11 @@ pub fn roll_hits(
 
     let mut verdicts = Vec::with_capacity(targets.len());
     for target in targets {
-        let Some(fighter) = roster.get(*target) else {
+        // `tst.w (a0)` and `status & $44` (`ps4.asm:17516-17522`): an empty
+        // object and an out fighter both take `$FF` without a roll.
+        let Some(fighter) = roster.get(*target).filter(|f| f.is_alive()) else {
             continue;
         };
-        if fighter.stats.is_out() {
-            continue;
-        }
         let verdict = hit_verdict(
             i16::from(dexterity),
             i16::from(fighter.stats.agility.battle),

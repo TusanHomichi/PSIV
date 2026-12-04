@@ -127,3 +127,60 @@ fn a_vehicle_skill_consumes_a_use_and_runs_its_retail_dispatcher() {
         0
     );
 }
+
+#[test]
+fn a_vehicle_battle_refuses_a_technique_like_an_item_or_skill() {
+    // The vehicle command window (`loc_6898` / `loc_68C0`, `ps4.asm:9871-9906`)
+    // offers ATTACK and the vehicle skills only: no technique command exists.
+    let data = fixtures::data().with_techniques([crate::battle::Technique {
+        id: 1,
+        name: "FOI".into(),
+        effect: 1,
+        cost: 3,
+        targeting: 0x11,
+        power: 24,
+        resistance: 7,
+        element: 3,
+    }]);
+    let mut vehicle = crate::vehicle::battle_member_with_hp(
+        1,
+        VehicleRecord {
+            current_hp: 500,
+            max_hp: 500,
+            ..VehicleRecord::default()
+        },
+    )
+    .expect("Land Rover battle member");
+    vehicle.stats.techniques[0] = 1;
+    vehicle.stats.curr_tp = 99;
+    let (mut battle, _) = Battle::start_vehicle(
+        &fixtures::formation_two_zoran_bults(),
+        vec![vehicle],
+        &data,
+        &mut SliceRolls::new(&[20]),
+    )
+    .expect("vehicle battle starts");
+    let draws: Vec<u16> = std::iter::repeat_n(0u16, FIGHTER_SLOTS + ENEMY_SLOTS)
+        .chain(std::iter::repeat_n(30u16, 200))
+        .collect();
+    let events = battle
+        .round(
+            &RoundOrders::Commands(vec![Command::Technique {
+                technique: 1,
+                target: Some(id(6)),
+            }]),
+            &data,
+            &mut SliceRolls::new(&draws),
+        )
+        .expect("vehicle round resolves");
+    assert!(events.contains(&BattleEvent::TechniqueRejected {
+        actor: id(1),
+        technique: 1,
+        reason: crate::battle::TechniqueRejection::Unavailable,
+    }));
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, BattleEvent::TechniqueUsed { .. }))
+    );
+}
