@@ -192,7 +192,11 @@ struct Field {
     /// Sprite overlays for animated conveyor-belt chunks (`$11`/`$12`, `#99`).
     belt_tile_nodes: Vec<Gd<Sprite2D>>,
     belt_tile_texture: Option<Gd<godot::classes::ImageTexture>>,
-    belt_tile_material: Option<Gd<godot::classes::ShaderMaterial>>,
+    /// Whether the belt tiles' atlas is indexed, so draws through
+    /// `map_palette`.
+    belt_tile_indexed: bool,
+    /// The palette material every indexed map picture shares.
+    map_palette: field_map::MapPaletteMaterial,
     belt_tile_x: HashMap<u32, i32>,
     belt_tile_edge: i32,
     belt_revision: u64,
@@ -342,7 +346,8 @@ impl INode2D for Field {
             map_art_frame: 0,
             belt_tile_nodes: Vec::new(),
             belt_tile_texture: None,
-            belt_tile_material: None,
+            belt_tile_indexed: false,
+            map_palette: field_map::MapPaletteMaterial::default(),
             belt_tile_x: HashMap::new(),
             belt_tile_edge: 0,
             belt_revision: 0,

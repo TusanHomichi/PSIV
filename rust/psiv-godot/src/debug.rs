@@ -240,7 +240,7 @@ impl Field {
             }).collect::<Vec<_>>(),
             "map_patches": rt.map_effects().patch_blits.len(),
             "chunk_patches": rt.map_effects().chunk_patches,
-            "cram": {"live": cram.live, "revision": cram.revision, "words": cram.words.to_vec()},
+            "cram": {"live": cram.live(), "revision": cram.revision(), "words": cram.words().to_vec()},
             "leader": self.leader_char,
             "active_npcs": rt.map().npcs().iter().enumerate().filter_map(|(i, npc)| npc.active.then_some(i)).collect::<Vec<_>>(),
             "npc_sheets": self.npc_nodes.iter().map(|npc| serde_json::json!({"index":npc.index,"sheet":npc.sheet})).collect::<Vec<_>>(),

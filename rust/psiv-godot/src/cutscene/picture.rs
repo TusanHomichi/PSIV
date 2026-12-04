@@ -133,7 +133,7 @@ impl CutsceneLayer {
     fn live_picture(&mut self, source: u32) -> Option<Gd<ImageTexture>> {
         let cram = self.cram.clone()?;
         let cram = cram.borrow();
-        if !cram.live {
+        if !cram.live() {
             return None;
         }
         if !self.picture_art.contains_key(&source) {

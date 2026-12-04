@@ -61,7 +61,7 @@ impl CutsceneLayer {
     fn live_panel(&mut self, id: u16) -> Option<Gd<ImageTexture>> {
         let cram = self.cram.clone()?;
         let cram = cram.borrow();
-        if !cram.live {
+        if !cram.live() {
             return None;
         }
         if !self.panel_art.contains_key(&id) {

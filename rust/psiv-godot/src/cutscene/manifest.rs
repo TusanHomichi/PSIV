@@ -363,13 +363,11 @@ mod tests {
         // Pixels: index 1, transparent index 0, index 2, and index 1 whose
         // alpha is zero (a hole in a partial sheet).
         let mut pixels = IndexedPixels::new(layout, vec![1, 0, 2, 1], vec![255, 255, 255, 0]);
-        let mut cram = CramState {
-            words: [0x0222; 64],
-            revision: 1,
-            live: true,
-        };
-        cram.words[49] = 0x000E;
-        cram.words[50] = 0x00E0;
+        let mut words = [0x0222; 64];
+        words[49] = 0x000E;
+        words[50] = 0x00E0;
+        let mut cram = CramState::default();
+        cram.update(true, &words, 1);
         let mut failures = Vec::new();
         let first = pixels.recolor(&cram).unwrap_or_default();
         if first[..12] != [238, 0, 0, 255, 0, 0, 0, 0, 0, 238, 0, 255] {
@@ -381,8 +379,8 @@ mod tests {
         if pixels.recolor(&cram).is_some() {
             failures.push("redrew an unchanged revision");
         }
-        cram.words[49] = 0x0E00;
-        cram.revision = 2;
+        words[49] = 0x0E00;
+        cram.update(true, &words, 2);
         let changed = pixels.recolor(&cram).unwrap_or_default();
         if changed.get(..4) != Some(&[0, 0, 238, 255][..]) {
             failures.push("a CRAM revision did not recolour its line");
@@ -390,9 +388,9 @@ mod tests {
         if changed.get(4..8) != Some(&[0; 4][..]) || changed.get(12..16) != Some(&[0; 4][..]) {
             failures.push("a transparent pixel drew");
         }
-        cram.words[33] = 0x0EEE;
-        cram.words[34] = 0x0EEE;
-        cram.revision = 3;
+        words[33] = 0x0EEE;
+        words[34] = 0x0EEE;
+        cram.update(true, &words, 3);
         if pixels.recolor(&cram) != Some(changed) {
             failures.push("another line changed the object");
         }

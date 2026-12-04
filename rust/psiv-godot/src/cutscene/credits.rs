@@ -163,7 +163,8 @@ pub(super) struct CreditsSurface {
     rgba: Vec<u8>,
     texture: Gd<ImageTexture>,
     last_view_rev: Option<u64>,
-    last_cram_rev: Option<u64>,
+    /// The CRAM generation (`CramState::generation`) last composited.
+    last_cram_generation: Option<u64>,
     visible: bool,
 }
 
@@ -193,7 +194,7 @@ impl CreditsSurface {
             rgba,
             texture,
             last_view_rev: None,
-            last_cram_rev: None,
+            last_cram_generation: None,
             visible: false,
         })
     }
@@ -201,11 +202,11 @@ impl CreditsSurface {
     fn sync(&mut self, view: &EndingCreditsView, cram: &CramState) -> bool {
         let dirty = !self.visible
             || self.last_view_rev != Some(view.revision)
-            || self.last_cram_rev != Some(cram.revision);
+            || self.last_cram_generation != Some(cram.generation());
         if !dirty {
             return false;
         }
-        self.compositor.compose(view, &cram.words, &mut self.rgba);
+        self.compositor.compose(view, cram.words(), &mut self.rgba);
         if let Some(image) = Image::create_from_data(
             WIDTH as i32,
             HEIGHT as i32,
@@ -216,7 +217,7 @@ impl CreditsSurface {
             self.texture.update(&image);
         }
         self.last_view_rev = Some(view.revision);
-        self.last_cram_rev = Some(cram.revision);
+        self.last_cram_generation = Some(cram.generation());
         self.visible = true;
         true
     }

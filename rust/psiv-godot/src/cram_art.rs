@@ -27,15 +27,25 @@ use psiv_data::color::{IndexLayout, index_png, is_baked_png, recolor};
 use crate::pack_assets::PackAssets;
 
 /// The palette the field draws with this frame.
+///
+/// Its one writer is [`CramState::update`], which bumps
+/// [`CramState::generation`] whenever anything changed. The generation is the
+/// shell's own: it never resets, so it keys every recolour and upload across
+/// the runtimes the session builds (a title's START or CONTINUE, a defeat's
+/// title), whose `CramView::revision` starts over and can repeat a number
+/// the shell has already drawn with other words.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CramState {
     /// `Palette_Table_Buffer`, as `Runtime::cram` holds it.
-    pub(crate) words: [u16; 64],
-    /// `CramView::revision`: changes whenever any word does.
-    pub(crate) revision: u64,
+    words: [u16; 64],
+    /// `CramView::revision`: changes whenever any word does, within one
+    /// runtime.
+    revision: u64,
     /// Whether the words are the cartridge's: false until a map with a
     /// 64-word shadow loads.
-    pub(crate) live: bool,
+    live: bool,
+    /// Strictly increases with every change this state takes.
+    generation: u64,
 }
 
 impl Default for CramState {
@@ -44,7 +54,43 @@ impl Default for CramState {
             words: [0; 64],
             revision: 0,
             live: false,
+            generation: 0,
         }
+    }
+}
+
+impl CramState {
+    /// `Palette_Table_Buffer`, as `Runtime::cram` holds it.
+    pub(crate) fn words(&self) -> &[u16; 64] {
+        &self.words
+    }
+
+    /// The runtime's own revision of the words (`CramView::revision`).
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Whether the words are the cartridge's.
+    pub(crate) fn live(&self) -> bool {
+        self.live
+    }
+
+    /// The shell's count of changes: what a drawn surface remembers.
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Takes the runtime's palette. True, with a new generation, when the
+    /// words, the revision or the live bit differ from what this state held.
+    pub(crate) fn update(&mut self, live: bool, words: &[u16; 64], revision: u64) -> bool {
+        if self.live == live && self.revision == revision && self.words == *words {
+            return false;
+        }
+        self.live = live;
+        self.words = *words;
+        self.revision = revision;
+        self.generation += 1;
+        true
     }
 }
 
@@ -85,14 +131,14 @@ pub(crate) fn load_index_image(assets: &PackAssets, rel_path: &str) -> Option<Gd
 }
 
 /// An indexed image's palette indices, transparency and layout, and the
-/// CRAM revision it was last recoloured for. Pure data, so the recolour rule
+/// CRAM generation it was last recoloured for. Pure data, so the recolour rule
 /// is testable without Godot; [`IndexedArt`] holds one with its texture.
 #[derive(Debug, Clone)]
 pub(crate) struct IndexedPixels {
     layout: IndexLayout,
     indices: Vec<u8>,
     alpha: Vec<u8>,
-    /// The revision the last [`IndexedPixels::recolor`] drew, if any.
+    /// The generation the last [`IndexedPixels::recolor`] drew, if any.
     drawn: Option<u64>,
 }
 
@@ -107,11 +153,11 @@ impl IndexedPixels {
         }
     }
 
-    /// The pixels in `cram`'s colours when `cram` is live and its revision
+    /// The pixels in `cram`'s colours when `cram` is live and its generation
     /// is not the one last drawn; `None` otherwise (not live: draw the baked
     /// file; unchanged: the texture already holds these colours).
     pub(crate) fn recolor(&mut self, cram: &CramState) -> Option<Vec<u8>> {
-        if !cram.live || self.drawn == Some(cram.revision) {
+        if !cram.live || self.drawn == Some(cram.generation) {
             return None;
         }
         let layout = self.layout;
@@ -121,7 +167,7 @@ impl IndexedPixels {
             |index| layout.slot(index),
             &cram.words,
         );
-        self.drawn = Some(cram.revision);
+        self.drawn = Some(cram.generation);
         Some(rgba)
     }
 }
@@ -236,3 +282,6 @@ pub(crate) fn set_window_line(
     material.set_shader_parameter("baked", &colours(&line.baked).to_variant());
     material.set_shader_parameter("live", &colours(&line.live).to_variant());
 }
+
+#[cfg(test)]
+mod tests;

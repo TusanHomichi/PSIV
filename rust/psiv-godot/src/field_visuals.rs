@@ -499,14 +499,7 @@ impl Field {
         };
         let view = runtime.cram();
         let (live, words, revision) = (view.live, view.words, view.revision);
-        let changed = {
-            let mut cram = self.cram.borrow_mut();
-            let changed = cram.live != live || cram.revision != revision;
-            cram.live = live;
-            cram.words = words;
-            cram.revision = revision;
-            changed
-        };
+        let changed = self.cram.borrow_mut().update(live, &words, revision);
         if changed {
             if let Some(layer) = self.cutscene_layer.as_mut() {
                 layer.bind_mut().palette_changed();
@@ -527,16 +520,7 @@ impl Field {
         if !live {
             return;
         }
-        let palette = super::field_map::map_palette_colors(&words, revision);
-        for sprite in [&mut self.map_sprite, &mut self.overlay_sprite]
-            .into_iter()
-            .flatten()
-        {
-            super::field_map::upload_map_palette(sprite, &palette);
-        }
-        if let Some(material) = self.belt_tile_material.as_mut() {
-            super::field_map::upload_map_palette_material(material, &palette);
-        }
+        self.map_palette.upload(&self.cram.borrow());
     }
 
     /// Gives every native window node ([`WindowFamily::nodes`]) the
@@ -596,7 +580,7 @@ impl Field {
                 continue;
             };
             let unlit = unlit_line(line, data.guild());
-            let Some(drawn) = WindowLine::new(line, &cram.words, cram.live, baked, unlit) else {
+            let Some(drawn) = WindowLine::new(line, cram.words(), cram.live(), baked, unlit) else {
                 continue;
             };
             let drawn =
