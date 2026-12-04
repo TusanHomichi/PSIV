@@ -412,8 +412,9 @@ pub(super) fn resolve_aimed_attack(
                 }
             }
         }
-        // An enemy's plain swing is single-target. Its abilities dispatch in
-        // `Battle::roll_enemy_ability` and never reach this pass.
+        // An enemy's plain swing is single-target. Its traced abilities
+        // dispatch in `Battle::roll_enemy_ability`; an untraced one falls back
+        // to this swing.
         Side::Enemy => Reach::Single,
     };
 

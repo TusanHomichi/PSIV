@@ -127,7 +127,10 @@ fn the_fields_the_field_carries_away_survive_a_battle() {
     assert!(chaz.curr_hp < 400, "the enemies got some hits in");
     assert!(chaz.curr_hp > 0);
     assert_eq!(chaz.max_hp, 500, "battle does not level anyone");
-    assert_eq!(chaz.curr_tp, 7, "TP is untouched by a Tier 1 battle");
+    assert_eq!(
+        chaz.curr_tp, 7,
+        "TP is untouched by a battle that casts nothing"
+    );
     assert_eq!(chaz.status, 0, "and he is still standing");
 
     // The reward-shaped fields are the roster's, and a battle must leave them

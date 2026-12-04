@@ -55,7 +55,8 @@ pub mod status {
     pub const OUT: u8 = DEAD | ANDROID_DEAD;
 }
 
-/// `ProfessionID_Android`. Androids diverge from Tier 2 on.
+/// `ProfessionID_Android`. Human-only targeting ranges skip an android;
+/// android-only ranges accept nothing else.
 pub const PROFESSION_ANDROID: u16 = 5;
 
 /// What `UpdateCharElems` writes into a property an equipped item names.

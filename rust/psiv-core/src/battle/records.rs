@@ -365,7 +365,8 @@ pub struct CharacterRecord {
     pub id: u8,
     /// The cartridge's display name.
     pub name: String,
-    /// `ProfessionID_*`. Androids behave differently from Tier 2 on.
+    /// `ProfessionID_*`. Human-only targeting ranges skip an android;
+    /// android-only ranges accept nothing else.
     pub profession: u16,
     /// Starting level.
     pub level: u16,
