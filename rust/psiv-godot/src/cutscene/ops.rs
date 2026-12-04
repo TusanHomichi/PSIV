@@ -17,7 +17,7 @@ impl Field {
     pub(crate) fn consume_scene_op(&mut self, op: SceneOp, panel_dialogue_mode: bool) {
         // The tick prefix is what lets a debug capture be paired with an
         // oracle tape frame: the op log becomes a timeline, not just an order.
-        if std::env::var_os("PSIV_DEBUG_SCENE_TICKS").is_some() {
+        if crate::debug_config::present(crate::debug_config::DebugVar::SceneTicks) {
             godot_print!("scene op t{}: {op:?}", self.anim_tick);
         }
         // Plane A's picture first: the DMA below shows what it staged.

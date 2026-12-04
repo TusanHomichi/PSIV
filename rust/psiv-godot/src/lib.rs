@@ -19,6 +19,7 @@ mod cram_art;
 mod cutscene;
 #[path = "debug.rs"]
 mod debug;
+mod debug_config;
 mod destination;
 mod dialogue;
 mod display;
@@ -57,6 +58,7 @@ use battle::BattleScreen;
 use boot::title_bypassed;
 use camp::CampMenu;
 use cutscene::{CutsceneLayer, PresentationState};
+use debug_config::DebugVar;
 use destination::DestinationScreen;
 use dialogue::DialogueWindow;
 use input::requested_save_slot;
@@ -102,7 +104,7 @@ pub(crate) fn configure_session(mut session: Session, store: Option<SaveStore>) 
 /// `PSIV_DEBUG_TITLE_AUTOSTART=1`: the title walks its own phases to START, so
 /// the new-game handoff is testable without an input device.
 fn title_autostart() -> bool {
-    std::env::var("PSIV_DEBUG_TITLE_AUTOSTART").is_ok_and(|value| value == "1")
+    debug_config::is_one(DebugVar::TitleAutostart)
 }
 
 /// Oracle tapes hold Speak for four frames for a dismissal edge.  Retail
@@ -111,8 +113,7 @@ fn title_autostart() -> bool {
 pub(crate) const RETAIL_DISMISS_HOLD_FRAMES: u16 = 4;
 
 pub(crate) fn retail_pace_enabled() -> bool {
-    std::env::var("PSIV_DEBUG_AUTOCLOSE_SCENE").is_ok_and(|value| value == "1")
-        && std::env::var("PSIV_DEBUG_RETAIL_PACE").is_ok_and(|value| value == "1")
+    debug_config::is_one(DebugVar::AutocloseScene) && debug_config::is_one(DebugVar::RetailPace)
 }
 
 /// `PSIV_DEBUG_AUTOCLOSE_SCENE=1` without the retail pace: scene dialogue
@@ -120,8 +121,7 @@ pub(crate) fn retail_pace_enabled() -> bool {
 /// session the shell builds gets it once, at construction
 /// ([`configure_session`], or the constructor's own setter).
 fn scene_dialogue_autoclose() -> bool {
-    std::env::var("PSIV_DEBUG_AUTOCLOSE_SCENE").is_ok_and(|value| value == "1")
-        && !retail_pace_enabled()
+    debug_config::is_one(DebugVar::AutocloseScene) && !retail_pace_enabled()
 }
 
 /// `EventBattleMusicData` (`ps4.asm:120820`): music id per event-battle
@@ -449,8 +449,7 @@ impl INode2D for Field {
         // `Session::start(...).power_on()`/`field()` derive it, with the
         // runtime's fallback for a pack that predates game-start extraction.
         let requested_slot = requested_save_slot();
-        let debug_event = std::env::var("PSIV_DEBUG_EVENT")
-            .ok()
+        let debug_event = debug_config::value(DebugVar::Event)
             .and_then(|value| u16::from_str_radix(value.trim().trim_start_matches("0x"), 16).ok());
         let debug_camp = crate::boot::debug_camp_fixture();
         // The fixtures are the runtime's (`psiv_runtime::camp_fixture`,
@@ -481,7 +480,7 @@ impl INode2D for Field {
                     return;
                 }
             }
-        } else if std::env::var_os("PSIV_DEBUG_ENCOUNTER_ENTRY").is_some() {
+        } else if debug_config::present(DebugVar::EncounterEntry) {
             match psiv_runtime::encounter_entry_fixture(data.clone(), StepFrames::default()) {
                 Ok(session) => configure_session(session, store.clone()),
                 Err(error) => {
@@ -524,12 +523,11 @@ impl INode2D for Field {
                 }
             }
         };
-        let debug_vehicle = std::env::var("PSIV_DEBUG_VEHICLE_INDEX")
-            .ok()
-            .or_else(|| std::env::var("PSIV_DEBUG_VEHICLE").ok())
+        let debug_vehicle = debug_config::value(DebugVar::VehicleIndex)
+            .or_else(|| debug_config::value(DebugVar::Vehicle))
             .and_then(|value| value.parse::<u16>().ok())
             .filter(|index| (1..=3).contains(index))
-            .or_else(|| std::env::var_os("PSIV_DEBUG_VEHICLE_BATTLE").map(|_| 1));
+            .or_else(|| debug_config::present(DebugVar::VehicleBattle).then_some(1));
         if let Some(index) = debug_vehicle {
             if let Err(error) = session.debug_mount_vehicle(index) {
                 godot_error!("debug vehicle selector {index} failed: {error}");

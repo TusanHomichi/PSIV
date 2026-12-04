@@ -9,6 +9,7 @@
 //! children of `Field`, and hiding them hands control back to the field shell
 //! without changing scenes or save serialization.
 
+use crate::debug_config::{self, DebugVar};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
@@ -652,26 +653,18 @@ fn screen_cell(x: i32, y: i32) -> Vector2 {
 /// (`TitleView::phase`); the log line carries the same two counters as before
 /// S5 moved the flow.
 pub(crate) fn title_debug_shot(field: &Field, anim_tick: u64, title_ticks: u32) {
-    let Ok(path) = std::env::var("PSIV_DEBUG_SHOT") else {
+    let Some(path) = debug_config::value(DebugVar::Shot) else {
         return;
     };
-    let at: u64 = std::env::var("PSIV_DEBUG_SHOT_FRAME")
-        .ok()
+    let at: u64 = debug_config::value(DebugVar::ShotFrame)
         .and_then(|value| value.parse().ok())
         .unwrap_or(180);
-    if anim_tick != at || !std::env::var("PSIV_DEBUG_TITLE_SHOT").is_ok_and(|value| value == "1") {
+    if anim_tick != at || !debug_config::is_one(DebugVar::TitleShot) {
         return;
     }
-    let Some(viewport) = field.base().get_viewport() else {
+    let Some(error) = crate::debug::save_viewport_png(&field.to_gd(), path) else {
         return;
     };
-    let Some(texture) = viewport.get_texture() else {
-        return;
-    };
-    let Some(image) = texture.get_image() else {
-        return;
-    };
-    let error = image.save_png(&GString::from(path.as_str()));
     godot_print!(
         "debug: title screenshot -> {path} ({error:?}, anim_tick={anim_tick}, title_ticks={title_ticks})"
     );

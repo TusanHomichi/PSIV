@@ -7,6 +7,7 @@
 //! which hands back a session. What stays here is the shell's own half: the
 //! list of selectors that must not wait behind the retail front door.
 
+use crate::debug_config::{self, DebugVar};
 use crate::input::requested_save_slot;
 
 /// Title-screen bypasses used by save/debug fix loops. These are deliberately
@@ -17,40 +18,41 @@ use crate::input::requested_save_slot;
 /// `telepipe-message` goes on to MILE's teleport message, and
 /// `telepipe-close` acknowledges it, so the windows start to close.
 pub(crate) fn debug_camp_fixture() -> bool {
-    std::env::var("PSIV_DEBUG_CAMP").is_ok_and(|value| value == "1") || debug_camp_telepipe()
+    debug_config::is_one(DebugVar::Camp) || debug_camp_telepipe()
 }
 
 /// Whether the camp fixture is tape 36's TELEPIPE town list (or further).
 pub(crate) fn debug_camp_telepipe() -> bool {
-    std::env::var("PSIV_DEBUG_CAMP").is_ok_and(|value| {
+    debug_config::value(DebugVar::Camp).is_some_and(|value| {
         value == "telepipe" || value == "telepipe-message" || value == "telepipe-close"
     })
 }
 
 /// Whether the fixture continues to tape 36's teleport message.
 pub(crate) fn debug_camp_telepipe_message() -> bool {
-    std::env::var("PSIV_DEBUG_CAMP")
-        .is_ok_and(|value| value == "telepipe-message" || value == "telepipe-close")
+    debug_config::value(DebugVar::Camp)
+        .is_some_and(|value| value == "telepipe-message" || value == "telepipe-close")
 }
 
 /// Whether the fixture acknowledges the message: tape 36's frame 8355.
 pub(crate) fn debug_camp_telepipe_close() -> bool {
-    std::env::var("PSIV_DEBUG_CAMP").is_ok_and(|value| value == "telepipe-close")
+    debug_config::value(DebugVar::Camp) == Some("telepipe-close")
 }
 
 pub(crate) fn title_bypassed() -> bool {
-    let title_shot = std::env::var("PSIV_DEBUG_TITLE_SHOT").is_ok_and(|value| value == "1");
+    let present = debug_config::present;
+    let title_shot = debug_config::is_one(DebugVar::TitleShot);
     requested_save_slot().is_some()
-        || std::env::var_os("PSIV_DEBUG_ENCOUNTER_ENTRY").is_some()
-        || std::env::var_os("PSIV_DEBUG_BATTLE").is_some()
-        || std::env::args().any(|argument| argument.starts_with("--psiv-debug-battle="))
-        || std::env::var_os("PSIV_DEBUG_BATTLE_WINDOW").is_some()
-        || std::env::var_os("PSIV_DEBUG_VEHICLE").is_some()
-        || std::env::var_os("PSIV_DEBUG_VEHICLE_BATTLE").is_some()
+        || present(DebugVar::EncounterEntry)
+        || present(DebugVar::Battle)
+        || debug_config::battle_argument().is_some()
+        || present(DebugVar::BattleWindow)
+        || present(DebugVar::Vehicle)
+        || present(DebugVar::VehicleBattle)
         || crate::boot::debug_camp_fixture()
-        || std::env::var_os("PSIV_DEBUG_SHOP").is_some()
-        || std::env::var_os("PSIV_DEBUG_EVENT").is_some()
-        || (std::env::var_os("PSIV_DEBUG_SHOT").is_some() && !title_shot)
+        || present(DebugVar::Shop)
+        || present(DebugVar::Event)
+        || (present(DebugVar::Shot) && !title_shot)
 }
 
 #[cfg(test)]

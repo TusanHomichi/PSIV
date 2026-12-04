@@ -1,6 +1,7 @@
 //! Minimal Godot output bridge for the native PSIV sound machine.
 
 use crate::audio_shutdown::{DriverRead, RETIREMENT_WAIT_US, RetirementWait, SERVER_STEP_FRAMES};
+use crate::debug_config::{self, DebugVar};
 use godot::classes::{
     AudioStream, AudioStreamGenerator, AudioStreamGeneratorPlayback, AudioStreamPlayer,
 };
@@ -42,8 +43,8 @@ impl AudioOutput {
             machine,
             enabled: false,
             music_paused: false,
-            debug_track: parse_sound_id("PSIV_DEBUG_TRACK"),
-            debug_tone: std::env::var("PSIV_DEBUG_TONE").is_ok_and(|value| value == "1"),
+            debug_track: parse_sound_id(DebugVar::Track),
+            debug_tone: debug_config::is_one(DebugVar::Tone),
             buffer: PackedVector2Array::new(),
         }
     }
@@ -188,9 +189,8 @@ pub(crate) fn sound_bank_from_data(files: &SoundFiles) -> Result<SoundBank, Stri
     Ok(SoundBank::new(sequences, dac_samples))
 }
 
-fn parse_sound_id(variable: &str) -> Option<u8> {
-    let value = std::env::var(variable).ok()?;
-    let value = value.trim();
+fn parse_sound_id(variable: DebugVar) -> Option<u8> {
+    let value = debug_config::value(variable)?.trim();
     let (radix, digits) = if let Some(value) = value.strip_prefix("0x") {
         (16, value)
     } else if let Some(value) = value.strip_prefix('$') {

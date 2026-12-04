@@ -595,7 +595,7 @@ impl Field {
 
     /// `debug_window_line`'s body: `words` empty clears `line`'s override.
     fn window_line_probe(&mut self, line: i32, words: &[i32]) -> bool {
-        if std::env::var("PSIV_DEBUG_ROUTE").as_deref() != Ok("1") {
+        if !crate::debug_config::is_one(crate::debug_config::DebugVar::Route) {
             return false;
         }
         let Some(line) = usize::try_from(line).ok().filter(|&line| line < 4) else {

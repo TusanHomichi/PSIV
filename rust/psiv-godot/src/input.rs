@@ -3,6 +3,7 @@
 //! The pad is the shell's whole output as an input device; the title's own
 //! reading of it is the runtime's (`psiv-runtime/src/session/title.rs`).
 
+use crate::debug_config::{self, DebugVar};
 use godot::classes::Input;
 use godot::prelude::*;
 use psiv_runtime::{Button, Pad};
@@ -52,7 +53,7 @@ pub(crate) fn read_pad(synthetic_speak: bool) -> Pad {
 pub(crate) fn debug_trace(resolved: psiv_core::Input) {
     use std::sync::Mutex;
     static LAST: Mutex<Option<psiv_core::Input>> = Mutex::new(None);
-    if !std::env::var("PSIV_DEBUG_INPUT").is_ok_and(|value| value == "1") {
+    if !debug_config::is_one(DebugVar::Input) {
         return;
     }
     let mut last = LAST.lock().expect("input trace lock");
@@ -63,13 +64,8 @@ pub(crate) fn debug_trace(resolved: psiv_core::Input) {
 }
 
 pub(crate) fn requested_save_slot() -> Option<usize> {
-    let value = std::env::var("PSIV_LOAD_SLOT").ok().or_else(|| {
-        std::env::args().find_map(|argument| {
-            argument
-                .strip_prefix("--psiv-load-slot=")
-                .map(str::to_owned)
-        })
-    })?;
+    let value =
+        debug_config::value(DebugVar::LoadSlot).or_else(debug_config::load_slot_argument)?;
     match value.parse::<usize>() {
         Ok(slot @ 1..=3) => Some(slot - 1),
         _ => {
@@ -105,7 +101,7 @@ impl Field {
             self.retail_dialogue_wait = 0;
         }
         let pad = read_pad(synthetic_speak);
-        if std::env::var("PSIV_DEBUG_INPUT").is_ok_and(|value| value == "1")
+        if debug_config::is_one(DebugVar::Input)
             && pad
                 .pressed(self.dialogue_pad)
                 .held(psiv_runtime::Button::Speak)

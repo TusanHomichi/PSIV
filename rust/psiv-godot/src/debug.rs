@@ -1,10 +1,25 @@
 use super::*;
 
+/// Saves the picture `node`'s viewport shows to `path` as a PNG: what every
+/// `PSIV_DEBUG_SHOT` capture writes. `None` while the viewport has no
+/// picture.
+pub(crate) fn save_viewport_png<T>(node: &Gd<T>, path: &str) -> Option<godot::global::Error>
+where
+    T: Inherits<godot::classes::Node>,
+{
+    let image = node
+        .upcast_ref::<godot::classes::Node>()
+        .get_viewport()?
+        .get_texture()?
+        .get_image()?;
+    Some(image.save_png(path))
+}
+
 impl Field {
     /// Successful ordinary camp writes seen at the real session boundary,
     /// indexed by zero-based slot. A copied source file never increments it.
     pub(super) fn tape_save_ack_probe(&self) -> PackedInt64Array {
-        if std::env::var("PSIV_NATIVE_TAPE").as_deref() != Ok("1") {
+        if !debug_config::is_one(DebugVar::NativeTape) {
             return PackedInt64Array::new();
         }
         let mut values = PackedInt64Array::new();
@@ -18,7 +33,7 @@ impl Field {
     /// byte, title phase/window/cursor, and shell tick. No giant state JSON on
     /// every frame, and no method here can advance a session.
     pub(super) fn tape_boundary_probe(&self) -> PackedInt64Array {
-        if std::env::var("PSIV_NATIVE_TAPE").as_deref() != Ok("1") {
+        if !debug_config::is_one(DebugVar::NativeTape) {
             return PackedInt64Array::new();
         }
         let title = self.session.as_ref().and_then(Session::title);
@@ -60,7 +75,7 @@ impl Field {
     /// The exact bytes the normal save writer would persist now, observed
     /// only at the replay boundary and without writing a slot.
     pub(super) fn slot_bytes_probe(&self, slot: i32) -> PackedByteArray {
-        if std::env::var("PSIV_NATIVE_TAPE").as_deref() != Ok("1") {
+        if !debug_config::is_one(DebugVar::NativeTape) {
             return PackedByteArray::new();
         }
         let Some(runtime) = self.runtime() else {
@@ -85,7 +100,7 @@ impl Field {
     /// check compares Godot's memory between like states. Empty unless
     /// `PSIV_DEBUG_ROUTE=1`, or before the session exists.
     pub(super) fn activity_probe(&self) -> GString {
-        if std::env::var("PSIV_DEBUG_ROUTE").as_deref() != Ok("1") {
+        if !debug_config::is_one(DebugVar::Route) {
             return GString::new();
         }
         self.session.as_ref().map_or_else(GString::new, |session| {
@@ -100,7 +115,7 @@ impl Field {
     /// `false` (and nothing done) unless `PSIV_NATIVE_TAPE=1`, without a
     /// session, or while the title is already up.
     pub(super) fn return_to_title_probe(&mut self) -> bool {
-        if std::env::var("PSIV_NATIVE_TAPE").as_deref() != Ok("1") {
+        if !debug_config::is_one(DebugVar::NativeTape) {
             return false;
         }
         let Some(session) = self.session.as_mut() else {
@@ -119,7 +134,7 @@ impl Field {
     /// allocations, allocations ever made. Empty unless `PSIV_NATIVE_TAPE=1`.
     pub(super) fn rust_heap_probe(&self) -> PackedInt64Array {
         let mut values = PackedInt64Array::new();
-        if std::env::var("PSIV_NATIVE_TAPE").as_deref() == Ok("1") {
+        if debug_config::is_one(DebugVar::NativeTape) {
             for value in crate::rust_heap::snapshot() {
                 values.push(i64::try_from(value).unwrap_or(i64::MAX));
             }
@@ -131,7 +146,7 @@ impl Field {
     /// `{name: {entries, textures, nodes, other_objects, bytes, ceiling}}`.
     /// Empty unless `PSIV_NATIVE_TAPE=1`.
     pub(super) fn named_caches_probe(&self) -> GString {
-        if std::env::var("PSIV_NATIVE_TAPE").as_deref() != Ok("1") {
+        if !debug_config::is_one(DebugVar::NativeTape) {
             return GString::new();
         }
         let mut reports = Vec::new();
@@ -185,7 +200,7 @@ impl Field {
 
     /// Read-only observation for input-driven native regression routes.
     pub(super) fn play_probe(&self) -> GString {
-        if std::env::var("PSIV_DEBUG_ROUTE").as_deref() != Ok("1") {
+        if !debug_config::is_one(DebugVar::Route) {
             return GString::new();
         }
         let Some(rt) = self.runtime() else {
@@ -271,7 +286,7 @@ impl Field {
 
     /// Current patched collision and doorway areas; never moves the party.
     pub(super) fn walk_probe(&self) -> GString {
-        if std::env::var("PSIV_DEBUG_ROUTE").as_deref() != Ok("1") {
+        if !debug_config::is_one(DebugVar::Route) {
             return GString::new();
         }
         let Some(rt) = self.runtime() else {
@@ -306,24 +321,17 @@ impl Field {
     pub(super) fn debug_hooks_tick(&mut self) {
         self.capture_debug_state();
         if self.anim_tick == 30
-            && let Ok(value) = std::env::var("PSIV_DEBUG_ENCOUNTER_ENTRY")
+            && let Some(value) = debug_config::value(DebugVar::EncounterEntry)
             && let Ok(formation) = u16::from_str_radix(value.trim_start_matches("0x"), 16)
             && let Some(session) = self.session.as_mut()
         {
             let event = session.debug_encounter_entry(formation);
             self.process_events(vec![event]);
         }
-        let vehicle_battle = std::env::var("PSIV_DEBUG_VEHICLE_BATTLE").ok();
-        let formation = std::env::var("PSIV_DEBUG_BATTLE")
-            .ok()
-            .or_else(|| vehicle_battle.clone())
-            .or_else(|| {
-                std::env::args().find_map(|argument| {
-                    argument
-                        .strip_prefix("--psiv-debug-battle=")
-                        .map(str::to_owned)
-                })
-            });
+        let vehicle_battle = debug_config::value(DebugVar::VehicleBattle);
+        let formation = debug_config::value(DebugVar::Battle)
+            .or(vehicle_battle)
+            .or_else(debug_config::battle_argument);
         if self.anim_tick == 30
             && let Some(formation) = formation
         {
@@ -355,12 +363,12 @@ impl Field {
             }
         }
         if self.anim_tick == 30
-            && let Ok(spec) = std::env::var("PSIV_DEBUG_BATTLE_WINDOW")
+            && let Some(spec) = debug_config::value(DebugVar::BattleWindow)
         {
             godot_print!("debug: starting battle with window {spec}");
             godot_print!("debug: battle theme dispatch: 0x95");
             self.play_sound(0x95);
-            self.start_window_debug_battle(&spec);
+            self.start_window_debug_battle(spec);
         }
         if self.anim_tick == 30 && crate::boot::debug_camp_fixture() {
             if self.runtime().is_some_and(|rt| rt.scene_active()) {
@@ -377,7 +385,7 @@ impl Field {
             }
         }
         if self.anim_tick == 30
-            && let Ok(value) = std::env::var("PSIV_DEBUG_SHOP")
+            && let Some(value) = debug_config::value(DebugVar::Shop)
             && let Ok(index) = value.parse::<usize>()
         {
             let opened = self
@@ -391,13 +399,12 @@ impl Field {
                 godot_error!("shop debug selector {index} did not name a live counter");
             }
         }
-        let event_frame =
-            debug_event_frame(std::env::var("PSIV_DEBUG_EVENT_FRAME").ok().as_deref());
+        let event_frame = debug_event_frame(debug_config::value(DebugVar::EventFrame));
         if event_frame.is_none() && self.anim_tick == 30 {
             godot_error!("PSIV_DEBUG_EVENT_FRAME must be a decimal tick of at least 30");
         }
         if event_frame == Some(self.anim_tick)
-            && let Ok(value) = std::env::var("PSIV_DEBUG_EVENT")
+            && let Some(value) = debug_config::value(DebugVar::Event)
         {
             let trimmed = value.trim().trim_start_matches("0x");
             match u16::from_str_radix(trimmed, 16) {
@@ -453,11 +460,10 @@ impl Field {
     /// Machine-readable evidence from the same runtime the Godot window is
     /// driving. Uses the screenshot tick, but does not require a renderer.
     fn capture_debug_state(&self) {
-        let Ok(path) = std::env::var("PSIV_DEBUG_STATE") else {
+        let Some(path) = debug_config::value(DebugVar::State) else {
             return;
         };
-        let at = std::env::var("PSIV_DEBUG_SHOT_FRAME")
-            .ok()
+        let at = debug_config::value(DebugVar::ShotFrame)
             .and_then(|value| value.parse::<u64>().ok())
             .unwrap_or(180);
         if self.anim_tick != at {
@@ -499,7 +505,7 @@ impl Field {
             "event_flags": state.event_flags.as_slice(),
             "town_flags": state.town_flags,
         });
-        match std::fs::write(&path, format!("{report:#}\n")) {
+        match std::fs::write(path, format!("{report:#}\n")) {
             Ok(()) => godot_print!("debug: runtime state -> {path}"),
             Err(error) => {
                 godot_error!("debug: runtime state failed: {error}");
@@ -508,22 +514,20 @@ impl Field {
     }
 
     pub(super) fn capture_debug_shot(&mut self) {
-        let Ok(path) = std::env::var("PSIV_DEBUG_SHOT") else {
+        let Some(path) = debug_config::value(DebugVar::Shot) else {
             return;
         };
-        let at: u64 = std::env::var("PSIV_DEBUG_SHOT_FRAME")
-            .ok()
+        let at: u64 = debug_config::value(DebugVar::ShotFrame)
             .and_then(|v| v.parse().ok())
             .unwrap_or(180);
         // `PSIV_DEBUG_SHOT_LAST=<n>`: every tick from `at` through `n`, each
         // to `<path stem>-t<tick>.png`, so a frame sweep is one run.
-        let last: Option<u64> = std::env::var("PSIV_DEBUG_SHOT_LAST")
-            .ok()
-            .and_then(|v| v.parse().ok());
+        let last: Option<u64> =
+            debug_config::value(DebugVar::ShotLast).and_then(|v| v.parse().ok());
         let path = match last {
-            None if self.anim_tick == at => path,
+            None if self.anim_tick == at => path.to_owned(),
             Some(last) if (at..=last).contains(&self.anim_tick) => {
-                let stem = path.strip_suffix(".png").unwrap_or(&path);
+                let stem = path.strip_suffix(".png").unwrap_or(path);
                 format!("{stem}-t{}.png", self.anim_tick)
             }
             _ => return,
@@ -537,11 +541,7 @@ impl Field {
                 screen.bind().overlay_clocks()
             );
         }
-        if let Some(viewport) = self.base().get_viewport()
-            && let Some(texture) = viewport.get_texture()
-            && let Some(image) = texture.get_image()
-        {
-            let err = image.save_png(&GString::from(path.as_str()));
+        if let Some(err) = save_viewport_png(&self.to_gd(), &path) {
             godot_print!("debug: screenshot -> {path} ({err:?})");
         }
     }
