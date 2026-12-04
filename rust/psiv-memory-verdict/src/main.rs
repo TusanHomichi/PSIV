@@ -10,10 +10,9 @@ fn main() {
     match result {
         Ok(request) => println!("{}", psiv_memory_verdict::evaluate(request)),
         Err(error) => {
-            println!(
-                "{}",
-                serde_json::json!({"error": format!("invalid memory policy JSON: {error}")})
-            );
+            let message = format!("invalid memory policy JSON: {error}");
+            eprintln!("psiv-memory-verdict: {message}");
+            println!("{}", serde_json::json!({"error": message}));
             std::process::exit(2);
         }
     }

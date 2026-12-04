@@ -168,8 +168,6 @@ pub struct Driver {
     map_loads: HashMap<u16, (u64, u64)>,
     battles: Vec<BattleRecord>,
     in_battle: bool,
-    /// Where the route's `save` objectives write, or `None` while replaying
-    /// (a replay answers the request without touching the disk).
     /// The scratch save directory a driver without a save directory owns.
     scratch: Option<PathBuf>,
     policy: Option<Box<dyn Policy>>,

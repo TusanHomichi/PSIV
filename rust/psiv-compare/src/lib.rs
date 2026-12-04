@@ -73,12 +73,23 @@ impl Region {
             width,
             height,
         };
-        if width == 0 || height == 0 || x + width > WIDTH || y + height > HEIGHT {
-            return Err(CompareError(format!(
-                "region {region} is not inside the {WIDTH}x{HEIGHT} frame"
-            )));
-        }
+        region.check()?;
         Ok(region)
+    }
+
+    /// Refused unless a non-empty rectangle inside the frame; edges that
+    /// overflow are outside it.
+    fn check(self) -> Result<(), CompareError> {
+        let fits = |start: usize, length: usize, limit: usize| {
+            length > 0 && start.checked_add(length).is_some_and(|end| end <= limit)
+        };
+        if fits(self.x, self.width, WIDTH) && fits(self.y, self.height, HEIGHT) {
+            Ok(())
+        } else {
+            Err(CompareError(format!(
+                "region {self} is not inside the {WIDTH}x{HEIGHT} frame"
+            )))
+        }
     }
 }
 
@@ -88,36 +99,91 @@ impl fmt::Display for Region {
     }
 }
 
+/// `width * height` pixels of `channels` bytes each, or an error naming the
+/// mismatch: no index past the buffer is ever read.
+fn check_pixels(
+    width: usize,
+    height: usize,
+    channels: usize,
+    bytes: usize,
+) -> Result<(), CompareError> {
+    let expected = width
+        .checked_mul(height)
+        .and_then(|pixels| pixels.checked_mul(channels));
+    if expected == Some(bytes) {
+        Ok(())
+    } else {
+        Err(CompareError(format!(
+            "a {width}x{height} image of {channels}-byte pixels has {bytes} pixel bytes"
+        )))
+    }
+}
+
+/// One decoded PNG read a pixel at a time, as [`rgb`] converts it: its colour
+/// type, palette and buffer are checked once, up front.
+struct Pixels<'i, 'a> {
+    image: &'i Image<'a>,
+}
+
+impl<'i, 'a> Pixels<'i, 'a> {
+    fn new(image: &'i Image<'a>) -> Result<Self, CompareError> {
+        let channels = match image.colour {
+            2 => 3,
+            6 => 4,
+            3 => {
+                if image.plte.is_empty() {
+                    return Err(CompareError("indexed PNG has no palette".into()));
+                }
+                let entries = image.plte.len() / 3;
+                if let Some(index) = image.pixels.iter().find(|&&i| usize::from(i) >= entries) {
+                    return Err(CompareError(format!(
+                        "pixel index {index} has no palette entry"
+                    )));
+                }
+                1
+            }
+            colour => {
+                return Err(CompareError(format!(
+                    "unsupported PNG colour type {colour}"
+                )));
+            }
+        };
+        check_pixels(image.width, image.height, channels, image.pixels.len())?;
+        Ok(Pixels { image })
+    }
+
+    /// Pixel `index` (row-major) as RGB, premultiplied by its alpha onto black.
+    fn at(&self, index: usize) -> [u8; 3] {
+        let premultiply =
+            |channel: u8, alpha: u8| (u16::from(channel) * u16::from(alpha) / 255) as u8;
+        let image = self.image;
+        match image.colour {
+            2 => {
+                let start = index * 3;
+                [0, 1, 2].map(|c| image.pixels[start + c])
+            }
+            6 => {
+                let start = index * 4;
+                let alpha = image.pixels[start + 3];
+                [0, 1, 2].map(|c| premultiply(image.pixels[start + c], alpha))
+            }
+            _ => {
+                let entry = usize::from(image.pixels[index]);
+                let alpha = image.trns.get(entry).copied().unwrap_or(255);
+                [0, 1, 2].map(|c| premultiply(image.plte[entry * 3 + c], alpha))
+            }
+        }
+    }
+}
+
 /// A decoded PNG as RGB: RGBA and indexed pixels are premultiplied by their
 /// alpha onto black, so a transparent pixel is black.
 pub fn rgb(image: &Image<'_>) -> Result<Rgb, CompareError> {
-    let premultiply = |channel: u8, alpha: u8| (u16::from(channel) * u16::from(alpha) / 255) as u8;
-    let mut pixels = Vec::with_capacity(image.width * image.height * 3);
-    match image.colour {
-        2 => pixels.extend_from_slice(&image.pixels),
-        6 => {
-            for &[red, green, blue, alpha] in image.pixels.as_chunks::<4>().0 {
-                pixels.extend([red, green, blue].map(|c| premultiply(c, alpha)));
-            }
-        }
-        3 => {
-            if image.plte.is_empty() {
-                return Err(CompareError("indexed PNG has no palette".into()));
-            }
-            for &index in &image.pixels {
-                let start = usize::from(index) * 3;
-                let colour = image.plte.get(start..start + 3).ok_or_else(|| {
-                    CompareError(format!("pixel index {index} has no palette entry"))
-                })?;
-                let alpha = image.trns.get(usize::from(index)).copied().unwrap_or(255);
-                pixels.extend(colour.iter().map(|&c| premultiply(c, alpha)));
-            }
-        }
-        colour => {
-            return Err(CompareError(format!(
-                "unsupported PNG colour type {colour}"
-            )));
-        }
+    let reader = Pixels::new(image)?;
+    let count = image.width * image.height;
+    let mut pixels = Vec::with_capacity(count * 3);
+    for index in 0..count {
+        pixels.extend(reader.at(index));
     }
     Ok(Rgb {
         width: image.width,
@@ -134,24 +200,46 @@ pub fn read_rgb(data: &[u8]) -> Result<Rgb, CompareError> {
 /// The capture's retail surface: a 320x224 capture as it is, or one pixel
 /// from each 3x3 block of the 960x672 surface centred in a larger one.
 pub fn normalize_godot(capture: &Rgb) -> Result<Rgb, CompareError> {
-    if (capture.width, capture.height) == (WIDTH, HEIGHT) {
-        return Ok(capture.clone());
-    }
-    let (surface_width, surface_height) = (WIDTH * SCALE, HEIGHT * SCALE);
-    if capture.width < surface_width || capture.height < surface_height {
-        return Err(CompareError(format!(
-            "Godot capture is {}x{}, expected {WIDTH}x{HEIGHT} or at least \
-             {surface_width}x{surface_height}",
-            capture.width, capture.height
-        )));
-    }
-    let left = (capture.width - surface_width) / 2;
-    let top = (capture.height - surface_height) / 2;
+    check_pixels(capture.width, capture.height, 3, capture.pixels.len())?;
+    normalized(capture.width, capture.height, |index| {
+        let start = index * 3;
+        [0, 1, 2].map(|c| capture.pixels[start + c])
+    })
+}
+
+/// [`normalize_godot`] of [`rgb`] straight from the decoded PNG: only the
+/// pixels the surface samples are converted.
+pub fn normalize_image(image: &Image<'_>) -> Result<Rgb, CompareError> {
+    let reader = Pixels::new(image)?;
+    normalized(image.width, image.height, |index| reader.at(index))
+}
+
+/// The retail surface of a `width`x`height` capture whose pixel `index`
+/// (row-major) is `pixel(index)`.
+fn normalized(
+    width: usize,
+    height: usize,
+    pixel: impl Fn(usize) -> [u8; 3],
+) -> Result<Rgb, CompareError> {
     let mut pixels = Vec::with_capacity(WIDTH * HEIGHT * 3);
-    for y in 0..HEIGHT {
-        for x in 0..WIDTH {
-            let source = ((top + y * SCALE) * capture.width + left + x * SCALE) * 3;
-            pixels.extend_from_slice(&capture.pixels[source..source + 3]);
+    if (width, height) == (WIDTH, HEIGHT) {
+        for index in 0..WIDTH * HEIGHT {
+            pixels.extend(pixel(index));
+        }
+    } else {
+        let (surface_width, surface_height) = (WIDTH * SCALE, HEIGHT * SCALE);
+        if width < surface_width || height < surface_height {
+            return Err(CompareError(format!(
+                "Godot capture is {width}x{height}, expected {WIDTH}x{HEIGHT} or at least \
+                 {surface_width}x{surface_height}"
+            )));
+        }
+        let left = (width - surface_width) / 2;
+        let top = (height - surface_height) / 2;
+        for y in 0..HEIGHT {
+            for x in 0..WIDTH {
+                pixels.extend(pixel((top + y * SCALE) * width + left + x * SCALE));
+            }
         }
     }
     Ok(Rgb {
@@ -161,18 +249,29 @@ pub fn normalize_godot(capture: &Rgb) -> Result<Rgb, CompareError> {
     })
 }
 
-/// The `region` rectangle of a 320x224 frame.
-pub fn crop(frame: &Rgb, region: Region) -> Result<Rgb, CompareError> {
+/// The byte rows of `frame` that `region` covers, each `region.width * 3`
+/// bytes, after checking the frame is a whole 320x224 RGB image and the
+/// region lies inside it.
+fn region_rows(frame: &Rgb, region: Region) -> Result<impl Iterator<Item = &[u8]>, CompareError> {
     if (frame.width, frame.height) != (WIDTH, HEIGHT) {
         return Err(CompareError(format!(
             "a region is cut from a {WIDTH}x{HEIGHT} frame, not {}x{}",
             frame.width, frame.height
         )));
     }
-    let mut pixels = Vec::with_capacity(region.width * region.height * 3);
-    for row in region.y..region.y + region.height {
+    check_pixels(frame.width, frame.height, 3, frame.pixels.len())?;
+    region.check()?;
+    Ok((region.y..region.y + region.height).map(move |row| {
         let start = (row * WIDTH + region.x) * 3;
-        pixels.extend_from_slice(&frame.pixels[start..start + region.width * 3]);
+        &frame.pixels[start..start + region.width * 3]
+    }))
+}
+
+/// The `region` rectangle of a 320x224 frame.
+pub fn crop(frame: &Rgb, region: Region) -> Result<Rgb, CompareError> {
+    let mut pixels = Vec::with_capacity(region.width * region.height * 3);
+    for row in region_rows(frame, region)? {
+        pixels.extend_from_slice(row);
     }
     Ok(Rgb {
         width: region.width,
@@ -189,16 +288,34 @@ pub fn rmse(left: &Rgb, right: &Rgb) -> Result<f64, CompareError> {
     {
         return Err(CompareError("images do not have equal RGB sizes".into()));
     }
-    let squared: u64 = left
-        .pixels
-        .iter()
-        .zip(&right.pixels)
+    Ok(root_mean(
+        squared(&left.pixels, &right.pixels),
+        left.pixels.len(),
+    ))
+}
+
+/// The sum of squared differences of two equal-length byte runs.
+fn squared(left: &[u8], right: &[u8]) -> u64 {
+    left.iter()
+        .zip(right)
         .map(|(&a, &b)| {
             let difference = u64::from(a.abs_diff(b));
             difference * difference
         })
+        .sum()
+}
+
+fn root_mean(squared: u64, count: usize) -> f64 {
+    (squared as f64 / count as f64).sqrt()
+}
+
+/// [`rmse`] of the two frames' `region` crops, without copying them out.
+fn region_rmse(left: &Rgb, right: &Rgb, region: Region) -> Result<f64, CompareError> {
+    let total = region_rows(left, region)?
+        .zip(region_rows(right, region)?)
+        .map(|(a, b)| squared(a, b))
         .sum();
-    Ok((squared as f64 / left.pixels.len() as f64).sqrt())
+    Ok(root_mean(total, region.width * region.height * 3))
 }
 
 /// One comparison's report line, as `tools/certify.py` reads it:
@@ -208,7 +325,8 @@ pub fn compare(
     oracle_png: &[u8],
     region: Option<Region>,
 ) -> Result<String, CompareError> {
-    let godot = read_rgb(godot_png)?;
+    let godot = png::decode(godot_png)?;
+    let pixels = Pixels::new(&godot)?;
     let oracle = read_rgb(oracle_png)?;
     if (oracle.width, oracle.height) != (WIDTH, HEIGHT) {
         return Err(CompareError(format!(
@@ -216,22 +334,17 @@ pub fn compare(
             oracle.width, oracle.height
         )));
     }
-    let normalized = normalize_godot(&godot)?;
-    let (left, right, scope) = match region {
+    let normalized = normalized(godot.width, godot.height, |index| pixels.at(index))?;
+    let (scope, error) = match region {
         Some(region) => (
-            crop(&normalized, region)?,
-            crop(&oracle, region)?,
             format!(" region={region}"),
+            region_rmse(&normalized, &oracle, region)?,
         ),
-        None => (normalized, oracle.clone(), String::new()),
+        None => (String::new(), rmse(&normalized, &oracle)?),
     };
     Ok(format!(
-        "godot={}x{} normalized={WIDTH}x{HEIGHT} oracle={}x{}{scope} rmse={:.6}",
-        godot.width,
-        godot.height,
-        oracle.width,
-        oracle.height,
-        rmse(&left, &right)?
+        "godot={}x{} normalized={WIDTH}x{HEIGHT} oracle={}x{}{scope} rmse={error:.6}",
+        godot.width, godot.height, oracle.width, oracle.height,
     ))
 }
 

@@ -123,6 +123,86 @@ fn the_grave_stairs_are_plannable_only_through_the_interacts_opens() {
     assert!(error.reason.contains("via_warp 7"), "{}", error.reason);
 }
 
+const GRAVE_INTERACT: &str = "{\"do\": \"interact\", \"cell\": [20, 26], \"face\": \"up\", \"opens\": [[20, 24], [21, 24], [20, 25], [21, 25]], \"note\": \"Speak at the grave's middle blocks";
+const GRAVE_EXPECT: &str = "{\"do\": \"expect\", \"map\": 288, \"party\": [\"Chaz\", \"Rika\", \"Rune\", \"Wren\", \"Raja\"], \"flags_set\": [\"event:0x81\", \"event:0x84\"], \"note\": \"the scene ran";
+
+/// Opens add up: cells a `wait` opened stay open when the `interact` after
+/// it on the same map opens another (here the cell the party stands on, which
+/// frees nothing), so the stairs walk is still plannable.
+#[test]
+fn an_interact_adds_to_the_cells_already_open_on_its_map() {
+    let text = mutate(
+        &main_text(),
+        GRAVE_INTERACT,
+        "{\"do\": \"wait\", \"frames\": 1, \"opens\": [[20, 24], [21, 24], [20, 25], [21, 25]]},\n        \
+         {\"do\": \"interact\", \"cell\": [20, 26], \"face\": \"up\", \"opens\": [[20, 26]], \"note\": \"Speak at the grave's middle blocks",
+    );
+    let Some(report) = run(&text) else { return };
+    assert!(
+        report.is_ok(),
+        "errors: {:#?}",
+        report
+            .errors
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+    );
+}
+
+/// Losing track of the party closes what was open: after an `expect` that
+/// names another map and no cell, a later `expect` back on the grave's map
+/// does not bring the scene's opened cells back, so the stairs walk is
+/// rejected again.
+#[test]
+fn an_unknown_position_closes_the_cells_an_interact_opened() {
+    let text = mutate(
+        &main_text(),
+        GRAVE_EXPECT,
+        &format!(
+            "{{\"do\": \"expect\", \"map\": 1}},\n        {}",
+            GRAVE_EXPECT.replace("\"map\": 288,", "\"map\": 288, \"cell\": [20, 26],")
+        ),
+    );
+    let Some(report) = run(&text) else { return };
+    let error = report
+        .errors
+        .iter()
+        .find(|e| e.chapter == "dezolis-tyler-grave")
+        .expect("the stairs walk is rejected in its chapter");
+    assert!(error.reason.contains("via_warp 7"), "{}", error.reason);
+}
+
+/// An item is the same item by name, in another case, or by number: held
+/// and absent at once is rejected however the two claims spell it.
+#[test]
+fn an_item_held_and_absent_under_another_spelling_is_rejected() {
+    const SUPPLIES: &str = "\"items_held\": [\"SOL-DEW\", \"MOON-DEW\", \"STAR-DEW\"], \"items_absent\": [\"HUNT-KNIFE\", \"LTHR-CLOTH\"], \"note\": \"the supplies in the pack\"";
+    let Some(pack) = pack() else { return };
+    let sol_dew = pack
+        .battle
+        .equipment
+        .items
+        .iter()
+        .find(|i| i.display_name.as_deref() == Some("SOL-DEW"))
+        .expect("the pack names SOL-DEW")
+        .id;
+    for absent in [format!("{sol_dew}"), "\"sol-dew\"".to_owned()] {
+        let text = mutate(
+            &main_text(),
+            SUPPLIES,
+            &SUPPLIES.replace("\"LTHR-CLOTH\"]", &format!("\"LTHR-CLOTH\", {absent}]")),
+        );
+        let report = run(&text).unwrap();
+        let error = report
+            .errors
+            .iter()
+            .find(|e| e.reason.contains("both held and absent"))
+            .unwrap_or_else(|| panic!("{absent}: {:?}", report.errors));
+        assert_eq!(error.chapter, "meese-supplies");
+        assert!(error.reason.contains("SOL-DEW"), "{}", error.reason);
+    }
+}
+
 #[test]
 fn a_wrong_item_id_is_rejected_with_its_location() {
     let text = mutate(

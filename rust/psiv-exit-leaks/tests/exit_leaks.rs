@@ -119,6 +119,30 @@ fn a_report_in_either_log_fails_once() {
     );
 }
 
+/// A log path whose metadata cannot be read for a reason other than its
+/// absence is an error, not a log that was never written: here a path under a
+/// regular file (`ENOTDIR`), which no file can be created at either.
+#[test]
+fn a_log_that_cannot_be_examined_is_an_error_not_a_clean_run() {
+    let dir = log_dir("unexaminable");
+    let file = write(&dir, "run.log", CLEAN.as_bytes());
+    let under = file.join("godot.log");
+    let error = logged_exit_leaks(&[&under]).unwrap_err();
+    assert_ne!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
+    assert_eq!(run(&[&under]).0, Some(2));
+}
+
+/// A symbolic link that loops is no missing log either.
+#[cfg(unix)]
+#[test]
+fn a_looping_link_is_an_error_not_a_clean_run() {
+    let dir = log_dir("loop");
+    let link = dir.join("run.log");
+    std::os::unix::fs::symlink(&link, &link).unwrap();
+    let error = logged_exit_leaks(&[&link]).unwrap_err();
+    assert_ne!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
+}
+
 #[test]
 fn bytes_that_are_not_utf8_do_not_hide_a_report() {
     let dir = log_dir("lossy");

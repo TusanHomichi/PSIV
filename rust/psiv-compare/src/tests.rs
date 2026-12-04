@@ -206,3 +206,90 @@ fn the_report_line_names_the_region_and_the_error() {
     assert_eq!(error.0, "oracle frame is 2x2, expected 320x224");
     assert!(compare(b"not a png", &png(&oracle), None).is_err());
 }
+
+#[test]
+fn a_region_whose_edges_overflow_is_refused() {
+    let max = usize::MAX;
+    for text in [
+        format!("{max},0,1,1"),
+        format!("0,{max},1,1"),
+        format!("1,0,{max},1"),
+        format!("0,1,1,{max}"),
+    ] {
+        let error = Region::parse(&text).unwrap_err();
+        assert!(error.0.contains("not inside"), "{text}: {error}");
+    }
+}
+
+#[test]
+fn a_crop_outside_the_frame_or_of_a_short_buffer_is_an_error() {
+    let outside = Region {
+        x: 300,
+        y: 0,
+        width: 40,
+        height: 10,
+    };
+    let error = crop(&frame(), outside).unwrap_err();
+    assert!(error.0.contains("not inside"), "{error}");
+    let short = Rgb {
+        width: WIDTH,
+        height: HEIGHT,
+        pixels: vec![0; 10],
+    };
+    let error = crop(&short, REGION).unwrap_err();
+    assert!(error.0.contains("pixel bytes"), "{error}");
+}
+
+#[test]
+fn a_capture_whose_pixels_do_not_fill_it_is_an_error() {
+    let short = Rgb {
+        width: 1280,
+        height: 800,
+        pixels: vec![0; 30],
+    };
+    let error = normalize_godot(&short).unwrap_err();
+    assert!(error.0.contains("pixel bytes"), "{error}");
+}
+
+/// Converting only the sampled pixels gives the surface converting every
+/// pixel gives, for each colour type, at the Godot size and the retail one;
+/// and a region's error is its crops' error.
+#[test]
+fn sampling_the_decoded_image_matches_converting_all_of_it() {
+    let mut seed = 0x2545_f491_u32;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed.to_le_bytes()[0]
+    };
+    let plte: Vec<u8> = (0..16 * 3).map(|_| next()).collect();
+    let trns: Vec<u8> = (0..12).map(|_| next()).collect();
+    for (width, height) in [(1280, 800), (WIDTH, HEIGHT)] {
+        for (colour, channels) in [(2, 3), (6, 4), (3, 1)] {
+            let pixels: Vec<u8> = (0..width * height * channels)
+                .map(|_| if colour == 3 { next() % 16 } else { next() })
+                .collect();
+            let image = Image {
+                header: &[],
+                width,
+                height,
+                colour,
+                plte: &plte,
+                trns: &trns,
+                pixels,
+            };
+            let whole = normalize_godot(&rgb(&image).unwrap()).unwrap();
+            assert_eq!(normalize_image(&image).unwrap(), whole, "{colour} {width}");
+        }
+    }
+    let oracle = frame();
+    let godot = paint(&paint(&oracle, 150, 110, [9, 200, 3]), 10, 10, [255, 0, 0]);
+    let cropped = rmse(
+        &crop(&godot, REGION).unwrap(),
+        &crop(&oracle, REGION).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(region_rmse(&godot, &oracle, REGION).unwrap(), cropped);
+    assert!(cropped > 0.0);
+}

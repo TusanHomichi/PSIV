@@ -89,6 +89,22 @@ pub fn chapter_save_file(save_dir: &Path, index: usize, chapter: &Chapter) -> Pa
     chapter_save_dir(save_dir, index, chapter).join("slot_1.sram")
 }
 
+/// A chapter's battle policy is one the runner defines.
+///
+/// # Errors
+///
+/// [`SetupError`] naming the chapter and the policy otherwise.
+pub(crate) fn known_policy(chapter: &Chapter) -> Result<(), SetupError> {
+    if policy::is_known(&chapter.random_battle_policy) {
+        Ok(())
+    } else {
+        Err(SetupError(format!(
+            "chapter {:?} names the battle policy {:?}, which the runner does not define",
+            chapter.id, chapter.random_battle_policy
+        )))
+    }
+}
+
 /// Plays `config.route`.
 ///
 /// # Errors
@@ -115,12 +131,7 @@ pub fn run(config: &RunConfig) -> Result<RunResult, SetupError> {
         ));
     }
     for chapter in &route.chapters {
-        if !policy::is_known(&chapter.random_battle_policy) {
-            return Err(SetupError(format!(
-                "chapter {:?} names the battle policy {:?}, which the runner does not define",
-                chapter.id, chapter.random_battle_policy
-            )));
-        }
+        known_policy(chapter)?;
     }
     if route.start.is_some() {
         return Err(SetupError(

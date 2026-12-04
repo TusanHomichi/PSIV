@@ -6,6 +6,7 @@ fn malformed_json_exits_two_and_emits_an_error_object() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_psiv-memory-verdict"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn()
         .unwrap();
     child.stdin.take().unwrap().write_all(b"{broken").unwrap();
@@ -17,6 +18,10 @@ fn malformed_json_exits_two_and_emits_an_error_object() {
             .as_str()
             .unwrap()
             .contains("invalid memory policy JSON")
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("invalid memory policy JSON"),
+        "the error also reaches stderr"
     );
 }
 

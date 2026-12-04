@@ -223,6 +223,14 @@ impl TryFrom<String> for FlagRef {
         .map_err(|_| format!("flag {text:?}: bad id"))?;
         let flag = match bank {
             "event" => Flag::event(id),
+            // A chest flag is event `0x100 + id`: past `0xfeff` it would
+            // overflow the event bank.
+            "chest" if id > u16::MAX - 0x100 => {
+                return Err(format!(
+                    "flag {text:?}: chest id is past {:#x}",
+                    u16::MAX - 0x100
+                ));
+            }
             "chest" => Flag::chest(id),
             "temp" => Flag::temp(id),
             "town" => Flag::town(id),
@@ -609,5 +617,20 @@ mod tests {
         assert!(Route::parse(&bad).unwrap_err().contains("unknown bank"));
         let ver = EXAMPLE.replace("\"format\": 1", "\"format\": 2");
         assert!(Route::parse(&ver).unwrap_err().contains("format 2"));
+    }
+
+    /// A chest flag is event `0x100 + id`: the last chest id the event bank
+    /// holds is `0xfeff`, and a larger one is refused instead of overflowing
+    /// onto another flag.
+    #[test]
+    fn a_chest_id_past_the_event_bank_is_rejected() {
+        let last = FlagRef::try_from("chest:0xfeff".to_owned()).unwrap();
+        assert_eq!(last.0, Flag::event(0xFFFF));
+        for text in ["chest:0xff00", "chest:0xffff", "chest:65535"] {
+            let error = FlagRef::try_from(text.to_owned()).unwrap_err();
+            assert!(error.contains("chest id"), "{text}: {error}");
+        }
+        let route = EXAMPLE.replace("chest:0x0d", "chest:0xff00");
+        assert!(Route::parse(&route).unwrap_err().contains("chest id"));
     }
 }

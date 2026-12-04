@@ -106,10 +106,12 @@ fn receiver_ident(token: &Token<'_>) -> bool {
 }
 
 pub fn float_sites(source: &str) -> Vec<Site> {
-    let tokens: Vec<_> = tokens(source)
-        .into_iter()
-        .filter(|t| !trivia(t.kind))
-        .collect();
+    sites_in(&tokens(source))
+}
+
+/// [`float_sites`] over an already-lexed source.
+fn sites_in(stream: &[Token<'_>]) -> Vec<Site> {
+    let tokens: Vec<_> = stream.iter().filter(|t| !trivia(t.kind)).collect();
     let mut sites = Vec::new();
     let mut macros = Vec::new();
     for (i, token) in tokens.iter().enumerate() {
@@ -143,7 +145,7 @@ pub fn float_sites(source: &str) -> Vec<Site> {
                 });
                 let receiver = i >= 2
                     && tokens[i - 1].text == "."
-                    && (receiver_ident(&tokens[i - 2])
+                    && (receiver_ident(tokens[i - 2])
                         || matches!(tokens[i - 2].kind, TokenKind::Literal { .. })
                         || matches!(tokens[i - 2].text, ")" | "]" | "}"));
                 !(integer_chain && receiver && !macros.last().copied().unwrap_or(false))
@@ -180,9 +182,10 @@ pub fn scan(root: &Path) -> Result<Vec<Violation>, String> {
                 walk(root, &path, found)?;
             } else if path.extension().is_some_and(|ext| ext == "rs") {
                 let source = fs::read_to_string(&path).map_err(|e| e.to_string())?;
-                let mut sites = float_sites(&source);
-                for example in
-                    examples(&source).map_err(|error| format!("{}: {error}", path.display()))?
+                let stream = tokens(&source);
+                let mut sites = sites_in(&stream);
+                for example in docs::examples_in(&stream)
+                    .map_err(|error| format!("{}: {error}", path.display()))?
                 {
                     for (line, token) in float_sites(&example.source) {
                         sites.push((example.lines[line - 1], token));

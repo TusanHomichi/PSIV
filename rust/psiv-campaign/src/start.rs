@@ -33,6 +33,77 @@ impl std::fmt::Display for SetupError {
 
 impl std::error::Error for SetupError {}
 
+/// A pack loaded once, so several sessions (a probe's trials) can start from
+/// clones of it instead of reading it again.
+#[derive(Clone)]
+pub struct Pack {
+    data: GameData,
+    files: BattleFiles,
+}
+
+impl Pack {
+    /// Loads the pack in `pack`.
+    ///
+    /// # Errors
+    ///
+    /// [`SetupError`] when the pack or its battle files cannot be read.
+    pub fn load(pack: &Path) -> Result<Pack, SetupError> {
+        let data = GameData::load(pack)
+            .map_err(|e| SetupError(format!("cannot load pack {}: {e}", pack.display())))?;
+        let files = BattleFiles::load(pack)
+            .map_err(|e| SetupError(format!("cannot load battle files: {e}")))?;
+        Ok(Pack { data, files })
+    }
+
+    /// Opens a session at `start`.
+    ///
+    /// # Errors
+    ///
+    /// [`SetupError`] when the save cannot be read or built.
+    pub fn open(self, start: &StartPoint) -> Result<(Session, TapeStart), SetupError> {
+        match start {
+            StartPoint::NewGame => {
+                let session = Session::start(self.data)
+                    .with_battles(self.files)
+                    .new_game()
+                    .map_err(|e| SetupError(format!("new game: {e}")))?;
+                Ok((session, TapeStart::NewGame))
+            }
+            StartPoint::Save(path) => {
+                let bytes = read_save(path)?;
+                let session = self.from_save_bytes(path, &bytes)?;
+                Ok((
+                    session,
+                    TapeStart::Save {
+                        hash: fnv1a64(&bytes),
+                    },
+                ))
+            }
+        }
+    }
+
+    /// A session from `bytes`, the save [`read_save`] read from `path`.
+    ///
+    /// # Errors
+    ///
+    /// [`SetupError`] when the save does not build.
+    pub fn from_save_bytes(self, path: &Path, bytes: &[u8]) -> Result<Session, SetupError> {
+        Session::start(self.data)
+            .with_battles(self.files)
+            .from_slot_bytes(bytes, slot_of(path))
+            .map_err(|e| SetupError(format!("save {}: {e}", path.display())))
+    }
+}
+
+/// The bytes of the save at `path`.
+///
+/// # Errors
+///
+/// [`SetupError`] when the file cannot be read.
+pub fn read_save(path: &Path) -> Result<Vec<u8>, SetupError> {
+    std::fs::read(path).map_err(|e| SetupError(format!("cannot read save {}: {e}", path.display())))
+}
+
 /// Opens a session at `start` over the pack in `pack`.
 ///
 /// # Errors
@@ -40,33 +111,7 @@ impl std::error::Error for SetupError {}
 /// [`SetupError`] when the pack, the battle files or the save cannot be read
 /// or built.
 pub fn open_session(pack: &Path, start: &StartPoint) -> Result<(Session, TapeStart), SetupError> {
-    let data = GameData::load(pack)
-        .map_err(|e| SetupError(format!("cannot load pack {}: {e}", pack.display())))?;
-    let files = BattleFiles::load(pack)
-        .map_err(|e| SetupError(format!("cannot load battle files: {e}")))?;
-    let start_pack = Session::start(data).with_battles(files);
-    match start {
-        StartPoint::NewGame => {
-            let session = start_pack
-                .new_game()
-                .map_err(|e| SetupError(format!("new game: {e}")))?;
-            Ok((session, TapeStart::NewGame))
-        }
-        StartPoint::Save(path) => {
-            let bytes = std::fs::read(path)
-                .map_err(|e| SetupError(format!("cannot read save {}: {e}", path.display())))?;
-            let slot = slot_of(path);
-            let session = start_pack
-                .from_slot_bytes(&bytes, slot)
-                .map_err(|e| SetupError(format!("save {}: {e}", path.display())))?;
-            Ok((
-                session,
-                TapeStart::Save {
-                    hash: fnv1a64(&bytes),
-                },
-            ))
-        }
-    }
+    Pack::load(pack)?.open(start)
 }
 
 /// The slot a file `slot_N.sram` holds (zero-based); slot 0 for any other name.

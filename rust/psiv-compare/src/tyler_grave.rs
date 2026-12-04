@@ -44,7 +44,7 @@ fn records(csv: &str) -> Result<BTreeMap<u32, Row<'_>>, String> {
 fn expect(
     frames: &BTreeMap<u32, Row<'_>>,
     frame: u32,
-    fields: &[(&str, String)],
+    fields: &[(&str, &str)],
 ) -> Result<(), String> {
     let row = frames
         .get(&frame)
@@ -53,7 +53,7 @@ fn expect(
         let actual = row
             .get(key)
             .ok_or_else(|| format!("missing column {key}"))?;
-        if *actual != expected {
+        if actual != expected {
             return Err(format!("frame {frame} {key}: {actual} != {expected}"));
         }
     }
@@ -69,18 +69,17 @@ pub fn measure(csv: &str) -> Result<Value, String> {
             &frames,
             frame,
             &[
-                ("map_index", "0120".into()),
-                ("c1_x_px", "304".into()),
-                ("c1_y_px", "432".into()),
-                ("cam_y_fg_px", "344".into()),
+                ("map_index", "0120"),
+                ("c1_x_px", "304"),
+                ("c1_y_px", "432"),
+                ("cam_y_fg_px", "344"),
                 (
                     "cam_x_fg_px",
                     if matches!(frame, 7200 | 7268) {
                         "156"
                     } else {
                         "152"
-                    }
-                    .into(),
+                    },
                 ),
                 (
                     "game_mode_routine",
@@ -88,8 +87,7 @@ pub fn measure(csv: &str) -> Result<Value, String> {
                         "0000"
                     } else {
                         "000C"
-                    }
-                    .into(),
+                    },
                 ),
             ],
         )?;
@@ -99,10 +97,10 @@ pub fn measure(csv: &str) -> Result<Value, String> {
             &frames,
             frame,
             &[
-                ("o02_x_px", "288".into()),
-                ("o03_x_px", "352".into()),
-                ("o02_facing", "0".into()),
-                ("o03_facing", "4".into()),
+                ("o02_x_px", "288"),
+                ("o03_x_px", "352"),
+                ("o02_facing", "0"),
+                ("o03_facing", "4"),
             ],
         )?;
     }
@@ -113,16 +111,21 @@ pub fn measure(csv: &str) -> Result<Value, String> {
             10..=14 => 2,
             _ => 3,
         };
+        let (o02, o03) = (
+            (288 + (-update).div_euclid(4)).to_string(),
+            (352 + update / 2).to_string(),
+        );
+        let index = index.to_string();
         expect(
             &frames,
             7203 + update as u32,
             &[
-                ("o02_x_px", (288 + (-update).div_euclid(4)).to_string()),
-                ("o03_x_px", (352 + update / 2).to_string()),
-                ("o02_facing", "16".into()),
-                ("o03_facing", "20".into()),
-                ("o02_map_idx", index.to_string()),
-                ("o03_map_idx", index.to_string()),
+                ("o02_x_px", &o02),
+                ("o03_x_px", &o03),
+                ("o02_facing", "16"),
+                ("o03_facing", "20"),
+                ("o02_map_idx", &index),
+                ("o03_map_idx", &index),
             ],
         )?;
     }
@@ -131,12 +134,12 @@ pub fn measure(csv: &str) -> Result<Value, String> {
             &frames,
             frame,
             &[
-                ("o02_x_px", "272".into()),
-                ("o03_x_px", "384".into()),
-                ("o02_facing", "8".into()),
-                ("o03_facing", "12".into()),
-                ("o02_map_idx", "0".into()),
-                ("o03_map_idx", "0".into()),
+                ("o02_x_px", "272"),
+                ("o03_x_px", "384"),
+                ("o02_facing", "8"),
+                ("o03_facing", "12"),
+                ("o02_map_idx", "0"),
+                ("o03_map_idx", "0"),
             ],
         )?;
     }

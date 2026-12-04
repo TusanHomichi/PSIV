@@ -9,7 +9,9 @@ mod identity;
 
 type Result<T> = std::result::Result<T, String>;
 
-fn mode(samples: &[Value]) -> Result<bool> {
+/// The static counter's availability the samples agree on, or `None` when
+/// there is no sample to say.
+fn mode(samples: &[Value]) -> Result<Option<bool>> {
     let mut available = None;
     for sample in samples {
         let Some(sample) = sample.as_object() else {
@@ -27,7 +29,7 @@ fn mode(samples: &[Value]) -> Result<bool> {
         }
         available = Some(current);
     }
-    Ok(available.unwrap_or(true))
+    Ok(available)
 }
 
 fn charge(sample: &mut Value, available: bool) {
@@ -63,7 +65,7 @@ fn prepare(mut request: Value) -> Value {
     let mut modes = Vec::new();
     if let Some(samples) = request.get("samples").and_then(Value::as_array) {
         match mode(samples) {
-            Ok(available) => modes.push(available),
+            Ok(available) => modes.extend(available),
             Err(error) => return preparation_error(&error, false),
         }
     }
@@ -75,11 +77,10 @@ fn prepare(mut request: Value) -> Value {
             let Some(samples) = probe.get_mut("samples").and_then(Value::as_array_mut) else {
                 continue;
             };
-            let available = match mode(samples) {
-                Ok(available) => available,
+            let sampled = match mode(samples) {
+                Ok(sampled) => sampled,
                 Err(error) => return preparation_error(&format!("{name} probe {error}"), true),
             };
-            modes.push(available);
             let orphan_available = match probe.get("orphan_monitor_available") {
                 None => true,
                 Some(Value::Bool(value)) => *value,
@@ -87,6 +88,9 @@ fn prepare(mut request: Value) -> Value {
                     return preparation_error("inconsistent orphan-monitor availability", true);
                 }
             };
+            // A probe without samples takes its capability from its monitor.
+            let available = sampled.unwrap_or(orphan_available);
+            modes.push(available);
             if orphan_available != available {
                 return preparation_error("inconsistent orphan-monitor availability", true);
             }
@@ -156,8 +160,12 @@ fn finalize(request: Value) -> Result<Value> {
         .cloned()
         .ok_or("finalize needs a verdict object")?;
     if bracket_only {
-        // Failure verdicts carry a reason rather than numeric bracket terms.
-        if verdict.get("reason").is_some() {
+        // Failure verdicts carry a reason rather than numeric bracket terms;
+        // a reason beside any other pass is no failure verdict.
+        if let Some(reason) = verdict.get("reason") {
+            if verdict.get("pass") != Some(&Value::Bool(false)) || !reason.is_string() {
+                return Err("a bracket verdict with a reason must fail with a text reason".into());
+            }
             return Ok(verdict);
         }
         let static_growth = request

@@ -107,13 +107,15 @@ impl Mover {
 /// fault. The runner's halt rule and the planner's edges both ask this.
 #[must_use]
 pub fn borders_warp(map: &FieldMap, cell: Cell) -> bool {
-    let beside: Vec<Cell> = [(0, -1), (0, 1), (-1, 0), (1, 0)]
+    [(0, -1), (0, 1), (-1, 0), (1, 0)]
         .into_iter()
         .filter_map(|(dx, dy)| map.normalize_signed(i32::from(cell.x) + dx, i32::from(cell.y) + dy))
-        .collect();
-    map.warps()
-        .iter()
-        .any(|warp| beside.iter().any(|c| warp.source.contains(*c)))
+        .any(|beside| {
+            // A footprint may run past a torus seam and wrap.
+            map.warps()
+                .iter()
+                .any(|warp| map.rect_contains(warp.source, beside))
+        })
 }
 
 /// Where a leg ends.

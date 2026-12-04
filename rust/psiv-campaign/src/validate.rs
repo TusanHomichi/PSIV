@@ -236,6 +236,14 @@ impl<'a> Run<'a> {
         })
     }
 
+    /// Forgets where the party is. What was opened closes with it: the
+    /// party may have left the map, so a later `expect` that pins it there
+    /// again does not bring the opened cells back.
+    fn clear_pos(&mut self) {
+        self.pos = None;
+        self.opened.clear();
+    }
+
     /// Moves the tracked position; leaving a map closes what was opened on it.
     fn move_to(&mut self, to: Position) {
         if let Some(from) = self.pos
@@ -275,7 +283,7 @@ impl<'a> Run<'a> {
                 if *arrival_scene {
                     // The scene the load starts moves the party: where it ends,
                     // and whether it still rides, is the next `expect`'s claim.
-                    self.pos = None;
+                    self.clear_pos();
                     self.mover = None;
                 }
                 Ok(())
@@ -348,7 +356,9 @@ impl<'a> Run<'a> {
                 })?;
                 if !opens.is_empty() {
                     self.opened
-                        .insert(here.map, opens.iter().map(|c| c.cell()).collect());
+                        .entry(here.map)
+                        .or_default()
+                        .extend(opens.iter().map(|c| c.cell()));
                 }
                 Ok(())
             }
@@ -500,7 +510,7 @@ impl<'a> Run<'a> {
             )
         })?;
         self.report.planned_steps += plan.steps.len();
-        self.pos = None;
+        self.clear_pos();
         Ok(())
     }
 
@@ -566,7 +576,7 @@ impl<'a> Run<'a> {
             } else if self.pos.is_some_and(|p| p.map != map) {
                 // The route claims a different map and no cell: position is
                 // honestly unknown until a later expect pins it.
-                self.pos = None;
+                self.clear_pos();
             }
         }
         if let Some(party) = &expect.party {
@@ -577,14 +587,18 @@ impl<'a> Run<'a> {
                 }
             }
         }
-        for item in expect.items_held.iter().chain(&expect.items_absent) {
-            self.item(item)?;
-        }
-        if let Some(both) = expect
+        // Compared by id: a name in another case, or a number, is the same item.
+        let held = expect
             .items_held
             .iter()
-            .find(|held| expect.items_absent.contains(held))
-        {
+            .map(|item| Ok((item, self.item(item)?)))
+            .collect::<Result<Vec<_>, String>>()?;
+        let absent = expect
+            .items_absent
+            .iter()
+            .map(|item| self.item(item))
+            .collect::<Result<BTreeSet<u8>, String>>()?;
+        if let Some((both, _)) = held.iter().find(|(_, id)| absent.contains(id)) {
             return Err(format!("item {both} is both held and absent"));
         }
         if let Some(vehicle) = expect.vehicle {

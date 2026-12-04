@@ -12,6 +12,241 @@ use sha2::{Digest, Sha256};
 pub mod ending_credits;
 pub mod ending_staff;
 
+/// What the staff and credits endings share: pinned oracle frames, ordered
+/// observations, exact comparisons and the verdict that records them. Each
+/// ending module holds only its pairs, inputs and per-phase state checks.
+mod ending_shared {
+    use std::path::Path;
+
+    use serde_json::{Value, json};
+
+    use crate::{Result, array, number, require, sha256};
+
+    /// One oracle frame an ending compares a native capture against.
+    pub(crate) trait Frame {
+        fn label(&self) -> &'static str;
+        fn frame(&self) -> u64;
+        fn digest(&self) -> &'static str;
+    }
+
+    /// An ending's comparison contract.
+    pub(crate) struct Ending<P: 'static> {
+        /// How messages name it: `staff`, `credits`.
+        pub kind: &'static str,
+        /// How many pairs it has, in words, as messages give it.
+        pub count: &'static str,
+        pub tape: &'static str,
+        pub region: [u64; 4],
+        pub pairs: &'static [P],
+        /// The native capture the negative control compares against the
+        /// oracle frame of another phase.
+        pub control_label: &'static str,
+        pub control_frame: u64,
+        /// The control's name in its error, and the verdict key its report
+        /// is recorded under.
+        pub control: &'static str,
+        pub control_key: &'static str,
+        /// Files under the source root whose SHA-256 the verdict records.
+        pub inputs: [&'static str; 5],
+        /// The ending's own checks of one observation, by index and pair.
+        pub phase: fn(usize, &Value, &P) -> Result<()>,
+    }
+
+    pub(crate) fn read(path: &Path) -> Result<Vec<u8>> {
+        std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))
+    }
+
+    pub(crate) fn pinned(path: &Path, expected: &str) -> Result<()> {
+        require(
+            sha256(&read(path)?) == expected,
+            &format!("oracle identity changed: {}", path.display()),
+        )
+    }
+
+    fn directory(request: &Value) -> Result<&Path> {
+        Ok(Path::new(
+            request["directory"].as_str().ok_or("missing directory")?,
+        ))
+    }
+
+    impl<P: Frame> Ending<P> {
+        pub fn plan(&self) -> Value {
+            json!({
+                "tape": self.tape,
+                "patches": ["7200:FFFFECA8:8021", "7200:FFFFEC20:000C"],
+                "pairs": self.pairs.iter().map(|p| json!({"label":p.label(),"frame":p.frame()})).collect::<Vec<_>>(),
+                "region": self.region,
+                "negative_control": {"native_label":self.control_label,"oracle_frame":self.control_frame}
+            })
+        }
+
+        /// Check regenerated oracle bytes before allowing a native run.
+        pub fn oracle_identity(&self, directory: &Path) -> Result<()> {
+            for pair in self.pairs {
+                pinned(
+                    &directory.join(format!("frame_{}.png", pair.frame())),
+                    pair.digest(),
+                )?;
+            }
+            Ok(())
+        }
+
+        pub fn validate_observations(&self, captures: &Value) -> Result<()> {
+            let kind = self.kind;
+            let rows = array(captures)?;
+            require(
+                rows.len() == self.pairs.len(),
+                &format!("expected all {} {kind} observations", self.count),
+            )?;
+            let mut previous = 0;
+            for (index, (row, pair)) in rows.iter().zip(self.pairs).enumerate() {
+                require(
+                    row["label"].as_str() == Some(pair.label()),
+                    &format!("missing or reordered {kind} observations"),
+                )?;
+                let tick = number(&row["tick"]).ok_or("invalid native observation tick")?;
+                require(
+                    tick > previous,
+                    &format!("{kind} ticks must be positive and strictly increasing"),
+                )?;
+                (self.phase)(index, row, pair)?;
+                let viewport = array(&row["viewport"])?;
+                require(
+                    viewport.len() == 2
+                        && number(&viewport[0]) == Some(1280)
+                        && number(&viewport[1]) == Some(800),
+                    &format!("{kind} viewport must be 1280x800"),
+                )?;
+                previous = tick;
+            }
+            Ok(())
+        }
+
+        pub fn observations(&self, directory: &Path) -> Result<Value> {
+            let captures: Value = serde_json::from_slice(&read(&directory.join("captures.json"))?)
+                .map_err(|error| error.to_string())?;
+            self.validate_observations(&captures)?;
+            Ok(captures)
+        }
+
+        pub fn validate_comparisons(
+            &self,
+            comparisons: &Value,
+            negative: &Value,
+            leaks: &Value,
+        ) -> Result<()> {
+            let kind = self.kind;
+            require(array(leaks)?.is_empty(), "Godot reported exit leaks")?;
+            let rows = array(comparisons)?;
+            require(
+                rows.len() == self.pairs.len(),
+                &format!("expected all {} {kind} comparisons", self.count),
+            )?;
+            for (row, pair) in rows.iter().zip(self.pairs) {
+                require(
+                    row["label"].as_str() == Some(pair.label()),
+                    &format!("missing or reordered {kind} comparisons"),
+                )?;
+                // psiv-compare emits six decimal places. Missing/malformed
+                // metrics and any nonzero difference are failures, not absent
+                // observations.
+                require(
+                    row["rmse"].as_str() == Some("0.000000"),
+                    &format!(
+                        "{kind} {} is not an exact match: {}",
+                        pair.label(),
+                        row["rmse"]
+                    ),
+                )?;
+                require(
+                    row["comparison"].as_str().is_some_and(|s| !s.is_empty()),
+                    "missing comparison report",
+                )?;
+            }
+            let rejected = negative["rmse"]
+                .as_str()
+                .and_then(|s| s.parse::<f64>().ok())
+                .is_some_and(|rmse| rmse.is_finite() && rmse > 0.0);
+            require(
+                rejected,
+                &format!("{} negative control was not rejected", self.control),
+            )?;
+            require(
+                negative["comparison"]
+                    .as_str()
+                    .is_some_and(|s| !s.is_empty()),
+                "missing negative-control report",
+            )
+        }
+
+        /// All acceptance policy and file identities are decided here. Errors
+        /// exit nonzero through the JSON bridge; Python never interprets a
+        /// verdict.
+        pub fn verify(&self, request: &Value) -> Result<Value> {
+            let directory = directory(request)?;
+            let root = Path::new(request["root"].as_str().ok_or("missing source root")?);
+            self.oracle_identity(&directory.join("oracle"))?;
+            let captures = self.observations(directory)?;
+            self.validate_comparisons(
+                &request["comparisons"],
+                &request["negative_control"],
+                &request["exit_leaks"],
+            )?;
+            let mut results = Vec::new();
+            for ((native, pair), comparison) in array(&captures)?
+                .iter()
+                .zip(self.pairs)
+                .zip(array(&request["comparisons"])?)
+            {
+                let mut row = native
+                    .as_object()
+                    .ok_or_else(|| format!("{} observation must be an object", self.kind))?
+                    .clone();
+                row.insert("oracle_frame".into(), json!(pair.frame()));
+                row.insert("oracle_sha256".into(), json!(pair.digest()));
+                row.insert(
+                    "capture_sha256".into(),
+                    json!(sha256(&read(
+                        &directory.join(format!("{}.png", pair.label()))
+                    )?)),
+                );
+                row.insert("rmse".into(), comparison["rmse"].clone());
+                row.insert("comparison".into(), comparison["comparison"].clone());
+                results.push(Value::Object(row));
+            }
+            let mut inputs = serde_json::Map::new();
+            for name in self.inputs {
+                inputs.insert(name.into(), json!(sha256(&read(&root.join(name))?)));
+            }
+            let mut verdict = serde_json::Map::new();
+            verdict.insert("pass".into(), json!(true));
+            verdict.insert("git".into(), request["metadata"]["git"].clone());
+            verdict.insert("inputs".into(), Value::Object(inputs));
+            verdict.insert("run_root".into(), request["metadata"]["run_root"].clone());
+            verdict.insert("region".into(), json!(self.region));
+            verdict.insert("results".into(), json!(results));
+            verdict.insert(self.control_key.into(), request["negative_control"].clone());
+            verdict.insert("elapsed_s".into(), request["metadata"]["elapsed_s"].clone());
+            Ok(Value::Object(verdict))
+        }
+
+        /// The bridge's `ending-<kind>[-plan|-oracle|-observations]`
+        /// operations, by the part after `ending-<kind>`.
+        pub fn exchange(&self, operation: &str, request: &Value) -> Result<Value> {
+            match operation {
+                "-plan" => Ok(self.plan()),
+                "-oracle" => {
+                    self.oracle_identity(directory(request)?)?;
+                    Ok(json!({"pass":true}))
+                }
+                "-observations" => self.observations(directory(request)?),
+                "" => self.verify(request),
+                _ => Err("unknown native verification operation".into()),
+            }
+        }
+    }
+}
+
 type Result<T> = std::result::Result<T, String>;
 
 pub fn sha256(bytes: &[u8]) -> String {
@@ -123,8 +358,10 @@ pub fn receipt(wanted: &Value, report: &Value, directory: &Path) -> Result<()> {
         )?;
         if want["capture"].as_bool() == Some(true) {
             let path = directory.join(format!("{}.png", want["label"].as_str().unwrap()));
+            // A path JSON cannot spell can match no reported capture.
+            let expected = path.to_str().ok_or("capture path is not UTF-8")?;
             require(
-                got["capture"].as_str() == path.to_str(),
+                got["capture"].as_str() == Some(expected),
                 "capture path mismatch",
             )?;
             let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -148,6 +385,16 @@ fn observations(native: &Value) -> Result<BTreeMap<&str, &Value>> {
         )?;
     }
     Ok(rows)
+}
+
+/// The capture observation `label` wrote: a path whose file is `<label>.png`,
+/// as [`receipt`] names it, never a missing, foreign or non-text capture.
+fn capture<'a>(row: &'a Value, label: &str) -> Result<&'a str> {
+    let file = format!("{label}.png");
+    row["capture"]
+        .as_str()
+        .filter(|path| Path::new(path).file_name().and_then(|name| name.to_str()) == Some(&file))
+        .ok_or_else(|| format!("{label} capture is missing or is not {file}"))
 }
 
 fn indices(rows: &Value) -> Result<BTreeSet<u64>> {
@@ -191,7 +438,7 @@ pub fn zema(native: &Value, map: &Value) -> Result<Value> {
                 .map_err(|e| e.to_string())?,
         );
         frames.push(r["frame"].as_u64().ok_or("invalid Zema page frame")?);
-        captures.push(json!({"label":label,"path":r["capture"]}));
+        captures.push(json!({"label":label,"path":capture(r, &label)?}));
     }
     require(
         pages.len() == 50 && frames.windows(2).all(|p| p[0] < p[1]),
@@ -210,7 +457,7 @@ pub fn zema(native: &Value, map: &Value) -> Result<Value> {
                 }),
             "missing Igglanova at recorded entrance position",
         )?;
-        captures.push(json!({"label":label,"path":r["capture"]}));
+        captures.push(json!({"label":label,"path":capture(r, label)?}));
     }
     let r = row("zema-restored")?;
     let restored = &r["state"];
@@ -288,7 +535,7 @@ pub fn zema(native: &Value, map: &Value) -> Result<Value> {
             "resident has not taken its restored palette sheet",
         )?;
     }
-    captures.push(json!({"label":"zema-restored","path":r["capture"]}));
+    captures.push(json!({"label":"zema-restored","path":capture(r, "zema-restored")?}));
     Ok(
         json!({"pass":true,"pages":50,"resident_sheets":7,"palette_copy":"0x051E56","cram_line":3,"frames":frames,"captures":captures}),
     )
@@ -306,29 +553,16 @@ pub fn exchange(request: &Value) -> Result<Value> {
             Ok(json!({"pass":true}))
         }
         Some("zema") => zema(&request["native"], &request["map"]),
-        Some("ending-staff-plan") => Ok(ending_staff::plan()),
-        Some("ending-staff-oracle") => {
-            ending_staff::oracle_identity(Path::new(
-                request["directory"].as_str().ok_or("missing directory")?,
-            ))?;
-            Ok(json!({"pass":true}))
+        Some(operation) => {
+            if let Some(rest) = operation.strip_prefix("ending-staff") {
+                ending_staff::STAFF.exchange(rest, request)
+            } else if let Some(rest) = operation.strip_prefix("ending-credits") {
+                ending_credits::CREDITS.exchange(rest, request)
+            } else {
+                Err("unknown native verification operation".into())
+            }
         }
-        Some("ending-staff-observations") => ending_staff::observations(Path::new(
-            request["directory"].as_str().ok_or("missing directory")?,
-        )),
-        Some("ending-staff") => ending_staff::verify(request),
-        Some("ending-credits-plan") => Ok(ending_credits::plan()),
-        Some("ending-credits-oracle") => {
-            ending_credits::oracle_identity(Path::new(
-                request["directory"].as_str().ok_or("missing directory")?,
-            ))?;
-            Ok(json!({"pass":true}))
-        }
-        Some("ending-credits-observations") => ending_credits::observations(Path::new(
-            request["directory"].as_str().ok_or("missing directory")?,
-        )),
-        Some("ending-credits") => ending_credits::verify(request),
-        _ => Err("unknown native verification operation".into()),
+        None => Err("unknown native verification operation".into()),
     }
 }
 
