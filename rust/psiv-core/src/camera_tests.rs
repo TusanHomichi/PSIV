@@ -390,9 +390,11 @@ fn step_shifts_past_31_leave_the_sign() {
     assert_eq!(asr(-0x1234, 40), -1);
     assert_eq!(asr(0x1234, 200), 0);
     assert_eq!(asr(-8, 2), -2);
-    let mut camera = Camera::default();
-    camera.step_x = -0x40_000;
-    camera.step_y = 0x40_000;
+    let mut camera = Camera {
+        step_x: -0x40_000,
+        step_y: 0x40_000,
+        ..Camera::default()
+    };
     camera.damp_step(CameraPlane::Foreground, 32, 255);
     assert_eq!((camera.step_x, camera.step_y), (-0x3F_FFF, 0x40_000));
     camera.shift_x_step(CameraPlane::Foreground, 64);

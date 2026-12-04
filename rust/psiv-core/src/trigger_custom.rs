@@ -119,7 +119,7 @@ fn mile_sand_worm(ctx: &TriggerContext<'_>) -> TriggerResult {
         return TriggerResult::NoEvent;
     }
     let (x, y) = (ctx.at.x as u16, ctx.at.y as u16);
-    let in_box = x <= 0x170 && y >= 0x150 && y <= 0x2B0;
+    let in_box = x <= 0x170 && (0x150..=0x2B0).contains(&y);
     if !in_box {
         return TriggerResult::NoEvent;
     }
@@ -399,7 +399,7 @@ fn carnivorous_trees(ctx: &TriggerContext<'_>) -> TriggerResult {
     }
 
     let (x, y) = (ctx.at.x as u16, ctx.at.y as u16);
-    let in_arm_a = y <= 0xC0 && x >= 0xBA0 && x <= 0xBB0;
+    let in_arm_a = y <= 0xC0 && (0xBA0..=0xBB0).contains(&x);
     if in_arm_a {
         // $4C, upgraded to $4D when Raja is sick and the trees have not fired.
         let upgraded = ctx.state.is_set(RAJA_SICK) && ctx.state.is_clear(CARNIVOROUS_TREES);
