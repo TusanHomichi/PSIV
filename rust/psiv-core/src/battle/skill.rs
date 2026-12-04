@@ -285,17 +285,7 @@ pub(super) fn resolve_skill(
     if id == 46 {
         // loc_3CB70 (ps4.asm:78878-78886) clears bit 3 for every occupied
         // party fighter, even one excluded from the TP effect's human range.
-        for fighter in roster.iter_mut().filter(|f| f.id.side() == Side::Party) {
-            let removed = fighter.stats.status & status::ASLEEP;
-            fighter.stats.status &= !status::ASLEEP;
-            if removed != 0 {
-                events.push(BattleEvent::StatusRestored {
-                    actor,
-                    target: fighter.id,
-                    removed,
-                });
-            }
-        }
+        roster.clear_party_sleep(actor, events);
     }
     Ok(died)
 }

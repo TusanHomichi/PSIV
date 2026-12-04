@@ -340,17 +340,7 @@ pub(super) fn resolve_technique(
     if tech.effect == 14 {
         // loc_39494 (ps4.asm:74439-74448): every character, including dead
         // androids and off-party records. It does not restore agility.
-        for fighter in roster.iter_mut().filter(|f| f.id.side() == Side::Party) {
-            let removed = fighter.stats.status & status::ASLEEP;
-            fighter.stats.status &= !status::ASLEEP;
-            if removed != 0 {
-                events.push(BattleEvent::StatusRestored {
-                    actor,
-                    target: fighter.id,
-                    removed,
-                });
-            }
-        }
+        roster.clear_party_sleep(actor, events);
         events.push(BattleEvent::CharacterSleepCleared);
     }
     died

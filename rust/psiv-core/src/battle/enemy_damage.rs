@@ -478,19 +478,7 @@ pub(super) fn resolve_damage_skill(
     let living = roster.side(Side::Party).filter(|f| f.is_alive()).count();
     route.draws.draw(living, rolls);
     if class == DamageClass::AllPartyParalyzingTrio {
-        const PARALYZED: u8 = super::stats::status::PARALYZED;
-        for slot in 6..=8u8 {
-            if let Some(fighter) = FighterId::new(slot).and_then(|id| roster.get_mut(id))
-                && fighter.stats.status & PARALYZED == 0
-            {
-                fighter.stats.status |= PARALYZED;
-                events.push(BattleEvent::StatusInflicted {
-                    actor,
-                    target: fighter.id,
-                    status: PARALYZED,
-                });
-            }
-        }
+        roster.paralyze_enemy_trio(actor, events);
     }
     match class {
         // One request against the object's `$38`, the drawn
