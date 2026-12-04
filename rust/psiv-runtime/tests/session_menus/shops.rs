@@ -417,3 +417,45 @@ fn the_shop_sounds_its_opening_steps_and_picks_and_nothing_else() {
     );
     assert_eq!(shop_page(&player), ShopPage::Farewell);
 }
+
+/// The buy list's message is the row's own line from the pack, its
+/// `InventoryDescriptions` entry (`loc_65BCC`, `ps4.asm:135947-135957`), and
+/// never the item's name standing in for one; every counter's stock has one.
+#[test]
+fn the_buy_list_describes_the_row_under_its_cursor_in_its_own_words() {
+    if !pack_present() {
+        eprintln!("runtime pack not present; skipping");
+        return;
+    }
+    let mut player = Player::new(ITEM_SHOP, &chaz_alone(100));
+    player.talk_up();
+    player.tick(Pad::NEUTRAL);
+    player.press(Button::Speak); // the greeting's wait
+    player.press(Button::Speak); // BUY
+    let view = player.session.shop_view().unwrap().clone();
+    assert_eq!(view.page, ShopPage::BuyList);
+    let row = &view.stock[view.item_selection];
+    assert!(!row.description.is_empty(), "{} has a line", row.name);
+    assert_ne!(row.description, row.name);
+    assert_eq!(view.prompt(), Some(row.description.clone()));
+    player.press(Button::Speak);
+    let confirm = player.session.shop_view().unwrap();
+    assert_eq!(confirm.page, ShopPage::BuyConfirm);
+    assert!(
+        confirm.prompt().unwrap().starts_with(&row.name),
+        "the confirmation names the item"
+    );
+
+    let shops = player.runtime().data().shops().expect("the pack has shops");
+    for inventory in &shops.inventories {
+        for item in &inventory.items {
+            assert!(
+                !item.description.is_empty() && item.description != item.display_name,
+                "list {} item {}: {:?}",
+                inventory.index,
+                item.item_id,
+                item.description
+            );
+        }
+    }
+}

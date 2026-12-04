@@ -108,6 +108,11 @@ pub struct ShopItem {
     pub display_name: String,
     /// The disassembly's symbol.
     pub symbol: String,
+    /// What the buy list says of the item under its cursor: the item's
+    /// `InventoryDescriptions` line (`ps4.asm:344143`), which `loc_65BCC`
+    /// finds by the item id less one (`ps4.asm:135947-135957`).
+    #[serde(default)]
+    pub description: String,
 }
 
 /// One `ShopInventories` list.

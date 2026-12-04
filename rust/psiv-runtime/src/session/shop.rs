@@ -96,11 +96,21 @@ pub struct ShopStock {
     pub item_id: u8,
     /// The cartridge's name for the item.
     pub name: String,
-    /// The disassembly's symbol, which the window keys its description on.
-    pub symbol: String,
+    /// What the list says of the item under its cursor
+    /// ([`psiv_data::ShopItem::description`]).
+    pub description: String,
     /// The price, spent unchanged.
     pub price: u32,
 }
+
+/// The BUY/SELL window's rows: `loc_2AE1AE` (`ps4.asm:345113-345117`), which
+/// `Win_ShopBuySell` lays out (`ps4.asm:134974`).
+pub const SHOP_MENU_ROWS: [&str; 2] = ["buy", "sell"];
+
+/// The confirmations' rows: `loc_2AA126` (`ps4.asm:340418-340422`), which the
+/// buy, sell and inn confirmations lay out (`ps4.asm:135225`, `:135535`,
+/// `:136324`).
+pub const SHOP_CONFIRM_ROWS: [&str; 2] = ["YES", "NO"];
 
 /// The counter the window is open at.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -197,7 +207,7 @@ impl ShopView {
                         .map(|item| ShopStock {
                             item_id: item.item_id,
                             name: item.display_name.clone(),
-                            symbol: item.symbol.clone(),
+                            description: item.description.clone(),
                             price: item.buy_price,
                         })
                         .collect()
@@ -219,6 +229,50 @@ impl ShopView {
         };
         view.refresh(runtime);
         view
+    }
+
+    /// The main message window's text on this page; `None` where the page
+    /// draws no message (a buy list with no row under its cursor).
+    ///
+    /// A result or farewell is the line the transaction chose. The buy list
+    /// shows the item's own description (`loc_65BCC`, `ps4.asm:135947-135957`).
+    /// The rest is the port's copy as the shell drew it before #840: the
+    /// confirmation, sell and menu prompts are the first variant of
+    /// `loc_68334` (`ps4.asm:135841`), `loc_68344` (`ps4.asm:135483`) and
+    /// `loc_68354` (`ps4.asm:135186`), whereas the
+    /// cartridge picks every one of those tables by the counter's text variant
+    /// ([`text_variant`]), which these lines do not yet.
+    pub fn prompt(&self) -> Option<String> {
+        let stock = self.stock.get(self.item_selection);
+        let owned = self.items.get(self.item_selection);
+        Some(match (self.counter.is_inn, self.page) {
+            (_, ShopPage::Message | ShopPage::Farewell) => self.message.clone(),
+            (true, ShopPage::InnConfirm) => {
+                format!("{} meseta.\nWould you care to stay?", self.inn_cost)
+            }
+            (true, _) => "Welcome! This is the inn.".to_owned(),
+            (false, ShopPage::Greeting) => format!(
+                "Welcome! This is\nthe {} store.",
+                match self.counter.trade_fragment {
+                    0 => "weapon",
+                    1 => "armor",
+                    _ => "item",
+                }
+            ),
+            (false, ShopPage::BuyList) => stock?.description.clone(),
+            (false, ShopPage::BuyConfirm) => format!("{}.\nIs this what you want?", stock?.name),
+            (false, ShopPage::SellList | ShopPage::SellConfirm) if owned.is_none() => {
+                "You don't have anything to sell.".to_owned()
+            }
+            (false, ShopPage::SellList) => "What would you like to sell?".to_owned(),
+            (false, ShopPage::SellConfirm) => {
+                let item = owned?;
+                format!("{}?\n{} meseta.", item.name, item.sell_price)
+            }
+            (false, ShopPage::Root | ShopPage::InnGreeting | ShopPage::InnConfirm) => {
+                "Do you need anything else?".to_owned()
+            }
+        })
     }
 
     /// Re-reads the purse, the party's items and the inn's bill: on open and
@@ -701,6 +755,7 @@ mod tests {
             buy_price: 20,
             display_name: "Monomate".to_owned(),
             symbol: "Monomate".to_owned(),
+            description: String::new(),
         });
         for (data, sound) in [(empty, None), (stocked, Some(0xF3))] {
             let mut view = ShopView::open(&data.counters[1], &data, &runtime);

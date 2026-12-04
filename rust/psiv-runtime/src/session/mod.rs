@@ -163,7 +163,10 @@ pub use camp::{
     CampPage, CampView, MACRO_ACTIONS, MacroDraft, OrderDraft, ROOT_OPTIONS, SYSTEM_OPTIONS,
     TOWN_PAGE_ROWS, TeardownView, WindowRecord, WindowRect, WindowTeardown, town_page_rows,
 };
-pub use shop::{ShopCounterView, ShopOwnedItem, ShopPage, ShopStock, ShopView};
+pub use shop::{
+    SHOP_CONFIRM_ROWS, SHOP_MENU_ROWS, ShopCounterView, ShopOwnedItem, ShopPage, ShopStock,
+    ShopView,
+};
 
 use battle::BattleMode;
 use destination::DestinationMode;

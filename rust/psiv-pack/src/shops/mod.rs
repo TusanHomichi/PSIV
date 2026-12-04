@@ -11,6 +11,7 @@
 //! objects and collision grid: the `maps` section builds it once those are
 //! written ([`ShopMap`]).
 
+mod descriptions;
 mod flow;
 mod portraits;
 mod tables;
@@ -224,6 +225,7 @@ pub fn build(rom: &Rom, root: &Path, maps: &[ShopMap]) -> Result<Json, PackError
     let rows = tables::locations(data, lists.len())?;
     let prices = prices(data, flow.sell_divisor)?;
     let names = item_names(rom)?;
+    let descriptions = descriptions::descriptions(data)?;
     let maps_by_id: BTreeMap<u16, &ShopMap> = maps.iter().map(|map| (map.id, map)).collect();
     let mut objects: HashMap<(u16, u32, u32), &Npc> = HashMap::new();
     for map in maps {
@@ -263,7 +265,8 @@ pub fn build(rom: &Rom, root: &Path, maps: &[ShopMap]) -> Result<Json, PackError
             bound.entry(index).or_default().push(c.record.id);
         }
     }
-    let (inventories, inventory_research) = inventories(&lists, &prices, &names, &bound)?;
+    let (inventories, inventory_research) =
+        inventories(&lists, &prices, &names, &descriptions, &bound)?;
     let (inns, inn_research) = inns(&rates, &counters, &flow)?;
     let portraits = portraits::write(data, rom.decodes(), root)?;
 
@@ -421,6 +424,7 @@ fn inventories(
     lists: &[Inventory],
     prices: &[Price],
     names: &HashMap<u64, String>,
+    descriptions: &[String],
     bound: &BTreeMap<usize, Vec<usize>>,
 ) -> Result<(Vec<ShopInventory>, Vec<Json>), PackError> {
     let mut typed = Vec::new();
@@ -441,6 +445,16 @@ fn inventories(
                 buy_price: u32::from(p.buy),
                 display_name,
                 symbol: item_symbol(item).expect("checked by the table").to_owned(),
+                description: usize::from(item)
+                    .checked_sub(1)
+                    .and_then(|index| descriptions.get(index))
+                    .cloned()
+                    .ok_or_else(|| {
+                        PackError(format!(
+                            "shop {} sells item {item}, which has no description",
+                            list.index
+                        ))
+                    })?,
             });
             extra.push(
                 Json::object()
