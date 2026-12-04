@@ -15,7 +15,6 @@ use psiv_data::{ElementRef, Equipment, EquipmentBonuses, EquipmentFile, Equipmen
 
 use super::names::{Display, ITEM_TYPES, display, element};
 use super::rules::{BONUS_FIELDS, ITEM_BYTES, ITEM_TABLE, Rules, TypeRule};
-use super::serialize;
 use crate::PackError;
 use crate::json::{Json, overlay};
 use crate::map_symbols::CHARACTER_SYMBOLS;
@@ -280,7 +279,7 @@ pub fn build(
         types: types.values().map(equipment_type).collect(),
         items: records,
     };
-    let mut out = serialize(&file, "the equipment")?;
+    let mut out = Json::from_serialize(&file, "the equipment")?;
     let fields = Json::object()
         .with("usable_by", format!("0x{:02X}", rules.equip.usable_by))
         .with("type", format!("0x{:02X}", rules.equip.type_offset))

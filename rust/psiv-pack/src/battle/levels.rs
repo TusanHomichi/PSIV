@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 use psiv_data::{Level, LevelStats, LevelTable, LevelsFile, NamedId};
 
 use super::names::{SKILLS, TECHNIQUES};
-use super::{range, serialize};
+use super::range;
 use crate::PackError;
 use crate::json::{Json, overlay};
 use crate::m68k;
@@ -132,7 +132,7 @@ pub fn build(rom: &[u8]) -> Result<Json, PackError> {
         total_records: total as u32,
         characters: tables,
     };
-    let mut out = serialize(&file, "the levels")?;
+    let mut out = Json::from_serialize(&file, "the levels")?;
     let extra = Json::object()
         .with("kind", "battle_levels")
         .with(

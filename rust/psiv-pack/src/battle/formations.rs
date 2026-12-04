@@ -19,7 +19,7 @@ use psiv_data::{
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 
-use super::{range, serialize};
+use super::range;
 use crate::PackError;
 use crate::decode::{Call, Decodes};
 use crate::json::{Json, overlay};
@@ -478,7 +478,7 @@ pub fn build(rom: &[u8], decodes: &Decodes) -> Result<Json, PackError> {
         map_bindings: bindings,
         position_grids: grids,
     };
-    let mut out = serialize(&file, "the formations")?;
+    let mut out = Json::from_serialize(&file, "the formations")?;
     let research = Json::object()
         .with("kind", "battle_formations")
         .with(

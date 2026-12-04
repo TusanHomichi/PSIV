@@ -19,7 +19,7 @@ use super::names::{
     Display, SKILLS, TECHNIQUES, display, element, enemy_skill_symbols, named_byte, stat, target,
     usability,
 };
-use super::{range, serialize};
+use super::range;
 use crate::PackError;
 use crate::json::{Json, overlay};
 use crate::m68k;
@@ -345,7 +345,7 @@ pub fn build(rom: &[u8], names: &HashMap<&'static str, Display>) -> Result<Json,
     };
     over.insert("counts", counts);
     over.insert("census", census(&file, count, out_of_range));
-    let mut out = serialize(&file, "the abilities")?;
+    let mut out = Json::from_serialize(&file, "the abilities")?;
     overlay(&mut out, &over);
     Ok(out)
 }

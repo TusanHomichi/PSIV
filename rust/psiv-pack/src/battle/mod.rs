@@ -33,12 +33,6 @@ fn range(values: impl Iterator<Item = u64> + Clone) -> Json {
         .with("max", values.max())
 }
 
-fn serialize<T: serde::Serialize>(value: &T, what: &str) -> Result<Json, PackError> {
-    serde_json::to_value(value)
-        .map(|value| Json::from(&value))
-        .map_err(|error| PackError(format!("cannot serialize {what}: {error}")))
-}
-
 /// `battle/enemies.json`, `battle/formations.json`, `battle/levels.json`,
 /// `battle/abilities.json`, `battle/characters.json` with
 /// `battle/status_portraits/`, `battle/equipment.json` and

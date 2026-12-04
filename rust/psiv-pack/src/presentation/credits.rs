@@ -132,12 +132,8 @@ pub(super) fn extract(rom: &Rom) -> Result<EndingCreditsAssets, PackError> {
 
 pub(super) fn build(rom: &Rom, root: &Path) -> Result<crate::json::Json, PackError> {
     let assets = extract(rom)?;
-    let value = serde_json::to_value(&assets).map_err(|e| PackError(e.to_string()))?;
-    let sha256 = crate::write_json(
-        root,
-        psiv_data::CREDITS_FILE,
-        &crate::json::Json::from(value),
-    )?;
+    let file = crate::json::Json::from_serialize(&assets, psiv_data::CREDITS_FILE)?;
+    let sha256 = crate::write_json(root, psiv_data::CREDITS_FILE, &file)?;
     Ok(crate::json::Json::object()
         .with("file", psiv_data::CREDITS_FILE)
         .with("sha256", sha256)

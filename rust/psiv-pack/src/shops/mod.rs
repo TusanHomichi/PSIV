@@ -116,12 +116,6 @@ fn cell(x: u16, y: u16) -> (u16, u16) {
     (x >> 4, (y + 0x10) >> 4)
 }
 
-fn serialize<T: serde::Serialize>(value: &T, what: &str) -> Result<Json, PackError> {
-    serde_json::to_value(value)
-        .map(|value| Json::from(&value))
-        .map_err(|error| PackError(format!("cannot serialize {what}: {error}")))
-}
-
 struct Counter<'a> {
     row: &'a Location,
     record: ShopCounter,
@@ -181,7 +175,7 @@ fn counter<'a>(
             .with("object_index", npc.index)
             .with("object_id", npc.object_id)
             .with("symbol", npc.symbol.clone())
-            .with("facing", serialize(&npc.facing, "a facing")?)
+            .with("facing", Json::from_serialize(&npc.facing, "a facing")?)
             .with("dialogue_id", npc.dialogue_id)
             .with("x_cell", npc.x_cell)
             .with("y_cell", npc.y_cell),
@@ -296,7 +290,7 @@ pub fn build(rom: &Rom, root: &Path, maps: &[ShopMap]) -> Result<Json, PackError
         inns,
         lines: lines(rom)?,
     };
-    let mut out = serialize(&typed, "the shops")?;
+    let mut out = Json::from_serialize(&typed, "the shops")?;
     let research = Json::object()
         .with("format_version", crate::PACK_FORMAT_VERSION)
         .with("kind", "shops")

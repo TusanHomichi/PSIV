@@ -477,9 +477,7 @@ pub fn map_file(
             "the chunk definition copies",
         )?,
     };
-    let value = serde_json::to_value(&file)
-        .map_err(|error| PackError(format!("cannot serialize map {:#x}: {error}", record.id)))?;
-    let mut out = Json::from(&value);
+    let mut out = Json::from_serialize(&file, &format!("map {:#x}", record.id))?;
 
     // What the game doesn't read, and what the Python builder writes differently.
     let warp_targets: Vec<Json> = file

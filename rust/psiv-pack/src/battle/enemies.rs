@@ -16,7 +16,7 @@ use super::names::{
     Display, PROPERTIES, basic_attack_status, display, element, enemy_symbols, named_byte,
     property_level,
 };
-use super::{range, serialize};
+use super::range;
 use crate::PackError;
 use crate::json::{Json, overlay};
 use crate::rom::hex6;
@@ -147,7 +147,7 @@ pub fn build(rom: &[u8], names: &Display) -> Result<Json, PackError> {
         properties: properties.into_iter().collect(),
         enemies,
     };
-    let mut out = serialize(&file, "the enemies")?;
+    let mut out = Json::from_serialize(&file, "the enemies")?;
     let over = Json::object()
         .with("kind", "battle_enemies")
         .with(

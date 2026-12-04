@@ -398,9 +398,7 @@ pub fn build(rom: &Rom, root: &Path) -> Result<Json, PackError> {
     for (covers, data) in backgrounds.iter().enumerate() {
         crate::write_file(root, &format!("{DIRECTORY}/background_{covers}.idx"), data)?;
     }
-    let value = serde_json::to_value(&record)
-        .map_err(|error| PackError(format!("cannot serialize ship_menu.json: {error}")))?;
-    let mut file = Json::from(&value);
+    let mut file = Json::from_serialize(&record, "ship_menu.json")?;
     overlay(&mut file, &research);
     let path = format!("{DIRECTORY}/ship_menu.json");
     let sha = crate::write_json(root, &path, &file)?;

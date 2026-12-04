@@ -853,9 +853,7 @@ pub fn extract_new_game<'a>(
 pub fn build(rom: &Rom, root: &Path) -> Result<crate::json::Json, PackError> {
     let data = rom.bytes();
     let (typed, research) = extract_new_game(data, rom.maps()?.real())?;
-    let value = serde_json::to_value(&typed)
-        .map_err(|error| PackError(format!("cannot serialize game_start.json: {error}")))?;
-    let mut file = Json::from(&value);
+    let mut file = Json::from_serialize(&typed, NAME)?;
     overlay(&mut file, &research);
     let sha = crate::write_json(root, NAME, &file)?;
     Ok(Json::object().with("game_start", headline(&file, sha)?))

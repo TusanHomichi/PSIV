@@ -177,33 +177,37 @@ impl<T: Into<Json>> From<Option<T>> for Json {
 /// already sorted (`serde_json::Map` is a `BTreeMap` here).
 impl From<&serde_json::Value> for Json {
     fn from(value: &serde_json::Value) -> Self {
+        Json::from(value.clone())
+    }
+}
+
+/// As [`From<&serde_json::Value>`], moving the strings and keys rather than
+/// copying them.
+impl From<serde_json::Value> for Json {
+    fn from(value: serde_json::Value) -> Self {
         use serde_json::Value;
         match value {
             Value::Null => Json::Null,
-            Value::Bool(b) => Json::Bool(*b),
-            Value::Number(n) => {
-                if let Some(i) = n.as_i64() {
-                    Json::Int(i128::from(i))
-                } else if let Some(u) = n.as_u64() {
-                    Json::Int(i128::from(u))
-                } else {
-                    Json::Float(n.as_f64().unwrap_or(f64::NAN))
-                }
+            Value::Bool(b) => Json::Bool(b),
+            Value::Number(n) => number(&n),
+            Value::String(s) => Json::Str(s),
+            Value::Array(items) => Json::Array(items.into_iter().map(Json::from).collect()),
+            Value::Object(map) => {
+                Json::Object(map.into_iter().map(|(k, v)| (k, Json::from(v))).collect())
             }
-            Value::String(s) => Json::Str(s.clone()),
-            Value::Array(items) => Json::Array(items.iter().map(Json::from).collect()),
-            Value::Object(map) => Json::Object(
-                map.iter()
-                    .map(|(k, v)| (k.clone(), Json::from(v)))
-                    .collect(),
-            ),
         }
     }
 }
 
-impl From<serde_json::Value> for Json {
-    fn from(value: serde_json::Value) -> Self {
-        Json::from(&value)
+/// A `serde_json` number: an integer stays an `int`, anything else is a
+/// `float`.
+fn number(n: &serde_json::Number) -> Json {
+    if let Some(i) = n.as_i64() {
+        Json::Int(i128::from(i))
+    } else if let Some(u) = n.as_u64() {
+        Json::Int(i128::from(u))
+    } else {
+        Json::Float(n.as_f64().unwrap_or(f64::NAN))
     }
 }
 
@@ -255,11 +259,15 @@ impl Json {
         serde_json::from_value(self.to_value()?).map_err(|e| crate::PackError(e.to_string()))
     }
 
-    /// A typed value as the pack writes it (`serde_json`'s data model).
-    pub fn from_serialize<T: serde::Serialize>(value: &T) -> Result<Json, crate::PackError> {
+    /// A typed value as the pack writes it (`serde_json`'s data model);
+    /// `what` names it if it cannot be.
+    pub fn from_serialize<T: serde::Serialize>(
+        value: &T,
+        what: &str,
+    ) -> Result<Json, crate::PackError> {
         serde_json::to_value(value)
             .map(Json::from)
-            .map_err(|e| crate::PackError(e.to_string()))
+            .map_err(|e| crate::PackError(format!("cannot serialize {what}: {e}")))
     }
 }
 

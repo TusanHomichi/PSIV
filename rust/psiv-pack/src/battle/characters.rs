@@ -24,10 +24,10 @@ use super::names::{
     Display, PROFESSIONS, PROPERTIES, SKILLS, TECHNIQUES, display, element, named_byte,
     property_level,
 };
+use super::range;
 use super::rules::{
     CHARACTER_BYTES, CHARACTER_TABLE, CharInit, ElementRules, Rules, SLOTS, TypeRule,
 };
-use super::{range, serialize};
 use crate::PackError;
 use crate::json::{Json, overlay};
 use crate::map_symbols::CHARACTER_SYMBOLS;
@@ -484,7 +484,7 @@ pub fn build(
         count: characters.len() as u32,
         characters,
     };
-    let mut out = serialize(&file, "the characters")?;
+    let mut out = Json::from_serialize(&file, "the characters")?;
     // The profession is `{id, symbol, display_name}`, not a `NamedId`'s
     // `{id, name}`: drop the schema's name before the research goes on.
     if let Json::Object(pairs) = &mut out
