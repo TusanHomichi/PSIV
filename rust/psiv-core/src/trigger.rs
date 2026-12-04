@@ -96,15 +96,18 @@ pub enum AxisPredicate {
 }
 
 impl AxisPredicate {
-    /// Whether `value` satisfies the predicate.
+    /// Whether `value` satisfies the predicate, both read as the 16-bit
+    /// words `cmpi.w` compares: object row zero's `-16` is `$FFF0`, above
+    /// every bound the table writes.
     #[must_use]
     pub const fn matches(self, value: i32) -> bool {
+        let value = value as u16;
         match self {
             AxisPredicate::Any => true,
-            AxisPredicate::Exact(v) => value == v,
-            AxisPredicate::AtLeast(v) => value >= v,
-            AxisPredicate::AtMost(v) => value <= v,
-            AxisPredicate::Between(lo, hi) => value >= lo && value <= hi,
+            AxisPredicate::Exact(v) => value == v as u16,
+            AxisPredicate::AtLeast(v) => value >= v as u16,
+            AxisPredicate::AtMost(v) => value <= v as u16,
+            AxisPredicate::Between(lo, hi) => value >= lo as u16 && value <= hi as u16,
         }
     }
 }

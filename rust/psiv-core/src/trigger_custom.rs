@@ -20,9 +20,14 @@ const SPAN_20: (i32, i32) = (0x20, 0x20);
 /// `XYRange_XPlus40_YPlus20`: `tx <= px < tx+$40 && ty <= py < ty+$20`.
 const SPAN_40_20: (i32, i32) = (0x40, 0x20);
 
-/// The helper's half-open containment test.
+/// The helper's half-open containment test, on words: `addi.w` forms the
+/// far edge and `cmp.w` with `bhi`/`bls` compares unsigned.
 const fn in_span(at: PixelPos, target: (i32, i32), span: (i32, i32)) -> bool {
-    at.x >= target.0 && at.x < target.0 + span.0 && at.y >= target.1 && at.y < target.1 + span.1
+    const fn within(at: i32, from: i32, span: i32) -> bool {
+        let (at, from) = (at as u16, from as u16);
+        at >= from && at < from.wrapping_add(span as u16)
+    }
+    within(at.x, target.0, span.0) && within(at.y, target.1, span.1)
 }
 
 /// Collision type 2 — `TileColl_Recovery`, the value `RunEvent_Recovery` edges on.
@@ -113,7 +118,8 @@ fn mile_sand_worm(ctx: &TriggerContext<'_>) -> TriggerResult {
     if ctx.state.is_set(SAND_WORM_FOUGHT) {
         return TriggerResult::NoEvent;
     }
-    let in_box = ctx.at.x <= 0x170 && ctx.at.y >= 0x150 && ctx.at.y <= 0x2B0;
+    let (x, y) = (ctx.at.x as u16, ctx.at.y as u16);
+    let in_box = x <= 0x170 && y >= 0x150 && y <= 0x2B0;
     if !in_box {
         return TriggerResult::NoEvent;
     }
@@ -392,7 +398,8 @@ fn carnivorous_trees(ctx: &TriggerContext<'_>) -> TriggerResult {
         return TriggerResult::NoEvent;
     }
 
-    let in_arm_a = ctx.at.y <= 0xC0 && ctx.at.x >= 0xBA0 && ctx.at.x <= 0xBB0;
+    let (x, y) = (ctx.at.x as u16, ctx.at.y as u16);
+    let in_arm_a = y <= 0xC0 && x >= 0xBA0 && x <= 0xBB0;
     if in_arm_a {
         // $4C, upgraded to $4D when Raja is sick and the trees have not fired.
         let upgraded = ctx.state.is_set(RAJA_SICK) && ctx.state.is_clear(CARNIVOROUS_TREES);
@@ -539,6 +546,24 @@ mod tests {
         state.set(Flag::event(0x9C)).unwrap();
         let gated = ctx(&state, 0x100, 0x400);
         assert_eq!(carnivorous_trees(&gated), TriggerResult::NoEvent);
+    }
+
+    /// Row zero's `curr_y_pos` is `-16`, the word `$FFF0`: `cmpi.w #$C0 / bhi`
+    /// sends it past arm A, and the sand worm's `bcs`/`bhi` box rejects it.
+    #[test]
+    fn row_zero_is_the_word_fff0_in_the_custom_boxes() {
+        let state = GameState::new();
+        let top = ctx(&state, 0xBA0, -16);
+        assert_eq!(carnivorous_trees(&top), TriggerResult::NoEvent);
+        // Unsigned: `$FFF0` lies in `$FFDF..$FFFF`, and an `addi.w` edge that
+        // wraps to `$0000` contains nothing.
+        assert!(in_span(top.at, (0xBA0, 0xFFDF), SPAN_20));
+        assert!(!in_span(top.at, (0xBA0, 0xFFE0), SPAN_20));
+        assert!(!in_span(top.at, (0xBA0, 0), SPAN_20));
+        let worm = ctx(&state, 0x100, -16);
+        assert_eq!(mile_sand_worm(&worm), TriggerResult::NoEvent);
+        let left = ctx(&state, -16, 0x200);
+        assert_eq!(mile_sand_worm(&left), TriggerResult::NoEvent);
     }
 
     #[test]
