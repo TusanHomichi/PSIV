@@ -63,7 +63,11 @@ fn fixed_constants(rom: &[u8]) -> Result<Value, PackError> {
     }))
 }
 
-pub(super) fn driver(rom: &[u8], raw_files: &mut RawFiles) -> Result<Driver, PackError> {
+pub(super) fn driver(
+    rom: &[u8],
+    rom_sha256: &str,
+    raw_files: &mut RawFiles,
+) -> Result<Driver, PackError> {
     let mut regions = BTreeMap::new();
     for (name, label, start, end, _) in KNOWN_REGIONS {
         let path = format!("raw/driver/{name}.bin");
@@ -101,7 +105,7 @@ pub(super) fn driver(rom: &[u8], raw_files: &mut RawFiles) -> Result<Driver, Pac
     };
     Ok(Driver {
         provenance: json!({
-            "rom_sha256": sha(rom),
+            "rom_sha256": rom_sha256,
             "rom_size_bytes": rom.len(),
             "source_tree": "reference/ps4disasm/sound",
             "source_files": [
@@ -226,7 +230,7 @@ pub(super) fn dac_banks(
                 length_bytes: length as u32,
                 rom_offset: rom_offset(sample_offset),
                 raw_file: raw_path,
-                raw_sha256: sha(raw),
+                raw_sha256: sha256(raw),
             });
         }
         dac.banks.push(DacBank {

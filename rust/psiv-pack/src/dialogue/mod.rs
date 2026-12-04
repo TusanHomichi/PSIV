@@ -16,9 +16,8 @@ mod trees;
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use sha2::{Digest, Sha256};
-
 use crate::json::Json;
+use crate::rom::sha256;
 use crate::{PackError, Rom, gfx};
 
 /// `DIALOGUE_FORMAT_VERSION`, which tracks the pack's.
@@ -214,10 +213,6 @@ fn slice<'a>(rom: &'a [u8], at: usize, len: usize, what: &str) -> Result<&'a [u8
             "{what} at 0x{at:06X} (+{len}) runs past the end of the ROM"
         ))
     })
-}
-
-fn sha256(bytes: &[u8]) -> String {
-    crate::png::hex(&Sha256::digest(bytes))
 }
 
 /// `check_signatures`: every transcribed routine is the retail one.

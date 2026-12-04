@@ -11,11 +11,11 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use sha2::{Digest, Sha256};
-
 use super::enemies::{Record, Source, bank, bounds, mapping, records};
 use super::{compose, enemy_palette, safe};
 use crate::json::Json;
+use crate::png::hex;
+use crate::rom::sha256;
 use crate::{PackError, png};
 
 /// `ENEMY_SPRITE_MAPPING_TABLE`.
@@ -50,14 +50,6 @@ fn refuse<T>(message: String) -> Result<T, PackError> {
 
 fn hex6(value: usize) -> String {
     format!("0x{value:06X}")
-}
-
-fn hex(bytes: &[u8]) -> String {
-    crate::png::hex(bytes)
-}
-
-fn sha256(bytes: &[u8]) -> String {
-    hex(&Sha256::digest(bytes))
 }
 
 fn slice<'a>(rom: &'a [u8], at: usize, len: usize, what: &str) -> Result<&'a [u8], PackError> {
@@ -98,7 +90,7 @@ fn pinned<'a>(
 
 /// `verify_enemy_overlay_sources`: the table, ZoranBult's entry and the
 /// animation routine, pinned before anything is decoded.
-fn provenance(rom: &[u8]) -> Result<Json, PackError> {
+fn provenance(rom: &[u8], rom_sha256: &str) -> Result<Json, PackError> {
     let first = pinned(
         rom,
         TABLE,
@@ -128,7 +120,7 @@ fn provenance(rom: &[u8]) -> Result<Json, PackError> {
         "EnemySprites_Animate: retail opcode signature changed",
     )?;
     Ok(Json::object()
-        .with("rom_sha256", sha256(rom))
+        .with("rom_sha256", rom_sha256)
         .with("table_signature", hex(first))
         .with(
             "table_signature_sha256",
@@ -618,8 +610,8 @@ fn frame(
 
 /// `emit_enemy_overlays`: write every enabled piece's frames and return the
 /// index.
-pub fn write(rom: &[u8], root: &Path) -> Result<Json, PackError> {
-    let mut provenance = provenance(rom)?;
+pub fn write(rom: &[u8], rom_sha256: &str, root: &Path) -> Result<Json, PackError> {
+    let mut provenance = provenance(rom, rom_sha256)?;
     let records = records(rom)?;
     let (enemies, max_end) = decode(rom, &records)?;
     provenance.insert(

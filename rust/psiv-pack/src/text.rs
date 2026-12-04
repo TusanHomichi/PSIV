@@ -8,6 +8,7 @@
 use std::sync::OnceLock;
 
 use crate::json::Json;
+use crate::png::hex;
 
 pub const WINDOW: &str = "window";
 pub const DIALOGUE: &str = "dialogue";
@@ -246,10 +247,6 @@ pub const TEXT_ACTIONS: [(&str, u8); 13] = [
     ("set_event_flag", 1),
     ("elsydeon_broken", 0),
 ];
-
-fn hex(bytes: &[u8]) -> String {
-    crate::png::hex(bytes)
-}
 
 /// `_control_length`: the control code at `index`, its total length (code,
 /// $F2's action byte, operands) and its segment record.

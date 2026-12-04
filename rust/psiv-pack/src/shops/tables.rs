@@ -6,6 +6,7 @@
 
 use crate::PackError;
 use crate::map_symbols::{ITEM_SYMBOLS, MAP_SYMBOLS};
+use crate::png::hex;
 
 const TERMINATOR: u8 = 0xFF;
 /// `ShopInventories`, end-exclusive: `0x682A3` is the `even` pad byte.
@@ -98,10 +99,6 @@ pub fn item_symbol(id: u8) -> Option<&'static str> {
 
 fn error(message: String) -> PackError {
     PackError(message)
-}
-
-fn hex(bytes: &[u8]) -> String {
-    crate::png::hex(bytes)
 }
 
 /// `extract_shop_inventories`: the pinned header, the 49 lists, the boundary.

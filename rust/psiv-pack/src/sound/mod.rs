@@ -20,9 +20,9 @@ use psiv_data::sound::schema::{
     TrackInstruments, TrackSource, Voice,
 };
 use serde_json::{Value, json};
-use sha2::{Digest as _, Sha256};
 
 use crate::png::hex;
+use crate::rom::sha256;
 use crate::sound_defs::{
     ANCHORS, COMMAND_SPECS, CommandSpec, KNOWN_REGIONS, META_PAN_ANIM, META_PAN_ANIM_LENGTH,
     META_PAN_ANIM_PAYLOAD, META_PAN_ANIM_TYPE, MUSIC_NAMES, SFX_NAMES, SPECIAL_NAMES,
@@ -70,10 +70,6 @@ fn hx(value: usize, width: usize) -> String {
 
 fn rom_offset(value: usize) -> String {
     hx(value, 6)
-}
-
-fn sha(bytes: &[u8]) -> String {
-    hex(&Sha256::digest(bytes))
 }
 
 fn be16(data: &[u8], offset: usize) -> Result<u16, PackError> {
@@ -130,7 +126,7 @@ fn counts(counts: &BTreeMap<u8, u32>) -> BTreeMap<String, u32> {
 fn verify_provenance(rom: &[u8]) -> Result<(), PackError> {
     for &(offset, length, expected_sha) in ANCHORS {
         let actual = range(rom, offset, offset + length, "anchor")?;
-        if sha(actual) != expected_sha {
+        if sha256(actual) != expected_sha {
             return Err(error(format!(
                 "sound provenance anchor mismatch at {}: got {}",
                 rom_offset(offset),
@@ -140,7 +136,7 @@ fn verify_provenance(rom: &[u8]) -> Result<(), PackError> {
     }
     for (name, label, start, end, expected_sha) in KNOWN_REGIONS {
         let actual = range(rom, *start, *end, label)?;
-        if sha(actual) != *expected_sha {
+        if sha256(actual) != *expected_sha {
             return Err(error(format!(
                 "sound region {label} ({name}) changed at {}:{}",
                 rom_offset(*start),
@@ -207,7 +203,7 @@ fn region(
         rom_offset: rom_offset(start),
         size_bytes: data.len() as u64,
         raw_file: raw_path,
-        raw_sha256: sha(data),
+        raw_sha256: sha256(data),
         raw_hex: hex(data),
     })
 }
@@ -264,11 +260,12 @@ pub struct Extracted {
 }
 
 /// Extract every sound record, verified, without writing files.
-/// `map_music_ids` is each field map's music byte, for `map_usage_count`.
-pub fn extract(rom: &[u8], map_music_ids: &[u8]) -> Result<Extracted, PackError> {
+/// `map_music_ids` is each field map's music byte, for `map_usage_count`;
+/// `rom_sha256` is the image's digest.
+pub fn extract(rom: &[u8], rom_sha256: &str, map_music_ids: &[u8]) -> Result<Extracted, PackError> {
     verify_provenance(rom)?;
     let mut raw_files = RawFiles::default();
-    let mut driver = driver(rom, &mut raw_files)?;
+    let mut driver = driver(rom, rom_sha256, &mut raw_files)?;
     dac_banks(rom, &mut raw_files, &mut driver.dac)?;
 
     let music_ptrs = read_pointer_table(rom, MUSIC_PTRS, MUSIC_COUNT, MUSIC_END, "MusicPtrs")?;
@@ -366,7 +363,7 @@ pub fn extract(rom: &[u8], map_music_ids: &[u8]) -> Result<Extracted, PackError>
         unresolved: Vec::new(),
     };
     let stamp = RomStamp {
-        sha256: sha(rom),
+        sha256: rom_sha256.to_owned(),
         size_bytes: rom.len() as u64,
     };
     Ok(Extracted {
@@ -418,15 +415,20 @@ fn write_typed(
     Ok(FileEntry {
         file: relative.to_owned(),
         size_bytes: bytes.len() as u64,
-        sha256: sha(&bytes),
+        sha256: sha256(&bytes),
     })
 }
 
 /// Write `sound/` under `root`: the raw files, the three record files and
 /// the index that lists them all. Returns the manifest's sound fragment.
-pub fn emit(rom: &[u8], map_music_ids: &[u8], root: &Path) -> Result<crate::json::Json, PackError> {
+pub fn emit(
+    rom: &[u8],
+    rom_sha256: &str,
+    map_music_ids: &[u8],
+    root: &Path,
+) -> Result<crate::json::Json, PackError> {
     use crate::json::Json;
-    let extracted = extract(rom, map_music_ids)?;
+    let extracted = extract(rom, rom_sha256, map_music_ids)?;
     let census = serde_json::to_value(&extracted.census)
         .map_err(|e| error(format!("cannot serialize the sound census: {e}")))?;
     let census = Json::from(&census);
@@ -440,7 +442,7 @@ pub fn emit(rom: &[u8], map_music_ids: &[u8], root: &Path) -> Result<crate::json
         files.push(FileEntry {
             file,
             size_bytes: data.len() as u64,
-            sha256: sha(data),
+            sha256: sha256(data),
         });
     }
     let driver = write_typed(root, "sound/driver.json", &extracted.driver)?;
@@ -512,7 +514,7 @@ pub fn emit(rom: &[u8], map_music_ids: &[u8], root: &Path) -> Result<crate::json
 /// The section: every field map's music id, then `sound/`.
 pub fn build(rom: &Rom, root: &Path) -> Result<crate::json::Json, PackError> {
     let ids: Vec<u8> = rom.maps()?.real().map(|record| record.music_id).collect();
-    emit(rom.bytes(), &ids, root)
+    emit(rom.bytes(), rom.sha256(), &ids, root)
 }
 
 #[cfg(test)]

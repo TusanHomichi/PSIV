@@ -177,7 +177,6 @@ fn records(file: &serde_json::Value, path: &[&str]) -> Vec<serde_json::Value> {
 /// read back from the files the section writes.
 #[test]
 fn retail_sound_records_census_and_raw_slices() {
-    use sha2::Digest;
     let Some(rom) = crate::test_support::retail_rom("sound retail test") else {
         return;
     };
@@ -275,20 +274,14 @@ fn retail_sound_records_census_and_raw_slices() {
         )
         .unwrap();
         assert_eq!(raw, &data[start..end], "{}", record["symbol"]);
-        assert_eq!(
-            source["raw_sha256"].as_str().unwrap(),
-            crate::png::hex(&sha2::Sha256::digest(&raw))
-        );
+        assert_eq!(source["raw_sha256"].as_str().unwrap(), sha256(&raw));
     }
 
     // The index hashes every file it lists.
     for entry in index["files"].as_array().unwrap() {
         let bytes = std::fs::read(root.join(entry["file"].as_str().unwrap())).unwrap();
         assert_eq!(entry["size_bytes"], bytes.len());
-        assert_eq!(
-            entry["sha256"].as_str().unwrap(),
-            crate::png::hex(&sha2::Sha256::digest(&bytes))
-        );
+        assert_eq!(entry["sha256"].as_str().unwrap(), sha256(&bytes));
     }
 
     // A second build writes the same files.
@@ -320,5 +313,5 @@ fn retail_sound_records_census_and_raw_slices() {
     // Provenance refuses drift.
     let mut changed = data.to_vec();
     changed[0xD1C40] ^= 0x01;
-    assert!(extract(&changed, &[]).is_err());
+    assert!(extract(&changed, &sha256(&changed), &[]).is_err());
 }

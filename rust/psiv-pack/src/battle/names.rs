@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use crate::PackError;
+use crate::{PackError, Rom};
 
 /// `CHARACTER_NAMES`.
 pub const CHARACTERS: [&str; 11] = [
@@ -269,8 +269,8 @@ pub type Display = HashMap<u64, Option<String>>;
 
 /// `_display_names`: each record table's display names, keyed as
 /// `DISPLAY_NAME_TABLES` keys them.
-pub fn display_names(rom: &[u8]) -> Result<HashMap<&'static str, Display>, PackError> {
-    let names = crate::text::extract_names(rom)?.to_value()?;
+pub fn display_names(rom: &Rom) -> Result<HashMap<&'static str, Display>, PackError> {
+    let names = rom.names()?;
     let tables = [
         ("enemies", "enemy_names"),
         ("items", "item_names"),

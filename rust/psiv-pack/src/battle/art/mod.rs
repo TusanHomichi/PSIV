@@ -137,7 +137,12 @@ fn file_entry(
 /// `battle/art/enemy_overlays.json` and `battle/art/enemy_attacks.json`
 /// (drawn from `enemy_animations`, the file this pack writes beside it), each
 /// index with its PNGs.
-pub fn build(rom: &[u8], root: &Path, enemy_animations: &Json) -> Result<Json, PackError> {
+pub fn build(
+    rom: &[u8],
+    rom_sha256: &str,
+    root: &Path,
+    enemy_animations: &Json,
+) -> Result<Json, PackError> {
     let command_ui = tiles::command_ui(rom)?;
     let command_ui_sha =
         write_checked::<psiv_data::CommandUiArt>(root, "battle/art/command_ui.json", &command_ui)?;
@@ -153,7 +158,7 @@ pub fn build(rom: &[u8], root: &Path, enemy_animations: &Json) -> Result<Json, P
     let characters_sha = crate::write_json(root, "battle/art/characters.json", &characters)?;
     let backgrounds = backgrounds::write(rom, root)?;
     let backgrounds_sha = crate::write_json(root, "battle/art/backgrounds.json", &backgrounds)?;
-    let overlays = overlays::write(rom, root)?;
+    let overlays = overlays::write(rom, rom_sha256, root)?;
     let overlays_sha = crate::write_json(root, "battle/art/enemy_overlays.json", &overlays)?;
     let attacks = attacks::write(rom, root, enemy_animations)?;
     let attacks_sha = crate::write_json(root, "battle/art/enemy_attacks.json", &attacks)?;

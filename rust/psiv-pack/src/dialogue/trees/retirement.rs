@@ -1,5 +1,6 @@
 use super::*;
 use crate::dialogue::retirement::emission;
+use crate::png;
 use serde_json::{Value, json};
 
 fn text(s: &str) -> Json {

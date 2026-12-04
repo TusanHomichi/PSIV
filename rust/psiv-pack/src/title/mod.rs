@@ -11,10 +11,9 @@ mod sound_test;
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use sha2::{Digest, Sha256};
-
 use crate::decode::enigma;
 use crate::json::Json;
+use crate::rom::sha256;
 use crate::{PackError, Rom, gfx, png};
 use boot::FrameWords;
 
@@ -205,10 +204,6 @@ const TRANSFER: Spec = background(
 
 fn hex6(value: usize) -> String {
     format!("0x{value:06X}")
-}
-
-fn sha256(bytes: &[u8]) -> String {
-    png::hex(&Sha256::digest(bytes))
 }
 
 fn rgb_lists(colours: &[[u8; 3]]) -> Json {

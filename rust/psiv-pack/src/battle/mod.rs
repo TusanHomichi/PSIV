@@ -49,7 +49,7 @@ fn serialize<T: serde::Serialize>(value: &T, what: &str) -> Result<Json, PackErr
 pub fn build(rom: &Rom, root: &Path) -> Result<Json, PackError> {
     let data = rom.bytes();
     let decodes = rom.decodes();
-    let display = names::display_names(data)?;
+    let display = names::display_names(rom)?;
     let enemy_names = display.get("enemies").cloned().unwrap_or_default();
     let mut written = Written::new(root);
     written.write(
@@ -104,7 +104,7 @@ pub fn build(rom: &Rom, root: &Path) -> Result<Json, PackError> {
         "battle/characters.json",
         characters::build(data, &init, &rules, &types, &items, &names, &seated)?,
     )?;
-    let art = art::build(data, root, &enemy_animations)?;
+    let art = art::build(data, rom.sha256(), root, &enemy_animations)?;
     let mut fragment = written.fragment(portrait_count)?;
     fragment.insert("art", art);
     Ok(Json::object().with("battle", fragment))

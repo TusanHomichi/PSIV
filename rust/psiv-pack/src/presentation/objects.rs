@@ -9,13 +9,12 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use sha2::{Digest, Sha256};
-
 use crate::decode::{Decodes, nemesis};
 use crate::json::Json;
 use crate::maps::ExtractedMaps;
 use crate::maps::layouts::{decode_tilesets, map_palette_rgb};
 use crate::maps::records::MapRecord;
+use crate::rom::sha256;
 use crate::sprites::compose::{Reading, Sheet, TileSource, compose_frame, mapping_box};
 use crate::sprites::emit::sheet_png;
 use crate::sprites::field::{
@@ -370,10 +369,6 @@ const SHOPKEEPER_PORTRAIT_PALETTE: usize = 0x296300;
 
 fn hex6(value: usize) -> String {
     format!("0x{value:06X}")
-}
-
-fn sha256(data: &[u8]) -> String {
-    png::hex(&Sha256::digest(data))
 }
 
 /// What the scene objects read: the map records, the field-object routines

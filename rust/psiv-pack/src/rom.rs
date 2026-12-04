@@ -77,6 +77,7 @@ pub struct Rom {
     decodes: OnceLock<Decodes<'static>>,
     maps: OnceLock<Result<ExtractedMaps, PackError>>,
     routines: OnceLock<Result<Vec<FieldObjectRoutine>, PackError>>,
+    names: OnceLock<Result<serde_json::Value, PackError>>,
 }
 
 impl Rom {
@@ -89,7 +90,7 @@ impl Rom {
 
     /// Refuse `bytes`, read from `path`, unless they are the US retail image.
     pub fn verify(path: &Path, bytes: Vec<u8>) -> Result<Self, PackError> {
-        let sha256 = hex(&Sha256::digest(&bytes));
+        let sha256 = sha256(&bytes);
         if sha256 != EXPECTED_SHA256 {
             return Err(PackError(wrong_rom(path, &sha256)));
         }
@@ -103,6 +104,7 @@ impl Rom {
             decodes: OnceLock::new(),
             maps: OnceLock::new(),
             routines: OnceLock::new(),
+            names: OnceLock::new(),
         }
     }
 
@@ -136,6 +138,14 @@ impl Rom {
             .get_or_init(|| scan_field_objects(&self.bytes))
             .as_ref()
             .map(Vec::as_slice)
+            .map_err(Clone::clone)
+    }
+
+    /// The cartridge's name tables (`extract_names`), read once.
+    pub fn names(&self) -> Result<&serde_json::Value, PackError> {
+        self.names
+            .get_or_init(|| crate::text::extract_names(&self.bytes)?.to_value())
+            .as_ref()
             .map_err(Clone::clone)
     }
 

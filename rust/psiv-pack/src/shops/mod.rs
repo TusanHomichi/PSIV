@@ -24,7 +24,7 @@ use psiv_data::{
 };
 
 use crate::json::{Json, overlay};
-use crate::text::{decode_string, extract_names};
+use crate::text::decode_string;
 use crate::{PackError, Rom};
 
 use flow::{Flow, MAX_PARTY, PRICE_OFFSET, read_flow, sell_price};
@@ -95,8 +95,8 @@ fn price(prices: &[Price], item: u8) -> &Price {
     &prices[usize::from(item) - 1]
 }
 
-fn item_names(rom: &[u8]) -> Result<HashMap<u64, String>, PackError> {
-    let names = extract_names(rom)?.to_value()?;
+fn item_names(rom: &Rom) -> Result<HashMap<u64, String>, PackError> {
+    let names = rom.names()?;
     Ok(names["item_names"]
         .as_array()
         .into_iter()
@@ -233,7 +233,7 @@ pub fn build(rom: &Rom, root: &Path, maps: &[ShopMap]) -> Result<Json, PackError
     let lists = tables::inventories(data)?;
     let rows = tables::locations(data, lists.len())?;
     let prices = prices(data, flow.sell_divisor)?;
-    let names = item_names(data)?;
+    let names = item_names(rom)?;
     let maps_by_id: BTreeMap<u16, &ShopMap> = maps.iter().map(|map| (map.id, map)).collect();
     let mut objects: HashMap<(u16, u32, u32), &Npc> = HashMap::new();
     for map in maps {
