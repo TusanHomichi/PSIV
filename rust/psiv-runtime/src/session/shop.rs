@@ -44,7 +44,7 @@ use psiv_core::Input;
 use crate::pad::{Button, Pad};
 use crate::{InnOpening, Runtime, ShopBuyResult, ShopSellResult};
 
-use super::cursor::wrap_index;
+use super::cursor::{SFX_MOVING_CURSOR, SFX_SELECTION, wrap_index};
 use super::menu_scene::MenuScene;
 use super::{Frame, FrameMode, Session};
 
@@ -147,6 +147,8 @@ pub struct ShopView {
     /// A rest that handed the party to a scene: the session destroys this
     /// window, runs the scene, and rebuilds the window from here.
     pub(crate) rest_scene: Option<RestScene>,
+    /// The `Sound_Index` write this frame's input made.
+    sound: Option<u8>,
 }
 
 /// The Aiedo rest's mid-transaction hand-off (`ps4.asm:136391-136414`): the
@@ -213,6 +215,7 @@ impl ShopView {
             inn_selector: counter.inn_index,
             text_variant: text_variant(counter, shops),
             rest_scene: None,
+            sound: None,
         };
         view.refresh(runtime);
         view
@@ -251,7 +254,53 @@ impl ShopView {
     }
 
     /// One frame of the window. `pressed` is this frame's edges.
+    ///
+    /// The cursor pages are the cartridge's `Win_UpdateCursorUpDown` callers
+    /// (`Win_ShopBuySell` `ps4.asm:134984`, the buy list `:135145`, its
+    /// confirmation `:135234`, the sell list `:135393`, its confirmation
+    /// `:135606`, `Win_RestConfirm` `:136333`): a row step writes `$F2`, and
+    /// a pick `$F3` (`:134988`, `:135157`, `:135238`, `:135440`, `:135610`,
+    /// `:136341`). Cancel and the text pages' waits write nothing.
     pub(crate) fn frame(&mut self, runtime: &mut Runtime, pad: Pad, pressed: Pad) -> ShopOutcome {
+        self.sound = None;
+        let up = pressed.held(Button::Up);
+        let down = pressed.held(Button::Down);
+        let accept = pressed.any_held(&[Button::Speak, Button::Camp]);
+        let cursor_page = matches!(
+            self.page,
+            ShopPage::Root
+                | ShopPage::BuyList
+                | ShopPage::BuyConfirm
+                | ShopPage::SellList
+                | ShopPage::SellConfirm
+                | ShopPage::InnConfirm
+        );
+        // The window opens on a greeting, never a cursor page, so the press
+        // that opened it is no pick; an empty list takes none.
+        let picks = match self.page {
+            ShopPage::BuyList => !self.stock.is_empty(),
+            ShopPage::SellList => !self.items.is_empty(),
+            _ => true,
+        };
+        let outcome = self.page_frame(runtime, pad, pressed);
+        // The port takes Cancel before the step and pick tests, so a Cancel
+        // pressed with them sounds as the Cancel it acts as.
+        if cursor_page && !pressed.held(Button::Cancel) {
+            if up || down {
+                self.sound = Some(SFX_MOVING_CURSOR);
+            } else if accept && picks {
+                self.sound = Some(SFX_SELECTION);
+            }
+        }
+        outcome
+    }
+
+    /// The sound this frame asked for, once.
+    pub(crate) fn take_sound(&mut self) -> Option<u8> {
+        self.sound.take()
+    }
+
+    fn page_frame(&mut self, runtime: &mut Runtime, pad: Pad, pressed: Pad) -> ShopOutcome {
         if pressed.held(Button::Cancel) {
             if self.cancel(runtime) {
                 return ShopOutcome::Closed;
@@ -530,6 +579,7 @@ impl Session {
     pub(crate) fn shop_frame(&mut self, pad: Pad, pressed: Pad) -> Frame {
         let shop = self.shop.as_mut().expect("a shop frame has a shop");
         let outcome = shop.frame(&mut self.runtime, pad, pressed);
+        let sound = shop.take_sound();
         let handoff = shop.take_rest_scene();
         if let Some(handoff) = handoff {
             // The window is gone for the scene's whole run, exactly as the
@@ -552,6 +602,7 @@ impl Session {
             }
             return Frame {
                 mode: FrameMode::Shop,
+                sound,
                 ..Frame::default()
             };
         }
@@ -563,6 +614,7 @@ impl Session {
             self.accept_blocked = pad.held(Button::Speak);
             return Frame {
                 mode: FrameMode::Shop,
+                sound,
                 ..Frame::default()
             };
         }
@@ -573,6 +625,7 @@ impl Session {
             mode: FrameMode::Shop,
             events,
             routed,
+            sound,
             ..Frame::default()
         }
     }
@@ -580,7 +633,13 @@ impl Session {
 
 #[cfg(test)]
 mod tests {
-    use super::{ShopCounter, ShopData, text_variant};
+    use std::path::Path;
+
+    use psiv_data::{GameData, ShopItem};
+
+    use super::{ShopCounter, ShopData, ShopPage, ShopView, text_variant};
+    use crate::pad::{Button, Pad};
+    use crate::{Runtime, StepFrames};
 
     fn shops() -> ShopData {
         serde_json::from_value(serde_json::json!({
@@ -621,5 +680,43 @@ mod tests {
         assert_eq!(variant(1), 1, "the shop's greeting word");
         assert_eq!(variant(2), 2, "the bakery, shop $1D");
         assert_eq!(variant(3), 3, "the group's other counter");
+    }
+
+    /// The buy list's pick writes `$F3` (`ps4.asm:135157`) only when there is
+    /// a row to pick: a counter whose list is empty takes the press silently,
+    /// and the same press on a stocked list sounds.
+    #[test]
+    fn an_empty_list_takes_no_pick_sound() {
+        let pack = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack"));
+        if !pack.join("manifest.json").is_file() {
+            eprintln!("runtime pack not present; skipping");
+            return;
+        }
+        let mut runtime =
+            Runtime::new_game(GameData::load(pack).unwrap(), StepFrames::default()).unwrap();
+        let empty = shops();
+        let mut stocked = shops();
+        stocked.inventories[0].items.push(ShopItem {
+            item_id: 1,
+            buy_price: 20,
+            display_name: "Monomate".to_owned(),
+            symbol: "Monomate".to_owned(),
+        });
+        for (data, sound) in [(empty, None), (stocked, Some(0xF3))] {
+            let mut view = ShopView::open(&data.counters[1], &data, &runtime);
+            let mut press = |view: &mut ShopView, button| {
+                let pad = Pad::new(button);
+                view.frame(&mut runtime, pad, pad);
+                let sound = view.take_sound();
+                view.frame(&mut runtime, Pad::NEUTRAL, Pad::NEUTRAL);
+                sound
+            };
+            press(&mut view, Button::Speak); // the opening press, held
+            press(&mut view, Button::Speak); // the greeting's wait
+            assert_eq!(view.page, ShopPage::Root);
+            assert_eq!(press(&mut view, Button::Speak), Some(0xF3), "BUY");
+            assert_eq!(view.page, ShopPage::BuyList);
+            assert_eq!(press(&mut view, Button::Speak), sound, "the list's pick");
+        }
     }
 }

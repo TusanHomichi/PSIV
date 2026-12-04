@@ -42,14 +42,10 @@ use psiv_data::{COVER_AIR_CASTLE, COVER_KURAN, COVER_RYKROS, ShipPalette};
 use crate::Runtime;
 use crate::pad::{Button, Pad};
 
-use super::cursor::{RedCursorBlink, wrap_index};
+use super::cursor::{RedCursorBlink, SFX_MOVING_CURSOR, SFX_SELECTION, wrap_index};
 use super::{Frame, FrameMode, Session};
 
-/// `SFXID_MovingCursor` (`ps4.constants.asm:1038`).
-const SFX_MOVING_CURSOR: u8 = 0xF2;
-/// `SFXID_Selection` (`:1039`).
-const SFX_SELECTION: u8 = 0xF3;
-/// `Sound_StopSpcSFX` (`:1057`), written once the message is typed
+/// `Sound_StopSpcSFX` (`ps4.constants.asm:1057`), written once the message is typed
 /// (`ps4.asm:133795`).
 const SOUND_STOP_SPC_SFX: u8 = 0xFD;
 /// `EventFlag_Rykros` (`ps4.constants.asm:1636`).

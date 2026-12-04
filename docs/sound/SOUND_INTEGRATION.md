@@ -47,8 +47,8 @@ The music ID table is the retail `MusicPtrs` table at `$D1C40`, with IDs
 | Normal field battle `$8F` `MeetThemHeadOn` | `EncounterRolled { music }` from `psiv_runtime::encounter_music` (`FieldRoutine_Battle`, `ps4.asm:117926-117934`); every debug battle asks the same rule | Wired |
 | Event battle `EventBattleMusicData` | `EventBattleEntered { music }` from `psiv_runtime::event_battle_music`, all 27 entries (`ps4.asm:120820-120847`) | Wired |
 | Victory `$8B` `Winners` | `service_battle_finish` on `Outcome::Victory` | Wired |
-| Cursor `$F2` `MovingCursor` | Modal Godot directional actions | Wired for current field/battle/dialogue/shop/camp UI |
-| Selection `$F3` `Selection` | Modal Godot accept/cancel actions | Wired for current field/battle/dialogue/shop/camp UI |
+| Cursor `$F2` `MovingCursor` | The runtime's step decision on the window it owns (`rust/psiv-runtime/src/session/cursor.rs`): shop, camp, job board, the ship's destination menu and the yes/no prompt in `Frame::sound`, the battle windows in `BattleView::sounds`, the title windows in `TitleFrame::sound_request` | Wired; the shell reads no pad for sound |
+| Selection `$F3` `Selection` | The runtime's pick decision in the same windows, after the row's own test, plus the field's talk that opens a window (`Interaction_ProcessDialogueTree`, `ps4.asm:118649`) or a counter (`Interaction_ChkShop`, `ps4.asm:118272`) | Wired; Cancel, a held or blocked press, a disabled row and a text page's wait write none |
 | Player physical attack | `BattleEvent::Attacked` -> `BattleSoundEvent` at the event index | Wired for all retail weapon classes |
 | Miss effect `$B8` `AttackMiss` | `BattleEvent::Resolved { verdict: Miss }` | Wired |
 | Enemy death `$B9` `EnemyKilled` | `BattleEvent::Died` | Wired |
@@ -87,8 +87,9 @@ the active theme. The enemy records and their object/frame provenance live in
 `battle/enemy_animations.json`; the scout and its explicit deferred surface
 are recorded in `docs/battle/BATTLE_ANIMATIONS.md`.
 
-The current UI hooks intentionally cover input-owned `$F2`/`$F3` writes. They
-do not claim that every internal menu write is a distinct new event: the
+The runtime emits the input-owned `$F2`/`$F3` writes where the cartridge
+makes them: a step or a pick on the window that owns the pad. They do not
+claim that every internal menu write is a distinct new event: the
 direct-write census below records those writes, while run/flee and level-up
 confirmation have no additional retail SFX beyond the selection path.
 
@@ -116,8 +117,9 @@ rg -n 'Sound_Index|Saved_Sound_Index|Battle_LoadSound' reference/ps4disasm/ps4.a
 ### Menu, command, and results writes
 
 These are direct `Sound_Index` writes in the battle UI state machine. The
-existing input hook covers the live cursor/accept surface; the list is kept so
-internal transitions do not disappear behind that abstraction.
+runtime's command, list, macro, vehicle and top windows and the result
+confirms emit the live cursor/accept writes (`BattleView::sounds`); the list
+is kept so internal transitions do not disappear behind that abstraction.
 
 | Retail path | Direct writes |
 |---|---|
@@ -243,7 +245,7 @@ provenance and are not falsely emitted as extra timeline events.
 | Enemy death | `Died` -> `$B9` | Wired |
 | Per-enemy physical animation (`EnemyAttack1/3/4/5`, `MoleAttack`, etc.) | Retail `EnemyAttackOffs` object graph -> exact SFX on enemy `Attacked` | Wired for all 153 records; fixed timing is presented where proven, movement/sprite sheets remain explicit |
 | Technique/skill/item effects | `TechCast`, `Foi`, `Megid`, healing/buff/effect families | Deferred; core has no command/event carrying the retail technique/skill/effect at its animation moment |
-| Battle menus | `$F2`/`$F3` modal input hooks; direct internal writes remain censused | Wired for live input, internal transition parity deferred |
+| Battle menus | Runtime `$F2`/`$F3` from the window that owns the pad (`BattleView::sounds`); direct internal writes remain censused | Wired for live input, internal transition parity deferred |
 | Run/flee | `Battle_ProcessRUN` and `Battle_RunFailMsg` have no distinct SFX write | No additional sound to dispatch; selection is the only retail menu sound |
 | Victory and level-up results | `$8B` victory music plus `$F3` result confirmation | Wired; no separate level-up jingle exists in the census |
 | EB sequence routes | Driver `EB` queues the byte and applies sound priority before the next tick | Wired; fixture proves SFX starts over active music |

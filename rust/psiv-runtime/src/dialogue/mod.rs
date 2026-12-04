@@ -59,6 +59,7 @@ pub use text_flow::{DialogueAction, Opening, PortraitChange, TextFlow};
 pub use view::{DialogueChoiceView, DialogueView};
 
 use crate::pad::{Button, Pad};
+use crate::session::cursor::{SFX_MOVING_CURSOR, SFX_SELECTION};
 use choice::ChoiceState;
 use psiv_core::GameState;
 use psiv_data::{DialogueSet, PageEnd};
@@ -178,6 +179,8 @@ pub struct DialogueRunner {
     panels: u8,
     /// A panel load waiting for its measured decompression lag.
     loading_panel: Option<DialogueAction>,
+    /// The `Sound_Index` write this frame's input made: the yes/no window's.
+    sound: Option<u8>,
 }
 
 impl Default for DialogueRunner {
@@ -222,6 +225,7 @@ impl DialogueRunner {
             text3_wait: None,
             panels: 0,
             loading_panel: None,
+            sound: None,
         }
     }
 
@@ -312,6 +316,11 @@ impl DialogueRunner {
         self.event.take()
     }
 
+    /// The sound this frame's input asked for, once.
+    pub(crate) fn take_sound(&mut self) -> Option<u8> {
+        self.sound.take()
+    }
+
     /// The signals produced since the last call.
     pub(crate) fn drain_signals(&mut self) -> Vec<DialogueSignal> {
         std::mem::take(&mut self.signals)
@@ -352,6 +361,7 @@ impl DialogueRunner {
     /// was spent where it happened. `notice_up` is retail's one exception to
     /// accept-only dismissal: cancel closes a field-status window.
     pub(crate) fn input(&mut self, game: &mut GameState, pad: Pad, notice_up: bool) {
+        self.sound = None;
         if self.lag_frame() {
             // No `ReadJoypads` on a lag frame: a press is read, as a press,
             // on the first frame after it.
@@ -392,8 +402,17 @@ impl DialogueRunner {
             if !self.choice_ready() {
                 return;
             }
+            // `TextCtrlCode_YesNo` and the scene's own prompt (`ps4.asm:142808`,
+            // `:142164`): the cursor's `$F2`, then `$F3` on the pick. Cancel's
+            // NO and the text's own pages write nothing.
+            if pressed.any_held(&[Button::Up, Button::Down]) {
+                self.sound = Some(SFX_MOVING_CURSOR);
+            }
             self.choice.move_cursor(pressed);
             if let Some(yes) = self.choice.answer(pressed) {
+                if !pressed.held(Button::Cancel) {
+                    self.sound = Some(SFX_SELECTION);
+                }
                 self.answer_choice(yes, game);
             }
         } else if pressed.held(Button::Speak)

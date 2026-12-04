@@ -1,6 +1,7 @@
-//! The menus' shared cursor rules: the cyclic row step, and
-//! `FieldObj_RedCursor`'s blink, `RedCursor_Main` (`ps4.asm:91868-91876`),
-//! shared by the destination menu, the job board and the camp's ORDER page.
+//! The menus' shared cursor rules: the cyclic row step, the two sounds a
+//! window's cursor and pick write, and `FieldObj_RedCursor`'s blink,
+//! `RedCursor_Main` (`ps4.asm:91868-91876`), shared by the destination menu,
+//! the job board and the camp's ORDER page.
 //!
 //! The object's timers (`ps4.asm:141817-141843`): a restart leaves `$19`, a
 //! flip reloads `$F` and an invisible stretch adds `$A`, so the cursor shows
@@ -20,6 +21,18 @@ pub(crate) fn wrap_index(current: usize, count: usize, forward: bool) -> usize {
         current - 1
     }
 }
+
+/// `SFXID_MovingCursor` (`ps4.constants.asm:1038`): `Win_UpdateCursorUpDown`
+/// writes it on every Up or Down edge, a wrap included (`ps4.asm:141713`,
+/// `:141724`), `Win_UpdateCursorLeftRight` on Left or Right (`:141747`,
+/// `:141758`), and the battle's cursor routines likewise
+/// (`Battle_UpdateRedCursor2`, `:1584`, `:1592`; `Battle_UpdateCursor`,
+/// `:70646`).
+pub(crate) const SFX_MOVING_CURSOR: u8 = 0xF2;
+/// `SFXID_Selection` (`ps4.constants.asm:1039`): the caller of a window's
+/// cursor routine writes it when Speak or Camp picks a row. Cancel, and a
+/// text window waiting for its next page, write nothing.
+pub(crate) const SFX_SELECTION: u8 = 0xF3;
 
 const START_TIMER: i16 = 0x19;
 const FLIP_TIMER: i16 = 0x0F;

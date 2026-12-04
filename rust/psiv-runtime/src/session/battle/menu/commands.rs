@@ -118,6 +118,8 @@ pub(crate) struct CommandsMenu {
     whole_unread: bool,
     /// Whether the window is still open. `false` hands the orders back.
     pub(crate) open: bool,
+    /// The `Sound_Index` write this frame's input made.
+    sound: Option<u8>,
 }
 
 /// The width in cells `Battle_CreateWindow` grows a page's window to: its
@@ -202,9 +204,15 @@ impl CommandsMenu {
             pending: None,
             whole_unread: false,
             open: true,
+            sound: None,
         };
         menu.open_actor();
         menu
+    }
+
+    /// The sound this frame's input wrote, once.
+    pub(crate) fn take_sound(&mut self) -> Option<u8> {
+        self.sound.take()
     }
 
     /// The fighter whose window this is.
@@ -682,6 +690,9 @@ impl CommandsMenu {
         {
             return None;
         }
+        // The pick's `$F3` follows the row's own test (`loc_1A36`,
+        // `ps4.asm:2617-2629`).
+        self.sound = super::window_sound(false, true);
         let command = match self.page {
             MenuPage::Actions => match self.cursor {
                 0 => {
@@ -815,6 +826,7 @@ impl CommandsMenu {
     /// button is read; the cursor object is created on the frame the window
     /// is whole, so its clock starts after.
     pub(crate) fn input(&mut self, previous: Pad, pad: Pad) -> Option<RoundOrders> {
+        self.sound = None;
         if self.growing() {
             return self.step_phase();
         }
@@ -822,6 +834,10 @@ impl CommandsMenu {
         self.age = self.age.saturating_add(1);
         match self.page {
             MenuPage::Actions => {
+                let stepped = [Button::Left, Button::Right]
+                    .into_iter()
+                    .any(|button| pad.is_pressed(previous, button));
+                self.sound = super::window_sound(stepped, false);
                 self.strip_step(previous, pad);
                 self.remember();
             }
@@ -835,6 +851,7 @@ impl CommandsMenu {
             MenuPage::Targets(_) => {
                 let delta = list_step(previous, pad);
                 if delta != 0 {
+                    self.sound = super::window_sound(true, false);
                     self.move_cursor(delta);
                 }
             }
@@ -866,6 +883,10 @@ impl CommandsMenu {
     fn page_step(&mut self, previous: Pad, pad: Pad) -> bool {
         let base = self.cursor / PAGE_ROWS * PAGE_ROWS;
         let mut row = self.cursor % PAGE_ROWS;
+        let stepped = [Button::Up, Button::Down]
+            .into_iter()
+            .any(|button| pad.is_pressed(previous, button));
+        self.sound = super::window_sound(stepped, false);
         if pad.is_pressed(previous, Button::Up) {
             row = wrap_index(row, PAGE_ROWS, false);
         } else if pad.is_pressed(previous, Button::Down) {
@@ -874,6 +895,8 @@ impl CommandsMenu {
         self.cursor = base + row;
         let entries = self.row_count();
         if pad.is_pressed(previous, Button::Right) && entries > base + PAGE_ROWS {
+            // `loc_1B0C` and twins write `$F2` for the flip (`ps4.asm:2736`).
+            self.sound = super::window_sound(true, false);
             self.cursor = base + PAGE_ROWS;
             // `Battle_TechNextWin` and twins (`ps4.asm:2739`, `3078`,
             // `3503`) grow the next page's window from nothing.
@@ -881,7 +904,9 @@ impl CommandsMenu {
             return true;
         }
         if pad.is_pressed(previous, Button::Left) && base > 0 {
-            // `Battle_TechPrevWin` and twins close the window first.
+            // `Battle_TechPrevWin` and twins close the window first, after
+            // `loc_1B58`'s `$F2` (`ps4.asm:2757`).
+            self.sound = super::window_sound(true, false);
             self.start_shrink(After::PreviousPage);
             return true;
         }

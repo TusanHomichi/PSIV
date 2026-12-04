@@ -384,6 +384,12 @@ impl Field {
             debug_trace(input);
         }
         self.present_dialogue_signals(frame.signals);
+        // The frame's `Sound_Index` write, decided by the session: a talk's,
+        // the yes/no window's, the guild board's.
+        if let Some(sound) = frame.sound {
+            godot_print!("UI SFX dispatch: {sound:#04x}");
+            self.play_sound(sound);
+        }
 
         // A `$F6` the dialogue fired becomes a running scene. The high-bit
         // events are panel cutscenes and get a scene transition.

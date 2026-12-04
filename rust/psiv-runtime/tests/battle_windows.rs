@@ -268,3 +268,44 @@ fn the_windows_close_two_cells_a_frame_before_the_next_one_opens() {
         [(strip, Some(0), chaz), (strip, Some(2), chaz)]
     );
 }
+
+/// The top options write `Battle_UpdateRedCursor2`'s `$F2` on a step and
+/// `$F3` on the pick (`ps4.asm:1584`, `:1928`); the closing message writes
+/// `$F3` on its confirm (`Battle_VictoryMessage`, `ps4.asm:4709`). The frames
+/// that wait write none.
+#[test]
+fn the_battle_windows_sound_their_steps_picks_and_closing_confirm_without_pack() {
+    let mut session = synthetic_battle_session("window-sounds");
+    let opening = session.debug_battle(0);
+    assert!(opening.fault.is_none(), "{:?}", opening.fault);
+    wait_for_menu(&mut session);
+    let idle = tick(&mut session, Pad::NEUTRAL);
+    assert!(view(&idle).sounds.is_empty(), "the open menu's wait");
+    let step = tick(&mut session, Pad::new(Button::Down));
+    assert_eq!(view(&step).sounds, [0xF2], "a step");
+    tick(&mut session, Pad::NEUTRAL);
+    let pick = tick(&mut session, Pad::new(Button::Speak));
+    assert_eq!(view(&pick).sounds.first(), Some(&0xF3), "a pick");
+
+    let mut session = synthetic_battle_session("closing-sound");
+    let opening = session.debug_battle_probe(
+        0,
+        psiv_runtime::BattleTimeline {
+            events: vec![psiv_core::battle::BattleEvent::Ended {
+                outcome: psiv_core::battle::Outcome::Victory,
+            }],
+            sounds: Vec::new(),
+            animations: Vec::new(),
+        },
+    );
+    assert!(opening.fault.is_none(), "{:?}", opening.fault);
+    let waiting = session.frame(Pad::NEUTRAL);
+    assert!(!view(&waiting).sounds.contains(&0xF3), "the message's wait");
+    let closing = session.frame(Pad::new(Button::Speak));
+    assert!(view(&closing).close_ready);
+    assert!(
+        view(&closing).sounds.contains(&0xF3),
+        "the confirm: {:?}",
+        view(&closing).sounds
+    );
+}

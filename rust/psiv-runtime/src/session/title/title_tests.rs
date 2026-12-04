@@ -222,3 +222,64 @@ fn sound_test_requires_cleared_game_and_wraps_plays_stops_and_exits() {
     assert_eq!(cleared.view().phase, TitlePhase::Menu);
     assert_eq!(cleared.view().window, TitleWindow::SaveOptions);
 }
+
+/// The title's windows write the cursor's `$F2` and the pick's `$F3`
+/// (`ps4.asm:87456-87928`): Start leaving the prompt, a step and a pick on
+/// the option window, a step and a populated row on the slot list, and YES.
+/// The prompt's own timeout, a press that leaves the slot row where it is, an
+/// empty row, NO and the art phases write none.
+#[test]
+fn the_title_windows_sound_their_steps_and_picks() {
+    let mut title = title([true, false, true]);
+    title.phase = TitlePhase::Sega;
+    title.frame(Pad::new(Button::Start));
+    assert_eq!(title.take_sound(), None, "skipping the art is silent");
+    title.phase = TitlePhase::PressStart;
+    title.frame(Pad::NEUTRAL);
+    title.frame(Pad::new(Button::Start));
+    assert_eq!(title.view().phase, TitlePhase::Menu);
+    assert_eq!(title.take_sound(), Some(0xF3), "TitleRoutine_PickOption");
+    title.frame(Pad::NEUTRAL);
+    title.frame(Pad::new(Button::Down));
+    assert_eq!(title.take_sound(), Some(0xF2));
+    title.frame(Pad::NEUTRAL);
+    assert_eq!(title.take_sound(), None);
+
+    title.phase = TitlePhase::Slots;
+    title.cursor = 0;
+    title.frame(Pad::new(Button::Left));
+    assert_eq!(
+        title.take_sound(),
+        None,
+        "a press that does not move the row"
+    );
+    title.frame(Pad::NEUTRAL);
+    title.frame(Pad::new(Button::Down));
+    assert_eq!(
+        (title.cursor, title.take_sound()),
+        (1, Some(0xF2)),
+        "a slot step"
+    );
+    title.frame(Pad::NEUTRAL);
+    assert_eq!(title.accept(), TitleAction::None);
+    assert_eq!(title.take_sound(), None, "an empty row");
+    title.cursor = 0;
+    assert_eq!(title.accept(), TitleAction::Continue(0));
+    assert_eq!(title.take_sound(), Some(0xF3), "a saved row");
+
+    title.phase = TitlePhase::EraseConfirm;
+    title.cursor = 1;
+    title.accept();
+    assert_eq!(title.take_sound(), None, "NO");
+    title.phase = TitlePhase::EraseConfirm;
+    title.cursor = 0;
+    assert_eq!(title.accept(), TitleAction::Erase(0));
+    assert_eq!(title.take_sound(), Some(0xF3), "YES");
+
+    let mut timed_out = self::title([false; 3]);
+    timed_out.phase = TitlePhase::PressStart;
+    timed_out.ticks = PRESS_START_HOLD_TICKS;
+    timed_out.frame(Pad::NEUTRAL);
+    assert_eq!(timed_out.view().phase, TitlePhase::Menu);
+    assert_eq!(timed_out.take_sound(), None, "the hold's own timeout");
+}

@@ -375,3 +375,45 @@ fn an_inns_result_line_closes_the_window() {
         assert!(player.session.shop_view().is_none(), "{money}");
     }
 }
+
+/// The counter's `Sound_Index` writes: the talk that opens it
+/// (`Interaction_ChkShop`, `ps4.asm:118272`), a row step and a pick on the
+/// BUY/SELL menu (`Win_ShopBuySell`, `ps4.asm:134984`, `:134988`). The opening
+/// press while still held, the greeting's wait and Cancel write none.
+#[test]
+fn the_shop_sounds_its_opening_steps_and_picks_and_nothing_else() {
+    if !pack_present() {
+        eprintln!("runtime pack not present; skipping");
+        return;
+    }
+    let mut player = Player::new(ITEM_SHOP, &chaz_alone(100));
+    for _ in 0..4 {
+        player.tick(Pad::new(Button::Up));
+    }
+    player.tick(Pad::NEUTRAL);
+    let opened = player.tick(Pad::new(Button::Speak));
+    assert_eq!(shop_page(&player), ShopPage::Greeting);
+    assert_eq!(opened.sound, Some(0xF3), "the talk that opened the counter");
+    let held = player.tick(Pad::of(&[Button::Speak, Button::Down]));
+    assert_eq!(held.sound, None, "the opening press, still held");
+    player.tick(Pad::NEUTRAL);
+    assert_eq!(
+        player.press(Button::Speak).sound,
+        None,
+        "the greeting's wait"
+    );
+    assert_eq!(shop_page(&player), ShopPage::Root);
+    assert_eq!(player.press(Button::Down).sound, Some(0xF2), "a step");
+    assert_eq!(player.press(Button::Up).sound, Some(0xF2), "a wrap back");
+    assert_eq!(player.press(Button::Speak).sound, Some(0xF3), "BUY");
+    assert_eq!(shop_page(&player), ShopPage::BuyList);
+    assert_eq!(player.press(Button::Cancel).sound, None, "Cancel");
+    assert_eq!(shop_page(&player), ShopPage::Root);
+    let both = player.tick(Pad::of(&[Button::Cancel, Button::Speak]));
+    player.tick(Pad::NEUTRAL);
+    assert_eq!(
+        both.sound, None,
+        "Cancel with Speak acts, and sounds, as Cancel"
+    );
+    assert_eq!(shop_page(&player), ShopPage::Farewell);
+}

@@ -96,6 +96,11 @@ impl Runtime {
         self.dialogue.take_event()
     }
 
+    /// The `Sound_Index` write the window's input half made this frame.
+    pub(crate) fn take_dialogue_sound(&mut self) -> Option<u8> {
+        self.dialogue.take_sound()
+    }
+
     /// The dialogue window's input half of a frame: the pad's presses, the
     /// player's answer, and the close.
     ///

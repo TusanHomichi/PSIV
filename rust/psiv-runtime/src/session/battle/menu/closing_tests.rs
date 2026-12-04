@@ -98,6 +98,7 @@ fn fixture(page: MenuPage) -> CommandsMenu {
         pending: None,
         whole_unread: false,
         open: true,
+        sound: None,
     }
 }
 
@@ -179,5 +180,28 @@ fn opening_lists_suppress_the_cursor_until_the_first_read_frame() {
         assert!(!menu.list_cursor_shown(), "whole but unread");
         menu.input(Pad::NEUTRAL, Pad::NEUTRAL);
         assert!(menu.list_cursor_shown());
+    }
+}
+
+/// A list's step writes `Battle_UpdateRedCursor2`'s `$F2` and its pick the
+/// `$F3` that follows the row's test (`ps4.asm:1584`, `:2629`). Cancel, and a
+/// growing window that reads no pad, write none.
+#[test]
+fn list_windows_sound_their_steps_and_picks_but_not_cancel_or_growth() {
+    for page in LISTS {
+        let mut menu = fixture(page);
+        menu.input(Pad::NEUTRAL, Pad::new(Button::Down));
+        assert_eq!(menu.take_sound(), Some(0xF2), "{page:?}: a step");
+        menu.input(Pad::NEUTRAL, Pad::new(Button::Speak));
+        assert_eq!(menu.take_sound(), Some(0xF3), "{page:?}: a pick");
+
+        let mut menu = fixture(page);
+        menu.input(Pad::NEUTRAL, Pad::new(Button::Cancel));
+        assert_eq!(menu.take_sound(), None, "{page:?}: Cancel");
+
+        let mut menu = fixture(page);
+        menu.start_growth();
+        menu.input(Pad::NEUTRAL, Pad::new(Button::Down));
+        assert_eq!(menu.take_sound(), None, "{page:?}: the window is growing");
     }
 }
