@@ -134,19 +134,14 @@ impl Runtime {
         }
         self.scene = Some(runner);
         self.dialogue.release_held_page();
-        self.boarding_body = None;
         self.scene_event = event;
         // Entry indices are relative to whichever tree the scene points the
         // dialogue system at; a new scene starts on the map's own binding.
-        self.scene_tree_address = None;
+        self.reset_scene_scope();
         self.scene_input = SceneInput::None;
-        self.destination_world = None;
         self.scene_returned = None;
         self.scene_tail = None;
-        self.scene_choice_pending = false;
-        self.scene_camera_locked = false;
         self.scene_warmup = true;
-        self.credits = None;
         true
     }
 

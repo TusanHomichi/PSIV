@@ -77,12 +77,17 @@ impl Session {
     }
 
     /// The frame's own end of a menu scene: when this frame's events ended the
-    /// scene a menu started, the menu's resume runs on the same frame.
+    /// scene a menu started, the menu's resume runs on the same frame. A scene
+    /// that faulted is over as well: the menus come back, and the inn's bill —
+    /// priced after the rest was already taken — is charged as on an ending.
     pub(crate) fn resume_menu_scene(&mut self, events: &[RuntimeEvent]) {
         if self.menu_scene.is_none()
-            || !events
-                .iter()
-                .any(|event| matches!(event, RuntimeEvent::SceneEnded))
+            || !events.iter().any(|event| {
+                matches!(
+                    event,
+                    RuntimeEvent::SceneEnded | RuntimeEvent::SceneFaulted { .. }
+                )
+            })
         {
             return;
         }

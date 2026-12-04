@@ -133,6 +133,6 @@ impl CampView {
             }
             _ => {}
         }
-        self.sync(runtime);
+        self.dirty = true;
     }
 }

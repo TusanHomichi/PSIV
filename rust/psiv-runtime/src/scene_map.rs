@@ -54,10 +54,7 @@ impl Runtime {
             .copied();
         let shown = self.effects.cram.view().words;
         let Some(warp) = warp else {
-            self.scene = None;
-            events.push(RuntimeEvent::SceneFaulted {
-                fault: SceneFault::BadWrite,
-            });
+            self.fault_scene(SceneFault::BadWrite, events);
             return;
         };
         match self.change_map_aligned(
@@ -76,13 +73,10 @@ impl Runtime {
                 events.push(loaded.event(WarpTrigger::NormalGround));
             }
             Err(error) => {
-                self.scene = None;
                 events.push(RuntimeEvent::MapRefreshFailed {
                     error: error.to_string(),
                 });
-                events.push(RuntimeEvent::SceneFaulted {
-                    fault: SceneFault::BadWrite,
-                });
+                self.fault_scene(SceneFault::BadWrite, events);
             }
         }
     }

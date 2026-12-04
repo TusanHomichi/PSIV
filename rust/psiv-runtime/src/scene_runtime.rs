@@ -144,20 +144,47 @@ impl Runtime {
     /// The scene is over: the runner and its scene-only state go, and the
     /// field takes the next frame.
     pub(crate) fn end_scene(&mut self, events: &mut Vec<RuntimeEvent>) {
-        self.scene = None;
+        self.clear_scene_state();
+        self.scene_triggers_pending = true;
+        events.push(RuntimeEvent::SceneEnded);
+    }
+
+    /// The scene broke: it stops where it was, with everything it held, and
+    /// the field gets control back. Its triggers are not re-armed, so the
+    /// same fault does not fire again on the next frame.
+    pub(crate) fn fault_scene(
+        &mut self,
+        fault: psiv_core::SceneFault,
+        events: &mut Vec<RuntimeEvent>,
+    ) {
+        self.clear_scene_state();
+        events.push(RuntimeEvent::SceneFaulted { fault });
+    }
+
+    /// The fields a scene's start clears for the scene it installs, and its
+    /// end or fault clears for the field.
+    pub(crate) fn reset_scene_scope(&mut self) {
         self.destination_world = None;
         self.boarding_body = None;
         self.scene_camera_locked = false;
-        self.scene_triggers_pending = true;
         self.scene_tree_address = None;
-        self.scene_panel_sprites = false;
+        self.scene_choice_pending = false;
         self.credits = None;
+    }
+
+    /// The runner and every piece of scene-only state go, on an ending and on
+    /// a fault alike.
+    fn clear_scene_state(&mut self) {
+        self.scene = None;
+        self.reset_scene_scope();
+        self.scene_panel_sprites = false;
         self.garuberk_eye_frames = 0;
+        self.quake = None;
+        self.dialogue_close = None;
         // Control goes back with the display on: the routine the cartridge
         // hands it to fades in itself, and the scenes that end dark are
         // listed in `psiv_core`'s `scenes::dark_display` census (#653).
         self.effects.cram.enable_display();
-        events.push(RuntimeEvent::SceneEnded);
     }
 
     /// The camera latch, driven by the scripted leader.
@@ -431,13 +458,10 @@ impl Runtime {
                 match self.write_scene_map_chunks(&chunks) {
                     Ok(()) => events.push(RuntimeEvent::MapRefreshed),
                     Err(error) => {
-                        self.scene = None;
                         events.push(RuntimeEvent::MapRefreshFailed {
                             error: error.to_string(),
                         });
-                        events.push(RuntimeEvent::SceneFaulted {
-                            fault: psiv_core::SceneFault::BadWrite,
-                        });
+                        self.fault_scene(psiv_core::SceneFault::BadWrite, events);
                     }
                 }
             }
@@ -445,13 +469,10 @@ impl Runtime {
                 match self.replace_scene_map_layout(fg, bg) {
                     Ok(()) => events.push(RuntimeEvent::MapRefreshed),
                     Err(error) => {
-                        self.scene = None;
                         events.push(RuntimeEvent::MapRefreshFailed {
                             error: error.to_string(),
                         });
-                        events.push(RuntimeEvent::SceneFaulted {
-                            fault: psiv_core::SceneFault::BadWrite,
-                        });
+                        self.fault_scene(psiv_core::SceneFault::BadWrite, events);
                     }
                 }
             }
@@ -462,20 +483,15 @@ impl Runtime {
             } => match self.copy_scene_chunk_definition(source_addr, dest_addr, words) {
                 Ok(()) => events.push(RuntimeEvent::MapRefreshed),
                 Err(error) => {
-                    self.scene = None;
                     events.push(RuntimeEvent::MapRefreshFailed {
                         error: error.to_string(),
                     });
-                    events.push(RuntimeEvent::SceneFaulted {
-                        fault: psiv_core::SceneFault::BadWrite,
-                    });
+                    self.fault_scene(psiv_core::SceneFault::BadWrite, events);
                 }
             },
             SceneEffect::VehicleChanged { index } => {
                 if self.set_vehicle_index(index).is_err() {
-                    events.push(RuntimeEvent::SceneFaulted {
-                        fault: psiv_core::SceneFault::BadWrite,
-                    });
+                    self.fault_scene(psiv_core::SceneFault::BadWrite, events);
                     return;
                 }
                 events.push(RuntimeEvent::VehicleChanged {

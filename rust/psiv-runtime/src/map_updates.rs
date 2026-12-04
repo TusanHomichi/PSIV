@@ -298,7 +298,15 @@ impl Runtime {
                     }
                 }
                 UpdateProgram::EdgeLine { frames, .. } => {
+                    if frames.is_empty() {
+                        continue;
+                    }
                     if self.frames & 3 == 0 {
+                        // The counter is shared with other programs and kept
+                        // across loads: one a longer table left restarts here.
+                        if usize::from(view.counters[1]) >= frames.len() {
+                            view.counters[1] = 0;
+                        }
                         writes(cram, &frames[usize::from(view.counters[1])]);
                         view.counters[1] = view.counters[1].wrapping_add(1);
                         if usize::from(view.counters[1]) >= frames.len() {

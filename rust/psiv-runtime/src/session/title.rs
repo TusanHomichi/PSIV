@@ -544,6 +544,13 @@ impl Session {
     /// behind. The title owns every frame from here until START or CONTINUE
     /// enters the game.
     pub fn start_title(&mut self) -> TitleView {
+        self.enter_title()
+    }
+
+    /// Installs the front door over whatever the field had up — a power-on's
+    /// and a defeat's one way in. Every window closes, and the press that
+    /// brought the title up is blocked until it is released.
+    pub(crate) fn enter_title(&mut self) -> TitleView {
         let slots = self.save_slots();
         let game_cleared = self.game_cleared();
         let sound_test_tracks = self
@@ -552,13 +559,14 @@ impl Session {
             .sound_test()
             .map_or(0, |st| st.tracks.len());
         let autostart = self.title_autostart;
-        self.reset_job_board();
+        self.clear_modals();
         self.mode = Mode::Title(Box::new(TitleMode::new(
             slots,
             game_cleared,
             sound_test_tracks,
             autostart,
         )));
+        self.accept_blocked = true;
         match &self.mode {
             Mode::Title(mode) => mode.view(),
             _ => unreachable!("the title was just installed"),

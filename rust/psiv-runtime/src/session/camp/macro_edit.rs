@@ -95,7 +95,7 @@ impl CampView {
                         self.macro_draft.erase_confirm = 1; // default NO
                         self.page = CampPage::MacroEraseConfirm;
                     } else {
-                        self.start_macro_builder(runtime);
+                        self.start_macro_builder();
                     }
                 }
             }
@@ -222,13 +222,13 @@ impl CampView {
         }
     }
 
-    fn start_macro_builder(&mut self, runtime: &Runtime) {
+    fn start_macro_builder(&mut self) {
         self.macro_draft.commands.clear();
-        self.macro_draft.remaining_members = runtime
-            .camp_state()
+        self.macro_draft.remaining_members = self
+            .snapshot
             .party
-            .into_iter()
-            .map(|m| (m.id, m.name))
+            .iter()
+            .map(|m| (m.id, m.name.clone()))
             .collect();
         self.macro_draft.member_cursor = 0;
         self.macro_draft.action_cursor = 0;

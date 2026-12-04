@@ -568,6 +568,9 @@ impl Session {
         if outcome == ShopOutcome::Closed {
             self.shop = None;
             self.runtime.set_field_suspended(false);
+            // The press that closed the window must not talk to the counter
+            // again on the field's next frame.
+            self.accept_blocked = pad.held(Button::Speak);
             return Frame {
                 mode: FrameMode::Shop,
                 ..Frame::default()

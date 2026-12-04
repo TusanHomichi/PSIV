@@ -10,6 +10,7 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use psiv_core::battle::Lcg41;
 use psiv_core::{
@@ -119,7 +120,7 @@ impl RuntimePlacement {
 }
 
 pub(super) fn construct_runtime(
-    data: GameData,
+    data: Arc<GameData>,
     placement: RuntimePlacement,
     mut game: GameState,
     followers: usize,
@@ -302,13 +303,23 @@ impl SaveStore {
     /// save bytes are written, repaired or reserialized by the probe.
     #[must_use]
     pub fn slots(&self, data: &GameData) -> [bool; 3] {
-        std::array::from_fn(|slot| self.load(data.clone(), slot, StepFrames::default()).is_ok())
+        self.slots_of(&Arc::new(data.clone()))
+    }
+
+    /// [`SaveStore::slots`] over a pack the caller already shares. Each probe
+    /// runs CONTINUE's whole constructor, so a slot listed here is one CONTINUE
+    /// accepts; only the pack is shared rather than copied per slot.
+    pub(crate) fn slots_of(&self, data: &Arc<GameData>) -> [bool; 3] {
+        std::array::from_fn(|slot| {
+            self.load(Arc::clone(data), slot, StepFrames::default())
+                .is_ok()
+        })
     }
 
     /// Loads one visible slot: the title's CONTINUE.
     pub(crate) fn load(
         &self,
-        data: GameData,
+        data: Arc<GameData>,
         slot: usize,
         step_frames: StepFrames,
     ) -> Result<Runtime, RuntimeSaveError> {
@@ -447,13 +458,13 @@ impl Runtime {
     /// Loads a slot and constructs the same runtime seam the title continue
     /// path will use once a title screen exists.
     pub(crate) fn load_slot(
-        data: GameData,
+        data: impl Into<Arc<GameData>>,
         directory: &Path,
         slot: usize,
         step_frames: StepFrames,
     ) -> Result<Runtime, RuntimeSaveError> {
         let path = Self::slot_path(directory, slot)?;
-        slot_runtime(&data, &std::fs::read(path)?, slot, step_frames)
+        slot_runtime(&data.into(), &std::fs::read(path)?, slot, step_frames)
     }
 
     /// Performs the retail title's destructive erase for one visible slot.
@@ -474,16 +485,15 @@ impl Runtime {
 
     /// Constructs a runtime from an already decoded retail save.
     pub(crate) fn from_save(
-        data: GameData,
+        data: impl Into<Arc<GameData>>,
         save: RetailSave,
         step_frames: StepFrames,
     ) -> Result<Runtime, RuntimeSaveError> {
         let cell = saved_cell(save.location)?;
-        let followers = GameState::from_snapshot(&save.snapshot)
-            .party_len()
-            .saturating_sub(1);
+        let game = GameState::from_snapshot(&save.snapshot);
+        let followers = game.party_len().saturating_sub(1);
         construct_runtime(
-            data,
+            data.into(),
             RuntimePlacement::new(
                 save.location.map_index,
                 cell,
@@ -495,7 +505,7 @@ impl Runtime {
                 save.location.world_index,
                 save.location.map_index_2,
             ),
-            GameState::from_snapshot(&save.snapshot),
+            game,
             followers,
         )
         .map_err(RuntimeSaveError::Runtime)
@@ -509,13 +519,13 @@ impl Runtime {
 /// so a slot a run resumes from and a slot a player continues from are the same
 /// game.
 pub(super) fn slot_runtime(
-    data: &GameData,
+    data: &Arc<GameData>,
     bytes: &[u8],
     slot: usize,
     step_frames: StepFrames,
 ) -> Result<Runtime, RuntimeSaveError> {
     let encoded = RetailSlot::from_bytes(bytes, slot)?;
-    let mut runtime = Runtime::from_save(data.clone(), encoded.decode()?, step_frames)?;
+    let mut runtime = Runtime::from_save(Arc::clone(data), encoded.decode()?, step_frames)?;
     runtime.game_cleared = encoded.game_cleared();
     runtime.saved_party_slots = encoded.saved_party_slots();
     // Positive map bytes and explicit place-entry selectors already

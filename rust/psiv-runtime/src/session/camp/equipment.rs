@@ -33,8 +33,7 @@ impl CampView {
                     );
                 } else if accept {
                     self.equipment_slot_selection = 0;
-                    self.equipment_options =
-                        runtime.camp_equipment(self.equipment_character_selection);
+                    self.equipment_options = self.selected_equipment(runtime);
                     self.page = CampPage::EquipStats;
                 }
             }
@@ -104,7 +103,7 @@ impl CampView {
         let result = runtime.unequip_camp_item(character.party_slot, raw_slot);
         self.message = equip_result_message(result);
         self.page = CampPage::EquipResult;
-        self.sync(runtime);
+        self.dirty = true;
     }
 
     fn equip_selected_item(&mut self, runtime: &mut Runtime) {
@@ -136,7 +135,7 @@ impl CampView {
         };
         self.message = equip_result_message(result);
         self.page = CampPage::EquipResult;
-        self.sync(runtime);
+        self.dirty = true;
     }
 }
 

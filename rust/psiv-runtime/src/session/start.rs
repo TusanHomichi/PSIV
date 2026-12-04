@@ -235,7 +235,7 @@ impl Start {
         } = self.into_parts();
         let runtime = run
             .as_store()?
-            .load(data, slot, step_frames)
+            .load(std::sync::Arc::new(data), slot, step_frames)
             .map_err(|error| error.to_string())?;
         over_runtime(runtime, battles, run)
     }
@@ -256,8 +256,9 @@ impl Start {
             step_frames,
             run,
         } = self.into_parts();
-        let runtime = crate::save::slot_runtime(&data, bytes, slot, step_frames)
-            .map_err(|error| error.to_string())?;
+        let runtime =
+            crate::save::slot_runtime(&std::sync::Arc::new(data), bytes, slot, step_frames)
+                .map_err(|error| error.to_string())?;
         over_runtime(runtime, battles, run)
     }
 

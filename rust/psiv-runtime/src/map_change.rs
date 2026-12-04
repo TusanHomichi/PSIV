@@ -475,14 +475,16 @@ impl Runtime {
             matches!(kind, MapLoad::Field) && self.map_load_flags & LOAD_FLAG_AFTER_BATTLE != 0;
         let keep_refresh_objects = matches!(kind, MapLoad::Refresh)
             && self.map_load_flags & LOAD_FLAG_REFRESH_KEEP_OBJECTS != 0;
+        // A map the pack lacks refuses the load before it consumes anything:
+        // the next load still reads this one's flags.
+        let data = std::sync::Arc::clone(&self.data);
+        let record = data
+            .map(psiv_data::MapId(target.0))
+            .ok_or(BridgeError::NotPacked(target.0))?;
         // The routine's flag test comes first in the cartridge: the object
         // memory and `Vehicle_Index` are cleared — or spared — before a byte
         // of map data is read (`ps4.asm:107507-107521`, `:121769-121780`).
         self.apply_map_load_flags(kind);
-        let record = self
-            .data
-            .map(psiv_data::MapId(target.0))
-            .ok_or(BridgeError::NotPacked(target.0))?;
         // RefreshMap never writes this word. GameMode_LoadFieldMap skips the
         // battle bit and uses AdjustMusicIDs after the raw comparison; a write
         // raises the change edge the load's tail plays ([`LoadedMap::music_change`]).
@@ -500,10 +502,6 @@ impl Runtime {
             // live party formation, vehicle, and NPC active states/positions
             // survive while `MapDataManager` re-evaluates over them.
             self.rewalk_map_retaining_objects(target, false)?;
-            let record = self
-                .data
-                .map(psiv_data::MapId(target.0))
-                .ok_or(BridgeError::NotPacked(target.0))?;
             clear_bespoke_entry_flags(&mut self.game, record);
             let leader = if let Some(vehicle) = self.vehicle.as_ref() {
                 vehicle::driver_of(vehicle)

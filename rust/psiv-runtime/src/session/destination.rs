@@ -59,9 +59,6 @@ const MASK_RYKROS: u8 = 0x20;
 const MASK_KURAN: u8 = 0x08;
 /// Mask bit 2: the Air Castle (`:133914`).
 const MASK_AIR_CASTLE: u8 = 0x04;
-/// The default `Message_Speed` (`ps4.asm:88668`): the loop after each typed
-/// character runs `d0 + 1` frames.
-const MESSAGE_SPEED: u8 = 2;
 /// The wait after the message, `moveq #$3B, d0` and a `dbf` loop
 /// (`ps4.asm:133797-133803`).
 const CONFIRM_WAIT_FRAMES: u16 = 60;
@@ -248,7 +245,7 @@ impl DestinationMode {
                 (DestinationOutcome::Open, None)
             }
             DestinationPhase::Choosing => self.choose(runtime, pressed),
-            DestinationPhase::Confirmed => (self.confirmed_frame(pad), None),
+            DestinationPhase::Confirmed => (self.confirmed_frame(runtime, pad), None),
             DestinationPhase::Closing => (self.closing_frame(), None),
             DestinationPhase::Fading => (DestinationOutcome::Open, None),
         }
@@ -342,7 +339,7 @@ impl DestinationMode {
     }
 
     /// The typed message and the wait behind it.
-    fn confirmed_frame(&mut self, pad: Pad) -> DestinationOutcome {
+    fn confirmed_frame(&mut self, runtime: &Runtime, pad: Pad) -> DestinationOutcome {
         if let Some(left) = self.tail {
             if left <= 1 {
                 self.view.phase = DestinationPhase::Closing;
@@ -358,7 +355,7 @@ impl DestinationMode {
                 self.tail = Some(CONFIRM_WAIT_FRAMES);
                 return DestinationOutcome::Open;
             }
-            self.type_next_character(pad);
+            self.type_next_character(pad, runtime.game().message_speed());
         }
         self.char_wait = self.char_wait.saturating_sub(1);
         DestinationOutcome::Open
@@ -380,7 +377,10 @@ impl DestinationMode {
 
     /// Writes one character, as `LoadWindowTiles` does, and starts its wait.
     /// A newline (`$FC`) costs no frames.
-    fn type_next_character(&mut self, pad: Pad) {
+    ///
+    /// The wait is the player's `Message_Speed` (`0..=4`; `ps4.asm:88668`
+    /// seeds it with 2), the same word the message box reads.
+    fn type_next_character(&mut self, pad: Pad, message_speed: u16) {
         let held_mask = [Button::Cancel, Button::Speak, Button::Camp, Button::Start];
         while let Some(&character) = self.message.get(self.typed) {
             self.typed += 1;
@@ -391,7 +391,11 @@ impl DestinationMode {
             // `Joypad_Held & (Cancel|Speak|Camp|Start)` is read once per
             // character: held, the loop runs once; otherwise `Message_Speed + 1`.
             let held = held_mask.iter().any(|&button| pad.held(button));
-            self.char_wait = if held { 1 } else { MESSAGE_SPEED + 1 };
+            self.char_wait = if held {
+                1
+            } else {
+                (message_speed.min(4) as u8) + 1
+            };
             return;
         }
     }

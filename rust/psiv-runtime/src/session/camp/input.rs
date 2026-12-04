@@ -8,6 +8,14 @@ use super::{CampPage, CampView, MenuInput, ROOT_OPTIONS, SYSTEM_OPTIONS, wrap};
 impl CampView {
     /// Handles one frame of camp input and the runtime commands it fires.
     pub(crate) fn frame(&mut self, runtime: &mut Runtime, input: MenuInput) {
+        let page = self.page;
+        self.dispatch(runtime, input);
+        if input.any() || self.page != page || self.teardown.is_some() {
+            self.dirty = true;
+        }
+    }
+
+    fn dispatch(&mut self, runtime: &mut Runtime, input: MenuInput) {
         if self.is_loot() {
             self.loot_frame(runtime, input);
             return;
@@ -39,9 +47,7 @@ impl CampView {
         if input.cancel {
             if self.go_back() {
                 self.close();
-                return;
             }
-            self.sync(runtime);
             return;
         }
         let MenuInput {
@@ -244,7 +250,6 @@ impl CampView {
             | CampPage::LootReturnConfirm
             | CampPage::LootBlocked => {}
         }
-        self.sync(runtime);
     }
 
     /// A page that only shows a result line, which any button dismisses.
@@ -385,7 +390,7 @@ impl CampView {
                 self.page = CampPage::AbilityCharacters;
             }
             0 => {
-                self.page = if runtime.camp_state().inventory.is_empty() {
+                self.page = if self.snapshot.inventory.is_empty() {
                     CampPage::ItemEmpty
                 } else {
                     CampPage::ItemList
@@ -395,7 +400,7 @@ impl CampView {
                 self.equipment_character_selection = 0;
                 self.equipment_slot_selection = 0;
                 self.equipment_item_selection = 0;
-                self.equipment_options = runtime.camp_equipment(0);
+                self.equipment_options = self.selected_equipment(runtime);
                 self.page = CampPage::EquipCharacters;
             }
             4 => self.page = CampPage::State,
@@ -404,9 +409,11 @@ impl CampView {
                 self.close();
             }
             6 => self.begin_macro_menu(runtime),
+            // A cursor past the seven rows (the shell owns the field) names
+            // no option.
             _ => {
                 self.page = CampPage::Unsupported;
-                self.message = format!("{} NOT READY", ROOT_OPTIONS[self.root_selection]);
+                self.message = "NOT READY".to_owned();
             }
         }
     }
@@ -421,9 +428,11 @@ impl CampView {
             return;
         }
         if item.usable {
-            // One member, or an item that heals the whole party (target mode
-            // 5): no one to pick.
-            if self.snapshot.party.len() == 1 || item.targeting == 5 {
+            // One member, or an item for the whole ally side (ranges 5, 7
+            // and 9): no one to pick.
+            if self.snapshot.party.len() == 1
+                || psiv_core::battle::is_ally_group_target(item.targeting)
+            {
                 self.target_selection = 0;
                 self.use_selected_item(runtime);
             } else {
@@ -455,7 +464,7 @@ impl CampView {
             }
             ItemUseOutcome::MenuClosed => self.close(),
         }
-        self.sync(runtime);
+        self.dirty = true;
     }
 
     fn use_selected_item(&mut self, runtime: &mut Runtime) {
@@ -471,7 +480,7 @@ impl CampView {
         let result = runtime.use_camp_item(item.slot, character.party_slot);
         self.message = use_result_message(result);
         self.page = CampPage::ItemResult;
-        self.sync(runtime);
+        self.dirty = true;
     }
 }
 

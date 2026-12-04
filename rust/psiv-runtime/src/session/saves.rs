@@ -50,9 +50,9 @@ impl Session {
     /// shell presented after its resolver refused.
     #[must_use]
     pub fn save_slots(&self) -> [bool; 3] {
-        self.save_store
-            .as_ref()
-            .map_or([false; 3], |store| store.slots(self.runtime.data()))
+        self.save_store.as_ref().map_or([false; 3], |store| {
+            store.slots_of(self.runtime.shared_data())
+        })
     }
 
     /// Whether the game-cleared flag is set in the live runtime or save store
@@ -101,7 +101,7 @@ impl Session {
     /// a slot that loads there loads here and a corrupt one is refused with the
     /// validation's own message.
     pub(crate) fn continue_save(&mut self, slot: usize) -> Result<(), String> {
-        let data = self.runtime.data().clone();
+        let data = std::sync::Arc::clone(self.runtime.shared_data());
         let runtime = self
             .store()
             .map_err(|error| error.to_string())?
@@ -117,7 +117,7 @@ impl Session {
     /// Returns whether the opening scene started, the edge the shell uses for
     /// its letterbox and its scene transition.
     pub(crate) fn start_new_game(&mut self) -> Result<bool, String> {
-        let data = self.runtime.data().clone();
+        let data = std::sync::Arc::clone(self.runtime.shared_data());
         let mut runtime =
             Runtime::new_game(data, StepFrames::default()).map_err(|error| error.to_string())?;
         let event = runtime
@@ -147,20 +147,15 @@ impl Session {
     /// released; a Speak first pressed on the field after a Camp or Start
     /// confirm was never held across the title, and reads at once.
     fn install_runtime(&mut self, mut runtime: Runtime) -> Result<(), String> {
-        if let Some(files) = self.battle_files.clone() {
+        if let Some(files) = self.battle_files.as_ref() {
             runtime
-                .enable_battles(&files)
+                .enable_battles(files)
                 .map_err(|error| error.to_string())?;
         }
         self.game_cleared_written = runtime.game_cleared();
         self.runtime = runtime;
         self.accept_blocked = self.prev_pad.held(Button::Speak);
-        self.shop = None;
-        self.camp = None;
-        self.menu_scene = None;
-        self.destination = None;
-        self.job_board = None;
-        self.notice_open = false;
+        self.clear_modals();
         self.mode = Mode::Field;
         Ok(())
     }

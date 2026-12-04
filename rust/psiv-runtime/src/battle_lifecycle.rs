@@ -196,12 +196,14 @@ impl Runtime {
                 }
             }
             if battle.is_vehicle() {
-                let index = self.vehicle_index().unwrap_or(0);
+                // `Vehicle_Index` 0 is on foot: no saved record is the
+                // machine's, so nothing is written back.
+                let slot = self
+                    .vehicle_index()
+                    .and_then(|index| usize::from(index).checked_sub(1));
                 if let Some(member) = battle.into_party().into_iter().next()
-                    && let Some(record) = self
-                        .game
-                        .vehicles_mut()
-                        .get_mut(index.saturating_sub(1) as usize)
+                    && let Some(record) =
+                        slot.and_then(|slot| self.game.vehicles_mut().get_mut(slot))
                 {
                     // Retail's battle end copies only the skill uses back
                     // (`Vehicle_Stats+$6A` to `Saved_Vehicle_Stats+6`,

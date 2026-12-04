@@ -58,6 +58,8 @@ mod new_game;
 mod pad;
 mod progression;
 pub use progression::ProgressionRepair;
+#[cfg(test)]
+mod runtime_guard_tests;
 mod runtime_seams;
 mod save;
 mod scene_control;
@@ -152,7 +154,8 @@ use psiv_data::GameData;
 /// either; the two `compile_fail` cases on [`Session`]'s module cover that
 /// half.
 pub struct Runtime {
-    data: GameData,
+    /// The pack, shared: a front-door rebuild and a slot probe reuse it.
+    data: std::sync::Arc<GameData>,
     map: FieldMap,
     party: Party,
     game: GameState,
@@ -319,12 +322,13 @@ struct BattleSet {
 impl Runtime {
     /// Starts on `map_id` at `spawn`, facing `facing`.
     pub(crate) fn new(
-        data: GameData,
+        data: impl Into<std::sync::Arc<GameData>>,
         map_id: u16,
         spawn: Cell,
         facing: Direction,
         step_frames: StepFrames,
     ) -> Result<Runtime, BridgeError> {
+        let data = data.into();
         // Seed persistent state FIRST: map effects are evaluated against the
         // flag state at load, exactly the cartridge's MapDataManager order.
         let mut game = data

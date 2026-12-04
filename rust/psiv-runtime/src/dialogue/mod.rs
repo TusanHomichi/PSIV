@@ -396,7 +396,11 @@ impl DialogueRunner {
             if let Some(yes) = self.choice.answer(pressed) {
                 self.answer_choice(yes, game);
             }
-        } else if pressed.held(Button::Speak) || (notice_up && pressed.held(Button::Cancel)) {
+        } else if pressed.held(Button::Speak)
+            || (notice_up && (pressed.held(Button::Cancel) || pressed.held(Button::Camp)))
+        {
+            // A field-status notice also takes Cancel and Camp
+            // (`ButtonCancel|ButtonSpeak|ButtonCamp`, `ps4.asm:117104-117105`).
             self.advance(game);
         }
         // A `$F4` the typewriter reached (or a page the press opened on one):
