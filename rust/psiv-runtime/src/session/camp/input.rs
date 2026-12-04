@@ -178,7 +178,6 @@ impl CampView {
                     self.message_speed = next;
                 } else if accept {
                     self.close();
-                    return;
                 }
             }
             CampPage::SystemBattleSpeed => {
@@ -193,7 +192,6 @@ impl CampView {
                     self.battle_speed = next;
                 } else if accept {
                     self.close();
-                    return;
                 }
             }
             CampPage::Order | CampPage::OrderDone | CampPage::OrderAlone => {
