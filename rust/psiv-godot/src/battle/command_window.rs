@@ -65,12 +65,12 @@ const ENTRY_PITCH: i32 = 2;
 const ARROW_TILE: u16 = 0x6E6;
 
 /// The cursor tiles of a red-cursor row (`$6E8` red, `$6E7` blue).
-const RED_CURSOR: u16 = 0x6E8;
-const BLUE_CURSOR: u16 = 0x6E7;
+pub(super) const RED_CURSOR: u16 = 0x6E8;
+pub(super) const BLUE_CURSOR: u16 = 0x6E7;
 
 /// CRAM line of an entry's text: line 3 when it can be chosen, line 2 when the
 /// routine ORs `$C000` into its tile words (`ps4.asm:2543`).
-const fn entry_line(enabled: bool) -> usize {
+pub(super) const fn entry_line(enabled: bool) -> usize {
     if enabled { 3 } else { 2 }
 }
 

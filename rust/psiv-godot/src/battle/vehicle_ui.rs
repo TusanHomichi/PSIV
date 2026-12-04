@@ -1,9 +1,23 @@
-//! Retail vehicle command-menu data and drawing.
+//! Retail vehicle skill window: its name table and its plane cells.
+//!
+//! `Battle_VehOpenSkills` (`ps4.asm:7386-7457`) builds the window in a
+//! scratch plane at `$FFFF0000` and copies it out, so every cell below is a
+//! scratch-plane address read as the battle plane's (64 cells, `$80` bytes,
+//! a row): `$FFFF050C` is row 10, column 6, the same cell as `$FFFF850C`,
+//! which `Battle_VehSkills` blinks.
+//!
+//! Retail draws this window, as every mounted window, with the vehicle frame
+//! (`Battle_SetupWindow` picks `$E198`-`$E19A` when `Vehicle_Index` is set)
+//! and blinks its cursor between `$E197` and `$E196`
+//! (`Battle_UpdateRedCursor`). The battle chrome builds only the on-foot
+//! words, so this window uses the on-foot frame and `$6E8`/`$6E7` cursor, as
+//! the mounted main options do (#857).
 
 use godot::prelude::godot_error;
 use psiv_runtime::SkillSlotView;
 
 use super::chrome::{BattleChrome, Quad, WindowRect};
+use super::command_window::{BLUE_CURSOR, RED_CURSOR, entry_line};
 use super::layout::tile_dest;
 
 /// `VehicleAttackNames`, `ps4.asm:321193-321201`.
@@ -21,64 +35,155 @@ pub(super) fn skill_name(id: u8) -> Option<&'static str> {
     SKILL_NAMES.get(usize::from(id.saturating_sub(1))).copied()
 }
 
-/// Draws the retail 14x6 `Battle_VehOpenSkills` window. The cartridge lays
-/// the available slots into two columns; current/max uses remain visible even
-/// when the current count is zero, while the `$C000` word makes that entry
-/// unselectable.
+/// The window's first plane column and row, and its size in cells:
+/// `Battle_CreateWindow` opens the `moveq #$E, d1` by `moveq #5, d2` window
+/// at `$FFFF848A` (`ps4.asm:7452-7456`).
+pub(super) const WINDOW_COLUMN: i32 = 5;
+pub(super) const WINDOW_ROW: i32 = 9;
+pub(super) const WINDOW_WIDTH: i32 = 14;
+pub(super) const WINDOW_HEIGHT: i32 = 5;
+/// The plane rows of the two entries, `$FFFF050C` and `$FFFF060C`: one
+/// column, an entry every second row. The routine finds exactly two skills
+/// in the mask (`$62(a2)`) and draws no more.
+pub(super) const ENTRY_ROWS: [i32; 2] = [10, 12];
+/// The cursor cell, `$050C`/`$060C`: `move.w #$E6E7, (a1)`.
+pub(super) const CURSOR_COLUMN: i32 = 6;
+/// The name's first cell, two on (`addq.w #4, a1`): `$0510`/`$0610`. The
+/// longest `VehicleAttackNames` entry, seven letters, ends at column 14.
+pub(super) const NAME_COLUMN: i32 = 8;
+/// The separator cell, `$0520`/`$0620`: window word [`SLASH_WORD`].
+pub(super) const SLASH_COLUMN: i32 = 16;
+/// The uses cell, `$0522`/`$0622`: one digit, the record's current uses
+/// (`$6A(a2)`/`$6C(a2)`, `ps4.asm:7406`, `7429`); the maximum is not drawn.
+pub(super) const USES_COLUMN: i32 = 17;
+/// `move.w #$6FF, d4`.
+pub(super) const SLASH_WORD: u16 = 0x6FF;
+
+/// What one cell of the window's content holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Word {
+    /// A window-art pattern ([`BattleChrome::window_word_on`]).
+    Window(u16),
+    /// A menu-font pattern ([`BattleChrome::font_word_on`]).
+    Font(u16),
+    /// A name letter, through the window charset.
+    Glyph(char),
+}
+
+/// One plane cell the window writes over its frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Cell {
+    pub(super) column: i32,
+    pub(super) row: i32,
+    /// The CRAM line of the plane word.
+    pub(super) line: usize,
+    pub(super) word: Word,
+}
+
+/// The uses digit's font word: `move.w #$7DA, d4` then `add.b d2, d4`, a
+/// byte add, so a count past 37 wraps inside the `$700` page as retail's does.
+pub(super) fn uses_word(current: u8) -> u16 {
+    0x700 | u16::from(0xDA_u8.wrapping_add(current))
+}
+
+/// The cells `Battle_VehOpenSkills` and `Battle_VehSkills` leave over the
+/// frame, entry by entry.
+///
+/// Both rows carry a cursor: the open routine writes `$E6E7` to each, and
+/// `Battle_VehSkills` turns the selected one red while the blink is on (`red`).
+/// The name, separator and uses take `$E000` (line 3), or `$C000` (line 2)
+/// when no uses are left (`ps4.asm:7405-7408`); `Battle_VehSkills` refuses
+/// that entry by reading the `$C000` word back (`ps4.asm:7472-7474`). An id
+/// past `VehicleAttackNames` leaves its name cells empty.
+pub(super) fn cells(slots: &[SkillSlotView], cursor: usize, red: bool) -> Vec<Cell> {
+    let mut cells = Vec::new();
+    for (index, (slot, row)) in slots.iter().zip(ENTRY_ROWS).enumerate() {
+        let cursor_word = if index == cursor && red {
+            RED_CURSOR
+        } else {
+            BLUE_CURSOR
+        };
+        cells.push(Cell {
+            column: CURSOR_COLUMN,
+            row,
+            line: 3,
+            word: Word::Window(cursor_word),
+        });
+        let line = entry_line(slot.current > 0);
+        let name = skill_name(slot.id).unwrap_or_default();
+        cells.extend(
+            name.chars()
+                .zip(NAME_COLUMN..)
+                .map(|(letter, column)| Cell {
+                    column,
+                    row,
+                    line,
+                    word: Word::Glyph(letter),
+                }),
+        );
+        cells.push(Cell {
+            column: SLASH_COLUMN,
+            row,
+            line,
+            word: Word::Window(SLASH_WORD),
+        });
+        cells.push(Cell {
+            column: USES_COLUMN,
+            row,
+            line,
+            word: Word::Font(uses_word(slot.current)),
+        });
+    }
+    cells
+}
+
+/// Draws the window and its [`cells`].
 pub(super) fn draw(
     chrome: &BattleChrome,
     slots: &[SkillSlotView],
     cursor: usize,
+    red: bool,
     quads: &mut Vec<Quad>,
 ) {
-    const RECT: WindowRect = WindowRect {
-        x: 24.0,
-        y: 40.0,
-        w: 112.0,
-        h: 48.0,
-    };
-    let Some(frame) = chrome.frame(RECT) else {
+    let cell = chrome.cell;
+    let Some(frame) = chrome.frame(WindowRect {
+        x: WINDOW_COLUMN as f32 * cell,
+        y: WINDOW_ROW as f32 * cell,
+        w: WINDOW_WIDTH as f32 * cell,
+        h: WINDOW_HEIGHT as f32 * cell,
+    }) else {
         return;
     };
     quads.extend(frame);
-    for (index, slot) in slots.iter().copied().enumerate() {
-        let column = index % 2;
-        let row = index / 2;
-        let x = RECT.x + 16.0 + column as f32 * 56.0;
-        let y = RECT.y + 8.0 + row as f32 * 16.0;
-        let Some(name) = skill_name(slot.id) else {
+    for slot in slots.iter().take(ENTRY_ROWS.len()) {
+        if skill_name(slot.id).is_none() {
             godot_error!(
                 "vehicle skill id {} has no VehicleAttackNames entry",
                 slot.id
             );
-            continue;
-        };
-        quads.extend(chrome.text(
-            name,
-            WindowRect {
-                x,
-                y,
-                w: 48.0,
-                h: 8.0,
-            },
-        ));
-        quads.extend(chrome.text(
-            &format!("{}/{}", slot.current, slot.max),
-            WindowRect {
-                x: x + 40.0,
-                y,
-                w: 16.0,
-                h: 8.0,
-            },
-        ));
-        if index == cursor {
-            let pattern = if slot.current > 0 { 0x6e8 } else { 0x6e7 };
-            if let Some(quad) = chrome.window_word(
-                pattern,
-                tile_dest(3 + (column as i32 * 7), 5 + row as i32 * 2),
-            ) {
-                quads.push(quad);
-            }
+        }
+    }
+    for Cell {
+        column,
+        row,
+        line,
+        word,
+    } in cells(slots, cursor, red)
+    {
+        let dest = tile_dest(column, row);
+        match word {
+            Word::Window(pattern) => quads.extend(chrome.window_word_on(line, pattern, dest)),
+            Word::Font(pattern) => quads.extend(chrome.font_word_on(line, pattern, dest)),
+            Word::Glyph(letter) => quads.extend(chrome.text_on(
+                line,
+                letter.encode_utf8(&mut [0; 4]),
+                WindowRect {
+                    x: dest.position.x,
+                    y: dest.position.y,
+                    w: dest.size.x,
+                    h: dest.size.y,
+                },
+            )),
         }
     }
 }

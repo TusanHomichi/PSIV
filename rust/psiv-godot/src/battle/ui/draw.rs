@@ -186,7 +186,7 @@ pub(super) fn compose(screen: &mut BattleScreen) {
                 }
             }
             Some(MenuView::VehicleSkills { slots, cursor }) => {
-                vehicle_ui::draw(chrome, slots, *cursor, &mut quads);
+                vehicle_ui::draw(chrome, slots, *cursor, view.cursor_red, &mut quads);
             }
             None => {}
         }
