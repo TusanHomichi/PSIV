@@ -8,7 +8,7 @@
 
 use psiv_runtime::{CommandMenuView, MenuPage};
 
-use super::chrome::{BattleChrome, Quad, WindowRect};
+use super::chrome::{BattleChrome, FlippedWord, Quad, WindowRect};
 use super::layout::tile_dest;
 use super::tiles::{CURSOR_FIRST_TILE, CommandTiles};
 
@@ -205,16 +205,13 @@ pub(super) fn draw_list(
         quads.extend(frame);
     }
     if list.more_before
-        && let Some(quad) =
-            chrome.window_word(ARROW_TILE, false, false, tile_dest(column, LIST_ROW))
+        && let Some(quad) = chrome.window_word(ARROW_TILE, tile_dest(column, LIST_ROW))
     {
         quads.push(quad);
     }
     if list.more_after
-        && let Some(quad) = chrome.window_word(
-            ARROW_TILE,
-            true,
-            false,
+        && let Some(quad) = chrome.flipped_word(
+            FlippedWord::ListArrowAhead,
             tile_dest(column + width - 1, LIST_ROW),
         )
     {
@@ -227,7 +224,7 @@ pub(super) fn draw_list(
         } else {
             BLUE_CURSOR
         };
-        if let Some(quad) = chrome.window_word(pattern, false, false, tile_dest(column + 1, y)) {
+        if let Some(quad) = chrome.window_word(pattern, tile_dest(column + 1, y)) {
             quads.push(quad);
         }
         let Some(entry) = list.entries.get(row) else {
@@ -267,7 +264,7 @@ pub(super) fn draw_list(
                 _ => false,
             };
             if list.window == MenuPage::Skills && offset == 0 {
-                if let Some(quad) = chrome.window_word_on(line, 0x6FF, false, false, at) {
+                if let Some(quad) = chrome.window_word_on(line, 0x6FF, at) {
                     quads.push(quad);
                 }
             } else if !leading_blank

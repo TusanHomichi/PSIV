@@ -30,6 +30,7 @@ mod text_layer;
 mod text_plane;
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use godot::classes::{INode2D, ImageTexture, Node2D, Sprite2D};
 use godot::prelude::*;
@@ -38,9 +39,10 @@ use psiv_data::color::IndexLayout;
 
 use crate::cram_art::{IndexedArt, SharedCram};
 use crate::pack_assets::PackAssets;
+use crate::window_chrome::WindowTiles;
 
 use manifest::SceneAssets;
-use temporary_sprite_asset::TemporarySpriteAsset;
+pub(crate) use temporary_sprite_asset::TemporarySpriteAsset;
 use text_layer::TextPlaneLayer;
 
 pub(crate) use state::{MusicRestore, PresentationState};
@@ -62,7 +64,7 @@ pub(crate) struct CutsceneLayer {
     panel_art: BTreeMap<u16, Option<IndexedArt>>,
     /// The field's live palette; `None` until the field hands it over.
     cram: Option<SharedCram>,
-    temporary_assets: BTreeMap<(u16, u16), TemporarySpriteAsset>,
+    temporary_assets: BTreeMap<(u16, u16), Rc<TemporarySpriteAsset>>,
     panels: panel_stack::PanelStack,
     opening_background: Option<Gd<ImageTexture>>,
     /// The background's indexed PNG, and its indices once first drawn in the
@@ -74,7 +76,7 @@ pub(crate) struct CutsceneLayer {
     opening_screen_y: f32,
     opening_visible: bool,
     text_layer: Option<Gd<TextPlaneLayer>>,
-    window_tiles: BTreeMap<&'static str, Gd<ImageTexture>>,
+    window_tiles: Option<WindowTiles>,
     generic_window_rect: Rect2,
     generic_window_visible: bool,
     generic_portrait: Option<Gd<ImageTexture>>,
@@ -109,7 +111,7 @@ impl INode2D for CutsceneLayer {
             opening_screen_y: 40.0,
             opening_visible: false,
             text_layer: None,
-            window_tiles: BTreeMap::new(),
+            window_tiles: None,
             generic_window_rect: Rect2::new(Vector2::new(24.0, 160.0), Vector2::new(272.0, 48.0)),
             generic_window_visible: false,
             generic_portrait: None,
@@ -158,7 +160,9 @@ impl CutsceneLayer {
         if let Some(rect) = assets.generic_window_rect {
             self.generic_window_rect = rect;
         }
-        self.window_tiles.extend(assets.window_tiles);
+        if assets.window_tiles.is_some() {
+            self.window_tiles = assets.window_tiles;
+        }
         self.pictures.extend(assets.pictures);
 
         let mut text = TextPlaneLayer::new_alloc();
@@ -176,9 +180,16 @@ impl CutsceneLayer {
     }
 
     pub(crate) fn tick(&mut self) {
+        let had_flash = self.red_flash_frames > 0;
         self.red_flash_frames = self.red_flash_frames.saturating_sub(1);
         self.tick_opening_text();
-        if self.red_flash_frames > 0 {
+        if had_flash {
+            // The last frame's redraw takes the flash down; the layer hides
+            // with it when nothing else is up.
+            if self.red_flash_frames == 0 {
+                let visible = self.shows_anything();
+                self.base_mut().set_visible(visible);
+            }
             self.base_mut().queue_redraw();
         }
     }
@@ -187,7 +198,7 @@ impl CutsceneLayer {
         &self,
         object_id: u16,
         art_tile: u16,
-    ) -> Option<TemporarySpriteAsset> {
+    ) -> Option<Rc<TemporarySpriteAsset>> {
         self.temporary_assets.get(&(object_id, art_tile)).cloned()
     }
 }

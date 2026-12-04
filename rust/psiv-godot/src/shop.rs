@@ -5,22 +5,23 @@
 //! counter, the stock, the cursors and the result line all come from the
 //! runtime's session, which owns the pages, the rules and every transaction.
 //!
-//! [`ShopWindow`] is the node the field shell hands that view to. The window
-//! art and the retail rectangles live in the submodules, one concern each;
-//! this file owns the node's lifecycle and the shell's per-frame hook.
+//! [`ShopWindow`] is the node the field shell hands that view to. It draws
+//! with the menu windows' shared art (`camp::chrome`); the retail rectangles
+//! and the pages live in the submodules, one concern each; this file owns
+//! the node's lifecycle and the shell's per-frame hook.
 
-mod chrome;
 mod draw;
 mod layout;
+
+use std::rc::Rc;
 
 use godot::classes::{INode2D, ImageTexture, Node2D};
 use godot::prelude::*;
 
-use psiv_data::DialogueSet;
 use psiv_runtime::ShopView;
 
+use crate::camp::chrome::CampChrome;
 use crate::pack_assets::PackAssets;
-use chrome::ShopChrome;
 
 /// A modal shop/inn window owned by the field shell.
 #[derive(GodotClass)]
@@ -28,7 +29,7 @@ use chrome::ShopChrome;
 pub(crate) struct ShopWindow {
     base: Base<Node2D>,
     pack_assets: PackAssets,
-    chrome: Option<ShopChrome>,
+    chrome: Option<Rc<CampChrome>>,
     /// The session's window, as of the last frame; `None` while closed.
     view: Option<ShopView>,
     portrait: Option<Gd<ImageTexture>>,
@@ -70,10 +71,10 @@ impl INode2D for ShopWindow {
 }
 
 impl ShopWindow {
-    /// Loads the shared window art.
-    pub(crate) fn configure(&mut self, assets: &PackAssets, set: &DialogueSet) {
+    /// Takes the shared window art.
+    pub(crate) fn configure(&mut self, assets: &PackAssets, chrome: Option<Rc<CampChrome>>) {
         self.pack_assets = assets.clone();
-        self.chrome = ShopChrome::build(assets, set);
+        self.chrome = chrome;
         if self.chrome.is_none() {
             godot_error!(
                 "shop: window/font art failed to load from {}",
@@ -115,9 +116,12 @@ impl ShopWindow {
                         .and_then(|png| self.load_portrait(png));
                     self.portrait_for = Some(view.counter.id);
                 }
-                self.view = Some(view.clone());
                 self.base_mut().set_visible(true);
-                self.base_mut().queue_redraw();
+                // The portrait follows the counter, which is in the view.
+                if self.view.as_ref() != Some(view) {
+                    self.view = Some(view.clone());
+                    self.base_mut().queue_redraw();
+                }
             }
             None => {
                 if self.view.take().is_some() {
@@ -153,12 +157,11 @@ impl crate::Field {
     }
 
     pub(crate) fn place_shop_window(&mut self) {
-        let Some(camera) = self.camera.as_ref() else {
+        let Some(top_left) = self.surface_top_left() else {
             return;
         };
-        let center = camera.get_position();
         if let Some(shop) = self.shop.as_mut() {
-            shop.set_position(center - Vector2::new(160.0, 112.0));
+            shop.set_position(top_left);
         }
     }
 }

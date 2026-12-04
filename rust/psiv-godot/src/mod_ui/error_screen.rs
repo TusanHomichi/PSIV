@@ -94,21 +94,14 @@ impl ModErrorScreen {
         if self.shot_taken || self.frames < 2 {
             return;
         }
-        let Ok(path) = std::env::var("PSIV_DEBUG_SHOT") else {
+        let Some(path) = crate::debug_config::value(crate::debug_config::DebugVar::Shot) else {
             self.shot_taken = true;
             return;
         };
         self.shot_taken = true;
-        let Some(viewport) = self.base().get_viewport() else {
+        let Some(error) = crate::debug::save_viewport_png(&self.to_gd(), path) else {
             return;
         };
-        let Some(texture) = viewport.get_texture() else {
-            return;
-        };
-        let Some(image) = texture.get_image() else {
-            return;
-        };
-        let error = image.save_png(&GString::from(path.as_str()));
         godot_print!("debug: mod error screenshot -> {path} ({error:?})");
     }
 }

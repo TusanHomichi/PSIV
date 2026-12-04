@@ -1,5 +1,6 @@
 //! Retail vehicle command-menu data and drawing.
 
+use godot::prelude::godot_error;
 use psiv_runtime::SkillSlotView;
 
 use super::chrome::{BattleChrome, Quad, WindowRect};
@@ -13,6 +14,12 @@ use super::layout::tile_dest;
 pub(super) const SKILL_NAMES: [&str; 8] = [
     "CLUSTER", "GRAVITN", "TH.GRID", "X-BURST", "NAPALM", "NOTHING", "N-SPHER", "NOTHING",
 ];
+
+/// The name `VehicleAttackNames` gives skill `id` (one-based; zero reads
+/// the first entry, as before), or `None` past the table's end.
+pub(super) fn skill_name(id: u8) -> Option<&'static str> {
+    SKILL_NAMES.get(usize::from(id.saturating_sub(1))).copied()
+}
 
 /// Draws the retail 14x6 `Battle_VehOpenSkills` window. The cartridge lays
 /// the available slots into two columns; current/max uses remain visible even
@@ -39,8 +46,15 @@ pub(super) fn draw(
         let row = index / 2;
         let x = RECT.x + 16.0 + column as f32 * 56.0;
         let y = RECT.y + 8.0 + row as f32 * 16.0;
+        let Some(name) = skill_name(slot.id) else {
+            godot_error!(
+                "vehicle skill id {} has no VehicleAttackNames entry",
+                slot.id
+            );
+            continue;
+        };
         quads.extend(chrome.text(
-            SKILL_NAMES[usize::from(slot.id.saturating_sub(1))],
+            name,
             WindowRect {
                 x,
                 y,
@@ -61,8 +75,6 @@ pub(super) fn draw(
             let pattern = if slot.current > 0 { 0x6e8 } else { 0x6e7 };
             if let Some(quad) = chrome.window_word(
                 pattern,
-                false,
-                false,
                 tile_dest(3 + (column as i32 * 7), 5 + row as i32 * 2),
             ) {
                 quads.push(quad);

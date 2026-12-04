@@ -4,6 +4,8 @@
 //! extension registration boilerplate. The event loop is deliberately
 //! ordered: `ScenePresentation` is consumed exactly where the runtime put it.
 
+use std::borrow::Cow;
+
 use crate::input::debug_trace;
 use crate::transitions::TransitionKind;
 use crate::view::{NpcNode, sequence_name};
@@ -322,10 +324,10 @@ impl Field {
                     NpcDialogueOpen::Opened => {
                         let toward = self.runtime().map(|rt| rt.state().facing().opposite());
                         if let Some(toward) = toward {
-                            let name = sequence_name("idle", toward);
+                            let name = sequence_name(false, toward);
                             for entry in &mut self.npc_nodes {
                                 if entry.index == npc_index {
-                                    entry.idle = name.clone();
+                                    entry.idle = Cow::Borrowed(name);
                                 }
                             }
                         }

@@ -5,19 +5,20 @@
 //! PNGs beside it into the texture tables the layer draws from. It decides no
 //! scene semantics: what is on screen is the runtime's op order.
 
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use godot::classes::ImageTexture;
 use godot::prelude::*;
-use psiv_data::{DialogueSet, Role};
+use psiv_data::DialogueSet;
 use serde::Deserialize;
 
 use super::picture::PictureAsset;
 use super::temporary_sprite_asset::TemporarySpriteAsset;
 use crate::cram_art::IndexedArt;
 use crate::pack_assets::PackAssets;
+use crate::view::{SpriteStrip, sprite_sequences};
+use crate::window_chrome::WindowTiles;
 use psiv_data::color::IndexLayout;
 
 #[derive(Debug, Deserialize)]
@@ -143,7 +144,7 @@ pub(super) struct SceneAssets {
     /// Each panel's PNG and the lines its layers draw from, for the live
     /// palette (`cram_art`); loaded on the panel's first draw.
     pub(super) indexed_panels: BTreeMap<u16, (String, IndexLayout)>,
-    pub(super) temporary_assets: BTreeMap<(u16, u16), TemporarySpriteAsset>,
+    pub(super) temporary_assets: BTreeMap<(u16, u16), Rc<TemporarySpriteAsset>>,
     pub(super) opening_background: Option<Gd<ImageTexture>>,
     /// The opening background's indexed PNG, drawn in the live palette
     /// (`IndexLayout::Plane`) once one is known.
@@ -152,7 +153,7 @@ pub(super) struct SceneAssets {
     /// `true` when the manifest named the generic portrait at all: the layer
     /// then takes the load result as its portrait whether or not it decoded.
     pub(super) generic_portrait_named: bool,
-    pub(super) window_tiles: BTreeMap<&'static str, Gd<ImageTexture>>,
+    pub(super) window_tiles: Option<WindowTiles>,
     pub(super) generic_window_rect: Option<Rect2>,
     /// The plane-A pictures, by the ROM address of their cells.
     pub(super) pictures: BTreeMap<u32, PictureAsset>,
@@ -170,7 +171,7 @@ impl SceneAssets {
             opening_background_path: None,
             generic_portrait: None,
             generic_portrait_named: false,
-            window_tiles: BTreeMap::new(),
+            window_tiles: None,
             generic_window_rect: None,
             pictures: BTreeMap::new(),
         };
@@ -208,23 +209,19 @@ impl SceneAssets {
                         continue;
                     };
                     // The sheet's indices on its line, for the live palette.
-                    let indexed = temporary.layout().and_then(|layout| {
-                        let art = IndexedArt::load(pack, &temporary.png, layout)?;
-                        Some(Rc::new(RefCell::new(art)))
-                    });
-                    let sequences = temporary
-                        .sequences
-                        .into_iter()
-                        .map(|(name, sequence)| {
-                            let frames: Vec<(i32, u32)> = sequence
+                    let indexed = temporary
+                        .layout()
+                        .and_then(|layout| IndexedArt::load(pack, &temporary.png, layout));
+                    let sequences = sprite_sequences(temporary.sequences.into_iter().map(
+                        |(name, sequence)| {
+                            let frames = sequence
                                 .frames
                                 .into_iter()
                                 .map(|frame| (frame.index, frame.duration_ticks))
                                 .collect();
-                            let total: u32 = frames.iter().map(|(_, duration)| *duration).sum();
-                            (name, (frames, total.max(1)))
-                        })
-                        .collect();
+                            (name, frames)
+                        },
+                    ));
                     let load_art = temporary.load_art.and_then(|load| {
                         let source = parse_hex(&load.source_rom_addr)?;
                         let tile = parse_hex(&load.destination_tile)? as u16;
@@ -232,18 +229,18 @@ impl SceneAssets {
                     });
                     assets.temporary_assets.insert(
                         (temporary.object_id, temporary.art_tile),
-                        TemporarySpriteAsset {
-                            texture,
-                            indexed,
-                            frame_width: temporary.frame_width,
-                            frame_height: temporary.frame_height,
-                            origin_x: temporary.origin_x,
-                            origin_y: temporary.origin_y,
-                            sequences,
+                        Rc::new(TemporarySpriteAsset {
+                            strip: SpriteStrip::new(
+                                texture,
+                                indexed,
+                                (temporary.frame_width, temporary.frame_height),
+                                (temporary.origin_x, temporary.origin_y),
+                                sequences,
+                            ),
                             load_art,
                             playback_sequence: temporary.playback_sequence,
                             playback_once: temporary.playback_once,
-                        },
+                        }),
                     );
                 }
                 for picture in manifest.scene_pictures {
@@ -290,25 +287,12 @@ impl SceneAssets {
         assets.opening_background_path = Some(background.to_owned());
 
         if let Some(window) = pack.load_image(&set.window.png) {
-            for role in Role::ALL {
-                let Some(tile) = set.window.role(role) else {
-                    continue;
-                };
-                let Some(mut image) = window.get_region(Rect2i::new(
-                    Vector2i::new(tile.x, tile.y),
-                    Vector2i::new(tile.width as i32, tile.height as i32),
-                )) else {
-                    continue;
-                };
-                if tile.flip_h {
-                    image.flip_x();
-                }
-                if tile.flip_v {
-                    image.flip_y();
-                }
-                if let Some(texture) = ImageTexture::create_from_image(&image) {
-                    assets.window_tiles.insert(role.as_str(), texture);
-                }
+            assets.window_tiles = WindowTiles::cut(&window, set);
+            if assets.window_tiles.is_none() {
+                godot_error!(
+                    "generic scene window tiles failed to cut: {}",
+                    set.window.png
+                );
             }
             let rect = set.window.text_window.rect;
             assets.generic_window_rect = Some(Rect2::new(
@@ -363,13 +347,11 @@ mod tests {
         // Pixels: index 1, transparent index 0, index 2, and index 1 whose
         // alpha is zero (a hole in a partial sheet).
         let mut pixels = IndexedPixels::new(layout, vec![1, 0, 2, 1], vec![255, 255, 255, 0]);
-        let mut cram = CramState {
-            words: [0x0222; 64],
-            revision: 1,
-            live: true,
-        };
-        cram.words[49] = 0x000E;
-        cram.words[50] = 0x00E0;
+        let mut words = [0x0222; 64];
+        words[49] = 0x000E;
+        words[50] = 0x00E0;
+        let mut cram = CramState::default();
+        cram.update(true, &words, 1);
         let mut failures = Vec::new();
         let first = pixels.recolor(&cram).unwrap_or_default();
         if first[..12] != [238, 0, 0, 255, 0, 0, 0, 0, 0, 238, 0, 255] {
@@ -381,8 +363,8 @@ mod tests {
         if pixels.recolor(&cram).is_some() {
             failures.push("redrew an unchanged revision");
         }
-        cram.words[49] = 0x0E00;
-        cram.revision = 2;
+        words[49] = 0x0E00;
+        cram.update(true, &words, 2);
         let changed = pixels.recolor(&cram).unwrap_or_default();
         if changed.get(..4) != Some(&[0, 0, 238, 255][..]) {
             failures.push("a CRAM revision did not recolour its line");
@@ -390,9 +372,9 @@ mod tests {
         if changed.get(4..8) != Some(&[0; 4][..]) || changed.get(12..16) != Some(&[0; 4][..]) {
             failures.push("a transparent pixel drew");
         }
-        cram.words[33] = 0x0EEE;
-        cram.words[34] = 0x0EEE;
-        cram.revision = 3;
+        words[33] = 0x0EEE;
+        words[34] = 0x0EEE;
+        cram.update(true, &words, 3);
         if pixels.recolor(&cram) != Some(changed) {
             failures.push("another line changed the object");
         }

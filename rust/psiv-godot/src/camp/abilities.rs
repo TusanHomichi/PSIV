@@ -153,12 +153,9 @@ fn draw_town_pages(view: &CampView, chrome: &CampChrome, list: &mut DrawList) {
                 }
             }
         }
-        if page != last
-            && page < 3
-            && let Some(quad) =
-                chrome.window_word_flipped(TOWN_ARROW_PATTERN, true, (x + TOWN_LIST_WIDTH - 1, top))
-        {
-            list.quads.push(quad);
+        if page != last && page < 3 {
+            list.quads
+                .push(chrome.town_arrow_ahead((x + TOWN_LIST_WIDTH - 1, top)));
         }
     }
     let row = (view.travel_selection % TOWN_PAGE_ROWS) as i32;

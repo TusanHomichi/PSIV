@@ -9,6 +9,7 @@ use godot::prelude::*;
 use psiv_core::PresentationAsset;
 
 use super::CutsceneLayer;
+use crate::window_chrome::nine_slice;
 
 impl CutsceneLayer {
     /// Draws the generic window and its portrait, when the window is up.
@@ -56,38 +57,23 @@ impl CutsceneLayer {
     }
 
     fn draw_generic_window(&mut self) {
+        let Some(tiles) = self.window_tiles.as_ref() else {
+            return;
+        };
         let rect = self.generic_window_rect;
         let columns = (rect.size.x / 8.0).round() as i32;
         let rows = (rect.size.y / 8.0).round() as i32;
-        let cell = |role: &str, x: i32, y: i32, this: &mut CutsceneLayer| {
-            let Some(texture) = this.window_tiles.get(role).cloned() else {
-                return;
-            };
-            this.base_mut().draw_texture_rect(
-                &texture,
-                Rect2::new(
+        let cells: Vec<_> = nine_slice(columns, rows)
+            .map(|(role, x, y)| {
+                let dest = Rect2::new(
                     rect.position + Vector2::new(x as f32 * 8.0, y as f32 * 8.0),
                     Vector2::new(8.0, 8.0),
-                ),
-                false,
-            );
-        };
-        for y in 1..rows - 1 {
-            for x in 1..columns - 1 {
-                cell("fill", x, y, self);
-            }
+                );
+                (tiles.get(role).clone(), dest)
+            })
+            .collect();
+        for (texture, dest) in cells {
+            self.base_mut().draw_texture_rect(&texture, dest, false);
         }
-        for x in 1..columns - 1 {
-            cell("edge_top", x, 0, self);
-            cell("edge_bottom", x, rows - 1, self);
-        }
-        for y in 1..rows - 1 {
-            cell("edge_left", 0, y, self);
-            cell("edge_right", columns - 1, y, self);
-        }
-        cell("corner_top_left", 0, 0, self);
-        cell("corner_top_right", columns - 1, 0, self);
-        cell("corner_bottom_left", 0, rows - 1, self);
-        cell("corner_bottom_right", columns - 1, rows - 1, self);
     }
 }

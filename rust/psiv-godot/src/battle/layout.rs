@@ -1,6 +1,6 @@
 //! Plane-A layout helpers shared by the battle node and oracle assertions.
 
-use super::chrome::{BattleChrome, Quad, WindowRect};
+use super::chrome::{BattleChrome, FlippedWord, Quad, WindowRect};
 use super::status::append_pane_icon;
 use super::tiles::CommandTiles;
 use super::ui::{
@@ -79,12 +79,13 @@ pub(super) fn append_status_quads(
 
     for column in STATUS_SEPARATOR_COLUMNS {
         for row in 0..6 {
-            let pattern = if row == 0 || row == 5 { 0x6f4 } else { 0x6f5 };
-            if let Some(quad) =
-                chrome.window_word(pattern, false, row == 5, tile_dest(column, 21 + row))
-            {
-                quads.push(quad);
-            }
+            let dest = tile_dest(column, 21 + row);
+            let quad = match row {
+                0 => chrome.window_word(0x6f4, dest),
+                5 => chrome.flipped_word(FlippedWord::SeparatorFoot, dest),
+                _ => chrome.window_word(0x6f5, dest),
+            };
+            quads.extend(quad);
         }
     }
 
@@ -128,13 +129,9 @@ pub(super) fn append_status_quads(
         // HP is 0x6f8,0x6f9,0x7f3 and TP is 0x6fa,0x6f9,0x7f3 at pane+1.
         for (row, first) in [(24, 0x6f8), (25, 0x6fa)] {
             for (offset, pattern) in [(0, first), (1, 0x6f9)] {
-                if let Some(quad) = chrome.window_word_on(
-                    line,
-                    pattern,
-                    false,
-                    false,
-                    tile_dest(start + 1 + offset, row),
-                ) {
+                if let Some(quad) =
+                    chrome.window_word_on(line, pattern, tile_dest(start + 1 + offset, row))
+                {
                     quads.push(quad);
                 }
             }

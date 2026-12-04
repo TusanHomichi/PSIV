@@ -4,12 +4,16 @@
 //! one-thousand-line maintenance limit. The party sprite and the per-frame
 //! animation half of the same drawing path stay in `field_visuals.rs`.
 
+use std::borrow::Cow;
+
 use godot::classes::image::Format;
 use godot::classes::{Image, ImageTexture, Material, Shader, ShaderMaterial, Sprite2D};
 use godot::prelude::*;
 
 use super::pack_assets::PackAssets;
-use super::view::{NpcNode, SheetView, camp_receipt_frame, camp_receipt_sheet, npc_pixel_position};
+use super::view::{
+    NpcNode, SpriteStrip, StripNode, camp_receipt_frame, camp_receipt_sheet, npc_pixel_position,
+};
 use super::{Field, Session};
 
 impl Field {
@@ -27,7 +31,7 @@ impl Field {
         }
         self.belt_tile_nodes.clear();
         self.belt_tile_texture = None;
-        self.belt_tile_material = None;
+        self.belt_tile_indexed = false;
         self.belt_tile_x.clear();
         self.belt_tile_edge = 0;
         self.belt_revision = 0;
@@ -54,9 +58,8 @@ impl Field {
         // palette; a record without the 64-word shadow keeps its baked
         // colours on every picture (base, overlay, variant, patch atlas).
         let cram = runtime.cram();
-        let palette = cram
-            .live
-            .then(|| map_palette_colors(&cram.words, cram.revision));
+        let (live, words) = (cram.live, cram.words);
+        let mut any_indexed = false;
         // Surface every gap the effect layer knows about — silence here
         // would read as "fully patched" when it is not.
         let fx = runtime.map_effects();
@@ -94,7 +97,7 @@ impl Field {
 
         match runtime.map_png().map(str::to_owned) {
             Some(name) => {
-                let source = map_image_source(palette.is_some(), palette_images, &name);
+                let source = map_image_source(live, palette_images, &name);
                 let (loaded, indexed) = load_map_image(&self.pack_assets, source, &name);
                 match loaded {
                     Some(mut image) => {
@@ -127,7 +130,8 @@ impl Field {
                             && let Some(sprite) = self.map_sprite.as_mut()
                         {
                             sprite.set_texture(&texture);
-                            install_palette_material(sprite, palette.as_ref().filter(|_| indexed));
+                            self.map_palette.attach(sprite, indexed);
+                            any_indexed |= indexed;
                             // A scene's InitVramAndCram may have blanked the
                             // field; a map redraw is what restores it — the
                             // actor sprites ride the same reload.
@@ -163,7 +167,7 @@ impl Field {
         if let Some(sprite) = self.overlay_sprite.as_mut() {
             match over {
                 Some(name) => {
-                    let source = map_image_source(palette.is_some(), palette_images, &name);
+                    let source = map_image_source(live, palette_images, &name);
                     let (loaded, indexed) = load_map_image(&self.pack_assets, source, &name);
                     match loaded {
                         Some(mut image) => {
@@ -188,10 +192,8 @@ impl Field {
                             match ImageTexture::create_from_image(&image) {
                                 Some(texture) => {
                                     sprite.set_texture(&texture);
-                                    install_palette_material(
-                                        sprite,
-                                        palette.as_ref().filter(|_| indexed),
-                                    );
+                                    self.map_palette.attach(sprite, indexed);
+                                    any_indexed |= indexed;
                                     sprite.set_visible(true);
                                     if let Some(frames) =
                                         art_cycles.get(&name).filter(|f| f.len() > 1)
@@ -224,16 +226,14 @@ impl Field {
         }
 
         if let Some(tiles) = &belt_atlas {
-            let source = map_image_source(palette.is_some(), palette_images, &tiles.png);
+            let source = map_image_source(live, palette_images, &tiles.png);
             let (loaded, indexed) = load_map_image(&self.pack_assets, source, &tiles.png);
             if let Some(image) = loaded
                 && let Some(texture) = ImageTexture::create_from_image(&image)
             {
                 self.belt_tile_texture = Some(texture);
-                self.belt_tile_material = palette
-                    .as_ref()
-                    .filter(|_| indexed)
-                    .map(create_palette_material);
+                self.belt_tile_indexed = indexed;
+                any_indexed |= indexed;
                 self.belt_tile_edge = tiles.tile_pixels as i32;
                 self.belt_tile_x = tiles
                     .tiles
@@ -241,6 +241,13 @@ impl Field {
                     .map(|tile| (tile.index, tile.x as i32))
                     .collect();
             }
+        }
+
+        // Every indexed picture draws its first frame in the words it was
+        // loaded under, whatever the field's own copy of the CRAM still
+        // holds this frame.
+        if any_indexed {
+            self.map_palette.upload_now(&words);
         }
 
         for NpcNode { node, .. } in &mut self.npc_nodes {
@@ -315,8 +322,7 @@ impl Field {
                 .collect();
             for sheet_id in missing {
                 if let Some(sheet) = runtime.data().sheet(&sheet_id) {
-                    if let Some(view) = SheetView::build(&self.pack_assets, sheet, Some(&self.cram))
-                    {
+                    if let Some(view) = SpriteStrip::from_sheet(&self.pack_assets, sheet) {
                         self.sheet_views.insert(sheet_id, view);
                     } else {
                         godot_error!("sheet {sheet_id} png failed to load");
@@ -336,23 +342,21 @@ impl Field {
             let base = live.map_or((draw.x, draw.y), |(cell, offset)| {
                 npc_pixel_position(cell, offset)
             });
-            let mut node = Sprite2D::new_alloc();
-            node.set_centered(false);
-            node.set_z_index(5);
+            let mut node = StripNode::alloc(5);
             let frame = camp_receipt_frame(draw.index, &draw.sheet)
                 .unwrap_or_else(|| view.frame_at(&draw.idle, 0));
-            view.apply(&mut node, frame);
+            view.apply(&mut node, frame, &self.cram.borrow());
             // "Draw a frame at (object_x - origin_x, object_y - origin_y) and
             // it lands exactly where the VDP would put it."
             node.set_position(Vector2::new(
                 (base.0 - view.origin_x) as f32,
                 (base.1 - view.origin_y + view.frame_height) as f32,
             ));
-            self.base_mut().add_child(&node);
+            self.base_mut().add_child(node.node());
             self.npc_nodes.push(NpcNode {
                 node,
                 sheet: draw.sheet,
-                idle: draw.idle,
+                idle: Cow::Owned(draw.idle),
                 index: draw.index,
                 base,
             });
@@ -392,8 +396,8 @@ impl Field {
             node.set_z_index(1);
             node.set_region_enabled(true);
             node.set_texture(&texture);
-            if let Some(material) = self.belt_tile_material.as_ref() {
-                node.set_material(material);
+            if self.belt_tile_indexed {
+                self.map_palette.attach(&mut node, true);
             }
             self.base_mut().add_child(&node);
             self.belt_tile_nodes.push(node);
@@ -538,7 +542,6 @@ const MAP_PALETTE_SHADER: &str = r#"
 shader_type canvas_item;
 render_mode unshaded;
 uniform vec4 palette[32];
-uniform int revision = -1;
 void fragment() {
     vec4 pixel = texture(TEXTURE, UV);
     int slot = clamp(int(round(pixel.r * 255.0)), 0, 31);
@@ -593,70 +596,73 @@ fn load_map_image(
     }
 }
 
-/// The map shader's palette, lines 0 and 1 of `words`, with the revision it
-/// was made from.
-pub(crate) struct MapPalette {
-    colors: PackedColorArray,
-    revision: i64,
+/// The one material every indexed map picture draws through: the base map,
+/// its priority overlay and the conveyor-belt tiles all read lines 0 and 1
+/// of the CRAM, so one shader serves them all and compiles once. The palette
+/// is uploaded only when the field's CRAM generation moves
+/// (`CramState::generation`).
+#[derive(Default)]
+pub(crate) struct MapPaletteMaterial {
+    material: Option<Gd<ShaderMaterial>>,
+    /// The CRAM generation the material holds, if it holds one.
+    uploaded: Option<u64>,
 }
 
-pub(crate) fn map_palette_colors(words: &[u16; 64], revision: u64) -> MapPalette {
+impl MapPaletteMaterial {
+    /// The material, made on first use.
+    fn material(&mut self) -> Gd<ShaderMaterial> {
+        self.material
+            .get_or_insert_with(|| {
+                let mut shader = Shader::new_gd();
+                shader.set_code(MAP_PALETTE_SHADER);
+                let mut material = ShaderMaterial::new_gd();
+                material.set_shader(&shader);
+                material
+            })
+            .clone()
+    }
+
+    /// Draws `sprite` through the palette when its picture is `indexed`,
+    /// and in the picture's baked colours otherwise.
+    pub(crate) fn attach(&mut self, sprite: &mut Gd<Sprite2D>, indexed: bool) {
+        if indexed {
+            sprite.set_material(&self.material());
+        } else {
+            sprite.set_material(Gd::<Material>::null_arg());
+        }
+    }
+
+    /// Points the material at `words` now (a map load, whose pictures draw
+    /// in the runtime's words before the field's copy takes them), and has
+    /// the next [`MapPaletteMaterial::upload`] send its generation's words.
+    pub(crate) fn upload_now(&mut self, words: &[u16; 64]) {
+        let mut material = self.material();
+        material.set_shader_parameter("palette", &map_palette_colors(words).to_variant());
+        self.uploaded = None;
+    }
+
+    /// Points the material at `cram`'s lines 0 and 1 unless it already
+    /// holds that generation. Nothing to do before any picture drew indexed.
+    pub(crate) fn upload(&mut self, cram: &crate::cram_art::CramState) {
+        if self.uploaded == Some(cram.generation()) {
+            return;
+        }
+        let Some(material) = self.material.as_mut() else {
+            return;
+        };
+        material.set_shader_parameter("palette", &map_palette_colors(cram.words()).to_variant());
+        self.uploaded = Some(cram.generation());
+    }
+}
+
+/// The map shader's palette: lines 0 and 1 of `words`.
+fn map_palette_colors(words: &[u16; 64]) -> PackedColorArray {
     let mut colors = PackedColorArray::new();
     for &word in &words[..32] {
         let [r, g, b] = psiv_data::color::cram_rgb(word);
         colors.push(Color::from_rgba8(r, g, b, 255));
     }
-    MapPalette {
-        colors,
-        revision: revision as i64,
-    }
-}
-
-/// Points a palette shader material at `palette`, unless it already holds that
-/// revision.
-pub(crate) fn upload_map_palette_material(material: &mut Gd<ShaderMaterial>, palette: &MapPalette) {
-    if material
-        .get_shader_parameter("revision")
-        .try_to::<i64>()
-        .ok()
-        == Some(palette.revision)
-    {
-        return;
-    }
-    material.set_shader_parameter("palette", &palette.colors.to_variant());
-    material.set_shader_parameter("revision", &palette.revision.to_variant());
-}
-
-/// Points a map sprite's shader at `palette`, unless it already holds that
-/// revision. A sprite without the shader is left alone.
-pub(crate) fn upload_map_palette(sprite: &mut Gd<Sprite2D>, palette: &MapPalette) {
-    let Some(mut material) = sprite
-        .get_material()
-        .and_then(|m| m.try_cast::<ShaderMaterial>().ok())
-    else {
-        return;
-    };
-    upload_map_palette_material(&mut material, palette);
-}
-
-fn create_palette_material(palette: &MapPalette) -> Gd<ShaderMaterial> {
-    let mut shader = Shader::new_gd();
-    shader.set_code(MAP_PALETTE_SHADER);
-    let mut material = ShaderMaterial::new_gd();
-    material.set_shader(&shader);
-    upload_map_palette_material(&mut material, palette);
-    material
-}
-
-/// Draws an indexed map picture through the palette shader, its palette set
-/// before the first frame draws it; `None` draws the baked colours.
-fn install_palette_material(sprite: &mut Gd<Sprite2D>, palette: Option<&MapPalette>) {
-    if let Some(palette) = palette {
-        let material = create_palette_material(palette);
-        sprite.set_material(&material);
-    } else {
-        sprite.set_material(Gd::<Material>::null_arg());
-    }
+    colors
 }
 
 #[cfg(test)]

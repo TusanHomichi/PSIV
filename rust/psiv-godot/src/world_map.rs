@@ -5,11 +5,12 @@
 //! `(marker_x, marker_y)`, and a small top-left planet label box.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use godot::classes::{INode2D, Image, ImageTexture, Node2D};
 use godot::prelude::*;
 
-use psiv_data::{DialogueSet, SCREEN_HEIGHT, SCREEN_WIDTH};
+use psiv_data::{SCREEN_HEIGHT, SCREEN_WIDTH};
 use psiv_runtime::WorldMapView;
 
 use crate::Field;
@@ -22,7 +23,7 @@ use crate::window_layer::WindowLayer;
 pub(crate) struct WorldMapScreen {
     base: Base<Node2D>,
     pack_assets: PackAssets,
-    chrome: Option<CampChrome>,
+    chrome: Option<Rc<CampChrome>>,
     windows: Option<Gd<WindowLayer>>,
     textures: HashMap<String, Gd<ImageTexture>>,
     view: Option<WorldMapView>,
@@ -111,9 +112,9 @@ impl INode2D for WorldMapScreen {
 }
 
 impl WorldMapScreen {
-    pub(crate) fn configure(&mut self, assets: &PackAssets, set: &DialogueSet) {
+    pub(crate) fn configure(&mut self, assets: &PackAssets, chrome: Option<Rc<CampChrome>>) {
         self.pack_assets = assets.clone();
-        self.chrome = CampChrome::build(assets, set);
+        self.chrome = chrome;
     }
 
     pub(crate) fn sync(&mut self, view: Option<WorldMapView>) {
@@ -196,11 +197,11 @@ impl Field {
         if let Some(screen) = self.world_map.as_mut() {
             screen.bind_mut().sync(view);
         }
-        if visible && let Some(camera) = self.camera.as_ref() {
-            let center = camera.get_position();
-            if let Some(screen) = self.world_map.as_mut() {
-                screen.set_position(center - Vector2::new(160.0, 112.0));
-            }
+        if visible
+            && let Some(top_left) = self.surface_top_left()
+            && let Some(screen) = self.world_map.as_mut()
+        {
+            screen.set_position(top_left);
         }
     }
 }

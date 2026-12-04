@@ -1,7 +1,6 @@
 //! Draw `$338` from runtime snapshots; no presentation age drives this path.
 
 use crate::Field;
-use godot::classes::Sprite2D;
 use godot::prelude::*;
 use psiv_core::{EclipseTorchObject, EclipseTorchSequence};
 use std::collections::HashSet;
@@ -41,21 +40,16 @@ impl Field {
             if !asset.art_loaded(&self.presentation) {
                 continue;
             }
-            let Some(frame) = asset.mapping_frame(sequence, mapping) else {
+            let strip = &asset.strip;
+            let Some(frame) = strip.mapping_frame(sequence, mapping) else {
                 continue;
             };
-            if !self.temporary_nodes.contains_key(&spawn.slot) {
-                let mut node = Sprite2D::new_alloc();
-                node.set_centered(false);
-                node.set_z_index(5);
-                self.base_mut().add_child(&node);
-                self.temporary_nodes.insert(spawn.slot, node);
-            }
+            self.ensure_temporary_node(spawn.slot);
             if let Some(node) = self.temporary_nodes.get_mut(&spawn.slot) {
-                asset.apply(node, frame, &self.cram.borrow());
+                strip.apply(node, frame, &self.cram.borrow());
                 node.set_position(Vector2::new(
-                    (position.0 - asset.origin_x) as f32,
-                    (position.1 - asset.origin_y + asset.frame_height) as f32,
+                    (position.0 - strip.origin_x) as f32,
+                    (position.1 - strip.origin_y + strip.frame_height) as f32,
                 ));
                 slots.insert(spawn.slot);
             }

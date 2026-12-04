@@ -1,14 +1,44 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use godot::classes::{Image, ImageTexture, image::Format};
 use godot::prelude::*;
 
-use psiv_data::{DamageDigitArt, DialogueSet, Role};
+use psiv_data::{DamageDigitArt, DialogueSet};
 
 use crate::pack_assets::PackAssets;
+pub(super) use crate::window_chrome::Quad;
+use crate::window_chrome::{WindowTiles, cut_word, nine_slice};
 
-const WINDOW_BASE_TILE: u16 = 0x680;
 const FONT_BASE_TILE: u16 = 0x7c0;
+
+/// The window words the battle planes draw unflipped, on every CRAM line:
+/// the non-role patterns observed in the decoded battle planes, the `$680`
+/// space/fill, the selected/disabled cursor, the separator top/middle/bottom,
+/// and the HP/TP label glyphs. The source PNG is the `$680` window-tile load.
+const WINDOW_WORDS: [u16; 10] = [
+    0x680, 0x6e6, 0x6e7, 0x6e8, 0x6f4, 0x6f5, 0x6f8, 0x6f9, 0x6fa, 0x6ff,
+];
+
+/// The only flipped window words the battle planes draw, on line 3.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum FlippedWord {
+    /// `$6E6` mirrored: a command list's arrow to the rows after it.
+    ListArrowAhead,
+    /// `$6F4` upside down: the foot of a status separator column.
+    SeparatorFoot,
+}
+
+impl FlippedWord {
+    const ALL: [FlippedWord; 2] = [FlippedWord::ListArrowAhead, FlippedWord::SeparatorFoot];
+
+    /// The plane word: `(pattern, flip_h, flip_v)`.
+    const fn word(self) -> (u16, bool, bool) {
+        match self {
+            FlippedWord::ListArrowAhead => (0x6e6, true, false),
+            FlippedWord::SeparatorFoot => (0x6f4, false, true),
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct WindowRect {
@@ -29,17 +59,13 @@ impl WindowRect {
     }
 }
 
-pub(super) struct Quad {
-    pub(super) texture: Gd<ImageTexture>,
-    pub(super) dest: Rect2,
-    pub(super) src: Rect2,
-}
-
 pub(super) struct BattleChrome {
-    tiles: BTreeMap<&'static str, Gd<ImageTexture>>,
-    /// The window-art words per CRAM line: `[line][(pattern, flip_h, flip_v)]`.
-    window_words: [BTreeMap<(u16, bool, bool), Gd<ImageTexture>>; 4],
-    damage_words: BTreeMap<(u16, bool, bool), Gd<ImageTexture>>,
+    tiles: WindowTiles,
+    /// The unflipped window words per CRAM line: `[line][pattern]`.
+    window_words: [BTreeMap<u16, Gd<ImageTexture>>; 4],
+    /// [`FlippedWord`]s, on line 3.
+    flipped_words: BTreeMap<FlippedWord, Gd<ImageTexture>>,
+    damage_words: BTreeMap<DamageWord, Gd<ImageTexture>>,
     /// The menu font per CRAM line. Every glyph pixel is CRAM index 14 (the
     /// window fill, `$0600` on every line) or 15 (the ink), so a line only
     /// changes the ink (`ps4.asm:11056`, `Battle_DrawCommandIcons`, picks
@@ -73,22 +99,7 @@ impl BattleChrome {
             Color::from_rgba8(0, 32, 98, 255),
             Color::from_rgba8(0, 0, 98, 255),
         );
-        let mut tiles = BTreeMap::new();
-        for role in Role::ALL {
-            let tile = set.window.role(role)?;
-            let region = Rect2i::new(
-                Vector2i::new(tile.x, tile.y),
-                Vector2i::new(tile.width as i32, tile.height as i32),
-            );
-            let mut cell = strip.get_region(region)?;
-            if tile.flip_h {
-                cell.flip_x();
-            }
-            if tile.flip_v {
-                cell.flip_y();
-            }
-            tiles.insert(role.as_str(), ImageTexture::create_from_image(&cell)?);
-        }
+        let tiles = WindowTiles::cut(&strip, set)?;
 
         // Battle/menu text is the retail 8x8 ArtNem_Font, not the 8x16
         // dialogue font. The pack asset is preferred; the generated copy is
@@ -103,7 +114,8 @@ impl BattleChrome {
         );
         let mut fonts = Vec::new();
         let mut window_words = Vec::new();
-        for ink in line_ink {
+        let mut flipped_words = BTreeMap::new();
+        for (line, ink) in line_ink.into_iter().enumerate() {
             // `Gd::clone` shares the image; a line needs its own pixels.
             let mut font = copy_image(&menu_image)?;
             let mut line_strip = copy_image(&strip)?;
@@ -112,7 +124,17 @@ impl BattleChrome {
                 remap_color(&mut line_strip, Color::from_rgba8(238, 238, 238, 255), ink);
             }
             fonts.push(ImageTexture::create_from_image(&font)?);
-            window_words.push(retail_window_words(&line_strip)?);
+            let mut words = BTreeMap::new();
+            for pattern in WINDOW_WORDS {
+                words.insert(pattern, cut_word(&line_strip, pattern, false, false)?);
+            }
+            window_words.push(words);
+            if line == 3 {
+                for flipped in FlippedWord::ALL {
+                    let (pattern, flip_h, flip_v) = flipped.word();
+                    flipped_words.insert(flipped, cut_word(&line_strip, pattern, flip_h, flip_v)?);
+                }
+            }
         }
         let fonts: [Gd<ImageTexture>; 4] = fonts.try_into().ok()?;
         let window_words: [BTreeMap<_, _>; 4] = window_words.try_into().ok()?;
@@ -127,16 +149,13 @@ impl BattleChrome {
         Some(BattleChrome {
             tiles,
             window_words,
+            flipped_words,
             damage_words,
             fonts,
             glyph_at,
             glyph: Vector2::new(8.0, 8.0),
             cell: set.window.geometry.cell_pixels as f32,
         })
-    }
-
-    fn tile(&self, name: &'static str) -> Option<Gd<ImageTexture>> {
-        self.tiles.get(name).cloned()
     }
 
     pub(super) fn frame(&self, rect: WindowRect) -> Option<Vec<Quad>> {
@@ -183,7 +202,6 @@ impl BattleChrome {
         if cols < 2 || rows < 2 {
             return None;
         }
-        let mut quads = Vec::new();
         let at = |x: i32, y: i32| {
             Rect2::new(
                 Vector2::new(rect.x + x as f32 * self.cell, rect.y + y as f32 * self.cell),
@@ -192,69 +210,42 @@ impl BattleChrome {
         };
         let src = Rect2::new(Vector2::ZERO, Vector2::new(self.cell, self.cell));
         let is_excluded = |x: i32, y: i32| excluded.iter().any(|&(ex, ey)| ex == x && ey == y);
-        let mut push = |name: &'static str, x: i32, y: i32| {
-            if is_excluded(x, y) {
-                return;
-            }
-            if let Some(texture) = self.tile(name) {
-                quads.push(Quad {
-                    texture,
+        Some(
+            nine_slice(cols, rows)
+                .filter(|&(_, x, y)| !is_excluded(x, y))
+                .map(|(role, x, y)| Quad {
+                    texture: self.tiles.get(role).clone(),
                     dest: at(x, y),
                     src,
-                });
-            }
-        };
-
-        for y in 1..rows - 1 {
-            for x in 1..cols - 1 {
-                push("fill", x, y);
-            }
-        }
-        for x in 1..cols - 1 {
-            push("edge_top", x, 0);
-            push("edge_bottom", x, rows - 1);
-        }
-        for y in 1..rows - 1 {
-            push("edge_left", 0, y);
-            push("edge_right", cols - 1, y);
-        }
-        push("corner_top_left", 0, 0);
-        push("corner_top_right", cols - 1, 0);
-        push("corner_bottom_left", 0, rows - 1);
-        push("corner_bottom_right", cols - 1, rows - 1);
-        Some(quads)
+                })
+                .collect(),
+        )
     }
 
     /// A decoded window-plane word, addressed by its retail VRAM pattern.
     /// Battle cursor and status separator/label cells are window art, not
     /// font glyphs, so drawing them from the atlas preserves every pixel and
     /// the plane's flip bits.
-    pub(super) fn window_word(
-        &self,
-        pattern: u16,
-        flip_h: bool,
-        flip_v: bool,
-        dest: Rect2,
-    ) -> Option<Quad> {
-        self.window_word_on(3, pattern, flip_h, flip_v, dest)
+    pub(super) fn window_word(&self, pattern: u16, dest: Rect2) -> Option<Quad> {
+        self.window_word_on(3, pattern, dest)
     }
 
     /// [`Self::window_word`] drawn with CRAM line `line`.
-    pub(super) fn window_word_on(
-        &self,
-        line: usize,
-        pattern: u16,
-        flip_h: bool,
-        flip_v: bool,
-        dest: Rect2,
-    ) -> Option<Quad> {
-        Some(Quad {
-            texture: self.window_words[line]
-                .get(&(pattern, flip_h, flip_v))?
-                .clone(),
+    pub(super) fn window_word_on(&self, line: usize, pattern: u16, dest: Rect2) -> Option<Quad> {
+        Some(self.word_quad(self.window_words[line].get(&pattern)?, dest))
+    }
+
+    /// One of the flipped window words, on line 3.
+    pub(super) fn flipped_word(&self, word: FlippedWord, dest: Rect2) -> Option<Quad> {
+        Some(self.word_quad(self.flipped_words.get(&word)?, dest))
+    }
+
+    fn word_quad(&self, texture: &Gd<ImageTexture>, dest: Rect2) -> Quad {
+        Quad {
+            texture: texture.clone(),
             dest,
             src: Rect2::new(Vector2::ZERO, Vector2::new(self.cell, self.cell)),
-        })
+        }
     }
 
     /// A decoded menu-font word, addressed by the second VRAM load's base
@@ -399,33 +390,12 @@ impl BattleChrome {
     }
 
     /// `Fighter_OpenDamageWindow` writes a five-by-two tile block from the
-    /// retail `$5e4` damage art. The first-battle captures exercise 0, 1, 2,
-    /// 5, 6, and 11; unknown glyph art falls back to a readable number until
-    /// another oracle capture supplies those source tiles.
+    /// retail `$5e4` damage art, each digit's two words from `loc_25EC`
+    /// (`ps4.asm:3723`, [`damage_digit`]). A pack missing any of those
+    /// patterns falls back to a readable number.
     pub(super) fn damage_quads(&self, amount: u16, rect: WindowRect) -> Vec<Quad> {
         let value = amount.min(999);
-        let mut top = [(0x5e5, false, true); 3];
-        let mut bottom = [(0x5e5, false, false); 3];
-        if value >= 100 {
-            (top[0], bottom[0]) = damage_digit(value / 100 % 10);
-        }
-        if value >= 10 {
-            (top[1], bottom[1]) = damage_digit(value / 10 % 10);
-        }
-        (top[2], bottom[2]) = damage_digit(value % 10);
-
-        let cells = [
-            (0x5e4, false, false),
-            top[0],
-            top[1],
-            top[2],
-            (0x5e4, true, false),
-            (0x5e4, false, true),
-            bottom[0],
-            bottom[1],
-            bottom[2],
-            (0x5e4, true, true),
-        ];
+        let cells = damage_cells(value);
         if cells
             .iter()
             .any(|cell| !self.damage_words.contains_key(cell))
@@ -510,7 +480,7 @@ impl BattleChrome {
             // `oracle/layouts/battle_command_idle.json` decodes the space in
             // `ZORAN BULT` as window pattern 0x680, not font cell 0 (A).
             if ch == ' ' {
-                if let Some(quad) = self.window_word_on(line, 0x680, false, false, dest) {
+                if let Some(quad) = self.window_word_on(line, 0x680, dest) {
                     quads.push(quad);
                 }
                 col += 1;
@@ -531,38 +501,53 @@ impl BattleChrome {
     }
 }
 
-fn retail_window_words(strip: &Gd<Image>) -> Option<BTreeMap<(u16, bool, bool), Gd<ImageTexture>>> {
-    // These are the non-role window patterns observed in the decoded battle
-    // planes: the 0x680 space/fill, selected/disabled cursor, separator
-    // top/middle/bottom, and the HP/TP label glyphs. The source PNG is the
-    // `0x680` window-tile load.
-    const PATTERNS: [u16; 10] = [
-        0x680, 0x6e6, 0x6e7, 0x6e8, 0x6f4, 0x6f5, 0x6f8, 0x6f9, 0x6fa, 0x6ff,
-    ];
-    let mut words = BTreeMap::new();
-    for pattern in PATTERNS {
-        let index = i32::from(pattern - WINDOW_BASE_TILE);
-        for flip_h in [false, true] {
-            for flip_v in [false, true] {
-                let region = Rect2i::new(Vector2i::new(index * 8, 0), Vector2i::new(8, 8));
-                let mut cell = strip.get_region(region)?;
-                if flip_h {
-                    cell.flip_x();
-                }
-                if flip_v {
-                    cell.flip_y();
-                }
-                words.insert(
-                    (pattern, flip_h, flip_v),
-                    ImageTexture::create_from_image(&cell)?,
-                );
-            }
-        }
+/// A damage-window plane word: `(pattern, flip_h, flip_v)`.
+pub(super) type DamageWord = (u16, bool, bool);
+
+/// `loc_25EC`'s four frame words, `$5E4` in each flip: the block's left and
+/// right columns, top then bottom.
+const DAMAGE_FRAME: [DamageWord; 4] = [
+    (0x5e4, false, false),
+    (0x5e4, true, false),
+    (0x5e4, false, true),
+    (0x5e4, true, true),
+];
+
+/// `loc_25EC`'s blank pair, top and bottom: a leading digit not drawn.
+const DAMAGE_BLANK: (DamageWord, DamageWord) = ((0x5e5, false, true), (0x5e5, false, false));
+
+/// The five-by-two block `Fighter_OpenDamageWindow` writes for `amount`
+/// (capped at 999), row by row: the frame either side of three digit
+/// columns, the leading zeroes blank.
+pub(super) fn damage_cells(amount: u16) -> [DamageWord; 10] {
+    let value = amount.min(999);
+    let mut top = [DAMAGE_BLANK.0; 3];
+    let mut bottom = [DAMAGE_BLANK.1; 3];
+    if value >= 100 {
+        (top[0], bottom[0]) = damage_digit(value / 100 % 10);
     }
-    Some(words)
+    if value >= 10 {
+        (top[1], bottom[1]) = damage_digit(value / 10 % 10);
+    }
+    (top[2], bottom[2]) = damage_digit(value % 10);
+    [
+        DAMAGE_FRAME[0],
+        top[0],
+        top[1],
+        top[2],
+        DAMAGE_FRAME[1],
+        DAMAGE_FRAME[2],
+        bottom[0],
+        bottom[1],
+        bottom[2],
+        DAMAGE_FRAME[3],
+    ]
 }
 
-fn damage_digit(digit: u16) -> ((u16, bool, bool), (u16, bool, bool)) {
+/// A damage digit's top and bottom plane words: `loc_25EC`'s damage half
+/// (`ps4.asm:3723-3725`), the words after its four frame words and the
+/// blank pair, two per digit.
+pub(super) fn damage_digit(digit: u16) -> (DamageWord, DamageWord) {
     match digit {
         0 => ((0x5e6, false, false), (0x5e6, false, true)),
         1 => ((0x5e7, false, false), (0x5e8, false, false)),
@@ -574,55 +559,51 @@ fn damage_digit(digit: u16) -> ((u16, bool, bool), (u16, bool, bool)) {
         7 => ((0x5f0, false, false), (0x5f1, false, false)),
         8 => ((0x5f2, false, false), (0x5e6, false, true)),
         9 => ((0x5e6, true, false), (0x5ef, true, true)),
-        _ => ((0x5e5, false, true), (0x5e5, false, false)),
+        _ => DAMAGE_BLANK,
     }
 }
 
-/// The damage-number words: the patterns `damage_digit` names, from the
-/// pack's `battle/art/damage_digits.json` (the stream the battle setup loads to
-/// tile `$5E4`), in every flip.
+/// Every word a damage window draws: the frame, the blank and each digit's
+/// two ([`damage_digit`]), `$5E4`-`$5F2`. The healing half's `$5F3`-`$5FF`
+/// (ink index 11) is not drawn here.
+pub(super) fn damage_words_drawn() -> BTreeSet<DamageWord> {
+    let mut words: BTreeSet<DamageWord> = DAMAGE_FRAME.into_iter().collect();
+    words.extend([DAMAGE_BLANK.0, DAMAGE_BLANK.1]);
+    for digit in 0..10 {
+        let (top, bottom) = damage_digit(digit);
+        words.extend([top, bottom]);
+    }
+    words
+}
+
+/// The damage-number words [`damage_words_drawn`] names, each in its own
+/// flip, from the pack's `battle/art/damage_digits.json` (the stream the
+/// battle setup loads to tile `$5E4`).
 ///
 /// The pixels are CRAM indices; the damage numbers use three. Index 14 is the
 /// battle window fill (`$0600`, as for the font), 15 the white ink and 2 the
 /// grey rule. Any other index in these patterns is a pack this renderer does not
 /// know, and refuses.
-fn retail_damage_words(
-    art: &DamageDigitArt,
-) -> Option<BTreeMap<(u16, bool, bool), Gd<ImageTexture>>> {
-    let patterns = [
-        0x5e4, 0x5e5, 0x5e6, 0x5e7, 0x5e8, 0x5e9, 0x5ea, 0x5ee, 0x5ef,
-    ];
+fn retail_damage_words(art: &DamageDigitArt) -> Option<BTreeMap<DamageWord, Gd<ImageTexture>>> {
     let mut words = BTreeMap::new();
-    for pattern in patterns {
+    for word @ (pattern, flip_h, flip_v) in damage_words_drawn() {
         let rows = art.tile(pattern)?;
-        for flip_h in [false, true] {
-            for flip_v in [false, true] {
-                let mut bytes = Vec::with_capacity(8 * 8 * 4);
-                for y in 0..8 {
-                    for x in 0..8 {
-                        let row = rows[if flip_v { 7 - y } else { y }];
-                        let index = row[if flip_h { 7 - x } else { x }];
-                        bytes.extend_from_slice(match index {
-                            14 => &[0, 0, 98, 255],
-                            2 => &[172, 170, 172, 255],
-                            15 => &[238, 238, 238, 255],
-                            _ => return None,
-                        });
-                    }
-                }
-                let image = Image::create_from_data(
-                    8,
-                    8,
-                    false,
-                    Format::RGBA8,
-                    &PackedByteArray::from(bytes),
-                )?;
-                words.insert(
-                    (pattern, flip_h, flip_v),
-                    ImageTexture::create_from_image(&image)?,
-                );
+        let mut bytes = Vec::with_capacity(8 * 8 * 4);
+        for y in 0..8 {
+            for x in 0..8 {
+                let row = rows[if flip_v { 7 - y } else { y }];
+                let index = row[if flip_h { 7 - x } else { x }];
+                bytes.extend_from_slice(match index {
+                    14 => &[0, 0, 98, 255],
+                    2 => &[172, 170, 172, 255],
+                    15 => &[238, 238, 238, 255],
+                    _ => return None,
+                });
             }
         }
+        let image =
+            Image::create_from_data(8, 8, false, Format::RGBA8, &PackedByteArray::from(bytes))?;
+        words.insert(word, ImageTexture::create_from_image(&image)?);
     }
     Some(words)
 }

@@ -4,6 +4,7 @@
 //! they exist only between the engine's integer state and the screen.
 
 use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
 
 use godot::classes::{
     Camera2D, ColorRect, INode2D, Node2D, Sprite2D, notify::CanvasItemNotification,
@@ -19,11 +20,13 @@ mod cram_art;
 mod cutscene;
 #[path = "debug.rs"]
 mod debug;
+mod debug_config;
 mod destination;
 mod dialogue;
 mod display;
 mod eclipse_torch;
 mod field_map;
+mod field_overlay;
 mod field_status;
 mod field_visuals;
 mod input;
@@ -46,15 +49,19 @@ mod shop;
 mod sound_hooks;
 mod tape_feed;
 mod title;
+mod title_bridge;
 mod transitions;
 mod view;
+mod window_chrome;
 mod window_layer;
 mod window_palette;
 mod world_map;
 use battle::BattleScreen;
 use boot::title_bypassed;
 use camp::CampMenu;
+use camp::chrome::CampChrome;
 use cutscene::{CutsceneLayer, PresentationState};
+use debug_config::DebugVar;
 use destination::DestinationScreen;
 use dialogue::DialogueWindow;
 use input::requested_save_slot;
@@ -62,12 +69,12 @@ use job_board::JobBoardScreen;
 use save_dir::session_store;
 use shop::ShopWindow;
 use transitions::TransitionKind;
-use view::{NpcNode, SheetView};
+use view::{NpcNode, SpriteStrip, StripNode};
 use world_map::WorldMapScreen;
 
 use psiv_core::StepFrames;
 use psiv_data::GameData;
-use psiv_runtime::{FrameMode, GameOverFrame, Pad, SaveStore, Session, TitleEntry, TitleFrame};
+use psiv_runtime::{FrameMode, Pad, SaveStore, Session};
 use psiv_sound::SAMPLE_RATE;
 
 struct PsivExtension;
@@ -100,7 +107,7 @@ pub(crate) fn configure_session(mut session: Session, store: Option<SaveStore>) 
 /// `PSIV_DEBUG_TITLE_AUTOSTART=1`: the title walks its own phases to START, so
 /// the new-game handoff is testable without an input device.
 fn title_autostart() -> bool {
-    std::env::var("PSIV_DEBUG_TITLE_AUTOSTART").is_ok_and(|value| value == "1")
+    debug_config::is_one(DebugVar::TitleAutostart)
 }
 
 /// Oracle tapes hold Speak for four frames for a dismissal edge.  Retail
@@ -109,8 +116,7 @@ fn title_autostart() -> bool {
 pub(crate) const RETAIL_DISMISS_HOLD_FRAMES: u16 = 4;
 
 pub(crate) fn retail_pace_enabled() -> bool {
-    std::env::var("PSIV_DEBUG_AUTOCLOSE_SCENE").is_ok_and(|value| value == "1")
-        && std::env::var("PSIV_DEBUG_RETAIL_PACE").is_ok_and(|value| value == "1")
+    debug_config::is_one(DebugVar::AutocloseScene) && debug_config::is_one(DebugVar::RetailPace)
 }
 
 /// `PSIV_DEBUG_AUTOCLOSE_SCENE=1` without the retail pace: scene dialogue
@@ -118,8 +124,7 @@ pub(crate) fn retail_pace_enabled() -> bool {
 /// session the shell builds gets it once, at construction
 /// ([`configure_session`], or the constructor's own setter).
 fn scene_dialogue_autoclose() -> bool {
-    std::env::var("PSIV_DEBUG_AUTOCLOSE_SCENE").is_ok_and(|value| value == "1")
-        && !retail_pace_enabled()
+    debug_config::is_one(DebugVar::AutocloseScene) && !retail_pace_enabled()
 }
 
 /// `EventBattleMusicData` (`ps4.asm:120820`): music id per event-battle
@@ -190,22 +195,26 @@ struct Field {
     /// Sprite overlays for animated conveyor-belt chunks (`$11`/`$12`, `#99`).
     belt_tile_nodes: Vec<Gd<Sprite2D>>,
     belt_tile_texture: Option<Gd<godot::classes::ImageTexture>>,
-    belt_tile_material: Option<Gd<godot::classes::ShaderMaterial>>,
+    /// Whether the belt tiles' atlas is indexed, so draws through
+    /// `map_palette`.
+    belt_tile_indexed: bool,
+    /// The palette material every indexed map picture shares.
+    map_palette: field_map::MapPaletteMaterial,
     belt_tile_x: HashMap<u32, i32>,
     belt_tile_edge: i32,
     belt_revision: u64,
-    party: Option<Gd<Sprite2D>>,
-    party_view: Option<SheetView>,
-    vehicle: Option<Gd<Sprite2D>>,
+    party: Option<StripNode>,
+    party_view: Option<SpriteStrip>,
+    vehicle: Option<StripNode>,
     /// One entry per visible NPC on the current map.
     npc_nodes: Vec<NpcNode>,
     /// Follower sprites (party members after the leader), created on demand.
     /// (node, active sequence, sequence start tick) per follower.
-    follower_nodes: Vec<(Gd<Sprite2D>, String, u64)>,
+    follower_nodes: Vec<(StripNode, &'static str, u64)>,
     /// Scene-owned objects have no map NPC index; their nodes live by scene
     /// slot and are hidden as soon as the presentation state expires them.
-    temporary_nodes: BTreeMap<usize, Gd<Sprite2D>>,
-    sheet_views: HashMap<String, SheetView>,
+    temporary_nodes: BTreeMap<usize, StripNode>,
+    sheet_views: HashMap<String, SpriteStrip>,
     /// The live palette sprite sheets and scene panels draw from
     /// (`cram_art`), refreshed from `Runtime::cram` every drawn frame.
     cram: cram_art::SharedCram,
@@ -220,6 +229,9 @@ struct Field {
     job_board: Option<Gd<JobBoardScreen>>,
     camp_menu: Option<Gd<CampMenu>>,
     title: Option<title::TitleScreen>,
+    /// The title's art failed to build once; a pack does not change while the
+    /// game runs, so it is not rebuilt every title frame.
+    title_build_failed: bool,
     mod_title_state: Option<mod_ui::ModTitleState>,
     title_mods: Option<Gd<mod_ui::TitleModsOverlay>>,
     battle_screen: Option<Gd<BattleScreen>>,
@@ -258,9 +270,9 @@ struct Field {
     /// The party's active sequence and the tick it started, so animation
     /// phase restarts at frame 0 on a sequence change — matching
     /// `FieldObj_Move`'s reset-to-frame-0 rather than free-phase modulo.
-    party_sequence: String,
+    party_sequence: &'static str,
     party_seq_start: u64,
-    vehicle_sequence: String,
+    vehicle_sequence: &'static str,
     vehicle_seq_start: u64,
     audio: Option<audio::AudioOutput>,
 }
@@ -337,7 +349,8 @@ impl INode2D for Field {
             map_art_frame: 0,
             belt_tile_nodes: Vec::new(),
             belt_tile_texture: None,
-            belt_tile_material: None,
+            belt_tile_indexed: false,
+            map_palette: field_map::MapPaletteMaterial::default(),
             belt_tile_x: HashMap::new(),
             belt_tile_edge: 0,
             belt_revision: 0,
@@ -359,6 +372,7 @@ impl INode2D for Field {
             job_board: None,
             camp_menu: None,
             title: None,
+            title_build_failed: false,
             mod_title_state: None,
             title_mods: None,
             battle_screen: None,
@@ -376,9 +390,9 @@ impl INode2D for Field {
             display_off: None,
             field_reload_presented: false,
             leader_char: 0,
-            party_sequence: String::new(),
+            party_sequence: "",
             party_seq_start: 0,
-            vehicle_sequence: String::new(),
+            vehicle_sequence: "",
             vehicle_seq_start: 0,
             audio: None,
         }
@@ -438,8 +452,7 @@ impl INode2D for Field {
         // `Session::start(...).power_on()`/`field()` derive it, with the
         // runtime's fallback for a pack that predates game-start extraction.
         let requested_slot = requested_save_slot();
-        let debug_event = std::env::var("PSIV_DEBUG_EVENT")
-            .ok()
+        let debug_event = debug_config::value(DebugVar::Event)
             .and_then(|value| u16::from_str_radix(value.trim().trim_start_matches("0x"), 16).ok());
         let debug_camp = crate::boot::debug_camp_fixture();
         // The fixtures are the runtime's (`psiv_runtime::camp_fixture`,
@@ -470,7 +483,7 @@ impl INode2D for Field {
                     return;
                 }
             }
-        } else if std::env::var_os("PSIV_DEBUG_ENCOUNTER_ENTRY").is_some() {
+        } else if debug_config::present(DebugVar::EncounterEntry) {
             match psiv_runtime::encounter_entry_fixture(data.clone(), StepFrames::default()) {
                 Ok(session) => configure_session(session, store.clone()),
                 Err(error) => {
@@ -513,12 +526,11 @@ impl INode2D for Field {
                 }
             }
         };
-        let debug_vehicle = std::env::var("PSIV_DEBUG_VEHICLE_INDEX")
-            .ok()
-            .or_else(|| std::env::var("PSIV_DEBUG_VEHICLE").ok())
+        let debug_vehicle = debug_config::value(DebugVar::VehicleIndex)
+            .or_else(|| debug_config::value(DebugVar::Vehicle))
             .and_then(|value| value.parse::<u16>().ok())
             .filter(|index| (1..=3).contains(index))
-            .or_else(|| std::env::var_os("PSIV_DEBUG_VEHICLE_BATTLE").map(|_| 1));
+            .or_else(|| debug_config::present(DebugVar::VehicleBattle).then_some(1));
         if let Some(index) = debug_vehicle {
             if let Err(error) = session.debug_mount_vehicle(index) {
                 godot_error!("debug vehicle selector {index} failed: {error}");
@@ -527,7 +539,9 @@ impl INode2D for Field {
             let name = psiv_core::profile(index).map_or("UNKNOWN", |profile| profile.name);
             godot_print!("debug: {name} mounted (Vehicle_Index={index})");
         }
-        self.configure_battles(&mut session, validated_battle, validated_command_art);
+        if !self.configure_battles(&mut session, validated_battle, validated_command_art) {
+            return;
+        }
 
         let mut map_sprite = Sprite2D::new_alloc();
         map_sprite.set_centered(false);
@@ -540,16 +554,12 @@ impl INode2D for Field {
         self.base_mut().add_child(&overlay_sprite);
         self.overlay_sprite = Some(overlay_sprite);
 
-        let mut party = Sprite2D::new_alloc();
-        party.set_centered(false);
-        party.set_z_index(5);
-        self.base_mut().add_child(&party);
+        let party = StripNode::alloc(5);
+        self.base_mut().add_child(party.node());
         self.party = Some(party);
 
-        let mut vehicle = Sprite2D::new_alloc();
-        vehicle.set_centered(false);
-        vehicle.set_z_index(5);
-        self.base_mut().add_child(&vehicle);
+        let vehicle = StripNode::alloc(5);
+        self.base_mut().add_child(vehicle.node());
         self.vehicle = Some(vehicle);
 
         let mut camera = Camera2D::new_alloc();
@@ -568,45 +578,50 @@ impl INode2D for Field {
             let title_cycle = session.runtime().data().title_palette_cycle().cloned();
             self.title =
                 title::TitleScreen::build(&assets, &set, title_cycle.as_ref(), self.base_mut());
+            self.title_build_failed = self.title.is_none();
         }
 
         let mut window = DialogueWindow::new_alloc();
-        self.presentation.configure_dialogue_trees(&set);
         window.bind_mut().configure(&self.pack_assets, &set);
         window.set_z_index(30);
         self.base_mut().add_child(&window);
         self.dialogue = Some(window);
 
+        // One copy of the menu windows' art for the five screens that draw
+        // them.
+        let menu_chrome = CampChrome::build(&self.pack_assets, &set).map(Rc::new);
         let mut shop = ShopWindow::new_alloc();
-        shop.bind_mut().configure(&self.pack_assets, &set);
+        shop.bind_mut()
+            .configure(&self.pack_assets, menu_chrome.clone());
         self.base_mut().add_child(&shop);
         self.shop = Some(shop);
 
         let mut destination = DestinationScreen::new_alloc();
         destination.bind_mut().configure(
             &self.pack_assets,
-            &set,
+            menu_chrome.clone(),
             session.runtime().data().ship_menu().cloned(),
         );
         self.base_mut().add_child(&destination);
         self.destination = Some(destination);
 
         let mut world_map = WorldMapScreen::new_alloc();
-        world_map.bind_mut().configure(&self.pack_assets, &set);
+        world_map
+            .bind_mut()
+            .configure(&self.pack_assets, menu_chrome.clone());
         self.base_mut().add_child(&world_map);
         self.world_map = Some(world_map);
 
         let mut job_board = JobBoardScreen::new_alloc();
         job_board.bind_mut().configure(
-            &self.pack_assets,
-            &set,
+            menu_chrome.clone(),
             session.runtime().data().guild().cloned(),
         );
         self.base_mut().add_child(&job_board);
         self.job_board = Some(job_board);
 
         let mut camp = CampMenu::new_alloc();
-        camp.bind_mut().configure(&self.pack_assets, &set);
+        camp.bind_mut().configure(&self.pack_assets, menu_chrome);
         self.base_mut().add_child(&camp);
         self.camp_menu = Some(camp);
 
@@ -719,166 +734,6 @@ impl INode2D for Field {
 }
 
 impl Field {
-    /// One frame of the front door: the session's title mode, presented.
-    ///
-    /// The session owns the phases, the rows and the slot rules; this rebuilds
-    /// the nodes when the title appears (a power-on or a defeat) and applies
-    /// what came back: the view, the erase's log line, the failure's, and the
-    /// handoff when START or CONTINUE entered the game.
-    fn drive_title_frame(&mut self) {
-        if self.title_mods_modal_open() {
-            return;
-        }
-        let pad = self.frame_pad();
-        let Some(frame) = self.session_frame(pad, false) else {
-            return;
-        };
-        let Some(title) = frame.title else {
-            return;
-        };
-        self.present_title(title);
-    }
-
-    /// Presents one title frame.
-    fn present_title(&mut self, frame: TitleFrame) {
-        if self.title.is_none()
-            && let Some((set, title_cycle)) = self.session.as_ref().map(|s| {
-                (
-                    s.runtime().dialogue_pack().clone(),
-                    s.runtime().data().title_palette_cycle().cloned(),
-                )
-            })
-        {
-            let assets = self.pack_assets.clone();
-            self.title =
-                title::TitleScreen::build(&assets, &set, title_cycle.as_ref(), self.base_mut());
-        }
-        if let Some(sound_id) = frame.sound_request
-            && let Some(audio) = self.audio.as_mut()
-        {
-            audio.start();
-            audio.play(sound_id);
-        }
-        if let Some(view) = frame.view {
-            let camera = self.camera.as_ref().map(|node| node.get_position());
-            if let Some(screen) = self.title.as_mut() {
-                if let Some(center) = camera {
-                    screen.reposition(center);
-                }
-                screen.present(&view);
-            }
-            self.sync_title_mods(&view);
-            let ticks = view.ticks;
-            let anim_tick = self.anim_tick;
-            title::title_debug_shot(self, anim_tick, ticks);
-        }
-        if let Some(erased) = frame.erased {
-            match erased {
-                psiv_runtime::TitleErase::Erased { slot, path } => {
-                    godot_print!("title: erased save slot {} ({path})", slot + 1);
-                }
-                psiv_runtime::TitleErase::Failed { slot, error } => {
-                    godot_error!("title: ERASE DATA slot {} failed: {error}", slot + 1);
-                }
-            }
-        }
-        if let Some(failure) = frame.failure {
-            match failure {
-                psiv_runtime::TitleFailure::NewGame(error) => {
-                    godot_error!("title: new game failed to build: {error}");
-                }
-                psiv_runtime::TitleFailure::Continue { slot, error } => {
-                    godot_error!(
-                        "title: CONTINUE slot {} failed validation: {error}",
-                        slot + 1
-                    );
-                }
-            }
-        }
-        if let Some(entry) = frame.entered {
-            self.finish_title_entry(entry);
-        }
-    }
-
-    /// START or CONTINUE entered the game: the session already built the
-    /// runtime and armed the battle pack, so this only takes the front door
-    /// down and shows the field, in the order the shell's own title driver had.
-    fn finish_title_entry(&mut self, entry: TitleEntry) {
-        // The START/CONTINUE frame belongs to the front door. The next actual
-        // Session::frame call is gameplay byte 1, not a shell callback guess.
-        self.tape_frames = 0;
-        self.tape_last_pad = None;
-        self.tape_save_writes = [0; 3];
-        match entry {
-            TitleEntry::Started { event_started } => {
-                godot_print!("title: START — new game, firing Event_GameStart");
-                self.load_map_visuals();
-                self.sync_visuals(false);
-                if event_started {
-                    self.presentation.reload_field_objects();
-                    self.presentation.reset_scene();
-                    self.set_letterbox(true);
-                } else {
-                    godot_error!("title: Event_GameStart did not start");
-                }
-            }
-            TitleEntry::Continued { slot } => {
-                godot_print!("title: CONTINUE loaded slot {}", slot + 1);
-                self.load_map_visuals();
-                self.play_map_music();
-                self.sync_visuals(false);
-            }
-        }
-        self.start_transition(TransitionKind::GameStart);
-        // A later game over builds a new title. Release the old nodes instead
-        // of accumulating hidden copies.
-        if let Some(screen) = self.title.take() {
-            screen.dispose();
-        }
-        self.dispose_title_mods();
-    }
-
-    /// Presents the defeat fade and, on its last frame, the title it restores.
-    fn present_game_over(&mut self, game_over: Option<GameOverFrame>) {
-        let Some(fade) = game_over else {
-            return;
-        };
-        if fade.frames == 0 {
-            self.start_transition(TransitionKind::SceneFadeOut);
-            return;
-        }
-        if !fade.title_restored {
-            return;
-        }
-        self.take_down_stage_for_title();
-        self.play_sound(0xFB);
-        godot_print!("game over: title restored; saved slots unchanged");
-    }
-
-    /// Takes the battle stage, the scene presentation and the letterbox down
-    /// for a title the session has restored over the field.
-    pub(crate) fn take_down_stage_for_title(&mut self) {
-        if let Some(screen) = self.battle_screen.as_mut() {
-            screen.hide();
-            screen.bind_mut().release_stage();
-        }
-        self.battle_field_visibility = None;
-        self.presentation.reload_field_objects();
-        self.presentation.reset_scene();
-        if let Some(board) = self.job_board.as_mut() {
-            board.bind_mut().sync(None, Vector2::ZERO);
-        }
-        self.sync_dialogue_view();
-        if let Some(layer) = self.cutscene_layer.as_mut() {
-            layer.bind_mut().end_opening();
-            layer.bind_mut().clear_planes();
-            layer.bind_mut().sync_credits(None);
-        }
-        self.set_letterbox(false);
-    }
-}
-
-impl Field {
     /// One observation point around every real session invocation. The title
     /// dispatch excludes its bootstrap frames; field and battle dispatches
     /// both count through this same adapter after the call returned.
@@ -968,7 +823,7 @@ impl Field {
             let view = self
                 .runtime()
                 .and_then(|runtime| runtime.data().party_sheet(leader as usize))
-                .and_then(|sheet| SheetView::build(&self.pack_assets, sheet, Some(&self.cram)));
+                .and_then(|sheet| SpriteStrip::from_sheet(&self.pack_assets, sheet));
             self.party_view = view;
             if self.party_view.is_some() {
                 godot_print!("party leader is now sheet {leader}");

@@ -50,7 +50,7 @@ impl CutsceneLayer {
     fn live_opening(&mut self) -> Option<Gd<ImageTexture>> {
         let cram = self.cram.clone()?;
         let cram = cram.borrow();
-        if !cram.live {
+        if !cram.live() {
             return None;
         }
         if self.opening_art.is_none() {
@@ -133,8 +133,8 @@ impl CutsceneLayer {
 /// while the palette is live; black otherwise.
 fn stage_colour(cram: Option<&CramState>) -> Color {
     match cram {
-        Some(cram) if cram.live => {
-            let [r, g, b] = psiv_data::color::cram_rgb(cram.words[0]);
+        Some(cram) if cram.live() => {
+            let [r, g, b] = psiv_data::color::cram_rgb(cram.words()[0]);
             Color::from_rgba8(r, g, b, 255)
         }
         _ => Color::from_rgb(0.0, 0.0, 0.0),
@@ -151,14 +151,13 @@ mod tests {
     /// words, not live).
     #[test]
     fn the_stage_is_the_live_backdrop_word() {
-        let mut cram = CramState {
-            live: true,
-            ..CramState::default()
-        };
-        cram.words[0] = 0x0222;
+        let mut words = [0; 64];
+        words[0] = 0x0222;
+        let mut cram = CramState::default();
+        cram.update(true, &words, 0);
         let [r, g, b] = psiv_data::color::cram_rgb(0x0222);
         assert_eq!(stage_colour(Some(&cram)), Color::from_rgba8(r, g, b, 255));
-        cram.live = false;
+        cram.update(false, &words, 0);
         assert_eq!(stage_colour(Some(&cram)), Color::from_rgb(0.0, 0.0, 0.0));
         assert_eq!(stage_colour(None), Color::from_rgb(0.0, 0.0, 0.0));
     }

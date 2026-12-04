@@ -16,11 +16,13 @@
 //! the map under them itself: the map is lines 0 and 1, which the screen's
 //! own palette state colours (`ShipMenu::render`).
 
+use std::rc::Rc;
+
 use godot::classes::image::Format;
 use godot::classes::{INode2D, Image, ImageTexture, Node2D};
 use godot::prelude::*;
 
-use psiv_data::{DialogueSet, ShipMenu, ShipPalette};
+use psiv_data::{ShipMenu, ShipPalette};
 use psiv_runtime::{DestinationPhase, DestinationView};
 
 use crate::Field;
@@ -46,7 +48,7 @@ const MESSAGE_LINE_ROWS: i32 = 2;
 #[class(base=Node2D)]
 pub(crate) struct DestinationScreen {
     base: Base<Node2D>,
-    chrome: Option<CampChrome>,
+    chrome: Option<Rc<CampChrome>>,
     menu: Option<ShipMenu>,
     /// The session's menu, as of the last frame; `None` while closed.
     view: Option<DestinationView>,
@@ -96,10 +98,10 @@ impl DestinationScreen {
     pub(crate) fn configure(
         &mut self,
         assets: &crate::pack_assets::PackAssets,
-        set: &DialogueSet,
+        chrome: Option<Rc<CampChrome>>,
         menu: Option<ShipMenu>,
     ) {
-        self.chrome = CampChrome::build(assets, set);
+        self.chrome = chrome;
         if self.chrome.is_none() {
             godot_error!(
                 "destination menu: window art failed to load from {}",
@@ -142,10 +144,14 @@ impl DestinationScreen {
         self.arrival = arrival.map(str::to_owned);
         match view {
             Some(view) => {
-                self.view = Some(view.clone());
-                self.rebuild_picture();
+                if self.view.as_ref() != Some(view) {
+                    self.view = Some(view.clone());
+                }
+                // The node draws only the picture.
+                if self.rebuild_picture() {
+                    self.base_mut().queue_redraw();
+                }
                 self.base_mut().set_visible(true);
-                self.base_mut().queue_redraw();
             }
             None => {
                 if self.view.take().is_some() {
@@ -156,7 +162,6 @@ impl DestinationScreen {
                 }
                 if self.arrival.is_some() {
                     self.base_mut().set_visible(true);
-                    self.base_mut().queue_redraw();
                 } else {
                     self.base_mut().set_visible(false);
                 }
@@ -165,21 +170,21 @@ impl DestinationScreen {
     }
 
     /// The planetary map for the view's cover set and palette state, built
-    /// only when either changes.
-    fn rebuild_picture(&mut self) {
+    /// only when either changes. True when the picture changed.
+    fn rebuild_picture(&mut self) -> bool {
         let (Some(view), Some(menu)) = (self.view.as_ref(), self.menu.as_ref()) else {
-            return;
+            return false;
         };
         let key = (view.covers(), view.palette(), self.fading_palette);
         if self.picture_key == Some(key) {
-            return;
+            return false;
         }
         let Some(pixels) = key.2.map_or_else(
             || menu.render(key.0, key.1),
             |words| menu.render_cram(key.0, &words),
         ) else {
             godot_error!("destination menu: no background for cover set {}", key.0);
-            return;
+            return false;
         };
         let bytes = PackedByteArray::from(pixels);
         let image = Image::create_from_data(
@@ -191,6 +196,7 @@ impl DestinationScreen {
         );
         self.picture = image.and_then(|image| ImageTexture::create_from_image(&image));
         self.picture_key = Some(key);
+        true
     }
 
     /// The windows, text and cursor boxes, in the order the cartridge wrote
@@ -322,12 +328,10 @@ impl Field {
                 .sync_flight_caption(flight.as_ref().and_then(|view| view.caption.as_deref()));
         }
         if (view.is_some() || arrival.is_some())
-            && let Some(camera) = self.camera.as_ref()
+            && let Some(top_left) = self.surface_top_left()
+            && let Some(screen) = self.destination.as_mut()
         {
-            let center = camera.get_position();
-            if let Some(screen) = self.destination.as_mut() {
-                screen.set_position(center - Vector2::new(160.0, 112.0));
-            }
+            screen.set_position(top_left);
         }
     }
 }

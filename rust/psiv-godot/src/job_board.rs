@@ -12,11 +12,13 @@
 //! the open names on `Window`, the collected names on `Done`, the others on
 //! `Closed`.
 
+use std::rc::Rc;
+
 use godot::classes::{INode2D, Node2D};
 use godot::prelude::*;
 
 use psiv_core::JobColour;
-use psiv_data::{DialogueSet, GuildBoard};
+use psiv_data::GuildBoard;
 use psiv_runtime::JobBoardView;
 
 use crate::Field;
@@ -49,7 +51,7 @@ struct Layers {
 #[class(base=Node2D)]
 pub(crate) struct JobBoardScreen {
     base: Base<Node2D>,
-    chrome: Option<CampChrome>,
+    chrome: Option<Rc<CampChrome>>,
     guild: Option<GuildBoard>,
     view: Option<JobBoardView>,
     layers: Option<Layers>,
@@ -77,13 +79,8 @@ impl INode2D for JobBoardScreen {
 
 impl JobBoardScreen {
     /// Loads the shared window art and keeps the pack's board.
-    pub(crate) fn configure(
-        &mut self,
-        assets: &crate::pack_assets::PackAssets,
-        set: &DialogueSet,
-        guild: Option<GuildBoard>,
-    ) {
-        self.chrome = CampChrome::build(assets, set);
+    pub(crate) fn configure(&mut self, chrome: Option<Rc<CampChrome>>, guild: Option<GuildBoard>) {
+        self.chrome = chrome;
         self.guild = guild;
     }
 
@@ -113,8 +110,9 @@ impl JobBoardScreen {
         }
     }
 
-    /// Shows the session's board, or hides the node when there is none.
-    pub(crate) fn sync(&mut self, view: Option<&JobBoardView>, center: Vector2) {
+    /// Shows the session's board, or hides the node when there is none, at
+    /// the retail surface's top-left.
+    pub(crate) fn sync(&mut self, view: Option<&JobBoardView>, top_left: Option<Vector2>) {
         if view != self.view.as_ref() {
             self.view = view.cloned();
             let quads = self.quads();
@@ -125,15 +123,14 @@ impl JobBoardScreen {
         }
         let visible = view.is_some_and(|view| view.columns > 0);
         self.base_mut().set_visible(visible);
-        if visible {
-            self.base_mut()
-                .set_position(center - Vector2::new(160.0, 112.0));
+        if visible && let Some(top_left) = top_left {
+            self.base_mut().set_position(top_left);
         }
     }
 
     fn quads(&self) -> BoardQuads {
         let (Some(chrome), Some(guild), Some(view)) = (
-            self.chrome.as_ref(),
+            self.chrome.as_deref(),
             self.guild.as_ref(),
             self.view.as_ref(),
         ) else {
@@ -169,8 +166,11 @@ impl JobBoardScreen {
                 .extend(chrome.window_word(pattern, (x + 1, line)));
             let text = if shown.pending {
                 guild.pending.as_str()
+            } else if let Some(name) = guild.names.get(row) {
+                name.as_str()
             } else {
-                guild.names[row].as_str()
+                godot_error!("guild board row {row} has no job name in guild/guild.json");
+                continue;
             };
             let (glyphs, words) = chrome.text_parts(text, (x + 3, line));
             quads.window.extend(words);
@@ -192,12 +192,9 @@ impl Field {
             .as_ref()
             .and_then(|session| session.job_board_view())
             .cloned();
-        let center = self
-            .camera
-            .as_ref()
-            .map_or(Vector2::ZERO, |camera| camera.get_position());
+        let top_left = self.surface_top_left();
         if let Some(screen) = self.job_board.as_mut() {
-            screen.bind_mut().sync(view.as_ref(), center);
+            screen.bind_mut().sync(view.as_ref(), top_left);
         }
     }
 }

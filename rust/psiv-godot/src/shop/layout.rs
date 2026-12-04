@@ -2,10 +2,9 @@
 //!
 //! The rectangles are the camera-remapped Piata decode in
 //! `docs/camp/SHOP_LAYOUT_DECODED.md`, the rendered outer rectangle of each
-//! window group in the 40x28 visible cell frame. `chrome` blits the frames and
-//! `draw` decides what each one shows.
+//! window group in the 40x28 visible cell frame. The menu chrome
+//! (`camp::chrome`) blits the frames and `draw` decides what each one shows.
 
-pub(super) const CELL: f32 = 8.0;
 pub(super) const MONEY: CellRect = CellRect::new(2, 2, 13, 3);
 pub(super) const PORTRAIT: CellRect = CellRect::new(6, 7, 6, 6);
 pub(super) const MAIN_MESSAGE: CellRect = CellRect::new(3, 20, 34, 6);

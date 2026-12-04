@@ -1,34 +1,46 @@
-//! Retail camp window and menu-font blits.
+//! Retail menu window and menu-font blits: the camp menu's, shared by the
+//! shop, the Hunter's Guild board, the destination screen and the world
+//! map's label, which draw the same window words and font.
 //!
-//! This is intentionally a camp-local copy of the small texture assembler in
-//! the battle UI. The battle module is an owned lane and is not modified by
-//! the field-menu work.
+//! The frame, the quad and the word cutter are `window_chrome`'s; this adds
+//! the window words and the menu font those screens draw from.
 
 use std::collections::BTreeMap;
 
-use godot::classes::{Image, ImageTexture};
+use godot::classes::ImageTexture;
 use godot::prelude::*;
 
-use psiv_data::{DialogueSet, Role};
+use psiv_data::DialogueSet;
 
-use super::layout::{CELL, CellRect};
+use super::layout::{CELL, CellRect, TOWN_ARROW_PATTERN};
 use crate::pack_assets::PackAssets;
+pub(crate) use crate::window_chrome::Quad;
+use crate::window_chrome::{WindowTiles, cut_word, nine_slice};
 
-const WINDOW_BASE_TILE: u16 = 0x680;
 /// Retail's HP/TP separator is loaded from the window charset, not the
 /// ordinary menu font. `WinTiles_CharStatsOverview` emits raw byte `$77`,
 /// which becomes pattern `$6F7` after the `$680` window base is added.
 pub(super) const STATUS_SLASH_PATTERN: u16 = 0x6F7;
 
-pub(crate) struct Quad {
-    pub(crate) texture: Gd<ImageTexture>,
-    pub(crate) dest: Rect2,
-    pub(crate) src: Rect2,
-}
+/// The window words the menus draw, unflipped.
+const WINDOW_WORDS: [u16; 9] = [
+    0x680,
+    0x6E6,
+    0x6E7,
+    0x6E8,
+    0x6E9,
+    STATUS_SLASH_PATTERN,
+    0x6F8,
+    0x6F9,
+    0x6FA,
+];
 
 pub(crate) struct CampChrome {
-    tiles: BTreeMap<&'static str, Gd<ImageTexture>>,
-    window_words: BTreeMap<(u16, bool, bool), Gd<ImageTexture>>,
+    tiles: WindowTiles,
+    window_words: BTreeMap<u16, Gd<ImageTexture>>,
+    /// `$CEE6`: the town list's page arrow, mirrored, the one flipped word
+    /// the menus draw.
+    town_arrow_ahead: Gd<ImageTexture>,
     font: Gd<ImageTexture>,
     glyph_at: BTreeMap<char, Vector2>,
 }
@@ -36,28 +48,17 @@ pub(crate) struct CampChrome {
 impl CampChrome {
     pub(crate) fn build(assets: &PackAssets, set: &DialogueSet) -> Option<CampChrome> {
         let strip = assets.load_image(&set.window.png)?;
-        let mut tiles = BTreeMap::new();
-        for role in Role::ALL {
-            let tile = set.window.role(role)?;
-            let region = Rect2i::new(
-                Vector2i::new(tile.x, tile.y),
-                Vector2i::new(tile.width as i32, tile.height as i32),
-            );
-            let mut cell = strip.get_region(region)?;
-            if tile.flip_h {
-                cell.flip_x();
-            }
-            if tile.flip_v {
-                cell.flip_y();
-            }
-            tiles.insert(role.as_str(), ImageTexture::create_from_image(&cell)?);
+        let mut window_words = BTreeMap::new();
+        for pattern in WINDOW_WORDS {
+            window_words.insert(pattern, cut_word(&strip, pattern, false, false)?);
         }
         let menu_image = assets.load_menu_font_image()?;
         Some(CampChrome {
-            window_words: retail_window_words(&strip)?,
+            tiles: WindowTiles::cut(&strip, set)?,
+            window_words,
+            town_arrow_ahead: cut_word(&strip, TOWN_ARROW_PATTERN, true, false)?,
             font: ImageTexture::create_from_image(&menu_image)?,
             glyph_at: crate::menu_font::retail_glyphs(),
-            tiles,
         })
     }
 
@@ -68,67 +69,31 @@ impl CampChrome {
     }
 
     pub(super) fn frame(&self, rect: CellRect) -> Vec<Quad> {
-        let mut quads = Vec::new();
-        let push = |quads: &mut Vec<Quad>,
-                    tiles: &BTreeMap<&'static str, Gd<ImageTexture>>,
-                    name: &'static str,
-                    x: i32,
-                    y: i32| {
-            if let Some(texture) = tiles.get(name) {
-                quads.push(Quad {
-                    texture: texture.clone(),
-                    dest: Rect2::new(
-                        Vector2::new((rect.x + x) as f32 * CELL, (rect.y + y) as f32 * CELL),
-                        Vector2::new(CELL, CELL),
-                    ),
-                    src: Rect2::new(Vector2::ZERO, Vector2::new(CELL, CELL)),
-                });
-            }
-        };
-        for y in 1..rect.h - 1 {
-            for x in 1..rect.w - 1 {
-                push(&mut quads, &self.tiles, "fill", x, y);
-            }
-        }
-        for x in 1..rect.w - 1 {
-            push(&mut quads, &self.tiles, "edge_top", x, 0);
-            push(&mut quads, &self.tiles, "edge_bottom", x, rect.h - 1);
-        }
-        for y in 1..rect.h - 1 {
-            push(&mut quads, &self.tiles, "edge_left", 0, y);
-            push(&mut quads, &self.tiles, "edge_right", rect.w - 1, y);
-        }
-        push(&mut quads, &self.tiles, "corner_top_left", 0, 0);
-        push(&mut quads, &self.tiles, "corner_top_right", rect.w - 1, 0);
-        push(&mut quads, &self.tiles, "corner_bottom_left", 0, rect.h - 1);
-        push(
-            &mut quads,
-            &self.tiles,
-            "corner_bottom_right",
-            rect.w - 1,
-            rect.h - 1,
-        );
-        quads
+        nine_slice(rect.w, rect.h)
+            .map(|(role, x, y)| cell_quad(self.tiles.get(role), (rect.x + x, rect.y + y)))
+            .collect()
     }
 
     pub(crate) fn window_word(&self, pattern: u16, cell: (i32, i32)) -> Option<Quad> {
-        self.window_word_flipped(pattern, false, cell)
+        Some(cell_quad(self.window_words.get(&pattern)?, cell))
     }
 
-    /// A window word drawn with its horizontal-flip bit (`$0800`) as given.
-    pub(crate) fn window_word_flipped(
-        &self,
-        pattern: u16,
-        flip_h: bool,
-        cell: (i32, i32),
-    ) -> Option<Quad> {
+    /// `$CEE6` at `cell`: the town list's arrow to the next page.
+    pub(crate) fn town_arrow_ahead(&self, cell: (i32, i32)) -> Quad {
+        cell_quad(&self.town_arrow_ahead, cell)
+    }
+
+    /// The menu font's glyph for `character` at `cell`, `?`'s for a
+    /// character the font lacks.
+    pub(crate) fn glyph(&self, character: char, cell: (i32, i32)) -> Option<Quad> {
+        let source = self
+            .glyph_at
+            .get(&character)
+            .or_else(|| self.glyph_at.get(&'?'))?;
         Some(Quad {
-            texture: self.window_words.get(&(pattern, flip_h, false))?.clone(),
-            dest: Rect2::new(
-                Vector2::new(cell.0 as f32 * CELL, cell.1 as f32 * CELL),
-                Vector2::new(CELL, CELL),
-            ),
-            src: Rect2::new(Vector2::ZERO, Vector2::new(CELL, CELL)),
+            texture: self.font.clone(),
+            dest: cell_rect(cell),
+            src: Rect2::new(*source, Vector2::new(CELL, CELL)),
         })
     }
 
@@ -154,21 +119,7 @@ impl CampChrome {
                 words.extend(self.window_word(0x680, dest_cell));
                 continue;
             }
-            let Some(source) = self
-                .glyph_at
-                .get(&character)
-                .or_else(|| self.glyph_at.get(&'?'))
-            else {
-                continue;
-            };
-            glyphs.push(Quad {
-                texture: self.font.clone(),
-                dest: Rect2::new(
-                    Vector2::new(dest_cell.0 as f32 * CELL, dest_cell.1 as f32 * CELL),
-                    Vector2::new(CELL, CELL),
-                ),
-                src: Rect2::new(*source, Vector2::new(CELL, CELL)),
-            });
+            glyphs.extend(self.glyph(character, dest_cell));
         }
         (glyphs, words)
     }
@@ -202,38 +153,18 @@ impl CampChrome {
     }
 }
 
-fn retail_window_words(strip: &Gd<Image>) -> Option<BTreeMap<(u16, bool, bool), Gd<ImageTexture>>> {
-    const PATTERNS: [u16; 10] = [
-        0x680,
-        0x6E6,
-        0x6E7,
-        0x6E8,
-        0x6E9,
-        STATUS_SLASH_PATTERN,
-        0x6F8,
-        0x6F9,
-        0x6FA,
-        0x6B4,
-    ];
-    let mut words = BTreeMap::new();
-    for pattern in PATTERNS {
-        let index = i32::from(pattern - WINDOW_BASE_TILE);
-        for flip_h in [false, true] {
-            for flip_v in [false, true] {
-                let region = Rect2i::new(Vector2i::new(index * 8, 0), Vector2i::new(8, 8));
-                let mut cell = strip.get_region(region)?;
-                if flip_h {
-                    cell.flip_x();
-                }
-                if flip_v {
-                    cell.flip_y();
-                }
-                words.insert(
-                    (pattern, flip_h, flip_v),
-                    ImageTexture::create_from_image(&cell)?,
-                );
-            }
-        }
+/// A cell-sized quad of all of `texture` at `cell`.
+fn cell_quad(texture: &Gd<ImageTexture>, cell: (i32, i32)) -> Quad {
+    Quad {
+        texture: texture.clone(),
+        dest: cell_rect(cell),
+        src: Rect2::new(Vector2::ZERO, Vector2::new(CELL, CELL)),
     }
-    Some(words)
+}
+
+fn cell_rect(cell: (i32, i32)) -> Rect2 {
+    Rect2::new(
+        Vector2::new(cell.0 as f32 * CELL, cell.1 as f32 * CELL),
+        Vector2::new(CELL, CELL),
+    )
 }

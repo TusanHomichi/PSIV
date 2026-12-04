@@ -18,7 +18,8 @@ pub(super) struct TextPlaneLayer {
     font: Option<Gd<ImageTexture>>,
     set: Option<DialogueSet>,
     plane: TextPlane,
-    live_fonts: Vec<Option<IndexedArt>>,
+    /// The font on CRAM lines 0-3, one decode shared by the four.
+    live_fonts: Vec<IndexedArt>,
     cram: Option<SharedCram>,
     intro: bool,
     flight_caption: Option<String>,
@@ -77,8 +78,9 @@ impl INode2D for TextPlaneLayer {
                     let Some(cram) = self.cram.as_ref() else {
                         continue;
                     };
-                    let Some(live) = self.live_fonts[usize::from(cell.line)]
-                        .as_mut()
+                    let Some(live) = self
+                        .live_fonts
+                        .get_mut(usize::from(cell.line))
                         .and_then(|art| art.texture(&cram.borrow()))
                     else {
                         continue;
@@ -147,9 +149,9 @@ impl TextPlaneLayer {
     }
     pub(super) fn configure(&mut self, assets: &crate::pack_assets::PackAssets, set: DialogueSet) {
         self.font = assets.load_texture(&set.font.png);
-        self.live_fonts = (0..4)
-            .map(|line| IndexedArt::load(assets, &set.font.png, IndexLayout::Line(line)))
-            .collect();
+        self.live_fonts =
+            IndexedArt::load_layouts(assets, &set.font.png, &[0, 1, 2, 3].map(IndexLayout::Line))
+                .unwrap_or_default();
         self.set = Some(set);
         self.base_mut().set_visible(false);
     }
@@ -261,8 +263,8 @@ const GLYPH_WORD: u16 = 0x0EEE;
 /// palette draws it.
 fn caption_colour(cram: Option<&CramState>, crawl: Color) -> Color {
     match cram {
-        Some(cram) if cram.live => {
-            let word = psiv_data::color::cram_rgb(cram.words[psiv_runtime::TEXT_COLOUR_SLOT]);
+        Some(cram) if cram.live() => {
+            let word = psiv_data::color::cram_rgb(cram.words()[psiv_runtime::TEXT_COLOUR_SLOT]);
             let baked = psiv_data::color::cram_rgb(GLYPH_WORD);
             let channel = |index: usize| f32::from(word[index]) / f32::from(baked[index]);
             Color::from_rgb(channel(0), channel(1), channel(2))
@@ -276,11 +278,10 @@ mod tests {
     use super::{CramState, GLYPH_WORD, caption_colour, cram_colour};
 
     fn live(word: u16) -> CramState {
-        let mut cram = CramState {
-            live: true,
-            ..CramState::default()
-        };
-        cram.words[psiv_runtime::TEXT_COLOUR_SLOT] = word;
+        let mut words = [0; 64];
+        words[psiv_runtime::TEXT_COLOUR_SLOT] = word;
+        let mut cram = CramState::default();
+        cram.update(true, &words, 0);
         cram
     }
 
@@ -312,7 +313,8 @@ mod tests {
     fn a_palette_that_is_not_live_keeps_the_layer_colour() {
         let crawl = cram_colour(0x0EEE);
         let mut cram = live(0);
-        cram.live = false;
+        let words = *cram.words();
+        cram.update(false, &words, cram.revision());
         assert_eq!(caption_colour(Some(&cram), crawl), crawl);
         assert_eq!(caption_colour(None, crawl), crawl);
         assert_ne!(glyph(crawl), psiv_data::color::cram_rgb(0));

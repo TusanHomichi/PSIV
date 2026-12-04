@@ -154,9 +154,10 @@ impl EnemyAnimation {
                 }
             })
             .collect();
+        let output = base.duplicate_resource();
         let mut animation = Self {
-            output: base.clone(),
-            texture: ImageTexture::create_from_image(&base)?,
+            texture: ImageTexture::create_from_image(&output)?,
+            output,
             base,
             pieces: runtime,
             attack,
@@ -219,8 +220,11 @@ impl EnemyAnimation {
         None
     }
 
+    /// Redraws the body with each piece's current frame into the one
+    /// texture the enemy node shows.
     fn rebuild(&mut self) -> Option<()> {
-        let mut image = self.base.duplicate_resource();
+        let image = &mut self.output;
+        image.copy_from(&self.base);
         for piece in &self.pieces {
             let frame = piece.frames.get(piece.frame).unwrap_or(&piece.initial);
             for placement in &piece.placements {
@@ -239,8 +243,7 @@ impl EnemyAnimation {
                 );
             }
         }
-        self.output = image;
-        self.texture = ImageTexture::create_from_image(&self.output)?;
+        self.texture.update(&self.output);
         Some(())
     }
 }

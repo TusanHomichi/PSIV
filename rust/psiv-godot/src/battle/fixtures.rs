@@ -6,6 +6,7 @@
 //! battle whose opening timeline the probe replaces. Split out of
 //! `battle/mod.rs` with the S3 node so each file stays reviewable.
 
+use crate::debug_config::{self, DebugVar};
 use godot::prelude::*;
 
 use psiv_runtime::{BattleView, EnemyStatus, PartyStatus};
@@ -187,13 +188,13 @@ impl Field {
     /// Basement binding) choose another formation and its background, for the
     /// pairs that need one (the Zol slugs' Passageway).
     pub(crate) fn start_window_debug_battle(&mut self, spec: &str) {
-        let hex = |name: &str| {
-            std::env::var(name).ok().and_then(|value| {
+        let hex = |var: DebugVar| {
+            debug_config::value(var).and_then(|value| {
                 u16::from_str_radix(value.trim().trim_start_matches("0x"), 16).ok()
             })
         };
-        let formation = hex("PSIV_DEBUG_BATTLE_FORMATION").unwrap_or(0x008A);
-        let map = hex("PSIV_DEBUG_BATTLE_MAP");
+        let formation = hex(DebugVar::BattleFormation).unwrap_or(0x008A);
+        let map = hex(DebugVar::BattleMap);
         let Some(frame) = self
             .session
             .as_mut()
@@ -218,8 +219,7 @@ impl Field {
             let (event, map) = map.map_or((Some(0), 0x17), |map| (None, map));
             setup.map_id = map;
             setup.background = runtime.battle_background_on(event, map);
-            setup.enemy_animation_phase_ticks = std::env::var("PSIV_DEBUG_BATTLE_PHASE")
-                .ok()
+            setup.enemy_animation_phase_ticks = debug_config::value(DebugVar::BattlePhase)
                 .and_then(|value| value.trim().parse().ok())
                 .unwrap_or(ORACLE_ENEMY_PHASE_TICKS);
             setup

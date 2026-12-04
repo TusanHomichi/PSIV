@@ -1,6 +1,7 @@
 //! Minimal Godot output bridge for the native PSIV sound machine.
 
 use crate::audio_shutdown::{DriverRead, RETIREMENT_WAIT_US, RetirementWait, SERVER_STEP_FRAMES};
+use crate::debug_config::{self, DebugVar};
 use godot::classes::{
     AudioStream, AudioStreamGenerator, AudioStreamGeneratorPlayback, AudioStreamPlayer,
 };
@@ -20,6 +21,9 @@ pub(crate) struct AudioOutput {
     music_paused: bool,
     debug_track: Option<u8>,
     debug_tone: bool,
+    /// The frames `fill` hands the generator, reused so a fill allocates no
+    /// engine array.
+    buffer: PackedVector2Array,
 }
 
 impl AudioOutput {
@@ -39,8 +43,9 @@ impl AudioOutput {
             machine,
             enabled: false,
             music_paused: false,
-            debug_track: parse_sound_id("PSIV_DEBUG_TRACK"),
-            debug_tone: std::env::var("PSIV_DEBUG_TONE").is_ok_and(|value| value == "1"),
+            debug_track: parse_sound_id(DebugVar::Track),
+            debug_tone: debug_config::is_one(DebugVar::Tone),
+            buffer: PackedVector2Array::new(),
         }
     }
 
@@ -124,11 +129,11 @@ impl AudioOutput {
         }
 
         let frames = self.machine.render_frames(available as usize);
-        let mut buffer = PackedVector2Array::new();
-        for frame in frames {
-            buffer.push(Vector2::new(frame.left, frame.right));
+        self.buffer.resize(frames.len());
+        for (slot, frame) in self.buffer.as_mut_slice().iter_mut().zip(frames) {
+            *slot = Vector2::new(frame.left, frame.right);
         }
-        playback.push_buffer(&buffer);
+        playback.push_buffer(&self.buffer);
     }
 }
 
@@ -184,9 +189,8 @@ pub(crate) fn sound_bank_from_data(files: &SoundFiles) -> Result<SoundBank, Stri
     Ok(SoundBank::new(sequences, dac_samples))
 }
 
-fn parse_sound_id(variable: &str) -> Option<u8> {
-    let value = std::env::var(variable).ok()?;
-    let value = value.trim();
+fn parse_sound_id(variable: DebugVar) -> Option<u8> {
+    let value = debug_config::value(variable)?.trim();
     let (radix, digits) = if let Some(value) = value.strip_prefix("0x") {
         (16, value)
     } else if let Some(value) = value.strip_prefix('$') {

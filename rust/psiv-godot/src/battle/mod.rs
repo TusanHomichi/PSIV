@@ -19,6 +19,8 @@ mod fixtures;
 mod layout;
 mod menu_draw;
 mod status;
+#[cfg(test)]
+mod tests;
 mod tiles;
 mod ui;
 mod vehicle;
@@ -80,6 +82,8 @@ pub(super) struct FieldVisibility {
     dialogue: bool,
     npcs: Vec<bool>,
     followers: Vec<bool>,
+    belts: Vec<bool>,
+    temporaries: Vec<(usize, bool)>,
 }
 
 impl Field {
@@ -88,12 +92,15 @@ impl Field {
     /// Battle art is loaded by the node; battle data is loaded once here and
     /// retained for formation names and positions when a battle starts, and the
     /// session keeps it for every runtime its front door builds afterwards.
+    ///
+    /// False when the pack has no usable command art: the tree is told to
+    /// quit, and the caller must build nothing more.
     pub(crate) fn configure_battles(
         &mut self,
         session: &mut Session,
         validated_battle: Option<BattleFiles>,
         validated_command_art: Option<CommandUiArt>,
-    ) {
+    ) -> bool {
         // `Field::ready` calls this before the title is shown. An older pack
         // can contain battle records but no command art; letting the node
         // default to empty tiles would make its menus silently incomplete.
@@ -112,7 +119,7 @@ impl Field {
                     .get_tree_or_null()
                     .expect("Field::ready runs in the scene tree");
                 tree.quit_ex().exit_code(1).done();
-                return;
+                return false;
             }
         };
         match validated_battle
@@ -141,6 +148,7 @@ impl Field {
             .configure(&self.pack_assets, dialogue, command_art);
         self.base_mut().add_child(&screen);
         self.battle_screen = Some(screen);
+        true
     }
 
     /// Presents the battle the session just started.
@@ -149,6 +157,16 @@ impl Field {
     /// only selects the pack's art for it — the formation table for an
     /// encounter, the boss table for a scene-owned event battle.
     pub(crate) fn present_battle_start(&mut self, start: BattleStart) -> bool {
+        // A stage the battle's load already raised (`present_battle_load`)
+        // holds its own setup: the start only ends the load.
+        if let Some(screen) = self
+            .battle_screen
+            .as_mut()
+            .filter(|screen| screen.bind().loading())
+        {
+            screen.bind_mut().finish_loading();
+            return true;
+        }
         let (setup, label) = match start {
             BattleStart::Encounter(formation) => {
                 let label = format!("formation {formation:#05x}");
@@ -172,19 +190,7 @@ impl Field {
         let Some(setup) = setup else {
             return false;
         };
-        if self
-            .battle_screen
-            .as_ref()
-            .is_some_and(|screen| screen.bind().loading())
-        {
-            self.battle_screen
-                .as_mut()
-                .unwrap()
-                .bind_mut()
-                .finish_loading();
-        } else {
-            self.begin_battle_presentation(setup, &label);
-        }
+        self.begin_battle_presentation(setup, &label);
         true
     }
 
@@ -399,6 +405,16 @@ impl Field {
                 .iter()
                 .map(|(node, _, _)| node.is_visible())
                 .collect(),
+            belts: self
+                .belt_tile_nodes
+                .iter()
+                .map(|node| node.is_visible())
+                .collect(),
+            temporaries: self
+                .temporary_nodes
+                .iter()
+                .map(|(&slot, node)| (slot, node.is_visible()))
+                .collect(),
         };
         if let Some(node) = self.map_sprite.as_mut() {
             node.set_visible(false);
@@ -419,6 +435,12 @@ impl Field {
             node.node.set_visible(false);
         }
         for (node, _, _) in &mut self.follower_nodes {
+            node.set_visible(false);
+        }
+        for node in &mut self.belt_tile_nodes {
+            node.set_visible(false);
+        }
+        for node in self.temporary_nodes.values_mut() {
             node.set_visible(false);
         }
         self.battle_field_visibility = Some(visibility);
@@ -462,6 +484,14 @@ impl Field {
                 self.follower_nodes.iter_mut().zip(visibility.followers)
             {
                 node.set_visible(was_visible);
+            }
+            for (node, was_visible) in self.belt_tile_nodes.iter_mut().zip(visibility.belts) {
+                node.set_visible(was_visible);
+            }
+            for (slot, was_visible) in visibility.temporaries {
+                if let Some(node) = self.temporary_nodes.get_mut(&slot) {
+                    node.set_visible(was_visible);
+                }
             }
         }
         self.set_letterbox(false);
