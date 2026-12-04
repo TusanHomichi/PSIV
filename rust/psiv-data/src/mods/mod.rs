@@ -26,7 +26,7 @@ mod keyed;
 mod map_art;
 mod overlay;
 #[cfg(test)]
-mod overlay_tests;
+pub(crate) mod overlay_tests;
 mod patch;
 mod profile;
 mod schema_check;
@@ -39,6 +39,8 @@ mod tables;
 mod tests;
 #[cfg(test)]
 mod tests_additive;
+#[cfg(test)]
+mod tests_hardening;
 #[cfg(test)]
 mod tests_shareability;
 #[cfg(test)]

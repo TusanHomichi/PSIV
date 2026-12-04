@@ -11,7 +11,7 @@ use super::compat::{
     MIN_SUPPORTED_MOD_FORMAT_VERSION, MIN_SUPPORTED_PACK_FORMAT_VERSION, MOD_FORMAT_VERSION,
 };
 use super::dialogue_patch::is_dialogue_entry;
-use super::grid::{CellValueKind, cell_grid_spec};
+use super::grid::cell_grid_spec;
 use super::profile::{MOD_PROFILE_FORMAT_VERSION, ModProfile};
 use super::schema_check::for_each_patchable_table;
 use super::schema_gen_keyed::build_keyed_array_schema;
@@ -644,11 +644,7 @@ pub(super) fn transform_sparse(
         }
 
         if let Some(grid_spec) = grid_spec {
-            let max_val = match grid_spec.kind {
-                CellValueKind::CollisionNibble => 15_u64,
-                CellValueKind::U8 => u64::from(u8::MAX),
-                CellValueKind::U16 => u64::from(u16::MAX),
-            };
+            let max_val = grid_spec.kind.max_value();
             let cell_tuple = json!({
                 "type": "array",
                 "prefixItems": [

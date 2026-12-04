@@ -162,6 +162,17 @@ impl ModProfile {
                 format!("invalid JSON: {error}"),
             )
         })?;
+        if profile.format_version != MOD_PROFILE_FORMAT_VERSION {
+            return Err(ModError::new(
+                "save-profile",
+                MOD_PROFILE_FILE,
+                format!(
+                    "format_version {} is not supported; this build reads version \
+                     {MOD_PROFILE_FORMAT_VERSION}",
+                    profile.format_version
+                ),
+            ));
+        }
         Ok(Some(profile))
     }
 
@@ -249,8 +260,10 @@ pub fn mod_save_profile_slug(active: &[ModManifest]) -> Option<String> {
             if joined.len() <= MAX_PLAIN_PROFILE_SLUG_LEN {
                 return Some(joined);
             }
-            let prefix_len = many[0].id.len().min(16);
-            let prefix = &many[0].id[..prefix_len];
+            // At most 16 bytes, cut on a character boundary: ids are validated
+            // `[a-z0-9_-]`, but the slug must not panic on one that is not.
+            let first = &many[0].id;
+            let prefix = &first[..first.floor_char_boundary(16)];
             let hash = fnv1a_64_ordered_ids(many);
             Some(format!("{prefix}~{}mods~{hash:016x}", many.len()))
         }

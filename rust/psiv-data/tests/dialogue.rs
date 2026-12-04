@@ -677,3 +677,179 @@ fn a_missing_file_names_itself() {
     assert!(error.to_string().contains("trees.json"), "{error}");
     assert!(error.path().is_some());
 }
+
+/// The window's numbers feed checked arithmetic: an absurd value is refused by
+/// name instead of overflowing the pixel sums.
+#[test]
+fn window_numbers_too_large_to_compute_are_refused() {
+    for (name, from, to, fragment) in [
+        (
+            "dialogue_huge_chars",
+            r#""chars_per_line": 32"#,
+            r#""chars_per_line": 4294967295"#,
+            "text_window is 4294967295x2 characters",
+        ),
+        (
+            "dialogue_huge_cell",
+            r#""cell_pixels": 8"#,
+            r#""cell_pixels": 4294967295"#,
+            "cell_pixels 4294967295",
+        ),
+        (
+            "dialogue_huge_border",
+            r#""border_cells": 1"#,
+            r#""border_cells": 2147483647"#,
+            "overflows",
+        ),
+        (
+            "dialogue_huge_glyph",
+            r#""glyph_width": 8"#,
+            r#""glyph_width": 4294967295"#,
+            "overflows",
+        ),
+    ] {
+        let window = window_json().replace(from, to);
+        let error = load_fixture(name, &trees_json(), FONT, &window, PORTRAITS)
+            .expect_err("an uncomputable window must not load");
+        assert!(error.to_string().contains(fragment), "{name}: {error}");
+    }
+}
+
+/// `trees_json` with a `system_messages` block spliced in.
+fn with_system_messages(messages: &str, cannot_get_off: &str) -> String {
+    trees_json().replacen(
+        r#"  "trees": ["#,
+        &format!(
+            r#"  "system_messages": {{"messages": [{messages}], "cannot_get_off": {cannot_get_off}}},
+  "trees": ["#
+        ),
+        1,
+    )
+}
+
+const SYSTEM_OK: &str = r#"{"id": 0, "text": "Hi",
+  "segments": [{"code": "0xF4", "ctrl": "portrait", "operands": [1], "id": 1, "position": null},
+               {"text": "Hi"}],
+  "pages": [{"lines": ["Hi"], "end": "end"}]}"#;
+
+/// The system messages are drawn by the same window as tree entries, so they
+/// answer to the same glyph, portrait and page rules; they live in no tree, so
+/// they cannot jump.
+#[test]
+fn system_messages_answer_to_the_entry_rules() {
+    load_fixture(
+        "dialogue_system_ok",
+        &with_system_messages(SYSTEM_OK, SYSTEM_OK),
+        FONT,
+        &window_json(),
+        PORTRAITS,
+    )
+    .expect("valid system messages load");
+
+    let jump = r#"{"id": 0, "text": "Hi",
+      "segments": [{"text": "Hi"}, {"code": "0xFA", "ctrl": "flag_check", "operands": [11, 0],
+                    "flag": 11, "scope": "event_flag", "then_entry": 0}],
+      "pages": [{"lines": ["Hi"], "end": "end"}]}"#;
+    for (name, messages, cannot_get_off, fragment) in [
+        (
+            "dialogue_system_glyph",
+            SYSTEM_OK.replace(r#"{"text": "Hi"}"#, r#"{"text": "Hí"}"#),
+            SYSTEM_OK.to_owned(),
+            "system_messages.messages[0]: segments[1] uses 'í'",
+        ),
+        (
+            "dialogue_system_portrait",
+            SYSTEM_OK.replace(r#""operands": [1], "id": 1"#, r#""operands": [7], "id": 7"#),
+            SYSTEM_OK.to_owned(),
+            "shows portrait 7",
+        ),
+        (
+            "dialogue_system_page",
+            SYSTEM_OK.replace(r#""lines": ["Hi"]"#, r#""lines": ["Hi", "Hi", "Hi"]"#),
+            SYSTEM_OK.to_owned(),
+            "has 3 lines",
+        ),
+        (
+            "dialogue_system_jump",
+            SYSTEM_OK.to_owned(),
+            jump.to_owned(),
+            "system_messages.cannot_get_off: segments[1] then_entry",
+        ),
+    ] {
+        rejects(
+            name,
+            with_system_messages(&messages, &cannot_get_off),
+            fragment,
+        );
+    }
+}
+
+/// `$F4` resolves a portrait by id, so two records with one id would make the
+/// lookup depend on file order.
+#[test]
+fn a_portrait_id_listed_twice_stops_the_load() {
+    let portraits = PORTRAITS.replace(r#""count": 1"#, r#""count": 2"#).replace(
+        r#""duplicate_of": null}"#,
+        r#""duplicate_of": null},
+    {"id": 1, "symbol": "Chaz2", "png": "dialogue/portraits/01_Chaz.png", "duplicate_of": null}"#,
+    );
+    let error = load_fixture(
+        "dialogue_portrait_twice",
+        &trees_json(),
+        FONT,
+        &window_json(),
+        &portraits,
+    )
+    .expect_err("portrait id 1 twice is ambiguous");
+    assert!(error.to_string().contains("portrait id 1"), "{error}");
+}
+
+/// The tree body from `trees_json`, renumbered.
+fn tree_body(number: u32) -> String {
+    let fixture = trees_json();
+    let start = fixture.find(r#"    {
+      "tree": 1,"#).expect("tree start");
+    let end = fixture.rfind("\n  ]\n}").expect("trees end");
+    fixture[start..end].replace(r#""tree": 1,"#, &format!(r#""tree": {number},"#))
+}
+
+/// Tree numbers are bytes and entry ids are words: a pack past either width
+/// would otherwise alias a number the cartridge can address.
+#[test]
+fn more_trees_or_entries_than_the_id_widths_hold_stop_the_load() {
+    let numbers = (1..=255).chain(std::iter::once(255));
+    let trees: Vec<String> = numbers.map(tree_body).collect();
+    let fixture = format!(
+        r#"{}  "trees": [
+{}
+  ]
+}}"#,
+        trees_json()
+            .split(r#"  "trees": ["#)
+            .next()
+            .expect("header")
+            .replace(r#""tree_count": 1"#, r#""tree_count": 256"#)
+            .replace(r#""entry_count": 2,
+  "window""#, r#""entry_count": 512,
+  "window""#),
+        trees.join(",\n")
+    );
+    rejects("dialogue_tree_256", fixture, "256 trees");
+
+    let entries: Vec<String> = (0..=65536_u32)
+        .map(|id| {
+            let id = id.min(65535);
+            format!(r#"{{"id": {id}, "text": "", "segments": [], "pages": []}}"#)
+        })
+        .collect();
+    let empty_entry = r#"{"id": 1, "text": "", "segments": [], "pages": []}"#;
+    let fixture = trees_json()
+        .replace(r#""entry_count": 2,
+  "window""#, r#""entry_count": 65537,
+  "window""#)
+        .replace(r#""entry_count": 2,
+      "entries""#, r#""entry_count": 65537,
+      "entries""#)
+        .replace(empty_entry, &entries[1..].join(",\n"));
+    rejects("dialogue_entries_65537", fixture, "entries[65536]");
+}

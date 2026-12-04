@@ -18,7 +18,7 @@ use crate::error::DataError;
 use crate::ids::MapId;
 use crate::map::{
     COLLISION_CELL_PIXELS, CellPos, ContentsType, DIALOGUE_TREE_COUNT, Dimensions, MapRecord,
-    Treasure, Warp,
+    Treasure, VariantCollision, VehicleBattleLayout, Warp,
 };
 
 pub(super) fn validate_map(record: &MapRecord) -> Result<(), DataError> {
@@ -127,10 +127,131 @@ pub(super) fn validate_map(record: &MapRecord) -> Result<(), DataError> {
         validate_warp_geometry(id, dims, index, warp)?;
     }
 
+    let mut seen_areas = std::collections::BTreeSet::new();
     for (index, area) in record.interaction_areas.iter().enumerate() {
+        if !seen_areas.insert(area.index) {
+            return Err(DataError::validation(
+                id,
+                format!("interaction_areas[{index}].index"),
+                format!("duplicate interaction area index {}", area.index),
+            ));
+        }
         validate_interaction_geometry(id, dims, index, area)?;
     }
 
+    // A layout variant swaps in over the whole map, so its collision and its
+    // chunk grid are the map's size; so is the base chunk grid.
+    for (index, variant) in record.layout_variants.iter().enumerate() {
+        validate_variant_collision(id, dims, index, &variant.collision)?;
+        if let Some(chunks) = &variant.vehicle_battle {
+            validate_chunk_grid(
+                id,
+                dims,
+                &format!("layout_variants[{index}].vehicle_battle"),
+                chunks,
+            )?;
+        }
+    }
+    if let Some(chunks) = &record.vehicle_battle {
+        validate_chunk_grid(id, dims, "vehicle_battle", chunks)?;
+    }
+
+    Ok(())
+}
+
+fn validate_variant_collision(
+    id: MapId,
+    dims: &Dimensions,
+    index: usize,
+    collision: &VariantCollision,
+) -> Result<(), DataError> {
+    let field = format!("layout_variants[{index}].collision");
+    if collision.width_cells != dims.width_cells || collision.height_cells != dims.height_cells {
+        return Err(DataError::validation(
+            id,
+            field,
+            format!(
+                "the variant grid is {}x{} cells but the map declares {}x{}",
+                collision.width_cells, collision.height_cells, dims.width_cells, dims.height_cells
+            ),
+        ));
+    }
+    check_grid_shape(
+        id,
+        &field,
+        &collision.rows,
+        collision.width_cells,
+        collision.height_cells,
+    )?;
+    for (y, row) in collision.rows.iter().enumerate() {
+        if let Some((x, value)) = row.iter().enumerate().find(|(_, value)| **value > 0xF) {
+            return Err(DataError::validation(
+                id,
+                field,
+                format!("rows[{y}][{x}] is {value}; a collision type is a nibble, 0..=15"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_chunk_grid(
+    id: MapId,
+    dims: &Dimensions,
+    field: &str,
+    chunks: &VehicleBattleLayout,
+) -> Result<(), DataError> {
+    if chunks.width_chunks != dims.width_chunks || chunks.height_chunks != dims.height_chunks {
+        return Err(DataError::validation(
+            id,
+            field,
+            format!(
+                "the chunk grid is {}x{} chunks but the map declares {}x{}",
+                chunks.width_chunks, chunks.height_chunks, dims.width_chunks, dims.height_chunks
+            ),
+        ));
+    }
+    check_grid_shape(
+        id,
+        field,
+        &chunks.rows,
+        chunks.width_chunks,
+        chunks.height_chunks,
+    )
+}
+
+/// A row-major grid's rows against the size it declares.
+fn check_grid_shape<T>(
+    id: MapId,
+    field: &str,
+    rows: &[Vec<T>],
+    width: u32,
+    height: u32,
+) -> Result<(), DataError> {
+    if rows.len() != height as usize {
+        return Err(DataError::validation(
+            id,
+            field,
+            format!(
+                "rows hold {} rows, but the grid declares {height}",
+                rows.len()
+            ),
+        ));
+    }
+    if let Some((y, row)) = rows
+        .iter()
+        .enumerate()
+        .find(|(_, row)| row.len() != width as usize)
+    {
+        return Err(DataError::validation(
+            id,
+            field,
+            format!(
+                "rows[{y}] holds {} cells, but the grid declares {width}",
+                row.len()
+            ),
+        ));
+    }
     Ok(())
 }
 

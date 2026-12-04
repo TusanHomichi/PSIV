@@ -9,7 +9,8 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
 use std::borrow::Cow;
 
-use super::{PixelRect, hex_byte};
+use super::PixelRect;
+use crate::hex::deserialize_prefixed_u8;
 
 fn hex_byte_schema(_generator: &mut SchemaGenerator) -> Schema {
     json_schema!({
@@ -167,8 +168,7 @@ impl DialogueTree {
     /// Numeric form of the pack's hexadecimal ROM address.
     #[must_use]
     pub fn rom_address(&self) -> Option<u32> {
-        let text = self.rom_offset.as_deref()?;
-        u32::from_str_radix(text.strip_prefix("0x")?, 16).ok()
+        crate::hex::parse_prefixed_u32(self.rom_offset.as_deref()?)
     }
 
     /// One entry by id. Ids are dense, so this is an index.
@@ -331,7 +331,7 @@ pub enum Ctrl {
     /// `$F2`: `TextActionsOffs` sub-dispatch.
     Action {
         /// Raw code byte, `0xF2`.
-        #[serde(deserialize_with = "hex_byte")]
+        #[serde(deserialize_with = "deserialize_prefixed_u8")]
         #[schemars(schema_with = "hex_byte_schema")]
         code: u8,
         /// The bytes that followed it.
@@ -354,7 +354,7 @@ pub enum Ctrl {
     /// `$F3`: preamble only -- the NPC does not turn to face the player.
     KeepNpcFacing {
         /// Raw code byte, `0xF3`.
-        #[serde(deserialize_with = "hex_byte")]
+        #[serde(deserialize_with = "deserialize_prefixed_u8")]
         #[schemars(schema_with = "hex_byte_schema")]
         code: u8,
         /// Always empty.
@@ -363,7 +363,7 @@ pub enum Ctrl {
     /// `$F4`: show portrait `id`; id 0 hides the portrait window.
     Portrait {
         /// Raw code byte, `0xF4`.
-        #[serde(deserialize_with = "hex_byte")]
+        #[serde(deserialize_with = "deserialize_prefixed_u8")]
         #[schemars(schema_with = "hex_byte_schema")]
         code: u8,
         /// One byte, or two in a talk tree.
@@ -378,7 +378,7 @@ pub enum Ctrl {
     /// `$F5`: yes/no window; each answer is an entry id in this tree.
     YesNo {
         /// Raw code byte, `0xF5`.
-        #[serde(deserialize_with = "hex_byte")]
+        #[serde(deserialize_with = "deserialize_prefixed_u8")]
         #[schemars(schema_with = "hex_byte_schema")]
         code: u8,
         /// Relative entry counts, starting after both operands.
@@ -392,7 +392,7 @@ pub enum Ctrl {
     /// `$F6`: preamble only -- fire event `id` instead of showing anything.
     Event {
         /// Raw code byte, `0xF6`.
-        #[serde(deserialize_with = "hex_byte")]
+        #[serde(deserialize_with = "deserialize_prefixed_u8")]
         #[schemars(schema_with = "hex_byte_schema")]
         code: u8,
         /// The event id as a word.
@@ -403,7 +403,7 @@ pub enum Ctrl {
     /// `$F7`: close the window; the caller resumes after this byte.
     Close {
         /// Raw code byte, `0xF7`.
-        #[serde(deserialize_with = "hex_byte")]
+        #[serde(deserialize_with = "deserialize_prefixed_u8")]
         #[schemars(schema_with = "hex_byte_schema")]
         code: u8,
         /// Always empty.
@@ -412,7 +412,7 @@ pub enum Ctrl {
     /// `$F9`: hold for `frames` frames.
     Delay {
         /// Raw code byte, `0xF9`.
-        #[serde(deserialize_with = "hex_byte")]
+        #[serde(deserialize_with = "deserialize_prefixed_u8")]
         #[schemars(schema_with = "hex_byte_schema")]
         code: u8,
         /// One byte.
@@ -423,7 +423,7 @@ pub enum Ctrl {
     /// `$FA`: if the event flag is set, continue at `then_entry`.
     FlagCheck {
         /// Raw code byte, `0xFA`.
-        #[serde(deserialize_with = "hex_byte")]
+        #[serde(deserialize_with = "deserialize_prefixed_u8")]
         #[schemars(schema_with = "hex_byte_schema")]
         code: u8,
         /// Flag then target entry.
@@ -438,7 +438,7 @@ pub enum Ctrl {
     /// `$FC`: newline. Does not check the two-line limit.
     Newline {
         /// Raw code byte, `0xFC`.
-        #[serde(deserialize_with = "hex_byte")]
+        #[serde(deserialize_with = "deserialize_prefixed_u8")]
         #[schemars(schema_with = "hex_byte_schema")]
         code: u8,
         /// Always empty.
@@ -447,7 +447,7 @@ pub enum Ctrl {
     /// `$FD`: show the arrow, wait for input, clear, restart at line 0.
     Wait {
         /// Raw code byte, `0xFD`.
-        #[serde(deserialize_with = "hex_byte")]
+        #[serde(deserialize_with = "deserialize_prefixed_u8")]
         #[schemars(schema_with = "hex_byte_schema")]
         code: u8,
         /// Always empty.

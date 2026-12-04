@@ -95,12 +95,26 @@ pub fn index_png(data: &[u8]) -> Result<Vec<u8>, String> {
             .and_then(|bytes| bytes.try_into().ok())
             .ok_or_else(truncated)?;
         let size = u32::from_be_bytes(head) as usize;
-        let whole = data.get(at..at + size + 12).ok_or_else(truncated)?;
+        // Length, type, data and CRC; a length near `usize::MAX` must read as
+        // a truncated file, not wrap round to a short slice.
+        let end = at
+            .checked_add(size)
+            .and_then(|end| end.checked_add(12))
+            .ok_or_else(truncated)?;
+        let whole = data.get(at..end).ok_or_else(truncated)?;
         let kind = &whole[4..8];
         if kind == b"IHDR" && whole.get(17) != Some(&COLOR_TYPE_INDEXED) {
             return Err("palette-index input must be an indexed PNG".into());
         }
         if kind == b"PLTE" {
+            // One to 256 three-byte entries (PNG spec, 11.2.3): anything else
+            // has no index for some byte, or an index past a byte.
+            if size == 0 || size > 768 || !size.is_multiple_of(3) {
+                return Err(format!(
+                    "palette-index input's PLTE is {size} bytes; it must hold 1 to 256 \
+                     three-byte entries"
+                ));
+            }
             let palette: Vec<u8> = (0..size / 3).flat_map(|i| [i as u8, 0, 0]).collect();
             out.extend_from_slice(&(palette.len() as u32).to_be_bytes());
             out.extend_from_slice(b"PLTE");
@@ -110,7 +124,7 @@ pub fn index_png(data: &[u8]) -> Result<Vec<u8>, String> {
         } else {
             out.extend_from_slice(whole);
         }
-        at += size + 12;
+        at = end;
     }
     if !found {
         return Err("palette-index input has no palette".into());
@@ -195,6 +209,11 @@ mod tests {
     /// A two-pixel indexed PNG with palette `(9,9,9) (200,10,10)`, index 0
     /// transparent, stored uncompressed (zlib stored block).
     fn tiny_indexed() -> Vec<u8> {
+        indexed_with_palette(&[9, 9, 9, 200, 10, 10])
+    }
+
+    /// [`tiny_indexed`] with `plte` as its `PLTE` payload.
+    fn indexed_with_palette(plte: &[u8]) -> Vec<u8> {
         fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], payload: &[u8]) {
             out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
             out.extend_from_slice(kind);
@@ -203,7 +222,7 @@ mod tests {
         }
         let mut out = SIGNATURE.to_vec();
         chunk(&mut out, b"IHDR", &[0, 0, 0, 2, 0, 0, 0, 1, 8, 3, 0, 0, 0]);
-        chunk(&mut out, b"PLTE", &[9, 9, 9, 200, 10, 10]);
+        chunk(&mut out, b"PLTE", plte);
         chunk(&mut out, b"tRNS", &[0]);
         // filter 0, pixels 0 and 1; adler32 of [0, 0, 1] is 0x00040002.
         chunk(
@@ -257,6 +276,21 @@ mod tests {
         let mut rgba = original;
         rgba[25] = 6;
         assert!(is_baked_png(&rgba));
+    }
+
+    #[test]
+    fn index_png_refuses_a_palette_that_is_not_whole_entries() {
+        // Empty, a partial entry, and 257 entries (past what an index byte holds).
+        for plte in [&[][..], &[9, 9, 9, 200][..], &[0u8; 771][..]] {
+            let err = index_png(&indexed_with_palette(plte)).unwrap_err();
+            assert!(err.contains("PLTE"), "{} bytes: {err}", plte.len());
+        }
+        assert!(index_png(&indexed_with_palette(&[0u8; 768])).is_ok());
+        // A declared length past the end of the data is truncation.
+        let mut huge = tiny_indexed();
+        let plte = huge.windows(4).position(|w| w == b"PLTE").unwrap();
+        huge[plte - 4..plte].copy_from_slice(&u32::MAX.to_be_bytes());
+        assert!(index_png(&huge).unwrap_err().contains("truncated"));
     }
 
     #[test]

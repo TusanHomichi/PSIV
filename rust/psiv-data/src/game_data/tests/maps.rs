@@ -253,3 +253,101 @@ fn a_transition_table_the_rom_does_not_have_fails_the_parse() {
     let err = map.try_parse().unwrap_err().to_string();
     assert!(err.contains("tables 1 and 2"), "{err}");
 }
+
+/// The default map with `extra` merged into its record, assembled with the
+/// academy.
+fn assemble_with_fields(extra: serde_json::Value) -> Result<crate::GameData, crate::DataError> {
+    let map = MapJson::default();
+    let mut record: serde_json::Value = serde_json::from_str(&map.text()).unwrap();
+    for (key, value) in extra.as_object().unwrap() {
+        record[key] = value.clone();
+    }
+    let academy = MapJson::academy();
+    let manifest = super::fixtures::manifest_of(&[&map, &academy]);
+    crate::GameData::from_parts(
+        manifest,
+        vec![serde_json::from_value(record).unwrap(), academy.parse()],
+    )
+}
+
+fn interaction_area(index: u32) -> serde_json::Value {
+    serde_json::json!({
+        "index": index, "record_offset": "0x11C700",
+        "range": {"id": 3, "name": "XYExact"},
+        "source": {"x_byte": 2, "y_byte": 2, "x_cell": 1, "y_cell": 1},
+        "rect": {"x": 1, "y": 1, "width": 1, "height": 1},
+        "flag_type": {"id": 0}, "flag": 0, "interaction_type": 0, "parameter": 0
+    })
+}
+
+#[test]
+fn an_interaction_area_index_listed_twice_is_refused() {
+    assemble_with_fields(serde_json::json!({
+        "interaction_areas": [interaction_area(0), interaction_area(1)]
+    }))
+    .expect("distinct indexes load");
+    expect_validation(
+        assemble_with_fields(serde_json::json!({
+            "interaction_areas": [interaction_area(0), interaction_area(0)]
+        })),
+        "interaction_areas[1].index",
+        "duplicate interaction area index 0",
+    );
+}
+
+fn layout_variant(collision: serde_json::Value, vehicle: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({"layout_variants": [{
+        "png": "maps/010_Piata_variant.png",
+        "collision": collision,
+        "vehicle_battle": vehicle
+    }]})
+}
+
+fn rows(width: usize, height: usize, value: u16) -> serde_json::Value {
+    serde_json::json!(vec![vec![value; width]; height])
+}
+
+#[test]
+fn layout_variants_and_chunk_grids_must_fit_the_map() {
+    let collision = |w: u32, h: u32, grid: serde_json::Value| {
+        serde_json::json!({"plane": "bg", "width_cells": w, "height_cells": h, "rows": grid})
+    };
+    let chunks = |w: u32, h: u32, grid: serde_json::Value| {
+        serde_json::json!({"plane": "bg", "width_chunks": w, "height_chunks": h, "rows": grid})
+    };
+    assemble_with_fields(layout_variant(
+        collision(4, 4, rows(4, 4, 1)),
+        chunks(2, 2, rows(2, 2, 300)),
+    ))
+    .expect("a variant the map's size loads");
+
+    for (variant, field, needle) in [
+        (
+            layout_variant(collision(3, 4, rows(3, 4, 0)), serde_json::Value::Null),
+            "layout_variants[0].collision",
+            "4x4",
+        ),
+        (
+            layout_variant(collision(4, 4, rows(4, 3, 0)), serde_json::Value::Null),
+            "layout_variants[0].collision",
+            "rows",
+        ),
+        (
+            layout_variant(collision(4, 4, rows(4, 4, 16)), serde_json::Value::Null),
+            "layout_variants[0].collision",
+            "16",
+        ),
+        (
+            layout_variant(collision(4, 4, rows(4, 4, 0)), chunks(1, 2, rows(1, 2, 0))),
+            "layout_variants[0].vehicle_battle",
+            "2x2",
+        ),
+        (
+            serde_json::json!({"vehicle_battle": chunks(2, 2, rows(2, 1, 0))}),
+            "vehicle_battle",
+            "rows",
+        ),
+    ] {
+        expect_validation(assemble_with_fields(variant), field, needle);
+    }
+}

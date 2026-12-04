@@ -49,6 +49,7 @@ mod field_objects;
 mod fifth;
 mod game_data;
 mod guild;
+mod hex;
 mod ids;
 mod manifest;
 mod map;

@@ -4,8 +4,9 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::error::DataError;
 
@@ -49,11 +50,53 @@ pub struct TitlePaletteCycle {
     pub press_start: PressStartCycle,
 }
 
-#[derive(Deserialize)]
-struct TitlePaletteCycleFile {
-    frames: BTreeMap<String, serde_json::Value>,
+/// `title/palette_cycle.json` as a mod patches it: the replay keyframes and
+/// the Press Start cycle. The packer's provenance fields beside them are
+/// carried through untouched.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+pub struct TitlePaletteCycleFile {
+    /// Replay keyframes by title frame number: `title/replay/frame_<n>/`
+    /// holds the surfaces re-encoded for frame `n`.
+    #[serde(deserialize_with = "frame_numbers")]
+    #[schemars(schema_with = "frame_numbers_schema")]
+    pub frames: BTreeMap<u32, serde_json::Value>,
+    /// The Press Start prompt cycle; a pack without one must be rebuilt.
     #[serde(default)]
-    press_start: Option<PressStartCycle>,
+    pub press_start: Option<PressStartCycle>,
+}
+
+/// Reads `frames`, whose keys must each be a frame number written the one
+/// way `psiv-pack` writes it: decimal, no sign, no leading zero. A key in any
+/// other form would name a replay directory no frame ever reaches.
+fn frame_numbers<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<u32, serde_json::Value>, D::Error> {
+    BTreeMap::<String, serde_json::Value>::deserialize(deserializer)?
+        .into_iter()
+        .map(|(key, value)| {
+            let frame = key
+                .parse::<u32>()
+                .ok()
+                .filter(|frame| frame.to_string() == key)
+                .ok_or_else(|| {
+                    D::Error::custom(format!(
+                        "frames key {key:?} is not a frame number (decimal, no sign or \
+                         leading zero, at most {})",
+                        u32::MAX
+                    ))
+                })?;
+            Ok((frame, value))
+        })
+        .collect()
+}
+
+fn frame_numbers_schema(_generator: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "type": "object",
+        "description": "Replay keyframes by title frame number (decimal, no sign or leading zero).",
+        "propertyNames": { "pattern": "^(0|[1-9][0-9]*)$" },
+        "additionalProperties": true
+    })
 }
 
 impl TitlePaletteCycle {
@@ -107,12 +150,7 @@ impl TitlePaletteCycle {
                 ),
             });
         }
-        let mut replay_frames: Vec<u32> = file
-            .frames
-            .keys()
-            .filter_map(|frame| frame.parse().ok())
-            .collect();
-        replay_frames.sort_unstable();
+        let replay_frames = file.frames.into_keys().collect();
         Ok(Some(TitlePaletteCycle {
             replay_frames,
             press_start,

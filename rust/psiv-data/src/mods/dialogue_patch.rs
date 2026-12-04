@@ -110,31 +110,24 @@ pub(crate) fn synthesize_new_dialogue_entry(entry_obj: &Map<String, Value>) -> V
     Value::Object(entry_obj.clone())
 }
 
-/// Applies `"replace"` and/or `"lines"` dialogue shorthands onto a dialogue entry
+/// Applies a `"replace"` or `"lines"` dialogue shorthand onto a dialogue entry
 /// object, keeping `segments`, `pages`, and `text` consistent.
 pub(crate) fn apply_dialogue_shorthand(
     entry: &mut Map<String, Value>,
     patch: &Map<String, Value>,
 ) -> Result<(), String> {
+    // Both shorthands rewrite the same text, so one edit picks one of them;
+    // and every pair or page is checked before any text changes.
+    if patch.contains_key("replace") && patch.contains_key("lines") {
+        return Err(
+            "dialogue `replace` and `lines` cannot both edit one entry: `lines` rewrites \
+             the text `replace` would change"
+                .to_owned(),
+        );
+    }
     if let Some(replaces) = patch.get("replace") {
-        let pairs = replaces.as_array().ok_or_else(|| {
-            "dialogue `replace` must be an array of [old, new] string pairs".to_owned()
-        })?;
-        for (i, pair) in pairs.iter().enumerate() {
-            let arr = pair.as_array().ok_or_else(|| {
-                format!("dialogue `replace[{i}]` must be a 2-element [old, new] array")
-            })?;
-            if arr.len() != 2 {
-                return Err(format!(
-                    "dialogue `replace[{i}]` must have exactly 2 elements"
-                ));
-            }
-            let old = arr[0]
-                .as_str()
-                .ok_or_else(|| format!("dialogue `replace[{i}][0]` must be a string"))?;
-            let new = arr[1]
-                .as_str()
-                .ok_or_else(|| format!("dialogue `replace[{i}][1]` must be a string"))?;
+        let pairs = parse_replace_pairs(replaces)?;
+        for (i, (old, new)) in pairs.into_iter().enumerate() {
             let mut matched = false;
             if let Some(segments) = entry.get_mut("segments").and_then(Value::as_array_mut) {
                 for seg in segments {
@@ -226,6 +219,40 @@ pub(crate) fn apply_dialogue_shorthand(
     Ok(())
 }
 
+/// The `[old, new]` pairs of a `replace` shorthand, each checked: an empty
+/// `old` matches between every character and would splice `new` throughout.
+fn parse_replace_pairs(value: &Value) -> Result<Vec<(&str, &str)>, String> {
+    let pairs = value.as_array().ok_or_else(|| {
+        "dialogue `replace` must be an array of [old, new] string pairs".to_owned()
+    })?;
+    pairs
+        .iter()
+        .enumerate()
+        .map(|(i, pair)| {
+            let arr = pair.as_array().ok_or_else(|| {
+                format!("dialogue `replace[{i}]` must be a 2-element [old, new] array")
+            })?;
+            if arr.len() != 2 {
+                return Err(format!(
+                    "dialogue `replace[{i}]` must have exactly 2 elements"
+                ));
+            }
+            let old = arr[0]
+                .as_str()
+                .ok_or_else(|| format!("dialogue `replace[{i}][0]` must be a string"))?;
+            let new = arr[1]
+                .as_str()
+                .ok_or_else(|| format!("dialogue `replace[{i}][1]` must be a string"))?;
+            if old.is_empty() {
+                return Err(format!(
+                    "dialogue `replace[{i}][0]` is empty; name the text to replace"
+                ));
+            }
+            Ok((old, new))
+        })
+        .collect()
+}
+
 fn parse_dialogue_lines(value: &Value) -> Result<Vec<Vec<String>>, String> {
     let arr = value
         .as_array()
@@ -245,6 +272,11 @@ fn parse_dialogue_lines(value: &Value) -> Result<Vec<Vec<String>>, String> {
         let sub = page
             .as_array()
             .ok_or_else(|| format!("dialogue `lines[{i}]` must be an array of strings"))?;
+        if sub.is_empty() {
+            return Err(format!(
+                "dialogue `lines[{i}]` is an empty page; a page holds at least one line"
+            ));
+        }
         let mut lines = Vec::with_capacity(sub.len());
         for (j, line) in sub.iter().enumerate() {
             let s = line

@@ -17,9 +17,11 @@ use super::{
     map_art, normalize_rel,
     patch::{self, AddedRecordOwners, TouchedRecords},
     reject_duplicate_mod_ids,
+    tables::MAPS_JSON,
 };
 use crate::error::DataError;
 use crate::{BattleFiles, ContentsType, GameData, MapId};
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
@@ -131,7 +133,9 @@ impl PackOverlay {
             added_record_owners: AddedRecordOwners::new(),
             touched_records: TouchedRecords::new(),
         };
-        let mut patched_set: BTreeMap<String, ()> = BTreeMap::new();
+        // One parsed tree per patched file, carried across mods so each later
+        // patch applies to the tree the earlier ones left, then rendered once.
+        let mut patched: BTreeMap<String, serde_json::Value> = BTreeMap::new();
 
         for (mod_idx, m) in mods.iter().enumerate() {
             let mod_id = &m.manifest.id;
@@ -140,77 +144,86 @@ impl PackOverlay {
                 let files = collect_relative_files(&patches_root, mod_id, MOD_PATCHES_DIR)?;
                 for rel in files {
                     let rel_str = normalize_rel(&rel, mod_id, MOD_PATCHES_DIR)?;
+                    let patch_label = format!("{MOD_PATCHES_DIR}/{rel_str}");
                     if rel_str == "manifest.json" {
                         return Err(ModError::new(
                             mod_id,
-                            format!("{MOD_PATCHES_DIR}/{rel_str}"),
+                            patch_label,
                             "pack manifest.json cannot be patched by a mod",
                         ));
                     }
                     if !rel_str.ends_with(".json") {
                         return Err(ModError::new(
                             mod_id,
-                            format!("{MOD_PATCHES_DIR}/{rel_str}"),
+                            patch_label,
                             "patch files must have a .json extension",
                         ));
                     }
-                    if !overlay.is_file(&rel_str) {
+                    if let Some(&layer) = overlay.asset_layers.get(&rel_str) {
                         return Err(ModError::new(
                             mod_id,
-                            format!("{MOD_PATCHES_DIR}/{rel_str}"),
-                            format!("base pack has no `{rel_str}` to patch"),
+                            patch_label,
+                            format!(
+                                "`{rel_str}` is an asset mod `{}` supplies, not a base pack \
+                                 table; patches apply only over the base pack",
+                                mods[layer].manifest.id
+                            ),
                         ));
                     }
-                    let base_text = overlay.read_text(&rel_str).map_err(|error| {
-                        ModError::new(
-                            mod_id,
-                            &rel_str,
-                            format!("could not read base file: {error}"),
-                        )
-                    })?;
-                    let mut base_json: serde_json::Value = serde_json::from_str(&base_text)
-                        .map_err(|error| {
-                            ModError::new(mod_id, &rel_str, format!("base JSON invalid: {error}"))
+                    let tree = match patched.entry(rel_str.clone()) {
+                        Entry::Occupied(entry) => entry.into_mut(),
+                        Entry::Vacant(entry) => {
+                            let base_path = base_pack.join(&rel_str);
+                            if !base_path.is_file() {
+                                return Err(ModError::new(
+                                    mod_id,
+                                    patch_label,
+                                    format!("base pack has no `{rel_str}` to patch"),
+                                ));
+                            }
+                            let base_text = fs::read_to_string(&base_path).map_err(|error| {
+                                ModError::new(
+                                    mod_id,
+                                    &rel_str,
+                                    format!("could not read base file: {error}"),
+                                )
+                            })?;
+                            let base_json = serde_json::from_str(&base_text).map_err(|error| {
+                                ModError::new(
+                                    mod_id,
+                                    &rel_str,
+                                    format!("base JSON invalid: {error}"),
+                                )
+                            })?;
+                            entry.insert(base_json)
+                        }
+                    };
+                    let patch_text =
+                        fs::read_to_string(patches_root.join(&rel)).map_err(|error| {
+                            ModError::new(
+                                mod_id,
+                                &patch_label,
+                                format!("could not read patch: {error}"),
+                            )
                         })?;
-                    let patch_path = patches_root.join(&rel);
-                    let patch_text = fs::read_to_string(&patch_path).map_err(|error| {
-                        ModError::new(
-                            mod_id,
-                            format!("{MOD_PATCHES_DIR}/{rel_str}"),
-                            format!("could not read patch: {error}"),
-                        )
-                    })?;
                     let patch_json: serde_json::Value =
                         serde_json::from_str(&patch_text).map_err(|error| {
                             ModError::new(
                                 mod_id,
-                                format!("{MOD_PATCHES_DIR}/{rel_str}"),
+                                &patch_label,
                                 format!("invalid patch JSON: {error}"),
                             )
                         })?;
                     patch::apply_json_patch_tracked(
-                        &mut base_json,
+                        tree,
                         &patch_json,
                         &rel_str,
                         mod_id,
                         &mut overlay.added_record_owners,
                         &mut overlay.touched_records,
                     )
-                    .map_err(|detail| {
-                        ModError::new(mod_id, format!("{MOD_PATCHES_DIR}/{rel_str}"), detail)
-                    })?;
-                    let rendered = serde_json::to_string(&base_json).map_err(|error| {
-                        ModError::new(
-                            mod_id,
-                            &rel_str,
-                            format!("could not serialize JSON: {error}"),
-                        )
-                    })?;
-                    overlay
-                        .overrides
-                        .insert(rel_str.clone(), FileOverride::Memory(rendered));
-                    overlay.provenance.insert(rel_str.clone(), mod_id.clone());
-                    patched_set.insert(rel_str, ());
+                    .map_err(|detail| ModError::new(mod_id, &patch_label, detail))?;
+                    overlay.provenance.insert(rel_str, mod_id.clone());
                 }
             }
 
@@ -226,6 +239,13 @@ impl PackOverlay {
                             "manifest.json cannot be replaced as a raw asset; patch individual tables instead",
                         ));
                     }
+                    if let Some(detail) = json_asset_conflict(base_pack, &rel_str) {
+                        return Err(ModError::new(
+                            mod_id,
+                            format!("{MOD_ASSETS_DIR}/{rel_str}"),
+                            detail,
+                        ));
+                    }
                     let src = assets_root.join(&rel);
                     overlay
                         .overrides
@@ -236,7 +256,16 @@ impl PackOverlay {
             }
         }
 
-        overlay.patched_files = patched_set.into_keys().collect();
+        for (rel_str, tree) in patched {
+            let rendered = serde_json::to_string(&tree).map_err(|error| {
+                let owner = overlay.provenance.get(&rel_str).map_or("overlay", String::as_str);
+                ModError::new(owner, &rel_str, format!("could not serialize JSON: {error}"))
+            })?;
+            overlay
+                .overrides
+                .insert(rel_str.clone(), FileOverride::Memory(rendered));
+            overlay.patched_files.push(rel_str);
+        }
         overlay.replaced_assets = overlay.asset_layers.keys().cloned().collect();
         map_art::reconcile_replaced_map_update_images(&mut overlay)?;
         Ok(overlay)
@@ -282,13 +311,25 @@ impl PackOverlay {
         })
     }
 
-    /// Validates cross-pack references spanning `maps/*.json`,
-    /// `battle/equipment.json`, and `dialogue/trees.json`.
+    /// Validates the references between tables that no single loader sees:
+    /// treasure chests and shop stock naming `battle/equipment.json` items,
+    /// and mod-added or mod-edited NPCs naming `dialogue/trees.json` entries.
+    ///
+    /// Each of those references starts in a map, the equipment table or the
+    /// shop table, so when no mod patched one of them the base pack's own
+    /// references are all there is, and there is nothing new to check.
     fn validate_cross_pack_refs(
         &self,
         game_data: &GameData,
         battle_files: Option<&BattleFiles>,
     ) -> Result<(), DataError> {
+        let feeds_a_reference = |rel: &str| {
+            MAPS_JSON.matches(rel) || rel == "battle/equipment.json" || rel == "shops.json"
+        };
+        if !self.patched_files.iter().any(|rel| feeds_a_reference(rel)) {
+            return Ok(());
+        }
+
         if let Some(battle) = battle_files {
             let valid_items: BTreeSet<u16> = battle
                 .equipment
@@ -313,45 +354,75 @@ impl PackOverlay {
                     }
                 }
             }
+            // A shop selling an item with no record would show a blank row and
+            // hand the player an item the battle tables cannot describe.
+            if let Some(shops) = game_data.shops() {
+                for inventory in &shops.inventories {
+                    for (pos, item) in inventory.items.iter().enumerate() {
+                        if !valid_items.contains(&u16::from(item.item_id)) {
+                            return Err(DataError::invalid_table(
+                                self.logical_path("shops.json"),
+                                format!(
+                                    "inventory {} items[{pos}] sells item_id {}, which \
+                                     battle/equipment.json does not define",
+                                    inventory.index, item.item_id
+                                ),
+                            ));
+                        }
+                    }
+                }
+            }
         }
 
         // Strict check for any mod-added or mod-edited NPC dialogue reference
-        // (even on retail MileHouse maps).
-        if let Some(dialogue) = game_data.dialogue() {
-            for (map_id, record) in game_data.maps() {
-                let Some(rel_file) = game_data
-                    .manifest()
-                    .entry(map_id)
-                    .map(|entry| entry.json.as_str())
-                else {
-                    continue;
-                };
-                for (pos, npc) in record.npcs.iter().enumerate() {
-                    let key = (
-                        rel_file.to_owned(),
-                        "npcs".to_owned(),
-                        npc.index.to_string(),
-                    );
-                    if !self.touched_records.contains(&key) {
-                        continue;
-                    }
-                    if dialogue
-                        .entry(record.dialogue_tree, npc.dialogue_id)
-                        .is_none()
-                    {
-                        let count = dialogue
-                            .tree(record.dialogue_tree)
-                            .map_or(0, |t| t.entries.len());
-                        return Err(DataError::validation(
-                            map_id,
-                            format!("npcs[{pos}].dialogue_id"),
-                            format!(
-                                "npc index {} references dialogue_id {} in tree {}, which has {count} entries",
-                                npc.index, npc.dialogue_id, record.dialogue_tree
-                            ),
-                        ));
-                    }
-                }
+        // (even on retail MileHouse maps). Only the NPCs a patch touched can
+        // carry a new reference, so only those are looked up.
+        let touched_npcs: Vec<(&str, &str)> = self
+            .touched_records
+            .iter()
+            .filter(|(_, table, _)| table == "npcs")
+            .map(|(file, _, key)| (file.as_str(), key.as_str()))
+            .collect();
+        if touched_npcs.is_empty() {
+            return Ok(());
+        }
+        let Some(dialogue) = game_data.dialogue() else {
+            return Ok(());
+        };
+        let map_by_file: BTreeMap<&str, MapId> = game_data
+            .manifest()
+            .maps
+            .iter()
+            .map(|entry| (entry.json.as_str(), entry.id))
+            .collect();
+        for (file, key) in touched_npcs {
+            let Some(record) = map_by_file.get(file).and_then(|&id| game_data.map(id)) else {
+                continue;
+            };
+            // A touched NPC a later patch removed has no reference left.
+            let Some((pos, npc)) = record
+                .npcs
+                .iter()
+                .enumerate()
+                .find(|(_, npc)| npc.index.to_string() == key)
+            else {
+                continue;
+            };
+            if dialogue
+                .entry(record.dialogue_tree, npc.dialogue_id)
+                .is_none()
+            {
+                let count = dialogue
+                    .tree(record.dialogue_tree)
+                    .map_or(0, |t| t.entries.len());
+                return Err(DataError::validation(
+                    record.id,
+                    format!("npcs[{pos}].dialogue_id"),
+                    format!(
+                        "npc index {} references dialogue_id {} in tree {}, which has {count} entries",
+                        npc.index, npc.dialogue_id, record.dialogue_tree
+                    ),
+                ));
             }
         }
         Ok(())
@@ -397,7 +468,8 @@ impl PackOverlay {
 
     /// Whether a live-palette `map_update_images` redirect `image_rel -> index_rel`
     /// is stale because a mod replaced `image_rel` at a strictly newer layer than
-    /// `index_rel` (or without replacing `index_rel` at all).
+    /// `index_rel` (or without replacing `index_rel` at all). Either path may be
+    /// spelled in any form [`Self::resolve_asset`] accepts.
     #[must_use]
     pub fn map_redirect_is_stale(&self, image_rel: &str, index_rel: &str) -> bool {
         map_art::redirect_is_stale(&self.asset_layers, image_rel, index_rel)
@@ -572,10 +644,34 @@ impl PackOverlay {
 fn parse_map_id_from_who(who: &str) -> Option<MapId> {
     let rest = who.strip_prefix("map ")?;
     let token = rest.split_whitespace().next()?;
-    let hex = token
-        .strip_prefix("0x")
-        .or_else(|| token.strip_prefix("0X"))?;
-    u16::from_str_radix(hex, 16).ok().map(MapId)
+    crate::hex::parse_prefixed_u16(token).map(MapId)
+}
+
+/// Why a mod may not supply `rel` through `assets/`, when it is JSON the pack
+/// reads as a table.
+///
+/// Tables change through `patches/`, where every edit is checked against the
+/// base record's schema. A whole replacement file under `assets/` would skip
+/// that check and, for a file another mod patches, silently win over the
+/// patched copy. A table path the base pack lacks has no record to check an
+/// asset against. Other new JSON, which `diff_packs` exports as an asset, is
+/// allowed.
+fn json_asset_conflict(base_pack: &Path, rel: &str) -> Option<String> {
+    if !rel.ends_with(".json") {
+        return None;
+    }
+    if base_pack.join(rel).is_file() {
+        return Some(format!(
+            "the base pack's `{rel}` changes through `{MOD_PATCHES_DIR}/{rel}`, which checks \
+             the edit; a replacement under `{MOD_ASSETS_DIR}/` would skip that check"
+        ));
+    }
+    super::schema_check::is_patchable_table(rel).then(|| {
+        format!(
+            "`{rel}` is a pack table path, and the base pack has no such table to check \
+             an asset against"
+        )
+    })
 }
 
 /// Normalizes a pack-relative path to forward-slash form, rejecting empty,
@@ -602,19 +698,11 @@ pub(crate) fn normalize_pack_rel_path(rel_path: &str) -> Option<String> {
 }
 
 fn extract_error_file(error: &DataError, base_pack: &Path) -> Option<String> {
-    let strip = |path: &Path| -> String {
+    let path = error.path()?;
+    Some(
         path.strip_prefix(base_pack)
             .unwrap_or(path)
             .to_string_lossy()
-            .replace('\\', "/")
-    };
-    match error {
-        DataError::Io { path, .. }
-        | DataError::Json { path, .. }
-        | DataError::ManifestMismatch { path, .. }
-        | DataError::Dialogue { path, .. }
-        | DataError::Presentation { path, .. }
-        | DataError::Sound { path, .. } => Some(strip(path)),
-        _ => None,
-    }
+            .replace('\\', "/"),
+    )
 }

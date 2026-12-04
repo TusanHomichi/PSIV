@@ -114,6 +114,17 @@ impl DataError {
         }
     }
 
+    /// A file that parsed but whose records break a rule its schema cannot
+    /// state, such as an id listed twice or a key that is not a number.
+    /// Reported as [`DataError::Json`], the variant a schema mismatch in the
+    /// same file would produce, so callers see one kind of failure per file.
+    pub(crate) fn invalid_table(path: impl Into<PathBuf>, message: impl fmt::Display) -> Self {
+        DataError::Json {
+            path: path.into(),
+            source: <serde_json::Error as serde::de::Error>::custom(message),
+        }
+    }
+
     pub(crate) fn validation(
         map: MapId,
         field: impl Into<String>,
@@ -143,6 +154,7 @@ impl DataError {
             DataError::Io { path, .. }
             | DataError::Json { path, .. }
             | DataError::ManifestMismatch { path, .. }
+            | DataError::Dialogue { path, .. }
             | DataError::Sound { path, .. }
             | DataError::Presentation { path, .. } => Some(path),
             _ => None,
@@ -229,5 +241,26 @@ mod tests {
         );
         assert!(err.to_string().contains("010_Piata.json"));
         assert!(err.path().is_some());
+    }
+
+    #[test]
+    fn every_file_scoped_error_reports_its_path() {
+        let path = Path::new("runtime-pack/dialogue/trees.json");
+        for err in [
+            DataError::Dialogue {
+                path: path.to_path_buf(),
+                message: "tree 1 entry 0: bad".into(),
+            },
+            DataError::Presentation {
+                path: path.to_path_buf(),
+                message: "bad".into(),
+            },
+            DataError::Sound {
+                path: path.to_path_buf(),
+                message: "bad".into(),
+            },
+        ] {
+            assert_eq!(err.path(), Some(path), "{err}");
+        }
     }
 }
