@@ -65,7 +65,8 @@ pub(super) fn fm_written_frequency(state: &TrackState, modulation_offset: i16) -
 
 /// `GetPSGFreq` (`ps4.sound_driver.asm:1346-1354`): the note above `$81`
 /// plus transpose, a byte add masked to seven bits, indexes `PSGFreqs`. Past
-/// the table retail reads the code after it; the port takes period 0, a rest.
+/// the table retail reads the code after it as periods; the port sends
+/// period 0, which the table's last entry also is.
 pub(super) fn psg_frequency(note: u8, transpose: i8) -> u16 {
     let index = note.wrapping_sub(0x81).wrapping_add(transpose as u8) & 0x7f;
     PSG_FREQS.get(usize::from(index)).copied().unwrap_or(0)

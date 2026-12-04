@@ -16,8 +16,9 @@
 //!
 //! The 68k-side DAC state the driver keeps in sound RAM, the saved sound
 //! `$2B(a6)` and the note mode `$2C(a6)`, lives here too, because only the
-//! DAC uses it. The pitch-to-rate model keeps the 29-entry `zPitchJumpTbl`'s
-//! relative timing.
+//! DAC uses it. Sample rates come from the Z80 loops' instruction timings;
+//! the bus waits of reading samples through the 68k bank window are not
+//! counted.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -25,10 +26,21 @@ use std::sync::Arc;
 use crate::{Chip, RegisterLog, RegisterWrite, Ym2612};
 
 const DAC_Z80_CLOCK_HZ: f64 = 3_579_545.0;
-const PITCH_DELAYS: [u8; 29] = [
-    24, 23, 22, 21, 20, 18, 18, 18, 17, 16, 15, 14, 13, 12, 11, 11, 10, 9, 9, 8, 8, 8, 6, 7, 6, 5,
-    6, 5, 2,
+/// `zPitchJumpTbl`'s targets: runs of NOPs that fall through into each other
+/// and into `zDoDACSample` at [`DELAY_END`], so pitch `$81 + i` waits
+/// `DELAY_END - PITCH_TARGETS[i]` NOPs.
+const PITCH_TARGETS: [u16; 29] = [
+    0x1aa, 0x1c2, 0x1d9, 0x1ef, 0x204, 0x218, 0x22a, 0x23c, 0x24e, 0x25f, 0x26f, 0x27e, 0x28c,
+    0x299, 0x2a5, 0x2b0, 0x2bb, 0x2c5, 0x2ce, 0x2d7, 0x2df, 0x2e7, 0x2ef, 0x2f5, 0x2fc, 0x302,
+    0x307, 0x30d, 0x312,
 ];
+const DELAY_END: u16 = 0x314;
+/// T-states of one raw-loop sample besides its NOPs: `zDoDACSample` (104),
+/// `zloc_32C` and its padding (32 + 81), and `zDoSampleDelay` (122).
+const RAW_SAMPLE_T_STATES: u32 = 339;
+/// T-states of one `zDAC_VolCtrl` sample (`zloc_395..zloc_3FB` and its
+/// padding) besides the four volume-bit tests and the `$10` check.
+const VOLUME_SAMPLE_T_STATES: u32 = 355;
 /// The lowest pitch `zDoSampleDelay` accepts: it subtracts `$81` and cancels
 /// on a borrow (`ps4.dac_driver.asm` `zDoSampleDelay`, `jp m, zloc_450`).
 const FIRST_PITCH: u8 = 0x81;
@@ -66,26 +78,31 @@ pub(crate) struct DacPlayer {
     /// `$2C(a6)`: `$01` makes DAC-track notes choose the sound; anything else
     /// makes them set the pitch (`cfFD_DACMode`, `DoDACNote`).
     mode: u8,
-    /// Phase advance per output frame at `pitch`.
+    /// Phase advance per output frame of the raw loop at `pitch`.
     phase_step: f64,
+    /// Phase advance per output frame of the volume-controlled loop, whose
+    /// length depends on `volume` and not on the pitch.
+    volume_step: f64,
 }
 
 impl DacPlayer {
     pub(crate) fn new() -> Self {
         let pitch = FIRST_PITCH;
+        let volume = 0x10;
         Self {
             samples: BTreeMap::new(),
             active: None,
             request: 0,
             volume_control: 0,
             pitch,
-            volume: 0x10,
+            volume,
             pan: 0xc0,
             loop_enabled: false,
             reverse: false,
             saved_sound: 0,
             mode: 0,
-            phase_step: phase_step(pitch),
+            phase_step: rate_step(raw_sample_t_states(pitch)),
+            volume_step: rate_step(volume_sample_t_states(volume)),
         }
     }
 
@@ -125,6 +142,7 @@ impl DacPlayer {
 
     pub(crate) fn set_volume(&mut self, value: u8) {
         self.volume = value;
+        self.volume_step = rate_step(volume_sample_t_states(value));
     }
 
     pub(crate) fn set_mode(&mut self, value: u8) {
@@ -164,7 +182,7 @@ impl DacPlayer {
         }
         // loc_D0148: the note is the pitch, rest included.
         self.pitch = note;
-        self.phase_step = phase_step(note);
+        self.phase_step = rate_step(raw_sample_t_states(note));
         rest
     }
 
@@ -189,7 +207,11 @@ impl DacPlayer {
             self.active = None;
             return;
         }
-        active.phase += self.phase_step;
+        active.phase += if active.volume_controlled {
+            self.volume_step
+        } else {
+            self.phase_step
+        };
         let mut finished = false;
         while active.phase >= 1.0 {
             active.phase -= 1.0;
@@ -249,13 +271,29 @@ impl DacPlayer {
     }
 }
 
-fn phase_step(pitch: u8) -> f64 {
-    let delay = PITCH_DELAYS
+/// T-states per raw-loop sample at `pitch`: four per NOP waited. A pitch past
+/// `$9D` reads past `zPitchJumpTbl` in retail (retail data stops at `$9D`);
+/// it plays at the slowest rate here.
+fn raw_sample_t_states(pitch: u8) -> u32 {
+    let target = PITCH_TARGETS
         .get(usize::from(pitch.saturating_sub(FIRST_PITCH)))
         .copied()
-        .unwrap_or(PITCH_DELAYS[0]);
-    let sample_hz = DAC_Z80_CLOCK_HZ / (75.0 + f64::from(delay) * 4.0);
-    sample_hz / f64::from(crate::SAMPLE_RATE)
+        .unwrap_or(PITCH_TARGETS[0]);
+    RAW_SAMPLE_T_STATES + 4 * u32::from(DELAY_END - target)
+}
+
+/// T-states per volume-controlled sample: each volume bit 0-3 costs 27 when
+/// set (`add a, b`) and 28 when clear (the taken `jr z`); a volume of `$10`
+/// or more adds 2 (`ld a, (de)` against the taken `jr z`).
+fn volume_sample_t_states(volume: u8) -> u32 {
+    let bits: u32 = (0..4)
+        .map(|bit| if volume & (1 << bit) != 0 { 27 } else { 28 })
+        .sum();
+    VOLUME_SAMPLE_T_STATES + bits + if volume & 0x10 != 0 { 2 } else { 0 }
+}
+
+fn rate_step(t_states: u32) -> f64 {
+    DAC_Z80_CLOCK_HZ / f64::from(t_states) / f64::from(crate::SAMPLE_RATE)
 }
 
 /// The volume-controlled loop's sample transform (`zloc_395..zloc_3DB`).

@@ -26,6 +26,10 @@ use output::{
 };
 
 const CALL_STACK: usize = 4;
+/// `GetPSGFreq`'s rest (`move.w #$FFFF, $10(a5)`), told from a period by its
+/// sign bit.
+const PSG_REST: u16 = 0xffff;
+const PSG_REST_BIT: u16 = 0x8000;
 const COMMAND_BUDGET: usize = 128;
 const SAMPLES_PER_TICK: usize = crate::SAMPLE_RATE as usize / crate::DRIVER_TICK_HZ as usize;
 
@@ -48,7 +52,8 @@ struct TrackState {
     hold: bool,
     active: bool,
     /// `$10(a5)`: block+F-number from `GetFMFreq` (detune excluded) or the
-    /// PSG period; zero while the track rests.
+    /// PSG period. A rest is `0` on FM and [`PSG_REST`] on PSG, where `0` is
+    /// a period like any other (`SendFMFreq`'s `bne`, `SendPSGFreq`'s `bpl`).
     frequency: u16,
     /// `$10(a5)` on a DAC track: the last note byte.
     dac_note: u8,
@@ -669,10 +674,13 @@ fn update_tone_track(
         state.delay = set_length(state, value);
     } else {
         if value == 0x80 {
-            state.frequency = 0;
-            if kind == TrackKind::Psg {
-                note_off(state, bus);
-            }
+            state.frequency = match kind {
+                TrackKind::Fm => 0,
+                TrackKind::Psg => {
+                    note_off(state, bus);
+                    PSG_REST
+                }
+            };
         } else {
             state.frequency = match kind {
                 TrackKind::Fm => fm_frequency(value, state.transpose),
@@ -682,7 +690,10 @@ fn update_tone_track(
         state.delay = duration_from_stream(state);
     }
     finish_track_update(state);
-    state.rest = state.frequency == 0;
+    state.rest = match kind {
+        TrackKind::Fm => state.frequency == 0,
+        TrackKind::Psg => state.frequency & PSG_REST_BIT != 0,
+    };
     match kind {
         TrackKind::Fm => {
             if !state.rest {

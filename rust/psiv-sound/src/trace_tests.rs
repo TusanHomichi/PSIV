@@ -2,9 +2,10 @@
 
 use crate::{DacSample, SAMPLE_RATE, SoundBank, SoundMachine, SoundSequence, SoundTrack};
 
-/// A music record whose only track enables the DAC (`$E3 01`), turns
-/// looping on (`$E4 01`) and starts sample `$81` (`$EE 81`): the DAC then
-/// writes YM `$2A` at its pitch rate for as long as the machine renders, the
+/// A music record whose only track, the DAC track, enables the DAC (`$E3
+/// 01`), turns looping on (`$E4 01`), starts sample `$81` (`$EE 81`) and
+/// sets the fastest pitch with a `$9D` note: the DAC then writes YM `$2A`
+/// about 10,300 times a second for as long as the machine renders, the
 /// densest trace the driver makes.
 fn looping_dac_bank() -> SoundBank {
     let music = SoundSequence::new(
@@ -12,10 +13,13 @@ fn looping_dac_bank() -> SoundBank {
         0,
         vec![crate::FmVoice::fixture()],
         Vec::new(),
-        vec![SoundTrack::fm(
-            0,
-            vec![0xe3, 0x01, 0xe4, 0x01, 0xee, 0x81, 0xf2],
-        )],
+        vec![
+            SoundTrack::fm(
+                5,
+                vec![0xe3, 0x01, 0xe4, 0x01, 0xee, 0x81, 0x9d, 0x7f, 0xf2],
+            )
+            .dac(),
+        ],
     );
     // A battle SFX over it: an FM hit that also retriggers the DAC.
     let sfx = SoundSequence::new(
@@ -86,9 +90,9 @@ fn the_fixture_is_dac_heavy_when_traced() {
         .iter()
         .filter(|write| write.register == 0x2a)
         .count();
-    // ~21 kHz at the default pitch: the rate that grew the live trace.
+    // ~10.3 kHz at pitch `$9D`: the rate that grew the live trace.
     assert!(
-        dac_writes > 15_000,
+        dac_writes > 9_000,
         "only {dac_writes} DAC writes in one second"
     );
     assert!(traced.last_error().is_none());
@@ -96,7 +100,7 @@ fn the_fixture_is_dac_heavy_when_traced() {
 
 #[test]
 fn an_untraced_machine_records_nothing_while_the_dac_plays() {
-    // One second is ~21k DAC writes (`the_fixture_is_dac_heavy_when_traced`);
+    // One second is ~10k DAC writes (`the_fixture_is_dac_heavy_when_traced`);
     // an untraced log holds none of them by construction.
     let mut live = machine(false);
     let _ = render(&mut live, 1);

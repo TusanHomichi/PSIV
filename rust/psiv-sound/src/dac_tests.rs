@@ -1,6 +1,6 @@
 //! The Z80 DAC driver's side of the mailbox (`ps4.dac_driver.asm`).
 
-use super::scale;
+use super::{raw_sample_t_states, scale, volume_sample_t_states};
 use crate::{
     Chip, DacSample, FmVoice, RegisterWrite, SAMPLE_RATE, SoundBank, SoundMachine, SoundSequence,
     SoundTrack,
@@ -167,4 +167,44 @@ fn a_dac_rest_mutes_the_sample() {
             .max();
         assert_eq!(last_sample_tick, Some(2), "$1F01 = {volume_control:#04x}");
     }
+}
+
+/// `zPitchJumpTbl`'s NOP runs fall through into one another, so pitch `$81`
+/// waits all 362 NOPs before `zDoDACSample` and `$9D` waits 2. Each pitch
+/// used to wait only its own run, playing drums about five times too fast.
+#[test]
+fn raw_rates_count_every_nop_through_to_the_sample_write() {
+    assert_eq!(raw_sample_t_states(0x81), 339 + 4 * 362);
+    assert_eq!(raw_sample_t_states(0x9d), 339 + 4 * 2);
+    // `$97`, the most used drum pitch: 37 NOPs, about 7.3 kHz.
+    assert_eq!(raw_sample_t_states(0x97), 339 + 4 * 37);
+}
+
+/// `zDAC_VolCtrl` never reads `$1F02`; its rate follows its own length.
+#[test]
+fn the_volume_controlled_rate_follows_the_loop_length() {
+    assert_eq!(volume_sample_t_states(0x0f), 355 + 4 * 27);
+    assert_eq!(volume_sample_t_states(0x00), 355 + 4 * 28);
+    assert_eq!(volume_sample_t_states(0x10), 355 + 4 * 28 + 2);
+}
+
+/// The volume-controlled loop plays at its own rate whatever the pitch: at
+/// volume `$0F` that is 463 T-states, about 129 samples a frame, where the
+/// default pitch `$81` would give the raw loop about 33.
+#[test]
+fn a_volume_controlled_sample_ignores_the_pitch_rate() {
+    let mut machine = SoundMachine::with_register_trace();
+    machine.load_bank(bank(SoundTrack::fm(
+        0,
+        vec![0xe3, 0xff, 0xfc, 0x0f, 0xe4, 0x01, 0xee, 0x01, 0x7f],
+    )));
+    machine.play(0x81);
+    let _ = machine.render_frames(FRAMES_PER_TICK);
+    let _ = machine.take_register_log();
+    let _ = machine.render_frames(FRAMES_PER_TICK);
+    let samples = ym(&machine.take_register_log(), 0x2a).len();
+    assert!(
+        (125..=132).contains(&samples),
+        "{samples} samples in a frame"
+    );
 }

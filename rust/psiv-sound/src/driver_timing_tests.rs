@@ -116,3 +116,36 @@ fn a_length_is_a_byte_product() {
     let log = run(SoundBank::new(vec![song], Vec::new()), &[], 8);
     assert_eq!(key_ons(&log, 0), vec![0, 4]);
 }
+
+/// A suppressed track's writes are dropped, FM and PSG alike: from the tick
+/// after the effect's note to its end nothing reaches either chip, though
+/// the music reads a note at tick 4; the music sounds again at tick 8.
+#[test]
+fn a_suppressed_music_track_writes_nothing() {
+    for (song, effect) in [
+        (
+            SoundTrack::fm(4, notes(4, 4)).voice(0),
+            SoundTrack::fm(4, notes(6, 1)).voice(0),
+        ),
+        (
+            SoundTrack::psg(2, notes(4, 4)),
+            SoundTrack::psg(2, notes(6, 1)),
+        ),
+    ] {
+        let kind = song.kind;
+        let bank = SoundBank::new(
+            vec![
+                sequence(0x81, 0, vec![song]),
+                sequence(0xb5, 0, vec![effect]),
+            ],
+            Vec::new(),
+        );
+        let log = run(bank, &[(1, 0xb5)], 10);
+        let during: Vec<_> = log
+            .iter()
+            .filter(|write| (2..=6).contains(&write.tick))
+            .collect();
+        assert!(during.is_empty(), "{kind:?}: {during:?}");
+        assert!(log.iter().any(|write| write.tick == 8), "{kind:?}");
+    }
+}

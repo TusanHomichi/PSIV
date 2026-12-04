@@ -586,8 +586,10 @@ agility and dexterity, and enemy paralysis clearing each turn.
 
 - **Sound driver: guarded paths and retained approximations.** `psiv-sound`
   follows the SMPS driver (`reference/ps4disasm/sound/ps4.sound_driver.asm`)
-  and the Z80 DAC driver (`ps4.dac_driver.asm`) except here. Retail sound
-  data never reaches the guarded paths, and `E9` and `FE` are unused.
+  and the Z80 DAC driver (`ps4.dac_driver.asm`) except where listed below.
+  Guarded paths take malformed data where retail misreads it. A soak with a
+  counter on each path played every music and effect record for 3,600
+  frames, and retail data reached none of them:
   - `cfE9_SetLFO` (`ps4.sound_driver.asm:1585`) writes `$22` and the
     AMS/FMS bits of `$B4`. For each bit set in its operand's top nibble,
     retail also sets the AM-enable bit of an operator's `$60` register,
@@ -601,32 +603,42 @@ agility and dexterity, and enemy paralysis clearing each turn.
     stops the track with `SequenceError::InvalidFm3Selector` instead.
   - FM frequencies are written as 14 bits (block and F-number). Retail's
     detune and modulation add (`DoModulationEnv`, `:335`) can carry into
-    `$A4` bits 6-7, which the YM2612 ignores, so the chip sees the same
-    value; the register trace shows the masked one.
+    `$A4` bits 6-7, which the YM2612 ignores.
   - The loader and `SoundSequence::validate` refuse data that retail would
     misread rather than play it:
     - a music FM index past 5 (the second DAC slot `$160(a6)`);
     - an effect channel byte other than `0-2`, `4-6`, `$80`, `$A0`, `$C0`
       or `$E0`;
     - a volume envelope the sequence lacks.
-  - Two reads past the end of a table are cut short:
-    - a volume-envelope read past the envelope's bytes sends nothing;
-    - a PSG note index on `PSGFreqs`' closing `$0000` or past its 70
-      entries (`GetPSGFreq`, `:1346`) rests, instead of sending period 0 or
-      the code after the table.
-  - The volume-controlled DAC loop (`zDAC_VolCtrl`, `ps4.dac_driver.asm:304`)
-    has no `zDoSampleDelay` (`:68`) wait: its rate is its own instruction
-    count, which is not measured, and it ignores `$1F02`. The port plays it
-    at the `$1F02` pitch's `zPitchJumpTbl` rate, as it does the raw loop.
-    Retail data reaches this path through `E3 FF`.
-  - Not ported yet, and reached by retail data:
-    - modulation (`DoModulation`, `:277`, and its per-note reload and
-      envelopes);
-    - the pan animation `FF 00` (`:1967`);
-    - the fade-out `$FB` (`FadeOut`/`DoFadeOut`, `:1000-1049`);
-    - the special effects `$F8-$FA` and their own stop `$FD`.
+  - A volume-envelope read past the envelope's bytes sends nothing.
+  - A DAC pitch past `$9D` reads past `zPitchJumpTbl`; it plays at the
+    slowest rate.
 
-    [#851](https://github.com/TusanHomichi/PSIV/issues/851) owns them.
+  Two differences are reached by retail data:
+  - `GetPSGFreq` (`:1346`) reads the 68k code after `PSGFreqs` as periods
+    for note indexes past its 70 entries. The port sends period 0 there,
+    the value of the table's last entry.
+    - This reaches the noise percussion of music `$94` and `$AA`, and a few
+      notes of `$83`, `$8C` and `$8F`.
+    - The noise tracks sound the same: their `F3 E4` noise rate ignores
+      tone 3's period.
+    - The few tone notes are inaudible instead of a stray pitch.
+  - DAC sample rates come from the Z80 loops' instruction timings:
+    - `zDoDACSample` through `zDoSampleDelay` takes 339 T-states plus 4
+      for each NOP waited (`ps4.dac_driver.asm:68-300`).
+    - `zDAC_VolCtrl` takes 463-469 (`:304-418`).
+
+    Retail reads samples through the 68k bank window, and the bus waits
+    that adds are not counted, so the port's rates are slightly high.
+
+  Retail data also reaches paths the port has not yet ported:
+  - modulation (`DoModulation`, `:277`, with its per-note reload and its
+    envelopes);
+  - the pan animation `FF 00` (`:1967`);
+  - the fade-out `$FB` (`FadeOut`/`DoFadeOut`, `:1000-1049`);
+  - the special effects `$F8-$FA` and their own stop `$FD`.
+
+  [#851](https://github.com/TusanHomichi/PSIV/issues/851) owns them.
 
 ## Public reverse-engineering references used
 

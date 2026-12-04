@@ -193,3 +193,23 @@ fn psg_notes_wrap_like_get_psg_freq() {
     assert_eq!(psg_frequency(0x81 + 40, -36), psg_frequency(0x85, 0));
     assert_eq!(psg_frequency(0x81, -1), 0);
 }
+
+/// An index past `PSGFreqs` is a period, not a rest: music `$94` and `$AA`
+/// play their noise percussion (`F3 E4`, a fixed noise rate) on such notes,
+/// so their volume must still be sent. They used to be taken as rests and
+/// left the drums silent.
+#[test]
+fn a_note_past_the_period_table_still_sounds() {
+    let log = run(
+        Vec::new(),
+        SoundTrack::psg(2, vec![0xf3, 0xe4, 0x81 + 80, 2, 0xf2]),
+        3,
+    );
+    let noise_volumes: Vec<u8> = log
+        .iter()
+        .filter(|write| write.chip == Chip::Sn76489 && write.value & 0xf0 == 0xf0)
+        .map(|write| write.value)
+        .collect();
+    // The noise attenuation latch at volume 0, then F2's note off.
+    assert_eq!(noise_volumes, vec![0xf0, 0xff]);
+}
