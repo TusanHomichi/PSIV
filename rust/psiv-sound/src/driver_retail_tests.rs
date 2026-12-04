@@ -18,7 +18,7 @@ fn voice(algorithm: u8, levels: [u8; 4]) -> FmVoice {
 /// Runs `tracks` as music `$81` for `ticks` driver ticks.
 fn run(voices: Vec<FmVoice>, tracks: Vec<SoundTrack>, ticks: usize) -> SoundMachine {
     let mut machine = SoundMachine::with_register_trace();
-    machine.load(SoundSequence::new(0x81, 1, voices, Vec::new(), tracks));
+    machine.load(SoundSequence::new(0x81, 0, voices, Vec::new(), tracks));
     machine.start();
     for _ in 0..ticks {
         let _ = machine.tick();
@@ -157,10 +157,13 @@ fn fm3_special_mode_writes_the_operator_frequencies() {
         1,
     );
     let writes = ym(&machine.take_register_log());
-    let after_mode = writes
+    let mode = writes
         .iter()
         .position(|write| *write == (0, 0x27, 0x40))
         .expect("special mode on");
+    // DoFMNoteOff keys FM3 off before its note.
+    assert_eq!(writes[mode + 1], (0, 0x28, 0x02));
+    let after_mode = mode + 1;
     let frequency = FM_FREQS[1];
     let expected: Vec<(u8, u8, u8)> = [
         (0xad, 0xa9, 0x000),
@@ -314,7 +317,7 @@ fn a_psg_rest_silences_the_channel() {
 fn a_dispatched_song_ticks_once_per_tick_of_frames() {
     let music = SoundSequence::new(
         0x81,
-        1,
+        0,
         vec![FmVoice::fixture()],
         Vec::new(),
         vec![SoundTrack::fm(0, vec![0xef, 0, 0x81, 0x7f, 0xf2])],
@@ -332,14 +335,14 @@ fn a_dispatched_song_ticks_once_per_tick_of_frames() {
 fn a_released_channel_gets_its_music_voice_back() {
     let music = SoundSequence::new(
         0x81,
-        1,
+        0,
         vec![voice(1, [0x10; 4])],
         Vec::new(),
         vec![SoundTrack::fm(0, vec![0xef, 0, 0x81, 0x7f, 0xf2])],
     );
     let sfx = SoundSequence::new(
         0xb5,
-        1,
+        0,
         vec![voice(2, [0x10; 4])],
         Vec::new(),
         vec![SoundTrack::fm(0, vec![0xef, 0, 0x85, 1, 0xf2])],
@@ -367,7 +370,7 @@ fn a_song_that_cannot_get_its_channels_is_reported() {
     let tracks = (0..7)
         .map(|_| SoundTrack::fm_auto(vec![0x81, 1, 0xf2]))
         .collect();
-    let music = SoundSequence::new(0x81, 1, Vec::new(), Vec::new(), tracks);
+    let music = SoundSequence::new(0x81, 0, Vec::new(), Vec::new(), tracks);
     let mut machine = SoundMachine::new();
     machine.load_bank(SoundBank::new(vec![music], Vec::new()));
     assert!(machine.last_error().is_none());

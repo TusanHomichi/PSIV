@@ -34,29 +34,33 @@ pub(super) fn command(
         0xe2 => state.communication = take_byte(state, opcode)?,
         0xe3 => bus.dac.set_volume_control(take_byte(state, opcode)?),
         0xe4 => bus.dac.set_loop(take_byte(state, opcode)?),
-        // cfE5_ChgPFMVol: the first operand is the PSG change (the second is
-        // skipped); an FM track falls into cfE6_ChgFMVol, which reads the
-        // second.
+        // cfE5_ChgPFMVol (`ps4.sound_driver.asm:1566-1576`): the first
+        // operand is the PSG change (the second is skipped); an FM track
+        // falls into cfE6_ChgFMVol, which reads the second. Both are byte
+        // adds to `$9(a5)`, wrapping.
         0xe5 => {
             let psg_change = take_byte(state, opcode)? as i8;
             let fm_change = take_byte(state, opcode)? as i8;
             if fm {
-                state.volume_delta = state.volume_delta.saturating_add(fm_change);
+                state.volume = state.volume.wrapping_add(fm_change);
                 refresh_fm_volume(state, bus);
             } else {
-                state.psg_volume = state.psg_volume.saturating_add(psg_change);
+                state.volume = state.volume.wrapping_add(psg_change);
             }
         }
         0xe6 => {
-            state.volume_delta = state
-                .volume_delta
-                .saturating_add(take_byte(state, opcode)? as i8);
+            state.volume = state.volume.wrapping_add(take_byte(state, opcode)? as i8);
             if fm {
                 refresh_fm_volume(state, bus);
             }
         }
         0xe7 => state.hold = true,
-        0xe8 => state.note_stop = take_byte(state, opcode)?,
+        // cfE8_NoteStop: the countdown and the length every note reloads.
+        0xe8 => {
+            let length = take_byte(state, opcode)?;
+            state.note_stop = length;
+            state.note_stop_length = length;
+        }
         // cfE9_SetLFO: the first operand goes to the LFO register $22 on
         // port 0, the second (AMS/FMS) joins the pan's L/R bits in $B4.
         0xe9 => {
@@ -68,16 +72,12 @@ pub(super) fn command(
                 emit_fm_channel(state, bus, 0xb4, state.pan);
             }
         }
-        0xea => context.tempo = take_byte(state, opcode)?.max(1),
+        // cfEA_SetTempo: both the tempo and its counter, `$2(a6)`/`$1(a6)`.
+        0xea => context.tempo = Some(take_byte(state, opcode)?),
         0xeb => context.queue_sound(take_byte(state, opcode)?),
-        0xec => {
-            state.psg_volume = state
-                .psg_volume
-                .saturating_add(take_byte(state, opcode)? as i8);
-            if state.source.kind == TrackKind::Psg {
-                super::output::emit_psg_volume(state, bus);
-            }
-        }
+        // cfEC_ChgPSGVol: a byte add only; the next note or envelope step
+        // sends it.
+        0xec => state.volume = state.volume.wrapping_add(take_byte(state, opcode)? as i8),
         0xed => bus.dac.set_pan(take_byte(state, opcode)?),
         0xee => bus.dac.play_sound(take_byte(state, opcode)?),
         0xef => {
@@ -120,28 +120,29 @@ pub(super) fn command(
             }
         }
         0xf4 => state.modulation_type = take_byte(state, opcode)?,
+        // cfF5_SetPSGIns: only the envelope changes; the next note restarts
+        // its index (`FinishTrkUpdate`).
         0xf5 => {
             let selector = take_byte(state, opcode)?;
             let Some(index) = selector.checked_sub(1).map(usize::from) else {
                 state.psg_envelope = None;
-                state.envelope_cursor = 0;
                 return Ok(true);
             };
             if index >= sequence.psg_envelopes.len() {
                 return Err(SequenceError::MissingEnvelope { index });
             }
             state.psg_envelope = Some(index);
-            state.envelope_cursor = 0;
         }
         0xf6 => jump(state, opcode)?,
         0xf7 => loop_command(state, opcode)?,
         0xf8 => gosub(state, opcode)?,
         0xf9 => return_command(state)?,
         0xfa => bus.dac.set_reverse(take_byte(state, opcode)?),
+        // cfFB_Transpose: a wrapping byte add to `$8(a5)`.
         0xfb => {
             state.transpose = state
                 .transpose
-                .saturating_add(take_byte(state, opcode)? as i8)
+                .wrapping_add(take_byte(state, opcode)? as i8)
         }
         0xfc => bus.dac.set_volume(take_byte(state, opcode)?),
         0xfd => bus.dac.set_mode(take_byte(state, opcode)?),

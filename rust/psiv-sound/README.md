@@ -54,13 +54,15 @@ The interpreter follows `reference/ps4disasm/sound/ps4.sound_driver.asm`
 opcode by opcode, and the comments cite its labels. The modules split along
 the driver's own seams:
 
-- `driver.rs`: dispatch, the tempo scheduler, channel allocation and
-  release, and the per-track update (`UpdateDACTrack`, `UpdateFMTrack`,
-  `UpdatePSGTrack`).
+- `driver.rs`: dispatch, `DoTempo`, channel allocation and release, and
+  the per-track update (`UpdateDACTrack`, `UpdateFMTrack`, `UpdatePSGTrack`).
+  A music track whose channel an effect holds keeps running with its writes
+  dropped, as retail's suppress bit does.
 - `commands.rs`: the coordination flags `E0..FF`, including the relative
   branches (`cfF6_GoTo` and friends count from the displacement's second byte).
 - `driver_output.rs`: every chip write (`WriteFMI`, `WriteFMMain`,
-  `SendFMIns`, `RefreshFMVol`, the frequency tables). A YM write is either a
+  `SendFMIns`, `RefreshFMVol`, the frequency tables, and the PSG volume path
+  `DoPSGNoteOn`/`DoVolumeEnv`/`SendPSGVol`). A YM write is either a
   port-0 global or a channel-0 base offset to the track's channel, so a
   register cannot be offset twice.
 - `dac.rs`: the Z80 DAC driver (`ps4.dac_driver.asm`) behind its `$1F00`
@@ -70,13 +72,9 @@ the driver's own seams:
 
 Malformed lengths, jumps, stack use, channels, voices, envelopes and FM3
 selectors surface as `SequenceError`; a song or effect that fails to build
-is reported through `SoundMachine::last_error()`. Deliberate differences from
-the cartridge are in
-[the source notes](../../docs/source-notes/README.md#other-recorded-deviations).
-
-Not ported yet: suppressed music tracks pause instead of running silently
-under a sound effect; the pan animation `FF 00` is parsed but not run;
-`DoModulation` and the modulation envelopes are not ported; the PSG volume
-envelope accumulates into the track volume instead of applying per note;
-volume changes saturate instead of wrapping; the fade-out is not retail's;
-and a second DAC track is refused.
+is reported through `SoundMachine::last_error()`. The differences from the
+cartridge that remain (modulation, the pan animation, the fade-out, special
+effects, and the guarded paths) are in
+[the source notes](../../docs/source-notes/README.md#other-recorded-deviations),
+and [#851](https://github.com/TusanHomichi/PSIV/issues/851) owns the unported
+ones.

@@ -59,7 +59,8 @@ pub struct SoundRecord {
     pub id: u8,
     /// Retail symbol from the pointer table.
     pub symbol: String,
-    /// Global tempo reload for music, or one for SFX.
+    /// The music header's tempo byte (`+5`), loaded into `$2(a6)` by
+    /// `PlayMusic`; zero for an effect, which never sets the tempo.
     pub tempo: u8,
     /// Resolved local FM voice records.
     pub voices: Vec<Vec<u8>>,
@@ -105,13 +106,12 @@ impl SoundFiles {
         let music_file: schema::MusicFile = read_file(overlay, "sound/music.json")?;
         let mut music = BTreeMap::new();
         for value in &music_file.records.records {
-            let tempo = value.header.tempo_reload.max(1);
             let record = load_record(
                 overlay,
                 &root,
                 value,
                 value.header.tick_multiplier,
-                tempo,
+                value.header.tempo_reload,
                 false,
             )?;
             insert_record(&mut music, record, &music_path)?;
@@ -123,7 +123,7 @@ impl SoundFiles {
         for group in [&sfx_file.records.regular, &sfx_file.records.special] {
             for value in &group.records {
                 let record =
-                    load_record(overlay, &root, value, value.header.tick_multiplier, 1, true)?;
+                    load_record(overlay, &root, value, value.header.tick_multiplier, 0, true)?;
                 insert_record(&mut sfx, record, &sfx_path)?;
             }
         }
@@ -623,5 +623,15 @@ mod tests {
             .map(|track| track.channel)
             .collect();
         assert_eq!(fm_channels.into_iter().collect::<Vec<_>>(), vec![3, 4]);
+        // The tempo is the header byte: `MeetThemHeadOn` ($8F) has tempo 0,
+        // full speed, which a clamp to 1 turned into a song that never moves.
+        let tempo = |id| {
+            sound
+                .music_records()
+                .find(|record| record.id == id)
+                .map(|record| record.tempo)
+        };
+        assert_eq!((tempo(0x8f), tempo(0x84)), (Some(0), Some(5)));
+        assert!(sound.sfx_records().all(|record| record.tempo == 0));
     }
 }

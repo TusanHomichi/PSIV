@@ -174,6 +174,10 @@ impl SoundTrack {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SoundSequence {
     pub id: u8,
+    /// `$2(a6)`, the music header's tempo (`PlayMusic`, `+5`): every
+    /// `tempo` frames each music track waits one frame more (`DoTempo`), so
+    /// the song plays at `(tempo - 1) / tempo` speed. `0` never slows it, and
+    /// `1` holds it still. An effect's tempo is never used.
     pub tempo: u8,
     pub fm_voices: Vec<FmVoice>,
     pub psg_envelopes: Vec<PsgEnvelope>,
@@ -190,7 +194,7 @@ impl SoundSequence {
     ) -> Self {
         Self {
             id,
-            tempo: tempo.max(1),
+            tempo,
             fm_voices,
             psg_envelopes,
             tracks,
@@ -200,7 +204,7 @@ impl SoundSequence {
     pub fn fixture_tone() -> Self {
         Self::new(
             0x84,
-            1,
+            0,
             vec![FmVoice::fixture()],
             Vec::new(),
             vec![SoundTrack::fm(
@@ -231,6 +235,11 @@ impl SoundSequence {
             }
             if track.tick_multiplier == 0 {
                 return Err(SequenceError::ZeroTickMultiplier);
+            }
+            if let Some(index) = track.psg_envelope
+                && index >= self.psg_envelopes.len()
+            {
+                return Err(SequenceError::MissingEnvelope { index });
             }
         }
         Ok(())

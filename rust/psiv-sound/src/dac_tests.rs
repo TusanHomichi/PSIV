@@ -12,7 +12,7 @@ fn bank(track: SoundTrack) -> SoundBank {
     SoundBank::new(
         vec![SoundSequence::new(
             0x81,
-            1,
+            0,
             vec![FmVoice::fixture()],
             Vec::new(),
             vec![track],

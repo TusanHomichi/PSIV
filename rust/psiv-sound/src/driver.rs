@@ -21,8 +21,8 @@ mod commands;
 mod output;
 
 use output::{
-    apply_voice, emit_fm_frequency, emit_psg, emit_psg_frequency, emit_psg_volume, fm_frequency,
-    fm_written_frequency, key_on, note_off, psg_frequency,
+    apply_voice, emit_fm_frequency, emit_psg, emit_psg_frequency, fm_frequency,
+    fm_written_frequency, key_on, note_off, psg_frequency, psg_note_on, psg_volume_envelope,
 };
 
 const CALL_STACK: usize = 4;
@@ -37,10 +37,14 @@ struct TrackState {
     channel: u8,
     cursor: usize,
     delay: u16,
-    /// `$F(a5)`'s source: the last duration byte, reused by a note that has
-    /// none of its own (`FinishTrkUpdate` reloads `$E` from `$F`).
-    last_length: u8,
+    /// `$F(a5)`: the last length, a duration byte times the multiplier,
+    /// reused by a note that has none of its own (`FinishTrkUpdate` reloads
+    /// `$E` from it).
+    length: u8,
+    /// `$12(a5)`: frames left before `DoNoteStop` silences the note.
     note_stop: u8,
+    /// `$13(a5)`: the `cfE8_NoteStop` length every note reloads.
+    note_stop_length: u8,
     hold: bool,
     active: bool,
     /// `$10(a5)`: block+F-number from `GetFMFreq` (detune excluded) or the
@@ -48,16 +52,19 @@ struct TrackState {
     frequency: u16,
     /// `$10(a5)` on a DAC track: the last note byte.
     dac_note: u8,
-    /// Bit 1 of `(a5)` on a DAC track: the last note was a rest.
-    dac_at_rest: bool,
+    /// Bit 1 of `(a5)`: the track rests (a rest note, a spent note stop, or a
+    /// volume envelope's OFF) and sends no PSG volume or DAC strike.
+    rest: bool,
     transpose: i8,
     detune: i8,
-    volume_delta: i8,
+    /// `$9(a5)`: the track volume, one byte for FM and PSG alike. FM adds it
+    /// to the carriers' total levels; PSG sends it as attenuation.
+    volume: i8,
     /// `$27(a5)`: the FM `$B4` byte, L/R pan bits with AMS/FMS.
     pan: u8,
-    psg_volume: i8,
     psg_envelope: Option<usize>,
-    envelope_cursor: usize,
+    /// `$C(a5)`: the volume envelope's read index, restarted by every note.
+    envelope_cursor: u8,
     /// `$25(a5)` on a PSG track: the noise-control byte `cfF3_PSGNoise` wrote.
     noise: u8,
     /// `$25(a5)` on an FM track: the voice's algorithm/feedback byte, which
@@ -99,17 +106,18 @@ impl TrackState {
             source,
             channel,
             cursor: start_offset,
-            delay: 0,
-            last_length: 1,
+            // `PlayMusic`/`PlaySFX` start `$E` at 1: the first frame reads.
+            delay: 1,
+            length: 0,
             note_stop: 0,
+            note_stop_length: 0,
             hold: false,
             active: true,
             frequency: 0,
             dac_note: 0x80,
-            dac_at_rest: false,
+            rest: false,
             detune: 0,
-            volume_delta: initial_volume,
-            psg_volume: initial_volume,
+            volume: initial_volume,
             psg_envelope,
             envelope_cursor: 0,
             noise: 0,
@@ -137,7 +145,8 @@ struct Fm3Special {
 }
 
 struct TickContext {
-    tempo: u8,
+    /// A tempo `cfEA_SetTempo` set this frame.
+    tempo: Option<u8>,
     pending_sound: Option<u8>,
     error: Option<SequenceError>,
 }
@@ -160,6 +169,9 @@ struct ChipBus<'a> {
     log: &'a mut RegisterLog,
     dac: &'a mut DacPlayer,
     fm3: &'a mut Fm3Special,
+    /// The track being updated is suppressed (bit 2 of `(a5)`): it runs, but
+    /// its channel writes and key events are dropped.
+    muted: bool,
 }
 
 /// The stateful scheduler in front of the two chip cores.
@@ -171,7 +183,10 @@ pub(crate) struct Driver {
     started: bool,
     pub(crate) samples_until_tick: usize,
     tick_count: u64,
+    /// `$2(a6)`: see [`SoundSequence::tempo`].
     tempo: u8,
+    /// `$1(a6)`: frames until `DoTempo` next delays the music.
+    tempo_counter: u8,
     last_error: Option<SequenceError>,
     dac: DacPlayer,
     fm3: Fm3Special,
@@ -187,7 +202,8 @@ impl Driver {
             started: false,
             samples_until_tick: 0,
             tick_count: 0,
-            tempo: 1,
+            tempo: 0,
+            tempo_counter: 0,
             last_error: None,
             dac: DacPlayer::new(),
             fm3: Fm3Special::default(),
@@ -196,7 +212,6 @@ impl Driver {
 
     pub(crate) fn load(&mut self, sequence: SoundSequence) {
         self.last_error = sequence.validate().err();
-        self.tempo = sequence.tempo.max(1);
         self.sequences.clear();
         self.music_id = Some(sequence.id);
         self.sequences.insert(sequence.id, sequence);
@@ -250,6 +265,8 @@ impl Driver {
 
     pub(crate) fn tick(&mut self, ym: &mut Ym2612, psg: &mut Sn76489, log: &mut RegisterLog) {
         self.samples_until_tick = SAMPLES_PER_TICK;
+        // `UpdateSound` runs `DoTempo` before the sound queue.
+        self.do_tempo();
         if let Some(id) = self.pending_sound.take() {
             self.dispatch(id, ym, psg, log);
             // Only a dispatch changes which channels an SFX holds between
@@ -260,7 +277,7 @@ impl Driver {
             return;
         }
         let mut context = TickContext {
-            tempo: self.tempo,
+            tempo: None,
             pending_sound: None,
             error: None,
         };
@@ -272,11 +289,15 @@ impl Driver {
             log,
             dac: &mut self.dac,
             fm3: &mut self.fm3,
+            muted: false,
         };
         for state in &mut self.tracks {
-            if !state.active || state.suppressed {
+            if !state.active {
                 continue;
             }
+            // A suppressed music track keeps its place in the song while an
+            // effect holds its channel; only its writes are dropped.
+            bus.muted = state.suppressed;
             let Some(sequence) = sequences.get(&state.sequence_id) else {
                 context.error = Some(SequenceError::MissingSequence {
                     id: state.sequence_id,
@@ -287,7 +308,10 @@ impl Driver {
             tick_track(sequence, state, &mut context, &mut bus);
         }
         self.tracks.retain(|state| !state.is_sfx || state.active);
-        self.tempo = context.tempo.max(1);
+        if let Some(tempo) = context.tempo {
+            self.tempo = tempo;
+            self.tempo_counter = tempo;
+        }
         if let Some(id) = context.pending_sound {
             self.queue_sound(id);
         }
@@ -297,6 +321,25 @@ impl Driver {
         self.started = self.tracks.iter().any(|state| state.active);
         self.update_suppression(ym, psg, log);
         self.tick_count = self.tick_count.saturating_add(1);
+    }
+
+    /// `DoTempo` (`ps4.sound_driver.asm:1050-1066`): a nonzero tempo counts
+    /// `$1(a6)` down every frame; when it runs out it reloads, and every
+    /// playing music track waits one frame more. Effects are not slowed.
+    fn do_tempo(&mut self) {
+        if self.tempo == 0 {
+            return;
+        }
+        self.tempo_counter = self.tempo_counter.wrapping_sub(1);
+        if self.tempo_counter != 0 {
+            return;
+        }
+        self.tempo_counter = self.tempo;
+        for state in &mut self.tracks {
+            if state.active && !state.is_sfx {
+                state.delay += 1;
+            }
+        }
     }
 
     pub(crate) fn render_dac(&mut self, ym: &mut Ym2612, log: &mut RegisterLog) {
@@ -324,7 +367,7 @@ impl Driver {
             }
             0xfb => {
                 for state in &mut self.tracks {
-                    state.volume_delta = state.volume_delta.saturating_add(1);
+                    state.volume = state.volume.saturating_add(1);
                 }
             }
             0xfc | 0xfd => self.stop_sfx(ym, psg, log),
@@ -343,6 +386,7 @@ impl Driver {
             log,
             dac: &mut self.dac,
             fm3: &mut self.fm3,
+            muted: false,
         };
         for state in &self.tracks {
             if state.active {
@@ -380,7 +424,8 @@ impl Driver {
             return;
         };
         self.music_id = Some(id);
-        self.tempo = sequence.tempo.max(1);
+        self.tempo = sequence.tempo;
+        self.tempo_counter = sequence.tempo;
         self.tracks = tracks;
         // `ClearMusicTrks` clears the DAC mode, the saved DAC sound and the
         // FM3 special-mode flag with the rest of sound RAM.
@@ -411,6 +456,7 @@ impl Driver {
             log,
             dac: &mut self.dac,
             fm3: &mut self.fm3,
+            muted: false,
         };
         for state in &mut self.tracks {
             if state.is_sfx && state.active {
@@ -480,6 +526,7 @@ impl Driver {
             log,
             dac: &mut self.dac,
             fm3: &mut self.fm3,
+            muted: false,
         };
         for state in &mut self.tracks {
             if state.is_sfx {
@@ -535,17 +582,22 @@ fn tick_track(
     }
     if state.delay > 0 {
         state.delay -= 1;
-        update_note_stop(state, bus);
-        advance_psg_envelope(sequence, state, bus);
-        if state.delay > 0 {
+    }
+    if state.delay > 0 {
+        // Between notes (`loc_D0E10`): DoNoteStop, then DoVolumeEnv and
+        // DoModulation unless the note stop just ran out.
+        if !update_note_stop(state, bus) {
+            if state.source.kind == TrackKind::Psg {
+                psg_volume_envelope(sequence, state, bus);
+            }
             advance_modulation(state, bus);
-            return;
         }
+        return;
     }
 
     state.hold = false;
-    // `ProcessDACTrack` clears the rest bit before it reads.
-    state.dac_at_rest = false;
+    // `ProcessDACTrack`/`ProcessPSGTrack` clear the rest bit before they read.
+    state.rest = false;
     for _ in 0..COMMAND_BUDGET {
         let Some(&value) = state.source.bytes.get(state.cursor) else {
             state.active = false;
@@ -564,9 +616,9 @@ fn tick_track(
             }
         }
         if state.source.dac {
-            update_dac_track(state, value, context.tempo, bus);
+            update_dac_track(state, value, bus);
         } else {
-            update_tone_track(state, value, context.tempo, bus);
+            update_tone_track(sequence, state, value, bus);
         }
         return;
     }
@@ -581,16 +633,17 @@ fn tick_track(
 /// unless the track rests, `DoDACNote` runs again on the stored note and the
 /// saved sound is asked for again (`loc_D01A0`). A duration byte with no
 /// note therefore strikes the last note again.
-fn update_dac_track(state: &mut TrackState, value: u8, tempo: u8, bus: &mut ChipBus<'_>) {
+fn update_dac_track(state: &mut TrackState, value: u8, bus: &mut ChipBus<'_>) {
     if value >= 0x80 {
         state.dac_note = value;
-        state.dac_at_rest = bus.dac.note(value);
-        state.delay = duration_from_stream(state, tempo);
+        state.rest = bus.dac.note(value);
+        state.delay = duration_from_stream(state);
     } else {
-        state.delay = set_length(state, value, tempo);
+        state.delay = set_length(state, value);
     }
-    if !state.dac_at_rest {
-        state.dac_at_rest = bus.dac.note(state.dac_note);
+    finish_track_update(state);
+    if !state.rest {
+        state.rest = bus.dac.note(state.dac_note);
         bus.dac.retrigger();
     }
 }
@@ -598,14 +651,22 @@ fn update_dac_track(state: &mut TrackState, value: u8, tempo: u8, bus: &mut Chip
 /// `ProcessFMTrack`/`ProcessPSGTrack` then `SendFMFreq` + `DoFMNoteOn` or
 /// `SendPSGFreq` + `DoPSGNoteOn`. Only FM keys off before every byte
 /// (`loc_D01FA`); a PSG rest silences the channel (`GetPSGFreq`'s
-/// `DoPSGNoteOff`). A duration byte with no note re-sounds the current one.
-fn update_tone_track(state: &mut TrackState, value: u8, tempo: u8, bus: &mut ChipBus<'_>) {
+/// `DoPSGNoteOff`). A duration byte with no note re-sounds the current one,
+/// or keeps resting after a rest (`SendPSGFreq` on `$FFFF`).
+fn update_tone_track(
+    sequence: &SoundSequence,
+    state: &mut TrackState,
+    value: u8,
+    bus: &mut ChipBus<'_>,
+) {
     let kind = state.source.kind;
-    if kind == TrackKind::Fm && !state.hold && state.frequency != 0 {
+    // DoFMNoteOff (`ps4.sound_driver.asm:1186`) keys off unless the note
+    // is held, resting or not.
+    if kind == TrackKind::Fm && !state.hold {
         note_off(state, bus);
     }
     if value < 0x80 {
-        state.delay = set_length(state, value, tempo);
+        state.delay = set_length(state, value);
     } else {
         if value == 0x80 {
             state.frequency = 0;
@@ -618,45 +679,65 @@ fn update_tone_track(state: &mut TrackState, value: u8, tempo: u8, bus: &mut Chi
                 TrackKind::Psg => psg_frequency(value, state.transpose),
             };
         }
-        state.delay = duration_from_stream(state, tempo);
+        state.delay = duration_from_stream(state);
     }
-    if state.frequency == 0 {
-        return;
-    }
+    finish_track_update(state);
+    state.rest = state.frequency == 0;
     match kind {
         TrackKind::Fm => {
-            emit_fm_frequency(state, bus, fm_written_frequency(state, 0));
-            key_on(state, bus);
+            if !state.rest {
+                emit_fm_frequency(state, bus, fm_written_frequency(state, 0));
+                key_on(state, bus);
+            }
         }
         TrackKind::Psg => {
-            emit_psg_frequency(state, bus);
-            emit_psg_volume(state, bus);
+            if !state.rest {
+                emit_psg_frequency(state, bus);
+            }
+            // DoPSGNoteOn steps the envelope even at rest; SendPSGVol then
+            // writes nothing.
+            psg_note_on(sequence, state, bus);
         }
     }
 }
 
-fn duration(state: &TrackState, value: u8, tempo: u8) -> u16 {
-    u16::from(value.max(1))
-        .saturating_mul(u16::from(state.source.tick_multiplier.max(1)))
-        .saturating_mul(u16::from(tempo.max(1)))
+/// `FinishTrkUpdate` (`ps4.sound_driver.asm:230-250`): unless the note is
+/// held (`cfE7_Hold`), every note or duration byte reloads the note stop
+/// and restarts the volume envelope.
+fn finish_track_update(state: &mut TrackState) {
+    if !state.hold {
+        state.note_stop = state.note_stop_length;
+        state.envelope_cursor = 0;
+    }
 }
 
-/// `TickMultiplier`: a duration byte becomes the track's length.
-fn set_length(state: &mut TrackState, value: u8, tempo: u8) -> u16 {
-    state.last_length = value;
-    duration(state, value, tempo)
+/// `TickMultiplier` (`ps4.sound_driver.asm:210-221`): the duration byte
+/// times the track's multiplier, a byte product, becomes `$F(a5)` and the
+/// frames until the next read.
+fn set_length(state: &mut TrackState, value: u8) -> u16 {
+    state.length = value.wrapping_mul(state.source.tick_multiplier);
+    frames(state.length)
+}
+
+/// `$E(a5)` counts a length down from the next frame, so a length of zero
+/// wraps and waits 256 frames.
+fn frames(length: u8) -> u16 {
+    match length {
+        0 => 256,
+        length => u16::from(length),
+    }
 }
 
 /// The duration byte after a note, or the track's last length when the next
 /// byte is not one (`subq.w #1, a4` keeps `$F(a5)`).
-fn duration_from_stream(state: &mut TrackState, tempo: u8) -> u16 {
+fn duration_from_stream(state: &mut TrackState) -> u16 {
     if let Some(&value) = state.source.bytes.get(state.cursor)
         && value < 0x80
     {
         state.cursor += 1;
-        return set_length(state, value, tempo);
+        return set_length(state, value);
     }
-    duration(state, state.last_length, tempo)
+    frames(state.length)
 }
 
 /// Hands a channel back to its music track when the SFX that held it ends.
@@ -672,7 +753,7 @@ fn resume_track(
     if state.source.dac {
         return Ok(());
     }
-    state.frequency = 0;
+    state.rest = true;
     match state.source.kind {
         TrackKind::Fm => match state.fm_voice {
             Some(index) => apply_voice(sequence, state, index, bus),
@@ -687,13 +768,21 @@ fn resume_track(
     }
 }
 
-fn update_note_stop(state: &mut TrackState, bus: &mut ChipBus<'_>) {
-    if state.note_stop > 0 {
-        state.note_stop -= 1;
-        if state.note_stop == 0 {
-            note_off(state, bus);
-        }
+/// `DoNoteStop`/`DoDACNoteStop` (`ps4.sound_driver.asm:251-276`): count the
+/// note stop down; when it runs out the track rests and its note is
+/// silenced, and `DoNoteStop` drops the rest of that frame's update
+/// (`addq.w #4, sp`). Returns whether it ran out.
+fn update_note_stop(state: &mut TrackState, bus: &mut ChipBus<'_>) -> bool {
+    if state.note_stop == 0 {
+        return false;
     }
+    state.note_stop -= 1;
+    if state.note_stop != 0 {
+        return false;
+    }
+    state.rest = true;
+    note_off(state, bus);
+    true
 }
 
 fn advance_modulation(state: &mut TrackState, bus: &mut ChipBus<'_>) {
@@ -709,49 +798,14 @@ fn advance_modulation(state: &mut TrackState, bus: &mut ChipBus<'_>) {
             modulation.offset = modulation.offset.wrapping_add(i16::from(modulation.step));
             modulation.steps -= 1;
             modulation.step_wait = 1;
-            if state.source.kind == TrackKind::Fm && state.frequency != 0 {
+            // RefreshFMFreq writes nothing while the track rests.
+            if state.source.kind == TrackKind::Fm && !state.rest {
                 let frequency = fm_written_frequency(state, modulation.offset);
                 emit_fm_frequency(state, bus, frequency);
             }
         }
     }
     state.modulation = Some(modulation);
-}
-
-fn advance_psg_envelope(sequence: &SoundSequence, state: &mut TrackState, bus: &mut ChipBus<'_>) {
-    let Some(index) = state.psg_envelope else {
-        return;
-    };
-    let Some(envelope) = sequence.psg_envelopes.get(index) else {
-        return;
-    };
-    for _ in 0..8 {
-        let Some(&control) = envelope.controls.get(state.envelope_cursor) else {
-            return;
-        };
-        state.envelope_cursor += 1;
-        match control {
-            value if value < 0x80 => {
-                state.psg_volume = state.psg_volume.saturating_add(value as i8);
-                emit_psg_volume(state, bus);
-                return;
-            }
-            0x80 => state.envelope_cursor = 0,
-            0x81 => return,
-            0x82 => {
-                let Some(&index) = envelope.controls.get(state.envelope_cursor) else {
-                    return;
-                };
-                state.envelope_cursor = usize::from(index);
-            }
-            0x83 => {
-                state.psg_volume = 0x0f;
-                emit_psg_volume(state, bus);
-                return;
-            }
-            _ => return,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -761,3 +815,11 @@ mod driver_tests;
 #[cfg(test)]
 #[path = "driver_retail_tests.rs"]
 mod driver_retail_tests;
+
+#[cfg(test)]
+#[path = "driver_psg_tests.rs"]
+mod driver_psg_tests;
+
+#[cfg(test)]
+#[path = "driver_timing_tests.rs"]
+mod driver_timing_tests;

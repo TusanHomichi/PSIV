@@ -9,7 +9,7 @@ use crate::{DacSample, SAMPLE_RATE, SoundBank, SoundMachine, SoundSequence, Soun
 fn looping_dac_bank() -> SoundBank {
     let music = SoundSequence::new(
         0x81,
-        1,
+        0,
         vec![crate::FmVoice::fixture()],
         Vec::new(),
         vec![SoundTrack::fm(
@@ -20,7 +20,7 @@ fn looping_dac_bank() -> SoundBank {
     // A battle SFX over it: an FM hit that also retriggers the DAC.
     let sfx = SoundSequence::new(
         0xf5,
-        1,
+        0,
         vec![crate::FmVoice::fixture()],
         Vec::new(),
         vec![SoundTrack::fm(

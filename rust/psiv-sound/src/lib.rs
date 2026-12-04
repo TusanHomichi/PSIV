@@ -30,9 +30,9 @@ pub use trace::{Chip, RegisterLog, RegisterWrite};
 pub const SAMPLE_RATE: u32 = 44_100;
 /// The NTSC Mega Drive master clock divided by seven, used as the YM clock.
 pub const YM_CLOCK_HZ: u32 = 7_670_454;
-/// The driver's ten-byte update cadence is exposed as a tick, not a guessed
-/// wall-clock duration.  A sequence's tempo byte determines how often tracks
-/// advance on that cadence.
+/// `UpdateSound` runs once per frame; the driver exposes that as a tick, not
+/// a guessed wall-clock duration. A song's tempo byte slows its tracks on
+/// that cadence (`DoTempo`; see [`SoundSequence::tempo`]).
 pub const DRIVER_TICK_HZ: u32 = 60;
 
 /// One interleaved stereo frame in the native mixer format.

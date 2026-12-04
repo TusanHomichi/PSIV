@@ -47,6 +47,8 @@ fn fixture_fm_register_trace_is_deterministic() {
             (0, 0x44, 0x10),
             (0, 0x4c, 0x10),
             (0, 0xb4, 0xc0),
+            // DoFMNoteOff before the note, then SendFMFreq and DoFMNoteOn.
+            (0, 0x28, 0x00),
             (0, 0xa4, 0x0a),
             (0, 0xa0, 0x5e),
             (0, 0x28, 0xf0),
@@ -59,7 +61,7 @@ fn fixture_fm_register_trace_is_deterministic() {
 fn fixture_psg_trace_contains_latch_and_data_writes() {
     let sequence = SoundSequence::new(
         0x81,
-        1,
+        0,
         Vec::new(),
         Vec::new(),
         vec![SoundTrack::psg(0, vec![0x81, 0x04, 0x08, 0xf2])],
@@ -84,7 +86,7 @@ fn fixture_psg_trace_contains_latch_and_data_writes() {
 fn command_loop_and_goto_are_executed() {
     let sequence = SoundSequence::new(
         0x81,
-        1,
+        0,
         vec![crate::FmVoice::fixture()],
         Vec::new(),
         vec![SoundTrack::fm(
@@ -118,7 +120,7 @@ pub(super) fn fm_frequencies(log: &[crate::RegisterWrite]) -> Vec<u16> {
 fn disabled_pan_animation_consumes_only_its_count_byte() {
     let sequence = SoundSequence::new(
         0x81,
-        1,
+        0,
         Vec::new(),
         Vec::new(),
         vec![SoundTrack::fm(0, vec![0xff, 0x00, 0x00, 0xf2])],
@@ -134,7 +136,7 @@ fn disabled_pan_animation_consumes_only_its_count_byte() {
 fn eb_sequence_sound_dispatch_overlays_music_deterministically() {
     let music = SoundSequence::new(
         0x81,
-        1,
+        0,
         vec![crate::FmVoice::fixture()],
         Vec::new(),
         vec![SoundTrack::fm(
@@ -144,7 +146,7 @@ fn eb_sequence_sound_dispatch_overlays_music_deterministically() {
     );
     let sfx = SoundSequence::new(
         0xb5,
-        1,
+        0,
         vec![crate::FmVoice::fixture()],
         Vec::new(),
         vec![SoundTrack::fm(0, vec![0xef, 0, 0x20, 0x20, 0xf2])],
@@ -184,9 +186,9 @@ fn battle_action_sfx_dispatch_order_is_deterministic_over_theme() {
     let track = |voice| SoundTrack::fm(0, vec![0xef, 0, 0x81, 0x20, 0xf2]).voice(voice);
     let bank = crate::SoundBank::new(
         vec![
-            SoundSequence::new(0x81, 1, vec![music_voice], Vec::new(), vec![track(0)]),
-            SoundSequence::new(0xf5, 1, vec![sword_voice], Vec::new(), vec![track(0)]),
-            SoundSequence::new(0xb8, 1, vec![miss_voice], Vec::new(), vec![track(0)]),
+            SoundSequence::new(0x81, 0, vec![music_voice], Vec::new(), vec![track(0)]),
+            SoundSequence::new(0xf5, 0, vec![sword_voice], Vec::new(), vec![track(0)]),
+            SoundSequence::new(0xb8, 0, vec![miss_voice], Vec::new(), vec![track(0)]),
         ],
         Vec::new(),
     );
@@ -233,8 +235,8 @@ fn distinct_enemy_attack_sfx_register_log_is_ordered_and_deterministic() {
     let track = |voice| SoundTrack::fm(0, vec![0xef, 0, 0x81, 0x20, 0xf2]).voice(voice);
     let bank = crate::SoundBank::new(
         vec![
-            SoundSequence::new(0xD8, 1, vec![zoran_voice], Vec::new(), vec![track(0)]),
-            SoundSequence::new(0xD6, 1, vec![gunner_voice], Vec::new(), vec![track(0)]),
+            SoundSequence::new(0xD8, 0, vec![zoran_voice], Vec::new(), vec![track(0)]),
+            SoundSequence::new(0xD6, 0, vec![gunner_voice], Vec::new(), vec![track(0)]),
         ],
         Vec::new(),
     );
