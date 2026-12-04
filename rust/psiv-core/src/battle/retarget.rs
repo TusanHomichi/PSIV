@@ -156,6 +156,35 @@ pub const fn deficit_for_effect(effect: u8) -> Deficit {
     }
 }
 
+/// Who chose a single-target command's aim, which decides whether `loc_5A98`
+/// still has a scan to run when the command executes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum AimSource {
+    /// The command window's cell: kept while its fighter stands, re-aimed
+    /// otherwise ([`single_target`]).
+    Commanded,
+    /// This turn's AUTO-battle scan. With `Battle_Macro_Flag` set, `loc_5A98`
+    /// skips the keep-aim test and goes straight to `loc_5ACE`
+    /// (`ps4.asm:8328-8329`), so the turn makes exactly one scan; the port's
+    /// is `macro_exec::resolve_macro_command`, and its answer is final.
+    Scanned,
+}
+
+/// `loc_5A98` for an aim from `source`: [`single_target`] for a commanded aim,
+/// the aim itself for one this turn's macro scan already chose.
+pub(super) fn turn_target(
+    roster: &Roster,
+    commanded: FighterId,
+    deficit: Deficit,
+    source: AimSource,
+    rolls: &mut impl Rolls,
+) -> Option<FighterId> {
+    match source {
+        AimSource::Commanded => single_target(roster, commanded, deficit, rolls),
+        AimSource::Scanned => Some(commanded),
+    }
+}
+
 /// The turn pass checks ranges 1..=3 before execution, including all-enemy
 /// abilities (loc_57C4 / loc_5BDC, ps4.asm:8050-8057,8473-8480).
 /// Battle_ComdTechTarget_All leaves the stored target cell untouched
@@ -167,10 +196,11 @@ pub(super) fn ability_target(
     intended: Option<FighterId>,
     range: u8,
     effect: u8,
+    source: AimSource,
     rolls: &mut impl Rolls,
 ) -> Option<FighterId> {
     if matches!(range, 1..=3) {
-        intended.and_then(|aim| single_target(roster, aim, deficit_for_effect(effect), rolls))
+        intended.and_then(|aim| turn_target(roster, aim, deficit_for_effect(effect), source, rolls))
     } else {
         intended
     }

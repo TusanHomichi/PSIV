@@ -276,6 +276,7 @@ pub(super) fn resolve_combo(
             matched.steps[0].target,
             lead_range,
             lead_effect,
+            retarget::AimSource::Commanded,
             rolls,
         )
     };

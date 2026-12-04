@@ -61,6 +61,7 @@ fn res_pays_once_heals_with_sixteen_draws_and_caps_at_maximum() {
         id(1),
         24,
         Some(id(1)),
+        AimSource::Commanded,
         &data,
         &mut rolls,
         &mut events,
@@ -74,6 +75,7 @@ fn res_pays_once_heals_with_sixteen_draws_and_caps_at_maximum() {
         id(1),
         24,
         Some(id(1)),
+        AimSource::Commanded,
         &data,
         &mut rolls,
         &mut events,
@@ -102,6 +104,7 @@ fn foi_uses_mental_element_and_magic_defense_without_a_hit_roll() {
         id(2),
         1,
         Some(id(7)),
+        AimSource::Commanded,
         &data,
         &mut rolls,
         &mut events,
@@ -141,6 +144,7 @@ fn an_aim_at_an_emptied_enemy_slot_re_aims_instead_of_refusing() {
         id(2),
         1,
         Some(id(8)),
+        AimSource::Commanded,
         &data,
         &mut rolls,
         &mut events,
@@ -155,6 +159,36 @@ fn an_aim_at_an_emptied_enemy_slot_re_aims_instead_of_refusing() {
             .iter()
             .any(|e| matches!(e, BattleEvent::TechniqueRejected { .. }))
     );
+}
+
+#[test]
+fn a_macro_scanned_aim_is_not_scanned_a_second_time() {
+    // Under `Battle_Macro_Flag`, `loc_5A98` goes straight to the scan
+    // (`ps4.asm:8328-8329`): the AUTO battle's scan is the turn's only one, so
+    // a transient enemy it chose is struck without a second tie draw.
+    let data = data();
+    for (source, draws) in [(AimSource::Commanded, 17), (AimSource::Scanned, 16)] {
+        let mut roster = roster(&data);
+        roster.get_mut(id(7)).unwrap().transient = true;
+        let mut rolls = SliceRolls::new(&[0]);
+        let mut events = Vec::new();
+        resolve_technique(
+            &mut roster,
+            id(2),
+            1,
+            Some(id(7)),
+            source,
+            &data,
+            &mut rolls,
+            &mut events,
+        );
+        assert_eq!(rolls.drawn(), draws, "{source:?}");
+        let struck = if source == AimSource::Scanned { 7 } else { 6 };
+        assert!(
+            roster.get(id(struck)).unwrap().stats.curr_hp < 25,
+            "{source:?}"
+        );
+    }
 }
 
 #[test]
@@ -175,6 +209,7 @@ fn invalid_commands_do_not_spend_tp_or_roll_or_become_attacks() {
             id(1),
             tech,
             target,
+            AimSource::Commanded,
             &data,
             &mut rolls,
             &mut events,
@@ -200,6 +235,7 @@ fn invalid_commands_do_not_spend_tp_or_roll_or_become_attacks() {
         id(1),
         24,
         Some(id(1)),
+        AimSource::Commanded,
         &data,
         &mut rolls,
         &mut events,
@@ -227,6 +263,7 @@ fn sealing_after_selection_costs_tp_but_produces_no_effect() {
         id(1),
         24,
         Some(id(1)),
+        AimSource::Commanded,
         &data,
         &mut rolls,
         &mut events,
@@ -260,6 +297,7 @@ fn dead_healing_target_is_not_replaced_and_android_is_not_eligible() {
         id(1),
         24,
         Some(id(2)),
+        AimSource::Commanded,
         &data,
         &mut rolls,
         &mut events,
@@ -283,6 +321,7 @@ fn a_dead_enemy_target_retargets_and_kills_with_rewards() {
             id(2),
             1,
             Some(id(6)),
+            AimSource::Commanded,
             &data,
             &mut rolls,
             &mut events
@@ -338,13 +377,23 @@ fn support_uses_caster_mental_and_replaces_previous_buff() {
             id(2),
             30,
             Some(id(1)),
+            AimSource::Commanded,
             &data,
             &mut rolls,
             &mut events,
         );
     }
     assert_eq!(roster.get(id(1)).unwrap().stats.attack.battle, 30); // base 18 + Alys MEN 12
-    resolve_technique(&mut roster, id(2), 31, None, &data, &mut rolls, &mut events);
+    resolve_technique(
+        &mut roster,
+        id(2),
+        31,
+        None,
+        AimSource::Commanded,
+        &data,
+        &mut rolls,
+        &mut events,
+    );
     assert_eq!(roster.get(id(1)).unwrap().stats.agility.battle, 19);
     assert_eq!(roster.get(id(2)).unwrap().stats.agility.battle, 27);
     assert_eq!(roster.get(id(3)).unwrap().stats.agility.battle, 16);
@@ -357,7 +406,16 @@ fn gelun_rolls_once_per_enemy_and_preserves_stats_on_a_miss() {
     let mut roster = roster(&data);
     let mut rolls = SliceRolls::new(&[0, 63]);
     let mut events = Vec::new();
-    resolve_technique(&mut roster, id(3), 20, None, &data, &mut rolls, &mut events);
+    resolve_technique(
+        &mut roster,
+        id(3),
+        20,
+        None,
+        AimSource::Commanded,
+        &data,
+        &mut rolls,
+        &mut events,
+    );
     assert_eq!(roster.get(id(6)).unwrap().stats.attack.battle, 16);
     assert_eq!(roster.get(id(7)).unwrap().stats.attack.battle, 8);
     assert_eq!(rolls.drawn(), 2);
@@ -409,7 +467,16 @@ fn brose_uses_one_chance_per_enemy_in_order_and_spends_tp_once() {
     let mut rolls = SliceRolls::new(&[24, 25]);
     let mut events = Vec::new();
     assert_eq!(
-        resolve_technique(&mut roster, id(1), 17, None, &data, &mut rolls, &mut events),
+        resolve_technique(
+            &mut roster,
+            id(1),
+            17,
+            None,
+            AimSource::Commanded,
+            &data,
+            &mut rolls,
+            &mut events
+        ),
         vec![id(7)]
     );
     assert_eq!(rolls.drawn(), 2);
@@ -451,6 +518,7 @@ fn vol_retargets_a_dead_enemy_but_respects_biological_immunity() {
             id(1),
             18,
             Some(id(6)),
+            AimSource::Commanded,
             &data,
             &mut rolls,
             &mut events
@@ -554,6 +622,7 @@ fn anti_and_rimpa_remove_only_their_ailment_and_reset_agi_dex_without_rng() {
             id(1),
             tech,
             Some(id(2)),
+            AimSource::Commanded,
             &data,
             &mut rolls,
             &mut events,
@@ -580,6 +649,7 @@ fn a_paid_cure_on_healthy_target_still_resets_agility_and_dexterity() {
         id(1),
         34,
         Some(id(2)),
+        AimSource::Commanded,
         &data,
         &mut SliceRolls::new(&[0]),
         &mut events,
@@ -596,6 +666,7 @@ fn a_paid_cure_on_healthy_target_still_resets_agility_and_dexterity() {
         id(1),
         34,
         Some(id(2)),
+        AimSource::Commanded,
         &data,
         &mut SliceRolls::new(&[0]),
         &mut events,
@@ -631,6 +702,7 @@ fn rever_revives_a_human_to_one_quarter_and_regen_to_full_preserving_seal_and_tp
             id(1),
             tech,
             Some(id(2)),
+            AimSource::Commanded,
             &data,
             &mut rolls,
             &mut events,
@@ -671,6 +743,7 @@ fn regen_heals_and_cures_a_living_human_but_rever_is_a_paid_no_effect() {
         id(1),
         36,
         Some(id(2)),
+        AimSource::Commanded,
         &data,
         &mut SliceRolls::new(&[0]),
         &mut events,
@@ -687,6 +760,7 @@ fn regen_heals_and_cures_a_living_human_but_rever_is_a_paid_no_effect() {
         id(1),
         37,
         Some(id(2)),
+        AimSource::Commanded,
         &data,
         &mut SliceRolls::new(&[0]),
         &mut events,
@@ -717,6 +791,7 @@ fn recovery_techniques_refuse_androids_before_payment_and_skip_dead_cure_targets
             id(1),
             tech,
             Some(id(3)),
+            AimSource::Commanded,
             &data,
             &mut SliceRolls::new(&[0]),
             &mut events,
@@ -740,6 +815,7 @@ fn recovery_techniques_refuse_androids_before_payment_and_skip_dead_cure_targets
         id(1),
         34,
         Some(id(2)),
+        AimSource::Commanded,
         &data,
         &mut SliceRolls::new(&[0]),
         &mut events,
@@ -766,7 +842,17 @@ fn rimit_uses_psychic_chances_in_order_without_damage_or_agility_reduction() {
     let mut rolls = SliceRolls::new(&[24, 25]);
     let mut events = Vec::new();
     assert!(
-        resolve_technique(&mut roster, id(1), 23, None, &data, &mut rolls, &mut events).is_empty()
+        resolve_technique(
+            &mut roster,
+            id(1),
+            23,
+            None,
+            AimSource::Commanded,
+            &data,
+            &mut rolls,
+            &mut events
+        )
+        .is_empty()
     );
     assert_eq!(rolls.drawn(), 2);
     assert_eq!(roster.get(id(1)).unwrap().stats.curr_tp, 20);
@@ -804,7 +890,16 @@ fn rimit_skips_existing_sleep_or_paralysis_without_rolling_but_rolls_for_immunit
         roster.get_mut(id(7)).unwrap().stats.element_props[10] = 0;
         let mut rolls = SliceRolls::new(&[63]);
         let mut events = Vec::new();
-        resolve_technique(&mut roster, id(1), 23, None, &data, &mut rolls, &mut events);
+        resolve_technique(
+            &mut roster,
+            id(1),
+            23,
+            None,
+            AimSource::Commanded,
+            &data,
+            &mut rolls,
+            &mut events,
+        );
         assert_eq!(rolls.drawn(), 1);
         assert_eq!(roster.get(id(6)).unwrap().stats.status, condition);
         assert_eq!(roster.get(id(7)).unwrap().stats.status, 0);
@@ -877,6 +972,7 @@ fn enemy_stasis_ball_doran_and_seals_meet_the_party_recovery_techniques() {
         id(1),
         35,
         Some(id(2)),
+        AimSource::Commanded,
         &data,
         &mut rolls,
         &mut cure,
@@ -918,6 +1014,7 @@ fn enemy_stasis_ball_doran_and_seals_meet_the_party_recovery_techniques() {
         id(1),
         35,
         Some(id(2)),
+        AimSource::Commanded,
         &data,
         &mut rolls,
         &mut sealed,

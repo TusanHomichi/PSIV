@@ -93,6 +93,7 @@ fn vortex_is_one_hit_with_sixteen_draws_and_spends_the_matching_slot() {
         id(2),
         6,
         Some(id(7)),
+        AimSource::Commanded,
         &data,
         &mut rolls,
         &mut events,
@@ -145,6 +146,7 @@ fn crosscut_choreography_does_not_add_a_second_damage_run() {
         id(2),
         1,
         Some(id(7)),
+        AimSource::Commanded,
         &data,
         &mut rolls,
         &mut events,
@@ -199,6 +201,7 @@ fn crosscut_does_not_roll_or_retarget_after_a_kill() {
         id(2),
         1,
         Some(id(7)),
+        AimSource::Commanded,
         &data,
         &mut rolls,
         &mut events,
@@ -238,6 +241,7 @@ fn earth_uses_mental_against_agility_and_does_not_lower_agility() {
             id(1),
             31,
             Some(id(6)),
+            AimSource::Commanded,
             &data,
             &mut rolls,
             &mut events,
@@ -269,6 +273,7 @@ fn earth_on_sleep_or_paralysis_spends_a_use_without_rolling() {
             id(1),
             31,
             Some(id(6)),
+            AimSource::Commanded,
             &data,
             &mut rolls,
             &mut events,
@@ -333,7 +338,17 @@ fn vision_is_plus_eight_nonstacking_and_independent_of_hahns_name() {
     let mut rolls = SliceRolls::new(&[0]);
     let mut events = Vec::new();
     for _ in 0..2 {
-        resolve_skill(&mut roster, id(3), 47, None, &data, &mut rolls, &mut events).unwrap();
+        resolve_skill(
+            &mut roster,
+            id(3),
+            47,
+            None,
+            AimSource::Commanded,
+            &data,
+            &mut rolls,
+            &mut events,
+        )
+        .unwrap();
         for (actor, dex) in [(1, 13), (2, 21), (3, 13)] {
             assert_eq!(roster.get(id(actor)).unwrap().stats.dexterity.battle, dex);
         }
@@ -355,6 +370,7 @@ fn vision_excludes_dead_and_android_targets() {
         id(3),
         47,
         None,
+        AimSource::Commanded,
         &data,
         &mut SliceRolls::new(&[0]),
         &mut events,
@@ -387,6 +403,7 @@ fn rejected_skills_do_not_become_attacks_or_spend_uses() {
             id(1),
             skill,
             target,
+            AimSource::Commanded,
             &data,
             &mut rolls,
             &mut events,
@@ -418,6 +435,7 @@ fn losing_the_required_weapon_after_selection_still_spends_one_use() {
         id(1),
         31,
         Some(id(6)),
+        AimSource::Commanded,
         &data,
         &mut rolls,
         &mut events,
@@ -443,6 +461,7 @@ fn vortex_retargets_a_dead_enemy_and_awards_victory_rewards() {
         id(2),
         6,
         Some(id(6)),
+        AimSource::Commanded,
         &data,
         &mut SliceRolls::new(&[0]),
         &mut Vec::new(),
@@ -557,6 +576,7 @@ fn crash_uses_strength_destroy_resistance_and_one_use_in_its_learned_slot() {
             id(1),
             34,
             Some(id(6)),
+            AimSource::Commanded,
             &data,
             &mut rolls,
             &mut events,

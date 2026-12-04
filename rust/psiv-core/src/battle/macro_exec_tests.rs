@@ -418,3 +418,38 @@ fn macro_single_target_combo_resolves_lead_macro_target_and_tie_draws() {
         "equal-deficit macro lead must consume 1 tie-break draw before all-enemy combo"
     );
 }
+
+#[test]
+fn a_macro_swing_keeps_its_scanned_aim_on_a_transient_enemy() {
+    // `loc_5A98` under `Battle_Macro_Flag` (`ps4.asm:8328-8329`) scans once;
+    // `resolve_macro_command` made that scan, so the swing does not re-aim.
+    use crate::battle::action::{Reach, aimed_targets};
+    use crate::battle::retarget::AimSource;
+    let data = fixtures::data();
+    let mut roster = Roster::new();
+    let chaz = PartyMember::seat(&fixtures::chaz(), &data).unwrap();
+    roster.add_party_member(chaz.character, chaz.name, chaz.stats);
+    roster.add_enemy(1, &fixtures::zoran_bult());
+    roster.add_enemy(2, &fixtures::zoran_bult());
+    roster.get_mut(id(7)).unwrap().transient = true;
+    let mut rolls = SliceRolls::new(&[0]);
+    let commanded = aimed_targets(
+        &roster,
+        id(1),
+        Some(id(7)),
+        Reach::Single,
+        AimSource::Commanded,
+        &mut rolls,
+    );
+    assert_eq!((commanded, rolls.drawn()), (vec![id(6)], 1));
+    let mut rolls = SliceRolls::new(&[0]);
+    let scanned = aimed_targets(
+        &roster,
+        id(1),
+        Some(id(7)),
+        Reach::Single,
+        AimSource::Scanned,
+        &mut rolls,
+    );
+    assert_eq!((scanned, rolls.drawn()), (vec![id(7)], 0));
+}

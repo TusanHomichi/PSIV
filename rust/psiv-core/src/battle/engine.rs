@@ -28,13 +28,14 @@
 //! to pick the same ability twice. Substituting the H/V counter changes the
 //! *values*; it must not change the *count*.
 
-use super::action::resolve_attack;
+use super::action::resolve_aimed_attack;
 use super::ai::{choose_target, targetable_party};
 use super::chances::{ESCAPE, Verdict, calculate_chances};
 use super::event::{BattleEvent, Outcome, Skipped};
 use super::fighters::{ENEMY_SLOTS, Fighter, FighterId, Roster, Side};
 use super::order::{Priority, QueueEntry, build_queue};
 use super::records::{BattleData, BattleDataError, CharacterRecord, FormationRecord};
+use super::retarget::AimSource;
 use super::rewards::{Pools, split_rewards};
 use super::rng::Rolls;
 #[path = "setup.rs"]
@@ -668,6 +669,13 @@ impl Battle {
             return Ok(());
         }
 
+        // An AUTO battle's command is aimed by `resolve_macro_command`'s own
+        // scan, the one `loc_5A98` makes under `Battle_Macro_Flag`
+        // (`ps4.asm:8328-8329`); the resolvers must not scan a second time.
+        let source = match (actor.side(), orders) {
+            (Side::Party, RoundOrders::Macro(_)) => AimSource::Scanned,
+            _ => AimSource::Commanded,
+        };
         let intended = match actor.side() {
             Side::Party => {
                 let command = match orders {
@@ -692,7 +700,7 @@ impl Battle {
                     Command::AttackTarget(target) => Some(target),
                     Command::Item {
                         item,
-                        source,
+                        source: item_source,
                         target,
                     } => {
                         if self.vehicle {
@@ -707,7 +715,8 @@ impl Battle {
                             &mut self.roster,
                             inventory,
                             actor,
-                            (item, source, target),
+                            (item, item_source, target),
+                            source,
                             data,
                             rolls,
                             events,
@@ -729,6 +738,7 @@ impl Battle {
                             actor,
                             skill,
                             target,
+                            source,
                             data,
                             rolls,
                             events,
@@ -750,6 +760,7 @@ impl Battle {
                             actor,
                             technique,
                             target,
+                            source,
                             data,
                             rolls,
                             events,
@@ -806,7 +817,14 @@ impl Battle {
             }
         };
 
-        let died = resolve_attack(&mut self.roster, actor, intended, data, rolls, events)?;
+        let died = resolve_aimed_attack(
+            &mut self.roster,
+            actor,
+            (intended, source),
+            data,
+            rolls,
+            events,
+        )?;
         self.reward_defeated(&died, data)
     }
 

@@ -8,7 +8,8 @@
 
 use super::fighters::{multi_target_bit, reaction};
 use super::player_effect::{self, Effect};
-use super::retarget;
+use super::retarget::{self, AimSource};
+use super::targeting::target_range;
 use super::technique::{commanded_in_range, in_range, stat};
 #[path = "skill_recovery.rs"]
 mod recovery;
@@ -100,6 +101,7 @@ pub(super) fn resolve_skill(
     actor: FighterId,
     id: u8,
     intended: Option<FighterId>,
+    source: AimSource,
     data: &BattleData,
     rolls: &mut impl Rolls,
     events: &mut Vec<BattleEvent>,
@@ -142,8 +144,14 @@ pub(super) fn resolve_skill(
     } else {
         stat(&caster.stats, skill.power_stat)
     };
-    let intended =
-        retarget::ability_target(roster, intended, skill.targeting & 15, skill.effect, rolls);
+    let intended = retarget::ability_target(
+        roster,
+        intended,
+        target_range(skill.targeting),
+        skill.effect,
+        source,
+        rolls,
+    );
     let caster = roster.get_mut(actor).expect("present");
     let slot = slot.expect("known");
     caster.stats.curr_skill_uses[slot] -= 1;

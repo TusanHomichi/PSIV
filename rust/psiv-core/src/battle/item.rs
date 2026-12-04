@@ -2,7 +2,7 @@
 //! Gameplay uses the item's power bytes, never the user's mental stat.
 
 use super::fighters::{multi_target_bit, reaction};
-use super::retarget;
+use super::retarget::{self, AimSource};
 use super::technique::{commanded_in_range, in_range, stat};
 use super::{
     BattleData, BattleEvent, FighterId, Rolls, Roster, Side, Stats, TechniqueStat, Verdict,
@@ -109,6 +109,7 @@ pub(super) fn resolve_item(
     inventory: &mut Inventory,
     actor: FighterId,
     command: (u8, ItemSource, Option<FighterId>),
+    aim: AimSource,
     data: &BattleData,
     rolls: &mut impl Rolls,
     events: &mut Vec<BattleEvent>,
@@ -191,10 +192,11 @@ pub(super) fn resolve_item(
         // effect's own eligibility reports the use ineffective.
         targets = intended
             .and_then(|commanded| {
-                retarget::single_target(
+                retarget::turn_target(
                     roster,
                     commanded,
                     retarget::deficit_for_effect(item.effect),
+                    aim,
                     rolls,
                 )
             })

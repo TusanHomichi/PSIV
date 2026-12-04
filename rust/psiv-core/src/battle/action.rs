@@ -26,6 +26,7 @@ use super::damage::{calculate_damage, clamp_damage};
 use super::event::{BattleEvent, Skipped};
 use super::fighters::{FighterId, Roster, Side};
 use super::records::{BattleData, BattleDataError, ItemKind};
+use super::retarget::AimSource;
 use super::rng::Rolls;
 use super::stats::Stats;
 use super::tables::WEAPON_ELEMENT_SENTINEL;
@@ -308,6 +309,19 @@ pub fn candidate_targets(
     reach: Reach,
     rolls: &mut impl Rolls,
 ) -> Vec<FighterId> {
+    aimed_targets(roster, actor, intended, reach, AimSource::Commanded, rolls)
+}
+
+/// [`candidate_targets`] for an aim from `source`: an AUTO-battle swing's aim
+/// was already scanned this turn ([`AimSource::Scanned`]).
+pub(super) fn aimed_targets(
+    roster: &Roster,
+    actor: FighterId,
+    intended: Option<FighterId>,
+    reach: Reach,
+    source: AimSource,
+    rolls: &mut impl Rolls,
+) -> Vec<FighterId> {
     let opposing = actor.side().opposing();
     match reach {
         Reach::All => roster.living(opposing).map(|f| f.id).collect(),
@@ -317,10 +331,11 @@ pub fn candidate_targets(
             intended
                 .or_else(|| roster.first_living(opposing))
                 .and_then(|commanded| {
-                    super::retarget::single_target(
+                    super::retarget::turn_target(
                         roster,
                         commanded,
                         super::retarget::Deficit::Largest,
+                        source,
                         rolls,
                     )
                 })
@@ -355,6 +370,25 @@ pub fn resolve_attack(
     rolls: &mut impl Rolls,
     events: &mut Vec<BattleEvent>,
 ) -> Result<Vec<FighterId>, BattleDataError> {
+    resolve_aimed_attack(
+        roster,
+        actor,
+        (intended, AimSource::Commanded),
+        data,
+        rolls,
+        events,
+    )
+}
+
+/// [`resolve_attack`] for an aim from `source` ([`AimSource`]).
+pub(super) fn resolve_aimed_attack(
+    roster: &mut Roster,
+    actor: FighterId,
+    (intended, source): (Option<FighterId>, AimSource),
+    data: &BattleData,
+    rolls: &mut impl Rolls,
+    events: &mut Vec<BattleEvent>,
+) -> Result<Vec<FighterId>, BattleDataError> {
     if actor.side() == Side::Party
         && roster
             .get(actor)
@@ -383,7 +417,7 @@ pub fn resolve_attack(
         Side::Enemy => Reach::Single,
     };
 
-    let targets = candidate_targets(roster, actor, intended, reach, rolls);
+    let targets = aimed_targets(roster, actor, intended, reach, source, rolls);
     if targets.is_empty() {
         events.push(BattleEvent::TurnSkipped {
             actor,

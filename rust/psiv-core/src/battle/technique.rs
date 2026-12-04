@@ -7,7 +7,8 @@
 
 use super::fighters::{multi_target_bit, reaction};
 use super::player_effect::{self, Effect};
-use super::retarget;
+use super::retarget::{self, AimSource};
+use super::targeting::target_range;
 use super::{BattleData, BattleEvent, FighterId, Roster, Side, Stats, Verdict};
 use super::{Rolls, calc_healing, calculate_damage, clamp_damage, status};
 
@@ -158,6 +159,7 @@ pub(super) fn resolve_technique(
     actor: FighterId,
     id: u8,
     intended: Option<FighterId>,
+    source: AimSource,
     data: &BattleData,
     rolls: &mut impl Rolls,
     events: &mut Vec<BattleEvent>,
@@ -193,8 +195,14 @@ pub(super) fn resolve_technique(
     let tech = tech.expect("validated");
     let power = u16::from(caster.stats.mental.battle);
     let sealed = caster.stats.status & status::TECH_SEALED != 0;
-    let intended =
-        retarget::ability_target(roster, intended, tech.targeting & 15, tech.effect, rolls);
+    let intended = retarget::ability_target(
+        roster,
+        intended,
+        target_range(tech.targeting),
+        tech.effect,
+        source,
+        rolls,
+    );
     let caster = roster.get_mut(actor).expect("present");
     caster.stats.curr_tp -= u16::from(tech.cost);
     events.push(BattleEvent::TechniqueUsed {
