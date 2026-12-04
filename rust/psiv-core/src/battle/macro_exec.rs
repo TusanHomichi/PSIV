@@ -6,13 +6,14 @@ use crate::state::{MacroCommand, MacroRecord};
 
 use super::action::{Reach, weapon_reach};
 use super::engine::Command;
-use super::fighters::{FighterId, Roster, Side};
+use super::fighters::{Fighter, FighterId, Roster, Side};
 use super::item::ItemSource;
 use super::order::QueueEntry;
 use super::records::BattleData;
 use super::retarget::{Deficit, deficit_for_effect, scan_enemies};
 use super::rng::Rolls;
 use super::stats::status;
+use super::targeting::{is_single_target, target_range};
 
 /// `loc_55DE` (`ps4.asm:7836-7927`): adjusts the sorted agility turn queue so
 /// consecutive active characters listed in `macro_rec` execute in macro order.
@@ -108,14 +109,7 @@ pub(super) fn resolve_macro_command(
             let id = entry.ability_id;
             let target = special_target(2, id, roster, actor).or_else(|| {
                 let tech = data.technique(id)?;
-                if !tech.single_target() {
-                    return None;
-                }
-                if (tech.targeting & 0x0F) == 1 {
-                    scan_enemies(roster, deficit_for_effect(tech.effect), rolls)
-                } else {
-                    Some(actor)
-                }
+                fallback_target(roster, actor, (tech.targeting, tech.effect), rolls)
             });
             Command::Technique {
                 technique: id,
@@ -126,14 +120,7 @@ pub(super) fn resolve_macro_command(
             let id = entry.ability_id;
             let target = special_target(3, id, roster, actor).or_else(|| {
                 let skill = data.skill(id)?;
-                if !skill.single_target() {
-                    return None;
-                }
-                if (skill.targeting & 0x0F) == 1 {
-                    scan_enemies(roster, deficit_for_effect(skill.effect), rolls)
-                } else {
-                    Some(actor)
-                }
+                fallback_target(roster, actor, (skill.targeting, skill.effect), rolls)
             });
             Command::Skill { skill: id, target }
         }
@@ -142,14 +129,7 @@ pub(super) fn resolve_macro_command(
             let source = find_item_source(roster, inventory, actor, id);
             let target = special_target(4, id, roster, actor).or_else(|| {
                 let item = data.battle_item(id)?;
-                if !item.single_target() {
-                    return None;
-                }
-                if (item.targeting & 0x0F) == 1 {
-                    scan_enemies(roster, deficit_for_effect(item.effect), rolls)
-                } else {
-                    Some(actor)
-                }
+                fallback_target(roster, actor, (item.targeting, item.effect), rolls)
             });
             Command::Item {
                 item: id,
@@ -159,6 +139,24 @@ pub(super) fn resolve_macro_command(
         }
         5 => Command::Defend,
         _ => Command::Attack,
+    }
+}
+
+/// The aim of a macro ability `MacroSpecialActionTable` has no handler for: a
+/// single-enemy record takes `loc_5A98`'s scan for its effect, any other
+/// single-target record aims at the actor, and a group record has no aim.
+fn fallback_target(
+    roster: &Roster,
+    actor: FighterId,
+    (targeting, effect): (u8, u8),
+    rolls: &mut impl Rolls,
+) -> Option<FighterId> {
+    if !is_single_target(targeting) {
+        None
+    } else if target_range(targeting) == 1 {
+        scan_enemies(roster, deficit_for_effect(effect), rolls)
+    } else {
+        Some(actor)
     }
 }
 
@@ -223,15 +221,19 @@ fn default_party_id(roster: &Roster) -> FighterId {
         .map_or_else(|| FighterId::new(1).expect("slot 1"), |f| f.id)
 }
 
-/// `Macro_TargetLargestHPDiff` (`ps4.asm:8122`): living human with largest `max_hp - curr_hp`.
-fn target_largest_hp_diff_human(roster: &Roster) -> FighterId {
+/// `max_hp - curr_hp`, the deficit every `Macro_Target*HPDiff` routine reads.
+fn hp_deficit(fighter: &Fighter) -> i32 {
+    i32::from(fighter.stats.max_hp) - i32::from(fighter.stats.curr_hp)
+}
+
+/// The party member `eligible` admits with the largest HP deficit, the later
+/// slot winning a tie (`cmp.w d0, d1 / bgt`), from a running best of zero; the
+/// first party member when nobody is admitted.
+fn largest_hp_deficit(roster: &Roster, eligible: impl Fn(&Fighter) -> bool) -> FighterId {
     let mut best_diff: i32 = 0;
     let mut best_id = default_party_id(roster);
-    for fighter in roster.side(Side::Party) {
-        if fighter.stats.is_android() || fighter.stats.status & status::DEAD != 0 {
-            continue;
-        }
-        let diff = i32::from(fighter.stats.max_hp) - i32::from(fighter.stats.curr_hp);
+    for fighter in roster.side(Side::Party).filter(|f| eligible(f)) {
+        let diff = hp_deficit(fighter);
         if diff >= best_diff {
             best_diff = diff;
             best_id = fighter.id;
@@ -240,15 +242,22 @@ fn target_largest_hp_diff_human(roster: &Roster) -> FighterId {
     best_id
 }
 
+/// A living human: neither an android nor dead (`StatusDead`).
+fn living_human(fighter: &Fighter) -> bool {
+    !fighter.stats.is_android() && fighter.stats.status & status::DEAD == 0
+}
+
+/// `Macro_TargetLargestHPDiff` (`ps4.asm:8122`): living human with largest `max_hp - curr_hp`.
+fn target_largest_hp_diff_human(roster: &Roster) -> FighterId {
+    largest_hp_deficit(roster, living_human)
+}
+
 /// `Macro_TargetSmallestHPDiff` (`ps4.asm:8150`): matches retail's `d1 = 0`, `cmp.w d0, d1 / ble`.
 fn target_smallest_hp_diff_human(roster: &Roster) -> FighterId {
     let mut best_diff: i32 = 0;
     let mut best_id = default_party_id(roster);
-    for fighter in roster.side(Side::Party) {
-        if fighter.stats.is_android() || fighter.stats.status & status::DEAD != 0 {
-            continue;
-        }
-        let diff = i32::from(fighter.stats.max_hp) - i32::from(fighter.stats.curr_hp);
+    for fighter in roster.side(Side::Party).filter(|f| living_human(f)) {
+        let diff = hp_deficit(fighter);
         if diff < best_diff {
             best_diff = diff;
             best_id = fighter.id;
@@ -292,36 +301,14 @@ fn target_dead(roster: &Roster) -> FighterId {
 
 /// `Macro_TargetLargestHPDiff2` (`ps4.asm:8268`): living human or android with largest HP deficit.
 fn target_largest_hp_diff_any(roster: &Roster) -> FighterId {
-    let mut best_diff: i32 = 0;
-    let mut best_id = default_party_id(roster);
-    for fighter in roster.side(Side::Party) {
-        if fighter.stats.status & status::OUT != 0 {
-            continue;
-        }
-        let diff = i32::from(fighter.stats.max_hp) - i32::from(fighter.stats.curr_hp);
-        if diff >= best_diff {
-            best_diff = diff;
-            best_id = fighter.id;
-        }
-    }
-    best_id
+    largest_hp_deficit(roster, |f| f.stats.status & status::OUT == 0)
 }
 
 /// `Macro_TargetLargestHPDiff3` (`ps4.asm:8296`): living android with largest HP deficit.
 fn target_largest_hp_diff_android(roster: &Roster) -> FighterId {
-    let mut best_diff: i32 = 0;
-    let mut best_id = default_party_id(roster);
-    for fighter in roster.side(Side::Party) {
-        if !fighter.stats.is_android() || fighter.stats.status & status::ANDROID_DEAD != 0 {
-            continue;
-        }
-        let diff = i32::from(fighter.stats.max_hp) - i32::from(fighter.stats.curr_hp);
-        if diff >= best_diff {
-            best_diff = diff;
-            best_id = fighter.id;
-        }
-    }
-    best_id
+    largest_hp_deficit(roster, |f| {
+        f.stats.is_android() && f.stats.status & status::ANDROID_DEAD == 0
+    })
 }
 
 #[cfg(test)]

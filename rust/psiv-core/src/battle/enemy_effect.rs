@@ -49,6 +49,7 @@
 use super::fighters::ENEMY_SLOTS;
 use super::rng::REROLL_BOUND;
 use super::stats::status;
+use super::targeting::target_range;
 use super::technique::{TechniqueStat, stat};
 use super::{
     BattleData, BattleEvent, EnemySkill, Fighter, FighterId, Rolls, Roster, STAT_INDEX_MASK, Side,
@@ -266,7 +267,7 @@ fn route_of(enemy: u16, skill: &EnemySkill) -> Option<&'static Route> {
         r.enemy == enemy
             && r.ability == skill.id
             && skill.effect == r.handler.effect()
-            && skill.target & 0x0F == r.range
+            && target_range(skill.target) == r.range
     })
 }
 

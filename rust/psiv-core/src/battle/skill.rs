@@ -50,7 +50,7 @@ impl Skill {
         matches!(self.targeting >> 4, 1 | 3)
             && self.power_stat <= 7
             && self.resistance <= 7
-            && self.targeting & 15 <= 9
+            && target_range(self.targeting) <= 9
             && (self.element <= 14 || self.element == 16)
             && matches!((self.id, self.effect),
                 (1..=19 | 49..=51, 1)
@@ -89,8 +89,7 @@ pub fn skill_targets(roster: &Roster, actor: FighterId, skill: &Skill) -> Vec<Fi
     roster
         .iter()
         .filter(|f| {
-            (f.is_alive() || skill.id == 45)
-                && in_range(&f.stats, f.id, actor, skill.targeting & 15)
+            (f.is_alive() || skill.id == 45) && in_range(&f.stats, f.id, actor, skill.targeting)
         })
         .map(|f| f.id)
         .collect()

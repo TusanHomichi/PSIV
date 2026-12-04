@@ -21,6 +21,7 @@ use super::records::{BattleData, BattleDataError};
 use super::retarget;
 use super::rng::Rolls;
 use super::stats::status;
+use super::targeting::target_range;
 use super::technique::stat;
 
 /// Normalized retail combination attack record (`ComboData` + `ComboSetupData` + `ComboNames`).
@@ -257,11 +258,11 @@ pub(super) fn resolve_combo(
     let (lead_range, lead_effect) = match matched.steps[0].ability {
         ComboAbility::Technique(id) => {
             let tech = data.technique(id).expect("validated tech");
-            (tech.targeting & 0x0F, tech.effect)
+            (target_range(tech.targeting), tech.effect)
         }
         ComboAbility::Skill(id) => {
             let skill = data.skill(id).expect("validated skill");
-            (skill.targeting & 0x0F, skill.effect)
+            (target_range(skill.targeting), skill.effect)
         }
     };
     let retargeted_lead = if is_macro {

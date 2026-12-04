@@ -42,7 +42,7 @@ impl Technique {
     #[must_use]
     pub const fn supported(&self) -> bool {
         matches!(self.targeting >> 4, 1 | 3)
-            && self.targeting & 15 <= 9
+            && target_range(self.targeting) <= 9
             && self.resistance <= 7
             && self.element <= 14
             && matches!(self.effect, 1 | 2 | 3 | 6..=14 | 18..=22)
@@ -131,7 +131,7 @@ pub fn technique_targets(roster: &Roster, actor: FighterId, tech: &Technique) ->
         .iter()
         .filter(|f| {
             (f.is_alive() || matches!(tech.effect, 21 | 22))
-                && in_range(&f.stats, f.id, actor, tech.targeting & 15)
+                && in_range(&f.stats, f.id, actor, tech.targeting)
         })
         .map(|f| f.id)
         .collect()
