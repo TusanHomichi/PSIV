@@ -108,13 +108,12 @@ pub(super) fn resolve_item(
     roster: &mut Roster,
     inventory: &mut Inventory,
     actor: FighterId,
-    command: (u8, ItemSource, Option<FighterId>),
-    aim: AimSource,
+    command: (u8, ItemSource, Option<FighterId>, AimSource),
     data: &BattleData,
     rolls: &mut impl Rolls,
     events: &mut Vec<BattleEvent>,
 ) -> Vec<FighterId> {
-    let (id, source, intended) = command;
+    let (id, source, intended, aim) = command;
     let Some(caster) = roster.get(actor) else {
         return Vec::new();
     };
