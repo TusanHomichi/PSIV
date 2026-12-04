@@ -204,7 +204,7 @@ in sync by unit tests and `psiv-pack mod schema docs/schemas --check`). Under
 | Level-up tables | `battle/levels.json` | `characters` → `character_id`, `levels` → `level` | [`levels.schema.json`](schemas/patches/battle/levels.schema.json) |
 | Shops and inns | `shops.json` | `inventories` → `index`, `inns` → `index`, `counters` → `id`, `portraits` → `png` | [`shops.schema.json`](schemas/patches/shops.schema.json) |
 | Maps: collision, warps, NPCs, treasures, updates | `maps/<id>_<symbol>.json` (art: `.png`, `_over.png`) | `npcs`, `warps`, `treasure_chests`, `interaction_areas`, `map_updates`, `patch_tiles.tiles` → `index`; `layout_variants` → `png`; `overworld_patches` → `event_flag`; `collision.rows` & `vehicle_battle.rows` sparse cell grids | [`map.schema.json`](schemas/patches/map.schema.json) |
-| Travel, title, ship menu, panels | `travel.json`, `title/sound_test.json`, `ship_menu/ship_menu.json`, `presentation/panels.json` | `towns` → `town_flag`, `dungeons` → `index`, `world_maps` → `name`, `tracks` → `index`, `windows` / `place_windows` → `id`, `panels` → `id` | [`travel.schema.json`](schemas/patches/travel.schema.json), [`sound_test.schema.json`](schemas/patches/title/sound_test.schema.json), [`ship_menu.schema.json`](schemas/patches/ship_menu/ship_menu.schema.json), [`panels.schema.json`](schemas/patches/presentation/panels.schema.json) |
+| Travel, title, ship menu, panels | `travel.json`, `title/sound_test.json`, `title/palette_cycle.json`, `ship_menu/ship_menu.json`, `presentation/panels.json` | `towns` → `town_flag`, `dungeons` → `index`, `world_maps` → `name`, `tracks` → `index`, `frames` → frame number, `windows` / `place_windows` → `id`, `panels` → `id` | [`travel.schema.json`](schemas/patches/travel.schema.json), [`sound_test.schema.json`](schemas/patches/title/sound_test.schema.json), [`palette_cycle.schema.json`](schemas/patches/title/palette_cycle.schema.json), [`ship_menu.schema.json`](schemas/patches/ship_menu/ship_menu.schema.json), [`panels.schema.json`](schemas/patches/presentation/panels.schema.json) |
 | New-game starting state | `game_start.json` | recursive JSON merge | [`game_start.schema.json`](schemas/patches/game_start.schema.json) |
 | Sprites, battle art & sound | `sprites/`, `battle/art/`, `sound/` | `sheets` → `id`, `backgrounds` / `frames` → `index`, `tiles` → `vram_tile`, music/sfx `records` → `id` (`tracks` → `track_id`, `voices` → `index`), plus original assets in `assets/` | [`sprite.schema.json`](schemas/patches/sprite.schema.json), [`sound/`](schemas/patches/sound/) |
 
@@ -270,6 +270,8 @@ that update `segments`, `pages`, and `text` in lockstep automatically:
   replaces the entry's text cleanly (keeping any leading portrait unless
   `"keep_portrait": false`).
 
+`"replace"` and `"lines"` cannot both edit the same entry, and an empty
+search string in `"replace"` or an empty page (`[]`) in `"lines"` fails closed.
 Dialogue is checked for lines that fit the window (at most 32 characters, two
 lines a window) and characters present in `dialogue/font.json`.
 
@@ -370,6 +372,13 @@ example `assets/maps/010_Piata.png`, `assets/maps/010_Piata_over.png`, or
   `assets/maps/<name>.png` (which is rewritten to indices at load) or supply
   `assets/maps/<name>_indices.png` explicitly (where each pixel's red channel
   holds the CRAM slot 0–31 and alpha holds transparency).
+
+- **Brand-new non-table JSONs under `assets/` only:** `.json` files placed
+  under `assets/` cannot shadow an existing base-pack file or use a pack-table
+  path (such as `battle/*.json` or `maps/*.json`; table edits belong under
+  `patches/`). Only brand-new non-table `.json` files are accepted in `assets/`
+  (which `psiv-pack mod diff` can also export), and other mods cannot patch
+  them.
 
 ## When an edit does not fit
 

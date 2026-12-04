@@ -342,7 +342,7 @@ The independent Python research tools and their tests remain.
 | Manifest and whole builds | `rust/psiv-pack/src/infrastructure_tests.rs` checks ROM identity, references, hashes, PNG totals, canonical JSON, versions, categories and identical serial/parallel builds. |
 | Section assembly | `rust/psiv-pack/src/lib.rs` tests claims, progress, parallel assembly and failed/panicking sections; infrastructure tests reject non-object fragments and a manifest after failure. |
 | Decoder cache | `rust/psiv-pack/src/decode/mod.rs` checks keys, build/ROM lifetimes, shared results across threads and cached deterministic errors. Python's cache remains for research extraction. |
-| Atomic install | `rust/psiv-pack/src/install.rs` and `rust/psiv-pack/src/install_contract_tests.rs` cover failures, crashes, old readers, retention, alias races, staging recovery, rollback and directory fallback. |
+| Atomic install | `rust/psiv-pack/src/install.rs`, `rust/psiv-pack/src/install_tests.rs`, and `rust/psiv-pack/src/install_contract_tests.rs` cover failures, crashes, old readers, retention, alias races, staging recovery, rollback and directory fallback. |
 | CLI and callers | `rust/psiv-pack/tests/cli.rs`, `tests/test_release.py` and `tests/test_local_inputs.py` check the program protocol, packaging and repository consumers. |
 | Writers and primitives | Frozen synthetic acceptance vectors in `rust/psiv-pack/tests/fixtures/harness.json`, `rust/psiv-pack/tests/harness.rs` and `rust/psiv-pack/tests/primitives/` check JSON, PNG CRCs/decoded identity, bounds and decoder behavior. |
 
