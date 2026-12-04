@@ -172,7 +172,7 @@ impl Field {
                 "transition_rects",
                 self.transition_nodes.len(),
                 0,
-                crate::field_visuals::TRANSITION_RECTS,
+                crate::field_overlay::TRANSITION_RECTS,
             ),
             CacheReport::pool("poison_flash", self.status_presentation.objects(), 0, 1),
         ]);
