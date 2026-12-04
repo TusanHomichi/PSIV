@@ -5,9 +5,10 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use super::records::{FACINGS, hex6, s8_at, s16_at, tile_props_line, u8_at, u16_at, u32_at};
+use super::records::{FACINGS, s8_at, s16_at, tile_props_line, u8_at, u16_at, u32_at};
 use crate::PackError;
 use crate::map_symbols::FIELD_OBJECT_SYMBOLS;
+use crate::rom::hex6;
 
 pub const FIELD_OBJECTS_JMP_TBL: usize = 0x04AA6C;
 pub const FIELD_OBJECT_COUNT: usize = 222;
@@ -18,6 +19,14 @@ const FIELD_OBJ_ANIMATE_PIN: crate::rom::Pin = (
     "81857df7d10ea01fc5e1c060ce867452f497ef3ffe21ef36d374758f8825bc91",
 );
 const FIELD_OBJ_ANIMATE2: usize = FIELD_OBJ_ANIMATE + 6;
+/// `TileAnimJmpTbl`, the seven `bra.w` entries that start where
+/// `FieldObjectsJmpTbl` ends (`loc_45464` loads it with `lea`). Its entries
+/// are `bra.w` too, so only its pinned bytes tell where the table ends.
+const TILE_ANIM_JMP_TBL: usize = FIELD_OBJECTS_JMP_TBL + FIELD_OBJECT_COUNT * 4;
+const TILE_ANIM_JMP_TBL_PIN: crate::rom::Pin = (
+    28,
+    "a5aed23fa164f8a836b060cdb91ee773a2a023e7e41b20b2b34e3eff35827211",
+);
 
 const MOVE_L_TO_A4: u16 = 0x297C;
 const MOVE_W_TO_A4: u16 = 0x397C;
@@ -100,9 +109,12 @@ fn check_jump_table(rom: &[u8]) -> Result<(), PackError> {
             )));
         }
     }
-    if u16_at(rom, FIELD_OBJECTS_JMP_TBL + FIELD_OBJECT_COUNT * 4)? != BRA_W {
+    if !crate::rom::matches_pin(rom, TILE_ANIM_JMP_TBL, TILE_ANIM_JMP_TBL_PIN) {
         return Err(PackError(format!(
-            "FieldObjectsJmpTbl is longer than {FIELD_OBJECT_COUNT} entries"
+            "FieldObjectsJmpTbl does not end after {FIELD_OBJECT_COUNT} entries: TileAnimJmpTbl \
+             is not at {} ({})",
+            hex6(TILE_ANIM_JMP_TBL),
+            crate::rom::pin_mismatch(rom, TILE_ANIM_JMP_TBL, TILE_ANIM_JMP_TBL_PIN.0)
         )));
     }
     if !crate::rom::matches_pin(rom, FIELD_OBJ_ANIMATE, FIELD_OBJ_ANIMATE_PIN) {

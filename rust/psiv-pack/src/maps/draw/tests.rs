@@ -1,5 +1,5 @@
 use super::*;
-use crate::maps::layouts::{Blob, Plane};
+use crate::maps::layouts::{Blob, MapLayout, Plane};
 
 pub(super) fn patterns(tiles: &[(usize, [u8; 64])]) -> TilePatterns {
     let mut all = TilePatterns {
@@ -151,7 +151,14 @@ fn the_overlay_holds_only_priority_tiles_and_is_none_without_them() {
         patterns,
     };
     let palette: Vec<[u8; 3]> = (0..48).map(|i| [i, i, i]).collect();
-    let (image, counts) = priority_overlay(&decoded, &palette).unwrap();
+    let (image, counts) = priority_overlay(
+        &decoded.chunks,
+        &decoded.bg,
+        &decoded.fg,
+        &decoded.patterns,
+        &palette,
+    )
+    .unwrap();
     // One tile of the chunk, once per plane, every pixel opaque.
     assert_eq!(
         counts,
@@ -166,19 +173,40 @@ fn the_overlay_holds_only_priority_tiles_and_is_none_without_them() {
 
     // No priority bit anywhere: no file.
     decoded.chunks.words[0][0] = 1;
-    let (image, counts) = priority_overlay(&decoded, &palette).unwrap();
+    let (image, counts) = priority_overlay(
+        &decoded.chunks,
+        &decoded.bg,
+        &decoded.fg,
+        &decoded.patterns,
+        &palette,
+    )
+    .unwrap();
     assert!(image.is_none());
     assert_eq!(counts.opaque_pixels, 0);
 
     // A priority tile the map never loaded is counted but draws nothing.
     decoded.chunks.words[0][0] = 7 | priority_bit;
-    let (image, counts) = priority_overlay(&decoded, &palette).unwrap();
+    let (image, counts) = priority_overlay(
+        &decoded.chunks,
+        &decoded.bg,
+        &decoded.fg,
+        &decoded.patterns,
+        &palette,
+    )
+    .unwrap();
     assert!(image.is_none());
     assert_eq!((counts.tiles_fg, counts.opaque_pixels), (1, 0));
 
     // Planes of different sizes cannot line up.
     decoded.fg = layout(Plane::Fg, vec![0, 0], 2);
-    let error = priority_overlay(&decoded, &palette).unwrap_err();
+    let error = priority_overlay(
+        &decoded.chunks,
+        &decoded.bg,
+        &decoded.fg,
+        &decoded.patterns,
+        &palette,
+    )
+    .unwrap_err();
     assert!(error.0.starts_with("map planes are"), "{}", error.0);
 }
 

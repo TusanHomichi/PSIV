@@ -44,7 +44,17 @@ fn walk(root: &Path, dir: &Path, blobs: &mut BTreeMap<String, Vec<u8>>) {
 
 fn emit(rom: &[u8], animations: &Value) -> Emission {
     let root = Output::new("battle-art-emission");
-    let fragment = Value::from(&super::build(rom, &root.0, &Json::from(animations)).unwrap());
+    let fragment = Value::try_from(
+        &super::build(
+            rom,
+            &crate::decode::Decodes::new(rom),
+            &crate::rom::sha256(rom),
+            &root.0,
+            &Json::from(animations),
+        )
+        .unwrap(),
+    )
+    .unwrap();
     let mut blobs = BTreeMap::new();
     walk(&root.0, &root.0.join("battle/art"), &mut blobs);
     let indexes = fragment["files"]
@@ -138,7 +148,7 @@ fn assert_inventory(e: &Emission) {
         let bytes = e.blobs.get(&path).expect("manifest names an absent index");
         assert_eq!(entry["sha256"], png::hex(&Sha256::digest(bytes)));
         let value = &e.indexes[key];
-        assert_eq!(value["format_version"], crate::battle::FORMAT_VERSION);
+        assert_eq!(value["format_version"], crate::PACK_FORMAT_VERSION);
         assert!(
             *bytes == (serde_json::to_string_pretty(value).unwrap() + "\n").as_bytes(),
             "index is not canonical newline-terminated JSON"

@@ -4,16 +4,17 @@
 //! `selection.py`, and of `window_json` and `interaction_json` in
 //! [retired window](https://github.com/TusanHomichi/PSIV/blob/902868b517fd6b8eb0aee15b5dd500623cc7954c/psiv_tools/dialogue_pack/window.py). Those modules' docs give the reasons.
 
-use sha2::{Digest, Sha256};
-
-use super::{DIALOGUE_CRAM_LINE, FORMAT_VERSION, refuse, slice};
+use super::{DIALOGUE_CRAM_LINE, refuse, slice};
+use crate::PackError;
 use crate::decode::{Call, Decodes};
 use crate::json::Json;
+use crate::map_symbols::CHARACTER_SYMBOLS;
+use crate::rom::hex6;
+use crate::rom::sha256;
 use crate::text::{
     DIALOGUE, DIALOGUE_BLOB_ALIGNMENT, DIALOGUE_REGION_START, WINDOW, decode_string,
     dialogue_tree_specs, split_terminated, trim_tree_alignment,
 };
-use crate::{PackError, png};
 
 /// `TALK_DIALOGUE_TREES`: trees whose `$F4` carries a second operand.
 const TALK_TREES: [usize; 2] = [31, 32];
@@ -102,10 +103,6 @@ const SYSTEM_MESSAGES_PAD: u8 = 1;
 const CANNOT_GET_OFF_LEA: usize = 0x06BFEC;
 const CANNOT_GET_OFF_LABEL: &str = "CannotGetOffString";
 const LEA_ABS_A0: [u8; 2] = [0x41, 0xF9];
-/// `DIALOGUE_PORTRAIT_SYMBOLS` 1..=11: the system messages' speakers.
-const SPEAKERS: [&str; 11] = [
-    "Chaz", "Alys", "Hahn", "Rune", "Gryz", "Rika", "Demi", "Wren", "Raja", "Kyra", "Seth",
-];
 
 /// `Interaction_DisplayDialogue`: its opcode runs, pinned by length and
 /// digest, and the data between them (the cutoff, the override offset and
@@ -135,14 +132,6 @@ const SELECTION_PINS: [(usize, usize, &str); 4] = [
 ];
 const WORLD_COUNT: usize = 6;
 
-fn hex6(value: usize) -> String {
-    format!("0x{value:06X}")
-}
-
-fn sha256(bytes: &[u8]) -> String {
-    png::hex(&Sha256::digest(bytes))
-}
-
 fn string<'a>(value: &'a Json, key: &str) -> Option<&'a str> {
     match value.get(key) {
         Some(Json::Str(s)) => Some(s),
@@ -157,12 +146,12 @@ fn list(value: &Json, key: &str) -> Vec<Json> {
     }
 }
 
-fn operands(segment: &Json) -> Vec<i128> {
+fn operands(segment: &Json) -> Result<Vec<i128>, PackError> {
     list(segment, "operands")
         .iter()
         .map(|o| match o {
-            Json::Int(n) => *n,
-            _ => 0,
+            Json::Int(n) => Ok(*n),
+            other => refuse(format!("control operand {other:?} is not a byte")),
         })
         .collect()
 }
@@ -173,8 +162,12 @@ fn operands(segment: &Json) -> Vec<i128> {
 
 /// `control_segment`: a decoded control record as a typed renderer segment.
 fn control_segment(segment: &Json) -> Result<Json, PackError> {
-    let code_text = string(segment, "ctrl").unwrap_or_default();
-    let code = u8::from_str_radix(code_text.trim_start_matches("0x"), 16).unwrap_or(0);
+    let code_text =
+        string(segment, "ctrl").ok_or_else(|| PackError("a control segment has no code".into()))?;
+    let code = code_text
+        .strip_prefix("0x")
+        .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+        .ok_or_else(|| PackError(format!("control code {code_text:?} is not a 0x byte")))?;
     if code == 0xFB {
         return refuse(
             "control code $FB occurs in the script, but the retail jump table sends $FB to \
@@ -187,9 +180,22 @@ fn control_segment(segment: &Json) -> Result<Json, PackError> {
     let name = CONTROLS
         .iter()
         .find(|(c, _, _)| *c == code)
-        .map_or("", |(_, name, _)| name);
-    let ops = operands(segment);
-    let op = |i: usize| Json::Int(ops.get(i).copied().unwrap_or(0));
+        .map(|(_, name, _)| *name)
+        .ok_or_else(|| PackError(format!("control code {code_text} has no retail handler")))?;
+    let ops = operands(segment)?;
+    let op = |i: usize| {
+        ops.get(i)
+            .copied()
+            .ok_or_else(|| PackError(format!("control code {code_text} has no operand {i}")))
+    };
+    // A big-endian word from the first two operands.
+    let word = || Ok::<_, PackError>((op(0)? << 8) | op(1)?);
+    let present = |key: &str| {
+        segment
+            .get(key)
+            .cloned()
+            .ok_or_else(|| PackError(format!("control code {code_text} has no {key}")))
+    };
     let mut out = Json::object()
         .with("ctrl", name)
         .with("code", code_text)
@@ -199,29 +205,20 @@ fn control_segment(segment: &Json) -> Result<Json, PackError> {
         );
     match code {
         0xF2 => {
-            let action = string(segment, "action").unwrap_or_default().to_owned();
-            out.insert("action", action.as_str());
-            out.insert(
-                "action_id",
-                segment.get("action_id").cloned().unwrap_or(Json::Null),
-            );
-            match action.as_str() {
-                "load_panel" => out.insert(
-                    "panel",
-                    Json::Int(
-                        (ops.first().copied().unwrap_or(0) << 8) | ops.get(1).copied().unwrap_or(0),
-                    ),
-                ),
-                "load_sound" | "load_sound_2" => out.insert("sound", op(0)),
-                "set_event_flag" => out.insert("flag", op(0)),
+            let action = string(segment, "action")
+                .ok_or_else(|| PackError(format!("control code {code_text} has no action")))?;
+            out.insert("action", action);
+            out.insert("action_id", present("action_id")?);
+            match action {
+                "load_panel" => out.insert("panel", word()?),
+                "load_sound" | "load_sound_2" => out.insert("sound", op(0)?),
+                "set_event_flag" => out.insert("flag", op(0)?),
                 _ => {}
             }
         }
         0xF4 => {
-            out.insert(
-                "id",
-                segment.get("portrait_id").cloned().unwrap_or(Json::Null),
-            );
+            out.insert("id", present("portrait_id")?);
+            // A one-byte $F4 names no position.
             out.insert(
                 "position",
                 segment
@@ -231,16 +228,13 @@ fn control_segment(segment: &Json) -> Result<Json, PackError> {
             );
         }
         0xF5 => {
-            out.insert("yes_entry", op(0));
-            out.insert("no_entry", op(1));
+            out.insert("yes_entry", op(0)?);
+            out.insert("no_entry", op(1)?);
         }
-        0xF6 => out.insert(
-            "id",
-            Json::Int((ops.first().copied().unwrap_or(0) << 8) | ops.get(1).copied().unwrap_or(0)),
-        ),
+        0xF6 => out.insert("id", word()?),
         0xF9 => {
             // `subq.b #1,d7` then `dbf`: a zero operand waits 256 frames.
-            let frames = ops.first().copied().unwrap_or(0);
+            let frames = op(0)?;
             out.insert(
                 "frames",
                 Json::Int(if frames == 0 { 0x100 } else { frames }),
@@ -248,8 +242,8 @@ fn control_segment(segment: &Json) -> Result<Json, PackError> {
         }
         0xFA => {
             out.insert("scope", "event_flag");
-            out.insert("flag", op(0));
-            out.insert("then_entry", op(1));
+            out.insert("flag", op(0)?);
+            out.insert("then_entry", op(1)?);
         }
         _ => {}
     }
@@ -339,10 +333,10 @@ impl Pager<'_> {
 
 /// `paginate`: one entry split into windows exactly as
 /// `RunText_CharacterLoop` does.
-fn paginate(segments: &[Json]) -> Vec<Json> {
+fn paginate(segments: &[Json]) -> Result<Vec<Json>, PackError> {
     let (start, is_event) = split_preamble(segments);
     if is_event {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let mut p = Pager {
         segments,
@@ -368,7 +362,7 @@ fn paginate(segments: &[Json]) -> Vec<Json> {
                 if at_run_end && p.peek() == Some("0xF5") {
                     p.index += 1;
                     p.close("choice");
-                    return p.pages;
+                    return Ok(p.pages);
                 }
                 p.line += 1;
                 if at_run_end && p.peek() == Some("0xFC") {
@@ -379,12 +373,15 @@ fn paginate(segments: &[Json]) -> Vec<Json> {
                 } else if !at_run_end {
                     p.close("full");
                 } else if p.interrupt("full") {
-                    return p.pages;
+                    return Ok(p.pages);
                 }
             }
             continue;
         }
-        match string(segment, "ctrl").unwrap_or_default() {
+        let Some(code) = string(segment, "ctrl") else {
+            return refuse("a segment is neither text nor a control code".into());
+        };
+        match code {
             "0xFC" => {
                 p.column = 0;
                 p.line += 1;
@@ -394,21 +391,21 @@ fn paginate(segments: &[Json]) -> Vec<Json> {
             }
             "0xFD" => {
                 if p.interrupt("wait") {
-                    return p.pages;
+                    return Ok(p.pages);
                 }
             }
             "0xF7" => p.close("close"),
             "0xFE" | "0xFF" => {
                 p.close("end");
-                return p.pages;
+                return Ok(p.pages);
             }
             "0xF5" => {
                 p.close("choice");
-                return p.pages;
+                return Ok(p.pages);
             }
             "0xF0" | "0xF1" | "0xF3" | "0xF8" | "0xFB" => {
                 p.close("end");
-                return p.pages;
+                return Ok(p.pages);
             }
             _ => {}
         }
@@ -418,23 +415,24 @@ fn paginate(segments: &[Json]) -> Vec<Json> {
         p.pages
             .push(Json::object().with("lines", lines).with("end", "end"));
     }
-    p.pages
+    Ok(p.pages)
 }
 
-/// One decoded string as an entry: text, raw bytes, typed segments, pages.
-fn entry(decoded: &Json) -> Result<(Json, Vec<Json>), PackError> {
+/// One decoded string as an entry: `head`'s fields, then its text, raw bytes,
+/// typed segments and pages.
+fn entry(decoded: &Json, head: Json) -> Result<Json, PackError> {
     let raw = list(decoded, "segments");
-    Ok((
-        Json::object()
-            .with("text", decoded.get("text").cloned().unwrap_or(Json::Null))
-            .with(
-                "raw_hex",
-                decoded.get("raw_hex").cloned().unwrap_or(Json::Null),
-            )
-            .with("segments", entry_segments(&raw)?)
-            .with("pages", paginate(&raw)),
-        raw,
-    ))
+    let field = |key: &str| {
+        decoded
+            .get(key)
+            .cloned()
+            .ok_or_else(|| PackError(format!("a decoded string has no {key}")))
+    };
+    Ok(head
+        .with("text", field("text")?)
+        .with("raw_hex", field("raw_hex")?)
+        .with("segments", entry_segments(&raw)?)
+        .with("pages", paginate(&raw)?))
 }
 
 // ---------------------------------------------------------------------------
@@ -460,7 +458,7 @@ fn trees(rom: &[u8], decodes: &Decodes) -> Result<(Vec<Json>, usize, Json), Pack
             split_terminated(block, 0xFF)?.into_iter().enumerate()
         {
             let decoded = decode_string(payload, DIALOGUE, operand_bytes)?;
-            let (mut record, _) = entry(&decoded)?;
+            let mut record = entry(&decoded, Json::object())?;
             record.insert("id", index);
             record.insert("block_offset", format!("0x{block_offset:04X}"));
             entries.push(record);
@@ -518,20 +516,17 @@ fn cannot_get_off(rom: &[u8]) -> Result<Json, PackError> {
         ));
     };
     let decoded = decode_string(&rom[offset..end], WINDOW, 1)?;
-    let (record, _) = entry(&decoded)?;
-    if list(&record, "segments")
-        .iter()
-        .any(|s| s.get("text").is_none())
-    {
-        return refuse(format!("{CANNOT_GET_OFF_LABEL} holds a control code"));
-    }
-    let mut out = Json::object()
+    let head = Json::object()
         .with("id", 0u8)
         .with("label", CANNOT_GET_OFF_LABEL)
         .with("rom_offset", hex6(offset))
         .with("charset", WINDOW);
-    for key in ["text", "raw_hex", "segments", "pages"] {
-        out.insert(key, record.get(key).cloned().unwrap_or(Json::Null));
+    let out = entry(&decoded, head)?;
+    if list(&out, "segments")
+        .iter()
+        .any(|s| s.get("text").is_none())
+    {
+        return refuse(format!("{CANNOT_GET_OFF_LABEL} holds a control code"));
     }
     Ok(out)
 }
@@ -540,15 +535,26 @@ fn cannot_get_off(rom: &[u8]) -> Result<Json, PackError> {
 fn system_messages(rom: &[u8]) -> Result<Json, PackError> {
     let mut offset = SYSTEM_MESSAGES;
     let mut messages = Vec::new();
-    for (index, speaker) in SPEAKERS.iter().enumerate().take(SYSTEM_MESSAGE_COUNT) {
+    // The speakers are `DIALOGUE_PORTRAIT_SYMBOLS` 1..=11, the characters.
+    for (index, speaker) in CHARACTER_SYMBOLS
+        .iter()
+        .enumerate()
+        .take(SYSTEM_MESSAGE_COUNT)
+    {
         let Some(end) = terminator(rom, offset) else {
             return refuse(format!(
                 "{SYSTEM_MESSAGES_LABEL} message {index} at 0x{offset:06X} has no $FF terminator"
             ));
         };
         let decoded = decode_string(&rom[offset..end], DIALOGUE, 1)?;
-        let (record, _) = entry(&decoded)?;
-        let first_portrait = list(&record, "segments")
+        let head = Json::object()
+            .with("id", index)
+            .with("character_id", index)
+            .with("portrait", index + 1)
+            .with("portrait_symbol", *speaker)
+            .with("rom_offset", hex6(offset));
+        let message = entry(&decoded, head)?;
+        let first_portrait = list(&message, "segments")
             .iter()
             .find(|s| string(s, "ctrl") == Some("portrait"))
             .and_then(|s| s.get("id").cloned());
@@ -558,15 +564,6 @@ fn system_messages(rom: &[u8]) -> Result<Json, PackError> {
                  portrait {}",
                 index + 1
             ));
-        }
-        let mut message = Json::object()
-            .with("id", index)
-            .with("character_id", index)
-            .with("portrait", index + 1)
-            .with("portrait_symbol", *speaker)
-            .with("rom_offset", hex6(offset));
-        for key in ["text", "raw_hex", "segments", "pages"] {
-            message.insert(key, record.get(key).cloned().unwrap_or(Json::Null));
         }
         messages.push(message);
         offset = end + 1;
@@ -814,11 +811,11 @@ fn interaction() -> Json {
 /// Returns the document and its digest.
 pub fn write(
     rom: &[u8],
+    decodes: &Decodes,
     root: &std::path::Path,
     scroll_arrow: &Json,
 ) -> Result<(Json, String), PackError> {
-    let decodes = Decodes::new(rom);
-    let (trees, total, region) = trees(rom, &decodes)?;
+    let (trees, total, region) = trees(rom, decodes)?;
     let mut controls = Json::object();
     for (code, name, note) in CONTROLS {
         controls.insert(
@@ -827,7 +824,7 @@ pub fn write(
         );
     }
     let payload = Json::object()
-        .with("format_version", FORMAT_VERSION)
+        .with("format_version", crate::PACK_FORMAT_VERSION)
         .with("kind", "dialogue_trees")
         .with("region", region)
         .with("tree_count", trees.len())
@@ -839,8 +836,8 @@ pub fn write(
         .with("font", "dialogue/font.json")
         .with("chrome", "dialogue/window.json")
         .with("system_messages", system_messages(rom)?)
-        .with("world_interaction", selection(rom, &decodes)?)
-        .with("talk_options", talk_options(rom, &decodes)?)
+        .with("world_interaction", selection(rom, decodes)?)
+        .with("talk_options", talk_options(rom, decodes)?)
         .with("portraits", "dialogue/portraits.json")
         .with("trees", trees);
     let sha = crate::write_json(root, "dialogue/trees.json", &payload)?;
@@ -858,69 +855,7 @@ pub fn window_record(scroll_arrow: &Json) -> Json {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn text(s: &str) -> Json {
-        Json::object().with("text", s)
-    }
-
-    fn code(c: &str) -> Json {
-        Json::object().with("ctrl", c)
-    }
-
-    fn pages(segments: &[Json]) -> Vec<(Vec<String>, String)> {
-        paginate(segments)
-            .iter()
-            .map(|p| {
-                let v = serde_json::Value::from(p);
-                (
-                    v["lines"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .map(|l| l.as_str().unwrap().to_owned())
-                        .collect(),
-                    v["end"].as_str().unwrap().to_owned(),
-                )
-            })
-            .collect()
-    }
-
-    #[test]
-    fn two_full_lines_fill_a_window_and_the_rest_ends_the_entry() {
-        let long = "a".repeat(64) + "b";
-        let got = pages(&[text(&long)]);
-        assert_eq!(got.len(), 2);
-        assert_eq!(got[0].1, "full");
-        assert_eq!(got[0].0, vec!["a".repeat(32), "a".repeat(32)]);
-        assert_eq!(got[1], (vec!["b".to_owned()], "end".to_owned()));
-    }
-
-    #[test]
-    fn a_preamble_event_shows_nothing_and_a_wait_swallows_nothing_after_it() {
-        assert!(pages(&[code("0xFA"), code("0xF6"), text("x")]).is_empty());
-        let got = pages(&[code("0xF3"), text("hi"), code("0xFD"), text("yo")]);
-        assert_eq!(got[0], (vec!["hi".to_owned()], "wait".to_owned()));
-        assert_eq!(got[1], (vec!["yo".to_owned()], "end".to_owned()));
-    }
-
-    #[test]
-    fn a_full_line_swallows_a_newline_landing_on_it() {
-        let got = pages(&[text(&"a".repeat(32)), code("0xFC"), text("b")]);
-        assert_eq!(got[0].0, vec!["a".repeat(32), "b".to_owned()]);
-    }
-
-    #[test]
-    fn a_wait_of_zero_frames_is_256_and_fb_is_refused() {
-        let seg = Json::object()
-            .with("ctrl", "0xF9")
-            .with("operands", vec![0u8]);
-        let out = serde_json::Value::from(&control_segment(&seg).unwrap());
-        assert_eq!(out["frames"], 256);
-        assert!(control_segment(&code("0xFB")).is_err());
-    }
-}
+mod tests;
 
 #[cfg(test)]
 mod retirement;

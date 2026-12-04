@@ -70,7 +70,9 @@ fn parse_manifest_flags(
             ) {
                 return Err(PackError(format!("unknown flag --{flag}\n{MOD_USAGE}")));
             }
-            let Some(val) = args.get(i + 1) else {
+            // A value is never the next flag; a negative number (`-10`)
+            // starts with one dash and is a value.
+            let Some(val) = args.get(i + 1).filter(|val| !val.starts_with("--")) else {
                 return Err(PackError(format!("missing value for --{flag}")));
             };
             match flag {
@@ -159,12 +161,27 @@ fn run_diff(args: &[String]) -> Result<(), PackError> {
 }
 
 fn run_check(args: &[String]) -> Result<(), PackError> {
-    if args.len() < 2 {
+    // `check` takes no flags; after `--` every argument is a path.
+    let mut paths = Vec::with_capacity(args.len());
+    let mut flags_end = false;
+    for arg in args {
+        if !flags_end && arg == "--" {
+            flags_end = true;
+        } else if !flags_end && arg.starts_with("--") {
+            return Err(PackError(format!("unknown flag {arg}\n{MOD_USAGE}")));
+        } else {
+            paths.push(arg);
+        }
+    }
+    let [base, mod_args @ ..] = paths.as_slice() else {
+        return Err(PackError(MOD_USAGE.into()));
+    };
+    if mod_args.is_empty() {
         return Err(PackError(MOD_USAGE.into()));
     }
-    let base = Path::new(&args[0]);
-    let mut mods = Vec::with_capacity(args.len() - 1);
-    for mod_arg in &args[1..] {
+    let base = Path::new(base);
+    let mut mods = Vec::with_capacity(mod_args.len());
+    for mod_arg in mod_args {
         let loaded = load_mod(Path::new(mod_arg)).map_err(|e| PackError(e.to_string()))?;
         mods.push(loaded);
     }

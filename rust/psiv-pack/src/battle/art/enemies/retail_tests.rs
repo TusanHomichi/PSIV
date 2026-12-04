@@ -145,7 +145,7 @@ fn every_body_png_contains_its_bank_mapping_and_assembled_palette() {
     };
     let rom = rom.bytes();
     let root = Output::new("enemy-images");
-    let emitted = serde_json::Value::from(&write(rom, &root.0).unwrap());
+    let emitted = serde_json::Value::try_from(&write(rom, &root.0).unwrap()).unwrap();
     assert_eq!(
         emitted["palette_layout"]["cram_lines"],
         serde_json::json!([1, 2])

@@ -1,10 +1,7 @@
 //! Local retail checks: no cartridge images, text or digest fixtures (#553).
 
 use super::*;
-use crate::maps::{
-    extract_maps,
-    records::{FIELD_MAP_PTRS, be32},
-};
+use crate::maps::{extract_maps, records::FIELD_MAP_PTRS};
 use std::sync::OnceLock;
 
 pub(in crate::maps) struct Retail {
@@ -46,7 +43,7 @@ fn hand_walked_maps_keep_dimensions_loaded_chunks_collision_and_palette_contract
         (0x92, 0x164ed6, 256, 48, Plane::Fg),
     ]) {
         assert_eq!(
-            be32(r.rom.bytes(), FIELD_MAP_PTRS + id * 4) as usize,
+            crate::m68k::l(r.rom.bytes(), FIELD_MAP_PTRS + id * 4).unwrap() as usize,
             pointer
         );
         assert_eq!(m.chunks.words.len(), chunks);

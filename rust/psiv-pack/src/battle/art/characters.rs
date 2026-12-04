@@ -10,10 +10,13 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use super::{TRANSPARENT_INDEX, UI_COLOR_SITES, compose, safe};
-use crate::battle::names::CHARACTERS;
+use super::{TRANSPARENT_INDEX, UI_COLOR_SITES, compose};
 use crate::decode::enigma;
 use crate::json::Json;
+use crate::m68k;
+use crate::map_symbols::CHARACTER_SYMBOLS;
+use crate::rom::hex6;
+use crate::rom::safe_filename;
 use crate::{PackError, gfx, png};
 
 #[cfg(test)]
@@ -76,16 +79,8 @@ fn refuse<T>(message: String) -> Result<T, PackError> {
     Err(PackError(message))
 }
 
-fn hex6(value: usize) -> String {
-    format!("0x{value:06X}")
-}
-
 fn hex4(value: u16) -> String {
     format!("0x{value:04X}")
-}
-
-fn word(rom: &[u8], at: usize) -> Result<u16, PackError> {
-    Ok(crate::m68k::w(rom, at)?)
 }
 
 /// One pose: its mapping and the art it draws from.
@@ -111,8 +106,8 @@ fn is_mapping(rom: &[u8], offset: usize) -> bool {
 
 /// `character_blocks` and `character_records`.
 fn records(rom: &[u8]) -> Result<Vec<Record>, PackError> {
-    let starts = (0..CHARACTERS.len())
-        .map(|i| Ok(PLC_TABLE + usize::from(word(rom, PLC_TABLE + 2 * i)?)))
+    let starts = (0..CHARACTER_SYMBOLS.len())
+        .map(|i| Ok(PLC_TABLE + usize::from(m68k::w(rom, PLC_TABLE + 2 * i)?)))
         .collect::<Result<Vec<_>, PackError>>()?;
     if !starts.is_sorted() {
         return refuse(
@@ -157,7 +152,7 @@ fn records(rom: &[u8]) -> Result<Vec<Record>, PackError> {
             Ok(Record {
                 index,
                 plc: start,
-                vram_bytes: word(rom, start)?,
+                vram_bytes: m68k::w(rom, start)?,
                 art,
                 poses,
             })
@@ -196,14 +191,9 @@ fn cram_line(rom: &[u8], vehicle: usize) -> Result<Vec<u16>, PackError> {
     let at = PALETTE_TABLE + vehicle * PALETTE_STRIDE;
     let mut words = vec![0u16];
     for i in 0..PALETTE_COLORS {
-        words.push(word(rom, at + 2 * i)?);
+        words.push(m68k::w(rom, at + 2 * i)?);
     }
     Ok(words)
-}
-
-fn rgb(words: &[u16]) -> Result<Vec<[u8; 3]>, PackError> {
-    let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_be_bytes()).collect();
-    Ok(gfx::palette_rgb(&gfx::decode_palette(&bytes)?))
 }
 
 /// `verify_ui_colors`: each immediate is where and what it should be.
@@ -211,8 +201,11 @@ fn verify_ui_colors(rom: &[u8]) -> Result<Vec<Json>, PackError> {
     UI_COLOR_SITES
         .iter()
         .map(|&(at, line, index, value)| {
-            let (opcode, immediate, destination) =
-                (word(rom, at)?, word(rom, at + 2)?, word(rom, at + 4)?);
+            let (opcode, immediate, destination) = (
+                m68k::w(rom, at)?,
+                m68k::w(rom, at + 2)?,
+                m68k::w(rom, at + 4)?,
+            );
             let expected = PALETTE_TABLE_BUFFER + line * 32 + index * 2;
             if opcode != MOVE_W_IMMEDIATE_TO_SHORT
                 || immediate != value
@@ -251,7 +244,7 @@ fn palettes(rom: &[u8]) -> Result<Vec<Json>, PackError> {
                 )
                 .with(
                     "colors",
-                    rgb(&words)?
+                    gfx::palette_words_rgb(&words)
                         .into_iter()
                         .map(|c| c.to_vec())
                         .collect::<Vec<_>>(),
@@ -268,7 +261,7 @@ fn pose_png(
     pose: &Pose,
     patterns: usize,
     palette: &[[u8; 3]],
-) -> Result<Vec<u8>, PackError> {
+) -> Result<(Vec<u8>, String), PackError> {
     let raw = rom.get(pose.art..pose.art + patterns * 32).ok_or_else(|| {
         PackError(format!(
             "character art 0x{:06X} at 0x{:06X} (+{}) runs past the end of the ROM",
@@ -287,7 +280,7 @@ fn pose_png(
         ));
     }
     let (width, height, pixels) = compose(&words, COLUMNS, &tiles, 0)?;
-    Ok(png::encode_indexed(
+    Ok(png::encode_indexed_with_sha256(
         width as u32,
         height as u32,
         &pixels,
@@ -300,17 +293,17 @@ fn pose_png(
 pub fn write(rom: &[u8], root: &Path) -> Result<Json, PackError> {
     let records = records(rom)?;
     let extents = extents(rom, &records)?;
-    let mut palette = rgb(&cram_line(rom, 0)?)?;
+    let mut palette = gfx::palette_words_rgb(&cram_line(rom, 0)?);
     palette[TRANSPARENT_INDEX] = [0, 0, 0];
     let mut entries = Vec::new();
     let mut total_poses = 0;
     for record in &records {
-        let symbol = CHARACTERS[record.index];
+        let symbol = CHARACTER_SYMBOLS[record.index];
         let labels = POSE_LABELS[record.index];
         let mut poses = Vec::new();
         for (number, pose) in record.poses.iter().enumerate() {
-            let image = pose_png(rom, pose, extents[&pose.art], &palette)?;
-            let path = format!("{PNG_DIRECTORY}/{}_pose{number}.png", safe(symbol));
+            let (image, image_sha256) = pose_png(rom, pose, extents[&pose.art], &palette)?;
+            let path = format!("{PNG_DIRECTORY}/{}_pose{number}.png", safe_filename(symbol));
             crate::write_file(root, &path, &image)?;
             total_poses += 1;
             let (words, consumed) = pose_words(rom, pose)?;
@@ -320,7 +313,7 @@ pub fn write(rom: &[u8], root: &Path) -> Result<Json, PackError> {
                     .with("label", labels.get(number).copied())
                     .with("label_source", LABEL_SOURCE)
                     .with("png", path.as_str())
-                    .with("png_sha256", png::image_sha256(&image)?)
+                    .with("png_sha256", image_sha256)
                     .with("mapping_rom_offset", hex6(pose.mapping))
                     .with("mapping_consumed", consumed)
                     .with("cell_count", words.len())
@@ -377,7 +370,7 @@ pub fn write(rom: &[u8], root: &Path) -> Result<Json, PackError> {
              variants are here.",
         );
     Ok(Json::object()
-        .with("format_version", crate::battle::FORMAT_VERSION)
+        .with("format_version", crate::PACK_FORMAT_VERSION)
         .with("kind", "battle_character_art")
         .with("count", entries.len())
         .with("pose_count", total_poses)
@@ -386,7 +379,7 @@ pub fn write(rom: &[u8], root: &Path) -> Result<Json, PackError> {
             Json::object()
                 .with("label", "CharBattleLongRangePLCOffs")
                 .with("rom_offset", hex6(PLC_TABLE))
-                .with("entry_count", CHARACTERS.len()),
+                .with("entry_count", CHARACTER_SYMBOLS.len()),
         )
         .with("grid_cells", vec![COLUMNS, ROWS])
         .with("slot_words", SLOT_WORDS)

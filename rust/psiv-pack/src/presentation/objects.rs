@@ -9,13 +9,13 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use sha2::{Digest, Sha256};
-
-use crate::decode::{Decodes, nemesis};
+use crate::decode::Decodes;
 use crate::json::Json;
 use crate::maps::ExtractedMaps;
 use crate::maps::layouts::{decode_tilesets, map_palette_rgb};
 use crate::maps::records::MapRecord;
+use crate::rom::hex6;
+use crate::rom::sha256;
 use crate::sprites::compose::{Reading, Sheet, TileSource, compose_frame, mapping_box};
 use crate::sprites::emit::sheet_png;
 use crate::sprites::field::{
@@ -368,14 +368,6 @@ const SHOPKEEPER_PORTRAIT_TILE: u16 = 0x055C;
 const SHOPKEEPER_PORTRAIT_TILES: usize = 36;
 const SHOPKEEPER_PORTRAIT_PALETTE: usize = 0x296300;
 
-fn hex6(value: usize) -> String {
-    format!("0x{value:06X}")
-}
-
-fn sha256(data: &[u8]) -> String {
-    png::hex(&Sha256::digest(data))
-}
-
 /// What the scene objects read: the map records, the field-object routines
 /// and their facing tables.
 pub struct Inputs<'a> {
@@ -425,7 +417,8 @@ fn preview(
         )?,
         None => pal_init_line_3(rom)?,
     };
-    let image = png::encode_indexed(width as u32, height as u32, &pixels, &palette, &[0])?;
+    let (image, image_sha256) =
+        png::encode_indexed_with_sha256(width as u32, height as u32, &pixels, &palette, &[0])?;
     crate::write_file(root, path, &image)?;
     let symbols: Vec<&str> = spec
         .object_ids
@@ -434,7 +427,7 @@ fn preview(
         .collect();
     Ok(Json::object()
         .with("png", path)
-        .with("png_sha256", png::image_sha256(&image)?)
+        .with("png_sha256", image_sha256)
         .with("size_pixels", vec![width, height])
         .with("tile_count", tiles.len())
         .with("preview_palette_line", PREVIEW_PALETTE_LINE)
@@ -445,7 +438,7 @@ fn preview(
 pub fn load_art(rom: &[u8], root: &Path, inputs: &Inputs) -> Result<Vec<Json>, PackError> {
     let mut records = Vec::with_capacity(LOAD_ART_RECORDS.len());
     for spec in &LOAD_ART_RECORDS {
-        let (raw, consumed) = nemesis::decompress(rom, spec.source)?;
+        let (raw, consumed) = inputs.decodes.nemesis(spec.source)?;
         let path = format!(
             "presentation/load_art/load_art_{:03x}.png",
             spec.destination_tile
@@ -471,7 +464,11 @@ pub fn load_art(rom: &[u8], root: &Path, inputs: &Inputs) -> Result<Vec<Json>, P
 }
 
 /// `_art_blob`: the bytes, the length read, and the compression.
-fn art_blob(rom: &[u8], spec: &Temporary) -> Result<(Vec<u8>, usize, &'static str), PackError> {
+fn art_blob(
+    rom: &[u8],
+    decodes: &Decodes,
+    spec: &Temporary,
+) -> Result<(Vec<u8>, usize, &'static str), PackError> {
     match spec.kind {
         SourceKind::RawFieldArt => {
             let raw = rom
@@ -485,7 +482,7 @@ fn art_blob(rom: &[u8], spec: &Temporary) -> Result<(Vec<u8>, usize, &'static st
             Ok((raw.to_vec(), raw.len(), "none"))
         }
         SourceKind::Nemesis => {
-            let (raw, consumed) = nemesis::decompress(rom, spec.source)?;
+            let (raw, consumed) = decodes.nemesis(spec.source)?;
             Ok((raw, consumed, "nemesis"))
         }
         SourceKind::MapArt => Ok((Vec::new(), 0, "map")),
@@ -543,7 +540,7 @@ fn partial_sheet(
 }
 
 /// `sheet_json`, in its own key order.
-fn sheet_json(sheet: &Sheet, path: &str, image: &[u8]) -> Result<Json, PackError> {
+fn sheet_json(sheet: &Sheet, path: &str, image_sha256: &str) -> Result<Json, PackError> {
     let source = if sheet.palette_line == PAL_INIT_LINE_3_CRAM_LINE {
         "Pal_Init_Line_3"
     } else {
@@ -582,7 +579,7 @@ fn sheet_json(sheet: &Sheet, path: &str, image: &[u8]) -> Result<Json, PackError
     );
     Ok(Json::object()
         .with("png", path)
-        .with("png_sha256", png::image_sha256(image)?)
+        .with("png_sha256", image_sha256)
         .with("frame_width", sheet.bounds.width())
         .with("frame_height", sheet.bounds.height())
         .with("frame_count", sheet.frames.len())
@@ -639,7 +636,7 @@ pub fn temporary_objects(rom: &[u8], root: &Path, inputs: &Inputs) -> Result<Vec
     let mut records = Vec::with_capacity(TEMPORARY_OBJECT_RECORDS.len());
     for spec in &TEMPORARY_OBJECT_RECORDS {
         let routine = inputs.routine(spec.object_id)?;
-        let (raw, consumed, compression) = art_blob(rom, spec)?;
+        let (raw, consumed, compression) = art_blob(rom, inputs.decodes, spec)?;
         let map = inputs
             .map(spec.map_id)
             .ok_or_else(|| PackError(format!("map 0x{:03X} has no record", spec.map_id)))?;
@@ -666,7 +663,7 @@ pub fn temporary_objects(rom: &[u8], root: &Path, inputs: &Inputs) -> Result<Vec
             // The map palette blob holds lines 0, 1 and 3; line 2 is the
             // party's own.
             for (address, tile) in RUNE_FLAELI_UPLOADS {
-                let (loaded, _) = nemesis::decompress(rom, address)?;
+                let (loaded, _) = inputs.decodes.nemesis(address)?;
                 art.vram.add(tile, &loaded)?;
             }
             palette.splice(32..48, palette_words(rom, RUNE_FLAELI_LINE_3, 16)?);
@@ -701,7 +698,13 @@ pub fn temporary_objects(rom: &[u8], root: &Path, inputs: &Inputs) -> Result<Vec
             && spec.object_id == CHEST_BARRIER_SPLINTER
             && let Some(table) = routine.mappings_addr
         {
-            let wanted = table_sequences(rom, table as usize, inputs.extents[&table])?;
+            let extent = inputs.extents.get(&table).copied().ok_or_else(|| {
+                PackError(format!(
+                    "{}: mapping table 0x{table:06X} has no facing-table extent",
+                    spec.symbol
+                ))
+            })?;
+            let wanted = table_sequences(rom, table as usize, extent)?;
             let line = routine.palette_line().unwrap_or(0);
             let reading = Reading {
                 art_tile: spec.art_tile,
@@ -720,7 +723,7 @@ pub fn temporary_objects(rom: &[u8], root: &Path, inputs: &Inputs) -> Result<Vec
                 rendered.reason.unwrap_or_default()
             )));
         };
-        let image = sheet_png(&sheet)?;
+        let (image, image_sha256) = sheet_png(&sheet)?;
         let path = format!(
             "presentation/temporary_objects/temporary_{:04x}_{:03x}.png",
             spec.object_id, spec.art_tile
@@ -732,7 +735,7 @@ pub fn temporary_objects(rom: &[u8], root: &Path, inputs: &Inputs) -> Result<Vec
             .with("source_consumed", consumed)
             .with("render_status", status)
             .with("missing_patterns", missing);
-        crate::json::overlay(&mut record, &sheet_json(&sheet, &path, &image)?);
+        crate::json::overlay(&mut record, &sheet_json(&sheet, &path, &image_sha256)?);
         let rune_line = spec.scene == "Event_RuneFlaeli" && sheet.palette_line == 3;
         if let Some(source) = palette_source.filter(|_| rune_line || spec.object_id == IGGLANOVA)
             && let Json::Object(pairs) = &mut record
@@ -746,8 +749,8 @@ pub fn temporary_objects(rom: &[u8], root: &Path, inputs: &Inputs) -> Result<Vec
 }
 
 /// `_emit_generic_portrait`: the shopkeeper's 36 patterns, six across.
-pub fn portrait(rom: &[u8], root: &Path) -> Result<Json, PackError> {
-    let (raw, consumed) = nemesis::decompress(rom, SHOPKEEPER_PORTRAIT_ART)?;
+pub fn portrait(rom: &[u8], decodes: &Decodes, root: &Path) -> Result<Json, PackError> {
+    let (raw, consumed) = decodes.nemesis(SHOPKEEPER_PORTRAIT_ART)?;
     let tiles = gfx::decode_tiles(&raw)?;
     if tiles.len() != SHOPKEEPER_PORTRAIT_TILES {
         return Err(PackError(format!(
@@ -756,7 +759,7 @@ pub fn portrait(rom: &[u8], root: &Path) -> Result<Json, PackError> {
         )));
     }
     let (width, height, pixels) = gfx::compose_sheet(&tiles, 6)?;
-    let image = png::encode_indexed(
+    let (image, image_sha256) = png::encode_indexed_with_sha256(
         width as u32,
         height as u32,
         &pixels,
@@ -768,7 +771,7 @@ pub fn portrait(rom: &[u8], root: &Path) -> Result<Json, PackError> {
     Ok(Json::object()
         .with("id", "shopkeeper_2")
         .with("png", path)
-        .with("png_sha256", png::image_sha256(&image)?)
+        .with("png_sha256", image_sha256)
         .with("size_pixels", vec![width, height])
         .with("art", hex6(SHOPKEEPER_PORTRAIT_ART))
         .with("art_consumed", consumed)

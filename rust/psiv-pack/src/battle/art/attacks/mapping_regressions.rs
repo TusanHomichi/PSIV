@@ -22,22 +22,10 @@ fn non_square_column_stride_both_flips_and_transparent_black_sat_ownership() {
             .with("priority", priority)
     };
     let tiles: Vec<_> = (1..=6).map(|i| [i; 64]).collect();
-    let palette = [[0; 3]; 16];
     for (flip, expected) in [(false, [1, 4, 2, 5, 3, 6]), (true, [6, 3, 5, 2, 4, 1])] {
         let record = Json::object().with("entries", vec![sprite(0, 2, 3, flip, false)]);
-        let bytes = render(&tiles, &record, canvas, (0, 0), &palette, None).unwrap();
-        let p = png::decode(&bytes).unwrap();
-        assert_eq!(
-            [
-                p.pixels[0],
-                p.pixels[8],
-                p.pixels[128],
-                p.pixels[136],
-                p.pixels[256],
-                p.pixels[264]
-            ],
-            expected
-        );
+        let [p, ..] = render(&tiles, &record, canvas, (0, 0)).unwrap();
+        assert_eq!([p[0], p[8], p[128], p[136], p[256], p[264]], expected);
     }
     let mut tiles = [[1; 64], [2; 64]];
     tiles[0][0] = 0;
@@ -49,25 +37,23 @@ fn non_square_column_stride_both_flips_and_transparent_black_sat_ownership() {
                 sprite(1, 1, 1, false, !first_priority),
             ],
         );
-        let bytes = |priority| {
-            render(
-                &tiles,
-                &record,
-                Canvas {
-                    width: 8,
-                    height: 8,
-                    ..canvas
-                },
-                (0, 0),
-                &palette,
-                priority,
-            )
-            .unwrap()
-        };
-        let combined = png::decode(&bytes(None)).unwrap().pixels;
+        let [combined, low, high] = render(
+            &tiles,
+            &record,
+            Canvas {
+                width: 8,
+                height: 8,
+                ..canvas
+            },
+            (0, 0),
+        )
+        .unwrap();
         assert_eq!(combined, [vec![2], vec![1; 63]].concat());
-        let front = png::decode(&bytes(Some(first_priority))).unwrap().pixels;
-        let rear = png::decode(&bytes(Some(!first_priority))).unwrap().pixels;
+        let (front, rear) = if first_priority {
+            (high, low)
+        } else {
+            (low, high)
+        };
         assert_eq!(front, [vec![0], vec![1; 63]].concat());
         assert_eq!(rear, [vec![2], vec![0; 63]].concat());
         assert!(front.iter().zip(&rear).all(|(&a, &b)| a == 0 || b == 0));

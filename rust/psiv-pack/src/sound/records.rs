@@ -104,7 +104,7 @@ fn raw_record(
         end_offset_exclusive: rom_offset(end),
         size_bytes: raw.len() as u64,
         raw_file: raw_path,
-        raw_sha256: sha(raw),
+        raw_sha256: sha256(raw),
     })
 }
 
@@ -343,7 +343,7 @@ pub(super) fn envelopes(
                 size_bytes: data.len() as u64,
                 terminal: hx(usize::from(terminal), 2),
                 raw_file: path,
-                raw_sha256: sha(data),
+                raw_sha256: sha256(data),
                 raw_hex: hex(data),
             })
         })

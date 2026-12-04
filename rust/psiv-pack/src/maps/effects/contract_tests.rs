@@ -13,7 +13,7 @@ fn writes(e: &Value) -> Vec<&Value> {
     paths(e).iter().flat_map(|p| array(&p["writes"])).collect()
 }
 fn resolve(plane: Plane, x: u16, y: u16, disp: i16, widths: [i64; 2]) -> Value {
-    Value::from(&resolve_layout_write(
+    Value::try_from(&resolve_layout_write(
         0x1234,
         (
             LayoutTarget {
@@ -29,6 +29,7 @@ fn resolve(plane: Plane, x: u16, y: u16, disp: i16, widths: [i64; 2]) -> Value {
             heights: [128, 128],
         },
     ))
+    .unwrap()
 }
 
 #[test]
@@ -155,7 +156,10 @@ fn retail_paths_keep_gate_polarity_loops_absolute_writes_and_spaceport_choices()
     );
     assert_eq!(live[0].writes.len(), 1);
     assert_eq!(live[0].writes[0].kind, "object_despawn");
-    assert_eq!(Value::from(&live[0].writes[0].detail)["object_index"], 7);
+    assert_eq!(
+        Value::try_from(&live[0].writes[0].detail).unwrap()["object_index"],
+        7
+    );
     let maps = extract_maps(data, &Decodes::new(data)).unwrap();
     let academy = maps.real().find(|r| r.id == 0x13).unwrap();
     assert_eq!(
@@ -194,7 +198,9 @@ fn retail_paths_keep_gate_polarity_loops_absolute_writes_and_spaceport_choices()
             .iter()
             .map(|w| {
                 assert_eq!(w.kind, "object_despawn");
-                Value::from(&w.detail)["object_index"].as_u64().unwrap()
+                Value::try_from(&w.detail).unwrap()["object_index"]
+                    .as_u64()
+                    .unwrap()
             })
             .collect();
         ids.sort_unstable();
@@ -216,7 +222,7 @@ fn retail_census_accounts_for_every_path_object_slot_refusal_and_flag_clear() {
     let data = rom.bytes();
     let maps = extract_maps(data, &Decodes::new(data)).unwrap();
     let effects = extract_map_effects(data, maps.real()).unwrap();
-    let c = Value::from(&effects.census);
+    let c = Value::try_from(&effects.census).unwrap();
     for (key, n) in [
         ("table_entries", 160),
         ("referenced_entries", 127),
@@ -303,7 +309,7 @@ fn retail_census_accounts_for_every_path_object_slot_refusal_and_flag_clear() {
         };
         assert_eq!(entries.len(), record.map_data_manager.ids.len());
         for (e, &id) in entries.iter().zip(&record.map_data_manager.ids) {
-            let e = Value::from(e);
+            let e = Value::try_from(e).unwrap();
             assert_eq!(e["entry"], id);
             if e["decoded"] == false {
                 assert!(
@@ -380,12 +386,13 @@ fn retail_census_accounts_for_every_path_object_slot_refusal_and_flag_clear() {
     );
 
     let emitted = |map, index| {
-        Value::from(
+        Value::try_from(
             effects.per_map[&map]
                 .iter()
                 .find(|e| int(e, "entry") == Some(index))
                 .unwrap(),
         )
+        .unwrap()
     };
     let aiedo = emitted(0x54, 0x83);
     assert_eq!(

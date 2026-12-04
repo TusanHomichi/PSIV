@@ -50,14 +50,14 @@ fn every_block_decodes_to_its_documented_range() {
     for (block, (label, compressed, decompressed)) in blocks.into_iter().zip(expected) {
         assert_eq!(block.label, label);
         let (bytes, source) = decompress(&rom, &decodes, block).unwrap();
-        let source = Value::from(&source);
+        let source = Value::try_from(&source).unwrap();
         assert_eq!(source["compressed_size"], compressed, "{label}");
         assert_eq!(bytes.len(), decompressed, "{label}");
         assert_eq!(source["decompressed_size"], decompressed, "{label}");
         assert_eq!(source["compression"], "kosinski", "{label}");
         assert_eq!(source["compressed_sha256"].as_str().unwrap().len(), 64);
     }
-    let first = Value::from(&decompress(&rom, &decodes, &BLOCKS[0]).unwrap().1);
+    let first = Value::try_from(&decompress(&rom, &decodes, &BLOCKS[0]).unwrap().1).unwrap();
     assert_eq!(
         (&first["rom_offset"], &first["rom_end_exclusive"]),
         (&json!("0x283E6C"), &json!("0x2842AE"))

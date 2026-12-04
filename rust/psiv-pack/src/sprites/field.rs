@@ -12,15 +12,16 @@ use super::compose::{
 };
 use super::objects::FieldObjectRoutine;
 use super::records::{
-    FACINGS, RAM_BASE, ROM_LIMIT, bounds, decode_mapping, decode_sequence, facing_name, hex6,
-    u32_at,
+    FACINGS, RAM_BASE, ROM_LIMIT, bounds, decode_mapping, decode_sequence, facing_name, u32_at,
 };
 use crate::PackError;
 use crate::decode::{Call, Decodes};
 use crate::gfx::{self, TILE_SIZE};
+use crate::map_symbols::CHARACTER_SYMBOLS;
 use crate::maps::layouts::TilePatterns;
 use crate::maps::records::MapRecord;
 use crate::png::hex;
+use crate::rom::hex6;
 
 const CHAR_FIELD_ART_PTRS: usize = 0x05E732;
 const CHAR_SPRITE_MAPPINGS_PTRS: usize = 0x05E75E;
@@ -32,13 +33,10 @@ const PALETTE_LINE_SIZE: usize = 32;
 const COLORS_PER_LINE: usize = 16;
 /// The map palette blob holds CRAM lines 0, 1 and 3, in that order.
 pub const MAP_PALETTE_LINE_ORDER: [u8; 3] = [0, 1, 3];
-const PARTY_SYMBOLS: [&str; 11] = [
-    "Chaz", "Alys", "Hahn", "Rune", "Gryz", "Rika", "Demi", "Wren", "Raja", "Kyra", "Seth",
-];
 const STATIC_SEQUENCE: &str = "static";
 
 fn char_field_art_pointers(rom: &[u8]) -> Result<Vec<u32>, PackError> {
-    (0..PARTY_SYMBOLS.len())
+    (0..CHARACTER_SYMBOLS.len())
         .map(|slot| u32_at(rom, CHAR_FIELD_ART_PTRS + slot * 4))
         .collect()
 }
@@ -172,7 +170,14 @@ pub(crate) fn table_sequences(
     } else {
         facings
     };
-    let mut selectors = FACINGS[..facings].to_vec();
+    let mut selectors = FACINGS
+        .get(..facings)
+        .ok_or_else(|| {
+            PackError(format!(
+                "a facing table holds at most 4 facings, not {facings}"
+            ))
+        })?
+        .to_vec();
     // Grave scene $06FD0E/$06FD50 selects two additional sequence pointers.
     if table == 0x04DF1C {
         selectors.extend([(0x10, "facing_0x10"), (0x14, "facing_0x14")]);
@@ -218,8 +223,8 @@ pub fn party_sprites(
     routines: &[FieldObjectRoutine],
 ) -> Result<Vec<PartySprite>, PackError> {
     let palette = pal_init_line_3(rom)?;
-    let mut sprites = Vec::with_capacity(PARTY_SYMBOLS.len());
-    for (slot, &symbol) in PARTY_SYMBOLS.iter().enumerate() {
+    let mut sprites = Vec::with_capacity(CHARACTER_SYMBOLS.len());
+    for (slot, &symbol) in CHARACTER_SYMBOLS.iter().enumerate() {
         let art = u32_at(rom, CHAR_FIELD_ART_PTRS + slot * 4)?;
         let table = u32_at(rom, CHAR_SPRITE_MAPPINGS_PTRS + slot * 4)?;
         let Some(routine) = routines.iter().find(|r| r.symbol == symbol) else {
@@ -651,5 +656,6 @@ mod scripted_sequences_tests {
             &[("facing_0x10".into(), 0x104), ("facing_0x14".into(), 0x105)]
         );
         assert_eq!(table_sequences(&rom, 0x4df18, 4).unwrap().len(), 4);
+        assert!(table_sequences(&rom, 0x4df18, 5).is_err());
     }
 }

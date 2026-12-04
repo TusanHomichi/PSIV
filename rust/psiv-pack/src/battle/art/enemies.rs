@@ -12,11 +12,13 @@ use std::path::Path;
 use super::{
     ENEMY_FIXED_COLORS, ENEMY_PALETTE_COLORS, ENEMY_PALETTE_FIRST_INDEX, ENEMY_PALETTE_STRIDE,
     ENEMY_PALETTE_TABLE, LINE_DEPENDENT_INDEX, TRANSPARENT_INDEX, UI_COLOR_14, UI_COLOR_SITES,
-    compose, enemy_palette, enemy_palette_words, safe,
+    compose, enemy_palette, enemy_palette_words,
 };
 use crate::battle::names::enemy_symbols;
 use crate::decode::{enigma, nemesis};
 use crate::json::Json;
+use crate::rom::hex6;
+use crate::rom::safe_filename;
 use crate::{PackError, gfx, png};
 
 #[cfg(test)]
@@ -35,10 +37,6 @@ const PNG_DIRECTORY: &str = "battle/art/enemies";
 
 fn refuse<T>(message: String) -> Result<T, PackError> {
     Err(PackError(message))
-}
-
-fn hex6(value: usize) -> String {
-    format!("0x{value:06X}")
 }
 
 /// One graphics record (`enemy_records`).
@@ -169,6 +167,13 @@ fn bank_order(
 pub fn mapping(rom: &[u8], record: &Record) -> Result<(Vec<u16>, &'static str, usize), PackError> {
     let columns = 2 * usize::from(record.half_width);
     let expected = columns * usize::from(record.height);
+    // Every consumer divides the body into rows of `columns` cells.
+    if expected == 0 {
+        return refuse(format!(
+            "enemy 0x{:02X} ({}): a {}x{} half-size body has no cells",
+            record.id, record.symbol, record.half_width, record.height
+        ));
+    }
     let (words, format) = if RAW_MAPPING_IDS.contains(&record.id) {
         let words = (0..expected)
             .map(|i| crate::m68k::w(rom, record.mapping + 2 * i))
@@ -275,7 +280,7 @@ pub fn write(rom: &[u8], root: &Path) -> Result<Json, PackError> {
         }
         let (width, height, pixels) = compose(&words, columns, &tiles, 0)?;
         seen.extend(pixels.iter().copied());
-        let image = png::encode_indexed(
+        let (image, image_sha256) = png::encode_indexed_with_sha256(
             width as u32,
             height as u32,
             &pixels,
@@ -295,7 +300,7 @@ pub fn write(rom: &[u8], root: &Path) -> Result<Json, PackError> {
         let path = format!(
             "{PNG_DIRECTORY}/{:03}_{}.png",
             record.id,
-            safe(record.symbol)
+            safe_filename(record.symbol)
         );
         crate::write_file(root, &path, &image)?;
         let rows = usize::from(record.height);
@@ -304,7 +309,7 @@ pub fn write(rom: &[u8], root: &Path) -> Result<Json, PackError> {
                 .with("id", record.id)
                 .with("symbol", record.symbol)
                 .with("png", path.as_str())
-                .with("png_sha256", png::image_sha256(&image)?)
+                .with("png_sha256", image_sha256)
                 .with("record_offset", hex6(record.offset))
                 .with("half_width_cells", record.half_width)
                 .with("width_cells", columns)
@@ -379,7 +384,7 @@ pub fn write(rom: &[u8], root: &Path) -> Result<Json, PackError> {
                 ),
         )
         .with("enemies", entries)
-        .with("format_version", crate::battle::FORMAT_VERSION))
+        .with("format_version", crate::PACK_FORMAT_VERSION))
 }
 
 #[cfg(test)]
@@ -419,5 +424,18 @@ mod tests {
         };
         let (words, format, columns) = mapping(&rom, &record).unwrap();
         assert_eq!((words, format, columns), (vec![1, 2, 3, 4], "raw_words", 2));
+        for (half_width, height) in [(0, 2), (1, 0)] {
+            let empty = Record {
+                half_width,
+                height,
+                ..record
+            };
+            assert!(
+                mapping(&rom, &empty)
+                    .unwrap_err()
+                    .0
+                    .contains("has no cells")
+            );
+        }
     }
 }

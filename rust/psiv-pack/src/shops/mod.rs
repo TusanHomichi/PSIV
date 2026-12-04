@@ -24,13 +24,13 @@ use psiv_data::{
 };
 
 use crate::json::{Json, overlay};
-use crate::text::{decode_string, extract_names};
+use crate::rom::hex6;
+use crate::text::decode_string;
 use crate::{PackError, Rom};
 
 use flow::{Flow, MAX_PARTY, PRICE_OFFSET, read_flow, sell_price};
 use tables::{INN_GROUP, Inventory, Location, SHOP_COUNT, item_symbol};
 
-const FORMAT_VERSION: u32 = 2;
 const FILE: &str = "shops.json";
 /// The farewell a shopkeeper says when Cancel leaves the BUY/SELL menu
 /// (`Win_ShopBuySell`'s `loc_65014`, `ps4.asm:135009-135045`): `loc_682A4`'s
@@ -95,18 +95,14 @@ fn price(prices: &[Price], item: u8) -> &Price {
     &prices[usize::from(item) - 1]
 }
 
-fn item_names(rom: &[u8]) -> Result<HashMap<u64, String>, PackError> {
-    let names = serde_json::Value::from(&extract_names(rom)?);
+fn item_names(rom: &Rom) -> Result<HashMap<u64, String>, PackError> {
+    let names = rom.names()?;
     Ok(names["item_names"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|entry| Some((entry["id"].as_u64()?, entry["name"].as_str()?.to_owned())))
         .collect())
-}
-
-fn hex6(value: usize) -> String {
-    format!("0x{value:06X}")
 }
 
 fn type_json(kind: u8) -> Json {
@@ -118,12 +114,6 @@ fn type_json(kind: u8) -> Json {
 /// A counter's standing cell: `GetChunkAndCollision` adds `$10` to Y.
 fn cell(x: u16, y: u16) -> (u16, u16) {
     (x >> 4, (y + 0x10) >> 4)
-}
-
-fn serialize<T: serde::Serialize>(value: &T, what: &str) -> Result<Json, PackError> {
-    serde_json::to_value(value)
-        .map(|value| Json::from(&value))
-        .map_err(|error| PackError(format!("cannot serialize {what}: {error}")))
 }
 
 struct Counter<'a> {
@@ -185,7 +175,7 @@ fn counter<'a>(
             .with("object_index", npc.index)
             .with("object_id", npc.object_id)
             .with("symbol", npc.symbol.clone())
-            .with("facing", serialize(&npc.facing, "a facing")?)
+            .with("facing", Json::from_serialize(&npc.facing, "a facing")?)
             .with("dialogue_id", npc.dialogue_id)
             .with("x_cell", npc.x_cell)
             .with("y_cell", npc.y_cell),
@@ -233,7 +223,7 @@ pub fn build(rom: &Rom, root: &Path, maps: &[ShopMap]) -> Result<Json, PackError
     let lists = tables::inventories(data)?;
     let rows = tables::locations(data, lists.len())?;
     let prices = prices(data, flow.sell_divisor)?;
-    let names = item_names(data)?;
+    let names = item_names(rom)?;
     let maps_by_id: BTreeMap<u16, &ShopMap> = maps.iter().map(|map| (map.id, map)).collect();
     let mut objects: HashMap<(u16, u32, u32), &Npc> = HashMap::new();
     for map in maps {
@@ -275,7 +265,7 @@ pub fn build(rom: &Rom, root: &Path, maps: &[ShopMap]) -> Result<Json, PackError
     }
     let (inventories, inventory_research) = inventories(&lists, &prices, &names, &bound)?;
     let (inns, inn_research) = inns(&rates, &counters, &flow)?;
-    let portraits = portraits::write(data, root)?;
+    let portraits = portraits::write(data, rom.decodes(), root)?;
 
     let census = census(
         &counters,
@@ -300,9 +290,9 @@ pub fn build(rom: &Rom, root: &Path, maps: &[ShopMap]) -> Result<Json, PackError
         inns,
         lines: lines(rom)?,
     };
-    let mut out = serialize(&typed, "the shops")?;
+    let mut out = Json::from_serialize(&typed, "the shops")?;
     let research = Json::object()
-        .with("format_version", FORMAT_VERSION)
+        .with("format_version", crate::PACK_FORMAT_VERSION)
         .with("kind", "shops")
         .with("counter_count", counters.len())
         .with("inventory_count", lists.len())
@@ -662,9 +652,9 @@ mod tests {
 
     #[test]
     fn an_item_type_outside_the_table_has_no_name() {
-        let named = serde_json::Value::from(&type_json(8));
+        let named = serde_json::Value::try_from(&type_json(8)).unwrap();
         assert_eq!(named["name"], "disposable_item");
-        assert!(serde_json::Value::from(&type_json(11))["name"].is_null());
+        assert!(serde_json::Value::try_from(&type_json(11)).unwrap()["name"].is_null());
     }
 
     #[test]

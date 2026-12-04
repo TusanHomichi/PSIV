@@ -11,11 +11,14 @@ use std::collections::BTreeSet;
 
 use psiv_data::{Level, LevelStats, LevelTable, LevelsFile, NamedId};
 
-use super::names::{CHARACTERS, SKILLS, TECHNIQUES};
-use super::{FORMAT_VERSION, range, serialize};
+use super::names::{SKILLS, TECHNIQUES};
+use super::range;
 use crate::PackError;
 use crate::json::{Json, overlay};
+use crate::m68k;
+use crate::map_symbols::CHARACTER_SYMBOLS;
 use crate::png::hex;
+use crate::rom::hex6;
 
 /// `TABLES["level_pointers"]`.
 const POINTERS: usize = 0x004074;
@@ -23,24 +26,12 @@ const POINTER_BYTES: usize = 6;
 const RECORD_BYTES: usize = 22;
 const LAST_LEVEL: u16 = 99;
 
-fn hex6(value: usize) -> String {
-    format!("0x{value:06X}")
-}
-
 /// `_named_id`: 0 is nothing; otherwise a 1-based index into `names`.
 fn named(value: u8, names: &[&str]) -> Option<NamedId> {
     (value != 0).then(|| NamedId {
         id: u16::from(value),
         name: names.get(usize::from(value) - 1).map(|&n| n.to_owned()),
     })
-}
-
-fn word(rom: &[u8], at: usize) -> Result<u16, PackError> {
-    Ok(crate::m68k::w(rom, at)?)
-}
-
-fn long(rom: &[u8], at: usize) -> Result<u32, PackError> {
-    Ok(crate::m68k::l(rom, at)?)
 }
 
 /// One 22-byte record.
@@ -68,10 +59,10 @@ pub fn build(rom: &[u8]) -> Result<Json, PackError> {
     let mut tables = Vec::new();
     let mut research = Vec::new();
     let mut pointer_records = Vec::new();
-    for (id, name) in CHARACTERS.iter().enumerate() {
+    for (id, name) in CHARACTER_SYMBOLS.iter().enumerate() {
         let at = POINTERS + id * POINTER_BYTES;
-        let starting_level = word(rom, at)?;
-        let table = long(rom, at + 2)? as usize;
+        let starting_level = m68k::w(rom, at)?;
+        let table = m68k::l(rom, at + 2)? as usize;
         let count = LAST_LEVEL
             .checked_sub(starting_level)
             .ok_or_else(|| PackError(format!("{name} starts past level {LAST_LEVEL}")))?;
@@ -136,12 +127,12 @@ pub fn build(rom: &[u8]) -> Result<Json, PackError> {
                 .count(),
         );
     let file = LevelsFile {
-        format_version: FORMAT_VERSION,
+        format_version: crate::PACK_FORMAT_VERSION,
         character_count: tables.len() as u32,
         total_records: total as u32,
         characters: tables,
     };
-    let mut out = serialize(&file, "the levels")?;
+    let mut out = Json::from_serialize(&file, "the levels")?;
     let extra = Json::object()
         .with("kind", "battle_levels")
         .with(
@@ -149,7 +140,7 @@ pub fn build(rom: &[u8]) -> Result<Json, PackError> {
             Json::object()
                 .with("rom_offset", hex6(POINTERS))
                 .with("record_size", POINTER_BYTES)
-                .with("count", CHARACTERS.len())
+                .with("count", CHARACTER_SYMBOLS.len())
                 .with("records", pointer_records),
         )
         .with("characters", research)

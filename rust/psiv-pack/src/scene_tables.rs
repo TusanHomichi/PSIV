@@ -11,9 +11,9 @@
 
 use std::path::Path;
 
-use sha2::{Digest, Sha256};
-
 use crate::json::Json;
+use crate::m68k;
+use crate::rom::hex6;
 use crate::ship_menu::WIN_GROUP_EVENT;
 use crate::text::{WINDOW, decode_name};
 use crate::{PackError, Rom, gfx};
@@ -31,14 +31,6 @@ fn refuse<T>(message: String) -> Result<T, PackError> {
     Err(PackError(message))
 }
 
-fn hex6(value: usize) -> String {
-    format!("0x{value:06X}")
-}
-
-fn word(rom: &[u8], at: usize) -> Result<u16, PackError> {
-    Ok(crate::m68k::w(rom, at)?)
-}
-
 fn long(rom: &[u8], at: usize) -> Result<usize, PackError> {
     Ok(crate::m68k::l(rom, at)? as usize)
 }
@@ -46,10 +38,6 @@ fn long(rom: &[u8], at: usize) -> Result<usize, PackError> {
 fn bytes(rom: &[u8], at: usize, len: usize) -> Result<&[u8], PackError> {
     rom.get(at..at + len)
         .ok_or_else(|| PackError(format!("0x{at:06X} (+{len}) runs past the end of the ROM")))
-}
-
-fn sha256(rom: &[u8]) -> String {
-    crate::png::hex(&Sha256::digest(rom))
 }
 
 // ---------------------------------------------------------------------------
@@ -93,11 +81,11 @@ fn job_name(rom: &[u8], at: usize) -> Result<String, PackError> {
 }
 
 /// `extract_guild`.
-fn guild(rom: &[u8]) -> Result<Json, PackError> {
-    if word(rom, GUILD_EVENT)? != LEA_ABS_A0 || long(rom, GUILD_EVENT + 2)? != GUILD_DATA {
+fn guild(rom: &[u8], rom_sha256: &str) -> Result<Json, PackError> {
+    if m68k::w(rom, GUILD_EVENT)? != LEA_ABS_A0 || long(rom, GUILD_EVENT + 2)? != GUILD_DATA {
         return refuse("Event_HuntersGuild does not open with its table's lea".into());
     }
-    if word(rom, PENDING_LEA)? != LEA_ABS_A0 || long(rom, PENDING_LEA + 2)? != PENDING {
+    if m68k::w(rom, PENDING_LEA)? != LEA_ABS_A0 || long(rom, PENDING_LEA + 2)? != PENDING {
         return refuse("the list loop does not name GuildText_ListingPending".into());
     }
     if long(rom, MAP_PALETTE_POINTER)? != MAP_PALETTE {
@@ -109,7 +97,7 @@ fn guild(rom: &[u8]) -> Result<Json, PackError> {
     };
     let names = (0..GUILD_ROWS)
         .map(|row| {
-            let offset = usize::from(word(rom, GUILD_NAME_OFFSETS + row * 2)?);
+            let offset = usize::from(m68k::w(rom, GUILD_NAME_OFFSETS + row * 2)?);
             job_name(rom, GUILD_NAME_OFFSETS + offset)
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -119,7 +107,7 @@ fn guild(rom: &[u8]) -> Result<Json, PackError> {
     Ok(Json::object()
         .with("format_version", TABLE_FORMAT_VERSION)
         .with("kind", "guild")
-        .with("rom_sha256", sha256(rom))
+        .with("rom_sha256", rom_sha256)
         .with(
             "window",
             Json::object()
@@ -170,15 +158,15 @@ const CHARACTER_STATS: usize = 0xFFFF_F500;
 const RECORD_BYTES: usize = 0x80;
 
 fn lea_a0(rom: &[u8], at: usize, what: &str) -> Result<usize, PackError> {
-    if word(rom, at)? != LEA_ABS_A0 {
+    if m68k::w(rom, at)? != LEA_ABS_A0 {
         return refuse(format!("no `lea (...).l, a0` naming {what} at 0x{at:06X}"));
     }
     long(rom, at + 2)
 }
 
 /// `extract_fifth`.
-fn fifth(rom: &[u8]) -> Result<Json, PackError> {
-    if word(rom, FIFTH_EVENT)? != JSR_ABS || long(rom, FIFTH_EVENT + 2)? != CALC_PARTY_NUMBER {
+fn fifth(rom: &[u8], rom_sha256: &str) -> Result<Json, PackError> {
+    if m68k::w(rom, FIFTH_EVENT)? != JSR_ABS || long(rom, FIFTH_EVENT + 2)? != CALC_PARTY_NUMBER {
         return refuse("Event_PickingFifthCharacter does not open with jsr CalcPartyNumber".into());
     }
     let rows_at = lea_a0(rom, ROWS_LEA, "loc_72182")?;
@@ -191,8 +179,8 @@ fn fifth(rom: &[u8]) -> Result<Json, PackError> {
         flags.push(raw[6]);
         rows.push(
             Json::object()
-                .with("x", word(rom, at)?)
-                .with("y", word(rom, at + 2)?)
+                .with("x", m68k::w(rom, at)?)
+                .with("y", m68k::w(rom, at + 2)?)
                 .with("character", raw[4])
                 .with("first_line", raw[5])
                 .with("picked_flag", raw[6]),
@@ -203,8 +191,8 @@ fn fifth(rom: &[u8]) -> Result<Json, PackError> {
     let mut cleared = Vec::new();
     for n in 0..FIFTH_ROWS {
         let at = CLEARS + n * 10;
-        if word(rom, at)? != MOVE_B_IMM_D0
-            || word(rom, at + 4)? != JSR_ABS
+        if m68k::w(rom, at)? != MOVE_B_IMM_D0
+            || m68k::w(rom, at + 4)? != JSR_ABS
             || long(rom, at + 6)? != EVENT_FLAGS_CLEAR
         {
             return refuse(format!(
@@ -235,7 +223,7 @@ fn fifth(rom: &[u8]) -> Result<Json, PackError> {
     Ok(Json::object()
         .with("format_version", TABLE_FORMAT_VERSION)
         .with("kind", "fifth")
-        .with("rom_sha256", sha256(rom))
+        .with("rom_sha256", rom_sha256)
         .with("rows", rows)
         .with("records", records)
         .with(
@@ -251,8 +239,8 @@ fn fifth(rom: &[u8]) -> Result<Json, PackError> {
 /// `guild/guild.json` and `fifth/fifth.json`.
 pub fn build(rom: &Rom, root: &Path) -> Result<Json, PackError> {
     let data = rom.bytes();
-    let guild_sha = crate::write_json(root, "guild/guild.json", &guild(data)?)?;
-    let fifth_sha = crate::write_json(root, "fifth/fifth.json", &fifth(data)?)?;
+    let guild_sha = crate::write_json(root, "guild/guild.json", &guild(data, rom.sha256())?)?;
+    let fifth_sha = crate::write_json(root, "fifth/fifth.json", &fifth(data, rom.sha256())?)?;
     let mut part = crate::file_part("guild", "guild/guild.json", guild_sha);
     crate::json::overlay(
         &mut part,
@@ -266,7 +254,7 @@ mod tests {
     use super::*;
 
     fn value(json: &Json) -> serde_json::Value {
-        serde_json::Value::from(json)
+        serde_json::Value::try_from(json).unwrap()
     }
 
     /// Ported from [retired test_guild_pack](https://github.com/TusanHomichi/PSIV/blob/902868b517fd6b8eb0aee15b5dd500623cc7954c/tests/test_guild_pack.py) (#216).
@@ -276,7 +264,7 @@ mod tests {
             return;
         };
         let data = rom.bytes();
-        let record = value(&guild(data).unwrap());
+        let record = value(&guild(data, rom.sha256()).unwrap());
         for key in ["names", "rows", "money"] {
             assert_eq!(record[key].as_array().unwrap().len(), 8, "{key}");
         }
@@ -298,7 +286,7 @@ mod tests {
         for offset in [GUILD_EVENT + 2, PENDING_LEA + 2, MAP_PALETTE_POINTER] {
             let mut broken = data.to_vec();
             broken[offset] ^= 0xFF;
-            assert!(guild(&broken).is_err(), "0x{offset:X}");
+            assert!(guild(&broken, rom.sha256()).is_err(), "0x{offset:X}");
         }
     }
 
@@ -309,7 +297,7 @@ mod tests {
             return;
         };
         let data = rom.bytes();
-        let record = value(&fifth(data).unwrap());
+        let record = value(&fifth(data, rom.sha256()).unwrap());
         let rows = record["rows"].as_array().unwrap();
         assert_eq!(rows.len(), FIFTH_ROWS);
         let mut characters: Vec<String> = rows.iter().map(|r| r["character"].to_string()).collect();
@@ -369,7 +357,7 @@ mod tests {
         for offset in [FIFTH_EVENT + 2, ROWS_LEA, RECORDS_LEA, CLEARS, CLEARS + 3] {
             let mut broken = data.to_vec();
             broken[offset] ^= 0xFF;
-            assert!(fifth(&broken).is_err(), "0x{offset:X}");
+            assert!(fifth(&broken, rom.sha256()).is_err(), "0x{offset:X}");
         }
         // A record that is no character is refused.
         let at = usize::from_str_radix(
@@ -382,7 +370,7 @@ mod tests {
         .unwrap();
         let mut broken = data.to_vec();
         broken[at + 3] ^= 0x01;
-        assert!(fifth(&broken).is_err());
+        assert!(fifth(&broken, rom.sha256()).is_err());
     }
 
     /// Ported from the two files' manifest-entry tests: each part names the

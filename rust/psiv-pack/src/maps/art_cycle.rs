@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use super::draw::{priority_overlay, render_layout};
+use super::draw::{Picture, priority_overlay, render_layout};
 use super::effects::{field, text};
 use super::layouts::{MapLayout, TilePatterns};
 use super::records::MapRecord;
@@ -137,16 +137,17 @@ pub fn extract_tile_dma_frames(
 
 /// Render every non-base frame of `dma` for one layout (base map or layout
 /// variant) and its optional priority overlay. Frames identical to frame 0
-/// reuse frame 0's path without writing a duplicate PNG.
+/// reuse frame 0's path without writing (or encoding) a duplicate PNG: one
+/// palette over the same pixels is the same file.
 #[allow(clippy::too_many_arguments)]
 pub fn render_art_cycle_frames(
     decoded: &MapLayout,
     palette: &[[u8; 3]],
     dma: &TileDmaFrames,
     base_png_name: &str,
-    base_png: &[u8],
+    base_png: &Picture,
     over_png_name: Option<&str>,
-    over_png: Option<&[u8]>,
+    over_png: Option<&Picture>,
     files: &mut Vec<(String, Vec<u8>)>,
     art_cycle_images: &mut BTreeMap<String, Vec<String>>,
 ) -> Result<(), PackError> {
@@ -165,30 +166,28 @@ pub fn render_art_cycle_frames(
             &patterns,
             palette,
         )?;
-        if image == base_png {
+        if image == *base_png {
             base_list.push(base_png_name.to_owned());
         } else {
             let name = format!("{}_art{idx}.png", base_png_name.trim_end_matches(".png"));
-            files.push((name.clone(), image));
+            files.push((name.clone(), image.encode()?));
             base_list.push(name);
         }
         if let (Some(over_name), Some(over_base), Some(over_out)) =
             (over_png_name, over_png, over_list.as_mut())
         {
-            let patched = MapLayout {
-                spec: decoded.spec.clone(),
-                chunks: decoded.chunks.clone(),
-                fg: decoded.fg.clone(),
-                bg: decoded.bg.clone(),
-                collision: decoded.collision.clone(),
-                patterns,
-            };
-            let (overlay, _) = priority_overlay(&patched, palette)?;
-            if overlay.as_deref() == Some(over_base) {
+            let (overlay, _) = priority_overlay(
+                &decoded.chunks,
+                &decoded.bg,
+                &decoded.fg,
+                &patterns,
+                palette,
+            )?;
+            if overlay.as_ref() == Some(over_base) {
                 over_out.push(over_name.to_owned());
             } else if let Some(overlay) = overlay {
                 let name = format!("{}_art{idx}.png", over_name.trim_end_matches(".png"));
-                files.push((name.clone(), overlay));
+                files.push((name.clone(), overlay.encode()?));
                 over_out.push(name);
             } else {
                 over_out.push(over_name.to_owned());
@@ -219,7 +218,8 @@ mod tests {
         };
         let data = rom.bytes();
         let decodes = Decodes::new(data);
-        let inputs = map_inputs(data, &decodes).unwrap();
+        let maps = crate::maps::extract_maps(data, &decodes).unwrap();
+        let inputs = map_inputs(data, &maps).unwrap();
 
         for id in [0x19A, 0x19C, 0x19D, 0x19E, 0x19F] {
             let record = inputs.maps.real().find(|m| m.id == id).unwrap();

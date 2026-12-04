@@ -6,6 +6,7 @@
 
 use crate::json::Json;
 use crate::m68k::{expect, l, w};
+use crate::rom::hex6;
 use crate::{PackError, Rom, rom};
 
 use super::tables::{self, SHOP_GROUPS};
@@ -90,10 +91,6 @@ pub struct Flow {
     pub portrait_pointers: usize,
     /// Each portrait group's art addresses, group 0 the innkeepers.
     pub portrait_groups: [Vec<u32>; 2],
-}
-
-fn hex6(value: usize) -> String {
-    format!("0x{value:06X}")
 }
 
 fn ram(word: u16) -> String {

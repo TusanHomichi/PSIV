@@ -19,10 +19,9 @@ use psiv_data::{
 };
 use sha2::{Digest, Sha256};
 
-use crate::decode::Decodes;
 use crate::json::{Json, overlay};
+use crate::map_symbols::CHARACTER_SYMBOLS;
 use crate::map_symbols::{MAP_SYMBOLS, event_flag_symbol};
-use crate::maps::extract_maps;
 use crate::maps::records::MapRecord;
 use crate::png::hex;
 use crate::sound_defs::MUSIC_NAMES;
@@ -54,9 +53,6 @@ pub(super) const MACRO_DATA: u16 = 0xF444;
 pub(super) const CHARACTER_STATS: u16 = 0xF500;
 pub(super) const PARTY_SLOTS: usize = 6;
 pub(super) const EMPTY_SLOT: u8 = 0xFF;
-pub(super) const CHARACTER_SYMBOLS: [&str; 11] = [
-    "Chaz", "Alys", "Hahn", "Rune", "Gryz", "Rika", "Demi", "Wren", "Raja", "Kyra", "Seth",
-];
 pub(super) const START_POS_PIXELS: u64 = 8;
 pub(super) const COLLISION_CELL_PIXELS: u64 = 16;
 pub(super) const STANDING_CELL_Y_OFFSET: u64 = 1;
@@ -81,8 +77,6 @@ pub(super) const GAME_START_EVENT_INDEX: u16 = 0x9F;
 pub(super) const RUN_EVENTS_JMP_TBL_SITE: usize = 0x0560CA;
 pub(super) const CHARACTER_1: u16 = 0xC000;
 pub(super) const FLAG_BANK_BYTES: usize = 0x20;
-/// `PACK_FORMAT_VERSION`.
-pub(super) const FORMAT_VERSION: u32 = 2;
 
 pub(super) fn refuse<T>(message: String) -> Result<T, PackError> {
     Err(PackError(message))
@@ -162,6 +156,16 @@ pub(super) fn read_pattern(
     pick: usize,
 ) -> Result<Read, PackError> {
     let (start, end) = window.unwrap_or((0, rom.len()));
+    // A window clips to the ROM as a Python slice does; a backwards one is a
+    // mistake, not an empty match.
+    if start > end {
+        return refuse(format!(
+            "{label}: window 0x{start:06X}..0x{end:06X} runs backwards"
+        ));
+    }
+    if pick >= expect {
+        return refuse(format!("{label}: cannot pick match {pick} of {expect}"));
+    }
     let span = &rom[start.min(rom.len())..end.min(rom.len())];
     let length: usize = parts
         .iter()
@@ -827,7 +831,7 @@ pub fn extract_new_game<'a>(
     };
     let first_control = read_first_control(rom, record, &extended, &town)?;
     let typed = GameStartFile {
-        format_version: FORMAT_VERSION,
+        format_version: crate::PACK_FORMAT_VERSION,
         kind: "game_start".into(),
         new_game_init: init,
         title_handoff: handoff,
@@ -848,12 +852,8 @@ pub fn extract_new_game<'a>(
 /// The section.
 pub fn build(rom: &Rom, root: &Path) -> Result<crate::json::Json, PackError> {
     let data = rom.bytes();
-    let decodes = Decodes::new(data);
-    let maps = extract_maps(data, &decodes)?;
-    let (typed, research) = extract_new_game(data, maps.real())?;
-    let value = serde_json::to_value(&typed)
-        .map_err(|error| PackError(format!("cannot serialize game_start.json: {error}")))?;
-    let mut file = Json::from(&value);
+    let (typed, research) = extract_new_game(data, rom.maps()?.real())?;
+    let mut file = Json::from_serialize(&typed, NAME)?;
     overlay(&mut file, &research);
     let sha = crate::write_json(root, NAME, &file)?;
     Ok(Json::object().with("game_start", headline(&file, sha)?))

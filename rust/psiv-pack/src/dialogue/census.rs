@@ -326,7 +326,8 @@ mod tests {
             .add_entry(2, &entry(0, vec![], &[&["wxyz"]]))
             .unwrap();
         let json =
-            serde_json::Value::from(&census.to_json(&BTreeSet::new(), &BTreeSet::new(), &[]));
+            serde_json::Value::try_from(&census.to_json(&BTreeSet::new(), &BTreeSet::new(), &[]))
+                .unwrap();
         assert_eq!(json["entries"], 3);
         assert_eq!(json["empty_entries"], 1);
         assert_eq!(json["preamble"]["events"], 1);

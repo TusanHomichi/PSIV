@@ -185,6 +185,21 @@ fn interaction_readers_zeroed_slots_and_all_routine_answers() {
         bad[at] ^= 1;
         assert!(scan_field_objects(&bad).is_err());
     }
+    // The table ends where TileAnimJmpTbl starts. Its entries are bra.w as
+    // well, so a different branch there (still a bra.w) is a table this
+    // build does not know the end of.
+    assert_eq!(u16_at(rom, TILE_ANIM_JMP_TBL).unwrap(), BRA_W);
+    let mut moved = rom.to_vec();
+    moved[TILE_ANIM_JMP_TBL + 3] ^= 2;
+    let error = scan_field_objects(&moved).unwrap_err().0;
+    assert!(
+        error.starts_with("FieldObjectsJmpTbl does not end after 222 entries"),
+        "{error}"
+    );
+    assert!(
+        error.contains("TileAnimJmpTbl is not at 0x04ADE4"),
+        "{error}"
+    );
 }
 
 #[test]

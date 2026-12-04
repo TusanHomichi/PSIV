@@ -63,7 +63,7 @@ fn emit(rom: &crate::Rom, name: &str) -> (Value, BTreeMap<&'static str, String>)
         .map(|(key, path, _)| (*key, std::fs::read_to_string(root.join(path))))
         .collect::<Vec<_>>();
     std::fs::remove_dir_all(&root).unwrap();
-    let fragment = Value::from(&fragment.unwrap())["battle"].clone();
+    let fragment = Value::try_from(&fragment.unwrap()).unwrap()["battle"].clone();
     let texts = texts
         .into_iter()
         .map(|(key, text)| (key, text.unwrap()))
@@ -97,7 +97,7 @@ fn every_file_declares_the_pack_version_and_its_kind() {
     let Some(retail) = retail() else { return };
     for (key, path, kind) in RECORD_FILES {
         let file = retail.file(key);
-        assert_eq!(file["format_version"], super::FORMAT_VERSION, "{key}");
+        assert_eq!(file["format_version"], crate::PACK_FORMAT_VERSION, "{key}");
         assert_eq!(file["kind"], kind, "{key}");
         assert_eq!(retail.fragment["files"][key]["file"], path, "{key}");
         assert!(path.starts_with("battle/"));
@@ -212,7 +212,7 @@ fn every_character_equips_items_the_equipment_file_holds() {
 #[test]
 fn text_name_counts_line_up_with_emitted_record_tables() {
     let Some(r) = retail() else { return };
-    let names = Value::from(&crate::text::extract_names(&r.rom).unwrap());
+    let names = Value::try_from(&crate::text::extract_names(&r.rom).unwrap()).unwrap();
     for (name_table, file, key) in [
         ("enemy_names", "enemies", "enemies"),
         ("enemy_skill_names", "abilities", "enemy_skills"),

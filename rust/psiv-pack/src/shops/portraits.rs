@@ -6,7 +6,6 @@ use std::path::Path;
 
 use psiv_data::ShopPortrait;
 
-use crate::decode::nemesis;
 use crate::json::Json;
 use crate::sprites::field::pal_init_line_3;
 use crate::{PackError, gfx, png};
@@ -26,7 +25,11 @@ pub struct Portrait {
 }
 
 /// Decode and write every distinct portrait, in art-address order.
-pub fn write(rom: &[u8], root: &Path) -> Result<Vec<Portrait>, PackError> {
+pub fn write(
+    rom: &[u8],
+    decodes: &crate::decode::Decodes,
+    root: &Path,
+) -> Result<Vec<Portrait>, PackError> {
     let mut pointers = Vec::new();
     for (base, count) in GROUPS {
         for at in (base..base + count * 4).step_by(4) {
@@ -46,7 +49,7 @@ pub fn write(rom: &[u8], root: &Path) -> Result<Vec<Portrait>, PackError> {
     pointers
         .into_iter()
         .map(|address| {
-            let (raw, consumed) = nemesis::decompress(rom, address)?;
+            let (raw, consumed) = decodes.nemesis(address)?;
             let tiles = gfx::decode_tiles(&raw)?;
             if tiles.len() != TILES {
                 return Err(PackError(format!(
@@ -55,11 +58,17 @@ pub fn write(rom: &[u8], root: &Path) -> Result<Vec<Portrait>, PackError> {
                 )));
             }
             let (width, height, pixels) = gfx::compose_sheet(&tiles, COLUMNS)?;
-            let image = png::encode_indexed(width as u32, height as u32, &pixels, &palette, &[0])?;
+            let (image, image_sha256) = png::encode_indexed_with_sha256(
+                width as u32,
+                height as u32,
+                &pixels,
+                &palette,
+                &[0],
+            )?;
             let relative = format!("shops/portraits/{address:06x}.png");
             crate::write_file(root, &relative, &image)?;
             let research = Json::object()
-                .with("png_sha256", png::image_sha256(&image)?)
+                .with("png_sha256", image_sha256)
                 .with("source_consumed", consumed)
                 .with("mapping", format!("0x{MAPPING:06X}"))
                 .with("size_pixels", vec![width, height])

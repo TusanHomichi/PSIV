@@ -96,8 +96,9 @@ pub struct Section {
     pub build: fn(&Rom, &Path) -> Result<json::Json, PackError>,
 }
 
-/// `PACK_FORMAT_VERSION`: every pack file's `format_version`.
-pub const PACK_FORMAT_VERSION: u32 = 2;
+/// `PACK_FORMAT_VERSION`: every pack file's `format_version`, the one
+/// `psiv-data` reads.
+pub use psiv_data::PACK_FORMAT_VERSION;
 
 /// The manifest, written once every section has finished.
 pub const MANIFEST_NAME: &str = "manifest.json";
@@ -620,7 +621,7 @@ mod tests {
             seen.push((done, total, name.to_owned()));
         })
         .unwrap();
-        let claimed = serde_json::Value::from(&claims(&sections));
+        let claimed = serde_json::Value::try_from(&claims(&sections)).unwrap();
         let names: Vec<&str> = claimed["sections"]
             .as_array()
             .unwrap()

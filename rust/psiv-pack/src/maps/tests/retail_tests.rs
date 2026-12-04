@@ -19,11 +19,12 @@ pub(super) fn retail() -> Option<&'static Retail> {
     RETAIL
         .get_or_init(|| {
             let rom = retail_rom("map record tests")?;
-            let records = Value::from(
+            let records = Value::try_from(
                 &extract_maps(rom.bytes(), &Decodes::new(rom.bytes()))
                     .unwrap()
                     .to_json(rom.bytes()),
-            );
+            )
+            .unwrap();
             Some(Retail { rom, records })
         })
         .as_ref()
@@ -63,7 +64,7 @@ fn pointer_geometry_sections_raw_bytes_and_nonoverlapping_records() {
         let null = MAP_SYMBOLS[id].starts_with("Null");
         assert_eq!(m["is_null"], null);
         assert_eq!(
-            be32(r.rom.bytes(), FIELD_MAP_PTRS + id * 4) as usize == ERROR_TRAP,
+            crate::m68k::l(r.rom.bytes(), FIELD_MAP_PTRS + id * 4).unwrap() as usize == ERROR_TRAP,
             null
         );
         if null {
@@ -147,7 +148,7 @@ fn records_close_the_graph_and_bind_trees_items_interactions_and_totals() {
                 assert!(id < maps.len() && maps[id]["is_null"] == false);
                 assert_eq!(
                     t["range"]["name"],
-                    records::XY_RANGES[num(&t["range"]["id"])]
+                    crate::warps::XY_RANGES[num(&t["range"]["id"])]
                 );
                 targets.insert(id);
                 transitions += 1;

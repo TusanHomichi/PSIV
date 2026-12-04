@@ -38,20 +38,6 @@ pub const UI_COLOR_SITES: [(usize, usize, usize, u16); 3] = [
     (0x00767E, 2, 15, 0x062E),
 ];
 
-/// `_safe`: a label as a file name.
-pub fn safe(label: &str) -> String {
-    label
-        .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect()
-}
-
 /// `enemy_palette_words`: the eleven words `loc_27FFA2` holds for an enemy.
 pub fn enemy_palette_words(rom: &[u8], enemy_id: usize) -> Result<Vec<u16>, PackError> {
     let at = ENEMY_PALETTE_TABLE + enemy_id * ENEMY_PALETTE_STRIDE;
@@ -80,8 +66,7 @@ pub fn enemy_palette(rom: &[u8], enemy_id: usize) -> Result<Vec<[u8; 3]>, PackEr
         words[ENEMY_PALETTE_FIRST_INDEX + i] = word;
     }
     words[14] = UI_COLOR_14;
-    let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_be_bytes()).collect();
-    let mut colors = gfx::palette_rgb(&gfx::decode_palette(&bytes)?);
+    let mut colors = gfx::palette_words_rgb(&words);
     colors[TRANSPARENT_INDEX] = [0, 0, 0];
     colors[LINE_DEPENDENT_INDEX] = [0, 0, 0];
     Ok(colors)
@@ -96,8 +81,9 @@ fn write_checked<T: serde::de::DeserializeOwned>(
     value: &Json,
 ) -> Result<String, PackError> {
     let mut checked = value.clone();
-    checked.insert("format_version", super::FORMAT_VERSION);
-    serde_json::from_value::<T>(serde_json::Value::from(&checked))
+    checked.insert("format_version", crate::PACK_FORMAT_VERSION);
+    checked
+        .deserialize::<T>()
         .map_err(|error| PackError(format!("{relative} does not read back: {error}")))?;
     crate::write_json(root, relative, &checked)
 }
@@ -136,7 +122,13 @@ fn file_entry(
 /// `battle/art/enemy_overlays.json` and `battle/art/enemy_attacks.json`
 /// (drawn from `enemy_animations`, the file this pack writes beside it), each
 /// index with its PNGs.
-pub fn build(rom: &[u8], root: &Path, enemy_animations: &Json) -> Result<Json, PackError> {
+pub fn build(
+    rom: &[u8],
+    decodes: &crate::decode::Decodes,
+    rom_sha256: &str,
+    root: &Path,
+    enemy_animations: &Json,
+) -> Result<Json, PackError> {
     let command_ui = tiles::command_ui(rom)?;
     let command_ui_sha =
         write_checked::<psiv_data::CommandUiArt>(root, "battle/art/command_ui.json", &command_ui)?;
@@ -150,9 +142,9 @@ pub fn build(rom: &[u8], root: &Path, enemy_animations: &Json) -> Result<Json, P
     let enemies_sha = crate::write_json(root, "battle/art/enemies.json", &enemies)?;
     let characters = characters::write(rom, root)?;
     let characters_sha = crate::write_json(root, "battle/art/characters.json", &characters)?;
-    let backgrounds = backgrounds::write(rom, root)?;
+    let backgrounds = backgrounds::write(rom, decodes, root)?;
     let backgrounds_sha = crate::write_json(root, "battle/art/backgrounds.json", &backgrounds)?;
-    let overlays = overlays::write(rom, root)?;
+    let overlays = overlays::write(rom, rom_sha256, root)?;
     let overlays_sha = crate::write_json(root, "battle/art/enemy_overlays.json", &overlays)?;
     let attacks = attacks::write(rom, root, enemy_animations)?;
     let attacks_sha = crate::write_json(root, "battle/art/enemy_attacks.json", &attacks)?;

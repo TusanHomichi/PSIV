@@ -1,12 +1,13 @@
 //! `UpdateCharModStats`: the seven derived-stat passes.
 
 use super::{
-    BONUS_FIELDS, ITEM_BYTES, ITEM_TABLE, JUMP_TABLE_LIMIT, SLOTS, byte, hex2, hex6, ram_field,
-    refuse, site_of_mod_stats,
+    BONUS_FIELDS, ITEM_BYTES, ITEM_TABLE, JUMP_TABLE_LIMIT, SLOTS, byte, hex2, ram_field, refuse,
+    site_of_mod_stats,
 };
 use crate::PackError;
 use crate::json::Json;
 use crate::m68k::{bra_target, expect, l, pc_relative_table, w};
+use crate::rom::hex6;
 
 /// One `ModStatsUpdate_*` handler.
 pub struct ModPass {

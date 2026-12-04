@@ -17,10 +17,11 @@ mod contract_tests;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::layouts::Plane;
-use super::records::{MapRecord, hex6};
+use super::records::MapRecord;
 use crate::PackError;
 use crate::json::Json;
 use crate::png::hex;
+use crate::rom::hex6;
 use anchors::{
     MAP_DATA_MANAGER_ROUTINES, MAP_LAYOUT_BG, MAP_LAYOUT_BYTES, MAP_LAYOUT_FG, bank_address,
     check_map_layout_bases, dispatch_table, flag_clears, flag_tests, kos_decomp, routine_address,

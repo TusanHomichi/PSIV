@@ -5,8 +5,9 @@
 
 use std::path::Path;
 
-use super::{DIALOGUE_CRAM_LINE, FORMAT_VERSION, PAL_INIT_LINE_3, colours, refuse, slice};
+use super::{DIALOGUE_CRAM_LINE, PAL_INIT_LINE_3, colours, refuse, slice};
 use crate::json::Json;
+use crate::rom::hex6;
 use crate::{PackError, gfx, png};
 
 /// `ArtNem_WindowTiles` and the VRAM tile `Title_ArtPtrs` loads it at.
@@ -52,10 +53,6 @@ const CHARS_PER_LINE: usize = 32;
 const LINES_PER_WINDOW: usize = 2;
 const GLYPH_WIDTH: usize = 8;
 const GLYPH_HEIGHT: usize = 16;
-
-fn hex6(value: usize) -> String {
-    format!("0x{value:06X}")
-}
 
 /// `pattern_word`.
 fn pattern_word(word: u16) -> Json {
@@ -197,11 +194,19 @@ fn menu_records(rom: &[u8]) -> Result<Vec<Json>, PackError> {
 /// record.
 pub fn write(
     rom: &[u8],
+    decodes: &crate::decode::Decodes,
     root: &Path,
     palette: &[[u8; 3]],
     scroll_arrow: &Json,
 ) -> Result<(Json, String), PackError> {
-    let art = gfx::decompress_art(rom, ART, "ArtNem_WindowTiles", Some(ART_SIZE), None)?;
+    let art = gfx::decompress_art(
+        rom,
+        decodes,
+        ART,
+        "ArtNem_WindowTiles",
+        Some(ART_SIZE),
+        None,
+    )?;
     let tiles = gfx::decode_tiles(&art.data)?;
     if tiles.len() != ART_TILES {
         return refuse(format!(
@@ -210,7 +215,8 @@ pub fn write(
         ));
     }
     let (width, height, pixels) = gfx::compose_sheet(&tiles, tiles.len())?;
-    let image = png::encode_indexed(width as u32, height as u32, &pixels, palette, &[])?;
+    let (image, image_sha256) =
+        png::encode_indexed_with_sha256(width as u32, height as u32, &pixels, palette, &[])?;
     crate::write_file(root, "dialogue/window.png", &image)?;
 
     let records = window_records(rom)?;
@@ -238,10 +244,10 @@ pub fn write(
     }
     let [px, py, pw, ph] = records[PORTRAIT_WINDOW].1;
     let document = Json::object()
-        .with("format_version", FORMAT_VERSION)
+        .with("format_version", crate::PACK_FORMAT_VERSION)
         .with("kind", "dialogue_window")
         .with("png", "dialogue/window.png")
-        .with("png_sha256", png::image_sha256(&image)?)
+        .with("png_sha256", image_sha256)
         .with(
             "source",
             Json::object()
@@ -383,7 +389,7 @@ mod tests {
 
     #[test]
     fn a_pattern_word_splits_into_its_fields() {
-        let word = serde_json::Value::from(&pattern_word(0xDEE9));
+        let word = serde_json::Value::try_from(&pattern_word(0xDEE9)).unwrap();
         assert_eq!(word["priority"], true);
         assert_eq!(word["cram_line"], 2);
         assert_eq!(
@@ -395,7 +401,7 @@ mod tests {
 
     #[test]
     fn the_frame_roles_are_tiles_of_the_window_strip() {
-        let roles = serde_json::Value::from(&frame_roles().unwrap());
+        let roles = serde_json::Value::try_from(&frame_roles().unwrap()).unwrap();
         assert_eq!(roles["fill"]["tile"], 0);
         assert_eq!(roles["corner_top_left"]["tile"], 0x69);
         assert_eq!(roles["corner_top_left"]["x"], 0x69 * 8);

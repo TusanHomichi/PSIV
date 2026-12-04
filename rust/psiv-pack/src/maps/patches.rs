@@ -394,6 +394,8 @@ pub fn resolve_map_effects(
             // can stamp both (`-$1000(a1)` off a BG pointer), and the picture
             // of either write is the VDP's, FG over BG (#38).
             let mut after: BTreeMap<(i128, i128), [u8; 2]> = BTreeMap::new();
+            // Each layout write's chunk, in order, for the pass below.
+            let mut written = Vec::new();
             for write in items(path, "writes") {
                 if text(write, "kind") != "layout_write" {
                     continue;
@@ -422,7 +424,9 @@ pub fn resolve_map_effects(
                     .entry((x, y))
                     .or_insert([decoded.fg.chunk_at(ux, uy), decoded.bg.chunk_at(ux, uy)]);
                 cell[usize::from(text(write, "plane") == "bg")] = chunk_id as u8;
+                written.push((x, y));
             }
+            let mut written = written.into_iter();
             let mut writes = Vec::new();
             for write in items(path, "writes") {
                 if text(write, "kind") != "layout_write" {
@@ -469,10 +473,12 @@ pub fn resolve_map_effects(
                 counts.cells += cells.len();
                 counts.map_change_cells += values.iter().filter(|&&v| v == 1).count();
                 chunk_ids.push(chunk_id as u8);
-                let key = (
-                    int(write, "chunk_x").unwrap_or_default(),
-                    int(write, "chunk_y").unwrap_or_default(),
-                );
+                let Some(key) = written.next() else {
+                    return refuse(format!(
+                        "layout_write at {} was not read with the others",
+                        text(write, "at")
+                    ));
+                };
                 let [fg, bg] = after[&key];
                 writes.push(
                     write
@@ -494,8 +500,10 @@ pub fn resolve_map_effects(
 /// The tile groups by flag, and the FG/BG pairs they need composed.
 pub type OverworldPatches = (Vec<Json>, Vec<(u8, u8)>);
 type FlagCells = BTreeMap<(usize, usize), [u8; 2]>;
+/// A PNG and its image digest.
+pub type Encoded = (Vec<u8>, String);
 /// The base PNG, the overlay PNG if any, and the tile entries.
-pub type PatchAtlas = (Vec<u8>, Option<Vec<u8>>, Vec<Json>);
+pub type PatchAtlas = (Encoded, Option<Encoded>, Vec<Json>);
 
 /// `resolve_overworld_patches`: the paged loader's hooks as tiles by flag, and
 /// the FG/BG pairs they need composed. Distinct flags must not touch one chunk,
@@ -622,7 +630,7 @@ fn over(fg: &Tile, bg: &Tile) -> Tile {
     out
 }
 
-fn atlas(tiles: &[Tile], palette: &[[u8; 3]], transparent: &[u8]) -> Result<Vec<u8>, PackError> {
+fn atlas(tiles: &[Tile], palette: &[[u8; 3]], transparent: &[u8]) -> Result<Encoded, PackError> {
     let width = ATLAS_TILE_PIXELS * tiles.len();
     let mut pixels = vec![0u8; width * ATLAS_TILE_PIXELS];
     for (index, tile) in tiles.iter().enumerate() {
@@ -631,7 +639,7 @@ fn atlas(tiles: &[Tile], palette: &[[u8; 3]], transparent: &[u8]) -> Result<Vec<
             pixels[start..start + ATLAS_TILE_PIXELS].copy_from_slice(row);
         }
     }
-    Ok(png::encode_indexed(
+    Ok(png::encode_indexed_with_sha256(
         width as u32,
         ATLAS_TILE_PIXELS as u32,
         &pixels,
@@ -713,7 +721,10 @@ pub fn patch_atlas(
 
 /// `write_composite_pairs`: the `(fg, bg)` composites a map's resolved layout
 /// writes blit.
-pub fn write_composite_pairs(effects: &[Json]) -> Vec<(u8, u8)> {
+pub fn write_composite_pairs(effects: &[Json]) -> Result<Vec<(u8, u8)>, PackError> {
+    let chunk = |id: i128| {
+        u8::try_from(id).map_err(|_| PackError(format!("a layout write names chunk {id}")))
+    };
     let mut pairs = BTreeSet::new();
     for effect in effects {
         for path in items(effect, "paths") {
@@ -723,12 +734,12 @@ pub fn write_composite_pairs(effects: &[Json]) -> Vec<(u8, u8)> {
                 }
                 if let (Some(fg), Some(bg)) = (int(write, "fg_chunk_id"), int(write, "bg_chunk_id"))
                 {
-                    pairs.insert((fg as u8, bg as u8));
+                    pairs.insert((chunk(fg)?, chunk(bg)?));
                 }
             }
         }
     }
-    pairs.into_iter().collect()
+    Ok(pairs.into_iter().collect())
 }
 
 /// `index_writes`: point each resolved write at its atlas tile: the composite
@@ -801,22 +812,20 @@ pub fn index_overworld_patches(patches: &mut [Json], entries: &[Json]) -> Result
     Ok(())
 }
 
-/// `atlas_json`: the atlas as a map record carries it.
+/// `atlas_json`: the atlas as a map record carries it, with its images'
+/// digests.
 pub fn atlas_json(
     entries: Vec<Json>,
     base_name: &str,
-    base_image: &[u8],
+    base_sha256: &str,
     over_name: Option<&str>,
-    over_image: Option<&[u8]>,
-) -> Result<Json, PackError> {
-    Ok(Json::object()
+    over_sha256: Option<&str>,
+) -> Json {
+    Json::object()
         .with("png", base_name)
-        .with("png_sha256", png::image_sha256(base_image)?)
+        .with("png_sha256", base_sha256)
         .with("png_over", over_name)
-        .with(
-            "png_over_sha256",
-            over_image.map(png::image_sha256).transpose()?,
-        )
+        .with("png_over_sha256", over_sha256)
         .with("tile_pixels", ATLAS_TILE_PIXELS)
         .with("count", entries.len())
         .with(
@@ -824,7 +833,7 @@ pub fn atlas_json(
             "Blit tile `index` at (chunk_x * 32, chunk_y * 32) over the baked map PNG; the \
              overlay tile of the same index goes above sprites.",
         )
-        .with("tiles", entries))
+        .with("tiles", entries)
 }
 
 #[cfg(test)]

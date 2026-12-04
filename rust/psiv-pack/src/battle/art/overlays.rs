@@ -7,14 +7,17 @@
 //! with bit 31 set are decoded but not drawn: the init routine disables
 //! their sprite slot.
 
-use std::collections::BTreeSet;
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use sha2::{Digest, Sha256};
-
 use super::enemies::{Record, Source, bank, bounds, mapping, records};
-use super::{compose, enemy_palette, safe};
+use super::{compose, enemy_palette};
 use crate::json::Json;
+use crate::png::hex;
+use crate::rom::hex6;
+use crate::rom::safe_filename;
+use crate::rom::sha256;
 use crate::{PackError, png};
 
 /// `ENEMY_SPRITE_MAPPING_TABLE`.
@@ -47,18 +50,6 @@ fn refuse<T>(message: String) -> Result<T, PackError> {
     Err(PackError(message))
 }
 
-fn hex6(value: usize) -> String {
-    format!("0x{value:06X}")
-}
-
-fn hex(bytes: &[u8]) -> String {
-    crate::png::hex(bytes)
-}
-
-fn sha256(bytes: &[u8]) -> String {
-    hex(&Sha256::digest(bytes))
-}
-
 fn slice<'a>(rom: &'a [u8], at: usize, len: usize, what: &str) -> Result<&'a [u8], PackError> {
     rom.get(at..at + len).ok_or_else(|| {
         PackError(format!(
@@ -87,14 +78,17 @@ fn pinned<'a>(
 ) -> Result<&'a [u8], PackError> {
     let bytes = slice(rom, at, len, what)?;
     if sha256(bytes) != digest {
-        return refuse(format!("{refusal} ({})", hex(bytes)));
+        return refuse(format!(
+            "{refusal} ({})",
+            crate::rom::pin_mismatch(rom, at, len)
+        ));
     }
     Ok(bytes)
 }
 
 /// `verify_enemy_overlay_sources`: the table, ZoranBult's entry and the
 /// animation routine, pinned before anything is decoded.
-fn provenance(rom: &[u8]) -> Result<Json, PackError> {
+fn provenance(rom: &[u8], rom_sha256: &str) -> Result<Json, PackError> {
     let first = pinned(
         rom,
         TABLE,
@@ -124,7 +118,7 @@ fn provenance(rom: &[u8]) -> Result<Json, PackError> {
         "EnemySprites_Animate: retail opcode signature changed",
     )?;
     Ok(Json::object()
-        .with("rom_sha256", sha256(rom))
+        .with("rom_sha256", rom_sha256)
         .with("table_signature", hex(first))
         .with(
             "table_signature_sha256",
@@ -582,8 +576,14 @@ fn coverage(enemies: &[Enemy]) -> Json {
         .with("remaining_holes_by_destination", remaining)
 }
 
-/// `render_overlay_piece_frame`: the body with one state's tiles in place.
-fn frame(rom: &[u8], enemy: &Enemy, piece: &Piece, source: u8) -> Result<Vec<u8>, PackError> {
+/// `render_overlay_piece_frame`: the body with one state's tiles in place,
+/// and the image's digest.
+fn frame(
+    enemy: &Enemy,
+    palette: &[[u8; 3]],
+    piece: &Piece,
+    source: u8,
+) -> Result<(Vec<u8>, String), PackError> {
     let source = usize::from(source);
     if source + piece.count > enemy.art2.1 {
         return refuse(format!(
@@ -591,24 +591,25 @@ fn frame(rom: &[u8], enemy: &Enemy, piece: &Piece, source: u8) -> Result<Vec<u8>
             enemy.id, piece.index, piece.count
         ));
     }
+    // `decode` keeps the destination run and Art #2 inside the bank.
+    let from = enemy.art2.0 + source;
     let mut tiles = enemy.tiles.clone();
-    for i in 0..piece.count {
-        tiles[piece.destination + i] = enemy.tiles[enemy.art2.0 + source + i];
-    }
+    tiles[piece.destination..piece.destination + piece.count]
+        .copy_from_slice(&enemy.tiles[from..from + piece.count]);
     let (width, height, pixels) = compose(&enemy.words, enemy.columns, &tiles, 0)?;
-    Ok(png::encode_indexed(
+    Ok(png::encode_indexed_with_sha256(
         width as u32,
         height as u32,
         &pixels,
-        &enemy_palette(rom, enemy.id)?,
+        palette,
         &[0],
     )?)
 }
 
 /// `emit_enemy_overlays`: write every enabled piece's frames and return the
 /// index.
-pub fn write(rom: &[u8], root: &Path) -> Result<Json, PackError> {
-    let mut provenance = provenance(rom)?;
+pub fn write(rom: &[u8], rom_sha256: &str, root: &Path) -> Result<Json, PackError> {
+    let mut provenance = provenance(rom, rom_sha256)?;
     let records = records(rom)?;
     let (enemies, max_end) = decode(rom, &records)?;
     provenance.insert(
@@ -662,19 +663,26 @@ pub fn write(rom: &[u8], root: &Path) -> Result<Json, PackError> {
             let prefix = format!(
                 "{PNG_DIRECTORY}/{:03}_{}_piece{:02}",
                 enemy.id,
-                safe(enemy.symbol),
+                safe_filename(enemy.symbol),
                 piece.index
             );
-            let initial = frame(rom, enemy, piece, piece.initial())?;
+            let palette = enemy_palette(rom, enemy.id)?;
+            let (initial, initial_sha256) = frame(enemy, &palette, piece, piece.initial())?;
             let initial_path = format!("{prefix}_initial.png");
             crate::write_file(root, &initial_path, &initial)?;
             meta.insert("initial_png", initial_path);
-            meta.insert("initial_png_sha256", png::image_sha256(&initial)?);
+            meta.insert("initial_png_sha256", initial_sha256.as_str());
+            // A frame is its source state: the initial one is frame 0's, and
+            // a sequence may come back to a state.
+            let mut drawn = BTreeMap::from([(piece.initial(), (initial, initial_sha256))]);
             let mut frames = Vec::new();
             for (number, &source) in piece.sequence.sources.iter().enumerate() {
-                let image = frame(rom, enemy, piece, source)?;
+                let (image, image_sha256) = match drawn.entry(source) {
+                    Entry::Occupied(known) => known.into_mut(),
+                    Entry::Vacant(new) => new.insert(frame(enemy, &palette, piece, source)?),
+                };
                 let path = format!("{prefix}_frame{number:02}.png");
-                crate::write_file(root, &path, &image)?;
+                crate::write_file(root, &path, image)?;
                 let duration = piece.sequence.durations[number];
                 frames.push(
                     Json::object()
@@ -683,7 +691,7 @@ pub fn write(rom: &[u8], root: &Path) -> Result<Json, PackError> {
                         .with("duration", duration)
                         .with("duration_ticks", u16::from(duration) + 1)
                         .with("png", path)
-                        .with("png_sha256", png::image_sha256(&image)?),
+                        .with("png_sha256", image_sha256.as_str()),
                 );
             }
             meta.insert("frames", frames);
@@ -707,7 +715,7 @@ pub fn write(rom: &[u8], root: &Path) -> Result<Json, PackError> {
     }
     let blocks: BTreeSet<usize> = enemies.iter().map(|e| e.block).collect();
     Ok(Json::object()
-        .with("format_version", crate::battle::FORMAT_VERSION)
+        .with("format_version", crate::PACK_FORMAT_VERSION)
         .with("kind", "battle_enemy_overlay_art")
         .with(
             "table",
@@ -744,7 +752,11 @@ mod tests {
         );
         assert_eq!(pinned(&rom, 0, pin, "x", "changed").unwrap(), [1, 2]);
         let error = pinned(&rom, 1, pin, "x", "changed").err().unwrap();
-        assert_eq!(error.0, "changed (0203)");
+        // The refusal names what is there by digest, never by its bytes.
+        assert_eq!(
+            error.0,
+            "changed (sha256 ee9040f65c341855e070ff438eb0ea9d5b831b2a2c270fb7ef592d750408e3b3)"
+        );
         assert!(pinned(&rom, 3, pin, "x", "changed").is_err());
     }
 
@@ -753,7 +765,10 @@ mod tests {
         // A 4x1 body: tiles 5,6 then 6,5 mirrored.
         let words = [5u16, 6, 0x0800 | 6, 0x0800 | 5];
         let found = placements(&words, 4, 1, 5, 2);
-        let found: Vec<serde_json::Value> = found.iter().map(serde_json::Value::from).collect();
+        let found: Vec<serde_json::Value> = found
+            .iter()
+            .map(|v| serde_json::Value::try_from(v).unwrap())
+            .collect();
         assert_eq!(found.len(), 2);
         assert_eq!(found[0]["offset_cells"], serde_json::json!([0, 0]));
         assert_eq!(found[1]["flip_h"], true);
@@ -784,7 +799,10 @@ mod tests {
         // A 1x2 body: tile 6 above tile 5, both v-flipped.
         let words = [0x1000 | 6u16, 0x1000 | 5];
         let found = placements(&words, 1, 2, 5, 2);
-        let found: Vec<serde_json::Value> = found.iter().map(serde_json::Value::from).collect();
+        let found: Vec<serde_json::Value> = found
+            .iter()
+            .map(|v| serde_json::Value::try_from(v).unwrap())
+            .collect();
         assert_eq!(found.len(), 1);
         assert_eq!(
             (found[0]["flip_v"].clone(), found[0]["flip_h"].clone()),

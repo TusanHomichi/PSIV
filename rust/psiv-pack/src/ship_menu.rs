@@ -91,7 +91,12 @@ fn vram_tiles(decodes: &Decodes) -> Result<Vec<Option<[u8; 64]>>, PackError> {
     for (offset, first) in ART {
         let data = decodes.get(Call::Nemesis { offset })?;
         for (index, tile) in gfx::decode_tiles(&data.bytes())?.into_iter().enumerate() {
-            tiles[first + index] = Some(tile);
+            let Some(slot) = tiles.get_mut(first + index) else {
+                return refuse(format!(
+                    "art at 0x{offset:06X} runs past VRAM tile 0x7FF from tile 0x{first:03X}"
+                ));
+            };
+            *slot = Some(tile);
         }
     }
     Ok(tiles)
@@ -182,8 +187,8 @@ fn compose_background(
     let mut out = vec![0u8; SCREEN_WIDTH * SCREEN_HEIGHT];
     for cy in 0..CELLS_HIGH {
         for cx in 0..CELLS_WIDE {
-            let mut cells = Vec::with_capacity(2);
-            for plane in [&plane_a, &plane_b] {
+            let mut cells = [(0u16, [0u8; 64]); 2];
+            for (cell, plane) in cells.iter_mut().zip([&plane_a, &plane_b]) {
                 let word = plane[cy * PLANE_STRIDE + cx];
                 let tile = usize::from(word & 0x07FF);
                 let art = match tiles[tile] {
@@ -195,7 +200,7 @@ fn compose_background(
                     }
                     None => [0; 64],
                 };
-                cells.push((word, art));
+                *cell = (word, art);
             }
             for y in 0..8 {
                 for x in 0..8 {
@@ -222,18 +227,18 @@ fn compose_background(
     Ok(out)
 }
 
-fn rgb(word: u16) -> [u8; 3] {
-    gfx::Color::decode(word).rgb()
-}
-
 fn window(rom: &[u8], id: u8, offset: usize) -> Result<(ShipWindow, Json), PackError> {
     let Some(&[width, height, x, y]) = rom.get(offset..offset + 4) else {
         return refuse(format!("window {id} runs past the ROM"));
     };
+    // The record holds each size less one.
+    let (Some(width), Some(height)) = (width.checked_add(1), height.checked_add(1)) else {
+        return refuse(format!("window {id} is wider or taller than 255 cells"));
+    };
     let record = ShipWindow {
         id,
-        width: width + 1,
-        height: height + 1,
+        width,
+        height,
         x,
         y,
     };
@@ -273,7 +278,9 @@ pub fn extract_ship_menu(
         .collect();
     let palette: Vec<PaletteEntry> = words
         .iter()
-        .map(|&w| PaletteEntry { rgb: rgb(w) })
+        .map(|&w| PaletteEntry {
+            rgb: gfx::cram_rgb(w),
+        })
         .collect();
     let palette_notes: Vec<Json> = words
         .iter()
@@ -320,8 +327,8 @@ pub fn extract_ship_menu(
             .map_err(|error| PackError(format!("the ROM's hash doesn't read: {error}")))?,
         palette,
         colors: Colors {
-            highlight: rgb(0x0EEE),
-            dark: rgb(0x0400),
+            highlight: gfx::cram_rgb(0x0EEE),
+            dark: gfx::cram_rgb(0x0400),
         },
         windows,
         prompt: decode_name(until(rom, PROMPT_OFFSET, 0xFE)?, "window")?,
@@ -386,15 +393,12 @@ pub fn extract_ship_menu(
 
 /// The section.
 pub fn build(rom: &Rom, root: &Path) -> Result<Json, PackError> {
-    let decodes = Decodes::new(rom.bytes());
-    let stamp = hex(&Sha256::digest(rom.bytes()));
-    let (record, research, backgrounds) = extract_ship_menu(rom.bytes(), &decodes, &stamp)?;
+    let (record, research, backgrounds) =
+        extract_ship_menu(rom.bytes(), rom.decodes(), rom.sha256())?;
     for (covers, data) in backgrounds.iter().enumerate() {
         crate::write_file(root, &format!("{DIRECTORY}/background_{covers}.idx"), data)?;
     }
-    let value = serde_json::to_value(&record)
-        .map_err(|error| PackError(format!("cannot serialize ship_menu.json: {error}")))?;
-    let mut file = Json::from(&value);
+    let mut file = Json::from_serialize(&record, "ship_menu.json")?;
     overlay(&mut file, &research);
     let path = format!("{DIRECTORY}/ship_menu.json");
     let sha = crate::write_json(root, &path, &file)?;
@@ -489,6 +493,19 @@ mod tests {
         assert_eq!(plane[31 * 64], 2);
         assert_eq!(plane[63], 3);
         assert_eq!(plane[0], 4);
+    }
+
+    #[test]
+    fn a_window_stores_its_size_less_one_and_refuses_256() {
+        let (record, _) = window(&[3, 4, 5, 6], 1, 0).unwrap();
+        assert_eq!(
+            (record.width, record.height, record.x, record.y),
+            (4, 5, 5, 6)
+        );
+        for bytes in [[0xFF, 0, 0, 0], [0, 0xFF, 0, 0]] {
+            assert!(window(&bytes, 1, 0).unwrap_err().0.contains("255 cells"));
+        }
+        assert!(window(&[0, 0, 0], 1, 0).is_err());
     }
 
     #[test]

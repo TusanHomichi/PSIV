@@ -93,6 +93,17 @@ impl Json {
         }
     }
 
+    /// An integer that fits `T`, or an error naming it: never a truncation.
+    pub fn int_as<T: TryFrom<i128>>(&self) -> Result<T, crate::PackError> {
+        let n = self.int()?;
+        T::try_from(n).map_err(|_| {
+            crate::PackError(format!(
+                "the integer {n} does not fit {}",
+                std::any::type_name::<T>()
+            ))
+        })
+    }
+
     /// Set `key` on an object. Panics on a non-object: that is a bug in the
     /// section building it, not a property of the ROM.
     pub fn insert(&mut self, key: impl Into<String>, value: impl Into<Json>) {
@@ -170,15 +181,7 @@ impl From<&serde_json::Value> for Json {
         match value {
             Value::Null => Json::Null,
             Value::Bool(b) => Json::Bool(*b),
-            Value::Number(n) => {
-                if let Some(i) = n.as_i64() {
-                    Json::Int(i128::from(i))
-                } else if let Some(u) = n.as_u64() {
-                    Json::Int(i128::from(u))
-                } else {
-                    Json::Float(n.as_f64().unwrap_or(f64::NAN))
-                }
-            }
+            Value::Number(n) => number(n),
             Value::String(s) => Json::Str(s.clone()),
             Value::Array(items) => Json::Array(items.iter().map(Json::from).collect()),
             Value::Object(map) => Json::Object(
@@ -190,32 +193,93 @@ impl From<&serde_json::Value> for Json {
     }
 }
 
+/// As [`From<&serde_json::Value>`], moving the strings and keys rather than
+/// copying them.
 impl From<serde_json::Value> for Json {
     fn from(value: serde_json::Value) -> Self {
-        Json::from(&value)
+        use serde_json::Value;
+        match value {
+            Value::Null => Json::Null,
+            Value::Bool(b) => Json::Bool(b),
+            Value::Number(n) => number(&n),
+            Value::String(s) => Json::Str(s),
+            Value::Array(items) => Json::Array(items.into_iter().map(Json::from).collect()),
+            Value::Object(map) => {
+                Json::Object(map.into_iter().map(|(k, v)| (k, Json::from(v))).collect())
+            }
+        }
     }
 }
 
-impl From<&Json> for serde_json::Value {
-    fn from(value: &Json) -> Self {
+/// A `serde_json` number: an integer stays an `int`, anything else is a
+/// `float`.
+fn number(n: &serde_json::Number) -> Json {
+    if let Some(i) = n.as_i64() {
+        Json::Int(i128::from(i))
+    } else if let Some(u) = n.as_u64() {
+        Json::Int(i128::from(u))
+    } else {
+        Json::Float(n.as_f64().unwrap_or(f64::NAN))
+    }
+}
+
+/// A `serde_json` value of this one. serde_json holds an integer only as
+/// an `i64` or a `u64` and a float only when it is finite, so anything else
+/// is refused, never written as `null`.
+impl TryFrom<&Json> for serde_json::Value {
+    type Error = crate::PackError;
+
+    fn try_from(value: &Json) -> Result<Self, Self::Error> {
         use serde_json::Value;
-        match value {
+        Ok(match value {
             Json::Null => Value::Null,
             Json::Bool(b) => Value::Bool(*b),
             Json::Int(i) => i64::try_from(*i)
                 .map(Value::from)
                 .or_else(|_| u64::try_from(*i).map(Value::from))
-                .unwrap_or(Value::Null),
-            Json::Float(f) => Value::from(*f),
+                .map_err(|_| {
+                    crate::PackError(format!("the integer {i} is outside JSON's 64-bit range"))
+                })?,
+            Json::Float(f) => serde_json::Number::from_f64(*f)
+                .map(Value::Number)
+                .ok_or_else(|| crate::PackError(format!("the float {f} has no JSON number")))?,
             Json::Str(s) => Value::String(s.clone()),
-            Json::Array(items) => Value::Array(items.iter().map(Value::from).collect()),
+            Json::Array(items) => Value::Array(
+                items
+                    .iter()
+                    .map(Value::try_from)
+                    .collect::<Result<_, _>>()?,
+            ),
             Json::Object(pairs) => Value::Object(
                 pairs
                     .iter()
-                    .map(|(k, v)| (k.clone(), Value::from(v)))
-                    .collect(),
+                    .map(|(k, v)| Ok((k.clone(), Value::try_from(v)?)))
+                    .collect::<Result<_, crate::PackError>>()?,
             ),
-        }
+        })
+    }
+}
+
+impl Json {
+    /// This value as `serde_json` holds it ([`TryFrom`]).
+    pub fn to_value(&self) -> Result<serde_json::Value, crate::PackError> {
+        serde_json::Value::try_from(self)
+    }
+
+    /// Read this value as `T`, as a typed schema deserializes it.
+    pub fn deserialize<T: serde::de::DeserializeOwned>(&self) -> Result<T, crate::PackError> {
+        serde_json::from_value(self.to_value()?).map_err(|e| crate::PackError(e.to_string()))
+    }
+
+    /// A typed value as the pack writes it (`serde_json`'s data model);
+    /// `what` names it if it cannot be.
+    pub fn from_serialize<T: serde::Serialize>(
+        value: &T,
+        what: &str,
+    ) -> Result<Json, crate::PackError> {
+        serde_json::to_value(value)
+            .map(Json::from)
+            .map_err(|e| crate::PackError(format!("cannot serialize {what}: {e}")))
     }
 }
 
@@ -242,7 +306,7 @@ pub fn overlay(base: &mut Json, over: &Json) {
 
 /// `json.dumps(value, indent=2, sort_keys=sort_keys)`.
 pub fn dumps(value: &Json, sort_keys: bool) -> String {
-    let mut out = String::new();
+    let mut out = String::with_capacity(written_len(value, 0) + 1);
     write_value(&mut out, value, sort_keys, 0);
     out
 }
@@ -252,6 +316,32 @@ pub fn pack_bytes(value: &Json) -> Vec<u8> {
     let mut text = dumps(value, true);
     text.push('\n');
     text.into_bytes()
+}
+
+/// About how many bytes [`write_value`] writes for `value` at `level`, so
+/// [`dumps`] grows its buffer once rather than doubling through it.
+fn written_len(value: &Json, level: usize) -> usize {
+    let line = 2 * (level + 1) + 2;
+    match value {
+        Json::Str(s) => s.len() + 2,
+        Json::Array(items) => {
+            2 * level
+                + 3
+                + items
+                    .iter()
+                    .map(|item| line + written_len(item, level + 1))
+                    .sum::<usize>()
+        }
+        Json::Object(pairs) => {
+            2 * level
+                + 3
+                + pairs
+                    .iter()
+                    .map(|(key, item)| line + key.len() + 4 + written_len(item, level + 1))
+                    .sum::<usize>()
+        }
+        Json::Null | Json::Bool(_) | Json::Int(_) | Json::Float(_) => 8,
+    }
 }
 
 fn indent(out: &mut String, level: usize) {
@@ -430,14 +520,38 @@ mod tests {
             .with("s", "x")
             .with("none", Json::Null)
             .with("list", vec![true]);
-        assert_eq!(
-            Json::from(serde_json::Value::from(&value)),
-            value_sorted(&value)
-        );
+        assert_eq!(Json::from(value.to_value().unwrap()), value_sorted(&value));
     }
 
     fn value_sorted(value: &Json) -> Json {
-        Json::from(serde_json::Value::from(value))
+        Json::from(value.to_value().unwrap())
+    }
+
+    #[test]
+    fn what_serde_json_cannot_hold_is_refused_not_nulled() {
+        let max = Json::from(u64::MAX).to_value().unwrap();
+        assert_eq!(max, serde_json::json!(u64::MAX));
+        let min = Json::from(i64::MIN).to_value().unwrap();
+        assert_eq!(min, serde_json::json!(i64::MIN));
+        for value in [
+            Json::Int(i128::from(u64::MAX) + 1),
+            Json::Int(i128::from(i64::MIN) - 1),
+            Json::Float(f64::NAN),
+            Json::Float(f64::INFINITY),
+        ] {
+            let nested = Json::object().with("rows", vec![Json::Null, value]);
+            assert!(nested.to_value().is_err(), "{nested:?}");
+        }
+    }
+
+    #[test]
+    fn a_typed_read_refuses_a_value_that_does_not_fit() {
+        assert_eq!(Json::Int(255).int_as::<u8>().unwrap(), 255);
+        assert_eq!(Json::Int(-1).int_as::<i8>().unwrap(), -1);
+        let error = Json::Int(256).int_as::<u8>().unwrap_err().0;
+        assert_eq!(error, "the integer 256 does not fit u8");
+        assert!(Json::Int(-1).int_as::<usize>().is_err());
+        assert!(Json::from("1").int_as::<u8>().is_err());
     }
 
     use super::*;

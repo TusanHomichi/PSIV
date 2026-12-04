@@ -5,8 +5,11 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use super::{DIALOGUE_CRAM_LINE, FORMAT_VERSION, PAL_INIT_LINE_3, colours, refuse, sha256, slice};
+use super::{DIALOGUE_CRAM_LINE, PAL_INIT_LINE_3, colours, refuse, sha256, slice};
+use crate::decode::Decodes;
 use crate::json::Json;
+use crate::rom::hex6;
+use crate::rom::safe_filename;
 use crate::text::dialogue_charset;
 use crate::{PackError, gfx, png};
 
@@ -96,23 +99,6 @@ const PORTRAIT_SYMBOLS: [Option<&str>; PORTRAIT_ENTRIES] = [
     Some("Sekreas"),
 ];
 
-fn hex6(value: usize) -> String {
-    format!("0x{value:06X}")
-}
-
-fn safe(label: &str) -> String {
-    label
-        .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect()
-}
-
 // ---------------------------------------------------------------------------
 // Font
 // ---------------------------------------------------------------------------
@@ -139,7 +125,7 @@ fn font_strip(raw: &[u8]) -> (usize, Vec<u8>, Vec<bool>) {
 pub fn font(rom: &[u8], root: &Path, palette: &[[u8; 3]]) -> Result<(Json, String), PackError> {
     let raw = slice(rom, FONT, FONT_SIZE, "Art_DialogueFont")?;
     let (width, pixels, blank) = font_strip(raw);
-    let image = png::encode_indexed(
+    let (image, image_sha256) = png::encode_indexed_with_sha256(
         width as u32,
         GLYPH_HEIGHT as u32,
         &pixels,
@@ -173,10 +159,10 @@ pub fn font(rom: &[u8], root: &Path, palette: &[[u8; 3]]) -> Result<(Json, Strin
         by_char_json.insert(c.as_str(), *byte);
     }
     let json = Json::object()
-        .with("format_version", FORMAT_VERSION)
+        .with("format_version", crate::PACK_FORMAT_VERSION)
         .with("kind", "dialogue_font")
         .with("png", "dialogue/font.png")
-        .with("png_sha256", png::image_sha256(&image)?)
+        .with("png_sha256", image_sha256)
         .with("charset", "dialogue")
         .with("charset_source", "script/charset.asm")
         .with(
@@ -241,28 +227,42 @@ pub fn font(rom: &[u8], root: &Path, palette: &[[u8; 3]]) -> Result<(Json, Strin
 // Menu font and the waiting arrow
 // ---------------------------------------------------------------------------
 
-fn menu_font_art(rom: &[u8]) -> Result<gfx::ArtRecord, PackError> {
-    gfx::decompress_art(rom, MENU_FONT, MENU_FONT_LABEL, Some(MENU_FONT_SIZE), None)
+fn menu_font_art(rom: &[u8], decodes: &Decodes) -> Result<gfx::ArtRecord, PackError> {
+    gfx::decompress_art(
+        rom,
+        decodes,
+        MENU_FONT,
+        MENU_FONT_LABEL,
+        Some(MENU_FONT_SIZE),
+        None,
+    )
 }
 
 /// `menu_font.png`: `ArtNem_Font` sixteen tiles across.
 /// Returns the image's digest and its pattern count.
 pub fn menu_font(
     rom: &[u8],
+    decodes: &Decodes,
     root: &Path,
     palette: &[[u8; 3]],
 ) -> Result<(String, usize), PackError> {
-    let tiles = gfx::decode_tiles(&menu_font_art(rom)?.data)?;
+    let tiles = gfx::decode_tiles(&menu_font_art(rom, decodes)?.data)?;
     let (width, height, pixels) = gfx::compose_sheet(&tiles, 16)?;
-    let image = png::encode_indexed(width as u32, height as u32, &pixels, palette, &[])?;
+    let (image, image_sha256) =
+        png::encode_indexed_with_sha256(width as u32, height as u32, &pixels, palette, &[])?;
     crate::write_file(root, "dialogue/menu_font.png", &image)?;
-    Ok((png::image_sha256(&image)?, tiles.len()))
+    Ok((image_sha256, tiles.len()))
 }
 
 /// `emit_scroll_arrow`: the 2x1 sprite's two tiles side by side, and the
 /// record the window and tree files carry.
-pub fn scroll_arrow(rom: &[u8], root: &Path, palette: &[[u8; 3]]) -> Result<Json, PackError> {
-    let art = menu_font_art(rom)?;
+pub fn scroll_arrow(
+    rom: &[u8],
+    decodes: &Decodes,
+    root: &Path,
+    palette: &[[u8; 3]],
+) -> Result<Json, PackError> {
+    let art = menu_font_art(rom, decodes)?;
     let tiles = gfx::decode_tiles(&art.data)?;
     let end = ARROW_TILE + ARROW_TILES;
     if tiles.len() != 87 || end > tiles.len() {
@@ -280,7 +280,7 @@ pub fn scroll_arrow(rom: &[u8], root: &Path, palette: &[[u8; 3]]) -> Result<Json
     if sha256(mapping) != ARROW_MAPPING_PIN.1 {
         return refuse(format!(
             "Mappings_ScrollTextArrow bytes drifted: got {}",
-            crate::png::hex(mapping)
+            crate::rom::pin_mismatch(rom, ARROW_MAPPING, ARROW_MAPPING_PIN.0)
         ));
     }
     let (left, right) = (&tiles[ARROW_TILE], &tiles[ARROW_TILE + 1]);
@@ -289,7 +289,7 @@ pub fn scroll_arrow(rom: &[u8], root: &Path, palette: &[[u8; 3]]) -> Result<Json
         pixels.extend_from_slice(&left[row * TILE_PIXELS..(row + 1) * TILE_PIXELS]);
         pixels.extend_from_slice(&right[row * TILE_PIXELS..(row + 1) * TILE_PIXELS]);
     }
-    let image = png::encode_indexed(
+    let (image, image_sha256) = png::encode_indexed_with_sha256(
         (TILE_PIXELS * ARROW_TILES) as u32,
         TILE_PIXELS as u32,
         &pixels,
@@ -333,7 +333,7 @@ pub fn scroll_arrow(rom: &[u8], root: &Path, palette: &[[u8; 3]]) -> Result<Json
         );
     Ok(Json::object()
         .with("png", "dialogue/scroll_arrow.png")
-        .with("png_sha256", png::image_sha256(&image)?)
+        .with("png_sha256", image_sha256)
         .with("width", TILE_PIXELS * ARROW_TILES)
         .with("height", TILE_PIXELS)
         .with("screen_x", 0x188 - 128)
@@ -355,6 +355,7 @@ pub fn scroll_arrow(rom: &[u8], root: &Path, palette: &[[u8; 3]]) -> Result<Json
 /// Returns the index, its digest, and the bytes of every portrait PNG.
 pub fn portraits(
     rom: &[u8],
+    decodes: &Decodes,
     root: &Path,
     palette: &[[u8; 3]],
 ) -> Result<(Json, String, usize), PackError> {
@@ -375,13 +376,17 @@ pub fn portraits(
             || format!("ArtNem_DialPortrait_{index:02X}"),
             |s| format!("ArtNem_{s}DialPortrait"),
         );
-        let record =
-            match records.entry(pointer) {
-                std::collections::btree_map::Entry::Occupied(slot) => slot.into_mut(),
-                std::collections::btree_map::Entry::Vacant(slot) => slot.insert(
-                    gfx::decompress_art(rom, pointer, &label, None, bounds.get(&pointer).copied())?,
-                ),
-            };
+        let record = match records.entry(pointer) {
+            std::collections::btree_map::Entry::Occupied(slot) => slot.into_mut(),
+            std::collections::btree_map::Entry::Vacant(slot) => slot.insert(gfx::decompress_art(
+                rom,
+                decodes,
+                pointer,
+                &label,
+                None,
+                bounds.get(&pointer).copied(),
+            )?),
+        };
         let tiles = gfx::decode_tiles(&record.data)?;
         if tiles.len() != PORTRAIT_TILES {
             return refuse(format!(
@@ -391,8 +396,9 @@ pub fn portraits(
             ));
         }
         let (width, height, pixels) = gfx::compose_sheet(&tiles, PORTRAIT_COLUMNS)?;
-        let image = png::encode_indexed(width as u32, height as u32, &pixels, palette, &[0])?;
-        let name = safe(symbol.unwrap_or(&format!("Portrait{index:02X}")));
+        let (image, image_sha256) =
+            png::encode_indexed_with_sha256(width as u32, height as u32, &pixels, palette, &[0])?;
+        let name = safe_filename(symbol.unwrap_or(&format!("Portrait{index:02X}")));
         let path = format!("dialogue/portraits/{index:02X}_{name}.png");
         crate::write_file(root, &path, &image)?;
         bytes += image.len();
@@ -402,7 +408,7 @@ pub fn portraits(
                 .with("id_hex", format!("0x{index:02X}"))
                 .with("symbol", symbol)
                 .with("png", path)
-                .with("png_sha256", png::image_sha256(&image)?)
+                .with("png_sha256", image_sha256)
                 .with("duplicate_of", first_by_offset.get(&pointer).copied())
                 .with(
                     "art",
@@ -418,7 +424,7 @@ pub fn portraits(
         first_by_offset.entry(pointer).or_insert(index);
     }
     let json = Json::object()
-        .with("format_version", FORMAT_VERSION)
+        .with("format_version", crate::PACK_FORMAT_VERSION)
         .with("kind", "dialogue_portraits")
         .with(
             "table",

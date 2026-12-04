@@ -19,10 +19,12 @@ use super::names::{
     Display, SKILLS, TECHNIQUES, display, element, enemy_skill_symbols, named_byte, stat, target,
     usability,
 };
-use super::{FORMAT_VERSION, range, serialize};
+use super::range;
 use crate::PackError;
 use crate::json::{Json, overlay};
+use crate::m68k;
 use crate::map_symbols::ITEM_SYMBOLS;
+use crate::rom::hex6;
 
 /// `AbilityEffectsOffs`, and `AbilityEffect_None`, the `rts` right after it.
 const EFFECTS: usize = 0x0061BE;
@@ -41,14 +43,6 @@ const NOTE: &str = "TRAP #2 dispatches with `add.w d0,d0 / adda.w (a0,d0.w),a0 /
 and no bound, so an effect id past the table jumps wherever the following bytes point. Reject \
 an ability whose effect_out_of_range is true rather than reproducing that.";
 
-fn hex6(value: usize) -> String {
-    format!("0x{value:06X}")
-}
-
-fn word(rom: &[u8], at: usize) -> Result<u16, PackError> {
-    Ok(crate::m68k::w(rom, at)?)
-}
-
 /// `ability_effect_count`: the table ends where its lowest target begins,
 /// which must be `AbilityEffect_None`.
 pub fn effect_count(rom: &[u8]) -> Result<u8, PackError> {
@@ -60,7 +54,7 @@ pub fn effect_count(rom: &[u8]) -> Result<u8, PackError> {
     }
     let count = (EFFECT_NONE - EFFECTS) / 2;
     let lowest = (0..count)
-        .map(|index| word(rom, EFFECTS + index * 2).map(|w| EFFECTS + usize::from(w)))
+        .map(|index| m68k::w(rom, EFFECTS + index * 2).map(|w| EFFECTS + usize::from(w)))
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
         .min()
@@ -77,7 +71,7 @@ pub fn effect_count(rom: &[u8]) -> Result<u8, PackError> {
 /// `_out_of_range_target`: where the dispatcher would jump for `effect`.
 fn dispatch_target(rom: &[u8], effect: u8) -> Result<String, PackError> {
     Ok(hex6(
-        EFFECTS + usize::from(word(rom, EFFECTS + usize::from(effect) * 2)?),
+        EFFECTS + usize::from(m68k::w(rom, EFFECTS + usize::from(effect) * 2)?),
     ))
 }
 
@@ -337,7 +331,7 @@ pub fn build(rom: &[u8], names: &HashMap<&'static str, Display>) -> Result<Json,
     }
     counts.insert("combos", combos.len());
     let file = AbilitiesFile {
-        format_version: FORMAT_VERSION,
+        format_version: crate::PACK_FORMAT_VERSION,
         effects: EffectTable {
             table: hex6(EFFECTS),
             count: u32::from(count),
@@ -351,7 +345,7 @@ pub fn build(rom: &[u8], names: &HashMap<&'static str, Display>) -> Result<Json,
     };
     over.insert("counts", counts);
     over.insert("census", census(&file, count, out_of_range));
-    let mut out = serialize(&file, "the abilities")?;
+    let mut out = Json::from_serialize(&file, "the abilities")?;
     overlay(&mut out, &over);
     Ok(out)
 }
@@ -414,7 +408,7 @@ mod tests {
             skill.element.as_ref().unwrap().name.as_deref(),
             Some("fire")
         );
-        let names = serde_json::Value::from(&targeting(0x31));
+        let names = serde_json::Value::try_from(&targeting(0x31)).unwrap();
         assert_eq!(names["target"], "single_enemy");
         assert_eq!(names["usability"], "battle_and_field");
     }

@@ -269,7 +269,7 @@ fn emitted_palette_list_includes_each_drawn_layer_and_refuses_record_mutation() 
         });
     }
     for p in palettes(e.rom.bytes(), &drawn).unwrap() {
-        let p = Value::from(&p);
+        let p = Value::try_from(&p).unwrap();
         assert_eq!(*records[&hex(&p["rom_addr"])], p);
     }
     let check = |p: &Value| {

@@ -29,11 +29,12 @@ use crate::PackError;
 use crate::decode::Decodes;
 use crate::json::Json;
 use crate::map_symbols::MAP_SYMBOLS;
+use crate::rom::hex6;
 use crate::text::dialogue_tree_specs;
 use encounters::{extract_encounter_binding, formation_group_count};
 use records::{
-    ERROR_TRAP, FIELD_MAP_PTRS, MAP_COUNT, MapRecord, POINTER_SIZE, be32, check_pointer_table,
-    hex6, map_reference, walk_map,
+    ERROR_TRAP, FIELD_MAP_PTRS, MAP_COUNT, MapRecord, POINTER_SIZE, check_pointer_table,
+    map_reference, walk_map,
 };
 
 /// A `FieldMapPtrs` entry: a real map or a `PtrMap_Null*` placeholder.
@@ -124,7 +125,7 @@ pub fn extract_maps(data: &[u8], decodes: &Decodes) -> Result<ExtractedMaps, Pac
 
     let mut entries = Vec::with_capacity(MAP_COUNT);
     for (map_id, symbol) in MAP_SYMBOLS.iter().enumerate() {
-        let pointer = be32(data, FIELD_MAP_PTRS + map_id * POINTER_SIZE) as usize;
+        let pointer = crate::m68k::l(data, FIELD_MAP_PTRS + map_id * POINTER_SIZE)? as usize;
         let is_null = symbol.starts_with("Null");
         if pointer == ERROR_TRAP {
             if !is_null {

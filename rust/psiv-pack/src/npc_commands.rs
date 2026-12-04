@@ -18,8 +18,6 @@ const RECORD_BYTES: usize = 8;
 const FIXED_POINT: i32 = 256;
 const FACING_UNCHANGED: u8 = 0xFF;
 const COLLISION_CELL_PIXELS: u8 = 16;
-/// `PACK_FORMAT_VERSION`.
-const FORMAT_VERSION: u32 = crate::PACK_FORMAT_VERSION;
 const NAME: &str = "npc_commands.json";
 
 fn refuse<T>(message: String) -> Result<T, PackError> {
@@ -395,7 +393,7 @@ pub fn extract_npc_commands(rom: &[u8]) -> Result<Json, PackError> {
 
 /// The section.
 pub fn build(rom: &Rom, root: &Path) -> Result<Json, PackError> {
-    let mut file = Json::object().with("format_version", FORMAT_VERSION);
+    let mut file = Json::object().with("format_version", crate::PACK_FORMAT_VERSION);
     crate::json::overlay(&mut file, &extract_npc_commands(rom.bytes())?);
     let sha = crate::write_json(root, NAME, &file)?;
     Ok(Json::object().with("npc_commands", headline(&file, sha)?))
@@ -459,7 +457,7 @@ mod tests {
     }
 
     fn decoded(raw: [u8; 8]) -> serde_json::Value {
-        serde_json::Value::from(&decode(0, raw).unwrap().to_json())
+        serde_json::Value::try_from(&decode(0, raw).unwrap().to_json()).unwrap()
     }
 
     /// Ported from the retired Python npc_commands suite's record-format cases (#216).
@@ -499,7 +497,7 @@ mod tests {
     fn retail() -> Option<(Vec<u8>, serde_json::Value)> {
         let rom = crate::test_support::retail_rom("npc commands retail test")?;
         let data = rom.bytes().to_vec();
-        let payload = serde_json::Value::from(&extract_npc_commands(&data).unwrap());
+        let payload = serde_json::Value::try_from(&extract_npc_commands(&data).unwrap()).unwrap();
         Some((data, payload))
     }
 
@@ -598,7 +596,7 @@ mod tests {
             return;
         };
         let root = crate::test_support::scratch("npc-commands");
-        let part = serde_json::Value::from(&build(&rom, &root).unwrap());
+        let part = serde_json::Value::try_from(&build(&rom, &root).unwrap()).unwrap();
         let headline = &part["npc_commands"];
         let blob = std::fs::read(root.join(NAME)).unwrap();
         std::fs::remove_dir_all(&root).unwrap();
@@ -610,7 +608,10 @@ mod tests {
         let file: serde_json::Value = serde_json::from_slice(&blob).unwrap();
         assert_eq!(
             (&file["format_version"], &file["kind"]),
-            (&FORMAT_VERSION.into(), &"npc_movement_commands".into())
+            (
+                &crate::PACK_FORMAT_VERSION.into(),
+                &"npc_movement_commands".into()
+            )
         );
         assert_eq!(
             (&headline["command_count"], &headline["speed_count"]),

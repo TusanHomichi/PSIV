@@ -7,12 +7,15 @@
 //! the cartridge's: every art blob and mapping is bounded by the next address
 //! the pointer table names.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use super::{compose, safe};
+use super::compose;
 use crate::decode::enigma;
 use crate::json::Json;
+use crate::rom::hex6;
+use crate::rom::safe_filename;
 use crate::{PackError, gfx, png};
 
 /// `BATTLE_BG_TABLE`: art, plane mapping and palette pointers per entry.
@@ -123,10 +126,6 @@ const MOTA_STORED_BIAS: u8 = 1;
 
 fn refuse<T>(message: String) -> Result<T, PackError> {
     Err(PackError(message))
-}
-
-fn hex6(value: usize) -> String {
-    format!("0x{value:06X}")
 }
 
 fn slice(rom: &[u8], at: usize, len: usize) -> Result<&[u8], PackError> {
@@ -283,8 +282,17 @@ fn battle_cram(colors: &[[u8; 3]]) -> Vec<[u8; 3]> {
     cram
 }
 
+/// One drawn art and mapping pair: its pattern count, pixels and first PNG.
+struct Plane {
+    patterns: u16,
+    width: usize,
+    height: usize,
+    pixels: Vec<u8>,
+    png: Vec<u8>,
+}
+
 /// `build_backgrounds`: write the PNGs and return the index.
-pub fn write(rom: &[u8], root: &Path) -> Result<Json, PackError> {
+pub fn write(rom: &[u8], decodes: &crate::decode::Decodes, root: &Path) -> Result<Json, PackError> {
     let pointer = |i: usize, column: usize| {
         crate::m68k::l(rom, TABLE + i * STRIDE + column * 4).map(|v| v as usize)
     };
@@ -309,40 +317,69 @@ pub fn write(rom: &[u8], root: &Path) -> Result<Json, PackError> {
 
     let mut entries = Vec::new();
     let mut distinct = BTreeSet::new();
+    // Backgrounds that share art and mapping are palette swaps: draw the
+    // plane once and give each swap its own palette.
+    let mut planes: BTreeMap<(usize, usize), Plane> = BTreeMap::new();
     for index in 0..COUNT {
         let (art_at, map_at, palette_at) = (arts[index], maps[index], palettes[index]);
         distinct.insert(art_at);
         let (art_symbol, symbol) = (ART_SYMBOLS[index], PALETTE_SYMBOLS[index]);
         let art_size = art_bounds[&art_at];
         let map_size = map_bounds[&map_at];
-        let art_record = gfx::decompress_art(
-            rom,
-            art_at,
-            &format!("ArtNem_{art_symbol}BattleBG"),
-            Some(art_size),
-            None,
-        )?;
-        let (tiles, patterns) = (gfx::decode_tiles(&art_record.data)?, art_record.tile_count);
-        let words = mapping(
-            rom,
-            map_at,
-            &format!("MapEni_{art_symbol}BattleBG"),
-            map_size,
-        )?;
         let colors = gfx::palette_rgb(&gfx::decode_palette(slice(
             rom,
             palette_at,
             PALETTE_COLORS * 2,
         )?)?);
-        let (width, height, pixels) = compose(&words, COLUMNS, &tiles, 0)?;
-        let image = png::encode_indexed(
-            width as u32,
-            height as u32,
-            &pixels,
-            &battle_cram(&colors),
-            &[],
-        )?;
-        let path = format!("{PNG_DIRECTORY}/{index:02}_{}.png", safe(symbol));
+        let cram = battle_cram(&colors);
+        let (patterns, image, image_sha256) = match planes.entry((art_at, map_at)) {
+            Entry::Occupied(known) => {
+                let plane = known.get();
+                let image = png::recolor_indexed(&plane.png, &cram)?;
+                let image_sha256 = png::indexed_sha256(
+                    plane.width as u32,
+                    plane.height as u32,
+                    &plane.pixels,
+                    &cram,
+                    &[],
+                )?;
+                (plane.patterns, image, image_sha256)
+            }
+            Entry::Vacant(new) => {
+                let art_record = gfx::decompress_art(
+                    rom,
+                    decodes,
+                    art_at,
+                    &format!("ArtNem_{art_symbol}BattleBG"),
+                    Some(art_size),
+                    None,
+                )?;
+                let tiles = gfx::decode_tiles(&art_record.data)?;
+                let words = mapping(
+                    rom,
+                    map_at,
+                    &format!("MapEni_{art_symbol}BattleBG"),
+                    map_size,
+                )?;
+                let (width, height, pixels) = compose(&words, COLUMNS, &tiles, 0)?;
+                let (image, image_sha256) = png::encode_indexed_with_sha256(
+                    width as u32,
+                    height as u32,
+                    &pixels,
+                    &cram,
+                    &[],
+                )?;
+                new.insert(Plane {
+                    patterns: art_record.tile_count,
+                    width,
+                    height,
+                    pixels,
+                    png: image.clone(),
+                });
+                (art_record.tile_count, image, image_sha256)
+            }
+        };
+        let path = format!("{PNG_DIRECTORY}/{index:02}_{}.png", safe_filename(symbol));
         crate::write_file(root, &path, &image)?;
         let counts = reachable.get(&(index as u8)).copied().unwrap_or_default();
         let selected = Json::object()
@@ -355,7 +392,7 @@ pub fn write(rom: &[u8], root: &Path) -> Result<Json, PackError> {
                 .with("symbol", symbol)
                 .with("art_symbol", art_symbol)
                 .with("png", path.as_str())
-                .with("png_sha256", png::image_sha256(&image)?)
+                .with("png_sha256", image_sha256)
                 .with("width_cells", COLUMNS)
                 .with("height_cells", ROWS)
                 .with("width_pixels", COLUMNS * 8)
@@ -400,7 +437,7 @@ pub fn write(rom: &[u8], root: &Path) -> Result<Json, PackError> {
         );
     }
     Ok(Json::object()
-        .with("format_version", crate::battle::FORMAT_VERSION)
+        .with("format_version", crate::PACK_FORMAT_VERSION)
         .with("kind", "battle_backgrounds")
         .with("count", entries.len())
         .with(

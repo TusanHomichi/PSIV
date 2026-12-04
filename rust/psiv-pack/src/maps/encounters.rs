@@ -3,11 +3,12 @@
 
 use std::collections::BTreeSet;
 
-use super::records::{MAP_COUNT, hex6, map_reference};
+use super::records::{MAP_COUNT, map_reference};
 use crate::PackError;
 use crate::decode::{Call, Decodes};
 use crate::json::Json;
 use crate::map_symbols::MAP_SYMBOLS;
+use crate::rom::hex6;
 
 /// `Battle_EnemyFormationIndexes`: one byte per map id, one short of the map
 /// space, read with no bounds check.
@@ -89,11 +90,10 @@ pub fn formation_group_count(decodes: &Decodes) -> Result<usize, PackError> {
 
 fn check_table(data: &[u8]) -> Result<&[u8], PackError> {
     if !crate::rom::matches_pin(data, TABLE, SIGNATURE_PIN) {
-        let actual = data.get(TABLE..TABLE + SIGNATURE_PIN.0);
         return Err(PackError(format!(
             "Battle_EnemyFormationIndexes signature mismatch at {}: got {}",
             hex6(TABLE),
-            crate::png::hex(actual.unwrap_or_default())
+            crate::rom::pin_mismatch(data, TABLE, SIGNATURE_PIN.0)
         )));
     }
     data.get(TABLE..TABLE + TABLE_SIZE).ok_or_else(|| {

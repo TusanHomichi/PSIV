@@ -124,7 +124,7 @@ fn pages_follow_the_table_including_aliases_and_row_boundaries() {
             if w.map_id == 0 {
                 assert_eq!(hex(&Sha256::digest(&layout.cells)), layout.blob.sha256);
             } else {
-                let a = Value::from(layout.anomaly.as_ref().unwrap());
+                let a = Value::try_from(layout.anomaly.as_ref().unwrap()).unwrap();
                 assert_eq!(a["kind"], "aliased_pages");
                 assert_eq!(a["distinct_pages"], 8);
             }
@@ -259,7 +259,7 @@ fn retail_patches_are_page_hooks_without_duplicate_writes() {
                 }
             }
         }
-        let v = Value::from(&w.to_json());
+        let v = Value::try_from(&w.to_json()).unwrap();
         assert_eq!(v["compression"], Value::Null);
         assert_eq!(v["page_bytes"], 1024);
         assert_eq!(v["page_count"], 16);
@@ -280,7 +280,7 @@ fn retail_patches_are_page_hooks_without_duplicate_writes() {
 #[test]
 fn every_loader_signature_and_invalid_record_path_is_guarded() {
     let Some(r) = retail() else { return };
-    let report = Value::from(&check_code_sites(r.rom.bytes()).unwrap());
+    let report = Value::try_from(&check_code_sites(r.rom.bytes()).unwrap()).unwrap();
     assert_eq!(report["page_copy"]["longs_copied"], 256);
     assert_eq!(report["page_copy"]["compression"], Value::Null);
     assert_eq!(report["get_map_layout_chunk"]["row_bytes"], 128);

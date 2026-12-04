@@ -6,9 +6,10 @@
 
 use std::collections::BTreeSet;
 
-use super::{hex6, int, long, string, word};
+use super::{int, long, string, word};
 use crate::decode::nemesis;
 use crate::json::Json;
+use crate::rom::hex6;
 
 const FRAME_HELPERS: [(i64, &str); 5] = [
     (0x025270, "loc_25270"),
@@ -437,18 +438,31 @@ fn merged(base: &Json, over: &Json) -> Json {
 pub struct PlcArt {
     pub ranges: Vec<Json>,
     pub evidence: Vec<Json>,
-    pub patterns: std::collections::BTreeMap<i128, [u8; 64]>,
+    /// Each decoded stream, in load order, with the pattern its first tile
+    /// lands on. Unpacked into tiles only for a caller that draws them.
+    streams: Vec<(i128, Vec<u8>)>,
 }
 
 impl PlcArt {
     /// Python's `tiles` list: every pattern up to the highest, blank where
     /// no load put one.
     pub fn tiles(&self) -> Vec<[u8; 64]> {
-        let Some((&last, _)) = self.patterns.last_key_value() else {
+        let mut patterns = std::collections::BTreeMap::new();
+        for (first, data) in &self.streams {
+            for (pattern, chunk) in (*first..).zip(data.chunks(TILE_SIZE)) {
+                let mut tile = [0u8; 64];
+                for (i, byte) in chunk.iter().enumerate() {
+                    tile[i * 2] = byte >> 4;
+                    tile[i * 2 + 1] = byte & 0x0F;
+                }
+                patterns.insert(pattern, tile);
+            }
+        }
+        let Some((&last, _)) = patterns.last_key_value() else {
             return Vec::new();
         };
         let mut tiles = vec![[0u8; 64]; usize::try_from(last + 1).unwrap_or(0)];
-        for (&pattern, tile) in &self.patterns {
+        for (&pattern, tile) in &patterns {
             if let Ok(index) = usize::try_from(pattern) {
                 tiles[index] = *tile;
             }
@@ -459,7 +473,7 @@ impl PlcArt {
 
 /// `plc_art`: decode the loads' PLC streams into their patterns.
 pub fn plc_art(rom: &[u8], loads: &[Json]) -> PlcArt {
-    let mut patterns = std::collections::BTreeMap::new();
+    let mut decoded = Vec::new();
     let mut ranges = Vec::new();
     let mut evidence = Vec::new();
     let mut seen = BTreeSet::new();
@@ -524,15 +538,8 @@ pub fn plc_art(rom: &[u8], loads: &[Json]) -> PlcArt {
                 continue;
             }
             let first = pattern;
-            for chunk in data.chunks(TILE_SIZE) {
-                let mut tile = [0u8; 64];
-                for (i, byte) in chunk.iter().enumerate() {
-                    tile[i * 2] = byte >> 4;
-                    tile[i * 2 + 1] = byte & 0x0F;
-                }
-                patterns.insert(pattern, tile);
-                pattern += 1;
-            }
+            pattern += tiles;
+            decoded.push((first, data));
             load_ranges.push(
                 Json::object()
                     .with("kind", "attack_plc")
@@ -559,7 +566,7 @@ pub fn plc_art(rom: &[u8], loads: &[Json]) -> PlcArt {
     PlcArt {
         ranges,
         evidence,
-        patterns,
+        streams: decoded,
     }
 }
 
@@ -641,7 +648,7 @@ mod tests {
         put(&mut rom, 0x102, &[0x0000, 0x0200, 0x0000, 0x0210]);
         let found = frame_sequences(&rom, 0, 0x20, &Json::Int(0x40));
         assert_eq!(found.len(), 1);
-        let value = serde_json::Value::from(&found[0]);
+        let value = serde_json::Value::try_from(&found[0]).unwrap();
         assert_eq!(value["timing_model"], "fixed");
         assert_eq!(value["total_frames"], 6);
         assert_eq!(
@@ -706,7 +713,7 @@ mod tests {
         put(&mut rom, 0x180, &[0x0000, 0x0200, 0x8000, 0x0000]);
         let found = frame_sequences(&rom, 0, 0x30, &Json::Null);
         assert_eq!(found.len(), 1);
-        let value = serde_json::Value::from(&found[0]);
+        let value = serde_json::Value::try_from(&found[0]).unwrap();
         assert_eq!(value["timing_model"], "selector");
         assert_eq!(
             value["mapping_pointers"],

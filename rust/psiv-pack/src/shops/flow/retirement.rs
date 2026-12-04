@@ -9,7 +9,7 @@ fn retail_flow_keeps_position_prices_recovery_and_presentation_rules() {
         return;
     };
     let flow = read_flow(&rom).unwrap();
-    let rules = Value::from(&flow.json);
+    let rules = Value::try_from(&flow.json).unwrap();
     let scan = &rules["interaction"];
     assert_eq!(scan["table"], hex6(tables::LOCATIONS_START));
     assert_eq!(scan["entry_bytes"], tables::LOCATION_ENTRY_BYTES);

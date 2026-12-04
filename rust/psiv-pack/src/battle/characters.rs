@@ -21,25 +21,23 @@ use psiv_data::{
 
 use super::equipment::Item;
 use super::names::{
-    CHARACTERS, Display, PROFESSIONS, PROPERTIES, SKILLS, TECHNIQUES, display, element, named_byte,
+    Display, PROFESSIONS, PROPERTIES, SKILLS, TECHNIQUES, display, element, named_byte,
     property_level,
 };
+use super::range;
 use super::rules::{
     CHARACTER_BYTES, CHARACTER_TABLE, CharInit, ElementRules, Rules, SLOTS, TypeRule,
 };
-use super::{FORMAT_VERSION, range, serialize};
 use crate::PackError;
 use crate::json::{Json, overlay};
+use crate::map_symbols::CHARACTER_SYMBOLS;
 use crate::png::hex;
+use crate::rom::hex6;
 
 const APPLIED_NOTE: &str = "runs once for all eleven characters whether or not they are in \
 the party, and finishes each with UpdateCharModStats and UpdateCharElems";
 
 const STATS: [&str; 4] = ["strength", "mental", "agility", "dexterity"];
-
-fn hex6(value: usize) -> String {
-    format!("0x{value:06X}")
-}
 
 /// The display-name tables this file reads.
 pub struct Names<'a> {
@@ -355,7 +353,7 @@ pub fn build(
     let mut characters = Vec::new();
     let mut extra = Vec::new();
     let mut known_counts = Vec::new();
-    for (id, symbol) in CHARACTERS.iter().enumerate() {
+    for (id, symbol) in CHARACTER_SYMBOLS.iter().enumerate() {
         let offset = CHARACTER_TABLE + id * CHARACTER_BYTES;
         let raw = rom
             .get(offset..offset + CHARACTER_BYTES)
@@ -482,11 +480,11 @@ pub fn build(
         )));
     }
     let file = CharactersFile {
-        format_version: FORMAT_VERSION,
+        format_version: crate::PACK_FORMAT_VERSION,
         count: characters.len() as u32,
         characters,
     };
-    let mut out = serialize(&file, "the characters")?;
+    let mut out = Json::from_serialize(&file, "the characters")?;
     // The profession is `{id, symbol, display_name}`, not a `NamedId`'s
     // `{id, name}`: drop the schema's name before the research goes on.
     if let Json::Object(pairs) = &mut out
@@ -538,7 +536,10 @@ mod tests {
     fn known_slots_skip_zero_and_name_past_the_list_as_null() {
         let names = Display::new();
         let list = known(&[0, 2, 0, 41], &TECHNIQUES, &names);
-        let list: Vec<serde_json::Value> = list.iter().map(serde_json::Value::from).collect();
+        let list: Vec<serde_json::Value> = list
+            .iter()
+            .map(|v| serde_json::Value::try_from(v).unwrap())
+            .collect();
         assert_eq!(list.len(), 2);
         assert_eq!(
             (list[0]["slot"].as_u64(), list[0]["symbol"].as_str()),

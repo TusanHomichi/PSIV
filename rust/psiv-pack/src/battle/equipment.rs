@@ -13,21 +13,18 @@ use std::collections::BTreeMap;
 use psiv_data::EquipmentType;
 use psiv_data::{ElementRef, Equipment, EquipmentBonuses, EquipmentFile, EquipmentKindRef};
 
-use super::names::{CHARACTERS, Display, ITEM_TYPES, display, element};
+use super::names::{Display, ITEM_TYPES, display, element};
 use super::rules::{BONUS_FIELDS, ITEM_BYTES, ITEM_TABLE, Rules, TypeRule};
-use super::{FORMAT_VERSION, serialize};
 use crate::PackError;
 use crate::json::{Json, overlay};
+use crate::map_symbols::CHARACTER_SYMBOLS;
 use crate::map_symbols::ITEM_SYMBOLS;
 use crate::png::hex;
+use crate::rom::hex6;
 
 const NOTE: &str = "bytes 0x00-0x07 are the item's battle effect and are emitted in \
 abilities.json as item_effects; bytes 0x14-0x15 are the shop price, which the shops section \
 carries";
-
-fn hex6(value: usize) -> String {
-    format!("0x{value:06X}")
-}
 
 /// One 22-byte `InventoryData` record.
 pub struct Item {
@@ -97,7 +94,7 @@ pub fn read_items(rom: &[u8]) -> Result<Vec<Item>, PackError> {
 
 /// `_characters`: the party members a mask names.
 fn owners(mask: u16) -> Vec<Json> {
-    CHARACTERS
+    CHARACTER_SYMBOLS
         .iter()
         .enumerate()
         .filter(|(index, _)| mask & (1 << index) != 0)
@@ -143,7 +140,7 @@ fn census(rows: &[Row], rules: &Rules) -> Json {
         );
     }
     let mut by_character = Json::object();
-    for (index, name) in CHARACTERS.iter().enumerate() {
+    for (index, name) in CHARACTER_SYMBOLS.iter().enumerate() {
         by_character.insert(
             *name,
             count(&|r| r.rule.equippable && r.item.used_by_mask() & (1 << index) != 0),
@@ -200,7 +197,7 @@ fn census(rows: &[Row], rules: &Rules) -> Json {
         .with(
             "mask_bits_above_party",
             rows.iter()
-                .filter(|r| r.item.used_by_mask() >> CHARACTERS.len() != 0)
+                .filter(|r| r.item.used_by_mask() >> CHARACTER_SYMBOLS.len() != 0)
                 .map(|r| r.item.id)
                 .collect::<Vec<_>>(),
         )
@@ -277,12 +274,12 @@ pub fn build(
     }
     let census = census(&rows, rules);
     let file = EquipmentFile {
-        format_version: FORMAT_VERSION,
+        format_version: crate::PACK_FORMAT_VERSION,
         count: records.len() as u32,
         types: types.values().map(equipment_type).collect(),
         items: records,
     };
-    let mut out = serialize(&file, "the equipment")?;
+    let mut out = Json::from_serialize(&file, "the equipment")?;
     let fields = Json::object()
         .with("usable_by", format!("0x{:02X}", rules.equip.usable_by))
         .with("type", format!("0x{:02X}", rules.equip.type_offset))
@@ -354,7 +351,11 @@ mod tests {
         let named = owners(0b1000_0000_0101);
         let ids: Vec<_> = named
             .iter()
-            .map(|o| serde_json::Value::from(o)["character_id"].as_u64().unwrap())
+            .map(|o| {
+                serde_json::Value::try_from(o).unwrap()["character_id"]
+                    .as_u64()
+                    .unwrap()
+            })
             .collect();
         assert_eq!(ids, [0, 2]);
         assert_eq!(mask_hex(0x0800), "0x0800");

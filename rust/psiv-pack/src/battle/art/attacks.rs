@@ -6,12 +6,16 @@
 //! observed ships no frames (#214): those captures are shared across bodies,
 //! so they are not this routine's art.
 
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::path::Path;
 
 use super::enemies::{attack_bank, bounds, records};
-use super::{enemy_palette, safe};
+use super::enemy_palette;
 use crate::battle::animations::objects::plc_art;
 use crate::json::Json;
+use crate::rom::hex6;
+use crate::rom::safe_filename;
 use crate::{PackError, png};
 use sha2::{Digest, Sha256};
 
@@ -19,10 +23,6 @@ const BASE_OBJECT_Y: i128 = 0x00D8;
 const PNG_DIRECTORY: &str = "battle/art/enemy_attacks";
 const RECEIPT_FRAMES_DEFERRED: &str = "oracle receipt frames are shared across routine bodies, \
 so they are not this routine's art; deferred until its effect objects render from the ROM";
-
-fn hex6(value: usize) -> String {
-    format!("0x{value:06X}")
-}
 
 fn int(value: &Json, key: &str) -> Option<i128> {
     match value.get(key) {
@@ -162,18 +162,27 @@ fn canvas(records: &[Json], body_width: i128, body_height: i128, pivot: (i128, i
     }
 }
 
+/// Which sprites each frame layer draws: every one, the low-priority ones and
+/// the high-priority ones, with the key and file suffix each is written under.
+const LAYERS: [(&str, &str); 3] = [
+    ("png", ""),
+    ("low_priority_png", "_low"),
+    ("high_priority_png", "_high"),
+];
+
 /// `_render_attack_mapping`: one record's sprites (tiles column-major within a
-/// sprite), or an empty canvas for a hidden frame.
+/// sprite) in each of [`LAYERS`], or empty layers for a hidden frame. A pixel
+/// belongs to the first sprite opaque there, whatever its priority, so one
+/// pass fills all three.
 fn render(
     tiles: &[[u8; 64]],
     record: &Json,
     canvas: Canvas,
     pivot: (i128, i128),
-    palette: &[[u8; 3]],
-    priority: Option<bool>,
-) -> Result<Vec<u8>, PackError> {
-    let mut pixels = vec![0u8; (canvas.width * canvas.height) as usize];
-    let mut occupied = vec![false; pixels.len()];
+) -> Result<[Vec<u8>; 3], PackError> {
+    let size = (canvas.width * canvas.height) as usize;
+    let mut layers = [vec![0u8; size], vec![0u8; size], vec![0u8; size]];
+    let mut occupied = vec![false; size];
     if !matches!(record.get("hidden"), Some(Json::Bool(true))) {
         for s in sprites(record) {
             let (sx0, sy0) = (pivot.0 + s.x - canvas.min_x, pivot.1 + s.y - canvas.min_y);
@@ -189,24 +198,30 @@ fn render(
                             PackError(format!("attack sprite pattern {index} is outside its bank"))
                         })?;
                     let pixel = tile[((source_y % 8) * 8 + source_x % 8) as usize];
-                    let target = ((sy0 + y) * canvas.width + sx0 + x) as usize;
-                    if pixel != 0 && !occupied[target] {
+                    if pixel == 0 {
+                        continue;
+                    }
+                    let (target_x, target_y) = (sx0 + x, sy0 + y);
+                    if !(0..canvas.width).contains(&target_x)
+                        || !(0..canvas.height).contains(&target_y)
+                    {
+                        return Err(PackError(format!(
+                            "attack sprite pixel ({target_x}, {target_y}) is outside its {}x{} \
+                             canvas",
+                            canvas.width, canvas.height
+                        )));
+                    }
+                    let target = (target_y * canvas.width + target_x) as usize;
+                    if !occupied[target] {
                         occupied[target] = true;
-                        if priority.is_none_or(|p| p == s.priority) {
-                            pixels[target] = pixel;
-                        }
+                        layers[0][target] = pixel;
+                        layers[if s.priority { 2 } else { 1 }][target] = pixel;
                     }
                 }
             }
         }
     }
-    Ok(png::encode_indexed(
-        canvas.width as u32,
-        canvas.height as u32,
-        &pixels,
-        palette,
-        &[0],
-    )?)
+    Ok(layers)
 }
 
 /// Pin the USA strike choreography before exposing its palette writes.
@@ -254,7 +269,9 @@ pub fn write(rom: &[u8], root: &Path, animations: &Json) -> Result<Json, PackErr
     let mut entries = Vec::new();
     let mut frame_total = 0;
     for animation in list(animations, "animations") {
-        let id = int(&animation, "enemy_id").unwrap_or(0) as usize;
+        let id = int(&animation, "enemy_id")
+            .and_then(|id| usize::try_from(id).ok())
+            .ok_or_else(|| PackError("an enemy animation has no enemy id".into()))?;
         let composition = field(&animation, "composition");
         let movement = field(&animation, "movement");
         let mut entry = Json::object()
@@ -342,8 +359,14 @@ pub fn write(rom: &[u8], root: &Path, animations: &Json) -> Result<Json, PackErr
         let durations = list(&sequence, "frame_durations");
         let symbol = string(&animation, "symbol").unwrap_or_default().to_owned();
         let mut frames = Vec::new();
+        // Frames and layers often draw the same pixels (an empty high layer,
+        // a low layer that is the whole frame): encode each picture once.
+        let mut encoded: HashMap<Vec<u8>, (Vec<u8>, String)> = HashMap::new();
         for (index, mapping_record) in mapping_records.iter().enumerate() {
-            let stem = format!("{PNG_DIRECTORY}/{id:03}_{}_frame{index:02}", safe(&symbol));
+            let stem = format!(
+                "{PNG_DIRECTORY}/{id:03}_{}_frame{index:02}",
+                safe_filename(&symbol)
+            );
             let mut frame = Json::object()
                 .with("index", index)
                 .with("mapping_rom_offset", field(mapping_record, "rom_offset"))
@@ -351,16 +374,25 @@ pub fn write(rom: &[u8], root: &Path, animations: &Json) -> Result<Json, PackErr
                     "duration",
                     durations.get(index).cloned().unwrap_or(Json::Null),
                 );
-            for (key, suffix, priority) in [
-                ("png", "", None),
-                ("low_priority_png", "_low", Some(false)),
-                ("high_priority_png", "_high", Some(true)),
-            ] {
-                let image = render(&tiles, mapping_record, canvas, pivot, &palette, priority)?;
+            let layers = render(&tiles, mapping_record, canvas, pivot)?;
+            for ((key, suffix), pixels) in LAYERS.into_iter().zip(layers) {
+                let (image, image_sha256) = match encoded.entry(pixels) {
+                    Entry::Occupied(known) => known.into_mut(),
+                    Entry::Vacant(new) => {
+                        let picture = png::encode_indexed_with_sha256(
+                            canvas.width as u32,
+                            canvas.height as u32,
+                            new.key(),
+                            &palette,
+                            &[0],
+                        )?;
+                        new.insert(picture)
+                    }
+                };
                 let path = format!("{stem}{suffix}.png");
-                crate::write_file(root, &path, &image)?;
+                crate::write_file(root, &path, image)?;
                 frame.insert(key, path);
-                frame.insert(format!("{key}_sha256"), png::image_sha256(&image)?);
+                frame.insert(format!("{key}_sha256"), image_sha256.as_str());
             }
             frame_total += 1;
             frames.push(frame);
@@ -415,7 +447,7 @@ pub fn write(rom: &[u8], root: &Path, animations: &Json) -> Result<Json, PackErr
         .map(|s| field(s, "rom_sha256"))
         .unwrap_or(Json::Null);
     Ok(Json::object()
-        .with("format_version", crate::battle::FORMAT_VERSION)
+        .with("format_version", crate::PACK_FORMAT_VERSION)
         .with("kind", "battle_enemy_attack_art")
         .with("count", entries.len())
         .with(
@@ -473,20 +505,11 @@ mod tests {
             width: 16,
             height: 8,
         };
-        let image = render(
-            &tiles,
-            &record(0, 0, 2, 1),
-            c,
-            (0, 0),
-            &[[0, 0, 0]; 16],
-            None,
-        )
-        .unwrap();
-        let decoded = png::decode(&image).unwrap();
-        assert_eq!((decoded.pixels[0], decoded.pixels[8]), (1, 2));
+        let [all, ..] = render(&tiles, &record(0, 0, 2, 1), c, (0, 0)).unwrap();
+        assert_eq!((all[0], all[8]), (1, 2));
         let hidden = record(0, 0, 2, 1).with("hidden", true);
-        let image = render(&tiles, &hidden, c, (0, 0), &[[0, 0, 0]; 16], None).unwrap();
-        assert!(png::decode(&image).unwrap().pixels.iter().all(|&p| p == 0));
+        let layers = render(&tiles, &hidden, c, (0, 0)).unwrap();
+        assert!(layers.iter().flatten().all(|&p| p == 0));
     }
 
     #[test]
@@ -513,8 +536,7 @@ mod tests {
                 .with("h_flip", h)
                 .with("v_flip", v);
             let r = Json::object().with("entries", vec![sprite]);
-            let image = render(&tiles, &r, c, (0, 0), &[[0; 3]; 16], None).unwrap();
-            let p = png::decode(&image).unwrap().pixels;
+            let [p, ..] = render(&tiles, &r, c, (0, 0)).unwrap();
             assert_eq!([p[0], p[8], p[128], p[136]], expected);
         }
         let sprite = |tile: u8, priority| {
@@ -528,9 +550,8 @@ mod tests {
         };
         for (first, second) in [(false, true), (true, false)] {
             let r = Json::object().with("entries", vec![sprite(0, first), sprite(1, second)]);
-            for priority in [None, Some(false), Some(true)] {
-                let image = render(&tiles, &r, c, (0, 0), &[[0; 3]; 16], priority).unwrap();
-                let p = png::decode(&image).unwrap().pixels;
+            let layers = render(&tiles, &r, c, (0, 0)).unwrap();
+            for (priority, p) in [None, Some(false), Some(true)].into_iter().zip(layers) {
                 assert_eq!(
                     p[0],
                     if priority.is_none_or(|p| p == first) {
@@ -544,8 +565,23 @@ mod tests {
         let r = Json::object().with("entries", vec![sprite(0, false), sprite(1, true)]);
         let mut transparent = tiles;
         transparent[0] = [0; 64];
-        let image = render(&transparent, &r, c, (0, 0), &[[0; 3]; 16], Some(true)).unwrap();
-        assert_eq!(png::decode(&image).unwrap().pixels[0], 2);
+        let [_, _, high] = render(&transparent, &r, c, (0, 0)).unwrap();
+        assert_eq!(high[0], 2);
+    }
+
+    #[test]
+    fn a_sprite_outside_its_canvas_is_refused() {
+        let tiles = [[1u8; 64]];
+        let c = Canvas {
+            min_x: 0,
+            min_y: 0,
+            width: 8,
+            height: 8,
+        };
+        for (x, y) in [(4, 0), (-4, 0), (0, 4)] {
+            let error = render(&tiles, &record(x, y, 1, 1), c, (0, 0)).unwrap_err();
+            assert!(error.0.contains("outside its 8x8 canvas"), "{}", error.0);
+        }
     }
 
     #[test]
@@ -588,10 +624,10 @@ mod tests {
                 .with("initial_offset_pixels", vec![8u8, 0])
                 .with("step_pixels", vec![1u8, 0]),
         );
-        let out = serde_json::Value::from(&movement_pixels(&movement));
+        let out = serde_json::Value::try_from(&movement_pixels(&movement)).unwrap();
         assert_eq!(out["limit_offset_pixels"], serde_json::json!([8, 0]));
         assert_eq!(out["branches"], serde_json::json!([]));
-        let none = serde_json::Value::from(&movement_pixels(&Json::object()));
+        let none = serde_json::Value::try_from(&movement_pixels(&Json::object())).unwrap();
         assert!(none["limit_offset_pixels"].is_null());
         assert!(none.get("limit_hardware").is_none());
     }

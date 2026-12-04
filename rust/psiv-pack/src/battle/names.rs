@@ -5,12 +5,7 @@
 
 use std::collections::HashMap;
 
-use crate::PackError;
-
-/// `CHARACTER_NAMES`.
-pub const CHARACTERS: [&str; 11] = [
-    "Chaz", "Alys", "Hahn", "Rune", "Gryz", "Rika", "Demi", "Wren", "Raja", "Kyra", "Seth",
-];
+use crate::{PackError, Rom};
 
 /// `TECHNIQUE_NAMES`, by technique id minus one.
 pub const TECHNIQUES: [&str; 40] = [
@@ -269,8 +264,8 @@ pub type Display = HashMap<u64, Option<String>>;
 
 /// `_display_names`: each record table's display names, keyed as
 /// `DISPLAY_NAME_TABLES` keys them.
-pub fn display_names(rom: &[u8]) -> Result<HashMap<&'static str, Display>, PackError> {
-    let names = serde_json::Value::from(&crate::text::extract_names(rom)?);
+pub fn display_names(rom: &Rom) -> Result<HashMap<&'static str, Display>, PackError> {
+    let names = rom.names()?;
     let tables = [
         ("enemies", "enemy_names"),
         ("items", "item_names"),
@@ -305,15 +300,17 @@ pub fn display(map: &Display, id: u16) -> Option<String> {
 #[cfg(test)]
 mod text_retirement {
     use super::*;
+    use crate::map_symbols::CHARACTER_SYMBOLS;
 
     #[test]
     fn text_display_lists_match_the_existing_character_technique_and_profession_lists() {
         let Some(rom) = crate::test_support::retail_rom("text display lists") else {
             return;
         };
-        let n = serde_json::Value::from(&crate::text::extract_names(rom.bytes()).unwrap());
+        let n =
+            serde_json::Value::try_from(&crate::text::extract_names(rom.bytes()).unwrap()).unwrap();
         for (table, expected, uppercase) in [
-            ("character_names", CHARACTERS.as_slice(), false),
+            ("character_names", CHARACTER_SYMBOLS.as_slice(), false),
             ("technique_names", TECHNIQUES.as_slice(), true),
             ("profession_names", PROFESSIONS.as_slice(), true),
         ] {

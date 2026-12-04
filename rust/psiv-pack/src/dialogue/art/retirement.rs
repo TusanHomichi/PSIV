@@ -161,7 +161,7 @@ fn arrow_geometry_mapping_transparency_and_source_tiles_match() {
         s["mapping_hex"],
         png::hex(&e.rom.bytes()[ARROW_MAPPING..ARROW_MAPPING + ARROW_MAPPING_PIN.0])
     );
-    let art = menu_font_art(e.rom.bytes()).unwrap();
+    let art = menu_font_art(e.rom.bytes(), e.rom.decodes()).unwrap();
     for y in 0..8 {
         for x in 0..16 {
             let tile = 0x36 + x / 8;

@@ -11,11 +11,12 @@ mod sound_test;
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use sha2::{Digest, Sha256};
-
 use crate::decode::enigma;
 use crate::json::Json;
+use crate::rom::hex6;
+use crate::rom::sha256;
 use crate::{PackError, Rom, gfx, png};
+use boot::FrameWords;
 
 /// `Pal_TitleScreen`: four CRAM lines.
 const PALETTE: usize = 0x1D29BC;
@@ -202,25 +203,22 @@ const TRANSFER: Spec = background(
     "TitleRoutine_FadingText, ps4.asm:86291 (revision != 0 branch)",
 );
 
-fn hex6(value: usize) -> String {
-    format!("0x{value:06X}")
-}
-
-fn sha256(bytes: &[u8]) -> String {
-    png::hex(&Sha256::digest(bytes))
-}
-
 fn rgb_lists(colours: &[[u8; 3]]) -> Json {
     Json::from(colours.iter().map(|c| c.to_vec()).collect::<Vec<_>>())
 }
 
+/// The lowest and highest pattern a mapping names.
+type TileRange = (u16, u16);
+
 /// `decode_mapping`: the words, checked to their documented size and the
-/// consumer's cell count, and the record `planes.py` keeps for them.
-fn decode_mapping(rom: &[u8], spec: &Spec) -> Result<(Vec<u16>, Json), PackError> {
+/// consumer's cell count, the record `planes.py` keeps for them, and the
+/// patterns they name.
+fn decode_mapping(rom: &Rom, spec: &Spec) -> Result<(Vec<u16>, Json, TileRange), PackError> {
     let (offset, label) = (spec.rom_offset, spec.label);
-    let header = enigma::read_header(rom, offset, spec.base_tile)?;
+    let header = enigma::read_header(rom.bytes(), offset, spec.base_tile)?;
     let (words, consumed) =
-        enigma::decompress(rom, offset, spec.base_tile, Some(PLANE_BUFFER_WORDS))?;
+        rom.decodes()
+            .enigma(offset, spec.base_tile, Some(PLANE_BUFFER_WORDS))?;
     if consumed != spec.compressed_size {
         return Err(PackError(format!(
             "{label} at 0x{offset:06X}: decompressor consumed {consumed} bytes, but the stream \
@@ -236,9 +234,15 @@ fn decode_mapping(rom: &[u8], spec: &Spec) -> Result<(Vec<u16>, Json), PackError
         )));
     }
     let compressed = rom
+        .bytes()
         .get(offset..offset + spec.compressed_size)
         .ok_or_else(|| PackError(format!("{label} runs past the end of the ROM")))?;
     let tiles: Vec<u16> = words.iter().map(|w| w & 0x07FF).collect();
+    let (Some(&low), Some(&high)) = (tiles.iter().min(), tiles.iter().max()) else {
+        return Err(PackError(format!(
+            "{label} at 0x{offset:06X} decoded no cells"
+        )));
+    };
     let lines: BTreeSet<u16> = words.iter().map(|w| (w >> 13) & 3).collect();
     let distinct: BTreeSet<u16> = words.iter().copied().collect();
     let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_be_bytes()).collect();
@@ -266,28 +270,22 @@ fn decode_mapping(rom: &[u8], spec: &Spec) -> Result<(Vec<u16>, Json), PackError
         .with("literal_word", format!("0x{:04X}", header.literal_word))
         .with("cell_count", words.len())
         .with("distinct_words", distinct.len())
-        .with(
-            "tile_range",
-            vec![
-                tiles.iter().copied().min().unwrap_or(0),
-                tiles.iter().copied().max().unwrap_or(0),
-            ],
-        )
+        .with("tile_range", vec![low, high])
         .with("palette_lines", lines.into_iter().collect::<Vec<_>>())
         .with("cells_h_flipped", count(0x0800))
         .with("cells_v_flipped", count(0x1000))
         .with("cells_high_priority", count(0x8000))
         .with("decoded_sha256", sha256(&bytes));
-    Ok((words, record))
+    Ok((words, record, (low, high)))
 }
 
 /// `art_tiles` for a Nemesis blob: the patterns and `decompress_art`'s
 /// record.
 fn art_tiles(
-    rom: &[u8],
+    rom: &Rom,
     (label, offset, size): (&str, usize, usize),
 ) -> Result<(Vec<[u8; 64]>, Json), PackError> {
-    let art = gfx::decompress_art(rom, offset, label, Some(size), None)?;
+    let art = gfx::decompress_art(rom.bytes(), rom.decodes(), offset, label, Some(size), None)?;
     let record = Json::object()
         .with("label", label)
         .with("rom_offset", hex6(offset))
@@ -308,22 +306,16 @@ fn art_tiles(
     Ok((gfx::decode_tiles(&art.data)?, record))
 }
 
-/// A drawn surface: its indexed pixels, kept for the replay frames.
+/// A drawn surface's PNG, recoloured for the replay frames.
 struct Surface {
     file: String,
-    width: usize,
-    height: usize,
-    pixels: Vec<u8>,
-    transparent: bool,
+    png: Vec<u8>,
 }
 
 /// The mapping record with the asset's own fields laid over it.
-fn mapping_json(spec: &Spec, mut mapping: Json, tiles: usize) -> Json {
+fn mapping_json(spec: &Spec, mut mapping: Json, (low, high): TileRange, tiles: usize) -> Json {
     let first = spec.art_vram_tile;
-    let spans = matches!(
-        mapping.get("tile_range"),
-        Some(Json::Array(range)) if range.as_slice() == [Json::from(first), Json::from(first + tiles - 1)]
-    );
+    let spans = usize::from(low) == first && usize::from(high) + 1 == first + tiles;
     mapping.insert("source", spec.source);
     mapping.insert("columns", spec.columns);
     mapping.insert("rows", spec.rows);
@@ -339,17 +331,17 @@ fn mapping_json(spec: &Spec, mut mapping: Json, tiles: usize) -> Json {
 
 /// `_decode_mapping_asset`: one drawn mapping, written as `name`.
 fn asset(
-    rom: &[u8],
+    rom: &Rom,
     root: &Path,
     spec: &Spec,
     cram: &[[u8; 3]],
     name: &str,
     transparent: bool,
 ) -> Result<(Json, Surface), PackError> {
-    let (words, mapping) = decode_mapping(rom, spec)?;
+    let (words, mapping, range) = decode_mapping(rom, spec)?;
     let (tiles, art) = art_tiles(rom, spec.art)?;
     let (width, height, pixels) = gfx::compose(&words, spec.columns, &tiles, spec.art_vram_tile)?;
-    let image = png::encode_indexed(
+    let (image, image_sha256) = png::encode_indexed_with_sha256(
         width as u32,
         height as u32,
         &pixels,
@@ -360,18 +352,15 @@ fn asset(
     crate::write_file(root, &path, &image)?;
     let json = Json::object()
         .with("png", path.as_str())
-        .with("png_sha256", png::image_sha256(&image)?)
+        .with("png_sha256", image_sha256)
         .with("size_pixels", vec![spec.columns * 8, spec.rows * 8])
-        .with("mapping", mapping_json(spec, mapping, tiles.len()))
+        .with("mapping", mapping_json(spec, mapping, range, tiles.len()))
         .with("art", art);
     Ok((
         json,
         Surface {
             file: name.to_owned(),
-            width,
-            height,
-            pixels,
-            transparent,
+            png: image,
         },
     ))
 }
@@ -379,7 +368,7 @@ fn asset(
 /// `_background`: the three pieces on one 320x224 canvas, each piece on
 /// its own, and the transfer strip.
 fn background_surfaces(
-    rom: &[u8],
+    rom: &Rom,
     root: &Path,
     cram: &[[u8; 3]],
 ) -> Result<(Json, Json, Json, Surface, Surface), PackError> {
@@ -388,7 +377,7 @@ fn background_surfaces(
     let mut pieces = Json::object();
     let mut placements = Vec::new();
     for (spec, x) in &PIECES {
-        let (words, mapping) = decode_mapping(rom, spec)?;
+        let (words, mapping, range) = decode_mapping(rom, spec)?;
         let (tiles, art) = art_tiles(rom, spec.art)?;
         let (width, height, pixels) =
             gfx::compose(&words, spec.columns, &tiles, spec.art_vram_tile)?;
@@ -405,15 +394,16 @@ fn background_surfaces(
         }
         let key = spec.label.trim_start_matches("MapEni_");
         let path = format!("title/{}.png", key.to_lowercase());
-        let image = png::encode_indexed(width as u32, height as u32, &pixels, cram, &[])?;
+        let (image, image_sha256) =
+            png::encode_indexed_with_sha256(width as u32, height as u32, &pixels, cram, &[])?;
         crate::write_file(root, &path, &image)?;
         pieces.insert(
             key,
             Json::object()
                 .with("png", path.as_str())
-                .with("png_sha256", png::image_sha256(&image)?)
+                .with("png_sha256", image_sha256)
                 .with("size_pixels", vec![width, height])
-                .with("mapping", mapping_json(spec, mapping, tiles.len()))
+                .with("mapping", mapping_json(spec, mapping, range, tiles.len()))
                 .with("art", art),
         );
         placements.push(
@@ -427,11 +417,12 @@ fn background_surfaces(
     }
     let (transfer, transfer_surface) =
         asset(rom, root, &TRANSFER, cram, "titlebarbgtoppart.png", false)?;
-    let image = png::encode_indexed(screen_w as u32, screen_h as u32, &canvas, cram, &[])?;
+    let (image, image_sha256) =
+        png::encode_indexed_with_sha256(screen_w as u32, screen_h as u32, &canvas, cram, &[])?;
     crate::write_file(root, "title/background.png", &image)?;
     let background = Json::object()
         .with("png", "title/background.png")
-        .with("png_sha256", png::image_sha256(&image)?)
+        .with("png_sha256", image_sha256)
         .with("size_pixels", vec![screen_w, screen_h])
         .with("placements", placements)
         .with(
@@ -440,46 +431,35 @@ fn background_surfaces(
         );
     let surface = Surface {
         file: "background.png".into(),
-        width: screen_w,
-        height: screen_h,
-        pixels: canvas,
-        transparent: false,
+        png: image,
     };
     Ok((background, pieces, transfer, surface, transfer_surface))
 }
 
-/// `_emit_replay_variants`: every surface re-encoded at each sampled frame.
+/// `_emit_replay_variants`: every surface at each sampled frame's colours.
 fn replay(
     root: &Path,
     cycle: Json,
-    frames: &[(u32, [u16; 64])],
+    frames: &[FrameWords],
     surfaces: &[&Surface],
 ) -> Result<Json, PackError> {
     let mut summary = Json::object();
-    for (frame, words) in frames {
-        let raw: Vec<u8> = words.iter().flat_map(|w| w.to_be_bytes()).collect();
-        let colours = gfx::palette_rgb(&gfx::decode_palette(&raw)?);
+    for FrameWords {
+        frame,
+        words,
+        changed,
+    } in frames
+    {
+        let colours = gfx::palette_words_rgb(words);
         let directory = format!("title/replay/frame_{frame}");
         for surface in surfaces {
-            let image = png::encode_indexed(
-                surface.width as u32,
-                surface.height as u32,
-                &surface.pixels,
-                &colours,
-                if surface.transparent { &[0] } else { &[] },
-            )?;
+            let image = png::recolor_indexed(&surface.png, &colours)?;
             crate::write_file(root, &format!("{directory}/{}", surface.file), &image)?;
         }
-        let changed = cycle
-            .get("frames")
-            .and_then(|f| f.get(&frame.to_string()))
-            .and_then(|f| f.get("changed_entries_from_previous"))
-            .cloned()
-            .unwrap_or(Json::Null);
         summary.insert(
             frame.to_string(),
             Json::object()
-                .with("changed_entries_from_previous", changed)
+                .with("changed_entries_from_previous", changed.clone())
                 .with("directory", directory),
         );
     }
@@ -491,7 +471,7 @@ fn replay(
     Ok(Json::object()
         .with("path", "title/palette_cycle.json")
         .with("sha256", sha)
-        .with("frames", frames.iter().map(|(f, _)| *f).collect::<Vec<_>>())
+        .with("frames", frames.iter().map(|f| f.frame).collect::<Vec<_>>())
         .with("surface_count", surfaces.len()))
 }
 
@@ -513,12 +493,12 @@ pub fn build(rom: &Rom, root: &Path) -> Result<crate::json::Json, PackError> {
     let mut assets = Json::object();
     let mut surfaces = Vec::new();
     for (name, spec) in &ASSETS {
-        let (json, surface) = asset(data, root, spec, &cram, &format!("{name}.png"), true)?;
+        let (json, surface) = asset(rom, root, spec, &cram, &format!("{name}.png"), true)?;
         assets.insert(*name, json);
         surfaces.push(surface);
     }
     let (background, pieces, transfer, background_surface, transfer_surface) =
-        background_surfaces(data, root, &cram)?;
+        background_surfaces(rom, root, &cram)?;
     let (cycle, frames) = boot::derive(data)?;
     let mut order: Vec<&Surface> = vec![&background_surface, &transfer_surface];
     order.extend(surfaces.iter());

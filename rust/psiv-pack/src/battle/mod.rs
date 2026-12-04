@@ -23,12 +23,8 @@ mod tests;
 
 use std::path::Path;
 
-use crate::decode::Decodes;
 use crate::json::Json;
 use crate::{PackError, Rom};
-
-/// `PACK_FORMAT_VERSION`: one pack is one version.
-const FORMAT_VERSION: u32 = 2;
 
 /// `_range`: `{"min": .., "max": ..}`, null for no values.
 fn range(values: impl Iterator<Item = u64> + Clone) -> Json {
@@ -37,20 +33,14 @@ fn range(values: impl Iterator<Item = u64> + Clone) -> Json {
         .with("max", values.max())
 }
 
-fn serialize<T: serde::Serialize>(value: &T, what: &str) -> Result<Json, PackError> {
-    serde_json::to_value(value)
-        .map(|value| Json::from(&value))
-        .map_err(|error| PackError(format!("cannot serialize {what}: {error}")))
-}
-
 /// `battle/enemies.json`, `battle/formations.json`, `battle/levels.json`,
 /// `battle/abilities.json`, `battle/characters.json` with
 /// `battle/status_portraits/`, `battle/equipment.json` and
 /// `battle/enemy_animations.json`, and [`art`]'s part of `battle/art/`.
 pub fn build(rom: &Rom, root: &Path) -> Result<Json, PackError> {
     let data = rom.bytes();
-    let decodes = Decodes::new(data);
-    let display = names::display_names(data)?;
+    let decodes = rom.decodes();
+    let display = names::display_names(rom)?;
     let enemy_names = display.get("enemies").cloned().unwrap_or_default();
     let mut written = Written::new(root);
     written.write(
@@ -72,7 +62,7 @@ pub fn build(rom: &Rom, root: &Path) -> Result<Json, PackError> {
     written.write(
         "formations",
         "battle/formations.json",
-        formations::build(data, &decodes)?,
+        formations::build(data, decodes)?,
     )?;
     written.write("levels", "battle/levels.json", levels::build(data)?)?;
 
@@ -87,7 +77,7 @@ pub fn build(rom: &Rom, root: &Path) -> Result<Json, PackError> {
         equipment::build(&items, &rules, &types, table("items"))?,
     )?;
     let init = rules::read_char_init(data)?;
-    let seated = status_portraits::write(data, root)?
+    let seated = status_portraits::write(data, decodes, root)?
         .into_iter()
         .enumerate()
         .map(|(id, portrait)| Ok((status_portraits::age(data, id)?, portrait)))
@@ -105,7 +95,7 @@ pub fn build(rom: &Rom, root: &Path) -> Result<Json, PackError> {
         "battle/characters.json",
         characters::build(data, &init, &rules, &types, &items, &names, &seated)?,
     )?;
-    let art = art::build(data, root, &enemy_animations)?;
+    let art = art::build(data, decodes, rom.sha256(), root, &enemy_animations)?;
     let mut fragment = written.fragment(portrait_count)?;
     fragment.insert("art", art);
     Ok(Json::object().with("battle", fragment))

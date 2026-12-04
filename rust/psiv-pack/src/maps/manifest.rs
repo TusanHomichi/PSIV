@@ -11,14 +11,15 @@ use super::layouts::{collision_type_name, unloaded_patterns};
 use super::overworld::{MapSection, check_code_sites, opening_patches};
 use super::patches::ATLAS_TILE_PIXELS;
 use super::pictures::{Pictures, map_stem};
-use super::records::{MapRecord, XY_RANGES, map_reference};
+use super::records::{MapRecord, map_reference};
 use super::{ExtractedMaps, MapEntry};
+use crate::PackError;
 use crate::json::Json;
 use crate::sprites::emit::{FieldSprites, SpritesWritten};
 use crate::sprites::field::{MAP_PALETTE_LINE_ORDER, PAL_INIT_LINE_3_CRAM_LINE};
 use crate::sprites::objects::{FIELD_OBJECT_COUNT, FIELD_OBJECTS_JMP_TBL};
 use crate::sprites::records::FACINGS;
-use crate::{PackError, png};
+use crate::warps::XY_RANGES;
 
 const COLLISION_CELL_PIXELS: usize = 16;
 const STANDING_CELL_Y_OFFSET: usize = 1;
@@ -98,12 +99,7 @@ pub fn map_part(
     let target = target(record);
     let stem = map_stem(record);
     let decoded = section.layout();
-    let image = &pictures.files[0].1;
-    let over = pictures
-        .has_overlay
-        .then(|| &pictures.files[1].1)
-        .map(|data| png::image_sha256(data))
-        .transpose()?;
+    let over = pictures.over_sha256.as_deref();
     let priority_tiles = pictures.priority.tiles_fg + pictures.priority.tiles_bg;
     let dimensions = file.at(&["dimensions"])?;
     let inventory = with_target(
@@ -118,7 +114,7 @@ pub fn map_part(
                     .then(|| format!("maps/{stem}_over.png")),
             )
             .with("json_sha256", json_sha256)
-            .with("png_sha256", png::image_sha256(image)?)
+            .with("png_sha256", pictures.base_sha256.as_str())
             .with("png_over_sha256", over)
             .with("priority_tiles", priority_tiles)
             .with("width_cells", dimensions.at(&["width_cells"])?.clone())
@@ -129,7 +125,7 @@ pub fn map_part(
 
     let mut warp_anomalies = Vec::with_capacity(anomalies.len());
     for anomaly in anomalies {
-        let table = anomaly.at(&["table"])?.int()? as u8;
+        let table = anomaly.at(&["table"])?.int_as::<u8>()?;
         let mut entry = with_target(&target, &anomaly);
         if let (Some(world), Some(rect @ Json::Object(_))) =
             (section.overworld(), anomaly.get("rect"))
@@ -137,7 +133,7 @@ pub fn map_part(
             // A world-map door with no map-change cell is one an event opens:
             // each patch is applied to the collision plane to find which.
             let field =
-                |key: &str| -> Result<usize, PackError> { Ok(rect.at(&[key])?.int()? as usize) };
+                |key: &str| -> Result<usize, PackError> { rect.at(&[key])?.int_as::<usize>() };
             let (x, y, width, height) =
                 (field("x")?, field("y")?, field("width")?, field("height")?);
             let cells: Vec<(usize, usize)> = (y..y + height)
@@ -780,7 +776,7 @@ mod tests {
 
     #[test]
     fn each_movement_block_walks_one_cell_at_its_own_speed() {
-        let json = serde_json::Value::from(&step_timing_json(&table()).unwrap());
+        let json = serde_json::Value::try_from(&step_timing_json(&table()).unwrap()).unwrap();
         assert_eq!(json["frames_per_cell"], 8, "the normal block");
         assert_eq!(json["blocks"][0]["frames_per_cell"], 16);
         assert_eq!(json["blocks"][2]["pixels_per_frame"], 4);

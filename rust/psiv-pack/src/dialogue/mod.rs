@@ -16,13 +16,9 @@ mod trees;
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use sha2::{Digest, Sha256};
-
 use crate::json::Json;
+use crate::rom::sha256;
 use crate::{PackError, Rom, gfx};
-
-/// `DIALOGUE_FORMAT_VERSION`, which tracks the pack's.
-const FORMAT_VERSION: u8 = 2;
 
 /// `Pal_Init_Line_3`, and line 2 of `Pal_Init`, which it must copy.
 const PAL_INIT_LINE_3: usize = 0x296300;
@@ -216,10 +212,6 @@ fn slice<'a>(rom: &'a [u8], at: usize, len: usize, what: &str) -> Result<&'a [u8
     })
 }
 
-fn sha256(bytes: &[u8]) -> String {
-    crate::png::hex(&Sha256::digest(bytes))
-}
-
 /// `check_signatures`: every transcribed routine is the retail one.
 /// `check_signatures`: each run, as the manifest records it.
 fn check_signatures(rom: &[u8]) -> Result<Vec<Json>, PackError> {
@@ -274,11 +266,12 @@ pub fn build(rom: &Rom, root: &Path) -> Result<Json, PackError> {
     let signatures = check_signatures(data)?;
     let palette = palette(data)?;
     let (font, font_sha) = art::font(data, root, &palette)?;
-    let (menu_sha, menu_tiles) = art::menu_font(data, root, &palette)?;
-    let scroll_arrow = art::scroll_arrow(data, root, &palette)?;
-    let (window, window_sha) = chrome::write(data, root, &palette, &scroll_arrow)?;
-    let (trees, trees_sha) = trees::write(data, root, &scroll_arrow)?;
-    let (portraits, portraits_sha, portrait_bytes) = art::portraits(data, root, &palette)?;
+    let (menu_sha, menu_tiles) = art::menu_font(data, rom.decodes(), root, &palette)?;
+    let scroll_arrow = art::scroll_arrow(data, rom.decodes(), root, &palette)?;
+    let (window, window_sha) = chrome::write(data, rom.decodes(), root, &palette, &scroll_arrow)?;
+    let (trees, trees_sha) = trees::write(data, rom.decodes(), root, &scroll_arrow)?;
+    let (portraits, portraits_sha, portrait_bytes) =
+        art::portraits(data, rom.decodes(), root, &palette)?;
 
     let mut census = census::Census::default();
     for tree in trees.at(&["trees"])?.items()? {
@@ -296,7 +289,7 @@ pub fn build(rom: &Rom, root: &Path) -> Result<Json, PackError> {
     let mut blank = BTreeSet::new();
     for glyph in font.at(&["glyphs"])?.items()? {
         if glyph.at(&["blank"])? == &Json::Bool(true) {
-            blank.insert(glyph.at(&["byte"])?.int()? as u8);
+            blank.insert(glyph.at(&["byte"])?.int_as::<u8>()?);
         }
     }
     let Json::Object(roles) = window.at(&["roles"])? else {
@@ -307,7 +300,7 @@ pub fn build(rom: &Rom, root: &Path) -> Result<Json, PackError> {
         role_tiles.insert(name.clone(), role.at(&["tile"])?.clone());
     }
     let fragment = Json::object()
-        .with("format_version", FORMAT_VERSION)
+        .with("format_version", crate::PACK_FORMAT_VERSION)
         .with("directory", "dialogue")
         .with(
             "trees",

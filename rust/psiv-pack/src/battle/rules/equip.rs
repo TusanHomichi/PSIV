@@ -3,11 +3,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{JUMP_TABLE_LIMIT, Rules, SLOTS, byte, hex6, refuse, sites};
+use super::{JUMP_TABLE_LIMIT, Rules, SLOTS, byte, refuse, sites};
 use crate::PackError;
 use crate::battle::names::ITEM_TYPES;
 use crate::json::Json;
 use crate::m68k::{bra_target, expect, pc_relative_table, w};
+use crate::rom::hex6;
 
 /// One `EquipItemType_*` handler.
 #[derive(Debug)]

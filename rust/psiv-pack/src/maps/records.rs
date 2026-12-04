@@ -7,6 +7,7 @@ use crate::PackError;
 use crate::json::Json;
 use crate::map_symbols::{FIELD_OBJECT_SYMBOLS, MAP_SYMBOLS};
 use crate::png::hex;
+use crate::rom::hex6;
 use crate::sound_defs::MUSIC_NAMES;
 
 mod output;
@@ -50,23 +51,6 @@ const FIELD_OBJECT_STRIDE: u16 = 4;
 const INTERACTION_ROUTINES: u8 = 8;
 
 const MUSIC_ID_BASE: i32 = 0x81;
-pub(crate) const XY_RANGES: [&str; 15] = [
-    "Null",
-    "XYPlus40",
-    "XYPlus20",
-    "XYExact",
-    "XLower",
-    "XHigher",
-    "YLower",
-    "YHigher",
-    "XYLowerWithPlayerY",
-    "XPlus20_YPlus10",
-    "XPlus10_YPlus60",
-    "XPlus40_YPlus20",
-    "XPlus10_YPlus20",
-    "XPlus60_YPlus10",
-    "XPlus40_YPlus10",
-];
 /// Chest byte 3 of a meseta chest counts hundreds (`loc_66BEE`).
 const CHEST_MESETA_MULTIPLIER: u32 = 100;
 
@@ -74,17 +58,13 @@ fn be16(data: &[u8], offset: usize) -> u16 {
     u16::from_be_bytes([data[offset], data[offset + 1]])
 }
 
-pub(crate) fn be32(data: &[u8], offset: usize) -> u32 {
+fn be32(data: &[u8], offset: usize) -> u32 {
     u32::from_be_bytes([
         data[offset],
         data[offset + 1],
         data[offset + 2],
         data[offset + 3],
     ])
-}
-
-pub(crate) fn hex6(value: usize) -> String {
-    format!("0x{value:06X}")
 }
 
 /// `_map_reference`: the id, its hex form and its symbol, if any.
@@ -96,9 +76,10 @@ pub fn map_reference(map_id: usize) -> Json {
 }
 
 fn xy_range(value: u16) -> Json {
-    Json::object()
-        .with("id", value)
-        .with("name", XY_RANGES.get(usize::from(value)).copied())
+    Json::object().with("id", value).with(
+        "name",
+        crate::warps::XY_RANGES.get(usize::from(value)).copied(),
+    )
 }
 
 /// Where a section sits, the part of its JSON every section shares.
@@ -781,7 +762,12 @@ pub fn walk_map(
     pointer: usize,
     dialogue_trees: &[(usize, usize)],
 ) -> Result<MapRecord, PackError> {
-    let symbol = MAP_SYMBOLS[map_id];
+    let symbol = MAP_SYMBOLS.get(map_id).copied().ok_or_else(|| {
+        PackError(format!(
+            "map 0x{map_id:03X} is past the {} named maps",
+            MAP_SYMBOLS.len()
+        ))
+    })?;
     let mut c = Cursor {
         data,
         offset: pointer,
@@ -925,15 +911,14 @@ pub fn walk_map(
 pub fn check_pointer_table(data: &[u8]) -> Result<Json, PackError> {
     let start = FIELD_MAP_PTRS;
     let end = start + MAP_COUNT * POINTER_SIZE;
-    let actual = data.get(start..start + SIGNATURE_PIN.0);
     if !crate::rom::matches_pin(data, start, SIGNATURE_PIN) {
         return Err(PackError(format!(
             "FieldMapPtrs signature mismatch at {}: digest mismatch, got {}",
             hex6(start),
-            hex(actual.unwrap_or_default())
+            crate::rom::pin_mismatch(data, start, SIGNATURE_PIN.0)
         )));
     }
-    let verified = actual.expect("verified slice");
+    let verified = &data[start..start + SIGNATURE_PIN.0];
     let first = be32(data, start) as usize;
     if first != end {
         return Err(PackError(format!(

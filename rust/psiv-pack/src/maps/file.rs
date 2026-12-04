@@ -15,23 +15,21 @@ use psiv_data::{
     SpriteFacing, SpriteRef, TransitionTable, Treasure, VehicleBattleLayout, Warp, WarpSource,
 };
 use serde::de::DeserializeOwned;
-use serde_json::Value;
 
 use super::effects::{field, text};
 use super::layouts::{COLLISION_CELL_PIXELS, CollisionGrid, MapLayout};
 use super::overworld::MapSection;
 use super::pictures::Pictures;
-use super::records::{MapRecord, hex6, map_reference};
+use super::records::{MapRecord, map_reference};
 use crate::PackError;
 use crate::json::{Json, overlay};
 use crate::m68k::w;
 use crate::map_symbols::{ITEM_SYMBOLS, MAP_SYMBOLS};
+use crate::rom::hex6;
 use crate::sprites::emit::{MapSprites, NPC_NAME, NpcMetadata};
 use crate::sprites::records::FACINGS;
 use crate::warps::{Rect, STANDING_CELL_Y_OFFSET, interaction_rect, warp_rect, xy_range_name};
 
-/// `PACK_FORMAT_VERSION`.
-const FORMAT_VERSION: u32 = 2;
 const MAP_CHANGE_COLLISION_TYPE: u8 = 0x1;
 /// `Pal_Init_Line_3`, which `bind_updates` splices in as CRAM line 2.
 const PAL_INIT_LINE_3: usize = 0x296300;
@@ -41,7 +39,8 @@ const INTERACTION_EVENT_INDEXES: usize = 0x064F22;
 const INTERACTION_EVENT_COUNT: usize = 32;
 
 fn typed<T: DeserializeOwned>(value: &Json, what: &str) -> Result<T, PackError> {
-    serde_json::from_value(Value::from(value))
+    value
+        .deserialize()
         .map_err(|error| PackError(format!("the reader's type refuses {what}: {error}")))
 }
 
@@ -428,7 +427,7 @@ pub fn map_file(
         .into_iter()
         .collect();
     let file = MapFile {
-        format_version: FORMAT_VERSION,
+        format_version: crate::PACK_FORMAT_VERSION,
         id: MapId(record.id as u16),
         symbol: Some(record.symbol.to_owned()),
         png: png.clone(),
@@ -478,9 +477,7 @@ pub fn map_file(
             "the chunk definition copies",
         )?,
     };
-    let value = serde_json::to_value(&file)
-        .map_err(|error| PackError(format!("cannot serialize map {:#x}: {error}", record.id)))?;
-    let mut out = Json::from(&value);
+    let mut out = Json::from_serialize(&file, &format!("map {:#x}", record.id))?;
 
     // What the game doesn't read, and what the Python builder writes differently.
     let warp_targets: Vec<Json> = file

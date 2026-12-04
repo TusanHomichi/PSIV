@@ -6,6 +6,7 @@
 
 use crate::PackError;
 use crate::map_symbols::{ITEM_SYMBOLS, MAP_SYMBOLS};
+use crate::png::hex;
 
 const TERMINATOR: u8 = 0xFF;
 /// `ShopInventories`, end-exclusive: `0x682A3` is the `even` pad byte.
@@ -100,18 +101,13 @@ fn error(message: String) -> PackError {
     PackError(message)
 }
 
-fn hex(bytes: &[u8]) -> String {
-    crate::png::hex(bytes)
-}
-
 /// `extract_shop_inventories`: the pinned header, the 49 lists, the boundary.
 pub fn inventories(rom: &[u8]) -> Result<Vec<Inventory>, PackError> {
     let start = INVENTORIES_START;
     if !crate::rom::matches_pin(rom, start, SIGNATURE_PIN) {
-        let found = rom.get(start..start + SIGNATURE_PIN.0);
         return Err(error(format!(
             "ShopInventories signature mismatch at 0x{start:06X}: got {}",
-            hex(found.unwrap_or_default())
+            crate::rom::pin_mismatch(rom, start, SIGNATURE_PIN.0)
         )));
     }
     parse_inventories(rom)

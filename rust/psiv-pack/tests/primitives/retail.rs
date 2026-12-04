@@ -1,6 +1,6 @@
 //! Local retail acceptance retained from `test_gfx.py` and `test_enigma.py` (#558).
 //! Fixtures contain offsets, lengths and digests only, never decoded art.
-use psiv_pack::decode::{enigma, kosinski};
+use psiv_pack::decode::{Decodes, enigma, kosinski};
 use psiv_pack::gfx::*;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -27,9 +27,16 @@ fn art(rom: &[u8], record: &Value) -> Vec<[u8; 64]> {
     let n = num(&record["compressed_size"]);
     let bytes = match record["compression"].as_str().unwrap() {
         "nemesis" => {
-            decompress_art(rom, at, "primitive mapping art", Some(n), None)
-                .unwrap()
-                .data
+            decompress_art(
+                rom,
+                &Decodes::new(rom),
+                at,
+                "primitive mapping art",
+                Some(n),
+                None,
+            )
+            .unwrap()
+            .data
         }
         "kosinski" => {
             let (bytes, used) = kosinski::decompress(rom, at).unwrap();
@@ -54,8 +61,15 @@ fn named_retail_art_keeps_metadata_lengths_and_all_68_output_digests() {
     for record in records {
         let at = hex(&record["rom_offset"]);
         let size = num(&record["compressed_size"]);
-        let a =
-            decompress_art(rom, at, record["label"].as_str().unwrap(), Some(size), None).unwrap();
+        let a = decompress_art(
+            rom,
+            &Decodes::new(rom),
+            at,
+            record["label"].as_str().unwrap(),
+            Some(size),
+            None,
+        )
+        .unwrap();
         assert_eq!(a.consumed, num(&record["consumed"]), "{}", record["label"]);
         assert!(a.consumed == size || a.consumed == size + 1);
         assert_eq!(usize::from(a.tile_count), num(&record["tile_count"]));
@@ -66,8 +80,28 @@ fn named_retail_art_keeps_metadata_lengths_and_all_68_output_digests() {
             record["decompressed_sha256"].as_str().unwrap()
         );
         digests.insert(a.decompressed_sha256);
-        assert!(decompress_art(rom, at, "bad documented size", Some(size - 2), None).is_err());
-        assert!(decompress_art(rom, at, "crossed landmark", None, Some(size - 2)).is_err());
+        assert!(
+            decompress_art(
+                rom,
+                &Decodes::new(rom),
+                at,
+                "bad documented size",
+                Some(size - 2),
+                None
+            )
+            .is_err()
+        );
+        assert!(
+            decompress_art(
+                rom,
+                &Decodes::new(rom),
+                at,
+                "crossed landmark",
+                None,
+                Some(size - 2)
+            )
+            .is_err()
+        );
     }
     assert_eq!(
         sha(digests
@@ -77,7 +111,7 @@ fn named_retail_art_keeps_metadata_lengths_and_all_68_output_digests() {
             .as_bytes()),
         "e3d8797053723adb2d2c8e5fd1afea3006d5469b83089b39fdecda8f1c8dff3c"
     );
-    let font = decompress_art(rom, 0x2A303A, "font", Some(790), None).unwrap();
+    let font = decompress_art(rom, &Decodes::new(rom), 0x2A303A, "font", Some(790), None).unwrap();
     let tiles = decode_tiles(&font.data).unwrap();
     assert_eq!(
         tiles[0].iter().copied().collect::<BTreeSet<_>>(),
@@ -199,7 +233,8 @@ fn retail_pointer_tables_bound_battle_art_mappings_palettes_and_portraits() {
         maps.insert(m);
         palettes.insert(p);
         landmarks.extend([a, m]);
-        let decoded = decompress_art(rom, a, "battle art", Some(m - a), None).unwrap();
+        let decoded =
+            decompress_art(rom, &Decodes::new(rom), a, "battle art", Some(m - a), None).unwrap();
         assert!(decoded.consumed <= m - a + 1);
         let (words, _) = enigma::decompress(rom, m, 0, Some(64 * 24)).unwrap();
         assert_eq!(words.len(), 64 * 24);
@@ -231,10 +266,20 @@ fn retail_pointer_tables_bound_battle_art_mappings_palettes_and_portraits() {
     assert_eq!(ptr(rom, 0x6A4B0 + 39 * 4), 0x2A28DA);
     let beyond = ptr(rom, 0x6A4B0 + 40 * 4);
     assert_ne!(beyond, 0x29DBBE);
-    assert!(decompress_art(rom, beyond, "beyond portrait table", None, None).is_err());
+    assert!(
+        decompress_art(
+            rom,
+            &Decodes::new(rom),
+            beyond,
+            "beyond portrait table",
+            None,
+            None
+        )
+        .is_err()
+    );
     for at in &portraits {
         assert_eq!(
-            decompress_art(rom, *at, "portrait", None, None)
+            decompress_art(rom, &Decodes::new(rom), *at, "portrait", None, None)
                 .unwrap()
                 .tile_count,
             36
@@ -248,9 +293,16 @@ fn retail_pointer_tables_bound_battle_art_mappings_palettes_and_portraits() {
         let first = rom.windows(4).position(|w| w == pointer).unwrap();
         assert!((0x68000..0x69000).contains(&first));
         assert_eq!(
-            decompress_art(rom, at, "shopkeeper portrait", None, None)
-                .unwrap()
-                .tile_count,
+            decompress_art(
+                rom,
+                &Decodes::new(rom),
+                at,
+                "shopkeeper portrait",
+                None,
+                None
+            )
+            .unwrap()
+            .tile_count,
             36
         );
     }

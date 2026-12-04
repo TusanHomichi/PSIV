@@ -35,6 +35,25 @@ fn a_loop_walks_both_ways_and_a_call_returns() {
 }
 
 #[test]
+fn a_branch_or_call_cut_short_is_refused_before_its_operand_is_read() {
+    // Each command's displacement would run past the end of the image: the
+    // walk names the truncated command rather than reading beyond it.
+    for (track, message) in [
+        (
+            &[0xF6, 0x00][..],
+            "t: 0xF6 at 0x000000 truncates at 0x000002",
+        ),
+        (
+            &[0xF7, 0x00, 0x02, 0xFF],
+            "t: 0xF7 at 0x000000 truncates at 0x000004",
+        ),
+        (&[0xF8, 0x00], "t: 0xF8 at 0x000000 truncates at 0x000002"),
+    ] {
+        assert_eq!(walk(track).err().map(|e| e.0), Some(message.to_owned()));
+    }
+}
+
+#[test]
 fn the_walk_refuses_what_the_driver_cannot_play() {
     for (track, message) in [
         (&[0xF9][..], "t: RETURN without GOSUB at 0x000000"),
@@ -158,7 +177,6 @@ fn records(file: &serde_json::Value, path: &[&str]) -> Vec<serde_json::Value> {
 /// read back from the files the section writes.
 #[test]
 fn retail_sound_records_census_and_raw_slices() {
-    use sha2::Digest;
     let Some(rom) = crate::test_support::retail_rom("sound retail test") else {
         return;
     };
@@ -256,20 +274,14 @@ fn retail_sound_records_census_and_raw_slices() {
         )
         .unwrap();
         assert_eq!(raw, &data[start..end], "{}", record["symbol"]);
-        assert_eq!(
-            source["raw_sha256"].as_str().unwrap(),
-            crate::png::hex(&sha2::Sha256::digest(&raw))
-        );
+        assert_eq!(source["raw_sha256"].as_str().unwrap(), sha256(&raw));
     }
 
     // The index hashes every file it lists.
     for entry in index["files"].as_array().unwrap() {
         let bytes = std::fs::read(root.join(entry["file"].as_str().unwrap())).unwrap();
         assert_eq!(entry["size_bytes"], bytes.len());
-        assert_eq!(
-            entry["sha256"].as_str().unwrap(),
-            crate::png::hex(&sha2::Sha256::digest(&bytes))
-        );
+        assert_eq!(entry["sha256"].as_str().unwrap(), sha256(&bytes));
     }
 
     // A second build writes the same files.
@@ -301,5 +313,5 @@ fn retail_sound_records_census_and_raw_slices() {
     // Provenance refuses drift.
     let mut changed = data.to_vec();
     changed[0xD1C40] ^= 0x01;
-    assert!(extract(&changed, &[]).is_err());
+    assert!(extract(&changed, &sha256(&changed), &[]).is_err());
 }

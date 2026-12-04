@@ -19,12 +19,13 @@ use psiv_data::{
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 
-use super::{FORMAT_VERSION, range, serialize};
+use super::range;
 use crate::PackError;
 use crate::decode::{Call, Decodes};
 use crate::json::{Json, overlay};
 use crate::maps::encounters::extract_encounter_binding;
 use crate::png::hex;
+use crate::rom::hex6;
 
 const HEADER_SIZE: usize = 7;
 const TERMINATOR: u8 = 0xFF;
@@ -100,12 +101,9 @@ const INLINE: [(&str, usize, &str); 5] = [
 /// The longest inline record: the header and four enemies.
 const INLINE_MAX: usize = HEADER_SIZE + 4 * 2 + 1;
 
-fn hex6(value: usize) -> String {
-    format!("0x{value:06X}")
-}
-
 fn typed<T: DeserializeOwned>(value: &Json, what: &str) -> Result<T, PackError> {
-    serde_json::from_value(serde_json::Value::from(value))
+    value
+        .deserialize()
         .map_err(|error| PackError(format!("the reader's type refuses {what}: {error}")))
 }
 
@@ -466,7 +464,7 @@ pub fn build(rom: &[u8], decodes: &Decodes) -> Result<Json, PackError> {
         );
 
     let file = FormationsFile {
-        format_version: FORMAT_VERSION,
+        format_version: crate::PACK_FORMAT_VERSION,
         formation_count: normal.len() as u32,
         boss_formation_count: bosses.len() as u32,
         formations: normal.iter().map(|r| r.formation.clone()).collect(),
@@ -480,7 +478,7 @@ pub fn build(rom: &[u8], decodes: &Decodes) -> Result<Json, PackError> {
         map_bindings: bindings,
         position_grids: grids,
     };
-    let mut out = serialize(&file, "the formations")?;
+    let mut out = Json::from_serialize(&file, "the formations")?;
     let research = Json::object()
         .with("kind", "battle_formations")
         .with(
@@ -542,7 +540,7 @@ mod tests {
         assert_eq!(f.enemies[2].slot, 3);
         assert_eq!(f.enemies[2].enemy_id, 9);
         assert_eq!(mask_slots(0b011), [1, 2]);
-        let groups = serde_json::Value::from(&record.research);
+        let groups = serde_json::Value::try_from(&record.research).unwrap();
         assert_eq!(groups["enemies"][2]["groups"], serde_json::json!([2]));
         assert_eq!(groups["enemies"][0]["groups"], serde_json::json!([1]));
     }

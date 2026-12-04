@@ -187,14 +187,28 @@ fn a_write_resolves_to_cells_and_says_whether_collision_reads_it() {
         (int(fg_write, "fg_chunk_id"), int(fg_write, "bg_chunk_id")),
         (Some(1), Some(0))
     );
-    assert_eq!(write_composite_pairs(&resolved), [(0, 1), (1, 0)]);
+    assert_eq!(write_composite_pairs(&resolved).unwrap(), [(0, 1), (1, 0)]);
     // A path that stamps both planes of one cell composes both.
     let both = Json::object().with(
         "paths",
         vec![Json::object().with("writes", vec![layout_write(1, "bg"), layout_write(1, "fg")])],
     );
     let (stamped, _, _) = resolve_map_effects(&map, &[both]).unwrap();
-    assert_eq!(write_composite_pairs(&stamped), [(1, 1)]);
+    assert_eq!(write_composite_pairs(&stamped).unwrap(), [(1, 1)]);
+    // A chunk id past a byte is refused, not truncated onto another chunk.
+    let wide = Json::object().with(
+        "paths",
+        vec![Json::object().with(
+            "writes",
+            vec![
+                Json::object()
+                    .with("kind", "layout_write")
+                    .with("fg_chunk_id", 0x101)
+                    .with("bg_chunk_id", 0),
+            ],
+        )],
+    );
+    assert!(write_composite_pairs(&[wide]).is_err());
     // A write outside the map is refused, not composed from a guess.
     let outside = effect(layout_write(1, "bg").with("chunk_x", 2));
     assert!(resolve_map_effects(&map, &[outside]).is_err());

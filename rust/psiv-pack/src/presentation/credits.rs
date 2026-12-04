@@ -1,7 +1,6 @@
 //! $079D0C's ROM-only credits inputs. No composed images or baked palettes:
 //! the consumer needs raw 4bpp and complete pattern names for changing CRAM.
 use super::slice;
-use crate::decode::{enigma, kosinski, nemesis};
 use crate::{PackError, Rom};
 use psiv_data::{
     CreditsArt, CreditsCommands, CreditsFontUpload, CreditsMapping, CreditsPalette, CreditsText,
@@ -43,7 +42,7 @@ pub(super) fn extract(rom: &Rom) -> Result<EndingCreditsAssets, PackError> {
     let data = rom.bytes();
     let mut art = Vec::new();
     for (at, vram) in [(0x1DE278, 0x2000), (0x1DEA48, 0x4000)] {
-        let (tiles, consumed) = kosinski::decompress(data, at)?;
+        let (tiles, consumed) = rom.decodes().kosinski(at)?;
         art.push(CreditsArt {
             rom_addr: at as u32,
             compression: "kosinski".into(),
@@ -58,7 +57,7 @@ pub(super) fn extract(rom: &Rom) -> Result<EndingCreditsAssets, PackError> {
         art_rom_addr: long(data, 0x7A26E)?,
         terminator: word(data, 0x7A272)?,
     };
-    let (tiles, consumed) = nemesis::decompress(data, font_upload.art_rom_addr as usize)?;
+    let (tiles, consumed) = rom.decodes().nemesis(font_upload.art_rom_addr as usize)?;
     art.push(CreditsArt {
         rom_addr: font_upload.art_rom_addr,
         compression: "nemesis".into(),
@@ -76,7 +75,7 @@ pub(super) fn extract(rom: &Rom) -> Result<EndingCreditsAssets, PackError> {
         (0x1DF3E0, 0x100, vec![0xFFFF1A80, 0xFFFF1E00]),
         (0x1DF4C2, 0x2200, vec![0xFFFF2000]),
     ] {
-        let (words, consumed) = enigma::decompress(data, at, base, Some(16 * 28))?;
+        let (words, consumed) = rom.decodes().enigma(at, base, Some(16 * 28))?;
         mappings.push(CreditsMapping {
             rom_addr: at as u32,
             consumed,
@@ -132,12 +131,8 @@ pub(super) fn extract(rom: &Rom) -> Result<EndingCreditsAssets, PackError> {
 
 pub(super) fn build(rom: &Rom, root: &Path) -> Result<crate::json::Json, PackError> {
     let assets = extract(rom)?;
-    let value = serde_json::to_value(&assets).map_err(|e| PackError(e.to_string()))?;
-    let sha256 = crate::write_json(
-        root,
-        psiv_data::CREDITS_FILE,
-        &crate::json::Json::from(value),
-    )?;
+    let file = crate::json::Json::from_serialize(&assets, psiv_data::CREDITS_FILE)?;
+    let sha256 = crate::write_json(root, psiv_data::CREDITS_FILE, &file)?;
     Ok(crate::json::Json::object()
         .with("file", psiv_data::CREDITS_FILE)
         .with("sha256", sha256)

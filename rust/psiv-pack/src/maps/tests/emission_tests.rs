@@ -31,7 +31,7 @@ pub(super) fn emission() -> Option<&'static Emission> {
             let root = crate::test_support::scratch("map-emission");
             std::fs::create_dir_all(&root).unwrap();
             let result = super::pictures::build(&r.rom, &root);
-            let fragment = Value::from(&result.unwrap());
+            let fragment = Value::try_from(&result.unwrap()).unwrap();
             let maps: BTreeMap<usize, Value> = array(&fragment["maps"])
                 .iter()
                 .map(|entry| {
