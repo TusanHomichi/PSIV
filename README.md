@@ -181,7 +181,7 @@ What the repository does hold from the game:
 
 The battle tables themselves (enemies, their abilities, formations, equipment
 and techniques) and the game's art stay in the local pack: the replay tests
-read the tables from there and skip without it, and `tools/check_rom_tables.py`
+read the tables from there and skip without it, and `psiv-check rom-tables`
 fails a change that copies the tables, or a tile written as pixel strings, into
 the tree.
 

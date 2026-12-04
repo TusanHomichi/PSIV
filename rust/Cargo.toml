@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["psiv-data", "psiv-core", "psiv-runtime", "psiv-sound", "psiv-godot", "psiv-campaign", "psiv-pack", "psiv-compare", "psiv-exit-leaks", "psiv-memory-verdict", "psiv-float-guard", "psiv-native-verify", "psiv-scene-loads"]
+members = ["psiv-data", "psiv-core", "psiv-runtime", "psiv-sound", "psiv-godot", "psiv-campaign", "psiv-pack", "psiv-compare", "psiv-exit-leaks", "psiv-memory-verdict", "psiv-float-guard", "psiv-native-verify", "psiv-scene-loads", "psiv-check"]
 
 [workspace.package]
 edition = "2024"
@@ -43,4 +43,29 @@ opt-level = 0
 opt-level = 3
 
 [profile.test.package.psiv-sound]
+opt-level = 3
+
+# psiv-check runs in every gate through `cargo run`, a dev build: its regex
+# and YAML engines are optimized there too, which keeps the documentation
+# check a couple of seconds instead of several times that. These crates are
+# psiv-check's alone, so no other build changes.
+[profile.dev.package.psiv-check]
+opt-level = 3
+
+[profile.dev.package.fancy-regex]
+opt-level = 3
+
+[profile.dev.package.regex-automata]
+opt-level = 3
+
+[profile.dev.package.regex-syntax]
+opt-level = 3
+
+[profile.dev.package.aho-corasick]
+opt-level = 3
+
+[profile.dev.package.yaml-rust2]
+opt-level = 3
+
+[profile.dev.package.sha1]
 opt-level = 3

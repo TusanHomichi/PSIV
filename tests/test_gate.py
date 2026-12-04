@@ -41,7 +41,7 @@ from tools.heavy_lock import (HEAVY_LOCK_ENV, HELD_CLASS_ENV, HELD_ENV, HELD_SLO
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEVELOPMENT = REPO_ROOT / "docs" / "DEVELOPMENT.md"
 
-(DOCS_COMMAND, UNITTEST_COMMAND, FMT_COMMAND, CARGO_TEST_COMMAND, CLIPPY_COMMAND,
+(CHECKS_COMMAND, UNITTEST_COMMAND, FMT_COMMAND, CARGO_TEST_COMMAND, CLIPPY_COMMAND,
  CERTIFY_COMMAND) = GATE_COMMANDS
 FAST_UNITTEST_COMMAND = FAST_COMMANDS[3]
 
@@ -186,8 +186,8 @@ class DocAgreementCase(unittest.TestCase):
         self.assertEqual(blocks[1], FAST_COMMANDS)
 
     def test_the_fast_tier_runs_the_full_gates_static_checks(self):
-        """fmt, clippy and check_docs are the same commands in both tiers."""
-        for command in (DOCS_COMMAND, FMT_COMMAND, CLIPPY_COMMAND):
+        """fmt, clippy and the repository checks are the same commands in both tiers."""
+        for command in (CHECKS_COMMAND, FMT_COMMAND, CLIPPY_COMMAND):
             self.assertIn(command, FAST_COMMANDS)
 
     def test_both_tiers_run_all_cargo_test_binaries_after_a_failure(self):
@@ -305,14 +305,14 @@ class ToolchainCase(unittest.TestCase):
 
     def test_main_exits_126_and_runs_nothing_without_it(self):
         errors = io.StringIO()
-        with mock.patch("tools.gate.toolchain_missing", return_value=["PyYAML", "cargo"]), \
+        with mock.patch("tools.gate.toolchain_missing", return_value=["Pillow", "cargo"]), \
                 mock.patch("tools.gate.run_gate") as gate, contextlib.redirect_stderr(errors):
             code = main(["--wait"])
         self.assertEqual(code, EXIT_UNEQUIPPED)
         self.assertEqual(code, 126)
         gate.assert_not_called()
         said = errors.getvalue()
-        for words in ("nothing was run", "no PyYAML, cargo", "nix develop", "Current environment"):
+        for words in ("nothing was run", "no Pillow, cargo", "nix develop", "Current environment"):
             self.assertIn(words, said)
 
     def test_main_runs_the_gate_with_it(self):
@@ -333,14 +333,13 @@ class UnitCase(unittest.TestCase):
     def test_command_slugs_name_the_real_commands(self):
         slugs = [command_slug(command) for command in GATE_COMMANDS]
         # The Python suite's slug is its program and script path, joined; it is
-        # spelled in two halves because tools/check_paths.py reads a whole
+        # spelled in two halves because the code-path check reads a whole
         # `<name>.py` token here as a file name that must exist.
         python_suite = slugs.pop(1)
         self.assertTrue(python_suite.startswith("python3-tools-py_suite"), python_suite)
         self.assertTrue(python_suite.endswith(".py"), python_suite)
         self.assertEqual(slugs.pop(), "nix-develop")  # certify, through the dev shell
-        self.assertEqual(slugs, ["python3-tools-check_docs.py", "cargo-fmt", "cargo-test",
-                                 "cargo-clippy"])
+        self.assertEqual(slugs, ["cargo-run", "cargo-fmt", "cargo-test", "cargo-clippy"])
 
 
 class CountParserCase(unittest.TestCase):

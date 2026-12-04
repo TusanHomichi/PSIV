@@ -6,7 +6,7 @@ An invalid escape in an ordinary string (`"tools/godot\\.py"` outside a raw
 string) is a SyntaxWarning today, printed on every fresh compile, and a
 SyntaxError in a later Python. The case compiles each file of the change with
 warnings promoted to errors and names every offender; the negative control is
-the docstring `tools/check_paths.py` carried at 7327922.
+the docstring the Python code-path checker carried at 7327922.
 """
 import unittest
 import warnings
@@ -43,9 +43,9 @@ class CompilesClean(unittest.TestCase):
         self.assertEqual(offenders, [], "\n".join(offenders))
 
     def test_negative_control_an_invalid_escape_in_a_docstring(self):
-        # tools/check_paths.py's docstring at 7327922, line 44.
+        # The Python code-path checker's docstring at 7327922, line 44.
         old = '"""Paths.\n\n`r"tools/godot\\.py"` names `tools/godot.py`.\n"""\n'
-        self.assertIn('invalid escape sequence', compile_problem(old, "check_paths.py") or "")
+        self.assertIn('invalid escape sequence', compile_problem(old, "<docstring>") or "")
 
 
 if __name__ == "__main__":

@@ -117,8 +117,14 @@ EXIT_UNEQUIPPED = 126
 #: for three days because no merge ran it).
 CERTIFY_COMMAND = "nix develop --command python3 tools/certify.py"
 
+#: The repository's own checks (`psiv-check all`): documentation, code paths,
+#: citations, cartridge tables and the file-size rule. It builds in a target
+#: directory of its own, so it never waits on the cargo lane's build lock.
+CHECKS_COMMAND = ("cargo run --locked --quiet --manifest-path rust/Cargo.toml"
+                  " --target-dir ${CARGO_TARGET_DIR:-rust/target}/psiv-check -p psiv-check -- all")
+
 GATE_COMMANDS = [
-    "python3 tools/check_docs.py",
+    CHECKS_COMMAND,
     "PYTHONPATH=. python3 tools/py_suite.py",
     "cargo fmt --manifest-path rust/Cargo.toml --all --check",
     "cargo test --manifest-path rust/Cargo.toml --workspace --no-fail-fast",
@@ -129,9 +135,10 @@ GATE_COMMANDS = [
 #: The full gate's lanes, run side by side, each in `GATE_COMMANDS` order
 #: (module docstring). Together they hold every command exactly once
 #: (`lanes_for`). A command that builds the debug target goes in the cargo lane:
-#: two debug builds side by side would only queue on cargo's lock.
+#: two debug builds side by side would only queue on cargo's lock. The checks
+#: build in their own target directory, so they hold no lock the cargo lane needs.
 GATE_LANES = (
-    ("python3 tools/check_docs.py",
+    (CHECKS_COMMAND,
      "PYTHONPATH=. python3 tools/py_suite.py"),
     ("cargo fmt --manifest-path rust/Cargo.toml --all --check",
      "cargo test --manifest-path rust/Cargo.toml --workspace --no-fail-fast",
@@ -143,7 +150,7 @@ GATE_LANES = (
 #: second `## Run checks` block, in order, verbatim. It is not the integration
 #: bar; the full gate above is.
 FAST_COMMANDS = [
-    "python3 tools/check_docs.py",
+    CHECKS_COMMAND,
     "cargo fmt --manifest-path rust/Cargo.toml --all --check",
     "cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings",
     "PYTHONPATH=. python3 tools/py_suite.py --fast",
@@ -166,7 +173,7 @@ GATE_INPUTS = ("Phantasy Star IV (USA).md", "reference/ps4disasm", "runtime-pack
 #: that runs the toolchain they would get, rustup's shims and
 #: rust-toolchain.toml included: a shim is on PATH whether or not its
 #: toolchain or component is installed.
-GATE_PYTHON_MODULES = {"yaml": "PyYAML", "PIL.Image": "Pillow", "numpy": "NumPy"}
+GATE_PYTHON_MODULES = {"PIL.Image": "Pillow", "numpy": "NumPy"}
 GATE_RUST_PROBES = {"cargo": ("cargo", "--version"), "rustfmt": ("cargo", "fmt", "--version"),
                     "clippy": ("cargo", "clippy", "--version")}
 

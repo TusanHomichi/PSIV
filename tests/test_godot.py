@@ -25,6 +25,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tests.markdown_text import COMMAND_FENCE_LANGS, fence_language, iter_fenced_lines
 from tools import godot
 from tools.repo_files import repo_files
 
@@ -233,7 +234,6 @@ def shell_prepares(text):
 
 def markdown_prepares(text):
     """True when a quick start's shell block runs `python3 tools/godot.py prepare`."""
-    from tools.check_docs import COMMAND_FENCE_LANGS, fence_language, iter_fenced_lines
     return any(info is not None and fence_language(info) in COMMAND_FENCE_LANGS
                and not delimiter and line.strip() == "python3 tools/godot.py prepare"
                for _, line, info, delimiter in iter_fenced_lines(text.splitlines()))

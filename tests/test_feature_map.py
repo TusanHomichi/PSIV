@@ -36,7 +36,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tools.check_docs import heading_slugs
+from tests.markdown_text import heading_slugs
 from tools.repo_files import repo_files
 
 ROOT = Path(__file__).resolve().parents[1]

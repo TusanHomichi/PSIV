@@ -104,7 +104,7 @@ for other in spec.get("others", []):
     out.mkdir(parents=True)
     (out / "receipt.json").write_text(json.dumps({**other["receipt"], "candidate_sha": head}))
 if spec.get("write", True):
-    commands = spec.get("commands", [{"command": "python3 tools/check_docs.py", "exit_code": 0,
+    commands = spec.get("commands", [{"command": "cargo fmt --all --check", "exit_code": 0,
                                       "duration_s": 1.5, "counts": {}}])
     receipt = {"candidate_sha": spec.get("sha", head), "dirty": spec.get("dirty", False),
                "tier": spec.get("tier", "full"), "duration_s": 754.2,

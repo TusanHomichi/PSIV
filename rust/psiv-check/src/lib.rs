@@ -1,0 +1,123 @@
+//! The repository's own checks: documentation (links, anchors, command
+//! paths, YAML blocks, run records, lane names, home paths and pinned
+//! versions), the paths tracked code names, retail citations against the
+//! local disassembly, cartridge tables and tiles, and the file-size rule.
+//!
+//! Each check reads the files of the change (`repo_files`) and reports one
+//! problem per line, `path:line: message`, in a deterministic order however
+//! many threads read the files.
+
+use std::path::Path;
+
+pub mod citations;
+pub mod docs;
+mod lanes;
+mod markdown;
+mod parallel;
+pub mod paths;
+mod pycode;
+mod records;
+mod regex;
+pub mod repo_files;
+pub mod rom_tables;
+mod shell;
+pub mod size;
+mod text;
+
+/// This file: present only in the tree this crate ships in.
+pub const OWN_SOURCE: &str = "rust/psiv-check/src/lib.rs";
+
+/// Whether `root` is the repository this crate ships in. The exemption
+/// tables (`paths::EXEMPT`, `lanes::LANE_NAME_EXEMPT`) describe that tree, so
+/// a stale entry is a problem there and nowhere else: any other tree, such as
+/// a test's throwaway repository, would fail every entry.
+pub fn is_own_tree(root: &Path) -> bool {
+    root.join(OWN_SOURCE).is_file()
+}
+
+/// What a check found: its problems, then its summary lines.
+#[derive(Debug, Default)]
+pub struct Report {
+    pub problems: Vec<String>,
+    pub summary: Vec<String>,
+}
+
+impl Report {
+    /// Every line to print, the problems first.
+    pub fn lines(&self) -> impl Iterator<Item = &str> {
+        self.problems
+            .iter()
+            .chain(&self.summary)
+            .map(String::as_str)
+    }
+}
+
+/// The documentation check at `root` over `files`: the Markdown and lane-name
+/// rules, the code paths, the citations (against `disasm`, default the local
+/// disassembly) and the cartridge tables (against `pack`, default the local
+/// runtime pack). Err when the pack's enemy table cannot be read.
+pub fn docs_report(
+    root: &Path,
+    files: &[String],
+    disasm: Option<&Path>,
+    pack: Option<&Path>,
+) -> Result<Report, String> {
+    let own = is_own_tree(root);
+    let (mut problems, counts) = docs::check_tree(root, files, own);
+    let (path_problems, code_paths) = paths::check(root, files, None, own);
+    problems.extend(path_problems);
+    let (citation_problems, citations) = citations::run(root, disasm, files);
+    problems.extend(citation_problems);
+    let (table_problems, tables) = rom_tables::run(root, pack, files)?;
+    problems.extend(table_problems);
+    let checked = format!(
+        "checked {} files, {} links, {} anchors, {} command paths, {} yaml blocks, {code_paths} code paths; {} problem(s)",
+        counts.files,
+        counts.links,
+        counts.anchors,
+        counts.command_paths,
+        counts.yaml_blocks,
+        problems.len()
+    );
+    Ok(Report {
+        problems,
+        summary: vec![citations, tables, checked],
+    })
+}
+
+/// The file-size rule at `root` over `files`.
+pub fn size_report(root: &Path, files: &[String]) -> Report {
+    let (problems, counts) = size::check(root, files);
+    let summary = vec![size::summary(&counts, problems.len())];
+    Report { problems, summary }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+
+    fn repository() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    }
+
+    #[test]
+    fn the_own_tree_marker_is_this_file() {
+        let marker = std::fs::read(repository().join(OWN_SOURCE)).unwrap_or_default();
+        assert_eq!(marker, include_bytes!("lib.rs"));
+        assert!(is_own_tree(&repository()));
+    }
+
+    #[test]
+    fn exemption_owners_name_their_own_files() {
+        assert_eq!(
+            std::fs::read(repository().join(paths::SOURCE)).unwrap_or_default(),
+            include_bytes!("paths.rs")
+        );
+        assert_eq!(
+            std::fs::read(repository().join(lanes::SOURCE)).unwrap_or_default(),
+            include_bytes!("lanes.rs")
+        );
+    }
+}

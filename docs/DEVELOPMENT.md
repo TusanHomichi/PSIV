@@ -23,13 +23,13 @@ version's one owner, so a version bump is a one-line change there. Supported
 platforms are a [roadmap](ROADMAP.md) decision.
 
 The extraction tools use Python's standard library. Pixel-comparison scripts
-also use Pillow and NumPy, and `tools/check_docs.py` uses PyYAML to parse the
-documents' `yaml` blocks. The Linux input audit uses strace (included in the development shell). The float source guard is the Rust binary `psiv-float-guard`, using the Rust
+also use Pillow and NumPy. The repository's own checks are the Rust binary
+`psiv-check` ([Run checks](#run-checks)). The Linux input audit uses strace (included in the development shell). The float source guard is the Rust binary `psiv-float-guard`, using the Rust
 lexer and pulldown-cmark for CommonMark Rustdoc code blocks. Native automated checks on Linux use Xvfb.
 
 On an x86-64 Nix host with flakes enabled, `nix develop`, or direnv reading
-`.envrc`, enters a shell with all of these: Python with Pillow, NumPy and
-PyYAML (and ruff), the Rust toolchain `rust-toolchain.toml` pins, shellcheck, Xvfb with Mesa's software rasterizer, and the
+`.envrc`, enters a shell with all of these: Python with Pillow and NumPy
+(and ruff), the Rust toolchain `rust-toolchain.toml` pins, shellcheck, Xvfb with Mesa's software rasterizer, and the
 official Godot build that `.godot-version` pins, exported as `PSIV_GODOT`. That
 Godot is set up for headless and Xvfb runs, the checks' paths; for interactive
 play on a desktop GPU, set `PSIV_GODOT` to the host's own Godot. [`tools/godot-downloads.json`](../tools/godot-downloads.json)
@@ -275,16 +275,25 @@ write through it. The steward's gate job
 runs main's copy (`git show origin/main:tools/local_inputs.py | python3 - link`),
 so a commit from before it still gets the cache.
 
-The documentation check needs no local inputs; with the disassembly present
-it also reads every `ps4.asm:N` citation against it (`tools/check_citations.py`)
-and prints `citations: skipped` without it. With the runtime pack present it
-fails a file that copies the pack's battle tables (`tools/check_rom_tables.py`,
+The repository checks need no local inputs. `psiv-check all` (the
+`rust/psiv-check` crate) runs the documentation check - links, anchors,
+command paths, `yaml` blocks and the code paths each source file names - and
+the [file-size rule](#file-size). With the disassembly present the
+documentation check also reads every `ps4.asm:N` citation against it
+(`rust/psiv-check/src/citations.rs`) and prints `citations: skipped` without
+it. With the runtime pack present it fails a file that copies the pack's battle
+tables (`rust/psiv-check/src/rom_tables.rs`,
 [#149](https://github.com/TusanHomichi/PSIV/issues/149)), and says its record
-scan was skipped without one. The battle replay tests read their records from
-the same pack and skip without it. From the root:
+scan was skipped without one. Each part also runs alone, as
+`cargo run --manifest-path rust/Cargo.toml -p psiv-check -- docs` (or `paths`,
+`citations`, `rom-tables`, `size`); `--disasm` and `--pack` (or
+`PSIV_RUNTIME_PACK`) point at inputs kept elsewhere. The gate builds it in a
+target directory of its own, so it never waits on the workspace build. The
+battle replay tests read their records from the same pack and skip without it.
+From the root:
 
 ```bash
-python3 tools/check_docs.py
+cargo run --locked --quiet --manifest-path rust/Cargo.toml --target-dir ${CARGO_TARGET_DIR:-rust/target}/psiv-check -p psiv-check -- all
 PYTHONPATH=. python3 tools/py_suite.py
 cargo fmt --manifest-path rust/Cargo.toml --all --check
 cargo test --manifest-path rust/Cargo.toml --workspace --no-fail-fast
@@ -364,7 +373,7 @@ in order, with the same receipt format (`tier: "fast"`, directory suffix
 `-fast`):
 
 ```bash
-python3 tools/check_docs.py
+cargo run --locked --quiet --manifest-path rust/Cargo.toml --target-dir ${CARGO_TARGET_DIR:-rust/target}/psiv-check -p psiv-check -- all
 cargo fmt --manifest-path rust/Cargo.toml --all --check
 cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings
 PYTHONPATH=. python3 tools/py_suite.py --fast
@@ -387,8 +396,9 @@ is the isolated warm measurement).
 
 Hosted CI (`.github/workflows/flake.yml`) runs `nix flake check` on every pull
 request and push to `main`: the part of the gate that needs no local input, in
-the Nix sandbox from the tracked tree alone. That is `tools/check_docs.py`
-(citations skipped), `tools/size_guard.py`, `cargo fmt --check`, strict Clippy
+the Nix sandbox from the tracked tree alone. That is `psiv-check docs`
+(citations and the table comparison skipped), `psiv-check size`,
+`cargo fmt --check`, strict Clippy
 and the Rust workspace tests except those that load `runtime-pack` (listed by
 name in `packTests` in `flake.nix`), the gate's own tests (every
 `tests/test_gate*.py`: fake commands in throwaway repositories), the battle
@@ -785,16 +795,17 @@ variables (a lane's own runs, `--fast`), every failure fails.
 Source files stay under 1,000 lines. A change that touches a file over the limit
 reorganizes it into cohesive modules in the same change. Generated and data
 files are exempt: `*.json`, `*.tsv`, `*.csv`, `*.lock` and
-`**/replay_fixtures/**`. That list is `EXEMPT` in `tools/size_guard.py`, which
-owns the rule; this document names the same globs.
+`**/replay_fixtures/**`. That list is `EXEMPT` in `rust/psiv-check/src/size.rs`,
+which owns the rule; this document names the same globs.
 
-`python3 tools/size_guard.py` scans every file of the change that is text (no
-NUL byte in its first 8 KiB) and fails on a non-exempt file over the limit. The
-change is what a commit made with `git add -A` would contain - a new unstaged
-file included - and its one owner is `tools/repo_files.py`, which lists it for
-this guard, for `tools/check_docs.py` and for the feature map's checks. The
-scan runs inside the Python suite the gate runs (`tests/test_size_guard.py`),
-so the limit is a gate check rather than a reviewer's memory.
+`psiv-check size` scans every file of the change that is text (no NUL byte in
+its first 8 KiB) and fails on a non-exempt file over the limit. The change is
+what a commit made with `git add -A` would contain - a new unstaged file
+included - as `rust/psiv-check/src/repo_files.rs` lists it for every check of
+`psiv-check` (`tools/repo_files.py` gives the same answer to the Python tools
+and the feature map's checks). The gate's first step (`psiv-check all`) and
+hosted CI's `size` check run the rule, so the limit is a gate check rather than
+a reviewer's memory.
 
 The rule has one form and no exceptions list: `EXEMPT` is the only carve-out,
 and any other file over the limit fails, so the way past it is to reorganize the
