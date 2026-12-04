@@ -206,16 +206,25 @@ pub fn object_column(slot: usize, kind: &str) -> String {
 /// Every object column, in the oracle's order.
 #[must_use]
 pub fn object_columns() -> Vec<Column> {
-    let mut out = Vec::with_capacity(OBJECT_SLOTS * OBJECT_COLUMN_KINDS.len());
-    for slot in 0..OBJECT_SLOTS {
-        for (kind, coverage) in OBJECT_COLUMN_KINDS {
-            out.push(Column {
-                name: Box::leak(object_column(slot, kind).into_boxed_str()),
-                coverage,
-            });
+    object_column_table().to_vec()
+}
+
+/// The object columns, built once: their names are leaked into `'static`
+/// strings a single time per process, not on every call.
+fn object_column_table() -> &'static [Column] {
+    static TABLE: std::sync::OnceLock<Vec<Column>> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut out = Vec::with_capacity(OBJECT_SLOTS * OBJECT_COLUMN_KINDS.len());
+        for slot in 0..OBJECT_SLOTS {
+            for (kind, coverage) in OBJECT_COLUMN_KINDS {
+                out.push(Column {
+                    name: Box::leak(object_column(slot, kind).into_boxed_str()),
+                    coverage,
+                });
+            }
         }
-    }
-    out
+        out
+    })
 }
 
 /// The names this engine emits values for.
@@ -233,8 +242,8 @@ pub fn modelled_columns() -> Vec<&'static str> {
 pub fn all_modelled_columns() -> Vec<&'static str> {
     let mut out = modelled_columns();
     out.extend(
-        object_columns()
-            .into_iter()
+        object_column_table()
+            .iter()
             .filter(|c| c.coverage == Coverage::Modelled)
             .map(|c| c.name),
     );
@@ -251,7 +260,7 @@ pub fn csv_header() -> String {
             out.push_str(&format!("# not modelled: {} - {}\n", column.name, why));
         }
     }
-    for column in object_columns() {
+    for column in object_column_table() {
         if let Coverage::NotModelled(why) = column.coverage {
             out.push_str(&format!("# not modelled: {} - {}\n", column.name, why));
         }
@@ -263,6 +272,18 @@ pub fn csv_header() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The object column names are leaked once: every call hands out the same
+    /// strings, so a long comparison run does not grow the heap.
+    #[test]
+    fn object_column_names_are_built_once() {
+        let (first, second) = (object_columns(), object_columns());
+        assert_eq!(first.len(), OBJECT_SLOTS * OBJECT_COLUMN_KINDS.len());
+        assert_eq!(first, second);
+        for (a, b) in first.iter().zip(&second) {
+            assert!(std::ptr::eq(a.name, b.name), "{} leaked twice", a.name);
+        }
+    }
 
     #[test]
     fn the_column_table_covers_the_oracles_log_exactly() {

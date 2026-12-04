@@ -244,10 +244,13 @@ impl ReplayRow {
         let (dx, dy) = state.render_offset_16ths();
         let (x_dur, y_dur) = state.step_durations_8_8();
         let destination = state.step_destination().map_or(at, PixelPos::from_cell);
-        let snapshot = game.snapshot();
+        // The flag banks and party bytes are read in place: a whole
+        // snapshot (roster and all) per sampled frame is not needed.
+        let (event_flags, temp_flags) = (game.event_flags(), game.temp_flags());
+        let party = game.party_bytes();
         let mut eflags = [0u32; 8];
         for (index, slot) in eflags.iter_mut().enumerate() {
-            *slot = be_u32(&snapshot.event_flags[index * 4..]);
+            *slot = be_u32(&event_flags[index * 4..]);
         }
 
         ReplayRow {
@@ -286,8 +289,8 @@ impl ReplayRow {
             coll_up: neighbours[1],
             coll_right: neighbours[2],
             coll_down: neighbours[3],
-            party_slots: be_u32(&snapshot.party),
-            party: snapshot.party,
+            party_slots: be_u32(&party),
+            party,
             eflags,
             // These three column names come from the disassembly's labels, and
             // two of those labels are wrong about their address. What each
@@ -300,11 +303,10 @@ impl ReplayRow {
             //
             // The names are the oracle's and stay as they are; the mapping is
             // what had to be corrected.
-            ext_eflags_00: be_u32(&snapshot.event_flags[32..]),
-            chest_flags_00: be_u32(&snapshot.temp_flags),
-            temp_eflags_00: (u16::from(snapshot.temp_flags[22]) << 8)
-                | u16::from(snapshot.temp_flags[23]),
-            town_flags_00: be_u32(&snapshot.town_flags),
+            ext_eflags_00: be_u32(&event_flags[32..]),
+            chest_flags_00: be_u32(temp_flags),
+            temp_eflags_00: (u16::from(temp_flags[22]) << 8) | u16::from(temp_flags[23]),
+            town_flags_00: be_u32(game.town_flags()),
             objects: objects.to_vec(),
         }
     }

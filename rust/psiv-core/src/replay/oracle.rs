@@ -150,9 +150,18 @@ impl OracleLog {
                 continue;
             }
             let mut seen = false;
+            // A column the log lacks is unavailable whatever the rows hold.
+            let Some(&col_idx) = self.by_column.get(column) else {
+                unavailable.push(column);
+                continue;
+            };
             for row in rows {
-                let (Some(engine), Some(oracle)) = (row.field(column), self.get(row.frame, column))
-                else {
+                let oracle = self
+                    .by_frame
+                    .get(&row.frame)
+                    .and_then(|&at| self.rows.get(at)?.get(col_idx))
+                    .map(String::as_str);
+                let (Some(engine), Some(oracle)) = (row.field(column), oracle) else {
                     continue;
                 };
                 seen = true;
