@@ -10,7 +10,7 @@ use super::fighters::{Fighter, FighterId, Roster, Side};
 use super::item::ItemSource;
 use super::order::QueueEntry;
 use super::records::BattleData;
-use super::retarget::{Deficit, deficit_for_effect, scan_enemies};
+use super::retarget::{AimSource, Deficit, deficit_for_effect, scan_enemies};
 use super::rng::Rolls;
 use super::stats::status;
 use super::targeting::{is_single_target, target_range};
@@ -77,8 +77,18 @@ pub(super) fn command_entry(
         .find(|c| c.character_id == character_id)
 }
 
+/// The plain attack `Event_AddMacro` (`ps4.asm:133467`) writes for a joiner.
+const MACRO_ATTACK: u8 = 1;
+
 /// Translates `actor`'s entry in `macro_rec` into a concrete [`Command`] with
-/// retail macro auto-targeting (`MacroSpecialActionTable` + `loc_5A98`).
+/// retail macro auto-targeting (`MacroSpecialActionTable` + `loc_5A98`), and
+/// who chose its aim: [`AimSource::Scanned`] only when this turn's deficit scan
+/// did, so the resolver does not scan again.
+///
+/// A member the macro has no command for takes the plain attack
+/// `Event_AddMacro` gives every joiner; only a macro that was already full,
+/// which the cartridge traps on, can lack one (the macro traps in
+/// `docs/source-notes/README.md`).
 pub(super) fn resolve_macro_command(
     roster: &Roster,
     inventory: &crate::Inventory,
@@ -86,60 +96,81 @@ pub(super) fn resolve_macro_command(
     macro_rec: &MacroRecord,
     data: &BattleData,
     rolls: &mut impl Rolls,
-) -> Command {
-    let Some(entry) = command_entry(roster, actor, macro_rec) else {
-        return Command::Attack;
-    };
-    match entry.command_index {
-        1 => {
-            let multi = roster
-                .get(actor)
-                .and_then(|f| weapon_reach(&f.stats, data).ok().flatten())
-                == Some(Reach::All);
-            if multi {
-                Command::Attack
-            } else {
-                match scan_enemies(roster, Deficit::Largest, rolls) {
-                    Some(target) => Command::AttackTarget(target),
-                    None => Command::Attack,
-                }
-            }
-        }
+) -> (Command, AimSource) {
+    let (command_index, id) = command_entry(roster, actor, macro_rec)
+        .map_or((MACRO_ATTACK, 0), |entry| {
+            (entry.command_index, entry.ability_id)
+        });
+    match command_index {
+        MACRO_ATTACK => macro_swing(roster, actor, data, rolls),
         2 => {
-            let id = entry.ability_id;
-            let target = special_target(2, id, roster, actor).or_else(|| {
-                let tech = data.technique(id)?;
-                fallback_target(roster, actor, (tech.targeting, tech.effect), rolls)
-            });
-            Command::Technique {
+            let record = data.technique(id).map(|t| (t.targeting, t.effect));
+            let (target, source) = ability_aim(roster, actor, (2, id), record, rolls);
+            let command = Command::Technique {
                 technique: id,
                 target,
-            }
+            };
+            (command, source)
         }
         3 => {
-            let id = entry.ability_id;
-            let target = special_target(3, id, roster, actor).or_else(|| {
-                let skill = data.skill(id)?;
-                fallback_target(roster, actor, (skill.targeting, skill.effect), rolls)
-            });
-            Command::Skill { skill: id, target }
+            let record = data.skill(id).map(|s| (s.targeting, s.effect));
+            let (target, source) = ability_aim(roster, actor, (3, id), record, rolls);
+            (Command::Skill { skill: id, target }, source)
         }
         4 => {
-            let id = entry.ability_id;
-            let source = find_item_source(roster, inventory, actor, id);
-            let target = special_target(4, id, roster, actor).or_else(|| {
-                let item = data.battle_item(id)?;
-                fallback_target(roster, actor, (item.targeting, item.effect), rolls)
-            });
-            Command::Item {
+            let item_source = find_item_source(roster, inventory, actor, id);
+            let record = data.battle_item(id).map(|i| (i.targeting, i.effect));
+            let (target, source) = ability_aim(roster, actor, (4, id), record, rolls);
+            let command = Command::Item {
                 item: id,
-                source,
+                source: item_source,
                 target,
-            }
+            };
+            (command, source)
         }
-        5 => Command::Defend,
-        _ => Command::Attack,
+        5 => (Command::Defend, AimSource::Commanded),
+        _ => (Command::Attack, AimSource::Commanded),
     }
+}
+
+/// A macro swing: a multi-target weapon has no aim, and a single-target one
+/// takes `loc_5A98`'s largest-deficit scan, which `Battle_Macro_Flag` sends
+/// every swing to (`ps4.asm:8328-8329`).
+fn macro_swing(
+    roster: &Roster,
+    actor: FighterId,
+    data: &BattleData,
+    rolls: &mut impl Rolls,
+) -> (Command, AimSource) {
+    let multi = roster
+        .get(actor)
+        .and_then(|f| weapon_reach(&f.stats, data).ok().flatten())
+        == Some(Reach::All);
+    if multi {
+        return (Command::Attack, AimSource::Commanded);
+    }
+    match scan_aim(roster, Deficit::Largest, rolls) {
+        (Some(target), source) => (Command::AttackTarget(target), source),
+        (None, source) => (Command::Attack, source),
+    }
+}
+
+/// The aim of macro ability `(cmd, id)`: `MacroSpecialActionTable`'s handler
+/// when it has one, else [`fallback_target`] on the ability's own
+/// `(targeting, effect)` record.
+fn ability_aim(
+    roster: &Roster,
+    actor: FighterId,
+    (cmd, id): (u8, u8),
+    record: Option<(u8, u8)>,
+    rolls: &mut impl Rolls,
+) -> (Option<FighterId>, AimSource) {
+    if let Some(target) = special_target(cmd, id, roster, actor) {
+        return (Some(target), AimSource::Commanded);
+    }
+    record.map_or((None, AimSource::Commanded), |record| {
+        fallback_target(roster, actor, record, rolls)
+    })
 }
 
 /// The aim of a macro ability `MacroSpecialActionTable` has no handler for: a
@@ -150,13 +181,26 @@ fn fallback_target(
     actor: FighterId,
     (targeting, effect): (u8, u8),
     rolls: &mut impl Rolls,
-) -> Option<FighterId> {
+) -> (Option<FighterId>, AimSource) {
     if !is_single_target(targeting) {
-        None
+        (None, AimSource::Commanded)
     } else if target_range(targeting) == 1 {
-        scan_enemies(roster, deficit_for_effect(effect), rolls)
+        scan_aim(roster, deficit_for_effect(effect), rolls)
     } else {
-        Some(actor)
+        (Some(actor), AimSource::Commanded)
+    }
+}
+
+/// `loc_5A98`'s scan made for this turn: its winner is final
+/// ([`AimSource::Scanned`]); a scan that finds no living enemy aims nowhere.
+fn scan_aim(
+    roster: &Roster,
+    deficit: Deficit,
+    rolls: &mut impl Rolls,
+) -> (Option<FighterId>, AimSource) {
+    match scan_enemies(roster, deficit, rolls) {
+        Some(target) => (Some(target), AimSource::Scanned),
+        None => (None, AimSource::Commanded),
     }
 }
 

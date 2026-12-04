@@ -116,8 +116,9 @@ fn foi_uses_mental_element_and_magic_defense_without_a_hit_roll() {
             .iter()
             .any(|e| matches!(e, BattleEvent::Attacked { .. }))
     );
-    // `loc_27D4` / `loc_281E` (`ps4.asm:3989`, `4025`): the damaged enemy is
-    // marked magic and technique; a named target sets no multi-target bit.
+    // `loc_27D4` (`ps4.asm:3989`) and `loc_281E` (`ps4.asm:4025`): the damaged
+    // enemy is marked magic and technique; a named target sets no multi-target
+    // bit.
     use crate::battle::fighters::reaction;
     assert_eq!(
         roster.get(id(7)).unwrap().reaction_flags,

@@ -670,16 +670,12 @@ impl Battle {
             return Ok(());
         }
 
-        // An AUTO battle's command is aimed by `resolve_macro_command`'s own
-        // scan, the one `loc_5A98` makes under `Battle_Macro_Flag`
-        // (`ps4.asm:8328-8329`); the resolvers must not scan a second time.
-        let source = match (actor.side(), orders) {
-            (Side::Party, RoundOrders::Macro(_)) => AimSource::Scanned,
-            _ => AimSource::Commanded,
-        };
-        let intended = match actor.side() {
+        let (intended, source) = match actor.side() {
             Side::Party => {
-                let command = match orders {
+                // An AUTO battle's aim comes from `resolve_macro_command`,
+                // which says whether its own `loc_5A98` scan chose it
+                // (`ps4.asm:8328-8329`); a scanned aim is not scanned again.
+                let (command, source) = match orders {
                     RoundOrders::Macro(macro_rec) => super::macro_exec::resolve_macro_command(
                         &self.roster,
                         inventory,
@@ -688,7 +684,7 @@ impl Battle {
                         data,
                         rolls,
                     ),
-                    _ => orders.command_for(actor.slot()),
+                    _ => (orders.command_for(actor.slot()), AimSource::Commanded),
                 };
                 match command {
                     Command::Defend => {
@@ -697,8 +693,8 @@ impl Battle {
                         events.push(BattleEvent::Defended { actor });
                         return Ok(());
                     }
-                    Command::Attack => None,
-                    Command::AttackTarget(target) => Some(target),
+                    Command::Attack => (None, source),
+                    Command::AttackTarget(target) => (Some(target), source),
                     Command::Item {
                         item,
                         source: item_source,
@@ -811,7 +807,7 @@ impl Battle {
                 if self.roll_enemy_ability(actor, intended, data, rolls, events)? {
                     return Ok(());
                 }
-                intended
+                (intended, AimSource::Commanded)
             }
         };
 
