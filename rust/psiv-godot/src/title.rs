@@ -469,6 +469,14 @@ impl TitleScreen {
         let title_art_ready = !reveal || view.ticks >= TITLE_ART_APPEAR_TICKS;
         let sega_alpha = (view.ticks as f32 / 75.0).min(1.0);
         let press_alpha = 1.0;
+        // The last CRAM replay frame reached: one lookup for every sprite.
+        let replay_frame = self
+            .replay_frames
+            .iter()
+            .copied()
+            .take_while(|frame| *frame <= view.elapsed)
+            .last();
+        let press_index = self.press_start.index(view.elapsed);
         for visual in &mut self.visuals {
             let (visible, alpha, selected) = match visual.surface {
                 Surface::Black => (true, 1.0, false),
@@ -501,19 +509,14 @@ impl TitleScreen {
             };
             match &mut visual.node {
                 VisualNode::Sprite(node) => {
-                    if let Some(frame) = self
-                        .replay_frames
-                        .iter()
-                        .copied()
-                        .take_while(|frame| *frame <= view.elapsed)
-                        .last()
+                    if let Some(frame) = replay_frame
                         && let Some(texture) = visual.replay.get(&frame)
                     {
                         node.set_texture(texture);
                     }
                     if visible
                         && matches!(visual.surface, Surface::PressStart)
-                        && let Some(index) = self.press_start.index(view.elapsed)
+                        && let Some(index) = press_index
                         && let Some(texture) = visual.press_cycle.get(index)
                     {
                         node.set_texture(texture);
