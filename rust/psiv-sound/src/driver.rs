@@ -28,7 +28,8 @@ mod pan;
 
 use modulation::Modulation;
 use output::{
-    apply_voice, do_note_off, fm_frequency, key_on, psg_frequency, psg_note_on, psg_volume_envelope,
+    apply_voice, do_note_off, fm_frequency, key_on, note_off, psg_frequency, psg_note_on,
+    psg_volume_envelope,
 };
 use pan::PanAnimation;
 
@@ -428,10 +429,15 @@ impl Driver {
                     state.active = false;
                 }
             }
+            if !state.active && state.role == Role::Sfx && context.release.is_none() {
+                state.hold = false;
+                note_off(state, &mut bus);
+                context.release = Some((state.source.kind, state.channel));
+            }
             if let Some((kind, channel)) = context.release.take()
                 && let Err(error) = effects::release(ram, sequences, kind, channel, &mut bus)
             {
-                context.error = Some(error);
+                context.error.get_or_insert(error);
             }
         }
         ram.tracks

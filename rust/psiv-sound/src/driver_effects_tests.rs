@@ -4,8 +4,8 @@
 //! (`ps4.sound_driver.asm:602-1144`, `:1783-1856`).
 
 use crate::{
-    Chip, DRIVER_TICK_HZ, DacSample, FmVoice, RegisterWrite, SAMPLE_RATE, SoundBank, SoundMachine,
-    SoundSequence, SoundTrack,
+    Chip, DRIVER_TICK_HZ, DacSample, FmVoice, RegisterWrite, SAMPLE_RATE, SequenceError, SoundBank,
+    SoundMachine, SoundSequence, SoundTrack,
 };
 
 /// FM4's `$28` key code.
@@ -409,4 +409,54 @@ fn stop_all_sound_silences_every_channel() {
     assert_eq!(ym_at(&log, 2), stop_all_ym());
     assert_eq!(psg_at(&log, 2), [0x9f, 0xbf, 0xdf, 0xff]);
     assert!(log.iter().all(|write| write.tick <= 2));
+}
+
+/// A regular effect that fails with a runtime `SequenceError` still cuts its
+/// note and hands the held music channel back cleanly.
+#[test]
+fn an_effect_that_errors_releases_its_held_music_channel() {
+    let bank = vec![
+        sequence(0x81, vec![SoundTrack::fm(0, notes(4, 5)).voice(0)]),
+        sequence(
+            0xb5,
+            vec![SoundTrack::fm(0, vec![0xef, 0x00, 0x81, 0x02, 0xef]).voice(0)],
+        ),
+    ];
+    let mut machine = SoundMachine::with_register_trace();
+    machine.load_bank(SoundBank::new(bank, Vec::new()));
+    for tick in 0..14 {
+        match tick {
+            0 => machine.play(0x81),
+            1 => machine.play(0xb5),
+            _ => {}
+        }
+        let _ = machine.tick();
+    }
+    assert!(
+        matches!(
+            machine.last_error(),
+            Some(SequenceError::UnexpectedEnd { command: 0xef, .. })
+        ),
+        "{:?}",
+        machine.last_error()
+    );
+    let log = machine.take_register_log();
+    assert!(ym_at(&log, 3).contains(&(0, 0x28, 0x00)));
+    assert_eq!(key_ons(&log, 0), [0, 1, 4, 8, 12]);
+}
+
+/// A regular effect that reaches the end of its byte stream without `F2`
+/// still cuts its note and hands the held music channel back.
+#[test]
+fn an_effect_ending_at_eof_without_f2_releases_its_held_music_channel() {
+    let bank = vec![
+        sequence(0x81, vec![SoundTrack::fm(0, notes(4, 5)).voice(0)]),
+        sequence(
+            0xb5,
+            vec![SoundTrack::fm(0, vec![0xef, 0x00, 0x81, 0x02]).voice(0)],
+        ),
+    ];
+    let log = run(bank, &[(0, 0x81), (1, 0xb5)], 14);
+    assert!(ym_at(&log, 3).contains(&(0, 0x28, 0x00)));
+    assert_eq!(key_ons(&log, 0), [0, 1, 4, 8, 12]);
 }
