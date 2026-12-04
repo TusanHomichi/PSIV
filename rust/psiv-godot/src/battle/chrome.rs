@@ -399,9 +399,9 @@ impl BattleChrome {
     }
 
     /// `Fighter_OpenDamageWindow` writes a five-by-two tile block from the
-    /// retail `$5e4` damage art. The first-battle captures exercise 0, 1, 2,
-    /// 5, 6, and 11; unknown glyph art falls back to a readable number until
-    /// another oracle capture supplies those source tiles.
+    /// retail `$5e4` damage art, each digit's two words from `loc_25EC`
+    /// (`ps4.asm:3723`, [`damage_digit`]). A pack missing any of those
+    /// patterns falls back to a readable number.
     pub(super) fn damage_quads(&self, amount: u16, rect: WindowRect) -> Vec<Quad> {
         let value = amount.min(999);
         let mut top = [(0x5e5, false, true); 3];
@@ -562,7 +562,10 @@ fn retail_window_words(strip: &Gd<Image>) -> Option<BTreeMap<(u16, bool, bool), 
     Some(words)
 }
 
-fn damage_digit(digit: u16) -> ((u16, bool, bool), (u16, bool, bool)) {
+/// A damage digit's top and bottom plane words, `(pattern, flip_h, flip_v)`:
+/// `loc_25EC`'s damage half (`ps4.asm:3723-3725`), the words after its four
+/// frame words and the blank pair, two per digit.
+pub(super) fn damage_digit(digit: u16) -> ((u16, bool, bool), (u16, bool, bool)) {
     match digit {
         0 => ((0x5e6, false, false), (0x5e6, false, true)),
         1 => ((0x5e7, false, false), (0x5e8, false, false)),
@@ -578,6 +581,14 @@ fn damage_digit(digit: u16) -> ((u16, bool, bool), (u16, bool, bool)) {
     }
 }
 
+/// Every pattern the damage window draws: the frame (`$5E4`), the blank
+/// (`$5E5`) and each digit's words in [`damage_digit`] (`$5E6`-`$5F2`). The
+/// healing half's `$5F3`-`$5FF` (ink index 11) is not drawn here.
+pub(super) const DAMAGE_PATTERNS: [u16; 15] = [
+    0x5e4, 0x5e5, 0x5e6, 0x5e7, 0x5e8, 0x5e9, 0x5ea, 0x5eb, 0x5ec, 0x5ed, 0x5ee, 0x5ef, 0x5f0,
+    0x5f1, 0x5f2,
+];
+
 /// The damage-number words: the patterns `damage_digit` names, from the
 /// pack's `battle/art/damage_digits.json` (the stream the battle setup loads to
 /// tile `$5E4`), in every flip.
@@ -589,9 +600,7 @@ fn damage_digit(digit: u16) -> ((u16, bool, bool), (u16, bool, bool)) {
 fn retail_damage_words(
     art: &DamageDigitArt,
 ) -> Option<BTreeMap<(u16, bool, bool), Gd<ImageTexture>>> {
-    let patterns = [
-        0x5e4, 0x5e5, 0x5e6, 0x5e7, 0x5e8, 0x5e9, 0x5ea, 0x5ee, 0x5ef,
-    ];
+    let patterns = DAMAGE_PATTERNS;
     let mut words = BTreeMap::new();
     for pattern in patterns {
         let rows = art.tile(pattern)?;

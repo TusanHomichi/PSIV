@@ -222,6 +222,9 @@ struct Field {
     job_board: Option<Gd<JobBoardScreen>>,
     camp_menu: Option<Gd<CampMenu>>,
     title: Option<title::TitleScreen>,
+    /// The title's art failed to build once; a pack does not change while the
+    /// game runs, so it is not rebuilt every title frame.
+    title_build_failed: bool,
     mod_title_state: Option<mod_ui::ModTitleState>,
     title_mods: Option<Gd<mod_ui::TitleModsOverlay>>,
     battle_screen: Option<Gd<BattleScreen>>,
@@ -361,6 +364,7 @@ impl INode2D for Field {
             job_board: None,
             camp_menu: None,
             title: None,
+            title_build_failed: false,
             mod_title_state: None,
             title_mods: None,
             battle_screen: None,
@@ -529,7 +533,9 @@ impl INode2D for Field {
             let name = psiv_core::profile(index).map_or("UNKNOWN", |profile| profile.name);
             godot_print!("debug: {name} mounted (Vehicle_Index={index})");
         }
-        self.configure_battles(&mut session, validated_battle, validated_command_art);
+        if !self.configure_battles(&mut session, validated_battle, validated_command_art) {
+            return;
+        }
 
         let mut map_sprite = Sprite2D::new_alloc();
         map_sprite.set_centered(false);
@@ -570,6 +576,7 @@ impl INode2D for Field {
             let title_cycle = session.runtime().data().title_palette_cycle().cloned();
             self.title =
                 title::TitleScreen::build(&assets, &set, title_cycle.as_ref(), self.base_mut());
+            self.title_build_failed = self.title.is_none();
         }
 
         let mut window = DialogueWindow::new_alloc();

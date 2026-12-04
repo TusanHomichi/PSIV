@@ -169,8 +169,11 @@ impl JobBoardScreen {
                 .extend(chrome.window_word(pattern, (x + 1, line)));
             let text = if shown.pending {
                 guild.pending.as_str()
+            } else if let Some(name) = guild.names.get(row) {
+                name.as_str()
             } else {
-                guild.names[row].as_str()
+                godot_error!("guild board row {row} has no job name in guild/guild.json");
+                continue;
             };
             let (glyphs, words) = chrome.text_parts(text, (x + 3, line));
             quads.window.extend(words);

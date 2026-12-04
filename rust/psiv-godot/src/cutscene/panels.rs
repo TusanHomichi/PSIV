@@ -103,6 +103,19 @@ impl CutsceneLayer {
     /// whose source writes CRAM synchronously instead of loading a panel.
     pub(crate) fn red_flash(&mut self, frames: u8) {
         self.red_flash_frames = self.red_flash_frames.max(frames);
+        let visible = self.shows_anything();
+        self.base_mut().set_visible(visible);
+        self.base_mut().queue_redraw();
+    }
+
+    /// Ends a red flash early: the title a defeat restores takes the screen.
+    pub(crate) fn clear_red_flash(&mut self) {
+        if self.red_flash_frames == 0 {
+            return;
+        }
+        self.red_flash_frames = 0;
+        let visible = self.shows_anything();
+        self.base_mut().set_visible(visible);
         self.base_mut().queue_redraw();
     }
 
@@ -135,7 +148,7 @@ impl CutsceneLayer {
     }
 
     /// Whether the layer has anything to draw: the opening, credits, the generic
-    /// window, a visible panel or a plane-A picture.
+    /// window, a visible panel, a plane-A picture or a red flash.
     pub(super) fn shows_anything(&self) -> bool {
         self.text_layer
             .as_ref()
@@ -145,6 +158,7 @@ impl CutsceneLayer {
             || self.generic_window_visible
             || !self.panels.visible.is_empty()
             || self.picture_visible()
+            || self.red_flash_frames > 0
     }
 
     /// Draws the red-palette overlay while `red_flash` frames remain.

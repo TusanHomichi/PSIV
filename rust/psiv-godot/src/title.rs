@@ -87,7 +87,18 @@ pub(crate) struct TitleScreen {
     press_start: PressStartCycle,
 }
 
+/// The window font the menus draw with: `dialogue/menu_font.png` and where
+/// each character's glyph sits on it (`menu_font::retail_glyphs`, the table
+/// the camp, shop and battle windows share).
+struct MenuFont {
+    texture: Gd<ImageTexture>,
+    glyphs: BTreeMap<char, Vector2>,
+}
+
 impl TitleScreen {
+    /// Builds the front door's nodes under `parent`, or `None` (reported)
+    /// when the pack lacks any of its art. A failed build frees every node it
+    /// had already added, so a caller that tries again leaks nothing.
     pub(crate) fn build(
         assets: &PackAssets,
         dialogue: &DialogueSet,
@@ -105,67 +116,8 @@ impl TitleScreen {
             replay_frames: cycle.replay_frames.clone(),
             press_start: cycle.press_start.clone(),
         };
-
-        screen.add_black(&mut parent);
-        screen.add_image(
-            &mut parent,
-            assets,
-            "title/background.png",
-            Surface::Background,
-            true,
-            90,
-        )?;
-        screen.add_image(
-            &mut parent,
-            assets,
-            "title/titlebarbgtoppart.png",
-            Surface::BackgroundTransfer,
-            false,
-            90,
-        )?;
-        screen.add_image(
-            &mut parent,
-            assets,
-            "title/sega_logo.png",
-            Surface::SegaLogo,
-            false,
-            91,
-        )?;
-        screen.add_image(
-            &mut parent,
-            assets,
-            "title/title_logo.png",
-            Surface::TitleLogo,
-            false,
-            91,
-        )?;
-        screen.add_image(
-            &mut parent,
-            assets,
-            "title/subtitle.png",
-            Surface::Subtitle,
-            false,
-            91,
-        )?;
-        screen.add_image(
-            &mut parent,
-            assets,
-            "title/press_start.png",
-            Surface::PressStart,
-            false,
-            91,
-        )?;
-        screen.add_image(
-            &mut parent,
-            assets,
-            "title/copyright.png",
-            Surface::Copyright,
-            false,
-            91,
-        )?;
-
-        if !screen.add_menu_art(&mut parent, assets, dialogue) {
-            screen.hide();
+        if screen.add_nodes(&mut parent, assets, dialogue).is_none() {
+            screen.dispose();
             return None;
         }
         screen.present(&TitleView {
@@ -177,6 +129,34 @@ impl TitleScreen {
             elapsed: 0,
         });
         Some(screen)
+    }
+
+    /// Every node of the front door, in draw order; `None` at the first art
+    /// the pack lacks, with the nodes made before it left for the caller.
+    fn add_nodes(
+        &mut self,
+        parent: &mut BaseMut<'_, Field>,
+        assets: &PackAssets,
+        dialogue: &DialogueSet,
+    ) -> Option<()> {
+        self.add_black(parent);
+        for (relative, surface, centered, z) in [
+            ("title/background.png", Surface::Background, true, 90),
+            (
+                "title/titlebarbgtoppart.png",
+                Surface::BackgroundTransfer,
+                false,
+                90,
+            ),
+            ("title/sega_logo.png", Surface::SegaLogo, false, 91),
+            ("title/title_logo.png", Surface::TitleLogo, false, 91),
+            ("title/subtitle.png", Surface::Subtitle, false, 91),
+            ("title/press_start.png", Surface::PressStart, false, 91),
+            ("title/copyright.png", Surface::Copyright, false, 91),
+        ] {
+            self.add_image(parent, assets, relative, surface, centered, z)?;
+        }
+        self.add_menu_art(parent, assets, dialogue).then_some(())
     }
 
     fn add_black(&mut self, parent: &mut BaseMut<'_, Field>) {
@@ -298,37 +278,27 @@ impl TitleScreen {
             godot_error!("title: could not load menu font dialogue/menu_font.png");
             return false;
         };
-        let Some(font_texture) = ImageTexture::create_from_image(&font) else {
+        let Some(texture) = ImageTexture::create_from_image(&font) else {
             godot_error!("title: could not texture menu font dialogue/menu_font.png");
             return false;
         };
+        let font = MenuFont {
+            texture,
+            glyphs: crate::menu_font::retail_glyphs(),
+        };
+        self.add_text(parent, &font, MenuKind::NoSave, "START", (16, 13), 0);
         self.add_text(
             parent,
-            &font_texture,
-            MenuKind::NoSave,
-            "START",
-            (16, 13),
-            0,
-        );
-        self.add_text(
-            parent,
-            &font_texture,
+            &font,
             MenuKind::SaveOptions,
             "CONTINUE",
             (16, 11),
             0,
         );
+        self.add_text(parent, &font, MenuKind::SaveOptions, "START", (16, 13), 1);
         self.add_text(
             parent,
-            &font_texture,
-            MenuKind::SaveOptions,
-            "START",
-            (16, 13),
-            1,
-        );
-        self.add_text(
-            parent,
-            &font_texture,
+            &font,
             MenuKind::SaveOptions,
             "ERASE DATA",
             (16, 15),
@@ -337,7 +307,7 @@ impl TitleScreen {
         for slot in 0..3 {
             self.add_text(
                 parent,
-                &font_texture,
+                &font,
                 MenuKind::Slots,
                 &format!("SLOT {}", slot + 1),
                 (16, 11 + slot as i32 * 2),
@@ -346,29 +316,15 @@ impl TitleScreen {
         }
         self.add_text(
             parent,
-            &font_texture,
+            &font,
             MenuKind::EraseConfirm,
             "ARE YOU SURE?",
             (13, 12),
             0,
         );
-        self.add_text(
-            parent,
-            &font_texture,
-            MenuKind::EraseConfirm,
-            "YES",
-            (17, 14),
-            0,
-        );
-        self.add_text(
-            parent,
-            &font_texture,
-            MenuKind::EraseConfirm,
-            "NO",
-            (23, 14),
-            1,
-        );
-        self.add_sound_test_art(parent, assets, &roles, &font_texture);
+        self.add_text(parent, &font, MenuKind::EraseConfirm, "YES", (17, 14), 0);
+        self.add_text(parent, &font, MenuKind::EraseConfirm, "NO", (23, 14), 1);
+        self.add_sound_test_art(parent, assets, &roles, &font);
         true
     }
 
@@ -377,12 +333,12 @@ impl TitleScreen {
         parent: &mut BaseMut<'_, Field>,
         assets: &PackAssets,
         roles: &HashMap<&'static str, Gd<ImageTexture>>,
-        font_texture: &Gd<ImageTexture>,
+        font: &MenuFont,
     ) {
         self.add_frame(parent, roles, MenuKind::SoundTest, (9, 2, 22, 4));
         self.add_text(
             parent,
-            font_texture,
+            font,
             MenuKind::SoundTest,
             "PRESS START TO EXIT",
             (10, 3),
@@ -391,7 +347,7 @@ impl TitleScreen {
         self.add_frame(parent, roles, MenuKind::SoundTest, (3, 18, 34, 4));
         self.add_text(
             parent,
-            font_texture,
+            font,
             MenuKind::SoundTest,
             "A:PLAY   B:STOP   C:FADE",
             (8, 19),
@@ -403,43 +359,10 @@ impl TitleScreen {
         };
         for track in &sound_test.tracks {
             let number = format!("< {:02} >", track.index + 1);
-            self.add_sound_test_text(parent, font_texture, &number, (2, 10), track.index);
-            self.add_sound_test_text(parent, font_texture, &track.title, (4, 11), track.index);
-            self.add_sound_test_text(parent, font_texture, &track.composer, (27, 13), track.index);
-        }
-    }
-
-    fn add_sound_test_text(
-        &mut self,
-        parent: &mut BaseMut<'_, Field>,
-        texture: &Gd<ImageTexture>,
-        text: &str,
-        cell: (i32, i32),
-        track: usize,
-    ) {
-        for (column, character) in text.chars().enumerate() {
-            if let Some(index) = menu_glyph_index(character) {
-                let mut node = Sprite2D::new_alloc();
-                node.set_centered(false);
-                node.set_texture(texture);
-                node.set_region_enabled(true);
-                node.set_region_rect(Rect2::new(
-                    Vector2::new((index % 16) as f32 * CELL, (index / 16) as f32 * CELL),
-                    Vector2::new(CELL, CELL),
-                ));
-                node.set_z_index(93);
-                parent.add_child(&node);
-                self.visuals.push(Visual {
-                    node: VisualNode::Sprite(node),
-                    offset: Vector2::new(
-                        (cell.0 + column as i32) as f32 * CELL - SCREEN_WIDTH / 2.0,
-                        cell.1 as f32 * CELL - SCREEN_HEIGHT / 2.0,
-                    ),
-                    surface: Surface::SoundTestTrack { track },
-                    replay: BTreeMap::new(),
-                    press_cycle: Vec::new(),
-                });
-            }
+            let surface = Surface::SoundTestTrack { track: track.index };
+            self.add_glyphs(parent, font, &number, (2, 10), surface);
+            self.add_glyphs(parent, font, &track.title, (4, 11), surface);
+            self.add_glyphs(parent, font, &track.composer, (27, 13), surface);
         }
     }
 
@@ -507,41 +430,55 @@ impl TitleScreen {
         });
     }
 
+    /// `text` on a menu window's row `option`, which lights with the cursor.
     fn add_text(
         &mut self,
         parent: &mut BaseMut<'_, Field>,
-        texture: &Gd<ImageTexture>,
+        font: &MenuFont,
         kind: MenuKind,
         text: &str,
         cell: (i32, i32),
         option: usize,
     ) {
+        let surface = Surface::Menu {
+            kind,
+            option: Some(option),
+        };
+        self.add_glyphs(parent, font, text, cell, surface);
+    }
+
+    /// One sprite per glyph of `text` from cell `cell` on, drawn with
+    /// `surface`. A character the window font has no glyph for (a space)
+    /// leaves its cell empty.
+    fn add_glyphs(
+        &mut self,
+        parent: &mut BaseMut<'_, Field>,
+        font: &MenuFont,
+        text: &str,
+        cell: (i32, i32),
+        surface: Surface,
+    ) {
         for (column, character) in text.chars().enumerate() {
-            if let Some(index) = menu_glyph_index(character) {
-                let mut node = Sprite2D::new_alloc();
-                node.set_centered(false);
-                node.set_texture(texture);
-                node.set_region_enabled(true);
-                node.set_region_rect(Rect2::new(
-                    Vector2::new((index % 16) as f32 * CELL, (index / 16) as f32 * CELL),
-                    Vector2::new(CELL, CELL),
-                ));
-                node.set_z_index(93);
-                parent.add_child(&node);
-                self.visuals.push(Visual {
-                    node: VisualNode::Sprite(node),
-                    offset: Vector2::new(
-                        (cell.0 + column as i32) as f32 * CELL - SCREEN_WIDTH / 2.0,
-                        cell.1 as f32 * CELL - SCREEN_HEIGHT / 2.0,
-                    ),
-                    surface: Surface::Menu {
-                        kind,
-                        option: Some(option),
-                    },
-                    replay: BTreeMap::new(),
-                    press_cycle: Vec::new(),
-                });
-            }
+            let Some(&source) = font.glyphs.get(&character) else {
+                continue;
+            };
+            let mut node = Sprite2D::new_alloc();
+            node.set_centered(false);
+            node.set_texture(&font.texture);
+            node.set_region_enabled(true);
+            node.set_region_rect(Rect2::new(source, Vector2::new(CELL, CELL)));
+            node.set_z_index(93);
+            parent.add_child(&node);
+            self.visuals.push(Visual {
+                node: VisualNode::Sprite(node),
+                offset: Vector2::new(
+                    (cell.0 + column as i32) as f32 * CELL - SCREEN_WIDTH / 2.0,
+                    cell.1 as f32 * CELL - SCREEN_HEIGHT / 2.0,
+                ),
+                surface,
+                replay: BTreeMap::new(),
+                press_cycle: Vec::new(),
+            });
         }
     }
 
@@ -701,24 +638,6 @@ fn title_cram_color(word: u16) -> Color {
 
 fn expand_channel(level: u16) -> u8 {
     ((level << 5) | (level << 2) | (level >> 1)) as u8
-}
-
-fn menu_glyph_index(character: char) -> Option<usize> {
-    match character {
-        'A'..='Z' => Some(character as usize - 'A' as usize),
-        '0'..='9' => Some(26 + character as usize - '0' as usize),
-        'a'..='z' => Some(56 + character as usize - 'a' as usize),
-        '-' => Some(48),
-        '!' => Some(49),
-        '?' => Some(50),
-        ':' => Some(51),
-        ',' => Some(52),
-        '.' => Some(53),
-        '<' => Some(54),
-        '>' => Some(55),
-        ' ' => None,
-        _ => None,
-    }
 }
 
 fn screen_cell(x: i32, y: i32) -> Vector2 {

@@ -33,17 +33,8 @@ impl Field {
 
     /// Presents one title frame.
     pub(crate) fn present_title(&mut self, frame: TitleFrame) {
-        if self.title.is_none()
-            && let Some((set, title_cycle)) = self.session.as_ref().map(|s| {
-                (
-                    s.runtime().dialogue_pack().clone(),
-                    s.runtime().data().title_palette_cycle().cloned(),
-                )
-            })
-        {
-            let assets = self.pack_assets.clone();
-            self.title =
-                title::TitleScreen::build(&assets, &set, title_cycle.as_ref(), self.base_mut());
+        if self.title.is_none() && !self.title_build_failed {
+            self.build_title();
         }
         if let Some(sound_id) = frame.sound_request
             && let Some(audio) = self.audio.as_mut()
@@ -90,6 +81,24 @@ impl Field {
         if let Some(entry) = frame.entered {
             self.finish_title_entry(entry);
         }
+    }
+
+    /// Builds the front door's nodes from the session's pack. A pack that
+    /// lacks the title's art is reported once and never rebuilt: the session
+    /// still runs the title's frames, with nothing drawn for them.
+    pub(crate) fn build_title(&mut self) {
+        let Some((set, title_cycle)) = self.session.as_ref().map(|s| {
+            (
+                s.runtime().dialogue_pack().clone(),
+                s.runtime().data().title_palette_cycle().cloned(),
+            )
+        }) else {
+            return;
+        };
+        let assets = self.pack_assets.clone();
+        self.title =
+            title::TitleScreen::build(&assets, &set, title_cycle.as_ref(), self.base_mut());
+        self.title_build_failed = self.title.is_none();
     }
 
     /// START or CONTINUE entered the game: the session already built the
@@ -147,8 +156,10 @@ impl Field {
         godot_print!("game over: title restored; saved slots unchanged");
     }
 
-    /// Takes the battle stage, the scene presentation and the letterbox down
-    /// for a title the session has restored over the field.
+    /// Takes the battle stage, the menus, the scene presentation, the cover
+    /// and the letterbox down for a title the session has restored over the
+    /// field. The title's frames present none of them, so whatever is left up
+    /// here stays over the title until the game is entered again.
     pub(crate) fn take_down_stage_for_title(&mut self) {
         if let Some(screen) = self.battle_screen.as_mut() {
             screen.hide();
@@ -160,12 +171,31 @@ impl Field {
         if let Some(board) = self.job_board.as_mut() {
             board.bind_mut().sync(None, Vector2::ZERO);
         }
+        if let Some(shop) = self.shop.as_mut() {
+            shop.bind_mut().sync(None);
+        }
+        if let Some(camp) = self.camp_menu.as_mut() {
+            camp.bind_mut().sync(None);
+        }
+        if let Some(screen) = self.destination.as_mut() {
+            screen.bind_mut().sync(None, None, None);
+        }
+        if let Some(screen) = self.world_map.as_mut() {
+            screen.bind_mut().sync(None);
+        }
         self.sync_dialogue_view();
         if let Some(layer) = self.cutscene_layer.as_mut() {
-            layer.bind_mut().end_opening();
-            layer.bind_mut().clear_planes();
-            layer.bind_mut().sync_credits(None);
+            let mut layer = layer.bind_mut();
+            layer.end_opening();
+            layer.clear_planes();
+            layer.sync_credits(None);
+            layer.sync_flight_caption(None);
+            layer.clear_red_flash();
+            layer.window_destroy();
         }
+        self.field_reload_presented = false;
+        self.transition = None;
+        self.sync_transition();
         self.set_letterbox(false);
     }
 }

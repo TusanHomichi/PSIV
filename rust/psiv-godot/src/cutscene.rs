@@ -176,9 +176,16 @@ impl CutsceneLayer {
     }
 
     pub(crate) fn tick(&mut self) {
+        let had_flash = self.red_flash_frames > 0;
         self.red_flash_frames = self.red_flash_frames.saturating_sub(1);
         self.tick_opening_text();
-        if self.red_flash_frames > 0 {
+        if had_flash {
+            // The last frame's redraw takes the flash down; the layer hides
+            // with it when nothing else is up.
+            if self.red_flash_frames == 0 {
+                let visible = self.shows_anything();
+                self.base_mut().set_visible(visible);
+            }
             self.base_mut().queue_redraw();
         }
     }
