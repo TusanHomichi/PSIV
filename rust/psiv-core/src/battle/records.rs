@@ -475,6 +475,9 @@ pub enum BattleDataError {
     UnknownAiCondition(u8),
     /// A battle object's inline formation is not in the data.
     UnknownInlineFormation(&'static str),
+    /// A battle object's inline formation seats an enemy outside slots
+    /// 1..=4, or two in one slot.
+    InvalidInlineFormation(&'static str),
 }
 
 impl fmt::Display for BattleDataError {
@@ -496,6 +499,12 @@ impl fmt::Display for BattleDataError {
             ),
             BattleDataError::UnknownInlineFormation(label) => {
                 write!(f, "no inline formation {label} in the data")
+            }
+            BattleDataError::InvalidInlineFormation(label) => {
+                write!(
+                    f,
+                    "inline formation {label} seats an enemy outside slots 1..=4 or twice"
+                )
             }
         }
     }

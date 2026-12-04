@@ -239,6 +239,60 @@ fn combine_reloads_the_side_from_the_inline_record_and_takes_its_run_byte() {
 }
 
 #[test]
+fn a_malformed_inline_record_is_an_error_that_leaves_the_side_standing() {
+    for slots in [vec![5u8], vec![1, 1]] {
+        let data = fixtures::data()
+            .with_enemies([
+                enemy(84, 0x21, [0x0D; 4], [0x3A; 4]),
+                enemy(86, 0x33, [0x0E; 4], [0x3B; 4]),
+                enemy(87, 0, [0; 4], [0; 4]),
+            ])
+            .with_enemy_skills([skill(0x3A, 0x1F, 6), skill(0x3B, 0x1F, 4)])
+            .with_inline_formations([InlineFormation {
+                label: "loc_23D00".into(),
+                run_chance: 7,
+                enemies: slots
+                    .iter()
+                    .map(|&slot| FormationEnemy {
+                        slot,
+                        enemy_id: 87,
+                        position: 0x14,
+                    })
+                    .collect(),
+            }]);
+        let (mut battle, _) = Battle::start(
+            &formation(&[(1, 84), (2, 86)], 0x3C),
+            basement_party(&data),
+            &data,
+            false,
+            &mut SliceRolls::new(&[20]),
+        )
+        .unwrap();
+        let before = battle.roster.clone();
+        assert_eq!(
+            battle.roll_enemy_ability(
+                id(6),
+                None,
+                &data,
+                &mut SliceRolls::new(&[1]),
+                &mut Vec::new()
+            ),
+            Err(BattleDataError::InvalidInlineFormation("loc_23D00")),
+            "slots {slots:?}"
+        );
+        assert_eq!(
+            battle
+                .roster
+                .side(Side::Enemy)
+                .map(|f| f.id)
+                .collect::<Vec<_>>(),
+            before.side(Side::Enemy).map(|f| f.id).collect::<Vec<_>>(),
+            "slots {slots:?}"
+        );
+    }
+}
+
+#[test]
 fn a_lone_blade_right_breathes_fire_instead_of_combining() {
     // The corrected `$0D` arm: no HakenLeft, no COMBINE.
     let data = fixtures::data()

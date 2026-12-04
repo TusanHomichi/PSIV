@@ -43,7 +43,8 @@
 //! bytes are never read: the effect byte `$1F` is `AbilityEffect_None` and no
 //! object calls `GetEnemySkillEffectAndRange`.
 
-use super::{BattleData, BattleDataError, BattleEvent, FighterId, Roster, Side, Stats};
+use super::fighters::ENEMY_SLOTS;
+use super::{BattleData, BattleDataError, BattleEvent, FighterId, Roster, Side};
 
 /// One arm that reloads the enemy side from an inline record.
 struct Reload {
@@ -163,7 +164,8 @@ pub(super) fn owns(enemy: u16, skill: &super::EnemySkill) -> bool {
 /// # Errors
 /// [`BattleDataError::UnknownInlineFormation`] or
 /// [`BattleDataError::UnknownEnemy`] when the pack lacks the record or the
-/// enemy it seats.
+/// enemy it seats, and [`BattleDataError::InvalidInlineFormation`] when the
+/// record seats an enemy outside slots 1..=4 or twice; the side is untouched.
 pub(super) fn resolve_fusion(
     roster: &mut Roster,
     actor: FighterId,
@@ -189,11 +191,20 @@ pub(super) fn resolve_fusion(
         .iter()
         .map(|seat| data.enemy(seat.enemy_id))
         .collect::<Result<Vec<_>, _>>()?;
-    if reload.clears_ability {
-        if let Some(fighter) = roster.get_mut(actor) {
-            fighter.ability = 0;
-        }
-    } else {
+    // Every seat must name a distinct enemy slot before the side is cleared,
+    // so a malformed record leaves the battle as it was.
+    let mut seated = [false; ENEMY_SLOTS];
+    for seat in &formation.enemies {
+        let taken = usize::from(seat.slot)
+            .checked_sub(1)
+            .and_then(|index| seated.get_mut(index))
+            .filter(|taken| !**taken)
+            .ok_or(BattleDataError::InvalidInlineFormation(reload.formation))?;
+        *taken = true;
+    }
+    // An arm that clears `$24(a4)` clears it on the carrier the reload is
+    // about to remove, so only the other arms leave a trace: the skill use.
+    if !reload.clears_ability {
         events.push(BattleEvent::EnemySkillUsed {
             actor,
             skill: ability,
@@ -207,8 +218,7 @@ pub(super) fn resolve_fusion(
     for (seat, record) in formation.enemies.iter().zip(records) {
         let fighter = roster
             .add_enemy(seat.slot, record)
-            .expect("the side was just emptied");
-        debug_assert_eq!(Stats::from_enemy(record).curr_hp, record.hp);
+            .expect("validated: a distinct slot in 1..=4 of a side just emptied");
         events.push(BattleEvent::EnemiesFused {
             actor,
             removed: std::mem::take(&mut removed),
