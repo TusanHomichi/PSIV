@@ -286,7 +286,7 @@ pub fn overlay(base: &mut Json, over: &Json) {
 
 /// `json.dumps(value, indent=2, sort_keys=sort_keys)`.
 pub fn dumps(value: &Json, sort_keys: bool) -> String {
-    let mut out = String::new();
+    let mut out = String::with_capacity(written_len(value, 0) + 1);
     write_value(&mut out, value, sort_keys, 0);
     out
 }
@@ -296,6 +296,32 @@ pub fn pack_bytes(value: &Json) -> Vec<u8> {
     let mut text = dumps(value, true);
     text.push('\n');
     text.into_bytes()
+}
+
+/// About how many bytes [`write_value`] writes for `value` at `level`, so
+/// [`dumps`] grows its buffer once rather than doubling through it.
+fn written_len(value: &Json, level: usize) -> usize {
+    let line = 2 * (level + 1) + 2;
+    match value {
+        Json::Str(s) => s.len() + 2,
+        Json::Array(items) => {
+            2 * level
+                + 3
+                + items
+                    .iter()
+                    .map(|item| line + written_len(item, level + 1))
+                    .sum::<usize>()
+        }
+        Json::Object(pairs) => {
+            2 * level
+                + 3
+                + pairs
+                    .iter()
+                    .map(|(key, item)| line + key.len() + 4 + written_len(item, level + 1))
+                    .sum::<usize>()
+        }
+        Json::Null | Json::Bool(_) | Json::Int(_) | Json::Float(_) => 8,
+    }
 }
 
 fn indent(out: &mut String, level: usize) {
