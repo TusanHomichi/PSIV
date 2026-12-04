@@ -718,3 +718,69 @@ fn additive_keyed_record_patch_and_diff_work_without_rom() {
         .expect("diffed $add patch must reapply");
     assert_eq!(reapplied, applied);
 }
+
+/// `psiv-pack mod <args>`: its exit code, stdout and stderr.
+fn run_mod(args: &[&std::ffi::OsStr]) -> (Option<i32>, String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_psiv-pack"))
+        .arg("mod")
+        .args(args)
+        .output()
+        .unwrap();
+    (
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn mod_flags_are_refused_where_a_path_or_value_belongs_without_rom() {
+    let scratch = std::env::temp_dir().join(format!("psiv-pack-mod-flags-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&scratch);
+    fs::create_dir_all(&scratch).unwrap();
+    let os = |s: &'static str| std::ffi::OsStr::new(s);
+
+    // `check` takes no flags: one is refused, not read as a mod directory.
+    let (code, _, stderr) = run_mod(&[os("check"), scratch.as_os_str(), os("--bogus")]);
+    assert_eq!(code, Some(2), "{stderr}");
+    assert!(stderr.contains("unknown flag --bogus"), "{stderr}");
+
+    // A flag's value is never the next flag.
+    let starter = scratch.join("starter");
+    let (code, _, stderr) = run_mod(&[
+        os("init"),
+        starter.as_os_str(),
+        os("--name"),
+        os("--id"),
+        os("starter"),
+    ]);
+    assert_eq!(code, Some(2), "{stderr}");
+    assert!(stderr.contains("missing value for --name"), "{stderr}");
+    assert!(!starter.exists(), "a refused init writes nothing");
+
+    // A negative --order is a value, not a flag.
+    let (code, _, stderr) = run_mod(&[
+        os("init"),
+        starter.as_os_str(),
+        os("--id"),
+        os("starter"),
+        os("--order"),
+        os("-10"),
+    ]);
+    assert_eq!(code, Some(0), "{stderr}");
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(starter.join("mod.json")).unwrap()).unwrap();
+    assert_eq!(manifest["order"], -10);
+
+    // After `--`, everything is a path, even one that starts with `--`.
+    let (code, _, stderr) = run_mod(&[
+        os("check"),
+        os("--"),
+        scratch.join("no-pack").as_os_str(),
+        os("--a-mod-directory"),
+    ]);
+    assert_eq!(code, Some(2), "{stderr}");
+    assert!(!stderr.contains("unknown flag"), "{stderr}");
+
+    let _ = fs::remove_dir_all(&scratch);
+}
