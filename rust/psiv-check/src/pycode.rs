@@ -1,0 +1,580 @@
+//! The comments and docstrings of a Python module, read without Python.
+//!
+//! A small tokenizer follows Python's lexical rules (string prefixes, triple
+//! quotes, escapes, f-string replacement fields, bracket nesting, backslash
+//! continuations and indentation) far enough to tell a `#` comment from text
+//! inside a string, and to find each docstring: a statement made only of
+//! plain string literals that opens a module, a `class` or a `def` body.
+//! Comments come out in source order, then docstring lines in the order a
+//! breadth-first walk of the syntax tree meets their owners (shallower first,
+//! then source order). A module the tokenizer cannot finish (an unterminated
+//! string or bracket) gives the comments read before the error and no
+//! docstrings.
+
+#[derive(Debug, Clone, PartialEq)]
+enum Kind {
+    Name(String),
+    Op(String),
+    /// A string literal; `plain` when it has no `b`, `f` or `t` prefix.
+    Str {
+        plain: bool,
+    },
+    Number,
+}
+
+#[derive(Debug, Clone)]
+struct Token {
+    kind: Kind,
+    line: usize,
+    end_line: usize,
+}
+
+/// One logical line: its indentation column and its tokens.
+struct Logical {
+    indent: usize,
+    tokens: Vec<Token>,
+}
+
+/// A tokenizer error: the module does not tokenize.
+struct Broken;
+
+struct Lexer {
+    chars: Vec<char>,
+    at: usize,
+    line: usize,
+    comments: Vec<(usize, String)>,
+}
+
+const PREFIXES: [&str; 11] = ["r", "u", "b", "br", "rb", "f", "fr", "rf", "t", "tr", "rt"];
+
+fn ident_start(c: char) -> bool {
+    c == '_' || c.is_alphabetic()
+}
+
+fn ident_continue(c: char) -> bool {
+    c == '_' || c.is_alphanumeric()
+}
+
+impl Lexer {
+    fn peek(&self) -> Option<char> {
+        self.chars.get(self.at).copied()
+    }
+
+    fn peek_at(&self, offset: usize) -> Option<char> {
+        self.chars.get(self.at + offset).copied()
+    }
+
+    fn comment(&mut self) {
+        let start = self.at;
+        while self.peek().is_some_and(|c| c != '\n') {
+            self.at += 1;
+        }
+        self.comments
+            .push((self.line, self.chars[start..self.at].iter().collect()));
+    }
+
+    fn ident(&mut self) -> String {
+        let start = self.at;
+        while self.peek().is_some_and(ident_continue) {
+            self.at += 1;
+        }
+        self.chars[start..self.at].iter().collect()
+    }
+
+    fn is_quote(c: Option<char>) -> bool {
+        matches!(c, Some('"' | '\''))
+    }
+
+    /// A string literal starting at its opening quote, its prefix read.
+    fn string(&mut self, prefix: &str) -> Result<Token, Broken> {
+        let line = self.line;
+        let prefix = prefix.to_lowercase();
+        let formatted = prefix.contains(['f', 't']);
+        let quote = self.peek().ok_or(Broken)?;
+        let triple = self.peek_at(1) == Some(quote) && self.peek_at(2) == Some(quote);
+        self.at += if triple { 3 } else { 1 };
+        self.string_body(quote, triple, formatted)?;
+        let plain = !formatted && !prefix.contains('b');
+        Ok(Token {
+            kind: Kind::Str { plain },
+            line,
+            end_line: self.line,
+        })
+    }
+
+    fn closes(&self, quote: char, triple: bool) -> bool {
+        self.peek() == Some(quote)
+            && (!triple || (self.peek_at(1) == Some(quote) && self.peek_at(2) == Some(quote)))
+    }
+
+    /// A line break inside a string: allowed only in a triple-quoted one.
+    fn string_newline(&mut self, triple: bool) -> Result<(), Broken> {
+        if !triple {
+            return Err(Broken);
+        }
+        self.line += 1;
+        self.at += 1;
+        Ok(())
+    }
+
+    fn string_body(&mut self, quote: char, triple: bool, formatted: bool) -> Result<(), Broken> {
+        loop {
+            let c = self.peek().ok_or(Broken)?;
+            if self.closes(quote, triple) {
+                self.at += if triple { 3 } else { 1 };
+                return Ok(());
+            }
+            match c {
+                '\\' => {
+                    self.at += 1;
+                    match self.peek() {
+                        None => return Err(Broken),
+                        Some('\n') => {
+                            self.line += 1;
+                            self.at += 1;
+                        }
+                        Some('{' | '}') if formatted => {}
+                        Some(_) => self.at += 1,
+                    }
+                }
+                '\n' => self.string_newline(triple)?,
+                '{' if formatted && self.peek_at(1) == Some('{') => self.at += 2,
+                '{' if formatted => {
+                    self.at += 1;
+                    self.replacement_field(quote, triple)?;
+                }
+                _ => self.at += 1,
+            }
+        }
+    }
+
+    /// An f-string's `{...}` after its `{`: an expression, then an optional
+    /// format spec, up to the `}` that closes it.
+    fn replacement_field(&mut self, quote: char, triple: bool) -> Result<(), Broken> {
+        let mut depth = 0usize;
+        loop {
+            let c = self.peek().ok_or(Broken)?;
+            match c {
+                '\n' => self.string_newline(triple)?,
+                '\\' => self.at += 2,
+                '"' | '\'' => {
+                    self.string("")?;
+                }
+                '(' | '[' | '{' => {
+                    depth += 1;
+                    self.at += 1;
+                }
+                ')' | ']' => {
+                    depth = depth.saturating_sub(1);
+                    self.at += 1;
+                }
+                '}' if depth == 0 => {
+                    self.at += 1;
+                    return Ok(());
+                }
+                '}' => {
+                    depth -= 1;
+                    self.at += 1;
+                }
+                ':' if depth == 0 => {
+                    self.at += 1;
+                    return self.format_spec(quote, triple);
+                }
+                c if ident_start(c) => {
+                    let name = self.ident();
+                    if PREFIXES.contains(&name.to_lowercase().as_str())
+                        && Self::is_quote(self.peek())
+                    {
+                        self.string(&name)?;
+                    }
+                }
+                _ => self.at += 1,
+            }
+        }
+    }
+
+    fn format_spec(&mut self, quote: char, triple: bool) -> Result<(), Broken> {
+        loop {
+            let c = self.peek().ok_or(Broken)?;
+            if self.closes(quote, triple) {
+                return Err(Broken);
+            }
+            match c {
+                '{' => {
+                    self.at += 1;
+                    self.replacement_field(quote, triple)?;
+                }
+                '}' => {
+                    self.at += 1;
+                    return Ok(());
+                }
+                '\n' => self.string_newline(triple)?,
+                _ => self.at += 1,
+            }
+        }
+    }
+
+    fn indentation(&mut self) -> usize {
+        let mut column = 0;
+        while let Some(c) = self.peek() {
+            match c {
+                ' ' => column += 1,
+                '\t' => column = (column / 8 + 1) * 8,
+                '\x0c' => column = 0,
+                _ => break,
+            }
+            self.at += 1;
+        }
+        column
+    }
+
+    /// The logical lines of the module; the comments are collected on the way.
+    fn logical_lines(&mut self) -> Result<Vec<Logical>, Broken> {
+        let mut lines = Vec::new();
+        let mut current: Option<Logical> = None;
+        let mut depth = 0usize;
+        let mut line_start = true;
+        loop {
+            if line_start && depth == 0 && current.is_none() {
+                let indent = self.indentation();
+                match self.peek() {
+                    None => break,
+                    Some('\n' | '#') => {}
+                    Some(_) => {
+                        current = Some(Logical {
+                            indent,
+                            tokens: Vec::new(),
+                        })
+                    }
+                }
+            }
+            line_start = false;
+            let Some(c) = self.peek() else { break };
+            let line = self.line;
+            let token = |kind| Token {
+                kind,
+                line,
+                end_line: line,
+            };
+            let found = match c {
+                ' ' | '\t' | '\x0c' => {
+                    self.at += 1;
+                    None
+                }
+                '#' => {
+                    self.comment();
+                    None
+                }
+                '\n' => {
+                    self.at += 1;
+                    self.line += 1;
+                    line_start = true;
+                    if depth == 0 {
+                        lines.extend(current.take().filter(|logical| !logical.tokens.is_empty()));
+                    }
+                    None
+                }
+                '\\' if self.peek_at(1) == Some('\n') => {
+                    self.at += 2;
+                    self.line += 1;
+                    None
+                }
+                '"' | '\'' => Some(self.string("")?),
+                c if ident_start(c) => {
+                    let name = self.ident();
+                    if PREFIXES.contains(&name.to_lowercase().as_str())
+                        && Self::is_quote(self.peek())
+                    {
+                        Some(self.string(&name)?)
+                    } else {
+                        Some(token(Kind::Name(name)))
+                    }
+                }
+                c if c.is_ascii_digit()
+                    || (c == '.' && self.peek_at(1).is_some_and(|d| d.is_ascii_digit())) =>
+                {
+                    while self
+                        .peek()
+                        .is_some_and(|d| d.is_alphanumeric() || d == '_' || d == '.')
+                    {
+                        self.at += 1;
+                    }
+                    Some(token(Kind::Number))
+                }
+                ':' if self.peek_at(1) == Some('=') => {
+                    self.at += 2;
+                    Some(token(Kind::Op(":=".to_owned())))
+                }
+                _ => {
+                    match c {
+                        '(' | '[' | '{' => depth += 1,
+                        ')' | ']' | '}' => depth = depth.saturating_sub(1),
+                        '\\' => return Err(Broken),
+                        _ => {}
+                    }
+                    self.at += 1;
+                    Some(token(Kind::Op(c.to_string())))
+                }
+            };
+            if let (Some(found), Some(logical)) = (found, current.as_mut()) {
+                logical.tokens.push(found);
+            }
+        }
+        if depth > 0 {
+            return Err(Broken);
+        }
+        lines.extend(current.take().filter(|logical| !logical.tokens.is_empty()));
+        Ok(lines)
+    }
+}
+
+fn is_op(token: &Token, op: &str) -> bool {
+    matches!(&token.kind, Kind::Op(found) if found == op)
+}
+
+/// The statements of a run of tokens, split at `;` outside brackets.
+fn statements(tokens: &[Token]) -> Vec<&[Token]> {
+    let mut out = Vec::new();
+    let (mut depth, mut start) = (0usize, 0);
+    for (index, token) in tokens.iter().enumerate() {
+        match &token.kind {
+            Kind::Op(op) if matches!(op.as_str(), "(" | "[" | "{") => depth += 1,
+            Kind::Op(op) if matches!(op.as_str(), ")" | "]" | "}") => {
+                depth = depth.saturating_sub(1)
+            }
+            Kind::Op(op) if op == ";" && depth == 0 => {
+                out.push(&tokens[start..index]);
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(&tokens[start..]);
+    out.into_iter()
+        .filter(|statement| !statement.is_empty())
+        .collect()
+}
+
+/// The first and last line of `statement` when it is a docstring: plain
+/// string literals only, optionally in balanced parentheses.
+fn docstring_lines(statement: &[Token]) -> Option<(usize, usize)> {
+    let open = statement
+        .iter()
+        .take_while(|token| is_op(token, "("))
+        .count();
+    let close = statement
+        .iter()
+        .rev()
+        .take_while(|token| is_op(token, ")"))
+        .count();
+    let strings = statement.get(open..statement.len().checked_sub(close)?)?;
+    let plain = !strings.is_empty()
+        && open == close
+        && strings
+            .iter()
+            .all(|token| token.kind == Kind::Str { plain: true });
+    plain.then(|| (statement[0].line, statement[statement.len() - 1].end_line))
+}
+
+/// Where a compound statement's header ends: its first `:` outside brackets.
+fn header_colon(tokens: &[Token]) -> Option<usize> {
+    let mut depth = 0usize;
+    for (index, token) in tokens.iter().enumerate() {
+        match &token.kind {
+            Kind::Op(op) if matches!(op.as_str(), "(" | "[" | "{") => depth += 1,
+            Kind::Op(op) if matches!(op.as_str(), ")" | "]" | "}") => {
+                depth = depth.saturating_sub(1)
+            }
+            Kind::Op(op) if op == ":" && depth == 0 => return Some(index),
+            _ => {}
+        }
+    }
+    None
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Block {
+    Def,
+    If,
+    Loop,
+    Try,
+    Match,
+    Other,
+}
+
+/// An open compound statement: its header's indent, the depth of the syntax
+/// node it is, the depth of its body's statements, and the depth an `else`,
+/// `except` handler's sibling or `finally` body takes after it.
+#[derive(Clone, Copy)]
+struct Open {
+    indent: usize,
+    kind: Block,
+    node: usize,
+    body: usize,
+    after: usize,
+}
+
+/// The docstrings of `lines`, as `(owner depth, first line, last line)` in
+/// source order.
+fn docstrings(lines: &[Logical]) -> Vec<(usize, usize, usize)> {
+    let mut found = Vec::new();
+    let mut stack: Vec<Open> = Vec::new();
+    let mut owner: Option<usize> = Some(0); // the module owns the first statement
+    for logical in lines {
+        let mut sibling = None;
+        while stack
+            .last()
+            .is_some_and(|open| open.indent >= logical.indent)
+        {
+            let open = stack.pop();
+            if open.is_some_and(|open| open.indent == logical.indent) {
+                sibling = open;
+            }
+        }
+        let parent = stack.last().copied();
+        let base = parent.map_or(1, |open| open.body);
+        let tokens = &logical.tokens;
+        if let Some(depth) = owner.take()
+            && let Some(lines) = statements(tokens)
+                .first()
+                .and_then(|first| docstring_lines(first))
+        {
+            found.push((depth, lines.0, lines.1));
+        }
+        let first = tokens.first();
+        let keyword = match first.map(|token| &token.kind) {
+            Some(Kind::Name(name)) if name == "async" => {
+                match tokens.get(1).map(|token| &token.kind) {
+                    Some(Kind::Name(next)) => next.as_str(),
+                    _ => "",
+                }
+            }
+            Some(Kind::Name(name)) => name.as_str(),
+            _ => "",
+        };
+        let in_match = parent.is_some_and(|open| open.kind == Block::Match);
+        let opened = match keyword {
+            "def" | "class" => Some((Block::Def, base, base + 1, base + 1)),
+            "if" | "while" | "for" | "with" => {
+                let kind = if keyword == "if" {
+                    Block::If
+                } else if keyword == "with" {
+                    Block::Other
+                } else {
+                    Block::Loop
+                };
+                Some((kind, base, base + 1, base + 1))
+            }
+            "try" => Some((Block::Try, base, base + 1, base)),
+            "elif" => sibling.map(|open| (Block::If, open.node + 1, open.node + 2, open.node + 2)),
+            // A try's `after` is the try's own depth; its clauses' bodies sit one deeper.
+            "else" | "finally" => sibling.map(|open| match open.kind {
+                Block::Try => (Block::Try, open.node, open.after + 1, open.after),
+                kind => (kind, open.node, open.after, open.after),
+            }),
+            "except" => {
+                sibling.map(|open| (Block::Try, open.after + 1, open.after + 2, open.after))
+            }
+            "case" if in_match => Some((Block::Other, base, base + 1, base + 1)),
+            "match"
+                if tokens.len() > 2
+                    && is_op(&tokens[tokens.len() - 1], ":")
+                    && !tokens
+                        .get(1)
+                        .is_some_and(|token| is_op(token, "=") || is_op(token, ".")) =>
+            {
+                Some((Block::Match, base, base + 1, base + 1))
+            }
+            _ => None,
+        };
+        let Some((kind, node, body, after)) = opened else {
+            continue;
+        };
+        if !is_op(&tokens[tokens.len() - 1], ":") && header_colon(tokens).is_none() {
+            continue;
+        }
+        stack.push(Open {
+            indent: logical.indent,
+            kind,
+            node,
+            body,
+            after,
+        });
+        if keyword == "def" || keyword == "class" {
+            let colon = header_colon(tokens).unwrap_or(tokens.len() - 1);
+            match statements(&tokens[colon + 1..]).first() {
+                Some(inline) => {
+                    if let Some(lines) = docstring_lines(inline) {
+                        found.push((node, lines.0, lines.1));
+                    }
+                }
+                None => owner = Some(node),
+            }
+        }
+    }
+    found
+}
+
+/// `(line, text)` of every comment of the module `text`, then of every line
+/// of its docstrings; the comments read before a tokenizer error alone when
+/// the module does not tokenize.
+pub fn comments_and_docstrings(text: &str) -> Vec<(usize, String)> {
+    let mut lexer = Lexer {
+        chars: text.chars().collect(),
+        at: 0,
+        line: 1,
+        comments: Vec::new(),
+    };
+    let logical = lexer.logical_lines();
+    let mut out = std::mem::take(&mut lexer.comments);
+    let Ok(logical) = logical else { return out };
+    let mut owned = docstrings(&logical);
+    owned.sort_by_key(|(depth, ..)| *depth);
+    let lines = crate::text::splitlines(text);
+    for (_, first, last) in owned {
+        for number in first..=last {
+            if let Some(line) = lines.get(number - 1) {
+                out.push((number, (*line).to_owned()));
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::comments_and_docstrings;
+
+    fn lines_of(text: &str) -> Vec<usize> {
+        comments_and_docstrings(text)
+            .into_iter()
+            .map(|(line, _)| line)
+            .collect()
+    }
+
+    #[test]
+    fn comments_skip_strings_and_docstrings_follow_their_owners() {
+        let text = "\"\"\"Module\ndoc.\"\"\"\nx = '# not'  # one\nclass A:\n    '''A.'''\n    def f(self):\n        \"f\" \"g\"\n        return f\"{x['#']:>{w}}\"  # two\nif x:\n    def g(): ('g')\nelif y:\n    def h():\n        b'not'\n";
+        let found = comments_and_docstrings(text);
+        assert_eq!(found[0], (3, "# one".to_owned()));
+        assert_eq!(found[1], (8, "# two".to_owned()));
+        assert_eq!(lines_of(text), [3, 8, 1, 2, 5, 7, 10]);
+    }
+
+    #[test]
+    fn an_unterminated_string_keeps_the_comments_before_it() {
+        assert_eq!(lines_of("# a\n'''doc'''\nx = 'open\n# b\n"), [1]);
+    }
+
+    #[test]
+    fn statements_that_are_not_docstrings() {
+        assert_eq!(
+            lines_of("f'doc'\ndef f():\n    'a'.strip()\n"),
+            Vec::<usize>::new()
+        );
+        assert_eq!(
+            lines_of("def f():\n    # c\n    ('a'\n     'b')\n"),
+            [2, 3, 4]
+        );
+    }
+}

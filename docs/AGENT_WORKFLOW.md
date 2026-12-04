@@ -8,7 +8,7 @@
 Active work is tracked in GitHub issues (`v1.0-blocker`, `gameplay-fidelity`,
 `presentation`, `tooling`, `post-release`). Commits, issues, and PR descriptions
 are the record — keep task graphs, run logs, and status ledgers out of `docs/`
-(`tools/check_docs.py` enforces this), and update docs only when the behavior,
+(`psiv-check docs` enforces this), and update docs only when the behavior,
 commands, or retail findings they describe change.
 
 ## Authority, effort and continuation
@@ -35,7 +35,7 @@ in [DEVELOPMENT.md](DEVELOPMENT.md#run-checks), and oracle lanes are in
 | Camp / persistence | Relevant `psiv-runtime/tests/` target | Ordinary input, SAVE, fresh process, CONTINUE |
 | Godot UI / scenes | Build extension, run affected interaction | Inspected original/native captures (name viewport and region) |
 | Sound | Relevant `psiv-sound` tests | Register/timing and playback checks |
-| Documentation | `python3 tools/check_docs.py` and `git diff --check` | Code tests only if source also changes |
+| Documentation | `cargo run --manifest-path rust/Cargo.toml -p psiv-check -- docs` and `git diff --check` | Code tests only if source also changes |
 
 ```bash
 PYTHONPATH=. python3 -m unittest discover -s tests -p 'test_psiv_tools.py'

@@ -1,4 +1,4 @@
-"""The files in the change: `tools/repo_files.py`, and the guards that read it.
+"""The files in the change: `tools/repo_files.py`, and the guard that reads it.
 
     PYTHONPATH=. python3 -m unittest tests.test_repo_files -v
 
@@ -13,28 +13,23 @@ The cases are:
 - `TheChangeSet` pins the helper's contract: a tracked file, an unstaged new
   file and an ignored file, a tracked file deleted from disk, a dangling
   symlink that remains an entry, a pattern, and a non-repository directory;
-- `GuardsSeeUnstagedFiles` shows, per guard, the thing the change is for: each
-  guard acts on an unstaged new file in a throwaway repository, pointed at it
-  through the seam it already has - the working directory for `check_docs`,
-  `check(root)` for `size_guard`, `check_map(path, tracked)` for the feature
-  map, whose unstaged new files are the row's owning path and its focused test;
-- `NegativeControl` puts each guard back on the old index-only listing and
-  shows the same fixture finding nothing, the failure a reverted guard
-  produces;
-- `IgnoredPaths` pins `ignored_paths`, the owner of "is this a local input":
-  an ignored file, a path under a directory-only pattern that does not exist,
-  a path beyond an ignored symbolic link (with the negative control that a
-  single `--stdin` question about it fails), a tracked neighbour and a path
-  outside the repository;
+- `GuardsSeeUnstagedFiles` shows the thing the change is for: the feature
+  map's guard, `check_map(path, tracked)`, reads a row whose owning path and
+  focused test are new files nobody has staged;
+- `NegativeControl` puts that guard back on the old index-only listing and
+  shows the same fixture failing, the failure a reverted guard produces;
 - `OneOwner` is the guard against regression: the string `ls-files` lives in
   the owner and in this module, nowhere else under `tools/` or `tests/`, and
-  no other tool runs `check-ignore`.
+  no tool runs `check-ignore`.
+
+The repository checks have their own owner, rust/psiv-check/src/repo_files.rs,
+and their unstaged-file and ignored-path cases live beside it in
+rust/psiv-check/tests/.
 """
 from __future__ import annotations
 
 import os
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -43,12 +38,9 @@ from unittest.mock import patch
 from tests import scratch_git
 from tests.scratch_git import git_env
 from tests.test_feature_map import check_map
-from tools import check_docs, size_guard
-from tools.repo_files import RepoFilesError, ignored_paths, repo_files
+from tools.repo_files import RepoFilesError, repo_files
 
 ROOT = Path(__file__).resolve().parents[1]
-CHECK_DOCS = ROOT / "tools" / "check_docs.py"
-SIZE_GUARD = ROOT / "tools" / "size_guard.py"
 
 #: A map with the five columns the feature map defines, one row. Its owning
 #: path and its focused-test module are the fixture's unstaged new files.
@@ -68,11 +60,6 @@ def lines(*parts):
     return "".join(part + "\n" for part in parts)
 
 
-def text_lines(count, tag="line"):
-    """Exactly `count` lines of text, one per line."""
-    return "".join(f"{tag} {index}\n" for index in range(1, count + 1))
-
-
 class HomeCase(unittest.TestCase):
     """A throwaway HOME, and no user or system Git config, for the whole case."""
 
@@ -81,7 +68,6 @@ class HomeCase(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.home = Path(tmp.name) / "home"
         self.home.mkdir()
-        self.cwd = Path.cwd()
         patched = patch.dict(os.environ, git_env(self.home))
         patched.start()
         self.addCleanup(patched.stop)
@@ -119,19 +105,6 @@ class RepoCase(HomeCase):
     def files(self, *patterns):
         """`repo_files` of the fixture, the call the guards make."""
         return repo_files(self.root, patterns)
-
-    def enter(self):
-        """Work from the fixture root: the seam `check_docs` reads the tree there."""
-        os.chdir(self.root)
-        self.addCleanup(os.chdir, self.cwd)
-
-    def run_tool(self, tool, *args):
-        """Run one guard from the fixture root, the way the gate runs it."""
-        proc = subprocess.run(
-            [sys.executable, str(tool), *args], cwd=str(self.root),
-            capture_output=True, text=True,
-        )
-        return proc.returncode, proc.stdout + proc.stderr
 
 
 class TheChangeSet(RepoCase):
@@ -179,22 +152,7 @@ class TheChangeSet(RepoCase):
 
 
 class GuardsSeeUnstagedFiles(RepoCase):
-    """Each guard acts on a new file nobody has staged (issue #30)."""
-
-    def test_check_docs_flags_a_broken_link_in_a_new_unstaged_file(self):
-        self.start({"docs/kept.md": lines("# Kept")})
-        self.write("docs/new.md", lines("# New", "", "[gone](missing.md)"))
-        code, out = self.run_tool(CHECK_DOCS)
-        self.assertEqual(code, 1, out)
-        self.assertIn("docs/new.md:3: broken link target: missing.md", out)
-        self.assertIn("checked 2 files", out)  # the new file was scanned
-
-    def test_size_guard_flags_a_new_unstaged_file_over_the_limit(self):
-        self.start({"src/kept.py": text_lines(5)})
-        self.write("src/new.py", text_lines(1001))
-        code, out = self.run_tool(SIZE_GUARD)
-        self.assertEqual(code, 1, out)
-        self.assertIn("src/new.py: 1001 lines (limit 1000)", out)
+    """The guard acts on new files nobody has staged (issue #30)."""
 
     def test_the_feature_map_guard_reads_the_new_unstaged_files(self):
         """A row's owning path and focused-test module need no staging to count.
@@ -212,13 +170,13 @@ class GuardsSeeUnstagedFiles(RepoCase):
 
 
 class NegativeControl(RepoCase):
-    """Without the owner, the same fixture finds nothing: the reverted guard fails.
+    """Without the owner, the same fixture fails: the reverted guard is wrong.
 
-    Each case rebuilds a fixture of `GuardsSeeUnstagedFiles`, puts `repo_files`
-    back to the index-only listing the guard read before this change (the one
+    The case rebuilds the fixture of `GuardsSeeUnstagedFiles`, puts the listing
+    back to the index-only one the guard read before this change (the one
     `git ls-files` call, here as `index_only`), and asserts what the guard then
     misses. That is the false failure the lanes reported, and it is why the
-    cases above mean something.
+    case above means something.
     """
 
     def index_only(self, root=Path("."), patterns=()):
@@ -230,23 +188,6 @@ class NegativeControl(RepoCase):
             command, cwd=Path(root), capture_output=True, text=True, check=True,
         )
         return sorted(record for record in proc.stdout.split("\0") if record)
-
-    def test_check_docs_misses_the_new_file(self):
-        self.start({"docs/kept.md": lines("# Kept")})
-        self.write("docs/new.md", lines("# New", "", "[gone](missing.md)"))
-        self.enter()
-        with patch("tools.check_docs.repo_files", self.index_only):
-            problems, counts = check_docs.check_tree()
-        self.assertEqual(problems, [])
-        self.assertEqual(counts[0], 1, "only the tracked Markdown is read")
-
-    def test_size_guard_misses_the_new_file(self):
-        self.start({"src/kept.py": text_lines(5)})
-        self.write("src/new.py", text_lines(1001))
-        with patch("tools.size_guard.repo_files", self.index_only):
-            problems, counts = size_guard.check(self.root)
-        self.assertEqual(problems, [])
-        self.assertEqual(counts["files"], 1, "only the tracked file is counted")
 
     def test_the_feature_map_guard_flags_the_new_files_as_missing(self):
         self.start({"docs/README.md": lines("# Docs")})
@@ -260,39 +201,6 @@ class NegativeControl(RepoCase):
         self.assertTrue(any(missing_owner in item for item in problems), problems)
         missing_module = f"no such Python test module: {NEW_TESTS}"
         self.assertTrue(any(missing_module in item for item in problems), problems)
-
-
-class IgnoredPaths(RepoCase):
-    """Which paths Git ignores, asked the way both path guards ask it."""
-
-    def setUp(self):
-        super().setUp()
-        self.start({".gitignore": lines("oracle/states", "build/", "*.bin"),
-                    "oracle/kept.py": lines("# kept")})
-        self.target = self.home.parent / "states-target"
-        self.target.mkdir()
-        (self.root / "oracle" / "states").symlink_to(self.target, target_is_directory=True)
-
-    def test_ignored_paths_and_their_neighbours(self):
-        asked = ["rom.bin", "build/gate/never-written/run.log", "oracle/states",
-                 "oracle/states/beach.json", "oracle/kept.py", "oracle/missing.py",
-                 "../outside.md"]
-        self.assertEqual(ignored_paths(asked, self.root),
-                         {"rom.bin", "build/gate/never-written/run.log", "oracle/states",
-                          "oracle/states/beach.json"})
-
-    def test_one_question_about_a_path_beyond_the_link_fails(self):
-        proc = subprocess.run(
-            ["git", "check-ignore", "-q", "--stdin"], cwd=self.root, capture_output=True,
-            text=True, input="oracle/states/beach.json\noracle/states/beach.json/\n",
-        )
-        self.assertEqual(proc.returncode, 128, proc.stderr)
-        self.assertIn("beyond a symbolic link", proc.stderr)
-
-    def test_check_docs_asks_the_owner(self):
-        self.enter()
-        self.assertTrue(check_docs.is_ignored("oracle/states/beach.json"))
-        self.assertFalse(check_docs.is_ignored("oracle/missing.py"))
 
 
 class OneOwner(unittest.TestCase):
@@ -315,19 +223,15 @@ class OneOwner(unittest.TestCase):
             + ", ".join(offenders),
         )
 
-    def test_no_other_tool_runs_check_ignore(self):
+    def test_no_tool_runs_check_ignore(self):
         offenders = [path.relative_to(ROOT).as_posix() for path in sorted(ROOT.glob("tools/*.py"))
-                     if path.name != "repo_files.py"
-                     and "check-ignore" in path.read_text(encoding="utf-8")]
-        self.assertEqual(offenders, [], "these ask Git themselves instead of using "
-                         "tools/repo_files.py ignored_paths: " + ", ".join(offenders))
+                     if "check-ignore" in path.read_text(encoding="utf-8")]
+        self.assertEqual(offenders, [], "these ask Git themselves instead of the checks' owner, "
+                         "rust/psiv-check/src/repo_files.rs: " + ", ".join(offenders))
 
-    def test_the_three_guards_read_the_owner(self):
-        guards = ("tools/check_docs.py", "tools/size_guard.py",
-                  "tests/test_feature_map.py")
-        for name in guards:
-            text = (ROOT / name).read_text(encoding="utf-8")
-            self.assertIn("tools.repo_files", text, name)
+    def test_the_feature_map_guard_reads_the_owner(self):
+        text = (ROOT / "tests" / "test_feature_map.py").read_text(encoding="utf-8")
+        self.assertIn("tools.repo_files", text)
 
 
 if __name__ == "__main__":

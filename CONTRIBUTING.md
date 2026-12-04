@@ -32,8 +32,9 @@ first try.
      single-owner rules table.
 3. **Know what runs with vs. without a local ROM.**
    - **Without a ROM:** You can run `cargo fmt --check`, `cargo clippy`,
-     non-pack `cargo test` suites, `python3 tools/check_docs.py`,
-     `python3 tools/size_guard.py`, and pure-logic Python tests. That is plenty
+     non-pack `cargo test` suites, the repository checks
+     (`cargo run --manifest-path rust/Cargo.toml -p psiv-check -- all`), and
+     pure-logic Python tests. That is plenty
      for docs, tooling, setup/UI polish, packaging, and core refactors.
    - **With your own US retail ROM:** Follow
      [Build from source](README.md#build-from-source) to build `runtime-pack/`
@@ -52,11 +53,11 @@ first try.
    - **PR body:** Fill in [`.github/pull_request_template.md`](.github/pull_request_template.md)
      (`## What and why`, `## Evidence`, `## Checks run`, `## Correction-ladder rung`).
    - **Language & file size:** New lasting code starts in Rust; keep code files
-     under 1,000 lines (`python3 tools/size_guard.py`).
+     under 1,000 lines (`psiv-check size`).
    - **No private/ROM content or host paths:** Never commit ROM bytes, packs,
-     saves, captures, or copied tables (`tools/check_rom_tables.py` checks), and
+     saves, captures, or copied tables (`psiv-check rom-tables` checks), and
      never write host-absolute home paths or pinned Godot/Rust version literals
-     in docs (`tools/check_docs.py` checks).
+     in docs (`psiv-check docs` checks).
    - **Honest reporting:** Report only the exact commands you ran and their
      actual results; note clearly if pack-backed or visual checks were skipped
      for lack of a local ROM/oracle.

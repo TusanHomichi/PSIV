@@ -21,8 +21,8 @@ from pathlib import Path
 from unittest import mock
 
 from tests import test_gate as fixture
-from tools.gate import (CERTIFY_COMMAND, FAST_COMMANDS, GATE_COMMANDS, GATE_LANES, lanes_for,
-                        main, run_gate)
+from tools.gate import (CERTIFY_COMMAND, CHECKS_COMMAND, FAST_COMMANDS, GATE_COMMANDS, GATE_LANES,
+                        lanes_for, main, run_gate)
 
 #: Seconds a rendezvous command waits for its partner before it gives up.
 RENDEZVOUS_S = 20
@@ -55,9 +55,15 @@ class TheGatesLanesCase(unittest.TestCase):
 
     def test_every_debug_target_build_is_in_one_lane(self):
         """cargo fmt, test, clippy and certify's psiv-godot build share the debug
-        target, so a second lane of them would only wait on cargo's lock."""
+        target, so a second lane of them would only wait on cargo's lock. The
+        repository checks are the one cargo command with a target directory of
+        its own, under the debug target's, so they hold no lock the others need."""
+        own_target = [command for command in GATE_COMMANDS if " --target-dir " in command]
+        self.assertEqual(own_target, [CHECKS_COMMAND])
+        self.assertIn(" --target-dir ${CARGO_TARGET_DIR:-rust/target}/psiv-check ", CHECKS_COMMAND)
         debug = [command for command in GATE_COMMANDS
-                 if command.startswith("cargo ") or command == CERTIFY_COMMAND]
+                 if command.startswith("cargo ") and command not in own_target
+                 or command == CERTIFY_COMMAND]
         self.assertEqual(len(debug), 4)
         self.assertEqual([lane for lane in GATE_LANES if set(debug) & set(lane)],
                          [tuple(debug)])

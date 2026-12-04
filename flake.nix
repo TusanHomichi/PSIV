@@ -90,7 +90,7 @@
         };
 
       # The checks' Python, with what tools/ and tests/ import.
-      pythonFor = pkgs: pkgs.python3.withPackages (ps: [ ps.pyyaml ps.pillow ps.numpy ]);
+      pythonFor = pkgs: pkgs.python3.withPackages (ps: [ ps.pillow ps.numpy ]);
 
       # The Rust toolchain rust-toolchain.toml pins, plus `extra` components.
       toolchainFor = pkgs: extra:
@@ -179,53 +179,32 @@
         "strip_lights_use_the_local_duration_byte_and_park_it_in_a_menu"
       ];
 
+      # The Rust helpers the checks call: the memory and native verdicts the
+      # Python verifiers ask for, the gate's float guard, and psiv-check, the
+      # repository's own checks. Nix checks receive the built binaries:
+      # sandboxed tests never fetch dependencies or compile them. Their tests
+      # run in rust-test, with the rest of the workspace.
+      helpersFor = pkgs:
+        let craneLib = (burrow.inputs.crane.mkLib pkgs).overrideToolchain (toolchainFor pkgs [ ]); in
+        craneLib.buildPackage {
+          src = lib.cleanSource self;
+          pname = "psiv-helpers";
+          version = "0.1.0";
+          cargoToml = ./rust/Cargo.toml;
+          cargoLock = ./rust/Cargo.lock;
+          postUnpack = "cd $sourceRoot/rust && sourceRoot=.";
+          cargoExtraArgs = "--locked -p psiv-memory-verdict -p psiv-native-verify -p psiv-float-guard -p psiv-check";
+          doCheck = false;
+          strictDeps = true;
+        };
+
       # burrow.lib.project's Rust checks build a workspace from its own
       # directory, and psiv-sound's build script reads ../../oracle, outside
       # rust/. These are the same three checks (fmt, clippy on all targets
       # with warnings as errors, the workspace tests) over the whole tree.
       # The tests run in the test profile, as `cargo test` builds them
       # (rust/Cargo.toml states its overflow checks and debug assertions).
-      # The Python verifier calls the Rust policy owner. Nix checks receive a
-      # built binary: sandboxed tests never fetch dependencies or compile it.
-      memoryVerdictFor = pkgs:
-        let craneLib = (burrow.inputs.crane.mkLib pkgs).overrideToolchain (toolchainFor pkgs [ ]); in
-        craneLib.buildPackage {
-          src = lib.cleanSource self;
-          pname = "psiv-memory-verdict";
-          version = "0.1.0";
-          cargoToml = ./rust/Cargo.toml;
-          cargoLock = ./rust/Cargo.lock;
-          postUnpack = "cd $sourceRoot/rust && sourceRoot=.";
-          cargoExtraArgs = "--locked -p psiv-memory-verdict";
-          strictDeps = true;
-        };
-
-      nativeVerifyFor = pkgs:
-        let craneLib = (burrow.inputs.crane.mkLib pkgs).overrideToolchain (toolchainFor pkgs [ ]); in
-        craneLib.buildPackage {
-          src = lib.cleanSource self;
-          pname = "psiv-native-verify";
-          version = "0.1.0";
-          cargoToml = ./rust/Cargo.toml;
-          cargoLock = ./rust/Cargo.lock;
-          postUnpack = "cd $sourceRoot/rust && sourceRoot=.";
-          cargoExtraArgs = "--locked -p psiv-native-verify";
-          strictDeps = true;
-        };
-
-      floatGuardFor = pkgs:
-        let craneLib = (burrow.inputs.crane.mkLib pkgs).overrideToolchain (toolchainFor pkgs [ ]); in
-        craneLib.buildPackage {
-          src = lib.cleanSource self;
-          pname = "psiv-float-guard";
-          version = "0.1.0";
-          cargoToml = ./rust/Cargo.toml;
-          cargoLock = ./rust/Cargo.lock;
-          postUnpack = "cd $sourceRoot/rust && sourceRoot=.";
-          cargoExtraArgs = "--locked -p psiv-float-guard";
-          strictDeps = true;
-        };
-
+      # psiv-check's tests make throwaway Git repositories, so git is there.
       rustChecks = pkgs:
         let
           craneLib = (burrow.inputs.crane.mkLib pkgs).overrideToolchain (toolchainFor pkgs [ ]);
@@ -255,6 +234,7 @@
           });
           rust-test = craneLib.cargoTest (common // {
             inherit cargoArtifacts;
+            nativeBuildInputs = [ pkgs.git ];
             passthru.testFiles = [ "rust/**" ];
             cargoTestExtraArgs = "--no-fail-fast -- --exact "
               + lib.concatMapStringsSep " " (name: "--skip ${name}") packTests;
@@ -262,10 +242,11 @@
         };
 
       # The documentation and size checks need no local inputs; the first
-      # skips the ps4.asm citations without the disassembly
+      # skips the ps4.asm citations without the disassembly and the
+      # cartridge-table comparison without a pack
       # (docs/DEVELOPMENT.md#run-checks). Both list the change's files with
-      # git (tools/repo_files.py), so they run in a fresh repository holding
-      # the tree.
+      # git (rust/psiv-check/src/repo_files.rs), so they run in a fresh
+      # repository holding the tree.
       docsCheck = pkgs:
         let
           platformTests = [
@@ -281,11 +262,11 @@
           ];
         in {
 
-        docs = pkgs.runCommand "psiv-docs" { passthru.testFiles = [ ]; nativeBuildInputs = [ (pythonFor pkgs) pkgs.git ]; } ''
+        docs = pkgs.runCommand "psiv-docs" { passthru.testFiles = [ ]; nativeBuildInputs = [ pkgs.git ]; } ''
           cp -r --no-preserve=mode ${self} tree
           cd tree
           git init -q
-          python3 tools/check_docs.py
+          ${helpersFor pkgs}/bin/psiv-check docs
           touch $out
         '';
         # The gate's own tests (every tests/test_gate*.py), which need no
@@ -301,7 +282,7 @@
             "tests/test_heavy_lock_runner_wait.py"
           ];
           nativeBuildInputs = [ (pythonFor pkgs) pkgs.git ];
-          PSIV_FLOAT_GUARD_BINARY = "${floatGuardFor pkgs}/bin/psiv-float-guard";
+          PSIV_FLOAT_GUARD_BINARY = "${helpersFor pkgs}/bin/psiv-float-guard";
         } ''
           cp -r --no-preserve=mode ${self} tree
           cd tree
@@ -314,8 +295,8 @@
         platform-tests = pkgs.runCommand "psiv-platform-tests" {
           passthru.testFiles = map (name: "${lib.replaceStrings [ "." ] [ "/" ] name}.py") platformTests;
           nativeBuildInputs = [ (pythonFor pkgs) pkgs.git ];
-          PSIV_MEMORY_VERDICT_BINARY = "${memoryVerdictFor pkgs}/bin/psiv-memory-verdict";
-          PSIV_NATIVE_VERIFY_BINARY = "${nativeVerifyFor pkgs}/bin/psiv-native-verify";
+          PSIV_MEMORY_VERDICT_BINARY = "${helpersFor pkgs}/bin/psiv-memory-verdict";
+          PSIV_NATIVE_VERIFY_BINARY = "${helpersFor pkgs}/bin/psiv-native-verify";
         } ''
           cp -r --no-preserve=mode ${self} tree
           cd tree
@@ -351,12 +332,12 @@
           python3 -m unittest $(printf '%s\n' tests/test_certify*.py | sed 's/\.py$//; s#/#.#g')
           touch $out
         '';
-        # The 1,000-line rule (tools/size_guard.py).
-        size = pkgs.runCommand "psiv-size" { passthru.testFiles = [ ]; nativeBuildInputs = [ (pythonFor pkgs) pkgs.git ]; } ''
+        # The 1,000-line rule (rust/psiv-check/src/size.rs).
+        size = pkgs.runCommand "psiv-size" { passthru.testFiles = [ ]; nativeBuildInputs = [ pkgs.git ]; } ''
           cp -r --no-preserve=mode ${self} tree
           cd tree
           git init -q
-          python3 tools/size_guard.py
+          ${helpersFor pkgs}/bin/psiv-check size
           touch $out
         '';
       };

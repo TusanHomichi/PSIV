@@ -430,7 +430,7 @@ damage-number words from them (index 14 the window fill, 15 the white ink, 2
 the grey rule). Without the file the battle chrome does not build and the error
 names it. `test_damage_digit_art_matches_oracle_vram` compares every tile to the
 same oracle state. No tile is written as pixels in the tree:
-`tools/check_rom_tables.py` fails one (#149).
+`psiv-check rom-tables` (`rust/psiv-check/src/rom_tables.rs`) fails one (#149).
 
 A mounted battle loads one more stream: `loc_740E` (`ps4.asm:11017`)
 decompresses 9 tiles at ROM `$27D152` to VRAM tile `$196`, the vehicle
