@@ -127,17 +127,6 @@ fn scene_dialogue_autoclose() -> bool {
     debug_config::is_one(DebugVar::AutocloseScene) && !retail_pace_enabled()
 }
 
-/// `EventBattleMusicData` (`ps4.asm:120820`): music id per event-battle
-/// index, byte-for-byte. Index `$1A` (Abyss) also clears `Battle_Type`.
-const EVENT_BATTLE_MUSIC: [u8; 27] = [
-    0x95, 0x95, 0x8f, 0x95, 0xaa, 0x95, 0xaa, 0x8f, 0x95, 0xa0, 0x95, 0x8f, 0x95, 0x8f, 0x95, 0x8f,
-    0xaa, 0xa0, 0xa0, 0x95, 0x8f, 0x95, 0x95, 0x95, 0xa4, 0x95, 0xa2,
-];
-
-fn event_battle_music(index: u16) -> Option<u8> {
-    EVENT_BATTLE_MUSIC.get(usize::from(index)).copied()
-}
-
 /// Opens the slot named by `PSIV_LOAD_SLOT` for the field boot path.
 ///
 /// The load is the session's own CONTINUE over the same [`SaveStore`]

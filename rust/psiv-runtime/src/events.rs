@@ -347,10 +347,13 @@ pub enum RuntimeEvent {
     SceneChoiceRequested,
     /// A scene requested event battle `index`: its entry runs from the next
     /// frame, and [`RuntimeEvent::SceneBattleStarted`] ends it. The shell plays
-    /// the battle's theme here, as `RunEventBattle` requests it first.
+    /// `music` here, as `RunEventBattle` requests it first.
     EventBattleEntered {
         /// The event battle index.
         index: u16,
+        /// The battle's theme ([`crate::event_battle_music`]); `None` past
+        /// the retail table.
+        music: Option<u8>,
     },
     /// A scene requested an event battle and the runtime started it. The
     /// initial setup events are delivered with the same timeline as random
@@ -400,6 +403,9 @@ pub enum RuntimeEvent {
     EncounterRolled {
         /// The formation id the encounter tables picked.
         formation: u16,
+        /// The theme `FieldRoutine_Battle` requests on this frame
+        /// ([`crate::encounter_music`]).
+        music: u8,
     },
     /// The encounter entry has finished: the session starts and rolls this
     /// battle on this frame, then hands subsequent frames to the battle loop.

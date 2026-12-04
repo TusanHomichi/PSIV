@@ -265,7 +265,7 @@ fn air_castle_removes_the_torch_and_runs_all_five_records_on_the_close_frame() {
             assert!(
                 events
                     .iter()
-                    .any(|e| matches!(e, RuntimeEvent::EventBattleEntered { index: 0xF }))
+                    .any(|e| matches!(e, RuntimeEvent::EventBattleEntered { index: 0xF, .. }))
             );
             assert!(!runtime.game.inventory().get_item(0x8E));
             let last = last.expect("last open page");

@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use crate::input::debug_trace;
 use crate::transitions::TransitionKind;
 use crate::view::{NpcNode, sequence_name};
-use crate::{Field, RETAIL_DISMISS_HOLD_FRAMES, event_battle_music, retail_pace_enabled};
+use crate::{Field, RETAIL_DISMISS_HOLD_FRAMES, retail_pace_enabled};
 use godot::prelude::*;
 use psiv_core::WarpTrigger;
 use psiv_runtime::{
@@ -25,13 +25,9 @@ impl Field {
             match event {
                 RuntimeEvent::FieldPoisonFlash => self.flash_field_poison(),
                 RuntimeEvent::StepCompleted { .. } => stepped = true,
-                RuntimeEvent::EncounterRolled { formation } => {
+                RuntimeEvent::EncounterRolled { formation, music } => {
                     // Entry has begun: its runtime screens precede the battle
-                    // view. Music starts on the encounter hand-off.
-                    let music = self
-                        .runtime()
-                        .filter(|runtime| runtime.vehicle_active())
-                        .map_or(0x8f, |_| 0x96);
+                    // view. The runtime names the theme the hand-off requests.
                     self.play_sound(music);
                     godot_print!("encounter rolled: formation {formation:#05x}");
                 }
@@ -122,10 +118,11 @@ impl Field {
                 RuntimeEvent::SceneMissing { event } => {
                     godot_error!("trigger fired event {event:#x} with no transcribed scene");
                 }
-                RuntimeEvent::EventBattleEntered { index } => {
+                RuntimeEvent::EventBattleEntered { index, music } => {
                     // `RunEventBattle` requests the battle's theme before its
-                    // field arm; the entry's screens come from the runtime.
-                    if let Some(id) = event_battle_music(index) {
+                    // field arm; the theme and the entry's screens come from
+                    // the runtime.
+                    if let Some(id) = music {
                         self.play_sound(id);
                     }
                     godot_print!("scene battle {index} entered");
@@ -232,6 +229,10 @@ impl Field {
     }
 
     fn dispatch_dialogue_action(&mut self, action: DialogueAction) {
+        // The runtime names the `Sound_Index` write of the sound actions.
+        if let Some(id) = action.sound() {
+            self.play_sound(id);
+        }
         match action {
             DialogueAction::LoadPanel(id) => {
                 if let Some(layer) = self.cutscene_layer.as_mut() {
@@ -255,13 +256,9 @@ impl Field {
                 godot_print!("dialogue action: DestroyAllPanels");
             }
             DialogueAction::LoadSound(id) => {
-                if id != 0 {
-                    self.play_sound(id);
-                }
                 godot_print!("dialogue action: LoadSound({id:#04x})");
             }
             DialogueAction::LoadSound2(id) => {
-                self.play_sound(id);
                 godot_print!("dialogue action: LoadSound2({id:#04x})");
             }
             DialogueAction::UpdatePalette => {
@@ -270,7 +267,6 @@ impl Field {
                 }
             }
             DialogueAction::ZioEyesRed => {
-                self.play_sound(0xCB);
                 if let Some(layer) = self.cutscene_layer.as_mut() {
                     layer.bind_mut().red_flash(6);
                 }
@@ -289,7 +285,6 @@ impl Field {
                 godot_print!("dialogue action: ResumeMusic");
             }
             DialogueAction::SabotageAlarmRedPalette => {
-                self.play_sound(0xDB);
                 if let Some(layer) = self.cutscene_layer.as_mut() {
                     layer.bind_mut().red_flash(18);
                 }

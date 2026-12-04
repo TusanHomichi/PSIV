@@ -33,13 +33,13 @@ panel handlers call `DMAPlanes_VInt` at `$041678`. The handler provenance is:
 | `LoadPanel` | `:143139` | Reads a big-endian word, calls `Panel_Create`, then `DMAPlanes_VInt`. | `DialogueWindow` action gate → `CutsceneLayer::panel_create` → `dma_planes`. The panel stack is the same presentation stack used by scene `Panel_Create`; the dialogue operand is widened to the retail word id. |
 | `DestroyLastPanel` | `:143151` | Stack-pops the last panel, DMA if the stack was non-empty. | `CutsceneLayer::panel_destroy_last` → `dma_planes`. |
 | `DestroyAllPanels` | `:143161` | Pops every panel, then DMA. | `CutsceneLayer::panel_destroy_all` → `dma_planes`. |
-| `LoadSound` | `:143175` | Writes `Sound_Index` only when the byte is nonzero, then prepares VInt. | Existing `AudioOutput::play` path when nonzero. |
-| `LoadSound2` | `:143185` | Always writes `Sound_Index`, then prepares VInt. | Existing `AudioOutput::play` path. |
+| `LoadSound` | `:143175` | Writes `Sound_Index` only when the byte is nonzero, then prepares VInt. | `DialogueAction::sound` names the id (none for zero); the shell plays it. |
+| `LoadSound2` | `:143185` | Always writes `Sound_Index`, then prepares VInt. | `DialogueAction::sound` names the id; the shell plays it. |
 | `UpdatePalette` | `:143195` | Reloads the live map palette and prepares VInt. | Cutscene layer redraw; panel textures carry the decoded retail palette. |
-| `ZioEyesRed` | `:143203` | Writes Brose (`$CB`) and performs the synchronous red palette sequence. | Audio path plus the cutscene layer's red-palette overlay. |
+| `ZioEyesRed` | `:143203` | Writes Brose (`$CB`) and performs the synchronous red palette sequence. | `DialogueAction::sound` names `$CB`; the cutscene layer's red-palette overlay. |
 | `PauseMusic` | `:143238` | Writes the retail pause command to `$FF5007`, then prepares VInt. | `AudioOutput::pause_music`; PCM filling is held until resume. |
 | `ResumeMusic` | `:143245` | Writes the retail resume command to `$FF5007`, then prepares VInt. | `AudioOutput::resume_music`. |
-| `SabotageAlarmRedPalette` | `:143252` | Plays Alarm (`$DB`) through three red/fade cycles. | Alarm through `AudioOutput`, red overlay through `CutsceneLayer`. |
+| `SabotageAlarmRedPalette` | `:143252` | Plays Alarm (`$DB`) through three red/fade cycles. | `DialogueAction::sound` names `$DB`, red overlay through `CutsceneLayer`. |
 | `SetEventFlag` | `:143275` | Calls `EventFlags_Set` immediately with the operand byte. | `Runtime::set_event_flag` writes `GameState`; the live `TextFlow` flag bank is updated before it resumes. |
 | `ElsydeonBroken` | `:143348` | Saves all 64 palette words, then 20 frames of `Pal_IncreaseTone` and 20 of `loc_58666` back, inside `RunText`. | The runtime's CRAM model (`Cram::tone_and_back`); the text holds for the 40 frames. |
 

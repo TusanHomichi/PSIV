@@ -30,7 +30,7 @@ pub use data_scene::{
 mod dialogue;
 mod effects;
 mod encounters;
-pub use battle_entry::EventBattleBand;
+pub use battle_entry::{EventBattleBand, encounter_music, event_battle_music};
 mod events;
 #[cfg(test)]
 mod field_entry_tests;

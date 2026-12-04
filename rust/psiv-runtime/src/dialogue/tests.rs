@@ -648,3 +648,28 @@ fn a_branch_after_a_portrait_waits_for_its_frames() {
     assert!(flow.finish_portrait(&game).is_some());
     assert_eq!(flow.take_jump(), Some(1));
 }
+
+/// The four sound actions write `Sound_Index` and the shell plays only what
+/// the runtime names: `TextAction_LoadSound` skips a zero byte, `LoadSound2`
+/// does not, Zio's eyes are `SFXID_Brose` and the alarm `SFXID_Alarm`.
+#[test]
+fn only_the_sound_actions_request_a_sound() {
+    use super::DialogueAction as A;
+    assert_eq!(A::LoadSound(0).sound(), None);
+    assert_eq!(A::LoadSound(0xB2).sound(), Some(0xB2));
+    assert_eq!(A::LoadSound2(0).sound(), Some(0));
+    assert_eq!(A::ZioEyesRed.sound(), Some(0xCB));
+    assert_eq!(A::SabotageAlarmRedPalette.sound(), Some(0xDB));
+    for silent in [
+        A::LoadPanel(0x30),
+        A::DestroyLastPanel,
+        A::DestroyAllPanels,
+        A::UpdatePalette,
+        A::PauseMusic,
+        A::ResumeMusic,
+        A::SetEventFlag(3),
+        A::ElsydeonBroken,
+    ] {
+        assert_eq!(silent.sound(), None, "{silent:?}");
+    }
+}

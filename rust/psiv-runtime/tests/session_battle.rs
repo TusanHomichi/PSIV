@@ -162,7 +162,7 @@ fn walk_until_encounter(session: &mut Session) -> u16 {
         };
         let frame = tick(session, pad);
         for event in &frame.events {
-            if let RuntimeEvent::EncounterRolled { formation } = event {
+            if let RuntimeEvent::EncounterRolled { formation, .. } = event {
                 let formation = *formation;
                 assert!(
                     frame.battle.is_none(),
@@ -300,7 +300,10 @@ fn the_encounter_entry_fixture_uses_the_tapes_stage_without_a_lead_in_scene() {
     }
     assert!(matches!(
         session.debug_encounter_entry(0x8A),
-        RuntimeEvent::EncounterRolled { formation: 0x8A }
+        RuntimeEvent::EncounterRolled {
+            formation: 0x8A,
+            music: 0x8F
+        }
     ));
     assert!(session.runtime().battle_entering());
 }

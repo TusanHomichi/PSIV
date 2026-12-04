@@ -37,7 +37,7 @@ fn tick_line(runtime: &mut Runtime, calls: &mut u64) -> (String, bool) {
             }
             RuntimeEvent::SceneDialogueResume => runtime.dialogue_closed(),
             // The scene's request frame; the battle starts after its entry.
-            RuntimeEvent::EventBattleEntered { index } => {
+            RuntimeEvent::EventBattleEntered { index, .. } => {
                 parts.push(format!("battle {index:02X}"));
                 battle = true;
             }

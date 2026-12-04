@@ -303,6 +303,18 @@ impl Field {
 }
 
 impl Field {
+    /// Every debug battle stands for a random encounter (tape 07's battles
+    /// enter through `FieldRoutine_Battle`), so its theme is the runtime's
+    /// encounter theme for the current vehicle state.
+    fn play_debug_battle_theme(&mut self) {
+        let vehicle = self
+            .runtime()
+            .is_some_and(|runtime| runtime.vehicle_active());
+        let music = psiv_runtime::encounter_music(vehicle);
+        godot_print!("debug: battle theme dispatch: {music:#04x}");
+        self.play_sound(music);
+    }
+
     /// Debug-only automation for the fix loop (no effect without the debug
     /// selectors): `PSIV_DEBUG_BATTLE=<formation hex>` or
     /// `--psiv-debug-battle=<formation hex>` starts that battle a few frames
@@ -339,21 +351,12 @@ impl Field {
             match u16::from_str_radix(trimmed, 16) {
                 Ok(id) => {
                     godot_print!("debug: starting battle {id:#05x}");
+                    self.play_debug_battle_theme();
                     if id == 0x88 && vehicle_battle.is_none() {
-                        godot_print!("debug: battle theme dispatch: 0x95");
-                        self.play_sound(0x95);
                         self.start_oracle_debug_battle();
                     } else if id == 0x89 && vehicle_battle.is_none() {
-                        godot_print!("debug: battle theme dispatch: 0x95");
-                        self.play_sound(0x95);
                         self.start_newly_exact_debug_battle();
                     } else {
-                        let music = self
-                            .runtime()
-                            .filter(|runtime| runtime.vehicle_active())
-                            .map_or(0x8f, |_| 0x96);
-                        godot_print!("debug: battle theme dispatch: {music:#04x}");
-                        self.play_sound(music);
                         self.start_random_battle(id);
                     }
                 }
@@ -366,8 +369,7 @@ impl Field {
             && let Some(spec) = debug_config::value(DebugVar::BattleWindow)
         {
             godot_print!("debug: starting battle with window {spec}");
-            godot_print!("debug: battle theme dispatch: 0x95");
-            self.play_sound(0x95);
+            self.play_debug_battle_theme();
             self.start_window_debug_battle(spec);
         }
         if self.anim_tick == 30 && crate::boot::debug_camp_fixture() {
