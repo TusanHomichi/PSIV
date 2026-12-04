@@ -218,13 +218,152 @@ class Loader(TempDirectory):
         for name in ("a.py", "b.py", "sub/c.py", "core.py"):
             with self.subTest(changed=name):
                 text = (package / name).read_text()
-                (package / name).write_text(text + "# changed\n")
+                (package / name).write_text(text + "_changed = 1\n")
                 after = stamp.source_stamp("tables", package)
                 self.assertNotEqual(after["stamp"], before["stamp"])
                 self.assertEqual(stamp.describe_difference(before, after),
                                  [f"psiv_tools/{name}"])
                 (package / name).write_text(text)
         self.assertEqual(stamp.source_stamp("tables", package), before)
+
+    def test_comment_and_docstring_edits_keep_the_stamp_but_a_code_edit_changes_it(self):
+        # The stamp hashes the AST with docstrings removed: a comment or docstring
+        # edit to a producer must not make every checkout's generated/ stale.
+        package = self.root / "psiv_tools"
+        package.mkdir()
+        (package / "__init__.py").write_text("")
+        (package / "core.py").write_text("from .a import X\n")
+        original = '"""Module doc."""\n\nX = 1  # the constant\n\ndef f():\n    """Doc."""\n    return X\n\ndef noop():\n    """Doc only."""\n'
+        (package / "a.py").write_text(original)
+        before = stamp.source_stamp("tables", package)
+        (package / "__init__.py").write_text('"""Package doc."""\n')
+        (package / "a.py").write_text(
+            '"""Reworded module doc."""\n\n# A new comment.\nX = 1  # the constant, reworded\n\n'
+            'def f():\n    """A reworded docstring."""\n    return X\n\ndef noop():\n    pass\n')
+        self.assertEqual(stamp.source_stamp("tables", package)["stamp"], before["stamp"],
+                         "comments and docstrings are not part of the stamp")
+        (package / "__init__.py").write_text("")
+        (package / "a.py").write_text(original.replace("X = 1", "X = 2"))
+        after = stamp.source_stamp("tables", package)
+        self.assertNotEqual(after["stamp"], before["stamp"], "a one-token code change is stamped")
+        self.assertEqual(stamp.describe_difference(before, after), [f"{package.name}/a.py"])
+
+    def test_normalized_hash_is_stable_across_python_ast_schema_versions(self):
+        real_parse = ast.parse
+
+        def rebuild_node(node, class_name, fields, **extra):
+            base = type(node)
+            cls = type(class_name, (base,), {"_fields": fields})
+            clone = base.__new__(cls)
+            clone.__dict__.update(node.__dict__)
+            for key, value in extra.items():
+                if value is _DELETE:
+                    clone.__dict__.pop(key, None)
+                else:
+                    clone.__dict__[key] = value
+            return clone
+
+        _DELETE = object()
+
+        # 1. Pre-3.12 FunctionDef without `type_params` plus hypothetical future
+        # optional empty fields and reordered `_fields`.
+        fn_src = "def f(x: int = 1) -> int:\n    return x\n"
+        expected_fn = stamp.normalized_hash(fn_src)
+        py311_fn_fields = (
+            tuple(reversed(tuple(f for f in ast.FunctionDef._fields if f != "type_params")))
+            + ("future_opt", "future_list")
+        )
+        tree_fn = real_parse(fn_src)
+        tree_fn.body[0] = rebuild_node(
+            tree_fn.body[0], "FunctionDef", py311_fn_fields,
+            type_params=_DELETE, future_opt=None, future_list=[],
+        )
+        with mock.patch.object(ast, "parse", return_value=tree_fn):
+            self.assertEqual(stamp.normalized_hash(fn_src), expected_fn)
+
+        # 2. PEP 810 `Import` / `ImportFrom` `is_lazy=0` default vs explicit `is_lazy=1`.
+        imp_src = "import sys\nfrom os import path\n"
+        expected_imp = stamp.normalized_hash(imp_src)
+        lazy_trees = []
+        for is_lazy in (0, 1):
+            t = real_parse(imp_src)
+            t.body = [
+                rebuild_node(
+                    stmt, type(stmt).__name__,
+                    tuple(f for f in type(stmt)._fields if f != "is_lazy") + ("is_lazy",),
+                    is_lazy=is_lazy,
+                )
+                for stmt in t.body
+            ]
+            lazy_trees.append(t)
+        with mock.patch.object(ast, "parse", return_value=lazy_trees[0]):
+            self.assertEqual(stamp.normalized_hash(imp_src), expected_imp)
+        with mock.patch.object(ast, "parse", return_value=lazy_trees[1]):
+            self.assertNotEqual(stamp.normalized_hash(imp_src), expected_imp)
+
+        # 3. Early Python 3.12 PEP 701 split/empty `JoinedStr` literal pieces.
+        fstr_src = 'msg = f"ab{x}"\n'
+        expected_fstr = stamp.normalized_hash(fstr_src)
+        fstr_tree = real_parse(fstr_src)
+        formatted = fstr_tree.body[0].value.values[-1]
+        fstr_tree.body[0].value.values = [
+            ast.Constant(value="a"),
+            ast.Constant(value="b"),
+            formatted,
+            ast.Constant(value=""),
+        ]
+        with mock.patch.object(ast, "parse", return_value=fstr_tree):
+            self.assertEqual(stamp.normalized_hash(fstr_src), expected_fstr)
+
+        # 4. Pinned digest across representative syntax (verified on Python 3.13 & 3.14).
+        representative = (
+            '"""Module doc."""\n'
+            "import sys\n"
+            "from pathlib import Path\n\n"
+            "# inline comment\n"
+            "class Demo:\n"
+            '    """Class doc."""\n\n'
+            "    def method(self, x: int = 1, *args, y: str = 'k', **kw) -> list[object]:\n"
+            '        """Method doc."""\n'
+            '        vals = [None, True, False, 0, 1, 1.0, b"x", ..., 1j, f"{x}:ok"]\n'
+            "        try:\n"
+            "            match x:\n"
+            "                case None:\n"
+            "                    return\n"
+            "                case _:\n"
+            "                    return None\n"
+            "        except ValueError as err:\n"
+            "            raise RuntimeError from err\n"
+            "        finally:\n"
+            "            _ = vals\n"
+        )
+        self.assertEqual(
+            stamp.normalized_hash(representative),
+            "7fefad180decb5b5bba08927f321f4bb887611a16683351f94710d82ba2cb483",
+        )
+
+    def test_normalized_hash_distinguishes_literal_types_and_none_returns(self):
+        literal_variants = [
+            "x = 1\n",
+            "x = 1.0\n",
+            "x = True\n",
+            "x = '1'\n",
+            "x = b'1'\n",
+            "x = 1j\n",
+            "x = None\n",
+            "x = ...\n",
+        ]
+        hashes = [stamp.normalized_hash(src) for src in literal_variants]
+        self.assertEqual(len(set(hashes)), len(literal_variants))
+        self.assertNotEqual(
+            stamp.normalized_hash("def f():\n    return\n"),
+            stamp.normalized_hash("def f():\n    return None\n"),
+        )
+        self.assertNotEqual(
+            stamp.normalized_hash("match x:\n    case None:\n        pass\n"),
+            stamp.normalized_hash("match x:\n    case False:\n        pass\n"),
+        )
+        self.assertTrue(stamp.normalized_hash('x = "\\ud800"\n'))
 
     def test_the_real_extractor_graph_reaches_what_the_tables_come_from(self):
         reached = set(stamp.source_stamp("tables")["modules"])
