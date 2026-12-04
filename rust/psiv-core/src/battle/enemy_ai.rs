@@ -550,7 +550,8 @@ fn arm(
 
         // `EnemyAI_HalfHPOrLower_AllEnemies`, `ps4.asm:21320-21338`: any
         // occupied enemy slot at or below half of **its own** maximum, the
-        // actor included, tested slot 1 upwards.
+        // actor included, tested slot 1 upwards. `_tst.w 0(a3)` / `beq.s`
+        // (`21324-21325`) skips an emptied slot, so a corpse never fires it.
         EnemyAiCondition::HalfHpOrLowerAllEnemies => {
             let any = (6..=9u8)
                 .any(|id| FighterId::new(id).is_some_and(|id| at_or_below_fraction(roster, id, 1)));
@@ -636,10 +637,11 @@ fn pair_ready(roster: &Roster, actor: FighterId, own: u16, partner: u16) -> Arm 
 /// `cmp.w curr_hp(a3), d1 / bcs`: an unsigned borrow, so the branch is taken
 /// when the reduced maximum is **below** the current HP. The condition
 /// therefore holds when `curr_hp <= max_hp >> shift` — at exactly half, too.
+///
+/// Only an occupied slot ([`occupant`]) is read: every caller's loop opens with
+/// the cartridge's `_tst.w 0(a3)`.
 fn at_or_below_fraction(roster: &Roster, id: FighterId, shift: u8) -> bool {
-    roster
-        .get(id)
-        .is_some_and(|f| f.stats.curr_hp <= f.stats.max_hp >> shift)
+    occupant(roster, id.get()).is_some_and(|f| f.stats.curr_hp <= f.stats.max_hp >> shift)
 }
 
 /// The cartridge's `_tst.w 0(a2)`: the fighter object occupying the slot `id`

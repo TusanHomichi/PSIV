@@ -656,6 +656,25 @@ fn the_all_enemies_arm_holds_off_above_half() {
     ));
 }
 
+#[test]
+fn the_all_enemies_arm_skips_dead_and_dormant_slots() {
+    // `EnemyAI_HalfHPOrLower_AllEnemies` opens each pass with `_tst.w 0(a3)` /
+    // `beq.s loc_EFA6` (`ps4.asm:21324-21325`): an emptied object is skipped,
+    // so a corpse's zero HP never reads as "at or below half".
+    let record = one_arm(0x0F, 69);
+    let mut r = roster(&[
+        (1, 0, [0x0F; 4], [69; 4]),
+        (2, 0, [0x0F; 4], [69; 4]),
+        (3, 0, [0x0F; 4], [69; 4]),
+    ]);
+    hp(&mut r, 6, 80, 80);
+    hp(&mut r, 7, 0, 80);
+    r.get_mut(id(7)).expect("seated").stats.status = status::DEAD;
+    hp(&mut r, 8, 10, 80);
+    r.get_mut(id(8)).expect("seated").active = false;
+    assert_eq!(scan(&mut r, 6, &record, &[]).0, AiOutcome::Rolled);
+}
+
 // --- arm $12: ThreeXeAThouls ---------------------------------------------
 
 #[test]
