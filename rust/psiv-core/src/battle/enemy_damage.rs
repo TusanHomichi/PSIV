@@ -533,7 +533,9 @@ pub(super) fn resolve_damage_skill(
     };
     for id in removed {
         if let Some(fighter) = roster.get_mut(id) {
-            let occupied = fighter.active;
+            // A neighbour that already died left its object at its death;
+            // only a standing one is removed here.
+            let occupied = fighter.is_alive();
             fighter.active = false;
             if class == DamageClass::SingleRemoveActor {
                 fighter.reaction_flags = 0;
