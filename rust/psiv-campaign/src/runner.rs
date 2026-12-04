@@ -169,17 +169,19 @@ pub fn run(config: &RunConfig) -> Result<RunResult, SetupError> {
         }
     }
     let digest = Digest::of(driver.runtime(), driver.frames());
+    let battles = driver.battles().to_vec();
+    let game_cleared = driver.runtime().game_cleared();
     Ok(RunResult {
         completed: report.is_none(),
         tape: Tape {
             start: tape_start,
-            pads: driver.pads().to_vec(),
+            pads: driver.into_pads(),
         },
         digest,
         report,
         chapters,
-        battles: driver.battles().to_vec(),
-        game_cleared: driver.runtime().game_cleared(),
+        battles,
+        game_cleared,
     })
 }
 

@@ -7,7 +7,6 @@
 
 use std::collections::HashSet;
 use std::error::Error;
-use std::fmt::Write as _;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -15,12 +14,12 @@ use std::path::{Path, PathBuf};
 use psiv_campaign::split::chapters_of;
 use psiv_campaign::start::{StartPoint, open_session};
 use psiv_campaign::tape::{Tape, TapeStart};
+use psiv_campaign::verify_continue::sha256_hex;
 use psiv_core::palette::{RED_FADE_STAGES, dbf_frames};
 use psiv_core::{FlagBank, PresentationOp, SceneOp};
 use psiv_runtime::{Pad, RuntimeEvent, SaveStore};
 use serde::Serialize;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -170,11 +169,7 @@ fn run() -> Result<()> {
     if requests.len() != 69 || requests.iter().any(|request| request.frame > total) {
         return Err("capture requests extend beyond the complete tape".into());
     }
-    let mut digest = String::with_capacity(64);
-    for byte in Sha256::digest(&bytes) {
-        write!(digest, "{byte:02x}")?;
-    }
-    let manifest = serde_json::json!({"tape_sha256": digest, "requests": requests});
+    let manifest = serde_json::json!({"tape_sha256": sha256_hex(&bytes), "requests": requests});
     let mut output = OpenOptions::new().write(true).create_new(true).open(out)?;
     serde_json::to_writer_pretty(&mut output, &manifest)?;
     writeln!(output)?;

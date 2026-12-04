@@ -172,7 +172,7 @@ pub fn is_known(name: &str) -> bool {
 /// Prints one actor's choice and the party's state when `PSIV_CAMPAIGN_TRACE`
 /// is set.
 pub(crate) fn trace_choice(menu: &CommandMenuView, actor: u8, intent: &Intent) {
-    if std::env::var_os("PSIV_CAMPAIGN_TRACE").is_none() {
+    if !crate::tracing() {
         return;
     }
     let party: Vec<String> = menu
@@ -305,9 +305,10 @@ impl Policy for PartyPolicy {
         {
             return run;
         }
-        let choice = crate::policy_escape::weigh(battle, data);
-        let run = !choice.fight();
-        if std::env::var_os("PSIV_CAMPAIGN_TRACE").is_some() {
+        let run = if crate::tracing() {
+            // The trace reports both full counts; the answer is the same.
+            let choice = crate::policy_escape::weigh(battle, data);
+            let run = !choice.fight();
             eprintln!(
                 "  battle mounted round {}: RUN loses {}/{}, ATTAC loses {}/{}: {}",
                 round + 1,
@@ -317,7 +318,10 @@ impl Policy for PartyPolicy {
                 choice.fight.copies,
                 if run { "RUN" } else { "ATTAC" }
             );
-        }
+            run
+        } else {
+            !crate::policy_escape::should_fight(battle, data)
+        };
         self.mounted = Some((round, run));
         run
     }

@@ -15,11 +15,7 @@ use psiv_campaign::runner::{RunConfig, run};
 use common::{MAIN_ROUTE, pack, pack_dir};
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("probe")
-        .join(name);
-    let _ = std::fs::remove_dir_all(&dir);
-    dir
+    common::scratch(PathBuf::from("probe").join(name))
 }
 
 /// Two trials of the Holt chapter from the academy save: both complete, the

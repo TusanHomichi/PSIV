@@ -12,7 +12,7 @@ use psiv_runtime::Pad;
 
 use crate::digest::Digest;
 use crate::driver::Driver;
-use crate::start::{SetupError, StartPoint, open_session};
+use crate::start::{Pack, SetupError, StartPoint, read_save};
 use crate::tape::{Tape, TapeStart, fnv1a64};
 
 /// What a replay ended on.
@@ -61,8 +61,8 @@ pub fn replay_observing(
     from_save: Option<&Path>,
     mut observe: impl FnMut(usize, &psiv_runtime::Session),
 ) -> Result<ReplayResult, SetupError> {
-    let start = match (&tape.start, from_save) {
-        (TapeStart::NewGame, None) => StartPoint::NewGame,
+    let save = match (&tape.start, from_save) {
+        (TapeStart::NewGame, None) => None,
         (TapeStart::NewGame, Some(_)) => {
             return Err(SetupError(
                 "the tape starts at power-on; --from-save does not apply".into(),
@@ -74,20 +74,23 @@ pub fn replay_observing(
             ));
         }
         (TapeStart::Save { hash }, Some(path)) => {
-            let bytes = std::fs::read(path)
-                .map_err(|e| SetupError(format!("cannot read save {}: {e}", path.display())))?;
-            if fnv1a64(&bytes) != *hash {
+            let bytes = read_save(path)?;
+            let found = fnv1a64(&bytes);
+            if found != *hash {
                 return Err(SetupError(format!(
-                    "{} is not the save the tape starts from (hash {:016x}, tape wants {hash:016x})",
+                    "{} is not the save the tape starts from (hash {found:016x}, tape wants {hash:016x})",
                     path.display(),
-                    fnv1a64(&bytes)
                 )));
             }
-            StartPoint::Save(path.to_path_buf())
+            Some((path, bytes))
         }
     };
-    let (session, _) = open_session(pack, &start)?;
-    let mut driver = Driver::new(session, None);
+    let pack = Pack::load(pack)?;
+    let session = match save {
+        None => pack.open(&StartPoint::NewGame)?.0,
+        Some((path, bytes)) => pack.from_save_bytes(path, &bytes)?,
+    };
+    let mut driver = Driver::new(session, None).without_events();
     let mut faults = Vec::new();
     for (frame, byte) in tape.pads.iter().enumerate() {
         if let Err(halt) = driver.tick(Pad::from_bits(*byte)) {

@@ -3,13 +3,9 @@
 
 mod common;
 
-use common::{MAIN_ROUTE, pack};
+use common::{main_text, pack};
 use psiv_campaign::route::Route;
 use psiv_campaign::validate::{Report, validate};
-
-fn main_text() -> String {
-    std::fs::read_to_string(MAIN_ROUTE).expect("routes/main.json is committed")
-}
 
 fn run(text: &str) -> Option<Report> {
     let pack = pack()?;

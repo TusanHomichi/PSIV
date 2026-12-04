@@ -161,26 +161,36 @@ fn sum_weights() -> &'static [u64; 113] {
     })
 }
 
-/// Sixteen draws whose masked values sum to `sum`.
-fn draws_for(sum: usize) -> [u16; DAMAGE_DRAWS] {
-    let mut draws = [0_u16; DAMAGE_DRAWS];
-    let mut left = sum;
-    for draw in &mut draws {
-        let take = left.min(usize::from(DAMAGE_ROLL_MASK));
-        *draw = u16::try_from(take).unwrap_or(0);
-        left -= take;
+/// For each `S` in 0..=112, sixteen draws whose masked values sum to `S`,
+/// the earliest draws filled first.
+static DRAWS: [[u16; DAMAGE_DRAWS]; 113] = {
+    let mut table = [[0_u16; DAMAGE_DRAWS]; 113];
+    let mut sum = 0;
+    while sum < table.len() {
+        let mut left = sum as u16;
+        let mut draw = 0;
+        while draw < DAMAGE_DRAWS {
+            let take = if left < DAMAGE_ROLL_MASK {
+                left
+            } else {
+                DAMAGE_ROLL_MASK
+            };
+            table[sum][draw] = take;
+            left -= take;
+            draw += 1;
+        }
+        sum += 1;
     }
-    draws
-}
+    table
+};
 
 /// `Σ weight(S) · f(S)` scaled to a [`Value`]: the exact expectation of `f`.
 fn expect(f: impl Fn(&mut SliceRolls<'_>) -> u16) -> Value {
     let total: u64 = sum_weights()
         .iter()
-        .enumerate()
-        .map(|(sum, weight)| {
-            let draws = draws_for(sum);
-            let mut rolls = SliceRolls::new(&draws);
+        .zip(&DRAWS)
+        .map(|(weight, draws)| {
+            let mut rolls = SliceRolls::new(draws);
             weight * u64::from(f(&mut rolls))
         })
         .sum();
@@ -230,14 +240,13 @@ fn memo(key: MemoKey, compute: impl FnOnce() -> Value) -> Value {
 /// the extremes are over every sum, not at its ends.
 fn pass_extreme(tag: u8, attack: u16, defence: u16, factor: u16, bonus: u16) -> u16 {
     let value = memo((tag, attack, defence, factor, bonus, 0), || {
-        let passes = (0..=112).map(|sum| {
-            let draws = draws_for(sum);
+        let passes = DRAWS.iter().map(|draws| {
             clamp_damage(calculate_damage(
                 attack,
                 defence,
                 factor,
                 bonus,
-                &mut SliceRolls::new(&draws),
+                &mut SliceRolls::new(draws),
             ))
         });
         let extreme = if tag == MEMO_MAX {
@@ -382,15 +391,32 @@ mod tests {
         assert_eq!(damage(200, 0, 2, 0, 10), 10 * HP);
     }
 
+    /// Each row of draws is sixteen in-range draws summing to its index.
+    #[test]
+    fn each_draw_row_sums_to_its_index() {
+        for (sum, draws) in DRAWS.iter().enumerate() {
+            assert!(
+                draws.iter().all(|draw| *draw <= DAMAGE_ROLL_MASK),
+                "{draws:?}"
+            );
+            assert_eq!(draws.iter().map(|d| usize::from(*d)).sum::<usize>(), sum);
+        }
+    }
+
     /// At an attack of 600, `(S + 8) * 600` wraps the 16-bit word for high
     /// sums, so the least pass is not the every-draw-0 one and the most is not
     /// the every-draw-7 one. Negative: the end sums alone overstate the least
     /// and understate the most.
     #[test]
     fn the_damage_extremes_cover_the_16_bit_wrap() {
-        let pass = |sum| {
-            let draws = draws_for(sum);
-            clamp_damage(calculate_damage(600, 0, 2, 0, &mut SliceRolls::new(&draws)))
+        let pass = |sum: usize| {
+            clamp_damage(calculate_damage(
+                600,
+                0,
+                2,
+                0,
+                &mut SliceRolls::new(&DRAWS[sum]),
+            ))
         };
         let all: Vec<u16> = (0..=112).map(pass).collect();
         let least = *all.iter().min().unwrap();

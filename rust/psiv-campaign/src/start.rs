@@ -48,8 +48,7 @@ impl Pack {
     ///
     /// [`SetupError`] when the pack or its battle files cannot be read.
     pub fn load(pack: &Path) -> Result<Pack, SetupError> {
-        let data = GameData::load(pack)
-            .map_err(|e| SetupError(format!("cannot load pack {}: {e}", pack.display())))?;
+        let data = load_data(pack)?;
         let files = BattleFiles::load(pack)
             .map_err(|e| SetupError(format!("cannot load battle files: {e}")))?;
         Ok(Pack { data, files })
@@ -91,8 +90,36 @@ impl Pack {
         Session::start(self.data)
             .with_battles(self.files)
             .from_slot_bytes(bytes, slot_of(path))
-            .map_err(|e| SetupError(format!("save {}: {e}", path.display())))
+            .map_err(|e| save_error(path, &e))
     }
+}
+
+/// The pack's game data, without the battle files.
+///
+/// # Errors
+///
+/// [`SetupError`] when the pack cannot be read.
+pub fn load_data(pack: &Path) -> Result<GameData, SetupError> {
+    GameData::load(pack)
+        .map_err(|e| SetupError(format!("cannot load pack {}: {e}", pack.display())))
+}
+
+/// A session over `data` alone from the save at `path`, for a reader of the
+/// field state (where the party stands, the flags it holds). Without the
+/// battle files encounters never roll, so it is not a session to play.
+///
+/// # Errors
+///
+/// [`SetupError`] when the save cannot be read or built.
+pub fn field_session(data: GameData, path: &Path) -> Result<Session, SetupError> {
+    let bytes = read_save(path)?;
+    Session::start(data)
+        .from_slot_bytes(&bytes, slot_of(path))
+        .map_err(|e| save_error(path, &e))
+}
+
+fn save_error(path: &Path, error: &str) -> SetupError {
+    SetupError(format!("save {}: {error}", path.display()))
 }
 
 /// The bytes of the save at `path`.

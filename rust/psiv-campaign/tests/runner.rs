@@ -15,7 +15,6 @@
 mod common;
 
 use std::path::PathBuf;
-use std::process::Command;
 use std::sync::OnceLock;
 
 use psiv_campaign::driver::Driver;
@@ -27,18 +26,10 @@ use psiv_campaign::start::{StartPoint, open_session};
 use psiv_campaign::tape::Tape;
 use psiv_core::{CharId, Flag};
 
-use common::{MAIN_ROUTE, menu_window, pack, pack_dir};
-
-fn main_text() -> String {
-    std::fs::read_to_string(MAIN_ROUTE).expect("main.json reads")
-}
+use common::{MAIN_ROUTE, bin, main_text, menu_window, pack, pack_dir};
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("runner")
-        .join(name);
-    let _ = std::fs::remove_dir_all(&dir);
-    dir
+    common::scratch(PathBuf::from("runner").join(name))
 }
 
 fn config(text: &str, save: &str, until: Option<&str>, from: Option<&str>) -> RunConfig {
@@ -459,10 +450,6 @@ fn the_first_actor_of_a_scripted_battle_opens_with_the_item() {
     assert_eq!(missing.choose(&menu_window(1), runtime), Intent::ATTACK);
 }
 
-fn bin() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_psiv-campaign"))
-}
-
 /// The exit statuses: 2 halted with a report, 1 a setup error, 0 completed.
 #[test]
 fn run_exits_two_when_halted_one_on_setup_errors_and_zero_when_done() {
@@ -575,8 +562,7 @@ fn inspect_reads_a_chapter_save_and_refuses_a_missing_one() {
     let Some((_, result)) = academy() else {
         return;
     };
-    let bin = env!("CARGO_BIN_EXE_psiv-campaign");
-    let out = Command::new(bin)
+    let out = bin()
         .arg("inspect")
         .arg(&result.chapters[0].save)
         .output()
@@ -595,7 +581,7 @@ fn inspect_reads_a_chapter_save_and_refuses_a_missing_one() {
     ] {
         assert!(text.contains(line), "{line}: {text}");
     }
-    let missing = Command::new(bin)
+    let missing = bin()
         .args(["inspect", "no-such-file.sram"])
         .output()
         .unwrap();

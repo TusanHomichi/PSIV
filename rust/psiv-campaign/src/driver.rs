@@ -173,6 +173,9 @@ pub struct Driver {
     policy: Option<Box<dyn Policy>>,
     recovery_due: bool,
     trace: bool,
+    /// Whether [`Driver::note`] keeps the ring of recent events; see
+    /// [`Driver::without_events`].
+    keep_events: bool,
 }
 
 /// Where the party stands: the vehicle's cell while mounted (the leader's own
@@ -236,8 +239,18 @@ impl Driver {
             scratch,
             policy: None,
             recovery_due: false,
-            trace: std::env::var_os("PSIV_CAMPAIGN_TRACE").is_some(),
+            trace: crate::tracing(),
+            keep_events: true,
         }
+    }
+
+    /// The same driver keeping no ring of recent events. A replay reports only
+    /// the halts its frames raise, which carry their own detail, so its events
+    /// are not formatted at all (the trace still prints them).
+    #[must_use]
+    pub fn without_events(mut self) -> Driver {
+        self.keep_events = false;
+        self
     }
 
     /// Chooses how battles are fought from here on.
@@ -298,6 +311,12 @@ impl Driver {
     #[must_use]
     pub fn pads(&self) -> &[u8] {
         &self.pads
+    }
+
+    /// The whole tape, ending the driver.
+    #[must_use]
+    pub fn into_pads(mut self) -> Vec<u8> {
+        std::mem::take(&mut self.pads)
     }
 
     /// Gives the next objective `frames` frames to finish in.
@@ -389,19 +408,34 @@ impl Driver {
 
     /// Notes `line` in the ring of recent events a halt report carries (and
     /// the trace): events, not decisions; see [`Driver::decide`].
-    pub fn note(&mut self, line: impl Into<String>) {
-        let mut line: String = line.into();
-        if line.chars().count() > EVENT_WIDTH {
-            line = line.chars().take(EVENT_WIDTH).collect::<String>() + "...";
+    pub fn note(&mut self, line: impl std::fmt::Display) {
+        use std::fmt::Write as _;
+        if !self.keep_events && !self.trace {
+            return;
         }
-        if self.ring.len() == EVENT_RING {
-            self.ring.pop_front();
+        // The oldest entry's buffer takes the new line once the ring is full.
+        let mut entry = if self.ring.len() == EVENT_RING {
+            self.ring.pop_front().unwrap_or_default()
+        } else {
+            String::new()
+        };
+        entry.clear();
+        write!(entry, "f{}: ", self.frames()).expect("a String takes any text");
+        let start = entry.len();
+        write!(entry, "{line}").expect("a String takes any text");
+        // A line no longer in bytes than the width is no longer in chars.
+        if entry.len() - start > EVENT_WIDTH
+            && let Some((cut, _)) = entry[start..].char_indices().nth(EVENT_WIDTH)
+        {
+            entry.truncate(start + cut);
+            entry.push_str("...");
         }
-        let line = format!("f{}: {line}", self.frames());
         if self.trace {
-            eprintln!("{line}");
+            eprintln!("{entry}");
         }
-        self.ring.push_back(line);
+        if self.keep_events {
+            self.ring.push_back(entry);
+        }
     }
 
     /// Runs one frame with `pad`.
@@ -464,7 +498,7 @@ impl Driver {
             }
         };
         for routed in &frame.routed {
-            self.note(format!("routed {routed:?}"));
+            self.note(format_args!("routed {routed:?}"));
             self.routed.push(*routed);
             if let Routed::SceneDialogue {
                 entry,
@@ -478,7 +512,7 @@ impl Driver {
             }
         }
         if let Some(start) = frame.scene_started {
-            self.note(format!("dialogue fired scene {start:?}"));
+            self.note(format_args!("dialogue fired scene {start:?}"));
             if !start.started {
                 raise(
                     HaltKind::SceneFault,
@@ -497,7 +531,7 @@ impl Driver {
                     op: psiv_core::SceneOp::WaitForStart,
                     ..
                 } => {
-                    self.note(format!("{event:?}"));
+                    self.note(format_args!("{event:?}"));
                     continue;
                 }
                 RuntimeEvent::StepCompleted { .. } | RuntimeEvent::ScenePresentation { .. } => {
@@ -517,14 +551,14 @@ impl Driver {
                 }
                 _ => {}
             }
-            self.note(format!("{event:?}"));
+            self.note(format_args!("{event:?}"));
         }
         for signal in frame.signals.iter().chain(&frame.window_signals) {
             match signal {
                 DialogueSignal::Fault(line) => {
                     raise(HaltKind::SceneFault, format!("dialogue fault: {line}"));
                 }
-                other => self.note(format!("dialogue {other:?}")),
+                other => self.note(format_args!("dialogue {other:?}")),
             }
         }
         if let Some(battle) = frame.battle {
@@ -547,7 +581,7 @@ impl Driver {
                 self.battle_view = Some(view);
             }
             if let Some(start) = battle.started {
-                self.note(format!("battle began {start:?}"));
+                self.note(format_args!("battle began {start:?}"));
                 let (kind, id) = match start {
                     BattleStart::Encounter(id) => ("encounter", id),
                     BattleStart::EventBattle(id) => ("event", id),
@@ -563,7 +597,7 @@ impl Driver {
                 });
             }
             if let Some(text) = battle.fault {
-                self.note(format!("battle fault: {text}"));
+                self.note(format_args!("battle fault: {text}"));
                 let kind = if text.contains("unsupported ability")
                     || text.contains("no effect dispatcher")
                 {

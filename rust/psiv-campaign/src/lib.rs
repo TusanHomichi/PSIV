@@ -73,3 +73,10 @@ pub use cell_plan::{
     CellPlan, CellPlanError, Flood, Goal, Mover, held_by_npc, plan_cells, plan_cells_for,
 };
 pub use map_plan::{Hop, Leg, MapGraph, Plan, PlanError, Position, Target};
+
+/// Whether `PSIV_CAMPAIGN_TRACE` is set: read once, the first time anything
+/// asks, so the battle policy's per-choice checks do not look it up again.
+pub(crate) fn tracing() -> bool {
+    static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *TRACE.get_or_init(|| std::env::var_os("PSIV_CAMPAIGN_TRACE").is_some())
+}

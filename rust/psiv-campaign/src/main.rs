@@ -286,7 +286,7 @@ fn create_new_file(path: &Path, text: &str) -> Result<(), String> {
 }
 
 fn load_pack(dir: &Path) -> Result<GameData, String> {
-    GameData::load(dir).map_err(|e| format!("cannot load pack {}: {e}", dir.display()))
+    psiv_campaign::start::load_data(dir).map_err(|e| e.to_string())
 }
 
 fn parse_map(text: &str) -> Result<u16, String> {
@@ -356,12 +356,16 @@ fn cmd_plan(args: &[String]) -> Result<ExitCode, String> {
         ],
     )?;
     // `--from-save` plans from a chapter save's position and flags; `--flag`
-    // adds to them.
+    // adds to them. The pack it reads them over is the one planned over.
+    let mut loaded = None;
     let saved = match args.one("from-save") {
-        Some(path) => Some(
-            psiv_campaign::inspect::save_position(&pack_dir(&args), Path::new(path))
-                .map_err(|e| e.to_string())?,
-        ),
+        Some(path) => {
+            let data = load_pack(&pack_dir(&args))?;
+            let position = psiv_campaign::inspect::save_position_with(&data, Path::new(path))
+                .map_err(|e| e.to_string())?;
+            loaded = Some(data);
+            Some(position)
+        }
         None => None,
     };
     let from = match (&saved, args.one("from-map"), args.one("from-cell")) {
@@ -391,7 +395,10 @@ fn cmd_plan(args: &[String]) -> Result<ExitCode, String> {
     for text in args.all("flag") {
         flags.push(FlagRef::try_from(text.to_owned())?.0);
     }
-    let data = load_pack(&pack_dir(&args))?;
+    let data = match loaded {
+        Some(data) => data,
+        None => load_pack(&pack_dir(&args))?,
+    };
     let mover = match args.one("vehicle") {
         Some(text) => match text
             .parse::<u16>()

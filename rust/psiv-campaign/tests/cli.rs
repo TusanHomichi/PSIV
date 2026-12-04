@@ -2,18 +2,7 @@
 
 mod common;
 
-use std::path::PathBuf;
-use std::process::Command;
-
-use common::{MAIN_ROUTE, pack};
-
-fn bin() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_psiv-campaign"))
-}
-
-fn scratch(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name)
-}
+use common::{MAIN_ROUTE, bin, pack, scratch};
 
 #[test]
 fn usage_errors_exit_two() {
