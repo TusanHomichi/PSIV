@@ -203,14 +203,25 @@ pub fn battle_member(index: u16, record: VehicleRecord) -> Option<PartyMember> {
 /// The vehicle fighter with `record`'s HP, mask and uses as they stand: an
 /// oracle fixture or a test that sets `Vehicle_Stats` directly. A battle the
 /// game starts uses [`battle_member`].
+///
+/// The record keeps its uses by **use slot**, not by mask bit: the first set
+/// bit's skill spends use slot 0, the second's use slot 1. A new game seeds
+/// pairs `$6/$7` and `$8/$9` for every machine, the Ice Digger's mask `$50`
+/// included (`ps4.asm:88707-88730`, after `InitializeCharStats`);
+/// `loc_68C0` (`ps4.asm:9889`) turns the skill window's row into the row-th
+/// set bit, and `loc_B20A` (`ps4.asm:17037`) spends that row's use,
+/// `$6A + 2*row`. So `skills` lists the mask's ids in bit order, and an id's
+/// place in it is its use slot, the pairing a character's `skills` and
+/// `curr_skill_uses` already have.
 #[must_use]
 pub fn battle_member_with_hp(index: u16, record: VehicleRecord) -> Option<PartyMember> {
     let profile = profile(index)?;
     let mut skills = [0; SKILL_SLOTS];
-    for (slot, skill) in skills.iter_mut().enumerate() {
-        if record.skill_mask & (1 << slot) != 0 {
-            *skill = (slot as u8) + 1;
-        }
+    let ids = (0..8_u8)
+        .filter(|bit| record.skill_mask & (1 << bit) != 0)
+        .map(|bit| bit + 1);
+    for (slot, id) in skills.iter_mut().zip(ids) {
+        *slot = id;
     }
     Some(PartyMember {
         character: (0x0B_u16 + index) as u8,
@@ -687,8 +698,30 @@ mod tests {
         assert_eq!(member.character, 0x0C);
         assert_eq!(member.stats.curr_hp, 0x0123);
         assert_eq!(member.stats.max_hp, 0x0456);
-        assert_eq!(member.stats.skills, [1, 0, 3, 0, 0, 0, 0, 0]);
+        assert_eq!(member.stats.skills, [1, 3, 0, 0, 0, 0, 0, 0]);
         assert_eq!(member.stats.curr_skill_uses, record.current_skill_uses);
         assert_eq!(member.stats.max_skill_uses, record.max_skill_uses);
+    }
+
+    /// A new game's three records (`ps4.asm:88707-88730`) pair each mask's
+    /// skills with use slots 0 and 1: the Ice Digger's NAPALM (5) and
+    /// N-SPHER (7) carry 8 and 4, the Hydrofoil's TH.GRID (3) and X-BURST (4)
+    /// 8 and 2. Negative: indexing the uses by bit reads the Ice Digger's
+    /// `[4]` and `[6]`, both zero.
+    #[test]
+    fn a_new_game_vehicle_pairs_its_mask_skills_with_use_slots_0_and_1() {
+        let game = crate::GameState::new();
+        for (index, ids, uses) in [
+            (1, [1, 2], [8, 8]),
+            (2, [5, 7], [8, 4]),
+            (3, [3, 4], [8, 2]),
+        ] {
+            let member = battle_member(index, game.vehicles()[usize::from(index) - 1])
+                .expect("a retail vehicle");
+            assert_eq!(member.stats.skills[..2], ids, "Vehicle_Index {index}");
+            assert_eq!(member.stats.skills[2..], [0; 6], "Vehicle_Index {index}");
+            assert_eq!(member.stats.curr_skill_uses[..2], uses);
+            assert_eq!(member.stats.max_skill_uses[..2], uses);
+        }
     }
 }

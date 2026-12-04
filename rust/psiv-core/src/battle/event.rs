@@ -404,22 +404,23 @@ pub enum BattleEvent {
         /// Who.
         actor: FighterId,
     },
-    /// A mounted vehicle consumed one saved use from its selected skill slot.
+    /// A mounted vehicle consumed one saved use from the use slot its
+    /// selected skill sits in.
     VehicleSkillUsed {
         /// Who selected the skill.
         actor: FighterId,
-        /// One-based vehicle skill slot.
+        /// One-based vehicle skill id.
         skill: u8,
         /// Uses left in the battle copy after the decrement.
         remaining: u8,
     },
-    /// A vehicle-skill command named a slot that was not available in the
-    /// mounted member's battle copy. The command consumes no use and does not
-    /// fall through to a physical attack.
+    /// A vehicle-skill command named a skill that the mounted member's battle
+    /// copy does not carry, or whose use slot is empty. The command consumes
+    /// no use and does not fall through to a physical attack.
     VehicleSkillRejected {
-        /// Who selected the slot.
+        /// Who selected the skill.
         actor: FighterId,
-        /// One-based vehicle skill slot.
+        /// One-based vehicle skill id.
         skill: u8,
     },
     /// A valid vehicle skill named an effect that is outside the implemented
@@ -428,7 +429,7 @@ pub enum BattleEvent {
     VehicleSkillEffectUnavailable {
         /// Who selected the skill.
         actor: FighterId,
-        /// One-based vehicle skill slot.
+        /// One-based vehicle skill id.
         skill: u8,
     },
     /// The proven `VehicleSkillData` dispatcher selected an effect and its
@@ -438,7 +439,7 @@ pub enum BattleEvent {
     VehicleSkillEffect {
         /// Who selected the skill.
         actor: FighterId,
-        /// One-based vehicle skill slot.
+        /// One-based vehicle skill id.
         skill: u8,
         /// The retail effect kind.
         effect: VehicleSkillEffectKind,

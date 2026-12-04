@@ -18,10 +18,11 @@ const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
 
 /// The Ice Digger with a saved record at 101 of 960 HP fights encounter 132
 /// (the Dezolis formation the r8 trace met) at full static HP, spends one use
-/// of vehicle skill 5 (mask `$50`: skills 5 and 7), and the battle's end
-/// leaves the saved HP as it was while the spent use comes back to the
-/// record. Negatives: writing the battle's HP back changes the saved record
-/// to the battle's 960; not writing the uses back leaves the record at 3.
+/// of vehicle skill 5 (mask `$50`: skills 5 and 7, whose uses sit in use
+/// slots 0 and 1, `ps4.asm:88719-88722`), and the battle's end leaves the
+/// saved HP as it was while the spent use comes back to the record.
+/// Negatives: writing the battle's HP back changes the saved record to the
+/// battle's 960; not writing the uses back leaves the record at 3.
 #[test]
 fn a_vehicle_battle_writes_back_uses_and_never_hp() {
     let pack = Path::new(PACK);
@@ -45,8 +46,8 @@ fn a_vehicle_battle_writes_back_uses_and_never_hp() {
         let record = &mut rt.game.vehicles_mut()[1];
         record.current_hp = 101;
         record.skill_mask = 0x50;
-        record.current_skill_uses = [0, 0, 0, 0, 3, 0, 2, 0];
-        record.max_skill_uses = [0, 0, 0, 0, 8, 0, 4, 0];
+        record.current_skill_uses = [3, 2, 0, 0, 0, 0, 0, 0];
+        record.max_skill_uses = [8, 4, 0, 0, 0, 0, 0, 0];
     }
     let party = rt.battle_party();
     assert_eq!(party.len(), 1, "the vehicle is the one fighter");
@@ -86,9 +87,9 @@ fn a_vehicle_battle_writes_back_uses_and_never_hp() {
     rt.finish_battle_for_outcome(outcome, 0);
     let record = rt.game.vehicles()[1];
     assert_eq!(record.current_hp, 101, "the saved HP is never written");
-    assert_eq!(record.current_skill_uses[4], 2, "the spent use comes back");
     assert_eq!(
-        record.current_skill_uses[6], 2,
-        "an unspent skill keeps its uses"
+        record.current_skill_uses,
+        [2, 2, 0, 0, 0, 0, 0, 0],
+        "the spent use comes back to use slot 0; skill 7's slot 1 keeps its uses"
     );
 }
