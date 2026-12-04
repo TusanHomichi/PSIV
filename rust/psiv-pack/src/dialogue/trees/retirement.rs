@@ -9,7 +9,7 @@ fn code(c: &str) -> Json {
     Json::object().with("ctrl", c)
 }
 fn expect(segments: Vec<Json>, lines: Value, endings: Value) {
-    let pages = Value::from(&Json::from(paginate(&segments)));
+    let pages = Value::try_from(&Json::from(paginate(&segments))).unwrap();
     let pages = pages.as_array().unwrap();
     assert_eq!(
         pages.iter().map(|p| p["lines"].clone()).collect::<Vec<_>>(),
@@ -117,12 +117,12 @@ fn decoded_controls_keep_typed_operands_and_talk_slots() {
     ];
     for (bytes, slots, expected) in cases {
         let decoded = decode_string(bytes, DIALOGUE, *slots).unwrap();
-        let typed = Value::from(&entry(&decoded).unwrap().0);
+        let typed = Value::try_from(&entry(&decoded).unwrap().0).unwrap();
         let segment = &typed["segments"][0];
         assert_eq!(segment["code"], format!("0x{:02X}", bytes[0]));
         assert_eq!(
             segment["operands"],
-            Value::from(&decoded)["segments"][0]["operands"]
+            Value::try_from(&decoded).unwrap()["segments"][0]["operands"]
         );
         let name = match bytes[0] {
             0xF2 => "action",
@@ -150,7 +150,7 @@ fn world_selection_reads_tree_identities_and_refuses_branch_pointer_and_length_c
     let Some(e) = emission() else { return };
     let rom = e.rom.bytes();
     let specs = dialogue_tree_specs(rom, &Decodes::new(rom)).unwrap();
-    let s = Value::from(&selection(rom, &Decodes::new(rom)).unwrap());
+    let s = Value::try_from(&selection(rom, &Decodes::new(rom)).unwrap()).unwrap();
     let table = usize::from_str_radix(
         s["table_offset"].as_str().unwrap().trim_start_matches("0x"),
         16,
@@ -222,7 +222,7 @@ fn emitted_trees_dense_entries_raw_bytes_talk_slots_and_pinned_structure_match_s
             assert_eq!(entry["id"], id);
             assert_eq!(entry["raw_hex"], png::hex(raw));
             let decoded = decode_string(raw, DIALOGUE, if talk { 2 } else { 1 }).unwrap();
-            assert_eq!(entry["text"], Value::from(&decoded)["text"]);
+            assert_eq!(entry["text"], Value::try_from(&decoded).unwrap()["text"]);
             for s in entry["segments"].as_array().unwrap() {
                 if s["ctrl"] == "portrait" {
                     assert_eq!(!s["position"].is_null(), talk);
@@ -303,7 +303,7 @@ fn system_messages_follow_rom_terminators_leader_portraits_and_vehicle_lea() {
         assert_eq!(m["raw_hex"], png::hex(&rom[at..end]));
         assert_eq!(
             m["text"],
-            Value::from(&decode_string(&rom[at..end], DIALOGUE, 1).unwrap())["text"]
+            Value::try_from(&decode_string(&rom[at..end], DIALOGUE, 1).unwrap()).unwrap()["text"]
         );
         assert_eq!(m["id"], i);
         assert_eq!(m["portrait"], i + 1);
@@ -360,16 +360,17 @@ fn action_payloads_and_entry_locations_survive_emission_and_census() {
     let decoded = decode_string(&[0xF2, 0, 0, 0x30, 0xF2, 3, 0xFE, 1], DIALOGUE, 1).unwrap();
     let mut record = entry(&decoded).unwrap().0;
     record.insert("id", 3);
-    let typed = Value::from(&record);
+    let typed = Value::try_from(&record).unwrap();
     assert_eq!(typed["segments"][0]["panel"], 48);
     assert_eq!(typed["segments"][1]["sound"], 254);
     let mut census = crate::dialogue::census::Census::default();
     census.add_entry(7, &record).unwrap();
-    let c = Value::from(&census.to_json(
+    let c = Value::try_from(&census.to_json(
         &std::collections::BTreeSet::new(),
         &std::collections::BTreeSet::new(),
         &control_codes(),
-    ));
+    ))
+    .unwrap();
     assert_eq!(c["entries"], 1);
     assert_eq!(c["control_codes_by_tree"]["7"]["0xF2"], 2);
     assert_eq!(c["text_actions"]["load_panel"], 1);

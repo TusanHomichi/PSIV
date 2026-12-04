@@ -816,7 +816,7 @@ pub fn build(rom: &[u8], names: &Display) -> Result<Json, PackError> {
         .with("source", source(tables, before_table, after_table))
         .with("animations", animations)
         .with("census", census);
-    serde_json::from_value::<psiv_data::EnemyAnimationsFile>(serde_json::Value::from(&out))
+    out.deserialize::<psiv_data::EnemyAnimationsFile>()
         .map_err(|error| PackError(format!("enemy_animations.json does not read back: {error}")))?;
     Ok(out)
 }
@@ -854,7 +854,10 @@ mod tests {
         rom[0..8].copy_from_slice(&[0x13, 0xFC, 0x00, 0xB5, 0x00, 0xFF, 0x50, 0x0A]);
         rom[8..14].copy_from_slice(&[0x13, 0x7C, 0x00, 0x01, 0x00, 0x10]);
         let writes = sound_writes(&rom, 0, 0x18, &Json::Null);
-        let writes: Vec<serde_json::Value> = writes.iter().map(serde_json::Value::from).collect();
+        let writes: Vec<serde_json::Value> = writes
+            .iter()
+            .map(|v| serde_json::Value::try_from(v).unwrap())
+            .collect();
         assert_eq!(writes.len(), 2);
         assert_eq!(writes[0]["dispatch"], "Sound_Index");
         assert_eq!(writes[0]["sound_name"], SFX_NAMES[0]);

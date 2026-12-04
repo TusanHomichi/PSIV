@@ -67,7 +67,7 @@ fn every_pose_png_uses_the_first_36_cells_and_on_foot_palette() {
     };
     let rom = rom.bytes();
     let root = Output::new("character-images");
-    let emitted = serde_json::Value::from(&write(rom, &root.0).unwrap());
+    let emitted = serde_json::Value::try_from(&write(rom, &root.0).unwrap()).unwrap();
     assert_eq!(emitted["characters"].as_array().unwrap().len(), 11);
     assert_eq!(emitted["pose_count"], 43);
     assert_eq!(emitted["palette"]["cram_line"], 3);

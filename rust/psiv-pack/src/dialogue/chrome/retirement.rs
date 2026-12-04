@@ -6,14 +6,14 @@ use serde_json::{Value, json};
 fn frame_words_flips_and_font_overwrite_keep_the_border_tiles() {
     let words = [0xC6E9, 0xCEE9, 0xD6E9, 0xDEE9];
     for (i, w) in words.into_iter().enumerate() {
-        let p = Value::from(&pattern_word(w));
+        let p = Value::try_from(&pattern_word(w)).unwrap();
         assert_eq!(p["vram_tile"], 0x6E9);
         assert_eq!(p["priority"], true);
         assert_eq!(p["cram_line"], 2);
         assert_eq!(p["flip_h"], i % 2 == 1);
         assert_eq!(p["flip_v"], i >= 2);
     }
-    let roles = Value::from(&frame_roles().unwrap());
+    let roles = Value::try_from(&frame_roles().unwrap()).unwrap();
     let roles = roles.as_object().unwrap();
     assert_eq!(roles.len(), 9);
     for role in roles.values() {
@@ -65,9 +65,10 @@ fn chrome_pixels_records_geometry_and_menu_boundaries_match_retail() {
     let records = window_records(rom).unwrap();
     assert_eq!(
         w["windows"],
-        Value::from(&Json::from(
+        Value::try_from(&Json::from(
             records.iter().map(|r| r.0.clone()).collect::<Vec<_>>()
         ))
+        .unwrap()
     );
     assert_eq!(
         records
@@ -89,7 +90,7 @@ fn chrome_pixels_records_geometry_and_menu_boundaries_match_retail() {
         w["windows"][2]["rect"],
         json!({"x":40,"y":104,"width":48,"height":48})
     );
-    let menus = Value::from(&Json::from(menu_records(rom).unwrap()));
+    let menus = Value::try_from(&Json::from(menu_records(rom).unwrap())).unwrap();
     assert_eq!(w["menu_windows"], menus);
     assert_eq!(menus.as_array().unwrap().len(), 312);
     let cells = |r: &Value| {

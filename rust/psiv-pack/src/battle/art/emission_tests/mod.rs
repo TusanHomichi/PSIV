@@ -44,7 +44,8 @@ fn walk(root: &Path, dir: &Path, blobs: &mut BTreeMap<String, Vec<u8>>) {
 
 fn emit(rom: &[u8], animations: &Value) -> Emission {
     let root = Output::new("battle-art-emission");
-    let fragment = Value::from(&super::build(rom, &root.0, &Json::from(animations)).unwrap());
+    let fragment =
+        Value::try_from(&super::build(rom, &root.0, &Json::from(animations)).unwrap()).unwrap();
     let mut blobs = BTreeMap::new();
     walk(&root.0, &root.0.join("battle/art"), &mut blobs);
     let indexes = fragment["files"]

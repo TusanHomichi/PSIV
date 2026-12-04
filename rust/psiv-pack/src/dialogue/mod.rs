@@ -296,7 +296,7 @@ pub fn build(rom: &Rom, root: &Path) -> Result<Json, PackError> {
     let mut blank = BTreeSet::new();
     for glyph in font.at(&["glyphs"])?.items()? {
         if glyph.at(&["blank"])? == &Json::Bool(true) {
-            blank.insert(glyph.at(&["byte"])?.int()? as u8);
+            blank.insert(glyph.at(&["byte"])?.int_as::<u8>()?);
         }
     }
     let Json::Object(roles) = window.at(&["roles"])? else {

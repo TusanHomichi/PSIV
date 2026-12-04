@@ -363,7 +363,7 @@ fn emitted_effects_variants_and_manifest_retain_their_contract() {
             json!(
                 updates.per_map[&record.id]
                     .iter()
-                    .map(Value::from)
+                    .map(|v| Value::try_from(v).unwrap())
                     .collect::<Vec<_>>()
             ),
             "map {} update order and programs",

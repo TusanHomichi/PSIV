@@ -124,7 +124,7 @@ fn the_seven_derived_stat_passes() {
     );
     // The single-stat passes wrap a byte; the derived ones sign-extend.
     for pass in &mods.passes {
-        let json = serde_json::Value::from(&pass.to_json());
+        let json = serde_json::Value::try_from(&pass.to_json()).unwrap();
         if pass.stat.ends_with("_mod") {
             assert_eq!(pass.result_bytes, 1, "{}", pass.stat);
             assert_eq!(json["arithmetic"], "add.b", "{}", pass.stat);
@@ -208,12 +208,12 @@ fn hands_shields_and_two_handed_types() {
         .collect();
     assert_eq!(two_handed, [3, 4]);
     for key in [3, 4] {
-        let research = serde_json::Value::from(&types[&key].research);
+        let research = serde_json::Value::try_from(&types[&key].research).unwrap();
         assert_eq!(research["clears"], serde_json::json!(["left_hand"]));
     }
     // A shield displaces a two-handed weapon from the other hand.
     let shield = &types[&5];
-    let research = serde_json::Value::from(&shield.research);
+    let research = serde_json::Value::try_from(&shield.research).unwrap();
     assert_eq!(
         research["clears_when_other_hand_holds"],
         serde_json::json!([3, 4])

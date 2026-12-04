@@ -84,7 +84,7 @@ fn retail_headline_is_where_a_new_game_begins() {
         return;
     };
     let root = crate::test_support::scratch("game-start");
-    let part = serde_json::Value::from(&build(&rom, &root).unwrap());
+    let part = serde_json::Value::try_from(&build(&rom, &root).unwrap()).unwrap();
     let blob = std::fs::read(root.join(NAME)).unwrap();
     std::fs::remove_dir_all(&root).unwrap();
     let start = &part["game_start"];
@@ -201,7 +201,7 @@ fn eleven_characters_in_id_order_and_six_party_slots() {
         ("Chaz", "Alys", "Seth")
     );
     assert_eq!((EMPTY_SLOT, PARTY_SLOTS), (0xFF, 6));
-    let slot = |id| serde_json::Value::from(&character(id).unwrap());
+    let slot = |id| serde_json::Value::try_from(&character(id).unwrap()).unwrap();
     assert_eq!(slot(1)["symbol"], "Alys");
     assert_eq!(slot(EMPTY_SLOT)["empty"], true);
     assert!(character(11).is_err());
@@ -219,7 +219,7 @@ fn retail() -> Option<&'static (Vec<u8>, serde_json::Value)> {
             let data = rom.bytes().to_vec();
             let maps = extract_maps(&data, &Decodes::new(&data)).unwrap();
             let (_, json) = extract_new_game(&data, maps.real()).unwrap();
-            Some((data, serde_json::Value::from(&json)))
+            Some((data, serde_json::Value::try_from(&json).unwrap()))
         })
         .as_ref()
 }
@@ -562,7 +562,7 @@ fn retail_start_cell_is_walkable_on_the_packed_start_map() {
         .map_or(&[][..], Vec::as_slice);
     let (file, _, _) =
         crate::maps::file::map_file(rom, record, &section, &pictures, sprites, programs).unwrap();
-    let map = serde_json::Value::from(&file);
+    let map = serde_json::Value::try_from(&file).unwrap();
     assert_eq!(map["id"], control["map"]["id"]);
     let x = control["position"]["x_cell"].as_u64().unwrap() as usize;
     let y = control["position"]["y_cell"].as_u64().unwrap() as usize;

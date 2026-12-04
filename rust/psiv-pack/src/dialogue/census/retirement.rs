@@ -4,11 +4,12 @@ use serde_json::{Value, json};
 
 #[test]
 fn an_empty_census_keeps_unused_ids_characters_and_zero_totals() {
-    let c = Value::from(&Census::default().to_json(
+    let c = Value::try_from(&Census::default().to_json(
         &BTreeSet::from([1, 2]),
         &BTreeSet::new(),
         &crate::dialogue::trees::control_codes(),
-    ));
+    ))
+    .unwrap();
     assert_eq!(c["entries"], 0);
     assert_eq!(c["portrait_ids_unused"], json!([1, 2]));
     assert_eq!(

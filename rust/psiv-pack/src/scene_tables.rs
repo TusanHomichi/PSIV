@@ -266,7 +266,7 @@ mod tests {
     use super::*;
 
     fn value(json: &Json) -> serde_json::Value {
-        serde_json::Value::from(json)
+        serde_json::Value::try_from(json).unwrap()
     }
 
     /// Ported from [retired test_guild_pack](https://github.com/TusanHomichi/PSIV/blob/902868b517fd6b8eb0aee15b5dd500623cc7954c/tests/test_guild_pack.py) (#216).

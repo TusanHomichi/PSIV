@@ -641,7 +641,7 @@ mod tests {
         put(&mut rom, 0x102, &[0x0000, 0x0200, 0x0000, 0x0210]);
         let found = frame_sequences(&rom, 0, 0x20, &Json::Int(0x40));
         assert_eq!(found.len(), 1);
-        let value = serde_json::Value::from(&found[0]);
+        let value = serde_json::Value::try_from(&found[0]).unwrap();
         assert_eq!(value["timing_model"], "fixed");
         assert_eq!(value["total_frames"], 6);
         assert_eq!(
@@ -706,7 +706,7 @@ mod tests {
         put(&mut rom, 0x180, &[0x0000, 0x0200, 0x8000, 0x0000]);
         let found = frame_sequences(&rom, 0, 0x30, &Json::Null);
         assert_eq!(found.len(), 1);
-        let value = serde_json::Value::from(&found[0]);
+        let value = serde_json::Value::try_from(&found[0]).unwrap();
         assert_eq!(value["timing_model"], "selector");
         assert_eq!(
             value["mapping_pointers"],

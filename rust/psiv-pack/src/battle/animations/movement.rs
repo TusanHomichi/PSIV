@@ -357,7 +357,8 @@ mod tests {
         let sites = coordinate_sites(&rom, 0, 0x30, 0x370);
         assert_eq!(sites.len(), 3);
         let sequence = Json::object().with("object_id", 0x370u16);
-        let movement = serde_json::Value::from(&evidence(&[(0x370, sites)], Some(&sequence)));
+        let movement =
+            serde_json::Value::try_from(&evidence(&[(0x370, sites)], Some(&sequence))).unwrap();
         assert_eq!(movement["status"], "exact");
         assert_eq!(movement["runtime"]["kind"], "linear");
         assert_eq!(
@@ -375,7 +376,7 @@ mod tests {
         let mut rom = vec![0u8; 0x20];
         put(&mut rom, 0, &[0x066C, 0x0004, 0x002E]);
         let sites = coordinate_sites(&rom, 0, 0x10, 0x44);
-        let movement = serde_json::Value::from(&evidence(&[(0x44, sites)], None));
+        let movement = serde_json::Value::try_from(&evidence(&[(0x44, sites)], None)).unwrap();
         assert_eq!(movement["status"], "deferred");
         assert!(movement["runtime"].is_null());
         assert_eq!(movement["tracks"][0]["writes"][0]["delta"], 4);

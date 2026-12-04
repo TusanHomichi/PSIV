@@ -254,7 +254,9 @@ pub fn write(rom: &[u8], root: &Path, animations: &Json) -> Result<Json, PackErr
     let mut entries = Vec::new();
     let mut frame_total = 0;
     for animation in list(animations, "animations") {
-        let id = int(&animation, "enemy_id").unwrap_or(0) as usize;
+        let id = int(&animation, "enemy_id")
+            .and_then(|id| usize::try_from(id).ok())
+            .ok_or_else(|| PackError("an enemy animation has no enemy id".into()))?;
         let composition = field(&animation, "composition");
         let movement = field(&animation, "movement");
         let mut entry = Json::object()
@@ -588,10 +590,10 @@ mod tests {
                 .with("initial_offset_pixels", vec![8u8, 0])
                 .with("step_pixels", vec![1u8, 0]),
         );
-        let out = serde_json::Value::from(&movement_pixels(&movement));
+        let out = serde_json::Value::try_from(&movement_pixels(&movement)).unwrap();
         assert_eq!(out["limit_offset_pixels"], serde_json::json!([8, 0]));
         assert_eq!(out["branches"], serde_json::json!([]));
-        let none = serde_json::Value::from(&movement_pixels(&Json::object()));
+        let none = serde_json::Value::try_from(&movement_pixels(&Json::object())).unwrap();
         assert!(none["limit_offset_pixels"].is_null());
         assert!(none.get("limit_hardware").is_none());
     }

@@ -414,7 +414,7 @@ mod tests {
             skill.element.as_ref().unwrap().name.as_deref(),
             Some("fire")
         );
-        let names = serde_json::Value::from(&targeting(0x31));
+        let names = serde_json::Value::try_from(&targeting(0x31)).unwrap();
         assert_eq!(names["target"], "single_enemy");
         assert_eq!(names["usability"], "battle_and_field");
     }

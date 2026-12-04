@@ -10,7 +10,7 @@ fn title_emits_all_assets_layout_placements_and_last_frame_replay() {
     };
     let root = scratch("title");
     // build() has only ROM bytes and an empty output root: no oracle input.
-    let fragment = Value::from(&build(&rom, &root).unwrap());
+    let fragment = Value::try_from(&build(&rom, &root).unwrap()).unwrap();
     let title = &fragment["title"];
     assert_eq!(title["layout"]["path"], "title/layout.json");
     assert_eq!(title["background"]["png"], "title/background.png");

@@ -96,7 +96,7 @@ fn price(prices: &[Price], item: u8) -> &Price {
 }
 
 fn item_names(rom: &[u8]) -> Result<HashMap<u64, String>, PackError> {
-    let names = serde_json::Value::from(&extract_names(rom)?);
+    let names = extract_names(rom)?.to_value()?;
     Ok(names["item_names"]
         .as_array()
         .into_iter()
@@ -662,9 +662,9 @@ mod tests {
 
     #[test]
     fn an_item_type_outside_the_table_has_no_name() {
-        let named = serde_json::Value::from(&type_json(8));
+        let named = serde_json::Value::try_from(&type_json(8)).unwrap();
         assert_eq!(named["name"], "disposable_item");
-        assert!(serde_json::Value::from(&type_json(11))["name"].is_null());
+        assert!(serde_json::Value::try_from(&type_json(11)).unwrap()["name"].is_null());
     }
 
     #[test]

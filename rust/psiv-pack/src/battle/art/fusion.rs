@@ -263,7 +263,7 @@ mod tests {
         moved[0x1A090] ^= 0xff;
         assert!(mappings(&moved).is_err());
         let root = Output::new("fusion-images");
-        let output = serde_json::Value::from(&write(rom, &root.0).unwrap());
+        let output = serde_json::Value::try_from(&write(rom, &root.0).unwrap()).unwrap();
         assert_eq!(output["count"], 5);
         assert_eq!(output["frames"].as_array().unwrap().len(), 5);
         assert_eq!(output["palette_enemy_id"], 34);

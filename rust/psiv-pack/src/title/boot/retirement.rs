@@ -93,7 +93,7 @@ fn derived_cycle_shape_and_prompt_offset_and_fail_closed_paths() {
         return;
     };
     let (d, frames) = derive(rom.bytes()).unwrap();
-    let d = Value::from(&d);
+    let d = Value::try_from(&d).unwrap();
     assert_eq!(d["line_count"], 4);
     assert_eq!(d["colors_per_line"], 16);
     assert_eq!(
@@ -168,7 +168,7 @@ fn cycle_and_every_original_negative_control_match_local_tape_25() {
     };
     let Some(c) = capture() else { return };
     let expected = &c["frames"];
-    let derived = Value::from(&derive(rom.bytes()).unwrap().0);
+    let derived = Value::try_from(&derive(rom.bytes()).unwrap().0).unwrap();
     assert_eq!(derived["frames"], *expected);
     assert_eq!(derived["line_count"], c["line_count"]);
     assert_eq!(derived["colors_per_line"], c["colors_per_line"]);
@@ -197,7 +197,10 @@ fn cycle_and_every_original_negative_control_match_local_tape_25() {
             data[at..at + 2].copy_from_slice(&word.to_be_bytes());
         }
         assert_eq!(
-            mismatches(&Value::from(&derive(&data).unwrap().0)["frames"], expected),
+            mismatches(
+                &Value::try_from(&derive(&data).unwrap().0).unwrap()["frames"],
+                expected
+            ),
             expected_frames
         );
     }

@@ -264,7 +264,7 @@ mod tests {
         rom[2..9].copy_from_slice(&[0, 0xF8, 0x05, 0x08, 0x10, 0xFC, 0x04]);
         let record = decode_record(&rom, 2).unwrap();
         let entry = &entries_of(&record)[0];
-        let value = serde_json::Value::from(entry);
+        let value = serde_json::Value::try_from(entry).unwrap();
         assert_eq!(value["y"], -8);
         assert_eq!(
             (
@@ -278,7 +278,10 @@ mod tests {
         assert_eq!(value["h_flip"], true);
         assert_eq!(value["attributes_valid"], true);
         assert_eq!(value["x"], -4);
-        assert_eq!(serde_json::Value::from(&record)["record_end"], "0x000009");
+        assert_eq!(
+            serde_json::Value::try_from(&record).unwrap()["record_end"],
+            "0x000009"
+        );
     }
 
     #[test]
@@ -295,7 +298,7 @@ mod tests {
         ] {
             let rom = [0, 0, size, 0, 0, 0, 0];
             let record = decode_record(&rom, 0).unwrap();
-            let entry = serde_json::Value::from(&entries_of(&record)[0]);
+            let entry = serde_json::Value::try_from(&entries_of(&record)[0]).unwrap();
             assert_eq!(
                 (
                     entry["width_tiles"].as_u64(),
@@ -329,7 +332,7 @@ mod tests {
             .with("compressed_bytes_read", 99u8)];
         let sources = pattern_sources(8, 12, Some(10), &plc);
         assert_eq!(sources.len(), 2);
-        let second = serde_json::Value::from(&sources[1]);
+        let second = serde_json::Value::try_from(&sources[1]).unwrap();
         assert_eq!(second["pattern_count"], 2);
         assert!(second.get("compressed_bytes_read").is_none());
         assert!(pattern_sources(18, 22, Some(10), &plc).is_empty());
@@ -339,7 +342,7 @@ mod tests {
     fn a_tile_index_keeps_all_eleven_bits() {
         let rom = [0u8, 0, 0, 0x04, 0x10, 0, 0];
         let record = decode_record(&rom, 0).unwrap();
-        let entry = serde_json::Value::from(&entries_of(&record)[0]);
+        let entry = serde_json::Value::try_from(&entries_of(&record)[0]).unwrap();
         assert_eq!(entry["tile_index"], 0x410);
         assert_eq!(entry["tile_span_end"], 0x411);
     }

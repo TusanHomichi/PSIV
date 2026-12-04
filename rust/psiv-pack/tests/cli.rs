@@ -11,7 +11,7 @@ fn claims_and_argument_or_input_errors_use_the_public_protocol() {
     let value: serde_json::Value = serde_json::from_slice(&claims.stdout).unwrap();
     assert_eq!(
         value,
-        serde_json::Value::from(&psiv_pack::claims(psiv_pack::SECTIONS))
+        psiv_pack::claims(psiv_pack::SECTIONS).to_value().unwrap()
     );
     let scratch = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join(format!("../../build/pack-cli-{}", std::process::id()));

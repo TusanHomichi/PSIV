@@ -125,7 +125,7 @@ fn only_some_lists_end_on_any_negative_word() {
     rom.extend(parts.concat());
     rom.resize(rom.len() + 0x100, 0);
     assert_eq!(
-        serde_json::Value::from(&r.to_json(&rom))["sprite_data"]["entries"][0]["ram_address"],
+        serde_json::Value::try_from(&r.to_json(&rom)).unwrap()["sprite_data"]["entries"][0]["ram_address"],
         "0xFFFFFFFE"
     );
 }
@@ -210,7 +210,7 @@ fn an_object_off_the_table_stride_has_no_symbol() {
 #[test]
 fn decoded_records_keep_coordinates_jump_offsets_and_distinct_chest_contents() {
     let transition = Transition::decode(&[0, 47, 0, 7, 0, 0, 46, 142, 0, 0]);
-    let t = serde_json::Value::from(&transition.json());
+    let t = serde_json::Value::try_from(&transition.json()).unwrap();
     assert_eq!(
         t["source"],
         serde_json::json!({"x_tile":0,"y_tile":47,"x":0,"y":752})
@@ -222,7 +222,10 @@ fn decoded_records_keep_coordinates_jump_offsets_and_distinct_chest_contents() {
     let object = Object::decode(&[0, 0xa0, 0, 0, 2, 0xd0, 0, 0x3c, 0, 0x5c]);
     assert_eq!(object.object_id, 0xa0);
     assert_eq!(object.symbol(), Some("TreasureChest"));
-    assert_eq!(serde_json::Value::from(&object.json())["x"], 0x3c * 8);
+    assert_eq!(
+        serde_json::Value::try_from(&object.json()).unwrap()["x"],
+        0x3c * 8
+    );
     for (raw, kind, item, meseta, white, symbol) in [
         (
             [0, 0, 24, 125, 40, 8],
@@ -241,15 +244,17 @@ fn decoded_records_keep_coordinates_jump_offsets_and_distinct_chest_contents() {
             "WhiteTreasureChest",
         ),
     ] {
-        let c = serde_json::Value::from(&Chest::decode(&raw).json());
+        let c = serde_json::Value::try_from(&Chest::decode(&raw).json()).unwrap();
         assert_eq!(c["contents_type"], kind);
         assert_eq!(c["item_id"], item);
         assert_eq!(c["meseta"], meseta);
         assert_eq!(c["white_chest"], white);
         assert_eq!(c["object_symbol"], symbol);
     }
-    let area =
-        serde_json::Value::from(&Interaction::decode(&[0, 44, 0, 74, 0, 12, 0, 0, 0, 1]).json());
+    let area = serde_json::Value::try_from(
+        &Interaction::decode(&[0, 44, 0, 74, 0, 12, 0, 0, 0, 1]).json(),
+    )
+    .unwrap();
     assert_eq!(area["interaction_type"], 0);
     assert_eq!(area["parameter"], 1);
     assert!(area.get("index").is_none());

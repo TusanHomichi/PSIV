@@ -310,7 +310,7 @@ pub fn map_pictures(
     let composite_pairs: Vec<(u8, u8)> = composite_pairs
         .into_iter()
         .chain(chunk_copy_pairs)
-        .chain(write_composite_pairs(&map_effects))
+        .chain(write_composite_pairs(&map_effects)?)
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();

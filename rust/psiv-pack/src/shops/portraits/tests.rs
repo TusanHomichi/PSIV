@@ -63,7 +63,7 @@ fn all_eight_portraits_keep_source_pixels_palette_and_shared_images() {
     for (record, art) in records.iter().zip(expected_art) {
         assert_eq!(record.record.art, format!("0x{art:06X}"));
         assert_eq!(record.record.png, format!("shops/portraits/{art:06x}.png"));
-        let extra = Value::from(&record.research);
+        let extra = Value::try_from(&record.research).unwrap();
         assert_eq!(extra["size_pixels"], json!([48, 48]));
         assert_eq!(extra["cram_line"], 2);
         assert_eq!(extra["mapping"], "0x2A2B36");

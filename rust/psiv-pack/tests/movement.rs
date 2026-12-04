@@ -18,7 +18,7 @@ fn addq_and_subq_decode_their_own_quick_value_and_direction() {
     rom.resize(0x30, 0);
     let sites: Vec<(i64, String)> = coordinate_sites(&rom, 0, 0x20, 0x40)
         .iter()
-        .map(serde_json::Value::from)
+        .map(|site| site.to_value().unwrap())
         .map(|site| {
             (
                 site["delta"].as_i64().expect("a delta"),

@@ -620,7 +620,7 @@ mod tests {
             seen.push((done, total, name.to_owned()));
         })
         .unwrap();
-        let claimed = serde_json::Value::from(&claims(&sections));
+        let claimed = serde_json::Value::try_from(&claims(&sections)).unwrap();
         let names: Vec<&str> = claimed["sections"]
             .as_array()
             .unwrap()

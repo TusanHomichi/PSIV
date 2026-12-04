@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 mod source;
 
 fn decoded(bytes: &[u8], font: &str, slots: u8) -> Value {
-    Value::from(&decode_string(bytes, font, slots).unwrap())
+    Value::try_from(&decode_string(bytes, font, slots).unwrap()).unwrap()
 }
 fn unhex_value(v: &Value) -> Vec<u8> {
     unhex(v.as_str().unwrap())
@@ -110,7 +110,7 @@ fn retail_names_keep_counts_ids_provenance_and_parallel_fonts() {
         return;
     };
     let data = rom.bytes();
-    let n = Value::from(&extract_names(data).unwrap());
+    let n = Value::try_from(&extract_names(data).unwrap()).unwrap();
     let counts = [11, 8, 153, 112, 14, 160, 40, 54, 54, 160];
     for (spec, count) in NAME_TABLES.iter().zip(counts) {
         let entries = n[spec.name].as_array().unwrap();

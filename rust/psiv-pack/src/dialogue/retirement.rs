@@ -20,7 +20,8 @@ pub(crate) fn emission() -> Option<&'static Emission> {
         .get_or_init(|| {
             let rom = retail_rom("dialogue extraction")?;
             let root = scratch("dialogue");
-            let fragment = Value::from(&build(&rom, &root).unwrap())["dialogue"].clone();
+            let fragment =
+                Value::try_from(&build(&rom, &root).unwrap()).unwrap()["dialogue"].clone();
             fn collect(root: &Path, at: &Path, files: &mut BTreeMap<String, Vec<u8>>) {
                 for entry in std::fs::read_dir(at).unwrap() {
                     let path = entry.unwrap().path();
@@ -91,11 +92,11 @@ fn emitted_references_versions_signatures_and_rebuild_are_consistent() {
     }
     assert_eq!(
         e.fragment["signatures"],
-        Value::from(&Json::from(check_signatures(e.rom.bytes()).unwrap()))
+        Value::try_from(&Json::from(check_signatures(e.rom.bytes()).unwrap())).unwrap()
     );
     let root = scratch("dialogue-repeat");
     assert_eq!(
-        Value::from(&build(&e.rom, &root).unwrap())["dialogue"],
+        Value::try_from(&build(&e.rom, &root).unwrap()).unwrap()["dialogue"],
         e.fragment
     );
     for (path, bytes) in &e.files {

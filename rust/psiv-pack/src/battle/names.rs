@@ -270,7 +270,7 @@ pub type Display = HashMap<u64, Option<String>>;
 /// `_display_names`: each record table's display names, keyed as
 /// `DISPLAY_NAME_TABLES` keys them.
 pub fn display_names(rom: &[u8]) -> Result<HashMap<&'static str, Display>, PackError> {
-    let names = serde_json::Value::from(&crate::text::extract_names(rom)?);
+    let names = crate::text::extract_names(rom)?.to_value()?;
     let tables = [
         ("enemies", "enemy_names"),
         ("items", "item_names"),
@@ -311,7 +311,8 @@ mod text_retirement {
         let Some(rom) = crate::test_support::retail_rom("text display lists") else {
             return;
         };
-        let n = serde_json::Value::from(&crate::text::extract_names(rom.bytes()).unwrap());
+        let n =
+            serde_json::Value::try_from(&crate::text::extract_names(rom.bytes()).unwrap()).unwrap();
         for (table, expected, uppercase) in [
             ("character_names", CHARACTERS.as_slice(), false),
             ("technique_names", TECHNIQUES.as_slice(), true),

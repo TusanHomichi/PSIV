@@ -15,7 +15,6 @@ use psiv_data::{
     SpriteFacing, SpriteRef, TransitionTable, Treasure, VehicleBattleLayout, Warp, WarpSource,
 };
 use serde::de::DeserializeOwned;
-use serde_json::Value;
 
 use super::effects::{field, text};
 use super::layouts::{COLLISION_CELL_PIXELS, CollisionGrid, MapLayout};
@@ -41,7 +40,8 @@ const INTERACTION_EVENT_INDEXES: usize = 0x064F22;
 const INTERACTION_EVENT_COUNT: usize = 32;
 
 fn typed<T: DeserializeOwned>(value: &Json, what: &str) -> Result<T, PackError> {
-    serde_json::from_value(Value::from(value))
+    value
+        .deserialize()
         .map_err(|error| PackError(format!("the reader's type refuses {what}: {error}")))
 }
 

@@ -288,7 +288,7 @@ mod tests {
 
         let (copies, pairs) = resolve_chunk_def_copies(data, dezolis, decoded).unwrap();
         assert_eq!(copies.len(), 1);
-        let val = serde_json::Value::from(&copies[0]);
+        let val = serde_json::Value::try_from(&copies[0]).unwrap();
         let tiles = val["tiles"].as_array().unwrap();
         assert_eq!(tiles.len(), 11, "all 11 Dezolis Garuberk tree chunks");
         for tile in tiles {

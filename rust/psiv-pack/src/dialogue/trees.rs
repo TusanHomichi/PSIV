@@ -873,7 +873,7 @@ mod tests {
         paginate(segments)
             .iter()
             .map(|p| {
-                let v = serde_json::Value::from(p);
+                let v = serde_json::Value::try_from(p).unwrap();
                 (
                     v["lines"]
                         .as_array()
@@ -916,7 +916,7 @@ mod tests {
         let seg = Json::object()
             .with("ctrl", "0xF9")
             .with("operands", vec![0u8]);
-        let out = serde_json::Value::from(&control_segment(&seg).unwrap());
+        let out = serde_json::Value::try_from(&control_segment(&seg).unwrap()).unwrap();
         assert_eq!(out["frames"], 256);
         assert!(control_segment(&code("0xFB")).is_err());
     }

@@ -228,7 +228,7 @@ mod tests {
         raw[32..36].fill(0);
         raw[36..44].fill(0);
         let b = enemy(1, "B", &raw);
-        let census = serde_json::Value::from(&census(&[a, b]));
+        let census = serde_json::Value::try_from(&census(&[a, b])).unwrap();
         assert_eq!(census["with_conditional_ai"], 1);
         assert_eq!(census["ability_ids_used"], serde_json::json!([0, 5, 7]));
         assert_eq!(census["property_values"]["0"], 26);

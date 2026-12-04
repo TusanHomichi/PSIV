@@ -459,7 +459,7 @@ mod tests {
     }
 
     fn decoded(raw: [u8; 8]) -> serde_json::Value {
-        serde_json::Value::from(&decode(0, raw).unwrap().to_json())
+        serde_json::Value::try_from(&decode(0, raw).unwrap().to_json()).unwrap()
     }
 
     /// Ported from the retired Python npc_commands suite's record-format cases (#216).
@@ -499,7 +499,7 @@ mod tests {
     fn retail() -> Option<(Vec<u8>, serde_json::Value)> {
         let rom = crate::test_support::retail_rom("npc commands retail test")?;
         let data = rom.bytes().to_vec();
-        let payload = serde_json::Value::from(&extract_npc_commands(&data).unwrap());
+        let payload = serde_json::Value::try_from(&extract_npc_commands(&data).unwrap()).unwrap();
         Some((data, payload))
     }
 
@@ -598,7 +598,7 @@ mod tests {
             return;
         };
         let root = crate::test_support::scratch("npc-commands");
-        let part = serde_json::Value::from(&build(&rom, &root).unwrap());
+        let part = serde_json::Value::try_from(&build(&rom, &root).unwrap()).unwrap();
         let headline = &part["npc_commands"];
         let blob = std::fs::read(root.join(NAME)).unwrap();
         std::fs::remove_dir_all(&root).unwrap();

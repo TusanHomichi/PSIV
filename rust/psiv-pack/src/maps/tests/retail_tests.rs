@@ -19,11 +19,12 @@ pub(super) fn retail() -> Option<&'static Retail> {
     RETAIL
         .get_or_init(|| {
             let rom = retail_rom("map record tests")?;
-            let records = Value::from(
+            let records = Value::try_from(
                 &extract_maps(rom.bytes(), &Decodes::new(rom.bytes()))
                     .unwrap()
                     .to_json(rom.bytes()),
-            );
+            )
+            .unwrap();
             Some(Retail { rom, records })
         })
         .as_ref()

@@ -114,7 +114,7 @@ mod tests {
         let mut colors = vec![[0; 3]; 64];
         colors[32..48].copy_from_slice(&palette(rom, 0x296300, 16));
         for (character, record) in records.iter().enumerate() {
-            let record = serde_json::Value::from(record);
+            let record = serde_json::Value::try_from(record).unwrap();
             assert_eq!(
                 age(rom, character).unwrap(),
                 word(rom, 0x2A8E12 + character * 2)

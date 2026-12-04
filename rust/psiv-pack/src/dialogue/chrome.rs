@@ -383,7 +383,7 @@ mod tests {
 
     #[test]
     fn a_pattern_word_splits_into_its_fields() {
-        let word = serde_json::Value::from(&pattern_word(0xDEE9));
+        let word = serde_json::Value::try_from(&pattern_word(0xDEE9)).unwrap();
         assert_eq!(word["priority"], true);
         assert_eq!(word["cram_line"], 2);
         assert_eq!(
@@ -395,7 +395,7 @@ mod tests {
 
     #[test]
     fn the_frame_roles_are_tiles_of_the_window_strip() {
-        let roles = serde_json::Value::from(&frame_roles().unwrap());
+        let roles = serde_json::Value::try_from(&frame_roles().unwrap()).unwrap();
         assert_eq!(roles["fill"]["tile"], 0);
         assert_eq!(roles["corner_top_left"]["tile"], 0x69);
         assert_eq!(roles["corner_top_left"]["x"], 0x69 * 8);

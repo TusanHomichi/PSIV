@@ -760,7 +760,10 @@ mod tests {
         // A 4x1 body: tiles 5,6 then 6,5 mirrored.
         let words = [5u16, 6, 0x0800 | 6, 0x0800 | 5];
         let found = placements(&words, 4, 1, 5, 2);
-        let found: Vec<serde_json::Value> = found.iter().map(serde_json::Value::from).collect();
+        let found: Vec<serde_json::Value> = found
+            .iter()
+            .map(|v| serde_json::Value::try_from(v).unwrap())
+            .collect();
         assert_eq!(found.len(), 2);
         assert_eq!(found[0]["offset_cells"], serde_json::json!([0, 0]));
         assert_eq!(found[1]["flip_h"], true);
@@ -791,7 +794,10 @@ mod tests {
         // A 1x2 body: tile 6 above tile 5, both v-flipped.
         let words = [0x1000 | 6u16, 0x1000 | 5];
         let found = placements(&words, 1, 2, 5, 2);
-        let found: Vec<serde_json::Value> = found.iter().map(serde_json::Value::from).collect();
+        let found: Vec<serde_json::Value> = found
+            .iter()
+            .map(|v| serde_json::Value::try_from(v).unwrap())
+            .collect();
         assert_eq!(found.len(), 1);
         assert_eq!(
             (found[0]["flip_v"].clone(), found[0]["flip_h"].clone()),

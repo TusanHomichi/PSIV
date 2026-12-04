@@ -105,7 +105,8 @@ fn hex6(value: usize) -> String {
 }
 
 fn typed<T: DeserializeOwned>(value: &Json, what: &str) -> Result<T, PackError> {
-    serde_json::from_value(serde_json::Value::from(value))
+    value
+        .deserialize()
         .map_err(|error| PackError(format!("the reader's type refuses {what}: {error}")))
 }
 
@@ -542,7 +543,7 @@ mod tests {
         assert_eq!(f.enemies[2].slot, 3);
         assert_eq!(f.enemies[2].enemy_id, 9);
         assert_eq!(mask_slots(0b011), [1, 2]);
-        let groups = serde_json::Value::from(&record.research);
+        let groups = serde_json::Value::try_from(&record.research).unwrap();
         assert_eq!(groups["enemies"][2]["groups"], serde_json::json!([2]));
         assert_eq!(groups["enemies"][0]["groups"], serde_json::json!([1]));
     }

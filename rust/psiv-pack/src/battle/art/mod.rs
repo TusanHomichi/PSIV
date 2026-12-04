@@ -97,7 +97,8 @@ fn write_checked<T: serde::de::DeserializeOwned>(
 ) -> Result<String, PackError> {
     let mut checked = value.clone();
     checked.insert("format_version", super::FORMAT_VERSION);
-    serde_json::from_value::<T>(serde_json::Value::from(&checked))
+    checked
+        .deserialize::<T>()
         .map_err(|error| PackError(format!("{relative} does not read back: {error}")))?;
     crate::write_json(root, relative, &checked)
 }

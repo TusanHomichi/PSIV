@@ -11,7 +11,7 @@ fn every_retail_update_is_accounted_for_in_map_list_order() {
     let data = rom.bytes();
     let maps = extract_maps(data, &Decodes::new(data)).unwrap();
     let updates = extract_map_updates(data, maps.real()).unwrap();
-    let c = Value::from(&updates.census);
+    let c = Value::try_from(&updates.census).unwrap();
     assert_eq!(c["routine_count"], 64);
     assert_eq!(c["map_count"], 361);
     let routines = c["routines"].as_array().unwrap();
@@ -26,7 +26,7 @@ fn every_retail_update_is_accounted_for_in_map_list_order() {
         assert_eq!(
             updates.per_map[&record.id]
                 .iter()
-                .map(|e| Value::from(e)["index"].as_u64().unwrap())
+                .map(|e| Value::try_from(e).unwrap()["index"].as_u64().unwrap())
                 .collect::<Vec<_>>(),
             record
                 .map_updates
@@ -46,11 +46,11 @@ fn every_retail_update_is_accounted_for_in_map_list_order() {
     assert_eq!(
         ordered.per_map[&record.id]
             .iter()
-            .map(|e| Value::from(e)["index"].as_u64().unwrap())
+            .map(|e| Value::try_from(e).unwrap()["index"].as_u64().unwrap())
             .collect::<Vec<_>>(),
         [2, 1, 2, 0]
     );
-    let water = Value::from(&updates.per_map[&0x54][0]);
+    let water = Value::try_from(&updates.per_map[&0x54][0]).unwrap();
     assert_eq!(updates.per_map[&0x54].len(), 1);
     assert_eq!(water["index"], 2);
     let cycles = water["program"]["cycles"].as_array().unwrap();
@@ -110,12 +110,13 @@ fn every_retail_update_is_accounted_for_in_map_list_order() {
             .all(|r| r["program"]["kind"] != "unsupported"),
         "all 64 retail map updates must decode cleanly"
     );
-    let vah_fort = Value::from(
+    let vah_fort = Value::try_from(
         updates.per_map[&0xCA]
             .iter()
-            .find(|e| Value::from(*e)["index"] == 0x11)
+            .find(|e| Value::try_from(*e).unwrap()["index"] == 0x11)
             .unwrap(),
-    );
+    )
+    .unwrap();
     let vah_groups = vah_fort["program"]["groups"].as_array().unwrap();
     assert_eq!(vah_groups.len(), 6);
     assert_eq!(
@@ -129,12 +130,13 @@ fn every_retail_update_is_accounted_for_in_map_list_order() {
         conveyor_belt_chunks(&updates.per_map[&0xCA]),
         (0xA8..=0xAF).collect::<Vec<u8>>()
     );
-    let wpn_plnt = Value::from(
+    let wpn_plnt = Value::try_from(
         updates.per_map[&0xC7]
             .iter()
-            .find(|e| Value::from(*e)["index"] == 0x12)
+            .find(|e| Value::try_from(*e).unwrap()["index"] == 0x12)
             .unwrap(),
-    );
+    )
+    .unwrap();
     let wpn_groups = wpn_plnt["program"]["groups"].as_array().unwrap();
     assert_eq!(wpn_groups.len(), 6);
     assert_eq!(

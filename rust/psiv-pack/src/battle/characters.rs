@@ -538,7 +538,10 @@ mod tests {
     fn known_slots_skip_zero_and_name_past_the_list_as_null() {
         let names = Display::new();
         let list = known(&[0, 2, 0, 41], &TECHNIQUES, &names);
-        let list: Vec<serde_json::Value> = list.iter().map(serde_json::Value::from).collect();
+        let list: Vec<serde_json::Value> = list
+            .iter()
+            .map(|v| serde_json::Value::try_from(v).unwrap())
+            .collect();
         assert_eq!(list.len(), 2);
         assert_eq!(
             (list[0]["slot"].as_u64(), list[0]["symbol"].as_str()),

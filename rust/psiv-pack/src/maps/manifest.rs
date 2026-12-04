@@ -129,7 +129,7 @@ pub fn map_part(
 
     let mut warp_anomalies = Vec::with_capacity(anomalies.len());
     for anomaly in anomalies {
-        let table = anomaly.at(&["table"])?.int()? as u8;
+        let table = anomaly.at(&["table"])?.int_as::<u8>()?;
         let mut entry = with_target(&target, &anomaly);
         if let (Some(world), Some(rect @ Json::Object(_))) =
             (section.overworld(), anomaly.get("rect"))
@@ -137,7 +137,7 @@ pub fn map_part(
             // A world-map door with no map-change cell is one an event opens:
             // each patch is applied to the collision plane to find which.
             let field =
-                |key: &str| -> Result<usize, PackError> { Ok(rect.at(&[key])?.int()? as usize) };
+                |key: &str| -> Result<usize, PackError> { rect.at(&[key])?.int_as::<usize>() };
             let (x, y, width, height) =
                 (field("x")?, field("y")?, field("width")?, field("height")?);
             let cells: Vec<(usize, usize)> = (y..y + height)
@@ -780,7 +780,7 @@ mod tests {
 
     #[test]
     fn each_movement_block_walks_one_cell_at_its_own_speed() {
-        let json = serde_json::Value::from(&step_timing_json(&table()).unwrap());
+        let json = serde_json::Value::try_from(&step_timing_json(&table()).unwrap()).unwrap();
         assert_eq!(json["frames_per_cell"], 8, "the normal block");
         assert_eq!(json["blocks"][0]["frames_per_cell"], 16);
         assert_eq!(json["blocks"][2]["pixels_per_frame"], 4);

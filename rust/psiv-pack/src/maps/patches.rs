@@ -713,7 +713,10 @@ pub fn patch_atlas(
 
 /// `write_composite_pairs`: the `(fg, bg)` composites a map's resolved layout
 /// writes blit.
-pub fn write_composite_pairs(effects: &[Json]) -> Vec<(u8, u8)> {
+pub fn write_composite_pairs(effects: &[Json]) -> Result<Vec<(u8, u8)>, PackError> {
+    let chunk = |id: i128| {
+        u8::try_from(id).map_err(|_| PackError(format!("a layout write names chunk {id}")))
+    };
     let mut pairs = BTreeSet::new();
     for effect in effects {
         for path in items(effect, "paths") {
@@ -723,12 +726,12 @@ pub fn write_composite_pairs(effects: &[Json]) -> Vec<(u8, u8)> {
                 }
                 if let (Some(fg), Some(bg)) = (int(write, "fg_chunk_id"), int(write, "bg_chunk_id"))
                 {
-                    pairs.insert((fg as u8, bg as u8));
+                    pairs.insert((chunk(fg)?, chunk(bg)?));
                 }
             }
         }
     }
-    pairs.into_iter().collect()
+    Ok(pairs.into_iter().collect())
 }
 
 /// `index_writes`: point each resolved write at its atlas tile: the composite

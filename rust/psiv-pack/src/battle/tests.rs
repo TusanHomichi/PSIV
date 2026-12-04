@@ -63,7 +63,7 @@ fn emit(rom: &crate::Rom, name: &str) -> (Value, BTreeMap<&'static str, String>)
         .map(|(key, path, _)| (*key, std::fs::read_to_string(root.join(path))))
         .collect::<Vec<_>>();
     std::fs::remove_dir_all(&root).unwrap();
-    let fragment = Value::from(&fragment.unwrap())["battle"].clone();
+    let fragment = Value::try_from(&fragment.unwrap()).unwrap()["battle"].clone();
     let texts = texts
         .into_iter()
         .map(|(key, text)| (key, text.unwrap()))
@@ -212,7 +212,7 @@ fn every_character_equips_items_the_equipment_file_holds() {
 #[test]
 fn text_name_counts_line_up_with_emitted_record_tables() {
     let Some(r) = retail() else { return };
-    let names = Value::from(&crate::text::extract_names(&r.rom).unwrap());
+    let names = Value::try_from(&crate::text::extract_names(&r.rom).unwrap()).unwrap();
     for (name_table, file, key) in [
         ("enemy_names", "enemies", "enemies"),
         ("enemy_skill_names", "abilities", "enemy_skills"),

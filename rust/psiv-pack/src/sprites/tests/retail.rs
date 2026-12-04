@@ -223,7 +223,9 @@ fn grave_slide_chain_and_walk_speed_records_match_retail() {
             [5, 5, 5, 53]
         );
     }
-    let timing = serde_json::Value::from(&crate::maps::manifest::step_timing_json(rom).unwrap());
+    let timing =
+        serde_json::Value::try_from(&crate::maps::manifest::step_timing_json(rom).unwrap())
+            .unwrap();
     for (block, (frames, speed)) in [(16, 1), (8, 2), (4, 4)].into_iter().enumerate() {
         assert_eq!(timing["blocks"][block]["frames_per_cell"], frames);
         assert_eq!(timing["blocks"][block]["pixels_per_frame"], speed);

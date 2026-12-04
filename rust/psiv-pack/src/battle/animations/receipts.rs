@@ -129,7 +129,9 @@ impl Receipts {
         }
         let routine = string(animation, "routine_offset").unwrap_or_default();
         if let Some(receipt) = self.by_routine.get(routine) {
-            let id = int(animation, "enemy_id").unwrap_or(-1) as i64;
+            let id = int(animation, "enemy_id")
+                .and_then(|id| i64::try_from(id).ok())
+                .ok_or_else(|| PackError(format!("the animation at {routine} has no enemy id")))?;
             if ints(&receipt["enemy_ids"]).contains(&id) {
                 apply_observed(animation, receipt);
             }

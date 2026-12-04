@@ -354,7 +354,11 @@ mod tests {
         let named = owners(0b1000_0000_0101);
         let ids: Vec<_> = named
             .iter()
-            .map(|o| serde_json::Value::from(o)["character_id"].as_u64().unwrap())
+            .map(|o| {
+                serde_json::Value::try_from(o).unwrap()["character_id"]
+                    .as_u64()
+                    .unwrap()
+            })
             .collect();
         assert_eq!(ids, [0, 2]);
         assert_eq!(mask_hex(0x0800), "0x0800");
