@@ -98,28 +98,60 @@ fn an_equipment_id_listed_twice_is_refused() {
 }
 
 #[test]
-fn character_level_and_ability_ids_listed_twice_are_refused() {
-    let Some((dir, good)) = real() else { return };
-    good.validate(&dir).unwrap();
+fn level_and_ability_ids_listed_twice_are_refused() {
+    fn record<T: serde::de::DeserializeOwned>(json: serde_json::Value) -> T {
+        serde_json::from_value(json).unwrap()
+    }
+    let (dir, good) = synthetic();
+    let mut with = good.clone();
+    for id in [0, 1] {
+        with.levels.characters.push(record(serde_json::json!({
+            "character_id": id, "character": "A", "starting_level": 1, "levels": []
+        })));
+    }
+    with.levels.character_count = 2;
+    let ability = |id: u16, kind: &str| -> Ability {
+        record(serde_json::json!({
+            "id": id, "kind": kind, "effect_id": 1, "effect_out_of_range": false
+        }))
+    };
+    let abilities = &mut with.abilities;
+    for id in [1, 2] {
+        abilities.techniques.push(ability(id, "techniques"));
+        abilities.skills.push(ability(id, "skills"));
+        abilities.enemy_skills.push(ability(id, "enemy_skills"));
+        abilities.item_effects.push(ability(id, "item_effects"));
+        abilities.combos.push(record(serde_json::json!({
+            "id": id, "display_name": "A", "effect_id": 1, "range": 1,
+            "power_or_hit_chance": 0, "resistance_stat": {"id": 7}, "element": {"id": 6},
+            "participants": 2, "ordered": false, "setups": [[1, 2]]
+        })));
+    }
+    with.validate(&dir).expect("distinct ids validate");
 
-    let mut files = good.clone();
-    files.characters.characters[1].character_id = 0;
-    refused(&files, &dir, "characters.json");
-
-    let mut files = good.clone();
+    let mut files = with.clone();
     files.levels.characters[1].character_id = 0;
     refused(&files, &dir, "levels.json");
-
     for kind in 0..5 {
-        let mut files = good.clone();
+        let mut files = with.clone();
         let abilities = &mut files.abilities;
         match kind {
-            0 => abilities.techniques[1].id = abilities.techniques[0].id,
-            1 => abilities.skills[1].id = abilities.skills[0].id,
-            2 => abilities.enemy_skills[1].id = abilities.enemy_skills[0].id,
-            3 => abilities.item_effects[1].id = abilities.item_effects[0].id,
-            _ => abilities.combos[1].id = abilities.combos[0].id,
+            0 => abilities.techniques[1].id = 1,
+            1 => abilities.skills[1].id = 1,
+            2 => abilities.enemy_skills[1].id = 1,
+            3 => abilities.item_effects[1].id = 1,
+            _ => abilities.combos[1].id = 1,
         }
         refused(&files, &dir, "abilities.json");
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_character_id_listed_twice_is_refused() {
+    let Some((dir, good)) = real() else { return };
+    good.validate(&dir).unwrap();
+    let mut files = good.clone();
+    files.characters.characters[1].character_id = 0;
+    refused(&files, &dir, "characters.json");
 }
