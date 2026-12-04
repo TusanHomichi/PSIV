@@ -93,8 +93,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 try:  # imported as `tools.godot` by tests and verifiers
+    from tools import rust_helper
     from tools.repo_files import RepoFilesError, repo_files
 except ModuleNotFoundError:  # direct `python3 tools/godot.py`, or `from godot import`
+    import rust_helper
     from repo_files import RepoFilesError, repo_files
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -531,7 +533,11 @@ def remove_run_root(root: Path, keep_record: bool = False) -> None:
         if not _RUN_ROOT_ENTRY.match(entry.name):
             continue
         if entry.is_dir() and not entry.is_symlink():
-            # The library snapshot is read-only; its directory is not.
+            # The library snapshot is read-only, and a run may leave a
+            # read-only directory too (Godot's cache, a test's `0o555`):
+            # rmtree cannot unlink from a directory it cannot write.
+            for directory, _, _ in os.walk(entry):
+                os.chmod(directory, stat.S_IMODE(os.lstat(directory).st_mode) | stat.S_IRWXU)
             shutil.rmtree(entry)
         else:
             entry.unlink()
@@ -588,18 +594,13 @@ def exit_leaks_binary() -> Path:
     `CARGO_TARGET_DIR`."""
     global _exit_leaks_binary
     if _exit_leaks_binary is None:
-        command = ["cargo", "build", "--quiet", "--manifest-path", str(ROOT / "rust" / "Cargo.toml"),
-                   "-p", EXIT_LEAKS_PACKAGE, "--bin", EXIT_LEAKS_PACKAGE, "--message-format=json"]
         try:
-            built = subprocess.run(command, capture_output=True, text=True, check=False)
-        except OSError as error:
-            raise GodotError(f"cannot build {EXIT_LEAKS_PACKAGE}: {error}") from error
-        executables = [message["executable"] for message in map(json.loads, built.stdout.splitlines())
-                       if message.get("reason") == "compiler-artifact" and message.get("executable")]
-        if built.returncode != 0 or not executables:
-            raise GodotError(f"cannot build {EXIT_LEAKS_PACKAGE} (cargo exit {built.returncode}): "
-                             + built.stderr.strip())
-        _exit_leaks_binary = Path(executables[-1])
+            _exit_leaks_binary = rust_helper.cargo_build(
+                ["--quiet", "--manifest-path", str(ROOT / "rust" / "Cargo.toml"),
+                 "-p", EXIT_LEAKS_PACKAGE, "--bin", EXIT_LEAKS_PACKAGE],
+                EXIT_LEAKS_PACKAGE, EXIT_LEAKS_PACKAGE)
+        except (OSError, ValueError) as error:
+            raise GodotError(str(error)) from error
     return _exit_leaks_binary
 
 

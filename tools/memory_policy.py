@@ -20,6 +20,11 @@ import os
 from pathlib import Path
 import subprocess
 
+try:
+    from tools import rust_helper
+except ModuleNotFoundError:
+    import rust_helper
+
 ROOT = Path(__file__).resolve().parents[1]
 BUILD_INPUTS = (
     "rust/psiv-memory-verdict/src/identity.rs",
@@ -34,16 +39,14 @@ _policy_stat: os.stat_result | None = None
 
 
 def _exchange(binary: Path, request: dict) -> dict:
-    result = subprocess.run([str(binary)], input=json.dumps(request),
-                            capture_output=True, text=True, check=False)
-    output = json.loads(result.stdout)
-    if result.returncode or not isinstance(output, dict):
-        raise ValueError("Rust memory policy failed: " + result.stderr.strip())
+    output = rust_helper.exchange(binary, request, "Rust memory policy")
+    if not isinstance(output, dict):
+        raise ValueError(f"Rust memory policy answered {type(output).__name__}, not an object")
     return output
 
 
 def _inputs(root: Path) -> dict:
-    return {name: (root / name).read_text(encoding="utf-8") for name in BUILD_INPUTS}
+    return rust_helper.source_inputs(root, BUILD_INPUTS)
 
 
 def _current(binary: Path, expected: dict) -> bool:
@@ -83,18 +86,12 @@ def _resolve(root: Path) -> Path:
         from heavy_lock import BUILD, heavy_lock_path, hold_heavy_lock
     try:
         with hold_heavy_lock(heavy_lock_path(root), lock_class=BUILD):
-            built = subprocess.run(["cargo", "build", "--quiet", "--locked", "--manifest-path",
-                                    manifest, "-p", "psiv-memory-verdict", "--message-format=json"],
-                                   capture_output=True, text=True, check=False)
+            binary = rust_helper.cargo_build(
+                ["--quiet", "--locked", "--manifest-path", manifest, "-p", "psiv-memory-verdict"],
+                "psiv-memory-verdict", "Rust memory policy")
     except SystemExit as error:
         raise ValueError("the Rust memory policy is missing or stale; build it under the build "
                          "class before entering a Godot or Python holder") from error
-    executables = [item["executable"] for item in map(json.loads, built.stdout.splitlines())
-                   if item.get("reason") == "compiler-artifact" and item.get("executable")
-                   and item.get("target", {}).get("name") == "psiv-memory-verdict"]
-    if built.returncode or not executables:
-        raise ValueError("cannot build Rust memory policy: " + built.stderr.strip())
-    binary = Path(executables[-1])
     if not _current(binary, expected):
         raise ValueError("the built Rust memory policy does not match its current source inputs")
     _policy_binary, _policy_inputs, _policy_stat = binary, expected, binary.stat()
