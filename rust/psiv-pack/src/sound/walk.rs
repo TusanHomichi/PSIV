@@ -128,6 +128,11 @@ pub(super) fn decode_track(
             };
             *result.command_counts.entry(opcode).or_default() += 1;
             size = spec.length;
+            // A branch or call reads its displacement below: refuse one the
+            // track cuts short before reading past it.
+            if matches!(opcode, 0xF6..=0xF8) && pos + size > end {
+                return Err(truncated(track_id, opcode, pos, end));
+            }
             if opcode == 0xEF || opcode == 0xF5 {
                 if pos + 1 >= end {
                     let what = if opcode == 0xEF { "EF" } else { "F5" };
@@ -179,12 +184,7 @@ pub(super) fn decode_track(
         }
 
         if pos + size > end {
-            return Err(error(format!(
-                "{track_id}: {} at {} truncates at {}",
-                hx(usize::from(opcode), 2),
-                at(pos),
-                at(end)
-            )));
+            return Err(truncated(track_id, opcode, pos, end));
         }
         result.covered.extend(pos..pos + size);
         result.byte_values.extend(&rom[pos..pos + size]);
@@ -201,4 +201,14 @@ pub(super) fn decode_track(
         }
     }
     Ok(result)
+}
+
+/// A command at `pos` whose operands run past `end`.
+fn truncated(track_id: &str, opcode: u8, pos: usize, end: usize) -> PackError {
+    error(format!(
+        "{track_id}: {} at {} truncates at {}",
+        hx(usize::from(opcode), 2),
+        rom_offset(pos),
+        rom_offset(end)
+    ))
 }

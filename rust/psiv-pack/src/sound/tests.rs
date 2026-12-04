@@ -35,6 +35,25 @@ fn a_loop_walks_both_ways_and_a_call_returns() {
 }
 
 #[test]
+fn a_branch_or_call_cut_short_is_refused_before_its_operand_is_read() {
+    // Each command's displacement would run past the end of the image: the
+    // walk names the truncated command rather than reading beyond it.
+    for (track, message) in [
+        (
+            &[0xF6, 0x00][..],
+            "t: 0xF6 at 0x000000 truncates at 0x000002",
+        ),
+        (
+            &[0xF7, 0x00, 0x02, 0xFF],
+            "t: 0xF7 at 0x000000 truncates at 0x000004",
+        ),
+        (&[0xF8, 0x00], "t: 0xF8 at 0x000000 truncates at 0x000002"),
+    ] {
+        assert_eq!(walk(track).err().map(|e| e.0), Some(message.to_owned()));
+    }
+}
+
+#[test]
 fn the_walk_refuses_what_the_driver_cannot_play() {
     for (track, message) in [
         (&[0xF9][..], "t: RETURN without GOSUB at 0x000000"),
