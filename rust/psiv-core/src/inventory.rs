@@ -227,10 +227,11 @@ impl Inventory {
             if self.slots[read] == EMPTY {
                 continue;
             }
+            // Every hole the read cursor passed is swapped up behind it, so
+            // the slots from `write` on are already empty when it finishes.
             self.slots.swap(write, read);
             write += 1;
         }
-        self.slots[write..].fill(EMPTY);
     }
 
     /// The full-inventory path: gives up whatever is in `slot` and puts `item`

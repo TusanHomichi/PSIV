@@ -21,7 +21,7 @@
 //! # The swing: two hit passes, or three, and the last one deciding
 //!
 //! `loc_AF9C` (`ps4.asm:16810-16815`) stores the command data's **low byte** —
-//! `loc_684A` (`ps4.asm:9873-9874`) writes `#6` and then `($FFFFF43D).w`, the
+//! `loc_684A` (`ps4.asm:9873-9874`, `9884-9885`) writes `#6` and then `($FFFFF43D).w`, the
 //! vehicle index, into `Battle_Command_Data`, and `andi.w #$FF, d0` reads that
 //! low byte back out — in the actor's `ability` (`$24`), and drives the
 //! ten-state machine `loc_AFE4` (`ps4.asm:16831-16841`). Two of its frames
@@ -154,7 +154,7 @@ const HIT_PASSES_MAX: usize = HIT_PASSES_BASE + HIT_PASSES_HAND_BACK;
 ///
 /// `loc_B14C` (`ps4.asm:16957-16960`) dispatches on the actor's `ability`,
 /// which for a vehicle is the vehicle index (`loc_684A` writes `#6` and then
-/// `($FFFFF43D).w` into the command data, `ps4.asm:9873-9874`), through
+/// `($FFFFF43D).w` into the command data, `ps4.asm:9873-9874`, `9884-9885`), through
 /// `loc_B15C` (`ps4.asm:16964-16968`): entry 1 → `loc_B166` (`$644`), 2 →
 /// `loc_B17E` (`$648`), 3 → `loc_B184` (`$64C`). The three ids name the
 /// routines in the battle object table (`ps4.asm:74660-74662`), and each
@@ -327,16 +327,9 @@ pub fn resolve_vehicle_attack(
     let mut died = Vec::new();
     for (target, verdict) in pass.verdicts {
         if verdict == Verdict::Miss {
-            let remaining = roster
-                .get(target)
-                .map_or(0, |fighter| fighter.stats.curr_hp);
-            events.push(BattleEvent::Resolved {
-                actor,
-                target,
-                verdict,
-                damage: None,
-                remaining_hp: remaining,
-            });
+            if let Some(fighter) = roster.get(target) {
+                fighter.report_miss(actor, events);
+            }
             continue;
         }
 
@@ -361,23 +354,13 @@ pub fn resolve_vehicle_attack(
         let damage = clamp_damage(calculate_damage(attack, defence, element, bonus, rolls));
 
         let fighter = roster.get_mut(target).expect("vehicle target present");
-        let signed = i32::from(fighter.stats.curr_hp) - i32::from(damage);
-        fighter.stats.curr_hp = signed.max(0) as u16;
-        let remaining = fighter.stats.curr_hp;
-        let killed = signed <= 0 && !fighter.stats.is_out();
-        if killed {
-            fighter.mark_defeated();
-        }
-
-        events.push(BattleEvent::Resolved {
-            actor,
-            target,
-            verdict,
-            damage: Some(damage),
-            remaining_hp: remaining,
-        });
-        if killed {
-            events.push(BattleEvent::Died { fighter: target });
+        // `loc_AF9C` stores the command's low byte as the ability word
+        // (`ps4.asm:16810-16815`), and the vehicle Attack command's low byte is
+        // `Vehicle_Index` (`move.b ($FFFFF43D).w, (a0)+`, `ps4.asm:9873-9874`, `9884-9885`),
+        // never zero. `Character_DamageEnemy` therefore takes `loc_27D4`
+        // (`ps4.asm:3944-3945`, `3988-3989`): a magic hit on a named target.
+        fighter.reaction_flags |= super::fighters::reaction::MAGIC;
+        if fighter.apply_damage(actor, verdict, damage, events) {
             died.push(target);
         }
     }

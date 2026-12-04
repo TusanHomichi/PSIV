@@ -1,16 +1,15 @@
-//! Retail vehicle-skill records and their Tier-2 battle dispatcher.
+//! Retail vehicle-skill records and their battle dispatcher.
 //!
-//! The records are `VehicleSkillData` at `ps4.asm:321275`. Vehicle commands
-//! use the ordinary hit-flag pass (`loc_B6A2`), then `Character_DamageEnemy`
-//! reads the skill record for the damage formula. A non-damage effect is
-//! dispatched afterwards by `Battle_DoAttackEffect`; the current retail data
-//! has one such record, N-Spher's death effect.
+//! The records are `VehicleSkillData` at `ps4.asm:321275`. A damage record's
+//! hit flags come from `loc_B6A2`'s no-roll arm (`loc_B75A`), then
+//! `Character_DamageEnemy` reads the skill record for the damage formula. The
+//! current retail data has one non-damage record, N-Spher's death effect,
+//! whose object runs only the death chance pass (see [`resolve_vehicle_skill`]).
 
-use super::action::roll_hits;
 use super::chances::{Verdict, calculate_chances};
 use super::damage::{calculate_damage, clamp_damage};
 use super::event::{BattleEvent, Skipped};
-use super::fighters::{FighterId, Roster};
+use super::fighters::{FighterId, Roster, reaction};
 use super::rng::Rolls;
 
 /// The effect id in byte 1 of `VehicleSkillData` that the current records
@@ -140,25 +139,10 @@ fn apply_damage(
     roster: &mut Roster,
     actor: FighterId,
     target: FighterId,
-    verdict: Verdict,
     skill: &VehicleSkillData,
     rolls: &mut impl Rolls,
     events: &mut Vec<BattleEvent>,
 ) -> bool {
-    if verdict == Verdict::Miss {
-        let remaining = roster
-            .get(target)
-            .map_or(0, |fighter| fighter.stats.curr_hp);
-        events.push(BattleEvent::Resolved {
-            actor,
-            target,
-            verdict,
-            damage: None,
-            remaining_hp: remaining,
-        });
-        return false;
-    }
-
     let attack = roster
         .get(actor)
         .map_or(0, |fighter| u16::from(fighter.stats.strength.battle));
@@ -168,9 +152,7 @@ fn apply_damage(
             target_factor(&fighter.stats, skill.element),
         )
     });
-    // Vehicle damage calls `loc_26D0` with the record's byte 4 as d4. It does
-    // not substitute the physical critical bonus even when the generic hit
-    // flag came back critical.
+    // Vehicle damage calls `loc_26D0` with the record's byte 4 as d4.
     let damage = clamp_damage(calculate_damage(
         attack,
         defence,
@@ -179,31 +161,25 @@ fn apply_damage(
         rolls,
     ));
     let fighter = roster.get_mut(target).expect("vehicle target present");
-    let signed = i32::from(fighter.stats.curr_hp) - i32::from(damage);
-    fighter.stats.curr_hp = signed.max(0) as u16;
-    let remaining = fighter.stats.curr_hp;
-    let killed = signed <= 0 && fighter.is_alive();
-    if killed {
-        fighter.mark_defeated();
-    }
-    events.push(BattleEvent::Resolved {
-        actor,
-        target,
-        verdict,
-        damage: Some(damage),
-        remaining_hp: remaining,
-    });
-    if killed {
-        events.push(BattleEvent::Died { fighter: target });
-    }
-    killed
+    // `loc_27D4` (`ps4.asm:3988-3992`): the command's ability word is the skill
+    // id, so `Character_DamageEnemy` marks the enemy as hit by magic, and the
+    // whole-side aim `loc_B1A6` walks (`Current_Target_Index` negative,
+    // `ps4.asm:16999-17004`) adds the multi-target bit.
+    fighter.reaction_flags |= reaction::MAGIC | reaction::MULTI_TARGET;
+    fighter.apply_damage(actor, Verdict::Normal, damage, events)
 }
 
 /// Resolves a proven vehicle-skill record against every living enemy.
 ///
-/// This follows the retail order: generic hit flags, skill damage, then the
-/// effect dispatcher. The return value is the complete death list in event
-/// order so the battle engine can award rewards exactly as it does for a
+/// A damage record draws **no** hit rolls: `loc_B6A2` sends any command other
+/// than 6 whose ability word is nonzero to `loc_B75A` (`ps4.asm:17513-17517`),
+/// which clears every living slot's hit flag to a normal hit
+/// (`ps4.asm:17559-17577`). N-Spher's slot of `loc_B2C8` is `loc_B30A`
+/// (`ps4.asm:17083-17128`), which never runs `loc_B6A2` or the damage pass:
+/// it goes straight to the death chance pass (`loc_5F5C`) and
+/// `BattleObj_NSpher` zeroes the HP of the enemies that failed it
+/// (`BattleObj_NSpher`, `ps4.asm:83568`, its HP clear at `83648-83677`). The return value is the complete death list in
+/// event order so the battle engine can award rewards exactly as it does for a
 /// physical attack.
 pub fn resolve_vehicle_skill(
     roster: &mut Roster,
@@ -232,48 +208,18 @@ pub fn resolve_vehicle_skill(
         actor,
         targets: targets.clone(),
     });
-    let pass = roll_hits(roster, actor, &targets, true, rolls);
     let mut died = Vec::new();
-    for (target, verdict) in &pass.verdicts {
-        if apply_damage(roster, actor, *target, *verdict, record, rolls, events) {
-            died.push(*target);
-        }
-    }
-
-    let mut effect_targets = Vec::new();
-    if record.effect == VehicleSkillEffectKind::Death {
-        let actor_strength = roster
-            .get(actor)
-            .map_or(0, |fighter| i16::from(fighter.stats.strength.battle));
-        for target in &targets {
-            let Some(fighter) = roster.get(*target) else {
-                continue;
-            };
-            if !fighter.is_alive() {
-                continue;
+    let effect_targets = match record.effect {
+        VehicleSkillEffectKind::Damage => {
+            for target in &targets {
+                if apply_damage(roster, actor, *target, record, rolls, events) {
+                    died.push(*target);
+                }
             }
-            // `AbilityEffect_Death` calls `Battle_CalculateChances` with the
-            // skill's byte 4 as d4 and effect id 2 as d5. The element factor
-            // and mental resistance come from the same record.
-            let verdict = calculate_chances(
-                actor_strength,
-                resistance(&fighter.stats, record.resistance) as i16,
-                target_factor(&fighter.stats, record.element) as i16,
-                record.power as i16,
-                2,
-                rolls,
-            );
-            if verdict != Verdict::Miss {
-                effect_targets.push(*target);
-            }
+            targets
         }
-    } else {
-        effect_targets.extend(
-            pass.verdicts
-                .iter()
-                .filter_map(|(target, verdict)| (*verdict != Verdict::Miss).then_some(*target)),
-        );
-    }
+        VehicleSkillEffectKind::Death => death_pass(roster, actor, &targets, record, rolls),
+    };
 
     events.push(BattleEvent::VehicleSkillEffect {
         actor,
@@ -281,23 +227,51 @@ pub fn resolve_vehicle_skill(
         effect: record.effect,
         targets: effect_targets.clone(),
     });
-    for target in effect_targets {
-        if roster
-            .get(target)
-            .is_some_and(|fighter| !fighter.is_alive())
-        {
-            continue;
-        }
-        if record.effect == VehicleSkillEffectKind::Death {
-            let fighter = roster
-                .get_mut(target)
-                .expect("vehicle effect target present");
+    if record.effect == VehicleSkillEffectKind::Death {
+        for target in effect_targets {
+            let Some(fighter) = roster.get_mut(target).filter(|f| f.is_alive()) else {
+                continue;
+            };
             fighter.mark_defeated();
             events.push(BattleEvent::Died { fighter: target });
             died.push(target);
         }
     }
     died
+}
+
+/// N-Spher's chance pass: the targets `AbilityEffect_Death` lands on.
+fn death_pass(
+    roster: &Roster,
+    actor: FighterId,
+    targets: &[FighterId],
+    record: &VehicleSkillData,
+    rolls: &mut impl Rolls,
+) -> Vec<FighterId> {
+    let actor_strength = roster
+        .get(actor)
+        .map_or(0, |fighter| i16::from(fighter.stats.strength.battle));
+    let mut landed = Vec::new();
+    for target in targets {
+        let Some(fighter) = roster.get(*target).filter(|f| f.is_alive()) else {
+            continue;
+        };
+        // `AbilityEffect_Death` calls `Battle_CalculateChances` with the
+        // skill's byte 4 as d4 and effect id 2 as d5. The element factor
+        // and mental resistance come from the same record.
+        let verdict = calculate_chances(
+            actor_strength,
+            resistance(&fighter.stats, record.resistance) as i16,
+            target_factor(&fighter.stats, record.element) as i16,
+            record.power as i16,
+            2,
+            rolls,
+        );
+        if verdict != Verdict::Miss {
+            landed.push(*target);
+        }
+    }
+    landed
 }
 
 #[cfg(test)]
@@ -353,14 +327,35 @@ mod tests {
         roster.get_mut(id(6)).expect("first enemy").stats.curr_hp = 500;
         roster.get_mut(id(7)).expect("second enemy").stats.curr_hp = 500;
         let mut events = Vec::new();
-        let draws = std::iter::once(40u16)
-            .chain(std::iter::repeat_n(7u16, 16))
-            .chain(std::iter::once(40u16))
-            .chain(std::iter::repeat_n(0u16, 16))
-            .collect::<Vec<_>>();
+        // No hit rolls: `loc_B6A2` sends a command-7 skill to `loc_B75A`
+        // (`ps4.asm:17513-17517`), which marks every living enemy a normal hit.
+        // Draws that would have missed as hit rolls are spent on damage.
+        let draws =
+            std::iter::repeat_n(0u16, 2 * super::super::damage::DAMAGE_DRAWS).collect::<Vec<_>>();
         let mut rolls = SliceRolls::new(&draws);
         let died = resolve_vehicle_skill(&mut roster, id(1), 1, &mut rolls, &mut events);
         assert!(died.is_empty());
+        let normal_hits = events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event,
+                    BattleEvent::Resolved {
+                        verdict: Verdict::Normal,
+                        damage: Some(_),
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert_eq!(normal_hits, 2, "both living enemies take a normal hit");
+        for enemy in [6, 7] {
+            assert_eq!(
+                roster.get(id(enemy)).expect("enemy").reaction_flags,
+                reaction::MAGIC | reaction::MULTI_TARGET,
+                "loc_27D4 marks every enemy the skill damages"
+            );
+        }
         assert!(events.iter().any(|event| matches!(
             event,
             BattleEvent::VehicleSkillEffect {
@@ -374,7 +369,7 @@ mod tests {
                 .iter()
                 .any(|event| matches!(event, BattleEvent::VehicleSkillEffectUnavailable { .. }))
         );
-        assert_eq!(rolls.drawn(), 2 + 2 * super::super::damage::DAMAGE_DRAWS);
+        assert_eq!(rolls.drawn(), 2 * super::super::damage::DAMAGE_DRAWS);
     }
 
     #[test]
@@ -389,16 +384,24 @@ mod tests {
             .mental
             .battle = 100;
         let mut events = Vec::new();
-        // Two generic hit rolls, then two damage rolls, then two N-Spher
-        // effect rolls. The first effect misses at r=0; the second lands at
-        // r=63 against the fixture's mental resistance.
-        let draws = std::iter::repeat_n(63u16, 2)
-            .chain(std::iter::repeat_n(0u16, 32))
-            .chain([0u16, 63u16])
-            .collect::<Vec<_>>();
-        let mut rolls = SliceRolls::new(&draws);
+        // `loc_B30A` (`ps4.asm:17121-17128`) skips the hit and damage passes:
+        // only the two N-Spher chance rolls. The first misses at r=0; the
+        // second lands at r=63 against the fixture's mental resistance.
+        let mut rolls = SliceRolls::new(&[0, 63]);
         let died = resolve_vehicle_skill(&mut roster, id(1), 7, &mut rolls, &mut events);
         assert_eq!(died, vec![id(7)]);
+        assert_eq!(rolls.drawn(), 2);
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, BattleEvent::Resolved { .. })),
+            "N-Spher deals no damage"
+        );
+        assert_eq!(
+            roster.get(id(6)).expect("first enemy").stats.curr_hp,
+            500,
+            "the survivor of the chance pass keeps its HP"
+        );
         assert_eq!(
             roster.get(id(6)).expect("first enemy").stats.status & status::DEAD,
             0

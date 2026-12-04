@@ -418,3 +418,94 @@ fn macro_single_target_combo_resolves_lead_macro_target_and_tie_draws() {
         "equal-deficit macro lead must consume 1 tie-break draw before all-enemy combo"
     );
 }
+
+#[test]
+fn a_macro_swing_keeps_its_scanned_aim_on_a_transient_enemy() {
+    // `loc_5A98` under `Battle_Macro_Flag` (`ps4.asm:8328-8329`) scans once;
+    // `resolve_macro_command` made that scan, so the swing does not re-aim.
+    use crate::battle::action::{Reach, aimed_targets};
+    use crate::battle::retarget::AimSource;
+    let data = fixtures::data();
+    let mut roster = Roster::new();
+    let chaz = PartyMember::seat(&fixtures::chaz(), &data).unwrap();
+    roster.add_party_member(chaz.character, chaz.name, chaz.stats);
+    roster.add_enemy(1, &fixtures::zoran_bult());
+    roster.add_enemy(2, &fixtures::zoran_bult());
+    roster.get_mut(id(7)).unwrap().transient = true;
+    let mut rolls = SliceRolls::new(&[0]);
+    let commanded = aimed_targets(
+        &roster,
+        id(1),
+        Some(id(7)),
+        Reach::Single,
+        AimSource::Commanded,
+        &mut rolls,
+    );
+    assert_eq!((commanded, rolls.drawn()), (vec![id(6)], 1));
+    let mut rolls = SliceRolls::new(&[0]);
+    let scanned = aimed_targets(
+        &roster,
+        id(1),
+        Some(id(7)),
+        Reach::Single,
+        AimSource::Scanned,
+        &mut rolls,
+    );
+    assert_eq!((scanned, rolls.drawn()), (vec![id(7)], 0));
+}
+
+#[test]
+fn a_member_the_macro_omits_swings_at_the_largest_deficit() {
+    // A member a full macro lacks takes the plain attack `Event_AddMacro`
+    // (`ps4.asm:133467`) would have written, and under `Battle_Macro_Flag`
+    // a swing goes straight to `loc_5A98`'s scan (`ps4.asm:8328-8329`): the
+    // largest deficit wins and an equal one costs one draw.
+    let data = test_data();
+    let party = || {
+        // Item 2 is Chaz's single-target weapon; `member`'s item 3 hits all.
+        let mut swordsman = member(1, 30, 100, 100, &[], &[]);
+        swordsman.stats.equipment[0] = 2;
+        vec![member(0, 40, 100, 100, &[], &[]), swordsman]
+    };
+    // Character 0 defends; character 1 has no command in the macro.
+    let rec = macro_from(&[(0, 5, 0)]);
+    let swing = |events: &[BattleEvent]| {
+        events.iter().find_map(|e| match e {
+            BattleEvent::Attacked { actor, targets } if *actor == id(2) => Some(targets.clone()),
+            _ => None,
+        })
+    };
+
+    // Equal deficits: the tie draw's low bit picks the slot.
+    for (roll, expected) in [(0, id(6)), (1, id(7))] {
+        let stream = [roll];
+        let mut rolls = SliceRolls::new(&stream);
+        let (mut battle, _) =
+            Battle::start(&formation(2), party(), &data, true, &mut rolls).unwrap();
+        let events = battle
+            .round(&RoundOrders::Macro(rec), &data, &mut rolls)
+            .unwrap();
+        assert_eq!(
+            swing(&events),
+            Some(vec![expected]),
+            "tie draw {roll}: {events:?}"
+        );
+    }
+
+    // Slot 7 wounded: the scan takes it over the first living enemy, slot 6.
+    let mut rolls = SliceRolls::new(&[0]);
+    let (mut battle, _) = Battle::start(&formation(2), party(), &data, true, &mut rolls).unwrap();
+    battle
+        .round(
+            &RoundOrders::Commands(vec![Command::Defend, Command::AttackTarget(id(7))]),
+            &data,
+            &mut rolls,
+        )
+        .unwrap();
+    let hp = |slot| battle.roster().get(id(slot)).unwrap().stats.curr_hp;
+    assert!(hp(6) == 400 && hp(7) < 400);
+    let events = battle
+        .round(&RoundOrders::Macro(rec), &data, &mut rolls)
+        .unwrap();
+    assert_eq!(swing(&events), Some(vec![id(7)]), "{events:?}");
+}

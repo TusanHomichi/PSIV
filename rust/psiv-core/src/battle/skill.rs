@@ -6,9 +6,11 @@
 //! CharSkill_SkillObjsOffs (ps4.asm:15403-15459) owns the ID dispatch.
 //! Shared support rules live in player_effect; healing tails in skill_recovery.
 
+use super::fighters::{multi_target_bit, reaction};
 use super::player_effect::{self, Effect};
-use super::retarget;
-use super::technique::{in_range, stat};
+use super::retarget::{self, AimSource};
+use super::targeting::target_range;
+use super::technique::{commanded_in_range, in_range, stat};
 #[path = "skill_recovery.rs"]
 mod recovery;
 use super::{BattleData, BattleDataError, BattleEvent, FighterId, Rolls, Roster, Side, Verdict};
@@ -48,7 +50,7 @@ impl Skill {
         matches!(self.targeting >> 4, 1 | 3)
             && self.power_stat <= 7
             && self.resistance <= 7
-            && self.targeting & 15 <= 9
+            && target_range(self.targeting) <= 9
             && (self.element <= 14 || self.element == 16)
             && matches!((self.id, self.effect),
                 (1..=19 | 49..=51, 1)
@@ -87,8 +89,7 @@ pub fn skill_targets(roster: &Roster, actor: FighterId, skill: &Skill) -> Vec<Fi
     roster
         .iter()
         .filter(|f| {
-            (f.is_alive() || skill.id == 45)
-                && in_range(&f.stats, f.id, actor, skill.targeting & 15)
+            (f.is_alive() || skill.id == 45) && in_range(&f.stats, f.id, actor, skill.targeting)
         })
         .map(|f| f.id)
         .collect()
@@ -98,7 +99,7 @@ pub(super) fn resolve_skill(
     roster: &mut Roster,
     actor: FighterId,
     id: u8,
-    intended: Option<FighterId>,
+    (intended, source): (Option<FighterId>, AimSource),
     data: &BattleData,
     rolls: &mut impl Rolls,
     events: &mut Vec<BattleEvent>,
@@ -118,10 +119,7 @@ pub(super) fn resolve_skill(
             Some(SkillRejection::Exhausted)
         }
         Some(s)
-            if s.single_target()
-                && !intended
-                    .and_then(|target| roster.get(target))
-                    .is_some_and(|f| in_range(&f.stats, f.id, actor, s.targeting & 15)) =>
+            if s.single_target() && !commanded_in_range(roster, actor, intended, s.targeting) =>
         {
             Some(SkillRejection::InvalidTarget)
         }
@@ -144,8 +142,14 @@ pub(super) fn resolve_skill(
     } else {
         stat(&caster.stats, skill.power_stat)
     };
-    let intended =
-        retarget::ability_target(roster, intended, skill.targeting & 15, skill.effect, rolls);
+    let intended = retarget::ability_target(
+        roster,
+        intended,
+        target_range(skill.targeting),
+        skill.effect,
+        source,
+        rolls,
+    );
     let caster = roster.get_mut(actor).expect("present");
     let slot = slot.expect("known");
     caster.stats.curr_skill_uses[slot] -= 1;
@@ -176,22 +180,19 @@ pub(super) fn resolve_skill(
         super::player_animation::skill_before_damage(id, rolls);
     }
     for target in targets {
-        // `loc_27D4` (`ps4.asm:3988`) / `loc_2836` (`ps4.asm:4031`): a skill sets bit 1
-        // on the enemy it reaches — and bit 4 with it when the command covered
-        // the whole side. The skill arm sets no bit 2: that is the technique
-        // and combo arm only.
-        if target.side() == Side::Enemy
-            && let Some(fighter) = roster.get_mut(target)
-        {
-            fighter.reaction_flags |= super::fighters::reaction::MAGIC
-                | if skill.single_target() {
-                    0
-                } else {
-                    super::fighters::reaction::MULTI_TARGET
-                };
-        }
         match skill.effect {
             1 => {
+                // `loc_27D4` (`ps4.asm:3988`) / `loc_2836` (`ps4.asm:4031`),
+                // reached only through `Character_DamageEnemy`: a skill sets
+                // bit 1 on the enemy it damages — and bit 4 with it when the
+                // command covered the whole side. The skill arm sets no bit 2:
+                // that is the technique and combo arm only.
+                if target.side() == Side::Enemy
+                    && let Some(fighter) = roster.get_mut(target)
+                {
+                    fighter.reaction_flags |=
+                        reaction::MAGIC | multi_target_bit(skill.single_target());
+                }
                 // Crosscut's two loc_9848 passes (ps4.asm:77168-77226)
                 // and DblSlash's claw passes (74862-74946) schedule shake
                 // choreography, not damage. loc_9880 sets fighter routine $C
@@ -208,18 +209,7 @@ pub(super) fn resolve_skill(
                     rolls,
                 ));
                 let fighter = roster.get_mut(target).expect("present");
-                fighter.stats.curr_hp = fighter.stats.curr_hp.saturating_sub(damage);
-                let remaining_hp = fighter.stats.curr_hp;
-                events.push(BattleEvent::Resolved {
-                    actor,
-                    target,
-                    verdict: Verdict::Normal,
-                    damage: Some(damage),
-                    remaining_hp,
-                });
-                if remaining_hp == 0 {
-                    fighter.mark_defeated();
-                    events.push(BattleEvent::Died { fighter: target });
+                if fighter.apply_damage(actor, Verdict::Normal, damage, events) {
                     died.push(target);
                 }
             }
@@ -239,13 +229,7 @@ pub(super) fn resolve_skill(
                     {
                         events.push(BattleEvent::SkillIneffective { actor, target });
                     } else {
-                        events.push(BattleEvent::Resolved {
-                            actor,
-                            target,
-                            verdict: Verdict::Miss,
-                            damage: None,
-                            remaining_hp: fighter.stats.curr_hp,
-                        });
+                        fighter.report_miss(actor, events);
                     }
                     continue;
                 }
@@ -264,7 +248,16 @@ pub(super) fn resolve_skill(
                         fighter.stats.status |= status::ASLEEP;
                         events.push(BattleEvent::FellAsleep { actor, target });
                     }
-                    _ => player_effect::support(&mut fighter.stats, actor, target, &effect, events),
+                    _ => {
+                        let applied = player_effect::support(
+                            &mut fighter.stats,
+                            actor,
+                            target,
+                            &effect,
+                            events,
+                        );
+                        debug_assert!(applied.is_some(), "Skill::supported admits the effect");
+                    }
                 }
             }
         }
@@ -275,17 +268,7 @@ pub(super) fn resolve_skill(
     if id == 46 {
         // loc_3CB70 (ps4.asm:78878-78886) clears bit 3 for every occupied
         // party fighter, even one excluded from the TP effect's human range.
-        for fighter in roster.iter_mut().filter(|f| f.id.side() == Side::Party) {
-            let removed = fighter.stats.status & status::ASLEEP;
-            fighter.stats.status &= !status::ASLEEP;
-            if removed != 0 {
-                events.push(BattleEvent::StatusRestored {
-                    actor,
-                    target: fighter.id,
-                    removed,
-                });
-            }
-        }
+        roster.clear_party_sleep(actor, events);
     }
     Ok(died)
 }
@@ -293,12 +276,21 @@ pub(super) fn resolve_skill(
 /// Battle_RestoreStatsAtTurnEnd: one draw per sleeping occupied
 /// fighter, in slot order. Odd wakes; even retains sleep. Enemy paralysis
 /// then clears without a roll or stat restoration.
+///
+/// "Occupied" is both loops' `tst.w (a4)` (`ps4.asm:9803`, `9826`). A fallen
+/// character keeps its object; a fallen enemy's death routine empties it
+/// (`loc_2D960`'s `_clr.w 0(a4)`, `ps4.asm:59631`), which the port's enemy
+/// slot reads as no longer [alive](super::fighters::Fighter::is_alive).
 pub(super) fn recover_round_status(
     roster: &mut Roster,
     rolls: &mut impl Rolls,
     events: &mut Vec<BattleEvent>,
 ) {
-    for fighter in roster.iter_mut().filter(|f| f.active) {
+    let occupied = |f: &&mut super::fighters::Fighter| match f.id.side() {
+        Side::Party => f.active,
+        Side::Enemy => f.is_alive(),
+    };
+    for fighter in roster.iter_mut().filter(occupied) {
         if fighter.stats.status & (status::ASLEEP | status::ASLEEP_2) != 0
             && rolls.next_roll() & 1 != 0
         {
@@ -311,7 +303,7 @@ pub(super) fn recover_round_status(
     }
     for fighter in roster
         .iter_mut()
-        .filter(|f| f.active && f.id.side() == Side::Enemy)
+        .filter(|f| f.id.side() == Side::Enemy && f.is_alive())
     {
         if fighter.stats.status & status::PARALYZED != 0 {
             fighter.stats.status &= !status::PARALYZED;

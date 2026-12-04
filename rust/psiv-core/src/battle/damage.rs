@@ -115,7 +115,8 @@ pub const fn clamp_damage(raw: i16) -> u16 {
 /// `power_stat` is `d2` — `mental_battle` for techniques, the record's byte-1
 /// stat for skills, item byte 1 for items. `power_byte` is `d3`, the record's
 /// byte 3. The caller clamps the result to `max_hp`, or to `max_tp` for the one
-/// hardcoded exception, Ataraxia (`ps4.asm:4639`); neither clamp belongs here.
+/// hardcoded exception, Ataraxia (`ps4.asm:4639`), with [`add_healing`];
+/// neither clamp belongs here.
 ///
 /// Draws exactly [`DAMAGE_DRAWS`] rolls, like the damage path.
 pub fn calc_healing(power_stat: u16, power_byte: u16, rolls: &mut impl Rolls) -> u16 {
@@ -125,6 +126,17 @@ pub fn calc_healing(power_stat: u16, power_byte: u16, rolls: &mut impl Rolls) ->
     t = t.wrapping_add(power_stat);
     t = t.wrapping_add(power_byte.wrapping_add(power_byte));
     t >> 1
+}
+
+/// `loc_2F02`'s write-back (`ps4.asm:4636-4647`): `add.w` the healing to the
+/// current value, then `cmp.w` against the maximum and `ble.s`. The sum wraps
+/// at sixteen bits and the comparison is **signed**, so it is capped only when
+/// it reads as larger than the maximum. ATARAXIA's TP arm (`loc_2F40`) is the
+/// same three instructions on TP.
+#[must_use]
+pub const fn add_healing(current: u16, amount: u16, max: u16) -> u16 {
+    let sum = current.wrapping_add(amount);
+    if sum as i16 <= max as i16 { sum } else { max }
 }
 
 #[cfg(test)]
@@ -293,5 +305,15 @@ mod tests {
         // Same number here by coincidence of the constants; the shapes differ.
         let mut c = SliceRolls::new(&draws);
         assert_eq!(calc_healing(18, 5, &mut c), 23, "the power byte doubles");
+    }
+
+    #[test]
+    fn healing_caps_at_the_maximum_with_a_signed_compare() {
+        assert_eq!(add_healing(10, 5, 20), 15);
+        assert_eq!(add_healing(10, 15, 20), 20, "capped at the maximum");
+        assert_eq!(add_healing(20, 0, 20), 20);
+        // `cmp.w max_hp(a1), d0 / ble.s` is signed: a sum past $7FFF reads as
+        // negative and is kept, as `loc_2F02` keeps it.
+        assert_eq!(add_healing(0x7FF0, 0x20, 999), 0x8010);
     }
 }

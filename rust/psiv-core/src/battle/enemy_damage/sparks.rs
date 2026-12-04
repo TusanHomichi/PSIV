@@ -91,7 +91,8 @@ fn place(slots: &mut Vec<Option<Spark>>, index: usize, spark: Spark) {
 /// at most two sparks per chain are alive at once, so ten fit before `$2E0`'s
 /// slot and none is ever run after the flag in the frame it rises.
 pub(super) fn draws(living: usize, rolls: &mut impl Rolls) -> u16 {
-    let mut slots: Vec<Option<Spark>> = Vec::new();
+    // At most two sparks per chain are alive at once (see above).
+    let mut slots: Vec<Option<Spark>> = Vec::with_capacity(2 * living);
     let mut taken = 0u16;
     for _ in 0..living {
         let roll = rolls.next_roll();

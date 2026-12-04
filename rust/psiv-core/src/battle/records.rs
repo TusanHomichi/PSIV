@@ -58,7 +58,7 @@ pub struct EnemyRecord {
     /// What element a plain attack from this enemy carries — the `curr_tp`
     /// slot, reused (`ps4.asm:11952`).
     pub attack_element: u8,
-    /// What status a plain attack inflicts — the `max_tp` slot, reused. Tier 2.
+    /// What status a plain attack inflicts — the `max_tp` slot, reused.
     pub attack_status: u8,
     /// Resistance to each element, physical first. 0 immune, 2 normal, 4 very
     /// weak; the damage pipeline multiplies by this and divides by four.
@@ -66,9 +66,9 @@ pub struct EnemyRecord {
     /// The eight abilities [`choose_ability`](crate::battle::choose_ability)
     /// picks between.
     pub regular_abilities: [u8; REGULAR_ABILITIES],
-    /// Four AI condition ids, `0` terminating. Tier 2.
+    /// Four AI condition ids, `0` terminating.
     pub condition_ids: [u8; AI_CONDITIONS],
-    /// The ability each condition substitutes when it fires. Tier 2.
+    /// The ability each condition substitutes when it fires.
     pub conditional_abilities: [u8; AI_CONDITIONS],
     /// Added to the battle's experience pool on death.
     pub experience: u16,
@@ -273,8 +273,9 @@ pub struct Bonuses {
 
 /// A 22-byte `InventoryData` record, in the parts battle reads.
 ///
-/// The embedded eight-byte ability record and the post-hit effect byte are
-/// Tier 2; this tier needs the type, the bonuses and the attack element.
+/// The type, the bonuses and the attack element. The embedded eight-byte
+/// ability record a battle use reads lives in
+/// [`BattleItem`](crate::battle::BattleItem).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemRecord {
     /// Index into `InventoryData`, one-based as the cartridge stores it.
@@ -321,7 +322,7 @@ pub struct FormationRecord {
     pub run_chance: u8,
     /// Byte 2, out of 128.
     pub drop_rate: u8,
-    /// Byte 3. Tier 2 resolves the drop.
+    /// Byte 3, resolved after victory by `Battle_CheckItemDrop`.
     pub drop_item: Option<u8>,
     /// The enemies, in slot order.
     pub enemies: Vec<FormationEnemy>,
@@ -364,7 +365,8 @@ pub struct CharacterRecord {
     pub id: u8,
     /// The cartridge's display name.
     pub name: String,
-    /// `ProfessionID_*`. Androids behave differently from Tier 2 on.
+    /// `ProfessionID_*`. Human-only targeting ranges skip an android;
+    /// android-only ranges accept nothing else.
     pub profession: u16,
     /// Starting level.
     pub level: u16,
@@ -475,6 +477,9 @@ pub enum BattleDataError {
     UnknownAiCondition(u8),
     /// A battle object's inline formation is not in the data.
     UnknownInlineFormation(&'static str),
+    /// A battle object's inline formation seats an enemy outside slots
+    /// 1..=4, or two in one slot.
+    InvalidInlineFormation(&'static str),
 }
 
 impl fmt::Display for BattleDataError {
@@ -496,6 +501,12 @@ impl fmt::Display for BattleDataError {
             ),
             BattleDataError::UnknownInlineFormation(label) => {
                 write!(f, "no inline formation {label} in the data")
+            }
+            BattleDataError::InvalidInlineFormation(label) => {
+                write!(
+                    f,
+                    "inline formation {label} seats an enemy outside slots 1..=4 or twice"
+                )
             }
         }
     }

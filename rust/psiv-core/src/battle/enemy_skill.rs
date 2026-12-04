@@ -395,7 +395,7 @@ pub(super) fn resolve_res(
     };
     // `AbilityStatsOffs[$82 & $7F]` is `mental_battle`; the mask is
     // `Effect_SetupSkillParams`' own (`ps4.asm:9580`).
-    let power = super::technique::stat(&caster.stats, skill.power_stat & 0x7F);
+    let power = super::technique::stat(&caster.stats, skill.power_stat & super::STAT_INDEX_MASK);
     let sealed = caster.stats.status & super::stats::status::TECH_SEALED != 0;
     events.push(BattleEvent::EnemySkillUsed {
         actor,

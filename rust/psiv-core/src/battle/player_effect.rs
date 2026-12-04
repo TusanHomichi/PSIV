@@ -24,6 +24,17 @@ pub(super) fn lands(stats: &Stats, effect: &Effect, rolls: &mut impl Rolls) -> b
     {
         return false;
     }
+    chance_lands(stats, effect, rolls)
+}
+
+/// The chance draw every ability effect shares (`Effect_DoTechnique`,
+/// `Effect_DoSkill`, `Effect_DoEnemySkill`, `ps4.asm:9546-9610`): no roll and
+/// a landing when the record names no resistance stat (`loc_6564`), otherwise
+/// [`calculate_chances`] with the target's selected stat and element factor.
+///
+/// The resistance selector is read unmasked; `Effect_SetupSkillParams` masks
+/// only the power selector (`ps4.asm:9604-9606`).
+pub(super) fn chance_lands(stats: &Stats, effect: &Effect, rolls: &mut impl Rolls) -> bool {
     effect.resistance == 0
         || calculate_chances(
             effect.power as i16,
@@ -37,13 +48,17 @@ pub(super) fn lands(stats: &Stats, effect: &Effect, rolls: &mut impl Rolls) -> b
 
 /// Successful stat and sealing effects. Retail writes from the original
 /// modified/derived value, so recasting replaces rather than stacks a buff.
+///
+/// `None`, with nothing written, for an effect id outside the support arms or
+/// a resistance selector (effect 13's byte 3) that names no element slot. The
+/// command dispatchers validate both before paying; a preview does not.
 pub(super) fn support(
     stats: &mut Stats,
     actor: FighterId,
     target: FighterId,
     effect: &Effect,
     events: &mut Vec<BattleEvent>,
-) {
+) -> Option<()> {
     let power = effect.power;
     let (stat, value) = match effect.effect {
         3 => {
@@ -67,7 +82,7 @@ pub(super) fn support(
                 target,
                 status: status::TECH_SEALED,
             });
-            return;
+            return Some(());
         }
         9 => {
             stats.attack.battle = stats.attack.derived.wrapping_add(power);
@@ -90,13 +105,13 @@ pub(super) fn support(
             // doubling (ps4.asm:9265-9276). FEEVE's odd selector changes a
             // shadow, not the live resistance. Keep the retail byte bug.
             let offset = usize::from(effect.threshold);
-            let index = offset / 2 - 1;
+            let index = (offset / 2).checked_sub(1)?;
             let shadow = offset & 1 != 0;
-            if shadow {
-                stats.element_shadow[index] = 1;
+            *if shadow {
+                stats.element_shadow.get_mut(index)?
             } else {
-                stats.element_props[index] = 1;
-            }
+                stats.element_props.get_mut(index)?
+            } = 1;
             events.push(BattleEvent::ResistanceChanged {
                 actor,
                 target,
@@ -104,13 +119,13 @@ pub(super) fn support(
                 shadow,
                 value: 1,
             });
-            return;
+            return Some(());
         }
         38 => {
             stats.dexterity.battle = stats.dexterity.modified.wrapping_add(power as u8);
             (TechniqueStat::Dexterity, stats.dexterity.battle.into())
         }
-        _ => unreachable!("support effect dispatcher"),
+        _ => return None,
     };
     events.push(BattleEvent::StatChanged {
         actor,
@@ -118,4 +133,69 @@ pub(super) fn support(
         stat,
         value,
     });
+    Some(())
+}
+
+/// What a recovery effect can change on its recipient: HP, the status byte,
+/// and the agility and dexterity a cure resets. Five bytes, copied before the
+/// effect so the events can report the difference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct RecoverySnapshot {
+    curr_hp: u16,
+    status: u8,
+    agility: u8,
+    dexterity: u8,
+}
+
+impl RecoverySnapshot {
+    pub(super) const fn of(stats: &Stats) -> RecoverySnapshot {
+        RecoverySnapshot {
+            curr_hp: stats.curr_hp,
+            status: stats.status,
+            agility: stats.agility.battle,
+            dexterity: stats.dexterity.battle,
+        }
+    }
+
+    /// Reports what the effect changed since the snapshot, in event order: a
+    /// revival or a heal, the ailments removed, and — for a cure, which resets
+    /// them — restored agility and dexterity. Returns whether anything changed.
+    pub(super) fn report(
+        self,
+        stats: &Stats,
+        (actor, target): (FighterId, FighterId),
+        cure: bool,
+        events: &mut Vec<BattleEvent>,
+    ) -> bool {
+        let before = self;
+        if before.status & status::OUT != 0 && !stats.is_out() {
+            events.push(BattleEvent::Revived {
+                actor,
+                target,
+                remaining_hp: stats.curr_hp,
+            });
+        } else if stats.curr_hp > before.curr_hp {
+            events.push(BattleEvent::Healed {
+                actor,
+                target,
+                amount: stats.curr_hp.wrapping_sub(before.curr_hp),
+                remaining_hp: stats.curr_hp,
+            });
+        }
+        let removed = before.status & !stats.status;
+        if removed != 0 {
+            events.push(BattleEvent::StatusRestored {
+                actor,
+                target,
+                removed,
+            });
+        }
+        if cure
+            && (before.agility != stats.agility.battle
+                || before.dexterity != stats.dexterity.battle)
+        {
+            events.push(BattleEvent::StatsRestored { actor, target });
+        }
+        RecoverySnapshot::of(stats) != before
+    }
 }

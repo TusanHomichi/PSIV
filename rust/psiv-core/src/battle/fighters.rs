@@ -13,6 +13,8 @@
 //! variables hold **ids** (one-based). [`FighterId::slot`] is the only place
 //! that conversion happens.
 
+use super::chances::Verdict;
+use super::event::BattleEvent;
 use super::records::EnemyRecord;
 use super::stats::Stats;
 
@@ -124,6 +126,17 @@ pub mod reaction {
     pub const MULTI_TARGET: u8 = 1 << 4;
 }
 
+/// `loc_27D4`'s `tst.w (Current_Target_Index) / bpl.s` (`ps4.asm:3990-3992`):
+/// [`reaction::MULTI_TARGET`] when the command covered the whole side rather
+/// than a named fighter, else nothing.
+pub(super) const fn multi_target_bit(single_target: bool) -> u8 {
+    if single_target {
+        0
+    } else {
+        reaction::MULTI_TARGET
+    }
+}
+
 /// One occupied fighter slot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fighter {
@@ -180,6 +193,51 @@ impl Fighter {
         }
     }
 
+    /// Lands one hit of `damage` (already clamped) from `actor` and reports
+    /// it: a [`BattleEvent::Resolved`], then a [`BattleEvent::Died`] when the
+    /// hit killed. Returns whether it killed.
+    ///
+    /// `sub.w d1, curr_hp(a0)` lets the stored word go negative; the death test
+    /// is `tst.w / bgt`, "not strictly positive". The port floors the reported
+    /// HP at zero. A fighter already out takes the HP but does not die twice.
+    pub(super) fn apply_damage(
+        &mut self,
+        actor: FighterId,
+        verdict: Verdict,
+        damage: u16,
+        events: &mut Vec<BattleEvent>,
+    ) -> bool {
+        let signed = i32::from(self.stats.curr_hp) - i32::from(damage);
+        self.stats.curr_hp = signed.max(0) as u16;
+        let killed = signed <= 0 && !self.stats.is_out();
+        if killed {
+            self.mark_defeated();
+        }
+        events.push(BattleEvent::Resolved {
+            actor,
+            target: self.id,
+            verdict,
+            damage: Some(damage),
+            remaining_hp: self.stats.curr_hp,
+        });
+        if killed {
+            events.push(BattleEvent::Died { fighter: self.id });
+        }
+        killed
+    }
+
+    /// Reports a hit from `actor` that missed this fighter: no damage, HP as
+    /// it stands.
+    pub(super) fn report_miss(&self, actor: FighterId, events: &mut Vec<BattleEvent>) {
+        events.push(BattleEvent::Resolved {
+            actor,
+            target: self.id,
+            verdict: Verdict::Miss,
+            damage: None,
+            remaining_hp: self.stats.curr_hp,
+        });
+    }
+
     /// Whether this fighter is still standing.
     #[must_use]
     pub const fn is_alive(&self) -> bool {
@@ -209,17 +267,23 @@ pub const fn death_object_pays(enemy_id: u16) -> bool {
 }
 
 /// The nine slots, occupied or not.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Roster {
-    slots: Vec<Option<Fighter>>,
+    slots: [Option<Fighter>; FIGHTER_SLOTS],
+}
+
+impl Default for Roster {
+    fn default() -> Roster {
+        Roster::new()
+    }
 }
 
 impl Roster {
     /// An empty battlefield.
     #[must_use]
-    pub fn new() -> Roster {
+    pub const fn new() -> Roster {
         Roster {
-            slots: vec![None; FIGHTER_SLOTS],
+            slots: [const { None }; FIGHTER_SLOTS],
         }
     }
 
@@ -306,6 +370,46 @@ impl Roster {
     /// Every occupied slot, mutably, in id order.
     pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut Fighter> {
         self.slots.iter_mut().flatten()
+    }
+
+    /// `bset #1, $16(a1)` on the stats of `Fighter_Enemy_1`..`3`, whatever each
+    /// slot holds and whether or not it is set: Zio's TREES TAKE ROOT (`$808`,
+    /// `ps4.asm:52551-52555`) and THNDRBLAST (`$7C0`, `ps4.asm:53948-53969`).
+    /// A slot newly paralysed reports it.
+    pub(super) fn paralyze_enemy_trio(&mut self, actor: FighterId, events: &mut Vec<BattleEvent>) {
+        use super::stats::status::PARALYZED;
+        for fighter in self.slots[PARTY_SLOTS..PARTY_SLOTS + 3]
+            .iter_mut()
+            .flatten()
+        {
+            if fighter.stats.status & PARALYZED == 0 {
+                fighter.stats.status |= PARALYZED;
+                events.push(BattleEvent::StatusInflicted {
+                    actor,
+                    target: fighter.id,
+                    status: PARALYZED,
+                });
+            }
+        }
+    }
+
+    /// Clears sleep bit 3 on every party slot, the way the AROWS animation
+    /// (`loc_39494`, `ps4.asm:74439-74448`) and ATARAXIA's `loc_3CB70`
+    /// (`ps4.asm:78878-78886`) do: dead androids and party members outside
+    /// the effect's range included, agility untouched.
+    pub(super) fn clear_party_sleep(&mut self, actor: FighterId, events: &mut Vec<BattleEvent>) {
+        use super::stats::status::ASLEEP;
+        for fighter in self.slots[..PARTY_SLOTS].iter_mut().flatten() {
+            let removed = fighter.stats.status & ASLEEP;
+            fighter.stats.status &= !ASLEEP;
+            if removed != 0 {
+                events.push(BattleEvent::StatusRestored {
+                    actor,
+                    target: fighter.id,
+                    removed,
+                });
+            }
+        }
     }
 
     /// Every occupied slot on one side, in id order.

@@ -36,12 +36,14 @@ impl PreparedBattle {
         };
         self.battle.pending_priority = priority;
         if priority == Priority::Ambush {
-            // `loc_B62A`'s tail sets bit 3 on every occupied enemy slot.
+            // `loc_B62A`'s tail sets bit 3 on every occupied enemy slot
+            // (`tst.w (a0)` / `bset #3, $2A(a0)`, `ps4.asm:17456-17460`); a
+            // dormant formation neighbour's object is not occupied.
             for fighter in self
                 .battle
                 .roster
                 .iter_mut()
-                .filter(|f| f.id.side() == Side::Enemy)
+                .filter(|f| f.id.side() == Side::Enemy && f.is_alive())
             {
                 fighter.reaction_flags |= super::super::fighters::reaction::AMBUSH;
             }

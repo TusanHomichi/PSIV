@@ -180,6 +180,12 @@ fn the_land_rover_replays_the_captures_first_swing() {
     assert_eq!(ROUND_1_DRAWS.iter().map(|r| r & 7).sum::<u16>(), 52);
     assert_eq!(resolution(&events, id(6)), (Verdict::Normal, Some(165)));
     assert_eq!(hp(&roster, id(6)), 875, "1040 - 165, the log's own HP");
+    // The vehicle's ability word is `Vehicle_Index`, so the hit takes
+    // `loc_27D4` (`ps4.asm:3988-3989`): magic, not physical.
+    assert_eq!(
+        roster.get(id(6)).expect("enemy").reaction_flags,
+        crate::battle::fighters::reaction::MAGIC
+    );
 }
 
 #[test]

@@ -158,7 +158,7 @@ fn cast(
         roster,
         id(1),
         technique,
-        Some(id(commanded)),
+        (Some(id(commanded)), AimSource::Commanded),
         data,
         &mut rolls,
         &mut events,
@@ -422,7 +422,7 @@ fn a_skill_re_aims_by_the_loop_its_effect_selects() {
             &mut roster,
             id(1),
             skill,
-            Some(id(6)),
+            (Some(id(6)), AimSource::Commanded),
             &data,
             &mut rolls,
             &mut events,
@@ -447,7 +447,12 @@ fn an_attack_item_re_aims_by_the_largest_deficit() {
         &mut roster,
         &mut inventory,
         id(1),
-        (139, ItemSource::Inventory(0), Some(id(6))),
+        (
+            139,
+            ItemSource::Inventory(0),
+            Some(id(6)),
+            AimSource::Commanded,
+        ),
         &data,
         &mut rolls,
         &mut events,
@@ -485,7 +490,15 @@ fn arows_sets_status_bit_7_on_the_sleepers_it_wakes_and_on_no_one_else() {
     teach(&mut roster, 1, 38);
     let mut rolls = SliceRolls::new(&[]);
     let mut events = Vec::new();
-    resolve_technique(&mut roster, id(1), 38, None, &data, &mut rolls, &mut events);
+    resolve_technique(
+        &mut roster,
+        id(1),
+        38,
+        (None, AimSource::Commanded),
+        &data,
+        &mut rolls,
+        &mut events,
+    );
     assert!(
         events.contains(&BattleEvent::CharacterSleepCleared),
         "{events:?}"

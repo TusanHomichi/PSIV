@@ -154,6 +154,26 @@ agility and dexterity, and enemy paralysis clearing each turn.
   and [#421](https://github.com/TusanHomichi/PSIV/issues/421) own the remaining
   windup, freeze-release and target displacement/restoration work.
 
+- **Reroll loops stop after 64 draws.** Three retail loops draw until the
+  masked value is usable and have no bound: `Enemy_Attack`'s ability-index
+  reroll (`loc_CFE6`, `ps4.asm:19146`), the random-enemy pick `loc_25100`
+  (`ps4.asm:48980`) and `CalcHealingValue`'s repeat rejection
+  (`ps4.asm:138879`). The port stops each after `REROLL_BOUND` (64) draws
+  (`rust/psiv-core/src/battle/rng.rs`) and takes that site's fallback, so a
+  generator stuck on one value cannot hang a battle turn or a field heal:
+  `ai::choose_ability` keeps the last index drawn, `enemy_effect`'s
+  random-enemy pick goes on to the effect, and `field_healing` accepts the
+  repeated value. The real generators settle long before 64 draws.
+
+- **N-Spher's death pass rolls only for living enemies.** Retail's pass
+  (`loc_5F5C`, `ps4.asm:8757-8785`) walks all four enemy slots without
+  testing whether they hold a fighter and calls `Battle_CalculateChances` for
+  each. On a landed chance it reloads `a0`, its slot pointer, with
+  `Battle_Ability_Effects` (`ps4.asm:8776`), so the slots after it read their
+  stats through the wrong table. The port rolls the death chance once for each
+  living enemy and does not model the clobber
+  (`rust/psiv-core/src/battle/vehicle_skill.rs`).
+
 - **`Cutscene_Elsydeon`'s two inline pages close at the button (#414).** The
   scene reopens its saved text twice through its own window code (`popdlg`,
   `Window_Create`, `RunText`, a button wait at `$078740` and `$07892A`) and
@@ -358,7 +378,9 @@ agility and dexterity, and enemy paralysis clearing each turn.
   - **Macro traps.** `Event_RemoveCharFromMacros` (`ps4.asm:133433`) jumps to `ErrorTrap` on a macro in use
     that lacks the leaver, and `Event_AddMacro` (`ps4.asm:133467`) does on one with no free command. The port
     wires every story join/leave through `GameState::add_to_macros` and `remove_from_macros` and leaves a
-    missing or already-full macro alone instead of trapping.
+    missing or already-full macro alone instead of trapping. In an AUTO round, a member a macro has no
+    command for takes the plain attack `Event_AddMacro` would have written, aimed by the same largest-deficit scan
+    as any macro swing (`ps4.asm:8328-8329`, `macro_exec::resolve_macro_command`).
   - **The trail.** A party object whose destination is more than a step away walks there
     (`FieldObj_GetAutoInput`, `ps4.asm:93232`); the port's trail otherwise snaps a follower that is not
     adjacent. `Party::walk_in` gives that walk to the members the routine seats off the trail, and to those

@@ -92,7 +92,7 @@ fn vortex_is_one_hit_with_sixteen_draws_and_spends_the_matching_slot() {
         &mut roster,
         id(2),
         6,
-        Some(id(7)),
+        (Some(id(7)), AimSource::Commanded),
         &data,
         &mut rolls,
         &mut events,
@@ -119,6 +119,11 @@ fn vortex_is_one_hit_with_sixteen_draws_and_spends_the_matching_slot() {
             .iter()
             .any(|e| matches!(e, BattleEvent::Attacked { .. }))
     );
+    // `loc_27D4` (`ps4.asm:3989`): the damaged enemy is marked magic only.
+    assert_eq!(
+        roster.get(id(7)).unwrap().reaction_flags,
+        crate::battle::fighters::reaction::MAGIC
+    );
 }
 
 #[test]
@@ -139,7 +144,7 @@ fn crosscut_choreography_does_not_add_a_second_damage_run() {
         &mut roster,
         id(2),
         1,
-        Some(id(7)),
+        (Some(id(7)), AimSource::Commanded),
         &data,
         &mut rolls,
         &mut events,
@@ -193,7 +198,7 @@ fn crosscut_does_not_roll_or_retarget_after_a_kill() {
         &mut roster,
         id(2),
         1,
-        Some(id(7)),
+        (Some(id(7)), AimSource::Commanded),
         &data,
         &mut rolls,
         &mut events,
@@ -232,7 +237,7 @@ fn earth_uses_mental_against_agility_and_does_not_lower_agility() {
             &mut roster,
             id(1),
             31,
-            Some(id(6)),
+            (Some(id(6)), AimSource::Commanded),
             &data,
             &mut rolls,
             &mut events,
@@ -245,6 +250,9 @@ fn earth_uses_mental_against_agility_and_does_not_lower_agility() {
         assert_eq!(roster.get(id(1)).unwrap().stats.curr_skill_uses[0], 2);
         assert_eq!(roster.get(id(1)).unwrap().stats.curr_tp, 10);
         assert_eq!(rolls.drawn(), 1);
+        // Earth never reaches `Character_DamageEnemy`, so `loc_27D4`'s magic
+        // bit (`ps4.asm:3988-3989`) stays clear whether it lands or not.
+        assert_eq!(roster.get(id(6)).unwrap().reaction_flags, 0);
     }
 }
 
@@ -260,7 +268,7 @@ fn earth_on_sleep_or_paralysis_spends_a_use_without_rolling() {
             &mut roster,
             id(1),
             31,
-            Some(id(6)),
+            (Some(id(6)), AimSource::Commanded),
             &data,
             &mut rolls,
             &mut events,
@@ -285,12 +293,16 @@ fn round_recovery_rolls_in_slot_order_and_clears_only_enemy_paralysis() {
     second.status = status::ASLEEP | status::ASLEEP_2;
     second.agility.battle = 1;
     second.dexterity.battle = 21;
-    roster.get_mut(id(6)).unwrap().stats.status = status::ASLEEP_2 | status::DEAD;
+    // A dead enemy's object was emptied by its death routine (`loc_2D960`'s
+    // `_clr.w 0(a4)`, `ps4.asm:59631`), so both loops' `tst.w (a4)` skip it
+    // (`ps4.asm:9803`, `9826`): no wake roll and no phantom paralysis clear.
+    roster.get_mut(id(6)).unwrap().stats.status =
+        status::ASLEEP_2 | status::PARALYZED | status::DEAD;
     roster.get_mut(id(7)).unwrap().stats.status = status::PARALYZED;
     let mut rolls = SliceRolls::new(&[2, 3, 5]);
     let mut events = Vec::new();
     recover_round_status(&mut roster, &mut rolls, &mut events);
-    assert_eq!(rolls.drawn(), 3);
+    assert_eq!(rolls.drawn(), 2);
     assert_eq!(
         roster.get(id(1)).unwrap().stats.status,
         status::ASLEEP | status::PARALYZED
@@ -299,13 +311,15 @@ fn round_recovery_rolls_in_slot_order_and_clears_only_enemy_paralysis() {
     assert_eq!(second.status, 0);
     assert_eq!(second.agility.battle, 15);
     assert_eq!(second.dexterity.battle, 21);
-    assert_eq!(roster.get(id(6)).unwrap().stats.status, status::DEAD);
+    assert_eq!(
+        roster.get(id(6)).unwrap().stats.status,
+        status::ASLEEP_2 | status::PARALYZED | status::DEAD
+    );
     assert_eq!(roster.get(id(7)).unwrap().stats.status, 0);
     assert_eq!(
         events,
         vec![
             BattleEvent::WokeUp { fighter: id(2) },
-            BattleEvent::WokeUp { fighter: id(6) },
             BattleEvent::ParalysisCleared { fighter: id(7) }
         ]
     );
@@ -319,7 +333,16 @@ fn vision_is_plus_eight_nonstacking_and_independent_of_hahns_name() {
     let mut rolls = SliceRolls::new(&[0]);
     let mut events = Vec::new();
     for _ in 0..2 {
-        resolve_skill(&mut roster, id(3), 47, None, &data, &mut rolls, &mut events).unwrap();
+        resolve_skill(
+            &mut roster,
+            id(3),
+            47,
+            (None, AimSource::Commanded),
+            &data,
+            &mut rolls,
+            &mut events,
+        )
+        .unwrap();
         for (actor, dex) in [(1, 13), (2, 21), (3, 13)] {
             assert_eq!(roster.get(id(actor)).unwrap().stats.dexterity.battle, dex);
         }
@@ -340,7 +363,7 @@ fn vision_excludes_dead_and_android_targets() {
         &mut roster,
         id(3),
         47,
-        None,
+        (None, AimSource::Commanded),
         &data,
         &mut SliceRolls::new(&[0]),
         &mut events,
@@ -372,7 +395,7 @@ fn rejected_skills_do_not_become_attacks_or_spend_uses() {
             &mut roster,
             id(1),
             skill,
-            target,
+            (target, AimSource::Commanded),
             &data,
             &mut rolls,
             &mut events,
@@ -403,7 +426,7 @@ fn losing_the_required_weapon_after_selection_still_spends_one_use() {
         &mut roster,
         id(1),
         31,
-        Some(id(6)),
+        (Some(id(6)), AimSource::Commanded),
         &data,
         &mut rolls,
         &mut events,
@@ -428,7 +451,7 @@ fn vortex_retargets_a_dead_enemy_and_awards_victory_rewards() {
         &mut roster,
         id(2),
         6,
-        Some(id(6)),
+        (Some(id(6)), AimSource::Commanded),
         &data,
         &mut SliceRolls::new(&[0]),
         &mut Vec::new(),
@@ -542,7 +565,7 @@ fn crash_uses_strength_destroy_resistance_and_one_use_in_its_learned_slot() {
             &mut roster,
             id(1),
             34,
-            Some(id(6)),
+            (Some(id(6)), AimSource::Commanded),
             &data,
             &mut rolls,
             &mut events,

@@ -7,6 +7,10 @@ impl Roster {
     /// A copy with a successful support effect applied to one fighter.
     /// The effect's real derived-stat and integer-width rules are preserved.
     /// Chance/target eligibility is the command menu's responsibility.
+    ///
+    /// `None` for an empty slot or an effect the support dispatcher does not
+    /// own (including effect 13, whose element selector this preview does not
+    /// carry).
     #[must_use]
     pub fn preview_support(&self, target: FighterId, effect: u8, power: u16) -> Option<Self> {
         let mut roster = self.clone();
@@ -23,7 +27,7 @@ impl Roster {
                 element: 0,
             },
             &mut Vec::new(),
-        );
+        )?;
         Some(roster)
     }
 

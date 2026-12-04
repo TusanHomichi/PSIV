@@ -13,6 +13,10 @@ use super::stats::status;
 /// (`Win_LoadTechList` / `Win_SkillList`).
 pub const TARGETING_FIELD_USABLE: u8 = 0x20;
 
+/// Byte 2 usability bit 4: record is usable in battle (`Battle_TechWindow` /
+/// the battle skill and item windows).
+pub const TARGETING_BATTLE_USABLE: u8 = 0x10;
+
 /// Byte 2 low-nibble mask selecting the `0..=9` target range class.
 pub const TARGETING_RANGE_MASK: u8 = 0x0F;
 
@@ -38,6 +42,12 @@ pub mod recovery_effect {
 #[must_use]
 pub const fn target_range(targeting: u8) -> u8 {
     targeting & TARGETING_RANGE_MASK
+}
+
+/// Whether a record's byte 2 allows use in battle (bit 4).
+#[must_use]
+pub const fn is_battle_usable(targeting: u8) -> bool {
+    targeting & TARGETING_BATTLE_USABLE != 0
 }
 
 /// Whether a record's byte 2 allows use from the field/camp menu (bit 5).

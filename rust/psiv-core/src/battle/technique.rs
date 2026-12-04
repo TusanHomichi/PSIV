@@ -5,10 +5,12 @@
 //! Damage techniques do not take physical hit/critical rolls ($B75A).
 //! Unsupported effects fail before payment; they never become an attack.
 
-use super::player_effect::{self, Effect};
-use super::retarget;
+use super::fighters::{multi_target_bit, reaction};
+use super::player_effect::{self, Effect, RecoverySnapshot};
+use super::retarget::{self, AimSource};
+use super::targeting::target_range;
 use super::{BattleData, BattleEvent, FighterId, Roster, Side, Stats, Verdict};
-use super::{Rolls, calc_healing, calculate_damage, clamp_damage, status};
+use super::{Rolls, add_healing, calc_healing, calculate_damage, clamp_damage, status};
 
 #[cfg(test)]
 #[path = "technique_tests.rs"]
@@ -40,7 +42,7 @@ impl Technique {
     #[must_use]
     pub const fn supported(&self) -> bool {
         matches!(self.targeting >> 4, 1 | 3)
-            && self.targeting & 15 <= 9
+            && target_range(self.targeting) <= 9
             && self.resistance <= 7
             && self.element <= 14
             && matches!(self.effect, 1 | 2 | 3 | 6..=14 | 18..=22)
@@ -97,6 +99,30 @@ pub(super) fn in_range(stats: &Stats, id: FighterId, actor: FighterId, range: u8
     }
 }
 
+/// Whether a single-target command's aim is one its range accepts.
+///
+/// A single-enemy aim (range 1) is checked by side alone: `loc_5A98` sends a
+/// slot that no longer holds a fighter — one Fusion or COMBINE emptied this
+/// round — to the re-aim scan rather than refusing the command (`tst.w (a0)` /
+/// `beq.s loc_5ACE`, `ps4.asm:8330-8340`), and [`retarget::ability_target`]
+/// is that scan. Every other range needs a fighter in the slot.
+pub(super) fn commanded_in_range(
+    roster: &Roster,
+    actor: FighterId,
+    intended: Option<FighterId>,
+    targeting: u8,
+) -> bool {
+    let Some(target) = intended else {
+        return false;
+    };
+    if super::targeting::target_range(targeting) == 1 {
+        return target.side() == actor.side().opposing();
+    }
+    roster
+        .get(target)
+        .is_some_and(|f| in_range(&f.stats, f.id, actor, targeting))
+}
+
 /// Eligible targets, in fighter-id order. Revival also permits downed allies.
 /// Shared with command menus; an ineligible living REVER target still spends TP.
 #[must_use]
@@ -105,7 +131,7 @@ pub fn technique_targets(roster: &Roster, actor: FighterId, tech: &Technique) ->
         .iter()
         .filter(|f| {
             (f.is_alive() || matches!(tech.effect, 21 | 22))
-                && in_range(&f.stats, f.id, actor, tech.targeting & 15)
+                && in_range(&f.stats, f.id, actor, tech.targeting)
         })
         .map(|f| f.id)
         .collect()
@@ -132,7 +158,7 @@ pub(super) fn resolve_technique(
     roster: &mut Roster,
     actor: FighterId,
     id: u8,
-    intended: Option<FighterId>,
+    (intended, source): (Option<FighterId>, AimSource),
     data: &BattleData,
     rolls: &mut impl Rolls,
     events: &mut Vec<BattleEvent>,
@@ -151,10 +177,7 @@ pub(super) fn resolve_technique(
             Some(TechniqueRejection::InsufficientTp)
         }
         Some(t)
-            if t.single_target()
-                && !intended
-                    .and_then(|target| roster.get(target))
-                    .is_some_and(|f| in_range(&f.stats, f.id, actor, t.targeting & 15)) =>
+            if t.single_target() && !commanded_in_range(roster, actor, intended, t.targeting) =>
         {
             Some(TechniqueRejection::InvalidTarget)
         }
@@ -171,8 +194,14 @@ pub(super) fn resolve_technique(
     let tech = tech.expect("validated");
     let power = u16::from(caster.stats.mental.battle);
     let sealed = caster.stats.status & status::TECH_SEALED != 0;
-    let intended =
-        retarget::ability_target(roster, intended, tech.targeting & 15, tech.effect, rolls);
+    let intended = retarget::ability_target(
+        roster,
+        intended,
+        target_range(tech.targeting),
+        tech.effect,
+        source,
+        rolls,
+    );
     let caster = roster.get_mut(actor).expect("present");
     caster.stats.curr_tp -= u16::from(tech.cost);
     events.push(BattleEvent::TechniqueUsed {
@@ -204,21 +233,6 @@ pub(super) fn resolve_technique(
     }
     let mut died = Vec::new();
     for target in targets {
-        // `loc_27D4` (`ps4.asm:3989-3992`) on the way into
-        // `Character_DamageEnemy`: a technique marks the enemy it reaches, and
-        // bit 4 joins it when the command covered the whole side rather than a
-        // named fighter (`Current_Target_Index` negative).
-        if target.side() == Side::Enemy
-            && let Some(fighter) = roster.get_mut(target)
-        {
-            fighter.reaction_flags |= super::fighters::reaction::MAGIC
-                | super::fighters::reaction::TECHNIQUE
-                | if tech.single_target() {
-                    0
-                } else {
-                    super::fighters::reaction::MULTI_TARGET
-                };
-        }
         let fighter = roster.get_mut(target).expect("selected");
         if tech.effect == 14 && fighter.stats.status & status::ASLEEP != 0 {
             // `AbilityEffect_WakeUp` (`ps4.asm:9360-9364`) sets status bit 7
@@ -228,6 +242,16 @@ pub(super) fn resolve_technique(
         let stats = &mut fighter.stats;
         match tech.effect {
             1 => {
+                // `loc_27D4` (`ps4.asm:3989-3992`) and `loc_281E`
+                // (`ps4.asm:4025`) on the way into `Character_DamageEnemy`,
+                // which only the damage pass reaches: a technique marks the
+                // enemy it damages, and bit 4 joins when the command covered
+                // the whole side (`Current_Target_Index` negative).
+                if target.side() == Side::Enemy {
+                    fighter.reaction_flags |= reaction::MAGIC
+                        | reaction::TECHNIQUE
+                        | multi_target_bit(tech.single_target());
+                }
                 let element = u16::from(stats.element_factor(tech.element).unwrap_or(0));
                 let damage = clamp_damage(calculate_damage(
                     power,
@@ -236,30 +260,18 @@ pub(super) fn resolve_technique(
                     u16::from(tech.power),
                     rolls,
                 ));
-                stats.curr_hp = stats.curr_hp.saturating_sub(damage);
-                events.push(BattleEvent::Resolved {
-                    actor,
-                    target,
-                    verdict: Verdict::Normal,
-                    damage: Some(damage),
-                    remaining_hp: stats.curr_hp,
-                });
-                if fighter.stats.curr_hp == 0 {
-                    fighter.mark_defeated();
-                    events.push(BattleEvent::Died { fighter: target });
+                if fighter.apply_damage(actor, Verdict::Normal, damage, events) {
                     died.push(target);
                 }
             }
             18 => {
                 let before = stats.curr_hp;
-                stats.curr_hp = stats
-                    .curr_hp
-                    .saturating_add(calc_healing(power, u16::from(tech.power), rolls))
-                    .min(stats.max_hp);
+                let amount = calc_healing(power, u16::from(tech.power), rolls);
+                stats.curr_hp = add_healing(stats.curr_hp, amount, stats.max_hp);
                 events.push(BattleEvent::Healed {
                     actor,
                     target,
-                    amount: stats.curr_hp - before,
+                    amount: stats.curr_hp.wrapping_sub(before),
                     remaining_hp: stats.curr_hp,
                 });
             }
@@ -283,13 +295,7 @@ pub(super) fn resolve_technique(
                     {
                         events.push(BattleEvent::TechniqueIneffective { actor, target });
                     } else {
-                        events.push(BattleEvent::Resolved {
-                            actor,
-                            target,
-                            verdict: Verdict::Miss,
-                            damage: None,
-                            remaining_hp: stats.curr_hp,
-                        });
+                        fighter.report_miss(actor, events);
                     }
                     continue;
                 }
@@ -305,7 +311,10 @@ pub(super) fn resolve_technique(
                         stats.status |= status::ASLEEP;
                         events.push(BattleEvent::FellAsleep { actor, target });
                     }
-                    _ => player_effect::support(stats, actor, target, &effect, events),
+                    _ => {
+                        let applied = player_effect::support(stats, actor, target, &effect, events);
+                        debug_assert!(applied.is_some(), "Technique::supported admits the effect");
+                    }
                 }
             }
         }
@@ -313,17 +322,7 @@ pub(super) fn resolve_technique(
     if tech.effect == 14 {
         // loc_39494 (ps4.asm:74439-74448): every character, including dead
         // androids and off-party records. It does not restore agility.
-        for fighter in roster.iter_mut().filter(|f| f.id.side() == Side::Party) {
-            let removed = fighter.stats.status & status::ASLEEP;
-            fighter.stats.status &= !status::ASLEEP;
-            if removed != 0 {
-                events.push(BattleEvent::StatusRestored {
-                    actor,
-                    target: fighter.id,
-                    removed,
-                });
-            }
-        }
+        roster.clear_party_sleep(actor, events);
         events.push(BattleEvent::CharacterSleepCleared);
     }
     died
@@ -343,7 +342,7 @@ fn resolve_recovery(
         events.push(BattleEvent::TechniqueIneffective { actor, target });
         return;
     }
-    let before = stats.clone();
+    let before = RecoverySnapshot::of(stats);
     stats.agility.battle = stats.agility.modified;
     stats.dexterity.battle = stats.dexterity.modified;
     match effect {
@@ -361,34 +360,7 @@ fn resolve_recovery(
         }
         _ => unreachable!("recovery effects only"),
     }
-    if before.is_out() && !stats.is_out() {
-        events.push(BattleEvent::Revived {
-            actor,
-            target,
-            remaining_hp: stats.curr_hp,
-        });
-    } else if stats.curr_hp > before.curr_hp {
-        events.push(BattleEvent::Healed {
-            actor,
-            target,
-            amount: stats.curr_hp - before.curr_hp,
-            remaining_hp: stats.curr_hp,
-        });
-    }
-    let removed = before.status & !stats.status;
-    if removed != 0 {
-        events.push(BattleEvent::StatusRestored {
-            actor,
-            target,
-            removed,
-        });
-    }
-    if before.agility.battle != stats.agility.battle
-        || before.dexterity.battle != stats.dexterity.battle
-    {
-        events.push(BattleEvent::StatsRestored { actor, target });
-    }
-    if *stats == before {
+    if !before.report(stats, (actor, target), true, events) {
         events.push(BattleEvent::TechniqueIneffective { actor, target });
     }
 }

@@ -28,13 +28,14 @@
 //! to pick the same ability twice. Substituting the H/V counter changes the
 //! *values*; it must not change the *count*.
 
-use super::action::resolve_attack;
+use super::action::resolve_aimed_attack;
 use super::ai::{choose_target, targetable_party};
 use super::chances::{ESCAPE, Verdict, calculate_chances};
 use super::event::{BattleEvent, Outcome, Skipped};
 use super::fighters::{ENEMY_SLOTS, Fighter, FighterId, Roster, Side};
 use super::order::{Priority, QueueEntry, build_queue};
 use super::records::{BattleData, BattleDataError, CharacterRecord, FormationRecord};
+use super::retarget::AimSource;
 use super::rewards::{Pools, split_rewards};
 use super::rng::Rolls;
 #[path = "setup.rs"]
@@ -85,11 +86,10 @@ impl PartyMember {
                 data.item(id)?;
             }
         }
-        let item = |id: u8| data.item(id).ok().cloned();
         Ok(PartyMember {
             character: record.id,
             name: record.name.clone(),
-            stats: Stats::from_character(record, item),
+            stats: Stats::from_character_with(record, |id| data.item(id).ok()),
         })
     }
 }
@@ -132,11 +132,12 @@ pub enum Command {
     },
     /// Spend one saved vehicle skill use and resolve the turn.
     ///
-    /// The skill effect itself remains a Tier-2 seam. The engine owns the
-    /// cartridge-visible part of the command: it validates the selected slot
-    /// against the mounted member's skill mask, decrements the current use
-    /// count, and emits an explicit effect-boundary marker. It never converts
-    /// a vehicle skill into a physical attack.
+    /// The engine validates the selected slot against the mounted member's
+    /// skill mask, decrements the current use count, then hands the record to
+    /// [`resolve_vehicle_skill`](crate::battle::resolve_vehicle_skill). An
+    /// effect id outside the proven table stops at
+    /// [`BattleEvent::VehicleSkillEffectUnavailable`]; a vehicle skill is never
+    /// converted into a physical attack.
     VehicleSkill(u8),
 }
 
@@ -516,9 +517,10 @@ impl Battle {
         // `loc_56A8`: four `Enemy_TargetCharacter` calls, one per enemy slot,
         // occupied or not — four rolls regardless of how many enemies live.
         let living = targetable_party(&self.roster);
-        let enemy_targets: Vec<Option<FighterId>> = (0..ENEMY_SLOTS)
-            .map(|_| choose_target(&living, rolls))
-            .collect();
+        let mut enemy_targets: [Option<FighterId>; ENEMY_SLOTS] = [None; ENEMY_SLOTS];
+        for target in &mut enemy_targets {
+            *target = choose_target(&living, rolls);
+        }
 
         events.push(BattleEvent::RoundBegan {
             round: self.round,
@@ -668,9 +670,12 @@ impl Battle {
             return Ok(());
         }
 
-        let intended = match actor.side() {
+        let (intended, source) = match actor.side() {
             Side::Party => {
-                let command = match orders {
+                // An AUTO battle's aim comes from `resolve_macro_command`,
+                // which says whether its own `loc_5A98` scan chose it
+                // (`ps4.asm:8328-8329`); a scanned aim is not scanned again.
+                let (command, source) = match orders {
                     RoundOrders::Macro(macro_rec) => super::macro_exec::resolve_macro_command(
                         &self.roster,
                         inventory,
@@ -679,7 +684,7 @@ impl Battle {
                         data,
                         rolls,
                     ),
-                    _ => orders.command_for(actor.slot()),
+                    _ => (orders.command_for(actor.slot()), AimSource::Commanded),
                 };
                 match command {
                     Command::Defend => {
@@ -688,11 +693,11 @@ impl Battle {
                         events.push(BattleEvent::Defended { actor });
                         return Ok(());
                     }
-                    Command::Attack => None,
-                    Command::AttackTarget(target) => Some(target),
+                    Command::Attack => (None, source),
+                    Command::AttackTarget(target) => (Some(target), source),
                     Command::Item {
                         item,
-                        source,
+                        source: item_source,
                         target,
                     } => {
                         if self.vehicle {
@@ -707,7 +712,7 @@ impl Battle {
                             &mut self.roster,
                             inventory,
                             actor,
-                            (item, source, target),
+                            (item, item_source, target, source),
                             data,
                             rolls,
                             events,
@@ -728,7 +733,7 @@ impl Battle {
                             &mut self.roster,
                             actor,
                             skill,
-                            target,
+                            (target, source),
                             data,
                             rolls,
                             events,
@@ -737,11 +742,19 @@ impl Battle {
                         return Ok(());
                     }
                     Command::Technique { technique, target } => {
+                        if self.vehicle {
+                            events.push(BattleEvent::TechniqueRejected {
+                                actor,
+                                technique,
+                                reason: super::technique::TechniqueRejection::Unavailable,
+                            });
+                            return Ok(());
+                        }
                         let died = super::technique::resolve_technique(
                             &mut self.roster,
                             actor,
                             technique,
-                            target,
+                            (target, source),
                             data,
                             rolls,
                             events,
@@ -794,11 +807,18 @@ impl Battle {
                 if self.roll_enemy_ability(actor, intended, data, rolls, events)? {
                     return Ok(());
                 }
-                intended
+                (intended, AimSource::Commanded)
             }
         };
 
-        let died = resolve_attack(&mut self.roster, actor, intended, data, rolls, events)?;
+        let died = resolve_aimed_attack(
+            &mut self.roster,
+            actor,
+            (intended, source),
+            data,
+            rolls,
+            events,
+        )?;
         self.reward_defeated(&died, data)
     }
 

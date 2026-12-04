@@ -89,23 +89,7 @@ impl Battle {
                 target: None,
             });
             if action == super::super::FirstZioAction::TreesTakeRoot {
-                // `$808`'s `bset #1, $16(a1)` on the stats of
-                // `Fighter_Enemy_1`..`3` (`ps4.asm:52551-52555`), whatever each
-                // slot holds and whether or not it is already set.
-                const PARALYZED: u8 = super::super::stats::status::PARALYZED;
-                for slot in 6..=8u8 {
-                    if let Some(fighter) =
-                        FighterId::new(slot).and_then(|id| self.roster.get_mut(id))
-                        && fighter.stats.status & PARALYZED == 0
-                    {
-                        fighter.stats.status |= PARALYZED;
-                        events.push(BattleEvent::StatusInflicted {
-                            actor,
-                            target: fighter.id,
-                            status: PARALYZED,
-                        });
-                    }
-                }
+                self.roster.paralyze_enemy_trio(actor, events);
             }
             return Ok(true);
         }

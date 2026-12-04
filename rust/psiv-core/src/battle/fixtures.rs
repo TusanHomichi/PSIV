@@ -177,7 +177,7 @@ pub fn xanafalgue() -> EnemyRecord {
 #[must_use]
 pub fn monster_fly() -> EnemyRecord {
     let mut record = enemy(1, "MONSTER-FLY", 20, (4, 1, 12, 8), 14, 0, (27, 8));
-    // Its plain attack carries poison — the `max_tp` slot. Tier 2 acts on it.
+    // Its plain attack carries poison — the `max_tp` slot. The attack-status pass acts on it.
     record.attack_status = 0x1B;
     record
 }

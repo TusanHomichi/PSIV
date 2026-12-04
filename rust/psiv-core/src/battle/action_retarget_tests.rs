@@ -193,3 +193,16 @@ fn an_enemy_attackers_character_side_aim_is_not_this_functions_to_move() {
     );
     assert_eq!(rolls.drawn(), 0, "not this function's draw to make");
 }
+
+#[test]
+fn the_hit_pass_writes_off_an_unoccupied_object_without_a_roll() {
+    // `loc_B6E6` tests the object (`tst.w (a0)`) before its status
+    // (`ps4.asm:17516-17522`): a dormant slot keeps its cached stats but is no
+    // object, so it takes `$FF` without drawing.
+    let mut roster = battlefield([MAX_HP; 3]);
+    roster.get_mut(id(7)).expect("seated").active = false;
+    let mut rolls = SliceRolls::new(&[0]);
+    let pass = roll_hits(&roster, id(1), &[id(6), id(7), id(8)], true, &mut rolls);
+    assert_eq!(rolls.drawn(), 2);
+    assert!(pass.verdicts.iter().all(|(target, _)| *target != id(7)));
+}

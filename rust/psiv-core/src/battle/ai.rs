@@ -110,9 +110,8 @@ pub fn choose_ability(
     last_index: &mut u16,
     rolls: &mut impl Rolls,
 ) -> (u8, u8) {
-    const REROLL_BOUND: usize = 64;
     let mut index = 0u8;
-    for _ in 0..REROLL_BOUND {
+    for _ in 0..super::rng::REROLL_BOUND {
         index = (rolls.next_roll() & ABILITY_ROLL_MASK) as u8;
         if *last_index != u16::from(index) {
             break;

@@ -203,8 +203,7 @@ pub fn level_up(
         stats.curr_skill_uses[slot] = stats.max_skill_uses[slot];
     }
     // FIX 2: retail leaves the derived stats stale until the next refresh.
-    let item = |id: u8| data.item(id).ok().cloned();
-    stats.update_mod_stats(&item);
+    stats.update_mod_stats_with(&|id| data.item(id).ok());
 
     Ok(Some(BattleEvent::LevelUp {
         character,

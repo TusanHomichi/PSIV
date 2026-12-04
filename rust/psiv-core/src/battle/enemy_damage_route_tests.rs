@@ -191,6 +191,38 @@ fn object_removal_retains_cached_hp_and_does_not_create_reward_deaths() {
 }
 
 #[test]
+fn a_neighbour_already_dead_is_not_removed_a_second_time() {
+    // `loc_17D4A` clears both neighbour objects (`ps4.asm:33159-33177`), but a
+    // neighbour that died earlier already had its object emptied and its
+    // `Died` reported; clearing it again reports nothing new.
+    let data = data(45, 0x19, 1);
+    let mut roster = roster(&data, 45);
+    roster.add_enemy(2, data.enemy(45).unwrap());
+    roster.add_enemy(3, data.enemy(45).unwrap());
+    let corpse = roster.get_mut(id(8)).unwrap();
+    corpse.stats.curr_hp = 0;
+    corpse.stats.status = status::DEAD;
+    let mut events = Vec::new();
+    assert!(resolve_damage_skill(
+        &mut roster,
+        id(7),
+        0x19,
+        None,
+        &data,
+        &mut SliceRolls::new(&[0]),
+        &mut events
+    ));
+    let removed: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            BattleEvent::Died { fighter } if fighter.side() == Side::Enemy => Some(*fighter),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(removed, [id(6)]);
+}
+
+#[test]
 fn unproven_pair_and_real_effect_handler_are_negative_controls() {
     for (enemy, effect) in [(101, 1), (138, 7)] {
         let data = data(enemy, 0x5A, effect);
