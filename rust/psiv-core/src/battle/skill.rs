@@ -293,12 +293,21 @@ pub(super) fn resolve_skill(
 /// Battle_RestoreStatsAtTurnEnd: one draw per sleeping occupied
 /// fighter, in slot order. Odd wakes; even retains sleep. Enemy paralysis
 /// then clears without a roll or stat restoration.
+///
+/// "Occupied" is both loops' `tst.w (a4)` (`ps4.asm:9803`, `9826`). A fallen
+/// character keeps its object; a fallen enemy's death routine empties it
+/// (`loc_2D960`'s `_clr.w 0(a4)`, `ps4.asm:59631`), which the port's enemy
+/// slot reads as no longer [alive](super::fighters::Fighter::is_alive).
 pub(super) fn recover_round_status(
     roster: &mut Roster,
     rolls: &mut impl Rolls,
     events: &mut Vec<BattleEvent>,
 ) {
-    for fighter in roster.iter_mut().filter(|f| f.active) {
+    let occupied = |f: &&mut super::fighters::Fighter| match f.id.side() {
+        Side::Party => f.active,
+        Side::Enemy => f.is_alive(),
+    };
+    for fighter in roster.iter_mut().filter(occupied) {
         if fighter.stats.status & (status::ASLEEP | status::ASLEEP_2) != 0
             && rolls.next_roll() & 1 != 0
         {
@@ -309,10 +318,7 @@ pub(super) fn recover_round_status(
             });
         }
     }
-    for fighter in roster
-        .iter_mut()
-        .filter(|f| f.active && f.id.side() == Side::Enemy)
-    {
+    for fighter in roster.iter_mut().filter(|f| f.id.side() == Side::Enemy && f.is_alive()) {
         if fighter.stats.status & status::PARALYZED != 0 {
             fighter.stats.status &= !status::PARALYZED;
             events.push(BattleEvent::ParalysisCleared {
