@@ -276,6 +276,7 @@ pub struct ArtRecord {
 /// lookahead byte it never uses, so either allows one byte more.
 pub fn decompress_art(
     rom: &[u8],
+    decodes: &crate::decode::Decodes,
     offset: usize,
     label: &str,
     exact: Option<usize>,
@@ -284,7 +285,7 @@ pub fn decompress_art(
     use sha2::{Digest, Sha256};
     let refuse = |message: String| Err(crate::PackError(message));
     let header = crate::decode::nemesis::read_header(rom, offset)?;
-    let (data, consumed) = crate::decode::nemesis::decompress(rom, offset)?;
+    let (data, consumed) = decodes.nemesis(offset)?;
     let declared = usize::from(header.row_count) * 4;
     if data.len() != declared {
         return refuse(format!(

@@ -213,11 +213,12 @@ type TileRange = (u16, u16);
 /// `decode_mapping`: the words, checked to their documented size and the
 /// consumer's cell count, the record `planes.py` keeps for them, and the
 /// patterns they name.
-fn decode_mapping(rom: &[u8], spec: &Spec) -> Result<(Vec<u16>, Json, TileRange), PackError> {
+fn decode_mapping(rom: &Rom, spec: &Spec) -> Result<(Vec<u16>, Json, TileRange), PackError> {
     let (offset, label) = (spec.rom_offset, spec.label);
-    let header = enigma::read_header(rom, offset, spec.base_tile)?;
+    let header = enigma::read_header(rom.bytes(), offset, spec.base_tile)?;
     let (words, consumed) =
-        enigma::decompress(rom, offset, spec.base_tile, Some(PLANE_BUFFER_WORDS))?;
+        rom.decodes()
+            .enigma(offset, spec.base_tile, Some(PLANE_BUFFER_WORDS))?;
     if consumed != spec.compressed_size {
         return Err(PackError(format!(
             "{label} at 0x{offset:06X}: decompressor consumed {consumed} bytes, but the stream \
@@ -233,6 +234,7 @@ fn decode_mapping(rom: &[u8], spec: &Spec) -> Result<(Vec<u16>, Json, TileRange)
         )));
     }
     let compressed = rom
+        .bytes()
         .get(offset..offset + spec.compressed_size)
         .ok_or_else(|| PackError(format!("{label} runs past the end of the ROM")))?;
     let tiles: Vec<u16> = words.iter().map(|w| w & 0x07FF).collect();
@@ -280,10 +282,10 @@ fn decode_mapping(rom: &[u8], spec: &Spec) -> Result<(Vec<u16>, Json, TileRange)
 /// `art_tiles` for a Nemesis blob: the patterns and `decompress_art`'s
 /// record.
 fn art_tiles(
-    rom: &[u8],
+    rom: &Rom,
     (label, offset, size): (&str, usize, usize),
 ) -> Result<(Vec<[u8; 64]>, Json), PackError> {
-    let art = gfx::decompress_art(rom, offset, label, Some(size), None)?;
+    let art = gfx::decompress_art(rom.bytes(), rom.decodes(), offset, label, Some(size), None)?;
     let record = Json::object()
         .with("label", label)
         .with("rom_offset", hex6(offset))
@@ -329,7 +331,7 @@ fn mapping_json(spec: &Spec, mut mapping: Json, (low, high): TileRange, tiles: u
 
 /// `_decode_mapping_asset`: one drawn mapping, written as `name`.
 fn asset(
-    rom: &[u8],
+    rom: &Rom,
     root: &Path,
     spec: &Spec,
     cram: &[[u8; 3]],
@@ -366,7 +368,7 @@ fn asset(
 /// `_background`: the three pieces on one 320x224 canvas, each piece on
 /// its own, and the transfer strip.
 fn background_surfaces(
-    rom: &[u8],
+    rom: &Rom,
     root: &Path,
     cram: &[[u8; 3]],
 ) -> Result<(Json, Json, Json, Surface, Surface), PackError> {
@@ -491,12 +493,12 @@ pub fn build(rom: &Rom, root: &Path) -> Result<crate::json::Json, PackError> {
     let mut assets = Json::object();
     let mut surfaces = Vec::new();
     for (name, spec) in &ASSETS {
-        let (json, surface) = asset(data, root, spec, &cram, &format!("{name}.png"), true)?;
+        let (json, surface) = asset(rom, root, spec, &cram, &format!("{name}.png"), true)?;
         assets.insert(*name, json);
         surfaces.push(surface);
     }
     let (background, pieces, transfer, background_surface, transfer_surface) =
-        background_surfaces(data, root, &cram)?;
+        background_surfaces(rom, root, &cram)?;
     let (cycle, frames) = boot::derive(data)?;
     let mut order: Vec<&Surface> = vec![&background_surface, &transfer_surface];
     order.extend(surfaces.iter());

@@ -1,5 +1,6 @@
 //! Every Eclipse Torch mapping and counter, drawn again from the local ROM.
 use super::*;
+use crate::decode::nemesis;
 use crate::sprites::{
     compose::{Reading, TileSource, compose_frame, mapping_box},
     records::{decode_mapping, decode_sequence},

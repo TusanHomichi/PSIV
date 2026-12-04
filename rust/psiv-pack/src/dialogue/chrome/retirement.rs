@@ -126,6 +126,7 @@ fn chrome_pixels_records_geometry_and_menu_boundaries_match_retail() {
     assert!(
         write(
             &corrupt,
+            &crate::decode::Decodes::new(&corrupt),
             &root,
             &crate::dialogue::palette(rom).unwrap(),
             &crate::json::Json::Null

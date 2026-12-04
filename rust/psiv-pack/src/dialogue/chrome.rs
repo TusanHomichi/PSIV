@@ -194,11 +194,19 @@ fn menu_records(rom: &[u8]) -> Result<Vec<Json>, PackError> {
 /// record.
 pub fn write(
     rom: &[u8],
+    decodes: &crate::decode::Decodes,
     root: &Path,
     palette: &[[u8; 3]],
     scroll_arrow: &Json,
 ) -> Result<(Json, String), PackError> {
-    let art = gfx::decompress_art(rom, ART, "ArtNem_WindowTiles", Some(ART_SIZE), None)?;
+    let art = gfx::decompress_art(
+        rom,
+        decodes,
+        ART,
+        "ArtNem_WindowTiles",
+        Some(ART_SIZE),
+        None,
+    )?;
     let tiles = gfx::decode_tiles(&art.data)?;
     if tiles.len() != ART_TILES {
         return refuse(format!(

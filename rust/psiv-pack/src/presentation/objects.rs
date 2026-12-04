@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use crate::decode::{Decodes, nemesis};
+use crate::decode::Decodes;
 use crate::json::Json;
 use crate::maps::ExtractedMaps;
 use crate::maps::layouts::{decode_tilesets, map_palette_rgb};
@@ -438,7 +438,7 @@ fn preview(
 pub fn load_art(rom: &[u8], root: &Path, inputs: &Inputs) -> Result<Vec<Json>, PackError> {
     let mut records = Vec::with_capacity(LOAD_ART_RECORDS.len());
     for spec in &LOAD_ART_RECORDS {
-        let (raw, consumed) = nemesis::decompress(rom, spec.source)?;
+        let (raw, consumed) = inputs.decodes.nemesis(spec.source)?;
         let path = format!(
             "presentation/load_art/load_art_{:03x}.png",
             spec.destination_tile
@@ -464,7 +464,11 @@ pub fn load_art(rom: &[u8], root: &Path, inputs: &Inputs) -> Result<Vec<Json>, P
 }
 
 /// `_art_blob`: the bytes, the length read, and the compression.
-fn art_blob(rom: &[u8], spec: &Temporary) -> Result<(Vec<u8>, usize, &'static str), PackError> {
+fn art_blob(
+    rom: &[u8],
+    decodes: &Decodes,
+    spec: &Temporary,
+) -> Result<(Vec<u8>, usize, &'static str), PackError> {
     match spec.kind {
         SourceKind::RawFieldArt => {
             let raw = rom
@@ -478,7 +482,7 @@ fn art_blob(rom: &[u8], spec: &Temporary) -> Result<(Vec<u8>, usize, &'static st
             Ok((raw.to_vec(), raw.len(), "none"))
         }
         SourceKind::Nemesis => {
-            let (raw, consumed) = nemesis::decompress(rom, spec.source)?;
+            let (raw, consumed) = decodes.nemesis(spec.source)?;
             Ok((raw, consumed, "nemesis"))
         }
         SourceKind::MapArt => Ok((Vec::new(), 0, "map")),
@@ -632,7 +636,7 @@ pub fn temporary_objects(rom: &[u8], root: &Path, inputs: &Inputs) -> Result<Vec
     let mut records = Vec::with_capacity(TEMPORARY_OBJECT_RECORDS.len());
     for spec in &TEMPORARY_OBJECT_RECORDS {
         let routine = inputs.routine(spec.object_id)?;
-        let (raw, consumed, compression) = art_blob(rom, spec)?;
+        let (raw, consumed, compression) = art_blob(rom, inputs.decodes, spec)?;
         let map = inputs
             .map(spec.map_id)
             .ok_or_else(|| PackError(format!("map 0x{:03X} has no record", spec.map_id)))?;
@@ -659,7 +663,7 @@ pub fn temporary_objects(rom: &[u8], root: &Path, inputs: &Inputs) -> Result<Vec
             // The map palette blob holds lines 0, 1 and 3; line 2 is the
             // party's own.
             for (address, tile) in RUNE_FLAELI_UPLOADS {
-                let (loaded, _) = nemesis::decompress(rom, address)?;
+                let (loaded, _) = inputs.decodes.nemesis(address)?;
                 art.vram.add(tile, &loaded)?;
             }
             palette.splice(32..48, palette_words(rom, RUNE_FLAELI_LINE_3, 16)?);
@@ -694,7 +698,13 @@ pub fn temporary_objects(rom: &[u8], root: &Path, inputs: &Inputs) -> Result<Vec
             && spec.object_id == CHEST_BARRIER_SPLINTER
             && let Some(table) = routine.mappings_addr
         {
-            let wanted = table_sequences(rom, table as usize, inputs.extents[&table])?;
+            let extent = inputs.extents.get(&table).copied().ok_or_else(|| {
+                PackError(format!(
+                    "{}: mapping table 0x{table:06X} has no facing-table extent",
+                    spec.symbol
+                ))
+            })?;
+            let wanted = table_sequences(rom, table as usize, extent)?;
             let line = routine.palette_line().unwrap_or(0);
             let reading = Reading {
                 art_tile: spec.art_tile,
@@ -739,8 +749,8 @@ pub fn temporary_objects(rom: &[u8], root: &Path, inputs: &Inputs) -> Result<Vec
 }
 
 /// `_emit_generic_portrait`: the shopkeeper's 36 patterns, six across.
-pub fn portrait(rom: &[u8], root: &Path) -> Result<Json, PackError> {
-    let (raw, consumed) = nemesis::decompress(rom, SHOPKEEPER_PORTRAIT_ART)?;
+pub fn portrait(rom: &[u8], decodes: &Decodes, root: &Path) -> Result<Json, PackError> {
+    let (raw, consumed) = decodes.nemesis(SHOPKEEPER_PORTRAIT_ART)?;
     let tiles = gfx::decode_tiles(&raw)?;
     if tiles.len() != SHOPKEEPER_PORTRAIT_TILES {
         return Err(PackError(format!(

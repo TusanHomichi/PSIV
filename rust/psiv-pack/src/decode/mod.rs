@@ -133,6 +133,40 @@ impl<'rom> Decodes<'rom> {
         slot.get_or_init(|| run(rom, call).map(Arc::new)).clone()
     }
 
+    /// [`nemesis::decompress`] at `offset`, decoded once for the build.
+    pub fn nemesis(&self, offset: usize) -> Result<(Vec<u8>, usize), DecodeError> {
+        let decoded = self.get(Call::Nemesis { offset })?;
+        Ok((decoded.bytes().into_owned(), decoded.consumed()))
+    }
+
+    /// [`kosinski::decompress`] at `offset`, decoded once for the build.
+    pub fn kosinski(&self, offset: usize) -> Result<(Vec<u8>, usize), DecodeError> {
+        let decoded = self.get(Call::Kosinski { offset })?;
+        Ok((decoded.bytes().into_owned(), decoded.consumed()))
+    }
+
+    /// [`enigma::decompress`] at `offset`, decoded once for the build.
+    pub fn enigma(
+        &self,
+        offset: usize,
+        base_tile: u16,
+        max_words: Option<usize>,
+    ) -> Result<(Vec<u16>, usize), DecodeError> {
+        match self
+            .get(Call::Enigma {
+                offset,
+                base_tile,
+                max_words,
+            })?
+            .as_ref()
+        {
+            Decoded::Words(words, consumed) => Ok((words.clone(), *consumed)),
+            Decoded::Bytes(..) => Err(DecodeError(format!(
+                "Enigma at 0x{offset:06X} did not decode to words"
+            ))),
+        }
+    }
+
     /// How many distinct calls have been asked for.
     pub fn len(&self) -> usize {
         self.slots.lock().unwrap_or_else(|e| e.into_inner()).len()

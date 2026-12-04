@@ -6,7 +6,6 @@ use std::path::Path;
 
 use psiv_data::ShopPortrait;
 
-use crate::decode::nemesis;
 use crate::json::Json;
 use crate::sprites::field::pal_init_line_3;
 use crate::{PackError, gfx, png};
@@ -26,7 +25,11 @@ pub struct Portrait {
 }
 
 /// Decode and write every distinct portrait, in art-address order.
-pub fn write(rom: &[u8], root: &Path) -> Result<Vec<Portrait>, PackError> {
+pub fn write(
+    rom: &[u8],
+    decodes: &crate::decode::Decodes,
+    root: &Path,
+) -> Result<Vec<Portrait>, PackError> {
     let mut pointers = Vec::new();
     for (base, count) in GROUPS {
         for at in (base..base + count * 4).step_by(4) {
@@ -46,7 +49,7 @@ pub fn write(rom: &[u8], root: &Path) -> Result<Vec<Portrait>, PackError> {
     pointers
         .into_iter()
         .map(|address| {
-            let (raw, consumed) = nemesis::decompress(rom, address)?;
+            let (raw, consumed) = decodes.nemesis(address)?;
             let tiles = gfx::decode_tiles(&raw)?;
             if tiles.len() != TILES {
                 return Err(PackError(format!(

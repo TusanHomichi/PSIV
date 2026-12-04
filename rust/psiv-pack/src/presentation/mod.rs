@@ -12,7 +12,7 @@ mod objects;
 use std::collections::HashMap;
 use std::path::Path;
 
-use crate::decode::{enigma, nemesis};
+use crate::decode::Decodes;
 use crate::json::Json;
 use crate::rom::hex6;
 use crate::sprites::objects::facing_table_extents;
@@ -183,15 +183,15 @@ struct Layer {
 /// (retail panel 0x14E's plane B) leaves that row at the VDP's clear value.
 fn layer(
     rom: &[u8],
+    decodes: &Decodes,
     art: &[[u8; 64]],
     mapping: usize,
     base_tile: u16,
-    columns: usize,
-    rows: usize,
+    (columns, rows): (usize, usize),
     palette: usize,
 ) -> Result<Layer, PackError> {
     let expected = columns * rows;
-    let (words, _) = enigma::decompress(rom, mapping, base_tile, Some(expected))?;
+    let (words, _) = decodes.enigma(mapping, base_tile, Some(expected))?;
     if words.len() > expected || !words.len().is_multiple_of(columns) {
         return refuse(format!(
             "mapping at 0x{mapping:06X} decoded {} words, expected {columns}x{rows}",
@@ -230,7 +230,12 @@ fn be(record: &[u8], at: usize, size: usize) -> usize {
 
 /// `decode_panel`: one panel drawn on the 320x224 screen, plane A over
 /// plane B, and its record.
-fn panel(rom: &[u8], root: &Path, id: u16) -> Result<(Json, PanelPalettes), PackError> {
+fn panel(
+    rom: &[u8],
+    decodes: &Decodes,
+    root: &Path,
+    id: u16,
+) -> Result<(Json, PanelPalettes), PackError> {
     let offset = panel_record_offset(id)?;
     let record = slice(
         rom,
@@ -253,14 +258,30 @@ fn panel(rom: &[u8], root: &Path, id: u16) -> Result<(Json, PanelPalettes), Pack
     let palette_b = be(record, 22, 4);
     let mapping_b = be(record, 26, 4);
 
-    let (raw, consumed) = nemesis::decompress(rom, art_address)?;
+    let (raw, consumed) = decodes.nemesis(art_address)?;
     let tiles = gfx::decode_tiles(&raw)?;
-    let a = layer(rom, &tiles, mapping_a, art_a, columns, rows, palette_a)?;
+    let a = layer(
+        rom,
+        decodes,
+        &tiles,
+        mapping_a,
+        art_a,
+        (columns, rows),
+        palette_a,
+    )?;
     if (a.width, a.height) != (columns * 8, rows * 8) {
         return refuse("Panel A dimensions disagree with its record".into());
     }
     let b = if art_b != 0xFFFF && mapping_b != 0 {
-        let b = layer(rom, &tiles, mapping_b, art_b, columns, rows, palette_b)?;
+        let b = layer(
+            rom,
+            decodes,
+            &tiles,
+            mapping_b,
+            art_b,
+            (columns, rows),
+            palette_b,
+        )?;
         if (b.width, b.height) != (a.width, a.height) {
             return refuse("Panel B dimensions disagree with Panel A".into());
         }
@@ -335,11 +356,10 @@ fn panel(rom: &[u8], root: &Path, id: u16) -> Result<(Json, PanelPalettes), Pack
 }
 
 /// `decode_opening_background`.
-fn opening(rom: &[u8], root: &Path) -> Result<Json, PackError> {
-    let (raw, art_consumed) = nemesis::decompress(rom, OPENING_ART)?;
+fn opening(rom: &[u8], decodes: &Decodes, root: &Path) -> Result<Json, PackError> {
+    let (raw, art_consumed) = decodes.nemesis(OPENING_ART)?;
     let tiles = gfx::decode_tiles(&raw)?;
-    let (words, mapping_consumed) =
-        enigma::decompress(rom, OPENING_MAPPING, 0x2010, Some(40 * 16))?;
+    let (words, mapping_consumed) = decodes.enigma(OPENING_MAPPING, 0x2010, Some(40 * 16))?;
     if words.len() != 40 * 16 {
         return refuse(format!(
             "opening mapping decoded {} words, expected 640",
@@ -367,12 +387,16 @@ fn opening(rom: &[u8], root: &Path) -> Result<Json, PackError> {
 
 /// `decode_scene_picture`: the picture's cells in CRAM slots, opaque (index 0
 /// is the backdrop), its line's colours baked in, and its record.
-fn scene_picture(rom: &[u8], root: &Path, spec: &ScenePicture) -> Result<Json, PackError> {
-    let (raw, art_consumed) = nemesis::decompress(rom, spec.art)?;
+fn scene_picture(
+    rom: &[u8],
+    decodes: &Decodes,
+    root: &Path,
+    spec: &ScenePicture,
+) -> Result<Json, PackError> {
+    let (raw, art_consumed) = decodes.nemesis(spec.art)?;
     let tiles = gfx::decode_tiles(&raw)?;
     let cells = spec.columns * spec.rows;
-    let (words, mapping_consumed) =
-        enigma::decompress(rom, spec.mapping, spec.art_tile, Some(cells))?;
+    let (words, mapping_consumed) = decodes.enigma(spec.mapping, spec.art_tile, Some(cells))?;
     if words.len() != cells {
         return refuse(format!(
             "scene picture 0x{:06X} decoded {} words, expected {}x{}",
@@ -466,11 +490,11 @@ pub fn build(rom: &Rom, root: &Path) -> Result<Json, PackError> {
     let mut panels = Vec::new();
     let mut drawn = Vec::new();
     for id in panel_ids() {
-        let (record, palettes) = panel(data, root, id)?;
+        let (record, palettes) = panel(data, rom.decodes(), root, id)?;
         panels.push(record);
         drawn.push(palettes);
     }
-    let opening = opening(data, root)?;
+    let opening = opening(data, rom.decodes(), root)?;
     let routines = rom.field_object_routines()?;
     let extents = facing_table_extents(routines);
     let inputs = objects::Inputs {
@@ -484,10 +508,10 @@ pub fn build(rom: &Rom, root: &Path) -> Result<Json, PackError> {
     };
     let load_art = objects::load_art(data, root, &inputs)?;
     let temporary = objects::temporary_objects(data, root, &inputs)?;
-    let portraits = vec![objects::portrait(data, root)?];
+    let portraits = vec![objects::portrait(data, rom.decodes(), root)?];
     let pictures = SCENE_PICTURES
         .iter()
-        .map(|spec| scene_picture(data, root, spec))
+        .map(|spec| scene_picture(data, rom.decodes(), root, spec))
         .collect::<Result<Vec<_>, _>>()?;
     let banks: Vec<Json> = PANEL_BANK_BASES
         .iter()

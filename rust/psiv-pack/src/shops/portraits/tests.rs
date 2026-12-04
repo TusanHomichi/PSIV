@@ -1,5 +1,6 @@
 //! Decoded pixels, palette and shared-image checks (#560).
 use super::*;
+use crate::decode::nemesis;
 use crate::test_support::{retail_rom, scratch};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -45,7 +46,7 @@ fn all_eight_portraits_keep_source_pixels_palette_and_shared_images() {
     };
     let data = rom.bytes();
     let root = scratch("shop-portraits");
-    let records = write(data, &root).unwrap();
+    let records = write(data, &crate::decode::Decodes::new(data), &root).unwrap();
     assert_eq!(records.len(), 8);
     let mut expected_art = BTreeSet::new();
     for (base, count) in [(0x68006, 18), (0x6804e, 49)] {
@@ -114,7 +115,9 @@ fn a_changed_portrait_mapping_is_refused() {
     let mut data = rom.bytes().to_vec();
     data[MAPPING + 1] ^= 1;
     let root = scratch("shop-portrait-bad-map");
-    let error = write(&data, &root).err().expect("changed mapping accepted");
+    let error = write(&data, &crate::decode::Decodes::new(&data), &root)
+        .err()
+        .expect("changed mapping accepted");
     assert!(error.0.contains("retail 6x6 tile grid"), "{error}");
     assert!(!root.exists(), "mapping refusal precedes output");
 }

@@ -265,7 +265,7 @@ pub fn build(rom: &Rom, root: &Path, maps: &[ShopMap]) -> Result<Json, PackError
     }
     let (inventories, inventory_research) = inventories(&lists, &prices, &names, &bound)?;
     let (inns, inn_research) = inns(&rates, &counters, &flow)?;
-    let portraits = portraits::write(data, root)?;
+    let portraits = portraits::write(data, rom.decodes(), root)?;
 
     let census = census(
         &counters,

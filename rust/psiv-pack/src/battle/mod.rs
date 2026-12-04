@@ -77,7 +77,7 @@ pub fn build(rom: &Rom, root: &Path) -> Result<Json, PackError> {
         equipment::build(&items, &rules, &types, table("items"))?,
     )?;
     let init = rules::read_char_init(data)?;
-    let seated = status_portraits::write(data, root)?
+    let seated = status_portraits::write(data, decodes, root)?
         .into_iter()
         .enumerate()
         .map(|(id, portrait)| Ok((status_portraits::age(data, id)?, portrait)))
@@ -95,7 +95,7 @@ pub fn build(rom: &Rom, root: &Path) -> Result<Json, PackError> {
         "battle/characters.json",
         characters::build(data, &init, &rules, &types, &items, &names, &seated)?,
     )?;
-    let art = art::build(data, rom.sha256(), root, &enemy_animations)?;
+    let art = art::build(data, decodes, rom.sha256(), root, &enemy_animations)?;
     let mut fragment = written.fragment(portrait_count)?;
     fragment.insert("art", art);
     Ok(Json::object().with("battle", fragment))

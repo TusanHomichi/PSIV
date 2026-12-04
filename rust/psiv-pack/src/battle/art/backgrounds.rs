@@ -292,7 +292,7 @@ struct Plane {
 }
 
 /// `build_backgrounds`: write the PNGs and return the index.
-pub fn write(rom: &[u8], root: &Path) -> Result<Json, PackError> {
+pub fn write(rom: &[u8], decodes: &crate::decode::Decodes, root: &Path) -> Result<Json, PackError> {
     let pointer = |i: usize, column: usize| {
         crate::m68k::l(rom, TABLE + i * STRIDE + column * 4).map(|v| v as usize)
     };
@@ -348,6 +348,7 @@ pub fn write(rom: &[u8], root: &Path) -> Result<Json, PackError> {
             Entry::Vacant(new) => {
                 let art_record = gfx::decompress_art(
                     rom,
+                    decodes,
                     art_at,
                     &format!("ArtNem_{art_symbol}BattleBG"),
                     Some(art_size),

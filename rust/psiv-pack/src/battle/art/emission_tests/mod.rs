@@ -47,6 +47,7 @@ fn emit(rom: &[u8], animations: &Value) -> Emission {
     let fragment = Value::try_from(
         &super::build(
             rom,
+            &crate::decode::Decodes::new(rom),
             &crate::rom::sha256(rom),
             &root.0,
             &Json::from(animations),

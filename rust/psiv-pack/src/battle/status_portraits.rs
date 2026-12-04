@@ -4,7 +4,6 @@
 
 use std::path::Path;
 
-use crate::decode::nemesis;
 use crate::json::Json;
 use crate::sprites::field::pal_init_line_3;
 use crate::{PackError, gfx, png};
@@ -32,7 +31,11 @@ fn compose(words: &[u16], tiles: &[[u8; 64]]) -> Result<Vec<u8>, PackError> {
 
 /// `emit_status_portraits`: write the eleven PNGs; each record goes on its
 /// character as `status_portrait`.
-pub fn write(rom: &[u8], root: &Path) -> Result<Vec<Json>, PackError> {
+pub fn write(
+    rom: &[u8],
+    decodes: &crate::decode::Decodes,
+    root: &Path,
+) -> Result<Vec<Json>, PackError> {
     let mut palette = vec![[0u8; 3]; 32];
     palette.extend(pal_init_line_3(rom)?);
     palette.extend([[0u8; 3]; 16]);
@@ -40,7 +43,7 @@ pub fn write(rom: &[u8], root: &Path) -> Result<Vec<Json>, PackError> {
         .map(|character| {
             let art = crate::m68k::l(rom, ART_TABLE + character * 4)? as usize;
             let mapping = crate::m68k::l(rom, MAP_TABLE + character * 4)? as usize;
-            let (raw, consumed) = nemesis::decompress(rom, art)?;
+            let (raw, consumed) = decodes.nemesis(art)?;
             let words = (mapping..mapping + CELLS * 2)
                 .step_by(2)
                 .map(|at| crate::m68k::w(rom, at))
@@ -78,6 +81,7 @@ pub fn write(rom: &[u8], root: &Path) -> Result<Vec<Json>, PackError> {
 mod tests {
     use super::*;
     use crate::battle::image_tests::{Output, assert_png, palette, plane, word};
+    use crate::decode::nemesis;
     use crate::test_support::retail_rom;
 
     #[test]
@@ -87,7 +91,7 @@ mod tests {
         };
         let rom = rom.bytes();
         let root = Output::new("status-images");
-        let records = write(rom, &root.0).unwrap();
+        let records = write(rom, &crate::decode::Decodes::new(rom), &root.0).unwrap();
         assert_eq!(records.len(), 11);
         let mut distinct = std::collections::BTreeSet::new();
         let mut colors = vec![[0; 3]; 64];
@@ -126,7 +130,7 @@ mod tests {
         let mapping = crate::m68k::l(&rom, 0x5D574).unwrap() as usize;
         rom[mapping] ^= 0x20;
         let root = Output::new("status-wrong-palette");
-        let error = write(&rom, &root.0).unwrap_err();
+        let error = write(&rom, &crate::decode::Decodes::new(&rom), &root.0).unwrap_err();
         assert!(error.0.contains("unexpected palette"), "{error}");
     }
 

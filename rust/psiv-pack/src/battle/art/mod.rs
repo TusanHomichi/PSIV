@@ -124,6 +124,7 @@ fn file_entry(
 /// index with its PNGs.
 pub fn build(
     rom: &[u8],
+    decodes: &crate::decode::Decodes,
     rom_sha256: &str,
     root: &Path,
     enemy_animations: &Json,
@@ -141,7 +142,7 @@ pub fn build(
     let enemies_sha = crate::write_json(root, "battle/art/enemies.json", &enemies)?;
     let characters = characters::write(rom, root)?;
     let characters_sha = crate::write_json(root, "battle/art/characters.json", &characters)?;
-    let backgrounds = backgrounds::write(rom, root)?;
+    let backgrounds = backgrounds::write(rom, decodes, root)?;
     let backgrounds_sha = crate::write_json(root, "battle/art/backgrounds.json", &backgrounds)?;
     let overlays = overlays::write(rom, rom_sha256, root)?;
     let overlays_sha = crate::write_json(root, "battle/art/enemy_overlays.json", &overlays)?;

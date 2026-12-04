@@ -1,5 +1,6 @@
 //! Emitted presentation contracts from the retired test_presentation_pack suite (#559).
 use super::*;
+use crate::decode::enigma;
 use crate::test_support::{retail_rom, scratch};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
