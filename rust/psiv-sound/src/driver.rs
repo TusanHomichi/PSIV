@@ -639,6 +639,18 @@ fn tick_track(
 /// saved sound is asked for again (`loc_D01A0`). A duration byte with no
 /// note therefore strikes the last note again.
 fn update_dac_track(state: &mut TrackState, value: u8, bus: &mut ChipBus<'_>) {
+    if bus.muted {
+        if value >= 0x80 {
+            state.dac_note = value;
+            state.rest = value == 0x80;
+            state.delay = duration_from_stream(state);
+        } else {
+            state.delay = set_length(state, value);
+            state.rest = state.dac_note == 0x80;
+        }
+        finish_track_update(state);
+        return;
+    }
     if value >= 0x80 {
         state.dac_note = value;
         state.rest = bus.dac.note(value);

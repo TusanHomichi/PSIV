@@ -2,7 +2,10 @@
 //! suppressed music track running on while an effect holds its channel
 //! (`ps4.sound_driver.asm`).
 
-use crate::{Chip, FmVoice, RegisterWrite, SoundBank, SoundMachine, SoundSequence, SoundTrack};
+use crate::{
+    Chip, DacSample, FmVoice, RegisterWrite, SAMPLE_RATE, SoundBank, SoundMachine, SoundSequence,
+    SoundTrack,
+};
 
 fn sequence(id: u8, tempo: u8, tracks: Vec<SoundTrack>) -> SoundSequence {
     SoundSequence::new(id, tempo, vec![FmVoice::fixture()], Vec::new(), tracks)
@@ -148,4 +151,70 @@ fn a_suppressed_music_track_writes_nothing() {
         assert!(during.is_empty(), "{kind:?}: {during:?}");
         assert!(log.iter().any(|write| write.tick == 8), "{kind:?}");
     }
+}
+
+/// While an FM6 SFX owns channel 5, a suppressed DAC music track keeps its
+/// place without touching YM `$2A`/`$2B` or overwriting the active SFX.
+#[test]
+fn a_suppressed_dac_track_keeps_its_place_and_writes_nothing() {
+    let song = sequence(
+        0x81,
+        0,
+        vec![
+            SoundTrack::fm(
+                5,
+                vec![
+                    0xe3, 0x01, 0xee, 0x01, 0x81, 0x04, 0xee, 0x02, 0x85, 0x04, 0x04, 0xf2,
+                ],
+            )
+            .dac(),
+        ],
+    );
+    let effect = sequence(0xb5, 0, vec![SoundTrack::fm(5, notes(6, 1)).voice(0)]);
+    let bank = SoundBank::new(
+        vec![song, effect],
+        vec![
+            DacSample {
+                id: 0x81,
+                bytes: vec![0xc0; 256],
+            },
+            DacSample {
+                id: 0x82,
+                bytes: vec![0xd0; 256],
+            },
+        ],
+    );
+    let mut machine = SoundMachine::with_register_trace();
+    machine.load_bank(bank);
+    machine.play(0x81);
+    for tick in 0..10_u64 {
+        if tick == 1 {
+            machine.play(0xb5);
+        }
+        let _ = machine.render_frames((SAMPLE_RATE / crate::DRIVER_TICK_HZ) as usize);
+    }
+    assert!(machine.last_error().is_none(), "{:?}", machine.last_error());
+    let log = machine.take_register_log();
+    assert!(
+        log.iter()
+            .any(|write| write.tick == 1 && write.register == 0x2a && write.value == 0xc0),
+        "{log:?}"
+    );
+    let leaked: Vec<_> = log
+        .iter()
+        .filter(|write| {
+            (2..=8).contains(&write.tick)
+                && write.chip == Chip::Ym2612
+                && (write.register == 0x2a || write.register == 0x2b)
+        })
+        .collect();
+    assert!(
+        leaked.is_empty(),
+        "suppressed DAC leaked writes: {leaked:?}"
+    );
+    assert!(
+        log.iter()
+            .any(|write| write.tick == 9 && write.register == 0x2a && write.value == 0xd0),
+        "{log:?}"
+    );
 }

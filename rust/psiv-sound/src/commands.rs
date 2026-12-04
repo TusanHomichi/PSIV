@@ -79,7 +79,14 @@ pub(super) fn command(
         // sends it.
         0xec => state.volume = state.volume.wrapping_add(take_byte(state, opcode)? as i8),
         0xed => bus.dac.set_pan(take_byte(state, opcode)?),
-        0xee => bus.dac.play_sound(take_byte(state, opcode)?),
+        0xee => {
+            let sound = take_byte(state, opcode)?;
+            if bus.muted {
+                bus.dac.save_sound(sound);
+            } else {
+                bus.dac.play_sound(sound);
+            }
+        }
         0xef => {
             let index = usize::from(take_byte(state, opcode)?);
             apply_voice(sequence, state, index, bus)?;

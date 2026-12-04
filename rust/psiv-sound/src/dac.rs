@@ -155,6 +155,12 @@ impl DacPlayer {
         self.request = sound;
     }
 
+    /// Updates `$2B(a6)` for a suppressed DAC track without asking the Z80 to
+    /// play it while an FM6 SFX owns channel 5.
+    pub(crate) fn save_sound(&mut self, sound: u8) {
+        self.saved_sound = sound;
+    }
+
     /// `loc_D01A0`: ask again for the saved sound, restarting it.
     pub(crate) fn retrigger(&mut self) {
         self.request = self.saved_sound;

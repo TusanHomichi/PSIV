@@ -196,12 +196,12 @@ pub(super) fn key_on(state: &TrackState, bus: &mut ChipBus<'_>) {
 }
 
 pub(super) fn note_off(state: &TrackState, bus: &mut ChipBus<'_>) {
-    if state.source.dac {
-        bus.dac.mute();
+    // DoFMNoteOff/DoPSGNoteOff/DoDACNoteStop skip a suppressed track.
+    if bus.muted {
         return;
     }
-    // DoFMNoteOff/DoPSGNoteOff skip a suppressed track.
-    if bus.muted {
+    if state.source.dac {
+        bus.dac.mute();
         return;
     }
     match state.source.kind {
