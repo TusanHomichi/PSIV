@@ -111,9 +111,10 @@ tool that reads the tables.
 Every output is stamped with the extractor that wrote it, so a reader cannot
 use an older extract without noticing:
 
-- The stamp is a SHA-256 over the source of every `psiv_tools` module the
-  producing command can reach through its imports, with the per-module hashes
-  beside it. The JSON tables share one stamp, in `metadata.json` under
+- The stamp is a SHA-256 over the normalized AST (comments and docstrings
+  removed) of every `psiv_tools` module the producing command can reach through
+  its imports, with the per-module hashes beside it. The JSON tables share one
+  stamp, in `metadata.json` under
   `extract_stamp`: `core` imports every extractor, so the import graph gives
   each table the same modules and a per-file stamp would claim precision the
   graph does not have. Each PNG directory carries its own `extract_stamp.json`,
@@ -137,8 +138,9 @@ use an older extract without noticing:
   `FileNotFoundError`, so a check that
   skips without the local inputs still skips. `tests/test_extract_stamp.py` fails when any other module reads
   `generated/`.
-- Editing an extractor module, even a pure refactor, changes the stamp and
-  makes the next read refuse until `regenerate` runs. That is the price of never
+- Editing an extractor module's code, even a pure refactor, changes the stamp
+  and makes the next read refuse until `regenerate` runs; comment-only and
+  docstring-only edits keep the stamp. That is the price of never
   missing a drift. `metadata.json` is written last, so an interrupted run leaves
   tables that refuse rather than ones that look current.
 - Each producer first removes the files its *previous* stamp listed and then

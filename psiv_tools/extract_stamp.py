@@ -9,10 +9,12 @@ which source. A reader of an older extract got the old tables without a word
 
 This module owns the fix, and nothing else decides it.
 
-* **The stamp** is a SHA-256 over the source bytes of every `psiv_tools` module
-  the producing entry point can reach through its imports (`import`, `from .x
-  import y`, lazy imports inside functions included). The per-module hashes are
-  stored beside it so a refusal can name the modules that changed.
+* **The stamp** is a SHA-256 over the normalized form (the AST with docstrings
+  removed, see `normalized_hash`) of every `psiv_tools` module the producing
+  entry point can reach through its imports (`import`, `from .x import y`, lazy
+  imports inside functions included). A comment or docstring edit keeps the
+  stamp; a code edit changes it. The per-module hashes are stored beside it so a
+  refusal can name the modules that changed.
 * **One stamp for the whole JSON extract**, not one per file. `core.extract_all`
   produces all of the tables in one run and `core` imports every extractor, so
   the module graph reaches the same set from each of them: a per-file
@@ -55,7 +57,7 @@ PACKAGE_DIR = Path(__file__).resolve().parent
 #: Bumped when this module's own hashing changes; it is part of every stamp.
 #: The module itself is left out of the hashed graph (`EXCLUDED_MODULES`): it
 #: decides the stamp, it does not shape a table or a pixel.
-STAMP_FORMAT = 2
+STAMP_FORMAT = 3
 EXCLUDED_MODULES = frozenset({"psiv_tools.extract_stamp"})
 
 #: Beside the PNGs of a directory; `metadata.json` carries the JSON extract's.
@@ -174,9 +176,108 @@ def source_modules(entry: str, package_dir: Path = PACKAGE_DIR) -> dict[str, Pat
     return reached
 
 
+def _strip_docstrings(tree: ast.AST) -> ast.AST:
+    """Drop every docstring; an emptied def/class body gets a `pass`."""
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            body = node.body
+            if (body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant)
+                    and isinstance(body[0].value.value, str)):
+                node.body = body[1:] if isinstance(node, ast.Module) else (body[1:] or [ast.Pass()])
+    return tree
+
+
+#: Node types whose `value` field carries a literal Python value (including
+#: `None`), so `value=None` is semantically meaningful rather than an absent
+#: optional field.
+_VALUE_NODES = (ast.Constant, ast.MatchSingleton)
+
+#: Fields added in newer Python versions with a falsy default (e.g. PEP 810's
+#: `is_lazy=0` on `Import`/`ImportFrom` in 3.15) whose default is omitted so
+#: unchanged code hashes identically across Python minors.
+_OMIT_FALSY_FIELDS = frozenset({"is_lazy"})
+
+
+def _normalize_joined_str(values: list[ast.AST]) -> list[ast.AST]:
+    """Merge adjacent literal pieces and drop empty ones (guards PEP 701 quirks)."""
+    merged: list[ast.AST] = []
+    for item in values:
+        if isinstance(item, ast.Constant) and isinstance(item.value, str):
+            if not item.value:
+                continue
+            if (merged and isinstance(merged[-1], ast.Constant)
+                    and isinstance(merged[-1].value, str)):
+                merged[-1] = ast.Constant(value=merged[-1].value + item.value)
+                continue
+        merged.append(item)
+    return merged
+
+
+def _canonical_ast(value: Any) -> Any:
+    """Version-independent JSON-serializable encoding of an AST node or value.
+
+    Python's `ast.dump` changes across minor versions (for example Python 3.13's
+    `show_empty=False` default) and newer versions add optional empty fields
+    (`type_params=[]` in 3.12, `default_value=None` in 3.13, `is_lazy=0` in
+    3.15). Encoding nodes directly with sorted field names, explicit primitive
+    type tags, and omitted empty/absent optional fields keeps the hash bound to
+    producer source rather than interpreter version.
+    """
+    if isinstance(value, ast.AST):
+        fields: list[Any] = []
+        for name in sorted(value._fields):
+            try:
+                field = getattr(value, name)
+            except AttributeError:
+                continue
+            if isinstance(value, ast.JoinedStr) and name == "values" and isinstance(field, list):
+                field = _normalize_joined_str(field)
+            if field is None and not (isinstance(value, _VALUE_NODES) and name == "value"):
+                continue
+            if isinstance(field, list) and not field:
+                continue
+            if name in _OMIT_FALSY_FIELDS and not field:
+                continue
+            fields.append([name, _canonical_ast(field)])
+        return [type(value).__name__, fields]
+    if isinstance(value, list):
+        return ["list", [_canonical_ast(item) for item in value]]
+    if value is None:
+        return ["None"]
+    if isinstance(value, bool):
+        return ["bool", value]
+    if isinstance(value, int):
+        return ["int", str(value)]
+    if isinstance(value, float):
+        return ["float", repr(value)]
+    if isinstance(value, complex):
+        return ["complex", repr(value.real), repr(value.imag)]
+    if isinstance(value, str):
+        return ["str", value]
+    if isinstance(value, bytes):
+        return ["bytes", value.hex()]
+    if value is Ellipsis:
+        return ["ellipsis"]
+    return [type(value).__name__, repr(value)]
+
+
+def normalized_hash(source: str) -> str:
+    """SHA-256 of a module's canonical AST with docstrings removed.
+
+    Comments never reach the AST, and `_canonical_ast` omits positions and
+    version-specific empty defaults, so a comment, docstring, layout edit, or
+    Python minor upgrade keeps the hash; any code edit changes it.
+    """
+    tree = _strip_docstrings(ast.parse(source))
+    payload = json.dumps(
+        _canonical_ast(tree), separators=(",", ":"), ensure_ascii=True, allow_nan=False
+    )
+    return hashlib.sha256(payload.encode("ascii")).hexdigest()
+
+
 def _record(kind: str, modules: dict[str, Path], package_dir: Path) -> dict[str, Any]:
     hashes = {
-        path.relative_to(package_dir.parent).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        path.relative_to(package_dir.parent).as_posix(): normalized_hash(path.read_text(encoding="utf-8"))
         for path in modules.values()
     }
     hashes = dict(sorted(hashes.items()))
