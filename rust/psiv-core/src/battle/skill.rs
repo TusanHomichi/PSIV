@@ -6,6 +6,7 @@
 //! CharSkill_SkillObjsOffs (ps4.asm:15403-15459) owns the ID dispatch.
 //! Shared support rules live in player_effect; healing tails in skill_recovery.
 
+use super::fighters::{multi_target_bit, reaction};
 use super::player_effect::{self, Effect};
 use super::retarget;
 use super::technique::{in_range, stat};
@@ -176,22 +177,19 @@ pub(super) fn resolve_skill(
         super::player_animation::skill_before_damage(id, rolls);
     }
     for target in targets {
-        // `loc_27D4` (`ps4.asm:3988`) / `loc_2836` (`ps4.asm:4031`): a skill sets bit 1
-        // on the enemy it reaches — and bit 4 with it when the command covered
-        // the whole side. The skill arm sets no bit 2: that is the technique
-        // and combo arm only.
-        if target.side() == Side::Enemy
-            && let Some(fighter) = roster.get_mut(target)
-        {
-            fighter.reaction_flags |= super::fighters::reaction::MAGIC
-                | if skill.single_target() {
-                    0
-                } else {
-                    super::fighters::reaction::MULTI_TARGET
-                };
-        }
         match skill.effect {
             1 => {
+                // `loc_27D4` (`ps4.asm:3988`) / `loc_2836` (`ps4.asm:4031`),
+                // reached only through `Character_DamageEnemy`: a skill sets
+                // bit 1 on the enemy it damages — and bit 4 with it when the
+                // command covered the whole side. The skill arm sets no bit 2:
+                // that is the technique and combo arm only.
+                if target.side() == Side::Enemy
+                    && let Some(fighter) = roster.get_mut(target)
+                {
+                    fighter.reaction_flags |=
+                        reaction::MAGIC | multi_target_bit(skill.single_target());
+                }
                 // Crosscut's two loc_9848 passes (ps4.asm:77168-77226)
                 // and DblSlash's claw passes (74862-74946) schedule shake
                 // choreography, not damage. loc_9880 sets fighter routine $C

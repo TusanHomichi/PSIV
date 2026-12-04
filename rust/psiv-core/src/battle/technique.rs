@@ -5,6 +5,7 @@
 //! Damage techniques do not take physical hit/critical rolls ($B75A).
 //! Unsupported effects fail before payment; they never become an attack.
 
+use super::fighters::{multi_target_bit, reaction};
 use super::player_effect::{self, Effect};
 use super::retarget;
 use super::{BattleData, BattleEvent, FighterId, Roster, Side, Stats, Verdict};
@@ -204,21 +205,6 @@ pub(super) fn resolve_technique(
     }
     let mut died = Vec::new();
     for target in targets {
-        // `loc_27D4` (`ps4.asm:3989-3992`) on the way into
-        // `Character_DamageEnemy`: a technique marks the enemy it reaches, and
-        // bit 4 joins it when the command covered the whole side rather than a
-        // named fighter (`Current_Target_Index` negative).
-        if target.side() == Side::Enemy
-            && let Some(fighter) = roster.get_mut(target)
-        {
-            fighter.reaction_flags |= super::fighters::reaction::MAGIC
-                | super::fighters::reaction::TECHNIQUE
-                | if tech.single_target() {
-                    0
-                } else {
-                    super::fighters::reaction::MULTI_TARGET
-                };
-        }
         let fighter = roster.get_mut(target).expect("selected");
         if tech.effect == 14 && fighter.stats.status & status::ASLEEP != 0 {
             // `AbilityEffect_WakeUp` (`ps4.asm:9360-9364`) sets status bit 7
@@ -228,6 +214,15 @@ pub(super) fn resolve_technique(
         let stats = &mut fighter.stats;
         match tech.effect {
             1 => {
+                // `loc_27D4` (`ps4.asm:3989-3992`) and `loc_281E`
+                // (`ps4.asm:4025`) on the way into `Character_DamageEnemy`,
+                // which only the damage pass reaches: a technique marks the
+                // enemy it damages, and bit 4 joins when the command covered
+                // the whole side (`Current_Target_Index` negative).
+                if target.side() == Side::Enemy {
+                    fighter.reaction_flags |=
+                        reaction::MAGIC | reaction::TECHNIQUE | multi_target_bit(tech.single_target());
+                }
                 let element = u16::from(stats.element_factor(tech.element).unwrap_or(0));
                 let damage = clamp_damage(calculate_damage(
                     power,

@@ -472,6 +472,12 @@ fn damaging_item_consumption_and_rewards_flow_through_a_real_round() {
         .unwrap();
     assert_eq!(inventory.occupied(), 0);
     assert_eq!(rolls.drawn(), 29); // nine queue + four enemy targets + sixteen damage, no physical hit roll
+    // `Character_DamageEnemy` -> `loc_27D4` (`ps4.asm:3988-3989`): the item's
+    // nonzero ability word marks the damaged enemy as hit by magic.
+    assert_eq!(
+        battle.roster().get(id(6)).unwrap().reaction_flags,
+        crate::battle::fighters::reaction::MAGIC
+    );
     assert!(events.contains(&BattleEvent::Ended {
         outcome: Outcome::Victory
     }));

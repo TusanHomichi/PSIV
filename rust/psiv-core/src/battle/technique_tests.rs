@@ -116,6 +116,14 @@ fn foi_uses_mental_element_and_magic_defense_without_a_hit_roll() {
             .iter()
             .any(|e| matches!(e, BattleEvent::Attacked { .. }))
     );
+    // `loc_27D4` / `loc_281E` (`ps4.asm:3989`, `4025`): the damaged enemy is
+    // marked magic and technique; a named target sets no multi-target bit.
+    use crate::battle::fighters::reaction;
+    assert_eq!(
+        roster.get(id(7)).unwrap().reaction_flags,
+        reaction::MAGIC | reaction::TECHNIQUE
+    );
+    assert_eq!(roster.get(id(6)).unwrap().reaction_flags, 0);
 }
 
 #[test]
@@ -745,6 +753,11 @@ fn rimit_uses_psychic_chances_in_order_without_damage_or_agility_reduction() {
         actor: id(1),
         target: id(7)
     }));
+    // A non-damage technique never reaches `Character_DamageEnemy`, so the
+    // `$2A` bits `loc_27D4` sets (`ps4.asm:3988-3992`) stay clear.
+    for target in [6, 7] {
+        assert_eq!(roster.get(id(target)).unwrap().reaction_flags, 0);
+    }
 }
 
 #[test]

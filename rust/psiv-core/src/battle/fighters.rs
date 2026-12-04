@@ -124,6 +124,17 @@ pub mod reaction {
     pub const MULTI_TARGET: u8 = 1 << 4;
 }
 
+/// `loc_27D4`'s `tst.w (Current_Target_Index) / bpl.s` (`ps4.asm:3990-3992`):
+/// [`reaction::MULTI_TARGET`] when the command covered the whole side rather
+/// than a named fighter, else nothing.
+pub(super) const fn multi_target_bit(single_target: bool) -> u8 {
+    if single_target {
+        0
+    } else {
+        reaction::MULTI_TARGET
+    }
+}
+
 /// One occupied fighter slot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fighter {

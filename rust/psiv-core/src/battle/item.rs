@@ -1,6 +1,7 @@
 //! Inventory/equipment activation: Character_DoItem and CharItem_ItemObjOffs.
 //! Gameplay uses the item's power bytes, never the user's mental stat.
 
+use super::fighters::{multi_target_bit, reaction};
 use super::retarget;
 use super::technique::{in_range, stat};
 use super::{
@@ -221,6 +222,12 @@ pub(super) fn resolve_item(
             continue;
         }
         if item.effect == 1 {
+            // `Character_DamageEnemy` -> `loc_27D4` (`ps4.asm:3988-3992`): the
+            // item id is the command's nonzero ability word, so the enemy it
+            // damages is marked as hit by magic, plus bit 4 for a whole side.
+            if target.side() == Side::Enemy {
+                fighter.reaction_flags |= reaction::MAGIC | multi_target_bit(item.single_target());
+            }
             let amount = clamp_damage(calculate_damage(
                 u16::from(item.actor_power),
                 stat(&fighter.stats, item.resistance),

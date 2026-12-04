@@ -119,6 +119,11 @@ fn vortex_is_one_hit_with_sixteen_draws_and_spends_the_matching_slot() {
             .iter()
             .any(|e| matches!(e, BattleEvent::Attacked { .. }))
     );
+    // `loc_27D4` (`ps4.asm:3989`): the damaged enemy is marked magic only.
+    assert_eq!(
+        roster.get(id(7)).unwrap().reaction_flags,
+        crate::battle::fighters::reaction::MAGIC
+    );
 }
 
 #[test]
@@ -245,6 +250,9 @@ fn earth_uses_mental_against_agility_and_does_not_lower_agility() {
         assert_eq!(roster.get(id(1)).unwrap().stats.curr_skill_uses[0], 2);
         assert_eq!(roster.get(id(1)).unwrap().stats.curr_tp, 10);
         assert_eq!(rolls.drawn(), 1);
+        // Earth never reaches `Character_DamageEnemy`, so `loc_27D4`'s magic
+        // bit (`ps4.asm:3988-3989`) stays clear whether it lands or not.
+        assert_eq!(roster.get(id(6)).unwrap().reaction_flags, 0);
     }
 }
 
