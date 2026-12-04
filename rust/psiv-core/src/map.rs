@@ -5,7 +5,7 @@
 //! into these; the core deliberately knows nothing about JSON, serde, or the
 //! cartridge's record layout. See `docs/RUNTIME_DESIGN.md`, "Data and runtime layers".
 
-use crate::chest::{CHEST_OPEN_FACING, CHEST_SHUT_FACING, Chest};
+use crate::chest::Chest;
 use crate::collision::{CollisionGrid, CollisionType};
 use crate::error::MapError;
 use crate::geom::{CELL_PIXELS, Cell, CellRect, Direction};
@@ -222,6 +222,18 @@ pub struct Npc {
 }
 
 impl Npc {
+    /// `curr_x_pos`/`curr_y_pos`'s integer words: the cell's position
+    /// ([`crate::PixelPos::from_cell`], object row zero at `-16`) plus the
+    /// sub-cell offset.
+    #[must_use]
+    pub const fn pixel_pos(&self) -> crate::trigger::PixelPos {
+        let origin = crate::trigger::PixelPos::from_cell(self.cell);
+        crate::trigger::PixelPos {
+            x: origin.x + self.offset.x as i32,
+            y: origin.y + self.offset.y as i32,
+        }
+    }
+
     /// Constructs a cell-aligned NPC — the common case (864 of the
     /// cartridge's 949 objects).
     #[must_use]
@@ -486,99 +498,6 @@ impl FieldMap {
         })
     }
 
-    /// Appends the map's treasure chests to the object pool.
-    ///
-    /// `GameMode_LoadFieldMap` calls `LoadMapObjects` and then
-    /// `LoadTreasureChests`, and `Field_LoadObject` hands out the first free
-    /// slot, so a map's chests occupy the object slots immediately after its
-    /// NPCs. Appending them here reproduces that, and it is why the oracle's
-    /// `oNN_*` columns line up: on `AcademyBasement` the Xanafalgue is slot 0
-    /// and the two chests are slots 1 and 2.
-    ///
-    /// They join the same `Vec` the NPCs live in rather than sitting beside it,
-    /// because a chest genuinely is a field object: `FieldObj_TreasureChest`
-    /// and `FieldObj_WhiteTreasureChest` both `bset #3, $2(a4)`, so a chest
-    /// blocks the walker and answers the talk probe by exactly the rule an NPC
-    /// does. One pool means one source of truth for occupancy.
-    ///
-    /// `is_open` reports whether a chest's flag is set — `LoadTreasureChests`
-    /// calls `ChestFlags_Test` per chest as it loads, and an open chest gets
-    /// `move.w #4, $6(a4)`. Offset `$6` is `facing_dir`
-    /// (`ps4.constants.asm:107`), so the lid state is stored *in the facing
-    /// word*: 0 closed, 4 open. That is why an opened chest logs `facing=4`.
-    ///
-    /// # Errors
-    ///
-    /// [`MapError::NpcOutOfBounds`] if a chest stands off the grid.
-    pub fn with_chests(
-        &mut self,
-        chests: Vec<Chest>,
-        is_open: impl Fn(&Chest) -> bool,
-    ) -> Result<(), MapError> {
-        self.chest_slot_base = self.npcs.len();
-        for chest in &chests {
-            if self.normalize(chest.cell).is_none() {
-                return Err(MapError::NpcOutOfBounds {
-                    npc: NpcId(chest.object_id()),
-                    cell: chest.cell,
-                    width: self.grid.width(),
-                    height: self.grid.height(),
-                });
-            }
-            self.npcs.push(Npc {
-                id: NpcId(chest.object_id()),
-                cell: chest.cell,
-                offset: SubCellOffset::ALIGNED,
-                facing: if is_open(chest) {
-                    CHEST_OPEN_FACING
-                } else {
-                    CHEST_SHUT_FACING
-                },
-                active: true,
-                camera_bypass: false,
-                // Both chest routines `bset #3, $2(a4)`: solid and talkable.
-                interactable: true,
-                talkable: true,
-            });
-        }
-        self.chests = chests;
-        Ok(())
-    }
-
-    /// The map's chests, in record order.
-    #[must_use]
-    pub fn chests(&self) -> &[Chest] {
-        &self.chests
-    }
-
-    /// The object slot the first chest occupies.
-    #[must_use]
-    pub const fn chest_slot_base(&self) -> usize {
-        self.chest_slot_base
-    }
-
-    /// The chest occupying object slot `slot`, if that slot holds one.
-    #[must_use]
-    pub fn chest_at_slot(&self, slot: usize) -> Option<&Chest> {
-        self.chests.get(slot.checked_sub(self.chest_slot_base)?)
-    }
-
-    /// Whether the chest in `slot` is drawn open, read from the facing word the
-    /// cartridge stores its lid state in.
-    #[must_use]
-    pub fn chest_is_open_at_slot(&self, slot: usize) -> Option<bool> {
-        self.chest_at_slot(slot)?;
-        Some(self.npcs.get(slot)?.facing == CHEST_OPEN_FACING)
-    }
-
-    /// Marks the chest in `slot` open, which is the write
-    /// `FieldRoutine_ItemFound` makes one frame into the open.
-    pub fn open_chest_at_slot(&mut self, slot: usize) -> Option<()> {
-        self.chest_at_slot(slot)?;
-        self.npcs.get_mut(slot)?.facing = CHEST_OPEN_FACING;
-        Some(())
-    }
-
     /// Whether this map's coordinates wrap.
     #[must_use]
     pub const fn topology(&self) -> Topology {
@@ -767,20 +686,18 @@ impl FieldMap {
     /// [`MapError::NpcOutOfBounds`] when the cell is off the grid.
     pub fn set_npc_cell(&mut self, index: usize, cell: Cell) -> Result<(), MapError> {
         let count = self.npcs.len();
-        let (width, height) = (self.width(), self.height());
+        let Some(npc) = self.npcs.get(index).map(|npc| npc.id) else {
+            return Err(MapError::NpcIndexOutOfRange { index, count });
+        };
         let Some(cell) = self.normalize(cell) else {
-            let npc = self.npcs.get(index).map_or(NpcId(0), |npc| npc.id);
             return Err(MapError::NpcOutOfBounds {
                 npc,
                 cell,
-                width,
-                height,
+                width: self.width(),
+                height: self.height(),
             });
         };
-        let Some(npc) = self.npcs.get_mut(index) else {
-            return Err(MapError::NpcIndexOutOfRange { index, count });
-        };
-        npc.cell = cell;
+        self.npcs[index].cell = cell;
         Ok(())
     }
 
@@ -803,29 +720,14 @@ impl FieldMap {
         let Some(npc) = self.npcs.get(index).copied() else {
             return Err(MapError::NpcIndexOutOfRange { index, count });
         };
-        let cell_x = x.div_euclid(CELL_PIXELS);
-        let cell_y = y.div_euclid(CELL_PIXELS) + 1;
-        let Ok(cell_x) = u16::try_from(cell_x) else {
+        // A torus wraps a negative coordinate across the seam; a bounded map
+        // rejects it like any other cell off the grid.
+        let (cell_x, cell_y) = (x.div_euclid(CELL_PIXELS), y.div_euclid(CELL_PIXELS) + 1);
+        let Some(cell) = self.normalize_signed(cell_x, cell_y) else {
+            let clamp = |v: i32| v.clamp(0, i32::from(u16::MAX)) as u16;
             return Err(MapError::NpcOutOfBounds {
                 npc: npc.id,
-                cell: Cell::new(u16::MAX, u16::MAX),
-                width: self.width(),
-                height: self.height(),
-            });
-        };
-        let Ok(cell_y) = u16::try_from(cell_y) else {
-            return Err(MapError::NpcOutOfBounds {
-                npc: npc.id,
-                cell: Cell::new(u16::MAX, u16::MAX),
-                width: self.width(),
-                height: self.height(),
-            });
-        };
-        let cell = Cell::new(cell_x, cell_y);
-        let Some(cell) = self.normalize(cell) else {
-            return Err(MapError::NpcOutOfBounds {
-                npc: npc.id,
-                cell,
+                cell: Cell::new(clamp(cell_x), clamp(cell_y)),
                 width: self.width(),
                 height: self.height(),
             });
@@ -993,3 +895,6 @@ impl FieldMap {
 #[cfg(test)]
 #[path = "map_tests.rs"]
 mod tests;
+
+#[path = "map_chests.rs"]
+mod chests;

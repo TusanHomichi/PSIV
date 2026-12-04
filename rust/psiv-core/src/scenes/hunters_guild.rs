@@ -130,6 +130,12 @@ pub enum GuildChoice {
 }
 
 /// `.selectjobselected`.
+///
+/// # Panics
+///
+/// When `row` is not one of the board's eight rows: the cursor that picks it
+/// never leaves them, and [`GuildOp::BranchChoice`] reduces the runtime's
+/// answer into them first.
 pub fn choice(jobs: &GuildJobs, row: usize, is_set: impl Fn(u8) -> bool) -> GuildChoice {
     let job = jobs[row];
     if is_set(job.paid) {
@@ -166,6 +172,10 @@ pub enum JobColour {
 /// `.loadjobtextloop`: a collected job keeps its name in `$A000` and skips the
 /// other tests; the two others write `$E000`, and only "not offered" swaps
 /// the name.
+///
+/// # Panics
+///
+/// When `row` is not one of the board's eight rows, as for [`choice`].
 pub fn job_row(jobs: &GuildJobs, row: usize, is_set: impl Fn(u8) -> bool) -> JobRow {
     let job = jobs[row];
     if is_set(job.paid) {
@@ -222,6 +232,20 @@ const GONE_LINE: usize = FIRST_GONE_LINE + 3;
 const OFFER: usize = GONE_LINE + 5;
 const FAREWELL: usize = OFFER + 8;
 const LINGER: usize = FAREWELL + 1;
+
+/// Every leg [`GuildOp::Dispatch`] can start, for the scene reachability test.
+#[cfg(test)]
+pub(crate) const DISPATCH_TARGETS: [usize; 5] = [IN_PROGRESS, RETIRED, REWARD, NO_JOBS, BOARD];
+/// Every leg [`GuildOp::BranchChoice`] can start, Cancel's included.
+#[cfg(test)]
+pub(crate) const CHOICE_TARGETS: [usize; 6] = [
+    DONE_LINE,
+    NOT_YET_LINE,
+    FIRST_GONE_LINE,
+    GONE_LINE,
+    OFFER,
+    FAREWELL,
+];
 
 /// [`GuildOp::Dispatch`]'s target, and the row the leg reads.
 pub(crate) fn dispatch_target(jobs: &GuildJobs, is_set: impl Fn(u8) -> bool) -> (usize, usize) {

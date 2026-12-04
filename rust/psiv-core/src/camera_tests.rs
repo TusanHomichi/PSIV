@@ -382,3 +382,43 @@ fn disabled_driver_gates_preserve_seeded_steps_for_map_updates() {
         (before.0 + steps.0, before.1 + steps.1)
     );
 }
+
+/// `asr.l` by a register count: modulo 64, and 32 to 63 leave the sign, so
+/// a damping or quarter shift past 31 neither panics nor overflows.
+#[test]
+fn step_shifts_past_31_leave_the_sign() {
+    assert_eq!(asr(-0x1234, 40), -1);
+    assert_eq!(asr(0x1234, 63), 0);
+    assert_eq!(asr(0x1234, 64), 0x1234, "the count is taken modulo 64");
+    assert_eq!(asr(-8, 2), -2);
+    let mut camera = Camera {
+        step_x: -0x40_000,
+        step_y: 0x40_000,
+        ..Camera::default()
+    };
+    camera.damp_step(CameraPlane::Foreground, 32, 63);
+    assert_eq!((camera.step_x, camera.step_y), (-0x3F_FFF, 0x40_000));
+    camera.shift_x_step(CameraPlane::Foreground, 48);
+    assert_eq!(camera.step_x, -1);
+}
+
+/// A wrapping extent of zero has no period: no `rem_euclid` by zero.
+#[test]
+fn an_empty_wrapping_extent_does_not_divide_by_zero() {
+    assert_eq!(across_seam(0x30, 0x10, 0), 0x20 + SPRITE_ORIGIN);
+    assert_eq!(across_seam(0x30, 0x10, 0x100), 0x20 + SPRITE_ORIGIN);
+}
+
+/// `type_tests_visibility` binary-searches the gated types, so the table must
+/// stay strictly ascending; the search agrees with a scan for every id.
+#[test]
+fn the_visibility_gated_types_are_strictly_ascending() {
+    assert!(VISIBILITY_GATED_TYPES.windows(2).all(|w| w[0] < w[1]));
+    for id in 0..=u16::MAX {
+        assert_eq!(
+            type_tests_visibility(id),
+            VISIBILITY_GATED_TYPES.contains(&(id & 0x7FFC)),
+            "{id:#06x}"
+        );
+    }
+}

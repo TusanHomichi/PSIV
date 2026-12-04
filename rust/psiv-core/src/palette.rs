@@ -192,54 +192,55 @@ pub const fn dbf_frames(count: u8) -> u16 {
 
 /// How many passes `Pal_VariableFadeOut` makes over `words` before its
 /// `tst.w d7` finds every word zero: the largest nibble, or one pass when
-/// the palette is already black.
+/// the palette is already black. Each nibble falls one level a pass and stops
+/// at zero ([`fade_out_step`]), independently of every other.
 #[must_use]
 pub fn variable_fade_out_passes(words: &[u16]) -> u16 {
-    let mut words = words.to_vec();
-    let mut passes = 0u16;
-    loop {
-        passes += 1;
-        let mut any = 0u16;
-        for word in &mut words {
-            *word = fade_out_step(*word);
-            any |= *word;
-        }
-        if any == 0 {
-            return passes;
-        }
-    }
+    let largest = words
+        .iter()
+        .flat_map(|&word| [word & 0xF, (word >> 4) & 0xF, (word >> 8) & 0xF, word >> 12])
+        .max()
+        .unwrap_or(0);
+    largest.max(1)
 }
 
 /// How many passes `Pal_VariableFadeIn` makes from black toward `target`: one
 /// per level of the largest nibble, and the last that changes nothing.
 #[must_use]
 pub fn variable_fade_in_passes(target: &[u16]) -> u16 {
-    variable_fade_to_passes(&vec![0u16; target.len()], target)
+    fade_passes(target.iter().map(|&goal| (0, goal)))
 }
 
 /// How many passes `Pal_VariableFadeToPal2` (`$05B26E`) makes from `words`
-/// toward `target`, the last being the one that changes nothing.
+/// toward `target`, the last being the one that changes nothing. Words past
+/// the shorter list's end take no part.
 #[must_use]
 pub fn variable_fade_to_passes(words: &[u16], target: &[u16]) -> u16 {
-    let mut words = words.to_vec();
-    let mut passes = 0u16;
-    loop {
-        passes += 1;
-        let mut changed = false;
-        for (word, &goal) in words.iter_mut().zip(target) {
-            let (next, moved) = fade_in_step(*word, goal);
-            *word = next;
-            changed |= moved;
+    fade_passes(words.iter().copied().zip(target.iter().copied()))
+}
+
+/// The fade loop's pass count over `(word, goal)` pairs. Each word moves on
+/// its own ([`fade_in_step`]) and, once a pass leaves it be, stays put; so
+/// the loop runs as many passes as its slowest word changes in, plus the one
+/// that changes nothing. A carry out of a `$F` nibble can keep a word from
+/// ever matching: the cartridge would spin forever, the model stops at
+/// `u16::MAX` passes.
+fn fade_passes(pairs: impl Iterator<Item = (u16, u16)>) -> u16 {
+    const LIMIT: u16 = u16::MAX - 1;
+    let mut slowest = 0u16;
+    for (mut word, goal) in pairs {
+        let mut changes = 0u16;
+        while changes < LIMIT {
+            let (next, moved) = fade_in_step(word, goal);
+            if !moved {
+                break;
+            }
+            word = next;
+            changes += 1;
         }
-        if !changed {
-            return passes;
-        }
-        // A carry out of a `$F` nibble can keep a word from ever matching;
-        // the cartridge would spin forever, the model stops at the bound.
-        if passes == u16::MAX {
-            return passes;
-        }
+        slowest = slowest.max(changes);
     }
+    slowest + 1
 }
 
 /// Frames `Pal_VariableFadeOut` spends with `delay` in `$FFFFED52`: each pass
@@ -355,6 +356,103 @@ pub fn grow_in_words(table: &[u16], lit: usize) -> Option<Vec<u16>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The allocating pass loops these counts replaced, kept as the reference.
+    fn reference_fade_out_passes(words: &[u16]) -> u16 {
+        let mut words = words.to_vec();
+        let mut passes = 0u16;
+        loop {
+            passes += 1;
+            let mut any = 0u16;
+            for word in &mut words {
+                *word = fade_out_step(*word);
+                any |= *word;
+            }
+            if any == 0 {
+                return passes;
+            }
+        }
+    }
+
+    fn reference_fade_to_passes(words: &[u16], target: &[u16]) -> u16 {
+        let mut words = words.to_vec();
+        let mut passes = 0u16;
+        loop {
+            passes += 1;
+            let mut changed = false;
+            for (word, &goal) in words.iter_mut().zip(target) {
+                let (next, moved) = fade_in_step(*word, goal);
+                *word = next;
+                changed |= moved;
+            }
+            if !changed || passes == u16::MAX {
+                return passes;
+            }
+        }
+    }
+
+    /// Every single word, faded out and in from black, agrees with the loop.
+    #[test]
+    fn single_word_pass_counts_match_the_pass_loop_exhaustively() {
+        for word in 0..=u16::MAX {
+            assert_eq!(
+                variable_fade_out_passes(&[word]),
+                reference_fade_out_passes(&[word]),
+                "out {word:#06x}"
+            );
+            assert_eq!(
+                variable_fade_in_passes(&[word]),
+                reference_fade_to_passes(&[0], &[word]),
+                "in {word:#06x}"
+            );
+        }
+        assert_eq!(variable_fade_out_passes(&[]), 1);
+        assert_eq!(variable_fade_in_passes(&[]), 1);
+    }
+
+    /// Whole palettes, `$F` carries, the `u16::MAX` cap and the `zip`
+    /// truncation agree with the loop.
+    #[test]
+    fn palette_pass_counts_match_the_pass_loop() {
+        // A fixed LCG, so the sample is the same every run.
+        let mut seed = 0x2A6D_365Bu32;
+        let mut next = || {
+            seed = seed.wrapping_mul(0x41C6_4E6D).wrapping_add(0x3039);
+            (seed >> 16) as u16
+        };
+        for _ in 0..512 {
+            let words: Vec<u16> = (0..16).map(|_| next()).collect();
+            let target: Vec<u16> = (0..16).map(|_| next() & 0x0EEE).collect();
+            assert_eq!(
+                variable_fade_out_passes(&words),
+                reference_fade_out_passes(&words)
+            );
+            assert_eq!(
+                variable_fade_in_passes(&target),
+                reference_fade_to_passes(&[0; 16], &target)
+            );
+            // Toward a lower goal, nibbles overshoot and carry.
+            let low: Vec<u16> = target.iter().map(|&w| w & 0x0333).collect();
+            let start: Vec<u16> = words.iter().map(|&w| w & 0x0EEE).collect();
+            assert_eq!(
+                variable_fade_to_passes(&start, &low),
+                reference_fade_to_passes(&start, &low)
+            );
+        }
+        for (word, goal) in [(0x000F, 0x0000), (0x00F0, 0x0010), (0x0F0F, 0x0101)] {
+            assert_eq!(
+                variable_fade_to_passes(&[word], &[goal]),
+                reference_fade_to_passes(&[word], &[goal]),
+                "{word:#06x} -> {goal:#06x}"
+            );
+        }
+        // `$FFFF` toward black carries round the word forever: the cap.
+        assert_eq!(variable_fade_to_passes(&[0xFFFF], &[0]), u16::MAX);
+        assert_eq!(reference_fade_to_passes(&[0xFFFF], &[0]), u16::MAX);
+        // Extra words past the target's end take no part.
+        assert_eq!(variable_fade_to_passes(&[0, 0x0FFF], &[0x0002]), 3);
+        assert_eq!(reference_fade_to_passes(&[0, 0x0FFF], &[0x0002]), 3);
+    }
 
     // Expected values are worked by hand from the instruction listings cited
     // on each function, not produced by the functions.

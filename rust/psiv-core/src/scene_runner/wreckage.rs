@@ -41,10 +41,7 @@ impl SceneRunner {
                     .position(|slot| *slot == Some(who))
                     .is_some_and(|slot| slot > 0);
                 let target = usize::from(if follows { if_follows } else { if_leads });
-                if target > self.scene.len() {
-                    return Some(SceneFault::BadJump { target });
-                }
-                self.pc = target;
+                return self.jump_to(target);
             }
             WreckageOp::ResumePortraitFromParty => {
                 effects.push(SceneEffect::ResumePortrait {

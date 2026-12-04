@@ -928,7 +928,7 @@ pub static MEETING_SAYA: Scene = Scene {
     ops: MEETING_SAYA_OPS,
 };
 
-/// `Event_TonoeBasementDoor` — retail `$06F1A4..$06F2E9`, 326 bytes, 19 ops.
+/// `Event_TonoeBasementDoor` — retail `$06F1A4..$06F2E9`, 326 bytes, 18 ops.
 static TONOE_BASEMENT_DOOR_OPS: &[SceneOp] = &[
     SceneOp::RunDialogue {
         source: DialogueSource::Entry(DialogueId(0x24)),
@@ -978,7 +978,6 @@ static TONOE_BASEMENT_DOOR_OPS: &[SceneOp] = &[
         value: true,
     },
     SceneOp::Return { value: 0 },
-    SceneOp::Return { value: 1 },
 ];
 
 /// Gryz opens Tonoe's basement door.

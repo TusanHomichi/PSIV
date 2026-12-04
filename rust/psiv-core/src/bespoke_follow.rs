@@ -44,10 +44,8 @@ pub(super) fn follow_command(
             goal
         }
     };
-    let object_pixels = (
-        i32::from(npc.cell.x) * 16 + i32::from(npc.offset.x),
-        (i32::from(npc.cell.y) - 1) * 16 + i32::from(npc.offset.y),
-    );
+    let at = npc.pixel_pos();
+    let object_pixels = (at.x, at.y);
     let dy = object_pixels.1 - target_pixels.1;
     let dx = object_pixels.0 - target_pixels.0;
     let distance = |value: i32| value.unsigned_abs() <= 16;

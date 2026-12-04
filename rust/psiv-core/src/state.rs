@@ -173,6 +173,12 @@ impl FlagBank {
     }
 }
 
+/// Bytes in each bank, from [`FlagBank::capacity`]: the array sizes
+/// [`GameState`] and [`StateSnapshot`] share.
+const EVENT_BYTES: usize = FlagBank::Event.bytes();
+const TEMP_BYTES: usize = FlagBank::Temp.bytes();
+const TOWN_BYTES: usize = FlagBank::Town.bytes();
+
 /// One flag: a bank and an id within it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Flag {
@@ -310,7 +316,7 @@ pub struct VehicleRecord {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StateSnapshot {
     /// `Event_Flags` + `Extended_Event_Flags`, MSB-first per byte.
-    pub event_flags: [u8; 64],
+    pub event_flags: [u8; EVENT_BYTES],
     /// The temp event flags at `$F140`.
     ///
     /// **Shape change, 2026-08-15 (second revision).** This field briefly held
@@ -320,9 +326,9 @@ pub struct StateSnapshot {
     /// under the previous shape has its chest bits in the wrong array and
     /// cannot be migrated by reshaping alone — the two name-spaces were never
     /// actually merged in RAM, so the bits are simply not there to recover.
-    pub temp_flags: [u8; 32],
+    pub temp_flags: [u8; TEMP_BYTES],
     /// `Town_Flags`.
-    pub town_flags: [u8; 16],
+    pub town_flags: [u8; TOWN_BYTES],
     /// `Inventory` (`$F410`), forty item slots, `0` for empty.
     ///
     /// **Save-format addition, 2026-08-15.** A snapshot written before this
@@ -378,10 +384,12 @@ pub struct StateSnapshot {
 /// leaves the lifetime to the scenes, which is what the cartridge does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GameState {
-    event: Vec<u8>,
+    /// `$F100` and `$F120`: the event flags and their extended half.
+    event: [u8; EVENT_BYTES],
     /// `$F140`: the temp event flags.
-    temp: Vec<u8>,
-    town: Vec<u8>,
+    temp: [u8; TEMP_BYTES],
+    /// `$F160`: the town flags.
+    town: [u8; TOWN_BYTES],
     /// `Inventory` (`$F410`), the party's forty item slots.
     inventory: Inventory,
     /// `Character_Stats` (`$F500`): the eleven character records.
@@ -414,9 +422,9 @@ impl GameState {
             reserved: 0,
         };
         GameState {
-            event: vec![0; FlagBank::Event.bytes()],
-            temp: vec![0; FlagBank::Temp.bytes()],
-            town: vec![0; FlagBank::Town.bytes()],
+            event: [0; EVENT_BYTES],
+            temp: [0; TEMP_BYTES],
+            town: [0; TOWN_BYTES],
             party: [CharId::EMPTY; PARTY_SLOTS],
             inventory: Inventory::new(),
             roster: CharacterRoster::new(),
@@ -905,14 +913,14 @@ impl GameState {
     /// A plain-data copy, for saving.
     #[must_use]
     pub fn snapshot(&self) -> StateSnapshot {
-        let mut snapshot = StateSnapshot {
-            event_flags: [0; 64],
-            temp_flags: [0; 32],
+        StateSnapshot {
+            event_flags: self.event,
+            temp_flags: self.temp,
             characters: core::array::from_fn(|index| {
                 self.roster.seats().get(index).cloned().flatten()
             }),
             inventory: *self.inventory.slots(),
-            town_flags: [0; 16],
+            town_flags: self.town,
             party: self.party,
             money: self.money,
             vehicle_index: self.vehicle_index,
@@ -921,11 +929,33 @@ impl GameState {
             battle_speed: self.battle_speed,
             macros: self.macros,
             vehicles: self.vehicles,
-        };
-        snapshot.event_flags.copy_from_slice(&self.event);
-        snapshot.temp_flags.copy_from_slice(&self.temp);
-        snapshot.town_flags.copy_from_slice(&self.town);
-        snapshot
+        }
+    }
+
+    /// `Event_Flags` + `Extended_Event_Flags` (`$F100`, 64 bytes), MSB-first
+    /// per byte, as [`StateSnapshot::event_flags`] carries them.
+    #[must_use]
+    pub const fn event_flags(&self) -> &[u8] {
+        &self.event
+    }
+
+    /// The temp event flags (`$F140`, 32 bytes).
+    #[must_use]
+    pub const fn temp_flags(&self) -> &[u8] {
+        &self.temp
+    }
+
+    /// `Town_Flags` (`$F160`, 16 bytes).
+    #[must_use]
+    pub const fn town_flags(&self) -> &[u8] {
+        &self.town
+    }
+
+    /// `Current_Party_Slots` as raw bytes, `$FF` for an empty slot, as
+    /// [`StateSnapshot::party`] carries them.
+    #[must_use]
+    pub const fn party_bytes(&self) -> [u8; PARTY_SLOTS] {
+        self.party
     }
 
     /// Rebuilds a state from a snapshot. Total — every byte pattern is a valid
@@ -933,11 +963,11 @@ impl GameState {
     #[must_use]
     pub fn from_snapshot(snapshot: &StateSnapshot) -> GameState {
         GameState {
-            event: snapshot.event_flags.to_vec(),
-            temp: snapshot.temp_flags.to_vec(),
+            event: snapshot.event_flags,
+            temp: snapshot.temp_flags,
             inventory: Inventory::from_slots(snapshot.inventory),
             roster: CharacterRoster::from_seats(&snapshot.characters),
-            town: snapshot.town_flags.to_vec(),
+            town: snapshot.town_flags,
             party: snapshot.party,
             money: snapshot.money,
             vehicle_index: snapshot.vehicle_index,

@@ -8,7 +8,6 @@
 //! `Event_StepObject` along a live facing, party leader included.
 
 use super::SceneRunner;
-use crate::geom::CELL_PIXELS;
 use crate::map::FieldMap;
 use crate::scene::{ActorRef, Axis, SceneEffect, SceneOp};
 use crate::scene_presentation::PresentationOp;
@@ -86,23 +85,17 @@ pub(super) struct StepRun {
     remaining: u16,
 }
 
-/// The pixel position of an object standing in `cell` with `offset`:
-/// `curr_x_pos`/`curr_y_pos`'s integer words. Object row zero is pixel `-16`
-/// (`PixelPos::from_cell`).
-pub(super) fn npc_pixel(npc: &crate::map::Npc) -> (i32, i32) {
-    (
-        i32::from(npc.cell.x) * CELL_PIXELS + i32::from(npc.offset.x),
-        (i32::from(npc.cell.y) - 1) * CELL_PIXELS + i32::from(npc.offset.y),
-    )
-}
-
 impl SceneRunner {
     /// Copies the live map objects' pixel positions, then lays the positions
     /// this scene has drifted over them. The runtime applies every drift step
     /// to the map as it is reported, so the two agree; the overlay is what a
     /// headless runner with no runtime behind it keeps reading.
     pub(super) fn refresh_npc_pixels(&mut self, map: &FieldMap) {
-        self.npc_pixels = map.npcs().iter().map(npc_pixel).collect();
+        self.npc_pixels.clear();
+        self.npc_pixels.extend(map.npcs().iter().map(|npc| {
+            let at = npc.pixel_pos();
+            (at.x, at.y)
+        }));
         for &(npc, at) in &self.drifted {
             if let Some(slot) = self.npc_pixels.get_mut(npc) {
                 *slot = at;
@@ -149,22 +142,16 @@ impl SceneRunner {
     /// constants, report the whole-pixel result (the integer word the
     /// cartridge reads back at `$30`/`$34`).
     pub(super) fn tick_drift(&mut self, effects: &mut Vec<SceneEffect>) {
-        let Some(run) = self.drift.as_mut() else {
+        // Taken out for the frame, so each drifter's report can borrow the
+        // runner; it goes back unless this was its last frame.
+        let Some(mut run) = self.drift.take() else {
             return;
         };
-        let mut moved = Vec::with_capacity(run.drifters.len());
         for drifter in &mut run.drifters {
             drifter.x += i64::from(drifter.drift.step_x);
             drifter.y += i64::from(drifter.drift.step_y);
             let at = ((drifter.x >> 16) as i32, (drifter.y >> 16) as i32);
             let npc = drifter.drift.npc;
-            moved.push((npc, at));
-        }
-        run.remaining -= 1;
-        if run.remaining == 0 {
-            self.drift = None;
-        }
-        for (npc, at) in moved {
             if let Some(actor) = self
                 .actors
                 .iter_mut()
@@ -177,12 +164,15 @@ impl SceneRunner {
             }
             self.record_npc_pixel(npc, at, effects);
         }
+        run.remaining -= 1;
+        if run.remaining > 0 {
+            self.drift = Some(run);
+        }
     }
 
-    /// A map object's new whole-pixel position: the overlay coordinate
-    /// branches read, and the per-frame `NpcPixelPosition` the runtime writes
-    /// to the field map.
-    fn record_npc_pixel(&mut self, npc: usize, at: (i32, i32), effects: &mut Vec<SceneEffect>) {
+    /// Lays a map object's whole-pixel position over the map's, for the
+    /// coordinate branches: a drift's step or an absolute `PlaceActor` write.
+    pub(super) fn overlay_npc_pixel(&mut self, npc: usize, at: (i32, i32)) {
         match self.drifted.iter_mut().find(|(index, _)| *index == npc) {
             Some(entry) => entry.1 = at,
             None => self.drifted.push((npc, at)),
@@ -190,6 +180,13 @@ impl SceneRunner {
         if let Some(slot) = self.npc_pixels.get_mut(npc) {
             *slot = at;
         }
+    }
+
+    /// A map object's new whole-pixel position: the overlay coordinate
+    /// branches read, and the per-frame `NpcPixelPosition` the runtime writes
+    /// to the field map.
+    fn record_npc_pixel(&mut self, npc: usize, at: (i32, i32), effects: &mut Vec<SceneEffect>) {
+        self.overlay_npc_pixel(npc, at);
         effects.push(SceneEffect::Presentation {
             op: SceneOp::Presentation {
                 op: PresentationOp::NpcPixelPosition {

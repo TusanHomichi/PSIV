@@ -24,10 +24,7 @@ impl SceneRunner {
             } => {
                 let held = state.inventory().get_item(item);
                 let target = usize::from(if held { if_held } else { if_not });
-                if target > self.scene.len() {
-                    return Some(SceneFault::BadJump { target });
-                }
-                self.pc = target;
+                return self.jump_to(target);
             }
             RockyOp::RemoveAll { item } => {
                 while let Some(slot) = state.inventory().find_item(item) {

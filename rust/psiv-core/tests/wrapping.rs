@@ -579,3 +579,75 @@ fn a_warps_line_up_crosses_the_seams() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// Objects written by position across the seam
+// ---------------------------------------------------------------------------
+
+/// A pixel write left of column 0 or above row 0 on a globe names the cell
+/// across the seam; on a bounded map it is off the grid.
+#[test]
+fn an_object_pixel_write_wraps_negative_coordinates_on_a_torus() {
+    let one = || vec![Npc::new(NpcId(1), Cell::new(1, 1), Direction::Down)];
+    let mut globe = torus_with(&["....", "....", "....", "...."], vec![], one());
+    globe.set_npc_pixel_position(0, -4, -20).unwrap();
+    // x -4 is column -1 + 12 px; y -20 is row -1 (object row 0 is y -16).
+    assert_eq!(globe.npcs()[0].cell, Cell::new(3, 3));
+    assert_eq!(globe.npcs()[0].offset, SubCellOffset::new(12, 12));
+
+    let mut bounded = map_with(&["....", "....", "....", "...."], vec![], one());
+    assert!(matches!(
+        bounded.set_npc_pixel_position(0, -4, 0x10),
+        Err(MapError::NpcOutOfBounds { .. })
+    ));
+    assert_eq!(bounded.npcs()[0].cell, Cell::new(1, 1), "unchanged");
+}
+
+/// A missing object is reported as missing, whatever the cell.
+#[test]
+fn moving_a_missing_object_is_an_index_error_before_a_bounds_error() {
+    let mut bounded = map_with(&["....", "...."], vec![], vec![]);
+    assert!(matches!(
+        bounded.set_npc_cell(3, Cell::new(40, 40)),
+        Err(MapError::NpcIndexOutOfRange { index: 3, count: 0 })
+    ));
+}
+
+fn chest_at(cell: Cell, index: usize) -> psiv_core::Chest {
+    psiv_core::Chest {
+        cell,
+        flag: index as u8,
+        contents: psiv_core::ChestContents::Meseta(10),
+        white: false,
+        index,
+    }
+}
+
+/// Chests on a globe are stored where they stand in the map's own space; a
+/// list with one chest off a bounded grid changes nothing; and a second list
+/// replaces the first in the same slots.
+#[test]
+fn chests_are_normalised_validated_whole_and_replaced_in_place() {
+    let mut globe = torus(&["....", "....", "....", "...."]);
+    globe
+        .with_chests(vec![chest_at(Cell::new(5, 1), 0)], |_| false)
+        .unwrap();
+    assert_eq!(globe.chests()[0].cell, Cell::new(1, 1));
+    assert_eq!(globe.npcs()[0].cell, Cell::new(1, 1));
+
+    let mut bounded = map_with(&["....", "...."], vec![], vec![]);
+    let bad = vec![chest_at(Cell::new(1, 0), 0), chest_at(Cell::new(9, 0), 1)];
+    assert!(bounded.with_chests(bad, |_| false).is_err());
+    assert!(bounded.npcs().is_empty(), "nothing appended");
+    assert!(bounded.chests().is_empty());
+
+    let first = vec![chest_at(Cell::new(1, 0), 0), chest_at(Cell::new(2, 0), 1)];
+    bounded.with_chests(first, |_| false).unwrap();
+    bounded
+        .with_chests(vec![chest_at(Cell::new(3, 1), 0)], |_| true)
+        .unwrap();
+    assert_eq!(bounded.chest_slot_base(), 0);
+    assert_eq!(bounded.npcs().len(), 1, "the first list's objects are gone");
+    assert_eq!(bounded.npcs()[0].cell, Cell::new(3, 1));
+    assert_eq!(bounded.chest_is_open_at_slot(0), Some(true));
+}

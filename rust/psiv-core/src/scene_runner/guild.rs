@@ -1,8 +1,8 @@
 //! `Event_HuntersGuild`'s indexed reads ([`GuildOp`]): the row in `d1`, the
 //! flags and the purse. The table and its rules are `scenes/hunters_guild.rs`.
 
-use super::{Blocked, SceneRunner};
-use crate::scene::{DialogueId, GuildOp, SceneEffect, SceneFault};
+use super::SceneRunner;
+use crate::scene::{GuildOp, SceneEffect, SceneFault};
 use crate::scenes::hunters_guild::{TREE_27_FROM, choice_target, dispatch_target};
 use crate::state::{Flag, GameState};
 
@@ -20,29 +20,32 @@ impl SceneRunner {
         let Some(jobs) = self.guild_jobs else {
             return Some(SceneFault::NoGuildTable);
         };
-        let job = jobs[self.guild_row];
+        // `guild_row` is only ever a row `dispatch_target`/`choice_target`
+        // returned, both inside the table.
+        let Some(&job) = jobs.get(self.guild_row) else {
+            return Some(SceneFault::NoGuildTable);
+        };
         match op {
             GuildOp::Dispatch => {
-                (self.pc, self.guild_row) = dispatch_target(&jobs, |id| state.is_set(flag(id)));
+                let target;
+                (target, self.guild_row) = dispatch_target(&jobs, |id| state.is_set(flag(id)));
+                return self.jump_to(target);
             }
             GuildOp::BranchChoice => {
-                (self.pc, self.guild_row) =
+                let target;
+                (target, self.guild_row) =
                     choice_target(&jobs, self.job_pick, |id| state.is_set(flag(id)));
+                return self.jump_to(target);
             }
             GuildOp::SkipTreeLoad { line, skip } => {
-                self.pc += 1;
-                if line.entry(job) < TREE_27_FROM {
-                    self.pc += usize::from(skip);
-                }
+                let skip = if line.entry(job) < TREE_27_FROM {
+                    skip
+                } else {
+                    0
+                };
+                return self.skip_by(usize::from(skip));
             }
-            GuildOp::RunLine { line } => {
-                effects.push(SceneEffect::DialogueOpen(DialogueId(u16::from(
-                    line.entry(job),
-                ))));
-                self.dialogue_window = crate::scene::DialogueWindow::Standard;
-                self.blocked = Blocked::Dialogue;
-                self.pc += 1;
-            }
+            GuildOp::RunLine { line } => self.open_line(u16::from(line.entry(job)), effects),
             GuildOp::RetireFirst => {
                 for id in [jobs[0].taken, jobs[0].earned] {
                     if state.write(flag(id), false).is_err() {

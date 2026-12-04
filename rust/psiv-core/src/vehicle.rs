@@ -442,41 +442,33 @@ impl VehicleState {
         effects
     }
 
-    fn transition_effect(&mut self, map: &FieldMap) -> Vec<VehicleEffect> {
-        let mut effects = Vec::new();
+    /// The one warp, if any, the cell just stepped onto starts.
+    fn transition_effect(&mut self, map: &FieldMap) -> Option<VehicleEffect> {
+        let from = self.cell;
+        let warp = |warp: &crate::map::Warp| VehicleEffect::Warp {
+            from,
+            trigger: warp.trigger,
+            target_map: warp.target_map,
+            target_cell: warp.target_cell,
+            facing: warp.facing,
+            alignment: warp.alignment,
+        };
         let raw = standing_collision(map, self.cell);
         if raw == 1 {
-            if self.previous_standing != 1 {
-                self.previous_standing = raw;
-                if let Some(warp) = map.warp_at(self.cell, WarpTrigger::MapChange) {
-                    effects.push(VehicleEffect::Warp {
-                        from: self.cell,
-                        trigger: warp.trigger,
-                        target_map: warp.target_map,
-                        target_cell: warp.target_cell,
-                        facing: warp.facing,
-                        alignment: warp.alignment,
-                    });
-                } else {
-                    effects.push(VehicleEffect::WarpUnmapped { cell: self.cell });
-                }
+            if self.previous_standing == 1 {
+                return None;
             }
-            return effects;
+            self.previous_standing = raw;
+            return Some(
+                map.warp_at(self.cell, WarpTrigger::MapChange)
+                    .map_or(VehicleEffect::WarpUnmapped { cell: self.cell }, warp),
+            );
         }
         self.previous_standing = raw;
-        if !CollisionType::from_raw(raw).is_blocking()
-            && let Some(warp) = map.warp_at(self.cell, WarpTrigger::NormalGround)
-        {
-            effects.push(VehicleEffect::Warp {
-                from: self.cell,
-                trigger: warp.trigger,
-                target_map: warp.target_map,
-                target_cell: warp.target_cell,
-                facing: warp.facing,
-                alignment: warp.alignment,
-            });
+        if CollisionType::from_raw(raw).is_blocking() {
+            return None;
         }
-        effects
+        map.warp_at(self.cell, WarpTrigger::NormalGround).map(warp)
     }
 
     /// Re-anchors the vehicle after the bridge loads a destination map.

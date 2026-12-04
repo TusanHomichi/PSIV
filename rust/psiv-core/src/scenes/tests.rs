@@ -46,7 +46,7 @@ fn every_scene_matches_its_docs_op_count() {
         ("Event_ZemaOldMan", 3),
         ("Event_ZemaOldManAfterMission", 3),
         ("Event_MeetingSaya", 18),
-        ("Event_TonoeBasementDoor", 19),
+        ("Event_TonoeBasementDoor", 18),
         ("Event_BioPlantAlarm", 6),
         ("Event_BioPlantDoorOpening", 8),
         ("Event_ElevatorDoorOpening", 9),
@@ -154,7 +154,7 @@ fn every_scene_matches_its_docs_op_count() {
         ("Event_CourageTowerTop", 18),
         ("Event_DeVars", 4),
         ("Event_SaLews", 4),
-        ("Event_ReFaze", 28),
+        ("Event_ReFaze", 27),
         ("Event_DeVarsDefeated", 5),
         ("Event_SaLewsDefeated", 5),
         ("Cutscene_BeforeElsydeonCave", 17),
@@ -287,52 +287,113 @@ fn a_walk_against_the_follow_mode_is_caught() {
     assert!(walk_order_mismatches(&[mode(0b111), walk(true), mode(0b101), walk(false)]).is_empty());
 }
 
+/// The ops control can reach next from op `index`: its branch targets, its
+/// fall-through, or nothing for an op that ends the scene.
+fn successors(op: &SceneOp, index: usize) -> Vec<usize> {
+    use crate::scene::{FifthOp, GuildOp, ItemOp, RockyOp, WreckageOp};
+    use crate::scene_types::GetOffOp;
+    let next = index + 1;
+    match op {
+        SceneOp::End | SceneOp::Return { .. } => vec![],
+        SceneOp::Jump { to } => vec![*to],
+        SceneOp::BranchDialogueEnd { if_ended } => vec![*if_ended, next],
+        SceneOp::BranchFlag {
+            if_set, if_clear, ..
+        } => vec![*if_set, *if_clear],
+        SceneOp::BranchChoice { if_yes, if_no } => vec![*if_yes, *if_no],
+        SceneOp::BranchIfAligned {
+            if_aligned, if_not, ..
+        } => vec![*if_aligned, *if_not],
+        SceneOp::BranchIfActorCoord {
+            if_true, if_false, ..
+        } => vec![*if_true, *if_false],
+        SceneOp::BranchIfSavedDialogueByte {
+            if_equal, if_not, ..
+        } => vec![*if_equal, *if_not],
+        SceneOp::BranchIfVehicle {
+            if_mounted,
+            if_on_foot,
+        } => vec![*if_mounted, *if_on_foot],
+        SceneOp::BranchIfMoneyBelow {
+            if_below, if_not, ..
+        } => vec![*if_below, *if_not],
+        SceneOp::BranchIfInventoryFull { if_full, if_not } => vec![*if_full, *if_not],
+        SceneOp::BranchOnRngLow2 { targets } => targets.to_vec(),
+        SceneOp::BranchIfActorGreater {
+            if_greater, if_not, ..
+        } => vec![*if_greater, *if_not],
+        SceneOp::BranchIfPartyMember {
+            if_present,
+            if_absent,
+            ..
+        } => vec![*if_present, *if_absent],
+        SceneOp::SkipOps { count } => vec![next + usize::from(*count)],
+        SceneOp::SkipUnlessMap { skip, .. } => vec![next, next + usize::from(*skip)],
+        SceneOp::DestinationMenu { cancel_skip, .. } => {
+            vec![next, next + usize::from(*cancel_skip)]
+        }
+        SceneOp::Item(ItemOp::Take { if_missing, .. }) => vec![next, *if_missing],
+        SceneOp::FifthCharacter(FifthOp::BranchFifthSlotFree { if_free, if_taken }) => {
+            vec![*if_free, *if_taken]
+        }
+        SceneOp::Guild(GuildOp::Dispatch) => super::hunters_guild::DISPATCH_TARGETS.to_vec(),
+        SceneOp::Guild(GuildOp::BranchChoice) => super::hunters_guild::CHOICE_TARGETS.to_vec(),
+        SceneOp::Guild(GuildOp::SkipTreeLoad { skip, .. }) => {
+            vec![next, next + usize::from(*skip)]
+        }
+        SceneOp::Rocky(RockyOp::BranchIfHolding {
+            if_held, if_not, ..
+        }) => vec![usize::from(*if_held), usize::from(*if_not)],
+        SceneOp::GetOff(GetOffOp::BranchIfBlocked {
+            if_blocked,
+            if_clear,
+        }) => vec![usize::from(*if_blocked), usize::from(*if_clear)],
+        SceneOp::Wreckage(WreckageOp::BranchIfLeads {
+            if_leads,
+            if_follows,
+            ..
+        }) => vec![usize::from(*if_leads), usize::from(*if_follows)],
+        _ => vec![next],
+    }
+}
+
+/// Ops no path from op 0 reaches, kept on purpose: `(scene, op, why)`.
+/// None today; a new entry needs the retail reason it stays.
+const UNREACHABLE_ON_PURPOSE: &[(&str, usize, &str)] = &[];
+
+/// Every scene passes the load-time validator (jumps and skips in range among
+/// the rest), and every op is reachable from op 0 unless it is listed with
+/// its reason in [`UNREACHABLE_ON_PURPOSE`]: a dead op is usually a branch
+/// target an insertion shifted.
 #[test]
-fn every_jump_target_is_in_range() {
+fn every_scene_validates_and_reaches_all_its_ops() {
+    let mut dead = Vec::new();
     for scene in SCENES {
+        if let Err(err) = crate::scene::validate_scene_ops(scene.ops) {
+            panic!("{}: {err}", scene.name);
+        }
         let len = scene.ops.len();
-        for (index, op) in scene.ops.iter().enumerate() {
-            let targets: Vec<usize> = match op {
-                SceneOp::Jump { to } => vec![*to],
-                SceneOp::BranchDialogueEnd { if_ended } => vec![*if_ended],
-                SceneOp::BranchFlag {
-                    if_set, if_clear, ..
-                } => vec![*if_set, *if_clear],
-                SceneOp::BranchChoice { if_yes, if_no } => vec![*if_yes, *if_no],
-                SceneOp::BranchIfAligned {
-                    if_aligned, if_not, ..
-                } => vec![*if_aligned, *if_not],
-                SceneOp::BranchIfActorCoord {
-                    if_true, if_false, ..
-                } => vec![*if_true, *if_false],
-                SceneOp::BranchIfSavedDialogueByte {
-                    if_equal, if_not, ..
-                } => vec![*if_equal, *if_not],
-                SceneOp::BranchIfVehicle {
-                    if_mounted,
-                    if_on_foot,
-                } => vec![*if_mounted, *if_on_foot],
-                SceneOp::BranchIfMoneyBelow {
-                    if_below, if_not, ..
-                } => vec![*if_below, *if_not],
-                SceneOp::BranchIfActorGreater {
-                    if_greater, if_not, ..
-                } => vec![*if_greater, *if_not],
-                SceneOp::BranchIfPartyMember {
-                    if_present,
-                    if_absent,
-                    ..
-                } => vec![*if_present, *if_absent],
-                _ => vec![],
-            };
-            for target in targets {
-                assert!(
-                    target <= len,
-                    "{} op {index} jumps to {target}, past {len}",
-                    scene.name
-                );
+        let mut reached = vec![false; len];
+        let mut pending = vec![0];
+        while let Some(index) = pending.pop() {
+            if index >= len || reached[index] {
+                continue;
+            }
+            reached[index] = true;
+            pending.extend(successors(&scene.ops[index], index));
+        }
+        for (index, _) in reached.iter().enumerate().filter(|(_, hit)| !**hit) {
+            let kept = UNREACHABLE_ON_PURPOSE
+                .iter()
+                .any(|&(name, op, _)| name == scene.name && op == index);
+            if !kept {
+                dead.push(format!("{} op {index}", scene.name));
             }
         }
+    }
+    assert!(dead.is_empty(), "unreachable ops: {dead:#?}");
+    for &(name, op, why) in UNREACHABLE_ON_PURPOSE {
+        assert!(!why.is_empty(), "{name} op {op} needs its reason");
     }
 }
 

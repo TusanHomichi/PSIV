@@ -508,3 +508,20 @@ fn story_party_ops_update_in_use_macros_without_duplicating() {
         "unused macro slots stay untouched"
     );
 }
+
+/// The in-place bank and party reads are the snapshot's bytes, bit for bit.
+#[test]
+fn the_flag_bank_reads_match_the_snapshot() {
+    let mut state = GameState::new();
+    state.set(Flag::event(0x1FF)).unwrap();
+    state.set(Flag::event(0x00)).unwrap();
+    state.set(Flag::temp(0xB7)).unwrap();
+    state.set(Flag::town(0x7F)).unwrap();
+    state.set_party([Some(CharId(3)), None, Some(CharId(1)), None, None]);
+    let snapshot = state.snapshot();
+    assert_eq!(state.event_flags(), snapshot.event_flags);
+    assert_eq!(state.temp_flags(), snapshot.temp_flags);
+    assert_eq!(state.town_flags(), snapshot.town_flags);
+    assert_eq!(state.party_bytes(), snapshot.party);
+    assert_eq!(GameState::from_snapshot(&snapshot), state);
+}

@@ -36,6 +36,7 @@ pub(crate) mod drift;
 #[cfg(test)]
 mod drift_tests;
 mod fifth;
+mod flow;
 mod get_off;
 mod guild;
 #[cfg(test)]
@@ -49,10 +50,14 @@ mod wreckage;
 
 use crate::state::{CharId, GameState, PARTY_SLOTS};
 
-/// The cell a pixel position names, undoing the standing-cell shift.
+/// The cell a pixel position names, undoing the standing-cell shift. The
+/// division floors, as the cartridge's `lsr`/`asr` on the word does, so object
+/// row zero (`y` in `-16..=-1`) is row 0 with a non-negative slide.
 fn pixel_cell(x: i32, y: i32) -> Cell {
-    let cx = (x / crate::geom::CELL_PIXELS).clamp(0, i32::from(u16::MAX));
-    let cy = ((y / crate::geom::CELL_PIXELS) + 1).clamp(0, i32::from(u16::MAX));
+    let cx = x
+        .div_euclid(crate::geom::CELL_PIXELS)
+        .clamp(0, i32::from(u16::MAX));
+    let cy = (y.div_euclid(crate::geom::CELL_PIXELS) + 1).clamp(0, i32::from(u16::MAX));
     Cell::new(cx as u16, cy as u16)
 }
 
@@ -639,7 +644,11 @@ impl SceneRunner {
         {
             self.blocked = Blocked::No;
         }
-        self.unblock(input);
+        if let Some(fault) = self.unblock(input) {
+            effects.push(SceneEffect::Faulted(fault));
+            self.blocked = Blocked::Done;
+            return effects;
+        }
         // DoMainUpdatesLoop presents its last object update through VInt_Prepare
         // before the caller's next writes. Keep that mapping visible for the
         // whole final drift frame (Tyler oracle 7267 -> facing write 7268).
@@ -684,7 +693,8 @@ impl SceneRunner {
     }
 
     /// Releases a block that this tick's input or actor state has satisfied.
-    fn unblock(&mut self, input: SceneInput) {
+    /// A fault is an answer that would resume past the scene's end.
+    fn unblock(&mut self, input: SceneInput) -> Option<SceneFault> {
         self.blocked = match self.blocked {
             Blocked::Ticks(0 | 1) => Blocked::No,
             Blocked::Ticks(n) => Blocked::Ticks(n - 1),
@@ -741,16 +751,22 @@ impl SceneRunner {
         ) = (input, self.scene.get(self.pc))
             && self.blocked == Blocked::No
         {
-            self.pc += 1;
-            if input == SceneInput::DestinationCancelled {
-                self.pc += usize::from(cancel_skip);
-            }
+            let skip = if input == SceneInput::DestinationCancelled {
+                cancel_skip
+            } else {
+                0
+            };
+            return self.skip_by(usize::from(skip));
         }
+        None
     }
 
     /// Executes ops until something blocks.
     fn run(&mut self, map: &FieldMap, state: &mut GameState, effects: &mut Vec<SceneEffect>) {
         let mut budget = OP_BUDGET_PER_TICK;
+        // A cheap handle (a `'static` slice or an `Arc`) so each op is lent to
+        // `step_op` by reference while the runner mutates itself.
+        let scene = self.scene.clone();
         while self.blocked == Blocked::No {
             self.party_slots = state.party();
             if budget == 0 {
@@ -760,7 +776,7 @@ impl SceneRunner {
             }
             budget -= 1;
 
-            let Some(op) = self.scene.get(self.pc).cloned() else {
+            let Some(op) = scene.get(self.pc) else {
                 // Running off the end is an implicit End rather than a fault:
                 // a scene that simply stops has finished.
                 effects.push(SceneEffect::Finished);
