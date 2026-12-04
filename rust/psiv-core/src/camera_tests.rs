@@ -383,21 +383,22 @@ fn disabled_driver_gates_preserve_seeded_steps_for_map_updates() {
     );
 }
 
-/// `asr.l` saturates at the sign: a damping or quarter shift past 31 neither
-/// panics nor wraps its count.
+/// `asr.l` by a register count: modulo 64, and 32 to 63 leave the sign, so
+/// a damping or quarter shift past 31 neither panics nor overflows.
 #[test]
 fn step_shifts_past_31_leave_the_sign() {
     assert_eq!(asr(-0x1234, 40), -1);
-    assert_eq!(asr(0x1234, 200), 0);
+    assert_eq!(asr(0x1234, 63), 0);
+    assert_eq!(asr(0x1234, 64), 0x1234, "the count is taken modulo 64");
     assert_eq!(asr(-8, 2), -2);
     let mut camera = Camera {
         step_x: -0x40_000,
         step_y: 0x40_000,
         ..Camera::default()
     };
-    camera.damp_step(CameraPlane::Foreground, 32, 255);
+    camera.damp_step(CameraPlane::Foreground, 32, 63);
     assert_eq!((camera.step_x, camera.step_y), (-0x3F_FFF, 0x40_000));
-    camera.shift_x_step(CameraPlane::Foreground, 64);
+    camera.shift_x_step(CameraPlane::Foreground, 48);
     assert_eq!(camera.step_x, -1);
 }
 

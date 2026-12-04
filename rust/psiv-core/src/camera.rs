@@ -793,10 +793,11 @@ const fn settle_plane(
     }
 }
 
-/// `asr.l` by a register count: past 31 every bit is the sign, exactly what a
-/// shift by 31 leaves, so the count saturates there instead of overflowing.
+/// `asr.l` by a register count: the 68000 takes the count modulo 64, and a
+/// count of 32 to 63 leaves every bit the sign, exactly what 31 leaves.
 const fn asr(value: i32, shift: u8) -> i32 {
-    value >> if shift > 31 { 31 } else { shift as u32 }
+    let count = shift & 63;
+    value >> if count > 31 { 31 } else { count as u32 }
 }
 
 /// The one-sided latch, per axis.
