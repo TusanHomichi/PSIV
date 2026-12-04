@@ -200,7 +200,9 @@ def _check_jump_table(rom: bytes) -> None:
     after = FIELD_OBJECTS_JMP_TBL + FIELD_OBJECT_COUNT * 4
     if _u16(rom, after) != _BRA_W:
         raise SpriteError(
-            f"FieldObjectsJmpTbl is longer than {FIELD_OBJECT_COUNT} entries"
+            f"the word after FieldObjectsJmpTbl's {FIELD_OBJECT_COUNT} entries, at "
+            f"{_hex(after)}, is not TileAnimJmpTbl's first bra.w; the table does not "
+            "end where this build thinks it does"
         )
     if _u16(rom, FIELD_OBJ_ANIMATE) != _BSET_TO_A4:
         raise SpriteError("FieldObj_Animate does not start with bset #5, render_flags(a4)")
@@ -233,72 +235,39 @@ def _check_interaction_readers(rom: bytes) -> None:
             )
 
 
-def _interactable(
+def _render_flag(
     symbol: str, init: dict[tuple[str, int], list[int]],
-    body: dict[tuple[str, int], list[int]],
+    body: dict[tuple[str, int], list[int]], flag: int,
 ) -> tuple[bool, str, bool]:
-    """Does this object type answer the talk probe, and how do we know?
+    """One `render_flags` bit of an object type: set after its init block,
+    how we know, and whether its body writes the bit later.
 
-    Retail writes the bit exactly two ways and nowhere else: `bset #3, $2(a4)`
-    and `bclr #3, $2(a4)`, both static-immediate bit instructions. There is no
+    Retail writes the bit exactly two ways and nowhere else: `bset #n, $2(a4)`
+    and `bclr #n, $2(a4)`, both static-immediate bit instructions. There is no
     `ori`/`andi`, no register-operand bit form, no `move.b` to the whole byte --
     a sweep of every 68000 encoding that can write a byte at `$2(a4)` over the
     field-object code region finds only the static bit ops.
 
-    A routine that writes neither is *not* interactable, because
+    A routine that writes neither leaves the bit clear, because
     `GameMode_LoadFieldMap` zero-fills the object area before parsing the
-    record. That is a decided answer, not a default.
+    record. That is a decided answer, not a default. Writes after
+    initialisation stay visible as their own value: flattening them into one
+    bool would be the exact parity bug these fields are meant to prevent.
     """
     def bit(where: dict[tuple[str, int], list[int]], kind: str) -> bool:
-        return RENDER_FLAG_INTERACTABLE in where.get((kind, OFF_RENDER_FLAGS), [])
+        return flag in where.get((kind, OFF_RENDER_FLAGS), [])
 
     init_set, init_clear = bit(init, "bset"), bit(init, "bclr")
     later = any(bit(body, kind) for kind in ("bset", "bclr", "bchg"))
     if init_set and init_clear:
         raise SpriteError(
             f"FieldObj_{symbol} both sets and clears render_flags bit "
-            f"{RENDER_FLAG_INTERACTABLE} in one init block"
+            f"{flag} in one init block"
         )
     if init_set:
-        source = f"bset #{RENDER_FLAG_INTERACTABLE}, $2(a4) in the init block"
+        source = f"bset #{flag}, $2(a4) in the init block"
     elif init_clear:
-        source = f"bclr #{RENDER_FLAG_INTERACTABLE}, $2(a4) in the init block"
-    else:
-        source = (
-            "no write; GameMode_LoadFieldMap zero-fills the object area before "
-            "LoadMapObjects, so the bit is clear"
-        )
-    return init_set, source, later
-
-
-def _camera_bypass(
-    symbol: str, init: dict[tuple[str, int], list[int]],
-    body: dict[tuple[str, int], list[int]],
-) -> tuple[bool, str, bool]:
-    """Transcribe render-flags bit 0 independently of bit 3.
-
-    `FieldObj_CalcSpritePos` tests bit 0 before selecting either camera plane
-    (`ps4.asm:89801-89832`). The field-object loader clears all slots before
-    loading a map, so an unwritten bit is a proven false value. Keep runtime
-    writes visible in the schema even when a future routine changes the bit
-    after initialisation; flattening that into an unconditional bool would be
-    the exact parity bug this field is meant to prevent.
-    """
-    def bit(where: dict[tuple[str, int], list[int]], kind: str) -> bool:
-        return RENDER_FLAG_CAMERA_BYPASS in where.get((kind, OFF_RENDER_FLAGS), [])
-
-    init_set = bit(init, "bset")
-    init_clear = bit(init, "bclr")
-    later = any(bit(body, kind) for kind in ("bset", "bclr", "bchg"))
-    if init_set and init_clear:
-        raise SpriteError(
-            f"FieldObj_{symbol} both sets and clears render-flags bit "
-            f"{RENDER_FLAG_CAMERA_BYPASS} in one init block"
-        )
-    if init_set:
-        source = f"bset #{RENDER_FLAG_CAMERA_BYPASS}, $2(a4) in the init block"
-    elif init_clear:
-        source = f"bclr #{RENDER_FLAG_CAMERA_BYPASS}, $2(a4) in the init block"
+        source = f"bclr #{flag}, $2(a4) in the init block"
     else:
         source = (
             "no write; GameMode_LoadFieldMap zero-fills the object area before "
@@ -460,12 +429,16 @@ def scan_field_objects(rom: bytes) -> list[FieldObjectRoutine]:
                     f"{symbol} stores sprite tile properties 0x{value:02X}, which is not "
                     "one of the four CRAM-line values retail uses"
                 )
+        # Bit 3 answers the talk probe; bit 0 is what `FieldObj_CalcSpritePos`
+        # tests before selecting either camera plane (`ps4.asm:89801-89832`).
+        interactable, why, changes = _render_flag(symbol, stores, body,
+                                                  RENDER_FLAG_INTERACTABLE)
+        camera_bypass, camera_why, camera_changes = _render_flag(
+            symbol, stores, body, RENDER_FLAG_CAMERA_BYPASS)
         # `bset #1, render_flags` means "do not build sprites". Several objects
         # set it at load and clear it once they should appear (the Zio Fort
         # barrier beams switch on and off as the player walks past), so only an
         # object whose body never clears it is genuinely art-less.
-        interactable, why, changes = _interactable(symbol, stores, body)
-        camera_bypass, camera_why, camera_changes = _camera_bypass(symbol, stores, body)
         hidden = RENDER_FLAG_NO_SPRITES in stores.get(("bset", OFF_RENDER_FLAGS), [])
         unhides = any(
             RENDER_FLAG_NO_SPRITES in body.get((key, OFF_RENDER_FLAGS), [])

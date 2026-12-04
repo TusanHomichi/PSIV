@@ -246,6 +246,11 @@ def _decode_track(
                 raise SoundError(f"{track_id}: undocumented command {_hx(opcode)} at {_rom_offset(pos)}")
             result.command_counts[opcode] += 1
             size = int(spec["length"])
+            if pos + size > end:  # before any operand below is read
+                raise SoundError(
+                    f"{track_id}: {_hx(opcode)} at {_rom_offset(pos)} truncates at "
+                    f"{_rom_offset(end)}"
+                )
             if opcode == 0xEF:
                 if pos + 1 >= end:
                     raise SoundError(f"{track_id}: EF at {_rom_offset(pos)} lacks instrument")

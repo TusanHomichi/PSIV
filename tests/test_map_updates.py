@@ -103,6 +103,16 @@ class PaletteIndexImages(unittest.TestCase):
             index_png(encode_rgb(1, 1, bytes([1, 2, 3])))
 
 
+    def test_truncated_chunks_and_a_short_header_are_rejected(self):
+        from psiv_tools.png import chunk
+        source = encode_indexed(3, 1, bytes([0, 1, 2]), [(0, 0, 0)] * 3, transparent=[0])
+        for name, data in (("framing cut", source[:-6]),
+                           ("payload cut", source[:40]),
+                           ("short IHDR", source[:8] + chunk(b"IHDR", b"\0" * 9) + source[33:])):
+            with self.subTest(name), self.assertRaises(ValueError):
+                index_png(data)
+
+
 class PackComparison(unittest.TestCase):
     def test_additive_comparison_and_original_byte_negative_control(self):
         import json

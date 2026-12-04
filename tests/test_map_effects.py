@@ -89,6 +89,39 @@ class TestResolveLayoutWrite(unittest.TestCase):
 
 
 @unittest.skipUnless(ROM.exists(), f"ROM fixture not present at {ROM}")
+class TestObjectSlotStores(unittest.TestCase):
+    """A store through an address register into an object slot's fields."""
+
+    def store(self, slot, offset, value=0x0120):
+        from psiv_tools.map_effects.decoder import _Decoder
+        # move.w #value,offset(a0), with a0 at the slot table's base.
+        rom = bytes.fromhex("317C") + value.to_bytes(2, "big") + offset.to_bytes(2, "big")
+        decoder = _Decoder(rom, 0, {}, 0, {})
+        writes, deferred = [], []
+        size = decoder._store(0, 0x317C, {"a0": FIELD_OBJ_SECONDARY + slot * FIELD_OBJ_STRIDE},
+                              writes, deferred)
+        self.assertEqual(size, 6)
+        return writes, deferred
+
+    def test_the_last_slots_position_is_decoded(self):
+        # Slot 51 is FIELD_OBJ_LAST; its x and y words ($CFF0, $CFF4) sit past
+        # its dialogue byte, which used to end the slot range.
+        last = (0xCFC0 - FIELD_OBJ_SECONDARY) // FIELD_OBJ_STRIDE
+        for slot in (0, last):
+            for offset, kind in ((0x30, "object_x"), (0x34, "object_y")):
+                with self.subTest(slot=slot, kind=kind):
+                    writes, deferred = self.store(slot, offset)
+                    self.assertEqual(writes, [Write(kind, 0, {"object_index": slot,
+                                                              "pixels": 0x0120})])
+                    self.assertEqual(deferred, [])
+
+    def test_past_the_last_slot_is_not_an_object(self):
+        last = (0xCFC0 - FIELD_OBJ_SECONDARY) // FIELD_OBJ_STRIDE
+        writes, deferred = self.store(last + 1, 0x30)
+        self.assertEqual(writes, [])
+        self.assertEqual(deferred, ["write to 0xFFFFD030"])
+
+
 class TestTheMechanism(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

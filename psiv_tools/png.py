@@ -22,7 +22,7 @@ from __future__ import annotations
 import hashlib
 import struct
 import zlib
-from typing import Iterable, Sequence
+from typing import Iterable, Iterator, Sequence
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
@@ -36,7 +36,7 @@ class PngError(ValueError):
     pass
 
 
-def _chunk(kind: bytes, payload: bytes) -> bytes:
+def chunk(kind: bytes, payload: bytes) -> bytes:
     """One length/type/data/CRC record. The CRC covers the type and the data."""
     if len(kind) != 4:
         raise PngError(f"Chunk type {kind!r} is not four bytes")
@@ -48,15 +48,42 @@ def _chunk(kind: bytes, payload: bytes) -> bytes:
     )
 
 
+def parse_chunks(data: bytes, check_crc: bool = True) -> Iterator[tuple[int, bytes, bytes]]:
+    """`(offset, type, payload)` of each chunk after the signature, in order.
+
+    Every chunk's 12 bytes of framing and its payload must lie inside `data`,
+    and with `check_crc` its CRC must match; a chunk that does not raises
+    `PngError` (a `ValueError`). Lazy: a reader that stops at IEND never
+    reads past it.
+    """
+    if data[:8] != PNG_SIGNATURE:
+        raise PngError("missing PNG signature")
+    pos = 8
+    while pos < len(data):
+        if pos + 12 > len(data):
+            raise PngError(f"truncated chunk at byte {pos}")
+        (length,) = struct.unpack_from(">I", data, pos)
+        kind = data[pos + 4:pos + 8]
+        if pos + 12 + length > len(data):
+            raise PngError(f"truncated {kind!r} chunk at byte {pos}")
+        payload = data[pos + 8:pos + 8 + length]
+        if check_crc:
+            (crc,) = struct.unpack_from(">I", data, pos + 8 + length)
+            if crc != zlib.crc32(kind + payload) & 0xFFFFFFFF:
+                raise PngError(f"{kind!r} chunk at byte {pos} fails its CRC")
+        yield pos, kind, payload
+        pos += 12 + length
+
+
 def _ihdr(width: int, height: int, color_type: int) -> bytes:
     if width <= 0 or height <= 0:
         raise PngError(f"Image dimensions must be positive, got {width}x{height}")
     # bit depth 8, deflate, adaptive filtering, no interlace
-    return _chunk("IHDR".encode("ascii"), struct.pack(">IIBBBBB", width, height, 8, color_type, 0, 0, 0))
+    return chunk("IHDR".encode("ascii"), struct.pack(">IIBBBBB", width, height, 8, color_type, 0, 0, 0))
 
 
 def _idat(raw: bytes) -> bytes:
-    return _chunk("IDAT".encode("ascii"), zlib.compress(raw, 9))
+    return chunk("IDAT".encode("ascii"), zlib.compress(raw, 9))
 
 
 def _scanlines(pixels: bytes, stride: int, height: int) -> bytes:
@@ -105,7 +132,7 @@ def encode_indexed(
 
     out = bytearray(PNG_SIGNATURE)
     out += _ihdr(width, height, COLOR_TYPE_INDEXED)
-    out += _chunk("PLTE".encode("ascii"), bytes(plte))
+    out += chunk("PLTE".encode("ascii"), bytes(plte))
 
     alpha = bytearray(255 for _ in palette)
     marked = False
@@ -117,10 +144,10 @@ def encode_indexed(
     if marked:
         # tRNS may be truncated after the last non-opaque entry.
         last = max(i for i, a in enumerate(alpha) if a != 255)
-        out += _chunk("tRNS".encode("ascii"), bytes(alpha[:last + 1]))
+        out += chunk("tRNS".encode("ascii"), bytes(alpha[:last + 1]))
 
     out += _idat(_scanlines(data, width, height))
-    out += _chunk("IEND".encode("ascii"), b"")
+    out += chunk("IEND".encode("ascii"), b"")
     return bytes(out)
 
 
@@ -130,7 +157,7 @@ def encode_rgb(width: int, height: int, pixels: bytes | Sequence[int]) -> bytes:
     out = bytearray(PNG_SIGNATURE)
     out += _ihdr(width, height, COLOR_TYPE_RGB)
     out += _idat(_scanlines(data, width * 3, height))
-    out += _chunk("IEND".encode("ascii"), b"")
+    out += chunk("IEND".encode("ascii"), b"")
     return bytes(out)
 
 
@@ -198,24 +225,10 @@ def image_sha256(data: bytes) -> str:
     Ancillary chunks other than tRNS are not part of the image. Takes 8-bit,
     non-interlaced images, which is every image this project writes.
     """
-    if data[:8] != PNG_SIGNATURE:
-        raise PngError("missing PNG signature")
-    pos = 8
     header = None
     parts: dict[bytes, bytes] = {}
     idat = bytearray()
-    while pos < len(data):
-        if pos + 12 > len(data):
-            raise PngError(f"truncated chunk at byte {pos}")
-        (length,) = struct.unpack(">I", data[pos:pos + 4])
-        kind = data[pos + 4:pos + 8]
-        payload = data[pos + 8:pos + 8 + length]
-        if len(payload) != length or pos + 12 + length > len(data):
-            raise PngError(f"truncated {kind!r} chunk at byte {pos}")
-        (crc,) = struct.unpack(">I", data[pos + 8 + length:pos + 12 + length])
-        if crc != zlib.crc32(kind + payload) & 0xFFFFFFFF:
-            raise PngError(f"{kind!r} chunk at byte {pos} fails its CRC")
-        pos += 12 + length
+    for _, kind, payload in parse_chunks(data):
         if kind == b"IHDR":
             header = payload
         elif kind == b"IDAT":
