@@ -117,6 +117,35 @@ fn object_stores_land_on_slots_by_field() {
 }
 
 #[test]
+fn the_last_object_slot_takes_every_field_store() {
+    // lea $CFC0.w,a2; move.w #$100,$30(a2); move.w #$80,$34(a2);
+    // move.b #1,$3F(a2); move.b #1,$40(a2); rts
+    let bytes = routine(&[
+        &[0x45, 0xF8, 0xCF, 0xC0],
+        &[0x35, 0x7C, 0x01, 0x00, 0x00, 0x30],
+        &[0x35, 0x7C, 0x00, 0x80, 0x00, 0x34],
+        &[0x15, 0x7C, 0x00, 0x01, 0x00, 0x3F],
+        &[0x15, 0x7C, 0x00, 0x01, 0x00, 0x40],
+        &RTS,
+    ]);
+    let path = &run(&bytes).unwrap()[0];
+    assert_eq!(kinds(path), ["object_x", "object_y"]);
+    let slot = (FIELD_OBJ_LAST - FIELD_OBJ_SECONDARY) / FIELD_OBJ_STRIDE;
+    assert_eq!(slot, 51);
+    assert_eq!(
+        path.writes[0].detail,
+        Json::object()
+            .with("object_index", 51usize)
+            .with("pixels", 0x100u16)
+    );
+    // The slot ends at its stride; the next byte is past the object table.
+    assert_eq!(
+        path.deferred,
+        ["write at +0x3F of object slot 51", "write to 0xFFFFD000"]
+    );
+}
+
+#[test]
 fn a_store_through_the_layout_pointer_is_a_layout_write() {
     // moveq #5,d1; moveq #6,d2; moveq #1,d3; jsr GetMapLayoutOffset;
     // move.b #7,-$1000(a1); rts

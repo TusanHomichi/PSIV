@@ -643,7 +643,7 @@ impl Decoder<'_> {
         if layout_absolute(pc, address, chunks, word || cleared, writes) {
             return Ok(size);
         }
-        if (FIELD_OBJ_SECONDARY..=FIELD_OBJ_LAST + OBJECT_DIALOGUE_OFFSET).contains(&address) {
+        if OBJECT_SLOTS.contains(&address) {
             let index = (address - FIELD_OBJ_SECONDARY) / FIELD_OBJ_STRIDE;
             let within = (address - FIELD_OBJ_SECONDARY) % FIELD_OBJ_STRIDE;
             let slot = Json::object().with("object_index", index as usize);
@@ -673,6 +673,11 @@ impl Decoder<'_> {
         Ok(size)
     }
 }
+
+/// Every byte of every secondary object slot, the last included: a slot's
+/// position words (`OBJECT_X_OFFSET`, `OBJECT_Y_OFFSET`) sit past its
+/// dialogue byte, so the range ends at the last slot's stride.
+const OBJECT_SLOTS: std::ops::Range<i64> = FIELD_OBJ_SECONDARY..FIELD_OBJ_LAST + FIELD_OBJ_STRIDE;
 
 /// `_layout_absolute`: a store into a layout buffer by its own address, not
 /// through `GetMapLayoutOffset`. `MapDataMan_Aiedo` stamps two BG chunks with
@@ -731,7 +736,7 @@ fn absolute(
     writes: &mut Vec<Write>,
     deferred: &mut Vec<String>,
 ) {
-    if (FIELD_OBJ_SECONDARY..=FIELD_OBJ_LAST + OBJECT_DIALOGUE_OFFSET).contains(&address) {
+    if OBJECT_SLOTS.contains(&address) {
         let index = (address - FIELD_OBJ_SECONDARY) / FIELD_OBJ_STRIDE;
         let within = (address - FIELD_OBJ_SECONDARY) % FIELD_OBJ_STRIDE;
         if within == 0 && value.unwrap_or(0) == 0 {
