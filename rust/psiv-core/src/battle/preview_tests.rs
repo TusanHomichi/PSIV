@@ -84,3 +84,24 @@ fn support_and_enemy_damage_previews_share_real_rules_and_preserve_the_roster() 
         "retail ADD.W wraps"
     );
 }
+
+#[test]
+fn a_support_preview_without_a_dispatcher_arm_or_element_slot_is_none() {
+    let mut roster = Roster::new();
+    let stats = PartyMember::seat(&fixtures::alys(), &fixtures::data())
+        .unwrap()
+        .stats;
+    let patient = roster
+        .add_party_member(1, "constructed".into(), stats)
+        .unwrap();
+    // Effect 13 reads its element slot from byte 3, which a preview carries
+    // as zero: `(0 / 2) - 1` names no slot, so there is nothing to preview.
+    assert_eq!(roster.preview_support(patient, 13, 0), None);
+    // An id outside `AbilityEffectsOffs`'s support arms.
+    assert_eq!(roster.preview_support(patient, 99, 0), None);
+    // An empty slot.
+    assert_eq!(
+        roster.preview_support(FighterId::new(9).unwrap(), 11, 1),
+        None
+    );
+}

@@ -259,7 +259,16 @@ pub(super) fn resolve_skill(
                         fighter.stats.status |= status::ASLEEP;
                         events.push(BattleEvent::FellAsleep { actor, target });
                     }
-                    _ => player_effect::support(&mut fighter.stats, actor, target, &effect, events),
+                    _ => {
+                        let applied = player_effect::support(
+                            &mut fighter.stats,
+                            actor,
+                            target,
+                            &effect,
+                            events,
+                        );
+                        debug_assert!(applied.is_some(), "Skill::supported admits the effect");
+                    }
                 }
             }
         }

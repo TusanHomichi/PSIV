@@ -37,13 +37,17 @@ pub(super) fn lands(stats: &Stats, effect: &Effect, rolls: &mut impl Rolls) -> b
 
 /// Successful stat and sealing effects. Retail writes from the original
 /// modified/derived value, so recasting replaces rather than stacks a buff.
+///
+/// `None`, with nothing written, for an effect id outside the support arms or
+/// a resistance selector (effect 13's byte 3) that names no element slot. The
+/// command dispatchers validate both before paying; a preview does not.
 pub(super) fn support(
     stats: &mut Stats,
     actor: FighterId,
     target: FighterId,
     effect: &Effect,
     events: &mut Vec<BattleEvent>,
-) {
+) -> Option<()> {
     let power = effect.power;
     let (stat, value) = match effect.effect {
         3 => {
@@ -67,7 +71,7 @@ pub(super) fn support(
                 target,
                 status: status::TECH_SEALED,
             });
-            return;
+            return Some(());
         }
         9 => {
             stats.attack.battle = stats.attack.derived.wrapping_add(power);
@@ -90,13 +94,13 @@ pub(super) fn support(
             // doubling (ps4.asm:9265-9276). FEEVE's odd selector changes a
             // shadow, not the live resistance. Keep the retail byte bug.
             let offset = usize::from(effect.threshold);
-            let index = offset / 2 - 1;
+            let index = (offset / 2).checked_sub(1)?;
             let shadow = offset & 1 != 0;
-            if shadow {
-                stats.element_shadow[index] = 1;
+            *if shadow {
+                stats.element_shadow.get_mut(index)?
             } else {
-                stats.element_props[index] = 1;
-            }
+                stats.element_props.get_mut(index)?
+            } = 1;
             events.push(BattleEvent::ResistanceChanged {
                 actor,
                 target,
@@ -104,13 +108,13 @@ pub(super) fn support(
                 shadow,
                 value: 1,
             });
-            return;
+            return Some(());
         }
         38 => {
             stats.dexterity.battle = stats.dexterity.modified.wrapping_add(power as u8);
             (TechniqueStat::Dexterity, stats.dexterity.battle.into())
         }
-        _ => unreachable!("support effect dispatcher"),
+        _ => return None,
     };
     events.push(BattleEvent::StatChanged {
         actor,
@@ -118,4 +122,5 @@ pub(super) fn support(
         stat,
         value,
     });
+    Some(())
 }

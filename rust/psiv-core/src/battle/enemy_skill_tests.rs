@@ -246,9 +246,14 @@ fn an_ambush_marks_only_the_enemy_objects_that_exist() {
             })
             .to_vec(),
     };
-    let (battle, _) =
-        Battle::start(&formation, vec![member], &data, false, &mut SliceRolls::new(&[0]))
-            .unwrap();
+    let (battle, _) = Battle::start(
+        &formation,
+        vec![member],
+        &data,
+        false,
+        &mut SliceRolls::new(&[0]),
+    )
+    .unwrap();
     assert_eq!(battle.pending_priority(), crate::battle::Priority::Ambush);
     let flags = |n| battle.roster().get(id(n)).unwrap().reaction_flags;
     assert_eq!(flags(7), crate::battle::fighters::reaction::AMBUSH);
