@@ -270,7 +270,6 @@ impl Runtime {
         }
 
         let map_id = self.map.id().0;
-        let background = self.motavia_battle_background();
         if let Some(cell) = landed
             && !map_changed
             && self.scene.is_none()
@@ -280,9 +279,16 @@ impl Runtime {
             && set.clock.step()
             && self.rng.next_roll() & VEHICLE_MASK == 0
         {
+            // The terrain under the vehicle draws no roll, so it is read only
+            // for an encounter that fires.
+            let background = self.motavia_battle_background();
             let mut rolls = Rng2::with_surrogate(&mut self.rng, self.frames);
-            if let Some(formation) = set.table.select_vehicle(map_id, background, &mut rolls) {
-                let formation = formation.id;
+            let formation = self.battles.as_ref().and_then(|set| {
+                set.table
+                    .select_vehicle(map_id, background, &mut rolls)
+                    .map(|formation| formation.id)
+            });
+            if let Some(formation) = formation {
                 events.push(self.begin_encounter_entry(formation));
             }
         }

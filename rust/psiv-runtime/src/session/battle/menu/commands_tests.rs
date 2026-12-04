@@ -200,7 +200,7 @@ fn a_sealed_member_picks_a_technique_the_view_agrees_and_the_cast_is_paid_and_wa
     let Some((menu, events)) = res_round(true) else {
         return;
     };
-    let cost = menu.techniques[&24].cost;
+    let cost = menu.technique(24).cost;
     assert!(cost > 0);
     let tp = menu.roster.get(id(1)).unwrap().stats.curr_tp;
     assert_eq!(
@@ -248,10 +248,8 @@ fn incapacitated_slots_are_skipped_and_group_tech_needs_no_target_cursor() {
     roster.get_mut(id(3)).unwrap().stats.status = status::DEAD;
     let mut menu = CommandsMenu {
         roster,
-        techniques: menu.techniques,
-        skills: menu.skills,
+        catalog: menu.catalog,
         armed_fighters: menu.armed_fighters,
-        items: menu.items,
         inventory: menu.inventory,
         actors: Vec::new(),
         actor: 0,
@@ -380,7 +378,9 @@ fn skills_reject_exhausted_unarmed_and_unsupported_but_work_when_tech_sealed() {
     menu.armed_fighters.clear();
     assert!(!menu.rows()[0].1);
     menu.armed_fighters.push(id(1));
-    menu.skills.get_mut(&31).unwrap().effect = 2;
+    let mut unsupported = menu.skill(31).clone();
+    unsupported.effect = 2;
+    menu.catalog = Arc::new(BattleData::clone(&menu.catalog).with_skills([unsupported]));
     assert!(!menu.rows()[0].1);
 }
 
@@ -689,9 +689,9 @@ fn a_list_window_wraps_inside_its_page_and_flips_pages_on_left_and_right() {
         return;
     };
     let usable: Vec<u8> = menu
-        .techniques
-        .values()
-        .filter(|tech| tech.targeting & 0x10 != 0)
+        .catalog
+        .techniques()
+        .filter(|tech| is_battle_usable(tech.targeting))
         .map(|tech| tech.id)
         .take(6)
         .collect();
@@ -808,9 +808,9 @@ fn a_list_drawn_whole_shows_its_cursor_only_from_the_next_frame() {
         return;
     };
     let usable: Vec<u8> = menu
-        .techniques
-        .values()
-        .filter(|tech| tech.targeting & 0x10 != 0)
+        .catalog
+        .techniques()
+        .filter(|tech| is_battle_usable(tech.targeting))
         .map(|tech| tech.id)
         .take(6)
         .collect();

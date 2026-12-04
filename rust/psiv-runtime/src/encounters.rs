@@ -59,9 +59,14 @@ pub const GROUP_MASK: u16 = 0x1F;
 /// [`BridgeError::Rejected`] when a record does not fit the engine's shape —
 /// a property list that is not the 14 slots, an AI list of the wrong arity.
 pub fn battle_data(files: &BattleFiles) -> Result<BattleData, BridgeError> {
+    // The property census is the file's, not each enemy's: check it once,
+    // before the first enemy that reads it.
+    if !files.enemies.enemies.is_empty() {
+        check_enemy_census(&files.enemies.properties)?;
+    }
     let mut enemies = Vec::with_capacity(files.enemies.enemies.len());
     for enemy in &files.enemies.enemies {
-        enemies.push(enemy_record(&files.enemies.properties, enemy)?);
+        enemies.push(enemy_record(enemy)?);
     }
 
     // Equipment: every record whose type byte names an equippable kind.
@@ -234,6 +239,15 @@ fn enemy_skill_records(
 fn battle_item_records(
     files: &BattleFiles,
 ) -> Result<Vec<psiv_core::battle::BattleItem>, BridgeError> {
+    // Each record's equipment kind, indexed once; reversed so the first of
+    // two records sharing an id wins, as a front-to-back search would.
+    let kinds: BTreeMap<u8, _> = files
+        .equipment
+        .items
+        .iter()
+        .rev()
+        .map(|item| (item.id, item.kind.id))
+        .collect();
     files
         .abilities
         .item_effects
@@ -243,14 +257,7 @@ fn battle_item_records(
                 BridgeError::Rejected(format!("incomplete item-use record: {}", record.identity()))
             };
             let id = u8::try_from(record.id).map_err(|_| reject())?;
-            let kind = files
-                .equipment
-                .items
-                .iter()
-                .find(|item| item.id == id)
-                .ok_or_else(reject)?
-                .kind
-                .id;
+            let kind = *kinds.get(&id).ok_or_else(reject)?;
             Ok(psiv_core::battle::BattleItem {
                 id,
                 name: record.display_name.clone().ok_or_else(reject)?,
@@ -270,18 +277,18 @@ fn battle_item_records(
         .collect()
 }
 
-fn enemy_record(
-    property_order: &[String],
-    enemy: &psiv_data::Enemy,
-) -> Result<EnemyRecord, BridgeError> {
-    let mut properties = [0u8; ELEMENT_SLOTS];
+fn check_enemy_census(property_order: &[String]) -> Result<(), BridgeError> {
     if property_order.len() != ELEMENT_SLOTS {
         return Err(BridgeError::Rejected(format!(
             "enemy file declares {} element properties, engine wants {ELEMENT_SLOTS}",
             property_order.len()
         )));
     }
-    validate_element_names(property_order)?;
+    validate_element_names(property_order)
+}
+
+fn enemy_record(enemy: &psiv_data::Enemy) -> Result<EnemyRecord, BridgeError> {
+    let mut properties = [0u8; ELEMENT_SLOTS];
     for (slot, name) in ELEMENT_NAMES.iter().enumerate() {
         let property = enemy.properties.get(*name).ok_or_else(|| {
             BridgeError::Rejected(format!("enemy {} missing property {name}", enemy.id))

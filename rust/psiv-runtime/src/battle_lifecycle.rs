@@ -38,7 +38,7 @@ impl Runtime {
                 .map_err(|e| BridgeError::Rejected(e.to_string()))?;
         }
         self.battles = Some(BattleSet {
-            data,
+            data: std::sync::Arc::new(data),
             table: EncounterTable::from_files(files)?,
             clock: EncounterClock::new(),
             names: files

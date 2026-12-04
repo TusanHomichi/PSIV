@@ -1,11 +1,12 @@
 //! Camp `MACRO` editor (`MenuOptions_Macro` at `ps4.asm:117452`, `Win_MacroList`,
 //! `Win_MacroEraseConfirm`, `Win_MacroCharList` at `ps4.asm:131860-131979`).
 
+use psiv_core::battle::is_battle_usable;
 use psiv_core::{CharId, MACRO_COMMANDS, MACRO_COUNT, MacroCommand, MacroRecord};
 
 use crate::Runtime;
-use crate::session::battle::menu::macros::{macro_command_label, macro_is_empty};
-use crate::session::battle::{MacroEntryView, MacroSlotState, MacroSlotView};
+use crate::session::battle::MacroSlotView;
+use crate::session::battle::menu::macros::{MacroSlots, build_macro_slots, macro_is_empty};
 
 use super::{CampPage, CampView, wrap};
 
@@ -50,7 +51,7 @@ impl CampView {
         }
         self.macro_draft = MacroDraft {
             slot: 0,
-            slots: build_camp_macro_slots(runtime),
+            slots: build_macro_slots(runtime, MacroSlots::Camp),
             ..MacroDraft::default()
         };
         self.page = CampPage::MacroList;
@@ -65,7 +66,7 @@ impl CampView {
                 | CampPage::MacroPickAction
                 | CampPage::MacroPickAbility
         ) {
-            self.macro_draft.slots = build_camp_macro_slots(runtime);
+            self.macro_draft.slots = build_macro_slots(runtime, MacroSlots::Camp);
         }
     }
 
@@ -105,7 +106,7 @@ impl CampView {
                 } else if accept {
                     if self.macro_draft.erase_confirm == 0 {
                         runtime.game.macros_mut()[self.macro_draft.slot] = MacroRecord::default();
-                        self.macro_draft.slots = build_camp_macro_slots(runtime);
+                        self.macro_draft.slots = build_macro_slots(runtime, MacroSlots::Camp);
                     }
                     self.page = CampPage::MacroList;
                 }
@@ -283,7 +284,7 @@ impl CampView {
         }
         runtime.game.macros_mut()[self.macro_draft.slot] = record;
         self.macro_draft.commands.clear();
-        self.macro_draft.slots = build_camp_macro_slots(runtime);
+        self.macro_draft.slots = build_macro_slots(runtime, MacroSlots::Camp);
         self.page = CampPage::MacroList;
     }
 }
@@ -307,8 +308,8 @@ fn collect_ability_options(
             .filter(|&id| id != 0)
             .filter_map(|id| {
                 let tech = data.technique(id)?;
-                // Battle-usable techniques have targeting high nibble 1 or 3.
-                matches!(tech.targeting >> 4, 1 | 3).then(|| (id, tech.name.clone()))
+                // The builder offers the battle-usable records (`targeting & $10`).
+                is_battle_usable(tech.targeting).then(|| (id, tech.name.clone()))
             })
             .collect(),
         3 => character
@@ -318,7 +319,7 @@ fn collect_ability_options(
             .filter(|&id| id != 0)
             .filter_map(|id| {
                 let skill = data.skill(id)?;
-                matches!(skill.targeting >> 4, 1 | 3).then(|| (id, skill.name.clone()))
+                is_battle_usable(skill.targeting).then(|| (id, skill.name.clone()))
             })
             .collect(),
         4 => {
@@ -344,46 +345,4 @@ fn collect_ability_options(
         }
         _ => Vec::new(),
     }
-}
-
-fn build_camp_macro_slots(runtime: &Runtime) -> Vec<MacroSlotView> {
-    let data = runtime.battle_data();
-    let macros = runtime.game().macros();
-    (0..MACRO_COUNT)
-        .map(|index| {
-            let letter = (b'A' + index as u8) as char;
-            let record = &macros[index];
-            if macro_is_empty(record) {
-                return MacroSlotView {
-                    letter,
-                    state: MacroSlotState::Empty,
-                    entries: Vec::new(),
-                };
-            }
-            let entries = record
-                .commands
-                .iter()
-                .take_while(|c| c.command_index != 0)
-                .map(|cmd| {
-                    let character_name = runtime
-                        .game()
-                        .roster()
-                        .get(CharId(cmd.character_id))
-                        .map(psiv_core::battle::Stats::display_name)
-                        .unwrap_or_else(|| format!("C{}", cmd.character_id));
-                    MacroEntryView {
-                        character_id: cmd.character_id,
-                        character_name,
-                        command_label: macro_command_label(*cmd, data),
-                        available: true,
-                    }
-                })
-                .collect();
-            MacroSlotView {
-                letter,
-                state: MacroSlotState::Ready,
-                entries,
-            }
-        })
-        .collect()
 }

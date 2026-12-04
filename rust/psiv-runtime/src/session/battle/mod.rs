@@ -420,7 +420,7 @@ impl BattleMode {
                 }
             }
             menu::TopChoice::Macros => {
-                self.window = Some(Window::Macros(menu::MacroWindow::default()));
+                self.window = Some(Window::Macros(menu::MacroWindow::open(runtime)));
                 None
             }
             menu::TopChoice::VehicleSkills => {

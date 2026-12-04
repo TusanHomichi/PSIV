@@ -306,7 +306,8 @@ struct CameraGlide {
 
 /// Everything encounters need, converted from the pack once.
 struct BattleSet {
-    data: psiv_core::battle::BattleData,
+    /// Shared with the battle menu, which reads it every round.
+    data: std::sync::Arc<psiv_core::battle::BattleData>,
     table: EncounterTable,
     clock: EncounterClock,
     /// Display names by character id, for battle timelines.

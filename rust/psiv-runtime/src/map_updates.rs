@@ -349,29 +349,31 @@ impl Runtime {
                         continue;
                     };
                     let phase = usize::from(self.frames & 7);
-                    let mut next = Vec::new();
-                    for group in groups {
+                    let game = &self.game;
+                    let blits = groups.iter().flat_map(|group| {
                         let chunk_id = if group
                             .temp_flag
-                            .is_some_and(|f| self.game.is_set(Flag::temp(u16::from(f))))
+                            .is_some_and(|f| game.is_set(Flag::temp(u16::from(f))))
                         {
                             group.frames_set[phase]
                         } else {
                             group.frames_clear[phase]
                         };
-                        let Some(tile) = atlas
+                        let tile = atlas
                             .tiles
                             .iter()
-                            .find(|tile| tile.chunk_id == Some(u16::from(chunk_id)))
-                        else {
-                            continue;
-                        };
-                        for &(cx, cy) in &group.chunks {
-                            next.push((u32::from(cx), u32::from(cy), tile.index));
-                        }
-                    }
-                    if next != view.belt_blits {
-                        view.belt_blits = next;
+                            .find(|tile| tile.chunk_id == Some(u16::from(chunk_id)));
+                        tile.into_iter().flat_map(move |tile| {
+                            group
+                                .chunks
+                                .iter()
+                                .map(move |&(cx, cy)| (u32::from(cx), u32::from(cy), tile.index))
+                        })
+                    });
+                    // Most even frames repeat the last phase's blits: compare
+                    // before building a new list.
+                    if !blits.clone().eq(view.belt_blits.iter().copied()) {
+                        view.belt_blits = blits.collect();
                         view.belt_revision = view.belt_revision.wrapping_add(1);
                     }
                 }

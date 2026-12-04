@@ -559,7 +559,8 @@ impl BattleView {
     #[must_use]
     pub fn command_idle(party: Vec<PartyStatus>, enemies: Vec<EnemyStatus>) -> BattleView {
         let mut bytes = [0; 5];
-        let panes = super::panes::refresh(&mut bytes, &party);
+        let mut panes = Vec::new();
+        super::panes::refresh(&mut bytes, &party, &mut panes);
         BattleView {
             menu: Some(MenuView::Top {
                 cursor: 0,

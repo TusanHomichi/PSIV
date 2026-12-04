@@ -217,7 +217,9 @@ impl ShopView {
         view
     }
 
-    /// Re-reads the purse, the party's items and the inn's bill.
+    /// Re-reads the purse, the party's items and the inn's bill: on open and
+    /// after a purchase, sale or night's stay, the only frames that change
+    /// them while the field is suspended under the window.
     fn refresh(&mut self, runtime: &Runtime) {
         let game = runtime.game();
         self.money = game.money();
@@ -253,7 +255,6 @@ impl ShopView {
             if self.cancel(runtime) {
                 return ShopOutcome::Closed;
             }
-            self.refresh(runtime);
             return ShopOutcome::Open;
         }
         if self.accept_blocked {
@@ -261,7 +262,6 @@ impl ShopView {
             if !pad.held(Button::Speak) {
                 self.accept_blocked = false;
             }
-            self.refresh(runtime);
             return ShopOutcome::Open;
         }
         let up = pressed.held(Button::Up);
@@ -313,6 +313,7 @@ impl ShopView {
                 } else if accept {
                     if self.confirm_selection == 0 {
                         self.confirm_buy(runtime);
+                        self.refresh(runtime);
                     } else {
                         self.page = ShopPage::BuyList;
                     }
@@ -335,6 +336,7 @@ impl ShopView {
                 } else if accept {
                     if self.confirm_selection == 0 {
                         self.confirm_sell(runtime);
+                        self.refresh(runtime);
                     } else {
                         self.page = ShopPage::SellList;
                     }
@@ -346,6 +348,7 @@ impl ShopView {
                 } else if accept {
                     if self.confirm_selection == 0 {
                         self.confirm_inn(runtime);
+                        self.refresh(runtime);
                     } else {
                         self.farewell(runtime);
                     }
@@ -365,7 +368,6 @@ impl ShopView {
                 }
             }
         }
-        self.refresh(runtime);
         ShopOutcome::Open
     }
 

@@ -48,51 +48,42 @@ fn fixture(page: MenuPage) -> CommandsMenu {
     );
     CommandsMenu {
         roster,
-        techniques: [(
-            1,
-            Technique {
-                id: 1,
-                name: "Group".into(),
-                effect: 7,
-                cost: 0,
-                targeting: 0x12,
-                power: 1,
-                resistance: 0,
-                element: 0,
-            },
-        )]
-        .into(),
-        skills: [(
-            31,
-            Skill {
-                id: 31,
-                name: "Group".into(),
-                effect: 7,
-                power_stat: 0,
-                requires_weapon: false,
-                targeting: 0x12,
-                power: 1,
-                resistance: 0,
-                element: 0,
-            },
-        )]
-        .into(),
-        items: [(
-            1,
-            BattleItem {
-                id: 1,
-                name: "Group".into(),
-                effect: 7,
-                actor_power: 1,
-                targeting: 2,
-                power: 1,
-                resistance: 0,
-                element: 0,
-                object: 6,
-                consumable: true,
-            },
-        )]
-        .into(),
+        catalog: Arc::new(
+            BattleData::new()
+                .with_techniques([Technique {
+                    id: 1,
+                    name: "Group".into(),
+                    effect: 7,
+                    cost: 0,
+                    targeting: 0x12,
+                    power: 1,
+                    resistance: 0,
+                    element: 0,
+                }])
+                .with_skills([Skill {
+                    id: 31,
+                    name: "Group".into(),
+                    effect: 7,
+                    power_stat: 0,
+                    requires_weapon: false,
+                    targeting: 0x12,
+                    power: 1,
+                    resistance: 0,
+                    element: 0,
+                }])
+                .with_battle_items([BattleItem {
+                    id: 1,
+                    name: "Group".into(),
+                    effect: 7,
+                    actor_power: 1,
+                    targeting: 2,
+                    power: 1,
+                    resistance: 0,
+                    element: 0,
+                    object: 6,
+                    consumable: true,
+                }]),
+        ),
         armed_fighters: vec![],
         inventory,
         actors: vec![actor],

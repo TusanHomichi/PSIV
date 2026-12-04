@@ -62,7 +62,7 @@ impl BattleMode {
 
     /// Runs the pane routine over the party strip and keeps what it decided.
     pub(super) fn refresh_panes(&mut self) {
-        self.panes = super::panes::refresh(&mut self.command_bytes, &self.party);
+        super::panes::refresh(&mut self.command_bytes, &self.party, &mut self.panes);
     }
 
     /// The party strip follows the beats, not the round: the engine resolves a
@@ -206,7 +206,7 @@ impl BattleMode {
         } else if self.command_open {
             Some(match self.window.as_ref() {
                 Some(Window::Commands(commands)) => MenuView::Commands(Box::new(commands.view())),
-                Some(Window::Macros(macros)) => macros.view(runtime),
+                Some(Window::Macros(macros)) => macros.view(),
                 Some(Window::VehicleSkills(skills)) => skills.view(runtime),
                 None => {
                     let full_width = super::menu::top_width(runtime.vehicle_active());

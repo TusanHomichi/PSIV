@@ -1,6 +1,6 @@
 //! Runtime glue for the shared field-object tick.
 
-use psiv_core::{BespokeContext, BespokeFlags, BespokeKind, Cell, Flag};
+use psiv_core::{BespokeContext, BespokeFlags, BespokeKind, Cell, Flag, MAX_PARTY_MEMBERS};
 
 use crate::geometry::{driver_of, object_position};
 use crate::{Runtime, RuntimeEvent};
@@ -12,9 +12,26 @@ impl Runtime {
         let flags = self.bespoke_flags();
         self.bespoke.sync_flags(&mut self.map, flags);
         let camera = self.camera;
+        // Both sets are kept in object order, so one forward pass pairs each
+        // object with its walker or actor (the first, should two share it).
+        let wanderers = self.wander.wanderers();
+        let actors = self.bespoke.actors();
+        let (mut next_wanderer, mut next_actor) = (0, 0);
         self.offscreen.clear();
         self.offscreen
             .extend(self.map.npcs().iter().enumerate().map(|(index, npc)| {
+                while wanderers
+                    .get(next_wanderer)
+                    .is_some_and(|w| w.npc_index() < index)
+                {
+                    next_wanderer += 1;
+                }
+                while actors
+                    .get(next_actor)
+                    .is_some_and(|actor| actor.npc_index() < index)
+                {
+                    next_actor += 1;
+                }
                 if !npc.active {
                     return true;
                 }
@@ -24,16 +41,12 @@ impl Runtime {
                 if !psiv_core::type_tests_visibility(npc.id.0) {
                     return false;
                 }
-                let wanderer = self
-                    .wander
-                    .wanderers()
-                    .iter()
-                    .find(|w| w.npc_index() == index);
-                let bespoke = self
-                    .bespoke
-                    .actors()
-                    .iter()
-                    .find(|actor| actor.npc_index() == index);
+                let wanderer = wanderers
+                    .get(next_wanderer)
+                    .filter(|w| w.npc_index() == index);
+                let bespoke = actors
+                    .get(next_actor)
+                    .filter(|actor| actor.npc_index() == index);
                 let (x, y) = object_position(npc, wanderer, bespoke);
                 !camera.sees_with_camera_bypass(x, y, npc.camera_bypass)
             }));
@@ -72,12 +85,13 @@ impl Runtime {
             }
             return;
         }
-        let party_cells: Vec<Cell> = self.party.members().iter().map(|m| m.cell).collect();
+        let (cells, count) = self.party_cells();
+        let party_cells = &cells[..count];
         let driver = driver_of(self.party.leader());
         let context = BespokeContext {
             frame: self.frames,
             driver_pixels: (driver.x >> 16, driver.y >> 16),
-            party: &party_cells,
+            party: party_cells,
             flags: self.bespoke_flags(),
         };
         self.bespoke
@@ -104,12 +118,13 @@ impl Runtime {
         if self.wander.is_empty() && self.bespoke.is_empty() {
             return;
         }
-        let party_cells: Vec<Cell> = self.party.members().iter().map(|m| m.cell).collect();
+        let (cells, count) = self.party_cells();
+        let party_cells = &cells[..count];
         let driver = driver_of(self.party.leader());
         let context = BespokeContext {
             frame: self.frames,
             driver_pixels: (driver.x >> 16, driver.y >> 16),
-            party: &party_cells,
+            party: party_cells,
             flags: self.bespoke_flags(),
         };
         for index in 0..self.map.npcs().len() {
@@ -121,7 +136,7 @@ impl Runtime {
                     index,
                     &mut self.map,
                     &mut self.rng,
-                    &party_cells,
+                    party_cells,
                     context.driver_pixels,
                 );
             } else {
@@ -170,6 +185,19 @@ impl Runtime {
                 },
             );
         }
+    }
+
+    /// The party's cells, leader first, without a per-frame allocation: a
+    /// party never exceeds [`MAX_PARTY_MEMBERS`].
+    fn party_cells(&self) -> ([Cell; MAX_PARTY_MEMBERS], usize) {
+        let mut cells = [Cell::default(); MAX_PARTY_MEMBERS];
+        let members = (0..self.party.len()).filter_map(|index| self.party.member(index));
+        let mut count = 0;
+        for (slot, member) in cells.iter_mut().zip(members) {
+            *slot = member.cell;
+            count += 1;
+        }
+        (cells, count)
     }
 
     fn bespoke_flags(&self) -> BespokeFlags {

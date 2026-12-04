@@ -2,11 +2,11 @@
 //!
 //! Split out of `menu.rs` with the S3 node so each file stays reviewable.
 
-use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use psiv_core::battle::{
-    BattleItem, Command, FighterId, ItemSource, Roster, RoundOrders, Side, Skill, Stats, Technique,
-    item_targets, skill_targets, technique_targets,
+    BattleData, BattleItem, Command, FighterId, ItemSource, Roster, RoundOrders, Side, Skill,
+    Stats, Technique, is_battle_usable, item_targets, skill_targets, technique_targets,
 };
 
 use crate::Runtime;
@@ -87,10 +87,10 @@ impl CursorMemory {
 #[derive(Debug)]
 pub(crate) struct CommandsMenu {
     roster: Roster,
-    techniques: BTreeMap<u8, Technique>,
-    skills: BTreeMap<u8, Skill>,
+    /// The pack's technique, skill and item records, shared with the runtime
+    /// rather than copied for every round's window.
+    catalog: Arc<BattleData>,
     armed_fighters: Vec<FighterId>,
-    items: BTreeMap<u8, BattleItem>,
     inventory: psiv_core::Inventory,
     actors: Vec<FighterId>,
     actor: usize,
@@ -131,6 +131,13 @@ const fn window_width(page: MenuPage) -> Option<u8> {
         MenuPage::Items => Some(14),
         MenuPage::Targets(_) => None,
     }
+}
+
+/// The actor's TECH, SKILL and ITEM lists, in window order.
+struct Known {
+    techniques: Vec<u8>,
+    skills: Vec<(usize, u8)>,
+    items: Vec<(ItemSource, u8)>,
 }
 
 /// What happens on the frame a closing window is gone.
@@ -179,16 +186,8 @@ impl CommandsMenu {
             .collect();
         let mut menu = CommandsMenu {
             roster,
-            techniques: runtime
-                .battle_techniques()
-                .map(|t| (t.id, t.clone()))
-                .collect(),
-            skills: runtime.battle_skills().map(|s| (s.id, s.clone())).collect(),
+            catalog: runtime.battle_catalog().unwrap_or_default(),
             armed_fighters: runtime.battle_armed_fighters(),
-            items: runtime
-                .battle_items()
-                .map(|item| (item.id, item.clone()))
-                .collect(),
             inventory: runtime.game().inventory().clone(),
             actors,
             actor: 0,
@@ -432,29 +431,73 @@ impl CommandsMenu {
         self.actor_id().and_then(|id| self.roster.get(id))
     }
 
+    fn technique(&self, id: u8) -> &Technique {
+        self.catalog.technique(id).expect("a listed technique")
+    }
+
+    fn skill(&self, id: u8) -> &Skill {
+        self.catalog.skill(id).expect("a listed skill")
+    }
+
+    fn item(&self, id: u8) -> &BattleItem {
+        self.catalog.battle_item(id).expect("a listed item")
+    }
+
+    /// The actor's three lists, read once by a frame's view.
+    fn known_lists(&self) -> Known {
+        Known {
+            techniques: self.known(),
+            skills: self.known_skills(),
+            items: self.known_items(),
+        }
+    }
+
+    fn actor_techniques(&self) -> impl Iterator<Item = &Technique> {
+        self.actor_fighter().into_iter().flat_map(move |f| {
+            CommandsMenu::technique_list(&f.stats, move |id| self.catalog.technique(id))
+        })
+    }
+
+    fn actor_skills(&self) -> impl Iterator<Item = (usize, &Skill)> {
+        self.actor_fighter()
+            .into_iter()
+            .flat_map(move |f| CommandsMenu::skill_list(&f.stats, move |id| self.catalog.skill(id)))
+    }
+
+    fn actor_items(&self) -> impl Iterator<Item = (ItemSource, &BattleItem)> {
+        let equipment: &[u8] = self.actor_fighter().map_or(&[], |f| &f.stats.equipment);
+        CommandsMenu::item_list(equipment, self.inventory.slots(), move |id| {
+            self.catalog.battle_item(id)
+        })
+    }
+
     /// The techniques the actor knows, newest learned first — the order
     /// `Battle_FillTechList` walks the learned slots in.
     fn known(&self) -> Vec<u8> {
-        self.actor_fighter()
-            .map(|f| {
-                CommandsMenu::listed_techniques(&f.stats, |id| self.techniques.get(&id))
-                    .iter()
-                    .map(|t| t.id)
-                    .collect()
-            })
-            .unwrap_or_default()
+        self.actor_techniques().map(|t| t.id).collect()
     }
 
     /// The character skills the actor knows, newest learned first.
     fn known_skills(&self) -> Vec<(usize, u8)> {
-        self.actor_fighter()
-            .map(|f| {
-                CommandsMenu::listed_skills(&f.stats, |id| self.skills.get(&id))
-                    .iter()
-                    .map(|(slot, s)| (*slot, s.id))
-                    .collect()
-            })
-            .unwrap_or_default()
+        self.actor_skills().map(|(slot, s)| (slot, s.id)).collect()
+    }
+
+    fn known_items(&self) -> Vec<(ItemSource, u8)> {
+        self.actor_items()
+            .map(|(source, item)| (source, item.id))
+            .collect()
+    }
+
+    /// How many rows the page lists, without building their labels: the list
+    /// windows' page flips read it every frame.
+    fn row_count(&self) -> usize {
+        match self.page {
+            MenuPage::Actions => 5,
+            MenuPage::Techniques => self.actor_techniques().count(),
+            MenuPage::Skills => self.actor_skills().count(),
+            MenuPage::Items => self.actor_items().count(),
+            MenuPage::Targets(action) => self.targets(action).len(),
+        }
     }
 
     /// The techniques a member's TECH window lists, newest learned first (the
@@ -464,15 +507,21 @@ impl CommandsMenu {
         stats: &Stats,
         record: impl Fn(u8) -> Option<&'a Technique>,
     ) -> Vec<&'a Technique> {
+        CommandsMenu::technique_list(stats, record).collect()
+    }
+
+    fn technique_list<'a>(
+        stats: &Stats,
+        record: impl Fn(u8) -> Option<&'a Technique>,
+    ) -> impl Iterator<Item = &'a Technique> {
         stats
             .techniques
             .iter()
             .rev()
             .copied()
             .filter(|id| *id != 0)
-            .filter_map(&record)
-            .filter(|t| t.targeting & 0x10 != 0)
-            .collect()
+            .filter_map(record)
+            .filter(|t| is_battle_usable(t.targeting))
     }
 
     /// Whether the TECH window enables `tech` for a member with `stats`.
@@ -493,6 +542,13 @@ impl CommandsMenu {
         stats: &Stats,
         record: impl Fn(u8) -> Option<&'a Skill>,
     ) -> Vec<(usize, &'a Skill)> {
+        CommandsMenu::skill_list(stats, record).collect()
+    }
+
+    fn skill_list<'a>(
+        stats: &Stats,
+        record: impl Fn(u8) -> Option<&'a Skill>,
+    ) -> impl Iterator<Item = (usize, &'a Skill)> {
         stats
             .skills
             .iter()
@@ -500,9 +556,8 @@ impl CommandsMenu {
             .enumerate()
             .rev()
             .filter(|(_, id)| *id != 0)
-            .filter_map(|(slot, id)| record(id).map(|s| (slot, s)))
-            .filter(|(_, s)| s.targeting & 0x10 != 0)
-            .collect()
+            .filter_map(move |(slot, id)| record(id).map(|s| (slot, s)))
+            .filter(|(_, s)| is_battle_usable(s.targeting))
     }
 
     /// Whether the SKILL window enables the skill in `slot` for a member with
@@ -519,6 +574,14 @@ impl CommandsMenu {
         inventory: &[u8],
         record: impl Fn(u8) -> Option<&'a BattleItem>,
     ) -> Vec<(ItemSource, &'a BattleItem)> {
+        CommandsMenu::item_list(equipment, inventory, record).collect()
+    }
+
+    fn item_list<'a>(
+        equipment: &[u8],
+        inventory: &[u8],
+        record: impl Fn(u8) -> Option<&'a BattleItem>,
+    ) -> impl Iterator<Item = (ItemSource, &'a BattleItem)> {
         equipment
             .iter()
             .copied()
@@ -532,8 +595,7 @@ impl CommandsMenu {
                     .map(|(slot, id)| (ItemSource::Inventory(slot as u8), id)),
             )
             .filter(|(_, id)| *id != 0)
-            .filter_map(|(source, id)| record(id).map(|item| (source, item)))
-            .collect()
+            .filter_map(move |(source, id)| record(id).map(|item| (source, item)))
     }
 
     /// Whether the ITEM window enables `item` before any reservation: a
@@ -548,11 +610,9 @@ impl CommandsMenu {
             return Vec::new();
         };
         match action {
-            TargetKind::Technique(id) => {
-                technique_targets(&self.roster, actor, &self.techniques[&id])
-            }
-            TargetKind::Skill(id) => skill_targets(&self.roster, actor, &self.skills[&id]),
-            TargetKind::Item { item, .. } => item_targets(&self.roster, actor, &self.items[&item]),
+            TargetKind::Technique(id) => technique_targets(&self.roster, actor, self.technique(id)),
+            TargetKind::Skill(id) => skill_targets(&self.roster, actor, self.skill(id)),
+            TargetKind::Item { item, .. } => item_targets(&self.roster, actor, self.item(item)),
             TargetKind::Attack => self
                 .roster
                 .side(Side::Enemy)
@@ -562,109 +622,11 @@ impl CommandsMenu {
         }
     }
 
-    /// The window title: the actor and what they are choosing.
-    fn title(&self) -> String {
-        self.actor_fighter()
-            .map(|f| match self.page {
-                MenuPage::Targets(TargetKind::Technique(id)) => {
-                    format!("{}: {}", f.name, self.techniques[&id].name)
-                }
-                MenuPage::Targets(TargetKind::Skill(id)) => {
-                    format!("{}: {}", f.name, self.skills[&id].name)
-                }
-                MenuPage::Targets(TargetKind::Item { item, .. }) => {
-                    format!("{}: {}", f.name, self.items[&item].name)
-                }
-                MenuPage::Targets(TargetKind::Attack) => format!("{}: ATTACK", f.name),
-                _ => format!("{}  TP {}", f.name, f.stats.curr_tp),
-            })
-            .unwrap_or_else(|| "NO ORDERS".into())
-    }
-
-    /// The rows the window draws, with their enabled state.
-    fn rows(&self) -> Vec<(String, bool)> {
-        match self.page {
-            MenuPage::Actions => vec![
-                ("ATTACK".into(), true),
-                ("TECH".into(), !self.known().is_empty()),
-                ("SKILL".into(), !self.known_skills().is_empty()),
-                ("ITEM".into(), !self.known_items().is_empty()),
-                ("DEFEND".into(), true),
-            ],
-            MenuPage::Techniques => self
-                .known()
-                .iter()
-                .map(|id| {
-                    let tech = &self.techniques[id];
-                    let enabled = self
-                        .actor_fighter()
-                        .is_some_and(|f| CommandsMenu::technique_enabled(&f.stats, tech));
-                    (
-                        format!(
-                            "{} {:>2}{}",
-                            tech.name,
-                            tech.cost,
-                            if tech.supported() { "" } else { " --" }
-                        ),
-                        enabled,
-                    )
-                })
-                .collect(),
-            MenuPage::Skills => self
-                .known_skills()
-                .iter()
-                .map(|(slot, id)| {
-                    let skill = &self.skills[id];
-                    let actor = self.actor_id().expect("skill owner");
-                    let stats = &self.roster.get(actor).expect("present").stats;
-                    (
-                        format!(
-                            "{} {} OF {}",
-                            skill.name, stats.curr_skill_uses[*slot], stats.max_skill_uses[*slot]
-                        ),
-                        CommandsMenu::skill_enabled(
-                            stats,
-                            *slot,
-                            skill,
-                            self.armed_fighters.contains(&actor),
-                        ),
-                    )
-                })
-                .collect(),
-            MenuPage::Items => self
-                .known_items()
-                .iter()
-                .map(|(source, id)| {
-                    let item = &self.items[id];
-                    (
-                        item.name.clone(),
-                        CommandsMenu::item_enabled(item) && !self.reserved(*source),
-                    )
-                })
-                .collect(),
-            MenuPage::Targets(action) => self
-                .targets(action)
-                .iter()
-                .map(|id| {
-                    let f = self.roster.get(*id).expect("listed");
-                    (
-                        if id.side() == Side::Enemy {
-                            format!("{} {}", f.name, id.get() - 5)
-                        } else {
-                            f.name.clone()
-                        },
-                        true,
-                    )
-                })
-                .collect(),
-        }
-    }
-
     fn move_cursor(&mut self, delta: isize) {
         self.cursor = self
             .cursor
             .saturating_add_signed(delta)
-            .min(self.rows().len().saturating_sub(1));
+            .min(self.row_count().saturating_sub(1));
     }
 
     fn cancel(&mut self) {
@@ -751,7 +713,7 @@ impl CommandsMenu {
             },
             MenuPage::Techniques => {
                 let id = *self.known().get(self.cursor)?;
-                if self.techniques[&id].single_target() {
+                if self.technique(id).single_target() {
                     self.page = MenuPage::Targets(TargetKind::Technique(id));
                     self.cursor = 0;
                     return None;
@@ -766,7 +728,7 @@ impl CommandsMenu {
             }
             MenuPage::Skills => {
                 let (_, id) = *self.known_skills().get(self.cursor)?;
-                if self.skills[&id].single_target() {
+                if self.skill(id).single_target() {
                     self.page = MenuPage::Targets(TargetKind::Skill(id));
                     self.cursor = 0;
                     return None;
@@ -781,7 +743,7 @@ impl CommandsMenu {
             }
             MenuPage::Items => {
                 let (source, item) = *self.known_items().get(self.cursor)?;
-                if self.items[&item].single_target() {
+                if self.item(item).single_target() {
                     self.page = MenuPage::Targets(TargetKind::Item { item, source });
                     self.cursor = 0;
                     return None;
@@ -909,7 +871,7 @@ impl CommandsMenu {
             row = (row + 1) % PAGE_ROWS;
         }
         self.cursor = base + row;
-        let entries = self.rows().len();
+        let entries = self.row_count();
         if pad.is_pressed(previous, Button::Right) && entries > base + PAGE_ROWS {
             self.cursor = base + PAGE_ROWS;
             // `Battle_TechNextWin` and twins (`ps4.asm:2739`, `3078`,
@@ -923,17 +885,6 @@ impl CommandsMenu {
             return true;
         }
         false
-    }
-
-    fn known_items(&self) -> Vec<(ItemSource, u8)> {
-        let equipment = self
-            .actor_fighter()
-            .map(|f| f.stats.equipment)
-            .unwrap_or_default();
-        CommandsMenu::listed_items(&equipment, self.inventory.slots(), |id| self.items.get(&id))
-            .iter()
-            .map(|(source, item)| (*source, item.id))
-            .collect()
     }
 
     /// Whether an earlier actor's order already reserved this inventory copy.
