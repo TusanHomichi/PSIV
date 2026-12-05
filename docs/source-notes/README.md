@@ -124,12 +124,13 @@ agility and dexterity, and enemy paralysis clearing each turn.
   (`gameplay.battle_rng_mode`), `Runtime::set_battle_rng`
   ([`rust/psiv-runtime/src/lib.rs`](../../rust/psiv-runtime/src/lib.rs))
   substitutes a non-cartridge roll source (`select_battle_rolls`):
-  - **`BattleRngMode::Fair` (`FairRng`):** draws each 3-bit octile `0..=7` once
-    per eight rolls from a Fisher-Yates shuffle bag backed by a private `Lcg41`
-    and writes it into bits `5..=7` of the low byte (spreading low-byte threshold
-    rolls across all eight octiles instead of clustering streaks, while drawing
-    the remaining low 5 bits and high byte from `Lcg41` and advancing one step
-    per action beat).
+  - **`BattleRngMode::Fair` (`FairRng`):** draws each eight-roll bag from three
+    independent Fisher-Yates shuffle bags backed by a private `Lcg41` aligned
+    directly to the bit bands masked by battle formulas: bits `0..=2` (`0..=7`
+    for `& 7` damage/ability draws, `& 3`, and `& 1`), bits `3..=5` (`0..=7`
+    octiles inside `& 0x3F` hit/crit/escape/ambush checks), and bits `6..=7`
+    (`0..=3` twice per bag for `& 0x7F` / `& 0xFF` checks), with bits `8..=15`
+    from `Lcg41` and one step per action beat.
   - **`BattleRngMode::Seeded(seed)` (`SeededRng`):** draws from an independent
     fixed-seed `Lcg41` isolated from field frames, `Main_Frame_Count`, and the
     H/V counter so battle rolls stay reproducible from `gameplay.battle_rng_seed`.
