@@ -357,19 +357,19 @@ pub(crate) fn apply_active_mods(
     apply_active_mods_with_settings(install, base_pack, &ModUserSettings::default())
 }
 
-/// The runtime pack a run reads: `PSIV_RUNTIME_PACK` when it is set and not
-/// empty, else any in-session override (Sandbox launcher), else the install's
-/// default pack.
+/// The runtime pack a run reads: an explicit in-session choice (such as
+/// launching Sandbox from `PackSetup`), else `PSIV_RUNTIME_PACK` when set and
+/// non-empty, else the install's default pack.
 pub(crate) fn resolve_pack_directory_with_session(
     override_dir: Option<&OsStr>,
     session_override: Option<&Path>,
     install: &Install,
 ) -> PathBuf {
-    if let Some(directory) = override_dir.filter(|value| !value.is_empty()) {
-        return PathBuf::from(directory);
-    }
     if let Some(directory) = session_override {
         return directory.to_path_buf();
+    }
+    if let Some(directory) = override_dir.filter(|value| !value.is_empty()) {
+        return PathBuf::from(directory);
     }
     install.default_pack()
 }
@@ -771,7 +771,7 @@ mod tests {
     }
 
     #[test]
-    fn explicit_psiv_runtime_pack_beats_session_override() {
+    fn session_override_beats_env_and_env_beats_default() {
         let install = checkout();
         let session = PathBuf::from("/sandbox/pack");
         assert_eq!(
@@ -780,11 +780,19 @@ mod tests {
                 Some(&session),
                 &install
             ),
+            session
+        );
+        assert_eq!(
+            resolve_pack_directory_with_session(Some(OsStr::new("/env/pack")), None, &install),
             PathBuf::from("/env/pack")
         );
         assert_eq!(
             resolve_pack_directory_with_session(None, Some(&session), &install),
             session
+        );
+        assert_eq!(
+            resolve_pack_directory_with_session(None, None, &install),
+            install.default_pack()
         );
     }
 
