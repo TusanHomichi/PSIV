@@ -10,7 +10,8 @@ mod world_map;
 use std::path::Path;
 
 use psiv_data::{
-    DungeonDestination, PlaceEntry, RomHash, TownDestination, TravelData, TravelMessages,
+    DungeonDestination, PlaceEntry, RomHash, TRAVEL_FORMAT_VERSION, TownDestination, TravelData,
+    TravelMessages,
 };
 
 use crate::json::{Json, overlay};
@@ -191,7 +192,7 @@ pub fn extract_travel(rom: &[u8], stamp: &str) -> Result<(TravelData, Json), Pac
         not_enough_tp: decode_message(rom, NOT_ENOUGH_TP)?,
     };
     let data = TravelData {
-        format_version: 2,
+        format_version: TRAVEL_FORMAT_VERSION,
         kind: "field_travel".into(),
         rom_sha256,
         towns,

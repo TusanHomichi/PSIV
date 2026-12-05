@@ -205,29 +205,33 @@ pub(crate) fn resolve_mods(
 /// Builds an in-memory [`psiv_data::PackOverlay`] for active mods (if any) over
 /// `base_pack`. Returns an unmodified base overlay with `validated: None` when
 /// no mods are enabled, when mods are bypassed for this session, or when
-/// `base_pack` has not been built yet. Never writes a staging directory.
+/// `base_pack` is not a pack an unmodified boot can start from
+/// ([`StartupPack::load`]: absent, built by an older release, or damaged).
+/// `Field::ready` then fails that same load and offers the rebuild
+/// (`PackSetup`), so a stale base pack is never blamed on a mod. Never writes
+/// a staging directory.
 pub(crate) fn apply_active_mods(
     install: &Install,
     base_pack: &Path,
 ) -> Result<ModBootResult, (ModSourceMode, psiv_data::mods::ModError)> {
     let override_mods = std::env::var_os(MODS_ENV);
     let session_ignored = session_ignore_mods();
-    if !base_pack.join("manifest.json").is_file() {
-        let source = resolve_mod_source(override_mods.as_deref(), session_ignored, install);
-        return Ok(ModBootResult {
-            source,
-            overlay: psiv_data::PackOverlay::base(base_pack),
-            validated: None,
-        });
+    let unmodified = |source| ModBootResult {
+        source,
+        overlay: psiv_data::PackOverlay::base(base_pack),
+        validated: None,
+    };
+    let resolved = match resolve_mods(override_mods.as_deref(), session_ignored, install) {
+        Ok((source, mods)) if mods.is_empty() => return Ok(unmodified(source)),
+        resolved => resolved,
+    };
+    // Checked before any mod is validated or blamed, even one that failed to
+    // load: the unmodified boot's own load, so the two cannot disagree.
+    if StartupPack::load(&psiv_data::PackOverlay::base(base_pack), None).is_err() {
+        let (Ok((source, _)) | Err((source, _))) = resolved;
+        return Ok(unmodified(source));
     }
-    let (source, mods) = resolve_mods(override_mods.as_deref(), session_ignored, install)?;
-    if mods.is_empty() {
-        return Ok(ModBootResult {
-            source,
-            overlay: psiv_data::PackOverlay::base(base_pack),
-            validated: None,
-        });
-    }
+    let (source, mods) = resolved?;
     match psiv_data::PackOverlay::load_validated(base_pack, &mods) {
         Ok((overlay, validated)) => Ok(ModBootResult {
             source,
@@ -274,6 +278,44 @@ impl PackPaths {
             read: selected.canonicalize().unwrap_or_else(|_| selected.clone()),
             rebuild: selected,
         }
+    }
+}
+
+/// What `Field::ready` starts a run from: the one definition of a pack a run
+/// can use, for the boot itself and for the base-pack check that runs before
+/// any mod is validated ([`apply_active_mods`]). A pack that fails it goes to
+/// `PackSetup`, never to a later failure: the battle command art is part of
+/// it because `configure_battles` cannot present a battle without it.
+pub(crate) struct StartupPack {
+    pub(crate) data: psiv_data::GameData,
+    /// The battle records mod validation already loaded; `None` has
+    /// `configure_battles` load them through the overlay.
+    pub(crate) battle: Option<psiv_data::BattleFiles>,
+    pub(crate) command_art: psiv_data::CommandUiArt,
+}
+
+impl StartupPack {
+    /// Reuses what mod validation loaded (`validated`), else loads `overlay`.
+    pub(crate) fn load(
+        overlay: &psiv_data::PackOverlay,
+        validated: Option<psiv_data::ValidatedPack>,
+    ) -> Result<Self, psiv_data::DataError> {
+        let Some(validated) = validated else {
+            return Ok(Self {
+                data: psiv_data::GameData::load_overlay(overlay)?,
+                battle: None,
+                command_art: psiv_data::CommandUiArt::load_overlay(overlay)?,
+            });
+        };
+        let command_art = match validated.command_ui_art {
+            Some(art) => art,
+            None => psiv_data::CommandUiArt::load_overlay(overlay)?,
+        };
+        Ok(Self {
+            data: validated.game_data,
+            battle: validated.battle_files,
+            command_art,
+        })
     }
 }
 

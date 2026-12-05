@@ -389,7 +389,7 @@ fn expected_table_format_version(sample_rel_file: &str) -> Option<u32> {
         }
         "title/sound_test.json" => Some(SOUND_TEST_VERSION),
         "guild/guild.json" | "fifth/fifth.json" | "ship_menu/ship_menu.json" => Some(1),
-        "travel.json" => Some(2),
+        "travel.json" => Some(crate::TRAVEL_FORMAT_VERSION),
         file if file.starts_with("maps/") && file.ends_with(".json") => Some(PACK_FORMAT_VERSION),
         file if file.starts_with("sprites/") && file.ends_with(".json") => {
             Some(PACK_FORMAT_VERSION)

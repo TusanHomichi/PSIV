@@ -140,6 +140,6 @@ pub use sound_test::{SOUND_TEST_FILE, SoundTestFile, SoundTestRepeatOverride, So
 pub use sprites::{Sequence, SequenceFrame, Sheet, SheetFile, SheetPalette, VehiclePaletteVariant};
 pub use title::{PressStartCycle, TITLE_PALETTE_CYCLE_FILE, TitlePaletteCycle};
 pub use travel::{
-    DungeonDestination, PlaceEntry, TownDestination, TravelData, TravelFile, TravelMessages,
-    WorldMapAsset,
+    DungeonDestination, PlaceEntry, TRAVEL_FORMAT_VERSION, TownDestination, TravelData, TravelFile,
+    TravelMessages, WorldMapAsset,
 };

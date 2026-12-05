@@ -151,3 +151,6 @@ pub fn check_version_compatibility(
     };
     Err(message)
 }
+
+#[cfg(test)]
+mod tests;
