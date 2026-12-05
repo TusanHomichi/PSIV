@@ -1,0 +1,41 @@
+{
+  "characters": [
+    {
+      "id": 0,
+      "poses": [
+        {
+          "png": "battle/art/characters/hero_0.png",
+          "pose": 0
+        },
+        {
+          "png": "battle/art/characters/hero_0.png",
+          "pose": 1
+        }
+      ]
+    }
+  ],
+  "palette": {
+    "variants": [
+      {
+        "vehicle_index": 0,
+        "words": [
+          "0x0EEE",
+          "0x0EEE",
+          "0x0EEE",
+          "0x0EEE",
+          "0x0EEE",
+          "0x0EEE",
+          "0x0EEE",
+          "0x0EEE",
+          "0x0EEE",
+          "0x0EEE",
+          "0x0EEE",
+          "0x0EEE",
+          "0x0EEE",
+          "0x0EEE",
+          "0x0EEE"
+        ]
+      }
+    ]
+  }
+}

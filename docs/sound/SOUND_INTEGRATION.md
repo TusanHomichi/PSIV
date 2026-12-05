@@ -22,6 +22,17 @@ applies the extracted direction, loop, pan, volume, and pitch controls. The
 register log includes the DAC control/data writes, not just synthesized FM/PSG
 events.
 
+### Audio mix and external mod audio routing
+
+`psiv-sound` applies `AudioMix` (`rust/psiv-sound/src/lib.rs`) to master gain,
+FM/PSG balance, mute, and mono fold without changing the driver's tick schedule,
+taking the bit-identical `AudioMix::UNITY` fast path at unity defaults. Above
+the driver, [`audio_router.rs`](../../rust/psiv-godot/src/audio_router.rs) routes
+playback between external `.ogg`/`.wav` tracks placed in active mods under
+`assets/audio/{bgm,sfx}/` (`<symbol>` or `0x<ID>`, highest-priority mod wins)
+and the synthesized chip driver (`ModThenChip` vs. `ChipOnly` in **Options →
+Audio**).
+
 ## Binding provenance
 
 No sound binding was invented and no `psiv_tools` change was needed. The map

@@ -1,0 +1,86 @@
+{
+  "count": 2,
+  "format_version": 3,
+  "items": [
+    {
+      "bonuses": {
+        "agility": 0,
+        "attack": 8,
+        "defense": 0,
+        "dexterity": 0,
+        "magic_defense": 0,
+        "mental": 0,
+        "strength": 0
+      },
+      "display_name": "IRON BLADE",
+      "element": {
+        "id": 1,
+        "name": "physical",
+        "role": "attack_element"
+      },
+      "equippable_by_mask": "0xFFFF",
+      "id": 1,
+      "is_weapon": true,
+      "meseta_cost": 80,
+      "multi_target": false,
+      "post_attack_effect_id": null,
+      "symbol": "IronBlade",
+      "two_handed": false,
+      "type": {
+        "id": 1,
+        "name": "weapon_single"
+      }
+    },
+    {
+      "bonuses": {
+        "agility": 0,
+        "attack": 0,
+        "defense": 0,
+        "dexterity": 0,
+        "magic_defense": 0,
+        "mental": 0,
+        "strength": 0
+      },
+      "display_name": "TONIC",
+      "element": {
+        "id": 0,
+        "name": "none",
+        "role": null
+      },
+      "equippable_by_mask": "0x0000",
+      "id": 125,
+      "is_weapon": false,
+      "meseta_cost": 15,
+      "multi_target": false,
+      "post_attack_effect_id": null,
+      "symbol": "Tonic",
+      "two_handed": false,
+      "type": {
+        "id": 8,
+        "name": "consumable"
+      }
+    }
+  ],
+  "types": [
+    {
+      "element_role": "attack_element",
+      "equippable": true,
+      "is_weapon": true,
+      "multi_target": false,
+      "name": "weapon_single",
+      "slot": "right_hand",
+      "two_handed": false,
+      "type": 1
+    },
+    {
+      "element_role": null,
+      "equippable": false,
+      "is_weapon": false,
+      "multi_target": false,
+      "name": "consumable",
+      "slot": null,
+      "two_handed": false,
+      "type": 8
+    }
+  ]
+}

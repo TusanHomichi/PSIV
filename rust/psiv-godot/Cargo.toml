@@ -11,6 +11,7 @@ crate-type = ["cdylib"]
 [dependencies]
 psiv-core = { path = "../psiv-core" }
 psiv-data = { path = "../psiv-data" }
+psiv-pack = { path = "../psiv-pack" }
 psiv-runtime = { path = "../psiv-runtime" }
 psiv-sound = { path = "../psiv-sound" }
 godot = { version = "0.5", features = ["api-4-7"] }

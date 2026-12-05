@@ -10,6 +10,42 @@
         "null"
       ]
     },
+    "dependencies": {
+      "description": "Optional prerequisite mod IDs that must be enabled and loaded before this mod.",
+      "items": {
+        "maxLength": 64,
+        "minLength": 1,
+        "not": {
+          "enum": [
+            "con",
+            "prn",
+            "aux",
+            "nul",
+            "com1",
+            "com2",
+            "com3",
+            "com4",
+            "com5",
+            "com6",
+            "com7",
+            "com8",
+            "com9",
+            "lpt1",
+            "lpt2",
+            "lpt3",
+            "lpt4",
+            "lpt5",
+            "lpt6",
+            "lpt7",
+            "lpt8",
+            "lpt9"
+          ]
+        },
+        "pattern": "^[a-z0-9_-]+$",
+        "type": "string"
+      },
+      "type": "array"
+    },
     "description": {
       "description": "Optional short summary of what the mod changes.",
       "type": [
@@ -21,6 +57,26 @@
       "default": true,
       "description": "Whether directory discovery loads this mod automatically.",
       "type": "boolean"
+    },
+    "entry_map": {
+      "description": "Optional starting map ID override when starting a new game with this mod active.",
+      "format": "uint16",
+      "maximum": 65535,
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "entry_spawn": {
+      "description": "Optional starting entrance/spawn index paired with `entry_map`.",
+      "format": "uint16",
+      "maximum": 65535,
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
     },
     "format_version": {
       "default": 1,
@@ -82,6 +138,10 @@
       "maximum": 3,
       "minimum": 2,
       "type": "integer"
+    },
+    "replaces_base": {
+      "description": "Whether this mod acts as a total conversion replacing the retail base adventure flow.",
+      "type": "boolean"
     },
     "version": {
       "description": "Mod version string (for display and sharing).",

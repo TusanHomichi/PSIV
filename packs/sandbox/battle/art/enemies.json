@@ -1,0 +1,57 @@
+{
+  "enemies": [
+    {
+      "half_width_cells": 2,
+      "height_cells": 4,
+      "id": 10,
+      "palette_words": [
+        "0x0EEE",
+        "0x06AE",
+        "0x024A",
+        "0x0EEE",
+        "0x0000",
+        "0x0000",
+        "0x0000",
+        "0x0000",
+        "0x0000",
+        "0x0000",
+        "0x0000"
+      ],
+      "png": "battle/art/enemies/slime.png",
+      "width_cells": 4
+    },
+    {
+      "half_width_cells": 2,
+      "height_cells": 4,
+      "id": 11,
+      "palette_words": [
+        "0x0EEE",
+        "0x06AE",
+        "0x024A",
+        "0x0EEE",
+        "0x0000",
+        "0x0000",
+        "0x0000",
+        "0x0000",
+        "0x0000",
+        "0x0000",
+        "0x0000"
+      ],
+      "png": "battle/art/enemies/slime.png",
+      "width_cells": 4
+    }
+  ],
+  "palette_layout": {
+    "first_table_index": 3,
+    "fixed_colors": {
+      "0": "0x0000",
+      "1": "0x0EEE",
+      "2": "0x0444"
+    },
+    "index_15_by_cram_line": {
+      "1": "0x0000",
+      "2": "0x0000"
+    },
+    "ui_color_14": "0x0800"
+  }
+}

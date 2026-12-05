@@ -52,11 +52,12 @@ assumptions.
 
 ## Protect local inputs and evidence
 
-- The ROM, `reference/`, generated packs, saves, and raw captures are local
+- The ROM, `reference/`, generated packs, saves, `settings.json`, and raw captures are local
   assets — honor [.gitignore](.gitignore) and never force-add them.
 - Never run broad cleanup (`git clean -fdx`); ignored dirs hold checkpoint
   evidence. Remove only disposable outputs you created.
-- Never overwrite a verified save: copy it and set `PSIV_SAVE_DIR`
+- Never overwrite a verified save or user settings: copy a save with `PSIV_SAVE_DIR`
+  and isolate settings with `PSIV_SETTINGS`
   ([safe native runs](docs/AGENT_WORKFLOW.md#reproduce-without-damaging-a-save)).
 
 ## Verify the claim you intend to make
@@ -69,11 +70,12 @@ assumptions.
 
 ## Private
 
-The ROM and everything derived from it (packs, extracted tables, graphics, text,
+The ROM and everything derived from it (retail `runtime-pack/`, extracted tables, graphics, text,
 audio, oracle frames, raw visual/audio captures, fixture PNGs), `reference/`,
 saves, and third-party sources like `oracle/gpgx-src/`. Sanitized battle replay
 fixtures under `rust/psiv-core/src/battle/replay_fixtures/` (observed work-RAM
 state, party snapshots, roll traces, hashes; no ROM tables, script text, or art)
+and the pure MIT zero-ROM starter pack under `packs/sandbox/` (`psiv-pack sandbox`)
 are allowed in Git.
 
 <!-- house:prs v1 begin. Copied from FieldmouseWorks/burrow house/prs.md, verbatim. Change it there, not here: burrow's house sync rewrites everything between these markers. -->

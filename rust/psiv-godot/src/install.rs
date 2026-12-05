@@ -12,12 +12,16 @@
 //! The rules are pure functions of their inputs, so they are tested here;
 //! [`Install::current`] is the thin wrapper over Godot that feeds them.
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
+#[cfg(test)]
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use godot::classes::{Os, ProjectSettings};
 use godot::obj::Singleton;
+use psiv_data::ModUserSettings;
 
 /// The environment variable that names a runtime pack directory.
 const PACK_ENV: &str = "PSIV_RUNTIME_PACK";
@@ -34,6 +38,7 @@ const PACK_NAME: &str = "runtime-pack";
 const MODS_NAME: &str = "mods";
 
 /// The pack builder a release ships beside the game's executable.
+#[cfg(test)]
 const BUILDER_NAME: &str = "psiv-pack";
 
 /// How this run was started.
@@ -91,6 +96,53 @@ impl Install {
             Install::Checkout { root } => root.join(MODS_NAME),
         }
     }
+}
+
+/// Process-scoped pack override selected in-session (for example the no-ROM
+/// Sandbox launcher on `PackSetup`). Overridden by an explicit `PSIV_RUNTIME_PACK`.
+static SESSION_PACK_OVERRIDE: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+pub(crate) fn set_session_pack_override(pack: Option<PathBuf>) {
+    *SESSION_PACK_OVERRIDE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = pack;
+}
+
+pub(crate) fn session_pack_override() -> Option<PathBuf> {
+    SESSION_PACK_OVERRIDE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+/// Locates or generates the MIT zero-ROM starter pack (`packs/sandbox`) for
+/// the current install.
+pub(crate) fn prepare_sandbox_pack(install: &Install) -> Result<PathBuf, String> {
+    let candidates: Vec<PathBuf> = match install {
+        Install::Checkout { root } => vec![root.join("packs/sandbox")],
+        Install::Installed {
+            user_data,
+            executable,
+        } => {
+            let mut list = Vec::new();
+            if let Some(dir) = executable.parent() {
+                list.push(dir.join("packs/sandbox"));
+            }
+            list.push(user_data.join("packs/sandbox"));
+            list
+        }
+    };
+    for candidate in &candidates {
+        if candidate.join("manifest.json").is_file() {
+            return Ok(candidate.clone());
+        }
+    }
+    let target = match install {
+        Install::Checkout { root } => root.join("packs/sandbox"),
+        Install::Installed { user_data, .. } => user_data.join("packs/sandbox"),
+    };
+    psiv_pack::sandbox::build_sandbox_pack(&target).map_err(|e| e.to_string())?;
+    Ok(target)
 }
 
 /// Process-scoped bypass set when the player clicks "Launch Unmodified" on the
@@ -170,12 +222,13 @@ pub(crate) fn resolve_mod_source(
     }
 }
 
-/// Resolves active mods from `PSIV_MODS` (when set) or `install.mods_dir()`,
-/// returning `(source_mode, mods)`.
-pub(crate) fn resolve_mods(
+/// Resolves active mods from `PSIV_MODS` (when set) or `install.mods_dir()`
+/// with `user_mods` overrides, returning `(source_mode, mods)`.
+pub(crate) fn resolve_mods_with_settings(
     override_mods: Option<&OsStr>,
     session_ignored: bool,
     install: &Install,
+    user_mods: &ModUserSettings,
 ) -> Result<
     (ModSourceMode, Vec<psiv_data::mods::DiscoveredMod>),
     (ModSourceMode, psiv_data::mods::ModError),
@@ -195,24 +248,40 @@ pub(crate) fn resolve_mods(
             }
             Ok((source, loaded))
         }
-        ModSourceMode::Directory { mods_dir } => match psiv_data::mods::discover_mods(mods_dir) {
-            Ok(discovered) => Ok((source, discovered)),
-            Err(err) => Err((source, err)),
-        },
+        ModSourceMode::Directory { mods_dir } => {
+            match psiv_data::mods::discover_enabled_mods_with_settings(mods_dir, user_mods) {
+                Ok(discovered) => Ok((source, discovered)),
+                Err(err) => Err((source, err)),
+            }
+        }
     }
 }
 
+/// Resolves active mods from `PSIV_MODS` (when set) or `install.mods_dir()`,
+/// returning `(source_mode, mods)`.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn resolve_mods(
+    override_mods: Option<&OsStr>,
+    session_ignored: bool,
+    install: &Install,
+) -> Result<
+    (ModSourceMode, Vec<psiv_data::mods::DiscoveredMod>),
+    (ModSourceMode, psiv_data::mods::ModError),
+> {
+    resolve_mods_with_settings(
+        override_mods,
+        session_ignored,
+        install,
+        &ModUserSettings::default(),
+    )
+}
+
 /// Builds an in-memory [`psiv_data::PackOverlay`] for active mods (if any) over
-/// `base_pack`. Returns an unmodified base overlay with `validated: None` when
-/// no mods are enabled, when mods are bypassed for this session, or when
-/// `base_pack` is not a pack an unmodified boot can start from
-/// ([`StartupPack::load`]: absent, built by an older release, or damaged).
-/// `Field::ready` then fails that same load and offers the rebuild
-/// (`PackSetup`), so a stale base pack is never blamed on a mod. Never writes
-/// a staging directory.
-pub(crate) fn apply_active_mods(
+/// `base_pack` using persisted `user_mods` enable/order overrides.
+pub(crate) fn apply_active_mods_with_settings(
     install: &Install,
     base_pack: &Path,
+    user_mods: &ModUserSettings,
 ) -> Result<ModBootResult, (ModSourceMode, psiv_data::mods::ModError)> {
     let override_mods = std::env::var_os(MODS_ENV);
     let session_ignored = session_ignore_mods();
@@ -221,7 +290,12 @@ pub(crate) fn apply_active_mods(
         overlay: psiv_data::PackOverlay::base(base_pack),
         validated: None,
     };
-    let resolved = match resolve_mods(override_mods.as_deref(), session_ignored, install) {
+    let resolved = match resolve_mods_with_settings(
+        override_mods.as_deref(),
+        session_ignored,
+        install,
+        user_mods,
+    ) {
         Ok((source, mods)) if mods.is_empty() => return Ok(unmodified(source)),
         resolved => resolved,
     };
@@ -242,21 +316,46 @@ pub(crate) fn apply_active_mods(
     }
 }
 
+/// Convenience wrapper with default `ModUserSettings` (used by unit tests).
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn apply_active_mods(
+    install: &Install,
+    base_pack: &Path,
+) -> Result<ModBootResult, (ModSourceMode, psiv_data::mods::ModError)> {
+    apply_active_mods_with_settings(install, base_pack, &ModUserSettings::default())
+}
+
+/// The runtime pack a run reads: `PSIV_RUNTIME_PACK` when it is set and not
+/// empty, else any in-session override (Sandbox launcher), else the install's
+/// default pack.
+pub(crate) fn resolve_pack_directory_with_session(
+    override_dir: Option<&OsStr>,
+    session_override: Option<&Path>,
+    install: &Install,
+) -> PathBuf {
+    if let Some(directory) = override_dir.filter(|value| !value.is_empty()) {
+        return PathBuf::from(directory);
+    }
+    if let Some(directory) = session_override {
+        return directory.to_path_buf();
+    }
+    install.default_pack()
+}
+
 /// The runtime pack a run reads: `PSIV_RUNTIME_PACK` when it is set and not
 /// empty, else the install's own.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn resolve_pack_directory(override_dir: Option<&OsStr>, install: &Install) -> PathBuf {
-    match override_dir.filter(|value| !value.is_empty()) {
-        Some(directory) => PathBuf::from(directory),
-        None => install.default_pack(),
-    }
+    resolve_pack_directory_with_session(override_dir, None, install)
 }
 
 /// The run's pack directory, and whether `PSIV_RUNTIME_PACK` chose it.
 pub(crate) fn pack_directory(install: &Install) -> (PathBuf, bool) {
     let override_dir = std::env::var_os(PACK_ENV).filter(|value| !value.is_empty());
+    let session = session_pack_override();
     (
-        resolve_pack_directory(override_dir.as_deref(), install),
-        override_dir.is_some(),
+        resolve_pack_directory_with_session(override_dir.as_deref(), session.as_deref(), install),
+        override_dir.is_some() || session.is_some(),
     )
 }
 
@@ -338,6 +437,7 @@ pub(crate) fn pack_load_problem(pack: &Path, error: &psiv_data::DataError) -> Op
 mod pack_load_tests;
 
 /// The command that builds the pack at `pack` from the ROM at `rom`.
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct BuilderCommand {
     pub(crate) program: PathBuf,
@@ -345,23 +445,12 @@ pub(crate) struct BuilderCommand {
 }
 
 /// The operating system a release was built for, which names its programs.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Platform {
     Linux,
     MacOs,
     Windows,
-}
-
-impl Platform {
-    pub(crate) fn current() -> Self {
-        if cfg!(target_os = "windows") {
-            Platform::Windows
-        } else if cfg!(target_os = "macos") {
-            Platform::MacOs
-        } else {
-            Platform::Linux
-        }
-    }
 }
 
 /// How an installed game at `executable` runs its pack builder on `platform`.
@@ -370,6 +459,7 @@ impl Platform {
 /// app, `Contents/MacOS`), so a player needs nothing else installed. It takes
 /// the ROM and the pack directory. A checkout has no such command: its pack
 /// is built from the checkout ([`checkout_instructions`]).
+#[cfg(test)]
 pub(crate) fn builder_command(
     executable: &Path,
     platform: Platform,
@@ -626,5 +716,43 @@ mod tests {
         );
         assert_eq!(dir_mods.len(), 1);
         assert_eq!(dir_mods[0].manifest.id, "explicit-a");
+
+        // User settings can enable disabled mods and enforce explicit load order.
+        let mod_b = install.mods_dir().join("explicit-b");
+        let mut mb = psiv_data::mods::ModManifest::new("explicit-b", "Explicit B", "1.0.0");
+        mb.enabled = false;
+        mb.order = 5;
+        psiv_data::mods::init_mod_dir(&mod_b, &mb).unwrap();
+        let user_mods = ModUserSettings {
+            enabled: vec!["explicit-b".to_owned()],
+            disabled: Vec::new(),
+            load_order: vec!["explicit-b".to_owned(), "explicit-a".to_owned()],
+        };
+        let (_, ordered) = resolve_mods_with_settings(None, false, &install, &user_mods).unwrap();
+        assert_eq!(
+            ordered
+                .iter()
+                .map(|m| m.manifest.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["explicit-b", "explicit-a"]
+        );
+    }
+
+    #[test]
+    fn explicit_psiv_runtime_pack_beats_session_override() {
+        let install = checkout();
+        let session = PathBuf::from("/sandbox/pack");
+        assert_eq!(
+            resolve_pack_directory_with_session(
+                Some(OsStr::new("/env/pack")),
+                Some(&session),
+                &install
+            ),
+            PathBuf::from("/env/pack")
+        );
+        assert_eq!(
+            resolve_pack_directory_with_session(None, Some(&session), &install),
+            session
+        );
     }
 }

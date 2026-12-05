@@ -1,0 +1,216 @@
+{
+  "count": 2,
+  "enemies": [
+    {
+      "ai": {
+        "condition_ids": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "conditional_ability_ids": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "regular_ability_ids": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "attack": {
+        "element": {
+          "id": 1,
+          "name": "physical"
+        },
+        "status_effect": {
+          "id": 0,
+          "name": "none"
+        }
+      },
+      "display_name": "AZURE JELLY",
+      "hp": 24,
+      "id": 10,
+      "properties": {
+        "anti_evil": {
+          "value": 2
+        },
+        "biological": {
+          "value": 2
+        },
+        "brose": {
+          "value": 2
+        },
+        "destroy": {
+          "value": 2
+        },
+        "efess": {
+          "value": 2
+        },
+        "electric": {
+          "value": 2
+        },
+        "energy": {
+          "value": 2
+        },
+        "fire": {
+          "value": 2
+        },
+        "gravity": {
+          "value": 2
+        },
+        "holyword": {
+          "value": 2
+        },
+        "mechanical": {
+          "value": 2
+        },
+        "physical": {
+          "value": 2
+        },
+        "psychic": {
+          "value": 2
+        },
+        "water": {
+          "value": 2
+        }
+      },
+      "rewards": {
+        "experience": 15,
+        "meseta": 20
+      },
+      "stats": {
+        "agility": 8,
+        "attack": 10,
+        "defense": 4,
+        "dexterity": 8,
+        "magic_defense": 2,
+        "mental": 6,
+        "strength": 12
+      },
+      "symbol": "AzureJelly"
+    },
+    {
+      "ai": {
+        "condition_ids": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "conditional_ability_ids": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "regular_ability_ids": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "attack": {
+        "element": {
+          "id": 1,
+          "name": "physical"
+        },
+        "status_effect": {
+          "id": 0,
+          "name": "none"
+        }
+      },
+      "display_name": "CLOCK MITE",
+      "hp": 32,
+      "id": 11,
+      "properties": {
+        "anti_evil": {
+          "value": 2
+        },
+        "biological": {
+          "value": 2
+        },
+        "brose": {
+          "value": 2
+        },
+        "destroy": {
+          "value": 2
+        },
+        "efess": {
+          "value": 2
+        },
+        "electric": {
+          "value": 2
+        },
+        "energy": {
+          "value": 2
+        },
+        "fire": {
+          "value": 2
+        },
+        "gravity": {
+          "value": 2
+        },
+        "holyword": {
+          "value": 2
+        },
+        "mechanical": {
+          "value": 2
+        },
+        "physical": {
+          "value": 2
+        },
+        "psychic": {
+          "value": 2
+        },
+        "water": {
+          "value": 2
+        }
+      },
+      "rewards": {
+        "experience": 15,
+        "meseta": 20
+      },
+      "stats": {
+        "agility": 8,
+        "attack": 13,
+        "defense": 4,
+        "dexterity": 8,
+        "magic_defense": 2,
+        "mental": 6,
+        "strength": 12
+      },
+      "symbol": "ClockMite"
+    }
+  ],
+  "format_version": 3,
+  "properties": [
+    "physical",
+    "energy",
+    "fire",
+    "gravity",
+    "water",
+    "anti_evil",
+    "electric",
+    "holyword",
+    "brose",
+    "biological",
+    "psychic",
+    "mechanical",
+    "efess",
+    "destroy"
+  ]
+}

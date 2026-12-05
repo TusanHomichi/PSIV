@@ -1,0 +1,49 @@
+{
+  "format_version": 1,
+  "kind": "fifth",
+  "records": [
+    2,
+    4,
+    6,
+    8,
+    9
+  ],
+  "rom_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "rows": [
+    {
+      "character": 0,
+      "first_line": 1,
+      "picked_flag": 3,
+      "x": 16,
+      "y": 32
+    },
+    {
+      "character": 0,
+      "first_line": 1,
+      "picked_flag": 3,
+      "x": 16,
+      "y": 32
+    },
+    {
+      "character": 0,
+      "first_line": 1,
+      "picked_flag": 3,
+      "x": 16,
+      "y": 32
+    },
+    {
+      "character": 0,
+      "first_line": 1,
+      "picked_flag": 3,
+      "x": 16,
+      "y": 32
+    },
+    {
+      "character": 0,
+      "first_line": 1,
+      "picked_flag": 3,
+      "x": 16,
+      "y": 32
+    }
+  ]
+}

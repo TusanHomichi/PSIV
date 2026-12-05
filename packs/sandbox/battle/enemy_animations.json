@@ -1,0 +1,96 @@
+{
+  "animations": [
+    {
+      "dispatch": {
+        "kind": "Sound_Index",
+        "object_id": null,
+        "rom_offset": "0x000000"
+      },
+      "display_name": "AZURE JELLY",
+      "enemy_id": 10,
+      "flash_timing_proven": false,
+      "frame_sequence": null,
+      "movement_proven": false,
+      "object_ids": [],
+      "root_object_ids": [],
+      "routine_offset": "0x000000",
+      "sfx_id": 161,
+      "sfx_name": "Strike",
+      "sfx_writes": [
+        {
+          "dispatch": "Sound_Index",
+          "object_id": null,
+          "rom_offset": "0x000000",
+          "sound_id": 161,
+          "sound_name": "Strike"
+        }
+      ],
+      "sprite_sheet_proven": false,
+      "symbol": "AzureJelly"
+    },
+    {
+      "dispatch": {
+        "kind": "Sound_Index",
+        "object_id": null,
+        "rom_offset": "0x000000"
+      },
+      "display_name": "CLOCK MITE",
+      "enemy_id": 11,
+      "flash_timing_proven": false,
+      "frame_sequence": null,
+      "movement_proven": false,
+      "object_ids": [],
+      "root_object_ids": [],
+      "routine_offset": "0x000000",
+      "sfx_id": 161,
+      "sfx_name": "Strike",
+      "sfx_writes": [
+        {
+          "dispatch": "Sound_Index",
+          "object_id": null,
+          "rom_offset": "0x000000",
+          "sound_id": 161,
+          "sound_name": "Strike"
+        }
+      ],
+      "sprite_sheet_proven": false,
+      "symbol": "ClockMite"
+    }
+  ],
+  "census": {
+    "distinct_attack_routines": 1,
+    "enemy_count": 2,
+    "exact_sfx": 2,
+    "flash_timing": 0,
+    "frame_sequence_deferred": 2,
+    "frame_sequence_records": 0,
+    "generic_sfx": 0,
+    "movement_deferred": 2,
+    "sprite_sheet_deferred": 2,
+    "timed_frame_sequences": 0
+  },
+  "count": 2,
+  "format_version": 3,
+  "source": {
+    "grand_cross": 0,
+    "label": "SandboxEnemyAnims",
+    "record_bytes": 4,
+    "record_count": 2,
+    "reference_clone": "sandbox",
+    "reference_grand_cross": 1,
+    "reference_role": "sandbox",
+    "rom_offset": "0x000000",
+    "rom_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rom_size": 0,
+    "table_end": "0x000008",
+    "tables": [
+      {
+        "entry_bytes": 4,
+        "entry_count": 2,
+        "grand_cross": 0,
+        "name": "SandboxEnemyAnims",
+        "rom_offset": "0x000000"
+      }
+    ]
+  }
+}

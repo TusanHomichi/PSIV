@@ -1,0 +1,222 @@
+{
+  "format_version": 3,
+  "geometry": {
+    "border_cells": 1,
+    "cell_pixels": 8,
+    "open_animation": {
+      "axis": "horizontal",
+      "frames_per_step": 1,
+      "from": "center",
+      "step_cells": 2
+    },
+    "shadow": false
+  },
+  "menu_windows": [],
+  "palette": {
+    "colors": [
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        232,
+        240,
+        255
+      ],
+      [
+        72,
+        122,
+        224
+      ],
+      [
+        36,
+        54,
+        80
+      ],
+      [
+        48,
+        72,
+        96
+      ],
+      [
+        60,
+        90,
+        112
+      ],
+      [
+        72,
+        108,
+        128
+      ],
+      [
+        84,
+        126,
+        144
+      ],
+      [
+        96,
+        144,
+        160
+      ],
+      [
+        108,
+        162,
+        176
+      ],
+      [
+        120,
+        180,
+        192
+      ],
+      [
+        132,
+        198,
+        208
+      ],
+      [
+        144,
+        216,
+        224
+      ],
+      [
+        156,
+        234,
+        240
+      ],
+      [
+        20,
+        48,
+        128
+      ],
+      [
+        244,
+        248,
+        255
+      ]
+    ],
+    "fill_index": 14
+  },
+  "png": "dialogue/window.png",
+  "portrait_window": {
+    "rect": {
+      "height": 64,
+      "width": 64,
+      "x": 32,
+      "y": 96
+    },
+    "window": 1
+  },
+  "roles": {
+    "corner_bottom_left": {
+      "flip_h": false,
+      "flip_v": false,
+      "height": 8,
+      "priority": true,
+      "tile": 7,
+      "width": 8,
+      "x": 56,
+      "y": 0
+    },
+    "corner_bottom_right": {
+      "flip_h": false,
+      "flip_v": false,
+      "height": 8,
+      "priority": true,
+      "tile": 8,
+      "width": 8,
+      "x": 64,
+      "y": 0
+    },
+    "corner_top_left": {
+      "flip_h": false,
+      "flip_v": false,
+      "height": 8,
+      "priority": true,
+      "tile": 5,
+      "width": 8,
+      "x": 40,
+      "y": 0
+    },
+    "corner_top_right": {
+      "flip_h": false,
+      "flip_v": false,
+      "height": 8,
+      "priority": true,
+      "tile": 6,
+      "width": 8,
+      "x": 48,
+      "y": 0
+    },
+    "edge_bottom": {
+      "flip_h": false,
+      "flip_v": false,
+      "height": 8,
+      "priority": true,
+      "tile": 4,
+      "width": 8,
+      "x": 32,
+      "y": 0
+    },
+    "edge_left": {
+      "flip_h": false,
+      "flip_v": false,
+      "height": 8,
+      "priority": true,
+      "tile": 1,
+      "width": 8,
+      "x": 8,
+      "y": 0
+    },
+    "edge_right": {
+      "flip_h": false,
+      "flip_v": false,
+      "height": 8,
+      "priority": true,
+      "tile": 2,
+      "width": 8,
+      "x": 16,
+      "y": 0
+    },
+    "edge_top": {
+      "flip_h": false,
+      "flip_v": false,
+      "height": 8,
+      "priority": true,
+      "tile": 3,
+      "width": 8,
+      "x": 24,
+      "y": 0
+    },
+    "fill": {
+      "flip_h": false,
+      "flip_v": false,
+      "height": 8,
+      "priority": true,
+      "tile": 0,
+      "width": 8,
+      "x": 0,
+      "y": 0
+    }
+  },
+  "text_window": {
+    "chars_per_line": 32,
+    "glyph_height": 16,
+    "glyph_width": 8,
+    "interior": {
+      "height_cells": 4,
+      "width_cells": 32,
+      "x_cell": 4,
+      "y_cell": 21
+    },
+    "lines_per_window": 2,
+    "rect": {
+      "height": 48,
+      "width": 272,
+      "x": 24,
+      "y": 160
+    },
+    "window": 0
+  },
+  "windows": []
+}

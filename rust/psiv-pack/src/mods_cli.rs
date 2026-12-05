@@ -185,7 +185,16 @@ fn run_check(args: &[String]) -> Result<(), PackError> {
         let loaded = load_mod(Path::new(mod_arg)).map_err(|e| PackError(e.to_string()))?;
         mods.push(loaded);
     }
-    let overlay = PackOverlay::load(base, &mods).map_err(|e| PackError(e.to_string()))?;
+    let (overlay, validated) =
+        PackOverlay::load_validated(base, &mods).map_err(|e| PackError(e.to_string()))?;
+    for (event_id, program) in overlay.mod_scenes() {
+        validate_mod_scene(program, &validated.game_data).map_err(|detail| {
+            PackError(format!(
+                "scene 0x{event_id:04X} ({}): {detail}",
+                program.name
+            ))
+        })?;
+    }
     for m in &mods {
         let notices = audit_mod_shareability(base, m).map_err(|e| PackError(e.to_string()))?;
         for notice in notices {
@@ -198,11 +207,104 @@ fn run_check(args: &[String]) -> Result<(), PackError> {
         }
     }
     println!(
-        "ok: {} mod(s), {} patched file(s), {} replaced asset(s)",
+        "ok: {} mod(s), {} patched file(s), {} replaced asset(s), {} mod scene(s)",
         overlay.active_mods().len(),
         overlay.patched_files().len(),
-        overlay.replaced_assets().len()
+        overlay.replaced_assets().len(),
+        overlay.mod_scenes().len(),
     );
+    Ok(())
+}
+
+fn validate_mod_scene(
+    program: &psiv_data::DataSceneProgram,
+    data: &psiv_data::GameData,
+) -> Result<(), String> {
+    if program.ops.is_empty() {
+        return Err("scene must contain at least one op".to_owned());
+    }
+    if let Some(map_id) = program.target_map
+        && data.map(psiv_data::MapId(map_id)).is_none()
+    {
+        return Err(format!("target_map 0x{map_id:04X} does not exist in pack"));
+    }
+    let len = program.ops.len();
+    for (idx, op) in program.ops.iter().enumerate() {
+        let check_target = |label: &str, target: usize| -> Result<(), String> {
+            if target >= len {
+                Err(format!(
+                    "op {idx}: {label} target {target} out of range (ops len {len})"
+                ))
+            } else {
+                Ok(())
+            }
+        };
+        match op {
+            psiv_data::DataSceneOp::Jump { to } => check_target("jump", *to)?,
+            psiv_data::DataSceneOp::BranchFlag {
+                if_set, if_clear, ..
+            } => {
+                check_target("if_set", *if_set)?;
+                check_target("if_clear", *if_clear)?;
+            }
+            psiv_data::DataSceneOp::BranchChoice { if_yes, if_no } => {
+                check_target("if_yes", *if_yes)?;
+                check_target("if_no", *if_no)?;
+            }
+            psiv_data::DataSceneOp::BranchDialogueEnd { if_ended } => {
+                check_target("if_ended", *if_ended)?;
+            }
+            psiv_data::DataSceneOp::BranchIfAligned {
+                if_aligned, if_not, ..
+            } => {
+                check_target("if_aligned", *if_aligned)?;
+                check_target("if_not", *if_not)?;
+            }
+            psiv_data::DataSceneOp::BranchIfActorGreater {
+                if_greater, if_not, ..
+            } => {
+                check_target("if_greater", *if_greater)?;
+                check_target("if_not", *if_not)?;
+            }
+            psiv_data::DataSceneOp::BranchIfActorCoord {
+                if_true, if_false, ..
+            } => {
+                check_target("if_true", *if_true)?;
+                check_target("if_false", *if_false)?;
+            }
+            psiv_data::DataSceneOp::BranchIfPartyMember {
+                if_present,
+                if_absent,
+                ..
+            } => {
+                check_target("if_present", *if_present)?;
+                check_target("if_absent", *if_absent)?;
+            }
+            psiv_data::DataSceneOp::BranchIfMoneyBelow {
+                if_below, if_not, ..
+            } => {
+                check_target("if_below", *if_below)?;
+                check_target("if_not", *if_not)?;
+            }
+            psiv_data::DataSceneOp::BranchIfInventoryFull { if_full, if_not } => {
+                check_target("if_full", *if_full)?;
+                check_target("if_not", *if_not)?;
+            }
+            psiv_data::DataSceneOp::BranchIfVehicle {
+                if_mounted,
+                if_on_foot,
+            } => {
+                check_target("if_mounted", *if_mounted)?;
+                check_target("if_on_foot", *if_on_foot)?;
+            }
+            psiv_data::DataSceneOp::LoadMap { map, .. }
+                if data.map(psiv_data::MapId(*map)).is_none() =>
+            {
+                return Err(format!("op {idx}: load_map 0x{map:04X} not found in pack"));
+            }
+            _ => {}
+        }
+    }
     Ok(())
 }
 

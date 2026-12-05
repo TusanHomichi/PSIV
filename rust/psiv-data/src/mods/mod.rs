@@ -57,7 +57,10 @@ pub use diff::{
     DiffOptions, DiffSummary, ShareabilityNotice, audit_mod_shareability, diff_packs,
     diff_packs_with_options,
 };
-pub use inventory::{ModInventoryEntry, find_mod_dir_by_id, inspect_mods_dir, set_mod_enabled};
+pub use inventory::{
+    ModInventoryEntry, discover_enabled_mods_with_settings, find_mod_dir_by_id, inspect_mods_dir,
+    set_mod_enabled,
+};
 pub use overlay::{PackOverlay, ValidatedPack};
 pub use patch::{apply_json_patch, diff_json, diff_json_with_options};
 pub use profile::{
@@ -86,6 +89,9 @@ pub const MOD_PATCHES_DIR: &str = "patches";
 /// Subdirectory holding mod-authored replacement assets.
 pub const MOD_ASSETS_DIR: &str = "assets";
 
+/// Subdirectory holding mod-authored scene programs (`*.script` and `*.json`).
+pub const MOD_SCENES_DIR: &str = "scenes";
+
 const fn default_pack_format_version() -> u32 {
     PACK_FORMAT_VERSION
 }
@@ -96,6 +102,10 @@ const fn default_order() -> i32 {
 
 const fn default_enabled() -> bool {
     true
+}
+
+const fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// Metadata stored in `<mod-dir>/mod.json`.
@@ -125,6 +135,18 @@ pub struct ModManifest {
     /// Whether directory discovery loads this mod automatically.
     #[serde(default = "default_enabled")]
     pub enabled: bool,
+    /// Optional prerequisite mod IDs that must be enabled and loaded before this mod.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dependencies: Vec<String>,
+    /// Whether this mod acts as a total conversion replacing the retail base adventure flow.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub replaces_base: bool,
+    /// Optional starting map ID override when starting a new game with this mod active.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry_map: Option<u16>,
+    /// Optional starting entrance/spawn index paired with `entry_map`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry_spawn: Option<u16>,
 }
 
 impl ModManifest {
@@ -142,6 +164,10 @@ impl ModManifest {
             pack_format_version: PACK_FORMAT_VERSION,
             order: default_order(),
             enabled: true,
+            dependencies: Vec::new(),
+            replaces_base: false,
+            entry_map: None,
+            entry_spawn: None,
         }
     }
 
@@ -204,6 +230,31 @@ impl ModManifest {
             pack_policy,
         ) {
             return Err(ModError::new(self.id.clone(), MOD_MANIFEST_FILE, detail));
+        }
+        for dep in &self.dependencies {
+            if !is_valid_mod_id(dep) {
+                return Err(ModError::new(
+                    self.id.clone(),
+                    MOD_MANIFEST_FILE,
+                    format!(
+                        "invalid dependency mod id {dep:?}: use 1..=64 ASCII lowercase letters, digits, '-' or '_'"
+                    ),
+                ));
+            }
+            if dep == &self.id {
+                return Err(ModError::new(
+                    self.id.clone(),
+                    MOD_MANIFEST_FILE,
+                    format!("mod `{}` cannot depend on itself", self.id),
+                ));
+            }
+        }
+        if self.entry_spawn.is_some() && self.entry_map.is_none() {
+            return Err(ModError::new(
+                self.id.clone(),
+                MOD_MANIFEST_FILE,
+                "`entry_spawn` requires `entry_map` to be set",
+            ));
         }
         Ok(())
     }

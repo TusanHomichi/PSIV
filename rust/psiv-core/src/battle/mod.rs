@@ -140,7 +140,10 @@ pub use rewards::{
     roll_item_drop, split_rewards,
 };
 pub(crate) use rng::REROLL_BOUND;
-pub use rng::{HV_SURROGATE, Lcg41, RESEED, Rng2, Rolls, RoundRng, SliceRolls};
+pub use rng::{
+    BattleRngMode, FairRng, HV_SURROGATE, Lcg41, RESEED, Rng2, Rolls, RoundRng, SeededRng,
+    SliceRolls,
+};
 pub use skill::{Skill, SkillRejection, skill_targets};
 pub use stats::{
     DEFENDING_PHYSICAL_PROP, GRANTED_RESISTANCE, PROFESSION_ANDROID, StatPair, StatTriple, Stats,

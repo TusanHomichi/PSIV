@@ -1,0 +1,67 @@
+{
+  "format_version": 3,
+  "frames": [
+    {
+      "index": 0,
+      "origin": [
+        -24,
+        -32
+      ],
+      "png": "battle/art/fusion/0.png",
+      "size": [
+        48,
+        32
+      ]
+    },
+    {
+      "index": 1,
+      "origin": [
+        -24,
+        -32
+      ],
+      "png": "battle/art/fusion/1.png",
+      "size": [
+        48,
+        32
+      ]
+    },
+    {
+      "index": 2,
+      "origin": [
+        -24,
+        -32
+      ],
+      "png": "battle/art/fusion/2.png",
+      "size": [
+        48,
+        32
+      ]
+    },
+    {
+      "index": 3,
+      "origin": [
+        -24,
+        -32
+      ],
+      "png": "battle/art/fusion/3.png",
+      "size": [
+        48,
+        32
+      ]
+    },
+    {
+      "index": 4,
+      "origin": [
+        -24,
+        -32
+      ],
+      "png": "battle/art/fusion/4.png",
+      "size": [
+        48,
+        32
+      ]
+    }
+  ],
+  "kind": "battle_fusion_art",
+  "palette_enemy_id": 10
+}

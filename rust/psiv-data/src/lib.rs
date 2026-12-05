@@ -56,6 +56,8 @@ mod map;
 pub mod mods;
 mod new_game;
 mod presentation;
+pub mod scene_script;
+pub mod settings;
 mod ship_menu;
 mod shops;
 pub mod sound;
@@ -115,7 +117,7 @@ pub use map::{
     ConveyorGroup, MapUpdate, PaletteCycle, PalettePhase, PaletteWrite, ScrollMode, UpdateBank,
     UpdateGate, UpdateProgram,
 };
-pub use mods::{PackOverlay, ValidatedPack};
+pub use mods::{MOD_SCENES_DIR, PackOverlay, ValidatedPack, discover_enabled_mods_with_settings};
 pub use new_game::{
     Event as HandoffEvent, File as GameStartFile, FlagList, Flags as NewGameFlags,
     Handoff as TitleHandoff, Init as NewGameInit, NewGame, Settings as NewGameSettings,
@@ -126,6 +128,14 @@ pub use presentation::credits::{
     CreditsPalette, CreditsText, EndingCreditsAssets,
 };
 pub use presentation::{PRESENTATION_FILE, PanelPalette, ScenePalettes};
+pub use scene_script::{SceneScriptError, parse_scene_script};
+pub use settings::{
+    ActionBinding, AspectMode, AudioSettings, AudioSourceMode, BattleRngMode, ControllerGlyphs,
+    DEFAULT_BATTLE_RNG_SEED, FramePacing, GameplaySettings, GraphicsSettings, InputSettings,
+    JoyAxisBinding, KNOWN_INPUT_ACTIONS, ModUserSettings, PlayerSettings, SETTINGS_FILE,
+    SETTINGS_FORMAT_VERSION, SETTINGS_SCHEMA_FILE, ScalingMode, SettingsError, ShaderPreset,
+    WindowMode, default_action_bindings,
+};
 pub use ship_menu::{
     BackgroundRecord, COVER_AIR_CASTLE, COVER_KURAN, COVER_RYKROS, Colors, FlightCaption,
     PaletteEntry, SCREEN_HEIGHT, SCREEN_WIDTH, ShipMenu, ShipMenuFile, ShipMenuJson, ShipPalette,

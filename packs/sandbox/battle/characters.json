@@ -1,0 +1,170 @@
+{
+  "characters": [
+    {
+      "age": 18,
+      "character_id": 0,
+      "display_name": "ROBIN",
+      "equipment": {
+        "body": null,
+        "head": null,
+        "left_hand": null,
+        "right_hand": {
+          "display_name": "IRON BLADE",
+          "item_id": 1,
+          "symbol": "IronBlade",
+          "type": 1
+        }
+      },
+      "experience": 0,
+      "hp": 45,
+      "initialized": {
+        "atk_pow": 22,
+        "dfs_pow": 12,
+        "element_props": {
+          "anti_evil": {
+            "value": 2
+          },
+          "biological": {
+            "value": 2
+          },
+          "brose": {
+            "value": 2
+          },
+          "destroy": {
+            "value": 2
+          },
+          "efess": {
+            "value": 2
+          },
+          "electric": {
+            "value": 2
+          },
+          "energy": {
+            "value": 2
+          },
+          "fire": {
+            "value": 2
+          },
+          "gravity": {
+            "value": 2
+          },
+          "holyword": {
+            "value": 2
+          },
+          "mechanical": {
+            "value": 2
+          },
+          "physical": {
+            "value": 2
+          },
+          "psychic": {
+            "value": 2
+          },
+          "water": {
+            "value": 2
+          }
+        },
+        "magic_dfs": 8,
+        "stats": {
+          "agility": {
+            "base": 12,
+            "mod": 12
+          },
+          "dexterity": {
+            "base": 11,
+            "mod": 11
+          },
+          "mental": {
+            "base": 8,
+            "mod": 8
+          },
+          "strength": {
+            "base": 14,
+            "mod": 14
+          }
+        },
+        "weapon_elements": {
+          "left_hand": {
+            "id": 0,
+            "name": "none"
+          },
+          "right_hand": {
+            "id": 1,
+            "name": "physical"
+          }
+        }
+      },
+      "level": 1,
+      "max_hp": 45,
+      "max_tp": 12,
+      "profession": {
+        "id": 0,
+        "name": "Hunter"
+      },
+      "properties": {
+        "anti_evil": {
+          "value": 2
+        },
+        "biological": {
+          "value": 2
+        },
+        "brose": {
+          "value": 2
+        },
+        "destroy": {
+          "value": 2
+        },
+        "efess": {
+          "value": 2
+        },
+        "electric": {
+          "value": 2
+        },
+        "energy": {
+          "value": 2
+        },
+        "fire": {
+          "value": 2
+        },
+        "gravity": {
+          "value": 2
+        },
+        "holyword": {
+          "value": 2
+        },
+        "mechanical": {
+          "value": 2
+        },
+        "physical": {
+          "value": 2
+        },
+        "psychic": {
+          "value": 2
+        },
+        "water": {
+          "value": 2
+        }
+      },
+      "skills": {
+        "slots": [],
+        "uses": []
+      },
+      "stats": {
+        "agility": 12,
+        "dexterity": 11,
+        "mental": 8,
+        "strength": 14
+      },
+      "status_portrait": {
+        "png": "battle/art/characters/hero_status.png"
+      },
+      "symbol": "Robin",
+      "techniques": {
+        "slots": []
+      },
+      "tp": 12
+    }
+  ],
+  "count": 1,
+  "format_version": 3
+}

@@ -2,7 +2,7 @@
 //! and the start, round and absorb seams the shell drives.
 
 use psiv_core::CharId;
-use psiv_core::battle::{Battle, BattleEvent, Priority, Rng2, RoundOrders, RoundRng};
+use psiv_core::battle::{Battle, BattleEvent, Priority, RoundOrders};
 
 use crate::boss_battles;
 use crate::camp;
@@ -164,7 +164,14 @@ impl Runtime {
                 self.game.set_money(self.game.money().min(9_999_999));
                 // Battle_CheckItemDrop ($3158, ps4.asm:4831): runs after
                 // victory meseta and before Battle_ResultsMessage level-ups.
-                let mut rng2 = Rng2::with_surrogate(&mut self.rng, self.frames);
+                let mut rng2 = crate::select_battle_rolls(
+                    self.battle_rng_mode,
+                    &mut self.rng,
+                    self.frames,
+                    &mut self.fair_rng,
+                    &mut self.seeded_rng,
+                    false,
+                );
                 if let Some(item) = psiv_core::battle::roll_item_drop(
                     battle.drop_item(),
                     battle.drop_rate(),
@@ -304,7 +311,14 @@ impl Runtime {
     ) -> Result<Vec<BattleEvent>, BridgeError> {
         let prepared =
             self.take_battle_load(crate::session::BattleStart::Encounter(formation), party)?;
-        let mut rng2 = Rng2::with_surrogate(&mut self.rng, self.frames);
+        let mut rng2 = crate::select_battle_rolls(
+            self.battle_rng_mode,
+            &mut self.rng,
+            self.frames,
+            &mut self.fair_rng,
+            &mut self.seeded_rng,
+            false,
+        );
         let (battle, events) = prepared.roll(&mut rng2);
         // `GameMode_LoadBattle`'s `VDP_EnableDisplay` (`ps4.asm:10062`).
         self.effects.cram.enable_display();
@@ -334,7 +348,14 @@ impl Runtime {
             .battle
             .as_mut()
             .ok_or_else(|| BridgeError::Rejected("no battle in progress".into()))?;
-        let mut rng2 = RoundRng::with_surrogate(&mut self.rng, self.frames);
+        let mut rng2 = crate::select_battle_rolls(
+            self.battle_rng_mode,
+            &mut self.rng,
+            self.frames,
+            &mut self.fair_rng,
+            &mut self.seeded_rng,
+            true,
+        );
         battle
             .round_with_inventory(orders, &set.data, self.game.inventory_mut(), &mut rng2)
             .map_err(|e| BridgeError::Rejected(e.to_string()))

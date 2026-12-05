@@ -272,3 +272,23 @@ fn the_destination_message_types_at_the_players_message_speed() {
         "speed 0 typed {fastest}, speed 4 typed {slowest}"
     );
 }
+
+#[test]
+fn start_with_battle_rng_and_session_setter_switch_modes() {
+    let Some(data) = data() else { return };
+    let battles = BattleFiles::load(Path::new(PACK)).expect("battle pack");
+    let mut session = super::Session::start(data)
+        .with_battles(battles)
+        .with_battle_rng(psiv_core::BattleRngMode::Seeded(0x5555_AAAA))
+        .field()
+        .expect("field boot");
+    assert_eq!(
+        session.runtime().battle_rng_mode,
+        psiv_core::BattleRngMode::Seeded(0x5555_AAAA)
+    );
+    session.set_battle_rng(psiv_core::BattleRngMode::Fair);
+    assert_eq!(
+        session.runtime().battle_rng_mode,
+        psiv_core::BattleRngMode::Fair
+    );
+}

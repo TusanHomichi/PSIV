@@ -13,14 +13,15 @@
 //!   written or mutated.
 
 use super::{
-    DiscoveredMod, MOD_ASSETS_DIR, MOD_PATCHES_DIR, ModError, ModManifest, collect_relative_files,
-    map_art, normalize_rel,
+    DiscoveredMod, MOD_ASSETS_DIR, MOD_PATCHES_DIR, MOD_SCENES_DIR, ModError, ModManifest,
+    collect_relative_files, map_art, normalize_rel,
     patch::{self, AddedRecordOwners, TouchedRecords},
     reject_duplicate_mod_ids,
     tables::MAPS_JSON,
 };
 use crate::error::DataError;
-use crate::{BattleFiles, ContentsType, GameData, MapId};
+use crate::scene_script::parse_scene_script;
+use crate::{BattleFiles, ContentsType, DataSceneProgram, GameData, MapId};
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -61,6 +62,7 @@ pub struct ValidatedPack {
 pub struct PackOverlay {
     base_pack: PathBuf,
     active: Vec<ModManifest>,
+    mod_roots: Vec<PathBuf>,
     patched_files: Vec<String>,
     replaced_assets: Vec<String>,
     overrides: BTreeMap<String, FileOverride>,
@@ -68,6 +70,7 @@ pub struct PackOverlay {
     asset_layers: BTreeMap<String, usize>,
     added_record_owners: AddedRecordOwners,
     touched_records: TouchedRecords,
+    mod_scenes: BTreeMap<u16, DataSceneProgram>,
 }
 
 impl PackOverlay {
@@ -77,6 +80,7 @@ impl PackOverlay {
         Self {
             base_pack: base_pack.into(),
             active: Vec::new(),
+            mod_roots: Vec::new(),
             patched_files: Vec::new(),
             replaced_assets: Vec::new(),
             overrides: BTreeMap::new(),
@@ -84,6 +88,7 @@ impl PackOverlay {
             asset_layers: BTreeMap::new(),
             added_record_owners: AddedRecordOwners::new(),
             touched_records: TouchedRecords::new(),
+            mod_scenes: BTreeMap::new(),
         }
     }
 
@@ -125,6 +130,7 @@ impl PackOverlay {
         let mut overlay = Self {
             base_pack: base_pack.to_path_buf(),
             active: mods.iter().map(|m| m.manifest.clone()).collect(),
+            mod_roots: mods.iter().map(|m| m.root.clone()).collect(),
             patched_files: Vec::new(),
             replaced_assets: Vec::new(),
             overrides: BTreeMap::new(),
@@ -132,6 +138,7 @@ impl PackOverlay {
             asset_layers: BTreeMap::new(),
             added_record_owners: AddedRecordOwners::new(),
             touched_records: TouchedRecords::new(),
+            mod_scenes: BTreeMap::new(),
         };
         // One parsed tree per patched file, carried across mods so each later
         // patch applies to the tree the earlier ones left, then rendered once.
@@ -252,6 +259,50 @@ impl PackOverlay {
                         .insert(rel_str.clone(), FileOverride::ModAsset(src));
                     overlay.provenance.insert(rel_str.clone(), mod_id.clone());
                     overlay.asset_layers.insert(rel_str, mod_idx);
+                }
+            }
+
+            let scenes_root = m.root.join(MOD_SCENES_DIR);
+            if scenes_root.is_dir() {
+                let mut files = collect_relative_files(&scenes_root, mod_id, MOD_SCENES_DIR)?;
+                files.sort();
+                let mut mod_seen_scenes: BTreeMap<u16, String> = BTreeMap::new();
+                for rel in files {
+                    let rel_str = normalize_rel(&rel, mod_id, MOD_SCENES_DIR)?;
+                    let scene_label = format!("{MOD_SCENES_DIR}/{rel_str}");
+                    let raw = fs::read_to_string(scenes_root.join(&rel)).map_err(|error| {
+                        ModError::new(
+                            mod_id,
+                            &scene_label,
+                            format!("could not read scene file: {error}"),
+                        )
+                    })?;
+                    let program = if rel_str.ends_with(".script") {
+                        parse_scene_script(&raw)
+                            .map_err(|err| ModError::new(mod_id, &scene_label, err.to_string()))?
+                    } else if rel_str.ends_with(".json") {
+                        DataSceneProgram::from_json(&raw)
+                            .map_err(|err| ModError::new(mod_id, &scene_label, err.to_string()))?
+                    } else {
+                        return Err(ModError::new(
+                            mod_id,
+                            scene_label,
+                            "scene files must have a `.script` or `.json` extension",
+                        ));
+                    };
+                    if let Some(prev_file) =
+                        mod_seen_scenes.insert(program.event_id, scene_label.clone())
+                    {
+                        return Err(ModError::new(
+                            mod_id,
+                            scene_label,
+                            format!(
+                                "duplicate scene event_id 0x{:04X} inside the same mod (already defined by `{prev_file}`)",
+                                program.event_id
+                            ),
+                        ));
+                    }
+                    overlay.mod_scenes.insert(program.event_id, program);
                 }
             }
         }
@@ -496,6 +547,56 @@ impl PackOverlay {
             Some(FileOverride::Memory(_)) => None,
             None => Some(self.base_pack.join(&norm)),
         }
+    }
+
+    /// Mod-authored [`DataSceneProgram`]s loaded from active mods' `scenes/*.script`
+    /// and `scenes/*.json` files in load order (latest mod wins on `event_id`).
+    #[must_use]
+    pub fn mod_scenes(&self) -> &BTreeMap<u16, DataSceneProgram> {
+        &self.mod_scenes
+    }
+
+    /// Starting `(map_id, spawn_index)` override from the latest active mod that
+    /// declares `entry_map`, if any.
+    #[must_use]
+    pub fn entry_override(&self) -> Option<(u16, u16)> {
+        self.active
+            .iter()
+            .rev()
+            .find_map(|m| m.entry_map.map(|map| (map, m.entry_spawn.unwrap_or(0))))
+    }
+
+    /// Whether any active mod declares `replaces_base: true`.
+    #[must_use]
+    pub fn has_total_conversion(&self) -> bool {
+        self.active.iter().any(|m| m.replaces_base)
+    }
+
+    /// Resolves the first existing file from `rel_candidates` using mod priority
+    /// before extension order: checks all candidates in the highest-priority
+    /// mod's `assets/`, then earlier mods, then falls back to `base_pack`.
+    #[must_use]
+    pub fn resolve_first_by_mod_priority(&self, rel_candidates: &[String]) -> Option<PathBuf> {
+        let norms: Vec<String> = rel_candidates
+            .iter()
+            .filter_map(|rel| normalize_pack_rel_path(rel))
+            .collect();
+        for root in self.mod_roots.iter().rev() {
+            let assets_dir = root.join(MOD_ASSETS_DIR);
+            for norm in &norms {
+                let candidate = assets_dir.join(norm);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+        for norm in &norms {
+            let candidate = self.base_pack.join(norm);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+        None
     }
 
     /// Whether `rel_path` exists in the overlaid pack (either as an in-memory

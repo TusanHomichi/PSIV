@@ -1,22 +1,35 @@
 //! Minimal Godot output bridge for the native PSIV sound machine.
 
+use std::collections::BTreeMap;
+
+use crate::audio_router::{
+    AudioPlaybackPlan, SoundKind, classify_sound, pct_to_db, plan_sound_playback,
+};
 use crate::audio_shutdown::{DriverRead, RETIREMENT_WAIT_US, RetirementWait, SERVER_STEP_FRAMES};
 use crate::debug_config::{self, DebugVar};
+use crate::pack_assets::PackAssets;
 use godot::classes::{
-    AudioStream, AudioStreamGenerator, AudioStreamGeneratorPlayback, AudioStreamPlayer,
+    AudioStream, AudioStreamGenerator, AudioStreamGeneratorPlayback, AudioStreamOggVorbis,
+    AudioStreamPlayer, AudioStreamWav, Node, audio_stream_wav,
 };
 use godot::prelude::*;
-use psiv_data::{SoundFiles, SoundTrackKind};
+use psiv_data::{AudioSettings, SoundFiles, SoundTrackKind};
 use psiv_sound::{
-    DacSample, FmVoice, ModulationEnvelope, PsgEnvelope, SAMPLE_RATE, SoundBank, SoundMachine,
-    SoundSequence, SoundTrack, StereoFrame, TrackKind,
+    AudioMix, DacSample, FmVoice, ModulationEnvelope, PsgEnvelope, SAMPLE_RATE, SoundBank,
+    SoundMachine, SoundSequence, SoundTrack, StereoFrame, TrackKind,
 };
 
 const MAX_PUSH_FRAMES: i32 = 2_048;
 
 pub(crate) struct AudioOutput {
     player: Option<Gd<AudioStreamPlayer>>,
+    external_bgm: Option<Gd<AudioStreamPlayer>>,
+    external_sfx: Option<Gd<AudioStreamPlayer>>,
+    external_bgm_playing: bool,
     machine: SoundMachine,
+    assets: PackAssets,
+    settings: AudioSettings,
+    sound_symbols: BTreeMap<u8, (SoundKind, String)>,
     enabled: bool,
     music_paused: bool,
     debug_track: Option<u8>,
@@ -29,7 +42,7 @@ pub(crate) struct AudioOutput {
 }
 
 impl AudioOutput {
-    pub(crate) fn new(bank: SoundBank) -> Self {
+    pub(crate) fn new(bank: SoundBank, assets: PackAssets, files: &SoundFiles) -> Self {
         let mut stream = AudioStreamGenerator::new_gd();
         stream.set_mix_rate(SAMPLE_RATE as f32);
         stream.set_buffer_length(0.25);
@@ -37,18 +50,67 @@ impl AudioOutput {
         let mut player = AudioStreamPlayer::new_alloc();
         player.set_stream(&stream);
 
+        let external_bgm = AudioStreamPlayer::new_alloc();
+        let external_sfx = AudioStreamPlayer::new_alloc();
+
+        let mut sound_symbols = BTreeMap::new();
+        for rec in files.music_records() {
+            sound_symbols.insert(rec.id, (SoundKind::Bgm, rec.symbol.clone()));
+        }
+        for rec in files.sfx_records() {
+            sound_symbols.insert(rec.id, (SoundKind::Sfx, rec.symbol.clone()));
+        }
+
         let mut machine = SoundMachine::new();
         machine.load_bank(bank);
 
         Self {
             player: Some(player),
+            external_bgm: Some(external_bgm),
+            external_sfx: Some(external_sfx),
+            external_bgm_playing: false,
             machine,
+            assets,
+            settings: AudioSettings::default(),
+            sound_symbols,
             enabled: false,
             music_paused: false,
             debug_track: parse_sound_id(DebugVar::Track),
             debug_tone: debug_config::is_one(DebugVar::Tone),
             scratch: Vec::new(),
             buffer: PackedVector2Array::new(),
+        }
+    }
+
+    pub(crate) fn attach_to<T: Inherits<Node>>(&self, parent: &mut Gd<T>) {
+        if let Some(player) = self.player.as_ref() {
+            parent.upcast_mut::<Node>().add_child(player);
+        }
+        if let Some(bgm) = self.external_bgm.as_ref() {
+            parent.upcast_mut::<Node>().add_child(bgm);
+        }
+        if let Some(sfx) = self.external_sfx.as_ref() {
+            parent.upcast_mut::<Node>().add_child(sfx);
+        }
+    }
+
+    pub(crate) fn apply_settings(&mut self, settings: &AudioSettings) {
+        self.settings = settings.clone();
+        let mix = AudioMix::from_percentages(
+            settings.master_pct,
+            settings.fm_pct,
+            settings.psg_pct,
+            settings.muted,
+            settings.mono,
+        );
+        self.machine.set_mix(mix);
+        let bgm_pct = ((u16::from(settings.master_pct) * u16::from(settings.bgm_pct)) / 100) as u8;
+        let sfx_pct = ((u16::from(settings.master_pct) * u16::from(settings.sfx_pct)) / 100) as u8;
+        if let Some(bgm) = self.external_bgm.as_mut() {
+            bgm.set_volume_db(pct_to_db(bgm_pct, settings.muted));
+        }
+        if let Some(sfx) = self.external_sfx.as_mut() {
+            sfx.set_volume_db(pct_to_db(sfx_pct, settings.muted));
         }
     }
 
@@ -67,44 +129,109 @@ impl AudioOutput {
 
     pub(crate) fn play(&mut self, id: u8) {
         self.enabled = true;
+        if self.has_debug_override() {
+            self.machine.play(id);
+            if let Some(player) = self.player.as_mut() {
+                player.play();
+            }
+            return;
+        }
+        let (kind, symbol) = match self.sound_symbols.get(&id) {
+            Some((k, sym)) => (*k, Some(sym.as_str())),
+            None => (classify_sound(id, false), None),
+        };
+        match plan_sound_playback(&self.settings, self.assets.overlay(), id, kind, symbol) {
+            AudioPlaybackPlan::ExternalFile(path) => match kind {
+                SoundKind::Bgm => {
+                    if let Some(stream) = load_external_stream(&path, true) {
+                        self.machine.play(0xFF);
+                        let vol = ((u16::from(self.settings.master_pct)
+                            * u16::from(self.settings.bgm_pct))
+                            / 100) as u8;
+                        if let Some(bgm) = self.external_bgm.as_mut() {
+                            bgm.set_stream(&stream);
+                            bgm.set_volume_db(pct_to_db(vol, self.settings.muted));
+                            bgm.play();
+                            self.external_bgm_playing = true;
+                        }
+                        return;
+                    }
+                }
+                SoundKind::Sfx => {
+                    if let Some(stream) = load_external_stream(&path, false)
+                        && let Some(sfx) = self.external_sfx.as_mut()
+                    {
+                        let vol = ((u16::from(self.settings.master_pct)
+                            * u16::from(self.settings.sfx_pct))
+                            / 100) as u8;
+                        sfx.set_stream(&stream);
+                        sfx.set_volume_db(pct_to_db(vol, self.settings.muted));
+                        sfx.play();
+                        return;
+                    }
+                }
+                SoundKind::Control => {}
+            },
+            AudioPlaybackPlan::Chip => {}
+        }
+        if kind == SoundKind::Bgm || id >= 0xF8 {
+            self.stop_external_bgm();
+        }
         self.machine.play(id);
         if let Some(player) = self.player.as_mut() {
             player.play();
         }
     }
 
+    fn stop_external_bgm(&mut self) {
+        if self.external_bgm_playing
+            && let Some(bgm) = self.external_bgm.as_mut()
+        {
+            bgm.stop();
+        }
+        self.external_bgm_playing = false;
+    }
+
     pub(crate) fn pause_music(&mut self) {
         self.music_paused = true;
+        if let Some(bgm) = self.external_bgm.as_mut() {
+            bgm.set_stream_paused(true);
+        }
     }
 
     pub(crate) fn resume_music(&mut self) {
         self.music_paused = false;
+        if let Some(bgm) = self.external_bgm.as_mut() {
+            bgm.set_stream_paused(false);
+        }
     }
 
     pub(crate) fn has_debug_override(&self) -> bool {
         self.debug_track.is_some() || self.debug_tone
     }
 
-    /// Releases the player's playback before the engine tears down (#123).
-    ///
-    /// `stop` only marks the playback for deletion, which the server's next
-    /// mix step carries out, and a quit before that step left the
-    /// `AudioStreamGeneratorPlayback` on the server's list, reported leaked
-    /// at exit. The field stops it while the tree is torn down at quit, and
-    /// the driver is finished soon after, so the exit path waits, bounded,
-    /// until the driver has run enough frames since the stop to force a step
-    /// (`crate::audio_shutdown`, which says why frames and not calls).
-    ///
-    /// The stream comes off the player only after the wait: the playback
-    /// reads its generator through a plain pointer in that step
-    /// (`get_stream_sampling_rate`), and the player holds the generator's
-    /// only reference.
+    /// Releases every player's playback before the engine tears down (#123).
     pub(crate) fn shutdown(&mut self) {
-        let Some(mut player) = self.player.take() else {
+        let mut players = Vec::new();
+        if let Some(player) = self.player.take() {
+            players.push(player);
+        }
+        if let Some(bgm) = self.external_bgm.take() {
+            players.push(bgm);
+        }
+        if let Some(sfx) = self.external_sfx.take() {
+            players.push(sfx);
+        }
+        if players.is_empty() {
             return;
-        };
-        let had_playback = player.has_stream_playback();
-        player.stop();
+        }
+        let mut had_playback = false;
+        for player in &mut players {
+            if player.has_stream_playback() {
+                had_playback = true;
+            }
+            player.stop();
+        }
         if had_playback && let Err(frames) = wait_for_retirement() {
             godot_warn!(
                 "audio: the driver ran {frames} of the {SERVER_STEP_FRAMES} frames that retire \
@@ -112,11 +239,9 @@ impl AudioOutput {
                 RETIREMENT_WAIT_US / 1_000
             );
         }
-        player.set_stream(Gd::<AudioStream>::null_arg());
-    }
-
-    pub(crate) fn node(&self) -> &Gd<AudioStreamPlayer> {
-        self.player.as_ref().expect("audio node already shut down")
+        for player in &mut players {
+            player.set_stream(Gd::<AudioStream>::null_arg());
+        }
     }
 
     pub(crate) fn fill(&mut self) {
@@ -250,6 +375,28 @@ fn generator_playback(
     player
         .get_stream_playback()
         .and_then(|playback| playback.try_cast::<AudioStreamGeneratorPlayback>().ok())
+}
+
+fn load_external_stream(path: &std::path::Path, looping: bool) -> Option<Gd<AudioStream>> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    let gpath = GString::from(path.to_string_lossy().as_ref());
+    match ext.as_str() {
+        "ogg" => {
+            let mut stream = AudioStreamOggVorbis::load_from_file(&gpath)?;
+            stream.set_loop(looping);
+            Some(stream.upcast::<AudioStream>())
+        }
+        "wav" => {
+            let mut stream = AudioStreamWav::load_from_file(&gpath)?;
+            stream.set_loop_mode(if looping {
+                audio_stream_wav::LoopMode::FORWARD
+            } else {
+                audio_stream_wav::LoopMode::DISABLED
+            });
+            Some(stream.upcast::<AudioStream>())
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]

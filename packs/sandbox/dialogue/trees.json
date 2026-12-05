@@ -1,0 +1,205 @@
+{
+  "entry_count": 5,
+  "format_version": 3,
+  "tree_count": 1,
+  "trees": [
+    {
+      "entries": [
+        {
+          "id": 0,
+          "pages": [
+            {
+              "end": "end",
+              "lines": [
+                "Welcome to PSIV Sandbox!",
+                "No cartridge assets loaded."
+              ]
+            }
+          ],
+          "segments": [
+            {
+              "code": "0xF4",
+              "ctrl": "portrait",
+              "id": 1,
+              "operands": [
+                1
+              ]
+            },
+            {
+              "text": "Welcome to PSIV Sandbox!"
+            },
+            {
+              "code": "0xFC",
+              "ctrl": "newline",
+              "operands": []
+            },
+            {
+              "text": "No cartridge assets loaded."
+            }
+          ],
+          "text": "Welcome to PSIV Sandbox!\nNo cartridge assets loaded."
+        },
+        {
+          "id": 1,
+          "pages": [
+            {
+              "end": "end",
+              "lines": [
+                "Arrows/WASD move, Enter talks.",
+                "C opens Camp, F1 opens Options!"
+              ]
+            }
+          ],
+          "segments": [
+            {
+              "code": "0xF4",
+              "ctrl": "portrait",
+              "id": 2,
+              "operands": [
+                2
+              ]
+            },
+            {
+              "text": "Arrows/WASD move, Enter talks."
+            },
+            {
+              "code": "0xFC",
+              "ctrl": "newline",
+              "operands": []
+            },
+            {
+              "text": "C opens Camp, F1 opens Options!"
+            }
+          ],
+          "text": "Arrows/WASD move, Enter talks.\nC opens Camp, F1 opens Options!"
+        },
+        {
+          "id": 2,
+          "pages": [
+            {
+              "end": "end",
+              "lines": [
+                "Step north into Sandbox Hall",
+                "if you want to test combat!"
+              ]
+            }
+          ],
+          "segments": [
+            {
+              "code": "0xF4",
+              "ctrl": "portrait",
+              "id": 1,
+              "operands": [
+                1
+              ]
+            },
+            {
+              "text": "Step north into Sandbox Hall"
+            },
+            {
+              "code": "0xFC",
+              "ctrl": "newline",
+              "operands": []
+            },
+            {
+              "text": "if you want to test combat!"
+            }
+          ],
+          "text": "Step north into Sandbox Hall\nif you want to test combat!"
+        },
+        {
+          "id": 3,
+          "pages": [
+            {
+              "end": "end",
+              "lines": [
+                "There is a chest nearby",
+                "holding a soothing Tonic."
+              ]
+            }
+          ],
+          "segments": [
+            {
+              "code": "0xF4",
+              "ctrl": "portrait",
+              "id": 1,
+              "operands": [
+                1
+              ]
+            },
+            {
+              "text": "There is a chest nearby"
+            },
+            {
+              "code": "0xFC",
+              "ctrl": "newline",
+              "operands": []
+            },
+            {
+              "text": "holding a soothing Tonic."
+            }
+          ],
+          "text": "There is a chest nearby\nholding a soothing Tonic."
+        },
+        {
+          "id": 4,
+          "pages": [
+            {
+              "end": "end",
+              "lines": [
+                "Watch for Azure Jellies",
+                "wandering inside the Hall!"
+              ]
+            }
+          ],
+          "segments": [
+            {
+              "code": "0xF4",
+              "ctrl": "portrait",
+              "id": 2,
+              "operands": [
+                2
+              ]
+            },
+            {
+              "text": "Watch for Azure Jellies"
+            },
+            {
+              "code": "0xFC",
+              "ctrl": "newline",
+              "operands": []
+            },
+            {
+              "text": "wandering inside the Hall!"
+            }
+          ],
+          "text": "Watch for Azure Jellies\nwandering inside the Hall!"
+        }
+      ],
+      "entry_count": 5,
+      "is_talk_tree": false,
+      "label": "SandboxTree",
+      "portrait_operand_bytes": 1,
+      "tree": 1
+    }
+  ],
+  "window": {
+    "chars_per_line": 32,
+    "glyph_height": 16,
+    "glyph_width": 8,
+    "lines_per_window": 2,
+    "rect": {
+      "height": 32,
+      "width": 256,
+      "x": 24,
+      "y": 160
+    },
+    "scroll_arrow": {
+      "height": 8,
+      "png": "dialogue/arrow.png",
+      "screen_x": 280,
+      "screen_y": 192,
+      "width": 16
+    }
+  }
+}

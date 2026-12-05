@@ -108,6 +108,7 @@ mod trigger_table;
 pub mod vehicle;
 mod wander;
 
+pub use battle::{BattleRngMode, FairRng, SeededRng};
 pub use bespoke::{
     BespokeActor, BespokeContext, BespokeFlag, BespokeFlags, BespokeKind, BespokeRandom,
     BespokeSet, FollowTarget, PATTERN_48F36, PATTERN_49128, PATTERN_ESPER_GUARD,

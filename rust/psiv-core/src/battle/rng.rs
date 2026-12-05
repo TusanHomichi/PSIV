@@ -360,6 +360,105 @@ impl Rolls for RoundRng<'_> {
     }
 }
 
+/// Selectable battle PRNG strategy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BattleRngMode {
+    /// Exact retail `UpdateRNGSeed2` (`$04239E`) over the shared [`Lcg41`].
+    #[default]
+    RetailFeel,
+    /// Stratified 8-octile shuffle bag over [`Lcg41`] reducing extreme hit/miss streaks.
+    Fair,
+    /// Dedicated fixed-seed [`Lcg41`] independent of field RNG.
+    Seeded(u32),
+}
+
+/// Fair anti-streak battle roll source backed by an 8-octile Fisher-Yates shuffle bag.
+#[derive(Debug, Clone)]
+pub struct FairRng {
+    lcg: Lcg41,
+    bag: [u8; 8],
+    cursor: usize,
+}
+
+impl FairRng {
+    /// Creates a new fair RNG seeded with `seed` (default cartridge [`RESEED`] if `0`).
+    #[must_use]
+    pub fn new(seed: u32) -> Self {
+        let mut out = Self {
+            lcg: Lcg41::new(if seed == 0 { RESEED } else { seed }),
+            bag: [0, 1, 2, 3, 4, 5, 6, 7],
+            cursor: 8,
+        };
+        out.refill();
+        out
+    }
+
+    fn refill(&mut self) {
+        self.bag = [0, 1, 2, 3, 4, 5, 6, 7];
+        for i in (1..8).rev() {
+            let j = (self.lcg.step() as usize) % (i + 1);
+            self.bag.swap(i, j);
+        }
+        self.cursor = 0;
+    }
+}
+
+impl Default for FairRng {
+    fn default() -> Self {
+        Self::new(RESEED)
+    }
+}
+
+impl Rolls for FairRng {
+    fn next_roll(&mut self) -> u16 {
+        if self.cursor >= self.bag.len() {
+            self.refill();
+        }
+        let octile = u16::from(self.bag[self.cursor]);
+        self.cursor += 1;
+        let low_sub = self.lcg.step() & 31;
+        let low_byte = (octile << 5) | low_sub;
+        let high_byte = (self.lcg.step() & 0xFF) << 8;
+        high_byte | low_byte
+    }
+
+    fn advance_action(&mut self) {
+        self.lcg.step();
+    }
+}
+
+/// Fixed-seed deterministic LCG roll source isolated from field steps.
+#[derive(Debug, Clone)]
+pub struct SeededRng {
+    lcg: Lcg41,
+}
+
+impl SeededRng {
+    /// Creates a seeded battle RNG initialized to `seed`.
+    #[must_use]
+    pub const fn new(seed: u32) -> Self {
+        Self {
+            lcg: Lcg41::new(seed),
+        }
+    }
+}
+
+impl Default for SeededRng {
+    fn default() -> Self {
+        Self::new(RESEED)
+    }
+}
+
+impl Rolls for SeededRng {
+    fn next_roll(&mut self) -> u16 {
+        self.lcg.step()
+    }
+
+    fn advance_action(&mut self) {
+        self.lcg.step();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -561,5 +660,30 @@ mod tests {
             round_sums.windows(2).any(|w| w[0] != w[1]),
             "RoundRng must vary 16-draw action sums across a round: {round_sums:?}"
         );
+    }
+
+    #[test]
+    fn fair_rng_covers_every_octile_per_bag_without_extreme_streaks() {
+        let mut fair = FairRng::default();
+        let mut octiles = [0u32; 8];
+        for _ in 0..800 {
+            let roll = fair.next_roll();
+            let low = (roll & 0xFF) as usize;
+            octiles[low >> 5] += 1;
+        }
+        assert_eq!(octiles, [100; 8]);
+    }
+
+    #[test]
+    fn seeded_rng_reproduces_identical_sequences() {
+        let mut a = SeededRng::new(0xCAFE_BABE);
+        let mut b = SeededRng::new(0xCAFE_BABE);
+        let seq_a: Vec<u16> = (0..64).map(|_| a.next_roll()).collect();
+        let seq_b: Vec<u16> = (0..64).map(|_| b.next_roll()).collect();
+        assert_eq!(seq_a, seq_b);
+
+        let mut c = SeededRng::new(0x1234_5678);
+        let seq_c: Vec<u16> = (0..64).map(|_| c.next_roll()).collect();
+        assert_ne!(seq_a, seq_c);
     }
 }

@@ -1,0 +1,13 @@
+{
+  "combos": [],
+  "effects": {
+    "bounds_checked": false,
+    "count": 44,
+    "table": "0x000000"
+  },
+  "enemy_skills": [],
+  "format_version": 3,
+  "item_effects": [],
+  "skills": [],
+  "techniques": []
+}

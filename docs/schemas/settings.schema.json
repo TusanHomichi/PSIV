@@ -1,0 +1,772 @@
+{
+  "$defs": {
+    "ActionBinding": {
+      "additionalProperties": false,
+      "description": "Bound keyboard keys, joypad buttons, and joypad axes for one input action.",
+      "properties": {
+        "joy_axes": {
+          "default": [],
+          "description": "Godot `JoyAxis` directional bindings.",
+          "items": {
+            "$ref": "#/$defs/JoyAxisBinding"
+          },
+          "type": "array"
+        },
+        "joy_buttons": {
+          "default": [],
+          "description": "Godot `JoyButton` indices.",
+          "items": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "keys": {
+          "default": [],
+          "description": "Symbolic keyboard key names (matching Godot `OS.get_keycode_string` tokens).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "AspectMode": {
+      "description": "Presentation aspect-ratio policy for the playfield viewport.",
+      "oneOf": [
+        {
+          "const": "retail4x3",
+          "description": "Preserve the 4:3 CRT television display aspect (with 320x224 content width-stretched slightly to 4:3).",
+          "type": "string"
+        },
+        {
+          "const": "square_pixels",
+          "description": "Use square 1:1 game pixels (exact 10:7 storage aspect ratio of 320x224).",
+          "type": "string"
+        },
+        {
+          "const": "widescreen_field",
+          "description": "Expand horizontal field presentation to 16:9 when inside full-frame field/title view.",
+          "type": "string"
+        },
+        {
+          "const": "stretch",
+          "description": "Fill the entire window regardless of aspect ratio.",
+          "type": "string"
+        }
+      ]
+    },
+    "AudioSettings": {
+      "additionalProperties": false,
+      "description": "Audio mixer and mod-audio source configuration.",
+      "properties": {
+        "bgm_pct": {
+          "default": 100,
+          "description": "External mod BGM override volume percentage (`0..=100`).",
+          "format": "uint8",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "fm_pct": {
+          "default": 100,
+          "description": "YM2612 FM synthesizer gain percentage (`0..=100`).",
+          "format": "uint8",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "master_pct": {
+          "default": 100,
+          "description": "Master volume percentage (`0..=100`).",
+          "format": "uint8",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mono": {
+          "default": false,
+          "description": "Downmix stereo output to dual-mono.",
+          "type": "boolean"
+        },
+        "muted": {
+          "default": false,
+          "description": "Mute all audio output while keeping chip timing advancing.",
+          "type": "boolean"
+        },
+        "psg_pct": {
+          "default": 100,
+          "description": "SN76489 PSG synthesizer gain percentage (`0..=100`).",
+          "format": "uint8",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sfx_pct": {
+          "default": 100,
+          "description": "External mod SFX override volume percentage (`0..=100`).",
+          "format": "uint8",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "source_mode": {
+          "$ref": "#/$defs/AudioSourceMode",
+          "default": "mod_then_chip",
+          "description": "Whether mod-provided `.ogg`/`.wav` replacements take precedence over chip audio."
+        }
+      },
+      "type": "object"
+    },
+    "AudioSourceMode": {
+      "description": "Preference between mod-provided external audio overrides and live chip synthesis.",
+      "oneOf": [
+        {
+          "const": "mod_then_chip",
+          "description": "Prefer external `.ogg`/`.wav` mod tracks when present, falling back to YM2612 + SN76489.",
+          "type": "string"
+        },
+        {
+          "const": "chip_only",
+          "description": "Ignore external mod audio files and synthesize exclusively through YM2612 + SN76489.",
+          "type": "string"
+        }
+      ]
+    },
+    "BattleRngMode": {
+      "description": "Selectable battle PRNG strategy.",
+      "oneOf": [
+        {
+          "const": "retail_feel",
+          "description": "Exact cartridge `Battle_Random` 41-bit LCG stepped by retail battle calls.",
+          "type": "string"
+        },
+        {
+          "const": "fair",
+          "description": "Bag-shuffled / anti-streak balanced generator over high/low outcome quantiles.",
+          "type": "string"
+        },
+        {
+          "const": "seeded",
+          "description": "Deterministic fixed-seed LCG starting from `battle_rng_seed`.",
+          "type": "string"
+        }
+      ]
+    },
+    "ControllerGlyphs": {
+      "description": "Button prompt / badge family displayed in Godot UI hints.",
+      "oneOf": [
+        {
+          "const": "auto",
+          "description": "Detect from the most recently active device or connected joypad name.",
+          "type": "string"
+        },
+        {
+          "const": "keyboard",
+          "description": "Keyboard key names (`Z`, `X`, `Arrows`, `F1`).",
+          "type": "string"
+        },
+        {
+          "const": "xbox",
+          "description": "Xbox face buttons (`A`, `B`, `X`, `Y`).",
+          "type": "string"
+        },
+        {
+          "const": "play_station",
+          "description": "PlayStation symbols (`Cross`, `Circle`, `Square`, `Triangle`).",
+          "type": "string"
+        },
+        {
+          "const": "nintendo",
+          "description": "Nintendo layout (`B`, `A`, `Y`, `X`).",
+          "type": "string"
+        }
+      ]
+    },
+    "FramePacing": {
+      "description": "Frame synchronization preference.",
+      "oneOf": [
+        {
+          "const": "vsync",
+          "description": "Synchronize display swaps to monitor VSync (60 Hz logic cadence).",
+          "type": "string"
+        },
+        {
+          "const": "uncapped",
+          "description": "Disable OS VSync while keeping simulation timing gated cleanly.",
+          "type": "string"
+        }
+      ]
+    },
+    "GameplaySettings": {
+      "additionalProperties": false,
+      "description": "Gameplay and simulation options.",
+      "properties": {
+        "always_turbo": {
+          "default": false,
+          "description": "Keep Turbo active continuously without holding the Turbo key.",
+          "type": "boolean"
+        },
+        "battle_rng_mode": {
+          "$ref": "#/$defs/BattleRngMode",
+          "default": "retail_feel",
+          "description": "Battle PRNG strategy applied to battle outcomes."
+        },
+        "battle_rng_seed": {
+          "default": 711800411,
+          "description": "Fixed seed used when `battle_rng_mode` is `Seeded`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "turbo_multiplier": {
+          "default": 2,
+          "description": "Simulation frame multiplier (`2..=4`) while Turbo is active.",
+          "format": "uint8",
+          "maximum": 4,
+          "minimum": 2,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "GraphicsSettings": {
+      "additionalProperties": false,
+      "description": "Graphics and display configuration.",
+      "properties": {
+        "aspect_mode": {
+          "$ref": "#/$defs/AspectMode",
+          "default": "retail4x3",
+          "description": "Playfield display aspect policy."
+        },
+        "curvature_pct": {
+          "default": 15,
+          "description": "CRT barrel curvature percentage (`0..=100`).",
+          "format": "uint8",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "frame_pacing": {
+          "$ref": "#/$defs/FramePacing",
+          "default": "vsync",
+          "description": "Display VSync vs uncapped pacing."
+        },
+        "scaling_mode": {
+          "$ref": "#/$defs/ScalingMode",
+          "default": "fit",
+          "description": "Fit vs integer scaling policy."
+        },
+        "scanline_strength_pct": {
+          "default": 35,
+          "description": "Scanline darkness percentage (`0..=100`).",
+          "format": "uint8",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "shader": {
+          "$ref": "#/$defs/ShaderPreset",
+          "default": "sharp_bilinear",
+          "description": "Post-processing shader preset."
+        },
+        "smart_room_pillarbox": {
+          "default": true,
+          "description": "Pillar-box small interior rooms nicely when using widescreen field mode.",
+          "type": "boolean"
+        },
+        "vignette_pct": {
+          "default": 12,
+          "description": "CRT corner vignette percentage (`0..=100`).",
+          "format": "uint8",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "window_mode": {
+          "$ref": "#/$defs/WindowMode",
+          "default": "windowed",
+          "description": "Native window mode."
+        },
+        "window_scale": {
+          "default": 4,
+          "description": "Default integer window multiplier (`1..=8`) over 320x224 when resizing to a preset scale.",
+          "format": "uint8",
+          "maximum": 8,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "InputSettings": {
+      "additionalProperties": false,
+      "description": "Input remapping, analog deadzone, and controller prompt preferences.",
+      "properties": {
+        "bindings": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ActionBinding"
+          },
+          "default": {
+            "psiv_camp": {
+              "joy_axes": [],
+              "joy_buttons": [
+                2
+              ],
+              "keys": [
+                "C"
+              ]
+            },
+            "psiv_options": {
+              "joy_axes": [],
+              "joy_buttons": [
+                4
+              ],
+              "keys": [
+                "F1"
+              ]
+            },
+            "psiv_start": {
+              "joy_axes": [],
+              "joy_buttons": [
+                6
+              ],
+              "keys": [
+                "Tab"
+              ]
+            },
+            "psiv_turbo": {
+              "joy_axes": [],
+              "joy_buttons": [
+                10
+              ],
+              "keys": [
+                "QuoteLeft",
+                "F2"
+              ]
+            },
+            "ui_accept": {
+              "joy_axes": [],
+              "joy_buttons": [
+                0
+              ],
+              "keys": [
+                "Enter",
+                "Space",
+                "Z"
+              ]
+            },
+            "ui_cancel": {
+              "joy_axes": [],
+              "joy_buttons": [
+                1
+              ],
+              "keys": [
+                "Escape",
+                "X"
+              ]
+            },
+            "ui_down": {
+              "joy_axes": [
+                {
+                  "axis": 1,
+                  "positive": true
+                }
+              ],
+              "joy_buttons": [
+                12
+              ],
+              "keys": [
+                "Down",
+                "S"
+              ]
+            },
+            "ui_left": {
+              "joy_axes": [
+                {
+                  "axis": 0,
+                  "positive": false
+                }
+              ],
+              "joy_buttons": [
+                13
+              ],
+              "keys": [
+                "Left",
+                "A"
+              ]
+            },
+            "ui_right": {
+              "joy_axes": [
+                {
+                  "axis": 0,
+                  "positive": true
+                }
+              ],
+              "joy_buttons": [
+                14
+              ],
+              "keys": [
+                "Right",
+                "D"
+              ]
+            },
+            "ui_up": {
+              "joy_axes": [
+                {
+                  "axis": 1,
+                  "positive": false
+                }
+              ],
+              "joy_buttons": [
+                11
+              ],
+              "keys": [
+                "Up",
+                "W"
+              ]
+            }
+          },
+          "description": "Action name -> bound keyboard keys and joypad controls.",
+          "propertyNames": {
+            "enum": [
+              "ui_up",
+              "ui_down",
+              "ui_left",
+              "ui_right",
+              "ui_accept",
+              "ui_cancel",
+              "psiv_camp",
+              "psiv_start",
+              "psiv_turbo",
+              "psiv_options"
+            ]
+          },
+          "type": "object"
+        },
+        "controller_glyphs": {
+          "$ref": "#/$defs/ControllerGlyphs",
+          "default": "auto",
+          "description": "Prompt glyph family displayed in UI bars."
+        },
+        "deadzone_pct": {
+          "default": 20,
+          "description": "Analog stick deadzone percentage (`5..=60`).",
+          "format": "uint8",
+          "maximum": 60,
+          "minimum": 5,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "JoyAxisBinding": {
+      "additionalProperties": false,
+      "description": "Analog joypad axis + polarity binding.",
+      "properties": {
+        "axis": {
+          "description": "Joypad axis index (0 = Left X, 1 = Left Y, 2 = Right X, 3 = Right Y, etc.).",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "positive": {
+          "description": "True when triggering on positive axis deflection, false on negative.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "axis",
+        "positive"
+      ],
+      "type": "object"
+    },
+    "ModUserSettings": {
+      "additionalProperties": false,
+      "description": "Persisted user mod enable/disable overrides and explicit load order.",
+      "properties": {
+        "disabled": {
+          "default": [],
+          "description": "Mod IDs explicitly disabled by the user (overrides `mod.json` `enabled: true`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "enabled": {
+          "default": [],
+          "description": "Mod IDs explicitly enabled by the user (overrides `mod.json` `enabled: false`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "load_order": {
+          "default": [],
+          "description": "Explicit mod load order (mod IDs listed here load first in this order).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "ScalingMode": {
+      "description": "Viewport pixel scaling policy.",
+      "oneOf": [
+        {
+          "const": "fit",
+          "description": "Scale smoothly to fill the largest rectangle allowed by `AspectMode`.",
+          "type": "string"
+        },
+        {
+          "const": "integer",
+          "description": "Lock scale factor to an integer multiple of the native pixel grid when it fits.",
+          "type": "string"
+        }
+      ]
+    },
+    "ShaderPreset": {
+      "description": "Post-processing shader preset applied by the presentation layer.",
+      "oneOf": [
+        {
+          "const": "crisp_raw",
+          "description": "Raw nearest-neighbor pixels with no shader effects.",
+          "type": "string"
+        },
+        {
+          "const": "sharp_bilinear",
+          "description": "Crisp upscaling with fractional subpixel anti-shimmer filtering.",
+          "type": "string"
+        },
+        {
+          "const": "crt_subtle",
+          "description": "Light scanlines and subtle phosphor warmth.",
+          "type": "string"
+        },
+        {
+          "const": "crt_classic",
+          "description": "Classic CRT scanlines, aperture grille mask, curvature, and corner vignette.",
+          "type": "string"
+        },
+        {
+          "const": "composite_dither",
+          "description": "Horizontal NTSC/Genesis composite chroma-bleed simulation.",
+          "type": "string"
+        }
+      ]
+    },
+    "WindowMode": {
+      "description": "Native OS window presentation mode.",
+      "oneOf": [
+        {
+          "const": "windowed",
+          "description": "Resizable OS window.",
+          "type": "string"
+        },
+        {
+          "const": "borderless_fullscreen",
+          "description": "Fullscreen borderless desktop window.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Schema for `settings.json`, generated directly from `psiv_data::PlayerSettings`.",
+  "properties": {
+    "audio": {
+      "$ref": "#/$defs/AudioSettings",
+      "default": {
+        "bgm_pct": 100,
+        "fm_pct": 100,
+        "master_pct": 100,
+        "mono": false,
+        "muted": false,
+        "psg_pct": 100,
+        "sfx_pct": 100,
+        "source_mode": "mod_then_chip"
+      },
+      "description": "Chip & mod audio mixer settings."
+    },
+    "format_version": {
+      "const": 1,
+      "default": 1,
+      "description": "Schema format version (`SETTINGS_FORMAT_VERSION`).",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "gameplay": {
+      "$ref": "#/$defs/GameplaySettings",
+      "default": {
+        "always_turbo": false,
+        "battle_rng_mode": "retail_feel",
+        "battle_rng_seed": 711800411,
+        "turbo_multiplier": 2
+      },
+      "description": "Battle RNG and turbo simulation settings."
+    },
+    "graphics": {
+      "$ref": "#/$defs/GraphicsSettings",
+      "default": {
+        "aspect_mode": "retail4x3",
+        "curvature_pct": 15,
+        "frame_pacing": "vsync",
+        "scaling_mode": "fit",
+        "scanline_strength_pct": 35,
+        "shader": "sharp_bilinear",
+        "smart_room_pillarbox": true,
+        "vignette_pct": 12,
+        "window_mode": "windowed",
+        "window_scale": 4
+      },
+      "description": "Display, viewport, and shader settings."
+    },
+    "input": {
+      "$ref": "#/$defs/InputSettings",
+      "default": {
+        "bindings": {
+          "psiv_camp": {
+            "joy_axes": [],
+            "joy_buttons": [
+              2
+            ],
+            "keys": [
+              "C"
+            ]
+          },
+          "psiv_options": {
+            "joy_axes": [],
+            "joy_buttons": [
+              4
+            ],
+            "keys": [
+              "F1"
+            ]
+          },
+          "psiv_start": {
+            "joy_axes": [],
+            "joy_buttons": [
+              6
+            ],
+            "keys": [
+              "Tab"
+            ]
+          },
+          "psiv_turbo": {
+            "joy_axes": [],
+            "joy_buttons": [
+              10
+            ],
+            "keys": [
+              "QuoteLeft",
+              "F2"
+            ]
+          },
+          "ui_accept": {
+            "joy_axes": [],
+            "joy_buttons": [
+              0
+            ],
+            "keys": [
+              "Enter",
+              "Space",
+              "Z"
+            ]
+          },
+          "ui_cancel": {
+            "joy_axes": [],
+            "joy_buttons": [
+              1
+            ],
+            "keys": [
+              "Escape",
+              "X"
+            ]
+          },
+          "ui_down": {
+            "joy_axes": [
+              {
+                "axis": 1,
+                "positive": true
+              }
+            ],
+            "joy_buttons": [
+              12
+            ],
+            "keys": [
+              "Down",
+              "S"
+            ]
+          },
+          "ui_left": {
+            "joy_axes": [
+              {
+                "axis": 0,
+                "positive": false
+              }
+            ],
+            "joy_buttons": [
+              13
+            ],
+            "keys": [
+              "Left",
+              "A"
+            ]
+          },
+          "ui_right": {
+            "joy_axes": [
+              {
+                "axis": 0,
+                "positive": true
+              }
+            ],
+            "joy_buttons": [
+              14
+            ],
+            "keys": [
+              "Right",
+              "D"
+            ]
+          },
+          "ui_up": {
+            "joy_axes": [
+              {
+                "axis": 1,
+                "positive": false
+              }
+            ],
+            "joy_buttons": [
+              11
+            ],
+            "keys": [
+              "Up",
+              "W"
+            ]
+          }
+        },
+        "controller_glyphs": "auto",
+        "deadzone_pct": 20
+      },
+      "description": "Keyboard and gamepad remapping settings."
+    },
+    "mods": {
+      "$ref": "#/$defs/ModUserSettings",
+      "default": {
+        "disabled": [],
+        "enabled": [],
+        "load_order": []
+      },
+      "description": "Mod activation and load-order preferences."
+    }
+  },
+  "title": "PSIV Player Settings (settings.json)",
+  "type": "object"
+}

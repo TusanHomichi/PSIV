@@ -926,3 +926,39 @@ fn data_scene_validation_tracks_branch_dependent_map_contexts() {
         "expected unresolved map context rejection at op 2, got {err}"
     );
 }
+
+#[test]
+fn start_with_mod_scenes_entry_override_and_battle_rng_wires_into_session() {
+    let script = r#"
+        scene 0x0042
+        name "Mod Custom Event"
+        target_map 0x010
+        set_flag event:0x05
+        play_sound 0x81
+        end
+    "#;
+    let compiled = psiv_data::parse_scene_script(script).expect("compile script");
+    let mut scenes = std::collections::BTreeMap::new();
+    scenes.insert(compiled.event_id, compiled);
+
+    let mut session = crate::Session::start(synthetic_pack())
+        .with_battle_rng(psiv_core::BattleRngMode::Fair)
+        .with_mod_scenes(scenes)
+        .with_entry_override(Some((0x011, 0)))
+        .new_game()
+        .expect("entry_override session starts cleanly");
+
+    assert_eq!(session.runtime().map().id(), psiv_core::MapId(0x011));
+    assert!(session.runtime().game.party_len() >= 1);
+    session.set_battle_rng(psiv_core::BattleRngMode::Seeded(0x1234_5678));
+    assert_eq!(
+        session.runtime().battle_rng_mode,
+        psiv_core::BattleRngMode::Seeded(0x1234_5678)
+    );
+    assert!(
+        session
+            .runtime()
+            .scene_overrides
+            .contains_key(&EventIndex(0x0042))
+    );
+}

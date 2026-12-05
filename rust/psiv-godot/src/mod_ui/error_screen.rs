@@ -14,13 +14,14 @@ use godot::global::HorizontalAlignment;
 use godot::prelude::*;
 use psiv_data::mods::{ModError, set_mod_enabled};
 
-use crate::install::{ModSourceMode, set_session_ignore_mods};
-use crate::mod_ui::ModErrorView;
+use crate::install::{Install, ModSourceMode, set_session_ignore_mods};
+use crate::mod_ui::{ModErrorView, apply_mod_toggle_to_user_settings};
 use crate::pack_setup_style::{
     BORDER_STEEL, SetupBackdrop, TEXT_BODY, TEXT_CYAN, TEXT_ERROR, TEXT_GOLD, TEXT_MUTED,
     TEXT_WHITE, divider, psiv_compact_panel, psiv_window, style_button, styled_label,
     styled_label_aligned,
 };
+use crate::settings_store::SettingsStore;
 
 #[derive(GodotClass)]
 #[class(base=CanvasLayer, no_init)]
@@ -50,6 +51,24 @@ impl ModErrorScreen {
         let Some(target) = self.view.disable_target.clone() else {
             return;
         };
+        let saved_in_settings = match SettingsStore::update_mods(&Install::current(), |mods| {
+            apply_mod_toggle_to_user_settings(mods, &target.mod_id, false);
+        }) {
+            Ok(saved) => saved,
+            Err(error) => {
+                self.show_status(&format!("Could not update settings.json: {error}"));
+                return;
+            }
+        };
+        if saved_in_settings {
+            godot_print!(
+                "mod error screen: disabled `{}` in settings.json; reloading",
+                target.mod_id
+            );
+            set_session_ignore_mods(false);
+            self.reload_scene();
+            return;
+        }
         match set_mod_enabled(&target.mod_dir, false) {
             Ok(_) => {
                 godot_print!(

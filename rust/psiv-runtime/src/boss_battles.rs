@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 
 use psiv_core::SceneInput;
-use psiv_core::battle::{BattleEvent, FormationRecord, Outcome, Rng2};
+use psiv_core::battle::{BattleEvent, FormationRecord, Outcome};
 use psiv_data::BattleFiles;
 
 use crate::encounters::formation_record;
@@ -40,7 +40,14 @@ impl Runtime {
             crate::session::BattleStart::EventBattle(index),
             self.battle_party(),
         )?;
-        let mut rng2 = Rng2::with_surrogate(&mut self.rng, self.frames);
+        let mut rng2 = crate::select_battle_rolls(
+            self.battle_rng_mode,
+            &mut self.rng,
+            self.frames,
+            &mut self.fair_rng,
+            &mut self.seeded_rng,
+            false,
+        );
         let (battle, events) = prepared.roll(&mut rng2);
         // `GameMode_LoadBattle`'s `VDP_EnableDisplay` (`ps4.asm:10062`).
         self.effects.cram.enable_display();

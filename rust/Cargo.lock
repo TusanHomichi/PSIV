@@ -415,6 +415,7 @@ dependencies = [
  "memory-stats",
  "psiv-core",
  "psiv-data",
+ "psiv-pack",
  "psiv-runtime",
  "psiv-sound",
  "psiv-testkit",

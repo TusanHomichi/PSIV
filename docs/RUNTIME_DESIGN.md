@@ -13,12 +13,12 @@ these crates:
 | Component | Role |
 | --- | --- |
 | [psiv_tools](../psiv_tools/) | Python ROM research tools, table extraction (`generated/`), and oracle and census helpers |
-| [psiv-data](../rust/psiv-data/) | Serde types, pack loading and validation, in-memory mod overlays (`PackOverlay`), JSON Schema generation (`docs/schemas/`), and internal data-driven scene DTOs ([modding](MODDING.md)) |
-| [psiv-pack](../rust/psiv-pack/) | The sole runtime pack builder (`psiv-pack <rom> <pack>`) and mod CLI (`psiv-pack mod init/check/diff/schema`): the setup screen, release packages, and repository tools all run it |
-| [psiv-core](../rust/psiv-core/) | Deterministic field, battle, event, party and save rules; no dependencies or engine types |
+| [psiv-data](../rust/psiv-data/) | Serde types, `PlayerSettings` & schema ([settings.rs](../rust/psiv-data/src/settings.rs)), pack loading and validation, in-memory mod overlays (`PackOverlay` with dependencies, total conversions, `$add`/`$delete`), `.script` scene DSL ([scene_script/](../rust/psiv-data/src/scene_script/)), JSON Schema generation (`docs/schemas/`), and internal data-driven scene DTOs ([modding](MODDING.md)) |
+| [psiv-pack](../rust/psiv-pack/) | The sole runtime pack builder (`psiv-pack <rom> <pack>`), MIT zero-ROM starter pack generator (`psiv-pack sandbox <out-dir>`, [sandbox/](../rust/psiv-pack/src/sandbox/)), and mod CLI (`psiv-pack mod init/check/diff/schema`): the setup screen, release packages, and repository tools all run it |
+| [psiv-core](../rust/psiv-core/) | Deterministic field, battle (`BattleRngMode`), event, party and save rules; no dependencies or engine types |
 | [psiv-runtime](../rust/psiv-runtime/) | Pack-to-core conversion, game orchestration, persistence integration and presentation snapshots |
-| [psiv-sound](../rust/psiv-sound/) | Live PSIV driver, FM/PSG/DAC playback and register traces |
-| [psiv-godot](../rust/psiv-godot/) and [godot](../godot/) | Desktop bridge: rendering, pad input, audio output, first-run ROM setup, per-mod save isolation, and the title Mods manager. The runtime `Session` owns every game mode — field, scenes, dialogue, shops, camp, battle, title and game over |
+| [psiv-sound](../rust/psiv-sound/) | Live PSIV driver, FM/PSG/DAC playback, `AudioMix` gain/balance/mute/mono mix controls, and register traces |
+| [psiv-godot](../rust/psiv-godot/) and [godot](../godot/) | Desktop bridge: rendering, viewport/aspect scaling (`viewport.rs`), CRT/shader post-processing (`post_process.rs`), external/chip audio routing (`audio_router.rs`), remappable pad/key input (`input_remap.rs`), `F1` 4-tab Options overlay (`options_ui.rs`) & `settings.json` store (`settings_store.rs`), in-process ROM & MIT sandbox setup (`pack_setup.rs`), per-mod save isolation, and the title Mods manager. The runtime `Session` owns every game mode — field, scenes, dialogue, shops, camp, battle, title and game over |
 | [psiv-campaign](../rust/psiv-campaign/) | The headless campaign runner: plays a route file through `Session::frame(pad)` with ordinary pad input and writes a replayable tape ([campaign runner](campaign/CAMPAIGN_RUNNER.md)) |
 | [psiv-compare](../rust/psiv-compare/) | Presentation comparison (`presentation-rmse`): RGB RMSE of Godot captures against 320×224 oracle frames |
 | [psiv-exit-leaks](../rust/psiv-exit-leaks/) | Godot's leak reports at exit, read from a run's logs: the one check the native verifiers fail a run on ([#123](https://github.com/TusanHomichi/PSIV/issues/123)) |
@@ -50,6 +50,9 @@ presentation, the frame carries the views a shell draws (`Frame::battle`,
 | `with_battles(files)` | the run's battle pack: without it no encounter rolls |
 | `with_saves(store)` | the run's save directory, as a `SaveStore` |
 | `with_step_frames(frames)` | a harness that walks at a different pace |
+| `with_battle_rng(mode)` | selects `BattleRngMode` (`RetailFeel`, `Fair`, or `Seeded`); updatable live via `Session::set_battle_rng` |
+| `with_mod_scenes(scenes)` | registers compiled mod scene overrides (`scenes/*.script` / `.json`) into the built runtime |
+| `with_entry_override(entry)` | starts `new_game()` on an alternate `(map_id, spawn_xy)` instead of the retail opening event |
 | `power_on()` | retail's boot: the pack's own first control, at the title |
 | `field()` | the same boot with no front door (the debug selectors) |
 | `new_game()` | the title's START: the initializer, battles armed, the opening fired |

@@ -766,3 +766,69 @@ fn pack_overlay_rejects_symlinks_in_mod_assets() {
     assert_eq!(err.mod_id, "sym-asset");
     assert!(err.detail.contains("symlinks"), "{err}");
 }
+
+#[test]
+fn overlay_loads_mod_scenes_dependencies_entry_override_and_priority_assets() {
+    let scratch = scratch_dir("scenes-deps-prio");
+    let base = scratch.join("runtime-pack");
+    let mods_dir = scratch.join("mods");
+    write_synthetic_pack(&base);
+
+    let mod_a = mods_dir.join("base-tc");
+    let mut man_a = ModManifest::new("base-tc", "Base TC", "1.0.0");
+    man_a.order = 10;
+    man_a.replaces_base = true;
+    man_a.entry_map = Some(0x010);
+    man_a.entry_spawn = Some(2);
+    init_mod_dir(&mod_a, &man_a).unwrap();
+    write_file(
+        &mod_a,
+        "scenes/01_intro.script",
+        b"scene 0x0042\nname \"Intro A\"\nwait 3\nend\n",
+    );
+    write_file(&mod_a, "assets/audio/bgm/track_01.ogg", b"ogg-a");
+
+    let mod_b = mods_dir.join("addon");
+    let mut man_b = ModManifest::new("addon", "Addon", "1.0.0");
+    man_b.order = 20;
+    man_b.dependencies = vec!["base-tc".to_owned()];
+    init_mod_dir(&mod_b, &man_b).unwrap();
+    write_file(
+        &mod_b,
+        "scenes/01_override.script",
+        b"scene 0x0042\nname \"Intro B\"\nfade_in\nend\n",
+    );
+    write_file(&mod_b, "assets/audio/bgm/track_01.wav", b"wav-b");
+
+    // Reversed user load_order puts `addon` before its dependency `base-tc` -> rejected.
+    let bad_settings = crate::ModUserSettings {
+        load_order: vec!["addon".to_owned(), "base-tc".to_owned()],
+        ..Default::default()
+    };
+    let dep_err = discover_enabled_mods_with_settings(&mods_dir, &bad_settings)
+        .expect_err("loading dependent before dependency must fail");
+    assert!(dep_err.detail.contains("must load before"), "{dep_err}");
+
+    let good_settings = crate::ModUserSettings {
+        load_order: vec!["base-tc".to_owned(), "addon".to_owned()],
+        ..Default::default()
+    };
+    let discovered = discover_enabled_mods_with_settings(&mods_dir, &good_settings).unwrap();
+    let overlay = PackOverlay::load(&base, &discovered).unwrap();
+    assert!(overlay.has_total_conversion());
+    assert_eq!(overlay.entry_override(), Some((0x010, 2)));
+    assert_eq!(
+        overlay.mod_scenes().get(&0x0042).map(|p| p.name.as_str()),
+        Some("Intro B")
+    );
+    let resolved = overlay
+        .resolve_first_by_mod_priority(&[
+            "audio/bgm/track_01.ogg".to_owned(),
+            "audio/bgm/track_01.wav".to_owned(),
+        ])
+        .expect("priority resolution finds addon wav");
+    assert!(
+        resolved.ends_with("addon/assets/audio/bgm/track_01.wav"),
+        "{resolved:?}"
+    );
+}

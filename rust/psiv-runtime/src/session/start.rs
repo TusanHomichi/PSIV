@@ -32,8 +32,10 @@
 //! the title reads its switch as it installs: a `power_on` that started the
 //! title first would ignore it.
 
-use psiv_core::{Cell, Direction, RetailSave, StepFrames};
-use psiv_data::{BattleFiles, GameData};
+use std::collections::BTreeMap;
+
+use psiv_core::{BattleRngMode, Cell, Direction, RetailSave, StepFrames};
+use psiv_data::{BattleFiles, DataSceneProgram, GameData};
 
 use crate::Runtime;
 use crate::geometry::direction_from_facing_byte;
@@ -58,6 +60,9 @@ pub struct Start {
     step_frames: StepFrames,
     scene_dialogue_autoclose: bool,
     title_autostart: bool,
+    battle_rng_mode: BattleRngMode,
+    mod_scenes: BTreeMap<u16, DataSceneProgram>,
+    entry_override: Option<(u16, u16)>,
 }
 
 /// A [`Start`] taken apart: the pack, the battle files, the field's timing and
@@ -74,6 +79,9 @@ struct RunConfig {
     store: Option<SaveStore>,
     scene_dialogue_autoclose: bool,
     title_autostart: bool,
+    battle_rng_mode: BattleRngMode,
+    mod_scenes: BTreeMap<u16, DataSceneProgram>,
+    entry_override: Option<(u16, u16)>,
 }
 
 impl Session {
@@ -90,6 +98,9 @@ impl Session {
             step_frames: StepFrames::default(),
             scene_dialogue_autoclose: false,
             title_autostart: false,
+            battle_rng_mode: BattleRngMode::RetailFeel,
+            mod_scenes: BTreeMap::new(),
+            entry_override: None,
         }
     }
 }
@@ -141,6 +152,28 @@ impl Start {
         self
     }
 
+    /// Selects the battle RNG strategy (`RetailFeel`, `Fair`, or `Seeded`).
+    #[must_use]
+    pub fn with_battle_rng(mut self, mode: BattleRngMode) -> Start {
+        self.battle_rng_mode = mode;
+        self
+    }
+
+    /// Registers mod-authored scene programs on every runtime the session builds.
+    #[must_use]
+    pub fn with_mod_scenes(mut self, scenes: BTreeMap<u16, DataSceneProgram>) -> Start {
+        self.mod_scenes = scenes;
+        self
+    }
+
+    /// Overrides the New Game starting placement `(map_id, spawn_index)` from an
+    /// active mod manifest instead of running retail's opening cutscene.
+    #[must_use]
+    pub fn with_entry_override(mut self, entry: Option<(u16, u16)>) -> Start {
+        self.entry_override = entry;
+        self
+    }
+
     /// Retail's power-on (`MainGameProgram`, `ps4.asm:349`): a game at the
     /// pack's own first control, with the title owning the frames from the
     /// first one.
@@ -182,7 +215,7 @@ impl Start {
         let (map, cell, facing) = game_start_placement(&data);
         let mut runtime = Runtime::new(data, map, cell, facing, step_frames)
             .map_err(|error| error.to_string())?;
-        arm(&mut runtime, &battles)?;
+        arm_runtime(&mut runtime, &battles, run.battle_rng_mode, &run.mod_scenes)?;
         Ok(session_over(runtime, battles, run))
     }
 
@@ -205,13 +238,19 @@ impl Start {
             step_frames,
             run,
         } = self.into_parts();
+        if let Some((map_id, spawn_idx)) = run.entry_override {
+            let mut runtime = Runtime::new_at_entry(data, map_id, spawn_idx, step_frames)
+                .map_err(|error| error.to_string())?;
+            arm_runtime(&mut runtime, &battles, run.battle_rng_mode, &run.mod_scenes)?;
+            return Ok(session_over(runtime, battles, run));
+        }
         let event = data
             .new_game()
             .ok_or_else(|| "pack has no title initializer (game_start.json)".to_owned())?
             .event_index;
         let mut runtime =
             Runtime::new_game(data, step_frames).map_err(|error| error.to_string())?;
-        arm(&mut runtime, &battles)?;
+        arm_runtime(&mut runtime, &battles, run.battle_rng_mode, &run.mod_scenes)?;
         if !runtime.start_event(event) {
             return Err(format!("the opening event {event:#x} has no scene"));
         }
@@ -295,6 +334,9 @@ impl Start {
             step_frames,
             scene_dialogue_autoclose,
             title_autostart,
+            battle_rng_mode,
+            mod_scenes,
+            entry_override,
         } = self;
         Parts {
             data,
@@ -304,6 +346,9 @@ impl Start {
                 store,
                 scene_dialogue_autoclose,
                 title_autostart,
+                battle_rng_mode,
+                mod_scenes,
+                entry_override,
             },
         }
     }
@@ -319,14 +364,25 @@ impl RunConfig {
     }
 }
 
-/// Arms `runtime` with the run's battle files, when it has any.
-fn arm(runtime: &mut Runtime, battles: &Option<BattleFiles>) -> Result<(), String> {
-    match battles {
-        Some(files) => runtime
-            .enable_battles(files)
-            .map_err(|error| error.to_string()),
-        None => Ok(()),
+/// Arms `runtime` with the run's battle files, RNG mode, and mod scene programs.
+fn arm_runtime(
+    runtime: &mut Runtime,
+    battles: &Option<BattleFiles>,
+    battle_rng_mode: BattleRngMode,
+    mod_scenes: &BTreeMap<u16, DataSceneProgram>,
+) -> Result<(), String> {
+    runtime.set_battle_rng(battle_rng_mode);
+    for program in mod_scenes.values() {
+        runtime
+            .register_data_scene(program)
+            .map_err(|error| error.to_string())?;
     }
+    if let Some(files) = battles {
+        runtime
+            .enable_battles(files)
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
 }
 
 /// A session over a runtime whose battles still need arming.
@@ -335,7 +391,7 @@ fn over_runtime(
     battles: Option<BattleFiles>,
     run: RunConfig,
 ) -> Result<Session, String> {
-    arm(&mut runtime, &battles)?;
+    arm_runtime(&mut runtime, &battles, run.battle_rng_mode, &run.mod_scenes)?;
     Ok(session_over(runtime, battles, run))
 }
 
@@ -347,9 +403,15 @@ fn session_over(runtime: Runtime, battles: Option<BattleFiles>, run: RunConfig) 
         store,
         scene_dialogue_autoclose,
         title_autostart,
+        battle_rng_mode,
+        mod_scenes,
+        entry_override,
     } = run;
     let mut session = Session::over(runtime, store);
     session.battle_files = battles;
+    session.battle_rng_mode = battle_rng_mode;
+    session.mod_scenes = mod_scenes;
+    session.entry_override = entry_override;
     session.set_scene_dialogue_autoclose(scene_dialogue_autoclose);
     session.set_title_autostart(title_autostart);
     session

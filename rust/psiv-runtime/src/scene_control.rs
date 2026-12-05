@@ -13,11 +13,6 @@ impl Runtime {
     /// Validates and registers a data-defined scene program for `program.event_id`,
     /// overriding any compiled retail scene with the same event index or adding
     /// a new custom event index (#793).
-    ///
-    /// Kept test-only during the bounded spike until a public mod-folder scene
-    /// contract is greenlit; callers outside tests can still validate scenes
-    /// through [`crate::compile_data_scene`].
-    #[cfg(test)]
     pub(crate) fn register_data_scene(
         &mut self,
         program: &psiv_data::DataSceneProgram,

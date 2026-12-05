@@ -1,0 +1,784 @@
+{
+  "by_char": {
+    " ": 53,
+    "!": 54,
+    "'": 55,
+    "(": 75,
+    ")": 76,
+    "+": 73,
+    ",": 67,
+    "-": 68,
+    ".": 56,
+    "/": 74,
+    "0": 57,
+    "1": 58,
+    "2": 59,
+    "3": 60,
+    "4": 61,
+    "5": 62,
+    "6": 63,
+    "7": 64,
+    "8": 65,
+    "9": 66,
+    ":": 70,
+    "<": 71,
+    ">": 72,
+    "?": 69,
+    "A": 1,
+    "B": 2,
+    "C": 3,
+    "D": 4,
+    "E": 5,
+    "F": 6,
+    "G": 7,
+    "H": 8,
+    "I": 9,
+    "J": 10,
+    "K": 11,
+    "L": 12,
+    "M": 13,
+    "N": 14,
+    "O": 15,
+    "P": 16,
+    "Q": 17,
+    "R": 18,
+    "S": 19,
+    "T": 20,
+    "U": 21,
+    "V": 22,
+    "W": 23,
+    "X": 24,
+    "Y": 25,
+    "Z": 26,
+    "_": 77,
+    "a": 27,
+    "b": 28,
+    "c": 29,
+    "d": 30,
+    "e": 31,
+    "f": 32,
+    "g": 33,
+    "h": 34,
+    "i": 35,
+    "j": 36,
+    "k": 37,
+    "l": 38,
+    "m": 39,
+    "n": 40,
+    "o": 41,
+    "p": 42,
+    "q": 43,
+    "r": 44,
+    "s": 45,
+    "t": 46,
+    "u": 47,
+    "v": 48,
+    "w": 49,
+    "x": 50,
+    "y": 51,
+    "z": 52
+  },
+  "format_version": 3,
+  "glyph": {
+    "count": 77,
+    "height": 16,
+    "width": 8
+  },
+  "glyphs": [
+    {
+      "blank": false,
+      "byte": 1,
+      "char": "A",
+      "height": 16,
+      "width": 8,
+      "x": 0,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 2,
+      "char": "B",
+      "height": 16,
+      "width": 8,
+      "x": 8,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 3,
+      "char": "C",
+      "height": 16,
+      "width": 8,
+      "x": 16,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 4,
+      "char": "D",
+      "height": 16,
+      "width": 8,
+      "x": 24,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 5,
+      "char": "E",
+      "height": 16,
+      "width": 8,
+      "x": 32,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 6,
+      "char": "F",
+      "height": 16,
+      "width": 8,
+      "x": 40,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 7,
+      "char": "G",
+      "height": 16,
+      "width": 8,
+      "x": 48,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 8,
+      "char": "H",
+      "height": 16,
+      "width": 8,
+      "x": 56,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 9,
+      "char": "I",
+      "height": 16,
+      "width": 8,
+      "x": 64,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 10,
+      "char": "J",
+      "height": 16,
+      "width": 8,
+      "x": 72,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 11,
+      "char": "K",
+      "height": 16,
+      "width": 8,
+      "x": 80,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 12,
+      "char": "L",
+      "height": 16,
+      "width": 8,
+      "x": 88,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 13,
+      "char": "M",
+      "height": 16,
+      "width": 8,
+      "x": 96,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 14,
+      "char": "N",
+      "height": 16,
+      "width": 8,
+      "x": 104,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 15,
+      "char": "O",
+      "height": 16,
+      "width": 8,
+      "x": 112,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 16,
+      "char": "P",
+      "height": 16,
+      "width": 8,
+      "x": 120,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 17,
+      "char": "Q",
+      "height": 16,
+      "width": 8,
+      "x": 128,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 18,
+      "char": "R",
+      "height": 16,
+      "width": 8,
+      "x": 136,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 19,
+      "char": "S",
+      "height": 16,
+      "width": 8,
+      "x": 144,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 20,
+      "char": "T",
+      "height": 16,
+      "width": 8,
+      "x": 152,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 21,
+      "char": "U",
+      "height": 16,
+      "width": 8,
+      "x": 160,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 22,
+      "char": "V",
+      "height": 16,
+      "width": 8,
+      "x": 168,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 23,
+      "char": "W",
+      "height": 16,
+      "width": 8,
+      "x": 176,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 24,
+      "char": "X",
+      "height": 16,
+      "width": 8,
+      "x": 184,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 25,
+      "char": "Y",
+      "height": 16,
+      "width": 8,
+      "x": 192,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 26,
+      "char": "Z",
+      "height": 16,
+      "width": 8,
+      "x": 200,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 27,
+      "char": "a",
+      "height": 16,
+      "width": 8,
+      "x": 208,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 28,
+      "char": "b",
+      "height": 16,
+      "width": 8,
+      "x": 216,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 29,
+      "char": "c",
+      "height": 16,
+      "width": 8,
+      "x": 224,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 30,
+      "char": "d",
+      "height": 16,
+      "width": 8,
+      "x": 232,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 31,
+      "char": "e",
+      "height": 16,
+      "width": 8,
+      "x": 240,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 32,
+      "char": "f",
+      "height": 16,
+      "width": 8,
+      "x": 248,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 33,
+      "char": "g",
+      "height": 16,
+      "width": 8,
+      "x": 256,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 34,
+      "char": "h",
+      "height": 16,
+      "width": 8,
+      "x": 264,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 35,
+      "char": "i",
+      "height": 16,
+      "width": 8,
+      "x": 272,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 36,
+      "char": "j",
+      "height": 16,
+      "width": 8,
+      "x": 280,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 37,
+      "char": "k",
+      "height": 16,
+      "width": 8,
+      "x": 288,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 38,
+      "char": "l",
+      "height": 16,
+      "width": 8,
+      "x": 296,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 39,
+      "char": "m",
+      "height": 16,
+      "width": 8,
+      "x": 304,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 40,
+      "char": "n",
+      "height": 16,
+      "width": 8,
+      "x": 312,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 41,
+      "char": "o",
+      "height": 16,
+      "width": 8,
+      "x": 320,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 42,
+      "char": "p",
+      "height": 16,
+      "width": 8,
+      "x": 328,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 43,
+      "char": "q",
+      "height": 16,
+      "width": 8,
+      "x": 336,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 44,
+      "char": "r",
+      "height": 16,
+      "width": 8,
+      "x": 344,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 45,
+      "char": "s",
+      "height": 16,
+      "width": 8,
+      "x": 352,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 46,
+      "char": "t",
+      "height": 16,
+      "width": 8,
+      "x": 360,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 47,
+      "char": "u",
+      "height": 16,
+      "width": 8,
+      "x": 368,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 48,
+      "char": "v",
+      "height": 16,
+      "width": 8,
+      "x": 376,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 49,
+      "char": "w",
+      "height": 16,
+      "width": 8,
+      "x": 384,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 50,
+      "char": "x",
+      "height": 16,
+      "width": 8,
+      "x": 392,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 51,
+      "char": "y",
+      "height": 16,
+      "width": 8,
+      "x": 400,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 52,
+      "char": "z",
+      "height": 16,
+      "width": 8,
+      "x": 408,
+      "y": 0
+    },
+    {
+      "blank": true,
+      "byte": 53,
+      "char": " ",
+      "height": 16,
+      "width": 8,
+      "x": 416,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 54,
+      "char": "!",
+      "height": 16,
+      "width": 8,
+      "x": 424,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 55,
+      "char": "'",
+      "height": 16,
+      "width": 8,
+      "x": 432,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 56,
+      "char": ".",
+      "height": 16,
+      "width": 8,
+      "x": 440,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 57,
+      "char": "0",
+      "height": 16,
+      "width": 8,
+      "x": 448,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 58,
+      "char": "1",
+      "height": 16,
+      "width": 8,
+      "x": 456,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 59,
+      "char": "2",
+      "height": 16,
+      "width": 8,
+      "x": 464,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 60,
+      "char": "3",
+      "height": 16,
+      "width": 8,
+      "x": 472,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 61,
+      "char": "4",
+      "height": 16,
+      "width": 8,
+      "x": 480,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 62,
+      "char": "5",
+      "height": 16,
+      "width": 8,
+      "x": 488,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 63,
+      "char": "6",
+      "height": 16,
+      "width": 8,
+      "x": 496,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 64,
+      "char": "7",
+      "height": 16,
+      "width": 8,
+      "x": 504,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 65,
+      "char": "8",
+      "height": 16,
+      "width": 8,
+      "x": 512,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 66,
+      "char": "9",
+      "height": 16,
+      "width": 8,
+      "x": 520,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 67,
+      "char": ",",
+      "height": 16,
+      "width": 8,
+      "x": 528,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 68,
+      "char": "-",
+      "height": 16,
+      "width": 8,
+      "x": 536,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 69,
+      "char": "?",
+      "height": 16,
+      "width": 8,
+      "x": 544,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 70,
+      "char": ":",
+      "height": 16,
+      "width": 8,
+      "x": 552,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 71,
+      "char": "<",
+      "height": 16,
+      "width": 8,
+      "x": 560,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 72,
+      "char": ">",
+      "height": 16,
+      "width": 8,
+      "x": 568,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 73,
+      "char": "+",
+      "height": 16,
+      "width": 8,
+      "x": 576,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 74,
+      "char": "/",
+      "height": 16,
+      "width": 8,
+      "x": 584,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 75,
+      "char": "(",
+      "height": 16,
+      "width": 8,
+      "x": 592,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 76,
+      "char": ")",
+      "height": 16,
+      "width": 8,
+      "x": 600,
+      "y": 0
+    },
+    {
+      "blank": false,
+      "byte": 77,
+      "char": "_",
+      "height": 16,
+      "width": 8,
+      "x": 608,
+      "y": 0
+    }
+  ],
+  "png": "dialogue/font.png",
+  "unmapped_glyphs": []
+}

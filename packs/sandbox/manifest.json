@@ -1,0 +1,85 @@
+{
+  "collision": {
+    "blocking_types": [
+      8,
+      9,
+      10,
+      11,
+      12
+    ],
+    "cell_pixels": 16
+  },
+  "fifth": {
+    "path": "fifth/fifth.json",
+    "sha256": "b13512a1ea157725c7130f412bb61f181e81000abe8536b577095c156f44eb0b"
+  },
+  "format_version": 3,
+  "game_start": {
+    "chest_flags_set": [],
+    "event_flags_set": [],
+    "extended_event_flags_set": [],
+    "facing": {
+      "id": 0,
+      "name": "down"
+    },
+    "map": {
+      "id": 16,
+      "id_hex": "0x010",
+      "symbol": "SandboxTown"
+    },
+    "party": [
+      "Robin"
+    ],
+    "town_flags_set": [],
+    "x_cell": 10,
+    "y_cell": 7
+  },
+  "generator": "psiv_pack.sandbox",
+  "guild": {
+    "path": "guild/guild.json",
+    "sha256": "493c37a44d3dfba629a1c884ce45c94583674430dabaed153f8ff10117d6a0fc"
+  },
+  "layout_blob_size_mismatches": [],
+  "map_count": 2,
+  "maps": [
+    {
+      "height_cells": 14,
+      "height_pixels": 224,
+      "id": 16,
+      "id_hex": "0x010",
+      "json": "maps/010_SandboxTown.json",
+      "json_sha256": "3b508fba86b294bb0e94c02882630a51c9c1843eeab1c088ea921e35f133b072",
+      "png": "maps/010_SandboxTown.png",
+      "png_sha256": "87b99ed7e3dbb269920b34d9f640a2c92e65301b03a978ac8768c4a16f20071d",
+      "symbol": "SandboxTown",
+      "width_cells": 20,
+      "width_pixels": 320
+    },
+    {
+      "height_cells": 10,
+      "height_pixels": 160,
+      "id": 17,
+      "id_hex": "0x011",
+      "json": "maps/011_SandboxHall.json",
+      "json_sha256": "35652b62c72d8c0d7b639f542922fb795021c37544bd44e78d1316ba18afeb4a",
+      "png": "maps/011_SandboxHall.png",
+      "png_sha256": "e087f56ae00053523bbc3479359e2de9d74bacb26d5242da3fc51e4f5b1a7a08",
+      "symbol": "SandboxHall",
+      "width_cells": 12,
+      "width_pixels": 192
+    }
+  ],
+  "rom": {
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "size_bytes": 0
+  },
+  "skipped": [],
+  "unloaded_patterns": [],
+  "unpacked_warp_targets": [],
+  "warps": {
+    "count": 2,
+    "rect_units": "collision cells",
+    "standing_cell_y_offset": 1,
+    "without_map_change_cell": []
+  }
+}

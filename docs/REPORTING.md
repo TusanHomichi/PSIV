@@ -44,9 +44,7 @@ what is missing.
 - **GPU / renderer & display:** Shown near the top of `logs/godot.log` (e.g.
   renderer, GPU name, and on Linux whether running under X11, Wayland, or Gamescope).
 - **Input device:** Keyboard, or controller model (Xbox, DualSense, Steam Deck, etc.).
-- **ROM check:** Did the ROM pass PSIV's SHA-256 verification
-  (`511f35cc11f88316f8b8940e28ab298bd75a4da193672a80172884d6eb913b6a`)? If the
-  issue happened on the setup screen itself, include the exact error text shown.
+- **ROM / pack check:** Did you launch with your US retail ROM (`511f35cc11f88316f8b8940e28ab298bd75a4da193672a80172884d6eb913b6a`), **Play Sandbox (No ROM)**, or mods in `mods/`? Include the exact setup error text if setup failed, plus relevant `settings.json` options (aspect, shader, Turbo, Battle RNG, audio source).
 
 ### 2. Game log (`logs/godot.log`)
 
@@ -102,13 +100,13 @@ Use a short, scannable title prefixed with one area from this table:
 
 | Area prefix | Covers | Owning docs / map |
 | --- | --- | --- |
-| `[setup]` | First-run ROM picker, pack builder, startup failure | `docs/PLAYING.md` |
+| `[setup]` | First-run ROM picker, in-process pack builder, Sandbox launch, startup/mod failure | `docs/PLAYING.md` |
 | `[field]` | Towns, dungeons, overworld, walking, collision, NPCs, chests, vehicles, transitions | `docs/FEATURE_MAP.md` |
 | `[battle]` | Combat math, turn order, techniques/skills/macros, enemy AI, battle UI/animations | `docs/FEATURE_MAP.md` |
 | `[cutscene]` | Story scenes, comic panels, dialogue, triggers, ending | `docs/FEATURE_MAP.md` |
 | `[camp]` | Camp menu, items, equip, status, order, shops, inns, save/load | `docs/FEATURE_MAP.md` |
-| `[audio]` | Music, SFX, FM/PSG synth, crackling, missing or stuck tracks | `docs/FEATURE_MAP.md` |
-| `[platform]` | Linux/Windows/macOS/Steam Deck packaging, windowing, scaling, controllers | `docs/PLAYING.md` |
+| `[audio]` | Music, SFX, FM/PSG synth, audio mix, external mod audio, crackling or stuck tracks | `docs/FEATURE_MAP.md` |
+| `[platform]` | Linux/Windows/macOS/Steam Deck packaging, windowing, shaders/scaling, options/remapping, controllers | `docs/PLAYING.md` |
 
 Examples:
 - `[battle] Macro skips Chaz's turn when target dies mid-round`
@@ -157,7 +155,7 @@ Match these headings (they mirror [`.github/ISSUE_TEMPLATE/bug.yml`](../.github/
 - **Platform:** <!-- e.g. Windows 11 x86-64 / macOS 15 arm64 / Ubuntu 24.04 x86-64 -->
 - **GPU / renderer / display:** <!-- from top of godot.log -->
 - **Input:** <!-- keyboard / controller model -->
-- **ROM SHA-256 matched:** yes / no / failed on setup screen
+- **ROM SHA-256 matched / Sandbox / Mods:** <!-- yes / Play Sandbox (No ROM) / failed on setup screen + active mods/options -->
 
 ### Log excerpt
 ```text
