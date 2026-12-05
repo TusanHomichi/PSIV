@@ -4,7 +4,7 @@
 - **Pointer:** `CutscenePtrs[$19]`; scene `$8019`.
 - **Trigger:** `RunEventsJmpTbl[$3A]`, Seth Joined `$C1` clear at Motavia
   coordinates `($770,$9B0)`.
-- **Data:** `dezo_campaign.rs`, `MEETING_SETH` (12 ops).
+- **Data:** `dezo_campaign_late.rs`, `MEETING_SETH` (12 ops).
 
 ## Clone audit
 

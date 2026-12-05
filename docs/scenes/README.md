@@ -27,15 +27,17 @@ map reload — is listed with its port status in
 
 **Layout writes are held to the pack.** Every `SceneOp::WriteMapChunks` needs a chunk the pack's
 patch atlas carries for its map (`write_scene_map_chunks` refuses one it cannot resolve, #67).
-`psiv_tools.map_patches.SCENE_CHUNK_WRITES` is the one cited table of those writes and
-[`tests/test_scene_chunk_atlas.py`](../../tests/test_scene_chunk_atlas.py) fails a registry write
-with no row, or a row the pack does not resolve, naming the scene and the chunk.
+`psiv_tools.map_patches.SCENE_CHUNK_WRITES` is the one cited table of those writes (the Rust pack
+builder's `SCENE_CHUNK_WRITES` holds the same rows, `tests/test_map_patches.py`) and
+[`rust/psiv-pack/tests/scene_chunk_atlas.rs`](../../rust/psiv-pack/tests/scene_chunk_atlas.rs)
+fails a compiled registry write with no row, or a row the pack does not resolve, naming the scene
+and the chunk.
 
 **Revision-conditional ops are audited.** Every transcribed scene's
 `if revision>0` / `else` blocks and its retail `DialogueTreesToRAM` calls are
 counted in [the revision audit](REVISION_AUDIT.md), which is what caught the
 four missed tree-6 loads (the scenes then read the wrong dialogue tree). Guarded by
-[`tests/test_scene_trees.py`](../../tests/test_scene_trees.py) and
+[`dialogue_trees_image.rs`](../../rust/psiv-core/src/scenes/dialogue_trees_image.rs) and
 `psiv-core`'s `every_scene_loads_the_trees_its_retail_bytes_load`.
 
 **`Event_GetAndRunDialogue*` callers are audited.** Every cartridge caller of

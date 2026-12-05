@@ -245,7 +245,8 @@ cartridge keeps no other route to the field event dispatcher.
 
 Each allowlisted event has exactly one of these five issues, so work that
 reaches an area has its own worklist. A scene that lands removes its
-entry and lowers `ALLOWLIST_CEILING` in `tests/event_census.py` and
+entry and lowers `ALLOWLIST_CEILING` in `tests/event_census.py`;
+`python3 -m tests.event_census --write` copies it into
 `rust/psiv-core/tests/event_census.rs`.
 
 <!-- counts:begin -->

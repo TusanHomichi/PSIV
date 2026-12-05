@@ -153,8 +153,9 @@ class SceneChunkWrite:
 #: Every `WriteMapChunks` in the scene registry, by map. The atlas must carry
 #: each chunk's pixels and collision (`write_scene_map_chunks` refuses a write
 #: it cannot resolve: `scene chunk atlas is absent`, #67), so a transcribed scene
-#: write that is missing here fails `tests/test_scene_chunk_atlas.py`, naming the
-#: scene and the chunk, before a route halts on it.
+#: write that is missing here fails `rust/psiv-pack/tests/scene_chunk_atlas.rs`
+#: (through the Rust builder's copy, which `tests/test_map_patches.py` holds to
+#: this one), naming the scene and the chunk, before a route halts on it.
 SCENE_CHUNK_WRITES: tuple[SceneChunkWrite, ...] = (
     SceneChunkWrite(
         scene="Event_JuzaDefeated",

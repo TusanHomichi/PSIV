@@ -86,6 +86,7 @@ pub(crate) mod post_rika_events;
 pub(crate) mod post_zio_cutscenes;
 pub(crate) mod ranch;
 pub(crate) mod recovery;
+mod refs;
 pub(crate) mod retail_endgame;
 pub(crate) mod rocky;
 pub(crate) mod soldiers_temple;
@@ -108,6 +109,8 @@ mod dialogue_callers_image;
 #[cfg(test)]
 mod dialogue_resumes_image;
 #[cfg(test)]
+mod dialogue_trees_image;
+#[cfg(test)]
 mod display_calls_image;
 #[cfg(test)]
 mod dma_census;
@@ -128,10 +131,13 @@ mod plain_event_fades;
 #[cfg(test)]
 mod ship_route_trace;
 #[cfg(test)]
+mod vahal_events_image;
+#[cfg(test)]
 mod wait_census;
 #[cfg(test)]
 mod zio_fade_boundaries;
 
+use dezo_campaign::dezo_campaign_late;
 pub use field_reload::{field_reload_is_proxy, field_reload_rows};
 pub(crate) use flight::INSIDE_SPACESHIP_ROUTE;
 pub use flight::{
@@ -139,6 +145,7 @@ pub use flight::{
     SPACEPORT_MAPS, WORLD_AIR_CASTLE, WORLD_COUNT, WORLD_DEZOLIS, WORLD_KURAN, WORLD_MOTAVIA,
     WORLD_RYKROS, WORLD_ZELAN, destination_mask_byte, destination_worlds, flight_target,
 };
+pub use refs::SceneRefs;
 
 use crate::scene::{DialogueId, DialogueSource, DialogueWindow, SceneOp};
 use crate::scene_runner::Scene;
@@ -193,8 +200,37 @@ pub(crate) const fn cutscene3(entry: u16) -> SceneOp {
     }
 }
 
-/// Every transcribed scene, in story order.
-pub static SCENES: &[Scene] = &[
+/// Writes [`SCENES`] and [`SCENE_METADATA`] from one list of `module::STATIC`
+/// paths, so every registered scene carries the module and static that define
+/// it with nothing to keep in step by hand.
+macro_rules! registry {
+    ($($module:ident :: $symbol:ident),* $(,)?) => {
+        /// Every transcribed scene, in story order.
+        pub static SCENES: &[Scene] = &[$($module::$symbol),*];
+
+        /// [`SCENES`], entry for entry, with the module under `scenes/` (the
+        /// file stem) and the static each scene is defined as.
+        pub static SCENE_METADATA: &[SceneMeta] = &[$(SceneMeta {
+            module: stringify!($module),
+            symbol: stringify!($symbol),
+            scene: &$module::$symbol,
+        }),*];
+    };
+}
+
+/// Where a registered scene is defined.
+#[derive(Debug, Clone, Copy)]
+pub struct SceneMeta {
+    /// The module under `rust/psiv-core/src/scenes/` that defines the static:
+    /// its file stem, `dezo_campaign_late` for the scenes that file holds.
+    pub module: &'static str,
+    /// The static's name, `SPACESHIP_SABOTAGE`.
+    pub symbol: &'static str,
+    /// The scene.
+    pub scene: &'static Scene,
+}
+
+registry! {
     game_start::GAME_START,
     opening::PIATA_CHAZ_ALONE,
     opening::ALYS_FOUND,
@@ -300,22 +336,22 @@ pub static SCENES: &[Scene] = &[
     dezo_campaign::DARK_FORCE_2,
     dezo_campaign::LUTZ_REVELATION,
     gumbious_events::ECLIPSE_TORCH_STOLEN,
-    dezo_campaign::DARK_FORCE_2_DEFEATED,
-    dezo_campaign::MEETING_SETH,
-    dezo_campaign::AERO_PRISM,
-    dezo_campaign::DARK_FORCE_3_DEFEATED,
-    dezo_campaign::RESHEL_BATTLE,
-    dezo_campaign::CLM_CENTER_FORCED_BATTLE,
-    dezo_campaign::CLM_CENTER_AFTER_BATTLE,
-    dezo_campaign::D_ELM_LARS,
-    dezo_campaign::AFTER_D_ELM_LARS_BATTLE,
-    dezo_campaign::FINDING_AIR_CASTLE,
-    dezo_campaign::AIR_CASTLE_ARRIVAL,
-    dezo_campaign::XE_ATHOUL_BEFORE_BATTLE,
-    dezo_campaign::AIR_CASTLE_FAKE_CHEST,
-    dezo_campaign::LASHIEC_APPEARANCE,
-    dezo_campaign::LASHIEC_DEFEATED,
-    dezo_campaign::GUMBIOUS_BISHOP,
+    dezo_campaign_late::DARK_FORCE_2_DEFEATED,
+    dezo_campaign_late::MEETING_SETH,
+    dezo_campaign_late::AERO_PRISM,
+    dezo_campaign_late::DARK_FORCE_3_DEFEATED,
+    dezo_campaign_late::RESHEL_BATTLE,
+    dezo_campaign_late::CLM_CENTER_FORCED_BATTLE,
+    dezo_campaign_late::CLM_CENTER_AFTER_BATTLE,
+    dezo_campaign_late::D_ELM_LARS,
+    dezo_campaign_late::AFTER_D_ELM_LARS_BATTLE,
+    dezo_campaign_late::FINDING_AIR_CASTLE,
+    dezo_campaign_late::AIR_CASTLE_ARRIVAL,
+    dezo_campaign_late::XE_ATHOUL_BEFORE_BATTLE,
+    dezo_campaign_late::AIR_CASTLE_FAKE_CHEST,
+    dezo_campaign_late::LASHIEC_APPEARANCE,
+    dezo_campaign_late::LASHIEC_DEFEATED,
+    dezo_campaign_late::GUMBIOUS_BISHOP,
     dezo_endgame::STRENGTH_TOWER_TOP,
     dezo_endgame::COURAGE_TOWER_TOP,
     dezo_endgame::DE_VARS,
@@ -396,7 +432,7 @@ pub static SCENES: &[Scene] = &[
     vehicles::BOARDING_ICE_DIGGER,
     vehicles::BOARDING_HYDROFOIL,
     vehicles::GETTING_OFF_VEHICLE,
-];
+}
 
 /// The scene an event index selects, if it has been transcribed.
 #[must_use]

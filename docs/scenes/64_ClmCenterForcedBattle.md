@@ -4,7 +4,7 @@
 - **Pointer:** `EventPtrs[$54]`; event `$0054`.
 - **Trigger:** `RunEventsJmpTbl[$3E]`, Dezo Gyla Laugiah `$92` and Dark Force 2
   `$9E` clear.
-- **Data:** `dezo_campaign.rs`, `CLM_CENTER_FORCED_BATTLE` (4 ops).
+- **Data:** `dezo_campaign_late.rs`, `CLM_CENTER_FORCED_BATTLE` (4 ops).
 
 ## Clone audit
 

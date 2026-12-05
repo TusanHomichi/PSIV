@@ -212,10 +212,7 @@ pub const EXEMPT: &[Exempt] = &[
     ),
     // The launcher census's cases: launchers it reads from strings, not files.
     ("tests/test_run_root.py", None),
-    (
-        "tests/test_route_abilities.py",
-        Some(&["scene.md", "parent.rs", "child.rs"]),
-    ),
+    ("tests/test_route_abilities.py", Some(&["scene.md"])),
     (
         "tests/test_oracle_host_binary.py",
         Some(&["oracle/new_launcher.py", "new_launcher.py"]),
@@ -246,8 +243,6 @@ pub const EXEMPT: &[Exempt] = &[
         "rust/psiv-core/src/battle/replay/stream.rs",
         Some(&["state.md"]),
     ),
-    // Rust syntax quoted as an example: `#[path = "x.rs"] mod x;`.
-    ("oracle/sweep/route_abilities.py", Some(&["x.rs"])),
 ];
 
 const START: &str = r"(?<![\w./$~-])";

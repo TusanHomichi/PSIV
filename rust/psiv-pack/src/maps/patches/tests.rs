@@ -319,6 +319,7 @@ fn a_moved_or_incomplete_scene_table_is_refused() {
             1,
             "087d80f7f182dd44f184aa86ca34488853ebcc04f0c60d5294919a466b463831",
         )],
+        via: Via::Scene,
     };
     assert_eq!(
         row_chunks(&[0xAB, 2, 3, 0xFF], &row).unwrap(),

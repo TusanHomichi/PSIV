@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 
-from psiv_tools import decode_cache
+from psiv_tools import decode_cache, map_patches
 from psiv_tools.core import read_rom
 from psiv_tools.layouts import ChunkTable, chunk_palette
 from psiv_tools.map_effects import extract_map_effects
@@ -36,8 +36,10 @@ from psiv_tools.map_patches import (
 from psiv_tools.maps import extract_maps
 from psiv_tools.map_layouts import layout_spec
 from psiv_tools.map_layouts import decode_layout_section
+from tools import rust_helper
 
-ROM = Path(__file__).resolve().parents[1] / "Phantasy Star IV (USA).md"
+ROOT = Path(__file__).resolve().parents[1]
+ROM = ROOT / "Phantasy Star IV (USA).md"
 
 MAP_ZEMA = 0x24
 MAP_BIRTH_VALLEY_B1 = 0x2C
@@ -410,6 +412,92 @@ class TestEveryMapThatPatches(unittest.TestCase):
         self.assertEqual(totals["cells"], totals["layout_writes"] * 4)
         # Only Zema and BirthValley_B1 patch a doorway into existence.
         self.assertEqual(totals["map_change_cells"], TOTAL_MAP_CHANGE_CELLS)
+
+
+def python_rows(rows=map_patches.SCENE_CHUNK_WRITES) -> list[tuple]:
+    """This module's `SCENE_CHUNK_WRITES`, citations aside, sorted."""
+    return sorted(
+        (row.scene, row.map_id, tuple(sorted(row.chunks)), row.table,
+         tuple((o, n, h.lower()) for o, n, h in row.checks), row.via)
+        for row in rows
+    )
+
+
+def rust_rows(rows: list[dict] | None = None) -> list[tuple]:
+    """The pack builder's rows (`psiv-scene-loads scene-chunk-writes`), in
+    `python_rows`' shape."""
+    rows = rows if rows is not None else rust_helper.scene_chunk_writes(ROOT)
+    return sorted(
+        (row["scene"], row["map_id"], tuple(sorted(row["chunks"])),
+         tuple(row["table"]) if row["table"] is not None else None,
+         tuple((o, n, h.lower()) for o, n, h in row["checks"]), row["via"])
+        for row in rows
+    )
+
+
+class RustBuilderRows(unittest.TestCase):
+    """The Rust pack builder (`psiv_pack::maps::patches::SCENE_CHUNK_WRITES`)
+    has this module's rows: the same scenes, maps, chunks, tables, pinned
+    bytes and atlas sources. No ROM needed, so a row added to one builder
+    fails here rather than in the full emitted-atlas tests (the Wreckage row
+    did, #333)."""
+
+    def test_the_rust_builder_has_python_s_rows(self) -> None:
+        self.assertEqual(rust_rows(), python_rows())
+
+    def test_the_wreckage_row_is_in_both(self) -> None:
+        self.assertIn("Event_WreckageEngine", {row[0] for row in rust_rows()})
+        self.assertIn("Event_WreckageEngine", {row[0] for row in python_rows()})
+
+    # Negative controls: each way the Rust copy can drift is seen.
+    def _drifted(self, scene: str, via: str, change) -> list[tuple]:
+        """The Rust rows with `(scene, via)`'s row replaced by `change(row)`,
+        or dropped when that is `None`."""
+        rows = list(rust_helper.scene_chunk_writes(ROOT))
+        [at] = [i for i, row in enumerate(rows) if (row["scene"], row["via"]) == (scene, via)]
+        changed = change(dict(rows[at]))
+        rows[at:at + 1] = [] if changed is None else [changed]
+        return rust_rows(rows)
+
+    def test_a_drifted_rust_row_is_seen(self) -> None:
+        wreckage, crash, psyco = (("Event_WreckageEngine", "scene"),
+                                  ("Cutscene_CrashLaanding", "scene"),
+                                  ("Cutscene_PsycoWand", "map_effects"))
+        for row, change in (
+            (wreckage, lambda row: None),
+            (wreckage, lambda row: {**row, "chunks": [0xA7]}),
+            (wreckage, lambda row: {**row, "map_id": 0x0B7}),
+            (crash, lambda row: {**row, "table": [0x76E58, 22]}),
+            (wreckage, lambda row: {**row, "checks": [
+                *row["checks"][:3], [*row["checks"][3][:2], row["checks"][3][2][:-1] + "7"]]}),
+            (wreckage, lambda row: {**row, "checks": [
+                check for check in row["checks"] if check[0] != 0x6DD24]}),
+            (psyco, lambda row: {**row, "via": "scene"}),
+        ):
+            with self.subTest(row=row):
+                drifted = self._drifted(*row, change)
+                self.assertNotEqual(drifted, rust_rows())
+                self.assertNotEqual(drifted, python_rows())
+
+
+class WreckagePins(unittest.TestCase):
+    """`chunk_ids` refuses a change to any of the Wreckage's four `move.b` sites."""
+
+    def test_each_pinned_write_is_checked(self) -> None:
+        row = next(r for r in map_patches.SCENE_CHUNK_WRITES if r.scene == "Event_WreckageEngine")
+        self.assertEqual(len(row.checks), 4)
+        self.assertTrue(all(len(digest) == 64 and length >= 4 for _, length, digest in row.checks))
+        if not ROM.exists():
+            self.skipTest(f"ROM fixture not present at {ROM}")
+        image = ROM.read_bytes()
+        self.assertEqual(map_patches.chunk_ids(image, row), {0xA6})
+        for offset, _, _ in row.checks:
+            for delta in (0, 3):  # the opcode, and the chunk it stores
+                with self.subTest(offset=hex(offset), byte=delta):
+                    moved = bytearray(image)
+                    moved[offset + delta] ^= 1
+                    with self.assertRaisesRegex(MapPatchError, f"\\${offset:06X} moved"):
+                        map_patches.chunk_ids(bytes(moved), row)
 
 
 if __name__ == "__main__":

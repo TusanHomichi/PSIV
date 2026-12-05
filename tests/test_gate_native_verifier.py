@@ -19,7 +19,8 @@ from tools.py_suite import SLOW_PYTHON_MODULES
 HELPERS = {"psiv-native-verify": "PSIV_NATIVE_VERIFY_BINARY",
            "psiv-memory-verdict": "PSIV_MEMORY_VERDICT_BINARY",
            "psiv-float-guard": "PSIV_FLOAT_GUARD_BINARY",
-           "psiv-exit-leaks": "PSIV_EXIT_LEAKS_BINARY"}
+           "psiv-exit-leaks": "PSIV_EXIT_LEAKS_BINARY",
+           "psiv-scene-loads": "PSIV_SCENE_LOADS_BINARY"}
 
 
 class FakeCargo:

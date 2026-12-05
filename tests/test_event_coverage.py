@@ -21,8 +21,9 @@ shrink.
 `rust/psiv-core/tests/event_census.rs` carries the same table against the
 live registry (`scene_for`); this test compares that table and
 `docs/scenes/EVENT_COVERAGE.md` to the census, so all three stay one list.
-Regenerate the generated sections with
-`python3 -m tests.event_census --rust` and `--doc`.
+The registry the census reads is the compiled one (`psiv-scene-loads
+scene-scope`). Regenerate the generated sections with
+`python3 -m tests.event_census --write`.
 
 The negative controls at the end show each leg fails on its own defect, the
 first being the one the brief asks for: unregister a scene and the guard
@@ -30,7 +31,6 @@ fails, naming it.
 """
 from __future__ import annotations
 
-import re
 import unittest
 
 from tests import event_census as ec
@@ -39,6 +39,27 @@ RUST_TABLE, DOC, between = ec.RUST_TABLE, ec.DOC, ec.between
 DOC_BEGIN, DOC_END = ec.DOC_BEGIN, ec.DOC_END
 COUNTS_BEGIN, COUNTS_END = ec.COUNTS_BEGIN, ec.COUNTS_END
 RUST_BEGIN, RUST_END = ec.RUST_BEGIN, ec.RUST_END
+CONSTS_BEGIN, CONSTS_END = ec.CONSTS_BEGIN, ec.CONSTS_END
+
+
+class SharedConstants(unittest.TestCase):
+    """The Rust test's issues and ceiling are this module's; no ROM is read."""
+
+    def test_the_rust_test_shares_the_ceiling_and_the_issues(self) -> None:
+        text = RUST_TABLE.read_text(encoding="utf-8")
+        self.assertEqual(
+            between(text, CONSTS_BEGIN, CONSTS_END),
+            ec.rust_consts(),
+            "regenerate with `python3 -m tests.event_census --write`",
+        )
+
+    def test_a_raised_ceiling_or_a_dropped_issue_is_a_different_block(self) -> None:
+        text = RUST_TABLE.read_text(encoding="utf-8")
+        block = between(text, CONSTS_BEGIN, CONSTS_END)
+        self.assertNotEqual(block, ec.rust_consts(ec.ALLOWLIST_CEILING + 1))
+        dropped = block.replace("[56, 71, 81, 82, 83]", "[56, 71, 81, 82]")
+        self.assertNotEqual(dropped, block)
+        self.assertNotEqual(dropped, ec.rust_consts())
 
 
 @unittest.skipUnless(ec.ROM.exists(), f"ROM fixture not present at {ec.ROM}")
@@ -100,20 +121,13 @@ class EventCensus(unittest.TestCase):
         self.assertIn(0x4D, self.census.unreferenced_slots)
         self.assertIn(0x01, self.census.unreferenced_slots)
 
-    def test_the_rust_test_shares_the_ceiling_and_the_issues(self) -> None:
-        text = RUST_TABLE.read_text(encoding="utf-8")
-        ceiling = re.search(r"const ALLOWLIST_CEILING: usize = (\d+);", text)
-        self.assertEqual(int(ceiling.group(1)), ec.ALLOWLIST_CEILING)
-        issues = re.search(r"const ISSUES: \[u32; \d+\] = \[([^\]]*)\];", text)
-        self.assertEqual([int(v) for v in issues.group(1).split(",")], list(ec.ISSUES))
-
     @unittest.skipUnless(ec.ASM.exists(), "reference/ps4disasm not present (labels are navigation only)")
     def test_the_rust_table_is_the_census(self) -> None:
         text = RUST_TABLE.read_text(encoding="utf-8")
         self.assertEqual(
             between(text, RUST_BEGIN, RUST_END),
             ec.rust_rows(self.census, self.registry),
-            "regenerate with `python3 -m tests.event_census --rust`",
+            "regenerate with `python3 -m tests.event_census --write`",
         )
 
     @unittest.skipUnless(ec.ASM.exists(), "reference/ps4disasm not present (labels are navigation only)")
@@ -122,7 +136,7 @@ class EventCensus(unittest.TestCase):
         self.assertEqual(
             between(text, DOC_BEGIN, DOC_END),
             ec.doc_rows(self.census, self.registry),
-            "regenerate with `python3 -m tests.event_census --doc`",
+            "regenerate with `python3 -m tests.event_census --write`",
         )
         self.assertEqual(between(text, COUNTS_BEGIN, COUNTS_END), ec.issue_counts())
 
@@ -153,13 +167,13 @@ class NegativeControl(unittest.TestCase):
                 found = ec.problems(self.census, registry)
                 self.assertTrue(any(f"${event:04X} {name}" in f for f in found), found)
 
-    def test_a_scene_removed_from_the_sources_is_named(self) -> None:
-        sources = {p.name: p.read_text(encoding="utf-8") for p in ec.SCENES_DIR.glob("*.rs")}
-        text = sources["dezolis_route.rs"]
-        broken = text.replace("event: EventIndex(0x0043),", "event: EventIndex(0x7FFF),")
-        self.assertNotEqual(broken, text)
-        sources["dezolis_route.rs"] = broken
-        found = ec.problems(self.census, ec.registry_events(sources))
+    def test_a_scene_compiled_under_another_event_is_named(self) -> None:
+        scenes = [dict(scene) for scene in ec.rust_helper.scene_scope(ec.ROOT)]
+        moved = [scene for scene in scenes if scene["event"] == 0x43]
+        self.assertEqual([(s["module"], s["symbol"]) for s in moved],
+                         [("dezolis_route", "OUTSIDE_RAJA_TEMPLE")])
+        moved[0]["event"] = 0x7FFF
+        found = ec.problems(self.census, ec.registry_events(scenes))
         self.assertTrue(any("$0043 Event_OutsideRajaTemple" in f for f in found), found)
 
     def test_a_registered_scene_left_in_the_allowlist_is_reported(self) -> None:

@@ -4,7 +4,7 @@
 - **Pointer:** `EventPtrs[$55]`; event `$0055`.
 - **Trigger:** `RunEventsJmpTbl[$3F]`, Gyla `$92` set, Climate Center `$A4`
   and Dark Force 2 `$9E` clear.
-- **Data:** `dezo_campaign.rs`, `CLM_CENTER_AFTER_BATTLE` (2 ops).
+- **Data:** `dezo_campaign_late.rs`, `CLM_CENTER_AFTER_BATTLE` (2 ops).
 
 ## Clone audit
 

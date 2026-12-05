@@ -63,7 +63,7 @@ fn party_at(map: u16, x: u16, y: u16, extra: &[u16]) -> Option<Session> {
 
 /// Whether the pack carries Tyler's stair chunk (`$47`, `SCENE_CHUNK_WRITES`):
 /// a pack built before it was added cannot run the grave scene, and
-/// `tests/test_scene_chunk_atlas.py` is what fails on it.
+/// `rust/psiv-pack/tests/scene_chunk_atlas.rs` is what fails on it.
 fn tyler_atlas_ready() -> bool {
     let Some(set) = pack() else {
         return false;

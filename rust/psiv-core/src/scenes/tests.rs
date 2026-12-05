@@ -401,7 +401,7 @@ fn every_scene_validates_and_reaches_all_its_ops() {
 fn every_scene_loads_the_trees_its_retail_bytes_load() {
     // `DialogueTreesToRAM` calls per transcribed scene, counted in the US
     // retail image's own byte range for that scene
-    // (`docs/scenes/REVISION_AUDIT.md`; `tests/test_scene_trees.py`
+    // (`docs/scenes/REVISION_AUDIT.md`; `dialogue_trees_image.rs`
     // re-derives this column from the ROM, so the table cannot rot in
     // silence). A scene absent from this list loads no tree.
     //
