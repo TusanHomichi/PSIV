@@ -59,7 +59,7 @@ pub use diff::{
 };
 pub use inventory::{
     ModInventoryEntry, discover_enabled_mods_with_settings, find_mod_dir_by_id, inspect_mods_dir,
-    set_mod_enabled,
+    set_mod_enabled, validate_mod_dependencies,
 };
 pub use overlay::{PackOverlay, ValidatedPack};
 pub use patch::{apply_json_patch, diff_json, diff_json_with_options};

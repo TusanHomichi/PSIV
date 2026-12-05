@@ -52,7 +52,7 @@ presentation, the frame carries the views a shell draws (`Frame::battle`,
 | `with_step_frames(frames)` | a harness that walks at a different pace |
 | `with_battle_rng(mode)` | selects `BattleRngMode` (`RetailFeel`, `Fair`, or `Seeded`); updatable live via `Session::set_battle_rng` |
 | `with_mod_scenes(scenes)` | registers compiled mod scene overrides (`scenes/*.script` / `.json`) into the built runtime |
-| `with_entry_override(entry)` | starts `new_game()` on an alternate `(map_id, spawn_xy)` instead of the retail opening event |
+| `with_entry_override(entry)` | starts `new_game()` on an alternate `(map_id, spawn_idx)` instead of the retail opening event |
 | `power_on()` | retail's boot: the pack's own first control, at the title |
 | `field()` | the same boot with no front door (the debug selectors) |
 | `new_game()` | the title's START: the initializer, battles armed, the opening fired |

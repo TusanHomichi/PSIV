@@ -447,6 +447,7 @@ dependencies = [
  "libc",
  "psiv-core",
  "psiv-data",
+ "psiv-runtime",
  "psiv-testkit",
  "serde",
  "serde_json",

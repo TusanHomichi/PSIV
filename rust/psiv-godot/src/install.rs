@@ -246,6 +246,9 @@ pub(crate) fn resolve_mods_with_settings(
                     Err(err) => return Err((source, err)),
                 }
             }
+            if let Err(err) = psiv_data::mods::validate_mod_dependencies(&loaded) {
+                return Err((source, err));
+            }
             Ok((source, loaded))
         }
         ModSourceMode::Directory { mods_dir } => {
@@ -285,20 +288,32 @@ pub(crate) fn apply_active_mods_with_settings(
 ) -> Result<ModBootResult, (ModSourceMode, psiv_data::mods::ModError)> {
     let override_mods = std::env::var_os(MODS_ENV);
     let session_ignored = session_ignore_mods();
+    apply_active_mods_with_inputs(
+        override_mods.as_deref(),
+        session_ignored,
+        install,
+        base_pack,
+        user_mods,
+    )
+}
+
+pub(crate) fn apply_active_mods_with_inputs(
+    override_mods: Option<&OsStr>,
+    session_ignored: bool,
+    install: &Install,
+    base_pack: &Path,
+    user_mods: &ModUserSettings,
+) -> Result<ModBootResult, (ModSourceMode, psiv_data::mods::ModError)> {
     let unmodified = |source| ModBootResult {
         source,
         overlay: psiv_data::PackOverlay::base(base_pack),
         validated: None,
     };
-    let resolved = match resolve_mods_with_settings(
-        override_mods.as_deref(),
-        session_ignored,
-        install,
-        user_mods,
-    ) {
-        Ok((source, mods)) if mods.is_empty() => return Ok(unmodified(source)),
-        resolved => resolved,
-    };
+    let resolved =
+        match resolve_mods_with_settings(override_mods, session_ignored, install, user_mods) {
+            Ok((source, mods)) if mods.is_empty() => return Ok(unmodified(source)),
+            resolved => resolved,
+        };
     // Checked before any mod is validated or blamed, even one that failed to
     // load: the unmodified boot's own load, so the two cannot disagree.
     if StartupPack::load(&psiv_data::PackOverlay::base(base_pack), None).is_err() {
@@ -307,11 +322,28 @@ pub(crate) fn apply_active_mods_with_settings(
     }
     let (source, mods) = resolved?;
     match psiv_data::PackOverlay::load_validated(base_pack, &mods) {
-        Ok((overlay, validated)) => Ok(ModBootResult {
-            source,
-            overlay,
-            validated: Some(validated),
-        }),
+        Ok((overlay, validated)) => {
+            for (&event_id, program) in overlay.mod_scenes() {
+                if let Err(err) = psiv_runtime::compile_data_scene(program, &validated.game_data) {
+                    let (mod_id, file) = overlay
+                        .mod_scene_source(event_id)
+                        .unwrap_or(("unknown", "scenes"));
+                    return Err((
+                        source,
+                        psiv_data::mods::ModError::new(
+                            mod_id,
+                            file,
+                            format!("scene 0x{event_id:04X} ({}): {err}", program.name),
+                        ),
+                    ));
+                }
+            }
+            Ok(ModBootResult {
+                source,
+                overlay,
+                validated: Some(validated),
+            })
+        }
         Err(err) => Err((source, err)),
     }
 }
@@ -754,5 +786,73 @@ mod tests {
             resolve_pack_directory_with_session(None, Some(&session), &install),
             session
         );
+    }
+
+    #[test]
+    fn resolve_mods_explicit_paths_validates_dependencies_and_order() {
+        let scratch = psiv_testkit::scratch_dir("install-explicit-deps");
+        let install = Install::Checkout {
+            root: scratch.to_path_buf(),
+        };
+        let mod_a = scratch.join("base-a");
+        psiv_data::mods::init_mod_dir(
+            &mod_a,
+            &psiv_data::mods::ModManifest::new("base-a", "Base A", "1.0.0"),
+        )
+        .unwrap();
+
+        let mod_b = scratch.join("dep-b");
+        let mut mb = psiv_data::mods::ModManifest::new("dep-b", "Dep B", "1.0.0");
+        mb.dependencies = vec!["base-a".to_owned()];
+        psiv_data::mods::init_mod_dir(&mod_b, &mb).unwrap();
+
+        let (_, missing_err) = resolve_mods(Some(mod_b.as_os_str()), false, &install)
+            .expect_err("explicit PSIV_MODS missing dependency must fail");
+        assert_eq!(missing_err.mod_id, "dep-b");
+        assert!(missing_err.detail.contains("missing required dependency"));
+
+        let reversed = std::env::join_paths([&mod_b, &mod_a]).unwrap();
+        let (_, order_err) = resolve_mods(Some(reversed.as_os_str()), false, &install)
+            .expect_err("explicit PSIV_MODS reversed dependency order must fail");
+        assert_eq!(order_err.mod_id, "dep-b");
+        assert!(order_err.detail.contains("must load before"));
+
+        let ordered = std::env::join_paths([&mod_a, &mod_b]).unwrap();
+        let (_, loaded) = resolve_mods(Some(ordered.as_os_str()), false, &install).unwrap();
+        assert_eq!(loaded.len(), 2);
+    }
+
+    #[test]
+    fn apply_active_mods_rejects_invalid_mod_scene_with_attribution() {
+        let scratch = psiv_testkit::scratch_dir("install-invalid-scene");
+        let install = Install::Checkout {
+            root: scratch.to_path_buf(),
+        };
+        let sandbox_pack = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs/sandbox");
+        let bad_mod = install.mods_dir().join("bad-scene");
+        psiv_data::mods::init_mod_dir(
+            &bad_mod,
+            &psiv_data::mods::ModManifest::new("bad-scene", "Bad Scene", "1.0.0"),
+        )
+        .unwrap();
+        std::fs::create_dir_all(bad_mod.join("scenes")).unwrap();
+        std::fs::write(
+            bad_mod.join("scenes/bad.script"),
+            "scene 0x0001\nname \"bad_npc\"\ntarget_map 0x010\nset_npc_dialogue 99 0\nend\n",
+        )
+        .unwrap();
+
+        let (source, err) = apply_active_mods_with_inputs(
+            None,
+            false,
+            &install,
+            &sandbox_pack,
+            &ModUserSettings::default(),
+        )
+        .expect_err("invalid SetNpcDialogue NPC index must fail during mod boot");
+        assert!(matches!(source, ModSourceMode::Directory { .. }));
+        assert_eq!(err.mod_id, "bad-scene");
+        assert_eq!(err.file, "scenes/bad.script");
+        assert!(err.detail.contains("99"), "{err}");
     }
 }

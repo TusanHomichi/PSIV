@@ -16,8 +16,8 @@ use super::{
     DiscoveredMod, MOD_ASSETS_DIR, MOD_PATCHES_DIR, MOD_SCENES_DIR, ModError, ModManifest,
     collect_relative_files, map_art, normalize_rel,
     patch::{self, AddedRecordOwners, TouchedRecords},
-    reject_duplicate_mod_ids,
     tables::MAPS_JSON,
+    validate_mod_dependencies,
 };
 use crate::error::DataError;
 use crate::scene_script::parse_scene_script;
@@ -71,6 +71,7 @@ pub struct PackOverlay {
     added_record_owners: AddedRecordOwners,
     touched_records: TouchedRecords,
     mod_scenes: BTreeMap<u16, DataSceneProgram>,
+    mod_scene_sources: BTreeMap<u16, (String, String)>,
 }
 
 impl PackOverlay {
@@ -89,6 +90,7 @@ impl PackOverlay {
             added_record_owners: AddedRecordOwners::new(),
             touched_records: TouchedRecords::new(),
             mod_scenes: BTreeMap::new(),
+            mod_scene_sources: BTreeMap::new(),
         }
     }
 
@@ -125,7 +127,7 @@ impl PackOverlay {
         if mods.is_empty() {
             return Ok(Self::base(base_pack));
         }
-        reject_duplicate_mod_ids(mods)?;
+        validate_mod_dependencies(mods)?;
 
         let mut overlay = Self {
             base_pack: base_pack.to_path_buf(),
@@ -139,6 +141,7 @@ impl PackOverlay {
             added_record_owners: AddedRecordOwners::new(),
             touched_records: TouchedRecords::new(),
             mod_scenes: BTreeMap::new(),
+            mod_scene_sources: BTreeMap::new(),
         };
         // One parsed tree per patched file, carried across mods so each later
         // patch applies to the tree the earlier ones left, then rendered once.
@@ -302,7 +305,11 @@ impl PackOverlay {
                             ),
                         ));
                     }
-                    overlay.mod_scenes.insert(program.event_id, program);
+                    let event_id = program.event_id;
+                    overlay.mod_scenes.insert(event_id, program);
+                    overlay
+                        .mod_scene_sources
+                        .insert(event_id, (mod_id.clone(), scene_label));
                 }
             }
         }
@@ -554,6 +561,14 @@ impl PackOverlay {
     #[must_use]
     pub fn mod_scenes(&self) -> &BTreeMap<u16, DataSceneProgram> {
         &self.mod_scenes
+    }
+
+    /// Winning `(mod_id, file)` provenance for a mod-authored scene `event_id`.
+    #[must_use]
+    pub fn mod_scene_source(&self, event_id: u16) -> Option<(&str, &str)> {
+        self.mod_scene_sources
+            .get(&event_id)
+            .map(|(mod_id, file)| (mod_id.as_str(), file.as_str()))
     }
 
     /// Starting `(map_id, spawn_index)` override from the latest active mod that

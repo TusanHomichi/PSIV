@@ -84,7 +84,7 @@ fn sample_warp(index: u32, target_id: u16, dest_x: u32, dest_y: u32) -> Value {
     })
 }
 
-fn sample_formation(id: u16, enemy_id: u16) -> Value {
+pub(super) fn sample_formation(id: u16, enemy_id: u16) -> Value {
     json!({
         "id": id,
         "ambush_chance": 0,

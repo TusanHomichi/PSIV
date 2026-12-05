@@ -123,9 +123,9 @@ release folder) to create a mod:
 - `dependencies`: optional list of prerequisite mod IDs (validated against
   enabled mods and checked for cycles).
 - `replaces_base`: optional boolean marking a total conversion mod.
-- `entry_map` and `entry_spawn`: optional starting map ID (`u16`) and `[x, y]`
-  spawn cell (`[u16, u16]`) to open New Game directly onto that map instead of
-  the retail opening event (`event 0`).
+- `entry_map` and `entry_spawn`: optional starting map ID (`u16`) and spawn/entrance
+  index (`u16`, defaults to `0` when omitted; requires `entry_map`) to open New
+  Game directly onto that map instead of the retail opening event (`event 0`).
 - Published JSON Schema: [`docs/schemas/mod.schema.json`](schemas/mod.schema.json)
   (with strict `additionalProperties: false` matching the runtime loader).
 
@@ -168,7 +168,7 @@ source checkout, replace `psiv-pack` with
 | Command | What it does |
 | --- | --- |
 | `psiv-pack mod init <out-dir> --id <id> [--name <name>] [--version <ver>]` | Scaffolds a mod folder (`mod.json`, `patches/`, `assets/`). |
-| `psiv-pack mod check <base-pack> <mod-dir>...` | Layers one or more mods over `<base-pack>`, runs full schema validation (including `scenes/*.script`/`.json` jump targets and map references), and reports shareability notes/warnings (without failing original hand-drawn assets or private local mods). |
+| `psiv-pack mod check <base-pack> <mod-dir>...` | Layers one or more mods over `<base-pack>`, runs full schema and `scenes/*.script`/`.json` compilation validation (including pack cross-references), and reports shareability notes/warnings (without failing original hand-drawn assets or private local mods). |
 | `psiv-pack mod diff <base-pack> <edited-pack> <out-dir> [--id <id>] [--name <name>] [--version <ver>] [--allow-derived]` | Diffs an edited pack copy against `<base-pack>` into sparse JSON patches and brand-new assets; refuses whole unkeyed base arrays and modified base-path binary assets unless `--allow-derived` is passed. |
 | `psiv-pack mod schema <out-dir> [--check]` | Generates Draft 2020-12 JSON Schema files from `psiv-data` into `<out-dir>` (or with `--check`, verifies `<out-dir>` is byte-for-byte in sync with `psiv-data`). |
 
@@ -197,8 +197,11 @@ in sync by unit tests and `psiv-pack mod schema docs/schemas --check`). Under
   object patch, must carry all required fields (enforced by both the published
   JSON Schemas and the runtime loader), and automatically keep table-level
   counts (`formation_count`, `entry_count`) consistent. In the same tables, an
-  ID entry set to `{"$delete": true}` (for example `{"504": {"$delete": true}}`)
-  removes that record during overlay resolution.
+  explicit `"$delete": [ ... ]` list of record keys on the table object (for
+  example `{"formations": {"$delete": [504]}}` or `{"entries": {"$delete": [1]}}`)
+  removes those records during overlay resolution; dense positional tables
+  (`trees.*.entries`, `npcs`, `treasure_chests`, `warps`) only allow contiguous
+  tail deletes so surviving records keep their indices.
 - **2D tile/cell grids** (`collision.rows`, `vehicle_battle.rows`,
   `layout_variants.*.collision.rows`, `layout_variants.*.vehicle_battle.rows`,
   and `battle/formations.json` `position_grids.*.cells`) accept a sparse cell

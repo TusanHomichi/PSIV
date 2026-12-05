@@ -17,6 +17,7 @@ path = "src/main.rs"
 flate2 = "1"
 psiv-core = { path = "../psiv-core" }
 psiv-data = { path = "../psiv-data" }
+psiv-runtime = { path = "../psiv-runtime" }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.11"

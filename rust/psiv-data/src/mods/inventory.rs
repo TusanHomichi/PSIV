@@ -269,12 +269,14 @@ pub fn discover_enabled_mods_with_settings(
                 .then_with(|| a.root.cmp(&b.root)),
         }
     });
-    reject_duplicate_mod_ids(&found)?;
     validate_mod_dependencies(&found)?;
     Ok(found)
 }
 
-fn validate_mod_dependencies(mods: &[DiscoveredMod]) -> Result<(), ModError> {
+/// Verifies that `mods` has no duplicate mod IDs and that every mod's listed
+/// `dependencies` exist earlier in load order.
+pub fn validate_mod_dependencies(mods: &[DiscoveredMod]) -> Result<(), ModError> {
+    reject_duplicate_mod_ids(mods)?;
     let positions: std::collections::BTreeMap<&str, usize> = mods
         .iter()
         .enumerate()

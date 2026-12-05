@@ -832,3 +832,41 @@ fn overlay_loads_mod_scenes_dependencies_entry_override_and_priority_assets() {
         "{resolved:?}"
     );
 }
+
+#[test]
+fn explicit_mod_list_overlay_validates_dependencies() {
+    let scratch = scratch_dir("overlay-explicit-deps");
+    let base = scratch.join("base");
+    write_synthetic_pack(&base);
+
+    let mod_a_dir = scratch.join("mods/base-a");
+    let man_a = ModManifest::new("base-a", "Base A", "1.0.0");
+    init_mod_dir(&mod_a_dir, &man_a).unwrap();
+
+    let mod_b_dir = scratch.join("mods/dep-b");
+    let mut man_b = ModManifest::new("dep-b", "Dep B", "1.0.0");
+    man_b.dependencies = vec!["base-a".to_owned()];
+    init_mod_dir(&mod_b_dir, &man_b).unwrap();
+
+    let mod_a = load_mod(&mod_a_dir).unwrap();
+    let mod_b = load_mod(&mod_b_dir).unwrap();
+
+    // Missing dependency in explicit list is rejected.
+    let missing_err = PackOverlay::load(&base, std::slice::from_ref(&mod_b))
+        .expect_err("explicit list missing dependency must fail");
+    assert_eq!(missing_err.mod_id, "dep-b");
+    assert!(
+        missing_err.detail.contains("missing required dependency"),
+        "{missing_err}"
+    );
+
+    // Out-of-order explicit list is rejected.
+    let order_err = PackOverlay::load(&base, &[mod_b.clone(), mod_a.clone()])
+        .expect_err("explicit list loading dependent before dependency must fail");
+    assert_eq!(order_err.mod_id, "dep-b");
+    assert!(order_err.detail.contains("must load before"), "{order_err}");
+
+    // Properly ordered explicit list loads cleanly.
+    let overlay = PackOverlay::load(&base, &[mod_a, mod_b]).expect("ordered deps must load");
+    assert_eq!(overlay.active_mods().len(), 2);
+}
