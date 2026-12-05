@@ -1,5 +1,17 @@
 use super::*;
 
+/// The picture `node`'s viewport shows, read back once; `None` while the
+/// viewport has no picture.
+fn viewport_image<T>(node: &Gd<T>) -> Option<Gd<godot::classes::Image>>
+where
+    T: Inherits<godot::classes::Node>,
+{
+    node.upcast_ref::<godot::classes::Node>()
+        .get_viewport()?
+        .get_texture()?
+        .get_image()
+}
+
 /// Saves the picture `node`'s viewport shows to `path` as a PNG: what every
 /// `PSIV_DEBUG_SHOT` capture writes. `None` while the viewport has no
 /// picture.
@@ -7,12 +19,60 @@ pub(crate) fn save_viewport_png<T>(node: &Gd<T>, path: &str) -> Option<godot::gl
 where
     T: Inherits<godot::classes::Node>,
 {
-    let image = node
-        .upcast_ref::<godot::classes::Node>()
-        .get_viewport()?
-        .get_texture()?
-        .get_image()?;
-    Some(image.save_png(path))
+    Some(viewport_image(node)?.save_png(path))
+}
+
+/// Saves the picture `node`'s viewport shows, read back once, to every one of
+/// `paths` as a PNG, handing each path and its result to `saved`. Nothing
+/// while the viewport has no picture.
+pub(crate) fn save_viewport_pngs<T>(
+    node: &Gd<T>,
+    paths: &[String],
+    mut saved: impl FnMut(&str, godot::global::Error),
+) where
+    T: Inherits<godot::classes::Node>,
+{
+    if paths.is_empty() {
+        return;
+    }
+    let Some(image) = viewport_image(node) else {
+        return;
+    };
+    for path in paths {
+        saved(path, image.save_png(path.as_str()));
+    }
+}
+
+/// `PSIV_DEBUG_SHOT_FRAME`, the single-shot selectors' tick (default 180).
+pub(crate) fn single_shot_frame() -> u64 {
+    debug_config::value(DebugVar::ShotFrame)
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(180)
+}
+
+/// The PNGs a capture hook writes at `tick`: the entries
+/// `PSIV_DEBUG_SHOT_SCHEDULE` names for `tick` when it is set, otherwise the
+/// one file the single-shot selectors name (`single`), if any.
+pub(crate) fn shot_paths(tick: u64, single: impl FnOnce() -> Option<String>) -> Vec<String> {
+    match debug_config::shot_schedule() {
+        Some(schedule) => debug_config::scheduled_at(schedule, tick)
+            .map(|entry| entry.shot.clone())
+            .collect(),
+        None => single().into_iter().collect(),
+    }
+}
+
+/// The file `PSIV_DEBUG_SHOT=<path>` names at `tick`: `path` at tick `at`,
+/// or with `PSIV_DEBUG_SHOT_LAST=<last>` every tick from `at` through
+/// `last`, each to `<path stem>-t<tick>.png`, so a frame sweep is one run.
+fn single_shot_path(path: &str, at: u64, last: Option<u64>, tick: u64) -> Option<String> {
+    match last {
+        None => (tick == at).then(|| path.to_owned()),
+        Some(last) => (at..=last).contains(&tick).then(|| {
+            let stem = path.strip_suffix(".png").unwrap_or(path);
+            format!("{stem}-t{tick}.png")
+        }),
+    }
 }
 
 impl Field {
@@ -321,7 +381,10 @@ impl Field {
     /// after boot with no play needed; `PSIV_DEBUG_SHOT=<path.png>` (with
     /// optional `PSIV_DEBUG_SHOT_FRAME=<n>`, default 180) saves a viewport
     /// screenshot so an agent can see what a player would, and
-    /// `PSIV_DEBUG_SHOT_LAST=<n>` one per tick through tick n. `PSIV_DEBUG_EVENT`
+    /// `PSIV_DEBUG_SHOT_LAST=<n>` one per tick through tick n;
+    /// `PSIV_DEBUG_SHOT_SCHEDULE=<schedule.json>` instead saves each entry's
+    /// shot (and state) at its own tick, one picture shared by entries that
+    /// share a tick, so several captures are one run. `PSIV_DEBUG_EVENT`
     /// starts a transcribed scene at tick 30 (or `PSIV_DEBUG_EVENT_FRAME`);
     /// combine it with
     /// `PSIV_DEBUG_AUTOCLOSE_SCENE=1` for deterministic headless scene runs,
@@ -460,15 +523,20 @@ impl Field {
     }
 
     /// Machine-readable evidence from the same runtime the Godot window is
-    /// driving. Uses the screenshot tick, but does not require a renderer.
+    /// driving. Uses the screenshot tick, but does not require a renderer:
+    /// `PSIV_DEBUG_STATE` at `PSIV_DEBUG_SHOT_FRAME`, or each state file the
+    /// schedule names for this tick, the report built once for all of them.
     fn capture_debug_state(&self) {
-        let Some(path) = debug_config::value(DebugVar::State) else {
-            return;
+        let paths: Vec<&str> = match debug_config::shot_schedule() {
+            Some(schedule) => debug_config::scheduled_at(schedule, self.anim_tick)
+                .filter_map(|entry| entry.state.as_deref())
+                .collect(),
+            None => debug_config::value(DebugVar::State)
+                .filter(|_| self.anim_tick == single_shot_frame())
+                .into_iter()
+                .collect(),
         };
-        let at = debug_config::value(DebugVar::ShotFrame)
-            .and_then(|value| value.parse::<u64>().ok())
-            .unwrap_or(180);
-        if self.anim_tick != at {
+        if paths.is_empty() {
             return;
         }
         let Some(runtime) = self.runtime() else {
@@ -507,34 +575,27 @@ impl Field {
             "event_flags": state.event_flags.as_slice(),
             "town_flags": state.town_flags,
         });
-        match std::fs::write(path, format!("{report:#}\n")) {
-            Ok(()) => godot_print!("debug: runtime state -> {path}"),
-            Err(error) => {
-                godot_error!("debug: runtime state failed: {error}");
+        let report = format!("{report:#}\n");
+        for path in paths {
+            match std::fs::write(path, &report) {
+                Ok(()) => godot_print!("debug: runtime state -> {path}"),
+                Err(error) => {
+                    godot_error!("debug: runtime state failed: {error}");
+                }
             }
         }
     }
 
     pub(super) fn capture_debug_shot(&mut self) {
-        let Some(path) = debug_config::value(DebugVar::Shot) else {
-            return;
-        };
-        let at: u64 = debug_config::value(DebugVar::ShotFrame)
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(180);
-        // `PSIV_DEBUG_SHOT_LAST=<n>`: every tick from `at` through `n`, each
-        // to `<path stem>-t<tick>.png`, so a frame sweep is one run.
-        let last: Option<u64> =
-            debug_config::value(DebugVar::ShotLast).and_then(|v| v.parse().ok());
-        let path = match last {
-            None if self.anim_tick == at => path.to_owned(),
-            Some(last) if (at..=last).contains(&self.anim_tick) => {
-                let stem = path.strip_suffix(".png").unwrap_or(path);
-                format!("{stem}-t{}.png", self.anim_tick)
-            }
-            _ => return,
-        };
         let at = self.anim_tick;
+        let paths = shot_paths(at, || {
+            let path = debug_config::value(DebugVar::Shot)?;
+            let last = debug_config::value(DebugVar::ShotLast).and_then(|v| v.parse().ok());
+            single_shot_path(path, single_shot_frame(), last, at)
+        });
+        if paths.is_empty() {
+            return;
+        }
         if self.battle_presentation_active()
             && let Some(screen) = self.battle_screen.as_ref()
         {
@@ -543,9 +604,9 @@ impl Field {
                 screen.bind().overlay_clocks()
             );
         }
-        if let Some(err) = save_viewport_png(&self.to_gd(), &path) {
+        save_viewport_pngs(&self.to_gd(), &paths, |path, err| {
             godot_print!("debug: screenshot -> {path} ({err:?})");
-        }
+        });
     }
 
     /// Tape 36's path from the camp root to the TELEPIPE town list (ITEM,
@@ -592,6 +653,39 @@ fn debug_event_frame(value: Option<&str>) -> Option<u64> {
     match value {
         None => Some(30),
         Some(value) => value.parse::<u64>().ok().filter(|tick| *tick >= 30),
+    }
+}
+
+#[cfg(test)]
+mod single_shot_tests {
+    use super::single_shot_path;
+
+    #[test]
+    fn a_single_shot_is_its_path_at_its_tick_only() {
+        assert_eq!(
+            single_shot_path("/r/a.png", 180, None, 180),
+            Some("/r/a.png".to_owned())
+        );
+        for tick in [0, 179, 181] {
+            assert_eq!(single_shot_path("/r/a.png", 180, None, tick), None);
+        }
+    }
+
+    #[test]
+    fn a_sweep_names_each_tick_through_the_last() {
+        for tick in [30, 31, 33] {
+            assert_eq!(
+                single_shot_path("/r/a.png", 30, Some(33), tick),
+                Some(format!("/r/a-t{tick}.png"))
+            );
+        }
+        assert_eq!(
+            single_shot_path("/r/a", 30, Some(30), 30),
+            Some("/r/a-t30.png".to_owned())
+        );
+        for tick in [29, 34] {
+            assert_eq!(single_shot_path("/r/a.png", 30, Some(33), tick), None);
+        }
     }
 }
 

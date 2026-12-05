@@ -52,7 +52,7 @@ pub(crate) fn title_bypassed() -> bool {
         || crate::boot::debug_camp_fixture()
         || present(DebugVar::Shop)
         || present(DebugVar::Event)
-        || (present(DebugVar::Shot) && !title_shot)
+        || ((present(DebugVar::Shot) || present(DebugVar::ShotSchedule)) && !title_shot)
 }
 
 #[cfg(test)]

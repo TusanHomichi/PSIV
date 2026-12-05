@@ -5,8 +5,10 @@
 Hermetic: no Godot, no oracle host, no local game assets. They pin the shape of
 the pair table (so a pair cannot silently lose its hash or its recipe), the
 hash check that stops a regenerated or edited oracle frame from re-baselining a
-certified pair, and the parallel run: N workers really overlap, never share a
-display or project, take the longest pair first, and `main` takes the extension class for
+certified pair, the launches (pairs that share an environment share one Godot
+launch, pairs that differ never do, and one launch's exit leak fails all its
+pairs), and the parallel run: N workers really overlap, never share a display
+or project, take the longest launch first, and `main` takes the extension class for
 the build and N godot slots for the captures. One case starts real Xvfb
 servers when Xvfb is installed.
 """
@@ -27,7 +29,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tools import certify
+from tools import certify, certify_workers
 from tools.heavy_lock import Hold
 
 SIX = ["opening-p1", "opening-p2", "meeting-rika", "anger-tower-barrier", "ending-elsydeon",
@@ -442,14 +444,63 @@ class CaptureTimeoutTest(unittest.TestCase):
 
 class JobCountTest(unittest.TestCase):
     def test_the_default_is_three_or_the_slot_cap_when_smaller(self):
-        self.assertEqual(certify.job_count(None, 5), 3)
-        self.assertEqual(certify.job_count(None, 2), 2)
+        self.assertEqual(certify_workers.job_count(None, 5), 3)
+        self.assertEqual(certify_workers.job_count(None, 2), 2)
 
     def test_more_workers_than_slots_is_refused(self):
-        self.assertEqual(certify.job_count(3, 3), 3)
+        self.assertEqual(certify_workers.job_count(3, 3), 3)
         for bad in (0, 4):
             with self.subTest(jobs=bad), self.assertRaises(ValueError):
-                certify.job_count(bad, 3)
+                certify_workers.job_count(bad, 3)
+
+
+class GroupTasksTest(unittest.TestCase):
+    """Pairs with identical environments replay one deterministic run, so
+    they share one Godot launch; any difference keeps them apart."""
+
+    TABLE = [pair[:3] for pair in certify.PAIRS]
+
+    def test_the_table_is_24_launches_holding_every_pair_once(self):
+        groups = certify_workers.group_tasks(self.TABLE)
+        self.assertEqual((len(self.TABLE), len(groups)), (62, 24))
+        launched = [pair for group in groups for pair, _ in group.items]
+        self.assertEqual(sorted(launched), sorted(NAMES))
+        envs = {pair: env for pair, env, _ in self.TABLE}
+        for group in groups:
+            with self.subTest(group=group.name):
+                self.assertTrue(all(envs[pair] == group.env for pair, _ in group.items))
+        self.assertEqual(len({tuple(sorted(group.env.items())) for group in groups}), 24)
+
+    def test_the_longest_launch_starts_first_its_captures_in_tick_order(self):
+        groups = certify_workers.group_tasks(self.TABLE)
+        lasts = [group.last_tick for group in groups]
+        self.assertEqual(lasts, sorted(lasts, reverse=True))
+        self.assertEqual([group.name for group in groups[:3]],
+                         ["opening-p1", "ending-elsydeon", "rykros-palette-cycle"])
+        rykros = groups[2]  # named for its first pair in table order
+        self.assertEqual([tick for _, tick in rykros.items], [929, 945, 970, 989, 1004, 1327])
+        for group in groups:
+            ticks = [tick for _, tick in group.items]
+            self.assertEqual(ticks, sorted(ticks), group.name)
+
+    def test_pairs_at_one_tick_share_their_launch(self):
+        groups = certify_workers.group_tasks(self.TABLE)
+        shared = next(group for group in groups if group.name == "retained-window-page")
+        self.assertEqual([pair for pair, tick in shared.items if tick == 514],
+                         ["retained-window-press", "retained-portrait-press"])
+        self.assertEqual(len(shared.items), 15)
+        self.assertEqual(shared.last_tick, 605)
+
+    def test_key_order_never_splits_and_any_difference_never_shares(self):
+        same = certify_workers.group_tasks([("a", {"X": "1", "Y": "2"}, 5),
+                                            ("b", {"Y": "2", "X": "1"}, 9)])
+        self.assertEqual([(g.name, g.items) for g in same], [("a", (("a", 5), ("b", 9)))])
+        # Negative controls: one value, one extra key, one missing key.
+        for other in ({"X": "1", "Y": "3"}, {"X": "1", "Y": "2", "Z": "0"}, {"X": "1"}):
+            with self.subTest(env=other):
+                apart = certify_workers.group_tasks([("a", {"X": "1", "Y": "2"}, 5),
+                                                     ("b", other, 9)])
+                self.assertEqual([g.items for g in apart], [(("b", 9),), (("a", 5),)])
 
 
 class RunCapturesTest(unittest.TestCase):
@@ -473,7 +524,7 @@ class RunCapturesTest(unittest.TestCase):
         yield name
 
     def take(self, barrier=None):
-        def run(name, env, tick, receipt, display, project):
+        def run(name, env, items, receipt, display, project):
             with self.guard:
                 self.assertNotIn(display, self.in_use, "two captures on one display")
                 self.assertNotIn(project, self.projects_in_use, "two captures in one project")
@@ -486,16 +537,41 @@ class RunCapturesTest(unittest.TestCase):
             with self.guard:
                 self.in_use.discard(display)
                 self.projects_in_use.discard(project)
-            return receipt / f"{name}.png", 0
+            return ({pair: receipt / f"{pair}.png" for pair, _ in items}, 0,
+                    receipt / f"{name}-run.log", receipt / f"{name}-godot.log")
         return run
 
     def captures(self, tasks, jobs, take, **kwargs):
-        """`run_captures` with one stand-in project per possible worker."""
+        """`run_captures` over `tasks`' launches, one stand-in project per possible worker."""
         projects = kwargs.pop("projects", tuple(Path(f"godot-{n}") for n in range(3)))
-        return certify.run_captures(tasks, jobs, self.receipt, self.display, take,
-                                    projects=projects, **kwargs)
+        return certify_workers.run_captures(certify_workers.group_tasks(tasks), jobs,
+                                            self.receipt, self.display, take,
+                                            projects=projects, **kwargs)
 
-    TASKS = [(f"pair-{tick}", {}, tick) for tick in (60, 4550, 200, 480, 3550, 160)]
+    #: One environment each, so one launch each.
+    TASKS = [(f"pair-{tick}", {"T": str(tick)}, tick) for tick in (60, 4550, 200, 480, 3550, 160)]
+
+    def test_identical_environments_share_one_launch(self):
+        scene = {"PSIV_DEBUG_EVENT": "0x7D"}
+        tasks = [("page", scene, 511), ("window", scene, 514), ("portrait", scene, 514),
+                 ("covered", scene, 526), ("camp", {"PSIV_DEBUG_CAMP": "1"}, 60)]
+        launches = []
+
+        def take(name, env, items, receipt, display, project):
+            launches.append((name, env, items))
+            return self.take()(name, env, items, receipt, display, project)
+
+        shots = self.captures(tasks, 3, take)
+        self.assertEqual(sorted(launches, key=lambda launch: launch[0]), [
+            ("camp", {"PSIV_DEBUG_CAMP": "1"}, (("camp", 60),)),
+            ("page", scene, (("page", 511), ("window", 514), ("portrait", 514), ("covered", 526)))])
+        self.assertEqual(len(self.opened), 2)  # no worker without a launch
+        shared = {shots[pair] for pair in ("page", "window", "portrait", "covered")}
+        self.assertEqual({(c.code, c.seconds, c.group, c.run_log, c.godot_log) for c in shared},
+                         {(0, shots["page"].seconds, "page", self.receipt / "page-run.log",
+                           self.receipt / "page-godot.log")})
+        self.assertEqual(len({c.shot for c in shared}), 4)
+        self.assertEqual(shots["camp"].group, "camp")
 
     def test_n_workers_overlap_on_their_own_displays(self):
         shots = self.captures(self.TASKS, 3, self.take(threading.Barrier(3, timeout=10)))
@@ -515,7 +591,7 @@ class RunCapturesTest(unittest.TestCase):
         self.assertEqual(ticks, sorted(ticks, reverse=True))
 
     def test_a_failing_capture_cancels_the_queued_ones(self):
-        def failing(name, env, tick, receipt, display, project):
+        def failing(name, env, items, receipt, display, project):
             self.started.append(name)
             raise RuntimeError("godot launch failed")
 
@@ -526,12 +602,12 @@ class RunCapturesTest(unittest.TestCase):
         self.assertEqual(results, {})
 
     def test_the_capture_is_always_passed(self):
-        """`capture` needs the run root, so no default `take` could run."""
-        parameters = inspect.signature(certify.run_captures).parameters
+        """`capture_group` needs the run root, so no default `take` could run."""
+        parameters = inspect.signature(certify_workers.run_captures).parameters
         self.assertIs(parameters["take"].default, inspect.Parameter.empty)
         self.assertIs(parameters["display"].default, inspect.Parameter.empty)
         self.assertIs(parameters["projects"].default, inspect.Parameter.empty)
-        self.assertIs(inspect.signature(certify.capture).parameters["run_root"].default,
+        self.assertIs(inspect.signature(certify.capture_group).parameters["run_root"].default,
                       inspect.Parameter.empty)
 
     def test_no_more_workers_than_tasks(self):
@@ -541,10 +617,10 @@ class RunCapturesTest(unittest.TestCase):
     def test_each_worker_keeps_its_own_project(self):
         seen = {}
 
-        def take(name, env, tick, receipt, display, project):
+        def take(name, env, items, receipt, display, project):
             with self.guard:
                 seen.setdefault(display, set()).add(project)
-            return receipt / f"{name}.png", 0
+            return {name: receipt / f"{name}.png"}, 0, receipt / "run.log", receipt / "godot.log"
 
         self.captures(self.TASKS, 3, take)
         self.assertEqual(len(seen), 3)
@@ -645,9 +721,10 @@ class XvfbDisplayTest(unittest.TestCase):
 
 
 class CaptureEnvironmentTest(unittest.TestCase):
-    """`capture` runs Godot with the run root's pack, whatever the caller set."""
+    """`capture_group` runs one Godot launch with the run root's pack and its
+    own schedule, whatever the caller set."""
 
-    def test_a_caller_set_pack_does_not_reach_the_capture(self):
+    def launch(self, items, caller=None):
         with tempfile.TemporaryDirectory() as directory:
             receipt = Path(directory)
             project = receipt / "run-root" / "godot-1"
@@ -655,9 +732,11 @@ class CaptureEnvironmentTest(unittest.TestCase):
 
             def run(command, env, **_):
                 ran["command"], ran["env"] = command, env
+                ran["schedule"] = json.loads(Path(env["PSIV_DEBUG_SHOT_SCHEDULE"]).read_text())
+                ran["saves"] = sorted(Path(env["PSIV_SAVE_DIR"]).iterdir())
                 return mock.Mock(returncode=0)
 
-            with mock.patch.dict(os.environ, {"PSIV_RUNTIME_PACK": "/caller/pack"}), \
+            with mock.patch.dict(os.environ, {"PSIV_RUNTIME_PACK": "/caller/pack", **(caller or {})}), \
                     mock.patch.object(certify.subprocess, "run", run):
                 run_root = mock.Mock(root=receipt / "run-root",
                                      projects=(receipt / "run-root/godot", project))
@@ -667,9 +746,38 @@ class CaptureEnvironmentTest(unittest.TestCase):
                     return [*prefix, "godot", "--path", str(project), *args]
 
                 with mock.patch.object(certify, "godot_command", command):
-                    certify.capture("title", {}, 60, receipt, ":7", project, run_root=run_root)
+                    returned = certify.capture_group(items[0][0], {"PSIV_DEBUG_EVENT": "0x7D"},
+                                                     items, receipt, ":7", project,
+                                                     run_root=run_root)
+        return receipt, project, ran, returned
+
+    def test_a_caller_set_pack_does_not_reach_the_capture(self):
+        receipt, project, ran, _ = self.launch((("title", 60),))
         self.assertEqual(ran["env"]["PSIV_RUNTIME_PACK"], str(receipt / "run-root/runtime-pack"))
         self.assertEqual(ran["command"][ran["command"].index("--path") + 1], str(project))
+
+    def test_one_launch_schedules_every_pair_and_runs_past_the_last(self):
+        items = (("page", 511), ("window", 514), ("portrait", 514), ("covered", 526))
+        receipt, _, ran, (shots, code, run_log, godot_log) = self.launch(items)
+        self.assertEqual(ran["schedule"], [
+            {"tick": tick, "shot": str(receipt / f"{pair}-t{tick}.png"),
+             "state": str(receipt / f"{pair}-state.json")} for pair, tick in items])
+        self.assertEqual(shots, {pair: receipt / f"{pair}-t{tick}.png" for pair, tick in items})
+        self.assertEqual((code, run_log, godot_log),
+                         (0, receipt / "page-run.log", receipt / "page-godot.log"))
+        self.assertEqual(ran["env"]["PSIV_DEBUG_SHOT_SCHEDULE"], str(receipt / "page-schedule.json"))
+        self.assertEqual(ran["env"]["PSIV_SAVE_DIR"], str(receipt / "page-saves"))
+        self.assertEqual(ran["saves"], [])  # one fresh, empty save directory
+        command = ran["command"]
+        self.assertEqual(command[:2], ["timeout", f"{certify.capture_timeout(526)}s"])
+        self.assertEqual(command[command.index("--quit-after") + 1], str(526 + certify.QUIT_MARGIN))
+        self.assertEqual(command[command.index("--log-file") + 1], str(godot_log))
+
+    def test_a_callers_single_shot_selectors_never_reach_a_launch(self):
+        single = {"PSIV_DEBUG_SHOT", "PSIV_DEBUG_SHOT_FRAME", "PSIV_DEBUG_SHOT_LAST",
+                  "PSIV_DEBUG_STATE"}
+        _, _, ran, _ = self.launch((("title", 60),), caller=dict.fromkeys(single, "/caller/x"))
+        self.assertEqual(single & set(ran["env"]), set())
 
 
 class MainLocksTest(unittest.TestCase):
@@ -689,18 +797,22 @@ class MainLocksTest(unittest.TestCase):
         yield Hold(self.tmp / "heavy.lock", lock_class, slots, nested=False)
 
     def run_main(self, argv, slots="3", interrupt_after=None, godot=Path("godot"),
-                 prepare_error=None):
+                 prepare_error=None, leaks=lambda *_: []):
         frame = self.tmp / "frame.png"
         frame.write_bytes(b"f")
 
-        def captures(tasks, jobs, receipt, display, take, results, projects):
+        def captures(groups, jobs, receipt, display, take, results, projects):
             self.jobs = jobs
             self.take = take
             self.projects = projects
-            for count, (name, _, _) in enumerate(tasks):
+            self.launches = [group.name for group in groups]
+            pairs = [(group, pair) for group in groups for pair, _ in group.items]
+            for count, (group, pair) in enumerate(pairs):
                 if count == interrupt_after:
                     raise KeyboardInterrupt
-                results[name] = (frame, 0, 0.0)
+                results[pair] = certify_workers.Capture(
+                    frame, 0, 0.0, group.name, receipt / f"{group.name}-run.log",
+                    receipt / f"{group.name}-godot.log")
             return results
 
         def require():
@@ -719,7 +831,7 @@ class MainLocksTest(unittest.TestCase):
         with mock.patch.object(certify, "hold_heavy_lock", self.hold), \
                 mock.patch.object(certify, "require_godot", require), \
                 mock.patch.object(certify, "exit_leaks_binary"), \
-                mock.patch.object(certify, "logged_exit_leaks", return_value=[]), \
+                mock.patch.object(certify, "logged_exit_leaks", side_effect=leaks) as self.leaks, \
                 mock.patch.object(certify, "create_run_root", run_root), \
                 mock.patch.dict(os.environ, {"PSIV_GODOT_SLOTS": slots}), \
                 mock.patch.object(certify.subprocess, "run",
@@ -740,6 +852,37 @@ class MainLocksTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(self.holds, [("extension", 1), ("godot", 2)])
         self.assertEqual(self.jobs, 2)
+
+    def test_pairs_sharing_an_environment_share_one_launch_and_one_worker(self):
+        code, out = self.run_main(["--no-build", "--only", "retained-window-press",
+                                   "retained-portrait-press", "teleport-close",
+                                   "teleport-close-towns"])
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.holds, [("godot", 2)])  # two launches, not four pairs
+        self.assertEqual(self.launches, ["retained-window-press", "teleport-close"])
+        receipt = json.loads((self.tmp / "receipt" / "certify.json").read_text())
+        self.assertEqual((receipt["launches"], receipt["jobs"]), (2, 2))
+        groups = {pair["pair"]: pair["capture_group"] for pair in receipt["pairs"]}
+        self.assertEqual(groups, {"retained-window-press": "retained-window-press",
+                                  "retained-portrait-press": "retained-window-press",
+                                  "teleport-close": "teleport-close",
+                                  "teleport-close-towns": "teleport-close"})
+        self.assertTrue(all(pair["pass"] and pair["capture_sha256"] for pair in receipt["pairs"]))
+
+    def test_an_exit_leak_fails_every_pair_of_its_launch_only(self):
+        def leaks(run_log, godot_log):
+            return ["ObjectDB instances leaked at exit"] if "retained" in run_log.name else []
+
+        code, out = self.run_main(["--no-build", "--only", "retained-window-press",
+                                   "retained-portrait-press", "title"], leaks=leaks)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.leaks.call_count, 2)  # once per launch
+        receipt = json.loads((self.tmp / "receipt" / "certify.json").read_text())
+        pairs = {pair["pair"]: pair for pair in receipt["pairs"]}
+        for name in ("retained-window-press", "retained-portrait-press"):
+            self.assertFalse(pairs[name]["pass"], name)
+            self.assertIn("Godot reported at exit: ObjectDB", pairs[name]["error"])
+        self.assertTrue(pairs["title"]["pass"])  # its own launch exited clean
 
     def test_the_build_builds_the_comparison_beside_the_extension(self):
         code, out = self.run_main(["--only", "title"])

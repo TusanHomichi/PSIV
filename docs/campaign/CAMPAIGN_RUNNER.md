@@ -341,9 +341,12 @@ for 6,260,544 frames). The flag reaches `--continue-probes` too.
 
 ```bash
 # Once, in the worktree that will replay: an extension that replays at about
-# 1,000 frames/s. Its peak (5.6 GB) makes it exclusive.
+# 1,000 frames/s. Its peak (5.6 GB) makes it exclusive. The variable sets the
+# profile, not the godot crates' own opt-level-0 overrides in rust/Cargo.toml,
+# so the two --config flags raise those.
 CARGO_BUILD_JOBS=2 CARGO_PROFILE_DEV_OPT_LEVEL=3 CARGO_PROFILE_DEV_DEBUG_ASSERTIONS=false \
-  python3 tools/heavy_lock.py run --class exclusive -- cargo build --manifest-path rust/Cargo.toml -p psiv-godot
+  python3 tools/heavy_lock.py run --class exclusive -- cargo build --manifest-path rust/Cargo.toml -p psiv-godot \
+  --config 'profile.dev.package.godot-core.opt-level=3' --config 'profile.dev.package.godot-ffi.opt-level=3'
 CARGO_BUILD_JOBS=2 python3 tools/heavy_lock.py run --class build -- \
   cargo build --release --manifest-path rust/Cargo.toml -p psiv-campaign -p psiv-native-verify
 rust/target/release/psiv-campaign run rust/psiv-campaign/routes/main.json \

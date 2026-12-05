@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Run the certified presentation pairs: native Godot capture vs GPGX oracle frame.
 
-Each pair launches the debug Godot build under Xvfb with the capture doctrine
-from docs/scenes/SCENE_PRESENTATION.md (software GL, X11, dummy audio,
-`--fixed-fps 60`), takes one `PSIV_DEBUG_SHOT` at a pinned clone tick, and
-compares it with a hash-pinned oracle frame through `presentation-rmse`
-(`rust/psiv-compare`), over the whole frame or the region the pair's recipe
-names. A certified pair passes only at `rmse=0.000000`.
+Pairs whose clone environments are identical share one launch of the debug
+Godot build under Xvfb with the capture doctrine from
+docs/scenes/SCENE_PRESENTATION.md (software GL, X11, dummy audio,
+`--fixed-fps 60`); its capture schedule (`PSIV_DEBUG_SHOT_SCHEDULE`) saves
+each pair's frame at its pinned clone tick, which is compared with a
+hash-pinned oracle frame through `presentation-rmse` (`rust/psiv-compare`),
+over the whole frame or the region the pair's recipe names. A certified pair
+passes only at `rmse=0.000000`, and a leak report at its launch's exit fails
+every pair of that launch.
 
 Oracle frames are local, ignored assets. A missing frame that has a tape
 recipe (MeetingRika, tape 28) is regenerated through the oracle host; every
@@ -22,10 +25,11 @@ selected pair is 0.000000.
 
 Certify takes the shared heavy lock itself (tools/heavy_lock.py), so it needs
 no wrapper: the build in the extension class, then the captures holding one
-godot-class slot per worker. `--jobs N` (default min(3, the godot slot cap))
-runs the captures across N workers, longest first; each worker owns one Xvfb
-server for its life and each capture its own save directory and output files,
-so a pair's capture is the same bytes at any N. Under an exclusive holder both
+godot-class slot per worker. `--jobs N` (default min(3, the godot slot cap),
+and no more than there are launches) runs the launches across N workers,
+longest first (tools/certify_workers.py); each worker owns one Xvfb server for
+its life, each launch its own save directory and each pair its own output
+files, so a pair's capture is the same bytes at any N. Under an exclusive holder both
 steps are nested no-ops and N is capped by the slot cap; under a godot holder
 (with `--no-build`: a build there is refused), by the slots it holds.
 
@@ -40,20 +44,18 @@ import functools
 import hashlib
 import json
 import os
-import queue
 import re
 import select
 import signal
 import subprocess
 import sys
-import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from certify_workers import DEFAULT_JOBS, group_tasks, job_count, run_captures  # noqa: E402
 from gate import display_path, git_info, utc_stamp  # noqa: E402
 from heavy_lock import (EXTENSION, GODOT as GODOT_CLASS, godot_slots,  # noqa: E402
                         hold_heavy_lock)
@@ -770,27 +772,42 @@ def xvfb_display(log):
             server.wait()
 
 
-def capture(name, env, tick, receipt, display, project, run_root):
-    shot = receipt / f"{name}-t{tick}.png"
-    # A fresh, empty save directory per run: the title shows CONTINUE (and the
-    # autostart picks a different row) when any slot is valid.
+#: The single-capture selectors, never inherited by a launch: its schedule
+#: alone names what it captures.
+SINGLE_SHOT = ("PSIV_DEBUG_SHOT", "PSIV_DEBUG_SHOT_FRAME", "PSIV_DEBUG_SHOT_LAST",
+               "PSIV_DEBUG_STATE")
+
+
+def capture_group(name, env, items, receipt, display, project, run_root):
+    """One Godot launch for a group's `(pair, tick)` items: its schedule saves
+    each pair's `<pair>-t<tick>.png` and `<pair>-state.json` at its tick, and
+    it quits QUIT_MARGIN ticks after the last. Returns `({pair: shot}, godot
+    exit, run log, godot log)`."""
+    shots = {pair: receipt / f"{pair}-t{tick}.png" for pair, tick in items}
+    schedule = receipt / f"{name}-schedule.json"
+    schedule.write_text(json.dumps(
+        [{"tick": tick, "shot": str(shots[pair]), "state": str(receipt / f"{pair}-state.json")}
+         for pair, tick in items], indent=2) + "\n")
+    # A fresh, empty save directory per launch: the title shows CONTINUE (and
+    # the autostart picks a different row) when any slot is valid.
     saves = receipt / f"{name}-saves"
     saves.mkdir(parents=True, exist_ok=True)
-    full_env = {**{k: v for k, v in os.environ.items() if k != "XAUTHORITY"},
-                "DISPLAY": display, "LIBGL_ALWAYS_SOFTWARE": "1",
+    inherited = {k: v for k, v in os.environ.items() if k != "XAUTHORITY" and k not in SINGLE_SHOT}
+    full_env = {**inherited, "DISPLAY": display, "LIBGL_ALWAYS_SOFTWARE": "1",
                 "PSIV_DEBUG_SCENE_TICKS": "1", "PSIV_SAVE_DIR": str(saves),
-                "PSIV_DEBUG_SHOT": str(shot), "PSIV_DEBUG_SHOT_FRAME": str(tick),
-                "PSIV_DEBUG_STATE": str(receipt / f"{name}-state.json"), **env,
+                "PSIV_DEBUG_SHOT_SCHEDULE": str(schedule), **env,
                 # The run root's pack, resolved once: a caller's override would
                 # win over `res://../runtime-pack` in the game (lib.rs `ready`).
                 "PSIV_RUNTIME_PACK": str(project.parent / RUN_ROOT_PACK)}
-    command = godot_command(run_root, "--log-file", str(receipt / f"{name}-godot.log"),
-                            *GODOT_FLAGS, "--quit-after", str(tick + QUIT_MARGIN),
-                            project=project, prefix=("timeout", f"{capture_timeout(tick)}s"))
-    with open(receipt / f"{name}-run.log", "w") as handle:
+    last = max(tick for _, tick in items)
+    run_log, godot_log = receipt / f"{name}-run.log", receipt / f"{name}-godot.log"
+    command = godot_command(run_root, "--log-file", str(godot_log),
+                            *GODOT_FLAGS, "--quit-after", str(last + QUIT_MARGIN),
+                            project=project, prefix=("timeout", f"{capture_timeout(last)}s"))
+    with open(run_log, "w") as handle:
         code = subprocess.run(command, env=full_env, stdout=handle,
                               stderr=subprocess.STDOUT).returncode
-    return shot, code
+    return shots, code, run_log, godot_log
 
 
 def compare(shot, frame, region=None):
@@ -816,74 +833,6 @@ def build_parser():
     return parser
 
 
-#: Workers when `--jobs` is not given, before the godot slot cap applies.
-DEFAULT_JOBS = 3
-
-
-def job_count(requested, cap):
-    """Workers for a run: `requested` (default min(DEFAULT_JOBS, cap)), or a
-    ValueError when it is not 1..cap, since more could never be granted."""
-    if requested is None:
-        return min(DEFAULT_JOBS, cap)
-    if not 1 <= requested <= cap:
-        raise ValueError(f"--jobs {requested}: the godot slot cap is {cap} "
-                         "(PSIV_GODOT_SLOTS raises it)")
-    return requested
-
-
-def run_captures(tasks, jobs, receipt, display, take, results=None, *, projects):
-    """Capture every `(name, env, tick)` task across `jobs` workers, longest
-    tick first; fills and returns `results`, `{name: (shot, godot exit, seconds)}`.
-
-    Each worker owns one display from `display(log)` (`xvfb_display`) and one
-    of `projects` (the run root's project copies, at least `jobs` of them) for
-    its life. `take(name, env, tick, receipt, display, project)` makes one
-    capture: `capture` with the run root bound, which `main` passes; it has no
-    default, since `capture` alone cannot run without that run root. When a capture
-    raises or the wait is interrupted (Ctrl-C), the queued captures are
-    cancelled, the running ones finish, and the exception propagates with
-    `results` holding every capture that finished.
-    """
-    jobs = min(jobs, len(tasks))
-    if len(projects) < jobs:
-        raise ValueError(f"{jobs} workers need {jobs} projects, not {len(projects)}")
-    workers = queue.Queue()
-    results = {} if results is None else results
-    with ExitStack() as stack:
-        for worker in range(jobs):
-            workers.put((stack.enter_context(display(receipt / f"xvfb-{worker}.log")),
-                         projects[worker]))
-
-        stop = threading.Event()  # set by the first failure; a worker checks it first
-
-        def run(task):
-            if stop.is_set():
-                return
-            name, env, tick = task
-            screen, project = workers.get()
-            try:
-                start = time.monotonic()
-                shot, code = take(name, env, tick, receipt, screen, project)
-                results[name] = (shot, code, round(time.monotonic() - start, 1))
-            except BaseException:
-                stop.set()
-                raise
-            finally:
-                workers.put((screen, project))
-
-        ordered = sorted(tasks, key=lambda task: -task[2])
-        pool = ThreadPoolExecutor(max_workers=max(jobs, 1))
-        try:
-            for future in [pool.submit(run, task) for task in ordered]:
-                future.result()
-        except BaseException:
-            stop.set()
-            raise
-        finally:
-            pool.shutdown(wait=True, cancel_futures=True)
-    return results
-
-
 def main(argv=None):
     args = build_parser().parse_args(argv)
     root = Path(__file__).resolve().parent.parent
@@ -899,8 +848,9 @@ def main(argv=None):
     except GodotError as error:
         print(f"certify: refused, {error}")
         return 2
+    launches = len(group_tasks(pair[:3] for pair in pairs))
     try:
-        jobs = min(job_count(args.jobs, godot_slots()), len(pairs))
+        jobs = min(job_count(args.jobs, godot_slots()), launches)
     except ValueError as error:
         print(f"certify: refused, {error}")
         return 2
@@ -915,7 +865,7 @@ def main(argv=None):
     receipt.mkdir(parents=True, exist_ok=True)
     with hold_heavy_lock(lock_class=GODOT_CLASS, slots=jobs) as hold:
         jobs = min(jobs, hold.slots)
-        print(f"certify: {len(pairs)} pairs on {jobs} worker(s), "
+        print(f"certify: {len(pairs)} pairs in {launches} launch(es) on {jobs} worker(s), "
               f"{'under the holder of' if hold.nested else 'holding'} {hold.lock_class} "
               f"{hold.path}", flush=True)
         try:  # one library snapshot, one prepared project per worker
@@ -939,8 +889,8 @@ def main(argv=None):
         prepared = time.monotonic()
         shots, interrupted = {}, None
         try:
-            run_captures(tasks, jobs, receipt, xvfb_display,
-                         functools.partial(capture, run_root=run_root), results=shots,
+            run_captures(group_tasks(tasks), jobs, receipt, xvfb_display,
+                         functools.partial(capture_group, run_root=run_root), results=shots,
                          projects=run_root.projects)
         except BaseException as stop:  # Ctrl-C too: record what finished, then re-raise
             interrupted = stop
@@ -948,22 +898,24 @@ def main(argv=None):
             run_root.release()  # certify.json keeps its record
         timing = {"oracle_s": round(prepared - started, 1),
                   "capture_s": round(time.monotonic() - prepared, 1)}
-    results = []
+    results, leaks = [], {}  # leaks: each launch's exit reports, read once
     for record, frame_path, error in records:
         if error is None and record["pair"] not in shots:
             error = "interrupted before its capture finished"
         if error is None:
-            shot, code, seconds = shots[record["pair"]]
-            record["godot_exit"] = code
-            record["seconds"] = seconds
-            if shot.exists():
-                record["capture_sha256"] = sha256(shot)
-                record["rmse"], record["compare"] = compare(shot, frame_path,
+            captured = shots[record["pair"]]
+            record["godot_exit"] = captured.code
+            record["seconds"] = captured.seconds  # the whole launch's
+            record["capture_group"] = captured.group
+            if captured.shot.exists():
+                record["capture_sha256"] = sha256(captured.shot)
+                record["rmse"], record["compare"] = compare(captured.shot, frame_path,
                                                             record.get("region"))
             else:
-                error = f"no capture (godot exit {code})"
-            record["exit_leaks"] = logged_exit_leaks(receipt / f"{record['pair']}-run.log",
-                                                     receipt / f"{record['pair']}-godot.log")
+                error = f"no capture (godot exit {captured.code})"
+            if captured.group not in leaks:
+                leaks[captured.group] = logged_exit_leaks(captured.run_log, captured.godot_log)
+            record["exit_leaks"] = leaks[captured.group]
             if error is None and record["exit_leaks"]:
                 error = "Godot reported at exit: " + "; ".join(record["exit_leaks"])
         record["error"] = error
@@ -973,8 +925,8 @@ def main(argv=None):
               f"rmse={record.get('rmse')} {error or ''}".rstrip(), flush=True)
     stopped = None if interrupted is None else f"{type(interrupted).__name__}: {interrupted}"
     (receipt / "certify.json").write_text(json.dumps(
-        {**info, "jobs": jobs, **timing, "interrupted": stopped, "run_root": run_root.record,
-         "pairs": results},
+        {**info, "jobs": jobs, "launches": launches, **timing, "interrupted": stopped,
+         "run_root": run_root.record, "pairs": results},
         indent=2) + "\n")
     if interrupted is not None:
         print(f"certify: interrupted ({stopped}); {len(shots)}/{len(tasks)} captures finished; "
@@ -982,7 +934,7 @@ def main(argv=None):
         raise interrupted
     passed = sum(r["pass"] for r in results)
     print(f"certify: {passed}/{len(results)} pairs at 0.000000; captures {timing['capture_s']} s "
-          f"on {jobs} worker(s), oracle frames {timing['oracle_s']} s; "
+          f"in {launches} launch(es) on {jobs} worker(s), oracle frames {timing['oracle_s']} s; "
           f"receipt={display_path(receipt, root)}")
     return 0 if passed == len(results) else 1
 

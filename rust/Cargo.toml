@@ -13,8 +13,12 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 # The dev profile builds the GDExtension that certify and the native tape
-# drivers load: its checks are stated, not inherited by accident.
+# drivers load: its checks are stated, not inherited by accident. It is
+# optimized as the test profile is, so the two profiles can share dependency
+# builds rather than compiling every crate at two optimization levels, and
+# certify's software-rendered captures run optimized code.
 [profile.dev]
+opt-level = 1
 debug-assertions = true
 overflow-checks = true
 
@@ -30,6 +34,15 @@ overflow-checks = true
 
 # Only psiv-godot uses the godot crates and its tests take seconds; optimizing
 # them cost ~420 s of cold build (godot-core alone 326 s at CARGO_BUILD_JOBS=1).
+# The dev profile keeps them the same as the test profile, so both share them.
+# A profile-wide override (`CARGO_PROFILE_DEV_OPT_LEVEL`) does not reach these;
+# docs/campaign/CAMPAIGN_RUNNER.md's opt-level-3 build raises them by name.
+[profile.dev.package.godot-core]
+opt-level = 0
+
+[profile.dev.package.godot-ffi]
+opt-level = 0
+
 [profile.test.package.godot-core]
 opt-level = 0
 

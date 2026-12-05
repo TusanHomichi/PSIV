@@ -7,9 +7,15 @@
 //! environment. Each question keeps the predicate its caller always used:
 //! [`present`] is `var_os(..).is_some()`, [`value`] is `var(..).ok()` (a
 //! non-Unicode value answers `None`), and [`is_one`] is a value of `1`.
+//! [`shot_schedule`] is the capture schedule `PSIV_DEBUG_SHOT_SCHEDULE`
+//! names, read and checked once.
 
+use std::collections::BTreeSet;
 use std::ffi::OsString;
+use std::path::Path;
 use std::sync::OnceLock;
+
+use godot::prelude::godot_error;
 
 /// A selector variable the shell reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,6 +40,7 @@ pub(crate) enum DebugVar {
     Shot,
     ShotFrame,
     ShotLast,
+    ShotSchedule,
     State,
     TitleAutostart,
     TitleShot,
@@ -46,7 +53,7 @@ pub(crate) enum DebugVar {
 
 impl DebugVar {
     /// Every variable, in declaration order: the snapshot's index.
-    const ALL: [DebugVar; 28] = [
+    const ALL: [DebugVar; 29] = [
         DebugVar::AutocloseScene,
         DebugVar::Battle,
         DebugVar::BattleFormation,
@@ -67,6 +74,7 @@ impl DebugVar {
         DebugVar::Shot,
         DebugVar::ShotFrame,
         DebugVar::ShotLast,
+        DebugVar::ShotSchedule,
         DebugVar::State,
         DebugVar::TitleAutostart,
         DebugVar::TitleShot,
@@ -100,6 +108,7 @@ impl DebugVar {
             DebugVar::Shot => "PSIV_DEBUG_SHOT",
             DebugVar::ShotFrame => "PSIV_DEBUG_SHOT_FRAME",
             DebugVar::ShotLast => "PSIV_DEBUG_SHOT_LAST",
+            DebugVar::ShotSchedule => "PSIV_DEBUG_SHOT_SCHEDULE",
             DebugVar::State => "PSIV_DEBUG_STATE",
             DebugVar::TitleAutostart => "PSIV_DEBUG_TITLE_AUTOSTART",
             DebugVar::TitleShot => "PSIV_DEBUG_TITLE_SHOT",
@@ -183,11 +192,78 @@ pub(crate) fn load_slot_argument() -> Option<&'static str> {
     config().load_slot_argument.as_deref()
 }
 
+/// One capture a schedule asks for: the viewport at `tick` to the PNG `shot`
+/// and, when `state` names a file, the runtime state at that tick to it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ShotScheduleEntry {
+    pub(crate) tick: u64,
+    pub(crate) shot: String,
+    #[serde(default)]
+    pub(crate) state: Option<String>,
+}
+
+/// The schedule in `text`: a JSON array of `{"tick", "shot", "state"}`
+/// entries, `state` optional. Several entries may share a tick (one picture,
+/// several files). Refused: text that is not such an array, an empty
+/// schedule, an empty path, and a path two entries name, whose second write
+/// would replace the first.
+pub(crate) fn parse_shot_schedule(text: &str) -> Result<Vec<ShotScheduleEntry>, String> {
+    let entries: Vec<ShotScheduleEntry> =
+        serde_json::from_str(text).map_err(|error| error.to_string())?;
+    if entries.is_empty() {
+        return Err("the schedule names no capture".into());
+    }
+    let mut paths = BTreeSet::new();
+    let named = entries
+        .iter()
+        .flat_map(|entry| std::iter::once(&entry.shot).chain(&entry.state));
+    for path in named {
+        if path.is_empty() {
+            return Err("a capture path is empty".into());
+        }
+        if !paths.insert(path) {
+            return Err(format!("{path} is named twice"));
+        }
+    }
+    Ok(entries)
+}
+
+/// The capture schedule `PSIV_DEBUG_SHOT_SCHEDULE` names, read once; `None`
+/// when the variable is unset. A schedule that cannot be read or is refused
+/// is reported once and captures nothing: the single-shot selectors never
+/// stand in for it.
+pub(crate) fn shot_schedule() -> Option<&'static [ShotScheduleEntry]> {
+    static SCHEDULE: OnceLock<Option<Vec<ShotScheduleEntry>>> = OnceLock::new();
+    SCHEDULE
+        .get_or_init(|| {
+            let path = config().vars[DebugVar::ShotSchedule as usize].as_deref()?;
+            let path = Path::new(path);
+            let read = std::fs::read_to_string(path).map_err(|error| error.to_string());
+            Some(
+                read.and_then(|text| parse_shot_schedule(&text))
+                    .unwrap_or_else(|error| {
+                        godot_error!("debug: shot schedule {}: {error}", path.display());
+                        Vec::new()
+                    }),
+            )
+        })
+        .as_deref()
+}
+
+/// The entries of `schedule` captured at `tick`, in schedule order.
+pub(crate) fn scheduled_at(
+    schedule: &[ShotScheduleEntry],
+    tick: u64,
+) -> impl Iterator<Item = &ShotScheduleEntry> {
+    schedule.iter().filter(move |entry| entry.tick == tick)
+}
+
 #[cfg(test)]
 mod tests {
     use std::ffi::OsString;
 
-    use super::{DebugConfig, DebugVar};
+    use super::{DebugConfig, DebugVar, ShotScheduleEntry, parse_shot_schedule, scheduled_at};
 
     #[test]
     fn every_variable_sits_at_its_own_index_with_a_distinct_name() {
@@ -255,5 +331,91 @@ mod tests {
         );
         assert_eq!(none.battle_argument, None);
         assert_eq!(none.load_slot_argument, None);
+    }
+
+    fn entry(tick: u64, shot: &str, state: Option<&str>) -> ShotScheduleEntry {
+        ShotScheduleEntry {
+            tick,
+            shot: shot.into(),
+            state: state.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn the_schedule_is_its_own_variable() {
+        let config = DebugConfig::read(
+            |name| (name == "PSIV_DEBUG_SHOT_SCHEDULE").then(|| "/r/schedule.json".into()),
+            Vec::new(),
+        );
+        assert_eq!(DebugVar::ShotSchedule.name(), "PSIV_DEBUG_SHOT_SCHEDULE");
+        assert_eq!(
+            config.value(DebugVar::ShotSchedule),
+            Some("/r/schedule.json")
+        );
+        assert!(!config.present(DebugVar::Shot));
+        assert!(!config.present(DebugVar::ShotFrame));
+    }
+
+    #[test]
+    fn a_schedule_keeps_distinct_ticks_and_shares_one_tick_in_order() {
+        let schedule = parse_shot_schedule(
+            r#"[{"tick": 511, "shot": "/r/page-t511.png", "state": "/r/page-state.json"},
+                {"tick": 514, "shot": "/r/window-t514.png", "state": "/r/window-state.json"},
+                {"tick": 514, "shot": "/r/portrait-t514.png"},
+                {"tick": 605, "shot": "/r/options-t605.png", "state": null}]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            schedule,
+            [
+                entry(511, "/r/page-t511.png", Some("/r/page-state.json")),
+                entry(514, "/r/window-t514.png", Some("/r/window-state.json")),
+                entry(514, "/r/portrait-t514.png", None),
+                entry(605, "/r/options-t605.png", None),
+            ]
+        );
+        let shots = |tick| {
+            scheduled_at(&schedule, tick)
+                .map(|entry| entry.shot.as_str())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(shots(514), ["/r/window-t514.png", "/r/portrait-t514.png"]);
+        assert_eq!(shots(511), ["/r/page-t511.png"]);
+        assert!(shots(512).is_empty());
+    }
+
+    #[test]
+    fn an_empty_malformed_or_overwriting_schedule_is_refused() {
+        for (text, reason) in [
+            ("", "EOF while parsing"),
+            ("[]", "names no capture"),
+            ("{}", "invalid type: map"),
+            (r#"[{"tick": 1}]"#, "missing field `shot`"),
+            (
+                r#"[{"tick": -1, "shot": "/r/a.png"}]"#,
+                "invalid value: integer `-1`",
+            ),
+            (
+                r#"[{"tick": 1, "shot": "/r/a.png", "frame": 2}]"#,
+                "unknown field `frame`",
+            ),
+            (r#"[{"tick": 1, "shot": ""}]"#, "a capture path is empty"),
+            (
+                r#"[{"tick": 1, "shot": "/r/a.png", "state": ""}]"#,
+                "a capture path is empty",
+            ),
+            (
+                r#"[{"tick": 1, "shot": "/r/a.png"}, {"tick": 2, "shot": "/r/a.png"}]"#,
+                "/r/a.png is named twice",
+            ),
+            (
+                r#"[{"tick": 1, "shot": "/r/a.png", "state": "/r/s.json"},
+                    {"tick": 1, "shot": "/r/b.png", "state": "/r/s.json"}]"#,
+                "/r/s.json is named twice",
+            ),
+        ] {
+            let error = parse_shot_schedule(text).expect_err(text);
+            assert!(error.contains(reason), "{text}: {error}");
+        }
     }
 }
