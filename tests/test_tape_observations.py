@@ -72,7 +72,7 @@ class Observations(unittest.TestCase):
                 path.write_text('current source')
             with patch.object(native_verifier, 'ROOT', root), \
                     patch.dict('os.environ', {}, clear=True), \
-                    patch.object(native_verifier, '_exchange', return_value={}) as exchange:
+                    patch.object(native_verifier.rust_helper, 'exchange', return_value={}) as exchange:
                 with self.assertRaisesRegex(ValueError, 'missing or stale'):
                     native_verifier.verify({'operation': 'requests'})
                 exchange.assert_not_called()
@@ -81,7 +81,7 @@ class Observations(unittest.TestCase):
                 binary.touch()
                 with self.assertRaisesRegex(ValueError, 'missing or stale'):
                     native_verifier.verify({'operation': 'requests'})
-                exchange.assert_called_once_with(binary, {'operation': 'identity'})
+                exchange.assert_called_once_with(binary, {'operation': 'identity'}, 'Rust native verifier')
 
     def test_prepare_rebuilds_cold_and_stale_artifacts_and_checks_result_identity(self):
         import contextlib
@@ -106,7 +106,7 @@ class Observations(unittest.TestCase):
                 workspace_binary = target / 'debug/psiv-native-verify'
                 if initial == 'workspace-stale':
                     workspace_binary.touch()
-                private_target = target / 'native-verifier'
+                private_target = target / 'rust-helpers'
                 binary = private_target / 'debug/psiv-native-verify'
                 binary.parent.mkdir(parents=True)
                 if initial == 'stale':
@@ -131,8 +131,8 @@ class Observations(unittest.TestCase):
                         'executable': str(binary)}))
                 with patch.object(native_verifier, 'ROOT', root), \
                         patch.dict('os.environ', environment, clear=True), \
-                        patch.object(native_verifier, '_exchange', side_effect=lambda *args: expected if fresh else {}), \
-                        patch.object(native_verifier.subprocess, 'run', side_effect=build) as cargo, \
+                        patch.object(native_verifier.rust_helper, 'exchange', side_effect=lambda *args: expected if fresh else {}), \
+                        patch.object(native_verifier.rust_helper.subprocess, 'run', side_effect=build) as cargo, \
                         patch('tools.heavy_lock.heavy_lock_path', return_value=root / 'lock'), \
                         patch('tools.heavy_lock.hold_heavy_lock', return_value=contextlib.nullcontext()):
                     self.assertEqual(native_verifier.prepare(), binary)
@@ -147,8 +147,8 @@ class Observations(unittest.TestCase):
         from unittest.mock import patch
         from tools import native_verifier
         with patch.dict('os.environ', {'PSIV_NATIVE_VERIFY_BINARY': '/packaged/verifier'}), \
-                patch.object(native_verifier, '_inputs', side_effect=AssertionError('source lookup')), \
-                patch.object(native_verifier.subprocess, 'run', side_effect=AssertionError('cargo')):
+                patch.object(native_verifier.rust_helper, 'source_inputs', side_effect=AssertionError('source lookup')), \
+                patch.object(native_verifier.rust_helper.subprocess, 'run', side_effect=AssertionError('cargo')):
             self.assertEqual(native_verifier.prepare(), Path('/packaged/verifier'))
 
     def test_stale_cleanup_failure_aborts_before_build(self):
@@ -157,14 +157,19 @@ class Observations(unittest.TestCase):
         from unittest.mock import patch
         from tools import native_verifier
         with tempfile.TemporaryDirectory() as tmp:
-            binary = Path(tmp) / 'stale'
+            root = Path(tmp)
+            for name in native_verifier.INPUTS:
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text('current source')
+            binary = root / 'rust/target/rust-helpers/debug/psiv-native-verify'
+            binary.parent.mkdir(parents=True)
             binary.touch()
-            with patch.object(native_verifier, '_resolve', return_value=None), \
-                    patch.object(native_verifier, '_inputs', return_value={}), \
-                    patch.object(native_verifier, '_candidates', return_value=[binary]), \
-                    patch('tools.heavy_lock.heavy_lock_path', return_value=Path(tmp) / 'lock'), \
+            with patch.object(native_verifier, 'ROOT', root), \
+                    patch.dict('os.environ', {}, clear=True), \
+                    patch.object(native_verifier.rust_helper, 'exchange', return_value={}), \
+                    patch('tools.heavy_lock.heavy_lock_path', return_value=root / 'lock'), \
                     patch('tools.heavy_lock.hold_heavy_lock', return_value=contextlib.nullcontext()), \
-                    patch.object(native_verifier.subprocess, 'run', return_value=SimpleNamespace(returncode=1, stderr='clean failed')) as cargo:
+                    patch.object(native_verifier.rust_helper.subprocess, 'run', return_value=SimpleNamespace(returncode=1, stderr='clean failed')) as cargo:
                 with self.assertRaisesRegex(ValueError, 'cannot clean stale'):
                     native_verifier.prepare()
                 cargo.assert_called_once()

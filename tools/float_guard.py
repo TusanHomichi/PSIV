@@ -1,31 +1,25 @@
 """Python gate adapter for the Rust-owned source guard; no scanning policy here."""
 from functools import lru_cache
 import json
-import os
 from pathlib import Path
 import subprocess
-import sys
+
+try:
+    from tools import rust_helper
+except ModuleNotFoundError:
+    import rust_helper
 
 ROOT = Path(__file__).resolve().parents[1]
 CRATES = ("psiv-core", "psiv-data", "psiv-runtime")
+HELPER = rust_helper.Helper("psiv-float-guard", "PSIV_FLOAT_GUARD_BINARY", "Rust float guard")
 
 
 @lru_cache(maxsize=1)
 def binary():
-    supplied = os.environ.get("PSIV_FLOAT_GUARD_BINARY")
-    if supplied:
-        return supplied
-    # Nix supplies an immutable binary. Local runs build once per worker, under
-    # the repository build reservation; gate's exclusive holder nests safely.
-    subprocess.run([sys.executable, str(ROOT / 'tools/heavy_lock.py'), 'run',
-                    '--class', 'build', '--', 'cargo', 'build', '--quiet',
-                    '--manifest-path', str(ROOT / 'rust/Cargo.toml'),
-                    '-p', 'psiv-float-guard'], check=True)
-    metadata = subprocess.run(['cargo', 'metadata', '--no-deps', '--format-version', '1',
-                              '--manifest-path', str(ROOT / 'rust/Cargo.toml')],
-                             check=True, text=True, capture_output=True)
-    suffix = '.exe' if os.name == 'nt' else ''
-    return str(Path(json.loads(metadata.stdout)['target_directory']) / 'debug' / ('psiv-float-guard' + suffix))
+    # Nix and the Python suite supply a built binary. A focused local run
+    # builds it once per process into the helpers' own target, under the
+    # build reservation; the gate's exclusive holder nests safely.
+    return str(rust_helper.provision(ROOT, [HELPER])[HELPER.override])
 
 
 def request(operation, **fields):

@@ -12,6 +12,7 @@ holds the two to the same counts.
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -20,9 +21,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from tools import py_suite
 from tools.gate import parse_unittest
-from tools.py_suite import (PYTHON_MEASURED_WORKERS, SLOW_PYTHON_MODULES, discover_modules,
-                            run_suite, schedule, status_line, worker_count)
+from tools.py_suite import (PYTHON_MEASURED_WORKERS, SCHEDULE_SECONDS, SLOW_PYTHON_MODULES,
+                            discover_modules, run_suite, schedule, status_line, worker_count)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -208,6 +210,16 @@ class PlanCase(unittest.TestCase):
                          if not (REPO_ROOT / "tests" / f"{name}.py").is_file())
         self.assertEqual(missing, [], "SLOW_PYTHON_MODULES names a module tests/ lacks")
 
+    def test_every_scheduled_module_is_a_test_module(self):
+        missing = sorted(name for name in SCHEDULE_SECONDS
+                         if not (REPO_ROOT / "tests" / f"{name}.py").is_file())
+        self.assertEqual(missing, [], "SCHEDULE_SECONDS names a module tests/ lacks")
+
+    def test_every_slow_module_is_scheduled(self):
+        """A module declared slow never falls to name order in the full tier."""
+        unscheduled = sorted(set(SLOW_PYTHON_MODULES) - set(SCHEDULE_SECONDS))
+        self.assertEqual(unscheduled, [], "SLOW_PYTHON_MODULES names a module SCHEDULE_SECONDS lacks")
+
     def test_workers_are_the_cores_capped_at_the_measurement(self):
         # 4: the fastest worker count measured on the 4-core host (DEVELOPMENT.md table).
         self.assertEqual(PYTHON_MEASURED_WORKERS, 4)
@@ -220,6 +232,22 @@ class PlanCase(unittest.TestCase):
         order = schedule(["test_b", "test_slow", "test_a", "test_slower"],
                          {"test_slow": 7.0, "test_slower": 30.0})
         self.assertEqual(order, ["test_slower", "test_slow", "test_a", "test_b"])
+
+    def test_a_long_module_goes_first_in_both_tiers_and_stays_in_the_fast_one(self):
+        """SCHEDULE_SECONDS orders the queue of either tier; only SLOW_PYTHON_MODULES
+        leave the fast one. One worker runs the modules in the order they are queued."""
+        with ThrowawaySuite({"alpha": PASSING, "slow": PASSING, "zeta": PASSING}) as suite:
+            for argv, expected in (([], ["test_zeta", "test_slow", "test_alpha"]),
+                                   (["--fast"], ["test_zeta", "test_alpha"])):
+                with self.subTest(argv=argv), \
+                        patch.object(py_suite, "SCHEDULE_SECONDS", {"test_zeta": 90.0, "test_slow": 7.0}), \
+                        patch.object(py_suite, "SLOW_PYTHON_MODULES", {"test_slow": 7.0}), \
+                        patch.object(py_suite, "prepare_helpers", return_value={}), \
+                        patch("sys.stderr", new_callable=io.StringIO) as report:
+                    code = py_suite.main([*argv, "--start", str(suite.start), "--jobs", "1"])
+                self.assertEqual(code, 0, report.getvalue())
+                self.assertEqual(re.findall(r"^py_suite: (test_\w+) \d+ tests", report.getvalue(), re.M),
+                                 expected)
 
     def test_discovery_is_unittests_default_pattern(self):
         with ThrowawaySuite({"alpha": PASSING, "beta": PASSING}) as suite:

@@ -1,8 +1,14 @@
 """The gate covers float syntax even where Clippy suppresses its lint."""
+import contextlib
+import json
+import os
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
+from tools import float_guard
 from tools.float_guard import CRATES, float_sites, violations
 
 
@@ -61,3 +67,45 @@ class FloatGuardTests(unittest.TestCase):
  */
 """)
             self.assertEqual(len(violations(root)), 1)
+
+
+class ScannerBinaryTests(unittest.TestCase):
+    """A focused run builds the scanner in the Rust helpers' own target."""
+
+    def setUp(self):
+        float_guard.binary.cache_clear()
+        self.addCleanup(float_guard.binary.cache_clear)
+
+    def test_a_local_build_goes_to_the_helpers_target_under_the_build_reservation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = Path(tmp).resolve() / 'target'
+            commands, holds = [], []
+
+            def cargo(command, **kwargs):
+                commands.append(command)
+                target = Path(command[command.index('--target-dir') + 1])
+                return SimpleNamespace(returncode=0, stderr='', stdout=json.dumps({
+                    'reason': 'compiler-artifact', 'target': {'name': 'psiv-float-guard'},
+                    'executable': str(target / 'debug/psiv-float-guard')}))
+
+            def hold(*args, **kwargs):
+                holds.append(kwargs['lock_class'])
+                return contextlib.nullcontext()
+
+            with patch.dict(os.environ, {'CARGO_TARGET_DIR': str(workspace)}), \
+                    patch('subprocess.run', side_effect=cargo), \
+                    patch('tools.heavy_lock.heavy_lock_path', return_value=Path(tmp) / 'lock'), \
+                    patch('tools.heavy_lock.hold_heavy_lock', side_effect=hold):
+                os.environ.pop('PSIV_FLOAT_GUARD_BINARY', None)
+                self.assertEqual(float_guard.binary(), str(workspace / 'rust-helpers/debug/psiv-float-guard'))
+                self.assertEqual(float_guard.binary(), str(workspace / 'rust-helpers/debug/psiv-float-guard'))
+        self.assertEqual(len(commands), 1, commands)  # once per process
+        self.assertEqual(commands[0][:2], ['cargo', 'build'])
+        self.assertEqual(Path(commands[0][commands[0].index('--target-dir') + 1]), workspace / 'rust-helpers')
+        self.assertIn('psiv-float-guard', commands[0])
+        self.assertEqual(holds, ['build'])
+
+    def test_a_supplied_scanner_needs_no_cargo(self):
+        with patch.dict(os.environ, {'PSIV_FLOAT_GUARD_BINARY': '/supplied/psiv-float-guard'}), \
+                patch('subprocess.run', side_effect=AssertionError('cargo')):
+            self.assertEqual(float_guard.binary(), '/supplied/psiv-float-guard')

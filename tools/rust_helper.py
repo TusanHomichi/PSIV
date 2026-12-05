@@ -1,11 +1,21 @@
 """The glue between Python tools and the small Rust helpers they run.
 
-Three tools build a Rust executable with Cargo and talk to it: the native
-verifier (tools/native_verifier.py, JSON in and out), the memory policy
-(tools/memory_policy.py, JSON in and out) and the exit-leak scanner
-(tools/godot.py). This module owns the parts they share: reading a helper's
-source inputs for its identity handshake, building it and picking its
-executable out of Cargo's JSON messages, and one JSON request/answer exchange.
+Four tools run a Rust executable: the native verifier
+(tools/native_verifier.py) and the memory policy (tools/memory_policy.py),
+both JSON in and out, the float guard (tools/float_guard.py) and the exit-leak
+scanner (tools/godot.py). Each declares its `Helper`; this module owns the
+rest. It reads a helper's source inputs for its identity handshake, finds or
+builds its executable, and runs one JSON request/answer exchange.
+
+`provision` hands back each helper's executable. A `PSIV_*_BINARY` override
+(a Nix or release build) is used as given. A helper with an identity handshake
+reuses the first build that answers with its current inputs. Every other
+helper goes to one Cargo run, which is the freshness check for a helper
+without a handshake. That run builds into `rust-helpers/` under the Cargo
+target directory (`HELPER_TARGET`). It never waits on Cargo's lock on the
+workspace target, which the gate's Rust lane holds, and its stale-output
+cleanup never deletes a workspace test executable. The Python suite provisions
+all four once before its workers start (tools/py_suite.py).
 
 A failed Cargo build or a helper that exits non-zero is reported with its own
 output, before anything is parsed as JSON, so a compile error or a crash is
@@ -14,14 +24,55 @@ Every failure is a `ValueError`.
 """
 from __future__ import annotations
 
+from contextlib import nullcontext
+from dataclasses import dataclass
 import json
+import os
 from pathlib import Path
 import subprocess
+
+#: The helpers' own target, under the Cargo target directory.
+HELPER_TARGET = "rust-helpers"
+
+
+@dataclass(frozen=True)
+class Helper:
+    """A Rust helper: its Cargo package, whose binary has the same name; the
+    variable that names a prebuilt one; what errors call it; and the source
+    inputs it reports from its identity handshake. When `inputs` is empty,
+    the helper has no handshake."""
+    package: str
+    override: str
+    what: str
+    inputs: tuple[str, ...] = ()
+
+    @property
+    def executable(self) -> str:
+        return self.package + (".exe" if os.name == "nt" else "")
 
 
 def source_inputs(root: Path, names) -> dict[str, str]:
     """The text of each input a helper declares itself current against."""
     return {name: (root / name).read_text(encoding="utf-8") for name in names}
+
+
+def target_dir(root: Path) -> Path:
+    """The workspace's Cargo target directory: `CARGO_TARGET_DIR`, else rust/target."""
+    return Path(os.environ.get("CARGO_TARGET_DIR", root / "rust/target")).resolve()
+
+
+def helper_target_dir(root: Path, workspace: Path | None = None) -> Path:
+    """Where helpers build: `HELPER_TARGET` under `workspace` (default `target_dir`)."""
+    return (target_dir(root) if workspace is None else workspace) / HELPER_TARGET
+
+
+def candidates(helper: Helper, root: Path, workspace: Path | None = None) -> list[Path]:
+    """Where a build of `helper` may be, in the order they are tried: the
+    helper target, then the workspace target (a plain `cargo build -p`),
+    debug before release."""
+    workspace = target_dir(root) if workspace is None else workspace
+    return [base / profile / helper.executable for base in (workspace / HELPER_TARGET, workspace)
+            for profile in ("debug", "release")]
 
 
 def _output_text(stdout: str, stderr: str) -> str:
@@ -50,24 +101,112 @@ def exchange(binary: Path, request: dict, what: str):
                          + (run.stdout.strip() or run.stderr.strip())[:500]) from error
 
 
-def cargo_build(args, target: str, what: str) -> Path:
+def current(binary: Path, expected: dict, what: str) -> bool:
+    """Whether `binary` is a build that reports the source inputs `expected`."""
+    try:
+        return binary.is_file() and exchange(binary, {"operation": "identity"}, what) == expected
+    except (OSError, ValueError):
+        return False
+
+
+def resolve(helper: Helper, root: Path, workspace: Path | None = None) -> Path | None:
+    """`helper`'s override, or its first current build; None when it must go
+    to Cargo (always, for a helper without a handshake). Never builds."""
+    override = os.environ.get(helper.override)
+    if override:
+        return Path(override)
+    if not helper.inputs:
+        return None
+    expected = source_inputs(root, helper.inputs)
+    return next((binary for binary in candidates(helper, root, workspace)
+                 if current(binary, expected, helper.what)), None)
+
+
+def _cargo_build(args, packages, what: str) -> dict[str, Path]:
     """`cargo build <args> --message-format=json`; returns the last executable
-    Cargo reports for the target named `target`."""
+    Cargo reports for each target named in `packages`."""
     built = subprocess.run(["cargo", "build", *args, "--message-format=json"],
                            capture_output=True, text=True, check=False)
     if built.returncode:
         raise ValueError(f"cannot build {what} (cargo exit {built.returncode}): "
                          + built.stderr.strip())
-    executables = []
+    executables = {}
     for line in built.stdout.splitlines():
         try:
             message = json.loads(line)
         except ValueError as error:
             raise ValueError(f"cannot build {what}: cargo wrote a line that is not "
                              f"JSON ({error}): {line[:200]}") from error
-        if (message.get("reason") == "compiler-artifact" and message.get("executable")
-                and message.get("target", {}).get("name") == target):
-            executables.append(message["executable"])
-    if not executables:
-        raise ValueError(f"cannot build {what}: cargo reported no {target} executable")
-    return Path(executables[-1])
+        name = message.get("target", {}).get("name")
+        if message.get("reason") == "compiler-artifact" and message.get("executable") \
+                and name in packages:
+            executables[name] = Path(message["executable"])
+    missing = [package for package in packages if package not in executables]
+    if missing:
+        raise ValueError(f"cannot build {what}: cargo reported no {', '.join(missing)} executable")
+    return executables
+
+
+def _build_reservation(root: Path):
+    """The build-class heavy-run reservation; a no-op under the gate's exclusive hold."""
+    try:
+        from tools.heavy_lock import BUILD, heavy_lock_path, hold_heavy_lock
+    except ModuleNotFoundError:
+        from heavy_lock import BUILD, heavy_lock_path, hold_heavy_lock
+    return hold_heavy_lock(heavy_lock_path(root), lock_class=BUILD)
+
+
+def provision(root: Path, helpers, workspace: Path | None = None,
+              lock: bool = True) -> dict[str, Path]:
+    """Each of `helpers`' executables, by its override variable: the override
+    or a current build, else what one Cargo run builds for all the rest into
+    the helper target. With `lock`, that run holds the build-class
+    reservation, and the helpers are looked for again once it is held. A
+    refused reservation (a narrower holder is inherited) is a `ValueError`.
+    Without `lock`, nothing is reserved: it is for a helper with no
+    dependencies, built inside another holder. Before building a stale
+    handshake helper, its output in the helper target is cleaned, since
+    Cargo's timestamps can call a stale executable fresh once a kept target
+    has moved between checkouts. Each handshake helper built must then report
+    its current inputs."""
+    helpers = tuple(helpers)
+    found = {helper.override: resolve(helper, root, workspace) for helper in helpers}
+    if all(found.values()):
+        return found
+    what = ", ".join(helper.what for helper in helpers if not found[helper.override])
+    try:
+        with _build_reservation(root) if lock else nullcontext():
+            return _build(root, helpers, workspace, what)
+    except SystemExit as error:
+        raise ValueError(f"{what} missing or stale: build it under the build class before "
+                         "entering a Godot or Python holder") from error
+
+
+def _build(root: Path, helpers, workspace: Path | None, what: str) -> dict[str, Path]:
+    """`provision`'s look and build, inside its reservation."""
+    found = {helper.override: resolve(helper, root, workspace) for helper in helpers}
+    missing = [helper for helper in helpers if not found[helper.override]]
+    if not missing:
+        return found
+    manifest = str(root / "rust/Cargo.toml")
+    target = str(helper_target_dir(root, workspace))
+    stale = [helper for helper in missing if helper.inputs
+             and any(path.is_file() for path in candidates(helper, root, workspace))]
+    if stale:
+        cleaned = subprocess.run(["cargo", "clean", "--manifest-path", manifest, "--target-dir",
+                                  target, *_packages(stale)],
+                                 capture_output=True, text=True, check=False)
+        if cleaned.returncode:
+            raise ValueError(f"cannot clean stale {what}: " + cleaned.stderr.strip())
+    built = _cargo_build(["--quiet", "--locked", "--manifest-path", manifest, "--target-dir",
+                          target, *_packages(missing)],
+                         [helper.package for helper in missing], what)
+    for helper in missing:
+        binary = found[helper.override] = built[helper.package]
+        if helper.inputs and not current(binary, source_inputs(root, helper.inputs), helper.what):
+            raise ValueError(f"built {helper.what} does not match its current source inputs")
+    return found
+
+
+def _packages(helpers) -> list[str]:
+    return [argument for helper in helpers for argument in ("-p", helper.package)]

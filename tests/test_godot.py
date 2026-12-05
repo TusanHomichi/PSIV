@@ -13,8 +13,10 @@ malformed version file. `Prepare` gives a fresh project its extension index
 once, keeps other extensions, and, with the real Godot, shows a clone's copy
 failing to load the game's classes until it is prepared. The last cases pin
 that the launchers ask the resolver and prepare the project instead of naming
-a host path.
+a host path. `ExitLeaksBinary` holds the exit-leak scanner's glue to the Rust
+helpers' own target and to its `PSIV_EXIT_LEAKS_BINARY` override.
 """
+import json
 import os
 import re
 import shutil
@@ -24,6 +26,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 from tests.markdown_text import COMMAND_FENCE_LANGS, fence_language, iter_fenced_lines
 from tools import godot
@@ -250,6 +254,44 @@ def python_prepares(text):
             if name in ("prepare", "prepare_godot", "create_run_root"):
                 return True
     return False
+
+
+class ExitLeaksBinary(unittest.TestCase):
+    """`psiv-exit-leaks` builds in the Rust helpers' own target, inside its caller's holder."""
+
+    def setUp(self):
+        cached = mock.patch.object(godot, "_exit_leaks_binary", None)
+        cached.start()
+        self.addCleanup(cached.stop)
+
+    def test_a_local_build_goes_to_the_helpers_target_without_a_reservation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = Path(tmp).resolve() / "target"
+            commands = []
+
+            def cargo(command, **kwargs):
+                commands.append(command)
+                target = Path(command[command.index("--target-dir") + 1])
+                return SimpleNamespace(returncode=0, stderr="", stdout=json.dumps({
+                    "reason": "compiler-artifact", "target": {"name": "psiv-exit-leaks"},
+                    "executable": str(target / "debug/psiv-exit-leaks")}))
+
+            with mock.patch.dict(os.environ, {"CARGO_TARGET_DIR": str(workspace)}), \
+                    mock.patch("subprocess.run", side_effect=cargo), \
+                    mock.patch("tools.heavy_lock.hold_heavy_lock",
+                               side_effect=AssertionError("a reservation inside a Godot holder")):
+                os.environ.pop("PSIV_EXIT_LEAKS_BINARY", None)
+                self.assertEqual(godot.exit_leaks_binary(), workspace / "rust-helpers/debug/psiv-exit-leaks")
+                self.assertEqual(godot.exit_leaks_binary(), workspace / "rust-helpers/debug/psiv-exit-leaks")
+        self.assertEqual(len(commands), 1, commands)  # once per process
+        self.assertEqual(commands[0][:2], ["cargo", "build"])
+        self.assertEqual(Path(commands[0][commands[0].index("--target-dir") + 1]), workspace / "rust-helpers")
+        self.assertIn("psiv-exit-leaks", commands[0])
+
+    def test_a_supplied_scanner_needs_no_cargo(self):
+        with mock.patch.dict(os.environ, {"PSIV_EXIT_LEAKS_BINARY": "/supplied/psiv-exit-leaks"}), \
+                mock.patch("subprocess.run", side_effect=AssertionError("cargo")):
+            self.assertEqual(godot.exit_leaks_binary(), Path("/supplied/psiv-exit-leaks"))
 
 
 class OnePlace(unittest.TestCase):
