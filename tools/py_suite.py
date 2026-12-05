@@ -11,11 +11,18 @@ is empty, so one-time research fixtures are paid once per worker, not
 once per module. `--fast` leaves out SLOW_PYTHON_MODULES: the per-commit
 tier. The full gate runs every module.
 
+Before any worker starts, the Rust helpers the modules run are provisioned
+once (`prepare_helpers`): one Cargo run builds every helper that has no
+override or current build into the helpers' own target (tools/rust_helper.py),
+and each worker gets their paths in the helpers' `PSIV_*_BINARY` variables. So
+no module builds one in its worker, waiting on the gate's Rust lane for
+Cargo's lock on the workspace target.
+
 The pool has min(available cores, PYTHON_MEASURED_WORKERS) workers, or
 `--jobs N`; the cap is the worker count measured to fit the gate's lock class.
-Modules go out longest first: SLOW_PYTHON_MODULES by their measured seconds,
-then the rest in name order, so a slow module starts early instead of ending
-the run alone.
+Modules go out longest first: those in SCHEDULE_SECONDS by their measured
+seconds, then the rest in name order, so a slow module starts early instead of
+ending the run alone, in either tier.
 
 The report is unittest's: each failure's and error's block, then `Ran N tests
 in Xs` and `OK` or `FAILED (failures=.., errors=.., skipped=..)`, summed over
@@ -58,18 +65,43 @@ PATTERN = "test*.py"
 
 #: Python test modules the fast tier leaves to the full gate: the base gate's
 #: list, measured at 6 s or more. A module added here leaves the fast tier, so a
-#: later long module is a scheduling follow-up (#174), not an entry: the list
-#: also orders the pool's queue, and the two roles are not separate yet.
-#: Historical measurements include warmed research fixtures.
-#: Values are those seconds; they also order the pool's queue. Every name must be
-#: a module under tests/ (tests/test_py_suite.py checks), so a rename cannot leave
-#: a stale entry here.
+#: later long module goes in SCHEDULE_SECONDS instead, which orders the queue.
+#: Values are those historical seconds, with warmed research fixtures. Every
+#: name must be a module under tests/ (tests/test_py_suite.py checks), so a
+#: rename cannot leave a stale entry here.
 SLOW_PYTHON_MODULES = {
     "test_oracle_battle_fixture_reload": 32.0,
     "test_map_patches": 12.8,
     "test_oracle_host_binary": 12.3,
     "test_extract_stamp": 7.7,
     "test_sprites": 7.2,
+}
+
+#: Seconds each module of 3 s or more took in one full Python suite: what
+#: orders the pool's queue (`schedule`), longest first, in either tier. Only the
+#: queue reads it; the fast tier leaves out SLOW_PYTHON_MODULES alone, so a long
+#: module goes here without leaving the fast tier. Measured 2026-12-04 on the
+#: 6-core development host, 4 workers, under the exclusive class at load 12 to
+#: 17, with every local input and a built extension, after the Rust helpers
+#: moved to their own target: 1,938 tests in 52 s, none skipped.
+#: Every name must be a module under tests/ (tests/test_py_suite.py checks).
+SCHEDULE_SECONDS = {
+    "test_pr_gate": 47.1,
+    "test_heavy_lock_budget": 20.8,
+    "test_gate_heavy_lock": 9.0,
+    "test_heavy_lock": 8.7,
+    "test_gate_lanes": 8.4,
+    "test_heavy_lock_wait": 8.0,
+    "test_oracle_host_binary": 7.7,
+    "test_oracle_battle_fixture_reload": 7.7,
+    "test_gate": 7.3,
+    "test_extract_stamp": 6.3,
+    "test_run_root": 6.0,
+    "test_tree_rss": 4.4,
+    "test_local_inputs": 4.4,
+    "test_gate_lock_reads": 3.4,
+    "test_resume_check": 3.3,
+    "test_battle_animations": 3.3,
 }
 
 #: The most worker processes the suite runs: the measured fastest count (#166,
@@ -120,7 +152,7 @@ def discover_modules(start):
     return names
 
 
-def schedule(names, seconds=SLOW_PYTHON_MODULES):
+def schedule(names, seconds):
     """`names` longest first: those with measured `seconds` by them, then the rest by name."""
     return sorted(names, key=lambda name: (-seconds.get(name, 0.0), name))
 
@@ -276,7 +308,8 @@ def run_suite(start="tests", excluded=(), workers=None, stream=None):
     stream = stream or sys.stderr
     start = str(Path(start).resolve())
     cwd = os.getcwd()
-    names = schedule([name for name in discover_modules(start) if name not in excluded])
+    names = schedule([name for name in discover_modules(start) if name not in excluded],
+                     SCHEDULE_SECONDS)
     workers = workers or worker_count(available_cores())
     factory = _spawn_pool
     totals = dict.fromkeys(("run", "failures", "errors", "skipped", "expected_failures",
@@ -322,6 +355,17 @@ def _spawn_pool(workers, start, cwd):
                                initializer=_worker_setup, initargs=(start, cwd))
 
 
+def prepare_helpers():
+    """Each Rust helper a module runs, by its override variable: provisioned
+    together, before any worker starts, under the build reservation."""
+    try:
+        from tools import float_guard, godot, memory_policy, native_verifier, rust_helper
+    except ModuleNotFoundError:
+        import float_guard, godot, memory_policy, native_verifier, rust_helper
+    return rust_helper.provision(Path(TOOLS_DIR).parent, (
+        native_verifier.HELPER, memory_policy.HELPER, float_guard.HELPER, godot.EXIT_LEAKS))
+
+
 def main(argv=None):
     """`python3 tools/py_suite.py [--fast] [--jobs N] [--start DIR]`, run from the root."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
@@ -332,27 +376,23 @@ def main(argv=None):
     parser.add_argument("--start", default="tests", help="the test directory (default tests)")
     args = parser.parse_args(argv)
     try:
-        from tools.native_verifier import prepare
-    except ModuleNotFoundError:
-        from native_verifier import prepare
-    try:
-        binary = prepare()
+        binaries = prepare_helpers()
     except (OSError, ValueError) as error:
         print(f"Python suite prerequisite failed: {error}", file=sys.stderr)
         return 1
-    # One attested artifact for this frozen suite, including spawned workers.
-    # Leave the caller's environment intact when main() runs in-process.
-    key = "PSIV_NATIVE_VERIFY_BINARY"
-    previous = os.environ.get(key)
-    os.environ[key] = str(binary)
+    # One attested artifact per helper for this frozen suite, including spawned
+    # workers. Leave the caller's environment intact when main() runs in-process.
+    previous = {key: os.environ.get(key) for key in binaries}
+    os.environ.update({key: str(binary) for key, binary in binaries.items()})
     try:
         excluded = SLOW_PYTHON_MODULES if args.fast else ()
         return run_suite(args.start, excluded, workers=args.jobs)
     finally:
-        if previous is None:
-            os.environ.pop(key, None)
-        else:
-            os.environ[key] = previous
+        for key, value in previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
 
 
 if __name__ == "__main__":

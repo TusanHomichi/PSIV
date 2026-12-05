@@ -584,21 +584,21 @@ def godot_command(run_root: RunRoot, *args: str, project: Path | None = None,
 #: it matches and whose tests hold every tool here that starts Godot to it).
 #: What follows is only the glue that builds and runs it.
 EXIT_LEAKS_PACKAGE = "psiv-exit-leaks"
+EXIT_LEAKS = rust_helper.Helper(EXIT_LEAKS_PACKAGE, "PSIV_EXIT_LEAKS_BINARY", EXIT_LEAKS_PACKAGE)
 
 _exit_leaks_binary: Path | None = None
 
 
 def exit_leaks_binary() -> Path:
-    """`psiv-exit-leaks`, built once per process from this checkout (it has no
-    dependencies: seconds cold, nothing when current), honoring
-    `CARGO_TARGET_DIR`."""
+    """`psiv-exit-leaks`: `PSIV_EXIT_LEAKS_BINARY` (the Python suite sets it),
+    else built once per process from this checkout into the Rust helpers' own
+    target (rust_helper.HELPER_TARGET). It has no dependencies: seconds cold,
+    nothing when current. So it builds without a reservation, inside whatever
+    Godot or extension holder its caller has."""
     global _exit_leaks_binary
     if _exit_leaks_binary is None:
         try:
-            _exit_leaks_binary = rust_helper.cargo_build(
-                ["--quiet", "--manifest-path", str(ROOT / "rust" / "Cargo.toml"),
-                 "-p", EXIT_LEAKS_PACKAGE, "--bin", EXIT_LEAKS_PACKAGE],
-                EXIT_LEAKS_PACKAGE, EXIT_LEAKS_PACKAGE)
+            _exit_leaks_binary = rust_helper.provision(ROOT, [EXIT_LEAKS], lock=False)[EXIT_LEAKS.override]
         except (OSError, ValueError) as error:
             raise GodotError(str(error)) from error
     return _exit_leaks_binary
