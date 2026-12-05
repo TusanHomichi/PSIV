@@ -16,8 +16,13 @@ use serde::{Deserialize, Serialize};
 /// refused outright rather than parsed hopefully.
 ///
 /// Kept in step with `psiv-pack`'s `PACK_FORMAT_VERSION`, which moves
-/// whenever an emitted field changes meaning or disappears.
-pub const PACK_FORMAT_VERSION: u32 = 2;
+/// whenever an emitted field changes meaning, disappears, or becomes
+/// required, so a pack an older release built is refused at load and the
+/// game offers to rebuild it instead of failing later. Format 3 requires
+/// the mounted battle's window art and vehicle panels in
+/// `battle/art/command_ui.json`. Mods written for an older format may still
+/// load: [`crate::mods::MIN_SUPPORTED_PACK_FORMAT_VERSION`] owns that range.
+pub const PACK_FORMAT_VERSION: u32 = 3;
 
 /// The pack index.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

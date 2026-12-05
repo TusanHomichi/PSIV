@@ -105,7 +105,7 @@ fn retail_headline_is_where_a_new_game_begins() {
     let file: serde_json::Value = serde_json::from_slice(&blob).unwrap();
     assert_eq!(
         (&file["format_version"], &file["kind"]),
-        (&2.into(), &"game_start".into())
+        (&crate::PACK_FORMAT_VERSION.into(), &"game_start".into())
     );
     let mut sections: Vec<&str> = file
         .as_object()

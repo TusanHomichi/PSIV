@@ -155,15 +155,16 @@ mod tests {
         assert_eq!(discovered.len(), 2);
 
         // Verify install::apply_active_mods does not create `_active_pack` even
-        // when validation fails on a synthetic minimal pack without full tables.
+        // when it meets a synthetic minimal pack without full tables. Such a
+        // base is the pack's problem, not the mods': it comes back unmodified,
+        // for `Field::ready` to send to setup.
         let install = crate::install::Install::Checkout {
             root: scratch.to_path_buf(),
         };
-        let err = crate::install::apply_active_mods(&install, &base);
-        assert!(
-            err.is_err(),
-            "incomplete synthetic base pack fails schema check"
-        );
+        let boot = crate::install::apply_active_mods(&install, &base)
+            .expect("an incomplete base pack defers to setup instead of failing the mods");
+        assert!(boot.validated.is_none());
+        assert!(boot.overlay.active_mods().is_empty());
         assert!(
             !mods_dir.join("_active_pack").exists(),
             "mods/_active_pack must never be created"

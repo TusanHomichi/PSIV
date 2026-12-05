@@ -414,25 +414,29 @@ impl INode2D for Field {
             return;
         };
         let active_mods = mod_boot.overlay.active_mods().to_vec();
+        // Everything the run needs from its pack loads here, before the
+        // title: a pack an older release built goes to setup, not to a
+        // failure at the first battle (`install::StartupPack`).
         let validated = mod_boot.validated.take();
-        let (data, validated_battle, validated_command_art) = match validated {
-            Some(v) => (v.game_data, v.battle_files, v.command_ui_art),
-            None => match GameData::load_overlay(self.pack_assets.overlay()) {
-                Ok(data) => (data, None, None),
-                Err(e) => {
-                    let problem = install::pack_load_problem(&base_pack, &e);
-                    if let Some(problem) = &problem {
-                        godot_error!(
-                            "runtime pack failed to load from {}: {problem}",
-                            self.pack_assets.display_root()
-                        );
-                    }
-                    let setup =
-                        pack_setup::PackSetup::create(install, paths.rebuild, overridden, problem);
-                    self.base_mut().add_child(&setup);
-                    return;
+        let install::StartupPack {
+            data,
+            battle: validated_battle,
+            command_art,
+        } = match install::StartupPack::load(self.pack_assets.overlay(), validated) {
+            Ok(pack) => pack,
+            Err(e) => {
+                let problem = install::pack_load_problem(&base_pack, &e);
+                if let Some(problem) = &problem {
+                    godot_error!(
+                        "runtime pack failed to load from {}: {problem}",
+                        self.pack_assets.display_root()
+                    );
                 }
-            },
+                let setup =
+                    pack_setup::PackSetup::create(install, paths.rebuild, overridden, problem);
+                self.base_mut().add_child(&setup);
+                return;
+            }
         };
 
         // Where the pack's own first control is — Chaz alone in
@@ -528,9 +532,7 @@ impl INode2D for Field {
             let name = psiv_core::profile(index).map_or("UNKNOWN", |profile| profile.name);
             godot_print!("debug: {name} mounted (Vehicle_Index={index})");
         }
-        if !self.configure_battles(&mut session, validated_battle, validated_command_art) {
-            return;
-        }
+        self.configure_battles(&mut session, validated_battle, command_art);
 
         let mut map_sprite = Sprite2D::new_alloc();
         map_sprite.set_centered(false);

@@ -150,7 +150,11 @@ fn whole_pack_manifest_inventory_and_serial_parallel_builds_agree() {
         }
         if name.ends_with(".json") {
             let value: Value = serde_json::from_slice(bytes).unwrap();
-            if matches!(prefix, "maps" | "sprites" | "battle" | "dialogue") || !name.contains('/') {
+            if name == "travel.json" {
+                assert_eq!(value["format_version"], psiv_data::TRAVEL_FORMAT_VERSION);
+            } else if matches!(prefix, "maps" | "sprites" | "battle" | "dialogue")
+                || !name.contains('/')
+            {
                 assert_eq!(value["format_version"], PACK_FORMAT_VERSION, "{name}");
             } else if prefix == "sound" {
                 assert_eq!(value["format_version"], 1, "{name}");

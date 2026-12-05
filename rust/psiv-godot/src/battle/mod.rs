@@ -91,36 +91,14 @@ impl Field {
     /// Battle art is loaded by the node; battle data is loaded once here and
     /// retained for formation names and positions when a battle starts, and the
     /// session keeps it for every runtime its front door builds afterwards.
-    ///
-    /// False when the pack has no usable command art: the tree is told to
-    /// quit, and the caller must build nothing more.
+    /// The command art comes from the startup pack (`install::StartupPack`),
+    /// so a pack without it went to setup before the title.
     pub(crate) fn configure_battles(
         &mut self,
         session: &mut Session,
         validated_battle: Option<BattleFiles>,
-        validated_command_art: Option<CommandUiArt>,
-    ) -> bool {
-        // `Field::ready` calls this before the title is shown. An older pack
-        // can contain battle records but no command art; letting the node
-        // default to empty tiles would make its menus silently incomplete.
-        let command_art = match validated_command_art
-            .map(Ok)
-            .unwrap_or_else(|| CommandUiArt::load_overlay(self.pack_assets.overlay()))
-        {
-            Ok(art) => art,
-            Err(error) => {
-                godot_error!(
-                    "runtime pack at {} has missing or invalid battle command art: {error}. Rebuild this local pack with `psiv-pack <rom> <pack-dir>` (docs/DEVELOPMENT.md, \"Prepare the local pack\").",
-                    self.pack_assets.display_root()
-                );
-                let mut tree = self
-                    .base()
-                    .get_tree_or_null()
-                    .expect("Field::ready runs in the scene tree");
-                tree.quit_ex().exit_code(1).done();
-                return false;
-            }
-        };
+        command_art: CommandUiArt,
+    ) {
         match validated_battle
             .map(Ok)
             .unwrap_or_else(|| BattleFiles::load_overlay(self.pack_assets.overlay()))
@@ -147,7 +125,6 @@ impl Field {
             .configure(&self.pack_assets, dialogue, command_art);
         self.base_mut().add_child(&screen);
         self.battle_screen = Some(screen);
-        true
     }
 
     /// Presents the battle the session just started.

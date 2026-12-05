@@ -557,7 +557,7 @@
       "type": "integer"
     },
     "format_version": {
-      "const": 2,
+      "const": 3,
       "description": "Pack format version.",
       "format": "uint32",
       "minimum": 0,

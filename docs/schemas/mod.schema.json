@@ -76,10 +76,10 @@
       "type": "integer"
     },
     "pack_format_version": {
-      "default": 2,
+      "default": 3,
       "description": "Target runtime pack format version; checked against [`PACK_FORMAT_COMPATIBILITY`].",
       "format": "uint32",
-      "maximum": 2,
+      "maximum": 3,
       "minimum": 2,
       "type": "integer"
     },

@@ -8,6 +8,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::{DataError, RomHash};
 
+/// The travel extract's own format, versioned apart from the pack's
+/// [`crate::PACK_FORMAT_VERSION`]: the packer writes it and the loader reads
+/// it, and a pack format bump leaves it as it is.
+pub const TRAVEL_FORMAT_VERSION: u32 = 2;
+
 /// Location of the travel extract inside a runtime pack.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct TravelFile {
@@ -139,16 +144,20 @@ impl TravelData {
             .map_err(|message| DataError::ManifestMismatch {
                 path,
                 field: "travel",
-                manifest:
-                    "field_travel/2 with matching ROM, valid unique selectors and every message"
-                        .into(),
+                manifest: format!(
+                    "field_travel/{TRAVEL_FORMAT_VERSION} with matching ROM, valid unique \
+                     selectors and every message"
+                ),
                 record: message,
             })?;
         Ok(data)
     }
 
     fn validate(&self, rom: &RomHash) -> Result<(), String> {
-        if self.format_version != 2 || self.kind != "field_travel" || self.rom_sha256 != *rom {
+        if self.format_version != TRAVEL_FORMAT_VERSION
+            || self.kind != "field_travel"
+            || self.rom_sha256 != *rom
+        {
             return Err("wrong version, kind or ROM hash".into());
         }
         let messages = &self.messages;
