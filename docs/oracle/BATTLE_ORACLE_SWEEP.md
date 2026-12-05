@@ -20,7 +20,7 @@ it is the method: how the harness reads the cartridge, and where it misread it.
 ## 1. The list: 83 formations
 
 The sweep's scope is the distinct formation ids in
-`generated/formation_indexes.json`'s Motavia groups - **0-7** on foot (the
+the runtime pack's Motavia encounter groups (`battle/formations.json`) - **0-7** on foot (the
 overworld's own groups: a map's `Battle_EnemyFormationIndexes` byte, or the
 position grid's cell for the chunk the party stands on, `loc_7E4C`,
 `ps4.asm:11841-11859`) and **8, 9, 10** (the three Motavia vehicle tables,
@@ -31,7 +31,7 @@ not part of this sweep.
 ```
 python3 - <<'PY'
 import json
-groups = json.load(open("generated/formation_indexes.json"))["groups"]
+groups = json.load(open("runtime-pack/battle/formations.json"))["encounter_groups"]["groups"]
 ids = {g["group"]: g["formation_ids"] for g in groups}
 foot = sorted({i for group in range(0, 8) for i in ids[group]})
 vehicle = sorted({i for group in (8, 9, 10) for i in ids[group]})

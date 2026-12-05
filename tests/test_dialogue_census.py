@@ -1,7 +1,6 @@
 import unittest
 
-from psiv_tools.dialogue_census import census
-from psiv_tools.extract_stamp import load_table_file
+from psiv_tools.dialogue_census import census, load
 
 
 class DialogueCensusTests(unittest.TestCase):
@@ -50,11 +49,11 @@ class DialogueCensusTests(unittest.TestCase):
     def test_retail_extract_has_all_action_kinds_and_known_totals(self):
         from pathlib import Path
 
-        path = Path(__file__).parents[1] / "generated/dialogue.json"
+        path = Path(__file__).parents[1] / "runtime-pack/dialogue/trees.json"
         if not path.is_file():
-            self.skipTest("generated dialogue extract is not present")
+            self.skipTest("runtime pack dialogue trees are not present")
 
-        result = census(load_table_file(path))
+        result = load(path)
         self.assertEqual(result["entries"], 2736)
         self.assertEqual(result["action_occurrences"], 266)
         self.assertEqual(result["panel_count"], 163)

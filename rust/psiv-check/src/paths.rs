@@ -213,18 +213,6 @@ pub const EXEMPT: &[Exempt] = &[
     // The launcher census's cases: launchers it reads from strings, not files.
     ("tests/test_run_root.py", None),
     (
-        "tests/test_extract_stamp.py",
-        Some(&[
-            "a.py",
-            "b.py",
-            "unused.py",
-            "sub/__init__.py",
-            "sub/c.py",
-            "../precious.txt",
-            "../outside.json",
-        ]),
-    ),
-    (
         "tests/test_route_abilities.py",
         Some(&["scene.md", "parent.rs", "child.rs"]),
     ),

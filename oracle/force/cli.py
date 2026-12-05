@@ -16,7 +16,7 @@ from .phases import run
 from .runs import ORACLE, ROOT
 
 DEFAULT_TAPE = ORACLE / "tapes" / "07_first_battle.tape"
-DEFAULT_DATA_DIR = ROOT / "generated"
+DEFAULT_DATA_DIR = ROOT / "runtime-pack"
 DEFAULT_RAM_MAP = ORACLE / "ram_map.json"
 
 
@@ -28,7 +28,7 @@ def parser() -> argparse.ArgumentParser:
     parsed.add_argument("--event", default=None,
                         help="an event battle's `Event_Battle_Index` instead "
                              "of a formation: the boss formation "
-                             "`generated/formations.json` lists for it, "
+                             "`battle/formations.json` lists for it, "
                              "forced by writing that byte (no group, no "
                              "draw)")
     parsed.add_argument("--out", required=True, help="output directory")
@@ -71,7 +71,7 @@ def parser() -> argparse.ArgumentParser:
                              "can seat")
     parsed.add_argument("--base-tape", default=str(DEFAULT_TAPE))
     parsed.add_argument("--data-dir", default=str(DEFAULT_DATA_DIR),
-                        help="the generated pack directory")
+                        help="the runtime pack directory (its battle/ tables)")
     parsed.add_argument("--ram-map", default=str(DEFAULT_RAM_MAP))
     parsed.add_argument("--require-ability", action="append", default=[],
                         type=lambda v: int(v, 0),

@@ -106,12 +106,11 @@ The full pack includes all 361 real maps (`psiv-pack` always builds the
 complete map set). The ROM, disassembly checkout and generated pack are
 [local inputs](../AGENTS.md#protect-local-inputs-and-evidence).
 
-`generated/` (the extractor's tables and PNGs) is stamped with the extractor
-source that wrote it, and every tool that reads it refuses an older extract. After
-changing anything under `psiv_tools/`, rebuild it with
-`python3 -m psiv_tools regenerate "<ROM path>" generated`
-([how the stamp works](EXTRACTION.md#rebuild-the-generated-directory)). A checkout
-with no `generated/` is not affected: the readers that skip without it still skip.
+`generated/` (the Python research extractor's tables and PNGs) is no runtime,
+oracle or test input: the oracle tools and the tests read the battle and
+dialogue tables from the runtime pack. The research commands still write it on
+request ([research outputs](EXTRACTION.md#research-outputs)), and Git still
+ignores it.
 
 A pack built by an older extractor fails to load with an explicit rebuild
 message; rerun the full pack command above. Preserve any pack that retained
@@ -214,16 +213,23 @@ Agent-assisted contributions read [AGENTS.md](../AGENTS.md) and the
 
 ## Run checks
 
-Both gate tiers start the Python suite by provisioning the Rust native
-observation verifier under a build-class reservation (nested under the gate's
-exclusive hold). This happens before workers start, so cold or stale Cargo
-targets need no manual warm-up. If only stale executables exist, preparation
-cleans this crate’s disposable Cargo output before rebuilding, since cached
-Cargo timestamps can otherwise retain the stale file. Preparation builds and
-cleans only in `native-verifier/` under the Cargo target directory, keeping
-workspace test executables safe while the gate's Rust lane runs. A packaged `PSIV_NATIVE_VERIFY_BINARY` remains
-an explicit dependency and skips the build; direct native verification still
-requires a current artifact ([native replay](campaign/CAMPAIGN_RUNNER.md#native-tape-replay)).
+Both gate tiers start the Python suite by provisioning its four Rust helpers
+together (`psiv-native-verify`, `psiv-memory-verdict`, `psiv-float-guard` and
+`psiv-exit-leaks`, through `tools/rust_helper.py`) under a build-class
+reservation (nested under the gate's exclusive hold), before any worker
+starts, and handing every worker the same four binaries. Cold or stale Cargo
+targets need no manual warm-up. A helper with an identity handshake reuses a
+build that answers with its current inputs; the rest go to one Cargo run,
+which is their freshness check. If only stale handshake executables exist,
+preparation cleans them before rebuilding, since cached Cargo timestamps can
+otherwise retain the stale file. Preparation builds and cleans only in
+`rust-helpers/` under the Cargo target directory, so it never waits on the
+workspace target's lock and keeps workspace test executables safe while the
+gate's Rust lane runs. A prebuilt helper named by its `PSIV_*_BINARY` variable
+(`PSIV_NATIVE_VERIFY_BINARY`, `PSIV_MEMORY_VERDICT_BINARY`,
+`PSIV_FLOAT_GUARD_BINARY`, `PSIV_EXIT_LEAKS_BINARY`) is used as given and skips
+its build; direct native verification still requires a current artifact
+([native replay](campaign/CAMPAIGN_RUNNER.md#native-tape-replay)).
 
 The complete Python suite reads the ROM from a fixed place: put the supported
 image at the repository root as `Phantasy Star IV (USA).md` (a copy or a
@@ -261,22 +267,22 @@ rust/Cargo.toml -p psiv-pack --test inputs -- --nocapture`.
 
 A worktree takes these from the main checkout: in the worktree, run
 `python3 tools/local_inputs.py link`. It links each local input the main
-checkout has, except `generated/` and `runtime-pack`, which belong to a
-commit's extractor rather than to the main checkout. Those two link to a
-shared cache under the main checkout's `build/inputs/`, one entry per version
-of what builds them (the Git trees of `psiv_tools/` and, for the pack,
-`oracle/fixtures/`, and the ROM). The first
+checkout has, except `runtime-pack`, which belongs to a commit's builder
+rather than to the main checkout, and `generated/`, which no worktree needs.
+The pack links to a shared cache under the main checkout's `build/inputs/`,
+one entry per version of what builds it (the Git trees of what `psiv-pack`
+is built from, `oracle/fixtures/`, and the ROM). The first
 worktree that needs an entry builds it under the heavy-run lock, from a copy of
 exactly those inputs taken from Git and the main checkout; any other worktree
 that needs it meanwhile waits, checks its inputs again, and then links the
-same one. So a gate job or lane on a new extractor builds the pack once, not
+same one. So a gate job or lane on a new builder builds the pack once, not
 once per job. An entry is read-only once built, so nothing can change it under
 another job. A
 worktree with uncommitted changes under those paths has no entry and is
-refused: build both in place there
-([Prepare the local pack](#prepare-the-local-pack)); `regenerate` and `pack`
-replace a link at their output with the worktree's own directory rather than
-write through it. The steward's gate job
+refused: build the pack in place there
+([Prepare the local pack](#prepare-the-local-pack)); `psiv-pack` replaces a
+link at its output with the worktree's own directory rather than write
+through it. The steward's gate job
 runs main's copy (`git show origin/main:tools/local_inputs.py | python3 - link`),
 so a commit from before it still gets the cache.
 
@@ -530,9 +536,11 @@ allowed float sites. The guard ignores strings and non-code
 comments; it does not infer types or inspect external macro expansions or
 examples included from other files. Run it and its regression controls with
 `PYTHONPATH=. python3 -m unittest discover -s tests -p 'test_gate_float_guard*.py'`.
-The Python adapter builds the scanner once per worker under the build lock;
-Nix injects its immutable binary through `PSIV_FLOAT_GUARD_BINARY`, which can
-also select a prebuilt scanner for a focused run inside a narrower reservation.
+The Python suite provisions the scanner with the other helpers before its
+workers start; a focused run builds it once per process into `rust-helpers/`
+under the build reservation. Nix injects its immutable binary through
+`PSIV_FLOAT_GUARD_BINARY`, which can also select a prebuilt scanner for a
+focused run inside a narrower reservation.
 The scanner crate's Rust tests compare the info-string fixture with the pinned
 Rustdoc; run `cargo test --manifest-path rust/Cargo.toml -p psiv-float-guard`
 under the build reservation for this independent grammar check.

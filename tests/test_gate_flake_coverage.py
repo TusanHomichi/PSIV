@@ -1,4 +1,10 @@
-"""Ensure the asset-free CI lane executes the extract freshness regressions."""
+"""The asset-free CI lanes execute the test modules their checks name.
+
+`platform-tests` runs the shared `platformTests` list, the one its
+`passthru.testFiles` is derived from, so the negative check's map from a test
+file to the check that runs it is the list the check executes; `gate-tests`
+names only the directly discovered modules and the adapter suites it runs.
+"""
 import re
 import unittest
 from pathlib import Path
@@ -15,38 +21,23 @@ def platform_modules(flake):
     return re.findall(r'"([^"\n]+)"', declared[1])
 
 
-class ExtractCoverage(unittest.TestCase):
+class FlakeCoverage(unittest.TestCase):
     def setUp(self):
         self.flake = (Path(__file__).resolve().parents[1] / "flake.nix").read_text()
 
-    def assert_extract_executes(self, flake):
-        suite = unittest.defaultTestLoader.loadTestsFromNames(platform_modules(flake))
-
-        def ids(tests):
-            for test in tests:
-                if isinstance(test, unittest.TestSuite):
-                    yield from ids(test)
-                else:
-                    yield test.id()
-
-        self.assertIn(
-            "tests.test_extract_stamp.Loader."
-            "test_an_interrupted_extract_refuses_a_brand_new_table_name",
-            set(ids(suite)),
-            "CI must execute the extract regressions, rather than only read their files",
-        )
-
-    def test_platform_check_executes_extract_stamp_suite(self):
-        self.assert_extract_executes(self.flake)
-
-    def test_omitting_extract_stamp_fails(self):
-        with self.assertRaises(AssertionError):
-            self.assert_extract_executes(self.flake.replace('"tests.test_extract_stamp"', ''))
+    def test_platform_check_lists_only_modules_that_exist(self):
+        modules = platform_modules(self.flake)
+        self.assertTrue(modules)
+        root = Path(__file__).resolve().parents[1]
+        for name in modules:
+            with self.subTest(module=name):
+                self.assertTrue((root / (name.replace(".", "/") + ".py")).is_file(),
+                                f"{name} is listed but there is no such module")
 
     def test_not_executing_shared_list_fails(self):
         for command in ('tests.test_release', '${lib.concatStringsSep " " anotherList}'):
             with self.subTest(command=command), self.assertRaises(AssertionError):
-                self.assert_extract_executes(self.flake.replace(
+                platform_modules(self.flake.replace(
                     '${lib.concatStringsSep " " platformTests}', command,
                 ))
 
@@ -59,3 +50,7 @@ class ExtractCoverage(unittest.TestCase):
             'tests/test_heavy_lock.py',
             'tests/test_heavy_lock_runner_wait.py',
         })
+
+
+if __name__ == "__main__":
+    unittest.main()

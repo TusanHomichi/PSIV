@@ -162,6 +162,34 @@ class TestResearchCli(unittest.TestCase):
             self.assertIn("invalid choice: 'pack'", refused.stderr)
             self.assertFalse(output.exists())
 
+    def test_regenerate_replaces_a_link_at_its_output_and_leaves_the_target(self):
+        import tempfile
+        from unittest import mock
+
+        from psiv_tools import __main__ as cli
+        from psiv_tools import battle_art, gfx, planes
+
+        def extract(_data, output):
+            output.mkdir(parents=True, exist_ok=True)
+            (output / "rebuilt.json").write_text("{}\n")
+
+        with tempfile.TemporaryDirectory() as scratch:
+            target = Path(scratch) / "elsewhere"
+            target.mkdir()
+            (target / "kept.json").write_text("{}\n")
+            output = Path(scratch) / "generated"
+            output.symlink_to(target, target_is_directory=True)
+            with mock.patch.object(cli, "_extract", extract), \
+                    mock.patch.object(gfx, "export_art_pngs", lambda _data, _out: []), \
+                    mock.patch.object(planes, "export_plane_pngs", lambda _data, _out: []), \
+                    mock.patch.object(battle_art, "export_battle_art_pngs",
+                                      lambda _data, _out: []), \
+                    mock.patch("builtins.print"):
+                cli._regenerate(b"", output)
+            self.assertFalse(output.is_symlink())
+            self.assertTrue((output / "rebuilt.json").is_file())
+            self.assertEqual(sorted(p.name for p in target.iterdir()), ["kept.json"])
+
 
 if __name__ == "__main__":
     unittest.main()

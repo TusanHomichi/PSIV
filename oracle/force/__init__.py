@@ -49,7 +49,7 @@ The package, by layer:
 * `errors` - the one exception a refused request raises;
 * `tape` - the tape format and the composed input policies;
 * `runs` - running `psiv_oracle`, and reading its RAM log and RNG trace;
-* `pack` - `generated/` and `oracle/ram_map.json`'s fields;
+* `pack` - the runtime pack's battle tables and `oracle/ram_map.json`'s fields;
 * `selectors` - how a group is forced, and which vehicle fights it;
 * `scout` - the base tape's own run: where its battle starts;
 * `draw` - the formation draw and the `--ram-patch` list;

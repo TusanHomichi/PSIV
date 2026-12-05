@@ -50,10 +50,11 @@ Two inputs, then, and the tool forces both:
 
 ### 1.1 The group
 
-`generated/encounters.json` says which groups a map can draw
-(`Battle_EnemyFormationIndexes`) and which group each position-grid cell holds
-(`Battle_MotaFormationGroupIndexes`); `generated/formation_indexes.json` is the
-68 x 32 table of formation ids per group. The tool picks the least invasive
+The runtime pack's `battle/formations.json` says which groups a map can draw
+(`map_bindings`, from `Battle_EnemyFormationIndexes`) and which group each
+position-grid cell holds (`position_grids`, from
+`Battle_MotaFormationGroupIndexes`); its `encounter_groups` are the 68 x 32
+table of formation ids per group. The tool picks the least invasive
 selector that reaches a group holding the wanted formation:
 
 | selector | cells written (one frame after the encounter) | notes |
@@ -184,7 +185,7 @@ same formation as the third, forced with `--vehicle 2` so the battle loads the
 
 "the captured battle is that formation" is the tool's own check, not a reading
 of the report: the ids *and* the HP per enemy slot must equal
-`generated/formations.json`'s record for the forced id. The ids alone are not
+the pack's `battle/formations.json` record for the forced id. The ids alone are not
 enough - Helex's enemy id is `0`, which is also what an empty slot reads - so
 the HP columns disambiguate the two.
 
@@ -455,7 +456,7 @@ seat all three machines and the Dezolis table seats the Ice Digger, and
 Without `--vehicle` the table's own region decides: the Land Rover on Motavia
 (what the three earlier captures were taken with) and the Ice Digger on Dezolis.
 A `--vehicle` on a formation that sits in no vehicle table is refused too - the
-four tables' formations (`generated/formation_indexes.json` groups 8, 9, 10, 13)
+four tables' formations (encounter groups 8, 9, 10, 13 in `battle/formations.json`)
 sit in no other group.
 
 | | `$53` Land Rover | `$53` Ice Digger |
@@ -741,7 +742,7 @@ group selector writes its cells, and nothing else.
 
 What differs from `--formation`, and where the code says so:
 
-* the formation is `generated/formations.json`'s `boss_formations` entry with
+* the formation is `battle/formations.json`'s `boss_formations` entry with
   `event_battle_index` N; `oracle/force/pack.py` numbers it `0x1000 + N` so it
   shares the regular formations' readers (`enemies_of`, `describe`) and no
   group lists it (`EVENT_BASE`);

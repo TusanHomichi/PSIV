@@ -13,8 +13,6 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any, Iterable
 
-from .extract_stamp import load_table_file
-
 
 ACTION_SPECS: tuple[tuple[int, str], ...] = (
     (0, "load_panel"),
@@ -140,13 +138,10 @@ def census(document: dict[str, Any]) -> dict[str, Any]:
 
 
 def load(path: str | Path) -> dict[str, Any]:
-    """Load and census `generated/dialogue.json`.
+    """Load and census a dialogue JSON document: the runtime pack's
+    `dialogue/trees.json`, or the research extract's `dialogue.json`."""
 
-    The table goes through the extract-stamp loader, so a file from an older
-    extractor is refused (`StaleExtractError`) instead of counted.
-    """
-
-    return census(load_table_file(path))
+    return census(json.loads(Path(path).read_text(encoding="utf-8")))
 
 
 def _locations(entries: dict[str, int]) -> str:
@@ -163,7 +158,7 @@ def markdown(result: dict[str, Any]) -> str:
         "# Dialogue-embedded actions",
         "",
         "This census is produced from the extracted dialogue JSON with `python3 -m "
-        "psiv_tools dialogue-census generated/dialogue.json --format markdown`. "
+        "psiv_tools dialogue-census runtime-pack/dialogue/trees.json --format markdown`. "
         "Locations are `DialogueTree:entry`; a repeated payload in one entry is "
         "shown as `Nx`.",
         "",

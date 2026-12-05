@@ -22,17 +22,14 @@ from unittest import mock
 
 from oracle import force as fb
 from oracle.force import runs
-from tests.stamp_fixture import write_table_stamp
 
 #: A pack with three groups: 0 is drawn by a map, 1 by the Motavia position
 #: grid, 2 is a vehicle table. Formation 5 sits in 0 and 2, formation 6 in 1.
-FORMATIONS = {
-    "formations": [
-        {"id": 5, "enemies": [{"slot": 1, "enemy": {"id": 10}},
-                              {"slot": 2, "enemy": {"id": 10}}]},
-        {"id": 6, "enemies": [{"slot": 1, "enemy": {"id": 15}}]},
-    ]
-}
+FORMATIONS = [
+    {"id": 5, "enemies": [{"slot": 1, "enemy_id": 10},
+                          {"slot": 2, "enemy_id": 10}]},
+    {"id": 6, "enemies": [{"slot": 1, "enemy_id": 15}]},
+]
 ENEMIES = [
     {"id": 10, "symbol": "TestFoe", "hp": 25,
      "ai": {"regular_ability_ids": [2] * 8, "conditional_ability_ids": [0] * 4}},
@@ -41,11 +38,12 @@ ENEMIES = [
             "conditional_ability_ids": [0] * 4}},
 ]
 GROUP_IDS = {0: [5] * 32, 1: [4, 4, 6] + [4] * 29, 2: [5] * 20 + [6] * 12}
+#: What `battle/formations.json` says each map draws.
 ENCOUNTERS = {
-    "maps": [{"map_id": 7, "map_symbol": "TestCave", "in_table": True,
-              "group": 0, "value": 0},
-             {"map_id": 9, "map_symbol": "TestTown", "in_table": True,
-              "group": None, "value": 255}],
+    "map_bindings": [{"map_id": 7, "map_symbol": "TestCave", "in_table": True,
+                      "group": 0, "value": 0},
+                     {"map_id": 9, "map_symbol": "TestTown", "in_table": True,
+                      "group": None, "value": 255}],
     "position_grids": [{"map": {"id": 0}, "columns": 64, "rows": 2,
                         "cells": [[255, 255, 255, 1] + [255] * 60,
                                   [255] * 64]}],
@@ -103,6 +101,23 @@ def write_json(path, document):
         json.dump(document, handle)
 
 
+def write_pack(root, groups=GROUP_IDS, encounters=ENCOUNTERS, bosses=()):
+    """A runtime pack's battle tables under `root`, laid out as `psiv-pack`
+    writes them: `battle/formations.json` (the formations, the boss block,
+    the encounter groups, the map bindings and the position grids) and
+    `battle/enemies.json`."""
+    battle = os.path.join(root, "battle")
+    os.makedirs(battle, exist_ok=True)
+    write_json(os.path.join(battle, "formations.json"), {
+        "formations": FORMATIONS,
+        "boss_formations": list(bosses),
+        "encounter_groups": {"groups": [{"group": group, "formation_ids": ids}
+                                        for group, ids in sorted(groups.items())]},
+        **encounters,
+    })
+    write_json(os.path.join(battle, "enemies.json"), {"enemies": ENEMIES})
+
+
 def write_csv(path, rows, columns):
     with open(path, "w") as handle:
         handle.write(",".join(columns) + "\n")
@@ -130,15 +145,8 @@ class PackFixture(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
-        self.data = os.path.join(self.dir.name, "generated")
-        os.makedirs(self.data)
-        write_json(os.path.join(self.data, "formations.json"), FORMATIONS)
-        write_json(os.path.join(self.data, "enemies.json"), ENEMIES)
-        write_json(os.path.join(self.data, "formation_indexes.json"),
-                   {"groups": [{"group": group, "formation_ids": ids}
-                               for group, ids in sorted(GROUP_IDS.items())]})
-        write_json(os.path.join(self.data, "encounters.json"), ENCOUNTERS)
-        write_table_stamp(self.data)
+        self.data = os.path.join(self.dir.name, "runtime-pack")
+        write_pack(self.data)
         self.ram_map = os.path.join(self.dir.name, "ram_map.json")
         write_json(self.ram_map, RAM_MAP)
         self.layout = fb.field_layout(pathlib.Path(self.ram_map))
@@ -150,13 +158,7 @@ class PackFixture(unittest.TestCase):
     def pack_from(self, groups, encounters):
         """A pack built from just these groups and encounters."""
         root = tempfile.mkdtemp(dir=self.dir.name)
-        write_json(os.path.join(root, "formations.json"), FORMATIONS)
-        write_json(os.path.join(root, "enemies.json"), ENEMIES)
-        write_json(os.path.join(root, "formation_indexes.json"),
-                   {"groups": [{"group": group, "formation_ids": ids}
-                               for group, ids in sorted(groups.items())]})
-        write_json(os.path.join(root, "encounters.json"), encounters)
-        write_table_stamp(root)
+        write_pack(root, groups, encounters)
         self.pack_dir = root
         return fb.Pack.load(pathlib.Path(root))
 
@@ -247,7 +249,7 @@ class Selectors(PackFixture):
 
     def test_a_vehicle_group_is_the_last_resort_and_says_so(self):
         pack = self.pack_from({8: [5] * 24 + [6] * 8},
-                              {"maps": [], "position_grids": []})
+                              {"map_bindings": [], "position_grids": []})
         selector = fb.choose_selector(pack, 5)
         self.assertEqual((selector.kind, selector.group), ("vehicle", 8))
         self.assertEqual(selector.cells[1], ("vehicle_index", 1))
@@ -256,7 +258,7 @@ class Selectors(PackFixture):
 
     def test_a_formation_in_no_reachable_group_names_the_groups(self):
         pack = self.pack_from({3: [5] * 32},
-                              {"maps": [], "position_grids": []})
+                              {"map_bindings": [], "position_grids": []})
         with self.assertRaises(fb.ForceError) as caught:
             fb.choose_selector(pack, 5)
         self.assertIn("group(s) [3]", str(caught.exception))
@@ -274,7 +276,7 @@ class VehicleChoice(PackFixture):
     def vehicle_pack(self, group: int):
         """A pack whose only group is one vehicle table."""
         return self.pack_from({group: [5] * 32},
-                              {"maps": [], "position_grids": []})
+                              {"map_bindings": [], "position_grids": []})
 
     def draw(self):
         """The draw the fake probe's trace holds, for the patch list."""

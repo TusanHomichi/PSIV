@@ -442,7 +442,7 @@ class WholeVehicleRunBase(WholeRunBase):
 
     def setUp(self):
         super().setUp()
-        self.pack_from({8: [5] * 32}, {"maps": [], "position_grids": []})
+        self.pack_from({8: [5] * 32}, {"map_bindings": [], "position_grids": []})
 
     def argv(self, *extra):
         return ["--formation", "5", "--out", self.out, "--base-tape", self.tape,
@@ -487,7 +487,7 @@ class WholeVehicleDurableRun(WholeVehicleRunBase):
     vehicle battle's party side is the vehicle (`loc_78EE`, ps4.asm:11408)."""
 
     def test_a_vehicle_battle_patches_the_vehicle_fighters_own_cells(self):
-        self.pack_from({8: [5] * 32}, {"maps": [], "position_grids": []})
+        self.pack_from({8: [5] * 32}, {"map_bindings": [], "position_grids": []})
         self.scout_cache()
         with mock.patch.object(
                 runs, "run_oracle",
@@ -502,7 +502,7 @@ class WholeVehicleDurableRun(WholeVehicleRunBase):
         self.assertEqual(report["vehicle_fighter_hp"], 999)
 
     def test_a_wrecked_vehicle_is_left_alone(self):
-        self.pack_from({8: [5] * 32}, {"maps": [], "position_grids": []})
+        self.pack_from({8: [5] * 32}, {"map_bindings": [], "position_grids": []})
         self.scout_cache()
         with mock.patch.object(
                 runs, "run_oracle",

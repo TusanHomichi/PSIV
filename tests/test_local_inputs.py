@@ -1,14 +1,16 @@
-"""tools/local_inputs.py: a worktree's local inputs, and generated/ and the
-runtime pack built once per extractor and shared between worktrees.
+"""tools/local_inputs.py: a worktree's local inputs, and the runtime pack
+built once per builder and shared between worktrees.
 
     PYTHONPATH=. python3 -m unittest tests.test_local_inputs -v
 
 Each case makes a scratch repository with a stand-in ROM and inputs, and a
 fake builder that records what it built. `SharedCacheCase` links two
-worktrees at one commit: each input is built once and both link the same
-entry; its negative controls: a commit that changes `psiv_tools/` builds only
-`generated/`, one that changes `psiv-pack`'s sources or `oracle/fixtures/`
-builds only the pack, and one that changes another crate builds nothing.
+worktrees at one commit: the pack is built once and both link the same
+entry; a commit that changes `psiv-pack`'s sources or `oracle/fixtures/`
+builds the pack again, and its negative controls, one that changes
+`psiv_tools/` or another crate, build nothing (that the retired research
+extract, `generated/`, is neither built nor linked is
+`tests/test_gate_local_inputs.py`'s, which the flake's gate-tests run).
 `ConcurrentCase` starts two worktrees at once: the second waits on the
 entry's lock, saying so, and links what the first built. `FailureCase` shows a
 failed build caches nothing. `RefusalCase` refuses a worktree with
@@ -17,8 +19,8 @@ elsewhere) and the main checkout, also from main's copy read on stdin, as the
 steward runs it. `LinkCase` repoints a stale link to a cached input and keeps
 a worktree's own directory. `PruneCase` removes only unused, unlocked
 entries and abandoned staging, judging each under its entry's lock.
-`ReadOnlyCase` shows a built entry refuses writes through the link and an
-in-place `regenerate` replaces the link instead. `FramesCase` shows the pack's key
+`ReadOnlyCase` shows a built entry refuses writes through the link.
+`FramesCase` shows the pack's key
 and snapshot leave out the evidence frames it no longer reads. `SnapshotCase` shows a build reads a copy of
 what its key names (the pack's, all of `rust/` at that commit), so an edit while it runs does not reach it, and
 `WaitCase` that a job checks its inputs again once it holds the lock.
@@ -66,11 +68,8 @@ def git(cwd, *args):
 
 class Builds:
     """A fake builder: records each build, which worktree built each entry and
-    what it read from its snapshot (the extractor, the ROM and any frames).
-
-    It keeps the record itself rather than writing a marker to read back
-    through the link: a read under `generated/` is `tests/test_extract_stamp.py`'s
-    to refuse, and these entries are only stand-ins."""
+    what it read from its snapshot (the builder's source, the ROM and any
+    frames). It keeps the record itself: these entries are only stand-ins."""
 
     def __init__(self, gate=None, started=None, contents=False):
         self.calls = []
@@ -83,11 +82,8 @@ class Builds:
 
     def __call__(self, entry, worktree, source, output):
         frames = source / FRAMES
-        builder = source / ("rust/psiv-pack/lib.rs" if entry.name == "runtime-pack"
-                            else "psiv_tools/core.py")
-        read = {"extractor": builder.read_text(),
-                "workspace": sorted(p.name for p in (source / "rust").glob("*"))
-                if entry.name == "runtime-pack" else [],
+        read = {"extractor": (source / "rust/psiv-pack/lib.rs").read_text(),
+                "workspace": sorted(p.name for p in (source / "rust").glob("*")),
                 "rom": (source / ROM_NAME).read_bytes(),
                 "frames": {path.name: path.read_bytes() for path in sorted(frames.glob("*.png"))}}
         with self.lock:
@@ -169,35 +165,34 @@ class ScratchCase(unittest.TestCase):
 
 
 class SharedCacheCase(ScratchCase):
-    def test_two_worktrees_at_one_commit_build_each_input_once(self):
+    def test_two_worktrees_at_one_commit_build_the_pack_once(self):
         builds = Builds()
         first, second = self.worktree("first"), self.worktree("second")
         link(first, build=builds)
         link(second, build=builds)
-        self.assertEqual(builds.names(), ["generated", "runtime-pack"])
-        for name in ("generated", "runtime-pack"):
-            self.assertTrue((second / name).is_symlink())
-            self.assertEqual(self.entry_of(first, name), self.entry_of(second, name))
-            self.assertEqual(builds.builder(second, name), "first")
-            self.assertTrue((self.entry_of(second, name) / USED_FILE).is_file())
+        self.assertEqual(builds.names(), ["runtime-pack"])
+        self.assertTrue((second / "runtime-pack").is_symlink())
+        self.assertEqual(self.entry_of(first, "runtime-pack"),
+                         self.entry_of(second, "runtime-pack"))
+        self.assertEqual(builds.builder(second, "runtime-pack"), "first")
+        self.assertTrue((self.entry_of(second, "runtime-pack") / USED_FILE).is_file())
         self.assertEqual((second / "reference").resolve(), (self.main / "reference").resolve())
         frame = second / "oracle" / "fixtures" / "battle_animation_art" / "frame.png"
         self.assertTrue(frame.is_symlink())
         self.assertEqual(frame.read_bytes(), b"png")
         self.assertFalse(git(second, "status", "--porcelain"))
 
-    def test_negative_control_a_changed_extractor_builds_only_generated(self):
+    def test_negative_control_a_changed_research_extractor_builds_nothing(self):
         builds = Builds()
         old = self.worktree("old")
         link(old, build=builds)
         self.commit("psiv_tools/core.py", "EXTRACTOR = 2\n")
         new = self.worktree("new")
         link(new, build=builds)
-        self.assertEqual(builds.calls[2:], [("generated", "new")])
-        self.assertNotEqual(self.entry_of(old, "generated"), self.entry_of(new, "generated"))
-        self.assertEqual(builds.builder(new, "runtime-pack"), "old")
+        self.assertEqual(builds.names(), ["runtime-pack"])
+        self.assertEqual(self.entry_of(old, "runtime-pack"), self.entry_of(new, "runtime-pack"))
 
-    def test_a_change_to_what_psiv_pack_is_built_from_builds_only_the_pack(self):
+    def test_a_change_to_what_psiv_pack_is_built_from_builds_the_pack(self):
         for relative in ("rust/psiv-pack/lib.rs", "rust/psiv-data/lib.rs",
                          "rust/psiv-core/lib.rs", "rust/Cargo.lock", "rust/Cargo.toml"):
             with self.subTest(relative=relative):
@@ -210,7 +205,6 @@ class SharedCacheCase(ScratchCase):
                 self.assertEqual(builds.calls[-1:], [("runtime-pack", new.name)])
                 self.assertNotEqual(self.entry_of(old, "runtime-pack"),
                                     self.entry_of(new, "runtime-pack"))
-                self.assertEqual(self.entry_of(old, "generated"), self.entry_of(new, "generated"))
 
     def test_negative_control_another_crate_builds_nothing(self):
         builds = Builds()
@@ -219,17 +213,16 @@ class SharedCacheCase(ScratchCase):
         self.commit("rust/psiv-runtime/src/lib.rs", "// 2\n")
         new = self.worktree("new")
         link(new, build=builds)
-        self.assertEqual(builds.names(), ["generated", "runtime-pack"])
+        self.assertEqual(builds.names(), ["runtime-pack"])
         self.assertEqual(self.entry_of(old, "runtime-pack"), self.entry_of(new, "runtime-pack"))
 
-    def test_a_changed_fixture_builds_only_the_pack(self):
+    def test_a_changed_fixture_builds_the_pack(self):
         builds = Builds()
         link(self.worktree("old"), build=builds)
         self.commit("oracle/fixtures/receipt.json", '{"frames": 1}\n')
         new = self.worktree("new")
         link(new, build=builds)
-        self.assertEqual(builds.calls[2:], [("runtime-pack", "new")])
-        self.assertEqual(builds.builder(new, "generated"), "old")
+        self.assertEqual(builds.calls[1:], [("runtime-pack", "new")])
 
 
 class ConcurrentCase(ScratchCase):
@@ -259,8 +252,8 @@ class ConcurrentCase(ScratchCase):
             one.join(TIMEOUT)
             two.join(TIMEOUT)
         self.assertEqual(errors, [])
-        self.assertEqual(builds.names(), ["generated", "runtime-pack"])
-        self.assertEqual(builds.builder(second, "generated"), "first")
+        self.assertEqual(builds.names(), ["runtime-pack"])
+        self.assertEqual(builds.builder(second, "runtime-pack"), "first")
 
 
 class FailureCase(ScratchCase):
@@ -275,13 +268,13 @@ class FailureCase(ScratchCase):
         self.assertEqual(sorted(p.name for p in self.cache.iterdir() if p.is_dir()), [])
         builds = Builds()
         link(worktree, build=builds)
-        self.assertEqual(builds.names(), ["generated", "runtime-pack"])
+        self.assertEqual(builds.names(), ["runtime-pack"])
 
 
 class RefusalCase(ScratchCase):
     def test_uncommitted_changes_under_a_keyed_path_are_refused(self):
-        for relative in ("psiv_tools/core.py", "oracle/fixtures/new.json",
-                         "rust/psiv-pack/new.rs", "rust/Cargo.lock"):
+        for relative in ("oracle/fixtures/new.json", "rust/psiv-pack/new.rs",
+                         "rust/Cargo.lock"):
             with self.subTest(relative=relative):
                 worktree = self.worktree(f"dirty-{relative.replace('/', '-')}")
                 (worktree / relative).write_text("uncommitted\n")
@@ -293,9 +286,10 @@ class RefusalCase(ScratchCase):
     def test_negative_control_changes_elsewhere_are_not(self):
         worktree = self.worktree("elsewhere")
         (worktree / "README.md").write_text("edited\n")
+        (worktree / "psiv_tools" / "core.py").write_text("EXTRACTOR = 3\n")
         (worktree / "rust" / "psiv-runtime" / "src" / "lib.rs").write_text("// edited\n")
         link(worktree, build=Builds())
-        self.assertTrue((worktree / "generated").is_symlink())
+        self.assertTrue((worktree / "runtime-pack").is_symlink())
 
     def test_the_main_checkout_is_refused(self):
         with self.assertRaisesRegex(Refused, "main checkout"):
@@ -317,15 +311,19 @@ class RefusalCase(ScratchCase):
 
 
 class LinkCase(ScratchCase):
-    def test_a_stale_link_is_repointed_and_an_own_directory_kept(self):
-        (self.main / "generated").mkdir()
+    def test_a_stale_link_is_repointed(self):
+        (self.main / "runtime-pack").mkdir()
         worktree = self.worktree("first")
-        (worktree / "generated").symlink_to(self.main / "generated")
-        (worktree / "runtime-pack").mkdir()
-        (worktree / "reference").mkdir()
+        (worktree / "runtime-pack").symlink_to(self.main / "runtime-pack")
         builds = Builds()
         link(worktree, build=builds)
-        self.assertEqual(builds.builder(worktree, "generated"), "first")
+        self.assertEqual(builds.builder(worktree, "runtime-pack"), "first")
+
+    def test_an_own_directory_is_kept(self):
+        worktree = self.worktree("first")
+        (worktree / "runtime-pack").mkdir()
+        (worktree / "reference").mkdir()
+        link(worktree, build=Builds())
         self.assertFalse((worktree / "runtime-pack").is_symlink())
         self.assertFalse((worktree / "reference").is_symlink())
         self.assertTrue(any("runtime-pack: kept this worktree's own" in line for line in self.said))
@@ -350,6 +348,8 @@ class PruneCase(ScratchCase):
     def test_only_unused_unlocked_entries_and_abandoned_staging_go(self):
         now = time.time()
         old = now - local_inputs.PRUNE_AFTER_S - 60
+        # `generated-*` is the retired research extract's label: its old
+        # entries age out like any other.
         self.entries(generated_old=old, generated_recent=now, runtime_pack_locked=old,
                      runtime_pack_kept=old)
         (self.cache / ".generated-x.build-1").mkdir()
@@ -396,9 +396,9 @@ class PruneCase(ScratchCase):
         builds = Builds()
         worktree = self.worktree("first")
         link(worktree, build=builds)
-        entry = self.entry_of(worktree, "generated")
+        entry = self.entry_of(worktree, "runtime-pack")
         os.utime(entry / USED_FILE, (0, 0))
-        removed = prune(self.cache, keep=self.entry_of(worktree, "runtime-pack"))
+        removed = prune(self.cache, keep=self.cache / "kept")
         self.assertEqual(removed, [entry.name])
         self.assertFalse(os.path.lexists(entry))
 
@@ -407,44 +407,20 @@ class ReadOnlyCase(ScratchCase):
     def test_an_entry_is_read_only_once_built(self):
         worktree = self.worktree("first")
         link(worktree, build=Builds(contents=True))
-        for name in ("generated", "runtime-pack"):
-            for path in [worktree / name, *(worktree / name).rglob("*")]:
-                with self.subTest(path=path):
-                    self.assertFalse(path.stat().st_mode & 0o222, path)
+        for path in [worktree / "runtime-pack", *(worktree / "runtime-pack").rglob("*")]:
+            with self.subTest(path=path):
+                self.assertFalse(path.stat().st_mode & 0o222, path)
 
     @unittest.skipIf(os.geteuid() == 0, "root writes through any permission")
     def test_a_write_through_the_link_is_refused(self):
         worktree = self.worktree("first")
         link(worktree, build=Builds(contents=True))
-        entry = self.entry_of(worktree, "generated")
-        before = sorted(p.name for p in (entry / "generated").rglob("*"))
+        entry = self.entry_of(worktree, "runtime-pack")
+        before = sorted(p.name for p in (entry / "runtime-pack").rglob("*"))
         for relative in ("new.json", "tables/new.json", "tables/table.json"):
             with self.subTest(relative=relative), self.assertRaises(PermissionError):
-                (worktree / "generated" / relative).write_text("overwritten\n")
-        self.assertEqual(sorted(p.name for p in (entry / "generated").rglob("*")), before)
-
-    def test_regenerate_in_place_replaces_the_link_and_leaves_the_entry(self):
-        from psiv_tools import __main__ as cli
-        from psiv_tools import battle_art, gfx, planes
-
-        worktree = self.worktree("first")
-        link(worktree, build=Builds(contents=True))
-        entry = self.entry_of(worktree, "generated")
-        before = sorted(p.name for p in (entry / "generated").rglob("*"))
-
-        def extract(_data, output):
-            output.mkdir(parents=True, exist_ok=True)
-            (output / "rebuilt.json").write_text("{}\n")
-
-        with mock.patch.object(cli, "_extract", extract), \
-                mock.patch.object(gfx, "export_art_pngs", lambda _data, _out: []), \
-                mock.patch.object(planes, "export_plane_pngs", lambda _data, _out: []), \
-                mock.patch.object(battle_art, "export_battle_art_pngs", lambda _data, _out: []), \
-                mock.patch("builtins.print"):
-            cli._regenerate(b"", worktree / "generated")
-        self.assertFalse((worktree / "generated").is_symlink())
-        self.assertTrue((worktree / "generated" / "rebuilt.json").is_file())
-        self.assertEqual(sorted(p.name for p in (entry / "generated").rglob("*")), before)
+                (worktree / "runtime-pack" / relative).write_text("overwritten\n")
+        self.assertEqual(sorted(p.name for p in (entry / "runtime-pack").rglob("*")), before)
 
 
 class FramesCase(ScratchCase):
@@ -459,7 +435,7 @@ class FramesCase(ScratchCase):
         (own / FRAMES).mkdir(parents=True, exist_ok=True)
         (own / FRAMES / "frame.png").write_bytes(b"another png")
         link(own, build=builds)
-        self.assertEqual(len(builds.calls), 2)
+        self.assertEqual(len(builds.calls), 1)
         self.assertEqual(self.entry_of(linked, "runtime-pack"), self.entry_of(own, "runtime-pack"))
         self.assertEqual((own / FRAMES / "frame.png").read_bytes(), b"another png")
 
@@ -475,16 +451,14 @@ class FramesCase(ScratchCase):
             with self.subTest(change=change):
                 apply()
                 link(self.worktree(change), build=builds)
-                self.assertEqual(len(builds.calls), 2)
+                self.assertEqual(len(builds.calls), 1)
 
     def test_a_build_does_not_get_the_frames(self):
         builds = Builds()
         first = self.worktree("first")
         link(first, build=builds)
         self.assertTrue((first / FRAMES / "frame.png").is_file())
-        for name in ("generated", "runtime-pack"):
-            with self.subTest(name=name):
-                self.assertEqual(builds.inputs(first, name)["frames"], {})
+        self.assertEqual(builds.inputs(first, "runtime-pack")["frames"], {})
 
 
 class SnapshotCase(ScratchCase):
@@ -505,19 +479,14 @@ class SnapshotCase(ScratchCase):
 
         worktree = self.worktree("first")
         link(worktree, build=editing)
-        expected = {
-            "generated": {"extractor": "EXTRACTOR = 1\n", "workspace": []},
-            # all of rust/, not just what keys it, so the workspace loads
-            "runtime-pack": {"extractor": "// 1\n", "workspace": [
+        # all of rust/, not just what keys it, so the workspace loads
+        self.assertEqual(builds.inputs(worktree, "runtime-pack"), {
+            "extractor": "// 1\n", "workspace": [
                 "Cargo.lock", "Cargo.toml", "psiv-core", "psiv-data", "psiv-pack",
-                "psiv-runtime"]},
-        }
-        for name in ("generated", "runtime-pack"):
-            with self.subTest(name=name):
-                self.assertEqual(builds.inputs(worktree, name),
-                                 {**expected[name], "rom": b"not a cartridge", "frames": {}})
-                self.assertEqual(sorted(p.name for p in self.entry_of(worktree, name).iterdir()),
-                                 sorted([name, "key.json", USED_FILE]))
+                "psiv-runtime"],
+            "rom": b"not a cartridge", "frames": {}})
+        self.assertEqual(sorted(p.name for p in self.entry_of(worktree, "runtime-pack").iterdir()),
+                         sorted(["runtime-pack", "key.json", USED_FILE]))
 
     def test_a_copy_that_does_not_hold_the_keyed_trees_fails_the_build(self):
         worktree = self.worktree("first")
@@ -547,15 +516,16 @@ class WaitCase(ScratchCase):
         with mock.patch.object(local_inputs, "_lock", waited):
             link(worktree, build=builds)
 
-    def test_a_head_moved_while_waiting_is_served_its_own_extract(self):
+    def test_a_head_moved_while_waiting_is_served_its_own_pack(self):
         builds = Builds()
         first = self.worktree("first")
         link(first, build=builds)
-        newer = self.commit("psiv_tools/core.py", "EXTRACTOR = 2\n")
+        newer = self.commit("rust/psiv-pack/lib.rs", "// 2\n")
         second = self.worktree("second", commit=git(first, "rev-parse", "HEAD"))
         self.link_changing_while_waiting(
-            second, "generated", lambda: git(second, "checkout", "-q", "--detach", newer), builds)
-        self.assertEqual(builds.inputs(second, "generated")["extractor"], "EXTRACTOR = 2\n")
+            second, "runtime-pack", lambda: git(second, "checkout", "-q", "--detach", newer),
+            builds)
+        self.assertEqual(builds.inputs(second, "runtime-pack")["extractor"], "// 2\n")
 
     def test_an_edit_while_waiting_is_refused(self):
         builds = Builds()
@@ -563,10 +533,10 @@ class WaitCase(ScratchCase):
         second = self.worktree("second")
         with self.assertRaisesRegex(Refused, "uncommitted changes"):
             self.link_changing_while_waiting(
-                second, "generated",
-                lambda: (second / "psiv_tools" / "core.py").write_text("EXTRACTOR = 3\n"),
+                second, "runtime-pack",
+                lambda: (second / "rust" / "psiv-pack" / "lib.rs").write_text("// 3\n"),
                 builds)
-        self.assertFalse(os.path.lexists(second / "generated"))
+        self.assertFalse(os.path.lexists(second / "runtime-pack"))
 
 
 class BuildCommandCase(ScratchCase):
@@ -606,8 +576,6 @@ class BuildCommandCase(ScratchCase):
         # another build shares, nor the worktree's own rust/target.
         target = str(self.source / local_inputs.CARGO_TARGET)
         self.assertEqual(runs, [
-            ["source", lock, ["run", "--class", "python", "--", "python3", "-m", "psiv_tools",
-                              "regenerate", rom, str(self.output)], None],
             ["source", lock, ["run", "--class", "build", "--", "cargo", "run", "--release",
                               "--locked", "--quiet", "--manifest-path", "rust/Cargo.toml", "-p",
                               "psiv-pack", "--", rom, str(self.output)], target],
@@ -628,7 +596,7 @@ class BuildCommandCase(ScratchCase):
                     runs = self.runs()
                 finally:
                     os.chdir(cwd)
-                self.assertEqual([run[1] for run in runs], [expected, expected])
+                self.assertEqual([run[1] for run in runs], [expected])
 
 
 @unittest.skipUnless(shutil.which("cargo"), "needs cargo")

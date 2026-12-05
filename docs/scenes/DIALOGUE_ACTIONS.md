@@ -5,7 +5,7 @@ dialogue JSON preserves the action id and raw operands; the audit view is
 reproducible with:
 
 ```sh
-python3 -m psiv_tools dialogue-census generated/dialogue.json --format markdown
+python3 -m psiv_tools dialogue-census runtime-pack/dialogue/trees.json --format markdown
 ```
 
 The census below is from all **2,736** extracted entries. Locations are

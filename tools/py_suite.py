@@ -73,7 +73,6 @@ SLOW_PYTHON_MODULES = {
     "test_oracle_battle_fixture_reload": 32.0,
     "test_map_patches": 12.8,
     "test_oracle_host_binary": 12.3,
-    "test_extract_stamp": 7.7,
     "test_sprites": 7.2,
 }
 
@@ -97,7 +96,6 @@ SCHEDULE_SECONDS = {
     "test_oracle_host_binary": 7.7,
     "test_oracle_battle_fixture_reload": 7.7,
     "test_gate": 7.3,
-    "test_extract_stamp": 6.3,
     "test_run_root": 6.0,
     "test_tree_rss": 4.4,
     "test_local_inputs": 4.4,

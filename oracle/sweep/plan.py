@@ -69,7 +69,7 @@ def list_formations(pack: Pack) -> list[Formation]:
         entries = pack.groups.get(group)
         if entries is None:
             raise ForceError(
-                f"generated/formation_indexes.json has no group {group}: the "
+                f"battle/formations.json's encounter_groups has no group {group}: the "
                 "sweep's Motavia groups are 0-7 (on foot) and 8, 9, 10 (the "
                 "vehicle tables)")
         seen = foot if group in FOOT_GROUPS else vehicle

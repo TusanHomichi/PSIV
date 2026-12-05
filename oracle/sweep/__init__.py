@@ -4,10 +4,10 @@
     python3 -m oracle.sweep --out build/lane-evidence/sweep --jobs 3
 
 `python3 -m oracle.force` captures *one* formation on request; this runs it over
-a list of them - the sweep's own list is the distinct formation ids in
-`generated/formation_indexes.json` groups 0-7 (Motavia on foot) and 8, 9, 10
-(Motavia's vehicle tables), computed from the data rather than typed in - and
-turns each capture into a fixture under
+a list of them - the sweep's own list is the distinct formation ids in the
+runtime pack's encounter groups (`battle/formations.json`) 0-7 (Motavia on
+foot) and 8, 9, 10 (Motavia's vehicle tables), computed from the data rather
+than typed in - and turns each capture into a fixture under
 `rust/psiv-core/src/battle/replay_fixtures/sweep_motavia/`.
 
 The shape of one formation's run, and the reason for each part:

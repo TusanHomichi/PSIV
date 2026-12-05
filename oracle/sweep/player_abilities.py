@@ -2,8 +2,10 @@
 
 The route report carries chapter parties and observed levels. Engine gates are
 read from a fresh psiv-data -> core inventory test, not a parallel Python rule.
-Names, records and progression are read-only ignored inputs. Capture status is
-derived from party actions that actually ran, never from a selected command.
+Names, records and progression are read from the ignored runtime pack
+(`battle/abilities.json`, `battle/characters.json`, `battle/levels.json`).
+Capture status is derived from party actions that actually ran, never from a
+selected command.
 """
 from __future__ import annotations
 
@@ -17,7 +19,6 @@ import sys
 import tempfile
 
 from oracle.sweep.player_chains import Chains
-from psiv_tools.extract_stamp import StaleExtractError, load_table, table_sha256
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 LEDGER = ROOT / "docs/battle/PLAYER_ABILITIES.md"
@@ -25,15 +26,19 @@ FIXTURES = ROOT / "rust/psiv-core/src/battle/replay_fixtures"
 DEFAULT_REPORT = ROOT / "build/p88-route/route-levels.json"
 
 
-def learn_tables(characters: list[dict], progression: dict) -> dict:
-    """Each known id's earliest level per character, including starting lists."""
+def learn_tables(characters: list[dict], levels: dict) -> dict:
+    """Each known id's earliest level per character, including starting lists.
+
+    `characters` is the pack's `battle/characters.json` `characters` (each
+    starting record's known techniques and skills), `levels` its
+    `battle/levels.json` (each level-up's new technique and skill)."""
     learned = {"technique": {}, "skill": {}}
     for character in characters:
         for kind in learned:
-            for ability in character[f"initial_{kind}s"]:
-                learned[kind].setdefault(ability["id"], {})[character["id"]] = {
-                    "name": character["name"], "level": character["level"]}
-    for character in progression["characters"]:
+            for ability in character[f"{kind}s"]["known"]:
+                learned[kind].setdefault(ability["id"], {})[character["character_id"]] = {
+                    "name": character["display_name"], "level": character["level"]}
+    for character in levels["characters"]:
         for row in character["levels"]:
             for kind in learned:
                 ability = row[f"new_{kind}"]
@@ -69,7 +74,7 @@ def include_saved_learning(learned: dict, report: dict, characters: list[dict],
     Their observed checkpoint level is not a progression-table learn level.
     Earlier decoded progression evidence remains authoritative when present.
     """
-    names = {c["id"]: c["name"] for c in characters}
+    names = {c["character_id"]: c["display_name"] for c in characters}
     for chapter in report["chapters"]:
         for member in chapter["party"]:
             char, level = member["character_id"], member["level"]
@@ -195,7 +200,6 @@ def update(text: str, abilities: list[dict]) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--generated", type=pathlib.Path, default=ROOT / "generated")
     parser.add_argument("--runtime-pack", type=pathlib.Path, default=ROOT / "runtime-pack")
     parser.add_argument("--ledger", type=pathlib.Path, default=LEDGER)
     parser.add_argument("--asm", type=pathlib.Path, default=ROOT / "reference/ps4disasm/ps4.asm")
@@ -214,8 +218,8 @@ def main(argv: list[str] | None = None) -> int:
             for record in records[f"{kind}s"]:
                 if (kind, record["id"]) not in rows:
                     raise ValueError(f"ledger lacks {kind} {record['id']} {record['display_name']}")
-        characters = load_table(args.generated, "characters")
-        learned = learn_tables(characters, load_table(args.generated, "progression"))
+        characters = read(args.runtime_pack / "battle/characters.json")["characters"]
+        learned = learn_tables(characters, read(args.runtime_pack / "battle/levels.json"))
         report = read(args.route_report)
         levels = route_levels(report)
         include_saved_learning(learned, report, characters, records)
@@ -232,7 +236,9 @@ def main(argv: list[str] | None = None) -> int:
         engine = fresh_engine(args.runtime_pack, args.out.with_name("dispatch-inventory.json"))
         abilities = inventory(records, learned, levels, rows, engine, captures(args.fixtures))
         args.out.parent.mkdir(parents=True, exist_ok=True)
-        inputs = [args.ledger, args.asm, args.route_report, args.runtime_pack / "battle/abilities.json"]
+        inputs = [args.ledger, args.asm, args.route_report]
+        inputs += [args.runtime_pack / "battle" / name
+                   for name in ("abilities.json", "characters.json", "levels.json")]
         inputs += [pathlib.Path(chapter["save"]) for chapter in report["chapters"]
                    if "save" in chapter]
         base = args.ledger.read_text()
@@ -249,11 +255,6 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("generated player ledger is stale; run --update-doc")
         document = {"abilities": [{k: v for k, v in r.items() if k != "cells"} for r in abilities],
                     "inputs": {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in inputs}}
-        # The generated tables' hashes come from the extract stamp (already checked
-        # by the loads above), not from reading the files again.
-        document["inputs"].update(
-            {str(args.generated / f"{name}.json"): table_sha256(args.generated, name)
-             for name in ("characters", "progression")})
         args.out.write_text(json.dumps(document, indent=2) + "\n")
         route = [r for r in abilities if r["route"] and r["battle"]]
         bad = [r for r in route if r["engine"] != "implemented"]
@@ -266,7 +267,7 @@ def main(argv: list[str] | None = None) -> int:
             for row in missing:
                 print(f"missing capture: {row['kind']} {row['id']} {row['name']}")
         return int(bool(bad or (args.require_captures and missing)))
-    except (OSError, ValueError, KeyError, StaleExtractError) as error:
+    except (OSError, ValueError, KeyError) as error:
         print(f"player_abilities: {error}", file=sys.stderr)
         return 2
 
