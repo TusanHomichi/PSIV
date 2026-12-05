@@ -22,12 +22,20 @@ fn actual_rust_builder_reads_only_declared_inputs_and_rejects_injected_reads() {
     // Everything is kept under build/, including failed traces and the mutated
     // candidate. No ignored input other than the verified ROM enters the tree.
     let scratch = create_run_root(&repo.join(format!("build/pack-inputs-{}", std::process::id())));
+    // One release target serves every run, so the crates.io dependencies build
+    // once; the tree's own crates are copied fresh, newer than any build in
+    // it, so they always rebuild. One run at a time, from before its copy
+    // (an older copy would look current against a newer run's build) until
+    // its last build is copied out: the builder runs, and is allowed, only
+    // from this run's scratch, never from the shared target.
+    let target = create_run_root(&repo.join("build/pack-inputs-target"));
+    let target_lock = std::fs::File::create(target.with_extension("lock")).unwrap();
+    target_lock.lock().unwrap();
     let tree = scratch.join("tree");
     copy_tree(&repo, &tree);
     let rom = tree.join(rom_name);
     std::fs::write(&rom, bytes).unwrap();
-    let target = scratch.join("target");
-    let build = || {
+    let build = |copy: &Path| {
         checked(
             Command::new("cargo")
                 .current_dir(&tree)
@@ -44,10 +52,11 @@ fn actual_rust_builder_reads_only_declared_inputs_and_rejects_injected_reads() {
                     "--target-dir",
                 ])
                 .arg(&target),
-        )
+        );
+        std::fs::copy(target.join("release/psiv-pack"), copy).unwrap();
     };
-    build();
-    let binary = target.join("release/psiv-pack");
+    let binary = scratch.join("psiv-pack");
+    build(&binary);
     // An independent std-only program defines exact loader/runtime reads.
     // Unlike tracing `psiv-pack --claims`, this cannot excuse an accidental
     // read added to the builder's startup. It shares no builder source.
@@ -176,9 +185,11 @@ fn actual_rust_builder_reads_only_declared_inputs_and_rejects_injected_reads() {
         ),
     )
     .unwrap();
-    build();
+    let injected_binary = scratch.join("psiv-pack-injected");
+    build(&injected_binary);
+    drop(target_lock);
     let injected = trace(
-        &binary,
+        &injected_binary,
         &[Path::new("--claims")],
         &tree,
         &scratch.join("injected.trace"),
@@ -188,7 +199,7 @@ fn actual_rust_builder_reads_only_declared_inputs_and_rejects_injected_reads() {
         injected.process.status.success(),
         "injection must not rely on a build failure"
     );
-    let bad = injected.offenders(&runtime, &rom, &output, &binary);
+    let bad = injected.offenders(&runtime, &rom, &output, &injected_binary);
     let expected = [
         tree.join(planted[0]),
         tree.join(planted[1]),

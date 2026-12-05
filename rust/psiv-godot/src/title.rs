@@ -663,26 +663,24 @@ fn screen_cell(x: i32, y: i32) -> Vector2 {
     )
 }
 
-/// `PSIV_DEBUG_TITLE_SHOT=1` with `PSIV_DEBUG_SHOT`: the deterministic title
-/// capture at its pinned clone tick. The phases it lands on are the runtime's
+/// `PSIV_DEBUG_TITLE_SHOT=1` with `PSIV_DEBUG_SHOT` (or a
+/// `PSIV_DEBUG_SHOT_SCHEDULE` entry): the deterministic title capture at its
+/// pinned clone tick. The phases it lands on are the runtime's
 /// (`TitleView::phase`); the log line carries the same two counters as before
 /// S5 moved the flow.
 pub(crate) fn title_debug_shot(field: &Field, anim_tick: u64, title_ticks: u32) {
-    let Some(path) = debug_config::value(DebugVar::Shot) else {
-        return;
-    };
-    let at: u64 = debug_config::value(DebugVar::ShotFrame)
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(180);
-    if anim_tick != at || !debug_config::is_one(DebugVar::TitleShot) {
+    if !debug_config::is_one(DebugVar::TitleShot) {
         return;
     }
-    let Some(error) = crate::debug::save_viewport_png(&field.to_gd(), path) else {
-        return;
-    };
-    godot_print!(
-        "debug: title screenshot -> {path} ({error:?}, anim_tick={anim_tick}, title_ticks={title_ticks})"
-    );
+    let paths = crate::debug::shot_paths(anim_tick, || {
+        let path = debug_config::value(DebugVar::Shot)?;
+        (anim_tick == crate::debug::single_shot_frame()).then(|| path.to_owned())
+    });
+    crate::debug::save_viewport_pngs(&field.to_gd(), &paths, |path, error| {
+        godot_print!(
+            "debug: title screenshot -> {path} ({error:?}, anim_tick={anim_tick}, title_ticks={title_ticks})"
+        );
+    });
 }
 
 #[cfg(test)]

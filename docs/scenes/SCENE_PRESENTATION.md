@@ -273,10 +273,11 @@ recipe rebuilds both.
 ### Capture doctrine
 
 `tools/certify.py` starts one X server per worker, `Xvfb -displayfd <fd> -screen
-0 640x480x24 -nolisten tcp`, and runs each pair as `DISPLAY=:<n>
+0 640x480x24 -nolisten tcp`, and runs each launch as `DISPLAY=:<n>
 LIBGL_ALWAYS_SOFTWARE=1 … --display-driver x11 --rendering-method
 gl_compatibility --rendering-driver opengl3 --audio-driver Dummy --fixed-fps
-60`. Each part is load-bearing:
+60`. Pairs with identical clone environments share one launch: the clone is
+deterministic, so they replay the same run. Each part is load-bearing:
 
 - **Xvfb, not the desktop.** A focused window on a real session receives real
   input, and the typewriter's hold-to-accelerate makes the timeline
@@ -289,7 +290,12 @@ gl_compatibility --rendering-driver opengl3 --audio-driver Dummy --fixed-fps
 
 A sweep of consecutive ticks is one run: `PSIV_DEBUG_SHOT_LAST=<n>` with
 `PSIV_DEBUG_SHOT_FRAME` saves every tick through n, each to
-`<PSIV_DEBUG_SHOT stem>-t<tick>.png`.
+`<PSIV_DEBUG_SHOT stem>-t<tick>.png`. Captures at chosen ticks are one run
+too: `PSIV_DEBUG_SHOT_SCHEDULE=<file>` names a JSON list of `{"tick", "shot",
+"state"}` entries (`state` optional) and replaces the single-shot selectors.
+Each entry's PNG and runtime state are saved at its tick, entries that share
+a tick share one picture, and a file that cannot be read or parsed is
+reported and captures nothing. Certify writes one per launch.
 
 `presentation-rmse` (`rust/psiv-compare`) crops the centred 960x672 3x
 surface from `PSIV_DEBUG_SHOT`, normalizes it to 320x224, and reports RGB RMSE

@@ -249,7 +249,12 @@ thread/allocator metadata files are `/sys/devices/system/cpu/online` and
 CLI with injected reads to prove rejection. Other hosts explicitly skip this
 Linux audit; a missing tracer on Linux fails. Only an absent ROM skips: an
 unreadable, wrong or truncated image fails. Evidence stays under
-`build/pack-inputs-<pid>/`. Run it with the `build` heavy-lock class:
+`build/pack-inputs-<pid>/`. Both builds share the release target
+`build/pack-inputs-target/` with every other run, so crates.io dependencies
+build once while the copied tree's own crates, newer than any earlier build,
+always rebuild. A run holds `build/pack-inputs-target.lock` from its copy until
+its second build is copied into its own directory, and it traces, and allows,
+only those copies, never the shared target. Run it with the `build` heavy-lock class:
 
 `python3 tools/heavy_lock.py run --class build -- cargo test --manifest-path
 rust/Cargo.toml -p psiv-pack --test inputs -- --nocapture`.
@@ -330,7 +335,11 @@ parallel threads, so a test's scratch directory is keyed by process and by call
 under `rust/`). `rust/Cargo.toml`'s `[profile.test]` builds tests at
 `opt-level = 1` with overflow checks and debug assertions kept on
 (`psiv-core/tests/build_profile.rs` fails if either is turned off;
-`tests/test_build_profiles.py` holds the dev profile to the same). The built
+`tests/test_build_profiles.py` holds the dev profile to the same). The dev
+profile, which builds the extension certify and the native drivers load, is
+set the same, `godot-core` and `godot-ffi` at `opt-level = 0` in both, so the
+two profiles share dependency builds rather than compiling every crate at two
+optimization levels. The built
 workspace suite took 47 s on 8 threads against 133 s on one (2026-10-18, mean
 clock 2.7 and 2.5 GHz); cargo runs its 57 test binaries one after another, and
 the `psiv-runtime` unit tests (16 s) and `psiv-campaign`'s `validator` (11 s)
