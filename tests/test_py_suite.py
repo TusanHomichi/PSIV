@@ -215,6 +215,11 @@ class PlanCase(unittest.TestCase):
                          if not (REPO_ROOT / "tests" / f"{name}.py").is_file())
         self.assertEqual(missing, [], "SCHEDULE_SECONDS names a module tests/ lacks")
 
+    def test_every_slow_module_is_scheduled(self):
+        """A module declared slow never falls to name order in the full tier."""
+        unscheduled = sorted(set(SLOW_PYTHON_MODULES) - set(SCHEDULE_SECONDS))
+        self.assertEqual(unscheduled, [], "SLOW_PYTHON_MODULES names a module SCHEDULE_SECONDS lacks")
+
     def test_workers_are_the_cores_capped_at_the_measurement(self):
         # 4: the fastest worker count measured on the 4-core host (DEVELOPMENT.md table).
         self.assertEqual(PYTHON_MEASURED_WORKERS, 4)

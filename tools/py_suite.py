@@ -77,10 +77,12 @@ SLOW_PYTHON_MODULES = {
     "test_sprites": 7.2,
 }
 
-#: Seconds each module of 3 s or more took in one full Python suite: what
-#: orders the pool's queue (`schedule`), longest first, in either tier. Only the
-#: queue reads it; the fast tier leaves out SLOW_PYTHON_MODULES alone, so a long
-#: module goes here without leaving the fast tier. Measured 2026-12-04 on the
+#: Seconds each module of 3 s or more took in one full Python suite, plus every
+#: module in SLOW_PYTHON_MODULES whatever it took, so a module declared slow
+#: never falls to name order in the full tier (tests/test_py_suite.py checks):
+#: what orders the pool's queue (`schedule`), longest first, in either tier. Only
+#: the queue reads it; the fast tier leaves out SLOW_PYTHON_MODULES alone, so a
+#: long module goes here without leaving the fast tier. Measured 2026-12-04 on the
 #: 6-core development host, 4 workers, under the exclusive class at load 12 to
 #: 17, with every local input and a built extension, after the Rust helpers
 #: moved to their own target: 1,938 tests in 52 s, none skipped.
@@ -102,6 +104,8 @@ SCHEDULE_SECONDS = {
     "test_gate_lock_reads": 3.4,
     "test_resume_check": 3.3,
     "test_battle_animations": 3.3,
+    "test_sprites": 1.4,
+    "test_map_patches": 0.7,
 }
 
 #: The most worker processes the suite runs: the measured fastest count (#166,
