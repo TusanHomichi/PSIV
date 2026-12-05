@@ -179,6 +179,8 @@ pub(crate) struct BattleScreen {
     /// A mounted battle's windows, by `Vehicle_Index`: the vehicle frame and
     /// cursor tiles in the vehicle's CRAM lines. Built with the on-foot one.
     mounted_chromes: BTreeMap<u16, BattleChrome>,
+    /// Each `Vehicle_Index`'s panel (`loc_740E`), in its line 3.
+    vehicle_panels: BTreeMap<u16, super::vehicle_panel::VehiclePanel>,
     /// The command icon and cursor art, built as the planes ask for it.
     tiles: super::tiles::CommandTiles,
     background: Option<Gd<Sprite2D>>,
@@ -205,6 +207,7 @@ impl INode2D for BattleScreen {
             art: None,
             chrome: None,
             mounted_chromes: BTreeMap::new(),
+            vehicle_panels: BTreeMap::new(),
             tiles: super::tiles::CommandTiles::default(),
             background: None,
             load: None,
@@ -273,6 +276,11 @@ impl BattleScreen {
             .as_ref()
             .map(|art| mounted_chromes(assets, set, art, &lines, &command_art))
             .unwrap_or_default();
+        self.vehicle_panels = self
+            .art
+            .as_ref()
+            .map(|art| vehicle_panels(art, &command_art))
+            .unwrap_or_default();
         self.tiles = super::tiles::CommandTiles::new(command_art);
     }
 
@@ -287,6 +295,11 @@ impl BattleScreen {
             && !self.mounted_chromes.contains_key(&vehicle)
         {
             godot_error!("battle: no mounted window art for Vehicle_Index {vehicle}");
+        }
+        if let Some(vehicle) = setup.vehicle_index
+            && !self.vehicle_panels.contains_key(&vehicle)
+        {
+            godot_error!("battle: no panel art for Vehicle_Index {vehicle}");
         }
         self.vehicle_index = setup.vehicle_index;
         self.view = None;
@@ -511,6 +524,25 @@ fn mounted_chromes(
                 );
             }
             Some((vehicle, chrome?))
+        })
+        .collect()
+}
+
+/// Each `Vehicle_Index`'s panel from the pack's `vehicle_panels`, drawn in
+/// that vehicle's line 3. `psiv-data` refuses a pack without them.
+fn vehicle_panels(
+    art: &BattleArt,
+    command_art: &psiv_data::CommandUiArt,
+) -> BTreeMap<u16, super::vehicle_panel::VehiclePanel> {
+    art.vehicle_indices()
+        .filter_map(|vehicle| {
+            let panel = command_art.vehicle_panel(vehicle)?;
+            let line_3 = art.vehicle_line_3(vehicle)?;
+            let built = super::vehicle_panel::VehiclePanel::build(panel, &line_3);
+            if built.is_none() {
+                godot_error!("battle: the panel for Vehicle_Index {vehicle} failed to build");
+            }
+            Some((vehicle, built?))
         })
         .collect()
 }

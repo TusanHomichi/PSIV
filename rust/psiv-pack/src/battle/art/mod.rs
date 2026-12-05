@@ -11,6 +11,7 @@ pub(super) mod enemies;
 mod fusion;
 mod overlays;
 mod tiles;
+mod vehicle_panels;
 
 use std::path::Path;
 

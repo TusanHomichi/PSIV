@@ -12,7 +12,6 @@ use psiv_core::battle::FighterId;
 use super::super::attack::{EnemySprite, enemy_sprite_origin};
 use super::super::enemy_overlay::EnemyAnimation;
 use super::super::layout::{ENEMY_PLANE_Z, PARTY_PLANE_Z};
-use super::super::vehicle::texture as vehicle_texture;
 use super::{BATTLE_BACKGROUND_HEIGHT, BATTLE_BACKGROUND_WIDTH, BATTLE_CELL_PIXELS, BattleScreen};
 use crate::battle::{BattleSetup, EnemyPlacement};
 
@@ -249,9 +248,10 @@ impl BattleScreen {
     }
 
     pub(super) fn build_party(&mut self, setup: &BattleSetup) {
+        // The machine has no body sprite: `loc_740E` draws its panel where
+        // the party bodies go on foot (`super::super::vehicle_panel`).
         let party = &setup.party;
-        let vehicle_surface = setup.vehicle_index.is_some();
-        if self.art.is_none() && !vehicle_surface {
+        if setup.vehicle_index.is_some() || self.art.is_none() {
             return;
         }
         for member in party {
@@ -259,19 +259,12 @@ impl BattleScreen {
                 godot_error!("battle party has invalid fighter id {}", member.fighter_id);
                 continue;
             };
-            let idle = setup
-                .vehicle_png
-                .as_deref()
-                .zip(setup.vehicle_frame)
-                .and_then(|(path, (width, height))| {
-                    vehicle_texture(&self.pack_assets, path, width, height)
+            let texture = |pose| {
+                self.art.as_ref().and_then(|art| {
+                    art.character_texture(&self.pack_assets, member.character, pose)
                 })
-                .or_else(|| {
-                    self.art.as_ref().and_then(|art| {
-                        art.character_texture(&self.pack_assets, member.character, 0)
-                    })
-                });
-            let Some(idle) = idle else {
+            };
+            let Some(idle) = texture(0) else {
                 godot_error!(
                     "battle character {} idle pose failed to load for fighter {}",
                     member.character,
@@ -279,13 +272,7 @@ impl BattleScreen {
                 );
                 continue;
             };
-            let attack = if vehicle_surface {
-                None
-            } else {
-                self.art
-                    .as_ref()
-                    .and_then(|art| art.character_texture(&self.pack_assets, member.character, 1))
-            };
+            let attack = texture(1);
             let mut node = Sprite2D::new_alloc();
             node.set_centered(false);
             node.set_z_index(PARTY_PLANE_Z);

@@ -15,8 +15,10 @@ use super::{
     VICTORY_RECT, VICTORY_TEXT_RECT, WIDE_MESSAGE_RECT,
 };
 use crate::battle::chrome::WindowRect;
-use crate::battle::layout::{DEFAULT_TRANSIENT_COLUMN, append_status_quads, tile_dest};
-use crate::battle::{command_window, layout, menu_draw, options, vehicle_ui};
+use crate::battle::layout::{
+    DEFAULT_TRANSIENT_COLUMN, append_status_quads, message_rect, tile_dest,
+};
+use crate::battle::{command_window, layout, menu_draw, options, vehicle_panel, vehicle_ui};
 
 /// Builds this frame's quads and paints them.
 pub(super) fn compose(screen: &mut BattleScreen) {
@@ -24,18 +26,24 @@ pub(super) fn compose(screen: &mut BattleScreen) {
     let mut sprites = Vec::new();
     let mounted = screen.vehicle_index.is_some();
     // Every window `Battle_SetupWindow` frames takes the mounted art while
-    // `Vehicle_Index` is set. The status strip is not one of them: retail
-    // draws the vehicle's own panel there (`loc_740E`), which the port does
-    // not yet (#863), so the strip keeps the on-foot art rather than pass for
-    // it.
+    // `Vehicle_Index` is set, and the machine's panel (`loc_740E`) stands
+    // where the party bodies and status strip go on foot.
     let windows = match screen.vehicle_index {
         Some(vehicle) => screen.mounted_chromes.get(&vehicle),
         None => screen.chrome.as_ref(),
     };
-    if let (Some(chrome), Some(status_chrome), Some(view)) =
-        (windows, screen.chrome.as_ref(), screen.view.as_ref())
-    {
+    let panel = screen
+        .vehicle_index
+        .and_then(|vehicle| screen.vehicle_panels.get(&vehicle));
+    if let (Some(chrome), Some(view)) = (windows, screen.view.as_ref()) {
         let cell = chrome.cell;
+        // The strip's plane cells, or the panel's, are up from the battle's
+        // first full upload.
+        let plane_drawn = view.opening_name_width != Some(0);
+        // The panel is plane cells under every window that opens over it.
+        if plane_drawn && let Some(panel) = panel {
+            quads.push(panel.quad());
+        }
         // The enemy name window is up for the main options and for every
         // per-character window opened from them.
         if let Some(width) = view.opening_name_width.filter(|width| *width < 12) {
@@ -171,16 +179,28 @@ pub(super) fn compose(screen: &mut BattleScreen) {
                     }
                 }
             }
-            Some(MenuView::VehicleSkills { slots, cursor }) => {
-                vehicle_ui::draw(chrome, slots, *cursor, view.cursor_red, &mut quads);
+            Some(MenuView::VehicleSkills {
+                slots,
+                cursor,
+                visited,
+            }) => {
+                vehicle_ui::draw(
+                    chrome,
+                    slots,
+                    *cursor,
+                    *visited,
+                    view.cursor_red,
+                    &mut quads,
+                );
             }
             None => {}
         }
         if let Some(width) = view.opening_transient_width.filter(|width| *width > 0) {
+            let whole = message_rect(LONG_TRANSIENT_MESSAGE_RECT, mounted);
             let rect = WindowRect {
-                x: LONG_TRANSIENT_MESSAGE_RECT.x + f32::from((18 - width) & !1) * cell / 2.0,
+                x: whole.x + f32::from((18 - width) & !1) * cell / 2.0,
                 w: f32::from(width) * cell,
-                ..LONG_TRANSIENT_MESSAGE_RECT
+                ..whole
             };
             if let Some(frame) = chrome.frame(rect) {
                 quads.extend(frame);
@@ -199,25 +219,36 @@ pub(super) fn compose(screen: &mut BattleScreen) {
                     MessageKind::Transient => LONG_TRANSIENT_MESSAGE_RECT,
                     _ => WIDE_MESSAGE_RECT,
                 };
+                let rect = message_rect(rect, mounted);
                 if let Some(frame) = chrome.frame(rect) {
                     quads.extend(frame);
                     quads.extend(chrome.text(&view.message, rect.inset(cell)));
                 }
             }
             MessageKind::Victory => {
-                quads.extend(chrome.victory_quads(VICTORY_RECT, VICTORY_TEXT_RECT, None));
+                quads.extend(chrome.victory_quads(
+                    message_rect(VICTORY_RECT, mounted),
+                    message_rect(VICTORY_TEXT_RECT, mounted),
+                    None,
+                ));
             }
             MessageKind::VictoryRewards => {
                 quads.extend(chrome.victory_quads(
-                    VICTORY_RECT,
-                    VICTORY_TEXT_RECT,
+                    message_rect(VICTORY_RECT, mounted),
+                    message_rect(VICTORY_TEXT_RECT, mounted),
                     Some((view.reward_each, view.reward_meseta)),
                 ));
             }
             MessageKind::None | MessageKind::Transient | MessageKind::Wide => {}
         }
-        if view.opening_name_width != Some(0) {
-            append_status_quads(status_chrome, &mut screen.tiles, view, &mut quads);
+        // `Battle_DrawCommandIcons` rewrites the strip, or with
+        // `Vehicle_Index` set the panel's HP readout, over the windows.
+        if plane_drawn {
+            match (mounted, view.vehicle_hp) {
+                (false, _) => append_status_quads(chrome, &mut screen.tiles, view, &mut quads),
+                (true, Some(hp)) => vehicle_panel::draw_readout(chrome, hp, &mut quads),
+                (true, None) => {}
+            }
         }
         if let Some(damage) = view.damage
             && let Some(column) = screen.damage_column(damage.target)

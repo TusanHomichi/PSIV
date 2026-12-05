@@ -431,6 +431,11 @@ pub enum MenuView {
         slots: Vec<SkillSlotView>,
         /// The selected slot.
         cursor: usize,
+        /// The rows the cursor has stood on since the window opened, by
+        /// row: their cursor cell is `Battle_UpdateRedCursor`'s `$E196`, and
+        /// a row the cursor has not reached keeps `Battle_VehOpenSkills`'s
+        /// `$E6E7` seed.
+        visited: [bool; 2],
     },
 }
 
@@ -475,6 +480,11 @@ pub struct BattleView {
     pub damage: Option<DamageView>,
     /// The live party strip, in fighter order.
     pub party: Vec<PartyStatus>,
+    /// The mounted machine's HP, which `Battle_DrawVehicleCommandIcons`
+    /// (`ps4.asm:11160`) prints over its panel from `Vehicle_Stats`'s current
+    /// HP (`$FFFF470E`) every frame, following the beats as the strip's HP
+    /// does; `None` on foot, where the status strip draws instead.
+    pub vehicle_hp: Option<u16>,
     /// What each of the five panes draws, by fighter slot.
     pub panes: Vec<PaneView>,
     /// The party bodies the plane has drawn, by fighter slot; `None` draws
@@ -529,6 +539,7 @@ impl Default for BattleView {
             reward_meseta: 0,
             damage: None,
             party: Vec::new(),
+            vehicle_hp: None,
             panes: Vec::new(),
             shown: None,
             cursor_red: true,

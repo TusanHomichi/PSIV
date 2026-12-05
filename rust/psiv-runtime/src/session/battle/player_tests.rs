@@ -30,7 +30,7 @@ pub(super) fn runtime() -> Option<Runtime> {
     Some(runtime)
 }
 
-fn mode(runtime: &mut Runtime) -> BattleMode {
+pub(super) fn mode(runtime: &mut Runtime) -> BattleMode {
     runtime.start_battle(0x8A, runtime.battle_party()).unwrap();
     BattleMode::begin(
         runtime,

@@ -73,6 +73,22 @@ impl CursorMemory {
         }
     }
 
+    /// The row the mounted skill window reopens on: `Battle_VehSkills`
+    /// (`ps4.asm:7461`) hands `Battle_UpdateRedCursor` the first word of
+    /// `Battle_Char_Comd_Index`, party slot 0's strip word, which only the
+    /// vehicle's window uses in a mounted battle. Nothing clears it until the
+    /// next battle's `GameMode_LoadBattle` clears `$FFFF4000-$FFFF47FF`
+    /// (`ps4.asm:9989-9991`).
+    #[must_use]
+    pub fn vehicle_skill_row(&self) -> usize {
+        self.strip[0]
+    }
+
+    /// The mounted skill window wrote `row` to that word.
+    pub fn remember_vehicle_skill_row(&mut self, row: usize) {
+        self.strip[0] = row;
+    }
+
     fn list(&mut self, page: MenuPage) -> Option<&mut [usize; 5]> {
         match page {
             MenuPage::Actions => Some(&mut self.strip),

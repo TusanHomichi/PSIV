@@ -43,8 +43,6 @@ impl Field {
                 .runtime()
                 .and_then(|runtime| runtime.battle_background_on(Some(0), 0x17)),
             vehicle_index: None,
-            vehicle_png: None,
-            vehicle_frame: None,
             enemy_animation_phase_ticks: ORACLE_ENEMY_PHASE_TICKS,
             party: vec![
                 PartyPlacement {

@@ -28,7 +28,7 @@ fn row(id: u8, uses: u8) -> SkillSlotView {
 
 /// One frame of the window at `cursor` with `pad` pressed from neutral.
 fn press(cursor: usize, slots: &[SkillSlotView], pad: Pad) -> (usize, Option<u8>, Option<u8>) {
-    let mut window = VehicleWindow { cursor };
+    let mut window = VehicleWindow::open(cursor);
     let (orders, sound) = window.input_over(slots, Pad::NEUTRAL, pad);
     let skill = orders.map(|orders| match orders {
         RoundOrders::Commands(commands) => match commands.as_slice() {
@@ -95,7 +95,7 @@ fn left_right_and_a_held_direction_neither_step_nor_sound() {
             "{button}"
         );
     }
-    let mut window = VehicleWindow { cursor: 0 };
+    let mut window = VehicleWindow::open(0);
     let held = Pad::new(Button::Down);
     assert_eq!(window.input_over(&slots, held, held), (None, None));
     assert_eq!(window.cursor, 0);
@@ -131,4 +131,37 @@ fn accept_orders_the_row_s_skill_and_refuses_a_spent_row() {
         (1, None, Some(SFX_MOVING_CURSOR)),
         "a refused pick leaves the step's sound"
     );
+}
+
+/// `Battle_VehOpenSkills` (`ps4.asm:7386`) seeds both rows with `$E6E7`,
+/// and `Battle_UpdateRedCursor` (`ps4.asm:1567`) writes `$E196` to the row
+/// the cursor stands on every frame: the opening row is visited at once, a
+/// row the cursor leaves stays visited, and the next opening starts again.
+/// The opening row is `Battle_Char_Comd_Index`'s two-row index.
+/// Negative: marking only the rows above the cursor leaves row 1 unvisited
+/// after row 0, row 1, row 0.
+#[test]
+fn the_window_marks_each_row_the_cursor_has_stood_on_since_it_opened() {
+    let slots = new_game_rows(2);
+    let frame = |window: &mut VehicleWindow, button| {
+        window.input_over(&slots, Pad::NEUTRAL, Pad::new(button));
+        (window.cursor(), window.visited)
+    };
+    let mut window = VehicleWindow::open(0);
+    assert_eq!((window.cursor(), window.visited), (0, [true, false]));
+    assert_eq!(frame(&mut window, Button::Down), (1, [true, true]));
+    assert_eq!(
+        frame(&mut window, Button::Up),
+        (0, [true, true]),
+        "row 1 keeps $E196 once the cursor has been there"
+    );
+    let reopened = VehicleWindow::open(window.cursor());
+    assert_eq!((reopened.cursor(), reopened.visited), (0, [true, false]));
+    let reopened = VehicleWindow::open(1);
+    assert_eq!(
+        (reopened.cursor(), reopened.visited),
+        (1, [false, true]),
+        "reopened on row 1, row 0 is seeded again"
+    );
+    assert_eq!(VehicleWindow::open(5).cursor(), 1, "two rows, `d1 = 1`");
 }

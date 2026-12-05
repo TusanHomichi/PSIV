@@ -24,7 +24,7 @@ mod status;
 mod tests;
 mod tiles;
 mod ui;
-mod vehicle;
+mod vehicle_panel;
 mod vehicle_ui;
 mod window_lines;
 
@@ -46,12 +46,9 @@ pub(crate) struct BattleSetup {
     /// it ([`psiv_runtime::Runtime::battle_background`]). `None` when the
     /// pack's tables pick none.
     pub(crate) background: Option<u8>,
-    /// The mounted selector, when this is the one-fighter vehicle surface.
+    /// The mounted selector, when this is the one-fighter vehicle surface,
+    /// which draws the machine's panel and no body sprite.
     pub(crate) vehicle_index: Option<u16>,
-    /// Pack-relative vehicle field sheet, used for the battle fighter body.
-    pub(crate) vehicle_png: Option<String>,
-    /// First-frame crop size from the vehicle field sheet.
-    pub(crate) vehicle_frame: Option<(u32, u32)>,
     /// Initial elapsed idle-overlay ticks. The tape-07 command-idle receipt at
     /// frame 25000 needs a non-zero fixture offset because its three live tile
     /// pieces have different cadences; normal encounters retain phase zero.
@@ -583,22 +580,6 @@ fn build_setup_for_formation(
         map_id: runtime.map_id().0,
         background: runtime.battle_background(event_battle),
         vehicle_index: runtime.vehicle_index(),
-        vehicle_png: runtime
-            .vehicle_index()
-            .and_then(|index| {
-                runtime
-                    .data()
-                    .vehicle_sheet_for_map(runtime.map_id().0, index)
-            })
-            .map(|sheet| sheet.png.clone()),
-        vehicle_frame: runtime
-            .vehicle_index()
-            .and_then(|index| {
-                runtime
-                    .data()
-                    .vehicle_sheet_for_map(runtime.map_id().0, index)
-            })
-            .map(|sheet| (sheet.frame_width, sheet.frame_height)),
         enemy_animation_phase_ticks: 0,
         party,
         enemies,

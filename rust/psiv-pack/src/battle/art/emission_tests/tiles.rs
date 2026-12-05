@@ -102,6 +102,76 @@ fn the_mounted_window_stream_and_line_2_words_are_the_retail_ones() {
     assert!(white(0x197) && !white(0x196));
 }
 
+/// `loc_740E`'s panels (ROM `$748A`'s pairs): each vehicle's Nemesis art from
+/// tile `$19F`, and its Enigma map decoded with `$E19F`, 13 rows of 40, every
+/// word in line 3 with priority and a tile of its own art. `loc_27D04E`'s
+/// sprite-cursor tiles are not among them.
+#[test]
+fn the_vehicle_panels_are_loc_748a_s_art_and_maps() {
+    let Some(e) = emission() else { return };
+    let r = retail().unwrap();
+    let panels = array(&e.indexes["command_ui"]["vehicle_panels"]);
+    let pointers = [
+        (0x27AE00, 0x27B7BE, 154),
+        (0x27B8C6, 0x27C2DE, 164),
+        (0x27C3D8, 0x27CF66, 178),
+    ];
+    assert_eq!(panels.len(), pointers.len());
+    for (index, (panel, (art_at, map_at, count))) in panels.iter().zip(pointers).enumerate() {
+        let vehicle = index + 1;
+        assert_eq!(panel["vehicle_index"], vehicle);
+        let entry = 0x748A + 8 * index;
+        assert_eq!(crate::m68k::l(&r.rom, entry).unwrap(), art_at);
+        assert_eq!(crate::m68k::l(&r.rom, entry + 4).unwrap(), map_at);
+        assert_eq!(panel["art"]["rom_offset"], format!("0x{art_at:X}"));
+        assert_eq!(panel["map"]["rom_offset"], format!("0x{map_at:X}"));
+        assert_eq!(panel["art"]["tile_count"], count);
+        let (raw, _) = crate::decode::nemesis::decompress(&r.rom, art_at as usize).unwrap();
+        let tiles = array(&panel["tiles"]);
+        assert_eq!(tiles.len(), count);
+        for (tile_index, tile) in tiles.iter().enumerate() {
+            assert_eq!(tile["vram_tile"], 0x19F + tile_index);
+            let rows: String = array(&tile["rows"])
+                .iter()
+                .map(|row| row.as_str().unwrap())
+                .collect();
+            let expected: String = raw[tile_index * 32..tile_index * 32 + 32]
+                .iter()
+                .map(|byte| format!("{byte:02X}"))
+                .collect();
+            assert_eq!(rows, expected, "vehicle {vehicle} tile {tile_index}");
+        }
+        let (words, _) =
+            crate::decode::enigma::decompress(&r.rom, map_at as usize, 0xE19F, None).unwrap();
+        let tilemap = array(&panel["tilemap"]);
+        assert_eq!(tilemap.len(), 13);
+        let emitted: Vec<u64> = tilemap
+            .iter()
+            .flat_map(|row| {
+                assert_eq!(array(row).len(), 40);
+                array(row).iter().map(|word| word.as_u64().unwrap())
+            })
+            .collect();
+        assert_eq!(
+            emitted,
+            words
+                .iter()
+                .map(|&word| u64::from(word))
+                .collect::<Vec<_>>()
+        );
+        for &word in &words {
+            assert_eq!(word & 0xE000, 0xE000, "vehicle {vehicle}: priority, line 3");
+            assert!((0x19F..0x19F + count as u16).contains(&(word & 0x7FF)));
+        }
+    }
+    let art: psiv_data::CommandUiArt =
+        serde_json::from_value(e.indexes["command_ui"].clone()).unwrap();
+    for vehicle in 1..=3 {
+        let panel = art.vehicle_panel(vehicle).unwrap();
+        assert!(panel.tile(0x19F).is_some() && panel.tile(0x186).is_none());
+    }
+}
+
 #[test]
 fn local_oracle_vram_and_cram_match_emitted_command_and_digit_tiles() {
     let Some(e) = emission() else { return };

@@ -278,13 +278,38 @@ options, so the 9x7 window stays under it with OPTIN red; the skill window
 covers its lower rows but not RUN's cursor cell.
 `Battle_VehOpenSkills` (`ps4.asm:7386`) seeds each row's cursor cell with
 `$E6E7`, and `Battle_VehSkills` (`ps4.asm:7461`) blinks the same `$E197`/`$E196`
-pair as the main options. `Battle_VehExitSkills` (`ps4.asm:7485`) closes only
-the skill window. The enemy name window opens with every battle
+pair as the main options. `Battle_UpdateRedCursor` writes `$E196` to the row
+it stands on every frame before it steps, so a row keeps the seed only until
+the cursor first reaches it: the runtime's `VehicleWindow` marks each row the
+cursor has stood on since the window opened, and `MenuView::VehicleSkills`
+carries them as `visited`. The row itself lives in the first word of
+`Battle_Char_Comd_Index` (`ps4.asm:7464`), which nothing clears until the next
+battle's `GameMode_LoadBattle` (`ps4.asm:9989-9991`), so B and OPTIN reopen
+the window on the row it left, the other row seeded again
+(`CursorMemory::vehicle_skill_row`). `Battle_VehExitSkills` (`ps4.asm:7485`)
+closes only the skill window. The enemy name window opens with every battle
 (`EnemyGroup_SetupNames`, `ps4.asm:17136`) and stays up over both windows.
-The [source notes](../source-notes/README.md#other-recorded-deviations) record
-the skill row the port cannot tell apart and the vehicle panel it does not
-draw. `rust/psiv-godot/src/battle/tests.rs` pins the words, the rectangle, the
-lines and the name window.
+`rust/psiv-godot/src/battle/tests.rs` pins the words, the rectangle, the lines
+and the name window; `vehicle_window_tests.rs` in the runtime pins the visited
+rows and the reopening row.
+
+The machine has no body sprite. `loc_740E` (`ps4.asm:11017`) draws its own
+panel where the party bodies and status strip go on foot: 40 cells by 13 from
+plane row 15, every word in line 3 with the priority bit, so it covers the
+sprites and its index-0 pixels show the background. `Battle_DrawCommandIcons`
+branches to `Battle_DrawVehicleCommandIcons` (`ps4.asm:11058`, `11160`), which
+writes `SP:` (`$E7D2`, `$E7CF`, `$E7F3`) and the machine's HP from
+`$FFFF470E` at row 19, column 6, through `loc_27DC62`: three places from
+`$E7E4`, the hundreds blank (`$E680`) at 99 or less and the tens at 9 or less.
+`BattleView::vehicle_hp` carries that HP, following the beats as the strip's
+does, and `rust/psiv-godot/src/battle/vehicle_panel.rs` draws the panel under
+the windows and the readout over them. The narration windows open six rows
+higher, clear of the panel: each routine swaps its plane cell for one six rows
+up, `$FFFF8514` for the wide and victory window's `$FFFF8814` and `$FFFF8616`
+for the transient windows' `$FFFF8916` (`MOUNTED_MESSAGE_RISE` in
+`rust/psiv-godot/src/battle/layout.rs` cites each). Where the machine's damage
+block goes is a
+[recorded deviation](../source-notes/README.md#other-recorded-deviations).
 
 ### Not modelled, named
 
@@ -296,8 +321,7 @@ lines and the name window.
 - The port's own target pages (below) record the order at once: the
   cartridge picks a target over its strip and closes the strip after, which
   the port's one-list page does not draw.
-- The mounted surface's skill window keeps the port's own layout and opens
-  and closes at once.
+- The mounted surface's skill window opens and closes at once.
 - The skill and item windows are decoded from their routines and drawn by the
   same code, but no oracle frame certifies them.
 - Target selection is the cartridge's sprite cursor over the enemies or party
@@ -442,6 +466,21 @@ indices 14 and 15. The extractor writes the tiles and those two words to
 and asks for a rebuild, and `rust/psiv-godot/src/battle/chrome.rs` builds one
 window chrome per vehicle when the battle is configured, its line 3 the
 vehicle's palette variant in `battle/art/characters.json`.
+
+`loc_740E` then reads the vehicle's pair at `loc_748A + 8 * (Vehicle_Index - 1)`
+(`ps4.asm:11024-11027`): a Nemesis stream it decompresses to VRAM tile `$19F`
+(`move.l #$73E00000`, ROM `$7440`) and an Enigma map it decodes with base word
+`$E19F` (ROM `$744E`) and copies, 40 by 13, to `$FFFF8780` (ROM `$7464`). The
+US pairs are `$27AE00`/`$27B7BE` (154 tiles), `$27B8C6`/`$27C2DE` (164) and
+`$27C3D8`/`$27CF66` (178). The extractor (`rust/psiv-pack/src/battle/art/vehicle_panels.rs`)
+reads the shape from those instructions once their opcodes check, and writes
+each panel's tiles and plane words to `command_ui.json` as `vehicle_panels`.
+`psiv-data` (`VehiclePanelArt`) refuses a pack without a panel for each of
+`Vehicle_Index` 1-3, or with a word outside line 3, the priority bit or its own
+art, and asks for a rebuild. The 16 tiles at `$186` `loc_740E` also loads
+(ROM `$27D04E`) are the mounted sprite cursors' and no panel word draws them,
+so they are not emitted. `the_vehicle_panels_are_loc_748a_s_art_and_maps`
+compares every panel to the ROM's streams.
 
 ## Pins
 

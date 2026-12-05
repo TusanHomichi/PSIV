@@ -576,6 +576,7 @@ mod levels;
 mod party;
 #[cfg(test)]
 mod validation_tests;
+mod vehicle_panel;
 
 pub use abilities::{AbilitiesFile, Ability, AbilityTargeting, Combo, EffectTable};
 pub use animations::{
@@ -598,6 +599,7 @@ pub use party::{
     EquipmentKindRef, EquipmentType, Equipped, Initialized, Loadout, SkillSlots, StatusPortrait,
     TechniqueSlots, WeaponElements,
 };
+pub use vehicle_panel::VehiclePanelArt;
 
 #[cfg(test)]
 mod tests {

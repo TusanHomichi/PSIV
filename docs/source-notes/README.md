@@ -115,23 +115,26 @@ agility and dexterity, and enemy paralysis clearing each turn.
 
 ## Other recorded deviations
 
-- **A mounted battle's unvisited skill row and its status strip differ.**
-  The mounted windows take the vehicle's frame, cursor pair and line 3 as
-  the cartridge's do ([the mounted windows](../battle/BATTLE_COMMAND_UI.md#mounted-windows-857)).
-  Two things do not. `Battle_VehOpenSkills` (`ps4.asm:7386`) seeds both skill
-  rows' cursor cells with `$E6E7`, and `Battle_UpdateRedCursor`
-  (`ps4.asm:1567`) rewrites only the cell the cursor leaves, to `$E196`, so
-  a row's word depends on where the cursor has been. The runtime's skill
-  window keeps no such history, so `rust/psiv-godot/src/battle/vehicle_ui.rs`
-  draws `$E196` on a row before the cursor and `$E6E7` on one after it. That
-  differs only once the cursor has gone back from the second row to the
-  first: the cartridge then shows `$E196` on the second row, the port
-  `$E6E7`. And the cartridge draws the vehicle's own panel where the party
-  status strip goes (`loc_740E` (`ps4.asm:11017`), its HP readout from
-  `Battle_DrawVehicleCommandIcons` (`ps4.asm:11160`)); the port keeps the
-  on-foot status strip, in the on-foot art, rather than pass it off as that
-  panel (`rust/psiv-godot/src/battle/ui/draw.rs`). Both are tracked in
-  [#863](https://github.com/TusanHomichi/PSIV/issues/863).
+- **A mounted battle draws the machine's damage at the on-foot party cell.**
+  With `Vehicle_Index` set, `Fighter_OpenDamageWindow` (`ps4.asm:3587`) asks
+  `loc_29B4` (`ps4.asm:4180`) for the block's cell, and while an enemy acts
+  (`$FFFF4142` above 5) it answers `loc_29E8` (`ps4.asm:4199`): `$FFFF87A4`,
+  row 15 column 18, over the machine's panel, whoever the target is. The
+  port's view names only the target, so `rust/psiv-godot/src/battle/ui/draw.rs`
+  draws a hit on the machine where an on-foot hit on fighter 1 goes, row 18
+  column 17 (`PARTY_DAMAGE_Y`, `PARTY_COLUMNS`), and an enemy's hit on an
+  enemy over that enemy. The panel itself, its HP readout and the narration
+  windows six rows up are the cartridge's
+  ([the mounted windows](../battle/BATTLE_COMMAND_UI.md#mounted-windows-857)).
+
+- **A mounted battle's panel lights hold still.** In a mounted battle the
+  cartridge's palette object `$28` (`Battle_PaletteObjsOffs`, `ps4.asm:69065`;
+  `loc_362BC`, `ps4.asm:70026`) cycles CRAM line 3's indices 6 to 11 through
+  its own colours, so the panel's lights blink and chase: tape 29's mounted
+  battle shows those indices changing from frame to frame (RAM dumps at
+  frames 8229 to 9440) while `Palette_Table_Buffer_2` keeps `loc_7634`'s
+  table. The port draws the panel, and the mounted windows, in that table's
+  colours alone (`rust/psiv-godot/src/battle/vehicle_panel.rs`).
 
 - **A key-item handover with an empty bag writes nothing.** The story scenes
   that take a key item (`SceneOp::RemoveItem`: the Control Key, the Eclipse
