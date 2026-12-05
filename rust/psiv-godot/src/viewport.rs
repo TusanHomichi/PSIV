@@ -114,9 +114,27 @@ pub(crate) fn compute_viewport(input: ViewportInput) -> ViewportPlan {
     }
 }
 
-/// Applies window mode and VSync settings via Godot's `DisplayServer`
-/// (silently skipped under `headless` display driver).
-pub(crate) fn apply_window_and_vsync(graphics: &GraphicsSettings) {
+/// Computes windowed pixel dimensions `(width, height)` for an integer
+/// `window_scale` (`1..=8`) over the native `320x224` raster, clamped to
+/// `usable_screen` when positive screen bounds are known.
+pub(crate) fn compute_window_size(
+    window_scale: u8,
+    usable_screen: Option<(i32, i32)>,
+) -> (i32, i32) {
+    let scale = i32::from(window_scale.clamp(1, 8));
+    let desired_w = (BASE_WIDTH as i32) * scale;
+    let desired_h = (BASE_HEIGHT as i32) * scale;
+    match usable_screen {
+        Some((max_w, max_h)) if max_w > 0 && max_h > 0 => {
+            (desired_w.min(max_w), desired_h.min(max_h))
+        }
+        _ => (desired_w, desired_h),
+    }
+}
+
+/// Applies window mode, optional integer window scaling (`apply_size`), and
+/// VSync settings via Godot's `DisplayServer` (silently skipped under `headless`).
+pub(crate) fn apply_window_and_vsync(graphics: &GraphicsSettings, apply_size: bool) {
     let mut ds = DisplayServer::singleton();
     if ds.get_name().to_string().eq_ignore_ascii_case("headless") {
         return;
@@ -127,6 +145,15 @@ pub(crate) fn apply_window_and_vsync(graphics: &GraphicsSettings) {
     };
     if ds.window_get_mode() != window_mode {
         ds.window_set_mode(window_mode);
+    }
+    if apply_size && graphics.window_mode == WindowMode::Windowed {
+        let usable = ds.screen_get_usable_rect();
+        let (w, h) =
+            compute_window_size(graphics.window_scale, Some((usable.size.x, usable.size.y)));
+        let target = Vector2i::new(w, h);
+        if ds.window_get_size() != target {
+            ds.window_set_size(target);
+        }
     }
     let vsync = match graphics.frame_pacing {
         FramePacing::Vsync => VSyncMode::ENABLED,
@@ -319,5 +346,14 @@ mod tests {
         let mut non_field = input(AspectMode::WidescreenField, ScalingMode::Integer);
         non_field.is_full_field = false;
         assert_eq!(compute_viewport(non_field).mask_world_w, BASE_WIDTH);
+    }
+
+    #[test]
+    fn window_scale_computes_native_multiples_and_clamps_to_usable_screen() {
+        assert_eq!(compute_window_size(4, None), (1280, 896));
+        assert_eq!(compute_window_size(4, Some((1280, 800))), (1280, 800));
+        assert_eq!(compute_window_size(3, Some((1920, 1080))), (960, 672));
+        assert_eq!(compute_window_size(0, None), (320, 224));
+        assert_eq!(compute_window_size(99, None), (2560, 1792));
     }
 }

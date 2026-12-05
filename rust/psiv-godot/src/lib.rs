@@ -706,7 +706,8 @@ impl INode2D for Field {
         if debug_audio {
             godot_print!("debug: audio override started at {SAMPLE_RATE} Hz");
         }
-        self.apply_live_settings(!self.settings_store.is_verification_neutral());
+        let apply_window = !self.settings_store.is_verification_neutral();
+        self.apply_live_settings(apply_window, apply_window);
         self.load_map_visuals();
         self.play_map_music();
         self.sync_visuals(false);

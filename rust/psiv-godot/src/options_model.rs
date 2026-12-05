@@ -58,7 +58,8 @@ pub(crate) struct OptionRow {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum RowEffect {
     GraphicsChanged,
-    WindowOrVsyncChanged,
+    WindowLayoutChanged,
+    VsyncChanged,
     AudioChanged,
     GameplayChanged,
     InputChanged,
@@ -205,6 +206,17 @@ pub(crate) fn rows_for_tab(settings: &PlayerSettings, tab: OptionsTab) -> Vec<Op
                     is_action_trigger: false,
                 },
                 OptionRow {
+                    label: "Window Scale".into(),
+                    value: format!(
+                        "{}x ({}x{})",
+                        g.window_scale,
+                        320 * u16::from(g.window_scale),
+                        224 * u16::from(g.window_scale)
+                    ),
+                    can_step: true,
+                    is_action_trigger: false,
+                },
+                OptionRow {
                     label: "Frame Pacing".into(),
                     value: g.frame_pacing.label().into(),
                     can_step: true,
@@ -301,12 +313,20 @@ pub(crate) fn rows_for_tab(settings: &PlayerSettings, tab: OptionsTab) -> Vec<Op
             ]
         }
         OptionsTab::Controls => {
-            let mut rows = vec![OptionRow {
-                label: "Button Glyphs".into(),
-                value: settings.input.controller_glyphs.label().into(),
-                can_step: true,
-                is_action_trigger: false,
-            }];
+            let mut rows = vec![
+                OptionRow {
+                    label: "Button Glyphs".into(),
+                    value: settings.input.controller_glyphs.label().into(),
+                    can_step: true,
+                    is_action_trigger: false,
+                },
+                OptionRow {
+                    label: "Analog Deadzone".into(),
+                    value: format!("{}%", settings.input.deadzone_pct),
+                    can_step: true,
+                    is_action_trigger: false,
+                },
+            ];
             for &action in KNOWN_INPUT_ACTIONS {
                 rows.push(OptionRow {
                     label: action_display_name(action).into(),
@@ -346,13 +366,17 @@ pub(crate) fn activate_row(
                 5 => step_u8(&mut g.vignette_pct, d, 0, 100, 5),
                 6 => {
                     g.window_mode = cycle_window(g.window_mode, d);
-                    return Some(RowEffect::WindowOrVsyncChanged);
+                    return Some(RowEffect::WindowLayoutChanged);
                 }
                 7 => {
-                    g.frame_pacing = cycle_pacing(g.frame_pacing, d);
-                    return Some(RowEffect::WindowOrVsyncChanged);
+                    step_u8(&mut g.window_scale, d, 1, 8, 1);
+                    return Some(RowEffect::WindowLayoutChanged);
                 }
-                8 => g.smart_room_pillarbox = !g.smart_room_pillarbox,
+                8 => {
+                    g.frame_pacing = cycle_pacing(g.frame_pacing, d);
+                    return Some(RowEffect::VsyncChanged);
+                }
+                9 => g.smart_room_pillarbox = !g.smart_room_pillarbox,
                 _ => return None,
             }
             Some(RowEffect::GraphicsChanged)
@@ -394,7 +418,11 @@ pub(crate) fn activate_row(
                     cycle_glyphs(settings.input.controller_glyphs, d);
                 return Some(RowEffect::InputChanged);
             }
-            let action_idx = row - 1;
+            if row == 1 {
+                step_u8(&mut settings.input.deadzone_pct, d, 5, 60, 5);
+                return Some(RowEffect::InputChanged);
+            }
+            let action_idx = row - 2;
             if let Some(&action) = KNOWN_INPUT_ACTIONS.get(action_idx) {
                 return if delta == 0 {
                     Some(RowEffect::StartRebind(action.to_owned()))
@@ -443,12 +471,12 @@ mod tests {
     #[test]
     fn options_model_steps_every_tab_and_resets_controls() {
         let mut s = PlayerSettings::default();
-        assert_eq!(rows_for_tab(&s, OptionsTab::Graphics).len(), 9);
+        assert_eq!(rows_for_tab(&s, OptionsTab::Graphics).len(), 10);
         assert_eq!(rows_for_tab(&s, OptionsTab::Audio).len(), 8);
         assert_eq!(rows_for_tab(&s, OptionsTab::Gameplay).len(), 4);
         assert_eq!(
             rows_for_tab(&s, OptionsTab::Controls).len(),
-            KNOWN_INPUT_ACTIONS.len() + 2
+            KNOWN_INPUT_ACTIONS.len() + 3
         );
 
         assert_eq!(
@@ -456,6 +484,15 @@ mod tests {
             Some(RowEffect::GraphicsChanged)
         );
         assert_eq!(s.graphics.aspect_mode, AspectMode::SquarePixels);
+        assert_eq!(
+            activate_row(&mut s, OptionsTab::Graphics, 7, 1),
+            Some(RowEffect::WindowLayoutChanged)
+        );
+        assert_eq!(s.graphics.window_scale, 5);
+        assert_eq!(
+            activate_row(&mut s, OptionsTab::Graphics, 8, 1),
+            Some(RowEffect::VsyncChanged)
+        );
 
         assert_eq!(
             activate_row(&mut s, OptionsTab::Audio, 5, 0),
@@ -470,7 +507,13 @@ mod tests {
         assert_eq!(s.gameplay.battle_rng_mode, BattleRngMode::Fair);
 
         assert_eq!(
-            activate_row(&mut s, OptionsTab::Controls, 1, 0),
+            activate_row(&mut s, OptionsTab::Controls, 1, 1),
+            Some(RowEffect::InputChanged)
+        );
+        assert_eq!(s.input.deadzone_pct, 25);
+
+        assert_eq!(
+            activate_row(&mut s, OptionsTab::Controls, 2, 0),
             Some(RowEffect::StartRebind(KNOWN_INPUT_ACTIONS[0].to_owned()))
         );
     }

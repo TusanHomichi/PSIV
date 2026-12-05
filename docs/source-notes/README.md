@@ -115,6 +115,27 @@ agility and dexterity, and enemy paralysis clearing each turn.
 
 ## Other recorded deviations
 
+- **Opt-in alternate battle RNG modes (`Fair` and `Seeded`).** On the cartridge,
+  every battle roll draws from `UpdateRNGSeed2` (`$04239E`) over the shared
+  `Lcg41` (`UpdateRNGSeed`, `ps4.asm:86066-86092`), implemented in
+  [`rust/psiv-core/src/battle/rng.rs`](../../rust/psiv-core/src/battle/rng.rs)
+  as `BattleRngMode::RetailFeel` (`Rng2` / `RoundRng`). When a player explicitly
+  selects an alternate mode via `F1` Options or `settings.json`
+  (`gameplay.battle_rng_mode`), `Runtime::set_battle_rng`
+  ([`rust/psiv-runtime/src/lib.rs`](../../rust/psiv-runtime/src/lib.rs))
+  substitutes a non-cartridge roll source (`select_battle_rolls`):
+  - **`BattleRngMode::Fair` (`FairRng`):** draws each 3-bit octile `0..=7` once
+    per eight rolls from a Fisher-Yates shuffle bag backed by a private `Lcg41`
+    and writes it into bits `5..=7` of the low byte (spreading low-byte threshold
+    rolls across all eight octiles instead of clustering streaks, while drawing
+    the remaining low 5 bits and high byte from `Lcg41` and advancing one step
+    per action beat).
+  - **`BattleRngMode::Seeded(seed)` (`SeededRng`):** draws from an independent
+    fixed-seed `Lcg41` isolated from field frames, `Main_Frame_Count`, and the
+    H/V counter so battle rolls stay reproducible from `gameplay.battle_rng_seed`.
+  - **Scope:** strictly opt-in; default retail play (`RetailFeel`), oracle
+    replays, and verification-neutral runs always use the cartridge model.
+
 - **A mounted battle draws the machine's damage at the on-foot party cell.**
   With `Vehicle_Index` set, `Fighter_OpenDamageWindow` (`ps4.asm:3587`) asks
   `loc_29B4` (`ps4.asm:4180`) for the block's cell, and while an enemy acts

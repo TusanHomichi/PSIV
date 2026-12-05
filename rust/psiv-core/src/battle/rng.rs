@@ -361,6 +361,10 @@ impl Rolls for RoundRng<'_> {
 }
 
 /// Selectable battle PRNG strategy.
+///
+/// `RetailFeel` follows cartridge `UpdateRNGSeed2` (`$04239E`); `Fair` and
+/// `Seeded` are opt-in non-cartridge deviations recorded in
+/// `docs/source-notes/README.md#other-recorded-deviations`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BattleRngMode {
     /// Exact retail `UpdateRNGSeed2` (`$04239E`) over the shared [`Lcg41`].

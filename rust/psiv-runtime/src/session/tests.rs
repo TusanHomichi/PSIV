@@ -292,3 +292,56 @@ fn start_with_battle_rng_and_session_setter_switch_modes() {
         psiv_core::BattleRngMode::Fair
     );
 }
+
+#[test]
+fn reapplying_same_seeded_rng_preserves_generator_state_and_new_seed_resets() {
+    use psiv_core::battle::Rolls;
+
+    let sandbox = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../packs/sandbox"));
+    let data = GameData::load(sandbox).expect("sandbox pack");
+    let seed = 0x1234_5678;
+    let mut session = super::Session::start(data)
+        .with_battle_rng(psiv_core::BattleRngMode::Seeded(seed))
+        .field()
+        .expect("sandbox field boot");
+    assert_eq!(
+        session.battle_rng_mode(),
+        psiv_core::BattleRngMode::Seeded(seed)
+    );
+
+    let mut reference = psiv_core::SeededRng::new(seed);
+    for _ in 0..3 {
+        assert_eq!(
+            session.runtime.seeded_rng.next_roll(),
+            reference.next_roll()
+        );
+    }
+
+    // Re-applying the same Seeded mode + seed must not rewind the generator.
+    session.set_battle_rng(psiv_core::BattleRngMode::Seeded(seed));
+    assert_eq!(
+        session.runtime.seeded_rng.next_roll(),
+        reference.next_roll()
+    );
+
+    // Changing the seed (or switching modes and back) resets to roll #1 of the requested seed.
+    let other_seed = 0x5555_AAAA;
+    session.set_battle_rng(psiv_core::BattleRngMode::Seeded(other_seed));
+    assert_eq!(
+        session.battle_rng_mode(),
+        psiv_core::BattleRngMode::Seeded(other_seed)
+    );
+    let mut other_ref = psiv_core::SeededRng::new(other_seed);
+    assert_eq!(
+        session.runtime.seeded_rng.next_roll(),
+        other_ref.next_roll()
+    );
+
+    session.set_battle_rng(psiv_core::BattleRngMode::Fair);
+    session.set_battle_rng(psiv_core::BattleRngMode::Seeded(seed));
+    let mut fresh_ref = psiv_core::SeededRng::new(seed);
+    assert_eq!(
+        session.runtime.seeded_rng.next_roll(),
+        fresh_ref.next_roll()
+    );
+}

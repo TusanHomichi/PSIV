@@ -13,6 +13,16 @@ use psiv_data::settings::{
 
 const ACTION_DEADZONE: f32 = 0.2;
 
+/// Converts `input.deadzone_pct` (`5..=60`) into a Godot `InputMap` deadzone
+/// float, keeping [`ACTION_DEADZONE`] (`0.2`) under `verification_neutral`.
+pub(crate) fn action_deadzone(input: &InputSettings, verification_neutral: bool) -> f32 {
+    if verification_neutral {
+        ACTION_DEADZONE
+    } else {
+        f32::from(input.deadzone_pct.clamp(5, 60)) / 100.0
+    }
+}
+
 /// Synchronizes Godot's `InputMap` from `settings.input`.
 ///
 /// When `verification_neutral` is true, existing retail/test actions defined in
@@ -34,9 +44,11 @@ pub(crate) fn sync_input_map(input: &InputSettings, verification_neutral: bool) 
         let Some(binding) = binding else {
             continue;
         };
+        let deadzone = action_deadzone(input, verification_neutral);
         if !map.has_action(action) {
-            map.add_action_ex(action).deadzone(ACTION_DEADZONE).done();
+            map.add_action_ex(action).deadzone(deadzone).done();
         } else {
+            map.action_set_deadzone(action, deadzone);
             map.action_erase_events(action);
         }
         for key_name in &binding.keys {
@@ -259,5 +271,21 @@ mod tests {
             ControllerGlyphs::Xbox
         );
         let _ = active_controller_glyphs;
+    }
+
+    #[test]
+    fn action_deadzone_respects_setting_bounds_and_neutral_override() {
+        let mut input = InputSettings {
+            deadzone_pct: 35,
+            ..InputSettings::default()
+        };
+        assert!((action_deadzone(&input, false) - 0.35).abs() < 1e-6);
+        assert!((action_deadzone(&input, true) - ACTION_DEADZONE).abs() < 1e-6);
+
+        input.deadzone_pct = 0;
+        assert!((action_deadzone(&input, false) - 0.05).abs() < 1e-6);
+
+        input.deadzone_pct = 90;
+        assert!((action_deadzone(&input, false) - 0.60).abs() < 1e-6);
     }
 }

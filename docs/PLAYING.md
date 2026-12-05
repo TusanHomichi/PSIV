@@ -158,14 +158,14 @@ Press **F1** (or controller Select/Back) at any point to open the four-tab
 - **Graphics:** Aspect (`4:3 CRT PAR`, `1:1 Square`, `16:9 Field`, `Stretch`),
   scaling mode, post-process shader (`Crisp Raw`, `Sharp Bilinear`, `CRT Subtle`,
   `CRT Classic`, `Composite`), window mode (`Windowed`, `Borderless Fullscreen`),
-  and frame pacing (`VSync`, `Uncapped`).
+  window scale (`1x–8x` when windowed), and frame pacing (`VSync`, `Uncapped`).
 - **Audio:** Master, FM, PSG, BGM, and SFX volume percentages (`0–100%`), mute,
   mono fold-down, and audio source priority (`Mod Then Chip` or `Chip Only`).
 - **Gameplay:** Hold-to-Turbo or **Always Turbo** (`2x–4x` step rate) and
   Battle RNG (`Retail Feel`, `Fair`, `Seeded`).
-- **Controls:** Interactive key and controller button/axis rebinding plus
-  controller glyph prompts (`Auto`, `Keyboard`, `Xbox`, `PlayStation`,
-  `Nintendo`).
+- **Controls:** Interactive key and controller button/axis rebinding, analog
+  stick deadzone (`5–60%`), and controller glyph prompts (`Auto`, `Keyboard`,
+  `Xbox`, `PlayStation`, `Nintendo`).
 
 ## Mods
 

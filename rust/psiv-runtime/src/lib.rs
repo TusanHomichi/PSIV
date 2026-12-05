@@ -377,7 +377,13 @@ pub(crate) fn select_battle_rolls<'a>(
 
 impl Runtime {
     /// Selects the battle RNG mode (`RetailFeel`, `Fair`, or `Seeded(seed)`).
+    ///
+    /// Re-applying the already-active mode and seed is a no-op so unrelated live
+    /// settings updates do not rewind an in-progress `Seeded` stream.
     pub(crate) fn set_battle_rng(&mut self, mode: BattleRngMode) {
+        if self.battle_rng_mode == mode {
+            return;
+        }
         self.battle_rng_mode = mode;
         if let BattleRngMode::Seeded(seed) = mode {
             self.seeded_rng = SeededRng::new(seed);

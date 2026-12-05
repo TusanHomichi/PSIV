@@ -466,8 +466,15 @@ impl Session {
         self.title_autostart = on;
     }
 
+    /// The active battle PRNG strategy (`RetailFeel`, `Fair`, or `Seeded(seed)`).
+    #[must_use]
+    pub fn battle_rng_mode(&self) -> psiv_core::BattleRngMode {
+        self.battle_rng_mode
+    }
+
     /// Selects the battle RNG mode (`RetailFeel`, `Fair`, or `Seeded(seed)`),
     /// applying it immediately and preserving it across front-door rebuilds.
+    /// Re-applying the already-active mode and seed preserves live RNG state.
     pub fn set_battle_rng(&mut self, mode: psiv_core::BattleRngMode) {
         self.battle_rng_mode = mode;
         self.runtime.set_battle_rng(mode);

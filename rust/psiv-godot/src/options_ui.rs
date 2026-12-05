@@ -28,6 +28,7 @@ use crate::viewport;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct DirtyFlags {
     pub(crate) window: bool,
+    pub(crate) window_size: bool,
     pub(crate) any: bool,
 }
 
@@ -133,7 +134,12 @@ impl OptionsOverlay {
             | RowEffect::InputChanged => {
                 self.dirty.any = true;
             }
-            RowEffect::WindowOrVsyncChanged => {
+            RowEffect::WindowLayoutChanged => {
+                self.dirty.any = true;
+                self.dirty.window = true;
+                self.dirty.window_size = true;
+            }
+            RowEffect::VsyncChanged => {
                 self.dirty.any = true;
                 self.dirty.window = true;
             }
@@ -463,11 +469,11 @@ impl Field {
         }
     }
 
-    pub(crate) fn apply_live_settings(&mut self, window_changed: bool) {
+    pub(crate) fn apply_live_settings(&mut self, window_changed: bool, window_size_changed: bool) {
         let neutral = self.settings_store.is_verification_neutral();
         let settings = self.settings_store.settings().clone();
         if window_changed && !neutral {
-            viewport::apply_window_and_vsync(&settings.graphics);
+            viewport::apply_window_and_vsync(&settings.graphics, window_size_changed);
         }
         self.sync_viewport();
         if let Some(pp) = self.post_process.as_mut() {
@@ -477,7 +483,9 @@ impl Field {
             audio.apply_settings(&settings.audio);
         }
         let rng = self.core_battle_rng();
-        if let Some(session) = self.session.as_mut() {
+        if let Some(session) = self.session.as_mut()
+            && session.battle_rng_mode() != rng
+        {
             session.set_battle_rng(rng);
         }
         sync_input_map(&settings.input, neutral);
@@ -513,7 +521,7 @@ impl Field {
             if let Err(err) = self.settings_store.save() {
                 godot_warn!("settings save failed: {err}");
             }
-            self.apply_live_settings(flags.window);
+            self.apply_live_settings(flags.window, flags.window_size);
         }
 
         self.options_ui
