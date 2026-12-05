@@ -13,8 +13,8 @@
 //!   written or mutated.
 
 use super::{
-    DiscoveredMod, MOD_ASSETS_DIR, MOD_PATCHES_DIR, MOD_SCENES_DIR, ModError, ModManifest,
-    collect_relative_files, map_art, normalize_rel,
+    DiscoveredMod, MOD_ASSETS_DIR, MOD_MANIFEST_FILE, MOD_PATCHES_DIR, MOD_SCENES_DIR, ModError,
+    ModManifest, collect_relative_files, map_art, normalize_rel,
     patch::{self, AddedRecordOwners, TouchedRecords},
     tables::MAPS_JSON,
     validate_mod_dependencies,
@@ -352,6 +352,7 @@ impl PackOverlay {
         };
         self.validate_cross_pack_refs(&game_data, battle_files.as_ref())
             .map_err(|error| self.attribute_data_error_with_maps(&error, Some(&game_data)))?;
+        self.validate_entry_overrides(&game_data)?;
         let command_ui_art = if self.is_file(crate::battle::COMMAND_UI_ART_PATH) {
             Some(
                 crate::battle::CommandUiArt::load_overlay(self)
@@ -486,6 +487,47 @@ impl PackOverlay {
                     format!(
                         "npc index {} references dialogue_id {} in tree {}, which has {count} entries",
                         npc.index, npc.dialogue_id, record.dialogue_tree
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_entry_overrides(&self, game_data: &GameData) -> Result<(), ModError> {
+        for m in &self.active {
+            let Some(map_id) = m.entry_map else {
+                continue;
+            };
+            if game_data.map(MapId(map_id)).is_none() {
+                return Err(ModError::new(
+                    &m.id,
+                    MOD_MANIFEST_FILE,
+                    format!("entry_map 0x{map_id:04X} does not exist in pack"),
+                ));
+            }
+            let spawn_idx = m.entry_spawn.unwrap_or(0);
+            let incoming_warps = game_data
+                .maps()
+                .flat_map(|(_, r)| r.warps.iter())
+                .filter(|w| w.target.id == MapId(map_id))
+                .count();
+            if incoming_warps == 0 {
+                if spawn_idx > 0 {
+                    return Err(ModError::new(
+                        &m.id,
+                        MOD_MANIFEST_FILE,
+                        format!(
+                            "entry_spawn {spawn_idx} is out of range for entry_map 0x{map_id:04X} (no incoming warps; omit entry_spawn or use 0)"
+                        ),
+                    ));
+                }
+            } else if usize::from(spawn_idx) >= incoming_warps {
+                return Err(ModError::new(
+                    &m.id,
+                    MOD_MANIFEST_FILE,
+                    format!(
+                        "entry_spawn {spawn_idx} is out of range for entry_map 0x{map_id:04X} (pack has {incoming_warps} incoming warp(s), valid indices 0..{incoming_warps})"
                     ),
                 ));
             }

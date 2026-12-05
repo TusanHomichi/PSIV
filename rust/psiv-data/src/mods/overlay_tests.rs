@@ -779,7 +779,7 @@ fn overlay_loads_mod_scenes_dependencies_entry_override_and_priority_assets() {
     man_a.order = 10;
     man_a.replaces_base = true;
     man_a.entry_map = Some(0x010);
-    man_a.entry_spawn = Some(2);
+    man_a.entry_spawn = Some(0);
     init_mod_dir(&mod_a, &man_a).unwrap();
     write_file(
         &mod_a,
@@ -816,7 +816,7 @@ fn overlay_loads_mod_scenes_dependencies_entry_override_and_priority_assets() {
     let discovered = discover_enabled_mods_with_settings(&mods_dir, &good_settings).unwrap();
     let overlay = PackOverlay::load(&base, &discovered).unwrap();
     assert!(overlay.has_total_conversion());
-    assert_eq!(overlay.entry_override(), Some((0x010, 2)));
+    assert_eq!(overlay.entry_override(), Some((0x010, 0)));
     assert_eq!(
         overlay.mod_scenes().get(&0x0042).map(|p| p.name.as_str()),
         Some("Intro B")
@@ -869,4 +869,44 @@ fn explicit_mod_list_overlay_validates_dependencies() {
     // Properly ordered explicit list loads cleanly.
     let overlay = PackOverlay::load(&base, &[mod_a, mod_b]).expect("ordered deps must load");
     assert_eq!(overlay.active_mods().len(), 2);
+}
+
+#[test]
+fn entry_override_rejects_missing_map_and_out_of_range_spawn() {
+    let scratch = scratch_dir("overlay-entry-override");
+    let base = scratch.join("base");
+    write_synthetic_pack(&base);
+
+    let bad_map_dir = scratch.join("mods/bad-map");
+    let mut bad_map_manifest = ModManifest::new("bad-map", "Bad Map", "1.0.0");
+    bad_map_manifest.entry_map = Some(0x9999);
+    init_mod_dir(&bad_map_dir, &bad_map_manifest).unwrap();
+    let bad_map = load_mod(&bad_map_dir).unwrap();
+    let err = PackOverlay::load(&base, &[bad_map])
+        .expect_err("entry_map absent from merged pack must fail");
+    assert_eq!(err.mod_id, "bad-map");
+    assert_eq!(err.file, MOD_MANIFEST_FILE);
+    assert!(err.detail.contains("0x9999"), "{err}");
+    assert!(err.detail.contains("does not exist"), "{err}");
+
+    let bad_spawn_dir = scratch.join("mods/bad-spawn");
+    let mut bad_spawn_manifest = ModManifest::new("bad-spawn", "Bad Spawn", "1.0.0");
+    bad_spawn_manifest.entry_map = Some(0x010);
+    bad_spawn_manifest.entry_spawn = Some(2);
+    init_mod_dir(&bad_spawn_dir, &bad_spawn_manifest).unwrap();
+    let bad_spawn = load_mod(&bad_spawn_dir).unwrap();
+    let err =
+        PackOverlay::load(&base, &[bad_spawn]).expect_err("out-of-range entry_spawn must fail");
+    assert_eq!(err.mod_id, "bad-spawn");
+    assert_eq!(err.file, MOD_MANIFEST_FILE);
+    assert!(err.detail.contains("out of range"), "{err}");
+
+    let ok_dir = scratch.join("mods/ok-entry");
+    let mut ok_manifest = ModManifest::new("ok-entry", "OK Entry", "1.0.0");
+    ok_manifest.entry_map = Some(0x010);
+    ok_manifest.entry_spawn = Some(0);
+    init_mod_dir(&ok_dir, &ok_manifest).unwrap();
+    let ok_mod = load_mod(&ok_dir).unwrap();
+    let overlay = PackOverlay::load(&base, &[ok_mod]).expect("valid entry override loads");
+    assert_eq!(overlay.entry_override(), Some((0x010, 0)));
 }

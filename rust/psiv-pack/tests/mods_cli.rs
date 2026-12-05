@@ -848,3 +848,47 @@ fn mod_check_compiles_scenes_and_validates_dependencies_against_sandbox_pack() {
     assert_eq!(code, Some(0), "{stderr}");
     assert!(stdout.contains("2 mod(s)"), "{stdout}");
 }
+
+#[test]
+fn mod_check_rejects_invalid_entry_override_against_sandbox_pack() {
+    let sandbox_pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs/sandbox");
+    let scratch = psiv_testkit::scratch_dir("pack-mod-check-entry");
+
+    let bad_map = scratch.join("bad-map");
+    let mut bad_map_manifest = psiv_data::mods::ModManifest::new("bad-map", "Bad Map", "1.0.0");
+    bad_map_manifest.entry_map = Some(0x9999);
+    psiv_data::mods::init_mod_dir(&bad_map, &bad_map_manifest).unwrap();
+    let (code, _, stderr) = run_mod(&[
+        std::ffi::OsStr::new("check"),
+        sandbox_pack.as_os_str(),
+        bad_map.as_os_str(),
+    ]);
+    assert_eq!(code, Some(2), "{stderr}");
+    assert!(stderr.contains("entry_map 0x9999"), "{stderr}");
+
+    let bad_spawn = scratch.join("bad-spawn");
+    let mut bad_spawn_manifest =
+        psiv_data::mods::ModManifest::new("bad-spawn", "Bad Spawn", "1.0.0");
+    bad_spawn_manifest.entry_map = Some(0x010);
+    bad_spawn_manifest.entry_spawn = Some(5);
+    psiv_data::mods::init_mod_dir(&bad_spawn, &bad_spawn_manifest).unwrap();
+    let (code, _, stderr) = run_mod(&[
+        std::ffi::OsStr::new("check"),
+        sandbox_pack.as_os_str(),
+        bad_spawn.as_os_str(),
+    ]);
+    assert_eq!(code, Some(2), "{stderr}");
+    assert!(stderr.contains("out of range"), "{stderr}");
+
+    let ok_entry = scratch.join("ok-entry");
+    let mut ok_manifest = psiv_data::mods::ModManifest::new("ok-entry", "OK Entry", "1.0.0");
+    ok_manifest.entry_map = Some(0x010);
+    ok_manifest.entry_spawn = Some(0);
+    psiv_data::mods::init_mod_dir(&ok_entry, &ok_manifest).unwrap();
+    let (code, _, stderr) = run_mod(&[
+        std::ffi::OsStr::new("check"),
+        sandbox_pack.as_os_str(),
+        ok_entry.as_os_str(),
+    ]);
+    assert_eq!(code, Some(0), "{stderr}");
+}
