@@ -17,7 +17,7 @@
 //! own state (clone tick 480) is pinned here so a phase-length change cannot
 //! pass unnoticed.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use psiv_core::battle::status;
 use psiv_core::{CharId, Flag, GameState, RetailLocation, RetailSave};
@@ -50,12 +50,9 @@ fn pack() -> &'static Path {
 }
 
 /// A run directory this test owns. Every save goes here — never the checkout's
-/// `saves/` — and the test removes it again.
-fn run_dir(name: &str) -> PathBuf {
-    let directory = std::env::temp_dir().join(format!("psiv-title-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&directory);
-    std::fs::create_dir_all(&directory).expect("the run directory is ours");
-    directory
+/// `saves/` — and its guard removes it again.
+fn run_dir(name: &str) -> psiv_testkit::TempDir {
+    psiv_testkit::scratch_dir(&format!("title-{name}"))
 }
 
 /// The retail initializer's state, the one START builds: the new-game flag
@@ -249,7 +246,6 @@ fn power_on_reaches_the_title_and_start_opens_the_opening() {
         "the opening's first line has text: {:?}",
         dialogue.lines
     );
-    std::fs::remove_dir_all(&directory).expect("the run directory is ours");
 }
 
 /// CONTINUE, from a slot a camp SAVE wrote in the same test, restores the same
@@ -346,7 +342,6 @@ fn continue_loads_the_slot_a_camp_save_wrote() {
     );
     assert_eq!(resumed.runtime().game().money(), 1234);
     assert!(resumed.runtime().game().is_set(Flag::event(0x0C)));
-    std::fs::remove_dir_all(&directory).expect("the run directory is ours");
 }
 
 /// ERASE DATA zeroes the picked slot's payload, drops its row from the title
@@ -400,7 +395,6 @@ fn erase_data_clears_the_picked_slot() {
         continue_slot(&directory, 1).is_ok(),
         "the other slot is untouched"
     );
-    std::fs::remove_dir_all(&directory).expect("the run directory is ours");
 }
 
 /// Negative control: CONTINUE on an empty row is refused with no state change
@@ -444,7 +438,6 @@ fn continue_on_an_empty_slot_is_refused_with_no_state_change() {
         before,
         "no state change"
     );
-    std::fs::remove_dir_all(&directory).expect("the run directory is ours");
 }
 
 /// Negative control: ERASE DATA on an empty row opens no confirmation and
@@ -482,7 +475,6 @@ fn erase_data_on_an_empty_slot_is_refused_with_no_state_change() {
         [true, false, false],
         "the populated row is still there"
     );
-    std::fs::remove_dir_all(&directory).expect("the run directory is ours");
 }
 
 /// The field-status fixture's defeat: the perished notice, the fourteen fade
@@ -576,7 +568,6 @@ fn a_defeat_reaches_game_over_and_returns_to_the_title() {
     let view = session.title().expect("the title is back over the defeat");
     assert_eq!(view.phase, TitlePhase::Sega, "a fresh front door");
     assert_eq!(view.slots, [false; 3], "the defeat wrote no save");
-    std::fs::remove_dir_all(&directory).expect("the run directory is ours");
 }
 
 #[test]
@@ -645,6 +636,4 @@ fn cleared_save_unlocks_title_sound_test_and_plays_repeat_override() {
     let exit = title_tick(&mut session, Pad::new(Button::Start));
     assert_eq!(exit.view.unwrap().phase, TitlePhase::Menu);
     assert_eq!(exit.sound_request, Some(0xFB));
-
-    std::fs::remove_dir_all(&directory).expect("the run directory is ours");
 }

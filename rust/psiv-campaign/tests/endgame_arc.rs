@@ -335,13 +335,15 @@ fn a_scene_before_the_load_does_not_count() {
     );
 }
 
-/// Writes a save of `session` as `<dir>/slot_1.sram`.
-fn write_save(session: &Session, name: &str) -> PathBuf {
-    let dir = common::scratch(name);
-    session
+/// Writes a save of `session` as `<dir>/slot_1.sram`: the directory's guard
+/// and the save's path.
+fn write_save(session: &Session, name: &str) -> (psiv_testkit::TempDir, PathBuf) {
+    let dir = psiv_testkit::scratch_dir(name);
+    let save = session
         .runtime()
         .save_slot(&dir, 1)
-        .expect("the slot writes")
+        .expect("the slot writes");
+    (dir, save)
 }
 
 /// `plan --from-save` plans from the save's position with the save's flags:
@@ -354,7 +356,7 @@ fn plan_from_save_reads_the_saves_position_and_flags() {
     let Some(session) = party_at(BELOW_GUMBIOUS, &[DARK_FORCE_2]) else {
         return;
     };
-    let save = write_save(&session, "endgame-from-save");
+    let (_saves, save) = write_save(&session, "endgame-from-save");
     let out = bin()
         .arg("plan")
         .arg("--from-save")

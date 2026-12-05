@@ -26,3 +26,6 @@ serde.workspace = true
 psiv-pack = { path = "../psiv-pack" }
 serde_json.workspace = true
 sha2 = "0.11"
+
+[dev-dependencies]
+psiv-testkit = { path = "../psiv-testkit" }

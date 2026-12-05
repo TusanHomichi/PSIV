@@ -10,23 +10,10 @@ use super::*;
 use crate::battle::EnemiesFile;
 use crate::dialogue::TreeFile;
 use crate::{BattleFiles, GameData};
+use psiv_testkit::scratch_dir;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-static NEXT_GUIDE_ID: AtomicUsize = AtomicUsize::new(1);
-
-fn guide_temp_dir(label: &str) -> PathBuf {
-    let n = NEXT_GUIDE_ID.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!(
-        "psiv-modding-guide-{label}-{}-{n}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 fn modding_md_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/MODDING.md")
@@ -432,7 +419,7 @@ fn modding_guide_examples_parse_and_validate_against_schema() {
         return;
     };
 
-    let scratch = guide_temp_dir("real-pack");
+    let scratch = scratch_dir("real-pack");
     let mod_dir = scratch.join("mods/guide-mod");
     fs::create_dir_all(mod_dir.join("patches/battle")).unwrap();
     fs::create_dir_all(mod_dir.join("patches/dialogue")).unwrap();
@@ -545,6 +532,4 @@ fn modding_guide_examples_parse_and_validate_against_schema() {
     assert_eq!(err.file, "battle/enemies.json");
     assert!(err.detail.contains(&bad_hp.to_string()), "{err}");
     assert!(err.detail.contains("u16"), "{err}");
-
-    let _ = fs::remove_dir_all(&scratch);
 }

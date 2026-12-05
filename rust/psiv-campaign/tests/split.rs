@@ -4,15 +4,11 @@
 
 mod common;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use psiv_campaign::tape::{Tape, TapeStart, fnv1a64};
 
 use common::{MAIN_ROUTE, bin, pack};
-
-fn scratch(name: &str) -> PathBuf {
-    common::scratch_dir(PathBuf::from("split").join(name))
-}
 
 fn split(tape: &Path, report: &Path, out: &Path) -> std::process::Output {
     bin()
@@ -29,7 +25,7 @@ fn a_completed_report_names_its_chapters_and_the_tape_cuts_back() {
     if pack().is_none() {
         return;
     }
-    let dir = scratch("two-chapters");
+    let dir = psiv_testkit::scratch_dir("split-two-chapters");
     let saves = dir.join("saves");
     let (tape_path, report_path) = (dir.join("run.tape"), dir.join("report.json"));
     let run = bin()
@@ -107,7 +103,7 @@ fn a_completed_report_names_its_chapters_and_the_tape_cuts_back() {
 
 #[test]
 fn a_split_refuses_a_halted_report_a_foreign_tape_and_missing_arguments() {
-    let dir = scratch("refusals");
+    let dir = psiv_testkit::scratch_dir("split-refusals");
     let tape = Tape {
         start: TapeStart::NewGame,
         pads: vec![0; 10],

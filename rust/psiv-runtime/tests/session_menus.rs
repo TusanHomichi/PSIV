@@ -416,8 +416,7 @@ fn the_camp_menu_saves_through_the_session_store() {
         eprintln!("runtime pack not present; skipping");
         return;
     }
-    let directory = std::env::temp_dir().join(format!("psiv-camp-save-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&directory);
+    let directory = psiv_testkit::scratch_dir("camp-save");
     let mut player = Player::new(FIELD, &camp_game());
     player.press(Button::Camp);
     player.down_to(|s| s.camp_view().unwrap().root_selection, 4); // STATE
@@ -456,7 +455,6 @@ fn the_camp_menu_saves_through_the_session_store() {
         player.runtime().game().snapshot(),
         "camp SAVE wrote the live state"
     );
-    std::fs::remove_dir_all(&directory).expect("the run directory is ours");
     player.tick(Pad::NEUTRAL);
     player.press(Button::Speak);
     assert_eq!(camp_page(&player), CampPage::State);

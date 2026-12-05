@@ -230,14 +230,14 @@ mod tests {
     /// Ported from [retired test_travel](https://github.com/TusanHomichi/PSIV/blob/902868b517fd6b8eb0aee15b5dd500623cc7954c/tests/test_travel.py) (#216): what the retail tables hold.
     #[test]
     fn retail_destinations_entries_and_messages() {
-        use crate::test_support::{retail_rom, scratch, text_pin};
+        use crate::test_support::{retail_rom, text_pin};
+        use psiv_testkit::scratch_dir;
         let Some(rom) = retail_rom("travel retail test") else {
             return;
         };
-        let root = scratch("travel");
+        let root = scratch_dir("travel");
         build(&rom, &root).unwrap();
         let file = std::fs::read_to_string(root.join("travel.json")).unwrap();
-        std::fs::remove_dir_all(&root).unwrap();
         let travel: serde_json::Value = serde_json::from_str(&file).unwrap();
         let (towns, dungeons, entries) = (
             travel["towns"].as_array().unwrap(),

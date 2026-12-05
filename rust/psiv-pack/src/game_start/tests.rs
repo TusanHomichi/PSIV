@@ -93,10 +93,9 @@ fn retail_headline_is_where_a_new_game_begins() {
     let Some(rom) = crate::test_support::retail_rom("game start retail test") else {
         return;
     };
-    let root = crate::test_support::scratch("game-start");
+    let root = psiv_testkit::scratch_dir("game-start");
     let part = serde_json::Value::try_from(&build(&rom, &root).unwrap()).unwrap();
     let blob = std::fs::read(root.join(NAME)).unwrap();
-    std::fs::remove_dir_all(&root).unwrap();
     let start = &part["game_start"];
     assert_eq!(start["file"], NAME);
     assert_eq!(

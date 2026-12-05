@@ -335,11 +335,7 @@ fn dezolis_load_and_continue_apply_eclipse_torch_chunk_copy_only_when_flag_9c_is
     );
 
     // Fresh SaveStore CONTINUE round-trip preserves all 11 $9C-gated blits.
-    let dir = std::env::temp_dir().join(format!(
-        "psiv-eclipse-torch-continue-{}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = psiv_testkit::scratch_dir("eclipse-torch-continue");
     set_rt.save_slot(&dir, 0).expect("save slot 0");
     let reloaded = crate::Session::start(data)
         .with_saves(crate::SaveStore::new(&dir))
@@ -355,7 +351,6 @@ fn dezolis_load_and_continue_apply_eclipse_torch_chunk_copy_only_when_flag_9c_is
             .iter()
             .any(|&(cx, cy, _)| (cx, cy) == (93, 6))
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The checks reject a flash that never whitens, one whose restore runs map

@@ -2,7 +2,7 @@
 //! cleanup and the install itself.
 
 use super::*;
-use crate::test_support::scratch;
+use psiv_testkit::scratch_dir;
 
 fn names(dir: &Path) -> Vec<String> {
     let mut found: Vec<String> = std::fs::read_dir(dir)
@@ -69,7 +69,7 @@ fn pid_zero_is_never_alive() {
 
 #[test]
 fn a_failure_before_the_commit_removes_the_finished_version() {
-    let root = scratch("precommit");
+    let root = scratch_dir("precommit");
     let output = root.join("pack");
     install_atomically(&output, |dir| write_marker(dir, "old")).unwrap();
     let before = names(&root);
@@ -88,12 +88,11 @@ fn a_failure_before_the_commit_removes_the_finished_version() {
     );
     let here = dir_id(&root);
     assert!(PENDING.lock().unwrap().iter().all(|key| key.parent != here));
-    std::fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
 fn installs_and_keeps_three_versions() {
-    let root = scratch("install");
+    let root = scratch_dir("install");
     let output = root.join("pack");
     for i in 0..5 {
         install_atomically(&output, |dir| write_marker(dir, &i.to_string())).unwrap();
@@ -108,12 +107,11 @@ fn installs_and_keeps_three_versions() {
     } else {
         assert!(versions(&output).unwrap().is_empty());
     }
-    std::fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
 fn failure_leaves_output_and_no_staging() {
-    let root = scratch("failure");
+    let root = scratch_dir("failure");
     let output = root.join("pack");
     install_atomically(&output, |dir| write_marker(dir, "old")).unwrap();
     let before = names(&root);
@@ -136,13 +134,12 @@ fn failure_leaves_output_and_no_staging() {
     });
     assert!(panicked.is_err());
     assert_eq!(names(&root), before);
-    std::fs::remove_dir_all(&root).unwrap();
 }
 
 #[cfg(unix)]
 #[test]
 fn real_directory_is_exchanged_and_kept() {
-    let root = scratch("exchange");
+    let root = scratch_dir("exchange");
     let output = root.join("pack");
     std::fs::create_dir_all(&output).unwrap();
     std::fs::write(output.join("marker"), "real").unwrap();
@@ -154,12 +151,11 @@ fn real_directory_is_exchanged_and_kept() {
         std::fs::read_to_string(kept[0].join("marker")).unwrap(),
         "real"
     );
-    std::fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
 fn abandoned_entries_of_dead_processes_go() {
-    let root = scratch("abandoned");
+    let root = scratch_dir("abandoned");
     let output = root.join("pack");
     install_atomically(&output, |dir| write_marker(dir, "1")).unwrap();
     // No process has this id: Linux caps pids at 2^22, macOS at 99,999,
@@ -185,12 +181,11 @@ fn abandoned_entries_of_dead_processes_go() {
     // The real directory under a link name became a version, not deleted.
     let expected = if LINKS { 2 } else { 1 };
     assert_eq!(versions(&output).unwrap().len(), expected);
-    std::fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
 fn prune_spares_a_live_process_pending_version() {
-    let root = scratch("prune");
+    let root = scratch_dir("prune");
     let output = root.join("pack");
     // pid 1 is alive on every unix; on Windows the System process is 4.
     let live = if cfg!(windows) { 4 } else { 1 };
@@ -202,7 +197,6 @@ fn prune_spares_a_live_process_pending_version() {
         root.join(format!(".pack.v20000101T000000000000Z-{live}"))
             .exists()
     );
-    std::fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
@@ -210,7 +204,7 @@ fn prune_rereads_the_current_version_after_a_build_ends() {
     // Another build made an old version, paused, then installed it and
     // exited while this prune ran: pruning must not delete what
     // `output` names by then.
-    let root = scratch("race");
+    let root = scratch_dir("race");
     let output = root.join("pack");
     let other = 4_194_305u32;
     for _ in 0..KEEP_VERSIONS {
@@ -236,7 +230,6 @@ fn prune_rereads_the_current_version_after_a_build_ends() {
             std::fs::canonicalize(&late).unwrap()
         );
     }
-    std::fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
@@ -244,7 +237,7 @@ fn prune_spares_a_version_pending_in_this_process() {
     // One install paused between its version and its commit while
     // others in this process installed and pruned: its version must
     // survive, and it installs it (#225 review).
-    let root = scratch("pending");
+    let root = scratch_dir("pending");
     let output = root.join("pack");
     let installed = install_with(
         &output,
@@ -269,7 +262,6 @@ fn prune_spares_a_version_pending_in_this_process() {
     assert_eq!(versions(&output).unwrap().len(), expected);
     let here = dir_id(&root);
     assert!(PENDING.lock().unwrap().iter().all(|key| key.parent != here));
-    std::fs::remove_dir_all(&root).unwrap();
 }
 
 /// One install paused under `spelling` while others used `output`.
@@ -297,23 +289,22 @@ fn paused_under(root: &Path, output: &Path, spelling: &Path) {
 fn a_pending_version_is_protected_under_any_spelling() {
     // #225 review: the registry matched spellings, so `sub/../pack`
     // paused beside `pack` lost its version.
-    let root = scratch("spelling");
+    let root = scratch_dir("spelling");
     let output = root.join("pack");
     std::fs::create_dir_all(root.join("sub")).unwrap();
     paused_under(&root, &output, &root.join("sub").join("..").join("pack"));
     #[cfg(unix)]
     {
-        let alias = scratch("spelling-alias");
+        let links = scratch_dir("spelling-alias");
+        let alias = links.join("alias");
         std::os::unix::fs::symlink(&root, &alias).unwrap();
         paused_under(&root, &output, &alias.join("pack"));
-        std::fs::remove_file(&alias).unwrap();
     }
-    std::fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
 fn spellings_of_one_directory_share_a_key() {
-    let root = scratch("key");
+    let root = scratch_dir("key");
     std::fs::create_dir_all(root.join("sub")).unwrap();
     let plain = pending_key(&root.join(".pack.v1"));
     assert_eq!(
@@ -322,13 +313,12 @@ fn spellings_of_one_directory_share_a_key() {
     );
     assert_ne!(pending_key(&root.join("sub").join(".pack.v1")), plain);
     assert_ne!(pending_key(&root.join(".pack.v2")), plain);
-    std::fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
 fn prune_removes_this_process_version_once_not_pending() {
     // Negative control: the same version, not registered, is pruned.
-    let root = scratch("unpending");
+    let root = scratch_dir("unpending");
     let output = root.join("pack");
     for i in 0..KEEP_VERSIONS {
         install_atomically(&output, |dir| write_marker(dir, &i.to_string())).unwrap();
@@ -344,7 +334,6 @@ fn prune_removes_this_process_version_once_not_pending() {
     drop(held);
     prune_with(&output, 0, |_| false).unwrap();
     assert!(!own.exists(), "a finished version of this process survived");
-    std::fs::remove_dir_all(&root).unwrap();
 }
 
 #[cfg(unix)]
@@ -353,7 +342,7 @@ fn replacing_a_directory_warns_when_the_old_one_stays() {
     // The directory install (Windows) commits at its second rename; an
     // old directory it cannot remove after that is a warning.
     use std::os::unix::fs::PermissionsExt as _;
-    let root = scratch("replace");
+    let root = scratch_dir("replace");
     let output = root.join("pack");
     std::fs::create_dir_all(output.join("locked")).unwrap();
     std::fs::write(output.join("locked").join("f"), "").unwrap();
@@ -379,14 +368,13 @@ fn replacing_a_directory_warns_when_the_old_one_stays() {
         std::fs::set_permissions(old.join("locked"), std::fs::Permissions::from_mode(0o755))
             .unwrap();
     } // else privileged: nothing to warn about
-    std::fs::remove_dir_all(&root).unwrap();
 }
 
 #[cfg(unix)]
 #[test]
 fn cleanup_after_the_commit_point_warns() {
     use std::os::unix::fs::PermissionsExt as _;
-    let root = scratch("commit");
+    let root = scratch_dir("commit");
     let output = root.join("pack");
     install_atomically(&output, |dir| write_marker(dir, "1")).unwrap();
     // An old version the pruner cannot empty: a read-only directory
@@ -423,13 +411,11 @@ fn cleanup_after_the_commit_point_warns() {
         assert!(warned.is_empty(), "{warned:?}");
     }
     let _ = std::fs::set_permissions(dead.join("locked"), std::fs::Permissions::from_mode(0o755));
-    std::fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
 fn a_file_at_output_is_refused() {
-    let root = scratch("file");
-    std::fs::create_dir_all(&root).unwrap();
+    let root = scratch_dir("file");
     let output = root.join("pack");
     std::fs::write(&output, "").unwrap();
     let error = install_atomically(&output, |_| Ok(())).unwrap_err();
@@ -438,5 +424,4 @@ fn a_file_at_output_is_refused() {
         "{}",
         error.0
     );
-    std::fs::remove_dir_all(&root).unwrap();
 }

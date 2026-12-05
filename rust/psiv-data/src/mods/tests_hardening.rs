@@ -5,21 +5,8 @@
 
 use super::overlay_tests::write_synthetic_pack;
 use super::*;
+use psiv_testkit::scratch_dir;
 use serde_json::{Value, json};
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
-
-fn scratch(label: &str) -> PathBuf {
-    let n = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!(
-        "psiv-mods-hardening-{label}-{}-{n}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 fn write(root: &Path, rel: &str, bytes: &[u8]) {
     let path = root.join(rel);
@@ -69,7 +56,7 @@ fn an_id_keyed_edit_cannot_rewrite_its_own_key() {
 
 #[test]
 fn mod_assets_cannot_shadow_or_feed_patched_json() {
-    let root = scratch("asset-json");
+    let root = scratch_dir("asset-json");
     let base = root.join("runtime-pack");
     write_synthetic_pack(&base);
 
@@ -137,13 +124,11 @@ fn mod_assets_cannot_shadow_or_feed_patched_json() {
         overlay.replaced_assets(),
         ["extra/notes.json", "maps/010_Piata.png"]
     );
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn map_redirect_staleness_normalizes_both_paths() {
-    let root = scratch("redirect-paths");
+    let root = scratch_dir("redirect-paths");
     let base = root.join("runtime-pack");
     write_synthetic_pack(&base);
 
@@ -172,13 +157,11 @@ fn map_redirect_staleness_normalizes_both_paths() {
     let overlay = PackOverlay::load(&base, &[loaded(&both)]).unwrap();
     assert!(!overlay.map_redirect_is_stale("maps/010_Piata.png", "./maps/010_Piata_indices.png"));
     assert!(!overlay.map_redirect_is_stale("maps//010_Piata.png", "maps\\010_Piata_indices.png"));
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn a_profile_sidecar_from_another_format_version_is_refused() {
-    let dir = scratch("profile-version");
+    let dir = scratch_dir("profile-version");
     let mut profile = ModProfile::from_manifests(&[ModManifest::new("a", "A", "1")]);
     profile.format_version = MOD_PROFILE_FORMAT_VERSION + 1;
     profile.write_to_dir(&dir).unwrap();
@@ -189,7 +172,6 @@ fn a_profile_sidecar_from_another_format_version_is_refused() {
     profile.format_version = MOD_PROFILE_FORMAT_VERSION;
     profile.write_to_dir(&dir).unwrap();
     assert_eq!(ModProfile::read_from_dir(&dir).unwrap(), Some(profile));
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -277,7 +259,7 @@ fn shops_json(item_id: u8) -> Value {
 
 #[test]
 fn a_shop_item_must_name_an_equipment_record() {
-    let root = scratch("shop-items");
+    let root = scratch_dir("shop-items");
     let base = root.join("runtime-pack");
     write_synthetic_pack(&base);
     write(&base, "shops.json", shops_json(125).to_string().as_bytes());
@@ -307,8 +289,6 @@ fn a_shop_item_must_name_an_equipment_record() {
     assert_eq!(err.mod_id, "bad-item");
     assert_eq!(err.file, "shops.json");
     assert!(err.detail.contains("250"), "{err}");
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -373,7 +353,7 @@ fn the_title_palette_cycle_is_a_registered_patchable_table() {
 
 #[test]
 fn diff_refuses_to_export_a_table_the_overlay_would_refuse() {
-    let root = scratch("diff-table");
+    let root = scratch_dir("diff-table");
     let base = root.join("runtime-pack");
     write_synthetic_pack(&base);
     // The edited pack is the base plus new files.
@@ -393,6 +373,4 @@ fn diff_refuses_to_export_a_table_the_overlay_would_refuse() {
     let summary = diff_packs(&base, &edited, &out, &manifest).unwrap();
     assert_eq!(summary.assets, ["extra/notes.json"]);
     PackOverlay::load(&base, &[loaded(&out)]).expect("the exported mod loads");
-
-    let _ = fs::remove_dir_all(&root);
 }

@@ -300,8 +300,7 @@ fn every_rust_source_file_in_the_workspace_is_compiled() {
 /// and the ways that look like a declaration but are not.
 #[test]
 fn an_undeclared_file_is_found_and_every_declaration_form_is_followed() {
-    let root = std::env::temp_dir().join(format!("psiv-source-files-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let root = psiv_testkit::scratch_dir("source-files");
     let files = [
         (
             "src/lib.rs",
@@ -350,7 +349,6 @@ fn an_undeclared_file_is_found_and_every_declaration_form_is_followed() {
             parts.join("/")
         })
         .collect();
-    std::fs::remove_dir_all(&root).unwrap();
     assert_eq!(
         found,
         [

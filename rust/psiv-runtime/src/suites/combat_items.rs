@@ -169,7 +169,7 @@ fn healing_cure_and_damage_items_persist_through_victory_and_continue() {
         0
     );
     let snapshot = runtime.game().snapshot();
-    let directory = std::env::temp_dir().join(format!("psiv-item-save-{}", std::process::id()));
+    let directory = psiv_testkit::scratch_dir("item-save");
     runtime.save_slot(&directory, 0).unwrap();
     let mut loaded = Runtime::load_slot(
         GameData::load(pack).unwrap(),
@@ -180,5 +180,4 @@ fn healing_cure_and_damage_items_persist_through_victory_and_continue() {
     .unwrap();
     loaded.enable_battles(&files).unwrap();
     assert_eq!(loaded.game().snapshot(), snapshot);
-    std::fs::remove_dir_all(directory).unwrap();
 }

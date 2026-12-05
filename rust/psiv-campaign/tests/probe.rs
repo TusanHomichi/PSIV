@@ -14,10 +14,6 @@ use psiv_campaign::runner::{RunConfig, run};
 
 use common::{MAIN_ROUTE, pack, pack_dir};
 
-fn scratch(name: &str) -> PathBuf {
-    common::scratch(PathBuf::from("probe").join(name))
-}
-
 /// Two trials of the Holt chapter from the academy save: both complete, the
 /// second after its lead, and the two play different frames because the seed
 /// word the lead stirred is another stream.
@@ -27,13 +23,14 @@ fn two_trials_from_one_save_play_different_streams_through_the_route_loop() {
         return;
     }
     let route = Route::parse(&std::fs::read_to_string(MAIN_ROUTE).unwrap()).unwrap();
-    let academy_dir = scratch("academy");
+    let academy_dir = psiv_testkit::scratch_dir("probe-academy");
+    let holt_dir = psiv_testkit::scratch_dir("probe-holt");
     let academy = run(&RunConfig {
         route: route.clone(),
         pack: pack_dir(),
         from_chapter: None,
         until_chapter: Some("academy".to_owned()),
-        save_dir: academy_dir,
+        save_dir: academy_dir.to_path_buf(),
         verbose: false,
     })
     .expect("the academy chapter sets up");
@@ -45,7 +42,7 @@ fn two_trials_from_one_save_play_different_streams_through_the_route_loop() {
         save: academy.chapters[0].save.clone(),
         trials: 2,
         spacing: 600,
-        work_dir: scratch("holt"),
+        work_dir: holt_dir.to_path_buf(),
     })
     .expect("the probe sets up");
     assert_eq!(result.trials.len(), 2);
@@ -67,6 +64,7 @@ fn two_trials_from_one_save_play_different_streams_through_the_route_loop() {
 #[test]
 fn a_missing_chapter_or_save_is_a_setup_error() {
     let route = Route::parse(&std::fs::read_to_string(MAIN_ROUTE).unwrap()).unwrap();
+    let work_dir = psiv_testkit::scratch_dir("probe-setup");
     let config = |chapter: &str, save: &str| ProbeConfig {
         route: route.clone(),
         pack: pack_dir(),
@@ -74,7 +72,7 @@ fn a_missing_chapter_or_save_is_a_setup_error() {
         save: PathBuf::from(save),
         trials: 1,
         spacing: 0,
-        work_dir: scratch("setup"),
+        work_dir: work_dir.to_path_buf(),
     };
     assert!(probe(&config("no-such-chapter", "/nonexistent")).is_err());
     assert!(probe(&config("holt", "/nonexistent/slot_1.sram")).is_err());
@@ -86,8 +84,7 @@ fn a_missing_chapter_or_save_is_a_setup_error() {
 #[test]
 fn an_unknown_policy_or_an_overflowing_lead_is_a_setup_error() {
     let route = Route::parse(&std::fs::read_to_string(MAIN_ROUTE).unwrap()).unwrap();
-    let dir = scratch("refused");
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = psiv_testkit::scratch_dir("probe-refused");
     let save = dir.join("slot_1.sram");
     std::fs::write(&save, [0_u8; 16]).unwrap();
     let config = |route: Route, trials: u32, spacing: u64| ProbeConfig {

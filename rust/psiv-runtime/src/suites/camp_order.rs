@@ -59,7 +59,7 @@ fn camp_order_is_atomic_preserves_positions_and_stats_and_survives_save() {
     assert_eq!(rt.game().snapshot(), expected);
     assert_eq!(rt.members(), positions);
     assert!(rt.order_camp_party(&[4, 1, 0, 2]).unwrap().is_empty());
-    let dir = std::env::temp_dir().join(format!("psiv-order-{}", std::process::id()));
+    let dir = psiv_testkit::scratch_dir("order");
     rt.save_slot(&dir, 0).unwrap();
     let mut restored = Runtime::load_slot(data, &dir, 0, StepFrames::default()).unwrap();
     restored.enable_battles(&files).unwrap();
@@ -84,5 +84,4 @@ fn camp_order_is_atomic_preserves_positions_and_stats_and_survives_save() {
     assert_eq!(counts, [103, 76, 51, 26]);
     assert!(restored.order_camp_party(&[1, 0, 2, 4]).is_err());
     assert_eq!(restored.game().snapshot(), expected);
-    std::fs::remove_dir_all(dir).unwrap();
 }

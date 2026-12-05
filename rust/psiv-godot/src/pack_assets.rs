@@ -108,24 +108,10 @@ mod tests {
     use super::*;
     use psiv_data::mods::{ModManifest, discover_mods, init_mod_dir};
     use std::fs;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
-
-    fn temp_dir(label: &str) -> PathBuf {
-        let n = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "psiv-godot-pack-assets-{label}-{}-{n}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
 
     #[test]
     fn pack_assets_resolves_base_and_rejects_traversal() {
-        let scratch = temp_dir("base");
+        let scratch = psiv_testkit::scratch_dir("godot-pack-assets-base");
         let base = scratch.join("runtime-pack");
         fs::create_dir_all(base.join("maps")).unwrap();
         fs::write(base.join("maps/test.png"), b"base-png").unwrap();
@@ -139,13 +125,11 @@ mod tests {
         let parent_escape = ["..", "outside.png"].join("/");
         assert_eq!(assets.resolve_path(&parent_escape), None);
         assert!(assets.read_bytes(&parent_escape).is_err());
-
-        let _ = fs::remove_dir_all(&scratch);
     }
 
     #[test]
     fn pack_assets_layers_mods_without_staging_dir() {
-        let scratch = temp_dir("layered");
+        let scratch = psiv_testkit::scratch_dir("godot-pack-assets-layered");
         let base = scratch.join("runtime-pack");
         let mods_dir = scratch.join("mods");
         fs::create_dir_all(base.join("maps")).unwrap();
@@ -173,7 +157,7 @@ mod tests {
         // Verify install::apply_active_mods does not create `_active_pack` even
         // when validation fails on a synthetic minimal pack without full tables.
         let install = crate::install::Install::Checkout {
-            root: scratch.clone(),
+            root: scratch.to_path_buf(),
         };
         let err = crate::install::apply_active_mods(&install, &base);
         assert!(
@@ -184,7 +168,5 @@ mod tests {
             !mods_dir.join("_active_pack").exists(),
             "mods/_active_pack must never be created"
         );
-
-        let _ = fs::remove_dir_all(&scratch);
     }
 }

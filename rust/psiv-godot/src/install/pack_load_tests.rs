@@ -1,23 +1,6 @@
 use super::pack_load_problem;
 use psiv_data::{DataError, GameData};
-use std::path::{Path, PathBuf};
-
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new(name: &str) -> Self {
-        let path =
-            std::env::temp_dir().join(format!("psiv-pack-load-{name}-{}", std::process::id()));
-        std::fs::create_dir(&path).expect("fresh scratch directory");
-        Self(path)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.0).expect("cleanup");
-    }
-}
+use std::path::Path;
 
 fn retained_error(pack: &Path) -> DataError {
     let error = GameData::load(pack).expect_err("defective pack");
@@ -29,8 +12,8 @@ fn retained_error(pack: &Path) -> DataError {
 
 #[test]
 fn absent_pack_is_quiet() {
-    let scratch = Scratch::new("absent");
-    let pack = scratch.0.join("runtime-pack");
+    let scratch = psiv_testkit::scratch_dir("pack-load-absent");
+    let pack = scratch.join("runtime-pack");
     let error = GameData::load(&pack).unwrap_err();
     assert!(matches!(&error, DataError::Io { source, .. }
         if source.kind() == std::io::ErrorKind::NotFound));
@@ -39,24 +22,21 @@ fn absent_pack_is_quiet() {
 
 #[test]
 fn existing_pack_without_manifest_reports_the_missing_file() {
-    let scratch = Scratch::new("manifest-missing");
-    let error = retained_error(&scratch.0);
-    assert_eq!(
-        error.path(),
-        Some(scratch.0.join("manifest.json").as_path())
-    );
+    let scratch = psiv_testkit::scratch_dir("pack-load-manifest-missing");
+    let error = retained_error(&scratch);
+    assert_eq!(error.path(), Some(scratch.join("manifest.json").as_path()));
 }
 
 #[test]
 fn malformed_manifest_reports_the_parse_error() {
-    let scratch = Scratch::new("malformed");
-    std::fs::write(scratch.0.join("manifest.json"), "{").unwrap();
-    assert!(matches!(retained_error(&scratch.0), DataError::Json { .. }));
+    let scratch = psiv_testkit::scratch_dir("pack-load-malformed");
+    std::fs::write(scratch.join("manifest.json"), "{").unwrap();
+    assert!(matches!(retained_error(&scratch), DataError::Json { .. }));
 }
 
 #[test]
 fn missing_pack_content_reports_the_missing_file() {
-    let scratch = Scratch::new("content-missing");
+    let scratch = psiv_testkit::scratch_dir("pack-load-content-missing");
     let manifest = serde_json::json!({
         "format_version": psiv_data::PACK_FORMAT_VERSION,
         "rom": {"sha256": "0".repeat(64), "size_bytes": 3145728},
@@ -65,11 +45,11 @@ fn missing_pack_content_reports_the_missing_file() {
         "skipped": [],
         "unpacked_warp_targets": []
     });
-    std::fs::write(scratch.0.join("manifest.json"), manifest.to_string()).unwrap();
-    let error = retained_error(&scratch.0);
+    std::fs::write(scratch.join("manifest.json"), manifest.to_string()).unwrap();
+    let error = retained_error(&scratch);
     assert_eq!(
         error.path(),
-        Some(scratch.0.join("maps/missing.json").as_path())
+        Some(scratch.join("maps/missing.json").as_path())
     );
     assert!(matches!(error, DataError::Io { source, .. }
         if source.kind() == std::io::ErrorKind::NotFound));
@@ -80,8 +60,8 @@ fn missing_pack_content_reports_the_missing_file() {
 fn permission_probe_failure_retains_the_original_error() {
     use std::os::unix::fs::PermissionsExt;
 
-    let scratch = Scratch::new("permission");
-    let parent = scratch.0.join("blocked");
+    let scratch = psiv_testkit::scratch_dir("pack-load-permission");
+    let parent = scratch.join("blocked");
     let pack = parent.join("runtime-pack");
     std::fs::create_dir_all(&pack).unwrap();
     std::fs::write(pack.join("manifest.json"), "{}").unwrap();
@@ -103,8 +83,8 @@ fn permission_probe_failure_retains_the_original_error() {
 #[cfg(unix)]
 #[test]
 fn symlink_loop_probe_failure_retains_the_original_error() {
-    let scratch = Scratch::new("loop");
-    let parent = scratch.0.join("loop");
+    let scratch = psiv_testkit::scratch_dir("pack-load-loop");
+    let parent = scratch.join("loop");
     std::os::unix::fs::symlink("loop", &parent).unwrap();
     let pack = parent.join("runtime-pack");
     let probe = std::fs::symlink_metadata(&pack).unwrap_err();
@@ -116,8 +96,8 @@ fn symlink_loop_probe_failure_retains_the_original_error() {
 #[cfg(unix)]
 #[test]
 fn dangling_pack_link_reports_the_original_error() {
-    let scratch = Scratch::new("dangling");
-    let pack = scratch.0.join("runtime-pack");
+    let scratch = psiv_testkit::scratch_dir("pack-load-dangling");
+    let pack = scratch.join("runtime-pack");
     std::os::unix::fs::symlink("gone", &pack).unwrap();
     retained_error(&pack);
 }

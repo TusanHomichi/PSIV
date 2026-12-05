@@ -385,9 +385,7 @@ mod tests {
 
     #[test]
     fn inspect_save_profile_detects_diffs_and_stays_quiet_when_matching_or_absent() {
-        let dir = std::env::temp_dir().join(format!("psiv-save-profile-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = psiv_testkit::scratch_dir("save-profile");
 
         let alpha = ModManifest::new("alpha", "Alpha", "1.0.0");
         let beta = ModManifest::new("beta", "Beta", "1.0.0");
@@ -437,15 +435,11 @@ mod tests {
         assert!(
             matches!(corrupt, SaveProfileNotice::Unreadable(msg) if msg.contains("invalid JSON"))
         );
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn default_save_path_change_surfaces_prior_profile_mismatch_until_saved() {
-        let root =
-            std::env::temp_dir().join(format!("psiv-save-profile-fallback-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = psiv_testkit::scratch_dir("save-profile-fallback");
         let alpha = ModManifest::new("alpha", "Alpha", "1.0.0");
         let beta = ModManifest::new("beta", "Beta", "1.0.0");
 
@@ -515,7 +509,5 @@ mod tests {
             inspect_save_profile_with_fallback(&reordered_dir, None, &reordered),
             None
         );
-
-        let _ = std::fs::remove_dir_all(&root);
     }
 }

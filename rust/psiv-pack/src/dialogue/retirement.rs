@@ -1,6 +1,7 @@
 //! Dialogue extraction contracts from the Python suite (#557).
 use super::*;
-use crate::test_support::{retail_rom, scratch};
+use crate::test_support::retail_rom;
+use psiv_testkit::scratch_dir;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::OnceLock};
 
@@ -19,7 +20,7 @@ pub(crate) fn emission() -> Option<&'static Emission> {
     EMISSION
         .get_or_init(|| {
             let rom = retail_rom("dialogue extraction")?;
-            let root = scratch("dialogue");
+            let root = scratch_dir("dialogue");
             let fragment =
                 Value::try_from(&build(&rom, &root).unwrap()).unwrap()["dialogue"].clone();
             fn collect(root: &Path, at: &Path, files: &mut BTreeMap<String, Vec<u8>>) {
@@ -41,7 +42,6 @@ pub(crate) fn emission() -> Option<&'static Emission> {
             }
             let mut files = BTreeMap::new();
             collect(&root, &root, &mut files);
-            std::fs::remove_dir_all(root).unwrap();
             Some(Emission {
                 rom,
                 fragment,
@@ -96,7 +96,7 @@ fn emitted_references_versions_signatures_and_rebuild_are_consistent() {
         e.fragment["signatures"],
         Value::try_from(&Json::from(check_signatures(e.rom.bytes()).unwrap())).unwrap()
     );
-    let root = scratch("dialogue-repeat");
+    let root = scratch_dir("dialogue-repeat");
     assert_eq!(
         Value::try_from(&build(&e.rom, &root).unwrap()).unwrap()["dialogue"],
         e.fragment
@@ -104,7 +104,6 @@ fn emitted_references_versions_signatures_and_rebuild_are_consistent() {
     for (path, bytes) in &e.files {
         assert_eq!(&std::fs::read(root.join(path)).unwrap(), bytes);
     }
-    std::fs::remove_dir_all(root).unwrap();
     let mut bad = e.fragment.clone();
     bad["trees"]["path"] = json!("dialogue/missing.json");
     assert!(

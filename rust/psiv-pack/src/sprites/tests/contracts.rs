@@ -185,29 +185,6 @@ fn strip_interleaves_multiple_rows_of_distinct_frames() {
 
 #[test]
 fn emitted_npc_sheet_line_counts_read_typed_palette_without_panicking() {
-    use std::path::PathBuf;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    struct Scratch(PathBuf);
-    impl Scratch {
-        fn new() -> Self {
-            static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
-            let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-            let dir = std::env::temp_dir().join(format!(
-                "psiv-pack-sprite-palette-{}-{id}",
-                std::process::id()
-            ));
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).expect("create scratch dir");
-            Self(dir)
-        }
-    }
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
     let make_sheet = |pixel: u8, palette_line: u8| Sheet {
         frames: vec![Frame {
             pixels: vec![pixel],
@@ -224,7 +201,7 @@ fn emitted_npc_sheet_line_counts_read_typed_palette_without_panicking() {
         mirrors: Default::default(),
     };
 
-    let scratch = Scratch::new();
+    let scratch = psiv_testkit::scratch_dir("pack-sprite-palette");
     let mut registry = crate::sprites::emit::SheetRegistry::default();
     registry
         .register(make_sheet(1, 2), "NpcA", true)
@@ -239,7 +216,7 @@ fn emitted_npc_sheet_line_counts_read_typed_palette_without_panicking() {
         .register(make_sheet(3, 1), "NpcC", false)
         .expect("register NpcC");
 
-    let mut emitted = registry.emit(&scratch.0).expect("emit succeeds");
+    let mut emitted = registry.emit(&scratch).expect("emit succeeds");
     assert_eq!(emitted.len(), 3);
     assert!(emitted[0].id.starts_with("NpcA_"));
     assert!(emitted[1].id.starts_with("NpcB_"));

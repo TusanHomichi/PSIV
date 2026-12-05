@@ -10,14 +10,12 @@ use crate::{GameData, MapId, PACK_FORMAT_VERSION};
 
 /// A throwaway pack directory that deletes itself.
 struct TempPack {
-    dir: std::path::PathBuf,
+    dir: psiv_testkit::TempDir,
 }
 
 impl TempPack {
     fn new(name: &str) -> TempPack {
-        let dir =
-            std::env::temp_dir().join(format!("psiv-data-test-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = psiv_testkit::scratch_dir(&format!("data-test-{name}"));
         std::fs::create_dir_all(dir.join("maps")).expect("create the temp pack directory");
         TempPack { dir }
     }
@@ -146,12 +144,6 @@ fn fusion_frames_out_of_order_or_without_their_pngs_are_refused() {
             ..
         })
     ));
-}
-
-impl Drop for TempPack {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
 }
 
 #[test]

@@ -28,8 +28,7 @@ pub(super) fn emission() -> Option<&'static Emission> {
     EMISSION
         .get_or_init(|| {
             let r = retail()?;
-            let root = crate::test_support::scratch("map-emission");
-            std::fs::create_dir_all(&root).unwrap();
+            let root = psiv_testkit::scratch_dir("map-emission");
             let result = super::pictures::build(&r.rom, &root);
             let fragment = Value::try_from(&result.unwrap()).unwrap();
             let maps: BTreeMap<usize, Value> = array(&fragment["maps"])
@@ -116,7 +115,6 @@ pub(super) fn emission() -> Option<&'static Emission> {
                     (name.to_owned(), std::fs::read(root.join(name)).unwrap())
                 })
                 .collect();
-            std::fs::remove_dir_all(root).unwrap();
             Some(Emission {
                 fragment,
                 maps,

@@ -1,7 +1,6 @@
 //! Runtime-level save/load proof: file I/O plus the loaded-runtime seam.
 
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
 
 use crate::Runtime;
 use psiv_core::battle::{StatPair, StatTriple, Stats};
@@ -53,18 +52,6 @@ pub(crate) fn stats(index: u8) -> Stats {
     }
 }
 
-/// A directory no other call makes: keyed by process and by a per-call counter,
-/// since the tests calling it run on parallel threads and a clock reading can
-/// repeat between two of them. A leftover from an earlier process that had the
-/// same id is removed first.
-fn unique_directory() -> PathBuf {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    let directory = std::env::temp_dir().join(format!("psiv-save-test-{}-{n}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&directory);
-    directory
-}
-
 #[test]
 fn runtime_save_file_round_trips_a_mid_progress_game_state() {
     let Some(data) = load() else { return };
@@ -114,7 +101,7 @@ fn runtime_save_file_round_trips_a_mid_progress_game_state() {
         },
     };
     let expected = GameState::from_snapshot(&save.snapshot);
-    let directory = unique_directory();
+    let directory = psiv_testkit::scratch_dir("save-test");
     let runtime = Runtime::from_save(data.clone(), save, StepFrames::default()).expect("boot save");
     runtime
         .save_slot(&directory, 0)
@@ -141,7 +128,6 @@ fn runtime_save_file_round_trips_a_mid_progress_game_state() {
     assert_eq!(persisted.location.world_index, 2);
     assert_eq!(persisted.location.map_index_2, 0x44);
     assert!(directory.join("slot_1.sram").is_file());
-    std::fs::remove_dir_all(directory).expect("remove only this test's temp directory");
 }
 
 /// The logical byte at `offset` of a slot file's interleaved header or payload.
@@ -164,7 +150,7 @@ fn continue_from_a_cartridge_image_stands_where_the_retail_loader_puts_the_party
             ..RetailLocation::default()
         },
     };
-    let directory = unique_directory();
+    let directory = psiv_testkit::scratch_dir("save-test");
     let runtime = Runtime::from_save(data.clone(), save, StepFrames::default()).expect("boot");
     let standing = runtime.state().cell();
     let native = runtime.slot_bytes(0).expect("encode");
@@ -174,7 +160,6 @@ fn continue_from_a_cartridge_image_stands_where_the_retail_loader_puts_the_party
     for offset in 0x20..0x100 {
         image[1 + offset * 2] = 0;
     }
-    std::fs::create_dir_all(&directory).expect("temp directory");
     std::fs::write(directory.join("slot_1.sram"), &image).expect("write image");
     let continued =
         Runtime::load_slot(data, &directory, 0, StepFrames::default()).expect("continue image");
@@ -201,13 +186,12 @@ fn continue_from_a_cartridge_image_stands_where_the_retail_loader_puts_the_party
         native[0x200..],
         "a native SAVE of the continued image writes the same payload"
     );
-    std::fs::remove_dir_all(directory).expect("remove only this test's temp directory");
 }
 
 #[test]
 fn title_erase_zeros_only_the_selected_payload_and_preserves_other_slots() {
     let Some(data) = load() else { return };
-    let directory = unique_directory();
+    let directory = psiv_testkit::scratch_dir("save-test");
     let save = RetailSave {
         snapshot: GameState::new().snapshot(),
         location: RetailLocation {
@@ -252,5 +236,4 @@ fn title_erase_zeros_only_the_selected_payload_and_preserves_other_slots() {
         RetailSlot::from_bytes(&erased, 1),
         Err(psiv_core::SaveError::ChecksumMismatch { slot: 1, .. })
     ));
-    std::fs::remove_dir_all(directory).expect("remove only this test's temp directory");
 }

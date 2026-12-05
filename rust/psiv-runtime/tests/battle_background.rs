@@ -109,7 +109,7 @@ fn chunk_and_background(runtime: &Runtime) -> (Option<u8>, Option<u8>) {
 fn a_pack_whose_motavia_table_stops_at_the_disassembly_label_is_refused() {
     // No pack needed: the loader is what keeps an older extractor's 42-byte
     // table from drawing background 0 again.
-    let dir = std::env::temp_dir().join(format!("psiv-motavia-table-{}", std::process::id()));
+    let dir = psiv_testkit::scratch_dir("motavia-table");
     std::fs::create_dir_all(dir.join("battle/art")).expect("temporary art directory");
     let write = |count: usize| {
         let json = serde_json::json!({
@@ -142,7 +142,6 @@ fn a_pack_whose_motavia_table_stops_at_the_disassembly_label_is_refused() {
     // Chunk 184 is past the label's 42 and still has its own background.
     assert_eq!(tables.select(None, 0, Some(184), false, false), Some(2));
     assert_eq!(tables.motavia(184), Some(2));
-    std::fs::remove_dir_all(&dir).expect("remove temporary pack");
 }
 
 #[test]

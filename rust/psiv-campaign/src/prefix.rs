@@ -113,11 +113,8 @@ mod tests {
         }
     }
 
-    fn saves(name: &str, chapters: &[(&str, &[u8])]) -> std::path::PathBuf {
-        let dir = std::env::temp_dir()
-            .join(format!("psiv-prefix-{}", std::process::id()))
-            .join(name);
-        let _ = std::fs::remove_dir_all(&dir);
+    fn saves(name: &str, chapters: &[(&str, &[u8])]) -> psiv_testkit::TempDir {
+        let dir = psiv_testkit::scratch_dir(&format!("prefix-{name}"));
         for (at, (id, bytes)) in chapters.iter().enumerate() {
             let chapter = dir.join(format!("{at:02}-{id}"));
             std::fs::create_dir_all(&chapter).unwrap();

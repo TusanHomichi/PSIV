@@ -1,7 +1,8 @@
 //! Decoded pixels, palette and shared-image checks (#560).
 use super::*;
 use crate::decode::nemesis;
-use crate::test_support::{retail_rom, scratch};
+use crate::test_support::retail_rom;
+use psiv_testkit::scratch_dir;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::io::Write;
@@ -45,7 +46,7 @@ fn all_eight_portraits_keep_source_pixels_palette_and_shared_images() {
         return;
     };
     let data = rom.bytes();
-    let root = scratch("shop-portraits");
+    let root = scratch_dir("shop-portraits");
     let records = write(data, &crate::decode::Decodes::new(data), &root).unwrap();
     assert_eq!(records.len(), 8);
     let mut expected_art = BTreeSet::new();
@@ -104,7 +105,6 @@ fn all_eight_portraits_keep_source_pixels_palette_and_shared_images() {
     crate::presentation::build(&rom, &root).unwrap();
     let shared = std::fs::read(root.join("presentation/portraits/shopkeeper_2.png")).unwrap();
     assert_eq!(images[&0x29de1e], png::image_sha256(&shared).unwrap());
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -114,7 +114,8 @@ fn a_changed_portrait_mapping_is_refused() {
     };
     let mut data = rom.bytes().to_vec();
     data[MAPPING + 1] ^= 1;
-    let root = scratch("shop-portrait-bad-map");
+    let scratch = scratch_dir("shop-portrait-bad-map");
+    let root = scratch.join("pack");
     let error = write(&data, &crate::decode::Decodes::new(&data), &root)
         .err()
         .expect("changed mapping accepted");

@@ -26,7 +26,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 const DRIVER: &str = "tools/native/native_temporary_palette.gd";
 /// How long one Godot run may take once it holds its slot.
@@ -120,19 +119,9 @@ renderer/rendering_method=\"gl_compatibility\"\n";
 
 /// One Godot run at a time, whatever the harness's test threads.
 static RUNS: Mutex<()> = Mutex::new(());
-static NEXT_DIR: AtomicUsize = AtomicUsize::new(0);
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-/// A throwaway directory, removed when dropped.
-struct Scratch(PathBuf);
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
 }
 
 struct Run {
@@ -144,7 +133,7 @@ struct Run {
 struct Harness {
     godot: String,
     xvfb: PathBuf,
-    scratch: Scratch,
+    scratch: psiv_testkit::TempDir,
 }
 
 impl Harness {
@@ -179,13 +168,8 @@ impl Harness {
             .map(|dir| dir.join("xvfb-run"))
             .find(|path| path.is_file())
             .ok_or("xvfb-run is not installed")?;
-        let dir = std::env::temp_dir().join(format!(
-            "psiv-temporary-palette-{}-{}",
-            std::process::id(),
-            NEXT_DIR.fetch_add(1, Ordering::Relaxed)
-        ));
-        let scratch = Scratch(dir);
-        let project = scratch.0.join("project");
+        let scratch = psiv_testkit::scratch_dir("temporary-palette");
+        let project = scratch.join("project");
         fs::create_dir_all(&project).map_err(|e| e.to_string())?;
         for (name, text) in [
             ("project.godot", PROJECT),
@@ -203,7 +187,7 @@ impl Harness {
 
     fn run(&self, fault: &str) -> Run {
         let _one = RUNS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let dir = &self.scratch.0;
+        let dir = self.scratch.path();
         let output = dir.join(if fault.is_empty() { "clean" } else { fault });
         fs::create_dir_all(&output).expect("output directory");
         let log_path = dir.join(format!(

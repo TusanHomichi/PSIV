@@ -186,7 +186,7 @@ fn igglanova_replaces_the_killed_neighbor_then_can_be_defeated_and_saved() {
     }
     assert!(!runtime.scene_active());
     let saved = runtime.game().snapshot();
-    let directory = std::env::temp_dir().join(format!("psiv-fission-save-{}", std::process::id()));
+    let directory = psiv_testkit::scratch_dir("fission-save");
     runtime.save_slot(&directory, 0).unwrap();
     let mut continued = Runtime::load_slot(
         GameData::load(pack).unwrap(),
@@ -197,7 +197,6 @@ fn igglanova_replaces_the_killed_neighbor_then_can_be_defeated_and_saved() {
     .unwrap();
     continued.enable_battles(&files).unwrap();
     assert_eq!(continued.game().snapshot(), saved);
-    std::fs::remove_dir_all(directory).unwrap();
 }
 
 /// A durable three-member party at the pack's own stats, for the two

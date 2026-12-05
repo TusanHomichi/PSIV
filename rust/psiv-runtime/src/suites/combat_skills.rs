@@ -174,7 +174,7 @@ fn opening_skills_survive_victory_and_save_continue() {
         assert_eq!(stats.dexterity.battle, stats.dexterity.modified);
     }
     let snapshot = runtime.game().snapshot();
-    let directory = std::env::temp_dir().join(format!("psiv-skill-save-{}", std::process::id()));
+    let directory = psiv_testkit::scratch_dir("skill-save");
     runtime.save_slot(&directory, 0).unwrap();
     let mut loaded = Runtime::load_slot(
         GameData::load(pack).unwrap(),
@@ -197,5 +197,4 @@ fn opening_skills_survive_victory_and_save_continue() {
         assert_eq!(stats.curr_skill_uses[0], uses);
         assert_eq!(stats.dexterity.battle, stats.dexterity.modified);
     }
-    std::fs::remove_dir_all(directory).unwrap();
 }

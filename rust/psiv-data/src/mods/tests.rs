@@ -1,19 +1,8 @@
 use super::*;
 use crate::{BattleFiles, GameData};
+use psiv_testkit::scratch_dir;
 use serde_json::json;
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
-
-fn temp_dir(label: &str) -> PathBuf {
-    let n = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-    let dir =
-        std::env::temp_dir().join(format!("psiv-mods-test-{label}-{}-{n}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 fn real_pack() -> Option<PathBuf> {
     if let Some(env_pack) = std::env::var_os("PSIV_RUNTIME_PACK") {
@@ -145,7 +134,7 @@ fn dialogue_replace_and_lines_update_segments_pages_and_text() {
 
 #[test]
 fn discover_mods_orders_by_order_then_id_and_skips_disabled() {
-    let dir = temp_dir("discover");
+    let dir = scratch_dir("discover");
     let mut a = ModManifest::new("zeta", "Zeta", "1.0.0");
     a.order = 10;
     let mut b = ModManifest::new("alpha", "Alpha", "1.0.0");
@@ -166,8 +155,6 @@ fn discover_mods_orders_by_order_then_id_and_skips_disabled() {
     let dup_err = discover_mods(&dir).expect_err("duplicate enabled mod id must be rejected");
     assert_eq!(dup_err.mod_id, "alpha");
     assert!(dup_err.detail.contains("duplicate mod id"), "{dup_err}");
-
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -176,7 +163,7 @@ fn apply_mods_layers_table_patch_dialogue_and_asset_and_rejects_bad_schema() {
         eprintln!("runtime-pack absent; skipping real-pack mod overlay test");
         return;
     };
-    let scratch = temp_dir("real-overlay");
+    let scratch = scratch_dir("real-overlay");
     let mod_dir = scratch.join("mods/rebalance");
     init_mod_dir(
         &mod_dir,
@@ -337,8 +324,6 @@ fn apply_mods_layers_table_patch_dialogue_and_asset_and_rejects_bad_schema() {
             .hp,
         99
     );
-
-    let _ = fs::remove_dir_all(&scratch);
 }
 
 #[test]
@@ -391,7 +376,7 @@ fn mod_save_profile_slug_is_stable_across_versions_and_isolates_combos() {
 
 #[test]
 fn mod_profile_sidecar_round_trips_and_reports_version_changes() {
-    let dir = temp_dir("profile-sidecar");
+    let dir = scratch_dir("profile-sidecar");
     assert_eq!(ModProfile::read_from_dir(&dir).unwrap(), None);
 
     let p1 = ModProfile::from_manifests(&[
@@ -414,13 +399,11 @@ fn mod_profile_sidecar_round_trips_and_reports_version_changes() {
         diff.version_changes,
         vec![("hard-mode".into(), "1.0.0".into(), "1.1.0".into())]
     );
-
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn diff_packs_clears_stale_patches_and_assets_on_reexport() {
-    let scratch = temp_dir("diff-reexport");
+    let scratch = scratch_dir("diff-reexport");
     let base = scratch.join("base");
     let edited = scratch.join("edited");
     let out_mod = scratch.join("mod");
@@ -504,8 +487,6 @@ fn diff_packs_clears_stale_patches_and_assets_on_reexport() {
         .expect_err("deleting a base pack file must be rejected");
     assert_eq!(del_err.file, "maps/test.png");
     assert!(del_err.detail.contains("deleting"), "{del_err}");
-
-    let _ = fs::remove_dir_all(&scratch);
 }
 
 /// Test-only helper that copies/links `overlay.base_pack()` and writes the
@@ -535,7 +516,7 @@ pub(super) fn materialize_overlay_for_diff_test(overlay: &PackOverlay, out_dir: 
 
 #[test]
 fn overlapping_output_paths_are_rejected_without_touching_sources() {
-    let scratch = temp_dir("overlap-guard");
+    let scratch = scratch_dir("overlap-guard");
     let base = scratch.join("base-pack");
     fs::create_dir_all(&base).unwrap();
     fs::write(base.join("manifest.json"), "{}\n").unwrap();
@@ -549,7 +530,7 @@ fn overlapping_output_paths_are_rejected_without_touching_sources() {
         base.clone(),
         base.join("out"),
         edited.clone(),
-        scratch.clone(),
+        scratch.to_path_buf(),
     ] {
         let err = diff_packs(&base, &edited, &bad_out, &manifest)
             .expect_err("diff_packs must reject overlapping output");
@@ -560,14 +541,12 @@ fn overlapping_output_paths_are_rejected_without_touching_sources() {
         "keep-me",
         "base pack must remain completely untouched"
     );
-
-    let _ = fs::remove_dir_all(&scratch);
 }
 
 #[cfg(unix)]
 #[test]
 fn symlinks_inside_mod_folders_are_rejected_without_recursing() {
-    let scratch = temp_dir("mod-symlink-guard");
+    let scratch = scratch_dir("mod-symlink-guard");
     let base = scratch.join("base-pack");
     let mod_dir = scratch.join("mods/loop-mod");
     fs::create_dir_all(&base).unwrap();
@@ -582,13 +561,11 @@ fn symlinks_inside_mod_folders_are_rejected_without_recursing() {
         .expect_err("cyclic symlink in mod patches must be rejected");
     assert_eq!(err.mod_id, "loop-mod");
     assert!(err.detail.contains("symlinks"), "{err}");
-
-    let _ = fs::remove_dir_all(&scratch);
 }
 
 #[test]
 fn reconcile_map_update_images_respects_png_and_indices_precedence() {
-    let scratch = temp_dir("reconcile-map-art");
+    let scratch = scratch_dir("reconcile-map-art");
     let base_map = json!({
         "format_version": 2,
         "id": 16,
@@ -712,8 +689,6 @@ fn reconcile_map_update_images_respects_png_and_indices_precedence() {
         manual_patch["map_update_images"]["maps/010_Piata.png"].is_null(),
         "explicit redirect deletion without asset replacement must be preserved"
     );
-
-    let _ = fs::remove_dir_all(&scratch);
 }
 
 #[test]
@@ -734,7 +709,7 @@ fn apply_mods_reconciles_live_palette_map_png_replacement_on_real_pack() {
         Some("maps/010_Piata_indices.png")
     );
 
-    let scratch = temp_dir("real-map-png");
+    let scratch = scratch_dir("real-map-png");
     let png_mod = scratch.join("mods/piata-png");
     init_mod_dir(
         &png_mod,
@@ -806,13 +781,11 @@ fn apply_mods_reconciles_live_palette_map_png_replacement_on_real_pack() {
             .map(String::as_str),
         Some("maps/010_Piata_indices.png")
     );
-
-    let _ = fs::remove_dir_all(&scratch);
 }
 
 #[test]
 fn inspect_mods_dir_lists_enabled_disabled_and_invalid_and_set_enabled_persists() {
-    let dir = temp_dir("inventory");
+    let dir = scratch_dir("inventory");
     assert!(inspect_mods_dir(&dir.join("missing")).unwrap().is_empty());
 
     let mut alpha = ModManifest::new("alpha", "Alpha", "1.0.0");
@@ -934,13 +907,11 @@ fn inspect_mods_dir_lists_enabled_disabled_and_invalid_and_set_enabled_persists(
             .collect::<Vec<_>>(),
         vec!["beta"]
     );
-
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn strict_manifest_and_patch_fields_fail_closed_without_rom() {
-    let scratch = temp_dir("strict-no-rom");
+    let scratch = scratch_dir("strict-no-rom");
     let bad_mod = scratch.join("bad-manifest");
     fs::create_dir_all(&bad_mod).unwrap();
     fs::write(
@@ -979,6 +950,4 @@ fn strict_manifest_and_patch_fields_fail_closed_without_rom() {
     )
     .unwrap();
     assert_eq!(map["treasure_chests"][0]["meseta"], 777);
-
-    let _ = fs::remove_dir_all(&scratch);
 }

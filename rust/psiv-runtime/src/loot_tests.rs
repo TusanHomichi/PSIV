@@ -51,7 +51,7 @@ fn chest_item_normal_input_grants_once_parks_field_and_survives_reload() {
     assert_eq!(rt.loot_state().unwrap().outcome, ChestOutcome::AlreadyOpen);
     assert_eq!(rt.game.snapshot(), snapshot);
     rt.acknowledge_loot();
-    let dir = std::env::temp_dir().join(format!("psiv-chest-save-{}", std::process::id()));
+    let dir = psiv_testkit::scratch_dir("chest-save");
     rt.save_slot(&dir, 0).unwrap();
     let restored = Runtime::load_slot(rt.data.clone(), &dir, 0, StepFrames::default()).unwrap();
     assert!(restored.game.is_set(Flag::chest(32)));
@@ -60,7 +60,6 @@ fn chest_item_normal_input_grants_once_parks_field_and_survives_reload() {
         Some(true)
     );
     assert_eq!(restored.game.inventory(), rt.game.inventory());
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

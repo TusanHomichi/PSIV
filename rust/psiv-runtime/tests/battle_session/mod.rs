@@ -1,8 +1,7 @@
 //! Shared by the battle session tests: the pack, the frame loop, and the
 //! waits for the battle windows to open and close (#51).
 
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::path::Path;
 
 use psiv_runtime::{
     BATTLE_DWELL_FRAMES, BattleView, BeatView, Button, CommandMenuView, Frame, MenuView, Pad,
@@ -133,19 +132,13 @@ pub fn assert_dwells_full_round(session: &mut Session, first_beat: BeatView) {
     );
 }
 
-struct ScratchDir(PathBuf);
+struct ScratchDir(psiv_testkit::TempDir);
 
 impl ScratchDir {
     fn new(label: &str) -> Self {
-        static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
-        let n = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "psiv-session-battle-{label}-{}-{n}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("create scratch dir");
-        Self(dir)
+        Self(psiv_testkit::scratch_dir(&format!(
+            "session-battle-{label}"
+        )))
     }
 
     fn write(&self, rel: &str, contents: &str) {
@@ -154,12 +147,6 @@ impl ScratchDir {
             std::fs::create_dir_all(parent).expect("create parent dirs");
         }
         std::fs::write(path, contents).expect("write scratch file");
-    }
-}
-
-impl Drop for ScratchDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

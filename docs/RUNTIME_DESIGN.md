@@ -26,6 +26,7 @@ these crates:
 | [psiv-memory-verdict](../rust/psiv-memory-verdict/) | Counter availability and release memory-verdict policy; the Python native verifier calls its JSON bridge |
 | [psiv-native-verify](../rust/psiv-native-verify/) | Native observation contracts, recorded state validation and file identity checks used by the native verifiers |
 | [psiv-scene-loads](../rust/psiv-scene-loads/) | Cartridge scene-load work analysis and observations for presentation timing |
+| [psiv-testkit](../rust/psiv-testkit/) | Scratch directories for the workspace's tests and the campaign runner's replay save store: the one sanctioned `temp_dir()` call ([development](DEVELOPMENT.md#run-checks)) |
 
 Game rules belong in the core; the runtime coordinates them, and Godot presents
 results and sends input, deciding nothing about game state. Runtime pack

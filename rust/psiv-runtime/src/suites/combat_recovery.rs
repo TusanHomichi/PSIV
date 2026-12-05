@@ -129,7 +129,7 @@ fn original_recovery_techniques_cure_revive_and_keep_spent_resources_after_save(
         "the revived, sealed member leaves the battle unsealed"
     );
     let before = rt.game().snapshot();
-    let dir = std::env::temp_dir().join(format!("psiv-battle-cures-{}", std::process::id()));
+    let dir = psiv_testkit::scratch_dir("battle-cures");
     rt.save_slot(&dir, 0).unwrap();
     let loaded = Runtime::load_slot(
         GameData::load(pack).unwrap(),
@@ -139,5 +139,4 @@ fn original_recovery_techniques_cure_revive_and_keep_spent_resources_after_save(
     )
     .unwrap();
     assert_eq!(loaded.game().snapshot(), before);
-    std::fs::remove_dir_all(dir).unwrap();
 }

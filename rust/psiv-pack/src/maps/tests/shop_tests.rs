@@ -184,7 +184,7 @@ fn shop_emission_is_repeatable_and_missing_map_bindings_are_refused() {
             }
         })
         .collect();
-    let root = crate::test_support::scratch("shops-repeat");
+    let root = psiv_testkit::scratch_dir("shops-repeat");
     let fragment = crate::shops::build(&r.rom, &root, &maps).unwrap();
     assert_eq!(Value::try_from(&fragment).unwrap(), e.fragment["shops"]);
     assert_eq!(
@@ -208,5 +208,4 @@ fn shop_emission_is_repeatable_and_missing_map_bindings_are_refused() {
             "{error}"
         );
     }
-    std::fs::remove_dir_all(root).unwrap();
 }

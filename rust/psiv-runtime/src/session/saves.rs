@@ -217,15 +217,7 @@ mod tests {
             return;
         }
         let data = psiv_data::GameData::load(&pack).expect("pack loads");
-        let nonce = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("clock after epoch")
-            .as_nanos();
-        let directory = std::env::temp_dir().join(format!(
-            "psiv-cleared-continue-{}-{nonce}",
-            std::process::id()
-        ));
-        std::fs::create_dir(&directory).expect("new isolated save directory");
+        let directory = psiv_testkit::scratch_dir("cleared-continue");
 
         // A save as the game writes it, then the ending's own header write.
         let mut played = Session::start(data.clone())
@@ -259,13 +251,7 @@ mod tests {
             return;
         }
         let data = psiv_data::GameData::load(&pack).expect("pack loads");
-        let nonce = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("clock after epoch")
-            .as_nanos();
-        let directory =
-            std::env::temp_dir().join(format!("psiv-cleared-store-{}-{nonce}", std::process::id()));
-        std::fs::create_dir(&directory).expect("new isolated save directory");
+        let directory = psiv_testkit::scratch_dir("cleared-store");
         let path = directory.join("slot_1.sram");
         let byte = |path: &Path| std::fs::read(path).expect("read slot")[0x35] & 1;
 
@@ -306,13 +292,7 @@ mod tests {
             return;
         }
         let data = psiv_data::GameData::load(&pack).expect("pack loads");
-        let nonce = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("clock after epoch")
-            .as_nanos();
-        let directory =
-            std::env::temp_dir().join(format!("psiv-saved-party-{}-{nonce}", std::process::id()));
-        std::fs::create_dir(&directory).expect("new isolated save directory");
+        let directory = psiv_testkit::scratch_dir("saved-party");
         let bridge = [
             Some(psiv_core::CharId(0)),
             Some(psiv_core::CharId(1)),
@@ -364,15 +344,7 @@ mod tests {
         assert_eq!(start.runtime().saved_sound_index(), 0);
         assert_not_replayed(&mut start);
 
-        let nonce = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("clock after epoch")
-            .as_nanos();
-        let directory = std::env::temp_dir().join(format!(
-            "psiv-f2-menu-scene-reset-{}-{nonce}",
-            std::process::id()
-        ));
-        std::fs::create_dir(&directory).expect("new isolated save directory");
+        let directory = psiv_testkit::scratch_dir("f2-menu-scene-reset");
         let mut resumed = Session::start(data)
             .with_saves(SaveStore::new(&directory))
             .field()
@@ -388,24 +360,19 @@ mod tests {
             resumed.runtime().map_record().unwrap().music.id
         );
         assert_not_replayed(&mut resumed);
-        std::fs::remove_dir_all(&directory).expect("remove only our test directory");
     }
 
     /// A session over a saved slot 1, powered on at the title and settled on
     /// its slot list, the row on that slot: the frame before the player's
-    /// confirm. Returns the session and the run directory to remove.
-    fn at_the_slot_list(name: &str) -> Option<(Session, std::path::PathBuf)> {
+    /// confirm. Returns the session and the guard of its run directory.
+    fn at_the_slot_list(name: &str) -> Option<(Session, psiv_testkit::TempDir)> {
         let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime-pack");
         if !pack.join("manifest.json").is_file() {
             eprintln!("runtime pack not present; skipping");
             return None;
         }
         let data = psiv_data::GameData::load(&pack).expect("pack loads");
-        // Keyed by the caller's name and the process: one directory per test.
-        let directory =
-            std::env::temp_dir().join(format!("psiv-title-handoff-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&directory);
-        std::fs::create_dir(&directory).expect("new isolated save directory");
+        let directory = psiv_testkit::scratch_dir(&format!("title-handoff-{name}"));
         Session::start(data.clone())
             .with_saves(SaveStore::new(&directory))
             .field()
@@ -477,7 +444,7 @@ mod tests {
             ("held-start", Pad::new(Button::Start)),
             ("held-speak-camp", speak.with(Button::Camp)),
         ] {
-            let Some((mut session, directory)) = at_the_slot_list(name) else {
+            let Some((mut session, _run_dir)) = at_the_slot_list(name) else {
                 return;
             };
             confirm(&mut session, held);
@@ -502,7 +469,6 @@ mod tests {
                 speak_opens_a_window(&mut session, speak),
                 "{held}: a fresh Speak press on the field opens its window"
             );
-            std::fs::remove_dir_all(&directory).expect("remove only our test directory");
         }
     }
 
@@ -518,7 +484,7 @@ mod tests {
             ("start-then-both", Button::Start, speak.with(Button::Start)),
             ("start-then-speak", Button::Start, speak),
         ] {
-            let Some((mut session, directory)) = at_the_slot_list(name) else {
+            let Some((mut session, _run_dir)) = at_the_slot_list(name) else {
                 return;
             };
             confirm(&mut session, Pad::new(confirmed));
@@ -526,7 +492,6 @@ mod tests {
                 speak_opens_a_window(&mut session, then),
                 "{then} after a {confirmed:?} confirm: the fresh Speak was swallowed"
             );
-            std::fs::remove_dir_all(&directory).expect("remove only our test directory");
         }
     }
 
@@ -534,7 +499,7 @@ mod tests {
     /// slot does not open the camp menu on the field, and a fresh one does.
     #[test]
     fn a_continue_confirm_held_on_camp_does_not_open_the_camp_menu() {
-        let Some((mut session, directory)) = at_the_slot_list("camp") else {
+        let Some((mut session, _run_dir)) = at_the_slot_list("camp") else {
             return;
         };
         let camp = Pad::new(Button::Camp);
@@ -552,7 +517,6 @@ mod tests {
             session.camp_view().is_some(),
             "a fresh Camp press on the field opens the camp menu"
         );
-        std::fs::remove_dir_all(&directory).expect("remove only our test directory");
     }
 
     #[test]
@@ -564,9 +528,7 @@ mod tests {
         }
         let data = psiv_data::GameData::load(&pack).expect("pack loads");
 
-        let vanilla_dir =
-            std::env::temp_dir().join(format!("psiv-vanilla-sidecar-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&vanilla_dir);
+        let vanilla_dir = psiv_testkit::scratch_dir("vanilla-sidecar");
         Session::start(data.clone())
             .with_saves(SaveStore::new(&vanilla_dir))
             .field()
@@ -578,11 +540,8 @@ mod tests {
             !vanilla_dir.join(psiv_data::mods::MOD_PROFILE_FILE).exists(),
             "vanilla save must not create mod_profile.json"
         );
-        std::fs::remove_dir_all(&vanilla_dir).expect("remove vanilla test dir");
 
-        let modded_dir =
-            std::env::temp_dir().join(format!("psiv-modded-sidecar-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&modded_dir);
+        let modded_dir = psiv_testkit::scratch_dir("modded-sidecar");
         let profile =
             psiv_data::mods::ModProfile::from_manifests(&[psiv_data::mods::ModManifest::new(
                 "hard-mode",
@@ -600,6 +559,5 @@ mod tests {
             psiv_data::mods::ModProfile::read_from_dir(&modded_dir).unwrap(),
             Some(profile)
         );
-        std::fs::remove_dir_all(&modded_dir).expect("remove modded test dir");
     }
 }

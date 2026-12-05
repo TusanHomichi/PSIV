@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{MAIN_ROUTE, bin, pack, scratch};
+use common::{MAIN_ROUTE, bin, pack};
 
 #[test]
 fn usage_errors_exit_two() {
@@ -39,7 +39,9 @@ fn usage_errors_exit_two() {
 #[test]
 fn an_unknown_option_is_refused_by_name() {
     let pack = "/nonexistent/psiv-campaign-pack";
-    let saves = scratch("unknown-option");
+    // A path no run has made: the refusal must not create it.
+    let scratch = psiv_testkit::scratch_dir("cli-unknown-option");
+    let saves = scratch.join("saves");
     let saves = saves.to_str().unwrap();
     let cases: [(&[&str], i32); 7] = [
         (&["validate", MAIN_ROUTE, "--bogus", "x", "--pack", pack], 2),
@@ -200,7 +202,8 @@ fn validate_accepts_main_and_rejects_a_broken_copy() {
         "{\"do\": \"expect\", \"verify\": true, \"flags_set\": [\"event:0x8\"]",
         1,
     );
-    let path = scratch("marked-route.json");
+    let routes = psiv_testkit::scratch_dir("cli-routes");
+    let path = routes.join("marked-route.json");
     std::fs::write(&path, marked).unwrap();
     let listed = bin().arg("validate").arg(&path).output().unwrap();
     let text = String::from_utf8(listed.stdout).unwrap();
@@ -212,7 +215,7 @@ fn validate_accepts_main_and_rejects_a_broken_copy() {
     let broken = std::fs::read_to_string(MAIN_ROUTE)
         .unwrap()
         .replace("\"item\": \"CIRCLET\"", "\"item\": \"NO-SUCH-ITEM\"");
-    let path = scratch("broken-route.json");
+    let path = routes.join("broken-route.json");
     std::fs::write(&path, broken).unwrap();
     let bad = bin().arg("validate").arg(&path).output().unwrap();
     assert_eq!(bad.status.code(), Some(1));

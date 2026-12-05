@@ -79,11 +79,8 @@ fn report_lines_are_trimmed() {
 }
 
 /// A fresh directory for one test's logs.
-fn log_dir(name: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("exit-leaks-{name}"));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
+fn log_dir(name: &str) -> psiv_testkit::TempDir {
+    psiv_testkit::scratch_dir(&format!("exit-leaks-{name}"))
 }
 
 fn write(dir: &Path, name: &str, text: &[u8]) -> PathBuf {

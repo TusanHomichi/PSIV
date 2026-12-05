@@ -2,7 +2,7 @@
 //! Dynamic replacement pieces and their coverage belong to #551.
 
 use super::*;
-use crate::battle::image_tests::{Output, assert_png, palette, plane};
+use crate::battle::image_tests::{assert_png, palette, plane};
 use crate::test_support::retail_rom;
 
 #[test]
@@ -144,8 +144,8 @@ fn every_body_png_contains_its_bank_mapping_and_assembled_palette() {
         return;
     };
     let rom = rom.bytes();
-    let root = Output::new("enemy-images");
-    let emitted = serde_json::Value::try_from(&write(rom, &root.0).unwrap()).unwrap();
+    let root = psiv_testkit::scratch_dir("enemy-images");
+    let emitted = serde_json::Value::try_from(&write(rom, &root).unwrap()).unwrap();
     assert_eq!(
         emitted["palette_layout"]["cram_lines"],
         serde_json::json!([1, 2])
@@ -167,7 +167,7 @@ fn every_body_png_contains_its_bank_mapping_and_assembled_palette() {
         colors[1] = gfx::Color::decode(0xEEE).rgb();
         colors[3..14].copy_from_slice(&palette(rom, 0x27FFA2 + record.id * 22, 11));
         colors[14] = gfx::Color::decode(0x600).rgb();
-        let bytes = std::fs::read(root.0.join(entry["png"].as_str().unwrap())).unwrap();
+        let bytes = std::fs::read(root.join(entry["png"].as_str().unwrap())).unwrap();
         assert_png(
             &bytes,
             (columns * 8, usize::from(record.height) * 8),

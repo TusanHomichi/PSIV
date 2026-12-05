@@ -23,9 +23,7 @@ fn mod_init_diff_and_check_round_trip_and_refuse_invalid_mod() {
     };
 
     let binary = env!("CARGO_BIN_EXE_psiv-pack");
-    let scratch = std::env::temp_dir().join(format!("psiv-pack-mod-cli-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
-    fs::create_dir_all(&scratch).unwrap();
+    let scratch = psiv_testkit::scratch_dir("pack-mod-cli");
 
     // 1. `psiv-pack mod init`
     let init_dir = scratch.join("starter");
@@ -185,8 +183,6 @@ fn mod_init_diff_and_check_round_trip_and_refuse_invalid_mod() {
     let stderr = String::from_utf8_lossy(&bad_manifest.stderr);
     assert!(stderr.contains("mod.json"), "{stderr}");
     assert!(stderr.contains("typo_flag"), "{stderr}");
-
-    let _ = fs::remove_dir_all(&scratch);
 }
 
 fn materialize_pack_copy(
@@ -265,8 +261,7 @@ fn modding_guide_examples_pass_psiv_pack_mod_check() {
     );
 
     let binary = env!("CARGO_BIN_EXE_psiv-pack");
-    let scratch = std::env::temp_dir().join(format!("psiv-pack-mod-guide-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
+    let scratch = psiv_testkit::scratch_dir("pack-mod-guide");
     let mod_dir = scratch.join("hard-mode");
     fs::create_dir_all(mod_dir.join("patches/battle")).unwrap();
     fs::create_dir_all(mod_dir.join("patches/dialogue")).unwrap();
@@ -316,8 +311,6 @@ fn modding_guide_examples_pass_psiv_pack_mod_check() {
     assert!(stderr.contains("battle/enemies.json"), "{stderr}");
     assert!(stderr.contains("70000"), "{stderr}");
     assert!(stderr.contains("u16"), "{stderr}");
-
-    let _ = fs::remove_dir_all(&scratch);
 }
 
 #[test]
@@ -339,8 +332,8 @@ fn mod_schema_generates_and_checks_sync_without_rom() {
     );
 
     // 2. Generating into a fresh directory is deterministic and passes `--check`.
-    let scratch = std::env::temp_dir().join(format!("psiv-pack-mod-schema-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
+    let scratch_root = psiv_testkit::scratch_dir("pack-mod-schema");
+    let scratch = scratch_root.join("schemas");
     let generated = Command::new(binary)
         .args(["mod", "schema"])
         .arg(&scratch)
@@ -378,16 +371,12 @@ fn mod_schema_generates_and_checks_sync_without_rom() {
     assert_eq!(drifted.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&drifted.stderr);
     assert!(stderr.contains("mod.schema.json"), "{stderr}");
-
-    let _ = fs::remove_dir_all(&scratch);
 }
 
 #[test]
 fn mod_diff_refuses_derived_copies_by_default_and_supports_sparse_cells_and_opt_in() {
     let binary = env!("CARGO_BIN_EXE_psiv-pack");
-    let scratch =
-        std::env::temp_dir().join(format!("psiv-pack-mod-shareability-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
+    let scratch = psiv_testkit::scratch_dir("pack-mod-shareability");
     let base = scratch.join("base");
     let edited = scratch.join("edited");
     let out_mod = scratch.join("exported");
@@ -558,8 +547,6 @@ fn mod_diff_refuses_derived_copies_by_default_and_supports_sparse_cells_and_opt_
             "{dup_stderr}"
         );
     }
-
-    let _ = fs::remove_dir_all(&scratch);
 }
 
 #[test]
@@ -570,10 +557,7 @@ fn mod_diff_and_check_round_trip_additive_records() {
     };
 
     let binary = env!("CARGO_BIN_EXE_psiv-pack");
-    let scratch =
-        std::env::temp_dir().join(format!("psiv-pack-mod-additive-cli-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
-    fs::create_dir_all(&scratch).unwrap();
+    let scratch = psiv_testkit::scratch_dir("pack-mod-additive-cli");
 
     let base_game = psiv_data::GameData::load(&pack).unwrap();
     let base_battle = psiv_data::BattleFiles::load(&pack).unwrap();
@@ -666,8 +650,6 @@ fn mod_diff_and_check_round_trip_additive_records() {
         "recheck of diffed additive mod failed: {}",
         String::from_utf8_lossy(&recheck.stderr)
     );
-
-    let _ = fs::remove_dir_all(&scratch);
 }
 
 #[test]
@@ -735,9 +717,7 @@ fn run_mod(args: &[&std::ffi::OsStr]) -> (Option<i32>, String, String) {
 
 #[test]
 fn mod_flags_are_refused_where_a_path_or_value_belongs_without_rom() {
-    let scratch = std::env::temp_dir().join(format!("psiv-pack-mod-flags-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
-    fs::create_dir_all(&scratch).unwrap();
+    let scratch = psiv_testkit::scratch_dir("pack-mod-flags");
     let os = |s: &'static str| std::ffi::OsStr::new(s);
 
     // `check` takes no flags: one is refused, not read as a mod directory.
@@ -781,6 +761,4 @@ fn mod_flags_are_refused_where_a_path_or_value_belongs_without_rom() {
     ]);
     assert_eq!(code, Some(2), "{stderr}");
     assert!(!stderr.contains("unknown flag"), "{stderr}");
-
-    let _ = fs::remove_dir_all(&scratch);
 }

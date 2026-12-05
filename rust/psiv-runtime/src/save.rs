@@ -620,9 +620,7 @@ mod atomic_write_tests {
 
     #[test]
     fn atomic_save_overwrites_cleanly_without_leaving_temp_files() {
-        let dir = std::env::temp_dir().join(format!("psiv-atomic-save-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = psiv_testkit::scratch_dir("atomic-save");
         let slot = dir.join("slot_1.sram");
 
         write_save_atomic(&slot, b"first-save").unwrap();
@@ -636,6 +634,5 @@ mod atomic_write_tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(entries, vec![std::ffi::OsString::from("slot_1.sram")]);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

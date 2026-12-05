@@ -2,22 +2,9 @@
 //! and mod/pack version compatibility policy (#790).
 
 use super::*;
+use psiv_testkit::scratch_dir;
 use serde_json::{Value, json};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-static SCHEMA_TEST_ID: AtomicUsize = AtomicUsize::new(1);
-
-fn temp_dir(label: &str) -> PathBuf {
-    let n = SCHEMA_TEST_ID.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!(
-        "psiv-mod-schema-test-{label}-{}-{n}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 fn docs_schemas_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/schemas")
@@ -321,7 +308,7 @@ fn published_docs_schemas_are_in_sync_with_psiv_data() {
     }
 
     // Negative control: check_mod_schemas must fail on a mutated copy and on a stale file.
-    let scratch = temp_dir("sync-neg");
+    let scratch = scratch_dir("sync-neg");
     let written = write_mod_schemas(&scratch).unwrap();
     assert!(written.contains(&MOD_SCHEMA_FILE.to_owned()));
     assert!(written.contains(&"patches/battle/enemies.schema.json".to_owned()));
@@ -345,8 +332,6 @@ fn published_docs_schemas_are_in_sync_with_psiv_data() {
         drift_err.iter().any(|m| m.contains(MOD_SCHEMA_FILE)),
         "{drift_err:?}"
     );
-
-    let _ = fs::remove_dir_all(&scratch);
 }
 
 // ---------------------------------------------------------------------------
@@ -787,7 +772,7 @@ fn version_compatibility_policy_handles_additive_and_breaking_bumps() {
     assert!(err3.detail.contains("update PSIV"), "{err3}");
 
     // End-to-end via load_mod against active build policy.
-    let scratch = temp_dir("compat-load");
+    let scratch = scratch_dir("compat-load");
     let bad_dir = scratch.join("future-mod");
     fs::create_dir_all(&bad_dir).unwrap();
     fs::write(
@@ -811,5 +796,4 @@ fn version_compatibility_policy_handles_additive_and_breaking_bumps() {
             .contains(&PACK_FORMAT_COMPATIBILITY.format_range()),
         "{err}"
     );
-    let _ = fs::remove_dir_all(&scratch);
 }

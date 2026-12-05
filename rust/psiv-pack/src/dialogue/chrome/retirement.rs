@@ -122,7 +122,7 @@ fn chrome_pixels_records_geometry_and_menu_boundaries_match_retail() {
     assert!(menu_records(&corrupt).is_err());
     corrupt = rom.to_vec();
     corrupt[WIN_GROUP_DIALOGUE + RECORD_SIZE] ^= 2;
-    let root = crate::test_support::scratch("bad-window");
+    let root = psiv_testkit::scratch_dir("bad-window");
     assert!(
         write(
             &corrupt,
@@ -135,5 +135,4 @@ fn chrome_pixels_records_geometry_and_menu_boundaries_match_retail() {
         .0
         .contains("interior")
     );
-    std::fs::remove_dir_all(root).unwrap();
 }

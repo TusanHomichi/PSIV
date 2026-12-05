@@ -144,7 +144,7 @@ fn flattrplnt_acid_breath_has_its_own_turn_sound_cues_and_save_handoff() {
     }
     assert!(won);
     assert_eq!(runtime.game().money(), purse + 30);
-    let dir = std::env::temp_dir().join(format!("psiv-acid-save-{}", std::process::id()));
+    let dir = psiv_testkit::scratch_dir("acid-save");
     runtime.save_slot(&dir, 0).unwrap();
     let mut loaded = Runtime::load_slot(
         GameData::load(pack).unwrap(),
@@ -155,7 +155,6 @@ fn flattrplnt_acid_breath_has_its_own_turn_sound_cues_and_save_handoff() {
     .unwrap();
     loaded.enable_battles(&files).unwrap();
     assert_eq!(loaded.game().snapshot(), runtime.game().snapshot());
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// `EnemyAttackOffs` (`ps4.asm:19206`) sends 76 FlyScreamr and 85 Piercer down
@@ -415,7 +414,7 @@ fn carrion_crawler_thread_replaces_its_attack_in_the_real_formation() {
         170 - casts * 2
     );
     let before = rt.game().snapshot();
-    let dir = std::env::temp_dir().join(format!("psiv-thread-save-{}", std::process::id()));
+    let dir = psiv_testkit::scratch_dir("thread-save");
     rt.save_slot(&dir, 0).unwrap();
     let loaded = Runtime::load_slot(
         GameData::load(pack).unwrap(),
@@ -425,7 +424,6 @@ fn carrion_crawler_thread_replaces_its_attack_in_the_real_formation() {
     )
     .unwrap();
     assert_eq!(loaded.game().snapshot(), before);
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// FLAME BOLT `$02` is real-pack reachable: `generated/enemies.json` gives 0
@@ -560,7 +558,7 @@ fn helex_flame_bolt_resolves_in_its_real_formation() {
     });
     assert!(escaped);
     let before = runtime.game().snapshot();
-    let dir = std::env::temp_dir().join(format!("psiv-flame-save-{}", std::process::id()));
+    let dir = psiv_testkit::scratch_dir("flame-save");
     runtime.save_slot(&dir, 0).unwrap();
     let loaded = Runtime::load_slot(
         GameData::load(pack).unwrap(),
@@ -570,7 +568,6 @@ fn helex_flame_bolt_resolves_in_its_real_formation() {
     )
     .unwrap();
     assert_eq!(loaded.game().snapshot(), before);
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// The Motavia single-target routes are real-pack reachable.

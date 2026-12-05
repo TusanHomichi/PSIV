@@ -1,6 +1,6 @@
 //! Remaining installer contracts from the Python builder, with real I/O.
 use super::*;
-use crate::test_support::scratch;
+use psiv_testkit::scratch_dir;
 
 fn marker(dir: &Path, value: &str) -> Result<(), PackError> {
     std::fs::write(dir.join("marker"), value).map_err(|e| io_error("write", dir, e))
@@ -8,7 +8,7 @@ fn marker(dir: &Path, value: &str) -> Result<(), PackError> {
 
 #[test]
 fn readers_see_the_old_pack_until_commit_and_external_targets_are_untouched() {
-    let root = scratch("reader-commit");
+    let root = scratch_dir("reader-commit");
     let output = root.join("pack");
     install_atomically(&output, |dir| marker(dir, "old")).unwrap();
     install_atomically(&output, |dir| {
@@ -44,12 +44,11 @@ fn readers_see_the_old_pack_until_commit_and_external_targets_are_untouched() {
             "repaired"
         );
     }
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
 fn directory_mode_installs_and_rolls_back_a_failed_second_rename() {
-    let root = scratch("directory-rollback");
+    let root = scratch_dir("directory-rollback");
     let output = root.join("pack");
     std::fs::create_dir_all(&output).unwrap();
     marker(&output, "old").unwrap();
@@ -74,7 +73,6 @@ fn directory_mode_installs_and_rolls_back_a_failed_second_rename() {
         "new"
     );
     assert!(!old.exists());
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 // A child is always killed and reaped, including readiness failures and panics.
@@ -149,8 +147,7 @@ fn killed_build_child() {
 
 #[test]
 fn readiness_timeout_and_unwinding_terminate_and_reap_the_child() {
-    let root = scratch("child-timeout");
-    std::fs::create_dir_all(&root).unwrap();
+    let root = scratch_dir("child-timeout");
     let mut child = installer_child(&root, 1, false);
     let pid = child.0.id();
     assert!(
@@ -170,13 +167,12 @@ fn readiness_timeout_and_unwinding_terminate_and_reap_the_child() {
         .is_err()
     );
     assert!(!alive(pid.get()), "unwinding must reap the child");
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
 fn killing_a_builder_keeps_the_old_pack_and_the_next_install_cleans_staging() {
     for threads in [1, 4] {
-        let root = scratch("killed-build");
+        let root = scratch_dir("killed-build");
         let output = root.join("pack");
         install_atomically(&output, |dir| marker(dir, "old")).unwrap();
         let mut child = installer_child(&root, threads, true);
@@ -206,6 +202,5 @@ fn killing_a_builder_keeps_the_old_pack_and_the_next_install_cleans_staging() {
             std::fs::read_to_string(output.join("marker")).unwrap(),
             "new"
         );
-        std::fs::remove_dir_all(root).unwrap();
     }
 }

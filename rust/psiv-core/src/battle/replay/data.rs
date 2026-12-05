@@ -496,10 +496,7 @@ fn write_manifest_dump(path: &Path, lines: &[String]) {
 /// above always writes, however many findings it found.
 #[test]
 fn an_empty_dump_is_still_written() {
-    // Keyed by process: a fixed name collided with any other test process
-    // (another checkout's suite) removing and rewriting the same directory.
-    let dir = std::env::temp_dir().join(format!("psiv-empty-manifest-dump-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = psiv_testkit::scratch_dir("empty-manifest-dump");
     let path = dir.join("lane-evidence/findings.jsonl");
     write_manifest_dump(&path, &[]);
     assert_eq!(
@@ -521,7 +518,6 @@ fn an_empty_dump_is_still_written() {
         1,
         "the partial file is renamed over the dump, not left beside it"
     );
-    std::fs::remove_dir_all(&dir).expect("the scratch directory goes away");
 }
 
 /// The dump tool fails, and leaves the previous dump as it was, for a pack
@@ -529,8 +525,7 @@ fn an_empty_dump_is_still_written() {
 /// that does not parse) - where the replay tests would skip or never get far.
 #[test]
 fn a_dump_without_a_good_pack_fails_and_keeps_the_previous_dump() {
-    let dir = std::env::temp_dir().join(format!("psiv-dump-bad-pack-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = psiv_testkit::scratch_dir("dump-bad-pack");
     let dump = dir.join("findings.jsonl");
     let previous = "{\"fixture\":\"previous\"}\n";
 
@@ -558,5 +553,4 @@ fn a_dump_without_a_good_pack_fails_and_keeps_the_previous_dump() {
             "a {case} pack leaves the previous dump as it was"
         );
     }
-    std::fs::remove_dir_all(&dir).expect("the scratch directory goes away");
 }

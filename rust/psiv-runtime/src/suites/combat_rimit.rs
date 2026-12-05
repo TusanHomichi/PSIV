@@ -161,7 +161,7 @@ fn original_raja_rimit_sleeps_enemies_and_preserves_paid_tp_through_victory_save
     rt.finish_battle_for_outcome(Outcome::Victory, experience);
     assert_eq!(rt.game().roster().get(CharId(8)).unwrap().curr_tp, 160);
     let before = rt.game().snapshot();
-    let dir = std::env::temp_dir().join(format!("psiv-rimit-save-{}", std::process::id()));
+    let dir = psiv_testkit::scratch_dir("rimit-save");
     rt.save_slot(&dir, 0).unwrap();
     let loaded = Runtime::load_slot(
         GameData::load(pack).unwrap(),
@@ -171,5 +171,4 @@ fn original_raja_rimit_sleeps_enemies_and_preserves_paid_tp_through_victory_save
     )
     .unwrap();
     assert_eq!(loaded.game().snapshot(), before);
-    std::fs::remove_dir_all(dir).unwrap();
 }

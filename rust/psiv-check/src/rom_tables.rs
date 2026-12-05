@@ -513,7 +513,9 @@ mod tests {
 
     #[test]
     fn a_removed_copy_fails_without_a_pack() {
-        let root = std::env::temp_dir().join(format!("psiv-check removed {}", std::process::id()));
+        // A name with spaces, as a checkout's can have.
+        let scratch = psiv_testkit::scratch_dir("check-removed");
+        let root = scratch.join("psiv-check removed");
         fs::create_dir_all(&root).unwrap_or_default();
         let content = b"a removed copy\n";
         fs::write(root.join("file.txt"), content).unwrap_or_default();
@@ -526,7 +528,6 @@ mod tests {
         );
         fs::write(root.join("file.txt"), b"a removed copy\n ").unwrap_or_default();
         assert!(check_file(&root, "file.txt", None, &removed).0.is_empty());
-        fs::remove_dir_all(&root).unwrap_or_default();
     }
 
     #[test]
