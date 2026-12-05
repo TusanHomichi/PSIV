@@ -14,8 +14,7 @@ hit can only return what decoding those exact bytes would return, and two ROMs
 never share an entry even inside one scope. a research export and the section
 emitters open the scope (`scoped`) and the table dies with the outermost one:
 nothing is kept across builds, and nothing is written to disk (a cache that
-outlives its inputs is how stale extracts happened once; see
-`psiv_tools.extract_stamp`).
+outlives its inputs is how stale extracts happened once, #103).
 
 Python caches a `bytes` object's hash after the first `hash()`, and equal keys
 compare by identity before content, so a lookup against the ROM costs one pass

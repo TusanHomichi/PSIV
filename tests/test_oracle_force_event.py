@@ -18,15 +18,14 @@ from unittest import mock
 
 from oracle import force as fb
 from oracle.force import runs
-from tests.stamp_fixture import write_table_stamp
-from tests.test_oracle_force_battle import FORMATIONS, write_json
+from tests.test_oracle_force_battle import write_pack
 from tests.test_oracle_force_battle_run import WholeRunBase
 
 #: Boss formation 8 seats the two enemies formation 5 does, so the shared fake
 #: probe (two enemy 10) is exactly what writing `Event_Battle_Index = 8` builds.
 BOSS = {"event_battle_index": 8,
-        "enemies": [{"slot": 1, "enemy": {"id": 10}},
-                    {"slot": 2, "enemy": {"id": 10}}]}
+        "enemies": [{"slot": 1, "enemy_id": 10},
+                    {"slot": 2, "enemy_id": 10}]}
 #: `Event_Battle_Index`, `$FFFFECFC` (`ps4.constants.asm:2262`).
 EVENT_CELL = "FFFFECFC"
 
@@ -34,9 +33,7 @@ EVENT_CELL = "FFFFECFC"
 class EventBase(WholeRunBase):
     def setUp(self):
         super().setUp()
-        write_json(os.path.join(self.data, "formations.json"),
-                   dict(FORMATIONS, boss_formations=[BOSS]))
-        write_table_stamp(self.data)  # the stamp lists the table's bytes: stamp again
+        write_pack(self.data, bosses=[BOSS])
         self.pack = fb.Pack.load(pathlib.Path(self.data))
 
     def argv(self, *extra):

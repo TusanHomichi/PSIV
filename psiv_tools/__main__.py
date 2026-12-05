@@ -6,7 +6,6 @@ import time
 from pathlib import Path
 
 from .core import RomError, extract_all, inspect_rom, read_rom, write_extract
-from .extract_stamp import StaleExtractError
 
 
 def _extract(data: bytes, output: Path) -> None:
@@ -33,13 +32,12 @@ def _extract(data: bytes, output: Path) -> None:
 
 
 def _regenerate(data: bytes, output: Path) -> None:
-    """Every producer of `generated/`, in order, into one directory.
+    """Every research producer, in order, into one directory: the JSON
+    tables, then each PNG directory.
 
-    The tables first (their `metadata.json` is written last), then each PNG
-    directory; every step writes its own stamp (`psiv_tools/extract_stamp.py`).
-    A link at `output` names another checkout's copy or a shared, read-only
-    cache entry (`tools/local_inputs.py`): it is replaced by this checkout's
-    own directory, never written through, as `pack` replaces one.
+    A link at `output` names another checkout's copy: it is replaced by this
+    checkout's own directory, never written through, as `psiv-pack` replaces
+    one.
     """
     if output.is_symlink():
         output.unlink()
@@ -60,7 +58,7 @@ def _regenerate(data: bytes, output: Path) -> None:
             started = time.monotonic()
             step()
             print(f"regenerate: {name} done in {time.monotonic() - started:.1f}s")
-    print(f"regenerate: {output} rebuilt and stamped")
+    print(f"regenerate: {output} rebuilt")
 
 
 def main() -> int:
@@ -91,7 +89,7 @@ def main() -> int:
 
     p_regenerate = sub.add_parser(
         "regenerate",
-        help="Rebuild every generated/ output in one run: the JSON tables, then gfx/, planes/ and battle_art/ PNGs, each stamped",
+        help="Write every research output in one run: the JSON tables, then gfx/, planes/ and battle_art/ PNGs (writes Sega pixels; keep the output gitignored)",
     )
     p_regenerate.add_argument("rom", type=Path)
     p_regenerate.add_argument("output", type=Path)
@@ -117,7 +115,7 @@ def main() -> int:
 
         try:
             result = load(args.dialogue_json)
-        except (OSError, StaleExtractError) as exc:
+        except (OSError, ValueError) as exc:
             parser.error(str(exc))
         if args.format == "markdown":
             print(markdown(result))

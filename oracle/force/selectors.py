@@ -212,14 +212,14 @@ def choose_selector(pack: Pack, formation: int,
 
     With a `--vehicle`, the group has to be a vehicle table: a vehicle is what
     `Battle_SetupEnemyData` picks a table for (`ps4.asm:11825-11839`), and the
-    four tables' formations sit in no other group of
-    `generated/formation_indexes.json`.
+    four tables' formations sit in no other group of the pack's
+    `encounter_groups` (`battle/formations.json`).
     """
     entries = pack.entries_for(formation)
     if not entries:
         raise ForceError(
             f"formation {formation} (#${formation:02X}) is in no group of "
-            "generated/formation_indexes.json, so no encounter can draw it")
+            "battle/formations.json's encounter_groups, so no encounter can draw it")
     if vehicle is not None:
         check_vehicle(vehicle)
         tables = [group for group in sorted(entries) if group in VEHICLE_TABLES]

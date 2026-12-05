@@ -1,18 +1,16 @@
 #!/usr/bin/env python3
-"""Link the main checkout's local inputs into a worktree, with `generated/`
-and `runtime-pack` built once per extractor and shared.
+"""Link the main checkout's local inputs into a worktree, with `runtime-pack`
+built once per builder and shared.
 
     python3 tools/local_inputs.py link
 
 Run it anywhere in a worktree. Every local input the main checkout has
 (`LINKED_INPUTS`, and the ignored evidence frames `LINKED_INPUT_GLOBS` names) is
-linked in where the worktree has none of its own. `generated/` and
-`runtime-pack` are not the main checkout's: they are functions of this
-commit's extractor, so they link to an entry of the shared cache under the
-main checkout's `build/inputs/`, keyed by what builds them:
+linked in where the worktree has none of its own. `runtime-pack` is not the
+main checkout's: it is a function of this commit's builder, so it links to an
+entry of the shared cache under the main checkout's `build/inputs/`, keyed by
+what builds it:
 
-* `generated-<key>`: the Git tree of `psiv_tools/` and the ROM's SHA-256, built
-  with `python3 -m psiv_tools regenerate`.
 * `runtime-pack-<key>`: what `psiv-pack` is built from (`rust/Cargo.toml`,
   `rust/Cargo.lock`, `rust/psiv-core/`, `rust/psiv-data/`, `rust/psiv-pack/`, and
   `oracle/fixtures/`, which it embeds a receipt from) and the ROM's SHA-256,
@@ -23,12 +21,13 @@ main checkout's `build/inputs/`, keyed by what builds them:
   (`CARGO_TARGET`), removed with it: two builds of different keys share no
   artifact, not even the `release/psiv-pack` that `cargo run` runs.
 
-The builders read nothing else that Git does not track
-(`rust/psiv-pack/tests/inputs.rs` audits the Rust builder;
-`psiv-pack` reads only the ROM it is given, and
-`tests/test_local_inputs.py` fails if it embeds a file outside its key): the
-other linked inputs (the oracle's captures and evidence frames, the
-disassembly, saves) are for the tests.
+The builder reads nothing else that Git does not track
+(`rust/psiv-pack/tests/inputs.rs` audits it; `psiv-pack` reads only the ROM it
+is given, and `tests/test_local_inputs.py` fails if it embeds a file outside
+its key): the other linked inputs (the oracle's captures and evidence frames,
+the disassembly, saves) are for the tests. The Python research extract
+(`python3 -m psiv_tools extract`) is not a local input: no runtime, oracle or
+test reader takes it, so a worktree neither links nor builds it.
 
 A missing entry is built by the first worktree that needs it, under the
 heavy-run lock, into a staging directory that is renamed into place only once
@@ -47,9 +46,9 @@ instead.
 
 An entry is read-only once built: every worktree that links it reads the same
 files, so a write through a link fails rather than changing another job's
-inputs. `regenerate` and `psiv-pack` replace a link at their output with the
-checkout's own directory instead of writing through it, so rebuilding in place
-needs no unlinking first. (Permissions bind every user but root.)
+inputs. `psiv-pack` replaces a link at its output with the checkout's own
+directory instead of writing through it, so rebuilding in place needs no
+unlinking first. (Permissions bind every user but root.)
 
 The steward's gate job runs main's copy on any commit
 (`git show origin/main:tools/local_inputs.py | python3 - link`), so this file
@@ -81,7 +80,7 @@ EXIT_REFUSED = 2
 
 #: Every local input a worktree links from the main checkout.
 LINKED_INPUTS = (
-    "runtime-pack", "reference", "generated", "saves", "build", "roms",
+    "runtime-pack", "reference", "saves", "build", "roms",
     "oracle/gpgx-src", "oracle/core", "oracle/bin", "oracle/frames",
     "oracle/states", "oracle/layouts", "oracle/logs",
     "Phantasy Star IV (USA).md",
@@ -130,16 +129,15 @@ class BuildFailed(Exception):
 class Entry:
     """One cached input: `name` is the worktree path it is linked as, built
     from the Git `trees` it reads (directories or files) and the ROM. The
-    snapshot holds `copies`, the trees around them, when the build needs more
-    than it reads (a cargo workspace); otherwise `trees`. With `cargo`, the
-    build's `CARGO_TARGET_DIR` is `CARGO_TARGET` inside its snapshot."""
+    snapshot holds `copies`, the trees around them, because the build needs
+    more than it reads (a cargo workspace). The build's `CARGO_TARGET_DIR` is
+    `CARGO_TARGET` inside its snapshot."""
 
     name: str
     trees: tuple[str, ...]
     lock_class: str
     command: tuple[str, ...]
-    copies: tuple[str, ...] = ()
-    cargo: bool = False
+    copies: tuple[str, ...]
 
     def trees_at(self, worktree: Path) -> dict[str, str]:
         """The Git tree id of each keyed path at the worktree's HEAD."""
@@ -158,15 +156,13 @@ class Entry:
 #: What each cached input is built from and by. The command's `{rom}` and
 #: `{output}` are filled in; it runs in the snapshot, under the heavy lock.
 ENTRIES = (
-    Entry("generated", ("psiv_tools",), "python",
-          ("python3", "-m", "psiv_tools", "regenerate", "{rom}", "{output}")),
     Entry("runtime-pack",
           ("oracle/fixtures", "rust/Cargo.lock", "rust/Cargo.toml", "rust/psiv-core",
            "rust/psiv-data", "rust/psiv-pack"),
           "build",
           ("cargo", "run", "--release", "--locked", "--quiet", "--manifest-path",
            "rust/Cargo.toml", "-p", "psiv-pack", "--", "{rom}", "{output}"),
-          copies=("oracle/fixtures", "rust"), cargo=True),
+          copies=("oracle/fixtures", "rust")),
 )
 
 
@@ -189,8 +185,8 @@ def key_digest(key: dict) -> str:
 
 
 def build_with_lock(entry: Entry, worktree: Path, source: Path, output: Path) -> None:
-    """Build `entry` into `output` from the snapshot `source` (its `psiv_tools`
-    is the one `python3 -m` finds there), under the worktree's heavy lock.
+    """Build `entry` into `output` from the snapshot `source`, under the
+    worktree's heavy lock, with cargo's target inside the snapshot.
 
     The build runs in `source`, so the lock's path is fixed first, as an
     absolute path: a relative `PSIV_HEAVY_LOCK` means the caller's directory,
@@ -203,18 +199,15 @@ def build_with_lock(entry: Entry, worktree: Path, source: Path, output: Path) ->
     printed = subprocess.run([sys.executable, str(heavy_lock)], cwd=worktree, env=env,
                              capture_output=True, text=True, check=True).stdout.strip()
     env[HEAVY_LOCK_ENV] = str((worktree / printed).resolve())
-    if entry.cargo:
-        env["CARGO_TARGET_DIR"] = str(source / CARGO_TARGET)
+    env["CARGO_TARGET_DIR"] = str(source / CARGO_TARGET)
     subprocess.run([sys.executable, str(heavy_lock), "run", "--class", entry.lock_class,
                     "--", *command], cwd=source, env=env, check=True)
 
 
 def snapshot_trees(entry: Entry, worktree: Path, trees: dict[str, str]) -> dict[str, str]:
-    """The tree ids `entry`'s snapshot holds: its keyed `trees` themselves, or
-    its `copies` at HEAD, each checked to hold exactly the keyed ids (a commit
-    since the key was taken fails the build rather than mixing commits)."""
-    if not entry.copies:
-        return trees
+    """The tree ids `entry`'s snapshot holds: its `copies` at HEAD, each
+    checked to hold exactly the keyed ids (a commit since the key was taken
+    fails the build rather than mixing commits)."""
     ids = {copy: _git(worktree, "rev-parse", f"HEAD:{copy}") for copy in entry.copies}
     for path, tree_id in trees.items():
         copy = next((c for c in entry.copies if path == c or path.startswith(c + "/")), None)
@@ -444,9 +437,9 @@ def _refuse_dirty(worktree: Path, trees: tuple[str, ...]) -> None:
     status = _git(worktree, "status", "--porcelain", "--untracked-files=all", "--", *trees)
     dirty = [line[3:] for line in status.splitlines()]
     if dirty:
-        raise Refused("uncommitted changes under the paths that key generated/ and runtime-pack "
+        raise Refused("uncommitted changes under the paths that key runtime-pack "
                       f"({', '.join(dirty[:5])}{', ...' if len(dirty) > 5 else ''}), so this "
-                      "tree has no cache entry. Commit them, or build both in place: "
+                      "tree has no cache entry. Commit them, or build the pack in place: "
                       "docs/DEVELOPMENT.md, \"Prepare the local pack\"")
 
 
@@ -458,8 +451,8 @@ def link(worktree: Path, build: Callable[[Entry, Path, Path, Path], None] = buil
                       "run this from a worktree")
     rom = main / ROM_NAME
     if not rom.is_file():
-        raise Refused(f"the main checkout has no ROM ({ROM_NAME}); generated/ and "
-                      "runtime-pack cannot be built")
+        raise Refused(f"the main checkout has no ROM ({ROM_NAME}); runtime-pack "
+                      "cannot be built")
     _refuse_dirty(worktree, tuple(sorted({tree for entry in ENTRIES for tree in entry.trees})))
 
     cached = {entry.name for entry in ENTRIES}
@@ -489,8 +482,8 @@ def link(worktree: Path, build: Callable[[Entry, Path, Path, Path], None] = buil
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python3 tools/local_inputs.py",
-        description="Link the main checkout's local inputs into a worktree, with generated/ "
-                    "and runtime-pack built once per extractor and shared.")
+        description="Link the main checkout's local inputs into a worktree, with "
+                    "runtime-pack built once per builder and shared.")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("link", help="link the inputs into the worktree the current directory is in")
     parser.parse_args(argv)

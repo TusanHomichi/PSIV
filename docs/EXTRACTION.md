@@ -57,15 +57,12 @@ python -m psiv_tools inspect "/path/to/Phantasy Star IV (USA).md"
 python -m psiv_tools extract "/path/to/Phantasy Star IV (USA).md" generated
 ```
 
-`extract` writes only the JSON tables. To rebuild the whole of `generated/`,
-with its stamps, use [`regenerate`](#rebuild-the-generated-directory).
-
-`extract` writes the JSON tables; `regenerate` also writes the PNG directories
-and a stamp file for each. The whole of `generated/`:
+`extract` writes only the JSON tables; [`regenerate`](#research-outputs)
+writes every research output at once:
 
 ```text
 generated/
-├── metadata.json                (carries the extract stamp, with every table's SHA-256)
+├── metadata.json                (the ROM's identity and hashes)
 ├── layout_validation.json
 ├── tables.json
 ├── characters.json
@@ -87,71 +84,27 @@ generated/
 ├── encounters.json
 ├── planes.json
 ├── gfx/                         (art sheets, PNG)
-│   └── extract_stamp.json
 ├── planes/                      (composed plane screens, PNG)
-│   └── extract_stamp.json
 └── battle_art/                  (enemies/ and characters/, PNG)
-    └── extract_stamp.json
 ```
 
-## Rebuild the generated directory
+## Research outputs
 
-`generated/` is the output of four producers: `extract` (the JSON tables), `art`
-(`gfx/`), `planes` (`planes/`) and `battle-art` (`battle_art/`). One command runs all of them, in that
-order, into one directory:
+The research outputs come from four producers: `extract` (the JSON tables),
+`art` (`gfx/`), `planes` (`planes/`) and `battle-art` (`battle_art/`). One
+command runs all of them, in that order, into one directory:
 
 ```bash
 python3 -m psiv_tools regenerate "/path/to/Phantasy Star IV (USA).md" generated
 ```
 
-It prints each step's duration. This is the way to rebuild `generated/`; run it
-after any change under `psiv_tools/` that the extractor reaches, and before a
-tool that reads the tables.
-
-Every output is stamped with the extractor that wrote it, so a reader cannot
-use an older extract without noticing:
-
-- The stamp is a SHA-256 over the normalized AST (comments and docstrings
-  removed) of every `psiv_tools` module the producing command can reach through
-  its imports, with the per-module hashes beside it. The JSON tables share one
-  stamp, in `metadata.json` under
-  `extract_stamp`: `core` imports every extractor, so the import graph gives
-  each table the same modules and a per-file stamp would claim precision the
-  graph does not have. Each PNG directory carries its own `extract_stamp.json`,
-  written by the exporter that writes the images (`export_art_pngs`,
-  `export_plane_pngs` and `export_battle_art_pngs`).
-- The stamp also lists every file its producer wrote, with the file's SHA-256, so
-  it vouches for contents and not only for the directory. A table the stamp does
-  not list, or whose bytes differ from the listed hash, is refused: an old table
-  left behind by an extractor that dropped it, or a stale file copied over a
-  current one, cannot load under a current stamp. A PNG directory that holds a
-  file its stamp does not list, lacks one it lists, or holds a changed one is
-  refused as a whole.
-- A reader opens a table with `psiv_tools.extract_stamp.load_table`. A present
-  extract with no stamp, with another source's stamp, or failing the content
-  check above raises `StaleExtractError`, naming the file, what is wrong with it
-  and the command above. A stale stamp refuses every table name, including one
-  a newer extractor adds, and a table the stamp lists but which has been deleted
-  is refused too. Any JSON table makes the directory an extract, even without
-  `metadata.json` and when the requested table is absent. Only a directory with
-  no JSON tables (or an absent name under a current stamp) gives an ordinary
-  `FileNotFoundError`, so a check that
-  skips without the local inputs still skips. `tests/test_extract_stamp.py` fails when any other module reads
-  `generated/`.
-- Editing an extractor module's code, even a pure refactor, changes the stamp
-  and makes the next read refuse until `regenerate` runs; comment-only and
-  docstring-only edits keep the stamp. That is the price of never
-  missing a drift. `metadata.json` is written last, so an interrupted run leaves
-  tables that refuse rather than ones that look current.
-- Each producer first removes the files its *previous* stamp listed and then
-  writes its own; a file the new run no longer produces does not stay behind. It
-  removes nothing else and never clears a directory, so a file placed there by
-  hand survives and a PNG directory holding one is refused until it is removed.
-- **No code reads the PNG directories today.** Their stamps and
-  `check_png_directory` are there for the first reader, which must call it. Only
-  the JSON tables have readers (the battle-forcing pack, the route and player
-  ability derivations, the replay pack, the sweep coverage and the dialogue
-  census).
+It prints each step's duration. The directory is a research aid, written on
+request and ignored by Git: no runtime, oracle or test code reads it, and a
+worktree neither builds nor links it (`tools/local_inputs.py`). The oracle
+tools and the tests read the runtime pack `psiv-pack` writes instead: the
+battle tables under `battle/` (formations, encounter groups and map bindings,
+enemies, abilities, characters, levels), the map registry `manifest.json`, and
+the dialogue trees `dialogue/trees.json`.
 
 ## Proven retail-layout tables
 

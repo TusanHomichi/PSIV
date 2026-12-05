@@ -250,7 +250,7 @@ def _ability_mismatch(finding: dict, fixture: dict) -> bool:
     The action's own byte is the ability the cartridge *executed*, which for a
     carrier with a nonzero `condition_ids` entry is the conditional ability its
     AI instruction picked - not the one the regular roll landed on
-    (`ps4.asm:19158-19168`; `generated/enemies.json`'s `ai`).
+    (`ps4.asm:19158-19168`; the pack's `battle/enemies.json` `ai`).
     """
     return (finding["kind"] == "ability"
             and finding["expected"].startswith("ability $"))

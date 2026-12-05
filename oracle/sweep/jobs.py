@@ -44,7 +44,7 @@ class Options:
     policy: str = "attack"
     durable: bool = True
     base_tape: pathlib.Path = ROOT / "oracle" / "tapes" / "07_first_battle.tape"
-    data_dir: pathlib.Path = ROOT / "generated"
+    data_dir: pathlib.Path = ROOT / "runtime-pack"
     ram_map: pathlib.Path = ROOT / "oracle" / "ram_map.json"
 
     @property

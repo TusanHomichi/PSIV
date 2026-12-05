@@ -258,7 +258,6 @@
             "tests.test_memory_policy_startup"
             "tests.test_release"
             "tests.test_text_files"
-            "tests.test_extract_stamp"
           ];
         in {
 

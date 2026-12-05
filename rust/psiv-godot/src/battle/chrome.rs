@@ -108,9 +108,8 @@ impl BattleChrome {
     ) -> Option<BattleChrome> {
         let dialogue: [[u8; 3]; 16] = set.window.palette.colors.clone().try_into().ok()?;
         let strip = Rgba::of(&assets.load_image(&set.window.png)?)?;
-        // Battle/menu text is the retail 8x8 ArtNem_Font, not the 8x16
-        // dialogue font. The pack asset is preferred; the generated copy is
-        // a development fallback until older packs are regenerated.
+        // Battle/menu text is the retail 8x8 ArtNem_Font (the pack's
+        // `dialogue/menu_font.png`), not the 8x16 dialogue font.
         let font = Rgba::of(&assets.load_menu_font_image()?)?;
         let line_3 = |index: usize| lines.color(&dialogue, 3, index);
         let mut fonts = Vec::new();

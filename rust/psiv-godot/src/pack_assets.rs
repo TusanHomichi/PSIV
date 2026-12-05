@@ -97,17 +97,9 @@ impl PackAssets {
         ImageTexture::create_from_image(&image)
     }
 
-    /// Loads `dialogue/menu_font.png` from the overlay, falling back to a
-    /// checkout's `generated/gfx/ArtNem_Font.png` beside `base_pack` for older
-    /// packs.
+    /// Loads `dialogue/menu_font.png` from the overlay.
     pub(crate) fn load_menu_font_image(&self) -> Option<Gd<Image>> {
-        self.load_image("dialogue/menu_font.png").or_else(|| {
-            let path = self
-                .base_pack()
-                .parent()?
-                .join("generated/gfx/ArtNem_Font.png");
-            Image::load_from_file(&GString::from(path.to_string_lossy().as_ref()))
-        })
+        self.load_image("dialogue/menu_font.png")
     }
 }
 

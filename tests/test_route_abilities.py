@@ -1,7 +1,7 @@
 """The route census, `oracle/sweep/route_abilities.py`: constructed controls.
 
-The derivation joins generated tables, so the controls hand it constructed ones
-(`Data`) and never a cartridge record. The two scope readers (a named stretch
+The derivation joins the runtime pack's tables, so the controls hand it
+constructed ones (`Data`) and never a cartridge record. The two scope readers (a named stretch
 and an explicit map pattern) share one derivation; the ledger the classes come
 from is the committed `docs/battle/ENEMY_ABILITIES.md`, whose counts a test
 recomputes.
@@ -13,7 +13,6 @@ import tempfile
 import unittest
 
 from oracle.sweep import route_abilities as ra
-from psiv_tools.extract_stamp import load_table
 from oracle.sweep.route_abilities import (Data, Scope, classes, derive,
                                           ledger_classes, scene_records)
 
@@ -27,9 +26,9 @@ def data() -> Data:
             6: {"map_id": 6, "mode": "none"},
         },
         groups={7: [10] * 32, 8: [11] * 32},
-        formations={10: {"enemies": [{"enemy": {"id": 1}}]},
-                    11: {"enemies": [{"enemy": {"id": 2}}]}},
-        bosses={9: {"enemies": [{"enemy": {"id": 3}}]}},
+        formations={10: {"enemies": [{"enemy_id": 1}]},
+                    11: {"enemies": [{"enemy_id": 2}]}},
+        bosses={9: {"enemies": [{"enemy_id": 3}]}},
         enemies={
             1: {"symbol": "A", "ai": {"regular_ability_ids": [1, 0],
                                       "condition_ids": [4],
@@ -154,9 +153,9 @@ class ScopeTests(unittest.TestCase):
         # and Dark Force 2's abilities are all in the scope, and none is left
         # unsupported (a `partial` row's other carriers are bosses outside it).
         try:
-            result = derive(Data.load(ra.GENERATED), found, ra.ledger_classes())
+            result = derive(Data.load(ra.PACK), found, ra.ledger_classes())
         except FileNotFoundError as error:
-            self.skipTest(f"generated tables absent (local input): {error}")
+            self.skipTest(f"runtime pack absent (local input): {error}")
         listed = {a["ability"]: a["ledger_status"] for a in result["abilities"]}
         for ability in (0x31, 0x3A, 0x5C, 0x5F, 0x60, 0x61, 0x62, 0x64, 0x65):
             self.assertIn(ability, listed, hex(ability))
@@ -170,9 +169,9 @@ class ScopeTests(unittest.TestCase):
 
     def test_the_endgame_stretch_holds_every_boss_battle_and_form(self):
         try:
-            data = Data.load(ra.GENERATED)
+            data = Data.load(ra.PACK)
         except FileNotFoundError as error:
-            self.skipTest(f"generated tables absent (local input): {error}")
+            self.skipTest(f"runtime pack absent (local input): {error}")
         found = ra.stretch_scope(ra.STRETCHES["air-castle-ending"], data)
         result = derive(data, found, ra.ledger_classes())
         battles = {int(k): v["enemies"] for k, v in result["event_battles"].items()}
@@ -193,13 +192,17 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(battles[26], [133, 134, 135])
         # Every map with an encounter table whose event list holds an event of
         # the stretch's scenes (`RunEventsJmpTbl` $37-$54) is in the scope.
-        maps = load_table(ra.GENERATED, "maps")["maps"]
-        for entry in maps:
-            events = (entry.get("events") or {}).get("ids") or []
+        manifest = json.loads((ra.PACK / "manifest.json").read_text())
+        held = []
+        for entry in manifest["maps"]:
+            events = json.loads((ra.PACK / entry["json"]).read_text())["events"]
             drawn = data.encounters.get(entry["id"], {}).get("mode") not in (
                 None, "none", "outside_table")
             if drawn and any(0x37 <= event <= 0x54 for event in events):
+                held.append(entry["id"])
                 self.assertIn(entry["id"], found.maps, entry["symbol"])
+        # Seven maps qualify, so the check above is not vacuous.
+        self.assertEqual(len(held), 7, held)
         # Negative control: without the form changes PD2's and PD3's abilities
         # (CANCELING) leave the work list.
         narrow = ra.stretch_scope(ra.STRETCHES["air-castle-ending"], data)
@@ -305,9 +308,9 @@ class CommittedDocBlock(unittest.TestCase):
 
     def test_every_route_doc_block_matches_the_derivation(self):
         try:
-            data = Data.load(ra.GENERATED)
+            data = Data.load(ra.PACK)
         except FileNotFoundError as error:
-            self.skipTest(f"generated tables absent (local input): {error}")
+            self.skipTest(f"runtime pack absent (local input): {error}")
         self.assertEqual(set(ra.STRETCH_DOCS), set(ra.STRETCHES),
                          "every stretch has a committed document")
         for stretch, doc in ra.STRETCH_DOCS.items():

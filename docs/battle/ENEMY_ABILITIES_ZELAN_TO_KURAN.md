@@ -19,7 +19,7 @@ sabotage battle 8 and DarkForce1 battle 9; scenes 43–46/48 add no other battle
 The static-record boundary is checked so a later scene cannot leak into scope.
 
 ```sh
-python3 -m oracle.sweep.route_abilities --data-dir generated \
+python3 -m oracle.sweep.route_abilities --data-dir runtime-pack \
   --map-pattern '^(Zelan|Kuran|Dezolis$|DezoSpaceport|Hangar$|RajaTemple$|Ryuon|Tyler)' \
   --scene-doc docs/scenes/42_SpaceshipSabotage.md \
   --scene-doc docs/scenes/43_CrashLanding.md \
@@ -174,7 +174,7 @@ the chapter `zelan-wren-canceller` to the last one (`rust/psiv-campaign/routes/m
 the maps the scenes `SPACESHIP_SABOTAGE` to `DARK_FORCE_1_DEFEATED` load
 (`rust/psiv-core/src/scenes/post_zio_cutscenes.rs`: docs/scenes 42-48), and Kuran's
 eight encounter maps (the stretch ends there); resolves each through
-`generated/encounters.json`, `formation_indexes.json` and `formations.json` to the
+the runtime pack's `battle/formations.json` (map bindings, encounter groups and formations) to the
 enemies its groups can draw; adds the event battles the scenes start
 (`StartBattle` indexes to `boss_formations[].event_battle_index`); and lists every
 regular and conditional ability of those enemies with the class this file's §2 and

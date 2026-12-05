@@ -11,7 +11,8 @@
         --scene-doc docs/scenes/45_KuranArrival.md --out build/route-set.json
 
 The scope is not a hand-kept ability list; it is a set of maps and event
-battles, joined with the generated tables:
+battles, joined with the runtime pack's tables (`--data-dir`, `runtime-pack/`
+by default):
 
 * **A named stretch** (`--stretch`, the default): the route file's objectives
   (`rust/psiv-campaign/routes/main.json`) from the chapter that opens the
@@ -26,16 +27,17 @@ battles, joined with the generated tables:
 
 Either way:
 
-* **Encounters.** `generated/encounters.json` says what each map can draw: a
-  `group` map one 32-entry group, a `position_grid` map (Dezolis) the groups its
-  cells hold plus its vehicle groups. `generated/formation_indexes.json` lists
-  the 32 formation ids of a group, `generated/formations.json` the enemies of a
-  formation and the event battle (`boss_formations[].event_battle_index`) a
-  scene's `StartBattle` names.
-* **Abilities.** `generated/enemies.json` gives each enemy its eight regular
+* **Encounters.** `battle/formations.json` says what each map can draw
+  (`map_bindings`): a `group` map one 32-entry group, a `position_grid` map
+  (Dezolis) the groups its cells hold plus its vehicle groups. Its
+  `encounter_groups` list the 32 formation ids of a group, its `formations` the
+  enemies of a formation and its `boss_formations` the event battle
+  (`event_battle_index`) a scene's `StartBattle` names. `manifest.json` names
+  each map (`maps`, and the null placeholders under `skipped`).
+* **Abilities.** `battle/enemies.json` gives each enemy its eight regular
   ability ids and its four conditional ids with their condition arms (a
-  conditional-only ability counts); `generated/enemy_skills.json` gives each id
-  its record. Whether an ability is a damage request, a status or stat effect
+  conditional-only ability counts); `battle/abilities.json`'s `enemy_skills`
+  gives each id its record. Whether an ability is a damage request, a status or stat effect
   or a scripted turn is the *class* column of `docs/battle/ENEMY_ABILITIES.md`
   (the object-chain rule of its section 1), read from that file rather than
   restated here and never inferred from an ability's name. An ability the
@@ -59,16 +61,15 @@ import pathlib
 import re
 import sys
 
-from psiv_tools.extract_stamp import StaleExtractError, load_table, table_sha256
-
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
-GENERATED = ROOT / "generated"
+PACK = ROOT / "runtime-pack"
 ROUTE = ROOT / "rust" / "psiv-campaign" / "routes" / "main.json"
 SCENE_DIR = ROOT / "rust" / "psiv-core" / "src" / "scenes"
 SCENES = SCENE_DIR / "post_zio_cutscenes.rs"
 LEDGER = ROOT / "docs" / "battle" / "ENEMY_ABILITIES.md"
-DATA_FILES = ("encounters", "formation_indexes", "formations", "enemies",
-              "enemy_skills", "maps")
+#: The pack files a derivation reads, relative to `--data-dir`.
+DATA_FILES = ("battle/formations.json", "battle/enemies.json",
+              "battle/abilities.json", "manifest.json")
 
 _LOAD_MAP = re.compile(
     r"(?:LoadMap|LoadFlightMap)\s*\{\s*map:\s*(0x[0-9A-Fa-f]+|\d+)")
@@ -164,7 +165,7 @@ STRETCHES["air-castle-ending"] = Stretch(
     # Everything after the Air Castle to the Ending. The route file
     # does not reach these maps yet, so the scope is the explicit kind: map
     # families and the scene documents 57-89. Each family is a dungeon whose
-    # map event list (`generated/maps.json` `events`, indexes into
+    # map event list (the pack map's `events`, indexes into
     # `RunEventsJmpTbl`, `ps4.asm:115011`) holds an event of those scenes, or
     # a dungeon the endgame scope names; the world maps the scenes load
     # (Motavia for Seth and Dark Force 3, Dezolis after Dark Force 2) come in
@@ -241,7 +242,7 @@ class Scope:
 
 @dataclasses.dataclass
 class Data:
-    """The generated tables a derivation joins."""
+    """The pack tables a derivation joins."""
 
     encounters: dict[int, dict]
     groups: dict[int, list[int]]
@@ -252,21 +253,23 @@ class Data:
     map_symbols: dict[int, str]
 
     @classmethod
-    def load(cls, directory: pathlib.Path = GENERATED) -> "Data":
+    def load(cls, directory: pathlib.Path = PACK) -> "Data":
         def read(name: str):
-            return load_table(directory, name)
+            return json.loads((directory / name).read_text())
 
-        formations = read("formations")
+        formations = read("battle/formations.json")
+        manifest = read("manifest.json")
         return cls(
-            encounters={e["map_id"]: e for e in read("encounters")["maps"]},
+            encounters={e["map_id"]: e for e in formations["map_bindings"]},
             groups={e["group"]: e["formation_ids"]
-                    for e in read("formation_indexes")["groups"]},
+                    for e in formations["encounter_groups"]["groups"]},
             formations={e["id"]: e for e in formations["formations"]},
             bosses={e["event_battle_index"]: e
                     for e in formations["boss_formations"]},
-            enemies={e["id"]: e for e in read("enemies")},
-            skills={e["id"]: e for e in read("enemy_skills")},
-            map_symbols={e["id"]: e["symbol"] for e in read("maps")["maps"]})
+            enemies={e["id"]: e for e in read("battle/enemies.json")["enemies"]},
+            skills={e["id"]: e for e in read("battle/abilities.json")["enemy_skills"]},
+            map_symbols={e["id"]: e["symbol"]
+                         for e in manifest["maps"] + manifest.get("skipped", [])})
 
 
 def scene_records(text: str) -> dict[str, tuple[list[int], list[int]]]:
@@ -507,12 +510,12 @@ def derive(data: Data, scope: Scope, ledger: dict[int, dict]) -> dict:
                 for formation_id in sorted(set(data.groups[group])):
                     used_formations.add(formation_id)
                     for slot in data.formations[formation_id]["enemies"]:
-                        random_enemies.add(slot["enemy"]["id"])
-                        note(slot["enemy"]["id"], **{kind: map_id})
+                        random_enemies.add(slot["enemy_id"])
+                        note(slot["enemy_id"], **{kind: map_id})
     event_rows = {}
     for index in sorted(scope.battles):
         seated = scope.battle_enemies.get(index, {})
-        enemies = sorted({slot["enemy"]["id"] for slot in data.bosses[index]["enemies"]}
+        enemies = sorted({slot["enemy_id"] for slot in data.bosses[index]["enemies"]}
                          | set(seated))
         event_rows[index] = {"scenes": scope.battles[index] + list(seated.values()),
                              "enemies": enemies}
@@ -612,7 +615,8 @@ def with_doc_block(text: str, table: str) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--data-dir", type=pathlib.Path, default=GENERATED)
+    parser.add_argument("--data-dir", type=pathlib.Path, default=PACK,
+                        help="the runtime pack directory")
     parser.add_argument("--stretch", default="zelan-kuran", choices=sorted(STRETCHES))
     parser.add_argument("--map-pattern",
                         help="select the scope by map symbol instead of a stretch")
@@ -628,10 +632,7 @@ def main(argv: list[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
     if arguments.scene_doc and not arguments.map_pattern:
         parser.error("--scene-doc needs --map-pattern (an explicit scope)")
-    try:
-        data = Data.load(arguments.data_dir)
-    except StaleExtractError as error:
-        parser.error(str(error))
+    data = Data.load(arguments.data_dir)
     try:
         if arguments.map_pattern:
             scope = pattern_scope(data, arguments.map_pattern, arguments.scene_doc)
@@ -643,10 +644,8 @@ def main(argv: list[str] | None = None) -> int:
     result["scope"] = arguments.map_pattern or arguments.stretch
     result["scenes"] = scope.scenes
     if arguments.out:
-        hashes = sha256_of(scope.inputs + [LEDGER])
-        # The extract's own hashes, from its stamp, not a second read of the files.
-        hashes.update({str(arguments.data_dir / f"{name}.json"): table_sha256(arguments.data_dir, name)
-                       for name in DATA_FILES})
+        hashes = sha256_of(scope.inputs + [LEDGER]
+                           + [arguments.data_dir / name for name in DATA_FILES])
         result["source_sha256"] = dict(sorted(hashes.items()))
         arguments.out.parent.mkdir(parents=True, exist_ok=True)
         arguments.out.write_text(json.dumps(result, indent=2) + "\n")

@@ -8,7 +8,7 @@ already on disk. `oracle.sweep.jobs.run` - the one seam every stage goes
 through - is replaced, so no emulator is started.
 
 The list is checked against a hand-built pack here; the real one's 83
-formations are computed from `generated/formation_indexes.json` and recorded in
+formations are computed from the pack's encounter groups and recorded in
 `sweep_motavia.json` (`--list` writes the list itself; it is never tracked, #149).
 
 `oracle/sweep/manifest.py` turns those fixtures' findings into the manifest the

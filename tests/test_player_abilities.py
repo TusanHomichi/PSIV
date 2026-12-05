@@ -67,12 +67,12 @@ Event_Unrelated:
                 Chains(path)
 
     def test_learning_uses_earliest_initial_or_progression_level(self):
-        characters = [{"id": 0, "name": "Learner", "level": 4,
-                       "initial_techniques": [{"id": 1}], "initial_skills": []}]
-        progression = {"characters": [{"character_id": 0, "character": "Learner", "levels": [
+        characters = [{"character_id": 0, "display_name": "Learner", "level": 4,
+                       "techniques": {"known": [{"id": 1}]}, "skills": {"known": []}}]
+        levels = {"characters": [{"character_id": 0, "character": "Learner", "levels": [
             {"level": 3, "new_technique": {"id": 1}, "new_skill": {"id": 2}},
             {"level": 9, "new_technique": {"id": 1}, "new_skill": None}]}]}
-        learned = ledger.learn_tables(characters, progression)
+        learned = ledger.learn_tables(characters, levels)
         self.assertEqual(learned["technique"][1][0]["level"], 3)
         self.assertEqual(learned["skill"][2][0]["level"], 3)
 
@@ -96,7 +96,7 @@ Event_Unrelated:
 
     def test_saved_grants_are_observed_levels_and_do_not_replace_progression(self):
         learned = {"technique": {1: {0: {"name": "Learner", "level": 3}}}, "skill": {}}
-        characters = [{"id": 0, "name": "Learner"}]
+        characters = [{"character_id": 0, "display_name": "Learner"}]
         report = {"chapters": [{"party": [{"character_id": 0, "level": level,
                     "techniques": [1], "skills": [2]}]} for level in (9, 7)]}
         ledger.include_saved_learning(learned, report, characters, records())
@@ -121,6 +121,54 @@ Event_Unrelated:
             self.assertEqual(status, 2)
             self.assertIn("ledger lacks skill 2 OTHER", error.getvalue())
             rust.assert_not_called()
+
+    def test_learners_and_input_hashes_come_from_the_runtime_pack(self):
+        """`main` reads the starting lists and level-ups from the pack's
+        `battle/characters.json` and `battle/levels.json` and hashes both."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            (root / "battle").mkdir()
+            tables = {
+                "abilities.json": records(),
+                "characters.json": {"characters": [{
+                    "character_id": 0, "display_name": "Learner", "level": 1,
+                    "techniques": {"known": [{"id": 1}]}, "skills": {"known": []}}]},
+                "levels.json": {"characters": [{
+                    "character_id": 0, "character": "Learner", "levels": [
+                        {"level": 3, "new_technique": None, "new_skill": {"id": 2}}]}]},
+            }
+            for name, document in tables.items():
+                (root / "battle" / name).write_text(json.dumps(document))
+            ledger_path = root / "ledger.md"
+            ledger_path.write_text("".join("| " + " | ".join(cells) + " |\n"
+                                           for cells in (row(), row("skill", 2, "OTHER"))))
+            report = root / "route.json"
+            report.write_text(json.dumps({"result": "completed", "chapters": [
+                {"party": [{"character_id": 0, "level": 5}]}]}))
+            (root / "fixtures").mkdir()
+            out = root / "out" / "player-abilities.json"
+            chains = mock.Mock()
+            chains.row.side_effect = lambda kind, record: row(
+                kind, record["id"], record["display_name"])
+            with mock.patch.object(ledger, "Chains", return_value=chains), \
+                    mock.patch.object(ledger, "fresh_engine", return_value=engine()), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                status = ledger.main([
+                    "--runtime-pack", str(root), "--ledger", str(ledger_path),
+                    "--asm", str(ledger_path), "--route-report", str(report),
+                    "--fixtures", str(root / "fixtures"), "--out", str(out),
+                    "--update-doc"])
+            self.assertEqual(status, 0)
+            document = json.loads(out.read_text())
+            learners = {(entry["kind"], entry["id"]): entry["learners"]
+                        for entry in document["abilities"]}
+            self.assertEqual(learners, {
+                ("technique", 1): {"0": {"name": "Learner", "level": 1}},
+                ("skill", 2): {"0": {"name": "Learner", "level": 3}}})
+            for name in tables:
+                path = root / "battle" / name
+                self.assertEqual(document["inputs"][str(path)],
+                                 hashlib.sha256(path.read_bytes()).hexdigest(), name)
 
     def test_engine_universe_cannot_omit_or_duplicate_an_ability(self):
         rows = {("technique", 1): row(), ("skill", 2): row("skill", 2, "OTHER")}

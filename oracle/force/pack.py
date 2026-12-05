@@ -1,13 +1,14 @@
-"""The generated pack (`generated/`) and `oracle/ram_map.json`'s fields.
+"""The runtime pack's battle tables (`runtime-pack/`) and `oracle/ram_map.json`'s fields.
 
-`generated/` is the project's own extraction of the cartridge's tables:
-`formations.json` (each formation's enemy slots and their ids),
-`formation_indexes.json` (the 68 x 32 table of formation ids per group),
-`encounters.json` (which group a map's `Battle_EnemyFormationIndexes` byte
-holds, and each position grid's cells) and `enemies.json` (the enemy records,
-including the ability ids its AI can roll). `oracle/ram_map.json` is the source
-of truth for addresses; `oracle/ram_map.tsv`, which the C host reads, is
-generated from it and checked for drift by `oracle/verify.sh`.
+`psiv-pack` writes the cartridge's battle tables into the pack:
+`battle/formations.json` holds each formation's enemy slots and their ids
+(`formations`, and `boss_formations` by `Event_Battle_Index`), the 68 x 32
+table of formation ids per group (`encounter_groups`), which group a map's
+`Battle_EnemyFormationIndexes` byte holds (`map_bindings`) and each position
+grid's cells (`position_grids`); `battle/enemies.json` holds the enemy
+records, including the ability ids its AI can roll. `oracle/ram_map.json` is
+the source of truth for addresses; `oracle/ram_map.tsv`, which the C host
+reads, is generated from it and checked for drift by `oracle/verify.sh`.
 """
 from __future__ import annotations
 
@@ -15,13 +16,11 @@ import dataclasses
 import json
 import pathlib
 
-from psiv_tools.extract_stamp import StaleExtractError, load_table
-
 from .errors import ForceError
 
 
 #: An event battle's formation, as this tool numbers it: the regular
-#: formations are `0..503`, and `generated/formations.json`'s boss block is
+#: formations are `0..503`, and `battle/formations.json`'s boss block is
 #: reached by `Event_Battle_Index`, not by a group, so boss formation `N` is
 #: `EVENT_BASE + N` here and nowhere else.
 EVENT_BASE = 0x1000
@@ -92,31 +91,30 @@ class Pack:
 
     @classmethod
     def load(cls, data_dir: pathlib.Path) -> "Pack":
+        """The battle tables of the runtime pack at `data_dir`."""
         try:
-            forms = load_table(data_dir, "formations")
-            indexes = load_table(data_dir, "formation_indexes")
-            encounters = load_table(data_dir, "encounters")
-            enemies = load_table(data_dir, "enemies")
-        except StaleExtractError as exc:
-            raise ForceError(str(exc)) from exc
+            forms = json.loads((data_dir / "battle" / "formations.json").read_text())
+            enemies = json.loads((data_dir / "battle" / "enemies.json").read_text())
+            formations = {f["id"]: f for f in forms["formations"]}
+            formations.update({EVENT_BASE + f["event_battle_index"]: f
+                               for f in forms.get("boss_formations", [])})
+            return cls(
+                formations=formations,
+                enemies={e["id"]: e for e in enemies["enemies"]},
+                groups={g["group"]: g["formation_ids"]
+                        for g in forms["encounter_groups"]["groups"]},
+                maps={m["map_id"]: m for m in forms["map_bindings"]},
+                grids={g["map"]["id"]: g for g in forms["position_grids"]},
+            )
         except (OSError, KeyError, ValueError) as exc:
             raise ForceError(f"cannot read the pack in {data_dir}: {exc}")
-        formations = {f["id"]: f for f in forms["formations"]}
-        formations.update({EVENT_BASE + f["event_battle_index"]: f
-                           for f in forms.get("boss_formations", [])})
-        return cls(
-            formations=formations,
-            enemies={e["id"]: e for e in enemies},
-            groups={g["group"]: g["formation_ids"] for g in indexes["groups"]},
-            maps={m["map_id"]: m for m in encounters["maps"]},
-            grids={g["map"]["id"]: g for g in encounters["position_grids"]},
-        )
 
     def group_entries(self, group: int) -> list[int]:
         try:
             return self.groups[group]
         except KeyError:
-            raise ForceError(f"group {group} is not in formation_indexes.json")
+            raise ForceError(f"group {group} is not in battle/formations.json's "
+                             "encounter_groups")
 
     def entries_for(self, formation: int) -> dict[int, list[int]]:
         """{group: [entry index, ...]} for every group holding a formation."""
@@ -129,8 +127,8 @@ class Pack:
 
     def enemies_of(self, formation: int) -> list[dict]:
         record = self.formations[formation]
-        return [{"slot": entry["slot"], "id": entry["enemy"]["id"],
-                 "maxhp": self.enemies[entry["enemy"]["id"]]["hp"]}
+        return [{"slot": entry["slot"], "id": entry["enemy_id"],
+                 "maxhp": self.enemies[entry["enemy_id"]]["hp"]}
                 for entry in record["enemies"]]
 
     def ability_ids(self, enemy_id: int) -> list[int]:
@@ -161,7 +159,7 @@ def parse_formation(text: str, pack: Pack) -> int:
     if value not in regular:
         raise ForceError(
             f"formation {value} (#${value:02X}) is not in "
-            f"generated/formations.json, whose ids run "
+            f"battle/formations.json, whose ids run "
             f"{min(regular)}..{max(regular)} (a boss formation is "
             "`--event`)")
     return value
@@ -178,7 +176,7 @@ def parse_event(text: str, pack: Pack) -> int:
                          if fid >= EVENT_BASE)
         raise ForceError(
             f"event battle {value} has no boss formation in "
-            f"generated/formations.json (indexes {indexes[0]}..{indexes[-1]})")
+            f"battle/formations.json (indexes {indexes[0]}..{indexes[-1]})")
     return EVENT_BASE + value
 
 

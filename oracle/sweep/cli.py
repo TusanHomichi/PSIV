@@ -46,7 +46,7 @@ def parser() -> argparse.ArgumentParser:
                         default=str(sweep_jobs.ROOT / "oracle" / "tapes"
                                     / "07_first_battle.tape"))
     parsed.add_argument("--data-dir", default=str(sweep_jobs.ROOT
-                                                  / "generated"))
+                                                  / "runtime-pack"))
     parsed.add_argument("--ram-map",
                         default=str(sweep_jobs.ROOT / "oracle" / "ram_map.json"))
     parsed.add_argument("--only", default="",
@@ -90,7 +90,7 @@ def sweep(args, options: Options) -> int:
     pack = Pack.load(options.data_dir)
     formations = list_formations(pack)
     source = {
-        "formations": "generated/formation_indexes.json",
+        "formations": "runtime-pack/battle/formations.json encounter_groups",
         "groups": {"foot": [0, 1, 2, 3, 4, 5, 6, 7],
                    "vehicle_tables": [8, 9, 10]},
         "note": "one entry per distinct formation id in those groups, "
