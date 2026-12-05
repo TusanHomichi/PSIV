@@ -202,3 +202,23 @@ fn sandbox_pack_loads_title_field_dialogue_chest_warp_and_battle() {
     }
     assert!(saw_round, "expected battle round beat in SandboxHall");
 }
+
+#[test]
+fn sandbox_pack_opens_directly_via_start_new_game_with_no_opening_scene() {
+    let pack = Path::new(SANDBOX_PACK);
+    let data = GameData::load(pack).expect("sandbox game data");
+    let battles = BattleFiles::load(pack).expect("sandbox battle files");
+
+    let session = Session::start(data)
+        .with_battles(battles)
+        .new_game()
+        .expect("sandbox Start::new_game should open without an opening scene");
+
+    assert!(session.title().is_none());
+    assert_eq!(session.runtime().map_id().0, 0x010);
+    assert!(!session.runtime().scene_active());
+    assert_eq!(
+        session.runtime().state().cell(),
+        psiv_core::Cell::new(10, 7)
+    );
+}

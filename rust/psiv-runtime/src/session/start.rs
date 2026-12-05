@@ -225,12 +225,14 @@ impl Start {
     /// `loc_64EAC` is the initializer the title's START runs
     /// (`Title_StartOption`, `ps4.asm:87728`), and Event_GameStart is the
     /// pack's own opening; the first frame's scene is that event's first ops.
+    /// When `event_index` is `0`, the pack opens directly on `scene_map` with no
+    /// opening scene (as in `Session::start_new_game` and zero-ROM sandbox packs).
     /// This is the game a player gets by pressing START, and what the campaign
     /// runner plays.
     ///
     /// # Errors
     ///
-    /// A pack with no title initializer, or one whose opening scene is absent.
+    /// A pack with no title initializer, or one whose non-zero opening scene is absent.
     pub fn new_game(self) -> Result<Session, String> {
         let Parts {
             data,
@@ -251,7 +253,7 @@ impl Start {
         let mut runtime =
             Runtime::new_game(data, step_frames).map_err(|error| error.to_string())?;
         arm_runtime(&mut runtime, &battles, run.battle_rng_mode, &run.mod_scenes)?;
-        if !runtime.start_event(event) {
+        if event != 0 && !runtime.start_event(event) {
             return Err(format!("the opening event {event:#x} has no scene"));
         }
         Ok(session_over(runtime, battles, run))
