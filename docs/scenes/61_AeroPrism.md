@@ -4,7 +4,7 @@
 - **Pointer:** `CutscenePtrs[$1A]`; scene `$801A`.
 - **Trigger:** `RunEventsJmpTbl[$3B]`, Aero Prism chest `$10D` set and Dark
   Force 3 `$C5` clear.
-- **Data:** `dezo_campaign.rs`, `AERO_PRISM` (31 ops).
+- **Data:** `dezo_campaign_late.rs`, `AERO_PRISM` (31 ops).
 
 ## Clone audit
 

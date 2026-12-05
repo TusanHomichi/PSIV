@@ -166,7 +166,7 @@ count).
   `MapRefreshFailed("scene chunk atlas is absent")` (the #67 class).
   `psiv_tools.map_patches.SCENE_CHUNK_WRITES` is now the one cited table of scene chunk writes
   (this scene: `move.b #$47, (a1)` at `$06FCF4`, pinned by its bytes), and
-  `tests/test_scene_chunk_atlas.py` fails any registry write the pack's atlas cannot resolve. A pack
+  `rust/psiv-pack/tests/scene_chunk_atlas.rs` fails any registry write the pack's atlas cannot resolve. A pack
   built before the row existed must be rebuilt.
 - **Reach.** `DialogueTree14` entry 29 (the grave's middle blocks, objects 5 and 6) is
   `FA 81,6`: with `$81` set it skips to entry 35, whose `$F6 $44` starts this scene, and `$81` is

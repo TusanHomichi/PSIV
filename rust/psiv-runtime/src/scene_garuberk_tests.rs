@@ -3,8 +3,8 @@
 use super::*;
 
 /// A pack built before the door atlas cannot animate a tower door
-/// (`psiv_tools.map_patches.garuberk_door_chunks`); such a pack skips here, as
-/// `tests/test_garuberk_door_atlas.py` fails on it.
+/// (`psiv_pack::maps::patches::garuberk_door_chunks`); such a pack skips here,
+/// as `rust/psiv-pack/tests/scene_chunk_atlas.rs` fails on it.
 fn tower(map: u16, cell: Cell) -> Option<Runtime> {
     let pack = pack_dir();
     if !pack.join("manifest.json").is_file() {

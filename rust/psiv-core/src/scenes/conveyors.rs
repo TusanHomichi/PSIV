@@ -16,15 +16,15 @@ use crate::trigger::EventIndex;
 /// `cmpi.b #$A8, d7` / `cmpi.b #$AB, d7` (`$06CEDC`, `$06CEE2`): the vertical
 /// belts' four chunk ids, one per animation frame of
 /// `MapUpdate_VahFortConveyorBelts`.
-const VERTICAL: (u8, u8) = (0xA8, 0xAB);
+pub(super) const VERTICAL: (u8, u8) = (0xA8, 0xAB);
 /// `cmpi.b #$AC, d7` / `cmpi.b #$AF, d7` (`$06D16A`, `$06D170`): the
 /// horizontal belts'.
-const HORIZONTAL: (u8, u8) = (0xAC, 0xAF);
+pub(super) const HORIZONTAL: (u8, u8) = (0xAC, 0xAF);
 
 /// The common body: `clr.b FieldObj_Step_Offset`, the carry, the followers
 /// collapsed onto the leader (`Event_OverlapCharacters`), the offset back to 1
 /// and the loop sound stopped.
-const fn belt(direction: Direction, chunks: (u8, u8)) -> [SceneOp; 6] {
+pub(super) const fn belt(direction: Direction, chunks: (u8, u8)) -> [SceneOp; 6] {
     [
         SceneOp::SetStepOffset { value: 0 },
         sound(SFX_CONVEYOR_BELT),

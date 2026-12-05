@@ -3,7 +3,7 @@
 - **Retail bytes:** `$070A9E..$070ABB` inclusive, 30 bytes.
 - **Pointer:** `EventPtrs[$53]`; event `$0053`.
 - **Trigger:** `RunEventsJmpTbl[$3D]`, Reshel `$8B` clear.
-- **Data:** `dezo_campaign.rs`, `RESHEL_BATTLE` (4 ops).
+- **Data:** `dezo_campaign_late.rs`, `RESHEL_BATTLE` (4 ops).
 
 ## Clone audit
 

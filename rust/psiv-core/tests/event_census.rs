@@ -16,7 +16,8 @@
 //! - a registered scene the census never finds is a failure too: the census,
 //!   not the registry, is the list of what the cartridge can fire.
 //!
-//! The table is generated: `python3 -m tests.event_census --rust`. See
+//! The table and the issue and ceiling block are generated:
+//! `python3 -m tests.event_census --write`. See
 //! `docs/scenes/EVENT_COVERAGE.md` for how each source is read.
 
 use psiv_core::{EventIndex, SCENES, scene_for};
@@ -35,13 +36,18 @@ enum Disposition {
 
 use Disposition::{Allowlisted, InsideScene, Null, Scene};
 
-/// The tracking issues an allowlist entry may name: #56 trigger-fired events,
-/// #71 `Event_GetAndRunDialogue2` callers, #81 Motavia side content, #82 Vahal
-/// Fort and Weapon Plant, #83 Dezolis late arc.
+// allowlist:begin
+/// The tracking issues an allowlist entry may name:
+/// - #56 trigger-fired events
+/// - #71 `Event_GetAndRunDialogue2` callers
+/// - #81 Motavia side content
+/// - #82 Vahal Fort and Weapon Plant
+/// - #83 Dezolis late arc
 const ISSUES: [u32; 5] = [56, 71, 81, 82, 83];
 
 /// The most the allowlist may hold. Lower it when a scene lands; never raise it.
 const ALLOWLIST_CEILING: usize = 0;
+// allowlist:end
 
 #[rustfmt::skip]
 const CENSUS: &[(u16, &str, Disposition)] = &[

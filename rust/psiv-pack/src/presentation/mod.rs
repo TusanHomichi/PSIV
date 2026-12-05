@@ -9,6 +9,10 @@ mod credits;
 pub mod load_work;
 mod objects;
 
+/// The compiled scene registry, for the scene tools that link only this
+/// crate (`psiv-scene-loads scene-scope`).
+pub use psiv_core::{FlightLeg, SCENE_METADATA, SceneMeta, SceneRefs};
+
 use std::collections::HashMap;
 use std::path::Path;
 

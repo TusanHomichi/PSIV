@@ -9,7 +9,7 @@ Issue #82. Wren installs the Burst Roc unit he finds
 in the chest; the Positron Bolt unit in Vahal Fort F3 is the same routine at
 another object. Both bodies were read from the US image through `EventPtrs`;
 the clone's text (`ps4.asm:152126`, `:152152`) agrees and is corroboration only.
-`tests/test_vahal_events.py` re-derives every literal from the image.
+`rust/psiv-core/src/scenes/vahal_events_image.rs` re-derives every literal from the image.
 
 The chest is object index 7 of Weapon Plant F2 (`$FFFFC4C0 = $C300 + 7 * $40`:
 seven map objects, then the chest), and object 8 of Vahal Fort F3 (`$FFFFC500`:
@@ -72,7 +72,7 @@ flag is the story's record.
   both chests open, Wren's record differs from before in exactly the one byte,
   both banks' flags are set, the lid is up; a second confirm in front of the
   opened chest starts nothing (the chest flag has retired the area).
-- `tests/test_vahal_events.py`: the bytes above against the scene source, and a
+- `rust/psiv-core/src/scenes/vahal_events_image.rs`: the bytes above against the compiled scenes, and a
   negative control that changes the skill id byte in the image.
 
 These are state tests from constructed saves: **the campaign route does not

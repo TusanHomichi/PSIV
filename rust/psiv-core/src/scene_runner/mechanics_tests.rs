@@ -1,7 +1,7 @@
 //! The Vahal Fort and Weapon Plant ops and scenes (issue #82), run on
 //! synthetic maps: the platform ride, the conveyor carry, the party-state ops
 //! and the nineteen transcriptions' effect sequences. The retail bytes behind
-//! each number are checked by `tests/test_vahal_events.py`; the runtime half
+//! each number are checked by `scenes/vahal_events_image.rs`; the runtime half
 //! (live layout, collision, the trigger that fires them) is
 //! `rust/psiv-runtime/src/scene_vahal_tests.rs`.
 

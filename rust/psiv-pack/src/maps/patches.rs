@@ -3,8 +3,8 @@
 //! A write resolves to the collision cells it changes and a tile in the map's
 //! patch atlas, drawn with the map's own tileset and palette.
 //!
-//! `SCENE_CHUNK_WRITES` holds only the rows that add
-//! atlas chunks (`via` `"scene"`): Python's others are for its own guard.
+//! The scene writes the atlas must carry are `scene_writes.rs`'s; only its
+//! [`Via::Scene`] rows add chunks here.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -20,295 +20,18 @@ use crate::json::Json;
 use crate::png;
 
 mod palette;
+mod scene_writes;
 pub use palette::resolve_palette_effects;
+use scene_writes::{GARUBERK_DOOR_OPENING_1, GARUBERK_DOOR_OPENING_2};
+pub use scene_writes::{
+    SCENE_CHUNK_WRITES, SceneChunkWrite, Via, garuberk_door_chunks, row_chunks,
+};
 
 /// The atlas is one row of 32x32 tiles.
 pub const ATLAS_TILE_PIXELS: usize = CHUNK_PIXELS;
-const GARUBERK_DOOR_OPENING_1: u8 = 0x03;
-const GARUBERK_DOOR_OPENING_2: u8 = 0x04;
-const GARUBERK_DOOR_TABLES: [(usize, usize); 4] =
-    [(0x6F4D4, 28), (0x6F588, 28), (0x6F714, 16), (0x6F894, 16)];
-const GARUBERK_DOOR_CHECKS: [(usize, usize, &str); 2] = [
-    (
-        0x6F478,
-        4,
-        "3b56c2ed5644af7d34a8f1c88fbe72d1df7f628813d46fc67d55ce9af56c94ed",
-    ),
-    (
-        0x6F52E,
-        4,
-        "3b56c2ed5644af7d34a8f1c88fbe72d1df7f628813d46fc67d55ce9af56c94ed",
-    ),
-];
-
-/// One transcribed scene's live layout writes on one map that add atlas chunks.
-struct SceneChunkWrite {
-    scene: &'static str,
-    map_id: usize,
-    chunks: &'static [u8],
-    table: Option<(usize, usize)>,
-    checks: &'static [(usize, usize, &'static str)],
-}
-
-const SCENE_CHUNK_WRITES: &[SceneChunkWrite] = &[
-    SceneChunkWrite {
-        scene: "Cutscene_CrashLaanding",
-        map_id: 0x14C,
-        chunks: &[],
-        table: Some((0x76E58, 21)),
-        checks: &[],
-    },
-    SceneChunkWrite {
-        scene: "Event_SilenceTmDoorOpening",
-        map_id: 0x0F0,
-        chunks: &[
-            0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5A, 0x5B, 0x5C, 0x5D, 0x5E, 0x5F, 0x60, 0x61,
-            0x62, 0x63, 0x64, 0x65, 0x66, 0x67,
-        ],
-        table: None,
-        checks: &[
-            (
-                0x6FC34,
-                10,
-                "c02389baba9f4a918f6700ad2da075ad1a06b0176f1d461d65948bf3e0ac6c50",
-            ),
-            (
-                0x6FC5C,
-                26,
-                "2200d9c41dcea2862e7a284c3856d2ea7333d89f4bf30b7bed646036438f0374",
-            ),
-        ],
-    },
-    SceneChunkWrite {
-        scene: "Event_TylerGraveOpening",
-        map_id: 0x120,
-        chunks: &[0x47],
-        table: None,
-        checks: &[(
-            0x6FCF4,
-            4,
-            "07b83c75041fc6b0815809c23614ce75544e3062ea5be6586dfdd9750a03c866",
-        )],
-    },
-    SceneChunkWrite {
-        scene: "Event_VahFortMovingPlatform1",
-        map_id: 0x0CA,
-        chunks: &[0xC0, 0xC1, 0xC2, 0xC3, 0xCC, 0xCD],
-        table: None,
-        checks: &[
-            (
-                0x6C5EC,
-                12,
-                "077849545064674b12dd1d25e92d8f580395e200e772daf652f4cbe4bfa5fa72",
-            ),
-            (
-                0x6C5F8,
-                16,
-                "5ef366440f5421746594d1341faab462b134896307b28d43b28d924cdf473a94",
-            ),
-        ],
-    },
-    SceneChunkWrite {
-        scene: "Event_VahFortMovingPlatform2",
-        map_id: 0x0CA,
-        chunks: &[0xC0, 0xC1, 0xCC, 0xCD],
-        table: None,
-        checks: &[
-            (
-                0x6C77C,
-                12,
-                "02e31a9910873d523506c48f8039bd97af9846bb1c12ec844930c8534e287686",
-            ),
-            (
-                0x6C788,
-                16,
-                "cbb85ea56d0d8a9408575a56ed4cbb4357fc28ffa90ee2f21c3973b5d60a25a3",
-            ),
-        ],
-    },
-    SceneChunkWrite {
-        scene: "Event_WpnPlntMovingPlatform1",
-        map_id: 0x0C5,
-        chunks: &[0xC0, 0xC1, 0xC2, 0xC3, 0xCC, 0xCD],
-        table: None,
-        checks: &[
-            (
-                0x6C90C,
-                12,
-                "1acb329a78921da4e67b9ab0f79d31735234b1656bc90dda95627c7fb0adc426",
-            ),
-            (
-                0x6C918,
-                16,
-                "eac1eff696e570dac66534700f87d30adad42b02d5c56b0bfbd3b8d792fba695",
-            ),
-        ],
-    },
-    SceneChunkWrite {
-        scene: "Event_WpnPlntMovingPlatform2",
-        map_id: 0x0C5,
-        chunks: &[0xC0, 0xC1, 0xC2, 0xC3, 0xCC, 0xCD],
-        table: None,
-        checks: &[
-            (
-                0x6CA9C,
-                12,
-                "3d2d77621f415041e9af82215bb1b7122c63c0f8e81077d37a5711ac248daa81",
-            ),
-            (
-                0x6CAA8,
-                16,
-                "6192aa9c5f5a382cc3f4f24c5dcbc1f36975dd8b951ad6b66c9220ce77f50bd7",
-            ),
-        ],
-    },
-    SceneChunkWrite {
-        scene: "Event_WpnPlntMovingPlatform3",
-        map_id: 0x0C5,
-        chunks: &[0xC0, 0xC1, 0xC2, 0xC3, 0xCC, 0xCD],
-        table: None,
-        checks: &[
-            (
-                0x6CC2C,
-                12,
-                "db8d4c3333ad11ecb207e7325a1b7ac6b3c2adc399c8fc97b8c54d5c96cd9bdf",
-            ),
-            (
-                0x6CC38,
-                16,
-                "84aed78cff4dc9369ef0b8cc5d3ba6b81ad494ac731e79254951c68b4744c947",
-            ),
-        ],
-    },
-    SceneChunkWrite {
-        scene: "Event_WpnPlntMovingPlatform4",
-        map_id: 0x0C5,
-        chunks: &[0xC0, 0xC1, 0xC2, 0xC3, 0xCC, 0xCD],
-        table: None,
-        checks: &[
-            (
-                0x6CDB8,
-                12,
-                "d4c45cc022a62db7f8302a45f88157176b2381b3154be12535c7ee60d07187e8",
-            ),
-            (
-                0x6CDC4,
-                16,
-                "0d6e6a730d9f9e6a03b37f828f0b404e1cdff5341c0ada5885ae505e644db4f6",
-            ),
-        ],
-    },
-    SceneChunkWrite {
-        scene: "Event_WreckageEngine",
-        map_id: 0x0B6,
-        chunks: &[0xA6],
-        table: None,
-        checks: &[
-            (
-                0x6DD1A,
-                4,
-                "13fd8d48a8db48da0e682206bed7834ae44bb442a7791b4faa6255a2e8b8e868",
-            ),
-            (
-                0x6DD1E,
-                6,
-                "1ac7ce0485d428351b85187add31504f05fec031ee8f17f483b0c02e106a7426",
-            ),
-            (
-                0x6DD24,
-                6,
-                "8b6d9b6c98d951864a6de5d6d6817dcec0c3e265a87f5eb5c5d2cb03601a9128",
-            ),
-            (
-                0x6DD2A,
-                6,
-                "c524c8b43acc80554fc2ed02a078ff3a177fb2a28f207293a38aaaee9a42ac76",
-            ),
-        ],
-    },
-    SceneChunkWrite {
-        scene: "Cutscene_ZioDefeated",
-        map_id: 0x0D3,
-        chunks: &[],
-        // `loc_75EE0` (`lea (loc_75F34).l, a0`) and `loc_75F54`
-        // (`lea (loc_75FA8).l, a0`): 10 `$FF`-terminated triples of FG chunks
-        // (`$AD..=$C0`) at `(14..=16, 12)` on Nurvus B4 Part 2 (`$0D3`).
-        table: Some((0x75F34, 31)),
-        checks: &[
-            (
-                0x75EF0,
-                6,
-                "ca7902c73bee0c994008ae1bf8db2c1d9387c91d739fb46c7fdea8d7711613ea",
-            ),
-            (
-                0x75F64,
-                6,
-                "326f157c252f6e830f91e26a334c54c221d10263ef87f4d5479050f69e1d91f9",
-            ),
-        ],
-    },
-];
 
 fn refuse<T>(message: String) -> Result<T, PackError> {
     Err(PackError(message))
-}
-
-/// The bytes at `offset` match the pinned `(length, sha256)` (#461).
-fn pinned(rom: &[u8], offset: usize, length: usize, digest: &str) -> bool {
-    crate::rom::matches_pin(rom, offset, (length, digest))
-}
-
-/// `chunk_ids`: what a row writes, with every pinned byte checked.
-fn row_chunks(rom: &[u8], row: &SceneChunkWrite) -> Result<BTreeSet<u8>, PackError> {
-    for &(offset, length, digest) in row.checks {
-        if !pinned(rom, offset, length, digest) {
-            return refuse(format!("{}: the write at ${offset:06X} moved", row.scene));
-        }
-    }
-    let mut found: BTreeSet<u8> = row.chunks.iter().copied().collect();
-    if let Some((offset, length)) = row.table {
-        let table = rom.get(offset..offset + length);
-        let Some((ids, [0xFF])) = table.map(|t| t.split_at(length - 1)) else {
-            return refuse(format!(
-                "{}: the chunk table at ${offset:06X} is incomplete",
-                row.scene
-            ));
-        };
-        if ids.contains(&0xFF) {
-            return refuse(format!(
-                "{}: the chunk table at ${offset:06X} is incomplete",
-                row.scene
-            ));
-        }
-        found.extend(ids);
-    }
-    Ok(found)
-}
-
-/// `garuberk_door_chunks`: every chunk the four door tables write.
-fn garuberk_door_chunks(rom: &[u8]) -> Result<BTreeSet<u8>, PackError> {
-    for (offset, length, digest) in GARUBERK_DOOR_CHECKS {
-        if !pinned(rom, offset, length, digest) {
-            return refuse(format!("Garuberk door guard at ${offset:06X} moved"));
-        }
-    }
-    let mut chunks = BTreeSet::new();
-    for (offset, length) in GARUBERK_DOOR_TABLES {
-        let Some(table) = rom.get(offset..offset + length) else {
-            return refuse(format!(
-                "Garuberk door table at ${offset:06X} is incomplete"
-            ));
-        };
-        if table[length - 1] != 0xFF || !(length - 1).is_multiple_of(3) {
-            return refuse(format!(
-                "Garuberk door table at ${offset:06X} is incomplete"
-            ));
-        }
-        for row in table[..length - 1].as_chunks::<3>().0 {
-            chunks.extend(&row[1..3]);
-        }
-    }
-    Ok(chunks)
 }
 
 /// `scene_patch_chunks`: the original animation chunks this map's live scene
@@ -349,7 +72,7 @@ pub fn scene_patch_chunks(rom: &[u8], record: &MapRecord) -> Result<Vec<u8>, Pac
     }
     for row in SCENE_CHUNK_WRITES
         .iter()
-        .filter(|row| row.map_id == record.id)
+        .filter(|row| row.via == Via::Scene && row.map_id == record.id)
     {
         chunks.extend(row_chunks(rom, row)?);
     }

@@ -29,8 +29,8 @@ position and the temp flags) was already decoded: `trigger_custom.rs`,
 retail bytes of every event were read from the US image through `EventPtrs`
 (`$05A2B4`); the clone's bodies (`ps4.asm:145718..146700`) agree instruction for
 instruction and are corroboration, not the source.
-`tests/test_vahal_events.py` re-derives every literal below from the image and
-compares it with the scene source.
+`rust/psiv-core/src/scenes/vahal_events_image.rs` re-derives every literal below from the image and
+compares it with the compiled scene.
 
 ## The platforms
 
@@ -94,7 +94,7 @@ Tables: `$06C5EC`/`$06C5F8`, `$06C77C`/`$06C788`, `$06C90C`/`$06C918`,
 `$06CA9C`/`$06CAA8`, `$06CC2C`/`$06CC38`, `$06CDB8`/`$06CDC4` (start/ride). The
 frame count is `|destination - start| / 2`; the draft of this transcription had
 platforms `$18` and `$19` at 64 frames from a mis-subtraction, and
-`tests/test_vahal_events.py` is what pins the 112.
+`rust/psiv-core/src/scenes/vahal_events_image.rs` is what pins the 112.
 
 The flag is the platform's *position*: set means "moved down" for platform 1 and
 `$17..$1A`, "moved up" for platform 2 (`ps4.constants.asm:1826-1833`). The map's
@@ -268,7 +268,7 @@ map's `patch_tiles` atlas) are both modelled and active.
   starting nothing, and all five terminals.
 - `rust/psiv-runtime/tests/session_vahal.rs`: the platform ridden with held pad
   presses through `Session::frame`.
-- `tests/test_vahal_events.py` and `tests/test_scene_chunk_atlas.py` (the six
+- `rust/psiv-core/src/scenes/vahal_events_image.rs` and `rust/psiv-pack/tests/scene_chunk_atlas.rs` (the six
   `SCENE_CHUNK_WRITES` rows that put `$C0..$C3` in the two maps' atlases).
 
 These are state tests from constructed saves: **the campaign route does not

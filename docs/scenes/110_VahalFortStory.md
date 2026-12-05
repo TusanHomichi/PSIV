@@ -12,7 +12,7 @@ record](../field/PLATFORMS_AND_BELTS.md). Every body was read from the US image
 through its `EventPtrs` slot; the clone's `grand_cross=0` text (`ps4.asm:152965`,
 `:153114`) agrees and is corroboration only (it cuts `Event_DominatorsDefeated`
 off in the middle of an instruction, which is why that body is read from the
-image alone). `tests/test_vahal_events.py` re-derives every literal below from
+image alone). `rust/psiv-core/src/scenes/vahal_events_image.rs` re-derives every literal below from
 the image.
 
 All five read the **map's own tree**, `DialogueTree43` (shared by the overworld
@@ -139,7 +139,7 @@ leader as usual, so their final cells are the follow chain's, not the ring's.
   (negative control: silent once `$BB` is set).
 - `rust/psiv-runtime/tests/session_vahal.rs`: the barrier talk through
   `Session::frame` with pads.
-- `tests/test_vahal_events.py`: the bytes above against the scene source.
+- `rust/psiv-core/src/scenes/vahal_events_image.rs`: the bytes above against the compiled scenes.
 
 These are state tests from constructed saves: **the campaign route does not
 reach Vahal Fort**, and the route lane that does runs them for real.

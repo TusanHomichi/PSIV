@@ -1,5 +1,8 @@
 //! Atlas contracts use compiled scene operations, including platform builders,
-//! rather than parsing Rust source. Scene/ROM choreography guards stay Python.
+//! rather than parsing Rust source, against the in-memory emission. The same
+//! contracts against a built pack are
+//! `rust/psiv-pack/tests/scene_chunk_atlas.rs`, and the scene/ROM choreography
+//! guards `rust/psiv-core/src/scenes/vahal_events_image.rs`.
 use super::emission_tests::emission;
 use super::retail_tests::{array, num, retail};
 use crate::{
@@ -114,7 +117,8 @@ fn every_compiled_scene_write_and_platform_pair_resolves_in_the_emitted_map() {
         }
     }
     // Each of the six compiled platform builders must retain both pairs of
-    // start/end writes; the independent retail transcription stays Python.
+    // start/end writes; the independent retail transcription is psiv-core's
+    // `scenes/vahal_events_image.rs`.
     assert!(uncited(&writes, &rows).is_empty());
     for (scene, written) in &writes {
         if scene.contains("MovingPlatform") {

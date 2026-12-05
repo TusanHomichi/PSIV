@@ -4,7 +4,7 @@
 - **Pointer:** `CutscenePtrs[$17]`; scene `$8017`.
 - **Trigger:** `RunEventsJmpTbl[$38]`, Dark Force 2 `$9E` set and Snowstorm Gone
   `$A1` clear.
-- **Data:** `dezo_campaign.rs`, `DARK_FORCE_2_DEFEATED` (49 ops).
+- **Data:** `dezo_campaign_late.rs`, `DARK_FORCE_2_DEFEATED` (49 ops).
 
 ## Clone audit
 

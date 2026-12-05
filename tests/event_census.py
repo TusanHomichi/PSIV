@@ -2,7 +2,9 @@
 
 `tests/test_event_coverage.py` is the guard; this module is the derivation, so
 the guard, the document generator (`python3 -m tests.event_census --doc`) and
-the Rust table generator (`--rust`) read one source.
+the Rust table generator (`--rust`) read one source. The registered scenes are
+the compiled registry's (`psiv-scene-loads scene-scope`), not the scene
+sources' text.
 
 An event index reaches the field's event dispatcher (`FieldRoutine_Event`,
 `$5A266`) only through a write to `Event_Index` (`$FFFFECA8`, the word
@@ -40,15 +42,16 @@ from __future__ import annotations
 import re
 import struct
 import sys
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from psiv_tools.maps import extract_maps
 from psiv_tools.text import extract_dialogue
+from tools import rust_helper
 
 ROOT = Path(__file__).resolve().parents[1]
 ROM = ROOT / "Phantasy Star IV (USA).md"
-SCENES_DIR = ROOT / "rust" / "psiv-core" / "src" / "scenes"
 ASM = ROOT / "reference" / "ps4disasm" / "ps4.asm"
 
 EVENT_INDEX_OPERAND = 0xECA8
@@ -265,26 +268,13 @@ def direct_calls(rom: bytes, targets: dict[int, int]) -> list[tuple[int, int, st
     return found
 
 
-def registry_events(sources: dict[str, str] | None = None) -> dict[int, str]:
-    """Event index -> scene name for every scene in `rust/psiv-core/src/scenes`."""
-    if sources is None:
-        sources = {p.name: p.read_text(encoding="utf-8") for p in SCENES_DIR.glob("*.rs")}
-    consts: dict[str, int] = {}
-    for text in sources.values():
-        for m in re.finditer(
-            r"const (\w+): EventIndex = EventIndex\(\s*(0x[0-9A-Fa-f]+|\d+)\s*\)", text
-        ):
-            consts[m.group(1)] = int(m.group(2), 0)
-    found: dict[int, str] = {}
-    scene = re.compile(
-        r"pub static (\w+): Scene = Scene \{\s*name:\s*\"([^\"]+)\",\s*event:\s*"
-        r"(?:EventIndex\(\s*(0x[0-9A-Fa-f]+|\d+)\s*\)|\w+::(\w+)),",
-    )
-    for text in sources.values():
-        for m in scene.finditer(text):
-            index = int(m.group(3), 0) if m.group(3) else consts[m.group(4)]
-            found[index] = m.group(2)
-    return found
+def registry_events(scenes: Iterable[dict] | None = None) -> dict[int, str]:
+    """Event index -> scene name for every registered scene: the compiled
+    `SCENES`, as `psiv-scene-loads scene-scope` lists them (or `scenes`, a
+    listing in that form)."""
+    if scenes is None:
+        scenes = rust_helper.scene_scope(ROOT)
+    return {scene["event"]: scene["name"] for scene in scenes}
 
 
 @dataclass
@@ -523,6 +513,20 @@ def issue_counts(allowlist: dict[int, tuple[int, str]] = ALLOWLIST) -> str:
     return "\n".join(lines)
 
 
+def rust_consts(ceiling: int = ALLOWLIST_CEILING) -> str:
+    """The issues and the ceiling, as `rust/psiv-core/tests/event_census.rs`
+    declares them."""
+    issues = "\n".join(f"/// - #{issue} {ISSUE_AREAS[issue]}" for issue in ISSUES)
+    return (
+        "/// The tracking issues an allowlist entry may name:\n"
+        f"{issues}\n"
+        f"const ISSUES: [u32; {len(ISSUES)}] = [{', '.join(str(i) for i in ISSUES)}];\n"
+        "\n"
+        "/// The most the allowlist may hold. Lower it when a scene lands; never raise it.\n"
+        f"const ALLOWLIST_CEILING: usize = {ceiling};"
+    )
+
+
 def rust_rows(census: Census, registry: dict[int, str], allowlist: dict[int, tuple[int, str]] = ALLOWLIST) -> str:
     out = []
     for index in sorted(census.events):
@@ -549,6 +553,8 @@ COUNTS_BEGIN = "<!-- counts:begin -->"
 COUNTS_END = "<!-- counts:end -->"
 RUST_BEGIN = "    // census:begin"
 RUST_END = "    // census:end"
+CONSTS_BEGIN = "// allowlist:begin"
+CONSTS_END = "// allowlist:end"
 
 
 def between(text: str, begin: str, end: str) -> str:
@@ -564,6 +570,7 @@ def replace_between(text: str, begin: str, end: str, body: str) -> str:
 def write_generated(census: Census, registry: dict[int, str]) -> None:
     """Regenerate the table in the Rust test and the tables in the document."""
     rust = RUST_TABLE.read_text(encoding="utf-8")
+    rust = replace_between(rust, CONSTS_BEGIN, CONSTS_END, rust_consts())
     RUST_TABLE.write_text(
         replace_between(rust, RUST_BEGIN, RUST_END, rust_rows(census, registry)), encoding="utf-8"
     )

@@ -35,7 +35,7 @@ the whole entry.
 ## Retail transcription
 
 The scene holds each leg once, as the routine does: `GuildOp` reads the row the routine holds in `d1`,
-and the ten `SetDialogueTree`s are its ten `DialogueTreesToRAM` calls (`test_scene_trees.py` counts them).
+and the ten `SetDialogueTree`s are its ten `DialogueTreesToRAM` calls (`dialogue_trees_image.rs` counts them).
 
 ### Arrival
 

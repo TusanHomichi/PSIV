@@ -4,7 +4,7 @@
 - **Pointer:** `EventPtrs[$50]`; event `$0050`.
 - **Trigger:** `RunEventsJmpTbl[$3C]`, Dark Force 3 `$C5` set and defeat `$C6`
   clear.
-- **Data:** `dezo_campaign.rs`, `DARK_FORCE_3_DEFEATED` (2 ops).
+- **Data:** `dezo_campaign_late.rs`, `DARK_FORCE_3_DEFEATED` (2 ops).
 
 ## Clone audit
 

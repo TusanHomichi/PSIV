@@ -36,9 +36,9 @@ bytes. The body loads no tree. In the US image `Char_Move_Flags` is `$ECFE` and
 **The floor.** `GetMapLayoutOffset` adds `x + y * (Map_Row_Size_FG + 1)`; this map is 32 chunks wide,
 so `$20(a1)` is the next row. Pass `k` writes columns `15 + k` and `14 - k` (`d7` runs `-1, -3 ... -15`)
 on rows 12 and 13. `psiv_tools.map_patches.SCENE_CHUNK_WRITES` and its copy in the Rust builder
-(`rust/psiv-pack/src/maps/patches.rs`) carry the row that puts chunk `$A6` in the map's atlas, pinned
-to the four `move.b` sites (`$06DD1A`, `$06DD1E`, `$06DD24`, `$06DD2A`);
-`tests/test_scene_chunk_atlas.py` holds the two copies equal.
+(`rust/psiv-pack/src/maps/patches/scene_writes.rs`) carry the row that puts chunk `$A6` in the map's
+atlas, pinned to the four `move.b` sites (`$06DD1A`, `$06DD1E`, `$06DD24`, `$06DD2A`);
+`tests/test_map_patches.py` holds the two copies equal.
 
 **The portrait.** After the first `$F7` the saved text resumes on `$F4 $01` (Chaz). The body
 overwrites that operand with the next speaker, so the line after the pause is spoken by whoever

@@ -4,10 +4,10 @@
 //! are: `` `LE_ROOF_AGAIN` (78 ops) `` on a `**Data:**` line or in a table
 //! row. Every such statement under `docs/scenes` must equal that scene's
 //! `ops.len()`, so a change that grows a scene fails until its document says
-//! so (#632). The constant is tied to its scene by the `SCENES` list in
-//! `scenes/mod.rs`, read in order beside the registry itself. A constant two
-//! modules share (`RAJA_SICK`) is settled by the scene name the same line
-//! gives in backticks.
+//! so (#632). The constant is tied to its scene by [`SCENE_METADATA`], the
+//! static each registered scene is defined as. A constant two modules share
+//! (`RAJA_SICK`) is settled by the scene name the same line gives in
+//! backticks.
 //!
 //! Counts written in prose ("~78 ops", "14 ops.") are not read: they carry no
 //! constant to tie them to. `Event_GameStart` and `Event_MeetingHahn`, the two
@@ -15,7 +15,7 @@
 //! (`tests.rs`, `every_scene_matches_its_docs_op_count`).
 
 use super::documented_ranges::repo;
-use super::{SCENES, Scene};
+use super::{SCENE_METADATA, SCENES, Scene};
 
 /// One `` `CONST` (N ops) `` statement.
 #[derive(Debug)]
@@ -25,24 +25,6 @@ struct Statement {
     line: String,
     constant: String,
     ops: usize,
-}
-
-/// The constant names of `SCENES`, in order, read off `mod.rs`'s list.
-fn registry_constants(source: &str) -> Vec<String> {
-    let start = source
-        .find("pub static SCENES: &[Scene] = &[")
-        .expect("scenes/mod.rs declares SCENES");
-    let body = &source[start..];
-    let body = &body[body.find('\n').expect("SCENES spans lines") + 1..];
-    let body = &body[..body.find("\n];").expect("SCENES ends with `];`")];
-    body.lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with("//"))
-        .map(|line| {
-            let path = line.strip_suffix(',').unwrap_or(line);
-            path.rsplit("::").next().unwrap_or(path).to_owned()
-        })
-        .collect()
 }
 
 fn is_constant(name: &str) -> bool {
@@ -146,16 +128,12 @@ fn disagreements(statements: &[Statement], constants: &[String], scenes: &[Scene
         .collect()
 }
 
+/// The static each scene of [`SCENES`] is defined as, in order.
 fn constants() -> Vec<String> {
-    let source = std::fs::read_to_string(repo().join("rust/psiv-core/src/scenes/mod.rs"))
-        .expect("read scenes/mod.rs");
-    let constants = registry_constants(&source);
-    assert_eq!(
-        constants.len(),
-        SCENES.len(),
-        "the SCENES list read off mod.rs is the registry: {constants:?}"
-    );
-    constants
+    SCENE_METADATA
+        .iter()
+        .map(|meta| meta.symbol.to_owned())
+        .collect()
 }
 
 fn doc(name: &str) -> (String, String) {

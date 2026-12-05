@@ -680,5 +680,4 @@ pub static LUTZ_REVELATION: Scene = Scene {
 };
 
 #[path = "dezo_campaign_late.rs"]
-mod dezo_campaign_late;
-pub use dezo_campaign_late::*;
+pub(super) mod dezo_campaign_late;

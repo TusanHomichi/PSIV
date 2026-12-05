@@ -1,11 +1,15 @@
 """The glue between Python tools and the small Rust helpers they run.
 
-Four tools run a Rust executable: the native verifier
+Five tools run a Rust executable: the native verifier
 (tools/native_verifier.py) and the memory policy (tools/memory_policy.py),
-both JSON in and out, the float guard (tools/float_guard.py) and the exit-leak
-scanner (tools/godot.py). Each declares its `Helper`; this module owns the
-rest. It reads a helper's source inputs for its identity handshake, finds or
-builds its executable, and runs one JSON request/answer exchange.
+both JSON in and out, the float guard (tools/float_guard.py), the exit-leak
+scanner (tools/godot.py) and the scene registry reader (`SCENE_LOADS` here:
+`psiv-scene-loads scene-scope`, which oracle/sweep/route_abilities.py and
+tests/event_census.py share, and `scene-chunk-writes`, which
+tests/test_map_patches.py reads). Each other tool declares its `Helper`; this
+module owns the rest. It reads a helper's source inputs for its identity
+handshake, finds or builds its executable, and runs one JSON request/answer
+exchange.
 
 `provision` hands back each helper's executable. A `PSIV_*_BINARY` override
 (a Nix or release build) is used as given. A helper with an identity handshake
@@ -15,7 +19,7 @@ without a handshake. That run builds into `rust-helpers/` under the Cargo
 target directory (`HELPER_TARGET`). It never waits on Cargo's lock on the
 workspace target, which the gate's Rust lane holds, and its stale-output
 cleanup never deletes a workspace test executable. The Python suite provisions
-all four once before its workers start (tools/py_suite.py).
+all five once before its workers start (tools/py_suite.py).
 
 A failed Cargo build or a helper that exits non-zero is reported with its own
 output, before anything is parsed as JSON, so a compile error or a crash is
@@ -26,6 +30,7 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 from dataclasses import dataclass
+from functools import lru_cache
 import json
 import os
 from pathlib import Path
@@ -49,6 +54,36 @@ class Helper:
     @property
     def executable(self) -> str:
         return self.package + (".exe" if os.name == "nt" else "")
+
+
+#: The compiled scene registry (`rust/psiv-scene-loads`, `scene-scope`): every
+#: registered scene's module, static, name, event and the maps and event
+#: battles it loads and starts, read off the compiled ops with no ROM.
+SCENE_LOADS = Helper("psiv-scene-loads", "PSIV_SCENE_LOADS_BINARY", "scene registry reader")
+
+
+@lru_cache(maxsize=None)
+def _scene_loads(root: Path, mode: str) -> tuple[dict, ...]:
+    """A `psiv-scene-loads` listing, read once per process (the tables are
+    compiled in)."""
+    binary = provision(root, [SCENE_LOADS])[SCENE_LOADS.override]
+    run = subprocess.run([str(binary), mode], capture_output=True, text=True, check=False)
+    if run.returncode:
+        raise ValueError(f"{SCENE_LOADS.what} {mode} failed (exit {run.returncode}): "
+                         + _output_text(run.stdout, run.stderr))
+    return tuple(json.loads(run.stdout))
+
+
+def scene_scope(root: Path) -> tuple[dict, ...]:
+    """`psiv-scene-loads scene-scope`: every registered scene, in `SCENES`
+    order, with what it loads and starts."""
+    return _scene_loads(root, "scene-scope")
+
+
+def scene_chunk_writes(root: Path) -> tuple[dict, ...]:
+    """`psiv-scene-loads scene-chunk-writes`: the pack builder's scene
+    layout-write rows, in table order."""
+    return _scene_loads(root, "scene-chunk-writes")
 
 
 def source_inputs(root: Path, names) -> dict[str, str]:

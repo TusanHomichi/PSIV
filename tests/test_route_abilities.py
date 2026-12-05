@@ -4,7 +4,9 @@ The derivation joins the runtime pack's tables, so the controls hand it
 constructed ones (`Data`) and never a cartridge record. The two scope readers (a named stretch
 and an explicit map pattern) share one derivation; the ledger the classes come
 from is the committed `docs/battle/ENEMY_ABILITIES.md`, whose counts a test
-recomputes.
+recomputes. Scene records come from the compiled registry
+(`psiv-scene-loads scene-scope`); the controls hand the record readers a
+constructed registry listing.
 """
 import json
 import pathlib
@@ -14,7 +16,7 @@ import unittest
 
 from oracle.sweep import route_abilities as ra
 from oracle.sweep.route_abilities import (Data, Scope, classes, derive,
-                                          ledger_classes, scene_records)
+                                          ledger_classes, module_records)
 
 
 def data() -> Data:
@@ -50,6 +52,21 @@ def scope() -> Scope:
 
 LEDGER = {i: {"class": "damage", "status": "unsupported", "section": "2",
               "gated": False} for i in range(1, 5)}
+
+
+def registered(module: str, symbol: str, maps: list[int], battles: list[int]) -> dict:
+    """One row of `psiv-scene-loads scene-scope`'s listing."""
+    return {"module": module, "symbol": symbol, "name": f"Event_{symbol}", "event": 1,
+            "maps": maps, "flight_legs": [], "battles": battles}
+
+
+#: A registry listing in which another module's scene sits between two of
+#: `post_zio_cutscenes`', as the real `SCENES` interleaves them.
+REGISTRY = (
+    registered("post_zio_cutscenes", "ONE", [0x15F], [8]),
+    registered("dezolis_route", "ELSEWHERE", [0x20], [7]),
+    registered("post_zio_cutscenes", "TWO", [], [9]),
+)
 
 
 class DerivationTests(unittest.TestCase):
@@ -89,16 +106,26 @@ class DerivationTests(unittest.TestCase):
 
 
 class ScopeTests(unittest.TestCase):
-    def test_scene_boundary_does_not_import_an_unselected_battle(self):
-        text = """pub static ONE: Scene = Scene { ops: &[
-            SceneOp::LoadMap { map: 0x15F, prev_map: 1 },
-            SceneOp::StartBattle { index: 8 }, ] };
-            pub static TWO: Scene = Scene { ops: &[
-            SceneOp::LoadFlightMap { map: 0x20 },
-            SceneOp::StartBattle { index: 9 }, ] };"""
-        records = scene_records(text)
+    def test_a_module_s_records_do_not_import_another_module_s_scene(self):
+        records = module_records(REGISTRY, "post_zio_cutscenes")
+        self.assertEqual(list(records), ["ONE", "TWO"], "registry order")
         self.assertEqual(records["ONE"], ([0x15F], [8]))
-        self.assertEqual(records["TWO"], ([0x20], [9]))
+        self.assertEqual(records["TWO"], ([], [9]))
+        # Negative control: the scene between them in the registry is the
+        # other module's, and its map and battle stay out.
+        self.assertEqual(module_records(REGISTRY, "dezolis_route"),
+                         {"ELSEWHERE": ([0x20], [7])})
+
+    def test_the_stretch_scenes_are_the_compiled_post_zio_records(self):
+        records = module_records(ra.scene_scope(), ra.STRETCH_SCENE_MODULE)
+        names = list(records)
+        self.assertEqual(names[names.index("SPACESHIP_SABOTAGE"):
+                               names.index("DARK_FORCE_1_DEFEATED") + 1],
+                         ["SPACESHIP_SABOTAGE", "CRASH_LANDING", "LANDALE", "KURAN_ARRIVAL",
+                          "NEAR_DARK_FORCE_1", "DARK_FORCE_1", "DARK_FORCE_1_DEFEATED"])
+        # The sabotage's Cancel path reloads through the flight table, which
+        # names no map: the record keeps only the ship interior it loads.
+        self.assertEqual(records["SPACESHIP_SABOTAGE"], ([0x18C], [8]))
 
     def test_the_named_stretch_reads_the_route_and_the_scenes(self):
         found = ra.stretch_scope(ra.STRETCHES["zelan-kuran"])
@@ -217,23 +244,30 @@ class ScopeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "does not reach"):
             ra.stretch_scope(stretch)
 
-    def test_a_scene_record_follows_its_modules_glob_reexport(self):
+    def test_a_scene_record_is_its_module_s_static_and_an_absent_one_is_an_error(self):
+        self.assertEqual(ra.scene_record(REGISTRY, "post_zio_cutscenes", "TWO"), ([], [9]))
+        # A static another module defines, or none does, is an error, not an
+        # empty record.
+        for module, symbol in (("dezolis_route", "ONE"), ("post_zio_cutscenes", "ABSENT")):
+            with self.subTest(symbol=symbol), \
+                    self.assertRaisesRegex(KeyError, f"no registered scene {module}::{symbol}"):
+                ra.scene_record(REGISTRY, module, symbol)
+
+    def test_every_endgame_scene_document_names_a_registered_scene(self):
+        scope = Scope()
+        for document in ra.ENDGAME_SCENE_DOCS:
+            ra.add_scene_doc(scope, ra.ROOT / document)
+        self.assertEqual([entry["document"] for entry in scope.scenes],
+                         [str(ra.ROOT / document) for document in ra.ENDGAME_SCENE_DOCS])
+        self.assertIsNotNone(scope.registry_sha256, "the registry is in the evidence")
+        # Negative control: a Data row naming the module a static is not
+        # defined in is refused, not resolved by its static alone.
         with tempfile.TemporaryDirectory() as root:
-            parent = pathlib.Path(root, "parent.rs")
-            parent.write_text(
-                "pub static OWN: Scene = Scene { ops: &[SceneOp::StartBattle { index: 3 }] };\n"
-                '#[path = "child.rs"]\nmod child;\npub use child::*;\n')
-            pathlib.Path(root, "child.rs").write_text(
-                "pub static MOVED: Scene = Scene { ops: &[\n"
-                "SceneOp::LoadMap { map: 0x16F, prev_map: 1 },\n"
-                "SceneOp::StartBattle { index: 26 }, ] };\n")
-            read = []
-            self.assertEqual(ra.scene_record(parent, "MOVED", read), ([0x16F], [26]))
-            self.assertEqual([path.name for path in read], ["parent.rs", "child.rs"])
-            self.assertEqual(ra.scene_record(parent, "OWN"), ([], [3]))
-            # A static neither file defines is an error, not an empty record.
-            with self.assertRaises(KeyError):
-                ra.scene_record(parent, "ABSENT")
+            document = pathlib.Path(root, "scene.md")
+            document.write_text("- **Data:** `dezo_campaign.rs`, `DARK_FORCE_2_DEFEATED`.\n")
+            with self.assertRaisesRegex(
+                    ValueError, "no registered scene dezo_campaign::DARK_FORCE_2_DEFEATED"):
+                ra.add_scene_doc(Scope(), document)
 
     def test_a_map_outside_the_encounter_table_draws_nothing(self):
         outside = data()

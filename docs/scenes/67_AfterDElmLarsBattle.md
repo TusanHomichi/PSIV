@@ -4,7 +4,7 @@
 - **Pointer:** `EventPtrs[$57]`; event `$0057`.
 - **Trigger:** `RunEventsJmpTbl[$41]`, DElm Lars `$93` set, defeat `$A5` and
   Dark Force 2 `$9E` clear.
-- **Data:** `dezo_campaign.rs`, `AFTER_D_ELM_LARS_BATTLE` (2 ops).
+- **Data:** `dezo_campaign_late.rs`, `AFTER_D_ELM_LARS_BATTLE` (2 ops).
 
 ## Clone audit
 

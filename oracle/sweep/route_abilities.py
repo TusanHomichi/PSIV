@@ -17,13 +17,18 @@ by default):
 * **A named stretch** (`--stretch`, the default): the route file's objectives
   (`rust/psiv-campaign/routes/main.json`) from the chapter that opens the
   stretch to the stretch's own last chapter each name a `map`; the scenes the stretch starts
-  (`rust/psiv-core/src/scenes/post_zio_cutscenes.rs`, the statics from
-  `SPACESHIP_SABOTAGE` to `DARK_FORCE_1_DEFEATED`) name the maps they load and
-  the event battles they start.
+  (the `post_zio_cutscenes` statics from `SPACESHIP_SABOTAGE` to
+  `DARK_FORCE_1_DEFEATED`) name the maps they load and the event battles they
+  start.
 * **An explicit scope** (`--map-pattern` and `--scene-doc`): every map whose
   symbol matches the pattern, plus the maps and event battles of the scene
   records the given scene documents name in their **Data** row. Map families and
   scene documents are scope inputs, never an ability id list.
+
+A scene's maps and battles are its compiled ops' `LoadMap` maps and
+`StartBattle` indexes, as `psiv-scene-loads scene-scope` lists them
+(`tools/rust_helper.py`), never a reading of the Rust source. A
+`LoadFlightMap` names no map: its flight table picks the row at run time.
 
 Either way:
 
@@ -61,20 +66,19 @@ import pathlib
 import re
 import sys
 
+from tools import rust_helper
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 PACK = ROOT / "runtime-pack"
 ROUTE = ROOT / "rust" / "psiv-campaign" / "routes" / "main.json"
-SCENE_DIR = ROOT / "rust" / "psiv-core" / "src" / "scenes"
-SCENES = SCENE_DIR / "post_zio_cutscenes.rs"
+#: The scene module whose statics a stretch's `first_scene`..`last_scene` name.
+STRETCH_SCENE_MODULE = "post_zio_cutscenes"
 LEDGER = ROOT / "docs" / "battle" / "ENEMY_ABILITIES.md"
 #: The pack files a derivation reads, relative to `--data-dir`.
 DATA_FILES = ("battle/formations.json", "battle/enemies.json",
               "battle/abilities.json", "manifest.json")
-
-_LOAD_MAP = re.compile(
-    r"(?:LoadMap|LoadFlightMap)\s*\{\s*map:\s*(0x[0-9A-Fa-f]+|\d+)")
-_START_BATTLE = re.compile(r"StartBattle\s*\{\s*index:\s*(0x[0-9A-Fa-f]+|\d+)")
-_SCENE = re.compile(r"pub static ([A-Z0-9_]+): Scene = Scene \{")
+#: The `--out` evidence key of the scene registry a scope read.
+REGISTRY_INPUT = "psiv-scene-loads scene-scope"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -88,7 +92,7 @@ class Stretch:
     first_chapter: str | None
     #: Last route chapter id of the slice.
     last_chapter: str | None
-    #: First and last scene static of `post_zio_cutscenes.rs` the slice starts;
+    #: First and last scene static of `STRETCH_SCENE_MODULE` the slice starts;
     #: `None` when the slice's scenes live elsewhere and its battles are named in
     #: `extra_battles`.
     first_scene: str | None
@@ -228,6 +232,15 @@ class Scope:
     scenes: list[dict] = dataclasses.field(default_factory=list)
     #: Every file the scope was read from, for the evidence file's hashes.
     inputs: list[pathlib.Path] = dataclasses.field(default_factory=list)
+    #: The SHA-256 of the scene registry listing, once the scope reads it.
+    registry_sha256: str | None = None
+
+    def registry(self) -> tuple[dict, ...]:
+        """The registered scenes (`scene_scope`), noted for the evidence file."""
+        scenes = scene_scope()
+        self.registry_sha256 = hashlib.sha256(
+            json.dumps(scenes, sort_keys=True).encode()).hexdigest()
+        return scenes
 
     def add_map(self, map_id: int, where: str) -> None:
         reasons = self.maps.setdefault(map_id, [])
@@ -272,62 +285,37 @@ class Data:
                          for e in manifest["maps"] + manifest.get("skipped", [])})
 
 
-def scene_records(text: str) -> dict[str, tuple[list[int], list[int]]]:
-    """`{static name: (maps loaded, battles started)}` of each `Scene` static.
-
-    Each record ends where the next static begins, so a later, unrelated
-    scene's `StartBattle` never leaks into the one before it. Flight maps count
-    as maps: a pattern over map symbols selects them too.
-    """
-    marks = list(_SCENE.finditer(text))
-    records = {}
-    for index, mark in enumerate(marks):
-        end = marks[index + 1].start() if index + 1 < len(marks) else len(text)
-        body = text[mark.start():end]
-        records[mark.group(1)] = (
-            [int(v, 0) for v in _LOAD_MAP.findall(body)],
-            [int(v, 0) for v in _START_BATTLE.findall(body)])
-    return records
+def scene_scope() -> tuple[dict, ...]:
+    """Every registered scene, in `SCENES` order: `psiv-scene-loads scene-scope`."""
+    return rust_helper.scene_scope(ROOT)
 
 
-_GLOB_REEXPORT = re.compile(
-    r'#\[path\s*=\s*"([^"]+\.rs)"\]\s*mod\s+(\w+);\s*pub use \2::\*;')
+def module_records(scenes, module: str) -> dict[str, tuple[list[int], list[int]]]:
+    """`{static: (maps loaded, battles started)}` of `module`'s registered
+    scenes, in registry order (each module's statics keep their file order)."""
+    return {scene["symbol"]: (list(scene["maps"]), list(scene["battles"]))
+            for scene in scenes if scene["module"] == module}
 
 
-def scene_record(source: pathlib.Path, name: str,
-                 inputs: list[pathlib.Path] | None = None
-                 ) -> tuple[list[int], list[int]]:
-    """`(maps, battles)` of the `Scene` static `name`, as `source` exports it.
-
-    A scene module may split its statics into a child file it re-exports with
-    `#[path = "x.rs"] mod x; pub use x::*;` (`dezo_campaign.rs` does), so a
-    static the file does not define is looked up in those children - the
-    module's own export, not a search of every scene file. `inputs` collects
-    each file read.
-    """
-    text = source.read_text()
-    if inputs is not None:
-        inputs.append(source)
-    records = scene_records(text)
-    if name in records:
-        return records[name]
-    for child, _module in _GLOB_REEXPORT.findall(text):
-        try:
-            return scene_record(source.parent / child, name, inputs)
-        except KeyError:
-            continue
-    raise KeyError(f"{source.name} exports no scene {name}")
+def scene_record(scenes, module: str, symbol: str) -> tuple[list[int], list[int]]:
+    """`(maps, battles)` of the registered scene `module::symbol`; a static
+    the registry does not hold is a `KeyError`, never an empty record."""
+    records = module_records(scenes, module)
+    if symbol not in records:
+        raise KeyError(f"no registered scene {module}::{symbol}")
+    return records[symbol]
 
 
 def add_scene_doc(scope: Scope, path: pathlib.Path) -> None:
-    """The maps and battles of the scene record a document's **Data** row names."""
+    """The maps and battles of the scene record a document's **Data** row
+    names: `` `<module>.rs`, `<STATIC>` ``, the file that defines the static."""
     text = path.read_text()
     match = re.search(r"\*\*Data:\*\* `([^`]+\.rs)`, `([^`]+)`", text)
     if not match:
         raise ValueError(f"{path}: no literal scene Data row")
-    read: list[pathlib.Path] = []
+    module = pathlib.PurePosixPath(match[1]).stem
     try:
-        loaded, started = scene_record(SCENE_DIR / match[1], match[2], read)
+        loaded, started = scene_record(scope.registry(), module, match[2])
     except KeyError as error:
         raise ValueError(f"{path}: {error.args[0]}") from None
     for map_id in loaded:
@@ -336,7 +324,7 @@ def add_scene_doc(scope: Scope, path: pathlib.Path) -> None:
         scope.add_battle(index, match[2])
     scope.scenes.append({"document": str(path), "record": match[2],
                          "maps": loaded, "battles": started})
-    scope.inputs.extend((path, *read))
+    scope.inputs.append(path)
 
 
 def add_family(scope: Scope, data: "Data", pattern: str, why: str) -> None:
@@ -355,7 +343,7 @@ def stretch_scope(stretch: Stretch, data: "Data | None" = None) -> Scope:
     `data` is read only for a stretch with map families (`Data.load()` when
     it is not given).
     """
-    scope = Scope(inputs=[ROUTE, SCENES])
+    scope = Scope(inputs=[ROUTE])
     if stretch.first_chapter is not None:
         chapters = json.loads(ROUTE.read_text())["chapters"]
         ids = [chapter["id"] for chapter in chapters]
@@ -373,7 +361,7 @@ def stretch_scope(stretch: Stretch, data: "Data | None" = None) -> Scope:
     for document in stretch.scene_docs:
         add_scene_doc(scope, ROOT / document)
     if stretch.first_scene is not None:
-        records = scene_records(SCENES.read_text())
+        records = module_records(scope.registry(), STRETCH_SCENE_MODULE)
         names = list(records)
         first = names.index(stretch.first_scene)
         last = names.index(stretch.last_scene)
@@ -646,6 +634,8 @@ def main(argv: list[str] | None = None) -> int:
     if arguments.out:
         hashes = sha256_of(scope.inputs + [LEDGER]
                            + [arguments.data_dir / name for name in DATA_FILES])
+        if scope.registry_sha256 is not None:
+            hashes[REGISTRY_INPUT] = scope.registry_sha256
         result["source_sha256"] = dict(sorted(hashes.items()))
         arguments.out.parent.mkdir(parents=True, exist_ok=True)
         arguments.out.write_text(json.dumps(result, indent=2) + "\n")
