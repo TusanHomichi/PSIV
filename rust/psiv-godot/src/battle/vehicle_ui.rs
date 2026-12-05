@@ -94,22 +94,26 @@ pub(super) fn uses_word(current: u8) -> u16 {
 /// Both rows carry a cursor: the open routine seeds each with
 /// [`SEED_CURSOR`]. `Battle_VehSkills` blinks the selected row between
 /// `$E197` and `$E196` (`red`), and `Battle_UpdateRedCursor` writes `$E196`
-/// to a row the cursor leaves (`ps4.asm:1567`), so a row keeps the seed until
-/// the cursor first reaches it. The view carries no cursor history (#863):
-/// the window opens on the first entry, so a row before the cursor has been
-/// left and a row after it not yet reached, retail's word on every path but
-/// the one the source notes record.
+/// to the row it stands on (`ps4.asm:1567`), so a row keeps the seed until
+/// the cursor first reaches it: the runtime's `visited` says which have.
 /// The name, separator and uses take `$E000` (line 3), or `$C000` (line 2)
 /// when no uses are left (`ps4.asm:7405-7408`); `Battle_VehSkills` refuses
 /// that entry by reading the `$C000` word back (`ps4.asm:7472-7474`). An id
 /// past `VehicleAttackNames` leaves its name cells empty.
-pub(super) fn cells(slots: &[SkillSlotView], cursor: usize, red: bool) -> Vec<Cell> {
+pub(super) fn cells(
+    slots: &[SkillSlotView],
+    cursor: usize,
+    visited: [bool; 2],
+    red: bool,
+) -> Vec<Cell> {
     let mut cells = Vec::new();
-    for (index, (slot, row)) in slots.iter().zip(ENTRY_ROWS).enumerate() {
-        let cursor_word = match index.cmp(&cursor) {
-            std::cmp::Ordering::Equal => CursorWords::MOUNTED.word(true, red),
-            std::cmp::Ordering::Less => CursorWords::MOUNTED.blue,
-            std::cmp::Ordering::Greater => SEED_CURSOR,
+    for (index, ((slot, row), visited)) in slots.iter().zip(ENTRY_ROWS).zip(visited).enumerate() {
+        let cursor_word = if index == cursor {
+            CursorWords::MOUNTED.word(true, red)
+        } else if visited {
+            CursorWords::MOUNTED.blue
+        } else {
+            SEED_CURSOR
         };
         cells.push(Cell {
             column: CURSOR_COLUMN,
@@ -150,6 +154,7 @@ pub(super) fn draw(
     chrome: &BattleChrome,
     slots: &[SkillSlotView],
     cursor: usize,
+    visited: [bool; 2],
     red: bool,
     quads: &mut Vec<Quad>,
 ) {
@@ -176,7 +181,7 @@ pub(super) fn draw(
         row,
         line,
         word,
-    } in cells(slots, cursor, red)
+    } in cells(slots, cursor, visited, red)
     {
         let dest = tile_dest(column, row);
         match word {

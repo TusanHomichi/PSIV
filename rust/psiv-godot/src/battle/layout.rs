@@ -32,6 +32,27 @@ pub(super) const fn attack_layer_offset(high_priority: bool) -> i32 {
 /// None` (`BattleView::transient`).
 pub(super) const DEFAULT_TRANSIENT_COLUMN: i32 = 11;
 
+/// How many rows higher the narration windows open with `Vehicle_Index` set,
+/// clear of the machine's panel: each routine swaps its plane cell for one
+/// six rows up, `$FFFF8514` for the wide window's `$FFFF8814`
+/// (`Battle_OpenDefeatedMsg`'s `loc_4542`, `ps4.asm:6443`; `loc_4660`,
+/// `ps4.asm:6522`) and `$FFFF8616` for the transient windows' `$FFFF8916`
+/// (`loc_2AC0`, `ps4.asm:4263`; `Battle_OpenRunMessage`'s `loc_4708`,
+/// `ps4.asm:6572`; `Battle_OpenRunFailMsg`'s `loc_4848`, `ps4.asm:6659`).
+pub(super) const MOUNTED_MESSAGE_RISE: i32 = 6;
+
+/// Where the battle opens the narration window `rect`: as given on foot, and
+/// [`MOUNTED_MESSAGE_RISE`] rows higher when `mounted`.
+pub(super) fn message_rect(rect: WindowRect, mounted: bool) -> WindowRect {
+    if !mounted {
+        return rect;
+    }
+    WindowRect {
+        y: rect.y - (MOUNTED_MESSAGE_RISE * BATTLE_CELL_PIXELS) as f32,
+        ..rect
+    }
+}
+
 /// The same center-out seats used by the combat sprites, in screen order.
 pub(super) const STATUS_FIGHTERS: [u8; 5] = [4, 2, 1, 3, 5];
 

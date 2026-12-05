@@ -1,5 +1,5 @@
 //! `battle/art/command_ui.json`: the battle's command icon and cursor tiles,
-//! and the mounted battle's window tiles.
+//! and the mounted battle's window tiles and vehicle panels.
 //!
 //! `loc_7382` (`ps4.asm:10978`) decompresses two Nemesis streams into VRAM as a
 //! battle loads: 30 icon tiles at ROM `$27D860` to tile `$15E` and 8 cursor
@@ -11,7 +11,8 @@
 //! With `Vehicle_Index` set, `loc_7382` branches to `loc_740E`
 //! (`ps4.asm:11017`) instead, which decompresses ROM `$27D152` to tile `$196`:
 //! the nine window tiles every mounted window draws with
-//! ([`MountedWindowArt`]).
+//! ([`MountedWindowArt`]), then the machine's own panel
+//! ([`VehiclePanelArt`]).
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -19,6 +20,7 @@ use std::path::Path;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use super::vehicle_panel::{self, VehiclePanelArt};
 use crate::error::DataError;
 use crate::manifest::PACK_FORMAT_VERSION;
 
@@ -57,6 +59,10 @@ pub struct CommandUiArt {
     /// before it can be named and refused ([`CommandUiArt::load`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mounted_window: Option<MountedWindowArt>,
+    /// Each machine's panel, by `Vehicle_Index`. Optional only so that a pack
+    /// written before it can be named and refused ([`CommandUiArt::load`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vehicle_panels: Option<Vec<VehiclePanelArt>>,
 }
 
 /// What a mounted battle's windows draw with besides the font and fill.
@@ -85,9 +91,10 @@ impl CommandUiArt {
     /// [`DataError`] for an unreadable or malformed file, a format-version
     /// mismatch, a missing required VRAM tile, an invalid palette word, or a
     /// row that is not eight hex digits. A pack written before the mounted
-    /// window art is refused with [`DataError::ManifestMismatch`] naming
-    /// `"rebuild the pack"`: drawing mounted windows from the on-foot tiles
-    /// (or none) is what that art replaces.
+    /// window art or the vehicle panels is refused with
+    /// [`DataError::ManifestMismatch`] naming `"rebuild the pack"`: drawing
+    /// mounted windows from the on-foot tiles (or none), and the on-foot
+    /// status strip in place of the machine's panel, is what they replace.
     pub fn load(pack_dir: &Path) -> Result<CommandUiArt, DataError> {
         Self::load_overlay(&crate::mods::PackOverlay::base(pack_dir))
     }
@@ -169,13 +176,23 @@ impl CommandUiArt {
                 ));
             }
         }
-        validate_tiles(path, &mounted.tiles, MOUNTED_FIRST_TILE, MOUNTED_LAST_TILE)
+        validate_tiles(path, &mounted.tiles, MOUNTED_FIRST_TILE, MOUNTED_LAST_TILE)?;
+        vehicle_panel::validate(path, self.vehicle_panels.as_deref())
     }
 
     /// The pattern the cartridge loads to `vram_tile`, as CRAM indices.
     #[must_use]
     pub fn tile(&self, vram_tile: u16) -> Option<[[u8; 8]; 8]> {
         lookup_tile(&self.tiles, FIRST_TILE, vram_tile)
+    }
+
+    /// The panel `loc_740E` draws for `vehicle_index`.
+    #[must_use]
+    pub fn vehicle_panel(&self, vehicle_index: u16) -> Option<&VehiclePanelArt> {
+        self.vehicle_panels
+            .as_ref()?
+            .iter()
+            .find(|panel| panel.vehicle_index == vehicle_index)
     }
 
     /// The mounted window pattern at `vram_tile` (`$196..$19E`), as CRAM
@@ -324,6 +341,7 @@ mod tests {
                 line_2_fill: 0x0460,
                 line_2_ink: 0x08A0,
             }),
+            vehicle_panels: Some(vehicle_panel::synthetic_panels()),
         }
     }
 
@@ -460,6 +478,43 @@ mod tests {
             "{error:?}"
         );
         assert!(error.to_string().contains("rebuild the pack"), "{error}");
+    }
+
+    /// A pack written after the mounted window art but before the panels
+    /// (#857's shape): it must ask for a rebuild rather than load, so a
+    /// mounted battle never draws the on-foot status strip in the panel's
+    /// place.
+    #[test]
+    fn a_pack_without_the_vehicle_panels_asks_for_a_rebuild() {
+        let pack = TempArt::new();
+        let mut old = serde_json::to_value(complete_art()).expect("serialize the art");
+        old.as_object_mut()
+            .expect("an object")
+            .remove("vehicle_panels")
+            .expect("complete art has panels");
+        std::fs::write(
+            pack.dir.join(COMMAND_UI_ART_PATH),
+            serde_json::to_vec(&old).expect("serialize the old shape"),
+        )
+        .expect("write command art");
+        let error = CommandUiArt::load(&pack.dir).expect_err("an old pack must not load");
+        assert!(
+            matches!(
+                &error,
+                DataError::ManifestMismatch { field: "vehicle_panels", record, .. }
+                    if record.contains("rebuild the pack")
+            ),
+            "{error:?}"
+        );
+        assert!(error.to_string().contains("rebuild the pack"), "{error}");
+        let art = pack
+            .load(&complete_art())
+            .expect("the same art with panels");
+        assert_eq!(
+            art.vehicle_panel(3).map(|panel| panel.vehicle_index),
+            Some(3)
+        );
+        assert!(art.vehicle_panel(0).is_none() && art.vehicle_panel(4).is_none());
     }
 
     #[test]

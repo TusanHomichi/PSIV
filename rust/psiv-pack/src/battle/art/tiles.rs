@@ -30,7 +30,7 @@ const MOVE_L_IMMEDIATE_TO_SHORT: u16 = 0x21FC;
 const LINE_2_INDEX_14: u16 = 0xFB5C;
 
 /// One tile's eight rows, one hex digit per pixel, as the VDP reads 4bpp.
-fn rows(tile: &[u8]) -> Vec<String> {
+pub(super) fn rows(tile: &[u8]) -> Vec<String> {
     tile.chunks(4)
         .map(|row| {
             row.iter()
@@ -97,7 +97,11 @@ pub fn command_ui(rom: &[u8]) -> Result<Json, PackError> {
         .with("streams", streams)
         .with("tile_count", tiles.len())
         .with("tiles", tiles)
-        .with("mounted_window", mounted_window(rom)?))
+        .with("mounted_window", mounted_window(rom)?)
+        .with(
+            "vehicle_panels",
+            super::vehicle_panels::vehicle_panels(rom)?,
+        ))
 }
 
 /// The mounted window tiles and `loc_7634`'s mounted line-2 fill and ink.

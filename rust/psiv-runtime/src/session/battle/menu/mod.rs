@@ -162,10 +162,33 @@ pub(super) fn list_step(previous: Pad, pad: Pad) -> isize {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct VehicleWindow {
     /// The selected slot.
-    pub(crate) cursor: usize,
+    cursor: usize,
+    /// The rows the cursor has been on since the window opened.
+    ///
+    /// `Battle_VehOpenSkills` (`ps4.asm:7386`) seeds both rows' cursor cells
+    /// with `$E6E7`, and `Battle_UpdateRedCursor` (`ps4.asm:1567`) writes
+    /// `$E196` to the selected row's cell every frame before it steps, so a
+    /// row keeps the seed only until the cursor first stands on it, and the
+    /// window's next opening seeds both again.
+    visited: [bool; VEHICLE_SKILL_ROWS],
 }
 
 impl VehicleWindow {
+    /// The window as `Battle_VehOpenSkills` opens it, on `row`: the row
+    /// `Battle_VehSkills` keeps in `Battle_Char_Comd_Index`
+    /// ([`CursorMemory::vehicle_skill_row`]).
+    pub(crate) fn open(row: usize) -> VehicleWindow {
+        let cursor = row.min(VEHICLE_SKILL_ROWS - 1);
+        let mut visited = [false; VEHICLE_SKILL_ROWS];
+        visited[cursor] = true;
+        VehicleWindow { cursor, visited }
+    }
+
+    /// The selected row, which the battle keeps for the next opening.
+    pub(crate) const fn cursor(&self) -> usize {
+        self.cursor
+    }
+
     /// Reads one frame of the mounted skill window: the orders an accept
     /// gave, and the sound the frame writes.
     pub(crate) fn input(
@@ -192,7 +215,7 @@ impl VehicleWindow {
         previous: Pad,
         pad: Pad,
     ) -> (Option<RoundOrders>, Option<u8>) {
-        let rows = slots.len().max(1);
+        let rows = slots.len().clamp(1, VEHICLE_SKILL_ROWS);
         let stepped = if pad.is_pressed(previous, Button::Up) {
             self.cursor = (self.cursor + rows - 1) % rows;
             true
@@ -202,6 +225,7 @@ impl VehicleWindow {
         } else {
             false
         };
+        self.visited[self.cursor] = true;
         let orders = slots
             .get(self.cursor)
             .filter(|slot| accept_pressed(previous, pad) && slot.current > 0)
@@ -215,6 +239,7 @@ impl VehicleWindow {
         let slots = vehicle_slots(runtime);
         MenuView::VehicleSkills {
             cursor: self.cursor.min(slots.len().saturating_sub(1)),
+            visited: self.visited,
             slots,
         }
     }

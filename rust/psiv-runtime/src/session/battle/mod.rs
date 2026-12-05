@@ -57,6 +57,8 @@ mod presentation;
 mod queue;
 #[cfg(test)]
 mod vehicle_end_tests;
+#[cfg(test)]
+mod vehicle_window_tests;
 mod view;
 
 pub use menu::CursorMemory;
@@ -338,9 +340,9 @@ impl BattleMode {
                 .tick(pad.any(), menu::accept_pressed(previous, pad));
         }
         if let Some(mut window) = self.window.take() {
-            // `Battle_VehSkills` (`ps4.asm:7463`): B leaves the mounted
-            // window; the shell's own copy reset its cursor and reopened the
-            // main options, which is what dropping the window does here.
+            // `Battle_VehSkills` (`ps4.asm:7461`): B leaves the mounted
+            // window and reopens the main options, which is what dropping the
+            // window does here.
             let pressed = |buttons: &[Button]| {
                 buttons
                     .iter()
@@ -365,11 +367,17 @@ impl BattleMode {
                         (orders, keep, sound)
                     }
                 }
+                // It runs `Battle_UpdateRedCursor` before it tests B, so a
+                // step pressed with B moves the row the battle keeps and
+                // sounds, and B still closes the window before the accept.
                 Window::VehicleSkills(skills) => {
+                    let (orders, sound) = skills.input(runtime, previous, pad);
+                    self.cursor_memory
+                        .remember_vehicle_skill_row(skills.cursor());
                     if pad.is_pressed(previous, Button::Cancel) {
-                        (None, false, None)
+                        let stepped = pressed(&[Button::Up, Button::Down]);
+                        (None, false, menu::window_sound(stepped, false))
                     } else {
-                        let (orders, sound) = skills.input(runtime, previous, pad);
                         let keep = orders.is_none();
                         (orders, keep, sound)
                     }
@@ -439,7 +447,8 @@ impl BattleMode {
                 None
             }
             menu::TopChoice::VehicleSkills => {
-                self.window = Some(Window::VehicleSkills(menu::VehicleWindow { cursor: 0 }));
+                let row = self.cursor_memory.vehicle_skill_row();
+                self.window = Some(Window::VehicleSkills(menu::VehicleWindow::open(row)));
                 None
             }
             menu::TopChoice::AttackAll => {

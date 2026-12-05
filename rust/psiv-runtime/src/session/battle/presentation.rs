@@ -267,6 +267,11 @@ impl BattleMode {
             reward_meseta: self.reward_meseta,
             damage,
             party: self.party.clone(),
+            // The machine is the one fighter of a mounted battle.
+            vehicle_hp: runtime
+                .vehicle_active()
+                .then(|| self.party.first().map(|machine| machine.hp))
+                .flatten(),
             panes: self.panes.clone(),
             shown: match self.window.as_ref() {
                 _ if self

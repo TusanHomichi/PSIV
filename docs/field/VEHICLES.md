@@ -363,8 +363,9 @@ variant: map count
 ```
 
 `GameData::vehicle_sheet_for_map` resolves the map-specific three-sheet set,
-falling back to the base selector sheet only for filtered/older packs. Both
-the field renderer and mounted battle setup use that lookup. Field sheets
+falling back to the base selector sheet only for filtered/older packs. The
+field renderer uses that lookup; a mounted battle draws no vehicle sprite, only
+the machine's panel ([mounted windows](../battle/BATTLE_COMMAND_UI.md#mounted-windows-857)). Field sheets
 read their line-3 indices through the live CRAM path
 ([palette state](../scenes/SCENE_PRESENTATION.md#cram-state)); the baked variant
 is the fallback when no live palette is available. Boarding's counted palette

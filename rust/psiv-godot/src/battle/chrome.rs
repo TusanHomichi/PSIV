@@ -332,6 +332,8 @@ impl BattleChrome {
         quads
     }
 
+    /// The victory window at `frame_rect`, its reward lines placed from the
+    /// frame's corner so they follow it wherever the battle opens it.
     pub(super) fn victory_quads(
         &self,
         frame_rect: WindowRect,
@@ -341,52 +343,18 @@ impl BattleChrome {
         let Some(mut quads) = self.frame(frame_rect) else {
             return Vec::new();
         };
+        let at = |dx: f32, dy: f32, w: f32| WindowRect {
+            x: frame_rect.x + dx,
+            y: frame_rect.y + dy,
+            w,
+            h: 8.0,
+        };
         if let Some((experience, meseta)) = rewards {
-            quads.extend(self.text(
-                "Each got",
-                WindowRect {
-                    x: 88.0,
-                    y: 136.0,
-                    w: 64.0,
-                    h: 8.0,
-                },
-            ));
-            quads.extend(self.victory_number(
-                &experience.to_string(),
-                WindowRect {
-                    x: 160.0,
-                    y: 136.0,
-                    w: 8.0,
-                    h: 8.0,
-                },
-            ));
-            quads.extend(self.text(
-                "EXP",
-                WindowRect {
-                    x: 176.0,
-                    y: 136.0,
-                    w: 24.0,
-                    h: 8.0,
-                },
-            ));
-            quads.extend(self.victory_number(
-                &meseta.to_string(),
-                WindowRect {
-                    x: 88.0,
-                    y: 152.0,
-                    w: 8.0,
-                    h: 8.0,
-                },
-            ));
-            quads.extend(self.text(
-                "meseta!",
-                WindowRect {
-                    x: 104.0,
-                    y: 152.0,
-                    w: 56.0,
-                    h: 8.0,
-                },
-            ));
+            quads.extend(self.text("Each got", at(8.0, 8.0, 64.0)));
+            quads.extend(self.victory_number(&experience.to_string(), at(80.0, 8.0, 8.0)));
+            quads.extend(self.text("EXP", at(96.0, 8.0, 24.0)));
+            quads.extend(self.victory_number(&meseta.to_string(), at(8.0, 24.0, 8.0)));
+            quads.extend(self.text("meseta!", at(24.0, 24.0, 56.0)));
         } else {
             quads.extend(self.text("Victory!", victory_text_rect));
         }

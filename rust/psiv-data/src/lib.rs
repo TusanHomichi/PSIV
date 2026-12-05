@@ -74,7 +74,7 @@ pub use battle::{
     EnemyAttack, EnemyStats, FUSION_ART_PATH, FUSION_FRAMES, Formation, FormationEnemy,
     FormationsFile, FusionArt, FusionFrame, InlineFormation, Level, LevelStats, LevelTable,
     LevelsFile, MOTAVIA_TERRAIN_ENTRIES, MapBinding, NamedId, NamedMapRef, PositionGrid, Property,
-    Rewards,
+    Rewards, VehiclePanelArt,
 };
 pub use camera::{MapScroll, ScrollCounters};
 // The seating path: `battle/characters.json` and `battle/equipment.json`.

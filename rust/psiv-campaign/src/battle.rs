@@ -91,7 +91,7 @@ fn wanted_button(driver: &Driver, policy: &mut dyn Policy) -> Option<Button> {
             }
             Some(toward_wrapping(*cursor, row, 3))
         }
-        MenuView::VehicleSkills { slots, cursor } => {
+        MenuView::VehicleSkills { slots, cursor, .. } => {
             let wanted = slots.iter().position(|slot| slot.current > 0)?;
             Some(toward(*cursor, wanted))
         }

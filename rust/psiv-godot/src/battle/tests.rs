@@ -7,9 +7,14 @@ use psiv_data::Role;
 use psiv_data::color::cram_rgb;
 use psiv_runtime::{MenuView, SkillSlotView};
 
-use super::chrome::{DAMAGE_INDICES, damage_cells, damage_words_drawn};
+use super::chrome::{DAMAGE_INDICES, WindowRect, damage_cells, damage_words_drawn};
+use super::layout::message_rect;
 use super::options;
-use super::ui::{COMMAND_CURSOR_CELLS, COMMAND_RECT, COMMAND_TEXT_RECT, MOUNTED_COMMAND_RECT};
+use super::ui::{
+    COMMAND_CURSOR_CELLS, COMMAND_RECT, COMMAND_TEXT_RECT, LONG_TRANSIENT_MESSAGE_RECT,
+    MOUNTED_COMMAND_RECT, TRANSIENT_MESSAGE_RECT, VICTORY_RECT, WIDE_MESSAGE_RECT,
+};
+use super::vehicle_panel::{PANEL_ROW, READOUT_COLUMN, READOUT_ROW};
 use super::vehicle_ui::{
     CURSOR_COLUMN, Cell, ENTRY_ROWS, NAME_COLUMN, SEED_CURSOR, SKILL_NAMES, SLASH_COLUMN,
     USES_COLUMN, WINDOW_COLUMN, WINDOW_HEIGHT, WINDOW_ROW, WINDOW_WIDTH, Word, cells, skill_name,
@@ -64,6 +69,10 @@ fn slot(id: u8, current: u8, max: u8) -> SkillSlotView {
     SkillSlotView { id, current, max }
 }
 
+/// A window as `Battle_VehOpenSkills` opens it on row 0: only that row
+/// visited.
+const FRESH: [bool; 2] = [true, false];
+
 /// The LAND ROVER's two skills: `VehicleData`'s mask `$03`, eight uses each.
 fn land_rover() -> [SkillSlotView; 2] {
     [slot(1, 8, 8), slot(2, 8, 8)]
@@ -90,7 +99,7 @@ fn the_vehicle_skill_window_opens_at_its_retail_plane_cell() {
 /// plane cells the routine names, one entry below the other.
 #[test]
 fn each_vehicle_skill_entry_writes_its_retail_cells() {
-    let cells = cells(&land_rover(), 0, false);
+    let cells = cells(&land_rover(), 0, FRESH, false);
     for (row_base, row) in [(0x0500_u32, ENTRY_ROWS[0]), (0x0600, ENTRY_ROWS[1])] {
         let cursor = plane_cell(0xFFFF_0000 + row_base + 0x0C);
         let name = plane_cell(0xFFFF_0000 + row_base + 0x10);
@@ -120,7 +129,7 @@ fn every_vehicle_skill_name_prints_whole_in_retail_glyphs() {
         for (entry, row) in ENTRY_ROWS.into_iter().enumerate() {
             let mut slots = land_rover();
             slots[entry] = slot(id, 3, 8);
-            let cells = cells(&slots, 0, false);
+            let cells = cells(&slots, 0, FRESH, false);
             let printed: String = (NAME_COLUMN..SLASH_COLUMN)
                 .map_while(|column| match at(&cells, column, row)?.word {
                     Word::Glyph(letter) => Some(letter),
@@ -149,7 +158,12 @@ fn every_vehicle_skill_name_prints_whole_in_retail_glyphs() {
 #[test]
 fn a_vehicle_skill_entry_shows_a_slash_tile_and_one_current_uses_digit() {
     for current in 0..=9_u8 {
-        let cells = cells(&[slot(1, current, 9), slot(2, 9 - current, 9)], 0, false);
+        let cells = cells(
+            &[slot(1, current, 9), slot(2, 9 - current, 9)],
+            0,
+            FRESH,
+            false,
+        );
         for (row, uses) in [(ENTRY_ROWS[0], current), (ENTRY_ROWS[1], 9 - current)] {
             assert_eq!(
                 at(&cells, SLASH_COLUMN, row).map(|cell| cell.word),
@@ -173,7 +187,7 @@ fn a_vehicle_skill_entry_shows_a_slash_tile_and_one_current_uses_digit() {
 /// line 3.
 #[test]
 fn a_spent_vehicle_skill_dims_to_line_two() {
-    let cells = cells(&[slot(1, 0, 8), slot(2, 4, 8)], 0, true);
+    let cells = cells(&[slot(1, 0, 8), slot(2, 4, 8)], 0, FRESH, true);
     for (row, line) in [(ENTRY_ROWS[0], 2), (ENTRY_ROWS[1], 3)] {
         for cell in cells.iter().filter(|cell| cell.row == row) {
             let expected = if cell.column == CURSOR_COLUMN {
@@ -188,25 +202,39 @@ fn a_spent_vehicle_skill_dims_to_line_two() {
 }
 
 /// Both entries carry a cursor word, on line 3. The selected one blinks
-/// `Battle_UpdateRedCursor`'s `$E197`/`$E196`, whatever its uses; the row
-/// the cursor left takes `$E196`, and the row it has not reached keeps the
-/// `$E6E7` `Battle_VehOpenSkills` seeded it with.
+/// `Battle_UpdateRedCursor`'s `$E197`/`$E196`, whatever its uses; a row the
+/// cursor has stood on since the window opened takes `$E196`, and one it has
+/// not reached keeps the `$E6E7` `Battle_VehOpenSkills` seeded it with,
+/// whichever side of the cursor it is on. Negative: drawing rows above the
+/// cursor `$E196` and rows below it the seed gives row 1 the seed after row
+/// 0, row 1, row 0, and row 0 `$E196` in a window reopened on row 1.
 #[test]
 fn the_vehicle_skill_cursor_blinks_the_mounted_words_over_the_seed() {
-    let cursor_words = |slots: &[SkillSlotView], cursor, red| {
-        let cells = cells(slots, cursor, red);
+    let cursor_words = |slots: &[SkillSlotView], cursor, visited, red| {
+        let cells = cells(slots, cursor, visited, red);
         ENTRY_ROWS.map(|row| at(&cells, CURSOR_COLUMN, row).map(|cell| (cell.word, cell.line)))
     };
     let red = Some((Word::Window(0x197), 3));
     let blue = Some((Word::Window(0x196), 3));
     let seed = Some((Word::Window(0x6E7), 3));
+    let both = [true, true];
     assert_eq!(SEED_CURSOR, 0x6E7);
-    assert_eq!(cursor_words(&land_rover(), 0, true), [red, seed]);
-    assert_eq!(cursor_words(&land_rover(), 1, true), [blue, red]);
-    assert_eq!(cursor_words(&land_rover(), 0, false), [blue, seed]);
-    assert_eq!(cursor_words(&land_rover(), 1, false), [blue, blue]);
+    assert_eq!(cursor_words(&land_rover(), 0, FRESH, true), [red, seed]);
+    assert_eq!(cursor_words(&land_rover(), 0, FRESH, false), [blue, seed]);
+    assert_eq!(cursor_words(&land_rover(), 1, both, true), [blue, red]);
+    assert_eq!(cursor_words(&land_rover(), 1, both, false), [blue, blue]);
+    assert_eq!(
+        cursor_words(&land_rover(), 0, both, true),
+        [red, blue],
+        "row 0, row 1, row 0: row 1 has been visited"
+    );
+    assert_eq!(
+        cursor_words(&land_rover(), 1, [false, true], true),
+        [seed, red],
+        "reopened on row 1: row 0 is seeded again"
+    );
     let spent = [slot(1, 0, 8), slot(2, 0, 8)];
-    assert_eq!(cursor_words(&spent, 1, true), [blue, red]);
+    assert_eq!(cursor_words(&spent, 1, both, true), [blue, red]);
 }
 
 /// `Battle_SetupWindow` (`ps4.asm:311176`) frames with `$E198`/`$E199`/
@@ -352,6 +380,7 @@ fn the_mounted_main_options_stay_under_the_skill_window() {
     let skills = MenuView::VehicleSkills {
         slots: land_rover().to_vec(),
         cursor: 1,
+        visited: [true, true],
     };
     // OPTIN is the main options' second row; the blink does not reach it.
     for blink in [false, true] {
@@ -411,6 +440,7 @@ fn the_enemy_name_window_stays_over_the_mounted_skill_window() {
     let skills = MenuView::VehicleSkills {
         slots: land_rover().to_vec(),
         cursor: 0,
+        visited: FRESH,
     };
     assert!(options::names_enemy(Some(&skills)));
     let top = MenuView::Top {
@@ -585,8 +615,8 @@ fn vehicle_skill_cells_stay_inside_the_frame_without_overlap() {
         slots.push(slot(id, id % 3, 8));
     }
     for cursor in 0..slots.len() {
-        for red in [false, true] {
-            let cells = cells(&slots, cursor, red);
+        for (red, visited) in [false, true].into_iter().zip([FRESH, [true, true]]) {
+            let cells = cells(&slots, cursor, visited, red);
             let mut seen = BTreeSet::new();
             for cell in &cells {
                 assert!(seen.insert((cell.column, cell.row)), "{cell:?} overlaps");
@@ -609,7 +639,7 @@ fn vehicle_skill_cells_stay_inside_the_frame_without_overlap() {
 /// entry's cursor, separator and uses.
 #[test]
 fn a_vehicle_skill_id_past_the_table_draws_no_name() {
-    let cells = cells(&[slot(9, 2, 8), slot(2, 8, 8)], 0, true);
+    let cells = cells(&[slot(9, 2, 8), slot(2, 8, 8)], 0, FRESH, true);
     let row = ENTRY_ROWS[0];
     assert!(
         cells
@@ -619,4 +649,45 @@ fn a_vehicle_skill_id_past_the_table_draws_no_name() {
     for column in [CURSOR_COLUMN, SLASH_COLUMN, USES_COLUMN] {
         assert!(at(&cells, column, row).is_some(), "column {column}");
     }
+}
+
+/// With `Vehicle_Index` set the narration windows open six rows up, clear of
+/// the machine's panel from row 15 and its readout on row 19: the wide and
+/// victory window at `$FFFF8514` for `$FFFF8814` (`loc_4542`,
+/// `ps4.asm:6443`), the transient ones at `$FFFF8616` for `$FFFF8916`
+/// (`loc_4848`, `ps4.asm:6659`). On foot they stay. Negative: the on-foot
+/// rows put the wide window over the readout's row.
+#[test]
+fn mounted_narration_windows_open_above_the_panel() {
+    let origin = |rect: WindowRect| ((rect.x / 8.0) as i32, (rect.y / 8.0) as i32);
+    for wide in [WIDE_MESSAGE_RECT, VICTORY_RECT] {
+        assert_eq!(origin(wide), plane_cell(0xFFFF_8814));
+        assert_eq!(origin(message_rect(wide, false)), plane_cell(0xFFFF_8814));
+        assert_eq!(origin(message_rect(wide, true)), plane_cell(0xFFFF_8514));
+    }
+    for transient in [TRANSIENT_MESSAGE_RECT, LONG_TRANSIENT_MESSAGE_RECT] {
+        assert_eq!(origin(transient), plane_cell(0xFFFF_8916));
+        assert_eq!(
+            origin(message_rect(transient, true)),
+            plane_cell(0xFFFF_8616)
+        );
+    }
+    let rows = |rect: WindowRect| {
+        let (_, top) = origin(rect);
+        top..top + (rect.h / 8.0) as i32
+    };
+    for rect in [
+        WIDE_MESSAGE_RECT,
+        VICTORY_RECT,
+        TRANSIENT_MESSAGE_RECT,
+        LONG_TRANSIENT_MESSAGE_RECT,
+    ] {
+        assert!(rows(message_rect(rect, true)).end <= PANEL_ROW, "{rect:?}");
+    }
+    let (wide_column, _) = origin(WIDE_MESSAGE_RECT);
+    assert!(rows(WIDE_MESSAGE_RECT).contains(&READOUT_ROW));
+    assert!(
+        READOUT_COLUMN + 6 > wide_column,
+        "the readout reaches column 11"
+    );
 }
