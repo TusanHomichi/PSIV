@@ -164,7 +164,7 @@ fn gryz_original_crash_and_brose_records_consume_resources_and_survive_save() {
     assert_eq!(gryz.curr_tp, 4);
     assert_eq!(gryz.curr_skill_uses[0], 7 - crash_uses);
     let before = rt.game().snapshot();
-    let dir = std::env::temp_dir().join(format!("psiv-death-save-{}", std::process::id()));
+    let dir = psiv_testkit::scratch_dir("death-save");
     rt.save_slot(&dir, 0).unwrap();
     let loaded = Runtime::load_slot(
         GameData::load(pack).unwrap(),
@@ -174,5 +174,4 @@ fn gryz_original_crash_and_brose_records_consume_resources_and_survive_save() {
     )
     .unwrap();
     assert_eq!(loaded.game().snapshot(), before);
-    std::fs::remove_dir_all(dir).unwrap();
 }

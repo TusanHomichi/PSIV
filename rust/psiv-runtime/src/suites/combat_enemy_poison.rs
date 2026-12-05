@@ -154,7 +154,7 @@ fn caterpillar_poison_replaces_its_attack_in_the_real_formation() {
         "the poisoned member survived, so the bit is the ability's and not a death clear"
     );
     let before = rt.game().snapshot();
-    let dir = std::env::temp_dir().join(format!("psiv-poison-save-{}", std::process::id()));
+    let dir = psiv_testkit::scratch_dir("poison-save");
     rt.save_slot(&dir, 0).unwrap();
     let loaded = Runtime::load_slot(
         GameData::load(pack).unwrap(),
@@ -164,5 +164,4 @@ fn caterpillar_poison_replaces_its_attack_in_the_real_formation() {
     )
     .unwrap();
     assert_eq!(loaded.game().snapshot(), before);
-    std::fs::remove_dir_all(dir).unwrap();
 }

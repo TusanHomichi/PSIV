@@ -168,8 +168,9 @@ pub struct Driver {
     map_loads: HashMap<u16, (u64, u64)>,
     battles: Vec<BattleRecord>,
     in_battle: bool,
-    /// The scratch save directory a driver without a save directory owns.
-    scratch: Option<PathBuf>,
+    /// The scratch save directory a driver without a save directory owns,
+    /// held only so that its guard removes it with the driver.
+    _scratch: Option<psiv_testkit::TempDir>,
     policy: Option<Box<dyn Policy>>,
     recovery_due: bool,
     trace: bool,
@@ -217,8 +218,8 @@ impl Driver {
         let (store_dir, scratch) = match &save_dir {
             Some(dir) => (dir.join(ROUTE_SAVE_DIR), None),
             None => {
-                let dir = scratch_dir();
-                (dir.clone(), Some(dir))
+                let dir = psiv_testkit::scratch_dir("campaign");
+                (dir.to_path_buf(), Some(dir))
             }
         };
         session.set_save_store(SaveStore::new(store_dir));
@@ -236,7 +237,7 @@ impl Driver {
             map_loads: HashMap::new(),
             battles: Vec::new(),
             in_battle: false,
-            scratch,
+            _scratch: scratch,
             policy: None,
             recovery_due: false,
             trace: crate::tracing(),
@@ -816,23 +817,6 @@ impl Driver {
         }
         Value::Object(view)
     }
-}
-
-impl Drop for Driver {
-    fn drop(&mut self) {
-        if let Some(dir) = self.scratch.take() {
-            // Only the directory this driver created; ignore a failed cleanup.
-            let _ = std::fs::remove_dir_all(dir);
-        }
-    }
-}
-
-/// A fresh, private directory for a driver's scratch save store.
-fn scratch_dir() -> PathBuf {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!("psiv-campaign-{}-{n}", std::process::id()))
 }
 
 #[cfg(test)]

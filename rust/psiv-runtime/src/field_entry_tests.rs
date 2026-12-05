@@ -114,7 +114,7 @@ fn loaded_save_checks_entry_once_when_the_field_is_released() {
         return;
     };
     rt.game.set(Flag::event(0x11)).unwrap();
-    let dir = std::env::temp_dir().join(format!("psiv-entry-save-{}", std::process::id()));
+    let dir = psiv_testkit::scratch_dir("entry-save");
     rt.save_slot(&dir, 0).unwrap();
     let mut loaded = Runtime::load_slot(rt.data.clone(), &dir, 0, StepFrames::default()).unwrap();
     loaded.set_field_suspended(true);
@@ -129,7 +129,6 @@ fn loaded_save_checks_entry_once_when_the_field_is_released() {
         loaded.tick(Input::Neutral).is_empty(),
         "the next tick enters the running scene"
     );
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

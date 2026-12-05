@@ -9,22 +9,9 @@
 use super::*;
 use crate::game_data::tests::fixtures::{DIGEST, MapJson, SKIPPED_MOTAVIA, manifest_text};
 use crate::{MapId, PACK_FORMAT_VERSION};
+use psiv_testkit::scratch_dir;
 use serde_json::json;
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
-
-fn scratch_dir(label: &str) -> PathBuf {
-    let n = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!(
-        "psiv-overlay-test-{label}-{}-{n}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 fn write_file(root: &Path, rel: &str, bytes: &[u8]) {
     let path = root.join(rel);
@@ -710,8 +697,6 @@ fn pack_overlay_resolves_in_memory_without_staging_dir_or_mutating_base() {
             "read_text must reject {bad:?}"
         );
     }
-
-    let _ = fs::remove_dir_all(&scratch);
 }
 
 #[test]
@@ -760,8 +745,6 @@ fn pack_overlay_attributes_schema_and_typo_errors_to_offending_mod() {
     assert_eq!(typo_err.mod_id, "bad-b");
     assert!(typo_err.file.contains("battle/enemies.json"), "{typo_err}");
     assert!(typo_err.detail.contains("HP"), "{typo_err}");
-
-    let _ = fs::remove_dir_all(&scratch);
 }
 
 #[cfg(unix)]
@@ -782,6 +765,4 @@ fn pack_overlay_rejects_symlinks_in_mod_assets() {
         .expect_err("symlink inside mod assets/ must be rejected");
     assert_eq!(err.mod_id, "sym-asset");
     assert!(err.detail.contains("symlinks"), "{err}");
-
-    let _ = fs::remove_dir_all(&scratch);
 }

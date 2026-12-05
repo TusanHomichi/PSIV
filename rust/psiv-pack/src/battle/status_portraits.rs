@@ -80,7 +80,7 @@ pub fn write(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::battle::image_tests::{Output, assert_png, palette, plane, word};
+    use crate::battle::image_tests::{assert_png, palette, plane, word};
     use crate::decode::nemesis;
     use crate::test_support::retail_rom;
 
@@ -90,8 +90,8 @@ mod tests {
             return;
         };
         let rom = rom.bytes();
-        let root = Output::new("status-images");
-        let records = write(rom, &crate::decode::Decodes::new(rom), &root.0).unwrap();
+        let root = psiv_testkit::scratch_dir("status-images");
+        let records = write(rom, &crate::decode::Decodes::new(rom), &root).unwrap();
         assert_eq!(records.len(), 11);
         let mut distinct = std::collections::BTreeSet::new();
         let mut colors = vec![[0; 3]; 64];
@@ -115,7 +115,7 @@ mod tests {
                 distinct.insert(expected.clone()),
                 "duplicate portrait {character}"
             );
-            let bytes = std::fs::read(root.0.join(record["png"].as_str().unwrap())).unwrap();
+            let bytes = std::fs::read(root.join(record["png"].as_str().unwrap())).unwrap();
             assert_png(&bytes, (80, 80), &expected, &colors);
             assert_eq!(record["png_sha256"], png::image_sha256(&bytes).unwrap());
         }
@@ -129,8 +129,8 @@ mod tests {
         let mut rom = rom.bytes().to_vec();
         let mapping = crate::m68k::l(&rom, 0x5D574).unwrap() as usize;
         rom[mapping] ^= 0x20;
-        let root = Output::new("status-wrong-palette");
-        let error = write(&rom, &crate::decode::Decodes::new(&rom), &root.0).unwrap_err();
+        let root = psiv_testkit::scratch_dir("status-wrong-palette");
+        let error = write(&rom, &crate::decode::Decodes::new(&rom), &root).unwrap_err();
         assert!(error.0.contains("unexpected palette"), "{error}");
     }
 

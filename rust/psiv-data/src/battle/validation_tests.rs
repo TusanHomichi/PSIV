@@ -4,18 +4,11 @@
 
 use super::*;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
-static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
-
-/// The synthetic pack's battle files, which carry one of most records.
-fn synthetic() -> (PathBuf, BattleFiles) {
-    let dir = std::env::temp_dir().join(format!(
-        "psiv-battle-validate-{}-{}",
-        std::process::id(),
-        NEXT_ID.fetch_add(1, Ordering::Relaxed)
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
+/// The synthetic pack's battle files, which carry one of most records, and
+/// the directory holding them.
+fn synthetic() -> (psiv_testkit::TempDir, BattleFiles) {
+    let dir = psiv_testkit::scratch_dir("battle-validate");
     crate::mods::overlay_tests::write_synthetic_pack(&dir);
     let files = BattleFiles::load(&dir).expect("the synthetic battle files load");
     (dir, files)
@@ -83,7 +76,6 @@ fn boss_and_inline_formations_need_enemies_in_distinct_slots() {
         edit(&mut files.formations.inline_formations[0].formation);
         refused(&files, &dir, needle);
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -94,7 +86,6 @@ fn an_equipment_id_listed_twice_is_refused() {
     files.equipment.items.push(files.equipment.items[0].clone());
     files.equipment.count += 1;
     refused(&files, &dir, "equipment.json");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -144,7 +135,6 @@ fn level_and_ability_ids_listed_twice_are_refused() {
         }
         refused(&files, &dir, "abilities.json");
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

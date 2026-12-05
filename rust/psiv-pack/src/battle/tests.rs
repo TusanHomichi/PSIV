@@ -15,7 +15,8 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::build;
-use crate::test_support::{retail_rom, scratch};
+use crate::test_support::retail_rom;
+use psiv_testkit::scratch_dir;
 
 /// The record files `build` writes, by manifest key, with their `kind`.
 pub(super) const RECORD_FILES: [(&str, &str, &str); 7] = [
@@ -55,14 +56,12 @@ impl Retail {
 
 /// `build` into a scratch root; the fragment and the record files' text.
 fn emit(rom: &crate::Rom, name: &str) -> (Value, BTreeMap<&'static str, String>) {
-    let root = scratch(name);
-    std::fs::create_dir_all(&root).unwrap();
+    let root = scratch_dir(name);
     let fragment = build(rom, &root);
     let texts = RECORD_FILES
         .iter()
         .map(|(key, path, _)| (*key, std::fs::read_to_string(root.join(path))))
         .collect::<Vec<_>>();
-    std::fs::remove_dir_all(&root).unwrap();
     let fragment = Value::try_from(&fragment.unwrap()).unwrap()["battle"].clone();
     let texts = texts
         .into_iter()

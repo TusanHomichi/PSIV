@@ -76,21 +76,14 @@ impl DamageDigitArt {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
 
     struct TempArt {
-        dir: std::path::PathBuf,
+        dir: psiv_testkit::TempDir,
     }
 
     impl TempArt {
         fn new() -> Self {
-            let dir = std::env::temp_dir().join(format!(
-                "psiv-damage-digits-{}-{}",
-                std::process::id(),
-                NEXT_DIR.fetch_add(1, Ordering::Relaxed)
-            ));
+            let dir = psiv_testkit::scratch_dir("damage-digits");
             std::fs::create_dir_all(dir.join("battle/art")).expect("temporary art directory");
             Self { dir }
         }
@@ -102,12 +95,6 @@ mod tests {
             )
             .expect("write damage art");
             DamageDigitArt::load(&self.dir)
-        }
-    }
-
-    impl Drop for TempArt {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.dir);
         }
     }
 

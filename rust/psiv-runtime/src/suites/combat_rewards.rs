@@ -75,7 +75,7 @@ fn victory_pays_the_displayed_meseta_once_and_the_save_keeps_it() {
         expected,
         "a duplicate close cannot pay twice"
     );
-    let dir = std::env::temp_dir().join(format!("psiv-reward-save-{}", std::process::id()));
+    let dir = psiv_testkit::scratch_dir("reward-save");
     rt.save_slot(&dir, 0).unwrap();
     let restored = Runtime::load_slot(
         GameData::load(Path::new(PACK)).unwrap(),
@@ -85,7 +85,6 @@ fn victory_pays_the_displayed_meseta_once_and_the_save_keeps_it() {
     )
     .unwrap();
     assert_eq!(restored.game().money(), expected);
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

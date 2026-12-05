@@ -132,7 +132,7 @@ fn perished_requires_its_own_acknowledgement_and_never_rewrites_the_save() {
     rt.game.set_party([Some(CharId(0)), None, None, None, None]);
     rt.resize_party();
     rt.game.roster_mut().get_mut(CharId(0)).unwrap().curr_hp = 1;
-    let dir = std::env::temp_dir().join(format!("psiv-perished-{}", std::process::id()));
+    let dir = psiv_testkit::scratch_dir("perished");
     let saved = rt.save_slot(&dir, 0).unwrap();
     let before = std::fs::read(&saved).unwrap();
     for index in 0..4 {
@@ -160,7 +160,6 @@ fn perished_requires_its_own_acknowledgement_and_never_rewrites_the_save() {
     let loaded = Runtime::load_slot(rt.data.clone(), &dir, 0, StepFrames::default()).unwrap();
     assert!(!loaded.game_over());
     assert_eq!(loaded.game.roster().get(CharId(0)).unwrap().curr_hp, 1);
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

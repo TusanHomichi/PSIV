@@ -221,7 +221,7 @@ pub fn write(rom: &[u8], root: &Path) -> Result<Json, PackError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::battle::image_tests::{Output, assert_png, palette};
+    use crate::battle::image_tests::{assert_png, palette};
     use crate::test_support::retail_rom;
 
     #[test]
@@ -256,8 +256,8 @@ mod tests {
         let mut moved = rom.to_vec();
         moved[0x1A090] ^= 0xff;
         assert!(mappings(&moved).is_err());
-        let root = Output::new("fusion-images");
-        let output = serde_json::Value::try_from(&write(rom, &root.0).unwrap()).unwrap();
+        let root = psiv_testkit::scratch_dir("fusion-images");
+        let output = serde_json::Value::try_from(&write(rom, &root).unwrap()).unwrap();
         assert_eq!(output["count"], 5);
         assert_eq!(output["frames"].as_array().unwrap().len(), 5);
         assert_eq!(output["palette_enemy_id"], 34);
@@ -302,7 +302,7 @@ mod tests {
                 }
             }
             assert!(expected.iter().any(|&p| p != 0));
-            let bytes = std::fs::read(root.0.join(frame["png"].as_str().unwrap())).unwrap();
+            let bytes = std::fs::read(root.join(frame["png"].as_str().unwrap())).unwrap();
             assert_png(&bytes, (width, height), &expected, &colors);
         }
     }

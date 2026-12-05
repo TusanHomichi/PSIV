@@ -28,22 +28,20 @@ use psiv_core::{CharId, Flag};
 
 use common::{MAIN_ROUTE, bin, main_text, menu_window, pack, pack_dir};
 
-fn scratch(name: &str) -> PathBuf {
-    common::scratch(PathBuf::from("runner").join(name))
-}
-
-fn config(text: &str, save: &str, until: Option<&str>, from: Option<&str>) -> RunConfig {
-    config_in(text, scratch(save), until, from)
-}
-
-/// A run configuration over an existing save directory.
-fn config_in(text: &str, save_dir: PathBuf, until: Option<&str>, from: Option<&str>) -> RunConfig {
+/// A run configuration saving into `save_dir`, whose guard the caller keeps
+/// for as long as the run's saves are read.
+fn config(
+    text: &str,
+    save_dir: impl Into<PathBuf>,
+    until: Option<&str>,
+    from: Option<&str>,
+) -> RunConfig {
     RunConfig {
         route: Route::parse(text).expect("the route parses"),
         pack: pack_dir(),
         from_chapter: from.map(str::to_owned),
         until_chapter: until.map(str::to_owned),
-        save_dir,
+        save_dir: save_dir.into(),
         verbose: false,
     }
 }
@@ -60,7 +58,9 @@ fn academy() -> Option<&'static (RunConfig, RunResult)> {
     ACADEMY
         .get_or_init(|| {
             pack()?;
-            let config = config(&main_text(), "academy-a", Some("academy"), None);
+            // Kept: the static outlives every test that reads its saves.
+            let saves = psiv_testkit::scratch_dir("runner-academy-a").keep();
+            let config = config(&main_text(), saves, Some("academy"), None);
             let result = run(&config).expect("chapter one sets up");
             Some((config, result))
         })
@@ -71,10 +71,10 @@ fn academy() -> Option<&'static (RunConfig, RunResult)> {
 /// chapter's save, for a test that resumes after it. Each resuming test writes
 /// its chapter saves there, never into the shared academy run's directory, so
 /// tests running in parallel do not read each other's saves.
-fn after_academy(name: &str) -> Option<PathBuf> {
+fn after_academy(name: &str) -> Option<psiv_testkit::TempDir> {
     let (first_config, result) = academy()?;
     let save = &result.chapters[0].save;
-    let dir = scratch(name);
+    let dir = psiv_testkit::scratch_dir(&format!("runner-{name}"));
     let copy = dir.join(
         save.strip_prefix(&first_config.save_dir)
             .expect("the academy save lies in its run's directory"),
@@ -106,7 +106,8 @@ fn chapter_one_twice_gives_identical_tapes_digests_and_saves() {
     let Some((_, first)) = academy() else {
         return;
     };
-    let second = run(&config(&main_text(), "academy-b", Some("academy"), None)).unwrap();
+    let saves = psiv_testkit::scratch_dir("runner-academy-b");
+    let second = run(&config(&main_text(), &saves, Some("academy"), None)).unwrap();
     assert!(second.completed);
     assert_eq!(first.tape, second.tape, "identical tapes");
     assert_eq!(first.digest, second.digest, "identical final-state digests");
@@ -136,7 +137,7 @@ fn a_chapter_save_resumes_the_next_chapter_and_its_tape_replays() {
     let Some(save_dir) = after_academy("holt-resume") else {
         return;
     };
-    let resume = config_in(&main_text(), save_dir.clone(), Some("holt"), Some("holt"));
+    let resume = config(&main_text(), &save_dir, Some("holt"), Some("holt"));
     let result = run(&resume).expect("holt sets up from the academy save");
     assert!(result.completed, "report: {:#?}", result.report);
     assert_eq!(result.chapters[0].id, "holt");
@@ -155,10 +156,12 @@ fn a_chapter_without_its_predecessors_save_is_a_setup_error() {
     if pack().is_none() {
         return;
     }
-    let missing = config(&main_text(), "no-saves", Some("holt"), Some("holt"));
+    let no_saves = psiv_testkit::scratch_dir("runner-no-saves");
+    let missing = config(&main_text(), &no_saves, Some("holt"), Some("holt"));
     let error = run(&missing).unwrap_err();
     assert!(error.0.contains("does not exist"), "{error}");
-    let unknown = config(&main_text(), "unknown", Some("nowhere"), None);
+    let unknown_saves = psiv_testkit::scratch_dir("runner-unknown");
+    let unknown = config(&main_text(), &unknown_saves, Some("nowhere"), None);
     let error = run(&unknown).unwrap_err();
     assert!(error.0.contains("nowhere"), "{error}");
 }
@@ -175,7 +178,8 @@ fn a_wrong_object_index_halts_naming_the_objective() {
         "{\"do\": \"talk\", \"npc\": 0, \"note\": \"principal: face Up, Action\"}",
         "{\"do\": \"talk\", \"npc\": 77, \"note\": \"principal: face Up, Action\"}",
     );
-    let result = run(&config(&text, "bad-npc", Some("academy"), None)).unwrap();
+    let saves = psiv_testkit::scratch_dir("runner-bad-npc");
+    let result = run(&config(&text, &saves, Some("academy"), None)).unwrap();
     assert!(!result.completed);
     let report = result.report.expect("a halt writes a report");
     assert_eq!(report["chapter"], "academy");
@@ -212,7 +216,8 @@ fn an_expectation_that_cannot_hold_halts_at_that_objective() {
         "{\"do\": \"expect\", \"flags_set\": [\"event:0x8\"], \"map\": 19,",
         "{\"do\": \"expect\", \"flags_set\": [\"event:0x8\", \"event:0x1ff\"], \"map\": 19,",
     );
-    let result = run(&config(&text, "bad-expect", Some("academy"), None)).unwrap();
+    let saves = psiv_testkit::scratch_dir("runner-bad-expect");
+    let result = run(&config(&text, &saves, Some("academy"), None)).unwrap();
     let report = result.report.expect("a halt writes a report");
     assert_eq!(report["objective_index"], 1);
     assert_eq!(report["objective_kind"], "expect");
@@ -237,7 +242,8 @@ fn an_ending_gate_claim_before_the_ending_halts() {
         "{\"do\": \"expect\", \"flags_set\": [\"event:0x8\"], \"map\": 19,",
         "{\"do\": \"expect\", \"ending_gate\": true, \"flags_set\": [\"event:0x8\"], \"map\": 19,",
     );
-    let result = run(&config(&text, "bad-ending-gate", Some("academy"), None)).unwrap();
+    let saves = psiv_testkit::scratch_dir("runner-bad-ending-gate");
+    let result = run(&config(&text, &saves, Some("academy"), None)).unwrap();
     let report = result.report.expect("a halt writes a report");
     assert_eq!(report["objective_index"], 1);
     assert_eq!(report["halt"]["kind"], "expect_failed");
@@ -256,7 +262,8 @@ fn an_unreachable_target_halts_as_unreachable() {
         "{\"do\": \"go_to\", \"map\": 19, \"cell\": [38, 17],",
         "{\"do\": \"go_to\", \"map\": 19, \"cell\": [0, 0],",
     );
-    let result = run(&config(&text, "bad-cell", Some("academy"), None)).unwrap();
+    let saves = psiv_testkit::scratch_dir("runner-bad-cell");
+    let result = run(&config(&text, &saves, Some("academy"), None)).unwrap();
     let report = result.report.expect("a halt writes a report");
     assert_eq!(report["objective_index"], 0);
     assert_eq!(report["halt"]["kind"], "unreachable");
@@ -301,18 +308,20 @@ fn shop_trip(objectives: &str) -> Route {
     route
 }
 
-/// Runs [`shop_trip`] from the academy save in its own save directory `name`.
-fn shop_trip_result(name: &str, objectives: &str) -> Option<RunResult> {
+/// Runs [`shop_trip`] from the academy save in its own save directory `name`:
+/// the result and the guard of the directory its saves are in.
+fn shop_trip_result(name: &str, objectives: &str) -> Option<(RunResult, psiv_testkit::TempDir)> {
     let save_dir = after_academy(name)?;
     let config = RunConfig {
         route: shop_trip(objectives),
         pack: pack_dir(),
         from_chapter: Some("item-shop".to_owned()),
         until_chapter: Some("item-shop".to_owned()),
-        save_dir,
+        save_dir: save_dir.to_path_buf(),
         verbose: false,
     };
-    Some(run(&config).expect("the trip sets up from the academy save"))
+    let result = run(&config).expect("the trip sets up from the academy save");
+    Some((result, save_dir))
 }
 
 /// The party member the academy chapter left furthest below full HP. Which
@@ -344,7 +353,7 @@ fn the_item_shop_buys_sells_and_the_camp_uses_what_was_bought() {
     let Some(hurt) = most_hurt_after_academy() else {
         return;
     };
-    let Some(result) = shop_trip_result(
+    let Some((result, _saves)) = shop_trip_result(
         "shop-buy-sell-use",
         &format!(
             r#"{{"do": "buy", "item": "MONOMATE", "count": 2, "face": "up"}},
@@ -362,7 +371,7 @@ fn the_item_shop_buys_sells_and_the_camp_uses_what_was_bought() {
 /// none, and asking the pack for a second use halts naming what the pack holds.
 #[test]
 fn using_an_item_the_pack_no_longer_holds_halts() {
-    let Some(result) = shop_trip_result(
+    let Some((result, _saves)) = shop_trip_result(
         "shop-use-twice",
         r#"{"do": "buy", "item": "MONOMATE", "count": 2, "face": "up"},
            {"do": "sell", "item": "MONOMATE", "face": "up"},
@@ -394,7 +403,7 @@ fn the_first_actor_of_a_scripted_battle_opens_with_the_item() {
     use psiv_campaign::policy::{Intent, Policy};
     use psiv_campaign::policy_opening::OpeningItemPolicy;
 
-    let Some(result) = shop_trip_result(
+    let Some((result, _saves)) = shop_trip_result(
         "shop-opening",
         r#"{"do": "buy", "item": "MONOMATE", "count": 1, "face": "up"}"#,
     ) else {
@@ -461,8 +470,7 @@ fn run_exits_two_when_halted_one_on_setup_errors_and_zero_when_done() {
         "{\"do\": \"talk\", \"npc\": 0, \"note\": \"principal: face Up, Action\"}",
         "{\"do\": \"talk\", \"npc\": 77, \"note\": \"principal: face Up, Action\"}",
     );
-    let dir = scratch("cli");
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = psiv_testkit::scratch_dir("runner-cli");
     let route = dir.join("broken.json");
     std::fs::write(&route, broken).unwrap();
     let report = dir.join("report.json");
@@ -599,22 +607,18 @@ fn an_arrival_prompt_is_the_next_objectives_to_answer() {
         return;
     }
     let text = main_text();
-    let ok = run(&config(
-        &text,
-        "chaz-prompt",
-        Some("aiedo-chaz-house"),
-        None,
-    ))
-    .unwrap();
+    let ok_saves = psiv_testkit::scratch_dir("runner-chaz-prompt");
+    let ok = run(&config(&text, &ok_saves, Some("aiedo-chaz-house"), None)).unwrap();
     assert!(ok.completed, "report: {:#?}", ok.report);
     let broken = mutate(
         &text,
         "{\"do\": \"answer\", \"yes\": true, \"note\": \"yes: RecoverStats",
         "{\"do\": \"expect\", \"map\": 94, \"note\": \"yes: RecoverStats",
     );
+    let halted_saves = psiv_testkit::scratch_dir("runner-chaz-no-answer");
     let halted = run(&config(
         &broken,
-        "chaz-no-answer",
+        &halted_saves,
         Some("aiedo-chaz-house"),
         None,
     ))
@@ -645,7 +649,8 @@ fn the_whole_route_defeats_zio_saves_and_replays() {
     if pack().is_none() {
         return;
     }
-    let config = config(&main_text(), "whole-route", None, None);
+    let saves = psiv_testkit::scratch_dir("runner-whole-route");
+    let config = config(&main_text(), &saves, None, None);
     let result = run(&config).expect("the route sets up");
     let done: Vec<&str> = result.chapters.iter().map(|c| c.id.as_str()).collect();
     assert!(result.completed, "route halted: {:#?}", result.report);

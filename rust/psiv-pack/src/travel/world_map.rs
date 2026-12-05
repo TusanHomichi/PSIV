@@ -209,11 +209,12 @@ mod tests {
 
     #[test]
     fn retail_world_maps_render_motavia_and_dezolis() {
-        use crate::test_support::{retail_rom, scratch};
+        use crate::test_support::retail_rom;
+        use psiv_testkit::scratch_dir;
         let Some(rom) = retail_rom("world map retail test") else {
             return;
         };
-        let root = scratch("world_map");
+        let root = scratch_dir("world_map");
         let assets = extract_and_write(rom.bytes(), rom.decodes(), &root).unwrap();
         assert_eq!(assets.len(), 2);
         assert_eq!(
@@ -250,7 +251,6 @@ mod tests {
                 asset.name
             );
         }
-        std::fs::remove_dir_all(&root).unwrap();
 
         let mut broken = rom.bytes().to_vec();
         broken[0x06_66CE] ^= 1;

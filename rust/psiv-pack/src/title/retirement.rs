@@ -1,6 +1,7 @@
 //! Emitted title assets, preserving TestTitlePack and numeric layout contracts.
 use super::*;
-use crate::test_support::{retail_rom, scratch};
+use crate::test_support::retail_rom;
+use psiv_testkit::scratch_dir;
 use serde_json::{Value, json};
 
 #[test]
@@ -8,7 +9,7 @@ fn title_emits_all_assets_layout_placements_and_last_frame_replay() {
     let Some(rom) = retail_rom("title assets") else {
         return;
     };
-    let root = scratch("title");
+    let root = scratch_dir("title");
     // build() has only ROM bytes and an empty output root: no oracle input.
     let fragment = Value::try_from(&build(&rom, &root).unwrap()).unwrap();
     let title = &fragment["title"];
@@ -120,5 +121,4 @@ fn title_emits_all_assets_layout_placements_and_last_frame_replay() {
             "corrupting 0x{offset:06X} must fail"
         );
     }
-    std::fs::remove_dir_all(root).unwrap();
 }

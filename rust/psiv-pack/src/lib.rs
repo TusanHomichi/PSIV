@@ -402,11 +402,6 @@ pub fn write_file(root: &Path, relative: &str, bytes: &[u8]) -> Result<(), PackE
 
 #[cfg(test)]
 pub(crate) mod test_support {
-    use std::path::PathBuf;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    static CALLS: AtomicUsize = AtomicUsize::new(0);
-
     /// The checkout's retail ROM, for a test of what the pack holds; `None`,
     /// with a line saying `what` was skipped, only when no file is there. A
     /// file that is there but cannot be read or is not the retail image
@@ -485,18 +480,12 @@ pub(crate) mod test_support {
             crate::png::hex(&sha2::Sha256::digest(text.as_bytes())),
         )
     }
-
-    /// A fresh directory path for one test call; the caller creates it.
-    pub fn scratch(name: &str) -> PathBuf {
-        let n = CALLS.fetch_add(1, Ordering::Relaxed);
-        std::env::temp_dir().join(format!("psiv-pack-unit-{}-{n}-{name}", std::process::id()))
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::scratch;
+    use psiv_testkit::scratch_dir;
 
     fn rom() -> Rom {
         Rom::for_tests(vec![0; 16])
@@ -526,7 +515,7 @@ mod tests {
 
     #[test]
     fn sections_report_progress_once_each() {
-        let root = scratch("sections");
+        let root = scratch_dir("sections");
         let sections = [
             Section {
                 name: "a",
@@ -560,12 +549,11 @@ mod tests {
             json::dumps(&claims(&sections), true).replace([' ', '\n'], ""),
             r#"{"sections":[{"claims":["a"],"name":"a"},{"claims":["b.bin"],"name":"b"},{"claims":["manifest.json"],"name":"manifest"}]}"#
         );
-        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
     fn a_failing_or_panicking_section_fails_the_build() {
-        let root = scratch("failing");
+        let root = scratch_dir("failing");
         for bad in [
             fails as fn(&Rom, &Path) -> Result<json::Json, PackError>,
             panics,
@@ -586,24 +574,22 @@ mod tests {
             let error = build_sections(&rom(), &root, &sections, 2, |_, _, _| {}).unwrap_err();
             assert!(error.0.starts_with("section c"), "{}", error.0);
         }
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn a_png_census_counts_every_png_under_a_directory_and_nothing_else() {
-        let root = scratch("census");
+        let root = scratch_dir("census");
         write_file(&root, "d/a.png", &[0; 3]).unwrap();
         write_file(&root, "d/deep/b.png", &[0; 5]).unwrap();
         write_file(&root, "d/c.json", &[0; 7]).unwrap();
         write_file(&root, "e/d.png", &[0; 11]).unwrap();
         assert_eq!(png_census(&root, "d").unwrap(), (2, 8));
         assert!(png_census(&root, "missing").is_err());
-        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
     fn a_pack_reports_one_progress_line_per_claimed_entry() {
-        let root = scratch("pack");
+        let root = scratch_dir("pack");
         let sections = [
             Section {
                 name: "a",
@@ -641,13 +627,11 @@ mod tests {
         assert_eq!(printed, expected);
         assert_eq!(seen.last().unwrap().2, MANIFEST_STEP);
         assert!(root.join(MANIFEST_NAME).is_file());
-        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
     fn only_an_absent_rom_skips_a_retail_test() {
-        let root = scratch("retail-rom");
-        std::fs::create_dir_all(&root).unwrap();
+        let root = scratch_dir("retail-rom");
         assert!(test_support::retail_rom_at(&root.join("missing-rom"), "absent").is_none());
         let wrong = root.join("wrong-rom");
         std::fs::write(&wrong, [0u8; 16]).unwrap();
@@ -690,12 +674,12 @@ mod tests {
             });
             assert!(refused.is_err(), "{kind:?} must fail, not skip");
         }
-        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
     fn no_sections_build_nothing() {
-        let root = scratch("empty");
+        let scratch = scratch_dir("empty");
+        let root = scratch.join("pack");
         build_sections(&rom(), &root, &[], 4, |_, _, _| panic!("no section")).unwrap();
         assert!(!root.exists());
     }

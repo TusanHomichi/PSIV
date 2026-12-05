@@ -1,21 +1,10 @@
 use super::*;
 use psiv_data::mods::{ModManifest, ModProfileDiff, init_mod_dir};
 use std::fs;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-static NEXT_DIR: AtomicUsize = AtomicUsize::new(1);
-
-fn temp_mods_dir(label: &str) -> PathBuf {
-    let n = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("psiv-mod-ui-{label}-{}-{n}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 #[test]
 fn broken_mod_error_view_formats_fields_and_resolves_disable_target() {
-    let mods_dir = temp_mods_dir("error-view");
+    let mods_dir = psiv_testkit::scratch_dir("mod-ui-error-view");
     let bad_dir = mods_dir.join("tough-zoran");
     init_mod_dir(
         &bad_dir,
@@ -24,7 +13,7 @@ fn broken_mod_error_view_formats_fields_and_resolves_disable_target() {
     .unwrap();
 
     let source = ModSourceMode::Directory {
-        mods_dir: mods_dir.clone(),
+        mods_dir: mods_dir.to_path_buf(),
     };
     let error = ModError::new(
         "tough-zoran",
@@ -78,8 +67,6 @@ fn broken_mod_error_view_formats_fields_and_resolves_disable_target() {
     );
     let syntax_view = ModErrorView::from_error(&source, &syntax_err);
     assert_eq!(syntax_view.disable_target, None);
-
-    let _ = fs::remove_dir_all(&mods_dir);
 }
 
 #[test]
@@ -191,7 +178,7 @@ fn active_mods_banner_formats_load_order_and_truncates_gracefully() {
 
 #[test]
 fn mod_list_and_toggle_persist_directory_mods_and_refuse_read_only_overrides() {
-    let mods_dir = temp_mods_dir("list-toggle");
+    let mods_dir = psiv_testkit::scratch_dir("mod-ui-list-toggle");
     let mut m1 = ModManifest::new("alpha", "Alpha", "1.0.0");
     m1.order = 10;
     let mut m2 = ModManifest::new("beta", "Beta", "1.2.0");
@@ -204,7 +191,7 @@ fn mod_list_and_toggle_persist_directory_mods_and_refuse_read_only_overrides() {
     fs::write(mods_dir.join("broken/mod.json"), "{bad").unwrap();
 
     let dir_source = ModSourceMode::Directory {
-        mods_dir: mods_dir.clone(),
+        mods_dir: mods_dir.to_path_buf(),
     };
     let list = build_mod_list(&dir_source, std::slice::from_ref(&m1), false);
     assert_eq!(list.rows.len(), 3);
@@ -263,8 +250,6 @@ fn mod_list_and_toggle_persist_directory_mods_and_refuse_read_only_overrides() {
     assert_eq!(bypassed_list.rows[1].status, ModRowStatus::Bypassed);
     assert_eq!(bypassed_list.rows[1].toggle_dir, None);
     assert!(toggle_mod_in_source(&bypassed_explicit, &mods_dir.join("beta"), false).is_err());
-
-    let _ = fs::remove_dir_all(&mods_dir);
 }
 
 #[test]

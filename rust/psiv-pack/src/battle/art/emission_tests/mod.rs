@@ -14,7 +14,6 @@ use std::sync::OnceLock;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::battle::image_tests::Output;
 use crate::battle::tests::retail;
 use crate::{json::Json, png};
 
@@ -43,20 +42,20 @@ fn walk(root: &Path, dir: &Path, blobs: &mut BTreeMap<String, Vec<u8>>) {
 }
 
 fn emit(rom: &[u8], animations: &Value) -> Emission {
-    let root = Output::new("battle-art-emission");
+    let root = psiv_testkit::scratch_dir("battle-art-emission");
     let fragment = Value::try_from(
         &super::build(
             rom,
             &crate::decode::Decodes::new(rom),
             &crate::rom::sha256(rom),
-            &root.0,
+            &root,
             &Json::from(animations),
         )
         .unwrap(),
     )
     .unwrap();
     let mut blobs = BTreeMap::new();
-    walk(&root.0, &root.0.join("battle/art"), &mut blobs);
+    walk(&root, &root.join("battle/art"), &mut blobs);
     let indexes = fragment["files"]
         .as_object()
         .unwrap()

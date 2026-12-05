@@ -2,13 +2,7 @@
 
 #[test]
 fn invalid_retained_csv_fails_without_writing_a_receipt() {
-    let unique = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let directory =
-        std::env::temp_dir().join(format!("psiv-tyler-{}-{unique}", std::process::id()));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = psiv_testkit::scratch_dir("tyler");
     let log = directory.join("invalid.csv");
     std::fs::write(&log, "frame\n7200\n").unwrap();
     let output = directory.join("output");
@@ -22,5 +16,4 @@ fn invalid_retained_csv_fails_without_writing_a_receipt() {
     assert_eq!(result.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&result.stderr).contains("missing frame 7199"));
     assert!(!output.join("receipt.json").exists());
-    std::fs::remove_dir_all(&directory).unwrap();
 }

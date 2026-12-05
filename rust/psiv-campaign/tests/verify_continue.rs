@@ -483,7 +483,7 @@ fn a_coordinate_must_be_a_whole_cell_in_range() {
 
 #[test]
 fn the_command_writes_its_report_and_exits_by_the_verdict() {
-    let dir = common::scratch_dir("verify-continue-cli");
+    let dir = psiv_testkit::scratch_dir("verify-continue-cli");
     let source = cartridge(&[0], 18);
     std::fs::write(dir.join("source.sram"), &source).unwrap();
     std::fs::write(dir.join("resaved.sram"), resave(&source, 0)).unwrap();

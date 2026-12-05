@@ -1,26 +1,7 @@
 //! Shared assertions for the battle image extraction tests (#550).
 //! Expectations come from local source bytes, never committed image digests.
 
-use std::path::PathBuf;
-
 use crate::{gfx, png};
-
-/// Owned output, removed even when an assertion fails.
-pub(super) struct Output(pub PathBuf);
-
-impl Output {
-    pub fn new(name: &str) -> Self {
-        let path = crate::test_support::scratch(name);
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-}
-
-impl Drop for Output {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 pub(super) fn word(rom: &[u8], at: usize) -> u16 {
     u16::from_be_bytes(rom[at..at + 2].try_into().unwrap())

@@ -6,22 +6,9 @@ use super::overlay_tests::write_synthetic_pack;
 use super::schema_tests::{load_published_schema, validate_against_schema};
 use super::*;
 use crate::{BattleFiles, GameData, MapId};
+use psiv_testkit::scratch_dir;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-static ADD_TEST_ID: AtomicUsize = AtomicUsize::new(1);
-
-fn temp_dir(label: &str) -> PathBuf {
-    let n = ADD_TEST_ID.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!(
-        "psiv-mod-additive-{label}-{}-{n}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 fn write_json(root: &Path, rel: &str, value: &Value) {
     let path = root.join(rel);
@@ -116,7 +103,7 @@ fn sample_formation(id: u16, enemy_id: u16) -> Value {
 
 #[test]
 fn additive_records_round_trip_across_all_five_tables_on_synthetic_pack() {
-    let scratch = temp_dir("all-five");
+    let scratch = scratch_dir("all-five");
     let base = scratch.join("base");
     write_synthetic_pack(&base);
 
@@ -252,13 +239,11 @@ fn additive_records_round_trip_across_all_five_tables_on_synthetic_pack() {
         PackOverlay::load_validated(&base, &[load_mod(&exported).unwrap()]).unwrap();
     assert_eq!(revalidated.game_data, validated.game_data);
     assert_eq!(revalidated.battle_files, validated.battle_files);
-
-    let _ = fs::remove_dir_all(&scratch);
 }
 
 #[test]
 fn multi_mod_ordering_cross_patching_and_conflict_errors() {
-    let scratch = temp_dir("multi-mod");
+    let scratch = scratch_dir("multi-mod");
     let base = scratch.join("base");
     let mods_dir = scratch.join("mods");
     write_synthetic_pack(&base);
@@ -390,13 +375,11 @@ fn multi_mod_ordering_cross_patching_and_conflict_errors() {
         base_conflict.detail.contains("base pack"),
         "{base_conflict}"
     );
-
-    let _ = fs::remove_dir_all(&scratch);
 }
 
 #[test]
 fn additive_negative_controls_fail_closed_naming_mod_file_and_record_id() {
-    let scratch = temp_dir("negatives");
+    let scratch = scratch_dir("negatives");
     let base = scratch.join("base");
     write_synthetic_pack(&base);
 
@@ -704,8 +687,6 @@ fn additive_negative_controls_fail_closed_naming_mod_file_and_record_id() {
             .expect_err("non-positional map index must fail diff");
         assert!(diff_err.contains("`index`=1"), "{field}: {diff_err}");
     }
-
-    let _ = fs::remove_dir_all(&scratch);
 }
 
 #[test]
@@ -847,7 +828,7 @@ fn real_pack_additive_records_load_and_diff_round_trip() {
         .find_map(|n| n.sprite.as_ref())
         .expect("Piata has sprite-bearing NPCs");
 
-    let scratch = temp_dir("real-pack");
+    let scratch = scratch_dir("real-pack");
     let mod_dir = scratch.join("mods/real-additive");
     init_mod_dir(
         &mod_dir,
@@ -945,6 +926,4 @@ fn real_pack_additive_records_load_and_diff_round_trip() {
             .len(),
         mod_battle.formations.formations.len()
     );
-
-    let _ = fs::remove_dir_all(&scratch);
 }

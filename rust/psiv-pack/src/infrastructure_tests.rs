@@ -114,7 +114,7 @@ fn whole_pack_manifest_inventory_and_serial_parallel_builds_agree() {
     let Some(rom) = test_support::retail_rom("pack manifest and reproducibility") else {
         return;
     };
-    let root = test_support::scratch("infrastructure");
+    let root = psiv_testkit::scratch_dir("infrastructure");
     let serial = root.join("serial");
     let parallel = root.join("parallel");
     build_pack(&rom, &serial, SECTIONS, 1, |_, _, _| {}).unwrap();
@@ -196,12 +196,11 @@ fn whole_pack_manifest_inventory_and_serial_parallel_builds_agree() {
     assert!(manifest["census"]["npc_facing_bytes"].get("16").is_some());
     assert!(manifest["census"]["dialogue_trees"].get("43").is_some());
     assert!(manifest["census"]["dialogue_trees"].get("0").is_none());
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
 fn invalid_manifest_parts_fail_and_failure_never_reports_a_manifest() {
-    let root = test_support::scratch("bad-part");
+    let root = psiv_testkit::scratch_dir("bad-part");
     fn invalid(_: &Rom, _: &Path) -> Result<json::Json, PackError> {
         Ok(json::Json::from(1))
     }

@@ -12,3 +12,6 @@ path = "src/lib.rs"
 [[bin]]
 name = "psiv-exit-leaks"
 path = "src/main.rs"
+
+[dev-dependencies]
+psiv-testkit = { path = "../psiv-testkit" }

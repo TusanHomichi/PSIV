@@ -142,8 +142,7 @@ fn negative_control_must_fail_with_a_finite_positive_metric() {
 
 #[test]
 fn oracle_identity_rejects_changed_or_missing_bytes() {
-    let directory = std::env::temp_dir().join(format!("psiv-staff-pin-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).unwrap();
+    let directory = psiv_testkit::scratch_dir("staff-pin");
     let path = directory.join("frame.png");
     std::fs::write(&path, b"synthetic frame").unwrap();
     let digest = sha256(b"synthetic frame");
@@ -152,7 +151,6 @@ fn oracle_identity_rejects_changed_or_missing_bytes() {
     assert!(pinned(&path, &digest).is_err());
     std::fs::remove_file(&path).unwrap();
     assert!(pinned(&path, &digest).is_err());
-    std::fs::remove_dir(directory).unwrap();
 }
 
 #[test]
@@ -161,16 +159,13 @@ fn the_bridge_exposes_the_plan_and_rejects_invalid_observation_files() {
     assert_eq!(plan["pairs"].as_array().unwrap().len(), 6);
     assert_eq!(plan["region"], json!([24, 64, 256, 88]));
     assert_eq!(plan["tape"], "oracle/tapes/47_ending_staff.tape");
-    let directory = std::env::temp_dir().join(format!("psiv-staff-rows-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).unwrap();
+    let directory = psiv_testkit::scratch_dir("staff-rows");
     let file = directory.join("captures.json");
     std::fs::write(&file, captures().to_string()).unwrap();
-    let request = json!({"operation":"ending-staff-observations","directory":directory});
+    let request = json!({"operation":"ending-staff-observations","directory":directory.path()});
     assert_eq!(crate::exchange(&request).unwrap(), captures());
     for bad in ["not JSON", "[]"] {
         std::fs::write(&file, bad).unwrap();
         assert!(crate::exchange(&request).is_err());
     }
-    std::fs::remove_file(file).unwrap();
-    std::fs::remove_dir(directory).unwrap();
 }

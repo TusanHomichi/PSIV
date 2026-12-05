@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use super::*;
-use crate::battle::image_tests::{Output, assert_png, palette, plane};
+use crate::battle::image_tests::{assert_png, palette, plane};
 use crate::test_support::retail_rom;
 
 #[test]
@@ -66,8 +66,8 @@ fn every_pose_png_uses_the_first_36_cells_and_on_foot_palette() {
         return;
     };
     let rom = rom.bytes();
-    let root = Output::new("character-images");
-    let emitted = serde_json::Value::try_from(&write(rom, &root.0).unwrap()).unwrap();
+    let root = psiv_testkit::scratch_dir("character-images");
+    let emitted = serde_json::Value::try_from(&write(rom, &root).unwrap()).unwrap();
     assert_eq!(emitted["characters"].as_array().unwrap().len(), 11);
     assert_eq!(emitted["pose_count"], 43);
     assert_eq!(emitted["palette"]["cram_line"], 3);
@@ -110,7 +110,7 @@ fn every_pose_png_uses_the_first_36_cells_and_on_foot_palette() {
             assert_eq!(out["cell_count"], words.len());
             let raw = &rom[pose.art..pose.art + extents[&pose.art] * 32];
             let pixels = plane(&words[..36], 6, raw, 0);
-            let bytes = std::fs::read(root.0.join(out["png"].as_str().unwrap())).unwrap();
+            let bytes = std::fs::read(root.join(out["png"].as_str().unwrap())).unwrap();
             assert_png(&bytes, (48, 48), &pixels, &colors);
             assert_eq!(out["png_sha256"], png::image_sha256(&bytes).unwrap());
         }

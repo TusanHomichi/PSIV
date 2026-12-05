@@ -123,7 +123,7 @@ fn victory_teaches_chaz_tsu_and_hahn_wat_and_save_continue_retains_them() {
     assert_eq!(rt.game().roster().get(CharId(0)).unwrap().curr_tp, 17);
     assert_eq!(rt.game().roster().get(CharId(0)).unwrap().max_tp, 19);
     let snapshot = rt.game().snapshot();
-    let dir = std::env::temp_dir().join(format!("psiv-learn-save-{}", std::process::id()));
+    let dir = psiv_testkit::scratch_dir("learn-save");
     rt.save_slot(&dir, 0).unwrap();
     let mut loaded = Runtime::load_slot(
         GameData::load(Path::new(PACK)).unwrap(),
@@ -135,7 +135,6 @@ fn victory_teaches_chaz_tsu_and_hahn_wat_and_save_continue_retains_them() {
     loaded.enable_battles(&files).unwrap();
     assert_eq!(loaded.game().snapshot(), snapshot);
     assert!(loaded.repair_legacy_progression().unwrap().is_empty());
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

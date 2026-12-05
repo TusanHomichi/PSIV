@@ -363,13 +363,9 @@ mod tests {
     }
 
     fn load_value(name: &str, value: &serde_json::Value) -> Result<ShopData, DataError> {
-        let dir = std::env::temp_dir().join(format!("psiv-shops-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = psiv_testkit::scratch_dir(&format!("shops-{name}"));
         std::fs::write(dir.join(SHOPS_FILE), value.to_string()).unwrap();
-        let result = ShopData::load_overlay(&crate::mods::PackOverlay::base(&dir));
-        let _ = std::fs::remove_dir_all(&dir);
-        result
+        ShopData::load_overlay(&crate::mods::PackOverlay::base(&dir))
     }
 
     #[test]

@@ -381,7 +381,7 @@ mod tests {
         let Some(rom) = crate::test_support::retail_rom("guild and fifth parts") else {
             return;
         };
-        let root = crate::test_support::scratch("scene-tables");
+        let root = psiv_testkit::scratch_dir("scene-tables");
         let part = value(&build(&rom, &root).unwrap());
         for (key, kind) in [("guild", "guild"), ("fifth", "fifth")] {
             let path = root.join(part[key]["path"].as_str().unwrap());
@@ -393,7 +393,6 @@ mod tests {
             let file: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
             assert_eq!(file["kind"], kind);
         }
-        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

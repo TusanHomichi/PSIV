@@ -58,8 +58,8 @@ fn control_pack(source: &Path) -> PathBuf {
         return source.to_owned();
     };
     assert!(matches!(control.as_str(), "omit_dispatch" | "water_phase"));
-    let target =
-        std::env::temp_dir().join(format!("psiv-map-updates-{control}-{}", std::process::id()));
+    // Kept: the run prints the copy's path for the ledger to name.
+    let target = psiv_testkit::scratch_dir(&format!("map-updates-{control}")).keep();
     std::fs::create_dir_all(target.join("maps")).unwrap();
     let manifest: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(source.join("manifest.json")).unwrap())

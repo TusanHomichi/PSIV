@@ -54,8 +54,7 @@ fn schema_and_pinned_identity_reject_ambiguous_addresses() {
 
 #[test]
 fn receipts_require_exact_frames_complete_state_and_unchanged_capture_bytes() {
-    let root = std::env::temp_dir().join(format!("psiv-native-verify-{}", std::process::id()));
-    std::fs::create_dir(&root).unwrap();
+    let root = psiv_testkit::scratch_dir("native-verify");
     let path = root.join("shot.png");
     std::fs::write(&path, b"png").unwrap();
     let wants = json!([{"label":"shot","frame":2,"capture":true}]);
@@ -81,7 +80,6 @@ fn receipts_require_exact_frames_complete_state_and_unchanged_capture_bytes() {
     assert!(receipt(&wants, &report, &root).is_err());
     std::fs::remove_file(&path).unwrap();
     assert!(receipt(&wants, &report, &root).is_err());
-    std::fs::remove_dir(&root).unwrap();
 }
 
 #[test]

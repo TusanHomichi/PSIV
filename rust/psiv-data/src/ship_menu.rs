@@ -523,12 +523,7 @@ mod tests {
 
     #[test]
     fn caption_contract_rejects_waiting_lines_and_bad_window_records() {
-        let nonce = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let root = std::env::temp_dir().join(format!("psiv-ship-{}-{nonce}", std::process::id()));
-        std::fs::create_dir(&root).unwrap();
+        let root = psiv_testkit::scratch_dir("ship");
         let mut json = serde_json::json!({
             "format_version": 1, "kind": "ship_menu", "rom_sha256": "00".repeat(32),
             "palette": vec![serde_json::json!({"rgb": [0, 0, 0]}); 32],
@@ -582,10 +577,5 @@ mod tests {
         json.as_object_mut().unwrap().remove("flight_captions");
         json.as_object_mut().unwrap().remove("place_windows");
         assert_eq!(load(&json).unwrap().flight_caption(0), None);
-        for covers in 0..8 {
-            std::fs::remove_file(root.join(format!("{covers}.idx"))).unwrap();
-        }
-        std::fs::remove_file(root.join(&file.path)).unwrap();
-        std::fs::remove_dir(root).unwrap();
     }
 }

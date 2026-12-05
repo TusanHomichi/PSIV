@@ -127,14 +127,11 @@ fn the_bridge_exposes_the_credits_plan_and_rejects_bad_observations() {
     assert_eq!(plan["pairs"].as_array().unwrap().len(), 8);
     assert_eq!(plan["region"], json!([0, 0, 320, 224]));
     assert_eq!(plan["tape"], "oracle/tapes/48_ending_credits.tape");
-    let directory = std::env::temp_dir().join(format!("psiv-credits-rows-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).unwrap();
+    let directory = psiv_testkit::scratch_dir("credits-rows");
     let file = directory.join("captures.json");
     std::fs::write(&file, captures().to_string()).unwrap();
-    let request = json!({"operation":"ending-credits-observations","directory":directory});
+    let request = json!({"operation":"ending-credits-observations","directory":directory.path()});
     assert_eq!(crate::exchange(&request).unwrap(), captures());
     std::fs::write(&file, "[]").unwrap();
     assert!(crate::exchange(&request).is_err());
-    std::fs::remove_file(file).unwrap();
-    std::fs::remove_dir(directory).unwrap();
 }

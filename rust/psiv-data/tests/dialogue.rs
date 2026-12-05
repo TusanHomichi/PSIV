@@ -13,7 +13,7 @@ use psiv_data::{
     ActionKind, CHARS_PER_LINE, Ctrl, DataError, DialogueSet, FlagScope, LINES_PER_WINDOW,
     PORTRAIT_HIDE, PageEnd, Role, Segment,
 };
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 // ---------------------------------------------------------------------------
 // The real pack
@@ -405,7 +405,7 @@ fn trees_json() -> String {
     .to_owned()
 }
 
-/// Writes a fixture pack under the test's own temp dir and loads it.
+/// Writes a fixture pack in a scratch directory of its own and loads it.
 fn load_fixture(
     name: &str,
     trees: &str,
@@ -413,9 +413,8 @@ fn load_fixture(
     window: &str,
     portraits: &str,
 ) -> Result<DialogueSet, DataError> {
-    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let root = psiv_testkit::scratch_dir(name);
     let dir = root.join("dialogue");
-    let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(dir.join("portraits")).expect("fixture dir");
     std::fs::write(dir.join("trees.json"), trees).expect("trees");
     std::fs::write(dir.join("font.json"), font).expect("font");
@@ -670,9 +669,7 @@ fn a_portrait_with_no_art_on_disk_stops_the_load() {
 
 #[test]
 fn a_missing_file_names_itself() {
-    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("dialogue_absent");
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).expect("dir");
+    let root = psiv_testkit::scratch_dir("dialogue_absent");
     let error = DialogueSet::load(&root).expect_err("there is no pack there");
     assert!(error.to_string().contains("trees.json"), "{error}");
     assert!(error.path().is_some());

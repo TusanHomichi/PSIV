@@ -694,9 +694,7 @@ mod kept_load_redirects {
             eprintln!("runtime pack absent; skipping");
             return;
         }
-        let dir = std::env::temp_dir().join(format!("psiv-kept-load-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = psiv_testkit::scratch_dir("kept-load");
         for entry in std::fs::read_dir(pack).unwrap() {
             let entry = entry.unwrap();
             if entry.file_name() != "manifest.json" {
@@ -720,7 +718,6 @@ mod kept_load_redirects {
             }));
         std::fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
         let data = GameData::load(&dir).expect("the pack without Gumbious_B2");
-        let _ = std::fs::remove_dir_all(&dir);
         let mut rt = Runtime::new(
             data,
             0x160,

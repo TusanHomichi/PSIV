@@ -149,10 +149,9 @@ fn credits_validation_rejects_incomplete_or_malformed_renderer_inputs() {
 
 #[test]
 fn credits_file_loader_names_absence_old_version_and_malformed_records_for_rebuild() {
-    let dir = std::env::temp_dir().join(format!("psiv-credits-load-{}", std::process::id()));
+    let dir = psiv_testkit::scratch_dir("credits-load");
     std::fs::create_dir_all(dir.join("presentation")).unwrap();
     let path = dir.join(CREDITS_FILE);
-    let _ = std::fs::remove_file(&path);
     assert!(
         EndingCreditsAssets::load(&dir, "s")
             .unwrap_err()
@@ -180,5 +179,4 @@ fn credits_file_loader_names_absence_old_version_and_malformed_records_for_rebui
             .to_string()
             .contains("incompatible credits version")
     );
-    std::fs::remove_dir_all(dir).unwrap();
 }

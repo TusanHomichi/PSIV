@@ -44,7 +44,7 @@ fn travel_ordinary_town_entry_registers_visit_and_updates_both_saved_map_words()
     rt.change_map(MapId(0), Cell::new(61, 102), Direction::Down)
         .unwrap();
     assert_eq!(rt.previous_map_id(), 0x1D);
-    let directory = std::env::temp_dir().join(format!("psiv-travel-map-{}", std::process::id()));
+    let directory = psiv_testkit::scratch_dir("travel-map");
     let path = rt.save_slot(&directory, 0).unwrap();
     let save = psiv_core::RetailSlot::from_bytes(&std::fs::read(path).unwrap(), 0)
         .unwrap()
@@ -55,7 +55,6 @@ fn travel_ordinary_town_entry_registers_visit_and_updates_both_saved_map_words()
     let loaded = Runtime::load_slot(rt.data.clone(), &directory, 0, StepFrames::default()).unwrap();
     assert!(loaded.game.is_set(Flag::town(1)));
     assert_eq!(loaded.previous_map_id(), 0x1D);
-    std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]
@@ -201,8 +200,7 @@ fn travel_passageway_selects_opposite_exit_by_entry_x() {
 #[test]
 fn travel_native_restart_preserves_inherited_exits_and_legacy_slots_still_load() {
     let Some(mut rt) = fixture() else { return };
-    let directory =
-        std::env::temp_dir().join(format!("psiv-travel-inherit-{}", std::process::id()));
+    let directory = psiv_testkit::scratch_dir("travel-inherit");
     for (map, previous, index) in [(0x9B, 0xD8, 3), (0xA1, 0xD9, 4)] {
         rt.change_map_from(MapId(map), Cell::new(31, 32), Direction::Down, previous)
             .unwrap();
@@ -238,7 +236,6 @@ fn travel_native_restart_preserves_inherited_exits_and_legacy_slots_still_load()
             Runtime::load_slot(rt.data.clone(), &directory, 0, StepFrames::default()).unwrap();
         assert_eq!(loaded.dungeon_exit_index(), 0);
     }
-    std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]

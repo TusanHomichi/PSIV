@@ -1,6 +1,6 @@
 //! Check the shared info-string cases against the actual pinned Rustdoc.
 use serde::Deserialize;
-use std::{fs, process::Command, time::SystemTime};
+use std::{fs, process::Command};
 
 #[derive(Deserialize)]
 struct Case {
@@ -11,13 +11,7 @@ struct Case {
 #[test]
 fn info_string_fixture_agrees_with_rustdoc() {
     let cases: Vec<Case> = serde_json::from_str(include_str!("rustdoc_info.json")).unwrap();
-    let nonce = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let root =
-        std::env::temp_dir().join(format!("psiv-float-rustdoc-{}-{nonce}", std::process::id()));
-    fs::create_dir(&root).unwrap();
+    let root = psiv_testkit::scratch_dir("float-rustdoc");
     let source = root.join("examples").with_extension("rs");
     let mut text = String::new();
     for (index, case) in cases.iter().enumerate() {
@@ -34,7 +28,6 @@ fn info_string_fixture_agrees_with_rustdoc() {
         .output()
         .unwrap();
     // This directory was freshly created for this test; no repository inputs.
-    fs::remove_dir_all(&root).unwrap();
     assert!(
         output.status.success(),
         "Rustdoc failed: {}",

@@ -4,21 +4,8 @@
 
 use super::*;
 use crate::GameData;
+use psiv_testkit::scratch_dir;
 use serde_json::{Value, json};
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-static SHARE_NEXT_ID: AtomicUsize = AtomicUsize::new(1);
-
-fn temp_dir(label: &str) -> PathBuf {
-    let n = SHARE_NEXT_ID.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!(
-        "psiv-mods-share-{label}-{}-{n}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 fn real_pack() -> Option<PathBuf> {
     if let Some(env_pack) = std::env::var_os("PSIV_RUNTIME_PACK") {
@@ -377,7 +364,7 @@ fn dialogue_diff_synthesizes_shorthand_and_refuses_unkeyed_segment_dump_by_defau
 
 #[test]
 fn diff_packs_enforces_strict_shareability_by_default_and_allows_opt_in() {
-    let scratch = temp_dir("strict-shareability");
+    let scratch = scratch_dir("strict-shareability");
     let base = scratch.join("base");
     let edited = scratch.join("edited");
     let out_mod = scratch.join("mod");
@@ -535,8 +522,6 @@ fn diff_packs_enforces_strict_shareability_by_default_and_allows_opt_in() {
         file: "maps/010_Piata.json".into(),
         field: "events".into()
     }));
-
-    let _ = fs::remove_dir_all(&scratch);
 }
 
 #[test]
@@ -546,7 +531,7 @@ fn real_pack_single_cell_collision_and_keyed_map_arrays_round_trip_strict() {
         return;
     };
 
-    let scratch = temp_dir("real-sparse-cell");
+    let scratch = scratch_dir("real-sparse-cell");
     let base_game = GameData::load(&base).unwrap();
     let piata = base_game.map(crate::MapId(0x010)).unwrap();
     let orig_cell = piata.collision.grid.at(1, 1).unwrap();
@@ -651,8 +636,6 @@ fn real_pack_single_cell_collision_and_keyed_map_arrays_round_trip_strict() {
             ia.parameter.wrapping_add(1)
         );
     }
-
-    let _ = fs::remove_dir_all(&scratch);
 }
 
 #[test]

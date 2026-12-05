@@ -23,22 +23,6 @@ pub fn bin() -> std::process::Command {
     std::process::Command::new(env!("CARGO_BIN_EXE_psiv-campaign"))
 }
 
-/// `path` under the tests' scratch directory, with whatever an earlier run
-/// left there removed. [`scratch_dir`] also creates it.
-pub fn scratch(path: impl AsRef<std::path::Path>) -> std::path::PathBuf {
-    let path = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(path);
-    let _ = std::fs::remove_dir_all(&path);
-    let _ = std::fs::remove_file(&path);
-    path
-}
-
-/// [`scratch`], created empty.
-pub fn scratch_dir(path: impl AsRef<std::path::Path>) -> std::path::PathBuf {
-    let dir = scratch(path);
-    std::fs::create_dir_all(&dir).expect("the scratch directory is created");
-    dir
-}
-
 pub struct Pack {
     pub data: GameData,
     pub battle: BattleFiles,

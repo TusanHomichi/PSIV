@@ -146,8 +146,7 @@ fn early_party_techniques_survive_victory_and_save_continue() {
         );
     }
     let snapshot = runtime.game().snapshot();
-    let directory =
-        std::env::temp_dir().join(format!("psiv-technique-save-{}", std::process::id()));
+    let directory = psiv_testkit::scratch_dir("technique-save");
     runtime.save_slot(&directory, 0).unwrap();
     let mut loaded = Runtime::load_slot(
         GameData::load(pack).unwrap(),
@@ -158,5 +157,4 @@ fn early_party_techniques_survive_victory_and_save_continue() {
     .unwrap();
     loaded.enable_battles(&files).unwrap();
     assert_eq!(loaded.game().snapshot(), snapshot);
-    std::fs::remove_dir_all(directory).unwrap();
 }

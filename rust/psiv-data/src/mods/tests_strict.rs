@@ -1,21 +1,8 @@
 use super::*;
 use crate::GameData;
+use psiv_testkit::scratch_dir;
 use serde_json::json;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use tables::{FilePattern, KEYED_ARRAYS, array_key_field};
-
-static STRICT_NEXT_ID: AtomicUsize = AtomicUsize::new(1);
-
-fn temp_dir(label: &str) -> PathBuf {
-    let n = STRICT_NEXT_ID.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!(
-        "psiv-mods-strict-{label}-{}-{n}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 fn real_pack() -> Option<PathBuf> {
     if let Some(env_pack) = std::env::var_os("PSIV_RUNTIME_PACK") {
@@ -30,7 +17,7 @@ fn real_pack() -> Option<PathBuf> {
 
 #[test]
 fn mod_manifest_and_profile_reject_unknown_fields() {
-    let scratch = temp_dir("manifest");
+    let scratch = scratch_dir("manifest");
     let mod_dir = scratch.join("bad-manifest");
     fs::create_dir_all(&mod_dir).unwrap();
     fs::write(
@@ -61,8 +48,6 @@ fn mod_manifest_and_profile_reject_unknown_fields() {
         .expect_err("unknown field in mod_profile.json must be rejected");
     assert_eq!(perr.file, MOD_PROFILE_FILE);
     assert!(perr.detail.contains("extra_key"), "{perr}");
-
-    let _ = fs::remove_dir_all(&scratch);
 }
 
 #[test]
@@ -754,7 +739,7 @@ fn real_pack_strict_fields_and_treasure_chests_round_trip() {
         return;
     };
 
-    let scratch = temp_dir("real-strict");
+    let scratch = scratch_dir("real-strict");
 
     // Negative control 1: typo field ("HP": 99) fails closed naming mod, file, and field.
     let bad_typo = scratch.join("bad-typo");
@@ -951,6 +936,4 @@ fn real_pack_strict_fields_and_treasure_chests_round_trip() {
             "expected schema_check baseline for real pack file `{rel}`"
         );
     }
-
-    let _ = fs::remove_dir_all(&scratch);
 }

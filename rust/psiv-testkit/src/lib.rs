@@ -1,0 +1,146 @@
+//! Scratch directories for the workspace's tests, and the campaign runner's
+//! replay save store.
+//!
+//! The tests in one binary run on parallel threads, and several `cargo test`
+//! processes (other checkouts' suites) share the system temp directory. So a
+//! directory there is never named by hand: [`scratch_dir`] creates a fresh,
+//! empty one, named by a label, the process id and a process-wide counter, and
+//! its [`TempDir`] guard removes it on drop. `rust/clippy.toml` bans
+//! `std::env::temp_dir` everywhere else, so a hand-named path fails Clippy
+//! instead of colliding at run time.
+
+#![forbid(unsafe_code)]
+
+use std::io::ErrorKind;
+use std::ops::Deref;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+#[cfg(test)]
+mod tests;
+
+/// The longest label a directory name keeps, in bytes (all ASCII).
+const LABEL_LIMIT: usize = 48;
+
+/// The process-wide counter that makes each call's name its own.
+static NEXT: AtomicU64 = AtomicU64::new(0);
+
+/// An empty directory of the caller's own, removed (with everything in it)
+/// when the guard drops.
+///
+/// It derefs to its [`Path`], so `dir.join("file")` and `&dir` work where a
+/// path is wanted. Keep the guard for as long as anything uses the directory.
+#[derive(Debug)]
+#[must_use = "the directory is removed as soon as its guard drops"]
+pub struct TempDir {
+    path: PathBuf,
+}
+
+impl TempDir {
+    /// The directory.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The directory, kept after the guard is gone: for a run that prints
+    /// its path for someone to inspect afterwards.
+    #[must_use]
+    pub fn keep(mut self) -> PathBuf {
+        let path = std::mem::take(&mut self.path);
+        // The guard now holds an empty path, and forgetting it skips the
+        // removal; an empty `PathBuf` owns no allocation, so nothing leaks.
+        std::mem::forget(self);
+        path
+    }
+}
+
+impl Deref for TempDir {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl AsRef<Path> for TempDir {
+    fn as_ref(&self) -> &Path {
+        &self.path
+    }
+}
+
+/// As `&Path` does, so a constructor taking `impl Into<PathBuf>` takes `&dir`.
+impl From<&TempDir> for PathBuf {
+    fn from(dir: &TempDir) -> PathBuf {
+        dir.path.clone()
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        // Best effort: a leftover directory is harmless, since no later call
+        // can be handed the same name, and a test that already failed should
+        // report its own failure, not a cleanup one.
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+/// A fresh, empty directory under the system temp directory, named
+/// `psiv-{label}-{pid}-{n}`.
+///
+/// `label` says which test it is for; anything outside ASCII letters, digits,
+/// `-` and `_` becomes `_`, so the directory is always a direct child of the
+/// temp directory. The name is created exclusively: one that already exists
+/// (a crashed run's leftover under a reused process id) is skipped for the
+/// next counter value, never removed, so no two guards share a directory.
+///
+/// # Panics
+///
+/// If the temp directory cannot be created or written to.
+pub fn scratch_dir(label: &str) -> TempDir {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the one sanctioned temp_dir() call; every other goes through here"
+    )]
+    let root = std::env::temp_dir();
+    create_unique(&root, label, &NEXT)
+}
+
+/// The first `psiv-{label}-{pid}-{n}` under `root` that `create_dir` makes,
+/// taking each `n` from `counter`.
+fn create_unique(root: &Path, label: &str, counter: &AtomicU64) -> TempDir {
+    let label = sanitize(label);
+    let pid = std::process::id();
+    std::fs::create_dir_all(root)
+        .unwrap_or_else(|error| panic!("cannot create {}: {error}", root.display()));
+    loop {
+        let n = counter.fetch_add(1, Ordering::Relaxed);
+        let path = root.join(format!("psiv-{label}-{pid}-{n}"));
+        match std::fs::create_dir(&path) {
+            Ok(()) => return TempDir { path },
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+            Err(error) => panic!("cannot create {}: {error}", path.display()),
+        }
+    }
+}
+
+/// `label` as one path component: ASCII letters, digits, `-` and `_` kept,
+/// everything else `_`, at most [`LABEL_LIMIT`] bytes, never empty.
+fn sanitize(label: &str) -> String {
+    let kept: String = label
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(LABEL_LIMIT)
+        .collect();
+    if kept.is_empty() {
+        "scratch".to_owned()
+    } else {
+        kept
+    }
+}

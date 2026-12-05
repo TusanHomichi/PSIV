@@ -595,11 +595,10 @@ mod tests {
         let Some(rom) = crate::test_support::retail_rom("npc commands part") else {
             return;
         };
-        let root = crate::test_support::scratch("npc-commands");
+        let root = psiv_testkit::scratch_dir("npc-commands");
         let part = serde_json::Value::try_from(&build(&rom, &root).unwrap()).unwrap();
         let headline = &part["npc_commands"];
         let blob = std::fs::read(root.join(NAME)).unwrap();
-        std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(headline["file"], NAME);
         assert_eq!(
             headline["sha256"].as_str().unwrap(),

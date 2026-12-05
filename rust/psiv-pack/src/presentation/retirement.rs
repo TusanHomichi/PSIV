@@ -1,7 +1,8 @@
 //! Emitted presentation contracts from the retired test_presentation_pack suite (#559).
 use super::*;
 use crate::decode::enigma;
-use crate::test_support::{retail_rom, scratch};
+use crate::test_support::retail_rom;
+use psiv_testkit::scratch_dir;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
@@ -19,7 +20,7 @@ fn emission() -> Option<&'static Emission> {
     static E: OnceLock<Option<Emission>> = OnceLock::new();
     E.get_or_init(|| {
         let rom = retail_rom("presentation records")?;
-        let root = scratch("presentation");
+        let root = scratch_dir("presentation");
         let (_, calls) = crate::decode::observed::during(|| build(&rom, &root).unwrap());
         fn collect(root: &Path, at: &Path, files: &mut BTreeMap<String, Vec<u8>>) {
             for entry in std::fs::read_dir(at).unwrap() {
@@ -41,7 +42,6 @@ fn emission() -> Option<&'static Emission> {
         let mut files = BTreeMap::new();
         collect(&root, &root, &mut files);
         let manifest = serde_json::from_slice(&files["presentation/panels.json"]).unwrap();
-        std::fs::remove_dir_all(root).unwrap();
         Some(Emission {
             rom,
             manifest,

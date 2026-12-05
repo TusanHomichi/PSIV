@@ -336,9 +336,12 @@ at 364 MB on 8 threads. Cargo's own defaults grow with the core count and that
 budget does not, so raising the cap takes a new measurement at the higher
 count. To repeat the gate's cargo steps by hand, set the same two
 variables. Tests in one binary run on
-parallel threads, so a test's scratch directory is keyed by process and by call
-(`tests/test_rust_temp_paths.py` checks every `temp_dir()`
-under `rust/`). `rust/Cargo.toml`'s `[profile.test]` builds tests at
+parallel threads, and test processes share the system temp directory, so a
+test's scratch directory comes from `psiv_testkit::scratch_dir`
+([`rust/psiv-testkit/`](../rust/psiv-testkit/)): a fresh directory keyed by
+label, process and call, removed when its guard drops. `rust/clippy.toml`
+bans `std::env::temp_dir` everywhere else (`disallowed-methods`), so a
+hand-named path fails Clippy. `rust/Cargo.toml`'s `[profile.test]` builds tests at
 `opt-level = 1` with overflow checks and debug assertions kept on
 (`psiv-core/tests/build_profile.rs` fails if either is turned off;
 `tests/test_build_profiles.py` holds the dev profile to the same). The dev

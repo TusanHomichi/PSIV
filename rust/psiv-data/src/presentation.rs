@@ -203,13 +203,10 @@ mod tests {
     }
 
     fn load_value(name: &str, value: &serde_json::Value) -> Result<ScenePalettes, DataError> {
-        let dir = std::env::temp_dir().join(format!("psiv-panels-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = psiv_testkit::scratch_dir(&format!("panels-{name}"));
         std::fs::create_dir_all(dir.join("presentation")).unwrap();
         std::fs::write(dir.join(PRESENTATION_FILE), value.to_string()).unwrap();
-        let result = ScenePalettes::load_overlay(&crate::mods::PackOverlay::base(&dir));
-        let _ = std::fs::remove_dir_all(&dir);
-        result
+        ScenePalettes::load_overlay(&crate::mods::PackOverlay::base(&dir))
     }
 
     #[test]

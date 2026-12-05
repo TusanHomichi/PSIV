@@ -10,28 +10,27 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-static NEXT: AtomicUsize = AtomicUsize::new(0);
 
 /// A directory for one case, removed when dropped.
 pub struct Scratch {
+    /// The case's directory, named with the spaces, brackets and accent.
     pub path: PathBuf,
+    /// The fresh directory holding it, which removes both on drop.
+    _guard: psiv_testkit::TempDir,
 }
 
 impl Scratch {
     pub fn new(label: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "psiv-check (portabilité) {label} {}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = fs::remove_dir_all(&path);
+        let guard = psiv_testkit::scratch_dir("check");
+        let path = guard.join(format!("psiv-check (portabilité) {label}"));
         fs::create_dir_all(path.join("home"))
             .unwrap_or_else(|error| panic!("cannot make {}: {error}", path.display()));
         fs::write(path.join("home/gitconfig"), "")
             .unwrap_or_else(|error| panic!("cannot write config: {error}"));
-        Scratch { path }
+        Scratch {
+            path,
+            _guard: guard,
+        }
     }
 
     /// `command` with the case's own Git environment.
@@ -51,12 +50,6 @@ impl Scratch {
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", self.path.join("home/gitconfig"))
             .env("GIT_CEILING_DIRECTORIES", &self.path);
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
     }
 }
 

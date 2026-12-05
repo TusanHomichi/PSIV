@@ -221,7 +221,7 @@ fn retail_sound_records_census_and_raw_slices() {
         return;
     };
     let data = rom.bytes();
-    let root = crate::test_support::scratch("sound");
+    let root = psiv_testkit::scratch_dir("sound");
     build(&rom, &root).unwrap();
     let music = read_json(&root, "sound/music.json");
     let sfx = read_json(&root, "sound/sfx.json");
@@ -325,7 +325,7 @@ fn retail_sound_records_census_and_raw_slices() {
     }
 
     // A second build writes the same files.
-    let again = crate::test_support::scratch("sound-again");
+    let again = psiv_testkit::scratch_dir("sound-again");
     build(&rom, &again).unwrap();
     let listing = |dir: &std::path::Path| {
         let mut files = Vec::new();
@@ -347,8 +347,6 @@ fn retail_sound_records_census_and_raw_slices() {
         files
     };
     assert!(listing(&root) == listing(&again), "two builds differ");
-    std::fs::remove_dir_all(&root).unwrap();
-    std::fs::remove_dir_all(&again).unwrap();
 
     // Provenance refuses drift.
     let mut changed = data.to_vec();

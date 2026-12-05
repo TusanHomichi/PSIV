@@ -380,21 +380,17 @@ mod tests {
         }
     }
 
-    /// A fresh directory under the system's temporary one.
-    fn scratch(name: &str) -> PathBuf {
-        let directory =
-            std::env::temp_dir().join(format!("psiv-install-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&directory);
-        std::fs::create_dir_all(&directory).expect("scratch directory");
-        directory
-            .canonicalize()
-            .expect("scratch directory resolves")
+    /// A fresh scratch directory's guard, and its canonical path.
+    fn scratch(name: &str) -> (psiv_testkit::TempDir, PathBuf) {
+        let guard = psiv_testkit::scratch_dir(&format!("install-{name}"));
+        let directory = guard.canonicalize().expect("scratch directory resolves");
+        (guard, directory)
     }
 
     #[cfg(unix)]
     #[test]
     fn a_linked_pack_is_read_from_its_version_and_rebuilt_under_its_link() {
-        let directory = scratch("linked");
+        let (_scratch, directory) = scratch("linked");
         let version = directory.join(".runtime-pack.v1");
         std::fs::create_dir(&version).expect("version");
         let link = directory.join("runtime-pack");
@@ -415,12 +411,11 @@ mod tests {
                 rebuild: dangling
             }
         );
-        std::fs::remove_dir_all(directory).expect("cleanup");
     }
 
     #[test]
     fn a_missing_or_real_pack_is_read_and_rebuilt_where_it_is() {
-        let directory = scratch("plain");
+        let (_scratch, directory) = scratch("plain");
         let missing = directory.join("runtime-pack");
         assert_eq!(PackPaths::of(missing.clone()).read, missing);
         std::fs::create_dir(&missing).expect("pack");
@@ -431,7 +426,6 @@ mod tests {
                 rebuild: missing
             }
         );
-        std::fs::remove_dir_all(directory).expect("cleanup");
     }
 
     #[test]
@@ -537,15 +531,15 @@ mod tests {
 
     #[test]
     fn resolve_mods_honours_none_explicit_paths_and_session_ignore() {
+        let scratch = psiv_testkit::scratch_dir("install-mods");
         let install = Install::Checkout {
-            root: std::env::temp_dir().join(format!("psiv-install-mods-{}", std::process::id())),
+            root: scratch.to_path_buf(),
         };
         let (source, none) = resolve_mods(Some(OsStr::new("none")), false, &install).unwrap();
         assert!(matches!(source, ModSourceMode::DisabledByEnv { .. }));
         assert!(none.is_empty());
 
         let mod_a = install.mods_dir().join("explicit-a");
-        let _ = std::fs::remove_dir_all(install.mods_dir());
         psiv_data::mods::init_mod_dir(
             &mod_a,
             &psiv_data::mods::ModManifest::new("explicit-a", "Explicit A", "1.0.0"),
@@ -590,6 +584,5 @@ mod tests {
         );
         assert_eq!(dir_mods.len(), 1);
         assert_eq!(dir_mods[0].manifest.id, "explicit-a");
-        let _ = std::fs::remove_dir_all(install.mods_dir());
     }
 }

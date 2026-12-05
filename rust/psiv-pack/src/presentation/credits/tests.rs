@@ -122,11 +122,10 @@ fn credits_emission_loads_as_the_consumers_type() {
     let Some(rom) = retail_rom("credits typed loading") else {
         return;
     };
-    let root = crate::test_support::scratch("credits");
+    let root = psiv_testkit::scratch_dir("credits");
     build(&rom, &root).unwrap();
     let a = EndingCreditsAssets::load(&root, crate::rom::EXPECTED_SHA256).unwrap();
     assert_eq!(a, extract(&rom).unwrap());
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 // Independent MSB-first format interpreter, deliberately without the retail

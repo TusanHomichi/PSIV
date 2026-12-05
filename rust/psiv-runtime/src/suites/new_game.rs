@@ -86,8 +86,8 @@ fn native_opening_reaches_retail_first_control_with_its_initial_state_intact() {
     );
     assert!(!runtime.scene_active());
 
-    let directory = std::env::temp_dir().join(format!("psiv-new-game-save-{}", std::process::id()));
-    let path = runtime
+    let directory = psiv_testkit::scratch_dir("new-game-save");
+    runtime
         .save_slot(&directory, 0)
         .expect("save first-control state");
     let mut restored =
@@ -102,6 +102,4 @@ fn native_opening_reaches_retail_first_control_with_its_initial_state_intact() {
         "CONTINUE must not reseed saved state"
     );
     assert_eq!(restored.state().cell(), runtime.state().cell());
-    std::fs::remove_file(path).expect("remove test save");
-    std::fs::remove_dir(directory).expect("remove test save directory");
 }
