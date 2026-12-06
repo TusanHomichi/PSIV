@@ -51,6 +51,7 @@ pub mod npc_commands;
 pub mod png;
 pub mod presentation;
 pub mod rom;
+pub mod sandbox;
 mod scene_tables;
 pub mod ship_menu;
 pub mod shops;

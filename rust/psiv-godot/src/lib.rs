@@ -12,6 +12,7 @@ use godot::classes::{
 use godot::prelude::*;
 
 mod audio;
+mod audio_router;
 mod audio_shutdown;
 mod battle;
 mod boot;
@@ -30,20 +31,25 @@ mod field_overlay;
 mod field_status;
 mod field_visuals;
 mod input;
+mod input_remap;
 mod install;
 mod job_board;
 mod menu_font;
 mod mod_ui;
 mod named_caches;
+mod options_model;
+mod options_ui;
 mod pack_assets;
 mod pack_setup;
 mod pack_setup_style;
+mod post_process;
 mod resident_memory;
 mod retail_surface;
 mod rewritten_npcs;
 mod runtime_events;
 mod rust_heap;
 mod save_dir;
+mod settings_store;
 mod shop;
 #[path = "sound_hooks.rs"]
 mod sound_hooks;
@@ -52,6 +58,7 @@ mod title;
 mod title_bridge;
 mod transitions;
 mod view;
+mod viewport;
 mod window_chrome;
 mod window_layer;
 mod window_palette;
@@ -133,15 +140,16 @@ fn scene_dialogue_autoclose() -> bool {
 /// (`Session::start(...).continue_slot`): a scripted run without
 /// `PSIV_SAVE_DIR` is refused before any filesystem access, and the caller
 /// starts a new game instead of reading a directory the run did not name.
-fn load_requested_slot(data: &GameData, slot: usize, store: Option<SaveStore>) -> Option<Session> {
-    let Some(store) = store else {
+fn load_requested_slot(
+    data: &GameData,
+    slot: usize,
+    config: &boot::BootSessionConfig<'_>,
+) -> Option<Session> {
+    if config.store.is_none() {
         godot_error!("save boot for slot {} refused: no save directory", slot + 1);
         return None;
-    };
-    match Session::start(data.clone())
-        .with_saves(store)
-        .continue_slot(slot)
-    {
+    }
+    match boot::continue_requested_slot(data, slot, config) {
         Ok(session) => {
             godot_print!("save boot: loaded slot {}", slot + 1);
             Some(session)
@@ -264,6 +272,11 @@ struct Field {
     vehicle_sequence: &'static str,
     vehicle_seq_start: u64,
     audio: Option<audio::AudioOutput>,
+    settings_store: settings_store::SettingsStore,
+    viewport_mask: Vec<Gd<ColorRect>>,
+    post_process: Option<Gd<post_process::PostProcessLayer>>,
+    options_ui: Option<Gd<options_ui::OptionsOverlay>>,
+    options_key_down: bool,
 }
 
 #[godot_api]
@@ -384,6 +397,11 @@ impl INode2D for Field {
             vehicle_sequence: "",
             vehicle_seq_start: 0,
             audio: None,
+            settings_store: settings_store::SettingsStore::default(),
+            viewport_mask: Vec::new(),
+            post_process: None,
+            options_ui: None,
+            options_key_down: false,
         }
     }
 
@@ -410,6 +428,11 @@ impl INode2D for Field {
         if overridden {
             godot_print!("runtime pack override: {}", base_pack.display());
         }
+        self.settings_store = settings_store::SettingsStore::load(&install);
+        input_remap::sync_input_map(
+            &self.settings_store.settings().input,
+            self.settings_store.is_verification_neutral(),
+        );
         let Some(mut mod_boot) = self.apply_mods_or_show_error(&install, &base_pack) else {
             return;
         };
@@ -457,12 +480,22 @@ impl INode2D for Field {
         // the store the policy answered with.
         let resolved_save = session_store(&active_mods);
         let store = resolved_save.store;
-        self.mod_title_state = Some(mod_ui::ModTitleState::new(
+        self.mod_title_state = Some(mod_ui::ModTitleState::with_user_mods(
             mod_boot.source,
             active_mods,
             resolved_save.notice,
+            self.settings_store.settings().mods.clone(),
         ));
+        let battle_rng = self.core_battle_rng();
         let starts_at_title = !title_bypassed();
+        let boot_config = boot::BootSessionConfig {
+            store: store.as_ref(),
+            mod_scenes: mod_boot.overlay.mod_scenes(),
+            entry_override: mod_boot.overlay.entry_override(),
+            battle_rng,
+            title_autostart: title_autostart(),
+            scene_dialogue_autoclose: scene_dialogue_autoclose(),
+        };
         let mut session = if debug_camp {
             let fixture = if crate::boot::debug_camp_telepipe() {
                 psiv_runtime::camp_travel_fixture
@@ -470,7 +503,11 @@ impl INode2D for Field {
                 psiv_runtime::camp_fixture
             };
             match fixture(data.clone(), StepFrames::default()) {
-                Ok(session) => configure_session(session, store.clone()),
+                Ok(session) => {
+                    let mut session = configure_session(session, store.clone());
+                    session.set_battle_rng(battle_rng);
+                    session
+                }
                 Err(error) => {
                     godot_error!("debug scene runtime failed: {error}");
                     return;
@@ -478,7 +515,11 @@ impl INode2D for Field {
             }
         } else if debug_config::present(DebugVar::EncounterEntry) {
             match psiv_runtime::encounter_entry_fixture(data.clone(), StepFrames::default()) {
-                Ok(session) => configure_session(session, store.clone()),
+                Ok(session) => {
+                    let mut session = configure_session(session, store.clone());
+                    session.set_battle_rng(battle_rng);
+                    session
+                }
                 Err(error) => {
                     godot_error!("debug encounter fixture failed: {error}");
                     return;
@@ -487,11 +528,13 @@ impl INode2D for Field {
         } else if let Some(Ok(session)) = debug_event.and_then(|event| {
             psiv_runtime::scene_fixture(data.clone(), event, StepFrames::default())
         }) {
-            configure_session(session, store.clone())
+            let mut session = configure_session(session, store.clone());
+            session.set_battle_rng(battle_rng);
+            session
         } else if let Some(session) =
-            requested_slot.and_then(|slot| load_requested_slot(&data, slot, store.clone()))
+            requested_slot.and_then(|slot| load_requested_slot(&data, slot, &boot_config))
         {
-            configure_session(session, store.clone())
+            session
         } else {
             // The shell's own boot, through the runtime's constructors: retail
             // powers on into the title (`MainGameProgram`, ps4.asm:349;
@@ -500,12 +543,7 @@ impl INode2D for Field {
             // with no front door. The run's configuration rides on the
             // constructor, because the title reads its slot rows and its
             // autostart switch as it installs.
-            let mut start = Session::start(data)
-                .with_title_autostart(title_autostart())
-                .with_scene_dialogue_autoclose(scene_dialogue_autoclose());
-            if let Some(store) = store.clone() {
-                start = start.with_saves(store);
-            }
+            let start = boot::configured_start(data, &boot_config);
             let built = if starts_at_title {
                 start.power_on()
             } else {
@@ -641,21 +679,38 @@ impl INode2D for Field {
                 psiv_sound::SoundBank::default()
             }
         };
-        self.session = Some(session);
-        self.attach_window_line();
-        let mut audio = audio::AudioOutput::new(sound_bank);
+        let mut audio = audio::AudioOutput::new(
+            sound_bank,
+            self.pack_assets.clone(),
+            session.runtime().data().sound(),
+        );
+        audio.apply_settings(&self.settings_store.settings().audio);
         let debug_audio = audio.has_debug_override();
-        self.base_mut().add_child(audio.node());
+        audio.attach_to(&mut self.base_mut());
         if debug_audio {
             audio.start();
         }
         self.audio = Some(audio);
+        self.session = Some(session);
+        self.attach_window_line();
+
+        let pp = post_process::PostProcessLayer::create();
+        self.base_mut().add_child(&pp);
+        self.post_process = Some(pp);
+
+        let opts = options_ui::OptionsOverlay::create(self.settings_store.settings().clone());
+        self.base_mut().add_child(&opts);
+        self.options_ui = Some(opts);
+
         if debug_audio {
             godot_print!("debug: audio override started at {SAMPLE_RATE} Hz");
         }
+        let apply_window = !self.settings_store.is_verification_neutral();
+        self.apply_live_settings(apply_window, apply_window);
         self.load_map_visuals();
         self.play_map_music();
         self.sync_visuals(false);
+        self.sync_viewport();
         self.start_transition(TransitionKind::GameStart);
         godot_print!(
             "PSIV field ready: map {:#05x}, party at ({}, {})",
@@ -669,57 +724,55 @@ impl INode2D for Field {
         if let Some(audio) = self.audio.as_mut() {
             audio.fill();
         }
-        self.anim_tick += 1;
-        self.clear_poison_flash();
-        self.tick_transition();
-        self.tick_cutscene_presentation();
-        // The modes the session owns are presented in the order the shell's own
-        // dispatcher ran them: the title first (its driver ran before the field
-        // notices, the battle stage and the field), then the battle stage, then
-        // the field frame — which may itself be the defeat fade or the frame a
-        // defeated game's title comes back on.
+        if self.poll_options_and_apply() {
+            self.sync_viewport();
+            return;
+        }
         if self
             .session
             .as_ref()
             .is_some_and(|session| session.title().is_some())
         {
+            self.anim_tick += 1;
+            self.clear_poison_flash();
+            self.tick_transition();
+            self.tick_cutscene_presentation();
             self.drive_title_frame();
             self.sync_display(false);
+            self.sync_viewport();
             return;
         }
-        let battle_was_active = self.battle_presentation_active();
-        self.debug_hooks_tick();
-
-        // The stage is driven unless a defeat's fade owns the frames: the
-        // screen stays visible through it, and the session's game-over mode is
-        // what says so — not the screen's own visibility. The static debug
-        // fixtures (no session battle behind the screen) keep their stage.
-        let fade_owns_frame = self.session.as_ref().is_some_and(Session::game_over_active);
-        if self.battle_presentation_active() && !fade_owns_frame {
-            self.drive_battle_if_active();
-            // The battle stage owns the frame: the session ran the fight
-            // inside `drive_battle_frame`, and this pass advanced the art
-            // clocks and closed the stage if the runtime said so. The debug
-            // battle receipt is sampled after it: the 19-tick seed plus the
-            // 170 updates before tick 200 become the 171 elapsed clock updates
-            // the oracle receipt models.
-            self.capture_debug_shot();
-            // Battle close reads the runtime's persistent Saved_Sound_Index,
-            // as the retail return path does; zero falls back to the current
-            // map request in this shell.
-            if battle_was_active
-                && !self.battle_presentation_active()
-                && !self.runtime().is_some_and(|rt| rt.game_over())
-                && !self.restore_saved_music()
-            {
-                self.play_map_music();
+        let steps = self.turbo_steps();
+        for step in 0..steps {
+            self.anim_tick += 1;
+            self.clear_poison_flash();
+            self.tick_transition();
+            self.tick_cutscene_presentation();
+            let battle_was_active = self.battle_presentation_active();
+            if step == 0 {
+                self.debug_hooks_tick();
             }
-            self.sync_display(false);
-            return;
-        }
 
-        self.drive_game_frame();
-        self.sync_display(true);
+            let fade_owns_frame = self.session.as_ref().is_some_and(Session::game_over_active);
+            if self.battle_presentation_active() && !fade_owns_frame {
+                self.drive_battle_if_active();
+                if step == 0 {
+                    self.capture_debug_shot();
+                }
+                if battle_was_active
+                    && !self.battle_presentation_active()
+                    && !self.runtime().is_some_and(|rt| rt.game_over())
+                    && !self.restore_saved_music()
+                {
+                    self.play_map_music();
+                }
+                self.sync_display(false);
+            } else {
+                self.drive_game_frame();
+                self.sync_display(true);
+            }
+        }
+        self.sync_viewport();
     }
 }
 

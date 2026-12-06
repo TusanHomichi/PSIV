@@ -89,6 +89,18 @@ impl<'a> ApplyContext<'a> {
         }
     }
 
+    pub(crate) fn record_deleted(&mut self, rel_file: &str, table_label: &str, id_key: &str) {
+        self.added_tables.insert(table_label.to_owned());
+        if let Some(owners) = self.added_owners.as_deref_mut() {
+            owners.remove(&(
+                rel_file.to_owned(),
+                table_label.to_owned(),
+                id_key.to_owned(),
+            ));
+        }
+        self.record_touched(rel_file, table_label, id_key);
+    }
+
     pub(crate) fn record_touched(&mut self, rel_file: &str, table_label: &str, id_key: &str) {
         if let Some(touched) = self.touched.as_deref_mut() {
             touched.insert((

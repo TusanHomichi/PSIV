@@ -13,12 +13,11 @@ and running `psiv-pack mod diff` to turn your edits into a compact delta mod
 folder.
 
 > **Looking to build a brand-new story or campaign?** Today's mod system covers
-> data tables, dialogue edits/additions, map patches, NPCs/chests/warps,
-> formations, and custom art. Full story authoring (custom scripted scenes,
-> triggers, manga cutscene panels, custom audio, brand-new maps, and campaign
-> mode) is tracked incrementally on the
-> [story & campaign modding roadmap](https://github.com/TusanHomichi/PSIV/issues/814)
-> (see also the [data-driven scenes spike](scenes/DATA_DRIVEN_SCENES_SPIKE.md)).
+> data tables, dialogue edits/additions/deletions, map patches,
+> NPCs/chests/warps, formations, custom scene scripts (`scenes/*.script` /
+> `.json`), custom BGM/SFX audio (`assets/audio/{bgm,sfx}/`), total conversions
+> (`replaces_base` + custom `entry_map`/`entry_spawn`), mod dependencies, and
+> custom art ([roadmap](https://github.com/TusanHomichi/PSIV/issues/814)).
 
 ## Quick start: shareable mod folders
 
@@ -28,12 +27,15 @@ pack files:
 ```text
 mods/
   my-mod/
-    mod.json                      # name, id, version, order, enabled
+    mod.json                      # manifest, dependencies, entry overrides
     patches/
       battle/enemies.json         # sparse ID-keyed JSON patches
-      dialogue/trees.json         # dialogue edits (or shorthand replace/lines)
+      dialogue/trees.json         # dialogue edits (replace/lines, $add/$delete)
+    scenes/
+      opening.script              # optional custom event scenes (.script / .json)
     assets/
-      maps/010_Piata.png          # optional replacement PNG/audio assets
+      maps/010_Piata.png          # optional replacement PNG art
+      audio/bgm/Title.ogg         # optional replacement BGM/SFX (.ogg / .wav)
 ```
 
 ### Where the game looks for mods
@@ -70,10 +72,10 @@ touches `mods/`.
 >
 > **In-game Mods indicator and manager:** Whenever one or more mods are active
 > (or discovered under `mods/`), the title screen displays active mods and a
-> **Mods** button (`M`) to inspect load order, view status, and toggle
-> `"enabled"` in `mod.json` (read-only when `PSIV_MODS` specifies explicit
-> paths). Vanilla runs with no mods installed keep the retail title screen
-> unchanged.
+> **Mods** button (`M`) to inspect load order, view **`[TOTAL CONVERSION]`** and
+> **`Requires:`** badges, toggle mods on/off, and reorder load priority (`Up`/`Dn`)
+> in `settings.json` (read-only when `PSIV_MODS` specifies explicit paths). Vanilla
+> runs with no mods installed keep the retail title screen unchanged.
 
 ## Modding with an AI assistant
 
@@ -116,7 +118,14 @@ release folder) to create a mod:
   Windows device names such as `con` or `nul`).
 - `order`: optional integer (default `100`); lower loads first, ties break by `id`.
 - `enabled`: optional boolean (default `true`); set `false` to disable without
-  deleting the folder.
+  deleting the folder (player toggles and load-order overrides in **Mods** save to
+  `settings.json`).
+- `dependencies`: optional list of prerequisite mod IDs (validated against
+  enabled mods and checked for cycles).
+- `replaces_base`: optional boolean marking a total conversion mod.
+- `entry_map` and `entry_spawn`: optional starting map ID (`u16`) and spawn/entrance
+  index (`u16`, defaults to `0` when omitted; requires `entry_map`) to open New
+  Game directly onto that map instead of the retail opening event (`event 0`).
 - Published JSON Schema: [`docs/schemas/mod.schema.json`](schemas/mod.schema.json)
   (with strict `additionalProperties: false` matching the runtime loader).
 
@@ -159,7 +168,7 @@ source checkout, replace `psiv-pack` with
 | Command | What it does |
 | --- | --- |
 | `psiv-pack mod init <out-dir> --id <id> [--name <name>] [--version <ver>]` | Scaffolds a mod folder (`mod.json`, `patches/`, `assets/`). |
-| `psiv-pack mod check <base-pack> <mod-dir>...` | Layers one or more mods over `<base-pack>`, runs full schema validation, and reports shareability notes/warnings (without failing original hand-drawn assets or private local mods). |
+| `psiv-pack mod check <base-pack> <mod-dir>...` | Layers one or more mods over `<base-pack>`, runs full schema and `scenes/*.script`/`.json` compilation validation (including pack cross-references), and reports shareability notes/warnings (without failing original hand-drawn assets or private local mods). |
 | `psiv-pack mod diff <base-pack> <edited-pack> <out-dir> [--id <id>] [--name <name>] [--version <ver>] [--allow-derived]` | Diffs an edited pack copy against `<base-pack>` into sparse JSON patches and brand-new assets; refuses whole unkeyed base arrays and modified base-path binary assets unless `--allow-derived` is passed. |
 | `psiv-pack mod schema <out-dir> [--check]` | Generates Draft 2020-12 JSON Schema files from `psiv-data` into `<out-dir>` (or with `--check`, verifies `<out-dir>` is byte-for-byte in sync with `psiv-data`). |
 
@@ -187,7 +196,12 @@ in sync by unit tests and `psiv-pack mod schema docs/schemas --check`). Under
   New records live in an explicit `"$add": [ ... ]` list inside the table's
   object patch, must carry all required fields (enforced by both the published
   JSON Schemas and the runtime loader), and automatically keep table-level
-  counts (`formation_count`, `entry_count`) consistent.
+  counts (`formation_count`, `entry_count`) consistent. In the same tables, an
+  explicit `"$delete": [ ... ]` list of record keys on the table object (for
+  example `{"formations": {"$delete": [504]}}` or `{"entries": {"$delete": [1]}}`)
+  removes those records during overlay resolution; dense positional tables
+  (`trees.*.entries`, `npcs`, `treasure_chests`, `warps`) only allow contiguous
+  tail deletes so surviving records keep their indices.
 - **2D tile/cell grids** (`collision.rows`, `vehicle_battle.rows`,
   `layout_variants.*.collision.rows`, `layout_variants.*.vehicle_battle.rows`,
   and `battle/formations.json` `position_grids.*.cells`) accept a sparse cell
@@ -354,6 +368,39 @@ Additive rules across mods and `psiv-pack mod diff`:
   `psiv-pack mod diff` exports appended records cleanly under `"$add"` (using
   `lines` shorthand for plain new dialogue entries) so exported mods stay
   shareable and composable.
+
+## Custom scenes (`scenes/*.script` and `scenes/*.json`)
+
+Mods can add or override event scenes by placing human-readable `.script` files
+(or serialized `DataSceneProgram` JSON files) under `scenes/`. Each `.script`
+starts with `scene <event_id>` (plus optional `name` and `target_map`), supports
+labels (`@done:`), `if flag(<bank>:<id>) { ... }` blocks, and event ops:
+
+```script
+scene 0x0010
+name "Sandbox Opening"
+target_map 16
+
+if flag(event:0x10) {
+  goto @done
+}
+dialogue entry:0 standard
+set_flag event:0x10
+@done:
+end
+```
+
+`psiv-pack mod check` compiles all `.script` scenes, checks jump labels, and
+verifies referenced `target_map` IDs against the overlaid pack.
+
+## Custom audio (`assets/audio/bgm/` and `assets/audio/sfx/`)
+
+Place original `.ogg` or `.wav` tracks under `assets/audio/bgm/` or
+`assets/audio/sfx/`, named either by the retail track symbol (e.g. `Title.ogg`,
+`Motavia_Town.wav`) or hex ID (`0x81.ogg`, `0xA0.wav`). Higher-priority active
+mods override earlier mods regardless of `.ogg`/`.wav` extension, and the
+player can switch between **Mod Then Chip** and **Chip Only** in the `F1` Audio
+tab.
 
 ## Replacing map and sprite art
 

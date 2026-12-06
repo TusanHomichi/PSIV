@@ -284,3 +284,41 @@ fn save_profile_notice_formats_diffs_and_rejects_empty_diff() {
     assert!(unreadable.title.contains("could not be read"));
     assert_eq!(unreadable.details, vec!["invalid JSON"]);
 }
+
+#[test]
+fn settings_backed_mod_list_exposes_total_conversion_dependencies_and_reorder() {
+    let mods_dir = psiv_testkit::scratch_dir("mod-ui-settings-order");
+    let mut m1 = ModManifest::new("alpha", "Alpha", "1.0.0");
+    m1.order = 10;
+    m1.dependencies = vec!["core-lib".to_owned()];
+    let mut m2 = ModManifest::new("beta", "Beta", "1.0.0");
+    m2.order = 20;
+    m2.replaces_base = true;
+    m2.enabled = false;
+    init_mod_dir(&mods_dir.join("alpha"), &m1).unwrap();
+    init_mod_dir(&mods_dir.join("beta"), &m2).unwrap();
+
+    let source = ModSourceMode::Directory {
+        mods_dir: mods_dir.to_path_buf(),
+    };
+    let mut user_mods = ModUserSettings::default();
+    apply_mod_toggle_to_user_settings(&mut user_mods, "beta", true);
+    assert!(apply_mod_move_to_user_settings(
+        &mut user_mods,
+        &["alpha".to_owned(), "beta".to_owned()],
+        "beta",
+        -1
+    ));
+
+    let view = build_mod_list_with_settings(&source, std::slice::from_ref(&m1), &user_mods, true);
+    assert_eq!(view.rows.len(), 2);
+    assert_eq!(view.rows[0].id, "beta");
+    assert!(view.rows[0].replaces_base);
+    assert!(!view.rows[0].can_move_up);
+    assert!(view.rows[0].can_move_down);
+    assert_eq!(view.rows[0].status, ModRowStatus::EnabledPendingReload);
+    assert_eq!(view.rows[1].id, "alpha");
+    assert_eq!(view.rows[1].dependencies, vec!["core-lib".to_owned()]);
+    assert!(view.rows[1].can_move_up);
+    assert!(!view.rows[1].can_move_down);
+}

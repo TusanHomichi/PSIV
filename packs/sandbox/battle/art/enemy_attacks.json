@@ -1,0 +1,42 @@
+{
+  "enemies": [
+    {
+      "frames": [],
+      "id": 10,
+      "movement": {
+        "runtime": {
+          "initial_offset_pixels": [
+            0,
+            0
+          ],
+          "kind": "static",
+          "step_pixels": [
+            0,
+            0
+          ]
+        },
+        "status": "none"
+      },
+      "status": "deferred"
+    },
+    {
+      "frames": [],
+      "id": 11,
+      "movement": {
+        "runtime": {
+          "initial_offset_pixels": [
+            0,
+            0
+          ],
+          "kind": "static",
+          "step_pixels": [
+            0,
+            0
+          ]
+        },
+        "status": "none"
+      },
+      "status": "deferred"
+    }
+  ]
+}

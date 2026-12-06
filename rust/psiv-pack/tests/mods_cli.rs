@@ -762,3 +762,133 @@ fn mod_flags_are_refused_where_a_path_or_value_belongs_without_rom() {
     assert_eq!(code, Some(2), "{stderr}");
     assert!(!stderr.contains("unknown flag"), "{stderr}");
 }
+
+#[test]
+fn mod_check_compiles_scenes_and_validates_dependencies_against_sandbox_pack() {
+    let sandbox_pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs/sandbox");
+    let scratch = psiv_testkit::scratch_dir("pack-mod-check-scenes");
+
+    // 1. Out-of-range SetNpcDialogue NPC index must fail closed during `mod check`.
+    let bad_npc = scratch.join("bad-npc");
+    let (code, _, stderr) = run_mod(&[
+        std::ffi::OsStr::new("init"),
+        bad_npc.as_os_str(),
+        std::ffi::OsStr::new("--id"),
+        std::ffi::OsStr::new("bad-npc"),
+    ]);
+    assert_eq!(code, Some(0), "{stderr}");
+    fs::create_dir_all(bad_npc.join("scenes")).unwrap();
+    fs::write(
+        bad_npc.join("scenes/bad.script"),
+        "scene 0x0001\nname \"bad_npc\"\ntarget_map 0x010\nset_npc_dialogue 99 0\nend\n",
+    )
+    .unwrap();
+    let (code, _, stderr) = run_mod(&[
+        std::ffi::OsStr::new("check"),
+        sandbox_pack.as_os_str(),
+        bad_npc.as_os_str(),
+    ]);
+    assert_eq!(code, Some(2), "{stderr}");
+    assert!(stderr.contains("mod `bad-npc`"), "{stderr}");
+    assert!(stderr.contains("scenes/bad.script"), "{stderr}");
+    assert!(stderr.contains("99"), "{stderr}");
+
+    // 2. Valid SetNpcDialogue NPC & dialogue entry passes cleanly.
+    let good_scene = scratch.join("good-scene");
+    let (code, _, stderr) = run_mod(&[
+        std::ffi::OsStr::new("init"),
+        good_scene.as_os_str(),
+        std::ffi::OsStr::new("--id"),
+        std::ffi::OsStr::new("good-scene"),
+    ]);
+    assert_eq!(code, Some(0), "{stderr}");
+    fs::create_dir_all(good_scene.join("scenes")).unwrap();
+    fs::write(
+        good_scene.join("scenes/good.script"),
+        "scene 0x0001\nname \"good_npc\"\ntarget_map 0x010\nset_npc_dialogue 0 0\nend\n",
+    )
+    .unwrap();
+    let (code, stdout, stderr) = run_mod(&[
+        std::ffi::OsStr::new("check"),
+        sandbox_pack.as_os_str(),
+        good_scene.as_os_str(),
+    ]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(stdout.contains("1 mod scene(s)"), "{stdout}");
+
+    // 3. Explicit CLI mod list also enforces dependencies and load order.
+    let dep_mod = scratch.join("needs-base");
+    let mut dep_manifest = psiv_data::mods::ModManifest::new("needs-base", "Needs Base", "1.0.0");
+    dep_manifest.dependencies = vec!["good-scene".to_owned()];
+    psiv_data::mods::init_mod_dir(&dep_mod, &dep_manifest).unwrap();
+
+    let (code, _, stderr) = run_mod(&[
+        std::ffi::OsStr::new("check"),
+        sandbox_pack.as_os_str(),
+        dep_mod.as_os_str(),
+    ]);
+    assert_eq!(code, Some(2), "{stderr}");
+    assert!(stderr.contains("missing required dependency"), "{stderr}");
+
+    let (code, _, stderr) = run_mod(&[
+        std::ffi::OsStr::new("check"),
+        sandbox_pack.as_os_str(),
+        dep_mod.as_os_str(),
+        good_scene.as_os_str(),
+    ]);
+    assert_eq!(code, Some(2), "{stderr}");
+    assert!(stderr.contains("must load before"), "{stderr}");
+
+    let (code, stdout, stderr) = run_mod(&[
+        std::ffi::OsStr::new("check"),
+        sandbox_pack.as_os_str(),
+        good_scene.as_os_str(),
+        dep_mod.as_os_str(),
+    ]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(stdout.contains("2 mod(s)"), "{stdout}");
+}
+
+#[test]
+fn mod_check_rejects_invalid_entry_override_against_sandbox_pack() {
+    let sandbox_pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs/sandbox");
+    let scratch = psiv_testkit::scratch_dir("pack-mod-check-entry");
+
+    let bad_map = scratch.join("bad-map");
+    let mut bad_map_manifest = psiv_data::mods::ModManifest::new("bad-map", "Bad Map", "1.0.0");
+    bad_map_manifest.entry_map = Some(0x9999);
+    psiv_data::mods::init_mod_dir(&bad_map, &bad_map_manifest).unwrap();
+    let (code, _, stderr) = run_mod(&[
+        std::ffi::OsStr::new("check"),
+        sandbox_pack.as_os_str(),
+        bad_map.as_os_str(),
+    ]);
+    assert_eq!(code, Some(2), "{stderr}");
+    assert!(stderr.contains("entry_map 0x9999"), "{stderr}");
+
+    let bad_spawn = scratch.join("bad-spawn");
+    let mut bad_spawn_manifest =
+        psiv_data::mods::ModManifest::new("bad-spawn", "Bad Spawn", "1.0.0");
+    bad_spawn_manifest.entry_map = Some(0x010);
+    bad_spawn_manifest.entry_spawn = Some(5);
+    psiv_data::mods::init_mod_dir(&bad_spawn, &bad_spawn_manifest).unwrap();
+    let (code, _, stderr) = run_mod(&[
+        std::ffi::OsStr::new("check"),
+        sandbox_pack.as_os_str(),
+        bad_spawn.as_os_str(),
+    ]);
+    assert_eq!(code, Some(2), "{stderr}");
+    assert!(stderr.contains("out of range"), "{stderr}");
+
+    let ok_entry = scratch.join("ok-entry");
+    let mut ok_manifest = psiv_data::mods::ModManifest::new("ok-entry", "OK Entry", "1.0.0");
+    ok_manifest.entry_map = Some(0x010);
+    ok_manifest.entry_spawn = Some(0);
+    psiv_data::mods::init_mod_dir(&ok_entry, &ok_manifest).unwrap();
+    let (code, _, stderr) = run_mod(&[
+        std::ffi::OsStr::new("check"),
+        sandbox_pack.as_os_str(),
+        ok_entry.as_os_str(),
+    ]);
+    assert_eq!(code, Some(0), "{stderr}");
+}

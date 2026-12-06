@@ -16,8 +16,10 @@
 //! ([`progress`]), and a failure as `<program>: error: <message>` with a
 //! non-zero exit ([`failure`]).
 
+#[cfg(test)]
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
+#[cfg(test)]
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -28,14 +30,18 @@ use godot::classes::box_container::AlignmentMode;
 use godot::classes::control::{LayoutPreset, SizeFlags};
 use godot::classes::file_dialog::{Access, FileMode};
 use godot::classes::{
-    Button, CanvasLayer, CenterContainer, FileDialog, ICanvasLayer, Label, MarginContainer, Os,
-    ProgressBar, VBoxContainer,
+    Button, CanvasLayer, CenterContainer, FileDialog, HBoxContainer, ICanvasLayer, Label,
+    MarginContainer, Os, ProgressBar, VBoxContainer,
 };
 use godot::obj::Singleton;
 use godot::prelude::*;
 use godot::signal::ConnectHandle;
+use psiv_pack::{Rom, SECTIONS, build_pack, default_workers, install as pack_install};
 
-use crate::install::{BuilderCommand, Install, Platform, builder_command, checkout_instructions};
+#[cfg(test)]
+use crate::install::BuilderCommand;
+use crate::install::checkout_instructions;
+use crate::install::{Install, prepare_sandbox_pack, set_session_pack_override};
 use crate::pack_setup_style::{
     SetupBackdrop, TEXT_BODY, TEXT_CYAN, TEXT_GOLD, TEXT_MUTED, TEXT_WHITE, divider, progress_bar,
     psiv_window, style_button, styled_label,
@@ -110,20 +116,98 @@ pub(crate) fn command_line_rom(arguments: &[String], user_arguments: &[String]) 
 static COMMAND_LINE_TAKEN: AtomicBool = AtomicBool::new(false);
 
 /// Windows: start the builder without a console window of its own.
-#[cfg(windows)]
+#[cfg(all(test, windows))]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// A pack build in progress.
+/// An in-process background pack build running on a Rust thread.
+struct InProcessBuildState {
+    done: bool,
+    succeeded: bool,
+    lines: Vec<String>,
+}
+
+struct InProcessBuild {
+    state: Arc<Mutex<InProcessBuildState>>,
+    started: Instant,
+    rom: PathBuf,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl InProcessBuild {
+    fn start(rom: PathBuf, pack: PathBuf) -> Self {
+        let state = Arc::new(Mutex::new(InProcessBuildState {
+            done: false,
+            succeeded: false,
+            lines: Vec::new(),
+        }));
+        let state_bg = Arc::clone(&state);
+        let rom_bg = rom.clone();
+        let worker = std::thread::spawn(move || {
+            let outcome = Rom::read(&rom_bg).and_then(|rom_img| {
+                let state_prog = Arc::clone(&state_bg);
+                pack_install::install_atomically(&pack, |root| {
+                    build_pack(
+                        &rom_img,
+                        root,
+                        SECTIONS,
+                        default_workers(),
+                        |done, total, part| {
+                            if let Ok(mut s) = state_prog.lock() {
+                                s.lines.push(format!("progress {done}/{total} {part}"));
+                            }
+                        },
+                    )
+                })
+            });
+            if let Ok(mut s) = state_bg.lock() {
+                match outcome {
+                    Ok(installed) => {
+                        s.lines.extend(installed.warnings);
+                        s.succeeded = true;
+                    }
+                    Err(error) => {
+                        s.lines.push(format!("psiv-pack: error: {error}"));
+                        s.succeeded = false;
+                    }
+                }
+                s.done = true;
+            }
+        });
+        Self {
+            state,
+            started: Instant::now(),
+            rom,
+            worker: Some(worker),
+        }
+    }
+
+    fn snapshot(&self) -> (bool, bool, Vec<String>) {
+        self.state
+            .lock()
+            .map(|s| (s.done, s.succeeded, s.lines.clone()))
+            .unwrap_or((true, false, Vec::new()))
+    }
+
+    fn finish(mut self) -> (bool, Vec<String>) {
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+        let (_, succeeded, lines) = self.snapshot();
+        (succeeded, lines)
+    }
+}
+
+/// A pack build in progress (subprocess wrapper kept for unit tests).
+#[cfg(test)]
 struct Build {
     child: Child,
     output: Arc<Mutex<Vec<String>>>,
     readers: Vec<JoinHandle<()>>,
-    started: Instant,
-    rom: PathBuf,
 }
 
+#[cfg(test)]
 impl Build {
-    fn start(command: &BuilderCommand, rom: PathBuf) -> std::io::Result<Self> {
+    fn start(command: &BuilderCommand) -> std::io::Result<Self> {
         let mut process = Command::new(&command.program);
         process
             .args(&command.arguments)
@@ -148,8 +232,6 @@ impl Build {
             child,
             output,
             readers,
-            started: Instant::now(),
-            rom,
         })
     }
 
@@ -171,6 +253,7 @@ impl Build {
     }
 }
 
+#[cfg(test)]
 impl Drop for Build {
     /// A build still running when the screen goes (the window closed) is
     /// stopped; the builder's next run removes what it left.
@@ -182,6 +265,7 @@ impl Drop for Build {
     }
 }
 
+#[cfg(test)]
 fn collect(stream: impl Read + Send + 'static, into: Arc<Mutex<Vec<String>>>) -> JoinHandle<()> {
     std::thread::spawn(move || {
         for line in BufReader::new(stream).split(b'\n').map_while(Result::ok) {
@@ -235,9 +319,10 @@ pub(crate) struct PackSetup {
     status: Option<Gd<Label>>,
     progress: Option<Gd<ProgressBar>>,
     choose: Option<Gd<Button>>,
+    sandbox: Option<Gd<Button>>,
     dialog: Option<Gd<FileDialog>>,
     dropped: Option<ConnectHandle>,
-    build: Option<Build>,
+    build: Option<InProcessBuild>,
 }
 
 impl PackSetup {
@@ -259,6 +344,7 @@ impl PackSetup {
             status: None,
             progress: None,
             choose: None,
+            sandbox: None,
             dialog: None,
             dropped: None,
             build: None,
@@ -268,6 +354,24 @@ impl PackSetup {
     fn on_choose(&mut self) {
         if let Some(dialog) = self.dialog.as_mut() {
             dialog.popup_file_dialog();
+        }
+    }
+
+    fn on_play_sandbox(&mut self) {
+        if self.build.is_some() {
+            return;
+        }
+        match prepare_sandbox_pack(&self.install) {
+            Ok(sandbox_path) => {
+                godot_print!(
+                    "pack setup: launching MIT sandbox pack at {}",
+                    sandbox_path.display()
+                );
+                set_session_pack_override(Some(sandbox_path));
+                let base = self.base_mut();
+                base.get_tree().reload_current_scene();
+            }
+            Err(error) => self.show(&format!("Could not prepare sandbox pack: {error}")),
         }
     }
 
@@ -282,30 +386,20 @@ impl PackSetup {
     }
 
     fn start(&mut self, rom: PathBuf) {
-        let Install::Installed { executable, .. } = &self.install else {
-            return;
-        };
         if self.build.is_some() {
             return;
         }
-        let command = builder_command(executable, Platform::current(), &rom, &self.pack);
         godot_print!(
-            "pack setup: building {} from {} with {}",
+            "pack setup: building {} in-process from {}",
             self.pack.display(),
-            rom.display(),
-            command.program.display()
+            rom.display()
         );
-        match Build::start(&command, rom) {
-            Ok(build) => {
-                self.build = Some(build);
-                if let Some(choose) = self.choose.as_mut() {
-                    choose.set_disabled(true);
-                }
-            }
-            Err(error) => self.show(&format!(
-                "The pack builder could not start ({}: {error}).",
-                command.program.display()
-            )),
+        self.build = Some(InProcessBuild::start(rom, self.pack.clone()));
+        if let Some(choose) = self.choose.as_mut() {
+            choose.set_disabled(true);
+        }
+        if let Some(sandbox) = self.sandbox.as_mut() {
+            sandbox.set_disabled(true);
         }
     }
 
@@ -377,15 +471,14 @@ impl ICanvasLayer for PackSetup {
             TEXT_BODY,
             true,
         ));
-        if installed {
-            self.add_picker(&mut column);
-            column.add_child(&styled_label(
-                "Accepts the unheadered US Genesis / Mega Drive ROM (.md / .bin / .gen)",
-                14,
-                TEXT_MUTED,
-                true,
-            ));
-        }
+        self.add_picker(&mut column);
+        column.add_child(&styled_label(
+            "Accepts the unheadered US Genesis / Mega Drive ROM (.md / .bin / .gen), \
+             or launch the MIT zero-ROM Sandbox pack.",
+            14,
+            TEXT_MUTED,
+            true,
+        ));
         let main_panel = psiv_window(&column, 42.0, 28.0);
         stack.add_child(&main_panel);
 
@@ -400,7 +493,7 @@ impl ICanvasLayer for PackSetup {
             "pack setup: no usable runtime pack at {}; asking for the ROM",
             self.pack.display()
         );
-        if installed && !COMMAND_LINE_TAKEN.swap(true, Ordering::Relaxed) {
+        if !COMMAND_LINE_TAKEN.swap(true, Ordering::Relaxed) {
             let os = Os::singleton();
             let strings = |arguments: PackedStringArray| -> Vec<String> {
                 arguments
@@ -436,6 +529,10 @@ impl PackSetup {
     /// where there is one, Godot's own otherwise, which a controller can
     /// drive), the browser, a status line, and dropping a file on the window.
     fn add_picker(&mut self, column: &mut Gd<VBoxContainer>) {
+        let mut btn_row = HBoxContainer::new_alloc();
+        btn_row.set_alignment(AlignmentMode::CENTER);
+        btn_row.add_theme_constant_override("separation", 16);
+
         let mut choose = Button::new_alloc();
         choose.set_text("Choose your ROM file");
         style_button(&mut choose);
@@ -443,7 +540,18 @@ impl PackSetup {
             .signals()
             .pressed()
             .connect_other(&self.to_gd(), Self::on_choose);
-        column.add_child(&choose);
+        btn_row.add_child(&choose);
+
+        let mut sandbox = Button::new_alloc();
+        sandbox.set_text("Play Sandbox (No ROM)");
+        style_button(&mut sandbox);
+        sandbox
+            .signals()
+            .pressed()
+            .connect_other(&self.to_gd(), Self::on_play_sandbox);
+        btn_row.add_child(&sandbox);
+
+        column.add_child(&btn_row);
 
         let bar = progress_bar();
         column.add_child(&bar);
@@ -476,6 +584,7 @@ impl PackSetup {
             );
         }
         self.choose = Some(choose);
+        self.sandbox = Some(sandbox);
         self.progress = Some(bar);
         self.status = Some(status);
         self.dialog = Some(dialog);
@@ -484,57 +593,55 @@ impl PackSetup {
     /// Follows a running build: its elapsed time while it runs; when it ends,
     /// the game (a reload loads the new pack) or the builder's error.
     fn poll(&mut self) {
-        let Some(build) = self.build.as_mut() else {
+        let Some(build) = self.build.as_ref() else {
             return;
         };
-        match build.child.try_wait() {
-            Ok(None) => {
-                let seconds = build.started.elapsed().as_secs();
-                let lines = build.lines();
-                let progress_state = progress(&lines);
-                let text = match progress_state {
-                    Some((done, total, part)) => {
-                        format!("Building {part} ({done} of {total})... {seconds} s")
-                    }
-                    None => format!("Building from {}... {seconds} s", build.rom.display()),
-                };
-                if let Some(bar) = self.progress.as_mut() {
-                    bar.set_visible(true);
-                    let pct = progress_state.map_or(5.0, |(done, total, _)| {
-                        (done as f64 / total.max(1) as f64) * 100.0
-                    });
-                    bar.set_value(pct);
+        let (done, _, lines) = build.snapshot();
+        if !done {
+            let seconds = build.started.elapsed().as_secs();
+            let progress_state = progress(&lines);
+            let text = match progress_state {
+                Some((done, total, part)) => {
+                    format!("Building {part} ({done} of {total})... {seconds} s")
                 }
-                self.show(&text);
+                None => format!("Building from {}... {seconds} s", build.rom.display()),
+            };
+            if let Some(bar) = self.progress.as_mut() {
+                bar.set_visible(true);
+                let pct = progress_state.map_or(5.0, |(done, total, _)| {
+                    (done as f64 / total.max(1) as f64) * 100.0
+                });
+                bar.set_value(pct);
             }
-            Ok(Some(_)) | Err(_) => {
-                let Some(build) = self.build.take() else {
-                    return;
-                };
-                let (succeeded, lines) = build.finish();
-                for line in &lines {
-                    godot_print!("pack builder: {line}");
-                }
-                if succeeded {
-                    if let Some(bar) = self.progress.as_mut() {
-                        bar.set_value(100.0);
-                    }
-                    self.show("Built. Starting the game...");
-                    // The reload removes this screen at once, which calls its
-                    // `exit_tree` while `poll` still holds `&mut self`; the
-                    // `base_mut` guard is what lets gdext take that call.
-                    let base = self.base_mut();
-                    base.get_tree().reload_current_scene();
-                } else {
-                    if let Some(bar) = self.progress.as_mut() {
-                        bar.set_visible(false);
-                    }
-                    self.show(&format!("The build failed:\n{}", failure(&lines)));
-                    if let Some(choose) = self.choose.as_mut() {
-                        choose.set_disabled(false);
-                        choose.grab_focus();
-                    }
-                }
+            self.show(&text);
+            return;
+        }
+        let Some(build) = self.build.take() else {
+            return;
+        };
+        let (succeeded, lines) = build.finish();
+        for line in &lines {
+            godot_print!("pack builder: {line}");
+        }
+        if succeeded {
+            if let Some(bar) = self.progress.as_mut() {
+                bar.set_value(100.0);
+            }
+            set_session_pack_override(None);
+            self.show("Built. Starting the game...");
+            let base = self.base_mut();
+            base.get_tree().reload_current_scene();
+        } else {
+            if let Some(bar) = self.progress.as_mut() {
+                bar.set_visible(false);
+            }
+            self.show(&format!("The build failed:\n{}", failure(&lines)));
+            if let Some(choose) = self.choose.as_mut() {
+                choose.set_disabled(false);
+                choose.grab_focus();
+            }
+            if let Some(sandbox) = self.sandbox.as_mut() {
+                sandbox.set_disabled(false);
             }
         }
     }
@@ -628,15 +735,13 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_build_collects_both_streams_and_its_exit_status() {
-        let build = Build::start(&shell("echo built; echo warned >&2"), PathBuf::from("rom"))
-            .expect("starts");
+        let build = Build::start(&shell("echo built; echo warned >&2")).expect("starts");
         let (succeeded, mut lines) = build.finish();
         lines.sort();
         assert!(succeeded);
         assert_eq!(lines, ["built", "warned"]);
 
-        let build =
-            Build::start(&shell("echo nope >&2; exit 2"), PathBuf::from("rom")).expect("starts");
+        let build = Build::start(&shell("echo nope >&2; exit 2")).expect("starts");
         assert_eq!(build.finish(), (false, vec!["nope".to_owned()]));
     }
 
@@ -646,7 +751,7 @@ mod tests {
             program: PathBuf::from("/nonexistent/psiv-pack"),
             arguments: Vec::new(),
         };
-        assert!(Build::start(&missing, PathBuf::from("rom")).is_err());
+        assert!(Build::start(&missing).is_err());
     }
 
     #[test]

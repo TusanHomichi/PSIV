@@ -3442,12 +3442,21 @@
           "additionalProperties": {
             "$ref": "#/$defs/NpcPatch"
           },
-          "description": "Sparse ID-keyed patch map keyed by `index`, plus optional `$add` list for adding new records.",
+          "description": "Sparse ID-keyed patch map keyed by `index`, plus optional `$add` / `$delete` lists.",
           "properties": {
             "$add": {
               "description": "Explicit list of complete new records to append (each must carry a unique `index`).",
               "items": {
                 "$ref": "#/$defs/NpcNew"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            "$delete": {
+              "description": "Explicit list of existing `index` keys to delete from this table.",
+              "items": {
+                "minimum": 0,
+                "type": "integer"
               },
               "minItems": 1,
               "type": "array"
@@ -3457,6 +3466,9 @@
             "anyOf": [
               {
                 "const": "$add"
+              },
+              {
+                "const": "$delete"
               },
               {
                 "pattern": "^(0|[1-9][0-9]*)$"
@@ -3692,12 +3704,21 @@
           "additionalProperties": {
             "$ref": "#/$defs/TreasurePatch"
           },
-          "description": "Sparse ID-keyed patch map keyed by `index`, plus optional `$add` list for adding new records.",
+          "description": "Sparse ID-keyed patch map keyed by `index`, plus optional `$add` / `$delete` lists.",
           "properties": {
             "$add": {
               "description": "Explicit list of complete new records to append (each must carry a unique `index`).",
               "items": {
                 "$ref": "#/$defs/TreasureNew"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            "$delete": {
+              "description": "Explicit list of existing `index` keys to delete from this table.",
+              "items": {
+                "minimum": 0,
+                "type": "integer"
               },
               "minItems": 1,
               "type": "array"
@@ -3707,6 +3728,9 @@
             "anyOf": [
               {
                 "const": "$add"
+              },
+              {
+                "const": "$delete"
               },
               {
                 "pattern": "^(0|[1-9][0-9]*)$"
@@ -3844,12 +3868,21 @@
           "additionalProperties": {
             "$ref": "#/$defs/WarpPatch"
           },
-          "description": "Sparse ID-keyed patch map keyed by `index`, plus optional `$add` list for adding new records.",
+          "description": "Sparse ID-keyed patch map keyed by `index`, plus optional `$add` / `$delete` lists.",
           "properties": {
             "$add": {
               "description": "Explicit list of complete new records to append (each must carry a unique `index`).",
               "items": {
                 "$ref": "#/$defs/WarpNew"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            "$delete": {
+              "description": "Explicit list of existing `index` keys to delete from this table.",
+              "items": {
+                "minimum": 0,
+                "type": "integer"
               },
               "minItems": 1,
               "type": "array"
@@ -3859,6 +3892,9 @@
             "anyOf": [
               {
                 "const": "$add"
+              },
+              {
+                "const": "$delete"
               },
               {
                 "pattern": "^(0|[1-9][0-9]*)$"

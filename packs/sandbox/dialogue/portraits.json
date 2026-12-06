@@ -1,0 +1,23 @@
+{
+  "count": 2,
+  "format_version": 3,
+  "geometry": {
+    "height": 48,
+    "screen_x": 40,
+    "screen_y": 104,
+    "talk_slot_stride_tiles": 12,
+    "width": 48
+  },
+  "portraits": [
+    {
+      "id": 1,
+      "png": "dialogue/portraits/01_Guide.png",
+      "symbol": "Guide"
+    },
+    {
+      "id": 2,
+      "png": "dialogue/portraits/02_Scout.png",
+      "symbol": "Scout"
+    }
+  ]
+}

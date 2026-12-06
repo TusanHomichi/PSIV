@@ -1,0 +1,257 @@
+{
+  "collision": {
+    "height_cells": 10,
+    "plane": "bg",
+    "plane_byte": 1,
+    "rows": [
+      [
+        8,
+        8,
+        8,
+        8,
+        8,
+        8,
+        8,
+        8,
+        8,
+        8,
+        8,
+        8
+      ],
+      [
+        8,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        8
+      ],
+      [
+        8,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        8
+      ],
+      [
+        8,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        8
+      ],
+      [
+        8,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        8
+      ],
+      [
+        8,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        8
+      ],
+      [
+        8,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        8
+      ],
+      [
+        8,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        8
+      ],
+      [
+        8,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        8
+      ],
+      [
+        8,
+        8,
+        8,
+        8,
+        8,
+        8,
+        8,
+        8,
+        8,
+        8,
+        8,
+        8
+      ]
+    ],
+    "width_cells": 12
+  },
+  "dialogue_tree": 1,
+  "dimensions": {
+    "cell_pixels": 16,
+    "height_cells": 10,
+    "height_chunks": 5,
+    "height_pixels": 160,
+    "width_cells": 12,
+    "width_chunks": 6,
+    "width_pixels": 192
+  },
+  "flags": {
+    "dungeon_teleport_index": 0,
+    "poison": 0,
+    "random_battles": 1,
+    "town_teleport": 0
+  },
+  "format_version": 3,
+  "id": 17,
+  "id_hex": "0x011",
+  "music": {
+    "changes_music": false,
+    "id": 129,
+    "symbol": "SandboxHall"
+  },
+  "npcs": [
+    {
+      "art_tile": 0,
+      "dialogue_id": 4,
+      "facing": {
+        "id": 0,
+        "name": "down"
+      },
+      "index": 0,
+      "object_id": 56,
+      "record_offset": "0x000000",
+      "sprite": {
+        "idle_sequence": "idle_down",
+        "sheet": "Guide",
+        "sheets": "sprites/npcs.json",
+        "walk_sequence": "walk_down"
+      },
+      "sprite_reason": null,
+      "symbol": "NPCType1",
+      "x_cell": 5,
+      "x_pixels": 80,
+      "y_cell": 4,
+      "y_pixels": 48
+    }
+  ],
+  "png": "maps/011_SandboxHall.png",
+  "record_offset": "0x000000",
+  "symbol": "SandboxHall",
+  "treasure_chests": [
+    {
+      "chest_flag": 1,
+      "contents_type": "meseta",
+      "index": 1,
+      "item_id": null,
+      "item_symbol": null,
+      "meseta": 250,
+      "object_symbol": "TreasureChest",
+      "record_offset": "0x000000",
+      "white_chest": false,
+      "x_cell": 8,
+      "x_pixels": 128,
+      "y_cell": 4,
+      "y_pixels": 48
+    }
+  ],
+  "warps": [
+    {
+      "character_alignment": 0,
+      "destination": {
+        "x_cell": 10,
+        "y_cell": 3
+      },
+      "facing": {
+        "id": 0,
+        "name": "down"
+      },
+      "index": 0,
+      "range": {
+        "id": 3,
+        "name": "XYExact"
+      },
+      "record_offset": "0x000000",
+      "rect": {
+        "height": 1,
+        "width": 1,
+        "x": 5,
+        "y": 8
+      },
+      "source": {
+        "x_byte": 5,
+        "x_cell": 5,
+        "y_byte": 7,
+        "y_cell": 8
+      },
+      "table": 2,
+      "target": {
+        "id": 16,
+        "id_hex": "0x010",
+        "symbol": "SandboxTown"
+      },
+      "trigger": "map_change_tile"
+    }
+  ]
+}

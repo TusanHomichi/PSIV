@@ -17,6 +17,10 @@ use std::collections::{BTreeMap, BTreeSet};
 /// on ordinary edit keys.
 pub(crate) const ADD_RECORDS_KEY: &str = "$add";
 
+/// Reserved object key inside an additive-capable ID-keyed table patch that
+/// explicitly removes existing records by ID/index.
+pub(crate) const DELETE_RECORDS_KEY: &str = "$delete";
+
 /// Extracts the stringified key of a keyed-array record, or `None` when missing
 /// or of an unsupported JSON type.
 pub(crate) fn value_key_string(record: &Value, key_field: &str) -> Option<String> {
@@ -59,10 +63,20 @@ fn ensure_key_kept(
     ))
 }
 
-/// Applies an ID-keyed patch (object form with optional `"$add"` list, or
-/// edit-only array form) onto `base_arr`.
+fn delete_key_string(val: &Value, table_label: &str, idx: usize) -> Result<String, String> {
+    match val {
+        Value::Number(n) if n.as_u64().is_some() => Ok(n.to_string()),
+        Value::String(s) if !s.trim().is_empty() => Ok(s.clone()),
+        _ => Err(format!(
+            "{table_label}.{DELETE_RECORDS_KEY}[{idx}]: expected a non-negative integer or non-empty string key"
+        )),
+    }
+}
+
+/// Applies an ID-keyed patch (object form with optional `"$add"` / `"$delete"` lists,
+/// or edit-only array form) onto `base_arr`.
 ///
-/// Returns `Ok(true)` when one or more records were appended via `"$add"`.
+/// Returns `Ok(true)` when one or more records were added or deleted.
 pub(crate) fn apply_keyed_array(
     base_arr: &mut Vec<Value>,
     patch: &Value,
@@ -80,19 +94,24 @@ pub(crate) fn apply_keyed_array(
     match patch {
         Value::Object(by_id) => {
             let add_items = by_id.get(ADD_RECORDS_KEY);
+            let delete_items = by_id.get(DELETE_RECORDS_KEY);
             if add_items.is_some() && !spec.allow_add {
                 return Err(format!(
                     "{table_label}: adding new records via `{ADD_RECORDS_KEY}` is not supported for this table"
                 ));
             }
+            if delete_items.is_some() && !spec.allow_add {
+                return Err(format!(
+                    "{table_label}: deleting records via `{DELETE_RECORDS_KEY}` is not supported for this table"
+                ));
+            }
 
             // Collect keys targeted by ordinary edits first so we reject any
-            // patch that tries to both edit and add the same ID in one pass.
-            // Edits keep every key (checked below), so the index stays valid.
-            let index = key_index(base_arr, key_field);
+            // patch that tries to edit and delete/add the same ID in one pass.
+            let mut index = key_index(base_arr, key_field);
             let mut edited_keys = BTreeSet::new();
             for (id_key, entry_patch) in by_id {
-                if id_key == ADD_RECORDS_KEY {
+                if id_key == ADD_RECORDS_KEY || id_key == DELETE_RECORDS_KEY {
                     continue;
                 }
                 let Some(&at) = index.get(id_key) else {
@@ -116,8 +135,64 @@ pub(crate) fn apply_keyed_array(
                 ctx.record_touched(rel_file, &table_label, id_key);
             }
 
+            let mut seen_delete = BTreeSet::new();
+            if let Some(delete_value) = delete_items {
+                let delete_arr = delete_value.as_array().ok_or_else(|| {
+                    format!(
+                        "{table_label}.{DELETE_RECORDS_KEY}: expected an array of record keys to delete"
+                    )
+                })?;
+                if delete_arr.is_empty() {
+                    return Err(format!(
+                        "{table_label}.{DELETE_RECORDS_KEY}: must contain at least one key to delete"
+                    ));
+                }
+                let mut delete_positions = Vec::with_capacity(delete_arr.len());
+                for (idx, raw_key) in delete_arr.iter().enumerate() {
+                    let id_key = delete_key_string(raw_key, &table_label, idx)?;
+                    if !seen_delete.insert(id_key.clone()) {
+                        return Err(format!(
+                            "{table_label}: duplicate key {key_field}={id_key} in `{DELETE_RECORDS_KEY}`"
+                        ));
+                    }
+                    if edited_keys.contains(&id_key) {
+                        return Err(format!(
+                            "{table_label}: cannot both edit and delete record {key_field}={id_key} in the same patch"
+                        ));
+                    }
+                    let Some(&pos) = index.get(&id_key) else {
+                        return Err(format!(
+                            "{table_label}: cannot delete missing record {key_field}={id_key}"
+                        ));
+                    };
+                    delete_positions.push(pos);
+                }
+                if spec.dense_key {
+                    let tail_start = base_arr.len() - delete_positions.len();
+                    delete_positions.sort_unstable();
+                    if !delete_positions
+                        .iter()
+                        .copied()
+                        .eq(tail_start..base_arr.len())
+                    {
+                        return Err(format!(
+                            "{table_label}.{DELETE_RECORDS_KEY}: `{key_field}` is dense/positional; deletes must remove a contiguous tail ending at index {} so surviving records keep their indices",
+                            base_arr.len() - 1
+                        ));
+                    }
+                }
+                base_arr.retain(|record| {
+                    !value_key_string(record, key_field)
+                        .is_some_and(|key| seen_delete.contains(&key))
+                });
+                for id_key in &seen_delete {
+                    ctx.record_deleted(rel_file, &table_label, id_key);
+                }
+                index = key_index(base_arr, key_field);
+            }
+
             let Some(add_value) = add_items else {
-                return Ok(false);
+                return Ok(!seen_delete.is_empty());
             };
             let new_items = add_value.as_array().ok_or_else(|| {
                 format!("{table_label}.{ADD_RECORDS_KEY}: expected an array of complete records")
@@ -152,6 +227,11 @@ pub(crate) fn apply_keyed_array(
                 if edited_keys.contains(&id_key) {
                     return Err(format!(
                         "{table_label}: cannot both edit and add record {key_field}={id_key} in the same patch"
+                    ));
+                }
+                if seen_delete.contains(&id_key) {
+                    return Err(format!(
+                        "{table_label}: cannot both delete and add record {key_field}={id_key} in the same patch"
                     ));
                 }
                 if existing_keys.contains_key(&id_key) {
@@ -382,7 +462,7 @@ pub(crate) fn walk_keyed_array_whole_base_arrays(
     match patch {
         Value::Object(by_id) => {
             for (id_key, entry_patch) in by_id {
-                if id_key == ADD_RECORDS_KEY {
+                if id_key == ADD_RECORDS_KEY || id_key == DELETE_RECORDS_KEY {
                     continue;
                 }
                 if let Some(record) = index.get(id_key).map(|&at| &base_arr[at]) {
@@ -418,5 +498,89 @@ pub(crate) fn walk_keyed_array_whole_base_arrays(
             }
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::PACK_FORMAT_VERSION;
+    use super::super::patch::apply_json_patch;
+    use super::super::tests_additive::sample_formation;
+    use serde_json::json;
+
+    #[test]
+    fn dense_tables_reject_non_tail_deletes_and_allow_contiguous_tail_deletes() {
+        let entry = |id: u16, label: &str| json!({"id": id, "text": label, "segments": [{"text": label}], "pages": [{"lines": [label]}]});
+        let mut trees = json!({
+            "trees": [{
+                "tree": 1,
+                "entry_count": 3,
+                "entries": [entry(0, "Zero"), entry(1, "One"), entry(2, "Two")]
+            }],
+            "entry_count": 3
+        });
+
+        // Deleting a non-tail entry from dense `trees.*.entries` must fail closed.
+        let err = apply_json_patch(
+            &mut trees,
+            &json!({ "trees": { "1": { "entries": { "$delete": [0] } } } }),
+            "dialogue/trees.json",
+        )
+        .expect_err("non-tail dialogue delete must fail");
+        assert!(err.contains("dense/positional"), "{err}");
+        assert!(err.contains("contiguous tail"), "{err}");
+        assert_eq!(trees["trees"][0]["entries"].as_array().unwrap().len(), 3);
+
+        // Non-contiguous gap `[0, 2]` must also fail closed.
+        let err = apply_json_patch(
+            &mut trees,
+            &json!({ "trees": { "1": { "entries": { "$delete": [0, 2] } } } }),
+            "dialogue/trees.json",
+        )
+        .expect_err("non-contiguous dialogue delete must fail");
+        assert!(err.contains("contiguous tail"), "{err}");
+
+        // Dense `maps/*.json` `npcs` also rejects non-tail delete.
+        let mut map = json!({
+            "npcs": [{"index": 0, "x_cell": 1}, {"index": 1, "x_cell": 2}],
+            "treasure_chests": [],
+            "warps": []
+        });
+        let err = apply_json_patch(
+            &mut map,
+            &json!({ "npcs": { "$delete": [0] } }),
+            "maps/010_Piata.json",
+        )
+        .expect_err("non-tail map NPC delete must fail");
+        assert!(err.contains("dense/positional"), "{err}");
+
+        // Unsorted multi-element contiguous tail delete `[2, 1]` succeeds on dense table.
+        apply_json_patch(
+            &mut trees,
+            &json!({ "trees": { "1": { "entries": { "$delete": [2, 1] } } } }),
+            "dialogue/trees.json",
+        )
+        .expect("contiguous tail delete must succeed");
+        assert_eq!(trees["entry_count"], json!(1));
+        assert_eq!(trees["trees"][0]["entry_count"], json!(1));
+        assert_eq!(trees["trees"][0]["entries"], json!([entry(0, "Zero")]));
+
+        // Non-dense `battle/formations.json` still allows deleting arbitrary keys.
+        let mut formations = json!({
+            "format_version": PACK_FORMAT_VERSION,
+            "formation_count": 2,
+            "boss_formation_count": 0,
+            "formations": [sample_formation(0, 10), sample_formation(1, 10)],
+            "boss_formations": []
+        });
+        apply_json_patch(
+            &mut formations,
+            &json!({ "formations": { "$delete": [0] } }),
+            "battle/formations.json",
+        )
+        .expect("non-dense formation delete of key 0 must succeed");
+        assert_eq!(formations["formation_count"], json!(1));
+        assert_eq!(formations["formations"].as_array().unwrap().len(), 1);
+        assert_eq!(formations["formations"][0]["id"], json!(1));
     }
 }

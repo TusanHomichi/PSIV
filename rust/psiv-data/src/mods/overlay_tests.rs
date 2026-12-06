@@ -766,3 +766,147 @@ fn pack_overlay_rejects_symlinks_in_mod_assets() {
     assert_eq!(err.mod_id, "sym-asset");
     assert!(err.detail.contains("symlinks"), "{err}");
 }
+
+#[test]
+fn overlay_loads_mod_scenes_dependencies_entry_override_and_priority_assets() {
+    let scratch = scratch_dir("scenes-deps-prio");
+    let base = scratch.join("runtime-pack");
+    let mods_dir = scratch.join("mods");
+    write_synthetic_pack(&base);
+
+    let mod_a = mods_dir.join("base-tc");
+    let mut man_a = ModManifest::new("base-tc", "Base TC", "1.0.0");
+    man_a.order = 10;
+    man_a.replaces_base = true;
+    man_a.entry_map = Some(0x010);
+    man_a.entry_spawn = Some(0);
+    init_mod_dir(&mod_a, &man_a).unwrap();
+    write_file(
+        &mod_a,
+        "scenes/01_intro.script",
+        b"scene 0x0042\nname \"Intro A\"\nwait 3\nend\n",
+    );
+    write_file(&mod_a, "assets/audio/bgm/track_01.ogg", b"ogg-a");
+
+    let mod_b = mods_dir.join("addon");
+    let mut man_b = ModManifest::new("addon", "Addon", "1.0.0");
+    man_b.order = 20;
+    man_b.dependencies = vec!["base-tc".to_owned()];
+    init_mod_dir(&mod_b, &man_b).unwrap();
+    write_file(
+        &mod_b,
+        "scenes/01_override.script",
+        b"scene 0x0042\nname \"Intro B\"\nfade_in\nend\n",
+    );
+    write_file(&mod_b, "assets/audio/bgm/track_01.wav", b"wav-b");
+
+    // Reversed user load_order puts `addon` before its dependency `base-tc` -> rejected.
+    let bad_settings = crate::ModUserSettings {
+        load_order: vec!["addon".to_owned(), "base-tc".to_owned()],
+        ..Default::default()
+    };
+    let dep_err = discover_enabled_mods_with_settings(&mods_dir, &bad_settings)
+        .expect_err("loading dependent before dependency must fail");
+    assert!(dep_err.detail.contains("must load before"), "{dep_err}");
+
+    let good_settings = crate::ModUserSettings {
+        load_order: vec!["base-tc".to_owned(), "addon".to_owned()],
+        ..Default::default()
+    };
+    let discovered = discover_enabled_mods_with_settings(&mods_dir, &good_settings).unwrap();
+    let overlay = PackOverlay::load(&base, &discovered).unwrap();
+    assert!(overlay.has_total_conversion());
+    assert_eq!(overlay.entry_override(), Some((0x010, 0)));
+    assert_eq!(
+        overlay.mod_scenes().get(&0x0042).map(|p| p.name.as_str()),
+        Some("Intro B")
+    );
+    let resolved = overlay
+        .resolve_first_by_mod_priority(&[
+            "audio/bgm/track_01.ogg".to_owned(),
+            "audio/bgm/track_01.wav".to_owned(),
+        ])
+        .expect("priority resolution finds addon wav");
+    assert!(
+        resolved.ends_with("addon/assets/audio/bgm/track_01.wav"),
+        "{resolved:?}"
+    );
+}
+
+#[test]
+fn explicit_mod_list_overlay_validates_dependencies() {
+    let scratch = scratch_dir("overlay-explicit-deps");
+    let base = scratch.join("base");
+    write_synthetic_pack(&base);
+
+    let mod_a_dir = scratch.join("mods/base-a");
+    let man_a = ModManifest::new("base-a", "Base A", "1.0.0");
+    init_mod_dir(&mod_a_dir, &man_a).unwrap();
+
+    let mod_b_dir = scratch.join("mods/dep-b");
+    let mut man_b = ModManifest::new("dep-b", "Dep B", "1.0.0");
+    man_b.dependencies = vec!["base-a".to_owned()];
+    init_mod_dir(&mod_b_dir, &man_b).unwrap();
+
+    let mod_a = load_mod(&mod_a_dir).unwrap();
+    let mod_b = load_mod(&mod_b_dir).unwrap();
+
+    // Missing dependency in explicit list is rejected.
+    let missing_err = PackOverlay::load(&base, std::slice::from_ref(&mod_b))
+        .expect_err("explicit list missing dependency must fail");
+    assert_eq!(missing_err.mod_id, "dep-b");
+    assert!(
+        missing_err.detail.contains("missing required dependency"),
+        "{missing_err}"
+    );
+
+    // Out-of-order explicit list is rejected.
+    let order_err = PackOverlay::load(&base, &[mod_b.clone(), mod_a.clone()])
+        .expect_err("explicit list loading dependent before dependency must fail");
+    assert_eq!(order_err.mod_id, "dep-b");
+    assert!(order_err.detail.contains("must load before"), "{order_err}");
+
+    // Properly ordered explicit list loads cleanly.
+    let overlay = PackOverlay::load(&base, &[mod_a, mod_b]).expect("ordered deps must load");
+    assert_eq!(overlay.active_mods().len(), 2);
+}
+
+#[test]
+fn entry_override_rejects_missing_map_and_out_of_range_spawn() {
+    let scratch = scratch_dir("overlay-entry-override");
+    let base = scratch.join("base");
+    write_synthetic_pack(&base);
+
+    let bad_map_dir = scratch.join("mods/bad-map");
+    let mut bad_map_manifest = ModManifest::new("bad-map", "Bad Map", "1.0.0");
+    bad_map_manifest.entry_map = Some(0x9999);
+    init_mod_dir(&bad_map_dir, &bad_map_manifest).unwrap();
+    let bad_map = load_mod(&bad_map_dir).unwrap();
+    let err = PackOverlay::load(&base, &[bad_map])
+        .expect_err("entry_map absent from merged pack must fail");
+    assert_eq!(err.mod_id, "bad-map");
+    assert_eq!(err.file, MOD_MANIFEST_FILE);
+    assert!(err.detail.contains("0x9999"), "{err}");
+    assert!(err.detail.contains("does not exist"), "{err}");
+
+    let bad_spawn_dir = scratch.join("mods/bad-spawn");
+    let mut bad_spawn_manifest = ModManifest::new("bad-spawn", "Bad Spawn", "1.0.0");
+    bad_spawn_manifest.entry_map = Some(0x010);
+    bad_spawn_manifest.entry_spawn = Some(2);
+    init_mod_dir(&bad_spawn_dir, &bad_spawn_manifest).unwrap();
+    let bad_spawn = load_mod(&bad_spawn_dir).unwrap();
+    let err =
+        PackOverlay::load(&base, &[bad_spawn]).expect_err("out-of-range entry_spawn must fail");
+    assert_eq!(err.mod_id, "bad-spawn");
+    assert_eq!(err.file, MOD_MANIFEST_FILE);
+    assert!(err.detail.contains("out of range"), "{err}");
+
+    let ok_dir = scratch.join("mods/ok-entry");
+    let mut ok_manifest = ModManifest::new("ok-entry", "OK Entry", "1.0.0");
+    ok_manifest.entry_map = Some(0x010);
+    ok_manifest.entry_spawn = Some(0);
+    init_mod_dir(&ok_dir, &ok_manifest).unwrap();
+    let ok_mod = load_mod(&ok_dir).unwrap();
+    let overlay = PackOverlay::load(&base, &[ok_mod]).expect("valid entry override loads");
+    assert_eq!(overlay.entry_override(), Some((0x010, 0)));
+}

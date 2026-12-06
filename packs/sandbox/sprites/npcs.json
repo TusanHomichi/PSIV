@@ -1,0 +1,122 @@
+{
+  "format_version": 3,
+  "kind": "field_npcs",
+  "sheet_count": 1,
+  "sheets": [
+    {
+      "frame_count": 8,
+      "frame_height": 24,
+      "frame_width": 16,
+      "id": "Guide",
+      "origin_x": 8,
+      "origin_y": 24,
+      "png": "sprites/guide.png",
+      "sequences": {
+        "idle_down": {
+          "frames": [
+            {
+              "duration_ticks": 8,
+              "index": 0
+            },
+            {
+              "duration_ticks": 8,
+              "index": 0
+            }
+          ],
+          "loop": true
+        },
+        "idle_left": {
+          "frames": [
+            {
+              "duration_ticks": 8,
+              "index": 4
+            },
+            {
+              "duration_ticks": 8,
+              "index": 4
+            }
+          ],
+          "loop": true
+        },
+        "idle_right": {
+          "frames": [
+            {
+              "duration_ticks": 8,
+              "index": 6
+            },
+            {
+              "duration_ticks": 8,
+              "index": 6
+            }
+          ],
+          "loop": true
+        },
+        "idle_up": {
+          "frames": [
+            {
+              "duration_ticks": 8,
+              "index": 2
+            },
+            {
+              "duration_ticks": 8,
+              "index": 2
+            }
+          ],
+          "loop": true
+        },
+        "walk_down": {
+          "frames": [
+            {
+              "duration_ticks": 8,
+              "index": 0
+            },
+            {
+              "duration_ticks": 8,
+              "index": 1
+            }
+          ],
+          "loop": true
+        },
+        "walk_left": {
+          "frames": [
+            {
+              "duration_ticks": 8,
+              "index": 4
+            },
+            {
+              "duration_ticks": 8,
+              "index": 5
+            }
+          ],
+          "loop": true
+        },
+        "walk_right": {
+          "frames": [
+            {
+              "duration_ticks": 8,
+              "index": 6
+            },
+            {
+              "duration_ticks": 8,
+              "index": 7
+            }
+          ],
+          "loop": true
+        },
+        "walk_up": {
+          "frames": [
+            {
+              "duration_ticks": 8,
+              "index": 2
+            },
+            {
+              "duration_ticks": 8,
+              "index": 3
+            }
+          ],
+          "loop": true
+        }
+      }
+    }
+  ]
+}

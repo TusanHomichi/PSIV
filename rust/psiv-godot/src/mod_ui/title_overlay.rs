@@ -16,9 +16,10 @@ use godot::global::{HorizontalAlignment, Key};
 use godot::prelude::*;
 use psiv_runtime::TitlePhase;
 
-use crate::install::set_session_ignore_mods;
+use crate::install::{Install, set_session_ignore_mods};
 use crate::mod_ui::{
-    ModRowStatus, ModTitleState, build_mod_list, format_active_mods_banner,
+    ModRowStatus, ModTitleState, apply_mod_move_to_user_settings,
+    apply_mod_toggle_to_user_settings, build_mod_list_with_settings, format_active_mods_banner,
     format_mods_button_label, format_save_profile_notice, title_hud_visibility,
     toggle_mod_in_source,
 };
@@ -27,9 +28,19 @@ use crate::pack_setup_style::{
     TEXT_MUTED, TEXT_WHITE, divider, psiv_compact_panel, psiv_window, style_button,
     style_compact_button, styled_label, styled_label_aligned,
 };
+use crate::settings_store::SettingsStore;
 
 enum PendingAction {
-    Toggle { mod_dir: PathBuf, enabled: bool },
+    Toggle {
+        mod_dir: PathBuf,
+        mod_id: String,
+        enabled: bool,
+    },
+    MoveOrder {
+        ordered_ids: Vec<String>,
+        mod_id: String,
+        delta: isize,
+    },
 }
 
 #[derive(GodotClass)]
@@ -153,32 +164,103 @@ impl TitleModsOverlay {
         base.get_tree().reload_current_scene();
     }
 
-    fn queue_toggle(&mut self, mod_dir: PathBuf, enabled: bool) {
-        self.pending_action = Some(PendingAction::Toggle { mod_dir, enabled });
+    fn queue_toggle(&mut self, mod_dir: PathBuf, mod_id: String, enabled: bool) {
+        self.pending_action = Some(PendingAction::Toggle {
+            mod_dir,
+            mod_id,
+            enabled,
+        });
+    }
+
+    fn queue_move(&mut self, ordered_ids: Vec<String>, mod_id: String, delta: isize) {
+        self.pending_action = Some(PendingAction::MoveOrder {
+            ordered_ids,
+            mod_id,
+            delta,
+        });
     }
 
     fn apply_pending_action(&mut self) {
         let Some(action) = self.pending_action.take() else {
             return;
         };
+        let install = Install::current();
         match action {
-            PendingAction::Toggle { mod_dir, enabled } => {
-                match toggle_mod_in_source(&self.state.source, &mod_dir, enabled) {
-                    Ok(manifest) => {
+            PendingAction::Toggle {
+                mod_dir,
+                mod_id,
+                enabled,
+            } => {
+                let saved_in_settings = match SettingsStore::update_mods(&install, |mods| {
+                    apply_mod_toggle_to_user_settings(mods, &mod_id, enabled);
+                }) {
+                    Ok(saved) => saved,
+                    Err(error) => {
+                        self.set_modal_status(&error, TEXT_ERROR);
+                        return;
+                    }
+                };
+                if saved_in_settings {
+                    apply_mod_toggle_to_user_settings(&mut self.state.user_mods, &mod_id, enabled);
+                    self.pending_reload = true;
+                    let verb = if enabled { "Enabled" } else { "Disabled" };
+                    self.set_modal_status(
+                        &format!(
+                            "{verb} `{mod_id}` in settings.json. Choose Apply & Reload to load the new mod setup."
+                        ),
+                        TEXT_CYAN,
+                    );
+                    self.rebuild_modal_rows();
+                } else {
+                    match toggle_mod_in_source(&self.state.source, &mod_dir, enabled) {
+                        Ok(manifest) => {
+                            self.pending_reload = true;
+                            let verb = if enabled { "Enabled" } else { "Disabled" };
+                            self.set_modal_status(
+                                &format!(
+                                    "{verb} `{}`. Choose Apply & Reload to load the new mod setup.",
+                                    manifest.id
+                                ),
+                                TEXT_CYAN,
+                            );
+                            self.rebuild_modal_rows();
+                        }
+                        Err(error) => {
+                            self.set_modal_status(&error, TEXT_ERROR);
+                        }
+                    }
+                }
+            }
+            PendingAction::MoveOrder {
+                ordered_ids,
+                mod_id,
+                delta,
+            } => {
+                let mut preview = self.state.user_mods.clone();
+                if !apply_mod_move_to_user_settings(&mut preview, &ordered_ids, &mod_id, delta) {
+                    return;
+                }
+                match SettingsStore::update_mods(&install, |mods| {
+                    apply_mod_move_to_user_settings(mods, &ordered_ids, &mod_id, delta);
+                }) {
+                    Ok(true) => {
+                        self.state.user_mods = preview;
                         self.pending_reload = true;
-                        let verb = if enabled { "Enabled" } else { "Disabled" };
                         self.set_modal_status(
                             &format!(
-                                "{verb} `{}`. Choose Apply & Reload to load the new mod setup.",
-                                manifest.id
+                                "Updated load order for `{mod_id}`. Choose Apply & Reload to apply."
                             ),
                             TEXT_CYAN,
                         );
                         self.rebuild_modal_rows();
                     }
-                    Err(error) => {
-                        self.set_modal_status(&error, TEXT_ERROR);
+                    Ok(false) => {
+                        self.set_modal_status(
+                            "Load-order reordering requires writable settings.json (unavailable during scripted verification).",
+                            TEXT_ERROR,
+                        );
                     }
+                    Err(error) => self.set_modal_status(&error, TEXT_ERROR),
                 }
             }
         }
@@ -193,11 +275,18 @@ impl TitleModsOverlay {
     }
 
     fn rebuild_modal_rows(&mut self) {
-        let list_view = build_mod_list(
+        let list_view = build_mod_list_with_settings(
             &self.state.source,
             &self.state.active_mods,
+            &self.state.user_mods,
             self.pending_reload,
         );
+        let ordered_ids: Vec<String> = list_view
+            .rows
+            .iter()
+            .filter(|r| r.status != ModRowStatus::Invalid)
+            .map(|r| r.id.clone())
+            .collect();
         let owner = self.to_gd();
         if let Some(rows_box) = self.modal_rows.as_mut() {
             let count = rows_box.get_child_count();
@@ -234,7 +323,7 @@ impl TitleModsOverlay {
             for row in list_view.rows {
                 let mut hbox = HBoxContainer::new_alloc();
                 hbox.set_h_size_flags(SizeFlags::EXPAND_FILL);
-                hbox.add_theme_constant_override("separation", 12);
+                hbox.add_theme_constant_override("separation", 10);
 
                 let mut info = VBoxContainer::new_alloc();
                 info.set_h_size_flags(SizeFlags::EXPAND_FILL);
@@ -252,17 +341,35 @@ impl TitleModsOverlay {
                     .order
                     .map(|ord| format!("  (order {ord})"))
                     .unwrap_or_default();
+                let tc_part = if row.replaces_base {
+                    "  [TOTAL CONVERSION]"
+                } else {
+                    ""
+                };
                 let title_line = format!(
-                    "{prefix}  {}{version_part}  [{}]{order_part}",
+                    "{prefix}  {}{version_part}  [{}]{order_part}{tc_part}",
                     row.name, row.id
                 );
                 info.add_child(&styled_label_aligned(
                     &title_line,
                     15,
-                    TEXT_WHITE,
+                    if row.replaces_base {
+                        TEXT_GOLD
+                    } else {
+                        TEXT_WHITE
+                    },
                     true,
                     HorizontalAlignment::LEFT,
                 ));
+                if !row.dependencies.is_empty() {
+                    info.add_child(&styled_label_aligned(
+                        &format!("Requires: {}", row.dependencies.join(", ")),
+                        12,
+                        TEXT_CYAN,
+                        true,
+                        HorizontalAlignment::LEFT,
+                    ));
+                }
                 if let Some(desc) = &row.description {
                     let desc_color = if row.status == ModRowStatus::Invalid {
                         TEXT_ERROR
@@ -293,15 +400,47 @@ impl TitleModsOverlay {
                     false,
                 ));
 
+                if row.can_move_up {
+                    let mut up = Button::new_alloc();
+                    up.set_text("Up");
+                    style_compact_button(&mut up);
+                    let mut owner_clone = owner.clone();
+                    let ids = ordered_ids.clone();
+                    let row_id = row.id.clone();
+                    up.signals().pressed().connect(move || {
+                        owner_clone
+                            .bind_mut()
+                            .queue_move(ids.clone(), row_id.clone(), -1);
+                    });
+                    hbox.add_child(&up);
+                }
+                if row.can_move_down {
+                    let mut dn = Button::new_alloc();
+                    dn.set_text("Dn");
+                    style_compact_button(&mut dn);
+                    let mut owner_clone = owner.clone();
+                    let ids = ordered_ids.clone();
+                    let row_id = row.id.clone();
+                    dn.signals().pressed().connect(move || {
+                        owner_clone
+                            .bind_mut()
+                            .queue_move(ids.clone(), row_id.clone(), 1);
+                    });
+                    hbox.add_child(&dn);
+                }
+
                 if let (Some(mod_dir), Some(next_enabled)) = (row.toggle_dir, row.next_enabled) {
                     let mut toggle = Button::new_alloc();
                     toggle.set_text(if next_enabled { "Enable" } else { "Disable" });
                     style_compact_button(&mut toggle);
                     let mut owner_clone = owner.clone();
+                    let row_id = row.id.clone();
                     toggle.signals().pressed().connect(move || {
-                        owner_clone
-                            .bind_mut()
-                            .queue_toggle(mod_dir.clone(), next_enabled);
+                        owner_clone.bind_mut().queue_toggle(
+                            mod_dir.clone(),
+                            row_id.clone(),
+                            next_enabled,
+                        );
                     });
                     hbox.add_child(&toggle);
                 }

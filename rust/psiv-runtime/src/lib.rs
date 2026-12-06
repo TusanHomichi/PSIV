@@ -116,7 +116,7 @@ pub use view::ObjectMotion;
 
 use bridge::char_id_by_symbol;
 
-use psiv_core::battle::{Battle, Lcg41};
+use psiv_core::battle::{Battle, BattleRngMode, FairRng, Lcg41, Rng2, Rolls, RoundRng, SeededRng};
 use psiv_core::{
     BespokeSet, Camera, Cell, CharId, Direction, EventIndex, FieldMap, Flag, GameState,
     PARTY_SLOTS, Party, SceneInput, SceneRunner, StepFrames, WanderSet,
@@ -208,6 +208,12 @@ pub struct Runtime {
     /// vblank call; wander decisions draw from the same stream, as retail's
     /// FieldObj_GetRandomMove shares UpdateRNGSeed with encounter rolls.
     rng: Lcg41,
+    /// Selectable battle PRNG strategy (`RetailFeel`, `Fair`, or `Seeded`).
+    battle_rng_mode: BattleRngMode,
+    /// Stateful anti-streak shuffle bag when `battle_rng_mode` is `Fair`.
+    fair_rng: FairRng,
+    /// Stateful dedicated LCG when `battle_rng_mode` is `Seeded`.
+    seeded_rng: SeededRng,
     /// The cartridge suspends field-object updates while a window is up
     /// (proven by the oracle's RNG census: 2 calls/frame in field, 1 in a
     /// menu). The renderer sets this while dialogue is open.
@@ -320,7 +326,70 @@ struct BattleSet {
     enemy_animations: std::collections::BTreeMap<u16, psiv_data::EnemyAnimation>,
 }
 
+/// Battle roll dispatcher borrowing only the RNG fields of [`Runtime`].
+pub(crate) enum BattleRolls<'a> {
+    Retail(Rng2<'a>),
+    RetailRound(RoundRng<'a>),
+    Fair(&'a mut FairRng),
+    Seeded(&'a mut SeededRng),
+}
+
+impl Rolls for BattleRolls<'_> {
+    fn next_roll(&mut self) -> u16 {
+        match self {
+            Self::Retail(r) => r.next_roll(),
+            Self::RetailRound(r) => r.next_roll(),
+            Self::Fair(r) => r.next_roll(),
+            Self::Seeded(r) => r.next_roll(),
+        }
+    }
+
+    fn advance_action(&mut self) {
+        match self {
+            Self::Retail(r) => r.advance_action(),
+            Self::RetailRound(r) => r.advance_action(),
+            Self::Fair(r) => r.advance_action(),
+            Self::Seeded(r) => r.advance_action(),
+        }
+    }
+}
+
+pub(crate) fn select_battle_rolls<'a>(
+    mode: BattleRngMode,
+    lcg: &'a mut Lcg41,
+    frames: u16,
+    fair: &'a mut FairRng,
+    seeded: &'a mut SeededRng,
+    round: bool,
+) -> BattleRolls<'a> {
+    match mode {
+        BattleRngMode::RetailFeel => {
+            if round {
+                BattleRolls::RetailRound(RoundRng::with_surrogate(lcg, frames))
+            } else {
+                BattleRolls::Retail(Rng2::with_surrogate(lcg, frames))
+            }
+        }
+        BattleRngMode::Fair => BattleRolls::Fair(fair),
+        BattleRngMode::Seeded(_) => BattleRolls::Seeded(seeded),
+    }
+}
+
 impl Runtime {
+    /// Selects the battle RNG mode (`RetailFeel`, `Fair`, or `Seeded(seed)`).
+    ///
+    /// Re-applying the already-active mode and seed is a no-op so unrelated live
+    /// settings updates do not rewind an in-progress `Seeded` stream.
+    pub(crate) fn set_battle_rng(&mut self, mode: BattleRngMode) {
+        if self.battle_rng_mode == mode {
+            return;
+        }
+        self.battle_rng_mode = mode;
+        if let BattleRngMode::Seeded(seed) = mode {
+            self.seeded_rng = SeededRng::new(seed);
+        }
+    }
+
     /// Starts on `map_id` at `spawn`, facing `facing`.
     pub(crate) fn new(
         data: impl Into<std::sync::Arc<GameData>>,

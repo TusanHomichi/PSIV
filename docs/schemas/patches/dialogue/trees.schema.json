@@ -674,12 +674,21 @@
               "additionalProperties": {
                 "$ref": "#/$defs/DialogueEntryPatch"
               },
-              "description": "Sparse ID-keyed patch map keyed by `id`, plus optional `$add` list for adding new records.",
+              "description": "Sparse ID-keyed patch map keyed by `id`, plus optional `$add` / `$delete` lists.",
               "properties": {
                 "$add": {
                   "description": "Explicit list of complete new records to append (each must carry a unique `id`).",
                   "items": {
                     "$ref": "#/$defs/DialogueEntryNew"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "$delete": {
+                  "description": "Explicit list of existing `id` keys to delete from this table.",
+                  "items": {
+                    "minimum": 0,
+                    "type": "integer"
                   },
                   "minItems": 1,
                   "type": "array"
@@ -689,6 +698,9 @@
                 "anyOf": [
                   {
                     "const": "$add"
+                  },
+                  {
+                    "const": "$delete"
                   },
                   {
                     "pattern": "^(0|[1-9][0-9]*)$"

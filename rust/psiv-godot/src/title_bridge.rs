@@ -112,15 +112,26 @@ impl Field {
         self.tape_save_writes = [0; 3];
         match entry {
             TitleEntry::Started { event_started } => {
-                godot_print!("title: START — new game, firing Event_GameStart");
                 self.load_map_visuals();
                 self.sync_visuals(false);
                 if event_started {
+                    godot_print!("title: START — new game, firing Event_GameStart");
                     self.presentation.reload_field_objects();
                     self.presentation.reset_scene();
                     self.set_letterbox(true);
                 } else {
-                    godot_error!("title: Event_GameStart did not start");
+                    let direct_entry = self.pack_assets.overlay().entry_override().is_some()
+                        || self
+                            .session
+                            .as_ref()
+                            .and_then(|s| s.runtime().data().new_game())
+                            .is_some_and(|ng| ng.event_index == 0);
+                    if direct_entry {
+                        godot_print!("title: START — entering field directly");
+                        self.play_map_music();
+                    } else {
+                        godot_error!("title: Event_GameStart did not start");
+                    }
                 }
             }
             TitleEntry::Continued { slot } => {

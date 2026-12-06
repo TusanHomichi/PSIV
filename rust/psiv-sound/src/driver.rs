@@ -455,6 +455,23 @@ impl Driver {
         self.tick_count = self.tick_count.saturating_add(1);
     }
 
+    /// Executes retail `StopAllSound` (`0xFE`) immediately, clearing any queued
+    /// sound request and silencing active chip channels.
+    pub(crate) fn stop_all(&mut self, ym: &mut Ym2612, psg: &mut Sn76489, log: &mut RegisterLog) {
+        self.pending_sound = None;
+        self.music_id = None;
+        let mut bus = ChipBus {
+            tick: self.tick_count,
+            ym,
+            psg,
+            log,
+            dac: &mut self.dac,
+            fm3: &mut self.fm3,
+            muted: false,
+        };
+        effects::stop_all(&mut self.ram, &mut bus);
+    }
+
     pub(crate) fn render_dac(&mut self, ym: &mut Ym2612, log: &mut RegisterLog) {
         self.dac.render(ym, log, self.tick_count);
     }

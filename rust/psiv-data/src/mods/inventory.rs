@@ -73,6 +73,10 @@ const KNOWN_MANIFEST_KEYS: &[&str] = &[
     "pack_format_version",
     "order",
     "enabled",
+    "dependencies",
+    "replaces_base",
+    "entry_map",
+    "entry_spawn",
 ];
 
 fn read_manifest_json(mod_dir: &Path) -> Result<serde_json::Value, ModError> {
@@ -176,18 +180,56 @@ pub fn inspect_mods_dir(mods_dir: &Path) -> Result<Vec<ModInventoryEntry>, ModEr
 /// is skipped before strict schema and compatibility checks, so disabling an
 /// outdated or unknown-key mod unblocks startup cleanly.
 pub(crate) fn discover_enabled_mods(mods_dir: &Path) -> Result<Vec<DiscoveredMod>, ModError> {
+    discover_enabled_mods_with_settings(mods_dir, &crate::settings::ModUserSettings::default())
+}
+
+/// Discovers enabled mod directories under `mods_dir` applying user
+/// `settings.mods` overrides (`enabled`, `disabled`, and `load_order`), and
+/// validates duplicate IDs and declared mod dependencies.
+pub fn discover_enabled_mods_with_settings(
+    mods_dir: &Path,
+    user_mods: &crate::settings::ModUserSettings,
+) -> Result<Vec<DiscoveredMod>, ModError> {
+    let sanitized = user_mods.sanitized();
+    let disabled_ids: std::collections::BTreeSet<&str> =
+        sanitized.disabled.iter().map(String::as_str).collect();
+    let enabled_ids: std::collections::BTreeSet<&str> =
+        sanitized.enabled.iter().map(String::as_str).collect();
+    let order_pos: std::collections::BTreeMap<&str, usize> = sanitized
+        .load_order
+        .iter()
+        .enumerate()
+        .map(|(idx, id)| (id.as_str(), idx))
+        .collect();
+
     let dirs = candidate_mod_dirs(mods_dir)?;
     let mut found = Vec::new();
     for path in dirs {
         let raw = read_manifest_json(&path)?;
-        if raw
-            .as_object()
+        let raw_obj = raw.as_object();
+        let raw_id = raw_obj
+            .and_then(|obj| obj.get("id"))
+            .and_then(serde_json::Value::as_str);
+        if let Some(id) = raw_id {
+            if disabled_ids.contains(id) {
+                continue;
+            }
+            if !enabled_ids.contains(id)
+                && raw_obj
+                    .and_then(|obj| obj.get("enabled"))
+                    .and_then(serde_json::Value::as_bool)
+                    == Some(false)
+            {
+                continue;
+            }
+        } else if raw_obj
             .and_then(|obj| obj.get("enabled"))
             .and_then(serde_json::Value::as_bool)
             == Some(false)
         {
             continue;
         }
+
         let manifest: ModManifest = serde_json::from_value(raw).map_err(|error| {
             ModError::new(
                 path.display().to_string(),
@@ -195,7 +237,14 @@ pub(crate) fn discover_enabled_mods(mods_dir: &Path) -> Result<Vec<DiscoveredMod
                 format!("invalid JSON: {error}"),
             )
         })?;
-        if !manifest.enabled {
+        let active = if disabled_ids.contains(manifest.id.as_str()) {
+            false
+        } else if enabled_ids.contains(manifest.id.as_str()) {
+            true
+        } else {
+            manifest.enabled
+        };
+        if !active {
             continue;
         }
         manifest.validate(&path.join(MOD_MANIFEST_FILE))?;
@@ -204,15 +253,62 @@ pub(crate) fn discover_enabled_mods(mods_dir: &Path) -> Result<Vec<DiscoveredMod
             manifest,
         });
     }
+
     found.sort_by(|a, b| {
-        a.manifest
-            .order
-            .cmp(&b.manifest.order)
-            .then_with(|| a.manifest.id.cmp(&b.manifest.id))
-            .then_with(|| a.root.cmp(&b.root))
+        let pos_a = order_pos.get(a.manifest.id.as_str()).copied();
+        let pos_b = order_pos.get(b.manifest.id.as_str()).copied();
+        match (pos_a, pos_b) {
+            (Some(ia), Some(ib)) => ia.cmp(&ib),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => a
+                .manifest
+                .order
+                .cmp(&b.manifest.order)
+                .then_with(|| a.manifest.id.cmp(&b.manifest.id))
+                .then_with(|| a.root.cmp(&b.root)),
+        }
     });
-    reject_duplicate_mod_ids(&found)?;
+    validate_mod_dependencies(&found)?;
     Ok(found)
+}
+
+/// Verifies that `mods` has no duplicate mod IDs and that every mod's listed
+/// `dependencies` exist earlier in load order.
+pub fn validate_mod_dependencies(mods: &[DiscoveredMod]) -> Result<(), ModError> {
+    reject_duplicate_mod_ids(mods)?;
+    let positions: std::collections::BTreeMap<&str, usize> = mods
+        .iter()
+        .enumerate()
+        .map(|(idx, m)| (m.manifest.id.as_str(), idx))
+        .collect();
+    for (idx, m) in mods.iter().enumerate() {
+        for dep in &m.manifest.dependencies {
+            match positions.get(dep.as_str()).copied() {
+                None => {
+                    return Err(ModError::new(
+                        &m.manifest.id,
+                        MOD_MANIFEST_FILE,
+                        format!(
+                            "missing required dependency `{dep}` (must be installed and enabled)"
+                        ),
+                    ));
+                }
+                Some(dep_idx) if dep_idx >= idx => {
+                    return Err(ModError::new(
+                        &m.manifest.id,
+                        MOD_MANIFEST_FILE,
+                        format!(
+                            "dependency `{dep}` must load before `{}` in mod load order",
+                            m.manifest.id
+                        ),
+                    ));
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Updates `"enabled"` in `<mod_dir>/mod.json` atomically.

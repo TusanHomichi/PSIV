@@ -16,6 +16,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use godot::prelude::*;
+use psiv_data::ModUserSettings;
 use psiv_data::mods::{
     ModError, ModInventoryEntry, ModManifest, find_mod_dir_by_id, inspect_mods_dir, load_mod,
     set_mod_enabled,
@@ -268,11 +269,15 @@ pub(crate) struct ModListRow {
     pub(crate) version: String,
     pub(crate) order: Option<i32>,
     pub(crate) description: Option<String>,
+    pub(crate) replaces_base: bool,
+    pub(crate) dependencies: Vec<String>,
     pub(crate) status: ModRowStatus,
     /// Folder path when this row can be toggled in `mod.json`.
     pub(crate) toggle_dir: Option<PathBuf>,
     /// Target `enabled` value if the user clicks the row's toggle button.
     pub(crate) next_enabled: Option<bool>,
+    pub(crate) can_move_up: bool,
+    pub(crate) can_move_down: bool,
 }
 
 /// Complete view model for the in-game Mods panel.
@@ -285,12 +290,39 @@ pub(crate) struct ModListView {
 }
 
 /// Builds the in-game Mods panel rows from the active mod source and disk state.
+#[cfg(test)]
 pub(crate) fn build_mod_list(
     source: &ModSourceMode,
     active_mods: &[ModManifest],
     pending_reload: bool,
 ) -> ModListView {
+    build_mod_list_with_settings(
+        source,
+        active_mods,
+        &ModUserSettings::default(),
+        pending_reload,
+    )
+}
+
+fn effective_mod_enabled(manifest: &ModManifest, user_mods: &ModUserSettings) -> bool {
+    if user_mods.disabled.iter().any(|id| id == &manifest.id) {
+        false
+    } else if user_mods.enabled.iter().any(|id| id == &manifest.id) {
+        true
+    } else {
+        manifest.enabled
+    }
+}
+
+/// Builds the in-game Mods panel rows honoring `user_mods` overrides and order.
+pub(crate) fn build_mod_list_with_settings(
+    source: &ModSourceMode,
+    active_mods: &[ModManifest],
+    user_mods: &ModUserSettings,
+    pending_reload: bool,
+) -> ModListView {
     let active_ids: BTreeSet<&str> = active_mods.iter().map(|m| m.id.as_str()).collect();
+    let user_mods = user_mods.sanitized();
     match source {
         ModSourceMode::Directory { mods_dir }
         | ModSourceMode::IgnoredForSession {
@@ -302,79 +334,115 @@ pub(crate) fn build_mod_list(
             } else {
                 format!("Folder: {}", mods_dir.display())
             };
-            let mut rows = Vec::new();
-            let mut next_slot = 1usize;
+            let mut valid_entries = Vec::new();
+            let mut invalid_rows = Vec::new();
             match inspect_mods_dir(mods_dir) {
                 Ok(entries) => {
                     for entry in entries {
                         match entry {
-                            ModInventoryEntry::Valid(discovered) => {
-                                let m = discovered.manifest;
-                                let is_active = active_ids.contains(m.id.as_str());
-                                let load_slot = if m.enabled {
-                                    let slot = next_slot;
-                                    next_slot += 1;
-                                    Some(slot)
-                                } else {
-                                    None
-                                };
-                                let status = if bypassed && m.enabled {
-                                    ModRowStatus::Bypassed
-                                } else if m.enabled && is_active {
-                                    ModRowStatus::Active
-                                } else if m.enabled {
-                                    ModRowStatus::EnabledPendingReload
-                                } else if is_active {
-                                    ModRowStatus::DisabledPendingReload
-                                } else {
-                                    ModRowStatus::Disabled
-                                };
-                                rows.push(ModListRow {
-                                    load_slot,
-                                    id: m.id,
-                                    name: m.name,
-                                    version: m.version,
-                                    order: Some(m.order),
-                                    description: m.description,
-                                    status,
-                                    toggle_dir: Some(discovered.root),
-                                    next_enabled: Some(!m.enabled),
-                                });
-                            }
+                            ModInventoryEntry::Valid(discovered) => valid_entries.push(discovered),
                             ModInventoryEntry::Invalid { root, error } => {
                                 let folder_name = root
                                     .file_name()
                                     .map(|n| n.to_string_lossy().into_owned())
                                     .unwrap_or_else(|| root.display().to_string());
-                                rows.push(ModListRow {
+                                invalid_rows.push(ModListRow {
                                     load_slot: None,
                                     id: error.mod_id,
                                     name: folder_name,
                                     version: String::new(),
                                     order: None,
                                     description: Some(error.detail),
+                                    replaces_base: false,
+                                    dependencies: Vec::new(),
                                     status: ModRowStatus::Invalid,
                                     toggle_dir: None,
                                     next_enabled: None,
+                                    can_move_up: false,
+                                    can_move_down: false,
                                 });
                             }
                         }
                     }
                 }
                 Err(error) => {
-                    rows.push(ModListRow {
+                    invalid_rows.push(ModListRow {
                         load_slot: None,
                         id: error.mod_id,
                         name: "mods/".to_owned(),
                         version: String::new(),
                         order: None,
                         description: Some(error.detail),
+                        replaces_base: false,
+                        dependencies: Vec::new(),
                         status: ModRowStatus::Invalid,
                         toggle_dir: None,
                         next_enabled: None,
+                        can_move_up: false,
+                        can_move_down: false,
                     });
                 }
             }
+            valid_entries.sort_by(|a, b| {
+                let rank_a = user_mods
+                    .load_order
+                    .iter()
+                    .position(|id| id == &a.manifest.id);
+                let rank_b = user_mods
+                    .load_order
+                    .iter()
+                    .position(|id| id == &b.manifest.id);
+                match (rank_a, rank_b) {
+                    (Some(ia), Some(ib)) => ia.cmp(&ib),
+                    (Some(_), None) => std::cmp::Ordering::Less,
+                    (None, Some(_)) => std::cmp::Ordering::Greater,
+                    (None, None) => {
+                        (a.manifest.order, &a.manifest.id).cmp(&(b.manifest.order, &b.manifest.id))
+                    }
+                }
+            });
+            let valid_len = valid_entries.len();
+            let mut next_slot = 1usize;
+            let mut rows = Vec::with_capacity(valid_len + invalid_rows.len());
+            for (idx, discovered) in valid_entries.into_iter().enumerate() {
+                let m = discovered.manifest;
+                let enabled_now = effective_mod_enabled(&m, &user_mods);
+                let is_active = active_ids.contains(m.id.as_str());
+                let load_slot = if enabled_now {
+                    let slot = next_slot;
+                    next_slot += 1;
+                    Some(slot)
+                } else {
+                    None
+                };
+                let status = if bypassed && enabled_now {
+                    ModRowStatus::Bypassed
+                } else if enabled_now && is_active {
+                    ModRowStatus::Active
+                } else if enabled_now {
+                    ModRowStatus::EnabledPendingReload
+                } else if is_active {
+                    ModRowStatus::DisabledPendingReload
+                } else {
+                    ModRowStatus::Disabled
+                };
+                rows.push(ModListRow {
+                    load_slot,
+                    id: m.id,
+                    name: m.name,
+                    version: m.version,
+                    order: Some(m.order),
+                    description: m.description,
+                    replaces_base: m.replaces_base,
+                    dependencies: m.dependencies,
+                    status,
+                    toggle_dir: Some(discovered.root),
+                    next_enabled: Some(!enabled_now),
+                    can_move_up: idx > 0,
+                    can_move_down: idx + 1 < valid_len,
+                });
+            }
+            rows.extend(invalid_rows);
             ModListView {
                 source_summary,
                 read_only_note: None,
@@ -393,9 +461,13 @@ pub(crate) fn build_mod_list(
                     version: m.version.clone(),
                     order: Some(m.order),
                     description: m.description.clone(),
+                    replaces_base: m.replaces_base,
+                    dependencies: m.dependencies.clone(),
                     status: ModRowStatus::Active,
                     toggle_dir: None,
                     next_enabled: None,
+                    can_move_up: false,
+                    can_move_down: false,
                 })
                 .collect();
             ModListView {
@@ -424,9 +496,13 @@ pub(crate) fn build_mod_list(
                             version: m.version,
                             order: Some(m.order),
                             description: m.description,
+                            replaces_base: m.replaces_base,
+                            dependencies: m.dependencies,
                             status: ModRowStatus::Bypassed,
                             toggle_dir: None,
                             next_enabled: None,
+                            can_move_up: false,
+                            can_move_down: false,
                         }
                     }
                     Err(error) => {
@@ -441,9 +517,13 @@ pub(crate) fn build_mod_list(
                             version: String::new(),
                             order: None,
                             description: Some(error.detail),
+                            replaces_base: false,
+                            dependencies: Vec::new(),
                             status: ModRowStatus::Invalid,
                             toggle_dir: None,
                             next_enabled: None,
+                            can_move_up: false,
+                            can_move_down: false,
                         }
                     }
                 })
@@ -470,6 +550,42 @@ pub(crate) fn build_mod_list(
             can_reload: false,
         },
     }
+}
+
+/// Applies an `enabled` toggle to `user_mods` in memory.
+pub(crate) fn apply_mod_toggle_to_user_settings(
+    user_mods: &mut ModUserSettings,
+    mod_id: &str,
+    enabled: bool,
+) {
+    user_mods.enabled.retain(|id| id != mod_id);
+    user_mods.disabled.retain(|id| id != mod_id);
+    if enabled {
+        user_mods.enabled.push(mod_id.to_owned());
+    } else {
+        user_mods.disabled.push(mod_id.to_owned());
+    }
+}
+
+/// Moves `mod_id` by `delta` (`-1` up, `+1` down) within `current_valid_ids`
+/// and stores the resulting load order in `user_mods.load_order`.
+pub(crate) fn apply_mod_move_to_user_settings(
+    user_mods: &mut ModUserSettings,
+    current_valid_ids: &[String],
+    mod_id: &str,
+    delta: isize,
+) -> bool {
+    let mut order: Vec<String> = current_valid_ids.to_vec();
+    let Some(pos) = order.iter().position(|id| id == mod_id) else {
+        return false;
+    };
+    let target = pos as isize + delta;
+    if target < 0 || target as usize >= order.len() {
+        return false;
+    }
+    order.swap(pos, target as usize);
+    user_mods.load_order = order;
+    true
 }
 
 /// Persists an `enabled` toggle for `mod_dir` when the current mod source is
@@ -521,13 +637,24 @@ pub(crate) struct ModTitleState {
     pub(crate) active_mods: Vec<ModManifest>,
     pub(crate) discovered_count: usize,
     pub(crate) save_notice: Option<SaveProfileNotice>,
+    pub(crate) user_mods: ModUserSettings,
 }
 
 impl ModTitleState {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn new(
         source: ModSourceMode,
         active_mods: Vec<ModManifest>,
         save_notice: Option<SaveProfileNotice>,
+    ) -> Self {
+        Self::with_user_mods(source, active_mods, save_notice, ModUserSettings::default())
+    }
+
+    pub(crate) fn with_user_mods(
+        source: ModSourceMode,
+        active_mods: Vec<ModManifest>,
+        save_notice: Option<SaveProfileNotice>,
+        user_mods: ModUserSettings,
     ) -> Self {
         let discovered_count = count_discovered_mods(&source);
         Self {
@@ -535,6 +662,7 @@ impl ModTitleState {
             active_mods,
             discovered_count,
             save_notice,
+            user_mods,
         }
     }
 
@@ -561,7 +689,8 @@ impl Field {
         install: &Install,
         base_pack: &Path,
     ) -> Option<ModBootResult> {
-        match crate::install::apply_active_mods(install, base_pack) {
+        let user_mods = self.settings_store.settings().mods.clone();
+        match crate::install::apply_active_mods_with_settings(install, base_pack, &user_mods) {
             Ok(boot) => {
                 for m in boot.overlay.active_mods() {
                     godot_print!("loaded mod: {} ({} v{})", m.name, m.id, m.version);

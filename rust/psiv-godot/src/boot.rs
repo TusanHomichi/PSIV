@@ -7,8 +7,46 @@
 //! which hands back a session. What stays here is the shell's own half: the
 //! list of selectors that must not wait behind the retail front door.
 
+use std::collections::BTreeMap;
+
+use psiv_core::BattleRngMode;
+use psiv_data::{DataSceneProgram, GameData};
+use psiv_runtime::{SaveStore, Session, Start};
+
 use crate::debug_config::{self, DebugVar};
 use crate::input::requested_save_slot;
+
+/// Shared configuration handed to `Session::start` by every non-fixture shell boot path
+/// (`PSIV_LOAD_SLOT` continuation and normal `power_on`/`field` startup).
+pub(crate) struct BootSessionConfig<'a> {
+    pub(crate) store: Option<&'a SaveStore>,
+    pub(crate) mod_scenes: &'a BTreeMap<u16, DataSceneProgram>,
+    pub(crate) entry_override: Option<(u16, u16)>,
+    pub(crate) battle_rng: BattleRngMode,
+    pub(crate) title_autostart: bool,
+    pub(crate) scene_dialogue_autoclose: bool,
+}
+
+pub(crate) fn configured_start(data: GameData, config: &BootSessionConfig<'_>) -> Start {
+    let mut start = Session::start(data)
+        .with_title_autostart(config.title_autostart)
+        .with_scene_dialogue_autoclose(config.scene_dialogue_autoclose)
+        .with_battle_rng(config.battle_rng)
+        .with_mod_scenes(config.mod_scenes.clone())
+        .with_entry_override(config.entry_override);
+    if let Some(store) = config.store {
+        start = start.with_saves(store.clone());
+    }
+    start
+}
+
+pub(crate) fn continue_requested_slot(
+    data: &GameData,
+    slot: usize,
+    config: &BootSessionConfig<'_>,
+) -> Result<Session, String> {
+    configured_start(data.clone(), config).continue_slot(slot)
+}
 
 /// Title-screen bypasses used by save/debug fix loops. These are deliberately
 /// checked before the title is started: a screenshot or a battle/camp/shop
@@ -101,5 +139,64 @@ mod new_game_tests {
                 "opening must earn flag {id}"
             );
         }
+    }
+
+    #[test]
+    fn continue_requested_slot_registers_mod_scenes() {
+        let scratch = psiv_testkit::scratch_dir("boot-slot-mod-scenes");
+        let pack_dir = scratch.join("runtime-pack");
+        psiv_pack::sandbox::build_sandbox_pack(&pack_dir).expect("sandbox pack builds");
+        let data = GameData::load(&pack_dir).expect("sandbox pack loads");
+        let store = crate::SaveStore::new(scratch.join("saves"));
+
+        let initial = Session::start(data.clone())
+            .with_saves(store.clone())
+            .new_game()
+            .expect("sandbox new game starts");
+        initial.save_slot(0).expect("save slot 0");
+
+        let script = r#"
+            scene 0x7F01
+            name "Saved Slot Mod Scene"
+            set_flag event:0x05
+            end
+        "#;
+        let compiled = psiv_data::parse_scene_script(script).expect("compile script");
+        let mut mod_scenes = super::BTreeMap::new();
+        mod_scenes.insert(compiled.event_id, compiled);
+
+        let empty_scenes = super::BTreeMap::new();
+        let no_mods_config = super::BootSessionConfig {
+            store: Some(&store),
+            mod_scenes: &empty_scenes,
+            entry_override: None,
+            battle_rng: super::BattleRngMode::RetailFeel,
+            title_autostart: false,
+            scene_dialogue_autoclose: false,
+        };
+        let mut without_mods =
+            super::continue_requested_slot(&data, 0, &no_mods_config).expect("load without mods");
+        assert!(!without_mods.debug_start_event(0x7F01));
+
+        let with_mods_config = super::BootSessionConfig {
+            store: Some(&store),
+            mod_scenes: &mod_scenes,
+            entry_override: None,
+            battle_rng: super::BattleRngMode::Fair,
+            title_autostart: false,
+            scene_dialogue_autoclose: false,
+        };
+        let mut with_mods =
+            super::continue_requested_slot(&data, 0, &with_mods_config).expect("load with mods");
+        assert!(!with_mods.runtime().game().is_set(Flag::event(0x05)));
+        assert!(with_mods.debug_start_event(0x7F01));
+        assert_eq!(
+            with_mods.runtime().scene_event(),
+            Some(psiv_core::EventIndex(0x7F01))
+        );
+        for _ in 0..4 {
+            let _ = with_mods.frame(psiv_runtime::Pad::default());
+        }
+        assert!(with_mods.runtime().game().is_set(Flag::event(0x05)));
     }
 }

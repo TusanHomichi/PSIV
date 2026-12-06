@@ -32,10 +32,12 @@ first try.
      single-owner rules table.
 3. **Know what runs with vs. without a local ROM.**
    - **Without a ROM:** You can run `cargo fmt --check`, `cargo clippy`,
-     non-pack `cargo test` suites, the repository checks
-     (`cargo run --manifest-path rust/Cargo.toml -p psiv-check -- all`), and
-     pure-logic Python tests. That is plenty
-     for docs, tooling, setup/UI polish, packaging, and core refactors.
+     non-pack `cargo test` suites (plus the MIT zero-ROM starter pack tests
+     `psiv-pack --test sandbox` and `psiv-runtime --test sandbox_pack`, or launch
+     **Play Sandbox (No ROM)** / `PSIV_RUNTIME_PACK="$PWD/packs/sandbox"`), the
+     repository checks (`cargo run --manifest-path rust/Cargo.toml -p psiv-check -- all`),
+     and pure-logic Python tests. That is plenty for docs, tooling, options/setup/UI
+     polish, packaging, and core refactors.
    - **With your own US retail ROM:** Follow
      [Build from source](README.md#build-from-source) to build `runtime-pack/`
      and compile `psiv-godot`, then run the pack-backed battle/field/runtime
@@ -54,10 +56,11 @@ first try.
      (`## What and why`, `## Evidence`, `## Checks run`, `## Correction-ladder rung`).
    - **Language & file size:** New lasting code starts in Rust; keep code files
      under 1,000 lines (`psiv-check size`).
-   - **No private/ROM content or host paths:** Never commit ROM bytes, packs,
-     saves, captures, or copied tables (`psiv-check rom-tables` checks), and
-     never write host-absolute home paths or pinned Godot/Rust version literals
-     in docs (`psiv-check docs` checks).
+   - **No private/ROM content or host paths:** Never commit ROM bytes, `runtime-pack/`,
+     saves, `settings.json`, captures, or copied tables (`psiv-check rom-tables` checks;
+     only `packs/sandbox/`, pure MIT procedural art and tables, and sanitized
+     replay fixtures are committed), and never write host-absolute home paths or
+     pinned Godot/Rust version literals in docs (`psiv-check docs` checks).
    - **Honest reporting:** Report only the exact commands you ran and their
      actual results; note clearly if pack-backed or visual checks were skipped
      for lack of a local ROM/oracle.

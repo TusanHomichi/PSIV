@@ -9,7 +9,7 @@ use std::process::ExitCode;
 
 use psiv_pack::{PackError, Rom, SECTIONS, build_pack, claims, default_workers, install};
 
-const USAGE: &str = "usage: psiv-pack <rom> <pack> | psiv-pack --claims | psiv-pack mod <init|diff|check|schema> ...";
+const USAGE: &str = "usage: psiv-pack <rom> <pack> | psiv-pack sandbox <out-dir> | psiv-pack --claims | psiv-pack mod <init|diff|check|schema> ...";
 
 fn run(args: &[String]) -> Result<(), PackError> {
     if let Some((first, rest)) = args.split_first()
@@ -18,6 +18,11 @@ fn run(args: &[String]) -> Result<(), PackError> {
         return mods_cli::run_mod(rest);
     }
     match args {
+        [cmd, out_dir] if cmd == "sandbox" => {
+            psiv_pack::sandbox::build_sandbox_pack(Path::new(out_dir))?;
+            println!("generated sandbox pack at {out_dir}");
+            Ok(())
+        }
         [flag] if flag == "--claims" => {
             println!("{}", psiv_pack::json::dumps(&claims(SECTIONS), true));
             Ok(())

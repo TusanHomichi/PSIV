@@ -116,6 +116,10 @@ A pack built by an older extractor fails to load with an explicit rebuild
 message; rerun the full pack command above. Preserve any pack that retained
 evidence depends on before regenerating it.
 
+For zero-ROM development and CI smoke runs, `packs/sandbox/` holds the tracked
+MIT starter pack; regenerate it after generator edits with
+`cargo run --manifest-path rust/Cargo.toml -p psiv-pack -- sandbox packs/sandbox`.
+
 ## Launch the native game
 
 ```bash
@@ -164,9 +168,13 @@ than half a day are in the
 Which `tools/native/` drivers remain, and why, is in
 [native drivers](campaign/NATIVE_DRIVERS.md).
 
-The keyboard and controller bindings are listed in the
-[player's guide](PLAYING.md#controls); they come from the input map in
-[`godot/project.godot`](../godot/project.godot).
+The default keyboard and controller bindings are listed in the
+[player's guide](PLAYING.md#controls); they come from [`godot/project.godot`](../godot/project.godot)
+and [`rust/psiv-data/src/settings.rs`](../rust/psiv-data/src/settings.rs), and
+live remapping syncs into `InputMap` from `settings.json` (`PSIV_SETTINGS`, or
+automatically neutral during `--script` / screenshot runs). Set
+`PSIV_RUNTIME_PACK="$PWD/packs/sandbox"` to launch against the MIT starter pack
+without building `runtime-pack/`.
 
 ### A build for the Steam Deck
 

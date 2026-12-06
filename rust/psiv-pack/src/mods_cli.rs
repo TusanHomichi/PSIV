@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use psiv_data::mods::{
-    DiffOptions, ModManifest, PackOverlay, audit_mod_shareability, check_mod_schemas,
+    DiffOptions, ModError, ModManifest, PackOverlay, audit_mod_shareability, check_mod_schemas,
     diff_packs_with_options, init_mod_dir, load_mod, write_mod_schemas,
 };
 use psiv_pack::PackError;
@@ -185,7 +185,23 @@ fn run_check(args: &[String]) -> Result<(), PackError> {
         let loaded = load_mod(Path::new(mod_arg)).map_err(|e| PackError(e.to_string()))?;
         mods.push(loaded);
     }
-    let overlay = PackOverlay::load(base, &mods).map_err(|e| PackError(e.to_string()))?;
+    let (overlay, validated) =
+        PackOverlay::load_validated(base, &mods).map_err(|e| PackError(e.to_string()))?;
+    for (&event_id, program) in overlay.mod_scenes() {
+        psiv_runtime::compile_data_scene(program, &validated.game_data).map_err(|err| {
+            let (mod_id, file) = overlay
+                .mod_scene_source(event_id)
+                .unwrap_or(("unknown", "scenes"));
+            PackError(
+                ModError::new(
+                    mod_id,
+                    file,
+                    format!("scene 0x{event_id:04X} ({}): {err}", program.name),
+                )
+                .to_string(),
+            )
+        })?;
+    }
     for m in &mods {
         let notices = audit_mod_shareability(base, m).map_err(|e| PackError(e.to_string()))?;
         for notice in notices {
@@ -198,10 +214,11 @@ fn run_check(args: &[String]) -> Result<(), PackError> {
         }
     }
     println!(
-        "ok: {} mod(s), {} patched file(s), {} replaced asset(s)",
+        "ok: {} mod(s), {} patched file(s), {} replaced asset(s), {} mod scene(s)",
         overlay.active_mods().len(),
         overlay.patched_files().len(),
-        overlay.replaced_assets().len()
+        overlay.replaced_assets().len(),
+        overlay.mod_scenes().len(),
     );
     Ok(())
 }

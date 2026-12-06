@@ -5,8 +5,13 @@ than Rust `static` tables (issue #793).
 
 ## Scope and status
 
-This spike is **internal only** and does **not** commit to a 1.x public
-`SceneOp` mod contract or a mod-folder schema yet.
+The core DTO, validation, and `Runtime` override mechanism from this spike now
+back **public mod scene overrides** (`scenes/*.script` and `scenes/*.json` via
+`PackOverlay` and `Start::with_mod_scenes`; see the
+[Modding guide](../MODDING.md#custom-scenes-scenesscript-and-scenesjson) and
+[`rust/psiv-data/src/scene_script/`](../../rust/psiv-data/src/scene_script/)),
+as well as the follow-up work under [#815](https://github.com/TusanHomichi/PSIV/issues/815).
+The compiled retail scenes in `rust/psiv-core/src/scenes/` remain compiled Rust.
 
 What the spike proves:
 

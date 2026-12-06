@@ -63,25 +63,36 @@ The open items are the
 - A self-check that compares a player's build against the reference results,
   so testers on Windows and macOS can report a verdict
   ([#134](https://github.com/TusanHomichi/PSIV/issues/134)).
-- **Mod support (shipped through [`v1.1.0`](https://github.com/TusanHomichi/PSIV/releases/tag/v1.1.0), [#118](https://github.com/TusanHomichi/PSIV/issues/118)):**
+- **Mod support (shipped through [`v1.1.0`](https://github.com/TusanHomichi/PSIV/releases/tag/v1.1.0), [#118](https://github.com/TusanHomichi/PSIV/issues/118), plus engine upgrades):**
   shareable mod overlay folders resolved in memory (`PackOverlay`), automatic
-  modded save isolation, in-game Mods manager and error screens, published JSON
-  Schemas (`docs/schemas/`), `psiv-pack mod` (`init`/`check`/`diff`/`schema`),
-  sparse map cell patches, `"$add"` record creation, and the internal
-  data-driven scenes spike ([#793](https://github.com/TusanHomichi/PSIV/issues/793),
-  [modding guide](MODDING.md)).
+  modded save isolation, settings-backed in-game Mods manager (`settings.json`
+  toggles and load-order overrides, `[TOTAL CONVERSION]` and `Requires:` badges)
+  and error screens, published JSON Schemas (`docs/schemas/`), `psiv-pack mod`
+  (`init`/`check`/`diff`/`schema`), sparse map cell patches, `"$add"` and
+  `"$delete"` record edits, `dependencies`, `replaces_base` + `entry_map` /
+  `entry_spawn`, public `.script` / `.json` mod scenes (`scenes/*.script`), and
+  external `.ogg`/`.wav` mod audio (`assets/audio/{bgm,sfx}/`)
+  ([modding guide](MODDING.md)).
+- **Player options & zero-ROM sandbox:**
+  `F1` four-tab **Options** overlay (`Graphics` aspect/scaling/CRT shaders/window/frame pacing,
+  `Audio` master/FM/PSG/BGM/SFX balance/mute/mono/`ModThenChip`, `Gameplay` Turbo `2x–4x` &
+  Battle RNG mode, `Controls` live key/pad remapping and glyph families) backed by
+  [`docs/schemas/settings.schema.json`](schemas/settings.schema.json), and the MIT
+  zero-ROM starter pack (`psiv-pack sandbox` / `packs/sandbox/`, **Play Sandbox (No ROM)**).
 - **Story & campaign modding roadmap** ([#814](https://github.com/TusanHomichi/PSIV/issues/814)):
-  incremental path to full original stories and campaigns in the PSIV universe —
-  public label-based mod scenes ([#815](https://github.com/TusanHomichi/PSIV/issues/815)),
-  data-driven map triggers, dialogue hooks, and new dialogue trees/portraits ([#816](https://github.com/TusanHomichi/PSIV/issues/816)),
-  public manga cutscene panels, additive sprites/battle art, and custom audio ([#817](https://github.com/TusanHomichi/PSIV/issues/817)),
+  public label-based `.script` mod scenes ([#815](https://github.com/TusanHomichi/PSIV/issues/815))
+  and external custom audio/total-conversion entry overrides have landed;
+  remaining incremental milestones are data-driven map triggers, dialogue hooks,
+  and new dialogue trees/portraits ([#816](https://github.com/TusanHomichi/PSIV/issues/816)),
+  public manga cutscene panels and additive sprites/battle art ([#817](https://github.com/TusanHomichi/PSIV/issues/817)),
   brand-new maps, additive RPG tables, and campaign mode ([#818](https://github.com/TusanHomichi/PSIV/issues/818)),
   and mod-namespaced save state, symbolic references, roster expansion, and story
   test tooling ([#819](https://github.com/TusanHomichi/PSIV/issues/819)).
 - Presentation fidelity: whole-scene staging, ability animations, audio timing
   ([`presentation` issues](https://github.com/TusanHomichi/PSIV/issues?q=is%3Aissue+is%3Aopen+label%3Apresentation)).
-- Selectable battle RNG modes
-  ([#6](https://github.com/TusanHomichi/PSIV/issues/6)).
+- **Selectable battle RNG modes** ([#6](https://github.com/TusanHomichi/PSIV/issues/6)):
+  `RetailFeel` (cartridge LCG default), `Fair` (`FairRng`), and `Seeded(u32)` (`SeededRng`),
+  live-switchable from **Options (`F1`) → Gameplay**.
 - Everything else labeled
   [`post-release`](https://github.com/TusanHomichi/PSIV/issues?q=is%3Aissue+is%3Aopen+label%3Apost-release).
 

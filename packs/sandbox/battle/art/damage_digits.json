@@ -1,0 +1,370 @@
+{
+  "format_version": 3,
+  "tile_count": 28,
+  "tiles": [
+    {
+      "rows": [
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee"
+      ],
+      "vram_tile": 1508
+    },
+    {
+      "rows": [
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee"
+      ],
+      "vram_tile": 1509
+    },
+    {
+      "rows": [
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee"
+      ],
+      "vram_tile": 1510
+    },
+    {
+      "rows": [
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee"
+      ],
+      "vram_tile": 1511
+    },
+    {
+      "rows": [
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee"
+      ],
+      "vram_tile": 1512
+    },
+    {
+      "rows": [
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee"
+      ],
+      "vram_tile": 1513
+    },
+    {
+      "rows": [
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee"
+      ],
+      "vram_tile": 1514
+    },
+    {
+      "rows": [
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee"
+      ],
+      "vram_tile": 1515
+    },
+    {
+      "rows": [
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee"
+      ],
+      "vram_tile": 1516
+    },
+    {
+      "rows": [
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee"
+      ],
+      "vram_tile": 1517
+    },
+    {
+      "rows": [
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee"
+      ],
+      "vram_tile": 1518
+    },
+    {
+      "rows": [
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee"
+      ],
+      "vram_tile": 1519
+    },
+    {
+      "rows": [
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee"
+      ],
+      "vram_tile": 1520
+    },
+    {
+      "rows": [
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee"
+      ],
+      "vram_tile": 1521
+    },
+    {
+      "rows": [
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee"
+      ],
+      "vram_tile": 1522
+    },
+    {
+      "rows": [
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee"
+      ],
+      "vram_tile": 1523
+    },
+    {
+      "rows": [
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee"
+      ],
+      "vram_tile": 1524
+    },
+    {
+      "rows": [
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee"
+      ],
+      "vram_tile": 1525
+    },
+    {
+      "rows": [
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee"
+      ],
+      "vram_tile": 1526
+    },
+    {
+      "rows": [
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee"
+      ],
+      "vram_tile": 1527
+    },
+    {
+      "rows": [
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee"
+      ],
+      "vram_tile": 1528
+    },
+    {
+      "rows": [
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee"
+      ],
+      "vram_tile": 1529
+    },
+    {
+      "rows": [
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee"
+      ],
+      "vram_tile": 1530
+    },
+    {
+      "rows": [
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee"
+      ],
+      "vram_tile": 1531
+    },
+    {
+      "rows": [
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee"
+      ],
+      "vram_tile": 1532
+    },
+    {
+      "rows": [
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee"
+      ],
+      "vram_tile": 1533
+    },
+    {
+      "rows": [
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee"
+      ],
+      "vram_tile": 1534
+    },
+    {
+      "rows": [
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee",
+        "eeeeeeee"
+      ],
+      "vram_tile": 1535
+    }
+  ]
+}

@@ -98,11 +98,13 @@ const NAME_WORDS: usize = 3;
 /// The synthetic pictures the tree may hold, by `tile_digest`: test maps of
 /// walls and floor drawn by hand, with no cartridge content. Add one only
 /// after reading it.
-pub const SYNTHETIC_TILES: [&str; 4] = [
+pub const SYNTHETIC_TILES: [&str; 6] = [
     "803c0b3ee2762eb85c668d8afcc88721340cb8b424bfa81f5854ca3ab47bedf0", // rust/psiv-core/tests/determinism.rs
     "8f1b5495421b4c544ca84a45b0a41cf17e44c1a5aa9241c784bfe8478dbe79b5", // rust/psiv-core/tests/party.rs
     "bd495137a8e5e6f5e6e59baa7f8f63c1e2dda165bd29ec4e6c3a197dbb1086f6", // rust/psiv-core/tests/party.rs
     "48b4104d901183f4a154e9ffcd97b9f569c648315ccc090f5687d0e5d4e20fb5", // rust/psiv-core/tests/wrapping.rs
+    "a71eb20503fa0e13a3e0d7d3e31a163c658e3cf2f811c6fdf065c7042f0f8c27", // packs/sandbox/battle/art/command_ui.json (all-0 synthetic blank)
+    "89119b217462a2ecd6e2d0a7118062968da6f7b3fffe212938dd6f600396cbc8", // packs/sandbox/battle/art/damage_digits.json (all-e synthetic blank)
 ];
 
 /// A tile's rows: string literals of exactly eight characters.

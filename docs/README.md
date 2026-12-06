@@ -9,8 +9,9 @@ issues, not documents.
 - [Project overview and quick start](../README.md): what PSIV is, how to
   download and play (or build from source), how far it plays, controls, and
   the known differences.
-- [Player's guide](PLAYING.md): the ROM, the downloads and their first run,
-  where the pack and saves live, and the controls.
+- [Player's guide](PLAYING.md): the ROM, **Play Sandbox (No ROM)**, the downloads
+  and their first run, where the pack, saves, and `settings.json` live, controls,
+  and the `F1` Options menu.
 - [Bug reporting guide](REPORTING.md): what logs, saves, and details to include
   when filing an issue (for players and AI assistants).
 - [Roadmap](ROADMAP.md): the 1.0 bar, the platforms, and what comes after.
@@ -18,8 +19,10 @@ issues, not documents.
 
 ## Mod and contribute
 
-- [Modding guide](MODDING.md): shareable mod folders, version compatibility
-  policy, published [JSON Schemas](schemas/), and worked edits.
+- [Modding guide](MODDING.md): shareable mod folders, `dependencies`,
+  total-conversion entry overrides, `.script` scenes, external `.ogg`/`.wav`
+  audio, `"$add"`/`"$delete"`, version compatibility policy, published
+  [JSON Schemas](schemas/), and worked edits.
 - [Contributing](../CONTRIBUTING.md): issues, labels, pull requests and
   where questions go.
 - [Build, run and verify](DEVELOPMENT.md): developer setup, the checks and
@@ -78,7 +81,7 @@ hardware's behavior through the oracle.
 - [Scene presentation](scenes/SCENE_PRESENTATION.md), [the field reload](scenes/FIELD_RELOAD.md),
   [live layout writes](scenes/LIVE_LAYOUT_WRITES.md), [revision-conditional ops](scenes/REVISION_AUDIT.md),
   [the title and boot](scenes/TITLE_BOOT.md),
-  [data-driven scenes spike](scenes/DATA_DRIVEN_SCENES_SPIKE.md).
+  [data-driven scenes design](scenes/DATA_DRIVEN_SCENES_SPIKE.md).
 
 **Sound**
 

@@ -797,3 +797,41 @@ fn version_compatibility_policy_handles_additive_and_breaking_bumps() {
         "{err}"
     );
 }
+
+#[test]
+fn settings_and_new_mod_manifest_and_delete_schemas_validate() {
+    let settings_schema = load_published_schema(crate::SETTINGS_SCHEMA_FILE);
+    let default_settings = serde_json::to_value(crate::PlayerSettings::default()).unwrap();
+    validate_against_schema(&settings_schema, &default_settings)
+        .expect("default PlayerSettings must match settings.schema.json");
+
+    let bad_field = json!({ "format_version": 1, "extra_field": true });
+    assert!(validate_against_schema(&settings_schema, &bad_field).is_err());
+
+    let bad_pct = json!({ "format_version": 1, "audio": { "master_pct": 101 } });
+    assert!(validate_against_schema(&settings_schema, &bad_pct).is_err());
+
+    let bad_action = json!({ "format_version": 1, "input": { "bindings": { "fly": {} } } });
+    assert!(validate_against_schema(&settings_schema, &bad_action).is_err());
+
+    let mod_schema = load_published_schema(MOD_SCHEMA_FILE);
+    let tc_mod = json!({
+        "format_version": 1,
+        "id": "tc-world",
+        "name": "Total Conversion",
+        "version": "1.0.0",
+        "dependencies": ["core-lib"],
+        "replaces_base": true,
+        "entry_map": 16,
+        "entry_spawn": 2
+    });
+    validate_against_schema(&mod_schema, &tc_mod)
+        .expect("ModManifest with dependencies/replaces_base/entry_* must validate");
+
+    let formations_schema = load_published_schema("patches/battle/formations.schema.json");
+    validate_against_schema(
+        &formations_schema,
+        &json!({ "formations": { "$delete": [1] } }),
+    )
+    .expect("formations patch with $delete must validate against schema");
+}

@@ -350,6 +350,12 @@ pub struct Session {
     /// builds a fresh runtime enables it on the new one, so a session never
     /// silently loses battles across a front-door choice.
     battle_files: Option<BattleFiles>,
+    /// Selectable battle PRNG strategy preserved across front-door rebuilds.
+    battle_rng_mode: psiv_core::BattleRngMode,
+    /// Mod-defined scene programs registered on every runtime built or loaded.
+    mod_scenes: std::collections::BTreeMap<u16, psiv_data::DataSceneProgram>,
+    /// Optional mod `(entry_map, entry_spawn)` override replacing retail START.
+    entry_override: Option<(u16, u16)>,
     /// Set while a dialogue is open and until the confirm press is released
     /// after it closes.
     ///
@@ -427,6 +433,9 @@ impl Session {
             runtime,
             save_store,
             battle_files: None,
+            battle_rng_mode: psiv_core::BattleRngMode::RetailFeel,
+            mod_scenes: std::collections::BTreeMap::new(),
+            entry_override: None,
             accept_blocked: false,
             prev_pad: Pad::NEUTRAL,
             game_cleared_written,
@@ -455,6 +464,20 @@ impl Session {
     /// testable without an input device (`PSIV_DEBUG_TITLE_AUTOSTART`).
     pub fn set_title_autostart(&mut self, on: bool) {
         self.title_autostart = on;
+    }
+
+    /// The active battle PRNG strategy (`RetailFeel`, `Fair`, or `Seeded(seed)`).
+    #[must_use]
+    pub fn battle_rng_mode(&self) -> psiv_core::BattleRngMode {
+        self.battle_rng_mode
+    }
+
+    /// Selects the battle RNG mode (`RetailFeel`, `Fair`, or `Seeded(seed)`),
+    /// applying it immediately and preserving it across front-door rebuilds.
+    /// Re-applying the already-active mode and seed preserves live RNG state.
+    pub fn set_battle_rng(&mut self, mode: psiv_core::BattleRngMode) {
+        self.battle_rng_mode = mode;
+        self.runtime.set_battle_rng(mode);
     }
 
     /// Advances one frame with this frame's joypad byte.

@@ -31,13 +31,14 @@ If a player asks you (an AI assistant or coding agent) to get PSIV set up for th
    matches [the hash below](#the-rom); if it differs (headered `.smd`, another
    region, or a ROM hack), explain why before launching.
 4. **Launch the game:** either open it normally so the player can pick or drop
-   their ROM on the setup screen, or pass their verified ROM path as the first
-   command-line argument (e.g. `./psiv.x86_64 "/path/to/rom.md"`) to build the
-   pack automatically into their user data folder and boot straight to the title
-   screen.
+   their ROM on the setup screen (or click **Play Sandbox (No ROM)** if they want
+   to explore PSIV's original MIT starter pack without a ROM), or pass their
+   verified ROM path as the first command-line argument (e.g.
+   `./psiv.x86_64 "/path/to/rom.md"`) to build the pack automatically into their
+   user data folder and boot straight to the title screen.
 5. **Hand back a short summary:** where you extracted PSIV, where their saves
-   live ([below](#where-your-pack-and-saves-live)), and the basic controls
-   ([below](#controls)).
+   and `settings.json` live ([below](#where-your-pack-and-saves-live)), the basic
+   controls ([below](#controls)), and that `F1` opens the [Options menu](#options-menu-f1).
 
 ## The ROM
 
@@ -85,6 +86,14 @@ PSIV checks the ROM hash, builds its pack in a few seconds, and starts the
 game. The setup screen returns only if the pack is missing or a newer version
 of PSIV requires a rebuilt pack.
 
+### Trying PSIV without a ROM
+
+The setup screen also offers **Play Sandbox (No ROM)** to build an original,
+MIT-licensed starter pack into your user data folder and launch immediately with
+zero ROM files. From the command line or a source checkout, you can generate the
+same pack with `psiv-pack sandbox <out-dir>` and launch with
+`PSIV_RUNTIME_PACK=<out-dir>`.
+
 **Linux.** Unpack with `tar xzf PSIV-<version>-linux-x86_64.tar.gz` and run
 `./psiv.x86_64` in the extracted folder. You can also launch it from another
 directory using its full path; the working directory does not affect where your
@@ -118,9 +127,10 @@ separate from the game folder, so upgrading to a new version keeps your saves:
 
 On Linux, setting `XDG_DATA_HOME` moves this folder to `$XDG_DATA_HOME/PSIV`.
 
-Inside that folder, `runtime-pack` holds the extracted game pack, `saves` holds
-your save slots, `mods` holds optional shareable mod folders, and `logs` holds
-the game's log. Save in-game from **Camp → STATE → SAVE**, and load from the
+Inside that folder, `runtime-pack` holds the built game pack, `saves` holds your
+save slots, `mods` holds optional shareable mod folders, `settings.json` stores
+your options and mod load order (override its path with `PSIV_SETTINGS`), and
+`logs` holds the game's log. Save in-game from **Camp → STATE → SAVE**, and load from the
 title screen's **CONTINUE**, just like on the cartridge. To update PSIV later,
 simply replace the game folder with the new release's folder.
 
@@ -133,10 +143,29 @@ simply replace the game folder with the new release's folder.
 | Cancel (Genesis B) | Escape or X | B (right face button) |
 | Camp menu (Genesis A) | C | X (left face button) |
 | Start | Tab | Start |
+| Options menu | F1 | Select / Back |
+| Turbo speed | `` ` `` or F2 | RB |
 
 In menus, the Camp button (`C` / controller `X`) also confirms selections, just
 like Genesis button A. On the Motavia and Dezolis overworlds, open **Camp →
 ITEM → MAP** to scroll the planet map.
+
+## Options menu (`F1`)
+
+Press **F1** (or controller Select/Back) at any point to open the four-tab
+**Options** menu, saved automatically to `settings.json`:
+
+- **Graphics:** Aspect (`4:3 CRT PAR`, `1:1 Square`, `16:9 Field`, `Stretch`),
+  scaling mode, post-process shader (`Crisp Raw`, `Sharp Bilinear`, `CRT Subtle`,
+  `CRT Classic`, `Composite`), window mode (`Windowed`, `Borderless Fullscreen`),
+  window scale (`1x–8x` when windowed), and frame pacing (`VSync`, `Uncapped`).
+- **Audio:** Master, FM, PSG, BGM, and SFX volume percentages (`0–100%`), mute,
+  mono fold-down, and audio source priority (`Mod Then Chip` or `Chip Only`).
+- **Gameplay:** Hold-to-Turbo or **Always Turbo** (`2x–4x` step rate) and
+  Battle RNG (`Retail Feel`, `Fair`, `Seeded`).
+- **Controls:** Interactive key and controller button/axis rebinding, analog
+  stick deadzone (`5–60%`), and controller glyph prompts (`Auto`, `Keyboard`,
+  `Xbox`, `PlayStation`, `Nintendo`).
 
 ## Mods
 

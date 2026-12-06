@@ -38,6 +38,12 @@ static void clock_once(PsivYm *ym) {
     OPN2_Clock(&ym->chip, ignored);
 }
 
+static void clock_n(PsivYm *ym, unsigned int count) {
+    for (unsigned int i = 0; i < count; ++i) {
+        clock_once(ym);
+    }
+}
+
 /* `OPN2_SetChipType` writes the core's process-wide chip-type global, so it
  * must not run while another chip is being built or clocked on another
  * thread. The Rust wrapper calls this once, behind a `std::sync::Once`,
@@ -80,6 +86,20 @@ void psiv_ym_write_register(PsivYm *ym, uint8_t port, uint8_t reg, uint8_t value
     clock_once(ym);
     OPN2_Write(&ym->chip, address_port + 1u, value);
     clock_once(ym);
+    /* Nuked OPN2 commits $21..$2C mode registers on write_d_en except $28
+     * (Key On/Off), which OPN2_KeyOn latches once per 24-cycle frame when
+     * cycles == mode_kon_channel. Slot ($30..$9F) and channel ($A0..$B6)
+     * registers latch in OPN2_DoRegWrite on the matching cycles % 12 or
+     * cycles % 6 slot, and the next address write clears write_fm_data.
+     * Clock enough sub-cycles so back-to-back writes (e.g. voice loads and
+     * StopAllSound) commit while keeping $2A DAC writes single-clock. */
+    if ((port & 1u) == 0u && reg == 0x28u) {
+        clock_n(ym, 24u);
+    } else if (reg >= 0xa0u) {
+        clock_n(ym, 6u);
+    } else if (reg >= 0x30u) {
+        clock_n(ym, 12u);
+    }
 }
 
 void psiv_ym_render_sample(PsivYm *ym, int16_t *out) {

@@ -30,12 +30,12 @@ in [DEVELOPMENT.md](DEVELOPMENT.md#run-checks), and oracle lanes are in
 
 | Change | Start with | Extend when needed |
 | --- | --- | --- |
-| ROM decoding / pack | Relevant `psiv-pack` Rust tests; Python tool tests | Full gate and Rust pack consumers if pack schema changes |
-| Battle / field rules | Relevant `psiv-core` tests | Runtime integration, original-game comparison, native input |
+| ROM decoding / pack | Relevant `psiv-pack` Rust tests (`--test sandbox` zero-ROM); Python tool tests | Full gate and Rust pack consumers if pack schema changes |
+| Battle / field rules | Relevant `psiv-core` tests | Runtime integration, `psiv-runtime --test sandbox_pack`, original-game comparison, native input |
 | Camp / persistence | Relevant `psiv-runtime/tests/` target | Ordinary input, SAVE, fresh process, CONTINUE |
-| Godot UI / scenes | Build extension, run affected interaction | Inspected original/native captures (name viewport and region) |
-| Sound | Relevant `psiv-sound` tests | Register/timing and playback checks |
-| Documentation | `cargo run --manifest-path rust/Cargo.toml -p psiv-check -- docs` and `git diff --check` | Code tests only if source also changes |
+| Godot UI / scenes | Build extension, shell unit modules (`settings_store::`, `viewport::`, `post_process::`, `audio_router::`, `input_remap::`, `options_model::`), run affected interaction | Inspected original/native captures (name viewport and region) |
+| Sound | Relevant `psiv-sound` tests (`AudioMix`), `psiv-godot --lib audio_router::` | Register/timing and playback checks |
+| Documentation | `cargo run --manifest-path rust/Cargo.toml -p psiv-check -- docs` and `git diff --check` | `tests.test_feature_map`, `psiv-pack mod schema docs/schemas --check`, and code tests if source also changes |
 
 ```bash
 PYTHONPATH=. python3 -m unittest discover -s tests -p 'test_psiv_tools.py'
@@ -51,7 +51,9 @@ checkout.
 
 - Copy the source save to a separate run directory and set `PSIV_SAVE_DIR` to
   it (the extension refuses `--script` runs without `PSIV_SAVE_DIR` so drivers
-  cannot touch `saves/`). Use a separate output directory under `build/`.
+  cannot touch `saves/`). Isolate user preferences with `PSIV_SETTINGS` (scripted
+  `--script` and capture runs stay automatically verification-neutral unless
+  `PSIV_SETTINGS` is explicitly set). Use a separate output directory under `build/`.
 - Inspect a driver's config and stop conditions before launch and note any
   fixture injection explicitly.
 - Rebuilding the GDExtension during a Godot run is safe via `cargo` (mold

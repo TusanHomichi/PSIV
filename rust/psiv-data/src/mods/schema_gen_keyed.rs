@@ -2,7 +2,7 @@
 //! complete-record creation) for [`super::schema_gen`].
 
 use super::dialogue_patch::is_tree_dialogue_entry;
-use super::keyed::ADD_RECORDS_KEY;
+use super::keyed::{ADD_RECORDS_KEY, DELETE_RECORDS_KEY};
 use super::schema_gen::{
     dialogue_lines_schema, is_null_schema, key_field_is_integer, register_named_def, resolve_ref,
     transform_complete, transform_sparse,
@@ -85,13 +85,28 @@ pub(super) fn build_keyed_array_schema(
                 "items": new_item_ref
             }),
         );
+        let delete_item_schema = if key_is_int {
+            json!({ "type": "integer", "minimum": 0 })
+        } else {
+            json!({ "type": "string", "minLength": 1 })
+        };
+        props.insert(
+            DELETE_RECORDS_KEY.to_owned(),
+            json!({
+                "type": "array",
+                "minItems": 1,
+                "description": format!("Explicit list of existing `{key_field}` keys to delete from this table."),
+                "items": delete_item_schema
+            }),
+        );
         json!({
             "type": "object",
-            "description": format!("Sparse ID-keyed patch map keyed by `{key_field}`, plus optional `{ADD_RECORDS_KEY}` list for adding new records."),
+            "description": format!("Sparse ID-keyed patch map keyed by `{key_field}`, plus optional `{ADD_RECORDS_KEY}` / `{DELETE_RECORDS_KEY}` lists."),
             "properties": props,
             "propertyNames": {
                 "anyOf": [
                     { "const": ADD_RECORDS_KEY },
+                    { "const": DELETE_RECORDS_KEY },
                     key_name_schema
                 ]
             },

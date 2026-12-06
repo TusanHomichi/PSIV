@@ -1,0 +1,56 @@
+{
+  "format_version": 3,
+  "kind": "game_start",
+  "new_game_init": {
+    "flags": {
+      "extended_event_flags": {
+        "set": []
+      },
+      "town_flags": {
+        "set": []
+      }
+    },
+    "money": 200,
+    "party_slots": [
+      {
+        "empty": false,
+        "id": 0
+      },
+      {
+        "empty": true,
+        "id": null
+      },
+      {
+        "empty": true,
+        "id": null
+      },
+      {
+        "empty": true,
+        "id": null
+      },
+      {
+        "empty": true,
+        "id": null
+      },
+      {
+        "empty": true,
+        "id": null
+      }
+    ],
+    "settings": {
+      "battle_speed": 2,
+      "message_speed": 2,
+      "world_index": 0
+    }
+  },
+  "title_handoff": {
+    "event_index": {
+      "value": 0
+    },
+    "scene_map": {
+      "id": 16,
+      "id_hex": "0x010",
+      "symbol": "SandboxTown"
+    }
+  }
+}

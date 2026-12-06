@@ -118,14 +118,29 @@ impl Session {
     /// its letterbox and its scene transition.
     pub(crate) fn start_new_game(&mut self) -> Result<bool, String> {
         let data = std::sync::Arc::clone(self.runtime.shared_data());
+        if let Some((map_id, spawn_idx)) = self.entry_override {
+            let runtime = Runtime::new_at_entry(data, map_id, spawn_idx, StepFrames::default())
+                .map_err(|error| error.to_string())?;
+            self.install_runtime(runtime)?;
+            return Ok(false);
+        }
         let mut runtime =
             Runtime::new_game(data, StepFrames::default()).map_err(|error| error.to_string())?;
+        for program in self.mod_scenes.values() {
+            runtime
+                .register_data_scene(program)
+                .map_err(|error| error.to_string())?;
+        }
         let event = runtime
             .data()
             .new_game()
             .expect("validated title initializer")
             .event_index;
-        let started = runtime.start_event(event);
+        let started = if event == 0 {
+            false
+        } else {
+            runtime.start_event(event)
+        };
         self.install_runtime(runtime)?;
         Ok(started)
     }
@@ -147,6 +162,12 @@ impl Session {
     /// released; a Speak first pressed on the field after a Camp or Start
     /// confirm was never held across the title, and reads at once.
     fn install_runtime(&mut self, mut runtime: Runtime) -> Result<(), String> {
+        runtime.set_battle_rng(self.battle_rng_mode);
+        for program in self.mod_scenes.values() {
+            runtime
+                .register_data_scene(program)
+                .map_err(|error| error.to_string())?;
+        }
         if let Some(files) = self.battle_files.as_ref() {
             runtime
                 .enable_battles(files)
