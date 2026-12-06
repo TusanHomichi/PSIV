@@ -91,6 +91,30 @@ pub(crate) fn stops_external_bgm(id: u8, kind: SoundKind) -> bool {
     kind == SoundKind::Bgm || matches!(id, 0xFB | psiv_sound::SOUND_STOP_ALL)
 }
 
+/// Whether a cue stops an active external SFX override (`active_sfx_id`).
+///
+/// Matches retail `PlaySoundID` (`ps4.sound_driver.asm:602-633`):
+/// - `PlayMusic` (`SoundKind::Bgm`), `FadeOut` (`0xFB`), and `StopAllSound` (`0xFE`) stop
+///   both regular (`0xB5..=0xF7`) and special (`0xF8..=0xFA`) SFX.
+/// - `StopSFX` (`0xFC`) stops regular SFX while leaving special SFX (`0xF8..=0xFA`) playing.
+/// - `StopSpcSFX` (`0xFD`) stops special SFX (`0xF8..=0xFA`) while leaving regular SFX playing.
+/// - `<= 0x80` (`DoSoundQueue` ignored) and `0xFF` leave active SFX playing.
+pub(crate) fn stops_external_sfx(id: u8, kind: SoundKind, active_sfx_id: Option<u8>) -> bool {
+    let Some(active_id) = active_sfx_id else {
+        return false;
+    };
+    let is_special = (0xF8..=0xFA).contains(&active_id);
+    if kind == SoundKind::Bgm || matches!(id, 0xFB | psiv_sound::SOUND_STOP_ALL) {
+        true
+    } else if id == 0xFC {
+        !is_special
+    } else if id == 0xFD {
+        is_special
+    } else {
+        false
+    }
+}
+
 /// Converts a `[0..=100]` volume percentage into Godot dB (`0%` -> `-80.0` dB).
 pub(crate) fn pct_to_db(pct: u8, muted: bool) -> f32 {
     if muted || pct == 0 {
@@ -182,5 +206,55 @@ mod tests {
         assert!(!stops_external_bgm(0xFC, SoundKind::Control));
         assert!(!stops_external_bgm(0xFD, SoundKind::Control));
         assert!(!stops_external_bgm(0xFF, SoundKind::Control));
+    }
+
+    #[test]
+    fn stops_external_sfx_matches_retail_stop_commands() {
+        for (id, kind) in [
+            (0xFC, SoundKind::Control),
+            (0xFD, SoundKind::Control),
+            (psiv_sound::SOUND_STOP_ALL, SoundKind::Control),
+            (0x81, SoundKind::Bgm),
+        ] {
+            assert!(!stops_external_sfx(id, kind, None));
+        }
+
+        // Regular SFX (0xB5..=0xF7)
+        for (id, kind) in [
+            (0x81, SoundKind::Bgm),
+            (0xFB, SoundKind::Control),
+            (0xFC, SoundKind::Control),
+            (psiv_sound::SOUND_STOP_ALL, SoundKind::Control),
+        ] {
+            assert!(stops_external_sfx(id, kind, Some(0xC0)));
+        }
+        for (id, kind) in [
+            (0xFD, SoundKind::Control),
+            (0x00, SoundKind::Control),
+            (0x80, SoundKind::Control),
+            (0xB5, SoundKind::Sfx),
+            (0xFF, SoundKind::Control),
+        ] {
+            assert!(!stops_external_sfx(id, kind, Some(0xC0)));
+        }
+
+        // Special SFX (0xF8..=0xFA)
+        for (id, kind) in [
+            (0x81, SoundKind::Bgm),
+            (0xFB, SoundKind::Control),
+            (0xFD, SoundKind::Control),
+            (psiv_sound::SOUND_STOP_ALL, SoundKind::Control),
+        ] {
+            assert!(stops_external_sfx(id, kind, Some(0xF8)));
+        }
+        for (id, kind) in [
+            (0xFC, SoundKind::Control),
+            (0x00, SoundKind::Control),
+            (0x80, SoundKind::Control),
+            (0xB5, SoundKind::Sfx),
+            (0xFF, SoundKind::Control),
+        ] {
+            assert!(!stops_external_sfx(id, kind, Some(0xF8)));
+        }
     }
 }

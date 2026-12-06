@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use crate::audio_router::{
     AudioPlaybackPlan, SoundKind, classify_sound, pct_to_db, plan_sound_playback,
-    stops_external_bgm,
+    stops_external_bgm, stops_external_sfx,
 };
 use crate::audio_shutdown::{DriverRead, RETIREMENT_WAIT_US, RetirementWait, SERVER_STEP_FRAMES};
 use crate::debug_config::{self, DebugVar};
@@ -27,6 +27,7 @@ pub(crate) struct AudioOutput {
     external_bgm: Option<Gd<AudioStreamPlayer>>,
     external_sfx: Option<Gd<AudioStreamPlayer>>,
     external_bgm_playing: bool,
+    external_sfx_id: Option<u8>,
     machine: SoundMachine,
     assets: PackAssets,
     settings: AudioSettings,
@@ -70,6 +71,7 @@ impl AudioOutput {
             external_bgm: Some(external_bgm),
             external_sfx: Some(external_sfx),
             external_bgm_playing: false,
+            external_sfx_id: None,
             machine,
             assets,
             settings: AudioSettings::default(),
@@ -144,17 +146,20 @@ impl AudioOutput {
         match plan_sound_playback(&self.settings, self.assets.overlay(), id, kind, symbol) {
             AudioPlaybackPlan::ExternalFile(path) => match kind {
                 SoundKind::Bgm => {
-                    if let Some(stream) = load_external_stream(&path, true)
-                        && let Some(bgm) = self.external_bgm.as_mut()
+                    if self.external_bgm.is_some()
+                        && let Some(stream) = load_external_stream(&path, true)
                     {
                         self.machine.stop_all();
+                        self.stop_external_sfx();
                         let vol = ((u16::from(self.settings.master_pct)
                             * u16::from(self.settings.bgm_pct))
                             / 100) as u8;
-                        bgm.set_stream(&stream);
-                        bgm.set_volume_db(pct_to_db(vol, self.settings.muted));
-                        bgm.play();
-                        self.external_bgm_playing = true;
+                        if let Some(bgm) = self.external_bgm.as_mut() {
+                            bgm.set_stream(&stream);
+                            bgm.set_volume_db(pct_to_db(vol, self.settings.muted));
+                            bgm.play();
+                            self.external_bgm_playing = true;
+                        }
                         return;
                     }
                 }
@@ -168,6 +173,7 @@ impl AudioOutput {
                         sfx.set_stream(&stream);
                         sfx.set_volume_db(pct_to_db(vol, self.settings.muted));
                         sfx.play();
+                        self.external_sfx_id = Some(id);
                         return;
                     }
                 }
@@ -177,6 +183,9 @@ impl AudioOutput {
         }
         if stops_external_bgm(id, kind) {
             self.stop_external_bgm();
+        }
+        if stops_external_sfx(id, kind, self.external_sfx_id) {
+            self.stop_external_sfx();
         }
         self.machine.play(id);
         if let Some(player) = self.player.as_mut() {
@@ -191,6 +200,15 @@ impl AudioOutput {
             bgm.stop();
         }
         self.external_bgm_playing = false;
+    }
+
+    fn stop_external_sfx(&mut self) {
+        if self.external_sfx_id.is_some()
+            && let Some(sfx) = self.external_sfx.as_mut()
+        {
+            sfx.stop();
+        }
+        self.external_sfx_id = None;
     }
 
     pub(crate) fn pause_music(&mut self) {

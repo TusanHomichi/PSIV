@@ -140,15 +140,16 @@ fn scene_dialogue_autoclose() -> bool {
 /// (`Session::start(...).continue_slot`): a scripted run without
 /// `PSIV_SAVE_DIR` is refused before any filesystem access, and the caller
 /// starts a new game instead of reading a directory the run did not name.
-fn load_requested_slot(data: &GameData, slot: usize, store: Option<SaveStore>) -> Option<Session> {
-    let Some(store) = store else {
+fn load_requested_slot(
+    data: &GameData,
+    slot: usize,
+    config: &boot::BootSessionConfig<'_>,
+) -> Option<Session> {
+    if config.store.is_none() {
         godot_error!("save boot for slot {} refused: no save directory", slot + 1);
         return None;
-    };
-    match Session::start(data.clone())
-        .with_saves(store)
-        .continue_slot(slot)
-    {
+    }
+    match boot::continue_requested_slot(data, slot, config) {
         Ok(session) => {
             godot_print!("save boot: loaded slot {}", slot + 1);
             Some(session)
@@ -487,6 +488,14 @@ impl INode2D for Field {
         ));
         let battle_rng = self.core_battle_rng();
         let starts_at_title = !title_bypassed();
+        let boot_config = boot::BootSessionConfig {
+            store: store.as_ref(),
+            mod_scenes: mod_boot.overlay.mod_scenes(),
+            entry_override: mod_boot.overlay.entry_override(),
+            battle_rng,
+            title_autostart: title_autostart(),
+            scene_dialogue_autoclose: scene_dialogue_autoclose(),
+        };
         let mut session = if debug_camp {
             let fixture = if crate::boot::debug_camp_telepipe() {
                 psiv_runtime::camp_travel_fixture
@@ -523,10 +532,8 @@ impl INode2D for Field {
             session.set_battle_rng(battle_rng);
             session
         } else if let Some(session) =
-            requested_slot.and_then(|slot| load_requested_slot(&data, slot, store.clone()))
+            requested_slot.and_then(|slot| load_requested_slot(&data, slot, &boot_config))
         {
-            let mut session = configure_session(session, store.clone());
-            session.set_battle_rng(battle_rng);
             session
         } else {
             // The shell's own boot, through the runtime's constructors: retail
@@ -536,15 +543,7 @@ impl INode2D for Field {
             // with no front door. The run's configuration rides on the
             // constructor, because the title reads its slot rows and its
             // autostart switch as it installs.
-            let mut start = Session::start(data)
-                .with_title_autostart(title_autostart())
-                .with_scene_dialogue_autoclose(scene_dialogue_autoclose())
-                .with_battle_rng(battle_rng)
-                .with_mod_scenes(mod_boot.overlay.mod_scenes().clone());
-            start = start.with_entry_override(mod_boot.overlay.entry_override());
-            if let Some(store) = store.clone() {
-                start = start.with_saves(store);
-            }
+            let start = boot::configured_start(data, &boot_config);
             let built = if starts_at_title {
                 start.power_on()
             } else {
