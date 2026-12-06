@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use crate::audio_router::{
     AudioPlaybackPlan, SoundKind, classify_sound, pct_to_db, plan_sound_playback,
+    stops_external_bgm,
 };
 use crate::audio_shutdown::{DriverRead, RETIREMENT_WAIT_US, RetirementWait, SERVER_STEP_FRAMES};
 use crate::debug_config::{self, DebugVar};
@@ -143,17 +144,17 @@ impl AudioOutput {
         match plan_sound_playback(&self.settings, self.assets.overlay(), id, kind, symbol) {
             AudioPlaybackPlan::ExternalFile(path) => match kind {
                 SoundKind::Bgm => {
-                    if let Some(stream) = load_external_stream(&path, true) {
-                        self.machine.play(0xFF);
+                    if let Some(stream) = load_external_stream(&path, true)
+                        && let Some(bgm) = self.external_bgm.as_mut()
+                    {
+                        self.machine.stop_all();
                         let vol = ((u16::from(self.settings.master_pct)
                             * u16::from(self.settings.bgm_pct))
                             / 100) as u8;
-                        if let Some(bgm) = self.external_bgm.as_mut() {
-                            bgm.set_stream(&stream);
-                            bgm.set_volume_db(pct_to_db(vol, self.settings.muted));
-                            bgm.play();
-                            self.external_bgm_playing = true;
-                        }
+                        bgm.set_stream(&stream);
+                        bgm.set_volume_db(pct_to_db(vol, self.settings.muted));
+                        bgm.play();
+                        self.external_bgm_playing = true;
                         return;
                     }
                 }
@@ -174,7 +175,7 @@ impl AudioOutput {
             },
             AudioPlaybackPlan::Chip => {}
         }
-        if kind == SoundKind::Bgm || id >= 0xF8 {
+        if stops_external_bgm(id, kind) {
             self.stop_external_bgm();
         }
         self.machine.play(id);

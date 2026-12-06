@@ -35,6 +35,8 @@ pub const YM_CLOCK_HZ: u32 = 7_670_454;
 /// a guessed wall-clock duration. A song's tempo byte slows its tracks on
 /// that cadence (`DoTempo`; see [`SoundSequence::tempo`]).
 pub const DRIVER_TICK_HZ: u32 = 60;
+/// `StopAllSound` control byte (`ps4.sound_driver.asm:602-633`).
+pub const SOUND_STOP_ALL: u8 = 0xFE;
 
 /// One interleaved stereo frame in the native mixer format.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -182,6 +184,13 @@ impl SoundMachine {
         self.queue_sound(id);
     }
 
+    /// Executes retail `StopAllSound` ([`SOUND_STOP_ALL`]) immediately,
+    /// silencing active chip music/SFX channels and clearing queued requests.
+    pub fn stop_all(&mut self) {
+        self.driver
+            .stop_all(&mut self.ym, &mut self.psg, &mut self.log);
+    }
+
     /// Runs one 60 Hz driver update and returns the first mixed sample from
     /// that update.  The audio bridge normally uses [`Self::render_frames`].
     pub fn tick(&mut self) -> StereoFrame {
@@ -276,7 +285,7 @@ impl Default for SoundMachine {
 
 #[cfg(test)]
 mod tests {
-    use super::{AudioMix, SoundMachine, SoundSequence, StereoFrame};
+    use super::{AudioMix, Chip, FmVoice, SoundMachine, SoundSequence, SoundTrack, StereoFrame};
 
     #[test]
     fn fixture_renders_non_silent_frames() {
@@ -338,5 +347,124 @@ mod tests {
         fm_zero.start();
         let fm_zero_frames = fm_zero.render_frames(1_500);
         assert!(fm_zero_frames.iter().all(|f| *f == StereoFrame::default()));
+    }
+
+    fn peak_to_peak(frames: &[StereoFrame]) -> f32 {
+        let Some((first, rest)) = frames.split_first() else {
+            return 0.0;
+        };
+        let (mut min_l, mut max_l) = (first.left, first.left);
+        let (mut min_r, mut max_r) = (first.right, first.right);
+        for frame in rest {
+            min_l = min_l.min(frame.left);
+            max_l = max_l.max(frame.left);
+            min_r = min_r.min(frame.right);
+            max_r = max_r.max(frame.right);
+        }
+        (max_l - min_l).max(max_r - min_r)
+    }
+
+    #[test]
+    fn stop_all_silences_active_chip_playback_immediately() {
+        let sequence = SoundSequence::new(
+            0x84,
+            0,
+            vec![FmVoice::fixture()],
+            Vec::new(),
+            vec![
+                SoundTrack::fm(
+                    0,
+                    vec![
+                        0xef, 0x00, 0x8c, 0x02, 0x8e, 0x02, 0x90, 0x02, 0x92, 0x02, 0x94, 0x02,
+                        0x96, 0x02, 0xf2,
+                    ],
+                ),
+                SoundTrack::psg(
+                    0,
+                    vec![
+                        0x8d, 0x02, 0x8f, 0x02, 0x91, 0x02, 0x93, 0x02, 0x95, 0x02, 0x97, 0x02,
+                        0xf2,
+                    ],
+                ),
+            ],
+        );
+        let mut machine = SoundMachine::with_register_trace();
+        machine.load(sequence);
+        machine.start();
+        let active = machine.render_frames(1_500);
+        assert!(
+            peak_to_peak(&active) > 0.1,
+            "fixture must produce audible signal before stop, got {}",
+            peak_to_peak(&active)
+        );
+
+        // Negative control: 0xFF is outside the driver's dispatch table and leaves audio playing.
+        let _ = machine.take_register_log();
+        machine.play(0xFF);
+        let ignored = machine.render_frames(1_500);
+        assert!(
+            peak_to_peak(&ignored) > 0.1,
+            "0xFF does not stop active playback, got {}",
+            peak_to_peak(&ignored)
+        );
+        assert!(
+            !machine.take_register_log().is_empty(),
+            "0xFF must keep the sequencer emitting chip writes"
+        );
+
+        // Immediate stop_all emits chip key-off / silence writes right away.
+        machine.stop_all();
+        let stop_writes = machine.take_register_log();
+        assert!(
+            stop_writes
+                .iter()
+                .any(|w| w.chip == Chip::Ym2612 && w.register == 0x28),
+            "expected YM2612 key-off writes on stop_all"
+        );
+        assert!(
+            stop_writes.iter().any(|w| {
+                w.chip == Chip::Ym2612 && (0x40..=0x4e).contains(&w.register) && w.value == 0x7f
+            }),
+            "expected YM2612 total-level attenuation writes on stop_all"
+        );
+        for psg_silence in [0x9f_u8, 0xbf, 0xdf, 0xff] {
+            assert!(
+                stop_writes
+                    .iter()
+                    .any(|w| w.chip == Chip::Sn76489 && w.value == psg_silence),
+                "expected SN76489 silence write {psg_silence:#04x} on stop_all"
+            );
+        }
+
+        let stopped = machine.render_frames(2_205);
+        assert!(
+            machine.take_register_log().is_empty(),
+            "expected no further chip register writes while stopped"
+        );
+        // YM2612's discrete DAC ladder carries a steady non-zero DC bias even when muted,
+        // so chip silence is measured as AC peak-to-peak collapse once envelopes settle.
+        assert!(
+            peak_to_peak(&stopped[1_000..]) < 1e-4,
+            "expected silent AC tail after stop_all, got {}",
+            peak_to_peak(&stopped[1_000..])
+        );
+
+        // Pure FM playback also produces real AC signal and silences on stop_all.
+        let mut fm_only = SoundMachine::new();
+        fm_only.load(SoundSequence::fixture_tone());
+        fm_only.start();
+        let fm_active = fm_only.render_frames(2_205);
+        assert!(
+            peak_to_peak(&fm_active) > 0.01,
+            "FM fixture must produce audible AC signal before stop, got {}",
+            peak_to_peak(&fm_active)
+        );
+        fm_only.stop_all();
+        let fm_stopped = fm_only.render_frames(2_205);
+        assert!(
+            peak_to_peak(&fm_stopped[1_000..]) < 1e-4,
+            "expected silent FM AC tail after stop_all, got {}",
+            peak_to_peak(&fm_stopped[1_000..])
+        );
     }
 }

@@ -82,6 +82,15 @@ pub(crate) fn plan_sound_playback(
     }
 }
 
+/// Whether a cue routed to the chip path stops or replaces an active external BGM override.
+///
+/// Matches retail `DoSoundQueue` (`id <= 0x80` ignored; `ps4.sound_driver.asm:577-599`) and
+/// `PlaySoundID` (`0xFB` fade out and `0xFE` stop-all stop music; SFX, special SFX
+/// `0xF8..=0xFA`, `0xFC` stop SFX, `0xFD` stop special SFX, and `0xFF` leave music playing).
+pub(crate) fn stops_external_bgm(id: u8, kind: SoundKind) -> bool {
+    kind == SoundKind::Bgm || matches!(id, 0xFB | psiv_sound::SOUND_STOP_ALL)
+}
+
 /// Converts a `[0..=100]` volume percentage into Godot dB (`0%` -> `-80.0` dB).
 pub(crate) fn pct_to_db(pct: u8, muted: bool) -> f32 {
     if muted || pct == 0 {
@@ -155,5 +164,23 @@ mod tests {
         assert_eq!(pct_to_db(100, true), -80.0);
         assert!((pct_to_db(100, false) - 0.0).abs() < 1e-5);
         assert!((pct_to_db(50, false) - -6.0206).abs() < 0.01);
+    }
+
+    #[test]
+    fn stops_external_bgm_matches_retail_music_control_ids() {
+        assert!(stops_external_bgm(0x81, SoundKind::Bgm));
+        assert!(stops_external_bgm(0xFB, SoundKind::Control));
+        assert!(stops_external_bgm(
+            psiv_sound::SOUND_STOP_ALL,
+            SoundKind::Control
+        ));
+
+        assert!(!stops_external_bgm(0x00, SoundKind::Control));
+        assert!(!stops_external_bgm(0x80, SoundKind::Control));
+        assert!(!stops_external_bgm(0xB5, SoundKind::Sfx));
+        assert!(!stops_external_bgm(0xF8, SoundKind::Control));
+        assert!(!stops_external_bgm(0xFC, SoundKind::Control));
+        assert!(!stops_external_bgm(0xFD, SoundKind::Control));
+        assert!(!stops_external_bgm(0xFF, SoundKind::Control));
     }
 }
