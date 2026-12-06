@@ -19,6 +19,7 @@ pub(crate) const BASE_HEIGHT: f32 = 224.0;
 pub(crate) const RETAIL_4X3_ZOOM_X_RATIO: f32 = 14.0 / 15.0;
 pub(crate) const WIDESCREEN_MAX_WORLD_W: f32 = BASE_HEIGHT * (16.0 / 9.0);
 const MASK_Z_INDEX: i32 = 499;
+const MIN_ZOOM: f32 = 0.01;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ViewportInput {
@@ -43,9 +44,9 @@ pub(crate) struct ViewportPlan {
 fn fit_scale(window_w: f32, window_h: f32, ref_w: f32, ref_h: f32, scaling: ScalingMode) -> f32 {
     let sx = window_w / ref_w.max(1.0);
     let sy = window_h / ref_h.max(1.0);
-    let raw = sx.min(sy).max(1.0);
+    let raw = sx.min(sy);
     match scaling {
-        ScalingMode::Fit => raw,
+        ScalingMode::Fit => raw.max(MIN_ZOOM),
         ScalingMode::Integer => raw.floor().max(1.0),
     }
 }
@@ -79,8 +80,8 @@ pub(crate) fn compute_viewport(input: ViewportInput) -> ViewportPlan {
             }
         }
         AspectMode::Stretch => ViewportPlan {
-            zoom_x: (w / BASE_WIDTH).max(0.5),
-            zoom_y: (h / BASE_HEIGHT).max(0.5),
+            zoom_x: (w / BASE_WIDTH).max(MIN_ZOOM),
+            zoom_y: (h / BASE_HEIGHT).max(MIN_ZOOM),
             mask_world_w: BASE_WIDTH,
             mask_world_h: BASE_HEIGHT,
             mask_enabled: false,
@@ -225,8 +226,8 @@ impl Field {
             .as_ref()
             .map_or(Vector2::ZERO, |cam| cam.get_position());
         let view = Vector2::new(
-            viewport_size.x / plan.zoom_x.max(0.01),
-            viewport_size.y / plan.zoom_y.max(0.01),
+            viewport_size.x / plan.zoom_x.max(MIN_ZOOM),
+            viewport_size.y / plan.zoom_y.max(MIN_ZOOM),
         );
         let top_left = center - view / 2.0;
         let frame_half = Vector2::new(plan.mask_world_w / 2.0, plan.mask_world_h / 2.0);
@@ -355,5 +356,48 @@ mod tests {
         assert_eq!(compute_window_size(3, Some((1920, 1080))), (960, 672));
         assert_eq!(compute_window_size(0, None), (320, 224));
         assert_eq!(compute_window_size(99, None), (2560, 1792));
+    }
+
+    #[test]
+    fn fit_scales_below_one_for_small_viewports_while_integer_stays_at_least_one() {
+        let mut sq_fit = input(AspectMode::SquarePixels, ScalingMode::Fit);
+        sq_fit.window_w = 160.0;
+        sq_fit.window_h = 112.0;
+        let sq_plan = compute_viewport(sq_fit);
+        assert_eq!(sq_plan.zoom_x, 0.5);
+        assert_eq!(sq_plan.zoom_y, 0.5);
+
+        let mut retail_fit = input(AspectMode::Retail4x3, ScalingMode::Fit);
+        retail_fit.window_w = 160.0;
+        retail_fit.window_h = 120.0;
+        let retail_plan = compute_viewport(retail_fit);
+        let rendered_w = BASE_WIDTH * retail_plan.zoom_x;
+        let rendered_h = BASE_HEIGHT * retail_plan.zoom_y;
+        assert!(rendered_w <= 160.0 + 1e-4);
+        assert!(rendered_h <= 120.0 + 1e-4);
+        assert!(((rendered_w / rendered_h) - (4.0 / 3.0)).abs() < 1e-4);
+
+        let mut wide_fit = input(AspectMode::WidescreenField, ScalingMode::Fit);
+        wide_fit.window_w = 240.0;
+        wide_fit.window_h = 112.0;
+        let wide_plan = compute_viewport(wide_fit);
+        assert_eq!(wide_plan.zoom_x, 0.5);
+        assert_eq!(wide_plan.zoom_y, 0.5);
+        assert!(wide_plan.mask_world_w * wide_plan.zoom_x <= 240.0 + 1e-4);
+        assert!(wide_plan.mask_world_h * wide_plan.zoom_y <= 112.0 + 1e-4);
+
+        let mut sq_int = input(AspectMode::SquarePixels, ScalingMode::Integer);
+        sq_int.window_w = 160.0;
+        sq_int.window_h = 112.0;
+        let int_plan = compute_viewport(sq_int);
+        assert_eq!(int_plan.zoom_x, 1.0);
+        assert_eq!(int_plan.zoom_y, 1.0);
+
+        let mut tiny_fit = input(AspectMode::SquarePixels, ScalingMode::Fit);
+        tiny_fit.window_w = 1.0;
+        tiny_fit.window_h = 1.0;
+        let tiny_plan = compute_viewport(tiny_fit);
+        assert!(tiny_plan.zoom_x >= MIN_ZOOM);
+        assert!(tiny_plan.zoom_y >= MIN_ZOOM);
     }
 }
