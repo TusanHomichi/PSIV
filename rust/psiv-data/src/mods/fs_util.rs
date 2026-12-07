@@ -40,3 +40,66 @@ pub(super) fn atomic_write_json<T: Serialize + ?Sized>(
     }
     Ok(())
 }
+
+pub(super) fn read_dir_entries(
+    dir: &Path,
+    owner: &str,
+    file: &str,
+    context: &str,
+) -> Result<Vec<fs::DirEntry>, ModError> {
+    let entries = fs::read_dir(dir).map_err(|error| {
+        ModError::new(owner, file, format!("could not read {context}: {error}"))
+    })?;
+    entries
+        .map(|entry| {
+            entry.map_err(|error| {
+                ModError::new(
+                    owner,
+                    file,
+                    format!("could not read directory entry: {error}"),
+                )
+            })
+        })
+        .collect()
+}
+
+pub(super) fn walk_files_rel(
+    root: &Path,
+    owner: &str,
+    context: &str,
+    predicate: impl Fn(&str) -> bool,
+) -> Result<Vec<String>, ModError> {
+    fn visit(
+        root: &Path,
+        current: &Path,
+        owner: &str,
+        context: &str,
+        predicate: &dyn Fn(&str) -> bool,
+        out: &mut Vec<String>,
+    ) -> Result<(), ModError> {
+        for entry in read_dir_entries(current, owner, &current.display().to_string(), context)? {
+            let path = entry.path();
+            if path.is_dir() {
+                visit(root, &path, owner, context, predicate, out)?;
+            } else if path.is_file() {
+                let rel = path
+                    .strip_prefix(root)
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                if predicate(&rel) {
+                    out.push(rel);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    let mut out = Vec::new();
+    if !root.is_dir() {
+        return Ok(out);
+    }
+    visit(root, root, owner, context, &predicate, &mut out)?;
+    out.sort();
+    Ok(out)
+}

@@ -217,6 +217,14 @@ pub struct EnemyAnimation {
     pub sprite_sheet_proven: bool,
 }
 
+impl EnemyAnimation {
+    /// Cartridge display name when decoded, falling back to the disassembly symbol.
+    #[must_use]
+    pub fn label(&self) -> &str {
+        self.display_name.as_deref().unwrap_or(&self.symbol)
+    }
+}
+
 /// The selected retail write for an enemy attack.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct EnemyAnimationDispatch {

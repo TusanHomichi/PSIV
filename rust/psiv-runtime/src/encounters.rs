@@ -81,10 +81,7 @@ pub fn battle_data(files: &BattleFiles) -> Result<BattleData, BridgeError> {
             let kind = ItemKind::from_byte(item.kind.id)?;
             Some(ItemRecord {
                 id: item.id,
-                name: item
-                    .display_name
-                    .clone()
-                    .unwrap_or_else(|| item.symbol.clone()),
+                name: item.label().to_owned(),
                 kind,
                 bonuses: Bonuses {
                     strength: item.bonuses.strength,
@@ -298,10 +295,7 @@ fn enemy_record(enemy: &psiv_data::Enemy) -> Result<EnemyRecord, BridgeError> {
 
     Ok(EnemyRecord {
         id: enemy.id,
-        name: enemy
-            .display_name
-            .clone()
-            .unwrap_or_else(|| enemy.symbol.clone()),
+        name: enemy.label().to_owned(),
         hp: enemy.hp,
         strength: enemy.stats.strength,
         mental: enemy.stats.mental,
@@ -700,10 +694,7 @@ pub fn character_record(
         copy_initial_slots(&character.skills.uses, character.character_id, "skill uses")?;
     Ok(CharacterRecord {
         id: character.character_id,
-        name: character
-            .display_name
-            .clone()
-            .unwrap_or_else(|| character.symbol.clone()),
+        name: character.label().to_owned(),
         profession: character.profession.id,
         level: character.level,
         experience: character.experience,

@@ -13,25 +13,14 @@ use psiv_testkit::scratch_dir;
 use std::collections::BTreeMap;
 
 fn snapshot_tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
-    let mut map = BTreeMap::new();
-    fn walk(root: &Path, current: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
-        for entry in fs::read_dir(current).unwrap() {
-            let entry = entry.unwrap();
-            let path = entry.path();
-            let rel = path
-                .strip_prefix(root)
-                .unwrap()
-                .to_string_lossy()
-                .replace('\\', "/");
-            if path.is_dir() {
-                walk(root, &path, out);
-            } else {
-                out.insert(rel, fs::read(&path).unwrap());
-            }
-        }
-    }
-    walk(root, root, &mut map);
-    map
+    super::fs_util::walk_files_rel(root, "test", "tree", |_| true)
+        .unwrap()
+        .into_iter()
+        .map(|rel| {
+            let bytes = fs::read(root.join(&rel)).unwrap();
+            (rel, bytes)
+        })
+        .collect()
 }
 
 #[test]

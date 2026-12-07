@@ -538,12 +538,7 @@ fn build_setup_for_formation(
                 .enemies
                 .iter()
                 .find(|record| record.id == enemy.enemy_id)
-                .map(|record| {
-                    record
-                        .display_name
-                        .clone()
-                        .unwrap_or_else(|| record.symbol.clone())
-                })
+                .map(|record| record.label().to_owned())
                 .unwrap_or_else(|| format!("Enemy {}", enemy.enemy_id));
             EnemyPlacement {
                 fighter_id: 5 + enemy.slot,

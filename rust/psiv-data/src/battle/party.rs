@@ -70,6 +70,14 @@ pub struct Character {
     pub initialized: Initialized,
 }
 
+impl Character {
+    /// Cartridge display name when decoded, falling back to the disassembly symbol.
+    #[must_use]
+    pub fn label(&self) -> &str {
+        self.display_name.as_deref().unwrap_or(&self.symbol)
+    }
+}
+
 /// Pack path for the composed 80x80 STATUS plane map, including its border.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct StatusPortrait {
@@ -338,5 +346,11 @@ impl Equipment {
     #[must_use]
     pub fn usable_by_mask(&self) -> Option<u16> {
         crate::hex::parse_prefixed_u16(&self.equippable_by_mask)
+    }
+
+    /// Cartridge display name when decoded, falling back to the disassembly symbol.
+    #[must_use]
+    pub fn label(&self) -> &str {
+        self.display_name.as_deref().unwrap_or(&self.symbol)
     }
 }

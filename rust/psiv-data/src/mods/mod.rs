@@ -507,12 +507,7 @@ fn collect_recursive(
     visited_dirs: &mut std::collections::BTreeSet<PathBuf>,
     out: &mut Vec<PathBuf>,
 ) -> Result<(), ModError> {
-    let entries = fs::read_dir(current)
-        .map_err(|error| ModError::new(mod_id, label, format!("could not read dir: {error}")))?;
-    for entry in entries {
-        let entry = entry.map_err(|error| {
-            ModError::new(mod_id, label, format!("could not read dir entry: {error}"))
-        })?;
+    for entry in fs_util::read_dir_entries(current, mod_id, label, "dir")? {
         let name = entry.file_name();
         let name_lossy = name.to_string_lossy();
         if name_lossy.starts_with('.') || name_lossy.starts_with('_') {

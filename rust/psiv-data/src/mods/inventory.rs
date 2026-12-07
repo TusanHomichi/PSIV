@@ -3,7 +3,7 @@
 //! Shares candidate directory scanning and manifest reading with [`super::discover_mods`]
 //! so runtime discovery and in-game UI always agree on which folders exist under `mods/`.
 
-use crate::mods::fs_util::atomic_write_json;
+use crate::mods::fs_util::{atomic_write_json, read_dir_entries};
 use crate::mods::{
     DiscoveredMod, MOD_MANIFEST_FILE, ModError, ModManifest, reject_duplicate_mod_ids,
 };
@@ -30,22 +30,9 @@ pub(crate) fn candidate_mod_dirs(mods_dir: &Path) -> Result<Vec<PathBuf>, ModErr
     if !mods_dir.exists() {
         return Ok(Vec::new());
     }
-    let entries = fs::read_dir(mods_dir).map_err(|error| {
-        ModError::new(
-            mods_dir.display().to_string(),
-            ".",
-            format!("could not read mods directory: {error}"),
-        )
-    })?;
+    let owner = mods_dir.display().to_string();
     let mut dirs = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|error| {
-            ModError::new(
-                mods_dir.display().to_string(),
-                ".",
-                format!("could not read directory entry: {error}"),
-            )
-        })?;
+    for entry in read_dir_entries(mods_dir, &owner, ".", "mods directory")? {
         let name = entry.file_name();
         let name_lossy = name.to_string_lossy();
         if name_lossy.starts_with('.') || name_lossy.starts_with('_') {

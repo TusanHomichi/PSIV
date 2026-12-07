@@ -46,15 +46,7 @@ pub(super) fn catalog(files: &BattleFiles) -> CampCatalog {
             .characters
             .characters
             .iter()
-            .map(|character| {
-                (
-                    character.character_id,
-                    character
-                        .display_name
-                        .clone()
-                        .unwrap_or_else(|| character.symbol.clone()),
-                )
-            })
+            .map(|character| (character.character_id, character.label().to_owned()))
             .collect(),
         professions: files
             .characters
@@ -82,14 +74,7 @@ pub(super) fn catalog(files: &BattleFiles) -> CampCatalog {
             .equipment
             .items
             .iter()
-            .map(|item| {
-                (
-                    item.id,
-                    item.display_name
-                        .clone()
-                        .unwrap_or_else(|| item.symbol.clone()),
-                )
-            })
+            .map(|item| (item.id, item.label().to_owned()))
             .collect(),
         item_kinds: files
             .equipment

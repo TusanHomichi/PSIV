@@ -131,10 +131,11 @@ pub use presentation::{PRESENTATION_FILE, PanelPalette, ScenePalettes};
 pub use scene_script::{SceneScriptError, parse_scene_script};
 pub use settings::{
     ActionBinding, AspectMode, AudioSettings, AudioSourceMode, BattleRngMode, ControllerGlyphs,
-    DEFAULT_BATTLE_RNG_SEED, FramePacing, GameplaySettings, GraphicsSettings, InputSettings,
-    JoyAxisBinding, KNOWN_INPUT_ACTIONS, ModUserSettings, PlayerSettings, SETTINGS_FILE,
-    SETTINGS_FORMAT_VERSION, SETTINGS_SCHEMA_FILE, ScalingMode, SettingsError, ShaderPreset,
-    WindowMode, default_action_bindings,
+    DEADZONE_PCT_RANGE, DEFAULT_BATTLE_RNG_SEED, FramePacing, GameplaySettings, GraphicsSettings,
+    InputSettings, JoyAxisBinding, KNOWN_INPUT_ACTIONS, ModUserSettings, PERCENT_RANGE,
+    PlayerSettings, SETTINGS_FILE, SETTINGS_FORMAT_VERSION, SETTINGS_SCHEMA_FILE, ScalingMode,
+    SettingsError, ShaderPreset, TURBO_MULTIPLIER_RANGE, WINDOW_SCALE_RANGE, WindowMode,
+    default_action_bindings,
 };
 pub use ship_menu::{
     BackgroundRecord, COVER_AIR_CASTLE, COVER_KURAN, COVER_RYKROS, Colors, FlightCaption,
