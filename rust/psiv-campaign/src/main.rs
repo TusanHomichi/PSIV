@@ -53,23 +53,42 @@ psiv-campaign verify-continue --source FILE --source-sha256 HEX --resaved FILE -
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        Some("run") => return run_cmd::cmd_run(&args[1..]),
-        Some("replay") => return run_cmd::cmd_replay(&args[1..]),
-        Some("inspect") => return run_cmd::cmd_inspect(&args[1..]),
-        Some("save-probe-tape") => return cmd_save_probe_tape(&args[1..]),
-        Some("split-tape") => return run_cmd::cmd_split_tape(&args[1..]),
-        Some("prefix-check") => return run_cmd::cmd_prefix_check(&args[1..]),
-        Some("probe") => return run_cmd::cmd_probe(&args[1..]),
-        Some("verify-continue") => return cmd_verify_continue(&args[1..]),
-        _ => {}
+        Some("run") => run_cmd::cmd_run(&args[1..]),
+        Some("replay") => run_cmd::cmd_replay(&args[1..]),
+        Some("inspect") => run_cmd::cmd_inspect(&args[1..]),
+        Some("save-probe-tape") => cmd_save_probe_tape(&args[1..]),
+        Some("split-tape") => run_cmd::cmd_split_tape(&args[1..]),
+        Some("prefix-check") => run_cmd::cmd_prefix_check(&args[1..]),
+        Some("probe") => run_cmd::cmd_probe(&args[1..]),
+        Some("verify-continue") => cmd_verify_continue(&args[1..]),
+        _ => run_cli(2, || run(&args)),
     }
-    match run(&args) {
+}
+
+fn run_cli(error_code: u8, f: impl FnOnce() -> Result<ExitCode, String>) -> ExitCode {
+    match f() {
         Ok(code) => code,
         Err(message) => {
             eprintln!("{message}");
-            ExitCode::from(2)
+            ExitCode::from(error_code)
         }
     }
+}
+
+fn read_text(path: &str) -> Result<String, String> {
+    std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))
+}
+
+fn read_route(path: &str) -> Result<Route, String> {
+    Route::parse(&read_text(path)?).map_err(|e| format!("{path}: {e}"))
+}
+
+fn read_tape(path: &str) -> Result<Tape, String> {
+    Tape::parse(&read_text(path)?).map_err(|e| format!("{path}: {e}"))
+}
+
+fn read_json(path: &str) -> Result<serde_json::Value, String> {
+    serde_json::from_str(&read_text(path)?).map_err(|e| format!("{path}: {e}"))
 }
 
 const MAX_SAVE_PROBE_FRAMES: usize = 600;
@@ -88,15 +107,12 @@ fn probe_frame_count(value: Option<&String>) -> Result<usize, String> {
 /// Make an ordinary CONTINUE probe through the shared tape codec. Zero pads
 /// check loading only; neutral pads allow the normal title fade to render.
 fn cmd_save_probe_tape(args: &[String]) -> ExitCode {
-    let (source, output, count) = match args {
-        [source, output] => (source, output, None),
-        [source, output, count] => (source, output, Some(count)),
-        _ => {
-            eprintln!("{USAGE}");
-            return ExitCode::from(1);
-        }
-    };
-    let result = (|| -> Result<(), String> {
+    run_cli(1, || {
+        let (source, output, count) = match args {
+            [source, output] => (source, output, None),
+            [source, output, count] => (source, output, Some(count)),
+            _ => return Err(USAGE.to_owned()),
+        };
         let frames = probe_frame_count(count)?;
         let bytes = std::fs::read(source).map_err(|e| format!("cannot read {source}: {e}"))?;
         let mut tape = Tape::new(TapeStart::Save {
@@ -105,21 +121,14 @@ fn cmd_save_probe_tape(args: &[String]) -> ExitCode {
         tape.pads.resize(frames, 0);
         create_new_file(Path::new(output), &tape.render())?;
         println!("CONTINUE probe {output}: {frames} neutral pads from {source}");
-        Ok(())
-    })();
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("{error}");
-            ExitCode::from(1)
-        }
-    }
+        Ok(ExitCode::SUCCESS)
+    })
 }
 
 /// Check a native CONTINUE's resave against its source and the driver's
 /// receipt (`psiv_campaign::verify_continue`).
 fn cmd_verify_continue(args: &[String]) -> ExitCode {
-    let inputs = (|| -> Result<_, String> {
+    run_cli(2, || {
         let args = Args::parse(
             args,
             &["source", "source-sha256", "resaved", "receipt", "out"],
@@ -136,36 +145,20 @@ fn cmd_verify_continue(args: &[String]) -> ExitCode {
             .map_err(|e| format!("cannot parse {receipt_path}: {e}"))?;
         let source_path = std::fs::canonicalize(&source_path)
             .map_err(|e| format!("cannot resolve {source_path}: {e}"))?;
-        Ok((
-            source_path.display().to_string(),
-            source,
-            args.require("source-sha256")?.to_owned(),
-            resaved,
-            receipt,
-            PathBuf::from(args.require("out")?),
-        ))
-    })();
-    let (source_path, source, sha256, resaved, receipt, out) = match inputs {
-        Ok(inputs) => inputs,
-        Err(error) => {
-            eprintln!("{error}");
-            return ExitCode::from(2);
-        }
-    };
-    let report = match psiv_campaign::verify_continue::verify(&source, &sha256, &resaved, &receipt)
-    {
-        Ok(report) => report.to_json(&source_path),
-        Err(error) => {
-            eprintln!("verify-continue: {error}");
-            return ExitCode::from(1);
-        }
-    };
-    if let Err(error) = write_file(&out, &format!("{report:#}\n")) {
-        eprintln!("{error}");
-        return ExitCode::from(2);
-    }
-    println!("{report}");
-    ExitCode::SUCCESS
+        let sha256 = args.require("source-sha256")?;
+        let out = PathBuf::from(args.require("out")?);
+        let report =
+            match psiv_campaign::verify_continue::verify(&source, sha256, &resaved, &receipt) {
+                Ok(report) => report.to_json(&source_path.display().to_string()),
+                Err(error) => {
+                    eprintln!("verify-continue: {error}");
+                    return Ok(ExitCode::from(1));
+                }
+            };
+        write_file(&out, &format!("{report:#}\n"))?;
+        println!("{report}");
+        Ok(ExitCode::SUCCESS)
+    })
 }
 
 fn run(args: &[String]) -> Result<ExitCode, String> {
@@ -241,6 +234,13 @@ impl Args {
         self.one(name)
             .ok_or_else(|| format!("missing --{name}\n{USAGE}"))
     }
+
+    fn single_positional(&self) -> Result<&str, String> {
+        let [path] = self.positional.as_slice() else {
+            return Err(USAGE.to_owned());
+        };
+        Ok(path)
+    }
 }
 
 fn pack_dir(args: &Args) -> PathBuf {
@@ -308,11 +308,8 @@ fn parse_cell(text: &str) -> Result<Cell, String> {
 
 fn cmd_validate(args: &[String]) -> Result<ExitCode, String> {
     let args = Args::parse(args, &["pack"])?;
-    let [path] = args.positional.as_slice() else {
-        return Err(USAGE.to_owned());
-    };
-    let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
-    let route = Route::parse(&text).map_err(|e| format!("{path}: {e}"))?;
+    let path = args.single_positional()?;
+    let route = read_route(path)?;
     let dir = pack_dir(&args);
     let data = load_pack(&dir)?;
     let battle = BattleFiles::load(&dir).map_err(|e| format!("cannot load battle files: {e}"))?;

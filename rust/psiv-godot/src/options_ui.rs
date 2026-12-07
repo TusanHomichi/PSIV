@@ -18,7 +18,7 @@ use crate::input_remap::{
     assign_primary_joy_axis, assign_primary_joy_button, assign_primary_key, key_to_name,
     sync_input_map,
 };
-use crate::options_model::{OptionsTab, RowEffect, activate_row, rows_for_tab};
+use crate::options_model::{OptionsTab, RowControl, RowEffect, activate_row, rows_for_tab};
 use crate::pack_setup_style::{
     BORDER_STEEL, TEXT_CYAN, TEXT_GOLD, TEXT_MUTED, TEXT_WHITE, divider, psiv_compact_panel,
     psiv_window, style_button, style_compact_button, styled_label, styled_label_aligned,
@@ -203,40 +203,43 @@ impl OptionsOverlay {
                 );
                 hbox.add_child(&value_label);
 
-                if row.can_step {
-                    let mut minus = Button::new_alloc();
-                    minus.set_text("<");
-                    style_compact_button(&mut minus);
-                    let mut owner_m = owner.clone();
-                    minus.signals().pressed().connect(move || {
-                        owner_m.bind_mut().queue_action(UiAction::StepRow {
-                            row: idx,
-                            delta: -1,
+                match row.control {
+                    RowControl::Step => {
+                        let mut minus = Button::new_alloc();
+                        minus.set_text("<");
+                        style_compact_button(&mut minus);
+                        let mut owner_m = owner.clone();
+                        minus.signals().pressed().connect(move || {
+                            owner_m.bind_mut().queue_action(UiAction::StepRow {
+                                row: idx,
+                                delta: -1,
+                            });
                         });
-                    });
-                    hbox.add_child(&minus);
+                        hbox.add_child(&minus);
 
-                    let mut plus = Button::new_alloc();
-                    plus.set_text(">");
-                    style_compact_button(&mut plus);
-                    let mut owner_p = owner.clone();
-                    plus.signals().pressed().connect(move || {
-                        owner_p
-                            .bind_mut()
-                            .queue_action(UiAction::StepRow { row: idx, delta: 1 });
-                    });
-                    hbox.add_child(&plus);
-                } else if row.is_action_trigger {
-                    let mut pick = Button::new_alloc();
-                    pick.set_text("Select");
-                    style_compact_button(&mut pick);
-                    let mut owner_p = owner.clone();
-                    pick.signals().pressed().connect(move || {
-                        owner_p
-                            .bind_mut()
-                            .queue_action(UiAction::StepRow { row: idx, delta: 0 });
-                    });
-                    hbox.add_child(&pick);
+                        let mut plus = Button::new_alloc();
+                        plus.set_text(">");
+                        style_compact_button(&mut plus);
+                        let mut owner_p = owner.clone();
+                        plus.signals().pressed().connect(move || {
+                            owner_p
+                                .bind_mut()
+                                .queue_action(UiAction::StepRow { row: idx, delta: 1 });
+                        });
+                        hbox.add_child(&plus);
+                    }
+                    RowControl::ActionTrigger => {
+                        let mut pick = Button::new_alloc();
+                        pick.set_text("Select");
+                        style_compact_button(&mut pick);
+                        let mut owner_p = owner.clone();
+                        pick.signals().pressed().connect(move || {
+                            owner_p
+                                .bind_mut()
+                                .queue_action(UiAction::StepRow { row: idx, delta: 0 });
+                        });
+                        hbox.add_child(&pick);
+                    }
                 }
 
                 let panel = psiv_compact_panel(&hbox, 12.0, 6.0, BORDER_STEEL);

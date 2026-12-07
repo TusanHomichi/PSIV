@@ -115,6 +115,76 @@ pub(crate) fn configure_session(mut session: Session, store: Option<SaveStore>) 
     session
 }
 
+fn configure_fixture(session: Session, config: &boot::BootSessionConfig<'_>) -> Session {
+    let mut session = configure_session(session, config.store.cloned());
+    session.set_battle_rng(config.battle_rng);
+    session
+}
+
+/// The fixtures are the runtime's (`psiv_runtime::camp_fixture`,
+/// `scene_fixture`): they build their own session from the retail initializer,
+/// so no shell ever needs a mutable runtime for one. The slot load stays the
+/// fallback behind them, and it stays lazy: a debug run must not touch a save
+/// directory it never asked for.
+fn boot_session(
+    data: GameData,
+    boot_config: &boot::BootSessionConfig<'_>,
+    starts_at_title: bool,
+) -> Option<Session> {
+    if crate::boot::debug_camp_fixture() {
+        let fixture = if crate::boot::debug_camp_telepipe() {
+            psiv_runtime::camp_travel_fixture
+        } else {
+            psiv_runtime::camp_fixture
+        };
+        return match fixture(data, StepFrames::default()) {
+            Ok(session) => Some(configure_fixture(session, boot_config)),
+            Err(error) => {
+                godot_error!("debug scene runtime failed: {error}");
+                None
+            }
+        };
+    }
+    if debug_config::present(DebugVar::EncounterEntry) {
+        return match psiv_runtime::encounter_entry_fixture(data, StepFrames::default()) {
+            Ok(session) => Some(configure_fixture(session, boot_config)),
+            Err(error) => {
+                godot_error!("debug encounter fixture failed: {error}");
+                None
+            }
+        };
+    }
+    if let Some(Ok(session)) = debug_config::hex_u16(DebugVar::Event)
+        .and_then(|event| psiv_runtime::scene_fixture(data.clone(), event, StepFrames::default()))
+    {
+        return Some(configure_fixture(session, boot_config));
+    }
+    if let Some(session) =
+        requested_save_slot().and_then(|slot| load_requested_slot(&data, slot, boot_config))
+    {
+        return Some(session);
+    }
+    // The shell's own boot, through the runtime's constructors: retail powers
+    // on into the title (`MainGameProgram`, ps4.asm:349; `GameMode_Title`,
+    // ps4.asm:86206), and a selector that must reach its surface now takes the
+    // same boot with no front door. The run's configuration rides on the
+    // constructor, because the title reads its slot rows and its autostart
+    // switch as it installs.
+    let start = boot::configured_start(data, boot_config);
+    let built = if starts_at_title {
+        start.power_on()
+    } else {
+        start.field()
+    };
+    match built {
+        Ok(session) => Some(session),
+        Err(error) => {
+            godot_error!("runtime failed to start: {error}");
+            None
+        }
+    }
+}
+
 /// `PSIV_DEBUG_TITLE_AUTOSTART=1`: the title walks its own phases to START, so
 /// the new-game handoff is testable without an input device.
 fn title_autostart() -> bool {
@@ -471,15 +541,6 @@ impl INode2D for Field {
         // cartridge hands over on — is the runtime's own business now:
         // `Session::start(...).power_on()`/`field()` derive it, with the
         // runtime's fallback for a pack that predates game-start extraction.
-        let requested_slot = requested_save_slot();
-        let debug_event = debug_config::value(DebugVar::Event)
-            .and_then(|value| u16::from_str_radix(value.trim().trim_start_matches("0x"), 16).ok());
-        let debug_camp = crate::boot::debug_camp_fixture();
-        // The fixtures are the runtime's (`psiv_runtime::camp_fixture`,
-        // `scene_fixture`): they build their own session from the retail
-        // initializer, so no shell ever needs a mutable runtime for one. The
-        // slot load stays the fallback behind them, and it stays lazy: a debug
-        // run must not touch a save directory it never asked for.
         // The run's directory policy, resolved once: every session below gets
         // the store the policy answered with.
         let resolved_save = session_store(&active_mods);
@@ -500,66 +561,8 @@ impl INode2D for Field {
             title_autostart: title_autostart(),
             scene_dialogue_autoclose: scene_dialogue_autoclose(),
         };
-        let mut session = if debug_camp {
-            let fixture = if crate::boot::debug_camp_telepipe() {
-                psiv_runtime::camp_travel_fixture
-            } else {
-                psiv_runtime::camp_fixture
-            };
-            match fixture(data.clone(), StepFrames::default()) {
-                Ok(session) => {
-                    let mut session = configure_session(session, store.clone());
-                    session.set_battle_rng(battle_rng);
-                    session
-                }
-                Err(error) => {
-                    godot_error!("debug scene runtime failed: {error}");
-                    return;
-                }
-            }
-        } else if debug_config::present(DebugVar::EncounterEntry) {
-            match psiv_runtime::encounter_entry_fixture(data.clone(), StepFrames::default()) {
-                Ok(session) => {
-                    let mut session = configure_session(session, store.clone());
-                    session.set_battle_rng(battle_rng);
-                    session
-                }
-                Err(error) => {
-                    godot_error!("debug encounter fixture failed: {error}");
-                    return;
-                }
-            }
-        } else if let Some(Ok(session)) = debug_event.and_then(|event| {
-            psiv_runtime::scene_fixture(data.clone(), event, StepFrames::default())
-        }) {
-            let mut session = configure_session(session, store.clone());
-            session.set_battle_rng(battle_rng);
-            session
-        } else if let Some(session) =
-            requested_slot.and_then(|slot| load_requested_slot(&data, slot, &boot_config))
-        {
-            session
-        } else {
-            // The shell's own boot, through the runtime's constructors: retail
-            // powers on into the title (`MainGameProgram`, ps4.asm:349;
-            // `GameMode_Title`, ps4.asm:86206), and
-            // a selector that must reach its surface now takes the same boot
-            // with no front door. The run's configuration rides on the
-            // constructor, because the title reads its slot rows and its
-            // autostart switch as it installs.
-            let start = boot::configured_start(data, &boot_config);
-            let built = if starts_at_title {
-                start.power_on()
-            } else {
-                start.field()
-            };
-            match built {
-                Ok(session) => session,
-                Err(error) => {
-                    godot_error!("runtime failed to start: {error}");
-                    return;
-                }
-            }
+        let Some(mut session) = boot_session(data, &boot_config, starts_at_title) else {
+            return;
         };
         let debug_vehicle = debug_config::value(DebugVar::VehicleIndex)
             .or_else(|| debug_config::value(DebugVar::Vehicle))
