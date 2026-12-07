@@ -82,7 +82,9 @@ fn write_checked<T: serde::de::DeserializeOwned>(
     value: &Json,
 ) -> Result<String, PackError> {
     let mut checked = value.clone();
-    checked.insert("format_version", crate::PACK_FORMAT_VERSION);
+    if checked.get("format_version").is_none() {
+        checked.insert("format_version", crate::PACK_FORMAT_VERSION);
+    }
     checked
         .deserialize::<T>()
         .map_err(|error| PackError(format!("{relative} does not read back: {error}")))?;
@@ -130,25 +132,42 @@ pub fn build(
     root: &Path,
     enemy_animations: &Json,
 ) -> Result<Json, PackError> {
-    let command_ui = tiles::command_ui(rom)?;
+    let command_ui = tiles::command_ui(rom, decodes)?;
     let command_ui_sha =
         write_checked::<psiv_data::CommandUiArt>(root, "battle/art/command_ui.json", &command_ui)?;
-    let digits = tiles::damage_digits(rom)?;
+    let digits = tiles::damage_digits(decodes)?;
     let digits_sha =
         write_checked::<psiv_data::DamageDigitArt>(root, "battle/art/damage_digits.json", &digits)?;
-    let fusion = fusion::write(rom, root)?;
+    let fusion = fusion::write(rom, decodes, root)?;
     let fusion_sha =
         write_checked::<psiv_data::FusionArt>(root, "battle/art/fusion.json", &fusion)?;
-    let enemies = enemies::write(rom, root)?;
-    let enemies_sha = crate::write_json(root, "battle/art/enemies.json", &enemies)?;
+    let enemies = enemies::write(rom, decodes, root)?;
+    let enemies_sha =
+        write_checked::<psiv_data::EnemyArtFile>(root, "battle/art/enemies.json", &enemies)?;
     let characters = characters::write(rom, root)?;
-    let characters_sha = crate::write_json(root, "battle/art/characters.json", &characters)?;
+    let characters_sha = write_checked::<psiv_data::CharacterArtFile>(
+        root,
+        "battle/art/characters.json",
+        &characters,
+    )?;
     let backgrounds = backgrounds::write(rom, decodes, root)?;
-    let backgrounds_sha = crate::write_json(root, "battle/art/backgrounds.json", &backgrounds)?;
-    let overlays = overlays::write(rom, rom_sha256, root)?;
-    let overlays_sha = crate::write_json(root, "battle/art/enemy_overlays.json", &overlays)?;
-    let attacks = attacks::write(rom, root, enemy_animations)?;
-    let attacks_sha = crate::write_json(root, "battle/art/enemy_attacks.json", &attacks)?;
+    let backgrounds_sha = write_checked::<psiv_data::BackgroundArtFile>(
+        root,
+        "battle/art/backgrounds.json",
+        &backgrounds,
+    )?;
+    let overlays = overlays::write(rom, decodes, rom_sha256, root)?;
+    let overlays_sha = write_checked::<psiv_data::EnemyOverlayFile>(
+        root,
+        "battle/art/enemy_overlays.json",
+        &overlays,
+    )?;
+    let attacks = attacks::write(rom, decodes, root, enemy_animations)?;
+    let attacks_sha = write_checked::<psiv_data::EnemyAttackArtFile>(
+        root,
+        "battle/art/enemy_attacks.json",
+        &attacks,
+    )?;
 
     let files = Json::object()
         .with(

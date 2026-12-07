@@ -3,7 +3,7 @@
 //! rows for the renderer to colour. That module cites the loaders.
 
 use crate::PackError;
-use crate::decode::nemesis;
+use crate::decode::Decodes;
 use crate::json::Json;
 
 /// `COMMAND_UI_STREAMS`: name, ROM offset, tile count, first VRAM tile.
@@ -42,10 +42,10 @@ pub(super) fn rows(tile: &[u8]) -> Vec<String> {
 
 /// `_stream_tiles`: a stream's description and its tiles.
 fn stream_tiles(
-    rom: &[u8],
+    decodes: &Decodes,
     (name, offset, count, first): (&str, usize, usize, usize),
 ) -> Result<(Json, Vec<Json>), PackError> {
-    let (data, consumed) = nemesis::decompress(rom, offset)?;
+    let (data, consumed) = decodes.nemesis(offset)?;
     if data.len() != count * 32 {
         return Err(PackError(format!(
             "battle art stream {name} at ${offset:X} holds {} tiles, expected {count}",
@@ -71,11 +71,11 @@ fn stream_tiles(
 }
 
 /// `build_command_ui`.
-pub fn command_ui(rom: &[u8]) -> Result<Json, PackError> {
+pub fn command_ui(rom: &[u8], decodes: &Decodes) -> Result<Json, PackError> {
     let mut streams = Vec::new();
     let mut tiles = Vec::new();
     for spec in COMMAND_UI_STREAMS {
-        let (stream, more) = stream_tiles(rom, spec)?;
+        let (stream, more) = stream_tiles(decodes, spec)?;
         streams.push(stream);
         tiles.extend(more);
     }
@@ -97,16 +97,16 @@ pub fn command_ui(rom: &[u8]) -> Result<Json, PackError> {
         .with("streams", streams)
         .with("tile_count", tiles.len())
         .with("tiles", tiles)
-        .with("mounted_window", mounted_window(rom)?)
+        .with("mounted_window", mounted_window(rom, decodes)?)
         .with(
             "vehicle_panels",
-            super::vehicle_panels::vehicle_panels(rom)?,
+            super::vehicle_panels::vehicle_panels(rom, decodes)?,
         ))
 }
 
 /// The mounted window tiles and `loc_7634`'s mounted line-2 fill and ink.
-fn mounted_window(rom: &[u8]) -> Result<Json, PackError> {
-    let (stream, tiles) = stream_tiles(rom, MOUNTED_WINDOW_STREAM)?;
+fn mounted_window(rom: &[u8], decodes: &Decodes) -> Result<Json, PackError> {
+    let (stream, tiles) = stream_tiles(decodes, MOUNTED_WINDOW_STREAM)?;
     let (fill, ink) = mounted_line_2(rom)?;
     Ok(Json::object()
         .with(
@@ -137,8 +137,8 @@ fn mounted_line_2(rom: &[u8]) -> Result<(u16, u16), PackError> {
 }
 
 /// `build_damage_digits`.
-pub fn damage_digits(rom: &[u8]) -> Result<Json, PackError> {
-    let (stream, tiles) = stream_tiles(rom, DAMAGE_DIGIT_STREAM)?;
+pub fn damage_digits(decodes: &Decodes) -> Result<Json, PackError> {
+    let (stream, tiles) = stream_tiles(decodes, DAMAGE_DIGIT_STREAM)?;
     Ok(Json::object()
         .with("kind", "battle_damage_digit_art")
         .with("source", "ps4.asm:10007-10009: NemDecomp to VRAM $BC80")

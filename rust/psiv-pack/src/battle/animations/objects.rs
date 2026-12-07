@@ -446,12 +446,7 @@ impl PlcArt {
         let mut patterns = std::collections::BTreeMap::new();
         for (first, data) in &self.streams {
             for (pattern, chunk) in (*first..).zip(data.chunks(TILE_SIZE)) {
-                let mut tile = [0u8; 64];
-                for (i, byte) in chunk.iter().enumerate() {
-                    tile[i * 2] = byte >> 4;
-                    tile[i * 2 + 1] = byte & 0x0F;
-                }
-                patterns.insert(pattern, tile);
+                patterns.insert(pattern, crate::gfx::decode_tile_bytes(chunk));
             }
         }
         let Some((&last, _)) = patterns.last_key_value() else {

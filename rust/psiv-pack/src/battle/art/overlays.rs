@@ -376,13 +376,17 @@ fn art2_json(source: &Source) -> Json {
 }
 
 /// `decode_enemy_overlay_records`: every enemy, plus the decoded end.
-fn decode(rom: &[u8], records: &[Record]) -> Result<(Vec<Enemy>, usize), PackError> {
+fn decode(
+    rom: &[u8],
+    decodes: &crate::decode::Decodes,
+    records: &[Record],
+) -> Result<(Vec<Enemy>, usize), PackError> {
     let bounds = bounds(records, rom.len());
     let mut max_end = DATA_START;
     let mut out = Vec::new();
     for record in records {
         let id = record.id;
-        let (tiles, sources) = bank(rom, record, &bounds)?;
+        let (tiles, sources) = bank(rom, decodes, record, &bounds)?;
         let (words, _, columns) = mapping(rom, record)?;
         let source = &sources[1];
         let art2 = (source.first_pattern, usize::from(source.tile_count));
@@ -559,10 +563,15 @@ fn frame(
 
 /// `emit_enemy_overlays`: write every enabled piece's frames and return the
 /// index.
-pub fn write(rom: &[u8], rom_sha256: &str, root: &Path) -> Result<Json, PackError> {
+pub fn write(
+    rom: &[u8],
+    decodes: &crate::decode::Decodes,
+    rom_sha256: &str,
+    root: &Path,
+) -> Result<Json, PackError> {
     let mut provenance = provenance(rom, rom_sha256)?;
     let records = records(rom)?;
-    let (enemies, max_end) = decode(rom, &records)?;
+    let (enemies, max_end) = decode(rom, decodes, &records)?;
     provenance.insert(
         "table",
         Json::object()

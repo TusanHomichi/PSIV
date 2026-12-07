@@ -6,7 +6,8 @@ use std::path::Path;
 
 use super::enemy_palette;
 use crate::battle::animations::mapping::{decode_record, entries_of};
-use crate::decode::nemesis;
+use crate::decode::Decodes;
+use crate::gfx::{self, BlendMode, SpriteBlit};
 use crate::json::Json;
 use crate::m68k;
 use crate::rom::hex6;
@@ -73,33 +74,12 @@ fn art_offset(rom: &[u8]) -> Result<usize, PackError> {
     Ok(crate::m68k::l(rom, ART_LEA + 2)? as usize)
 }
 
-/// `_tile_pixels`: whole tiles only, two pixels per byte.
-fn tile_pixels(data: &[u8]) -> Vec<[u8; 64]> {
-    data.as_chunks::<32>()
-        .0
-        .iter()
-        .map(|tile| {
-            let mut out = [0u8; 64];
-            for (i, byte) in tile.iter().enumerate() {
-                out[i * 2] = byte >> 4;
-                out[i * 2 + 1] = byte & 0x0F;
-            }
-            out
-        })
-        .collect()
-}
-
-/// `vdp_size`: (columns, rows), horizontal count in bits 3-2.
-fn vdp_size(size: i128) -> (i128, i128) {
-    (((size >> 2) & 3) + 1, (size & 3) + 1)
-}
-
 /// One sprite of a record, as `render_record` reads it.
 struct Sprite {
     x: i128,
     y: i128,
-    columns: i128,
-    rows: i128,
+    columns: usize,
+    rows: usize,
     tile: i128,
     h_flip: bool,
     v_flip: bool,
@@ -113,7 +93,7 @@ fn sprite(entry: &Json) -> Sprite {
         _ => 0,
     };
     let flag = |key: &str| matches!(entry.get(key), Some(Json::Bool(true)));
-    let (columns, rows) = vdp_size(int("size"));
+    let (columns, rows) = gfx::vdp_sprite_size(int("size") as u8);
     Sprite {
         x: int("x"),
         y: int("y"),
@@ -140,36 +120,47 @@ fn render(tiles: &[[u8; 64]], sprites: &[Sprite]) -> Result<Rendered, PackError>
     let top = sprites.iter().map(|s| s.y).min().unwrap_or(0);
     let right = sprites
         .iter()
-        .map(|s| s.x + s.columns * 8)
+        .map(|s| s.x + s.columns as i128 * 8)
         .max()
         .unwrap_or(0);
-    let bottom = sprites.iter().map(|s| s.y + s.rows * 8).max().unwrap_or(0);
-    let (width, height) = (right - left, bottom - top);
-    let mut pixels = vec![0u8; (width * height) as usize];
+    let bottom = sprites
+        .iter()
+        .map(|s| s.y + s.rows as i128 * 8)
+        .max()
+        .unwrap_or(0);
+    let (width, height) = ((right - left) as usize, (bottom - top) as usize);
+    let mut pixels = vec![0u8; width * height];
     for s in sprites {
-        if !s.valid || s.tile + s.columns * s.rows > tiles.len() as i128 {
+        let count = (s.columns * s.rows) as i128;
+        if !s.valid || s.tile < 0 || s.tile + count > tiles.len() as i128 {
             return refuse(format!("mapping entry {} is outside the art", s.rom_offset));
         }
-        for y in 0..s.rows * 8 {
-            let sy = if s.v_flip { s.rows * 8 - 1 - y } else { y };
-            for x in 0..s.columns * 8 {
-                let sx = if s.h_flip { s.columns * 8 - 1 - x } else { x };
-                let tile = &tiles[(s.tile + (sx / 8) * s.rows + sy / 8) as usize];
-                let pixel = tile[((sy % 8) * 8 + sx % 8) as usize];
-                if pixel != 0 {
-                    pixels[((s.y - top + y) * width + s.x - left + x) as usize] = pixel;
-                }
-            }
-        }
+        gfx::blit_sprite(
+            (width, height),
+            SpriteBlit {
+                x: (s.x - left) as i32,
+                y: (s.y - top) as i32,
+                width_tiles: s.columns,
+                height_tiles: s.rows,
+                first_tile: s.tile as usize,
+                h_flip: s.h_flip,
+                v_flip: s.v_flip,
+            },
+            tiles,
+            BlendMode::OverwriteOpaque,
+            &mut pixels,
+            None,
+            |_, _| {},
+        )?;
     }
-    Ok(([left, top], [width, height], pixels))
+    Ok(([left, top], [width as i128, height as i128], pixels))
 }
 
 /// `emit_fusion_art`: write the frames and return the file.
-pub fn write(rom: &[u8], root: &Path) -> Result<Json, PackError> {
+pub fn write(rom: &[u8], decodes: &Decodes, root: &Path) -> Result<Json, PackError> {
     let art = art_offset(rom)?;
-    let (data, _) = nemesis::decompress(rom, art)?;
-    let tiles = tile_pixels(&data);
+    let (data, _) = decodes.nemesis(art)?;
+    let tiles = gfx::decode_whole_tiles(&data);
     let palette = enemy_palette(rom, ZOL_SLUG)?;
     let mut frames = Vec::new();
     for (index, mapping) in mappings(rom)?.into_iter().enumerate() {
@@ -222,10 +213,10 @@ mod tests {
 
     #[test]
     fn asymmetric_vdp_sizes_and_multi_column_flips() {
-        assert_eq!(vdp_size(0x09), (3, 2));
-        assert_eq!(vdp_size(0x06), (2, 3));
-        assert_eq!(vdp_size(0x0F), (4, 4));
-        assert_eq!(vdp_size(0), (1, 1));
+        assert_eq!(gfx::vdp_sprite_size(0x09), (3, 2));
+        assert_eq!(gfx::vdp_sprite_size(0x06), (2, 3));
+        assert_eq!(gfx::vdp_sprite_size(0x0F), (4, 4));
+        assert_eq!(gfx::vdp_sprite_size(0), (1, 1));
         let tiles: Vec<_> = (1..=6).map(|v| [v; 64]).collect();
         let (_, size, pixels) = render(&tiles, &[at(0, 0, 0x09, 0, false)]).unwrap();
         assert_eq!(size, [24, 16]);
@@ -252,12 +243,13 @@ mod tests {
         let mut moved = rom.to_vec();
         moved[0x1A090] ^= 0xff;
         assert!(mappings(&moved).is_err());
+        let decodes = Decodes::new(rom);
         let root = psiv_testkit::scratch_dir("fusion-images");
-        let output = serde_json::Value::try_from(&write(rom, &root).unwrap()).unwrap();
+        let output = serde_json::Value::try_from(&write(rom, &decodes, &root).unwrap()).unwrap();
         assert_eq!(output["count"], 5);
         assert_eq!(output["frames"].as_array().unwrap().len(), 5);
         assert_eq!(output["palette_enemy_id"], 34);
-        let raw = nemesis::decompress(rom, 0x209766).unwrap().0;
+        let raw = decodes.nemesis(0x209766).unwrap().0;
         let mut colors = vec![[0; 3]; 16];
         colors[1] = crate::gfx::Color::decode(0xEEE).rgb();
         colors[3..14].copy_from_slice(&palette(rom, 0x27FFA2 + 34 * 22, 11));
@@ -283,12 +275,24 @@ mod tests {
                         .rev()
                         .find_map(|s| {
                             let (dx, dy) = (x - s.x, y - s.y);
-                            if dx < 0 || dy < 0 || dx >= s.columns * 8 || dy >= s.rows * 8 {
+                            if dx < 0
+                                || dy < 0
+                                || dx as usize >= s.columns * 8
+                                || dy as usize >= s.rows * 8
+                            {
                                 return None;
                             }
-                            let sx = if s.h_flip { s.columns * 8 - 1 - dx } else { dx } as usize;
-                            let sy = if s.v_flip { s.rows * 8 - 1 - dy } else { dy } as usize;
-                            let tile = s.tile as usize + (sx / 8) * s.rows as usize + sy / 8;
+                            let sx = if s.h_flip {
+                                s.columns * 8 - 1 - dx as usize
+                            } else {
+                                dx as usize
+                            };
+                            let sy = if s.v_flip {
+                                s.rows * 8 - 1 - dy as usize
+                            } else {
+                                dy as usize
+                            };
+                            let tile = s.tile as usize + (sx / 8) * s.rows + sy / 8;
                             let b = raw[tile * 32 + sy % 8 * 4 + sx % 8 / 2];
                             let p = (b >> (4 * (1 - sx % 2))) & 15;
                             (p != 0).then_some(p)
@@ -309,8 +313,8 @@ mod tests {
         t
     }
 
-    fn at(x: i128, y: i128, size: i128, index: i128, h_flip: bool) -> Sprite {
-        let (columns, rows) = vdp_size(size);
+    fn at(x: i128, y: i128, size: u8, index: i128, h_flip: bool) -> Sprite {
+        let (columns, rows) = gfx::vdp_sprite_size(size);
         Sprite {
             x,
             y,

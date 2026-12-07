@@ -121,8 +121,10 @@ fn attack_frames_retain_mapping_duration_art_and_disjoint_priority_surfaces() {
     // Attack bank begins at Art #1; body staging uses Art #3, #1, #2.
     let records = super::super::enemies::records(r.rom).unwrap();
     let bounds = super::super::enemies::bounds(&records, r.rom.len());
-    let (body, _) = super::super::enemies::bank(r.rom, &records[10], &bounds).unwrap();
-    let (attack, _) = super::super::enemies::attack_bank(r.rom, &records[10], &bounds).unwrap();
+    let decodes = crate::decode::Decodes::new(r.rom);
+    let (body, _) = super::super::enemies::bank(r.rom, &decodes, &records[10], &bounds).unwrap();
+    let (attack, _) =
+        super::super::enemies::attack_bank(r.rom, &decodes, &records[10], &bounds).unwrap();
     assert_eq!(attack.len(), 23);
     assert!(attack == body[4..27]);
     assert_ne!(attack[0], body[0]);

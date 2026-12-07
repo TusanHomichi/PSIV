@@ -11,12 +11,12 @@ use std::collections::BTreeMap;
 
 use godot::classes::{Image, ImageTexture, image::Format};
 use godot::prelude::*;
-use serde::Deserialize;
-
-use super::enemy_overlay::{
-    AnimationPiece, AttackAnimation, EnemyAnimation, EnemyAttackArtFile, EnemyAttackArtFileEntry,
-    EnemyOverlayFile, EnemyOverlayFileEntry,
+use psiv_data::{
+    BackgroundArtFile, CharacterArtFile, EnemyArtFile, EnemyAttackArtEntry, EnemyAttackArtFile,
+    EnemyOverlayEntry, EnemyOverlayFile, EnemyPaletteFileLayout,
 };
+
+use super::enemy_overlay::{AnimationPiece, AttackAnimation, EnemyAnimation};
 use super::window_lines::WindowLines;
 use crate::pack_assets::PackAssets;
 
@@ -25,8 +25,8 @@ pub(crate) struct BattleArt {
     enemies: BTreeMap<u16, EnemyArt>,
     characters: BTreeMap<u8, CharacterArt>,
     backgrounds: BTreeMap<u8, String>,
-    enemy_overlays: BTreeMap<u16, EnemyOverlayFileEntry>,
-    enemy_attacks: BTreeMap<u16, EnemyAttackArtFileEntry>,
+    enemy_overlays: BTreeMap<u16, EnemyOverlayEntry>,
+    enemy_attacks: BTreeMap<u16, EnemyAttackArtEntry>,
     enemy_palette: EnemyPaletteLayout,
     /// CRAM line 3 by `Vehicle_Index`, indices 1-15: `loc_76A4`'s entries,
     /// which `loc_7634` copies 30 bytes apart (`characters.json`'s
@@ -68,70 +68,6 @@ pub(crate) struct EnemyPaletteLayout {
     pub(crate) index_15_by_line: BTreeMap<u8, u16>,
 }
 
-#[derive(Deserialize)]
-struct EnemyFile {
-    enemies: Vec<EnemyFileEntry>,
-    palette_layout: EnemyPaletteFileLayout,
-}
-
-#[derive(Deserialize)]
-struct EnemyFileEntry {
-    id: u16,
-    half_width_cells: u16,
-    width_cells: u16,
-    height_cells: u16,
-    png: String,
-    palette_words: Vec<String>,
-}
-
-#[derive(Deserialize)]
-struct EnemyPaletteFileLayout {
-    first_table_index: usize,
-    fixed_colors: BTreeMap<String, String>,
-    ui_color_14: String,
-    index_15_by_cram_line: BTreeMap<String, String>,
-}
-
-#[derive(Deserialize)]
-struct CharacterFile {
-    characters: Vec<CharacterFileEntry>,
-    palette: CharacterPaletteFile,
-}
-
-#[derive(Deserialize)]
-struct CharacterPaletteFile {
-    variants: Vec<CharacterPaletteVariant>,
-}
-
-#[derive(Deserialize)]
-struct CharacterPaletteVariant {
-    vehicle_index: u16,
-    words: Vec<String>,
-}
-
-#[derive(Deserialize)]
-struct CharacterFileEntry {
-    id: u8,
-    poses: Vec<CharacterPoseFileEntry>,
-}
-
-#[derive(Deserialize)]
-struct CharacterPoseFileEntry {
-    pose: u8,
-    png: String,
-}
-
-#[derive(Deserialize)]
-struct BackgroundFile {
-    backgrounds: Vec<BackgroundFileEntry>,
-}
-
-#[derive(Deserialize)]
-struct BackgroundFileEntry {
-    index: u8,
-    png: String,
-}
-
 fn parse_word(text: &str) -> Result<u16, String> {
     let digits = text
         .strip_prefix("0x")
@@ -142,15 +78,15 @@ fn parse_word(text: &str) -> Result<u16, String> {
 
 impl BattleArt {
     pub(crate) fn load(assets: &PackAssets) -> Result<BattleArt, String> {
-        let enemy_file: EnemyFile = assets.read_json("battle/art/enemies.json")?;
+        let enemy_file: EnemyArtFile = assets.read_json("battle/art/enemies.json")?;
         let overlay_file: EnemyOverlayFile = assets.read_json("battle/art/enemy_overlays.json")?;
         let attack_file: EnemyAttackArtFile = assets
             .read_json("battle/art/enemy_attacks.json")
             .map_err(|error| {
                 format!("{error}; rebuild runtime pack for attack priority surfaces")
             })?;
-        let character_file: CharacterFile = assets.read_json("battle/art/characters.json")?;
-        let background_file: BackgroundFile = assets.read_json("battle/art/backgrounds.json")?;
+        let character_file: CharacterArtFile = assets.read_json("battle/art/characters.json")?;
+        let background_file: BackgroundArtFile = assets.read_json("battle/art/backgrounds.json")?;
         let fusion =
             psiv_data::FusionArt::load_overlay(assets.overlay()).map_err(|e| e.to_string())?;
 
@@ -473,7 +409,7 @@ impl BattleArt {
         art: &EnemyArt,
         relative_path: &str,
         position: u8,
-        attack: Option<&EnemyAttackArtFileEntry>,
+        attack: Option<&EnemyAttackArtEntry>,
     ) -> Option<Gd<Image>> {
         let line = attack
             .and_then(|attack| attack.palette_line)

@@ -13,7 +13,7 @@
 //! the panel's, and no panel word draws them.
 
 use crate::PackError;
-use crate::decode::{enigma, nemesis};
+use crate::decode::{Decodes, enigma};
 use crate::json::Json;
 use crate::m68k;
 
@@ -93,11 +93,11 @@ fn shape(rom: &[u8]) -> Result<Shape, PackError> {
 
 /// One vehicle's panel: its art's tiles and the plane words, checked to draw
 /// only that art.
-fn panel(rom: &[u8], shape: Shape, vehicle: u16) -> Result<Json, PackError> {
+fn panel(rom: &[u8], decodes: &Decodes, shape: Shape, vehicle: u16) -> Result<Json, PackError> {
     let entry = PANEL_TABLE + 8 * usize::from(vehicle - 1);
     let art_at = m68k::l(rom, entry)? as usize;
     let map_at = m68k::l(rom, entry + 4)? as usize;
-    let (art, art_bytes) = nemesis::decompress(rom, art_at)?;
+    let (art, art_bytes) = decodes.nemesis(art_at)?;
     if art.is_empty() || art.len() % 32 != 0 {
         return Err(PackError(format!(
             "vehicle {vehicle} panel art at ${art_at:X} is {} bytes, not whole tiles",
@@ -157,11 +157,11 @@ fn panel(rom: &[u8], shape: Shape, vehicle: u16) -> Result<Json, PackError> {
 }
 
 /// Every vehicle's panel, in `Vehicle_Index` order.
-pub(super) fn vehicle_panels(rom: &[u8]) -> Result<Vec<Json>, PackError> {
+pub(super) fn vehicle_panels(rom: &[u8], decodes: &Decodes) -> Result<Vec<Json>, PackError> {
     let shape = shape(rom)?;
     VEHICLES
         .into_iter()
-        .map(|vehicle| panel(rom, shape, vehicle))
+        .map(|vehicle| panel(rom, decodes, shape, vehicle))
         .collect()
 }
 

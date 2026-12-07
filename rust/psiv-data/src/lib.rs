@@ -68,15 +68,20 @@ mod travel;
 
 pub use battle::{
     AbilitiesFile, Ability, AbilityTargeting, BATTLE_BACKGROUNDS_PATH, BATTLE_DIRECTORY,
-    BattleBackgrounds, BattleFiles, COMMAND_UI_ART_PATH, Combo, CommandUiArt, CommandUiTile,
-    DAMAGE_DIGIT_ART_PATH, DamageDigitArt, ELEMENT_SLOTS, EffectTable, EncounterGroup,
-    EncounterGroups, EnemiesFile, Enemy, EnemyAi, EnemyAnimation, EnemyAnimationCensus,
-    EnemyAnimationDispatch, EnemyAnimationEvidence, EnemyAnimationFrameSequence,
-    EnemyAnimationSfxWrite, EnemyAnimationSource, EnemyAnimationTableSource, EnemyAnimationsFile,
-    EnemyAttack, EnemyStats, FUSION_ART_PATH, FUSION_FRAMES, Formation, FormationEnemy,
-    FormationsFile, FusionArt, FusionFrame, InlineFormation, Level, LevelStats, LevelTable,
-    LevelsFile, MOTAVIA_TERRAIN_ENTRIES, MapBinding, NamedId, NamedMapRef, PositionGrid, Property,
-    Rewards, VehiclePanelArt,
+    BackgroundArtEntry, BackgroundArtFile, BattleBackgrounds, BattleFiles, COMMAND_UI_ART_PATH,
+    CharacterArtEntry, CharacterArtFile, CharacterPaletteFile, CharacterPaletteVariant,
+    CharacterPoseEntry, Combo, CommandUiArt, CommandUiTile, DAMAGE_DIGIT_ART_PATH, DamageDigitArt,
+    ELEMENT_SLOTS, EffectTable, EncounterGroup, EncounterGroups, EnemiesFile, Enemy, EnemyAi,
+    EnemyAnimation, EnemyAnimationCensus, EnemyAnimationDispatch, EnemyAnimationEvidence,
+    EnemyAnimationFrameSequence, EnemyAnimationSfxWrite, EnemyAnimationSource,
+    EnemyAnimationTableSource, EnemyAnimationsFile, EnemyArtEntry, EnemyArtFile, EnemyAttack,
+    EnemyAttackArtEntry, EnemyAttackArtFile, EnemyAttackFrame, EnemyAttackMovement,
+    EnemyAttackRuntimeMotion, EnemyOverlayEntry, EnemyOverlayFile, EnemyOverlayFrame,
+    EnemyOverlayPiece, EnemyOverlayPlacement, EnemyPaletteFileLayout, EnemyStats, FUSION_ART_PATH,
+    FUSION_FRAMES, Formation, FormationEnemy, FormationsFile, FusionArt, FusionFrame,
+    InlineFormation, Level, LevelStats, LevelTable, LevelsFile, MOTAVIA_TERRAIN_ENTRIES,
+    MapBinding, MountedWindowArt, NamedId, NamedMapRef, PositionGrid, Property, Rewards,
+    VehiclePanelArt,
 };
 pub use camera::{MapScroll, ScrollCounters};
 // The seating path: `battle/characters.json` and `battle/equipment.json`.

@@ -104,23 +104,26 @@ pub struct Source {
 /// order.
 pub fn bank(
     rom: &[u8],
+    decodes: &crate::decode::Decodes,
     record: &Record,
     bounds: &BTreeMap<usize, usize>,
 ) -> Result<(Vec<[u8; 64]>, Vec<Source>), PackError> {
-    bank_order(rom, record, bounds, &BANK_ORDER)
+    bank_order(rom, decodes, record, bounds, &BANK_ORDER)
 }
 
 /// loc_7BFA uploads Art #1 at the fighter base copied by loc_12618.
 pub fn attack_bank(
     rom: &[u8],
+    decodes: &crate::decode::Decodes,
     record: &Record,
     bounds: &BTreeMap<usize, usize>,
 ) -> Result<(Vec<[u8; 64]>, Vec<Source>), PackError> {
-    bank_order(rom, record, bounds, &[0])
+    bank_order(rom, decodes, record, bounds, &[0])
 }
 
 fn bank_order(
     rom: &[u8],
+    decodes: &crate::decode::Decodes,
     record: &Record,
     bounds: &BTreeMap<usize, usize>,
     order: &[usize],
@@ -131,7 +134,7 @@ fn bank_order(
         let offset = record.art[field];
         let label = format!("ArtNem_{}Battle{}", record.symbol, field + 1);
         let header = nemesis::read_header(rom, offset)?;
-        let (data, consumed) = nemesis::decompress(rom, offset)?;
+        let (data, consumed) = decodes.nemesis(offset)?;
         if data.len() != usize::from(header.row_count) * 4 {
             return refuse(format!(
                 "{label} at 0x{offset:06X}: decoded {} bytes but the header declares {} patterns",
@@ -254,13 +257,13 @@ fn palette_layout(indices: &BTreeSet<u8>) -> Json {
 }
 
 /// `build_enemies`: write the body PNGs and return the index.
-pub fn write(rom: &[u8], root: &Path) -> Result<Json, PackError> {
+pub fn write(rom: &[u8], decodes: &crate::decode::Decodes, root: &Path) -> Result<Json, PackError> {
     let records = records(rom)?;
     let bounds = bounds(&records, rom.len());
     let mut entries = Vec::new();
     let mut seen = BTreeSet::new();
     for record in &records {
-        let (tiles, sources) = bank(rom, record, &bounds)?;
+        let (tiles, sources) = bank(rom, decodes, record, &bounds)?;
         let (words, format, columns) = mapping(rom, record)?;
         if words.iter().any(|w| w & 0x6000 != 0) {
             return refuse(format!(
