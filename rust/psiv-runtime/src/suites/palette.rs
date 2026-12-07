@@ -3,13 +3,10 @@
 //! are worked by hand from the routine each op cites (a component's level
 //! formula, not the code under test) from the map's own palette in the pack.
 
-use std::path::Path;
-
 use crate::{Runtime, RuntimeEvent};
 use psiv_core::{
     CharId, Flag, GameState, Input, PresentationOp, RetailLocation, RetailSave, SceneOp, StepFrames,
 };
-use psiv_data::GameData;
 
 mod dialogue_continuations;
 mod display;
@@ -20,14 +17,8 @@ mod ending_window;
 mod fixed_aftermaths;
 mod le_roof;
 
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
-
 pub(super) fn pack_present() -> bool {
-    let present = Path::new(PACK).join("manifest.json").is_file();
-    if !present {
-        eprintln!("runtime pack not present; skipping");
-    }
-    present
+    crate::test_pack::path("manifest.json").is_some()
 }
 
 pub(super) fn runtime_on(map: u16, party: [Option<CharId>; 5], flags: &[Flag]) -> Runtime {
@@ -40,7 +31,7 @@ pub(super) fn runtime_at(
     party: [Option<CharId>; 5],
     flags: &[Flag],
 ) -> Runtime {
-    let data = GameData::load(Path::new(PACK)).expect("pack loads");
+    let data = crate::test_pack::game_data();
     let initial = crate::Session::start(data.clone())
         .field()
         .expect("the pack boots");

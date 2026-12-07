@@ -2,7 +2,9 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::sync::atomic::AtomicU64;
 
-use super::{LABEL_LIMIT, create_unique, sanitize, scratch_dir};
+use super::{
+    LABEL_LIMIT, create_unique, repo_root, runtime_pack, sandbox_pack, sanitize, scratch_dir,
+};
 
 #[test]
 fn one_label_twice_is_two_directories() {
@@ -137,4 +139,13 @@ fn a_reference_converts_to_its_path_as_a_path_reference_does() {
         dir.is_dir(),
         "converting borrows; the guard still owns the directory"
     );
+}
+
+#[test]
+fn repo_and_sandbox_pack_paths_resolve_and_missing_marker_skips() {
+    let root = repo_root();
+    assert!(root.join("rust/Cargo.toml").is_file());
+    assert!(root.join("packs/sandbox/manifest.json").is_file());
+    assert!(sandbox_pack().join("manifest.json").is_file());
+    assert_eq!(runtime_pack("definitely-missing-marker"), None);
 }

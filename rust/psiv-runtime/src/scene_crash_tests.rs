@@ -42,12 +42,9 @@ fn assert_frame(rt: &Runtime, frame: [u16; 4]) {
 
 #[test]
 fn crash_landing_writes_five_live_bg_frames_before_flag_and_reload() {
-    let pack = pack_dir();
-    if !pack.join("manifest.json").is_file() {
-        eprintln!("runtime pack not present; skipping");
+    let Some(data) = crate::test_pack::try_game_data("manifest.json") else {
         return;
-    }
-    let data = GameData::load(&pack).expect("pack loads");
+    };
     let mut game = GameState::new();
     game.set_party([
         Some(CharId(0)),

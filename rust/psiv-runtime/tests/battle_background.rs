@@ -21,14 +21,12 @@ use psiv_core::{CharId, Flag, GameState, RetailLocation, RetailSave};
 use psiv_data::{BattleBackgrounds, BattleFiles, DataError, GameData, MOTAVIA_TERRAIN_ENTRIES};
 use psiv_runtime::{Runtime, Session};
 
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
-
 fn pack_dir() -> &'static Path {
     static DIR: OnceLock<std::path::PathBuf> = OnceLock::new();
     DIR.get_or_init(|| {
         std::env::var_os("PSIV_RUNTIME_PACK")
             .map(Into::into)
-            .unwrap_or_else(|| PACK.into())
+            .unwrap_or_else(psiv_testkit::runtime_pack_dir)
     })
 }
 

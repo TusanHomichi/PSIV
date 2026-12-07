@@ -232,12 +232,9 @@ mod tests {
 
     #[test]
     fn a_continue_of_a_cleared_save_reads_the_cleared_flag() {
-        let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime-pack");
-        if !pack.join("manifest.json").is_file() {
-            eprintln!("runtime pack not present; skipping");
+        let Some(data) = crate::test_pack::try_game_data("manifest.json") else {
             return;
-        }
-        let data = psiv_data::GameData::load(&pack).expect("pack loads");
+        };
         let directory = psiv_testkit::scratch_dir("cleared-continue");
 
         // A save as the game writes it, then the ending's own header write.
@@ -266,12 +263,9 @@ mod tests {
 
     #[test]
     fn the_cleared_byte_is_written_by_the_store_and_kept_by_a_later_save() {
-        let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime-pack");
-        if !pack.join("manifest.json").is_file() {
-            eprintln!("runtime pack not present; skipping");
+        let Some(data) = crate::test_pack::try_game_data("manifest.json") else {
             return;
-        }
-        let data = psiv_data::GameData::load(&pack).expect("pack loads");
+        };
         let directory = psiv_testkit::scratch_dir("cleared-store");
         let path = directory.join("slot_1.sram");
         let byte = |path: &Path| std::fs::read(path).expect("read slot")[0x35] & 1;
@@ -307,12 +301,9 @@ mod tests {
 
     #[test]
     fn a_continue_keeps_the_saved_party_bridge() {
-        let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime-pack");
-        if !pack.join("manifest.json").is_file() {
-            eprintln!("runtime pack not present; skipping");
+        let Some(data) = crate::test_pack::try_game_data("manifest.json") else {
             return;
-        }
-        let data = psiv_data::GameData::load(&pack).expect("pack loads");
+        };
         let directory = psiv_testkit::scratch_dir("saved-party");
         let bridge = [
             Some(psiv_core::CharId(0)),
@@ -339,12 +330,9 @@ mod tests {
 
     #[test]
     fn start_and_continue_discard_an_old_inn_scene_handoff() {
-        let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime-pack");
-        if !pack.join("manifest.json").is_file() {
-            eprintln!("runtime pack not present; skipping");
+        let Some(data) = crate::test_pack::try_game_data("manifest.json") else {
             return;
-        }
-        let data = psiv_data::GameData::load(&pack).expect("pack loads");
+        };
         let stale_bill = MenuScene::AiedoInn {
             event: 0x54,
             counter: 0,
@@ -387,12 +375,7 @@ mod tests {
     /// its slot list, the row on that slot: the frame before the player's
     /// confirm. Returns the session and the guard of its run directory.
     fn at_the_slot_list(name: &str) -> Option<(Session, psiv_testkit::TempDir)> {
-        let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime-pack");
-        if !pack.join("manifest.json").is_file() {
-            eprintln!("runtime pack not present; skipping");
-            return None;
-        }
-        let data = psiv_data::GameData::load(&pack).expect("pack loads");
+        let data = crate::test_pack::try_game_data("manifest.json")?;
         let directory = psiv_testkit::scratch_dir(&format!("title-handoff-{name}"));
         Session::start(data.clone())
             .with_saves(SaveStore::new(&directory))
@@ -542,12 +525,9 @@ mod tests {
 
     #[test]
     fn modded_save_store_writes_profile_sidecar_and_vanilla_does_not() {
-        let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime-pack");
-        if !pack.join("manifest.json").is_file() {
-            eprintln!("runtime pack not present; skipping");
+        let Some(data) = crate::test_pack::try_game_data("manifest.json") else {
             return;
-        }
-        let data = psiv_data::GameData::load(&pack).expect("pack loads");
+        };
 
         let vanilla_dir = psiv_testkit::scratch_dir("vanilla-sidecar");
         Session::start(data.clone())

@@ -5,20 +5,12 @@
 //! transition table stores. Gated on the runtime pack, which is generated
 //! locally and never committed.
 
-use std::path::Path;
-
 use crate::{Runtime, RuntimeEvent};
 use psiv_core::{Cell, Direction, Input, MapId, StepFrames, WarpTrigger};
 use psiv_data::GameData;
 
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
-
 fn load() -> Option<GameData> {
-    if !Path::new(PACK).join("manifest.json").is_file() {
-        eprintln!("runtime pack not present at {PACK}; skipping golden test");
-        return None;
-    }
-    Some(GameData::load(Path::new(PACK)).expect("pack loads and validates"))
+    crate::test_pack::try_game_data("manifest.json")
 }
 
 #[test]
@@ -82,7 +74,7 @@ fn every_packed_map_converts_to_an_engine_map() {
         // The renderer resolves visuals through the record's declared path;
         // every declared path must exist. (Regression net for the PiataHouse1
         // hex-case bug: the renderer once guessed filenames instead.)
-        let png = Path::new(PACK).join(&record.png);
+        let png = crate::test_pack::dir().join(&record.png);
         assert!(png.is_file(), "map {id:?} declares missing png {png:?}");
     }
     assert!(

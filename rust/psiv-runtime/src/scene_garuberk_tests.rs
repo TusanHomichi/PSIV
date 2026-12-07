@@ -6,11 +6,7 @@ use super::*;
 /// (`psiv_pack::maps::patches::garuberk_door_chunks`); such a pack skips here,
 /// as `rust/psiv-pack/tests/scene_chunk_atlas.rs` fails on it.
 fn tower(map: u16, cell: Cell) -> Option<Runtime> {
-    let pack = pack_dir();
-    if !pack.join("manifest.json").is_file() {
-        eprintln!("runtime pack absent; skipping");
-        return None;
-    }
+    crate::test_pack::path("manifest.json")?;
     let rt = fixture(map, cell);
     let carries = rt.map_record().is_some_and(|record| {
         record

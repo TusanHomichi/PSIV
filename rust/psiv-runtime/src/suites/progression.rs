@@ -2,31 +2,26 @@
 use crate::{Runtime, battle_data};
 use psiv_core::battle::{BattleEvent, Outcome, RoundOrders, level_up};
 use psiv_core::{Cell, CharId, Direction, GameState, RetailLocation, RetailSave, StepFrames};
-use psiv_data::{BattleFiles, GameData};
+use psiv_data::BattleFiles;
 use std::path::Path;
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
 
-fn fixture() -> Option<(Runtime, BattleFiles)> {
-    let pack = Path::new(PACK);
-    if !pack.join("manifest.json").exists() {
-        return None;
-    }
-    let files = BattleFiles::load(pack).unwrap();
+fn fixture() -> Option<(Runtime, &'static BattleFiles)> {
+    let (data, files) = crate::test_pack::try_both("manifest.json")?;
     let mut rt = Runtime::new(
-        GameData::load(pack).unwrap(),
+        data,
         0x47,
         Cell::new(30, 45),
         Direction::Down,
         StepFrames::default(),
     )
     .unwrap();
-    rt.enable_battles(&files).unwrap();
+    rt.enable_battles(files).unwrap();
     Some((rt, files))
 }
 
 fn from_game(game: GameState, files: &BattleFiles) -> Runtime {
     let mut rt = Runtime::from_save(
-        GameData::load(Path::new(PACK)).unwrap(),
+        crate::test_pack::game_data(),
         RetailSave {
             snapshot: game.snapshot(),
             location: RetailLocation {
@@ -49,7 +44,7 @@ fn victory_teaches_chaz_tsu_and_hahn_wat_and_save_continue_retains_them() {
     let Some((initial, files)) = fixture() else {
         return;
     };
-    let data = battle_data(&files).unwrap();
+    let data = battle_data(files).unwrap();
     let mut game = GameState::from_snapshot(&initial.game().snapshot());
     game.set_party([
         Some(CharId(0)),
@@ -80,7 +75,7 @@ fn victory_teaches_chaz_tsu_and_hahn_wat_and_save_continue_retains_them() {
         stats.curr_tp = stats.max_tp;
         stats.curr_skill_uses[0] = 1;
     }
-    let mut rt = from_game(game, &files);
+    let mut rt = from_game(game, files);
     if let Some(directory) = std::env::var_os("PSIV_PROGRESSION_SMOKE_SAVE_DIR") {
         rt.save_slot(Path::new(&directory), 0).unwrap();
     }
@@ -126,13 +121,13 @@ fn victory_teaches_chaz_tsu_and_hahn_wat_and_save_continue_retains_them() {
     let dir = psiv_testkit::scratch_dir("learn-save");
     rt.save_slot(&dir, 0).unwrap();
     let mut loaded = Runtime::load_slot(
-        GameData::load(Path::new(PACK)).unwrap(),
+        crate::test_pack::game_data(),
         &dir,
         0,
         StepFrames::default(),
     )
     .unwrap();
-    loaded.enable_battles(&files).unwrap();
+    loaded.enable_battles(files).unwrap();
     assert_eq!(loaded.game().snapshot(), snapshot);
     assert!(loaded.repair_legacy_progression().unwrap().is_empty());
 }
@@ -154,7 +149,7 @@ fn legacy_repair_only_restores_earned_abilities_and_maxima_and_is_idempotent() {
     chaz.techniques[1] = 7;
     chaz.max_skill_uses[0] = 5;
     expected.roster_mut().get_mut(CharId(2)).unwrap().techniques[2] = 4;
-    let mut rt = from_game(game, &files);
+    let mut rt = from_game(game, files);
     let repairs = rt.repair_legacy_progression().unwrap();
     assert_eq!(repairs.len(), 2);
     assert_eq!(rt.game().snapshot(), expected.snapshot());
@@ -172,7 +167,7 @@ fn failed_legacy_repair_does_not_partially_edit_the_roster() {
     hahn.level = 3;
     hahn.techniques = [24; 16];
     let before = game.snapshot();
-    let mut rt = from_game(game, &files);
+    let mut rt = from_game(game, files);
     assert!(rt.repair_legacy_progression().is_err());
     assert_eq!(rt.game().snapshot(), before);
 }

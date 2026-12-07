@@ -1,15 +1,11 @@
 use crate::{Runtime, RuntimeEvent};
 use psiv_core::{Cell, Direction, Input, StepFrames};
-use psiv_data::GameData;
-use std::path::Path;
 
 #[test]
 fn talking_to_an_aligned_npc_in_piata_works() {
-    let pack = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
-    if !Path::new(pack).join("manifest.json").is_file() {
+    let Some(data) = crate::test_pack::try_game_data("manifest.json") else {
         return;
-    }
-    let data = GameData::load(Path::new(pack)).unwrap();
+    };
     // NPC 5 sits at cell (28,22), cell-aligned. Stand below, face up, press.
     let mut rt = Runtime::new(
         data,

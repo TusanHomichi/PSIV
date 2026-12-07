@@ -3,16 +3,11 @@
 //! (`PSIV_DEBUG_EVENT=0x8021`): they page and close with no press, and no
 //! press changes a frame of them.
 
-use std::path::Path;
-
 use psiv_core::{PresentationOp, SceneOp, StepFrames};
-use psiv_data::GameData;
 
 use crate::dialogue::DialogueSignal;
 use crate::pad::{Button, Pad};
 use crate::{RuntimeEvent, scene_fixture};
-
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
 
 /// The windows the run waits for: entry `$09` (`EndingIntro`), then `$0A`
 /// and `$0B` (`Event_GetAndRunDialogue4`) and the first two
@@ -26,12 +21,7 @@ type Shown = (Option<(Vec<String>, usize)>, bool, bool);
 /// Plays `$8021` from its certify fixture with `pad(frame)` until
 /// [`WINDOWS`] windows have closed. `None` without the pack.
 fn play(pad: impl Fn(usize) -> Pad) -> Option<Vec<Shown>> {
-    let dir = Path::new(PACK);
-    if !dir.join("manifest.json").is_file() {
-        eprintln!("runtime pack not present; skipping");
-        return None;
-    }
-    let data = GameData::load(dir).expect("pack loads");
+    let data = crate::test_pack::try_game_data("manifest.json")?;
     let mut session = scene_fixture(data, 0x8021, StepFrames::default())
         .expect("$8021 has a fixture")
         .expect("the fixture builds");

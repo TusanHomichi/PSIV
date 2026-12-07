@@ -1,17 +1,13 @@
 //! Scene dialogue returns to actor staging and waits for each resumed chunk.
 use crate::{Runtime, RuntimeEvent};
 use psiv_core::{CharId, Flag, GameState, Input, RetailLocation, RetailSave, StepFrames};
-use psiv_data::GameData;
 use std::path::Path;
-
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
 
 #[test]
 fn after_igglanova_waits_for_both_resumed_chunks_before_releasing_the_field() {
-    let pack = Path::new(PACK);
-    if !pack.join("manifest.json").is_file() {
+    let Some(data) = crate::test_pack::try_game_data("manifest.json") else {
         return;
-    }
+    };
     let mut game = GameState::new();
     game.set_party([
         Some(CharId(1)),
@@ -26,7 +22,7 @@ fn after_igglanova_waits_for_both_resumed_chunks_before_releasing_the_field() {
     game.set(Flag::event(13)).unwrap();
     game.set(Flag::event(14)).unwrap();
     let mut rt = Runtime::from_save(
-        GameData::load(pack).unwrap(),
+        data,
         RetailSave {
             snapshot: game.snapshot(),
             location: RetailLocation {

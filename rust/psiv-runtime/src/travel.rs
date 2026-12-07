@@ -483,12 +483,9 @@ mod payment_tests {
 
     #[test]
     fn a_technique_payment_for_a_missing_caster_is_refused() {
-        let pack = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack"));
-        if !pack.join("manifest.json").is_file() {
-            eprintln!("runtime pack not present; skipping");
+        let Some(data) = crate::test_pack::try_game_data("manifest.json") else {
             return;
-        }
-        let data = psiv_data::GameData::load(pack).expect("decoded runtime pack");
+        };
         let at = Cell::new(48, 19);
         let mut runtime = Runtime::new(data, 0x13, at, Direction::Down, StepFrames::default())
             .expect("field runtime");

@@ -54,6 +54,7 @@ mod progression;
 mod retail_boundaries;
 mod retained_window;
 pub(crate) mod save;
+mod scene_harness;
 mod scene_load_fade;
 mod talk_repro;
 mod variable_fades;

@@ -1,10 +1,6 @@
 //! Window exits exercised through the runtime's input/scene/window frame order.
 //! The core caller census ties these window kinds to the US image and docs.
 
-use std::path::Path;
-
-use psiv_data::BattleFiles;
-
 use super::palette::{pack_present, runtime_on};
 use crate::dialogue::glue::SceneDialogueOpen;
 use crate::{Button, DialogueSignal, DialogueView, Pad, Runtime, RuntimeEvent};
@@ -226,9 +222,8 @@ fn air_castle_removes_the_torch_and_runs_all_five_records_on_the_close_frame() {
         return;
     }
     let mut runtime = runtime_on(0x187, [Some(CharId(0)), None, None, None, None], &[]);
-    let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime-pack");
     runtime
-        .enable_battles(&BattleFiles::load(&pack).expect("battle files"))
+        .enable_battles(crate::test_pack::battle_files())
         .expect("battles enabled");
     runtime
         .game

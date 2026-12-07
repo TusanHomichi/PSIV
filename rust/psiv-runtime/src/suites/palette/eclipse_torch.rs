@@ -14,10 +14,9 @@
 //! multiple of 4, so from white a component is `max(7 - s, saved)` after `s`
 //! such frames; forty frames hold ten, enough for seven levels.
 
-use super::{PACK, pack_present, runtime_at};
+use super::{pack_present, runtime_at};
 use crate::{Runtime, RuntimeEvent};
 use psiv_core::{Cell, CharId, Flag, Input, PaletteSource, PresentationOp, SceneOp, palette};
-use psiv_data::GameData;
 
 /// The words `MapUpdate_DezoSnowstormPal` writes (`$26..$2C(a1)`).
 const SNOW: std::ops::Range<usize> = 19..23;
@@ -301,7 +300,7 @@ fn dezolis_load_and_continue_apply_eclipse_torch_chunk_copy_only_when_flag_9c_is
     if !pack_present() {
         return;
     }
-    let data = GameData::load(std::path::Path::new(PACK)).expect("pack");
+    let data = crate::test_pack::game_data();
     if data
         .map(psiv_data::MapId(1))
         .is_some_and(|r| r.chunk_def_copies.is_empty())

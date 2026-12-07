@@ -639,21 +639,15 @@ mod kept_load_redirects {
     use super::*;
     use psiv_core::StepFrames;
     use psiv_data::GameData;
-    use std::path::Path;
 
-    const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
     const RESHEL_1: u16 = 0x14D;
 
     /// A runtime on `Reshel1` at Dezolis warp 0's arrival, with Dark Force 2
     /// fought when `dark_force_2`.
     fn on_reshel(dark_force_2: bool) -> Option<Runtime> {
-        let pack = Path::new(PACK);
-        if !pack.join("manifest.json").is_file() {
-            eprintln!("runtime pack absent; skipping");
-            return None;
-        }
+        let data = crate::test_pack::try_game_data("manifest.json")?;
         let mut rt = Runtime::new(
-            GameData::load(pack).unwrap(),
+            data,
             RESHEL_1,
             Cell::new(30, 49),
             Direction::Up,
@@ -689,13 +683,11 @@ mod kept_load_redirects {
     #[cfg(unix)]
     #[test]
     fn a_failed_kept_load_writes_nothing() {
-        let pack = Path::new(PACK);
-        if !pack.join("manifest.json").is_file() {
-            eprintln!("runtime pack absent; skipping");
+        let Some(pack) = crate::test_pack::path("manifest.json") else {
             return;
-        }
+        };
         let dir = psiv_testkit::scratch_dir("kept-load");
-        for entry in std::fs::read_dir(pack).unwrap() {
+        for entry in std::fs::read_dir(&pack).unwrap() {
             let entry = entry.unwrap();
             if entry.file_name() != "manifest.json" {
                 std::os::unix::fs::symlink(
@@ -755,12 +747,9 @@ mod kept_load_redirects {
     /// as `Cutscene_ZioDefeated`'s Nurvus B4 refresh requires.
     #[test]
     fn refresh_map_bit_3_preserves_live_party_npcs_and_scene_cast_across_zio_defeated() {
-        let pack = Path::new(PACK);
-        if !pack.join("manifest.json").is_file() {
-            eprintln!("runtime pack absent; skipping");
+        let Some(data) = crate::test_pack::try_game_data("manifest.json") else {
             return;
-        }
-        let data = GameData::load(pack).unwrap();
+        };
         let party = [
             Some(psiv_core::CharId(0)),
             Some(psiv_core::CharId(4)),

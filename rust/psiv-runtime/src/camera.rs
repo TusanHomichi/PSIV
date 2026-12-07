@@ -154,21 +154,12 @@ mod boarding_camera_tests {
 
 #[cfg(test)]
 mod pan_release_tests {
-    use std::path::Path;
-
     use psiv_core::{Cell, Direction, StepFrames};
-    use psiv_data::GameData;
 
     use crate::Runtime;
 
-    const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
-
     fn runtime() -> Option<Runtime> {
-        if !Path::new(PACK).join("manifest.json").is_file() {
-            eprintln!("runtime pack not present; skipping");
-            return None;
-        }
-        let data = GameData::load(Path::new(PACK)).expect("pack loads");
+        let data = crate::test_pack::try_game_data("manifest.json")?;
         Some(
             Runtime::new(
                 data,

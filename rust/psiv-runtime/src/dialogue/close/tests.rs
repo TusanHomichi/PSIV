@@ -7,15 +7,13 @@ use psiv_core::{
 };
 use psiv_data::{Ctrl, DialogueEntry, Segment};
 
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
-
 fn pack_present() -> bool {
-    std::path::Path::new(PACK).join("manifest.json").is_file()
+    crate::test_pack::path("manifest.json").is_some()
 }
 
 fn alshline() -> Runtime {
     use psiv_core::{GameState, RetailLocation, RetailSave, StepFrames};
-    let data = psiv_data::GameData::load(std::path::Path::new(PACK)).expect("pack loads");
+    let data = crate::test_pack::game_data();
     let initial = crate::Session::start(data.clone())
         .field()
         .expect("pack boots");

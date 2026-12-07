@@ -11,15 +11,14 @@
 //! Acknowledging the granted line closes the windows one at a time, fades the
 //! field being left and loads the destination on tape 36's frames.
 
-use std::path::Path;
+mod common;
 
 use psiv_core::{CharId, Flag, GameState, RetailLocation, RetailSave};
-use psiv_data::{BattleFiles, GameData, TravelMessages};
+use psiv_data::TravelMessages;
 use psiv_runtime::{
     Button, CampPage, ESCAPIPE, HINAS, Pad, RYUKA, RuntimeEvent, Session, TELEPIPE, TOWN_PAGE_ROWS,
 };
 
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
 /// The Academy corridor the camp fixtures use: no scene, no counter.
 const FIELD: (u16, u16, u16) = (0x13, 48, 19);
 
@@ -30,13 +29,10 @@ fn session() -> Option<Session> {
 /// Chaz alone in the corridor with `items` in the pack, RYUKA and HINAS
 /// known and `tp` to cast them.
 fn session_with(items: &[u8], tp: u16) -> Option<Session> {
-    let path = Path::new(PACK);
-    if !path.join("manifest.json").is_file() {
+    let Some((data, files)) = common::try_both("manifest.json") else {
         eprintln!("runtime pack not present; skipping");
         return None;
-    }
-    let data = GameData::load(path).expect("pack loads");
-    let files = BattleFiles::load(path).expect("battle files load");
+    };
     let initial = Session::start(data.clone())
         .with_battles(files.clone())
         .new_game()

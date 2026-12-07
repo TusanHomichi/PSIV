@@ -2,12 +2,9 @@
 //! (`$078F9C`, `$079BD2`, `$07A0FA`) on the pack: what `Runtime::cram`
 //! holds on every frame of each, checked by hand with [`check_tone`].
 
-use std::path::Path;
-
 use super::{Frame, check_tone, pack_present, runtime_on};
 use crate::RuntimeEvent;
 use psiv_core::{CharId, Input, PresentationOp, SceneOp, palette};
-use psiv_data::GameData;
 
 /// Frames each loop runs: `moveq #$3B, d7` / `dbra`.
 const LOOP: usize = 60;
@@ -281,7 +278,7 @@ fn check_init_fade(fade: &InitFade, pal_init: &[u16; 64]) -> Vec<String> {
 }
 
 fn pal_init() -> [u16; 64] {
-    let data = psiv_data::GameData::load(std::path::Path::new(super::PACK)).expect("pack loads");
+    let data = crate::test_pack::game_data();
     let words = data
         .scene_palettes()
         .words(0x0009_F2BC)
@@ -503,7 +500,7 @@ fn the_staff_roll_and_credits_ramp_reach_the_third_loop() {
         "sixty restore frames, then one black Out pass"
     );
     assert_eq!(credits_in - credits_init, 1, "Init spends its DMA frame");
-    let data = GameData::load(Path::new(super::PACK)).expect("pack loads");
+    let data = crate::test_pack::game_data();
     let credits_assets = data
         .ending_credits()
         .expect("the pack carries EndingCreditsAssets");

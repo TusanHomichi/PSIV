@@ -2,25 +2,18 @@
 use super::*;
 use psiv_core::MapId;
 use psiv_core::battle::status;
-use std::path::Path;
-
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
 
 fn fixture() -> Option<Runtime> {
-    let pack = Path::new(PACK);
-    if !pack.join("travel.json").is_file() {
-        return None;
-    }
+    let (data, files) = crate::test_pack::try_both("travel.json")?;
     let mut rt = Runtime::new(
-        GameData::load(pack).unwrap(),
+        data,
         0,
         Cell::new(46, 144),
         Direction::Down,
         StepFrames::default(),
     )
     .unwrap();
-    rt.enable_battles(&psiv_data::BattleFiles::load(pack).unwrap())
-        .unwrap();
+    rt.enable_battles(files).unwrap();
     rt.game.set_party([Some(CharId(0)), None, None, None, None]);
     rt.resize_party();
     rt.game.set(Flag::event(0x0C)).unwrap();
@@ -214,7 +207,7 @@ fn travel_native_restart_preserves_inherited_exits_and_legacy_slots_still_load()
             Runtime::load_slot(rt.data.clone(), &directory, 0, StepFrames::default()).unwrap();
         assert_eq!(loaded.dungeon_exit_index(), index);
         loaded
-            .enable_battles(&psiv_data::BattleFiles::load(Path::new(PACK)).unwrap())
+            .enable_battles(crate::test_pack::battle_files())
             .unwrap();
         loaded.begin_camp_travel(0, HINAS).unwrap();
         loaded.complete_camp_travel().unwrap();

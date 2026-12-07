@@ -1,27 +1,17 @@
 //! Native START through the opening, with real map loads and no state resets.
 
-use std::path::Path;
-
 use crate::{Runtime, RuntimeEvent};
 use psiv_core::{CharId, Direction, Flag, Input, StepFrames};
-use psiv_data::{BattleFiles, GameData};
-
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
 
 #[test]
 fn native_opening_reaches_retail_first_control_with_its_initial_state_intact() {
-    let pack = Path::new(PACK);
-    if !pack.join("manifest.json").is_file() {
-        eprintln!("runtime pack not present; skipping");
+    let Some((data, files)) = crate::test_pack::try_both("manifest.json") else {
         return;
-    }
-    let data = GameData::load(pack).expect("pack loads");
+    };
     let expected = data.manifest().game_start.clone().expect("first control");
     let event = data.new_game().expect("title init").event_index;
     let mut runtime = Runtime::new_game(data, StepFrames::default()).expect("START");
-    runtime
-        .enable_battles(&BattleFiles::load(pack).expect("battle pack"))
-        .expect("battles enabled");
+    runtime.enable_battles(files).expect("battles enabled");
     assert!(runtime.start_event(event));
     let mut saw_chaz_alone = false;
     for _ in 0..8_000 {
@@ -94,7 +84,7 @@ fn native_opening_reaches_retail_first_control_with_its_initial_state_intact() {
         Runtime::load_slot(runtime.data().clone(), &directory, 0, StepFrames::default())
             .expect("continue the saved game");
     restored
-        .enable_battles(&BattleFiles::load(pack).expect("battle pack"))
+        .enable_battles(files)
         .expect("continue arms battles");
     assert_eq!(
         restored.game().snapshot(),

@@ -9,7 +9,6 @@
 mod battle_session;
 
 use battle_session::*;
-use psiv_data::{BattleFiles, GameData};
 use psiv_runtime::{Button, CommandMenuView, MenuPage, MenuView, Pad, Session};
 
 /// Neutral frames while the window grows: the width each one drew, and the
@@ -34,11 +33,10 @@ fn grow(session: &mut Session) -> (Vec<u8>, CommandMenuView) {
 /// 2, 4, 6, 8 and 10 cells at f25167-f25171 and the list at f25172.
 #[test]
 fn the_strip_and_the_technique_window_grow_before_they_read_a_button() {
-    let Some(pack) = pack() else {
+    let Some((data, files)) = pack() else {
         return;
     };
-    let files = BattleFiles::load(pack).expect("battle files load");
-    let mut session = Session::start(GameData::load(pack).expect("pack loads"))
+    let mut session = Session::start(data)
         .with_battles(files)
         .field()
         .expect("the pack boots");
@@ -137,12 +135,11 @@ fn the_strip_and_the_technique_window_grow_before_they_read_a_button() {
 /// SKILL and ITEM.
 #[test]
 fn the_skill_and_item_windows_show_no_red_cursor_until_their_routine_runs() {
-    let Some(pack) = pack() else {
+    let Some((data, files)) = pack() else {
         return;
     };
-    let files = BattleFiles::load(pack).expect("battle files load");
     for (icon, page) in [(2, MenuPage::Skills), (3, MenuPage::Items)] {
-        let mut session = Session::start(GameData::load(pack).expect("pack loads"))
+        let mut session = Session::start(data.clone())
             .with_battles(files.clone())
             .field()
             .expect("the pack boots");
@@ -197,11 +194,10 @@ fn window_frames(session: &mut Session, frames: usize) -> Vec<(MenuPage, Option<
 ///   14..2 at A+7..A+13, gone at A+14, the next strip at A+15 (video f25869).
 #[test]
 fn the_windows_close_two_cells_a_frame_before_the_next_one_opens() {
-    let Some(pack) = pack() else {
+    let Some((data, files)) = pack() else {
         return;
     };
-    let files = BattleFiles::load(pack).expect("battle files load");
-    let mut session = Session::start(GameData::load(pack).expect("pack loads"))
+    let mut session = Session::start(data)
         .with_battles(files)
         .field()
         .expect("the pack boots");

@@ -75,6 +75,8 @@ mod shop;
 #[cfg(test)]
 mod suites;
 pub mod tape;
+#[cfg(test)]
+pub(crate) mod test_pack;
 pub mod tools;
 mod travel;
 #[cfg(test)]

@@ -8,38 +8,26 @@
 //! hand-built saves only place the party and fill the pack, exactly as
 //! `session_menus.rs` builds its shops and inns.
 
-use std::path::Path;
-use std::sync::OnceLock;
+#[expect(
+    dead_code,
+    reason = "integration test targets use different subsets of common helpers"
+)]
+mod common;
 
 use psiv_core::{Cell, CharId, GameState, HOME_X, HOME_Y, PixelPos, RetailLocation, RetailSave};
-use psiv_data::{BattleFiles, GameData};
 use psiv_runtime::{Button, CampPage, Frame, Pad, Runtime, RuntimeEvent, Session, ShopPage};
 
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
-
 fn pack_present() -> bool {
-    Path::new(PACK).join("manifest.json").is_file()
-}
-
-/// The pack, read once for the whole test binary.
-fn pack() -> &'static (GameData, BattleFiles) {
-    static PACK_FILES: OnceLock<(GameData, BattleFiles)> = OnceLock::new();
-    PACK_FILES.get_or_init(|| {
-        let path = Path::new(PACK);
-        (
-            GameData::load(path).expect("pack loads"),
-            BattleFiles::load(path).expect("battle files load"),
-        )
-    })
+    common::pack_path("manifest.json").is_some()
 }
 
 /// A session standing at `(map, x, y)` with `game`'s state, battle data loaded
 /// (the camp needs the item tables).
 fn session_at(place: (u16, u16, u16), game: &GameState) -> Session {
-    let (data, files) = pack();
+    let (data, files) = (common::game_data(), common::battle_files());
     let (map, x, y) = place;
-    Session::start(data.clone())
-        .with_battles(files.clone())
+    Session::start(data)
+        .with_battles(files)
         .from_save(RetailSave {
             snapshot: game.snapshot(),
             location: RetailLocation {
@@ -55,9 +43,9 @@ fn session_at(place: (u16, u16, u16), game: &GameState) -> Session {
 
 /// A new game's state: the roster the title's initializer builds.
 fn fresh_game() -> GameState {
-    let (data, files) = pack();
-    let initial = Session::start(data.clone())
-        .with_battles(files.clone())
+    let (data, files) = (common::game_data(), common::battle_files());
+    let initial = Session::start(data)
+        .with_battles(files)
         .new_game()
         .expect("START");
     GameState::from_snapshot(&initial.runtime().game().snapshot())

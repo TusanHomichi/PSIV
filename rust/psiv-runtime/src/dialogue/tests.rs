@@ -9,24 +9,12 @@
 
 use super::{Opening, TextFlow};
 use psiv_core::{Flag, GameState};
-use psiv_data::{ActionKind, Ctrl, DialogueEntry, DialogueSet, FlagScope, PageEnd, Segment};
-use std::path::PathBuf;
+use psiv_data::{ActionKind, Ctrl, DialogueEntry, FlagScope, PageEnd, Segment};
 
 /// A fresh game state: no event flags set, which is the state the extractor's
 /// own pagination was decoded in.
 fn no_flags() -> GameState {
     GameState::new()
-}
-
-/// The local runtime pack, for the rules that are about retail data rather
-/// than about a synthetic entry.
-pub(super) fn pack_dir() -> PathBuf {
-    match std::env::var_os("PSIV_RUNTIME_PACK") {
-        Some(path) => PathBuf::from(path),
-        None => PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join("runtime-pack"),
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -327,12 +315,10 @@ fn scene_resume_after_entry_terminator_opens_the_following_entry() {
 
 #[test]
 fn after_igglanova_dialogue_has_three_scene_calls_and_no_lost_pages() {
-    let dir = pack_dir();
-    if !dir.join("dialogue/trees.json").is_file() {
+    let Some(set) = crate::test_pack::try_dialogue_set() else {
         return;
-    }
+    };
     let game = no_flags();
-    let set = DialogueSet::load(&dir).unwrap();
     let entry = set.entry(33, 18).unwrap();
     let mut flow = open(entry);
     let mut chunks = vec![Vec::new()];
@@ -447,12 +433,10 @@ fn choice_zero_continues_inside_entry_and_full_line_choices_keep_the_operands() 
 
 #[test]
 fn chaz_house_answers_reach_different_retail_responses_and_keep_alys_portrait() {
-    let dir = pack_dir();
-    if !dir.join("dialogue/trees.json").is_file() {
+    let Some(set) = crate::test_pack::try_dialogue_set() else {
         return;
-    }
+    };
     let game = no_flags();
-    let set = DialogueSet::load(&dir).unwrap();
     for yes in [true, false] {
         let mut flow = open(set.entry(10, 49).unwrap());
         for _ in 0..10 {

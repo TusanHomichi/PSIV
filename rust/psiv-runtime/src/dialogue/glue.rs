@@ -369,24 +369,9 @@ mod tests {
     use crate::dialogue::DialogueRunner;
     use crate::{Runtime, SceneDialogueOpen};
     use psiv_core::{GameState, StepFrames};
-    use psiv_data::GameData;
-    use std::path::{Path, PathBuf};
-
-    fn pack_dir() -> PathBuf {
-        match std::env::var_os("PSIV_RUNTIME_PACK") {
-            Some(path) => PathBuf::from(path),
-            None => PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../..")
-                .join("runtime-pack"),
-        }
-    }
 
     fn runtime() -> Option<Runtime> {
-        let dir = pack_dir();
-        if !dir.join("dialogue").join("trees.json").is_file() {
-            return None;
-        }
-        let data = GameData::load(Path::new(&dir)).ok()?;
+        let data = crate::test_pack::try_game_data("dialogue/trees.json")?;
         let rt = Runtime::new(
             data,
             0x010,
@@ -404,7 +389,7 @@ mod tests {
         use crate::pad::{Button, Pad};
         use psiv_data::{ActionKind, Ctrl, DialogueEntry, Segment};
 
-        if !pack_dir().join("manifest.json").is_file() {
+        if crate::test_pack::path("manifest.json").is_none() {
             eprintln!("skipping: no runtime pack");
             return;
         }

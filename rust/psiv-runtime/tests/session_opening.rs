@@ -11,15 +11,16 @@
 //! It is also the negative control's twin: with the pads left neutral the
 //! opening's box never closes, so the scene never hands control back.
 
-use std::path::Path;
+#[expect(
+    dead_code,
+    reason = "integration test targets use different subsets of common helpers"
+)]
+mod common;
 
 use psiv_core::{Cell, CharId, Flag};
-use psiv_data::GameData;
 use psiv_runtime::{
     Button, Frame, NpcDialogueOpen, Pad, Routed, Runtime, RuntimeEvent, SceneDialogueOpen, Session,
 };
-
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
 
 /// Frames between the pads' dialogue presses: a fresh press every fourth frame,
 /// with the released frames in between — the shape the oracle tapes use (a held
@@ -104,8 +105,7 @@ impl Player {
 /// dialogue pack, and the title's own opening event — one call, because the
 /// session's own `new_game` is what the title's START does.
 fn new_game() -> Player {
-    let pack = Path::new(PACK);
-    let data = GameData::load(pack).expect("pack loads");
+    let data = common::game_data();
     Player {
         session: Session::start(data).new_game().expect("START"),
         ticks: 0,
@@ -113,7 +113,7 @@ fn new_game() -> Player {
 }
 
 fn pack_present() -> bool {
-    Path::new(PACK).join("manifest.json").is_file()
+    common::pack_path("manifest.json").is_some()
 }
 
 /// The defect this follow-up fixes, pinned from the runtime's own side: a
@@ -175,7 +175,7 @@ fn the_opening_reaches_first_control_through_pads() {
         return;
     }
     let expected = {
-        let data = GameData::load(Path::new(PACK)).expect("pack loads");
+        let data = common::game_data();
         data.manifest().game_start.clone().expect("first control")
     };
     let mut player = new_game();

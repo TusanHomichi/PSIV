@@ -4,12 +4,9 @@
 
 mod timing;
 
-use std::path::Path;
-
-use super::{PACK, pack_present, runtime_at};
+use super::{pack_present, runtime_at};
 use crate::{Runtime, RuntimeEvent};
 use psiv_core::{CharId, Flag, Input, PresentationOp, SceneOp, palette};
-use psiv_data::GameData;
 
 /// One tick of a Le Roof run: the frame count, the events, the palette and
 /// the map-update calls so far.
@@ -182,7 +179,7 @@ fn meeting_le_roof_cycles_and_fades_in_its_palette() {
         return;
     }
     let ticks = le_roof_run(0x0048, &[], |_| false);
-    let data = GameData::load(Path::new(PACK)).expect("pack loads");
+    let data = crate::test_pack::game_data();
     let ramp = data
         .scene_palettes()
         .words(0x0007_0626)
@@ -267,7 +264,7 @@ fn meeting_le_roof_gives_back_the_room_palette() {
     if !pack_present() {
         return;
     }
-    let data = GameData::load(Path::new(PACK)).expect("pack loads");
+    let data = crate::test_pack::game_data();
     let silence = data
         .scene_palettes()
         .words(0x0018_711A)
@@ -400,7 +397,7 @@ fn le_roof_again_cycles_then_waits_with_map_updates() {
             }
         )
     });
-    let data = GameData::load(Path::new(PACK)).expect("pack loads");
+    let data = crate::test_pack::game_data();
     let ramp = data.scene_palettes().words(0x0007_0626).unwrap().to_vec();
     let cycle = data.scene_palettes().words(0x0007_0672).unwrap().to_vec();
     let first = le_roof_emitted(&ticks, 0, |op| {

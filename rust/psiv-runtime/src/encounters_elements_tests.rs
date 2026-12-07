@@ -1,17 +1,13 @@
 //! Element ids must survive the JSON names -> fixed cartridge slots bridge.
 use super::{battle_data, character_record};
 use psiv_core::battle::{ELEMENT_NAMES, PartyMember};
-use std::path::Path;
 
 #[test]
 fn all_party_and_enemy_resistances_use_cartridge_ids_regardless_of_census_order() {
-    let pack = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack"));
-    if !pack.join("manifest.json").is_file() {
-        eprintln!("runtime pack not present; skipping");
+    let Some(files) = crate::test_pack::try_battle_files("manifest.json") else {
         return;
-    }
-    let mut files = psiv_data::BattleFiles::load(pack).unwrap();
-    let data = battle_data(&files).unwrap();
+    };
+    let data = battle_data(files).unwrap();
     // Regression: alphabetical slot 11 was mechanical (immune), making
     // Earth fail against ZoranBult regardless of the roll.
     assert_eq!(data.enemy(10).unwrap().properties[10], 2);
@@ -50,6 +46,7 @@ fn all_party_and_enemy_resistances_use_cartridge_ids_regardless_of_census_order(
             );
         }
     }
+    let mut files = files.clone();
     files.enemies.properties.reverse();
     let reversed = battle_data(&files).unwrap();
     assert_eq!(reversed.enemy(10).unwrap(), data.enemy(10).unwrap());

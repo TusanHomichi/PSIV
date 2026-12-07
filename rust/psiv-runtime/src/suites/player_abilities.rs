@@ -1,19 +1,23 @@
 //! Inventory bridge: report the actual core dispatch gates, using psiv-data.
 use psiv_data::BattleFiles;
-use std::path::Path;
 
 #[test]
 fn player_ability_dispatch_inventory() {
-    let pack = std::env::var_os("PSIV_PLAYER_PACK").map_or_else(
-        || Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack")).to_path_buf(),
-        Into::into,
-    );
-    if !pack.join("manifest.json").is_file() {
-        eprintln!("runtime pack not present; skipping");
+    let owned_files;
+    let files = if let Some(custom) = std::env::var_os("PSIV_PLAYER_PACK") {
+        let pack = std::path::PathBuf::from(custom);
+        if !pack.join("manifest.json").is_file() {
+            eprintln!("runtime pack not present; skipping");
+            return;
+        }
+        owned_files = BattleFiles::load(&pack).expect("player inventory requires the decoded pack");
+        &owned_files
+    } else if let Some(cached) = crate::test_pack::try_battle_files("manifest.json") {
+        cached
+    } else {
         return;
-    }
-    let files = BattleFiles::load(&pack).expect("player inventory requires the decoded pack");
-    let data = crate::battle_data(&files).unwrap();
+    };
+    let data = crate::battle_data(files).unwrap();
     let techniques: Vec<_> = data.techniques().collect();
     let skills: Vec<_> = data.skills().collect();
     assert_eq!(techniques.len(), 40);

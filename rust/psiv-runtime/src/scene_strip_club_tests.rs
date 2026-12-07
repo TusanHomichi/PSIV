@@ -13,7 +13,7 @@ const STAGE_VIEW: (i32, i32) = (0x188, 0x168);
 const TRIGGER_ROW: u16 = 37;
 
 fn party_below_the_stage(column: u16) -> Runtime {
-    let data = GameData::load(&pack_dir()).unwrap();
+    let data = crate::test_pack::game_data();
     let mut game = GameState::new();
     game.set_party([Some(CharId(0)), Some(CharId(1)), None, None, None]);
     Runtime::from_save(

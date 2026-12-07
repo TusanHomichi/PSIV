@@ -1,11 +1,7 @@
 //! Zero-ROM end-to-end integration test against the committed MIT `packs/sandbox/`.
 
-use std::path::Path;
-
 use psiv_data::{BattleFiles, CommandUiArt, DamageDigitArt, GameData};
 use psiv_runtime::{Button, Pad, Session};
-
-const SANDBOX_PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../packs/sandbox");
 
 fn pulse(session: &mut Session, button: Button, hold: usize, release: usize) {
     let pressed = Pad::NEUTRAL.with(button);
@@ -57,16 +53,16 @@ fn dismiss_dialogue(session: &mut Session) {
 
 #[test]
 fn sandbox_pack_loads_title_field_dialogue_chest_warp_and_battle() {
-    let pack = Path::new(SANDBOX_PACK);
+    let pack = psiv_testkit::sandbox_pack();
     assert!(
         pack.join("manifest.json").is_file(),
         "packs/sandbox/manifest.json missing"
     );
 
-    let data = GameData::load(pack).expect("GameData::load(packs/sandbox)");
-    let battle_files = BattleFiles::load(pack).expect("BattleFiles::load(packs/sandbox)");
-    let _cmd_ui = CommandUiArt::load(pack).expect("CommandUiArt::load(packs/sandbox)");
-    let _dmg = DamageDigitArt::load(pack).expect("DamageDigitArt::load(packs/sandbox)");
+    let data = GameData::load(&pack).expect("GameData::load(packs/sandbox)");
+    let battle_files = BattleFiles::load(&pack).expect("BattleFiles::load(packs/sandbox)");
+    let _cmd_ui = CommandUiArt::load(&pack).expect("CommandUiArt::load(packs/sandbox)");
+    let _dmg = DamageDigitArt::load(&pack).expect("DamageDigitArt::load(packs/sandbox)");
 
     // 1. Power on into Title and verify Title -> START lands at SandboxTown (0x010) (10, 7).
     let mut session = Session::start(data)
@@ -203,9 +199,9 @@ fn sandbox_pack_loads_title_field_dialogue_chest_warp_and_battle() {
 
 #[test]
 fn sandbox_pack_opens_directly_via_start_new_game_with_no_opening_scene() {
-    let pack = Path::new(SANDBOX_PACK);
-    let data = GameData::load(pack).expect("sandbox game data");
-    let battles = BattleFiles::load(pack).expect("sandbox battle files");
+    let pack = psiv_testkit::sandbox_pack();
+    let data = GameData::load(&pack).expect("sandbox game data");
+    let battles = BattleFiles::load(&pack).expect("sandbox battle files");
 
     let session = Session::start(data)
         .with_battles(battles)

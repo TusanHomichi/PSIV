@@ -1,30 +1,18 @@
 //! Retail-pack combination attack integration tests.
 
-use std::path::Path;
-
-use psiv_core::battle::{
-    Battle, BattleEvent, Command, FighterId, PartyMember, RoundOrders, SliceRolls,
-};
-use psiv_data::BattleFiles;
+use psiv_core::battle::{Battle, BattleEvent, Command, PartyMember, RoundOrders, SliceRolls};
 
 use crate::encounters::battle_data;
-
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
-
-fn id(v: u8) -> FighterId {
-    FighterId::new(v).expect("valid fighter id")
-}
+use crate::test_pack::fighter_id as id;
 
 #[test]
 fn retail_pack_loads_all_fourteen_combos_and_executes_fire_storm() {
-    let pack = Path::new(PACK);
-    if !pack.join("manifest.json").is_file() {
+    let Some(files) = crate::test_pack::try_battle_files("manifest.json") else {
         eprintln!("runtime pack not present; skipping");
         return;
-    }
-    let files = BattleFiles::load(pack).expect("battle files load");
+    };
     assert_eq!(files.abilities.combos.len(), 14);
-    let data = battle_data(&files).expect("battle data builds");
+    let data = battle_data(files).expect("battle data builds");
     assert_eq!(data.combos().count(), 14);
 
     // Seat Chaz (knows Foi=1) and Alys (knows Zan=10) from retail character records.

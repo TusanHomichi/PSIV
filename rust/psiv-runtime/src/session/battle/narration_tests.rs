@@ -2,10 +2,7 @@
 //! the Godot crate's battle timeline (commit 25701a1) with the strings they pin.
 
 use super::*;
-
-fn id(value: u8) -> FighterId {
-    FighterId::new(value).expect("valid fighter id")
-}
+use crate::test_pack::fighter_id as id;
 
 #[test]
 fn tp_restoration_uses_existing_prose_without_an_hp_damage_beat() {

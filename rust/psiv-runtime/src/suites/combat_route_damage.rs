@@ -4,25 +4,50 @@
 
 use psiv_data::BattleFiles;
 use serde_json::json;
-use std::path::{Path, PathBuf};
+use std::ops::Deref;
 
-fn pack_path() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join(std::env::var_os("PSIV_RUNTIME_PACK").unwrap_or_else(|| "runtime-pack".into()))
+enum RouteFiles {
+    Cached(&'static BattleFiles),
+    Owned(Box<BattleFiles>),
+}
+
+impl Deref for RouteFiles {
+    type Target = BattleFiles;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Cached(files) => files,
+            Self::Owned(files) => files,
+        }
+    }
+}
+
+fn route_battle_files(skip_note: &str) -> Option<RouteFiles> {
+    if let Some(override_dir) = std::env::var_os("PSIV_RUNTIME_PACK") {
+        let pack = psiv_testkit::repo_root().join(override_dir);
+        if !pack.join("manifest.json").is_file() {
+            eprintln!("runtime pack absent at {}; {skip_note}", pack.display());
+            return None;
+        }
+        return Some(RouteFiles::Owned(Box::new(
+            BattleFiles::load(&pack).expect("validated battle pack"),
+        )));
+    }
+    let Some(files) = crate::test_pack::try_battle_files("manifest.json") else {
+        eprintln!(
+            "runtime pack absent at {}; {skip_note}",
+            crate::test_pack::dir().display()
+        );
+        return None;
+    };
+    Some(RouteFiles::Cached(files))
 }
 
 #[test]
 fn route_replay_records_load_through_the_validated_pack() {
-    let pack = pack_path();
-    if !pack.join("manifest.json").is_file() {
-        eprintln!(
-            "runtime pack absent at {}; skipping route replay input",
-            pack.display()
-        );
+    let Some(files) = route_battle_files("skipping route replay input") else {
         return;
-    }
-    let files = BattleFiles::load(&pack).expect("validated battle pack");
+    };
     let data = crate::battle_data(&files).expect("the existing battle bridge");
     let enemies = files
         .enemies
@@ -52,9 +77,7 @@ fn route_replay_records_load_through_the_validated_pack() {
     assert_eq!(enemies.len(), files.enemies.enemies.len());
     assert!(!skills.is_empty());
     if let Some(output) = std::env::var_os("PSIV_REPLAY_PACK_OUT") {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(output);
+        let path = psiv_testkit::repo_root().join(output);
         std::fs::create_dir_all(path.parent().expect("output directory")).unwrap();
         std::fs::write(
             &path,
@@ -74,12 +97,9 @@ fn flaeli_uses_each_carriers_pack_stats_and_only_its_stored_target() {
         Battle, BattleEvent, Command, FighterId, FormationEnemy, FormationRecord, PartyMember,
         RoundOrders, SliceRolls, calculate_damage, clamp_damage,
     };
-    let pack = pack_path();
-    if !pack.join("manifest.json").is_file() {
-        eprintln!("runtime pack absent; skipping pack-backed FLAELI carriers");
+    let Some(files) = route_battle_files("skipping pack-backed FLAELI carriers") else {
         return;
-    }
-    let files = BattleFiles::load(&pack).unwrap();
+    };
     let data = crate::battle_data(&files).unwrap();
     for enemy_id in [111, 112, 113, 138, 121, 125] {
         let mut enemy = data.enemy(enemy_id).unwrap().clone();

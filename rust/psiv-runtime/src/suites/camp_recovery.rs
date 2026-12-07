@@ -1,54 +1,35 @@
 //! Field inventory recovery uses field RNG and the cartridge's target masks.
-use crate::{CampUseResult, Runtime};
+use crate::CampUseResult;
+use crate::test_pack::RuntimeFixture;
 use psiv_core::battle::Lcg41;
-use psiv_core::{CharId, GameState, RetailLocation, RetailSave, StepFrames, field_healing};
-use psiv_data::{BattleFiles, GameData};
-use std::path::Path;
+use psiv_core::{CharId, field_healing};
 
 #[test]
 fn field_recovery_rolls_through_the_first_empty_slot_and_obeys_target_rules() {
-    let pack = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack"));
-    if !pack.join("manifest.json").exists() {
+    if crate::test_pack::path("manifest.json").is_none() {
         return;
     }
-    let data = GameData::load(pack).unwrap();
-    let files = BattleFiles::load(pack).unwrap();
-    let mut initial = Runtime::new_game(data.clone(), StepFrames::default()).unwrap();
-    initial.enable_battles(&files).unwrap();
-    let mut game = GameState::from_snapshot(&initial.game().snapshot());
-    game.set_party([
-        Some(CharId(0)),
-        Some(CharId(1)),
-        Some(CharId(6)),
-        None,
-        None,
-    ]);
-    for (id, hp, max_hp, status) in [(0, 1, 400, 0x1B), (1, 0, 53, 5), (6, 0, 999, 0x51)] {
-        let stats = game.roster_mut().get_mut(CharId(id)).unwrap();
-        stats.curr_hp = hp;
-        stats.max_hp = max_hp;
-        stats.status = status;
-    }
-    assert!(game.roster().get(CharId(6)).unwrap().is_android());
-    for item in [131, 125, 128, 129, 134, 130, 130, 125, 144, 144] {
-        game.inventory_mut().add(item).unwrap();
-    }
-    let mut rt = Runtime::from_save(
-        data,
-        RetailSave {
-            snapshot: game.snapshot(),
-            location: RetailLocation {
-                world_index: 0,
-                map_index_2: 0,
-                map_index: 0x13,
-                char_x: 768,
-                char_y: 304,
-            },
-        },
-        StepFrames::default(),
-    )
-    .unwrap();
-    rt.enable_battles(&files).unwrap();
+    let mut rt = RuntimeFixture::from_new_game(0x13)
+        .party([
+            Some(CharId(0)),
+            Some(CharId(1)),
+            Some(CharId(6)),
+            None,
+            None,
+        ])
+        .pos_px(768, 304)
+        .build_with(|game| {
+            for (id, hp, max_hp, status) in [(0, 1, 400, 0x1B), (1, 0, 53, 5), (6, 0, 999, 0x51)] {
+                let stats = game.roster_mut().get_mut(CharId(id)).unwrap();
+                stats.curr_hp = hp;
+                stats.max_hp = max_hp;
+                stats.status = status;
+            }
+            assert!(game.roster().get(CharId(6)).unwrap().is_android());
+            for item in [131, 125, 128, 129, 134, 130, 130, 125, 144, 144] {
+                game.inventory_mut().add(item).unwrap();
+            }
+        });
     rt.set_rng_seed(0x0101_5678);
     let mut reference = Lcg41::new(0x0101_5678);
     let star = field_healing(64, 64, &mut reference);

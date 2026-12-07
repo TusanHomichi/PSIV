@@ -1,44 +1,12 @@
 //! Presentation-effect ordering at the runtime scene boundary.
 
-use std::path::Path;
-
-use crate::{Runtime, RuntimeEvent};
-use psiv_core::{CharId, GameState, Input, RetailLocation, RetailSave, SceneOp, StepFrames};
-use psiv_data::GameData;
-
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
-
-fn runtime_with_four_party_at(map: u16) -> Runtime {
-    let data = GameData::load(Path::new(PACK)).expect("pack loads");
-    let mut game = GameState::new();
-    for (slot, id) in [CharId(0), CharId(1), CharId(2), CharId(4)]
-        .into_iter()
-        .enumerate()
-    {
-        game.set_party_slot(slot, Some(id))
-            .expect("party slot exists");
-    }
-    Runtime::from_save(
-        data,
-        RetailSave {
-            snapshot: game.snapshot(),
-            location: RetailLocation {
-                world_index: 0,
-                map_index_2: 0,
-                map_index: map,
-                char_x: 16,
-                char_y: 16,
-            },
-        },
-        StepFrames::default(),
-    )
-    .expect("runtime with seeded party starts")
-}
+use super::scene_harness::runtime_with_four_party_at;
+use crate::RuntimeEvent;
+use psiv_core::{Input, SceneOp, StepFrames};
 
 #[test]
 fn presentation_events_keep_scene_order_and_tick_boundaries() {
-    if !Path::new(PACK).join("manifest.json").is_file() {
-        eprintln!("runtime pack not present; skipping");
+    if crate::test_pack::path("manifest.json").is_none() {
         return;
     }
 
@@ -93,7 +61,7 @@ fn panel_op_snapshot_survives_a_later_dialogue_close() {
     use psiv_core::{EventIndex, SceneRunner};
     use psiv_data::{DialogueEntry, Segment};
 
-    if !Path::new(PACK).join("manifest.json").is_file() {
+    if crate::test_pack::path("manifest.json").is_none() {
         eprintln!("runtime pack not present; skipping");
         return;
     }
@@ -151,7 +119,7 @@ fn session_input_close_precedes_a_same_frame_panel_op() {
     use psiv_core::{EventIndex, SceneRunner};
     use psiv_data::{DialogueEntry, Segment};
 
-    if !Path::new(PACK).join("manifest.json").is_file() {
+    if crate::test_pack::path("manifest.json").is_none() {
         eprintln!("runtime pack not present; skipping");
         return;
     }

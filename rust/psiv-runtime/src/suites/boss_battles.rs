@@ -1,16 +1,11 @@
 //! Headless event-battle coverage against the extracted opening-act pack.
 
-use std::path::Path;
-
 use crate::{Runtime, RuntimeEvent};
 use psiv_core::battle::{BattleEvent, Outcome, RoundOrders};
 use psiv_core::{Cell, Direction, Flag, Input, StepFrames};
-use psiv_data::{BattleFiles, GameData};
-
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
 
 fn runtime_with_battles() -> Runtime {
-    let data = GameData::load(Path::new(PACK)).expect("pack loads");
+    let data = crate::test_pack::game_data();
     let start = data.manifest().game_start.clone().expect("game start");
     let mut runtime = Runtime::new(
         data,
@@ -20,8 +15,9 @@ fn runtime_with_battles() -> Runtime {
         StepFrames::default(),
     )
     .expect("runtime starts");
-    let files = BattleFiles::load(Path::new(PACK)).expect("battle files load");
-    runtime.enable_battles(&files).expect("battles enable");
+    runtime
+        .enable_battles(crate::test_pack::battle_files())
+        .expect("battles enable");
     runtime
 }
 
@@ -30,8 +26,7 @@ fn loading_uses_initialized_presence_for_both_entry_kinds_without_losing_refill_
     use crate::BattleStart::{Encounter, EventBattle};
     use psiv_core::battle::{FighterId, Side};
 
-    if !Path::new(PACK).join("manifest.json").is_file() {
-        eprintln!("runtime pack not present; skipping");
+    if crate::test_pack::path("manifest.json").is_none() {
         return;
     }
 
@@ -83,30 +78,7 @@ fn loading_uses_initialized_presence_for_both_entry_kinds_without_losing_refill_
 }
 
 fn drive_scene(runtime: &mut Runtime, event: u16) -> Vec<RuntimeEvent> {
-    assert!(runtime.start_event(event), "event {event:#x} starts");
-    let mut log = Vec::new();
-    for _ in 0..10_000 {
-        let events = runtime.tick(Input::Neutral);
-        for item in &events {
-            if matches!(item, RuntimeEvent::SceneChoiceRequested) {
-                runtime.dialogue_choice(true);
-            }
-            if matches!(
-                item,
-                RuntimeEvent::SceneDialogue { .. } | RuntimeEvent::SceneDialogueResume
-            ) {
-                runtime.dialogue_closed();
-            }
-        }
-        log.extend(events);
-        if !runtime.scene_active() {
-            return log;
-        }
-    }
-    panic!(
-        "event {event:#x} did not finish; tail: {:?}",
-        &log[log.len().saturating_sub(6)..]
-    );
+    super::scene_harness::drive_scene(runtime, event, false)
 }
 
 fn start_igglanova(runtime: &mut Runtime) -> Vec<BattleEvent> {
@@ -159,8 +131,7 @@ fn resolve_with_attacks(runtime: &mut Runtime) -> Outcome {
 
 #[test]
 fn containers_unlock_igglanova_boss_and_resume_story_on_victory() {
-    if !Path::new(PACK).join("battle").is_dir() {
-        eprintln!("pack battle section not present; skipping");
+    if crate::test_pack::path("battle").is_none() {
         return;
     }
     let mut runtime = runtime_with_battles();
@@ -236,7 +207,7 @@ fn containers_unlock_igglanova_boss_and_resume_story_on_victory() {
 
 #[test]
 fn igglanova_defeat_ends_play_without_reviving_or_replaying_the_scene() {
-    if !Path::new(PACK).join("battle").is_dir() {
+    if crate::test_pack::path("battle").is_none() {
         return;
     }
     let mut runtime = runtime_with_battles();
@@ -269,8 +240,7 @@ fn igglanova_defeat_ends_play_without_reviving_or_replaying_the_scene() {
 /// and the battle, with its one opening roll, on the last.
 #[test]
 fn the_event_battle_starts_and_rolls_at_its_entrys_end() {
-    if !Path::new(PACK).join("battle").is_dir() {
-        eprintln!("pack battle section not present; skipping");
+    if crate::test_pack::path("battle").is_none() {
         return;
     }
     let mut runtime = runtime_with_battles();

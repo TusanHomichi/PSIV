@@ -12,28 +12,14 @@
 //! pair any turn can run (140 Zio2's `$53` NIGHTMARE is the one such slot).
 
 use psiv_core::battle::{EnemyAiCondition, dispatch_owner};
-use psiv_data::BattleFiles;
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
-
-fn pack_path() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join(std::env::var_os("PSIV_RUNTIME_PACK").unwrap_or_else(|| "runtime-pack".into()))
-}
 
 #[test]
 fn every_rollable_pair_has_a_resolver() {
-    let pack = pack_path();
-    if !pack.join("manifest.json").is_file() {
-        eprintln!(
-            "runtime pack absent at {}; skipping the dispatch census",
-            pack.display()
-        );
+    let Some(files) = crate::test_pack::try_battle_files("manifest.json") else {
         return;
-    }
-    let files = BattleFiles::load(&pack).expect("validated battle pack");
-    let data = crate::battle_data(&files).expect("the battle bridge");
+    };
+    let data = crate::battle_data(files).expect("the battle bridge");
     let mut unrouted = BTreeSet::new();
     let mut pairs = 0;
     for entry in &files.enemies.enemies {

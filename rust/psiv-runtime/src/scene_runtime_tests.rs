@@ -1,16 +1,12 @@
 //! The boarding-sound and saved-sound-word tests of `scene_runtime.rs`.
 use super::*;
 use psiv_core::{Cell, Direction, MapId, StepFrames};
-use std::path::Path;
 
 #[test]
 fn all_three_boarding_frames_skip_same_track_and_emit_both_writes_on_mismatch() {
-    let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime-pack");
-    if !pack.join("manifest.json").is_file() {
-        eprintln!("runtime pack not present; skipping");
+    let Some(data) = crate::test_pack::try_game_data("manifest.json") else {
         return;
-    }
-    let data = psiv_data::GameData::load(&pack).expect("pack loads");
+    };
     for event in [9, 10, 11] {
         for saved in [0x8D, 0x84] {
             let mut runtime = Runtime::new(
@@ -62,12 +58,9 @@ fn all_three_boarding_frames_skip_same_track_and_emit_both_writes_on_mismatch() 
 
 #[test]
 fn saved_sound_word_resets_at_start_and_follows_field_but_not_refresh_loads() {
-    let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime-pack");
-    if !pack.join("manifest.json").is_file() {
-        eprintln!("runtime pack not present; skipping");
+    let Some(data) = crate::test_pack::try_game_data("manifest.json") else {
         return;
-    }
-    let data = psiv_data::GameData::load(&pack).expect("pack loads");
+    };
     let map_music = data.map(psiv_data::MapId(0)).unwrap().music.id;
     assert_ne!(map_music, 0);
     assert_ne!(map_music, 0x8D);
@@ -124,12 +117,9 @@ fn saved_sound_word_resets_at_start_and_follows_field_but_not_refresh_loads() {
 #[test]
 fn a_dead_or_paralysed_member_holds_its_walk_and_no_other_status_does() {
     // `FieldObj_UpdateStatus` tests status bits 1 and 2 only.
-    let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime-pack");
-    if !pack.join("manifest.json").is_file() {
-        eprintln!("runtime pack not present; skipping");
+    let Some(data) = crate::test_pack::try_game_data("manifest.json") else {
         return;
-    }
-    let data = psiv_data::GameData::load(&pack).expect("pack loads");
+    };
     let mut runtime = Runtime::new(
         data,
         0,

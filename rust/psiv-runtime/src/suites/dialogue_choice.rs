@@ -1,56 +1,28 @@
 //! The player's answer, including NO, controls Chaz's house recovery.
+use crate::test_pack::RuntimeFixture;
 use crate::{Runtime, RuntimeEvent};
-use psiv_core::{
-    Cell, CharId, Direction, GameState, Input, RetailLocation, RetailSave, StepFrames,
-};
-use psiv_data::{BattleFiles, GameData};
+use psiv_core::{CharId, Input};
 use std::path::Path;
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
 
 fn fixture() -> Option<Runtime> {
-    let pack = Path::new(PACK);
-    if !pack.join("manifest.json").is_file() {
-        return None;
-    }
-    let files = BattleFiles::load(pack).unwrap();
-    let mut initial = Runtime::new(
-        GameData::load(pack).unwrap(),
-        0x13,
-        Cell::new(48, 19),
-        Direction::Down,
-        StepFrames::default(),
+    crate::test_pack::path("manifest.json")?;
+    Some(
+        RuntimeFixture::new(0x5E)
+            .party([Some(CharId(1)), Some(CharId(0)), None, None, None])
+            .pos_px(368, 544)
+            .build_with(|game| {
+                for who in [CharId(0), CharId(1)] {
+                    let stats = game.roster_mut().get_mut(who).unwrap();
+                    stats.curr_hp = 1;
+                    stats.curr_tp = 1;
+                    stats.curr_skill_uses = [0; 8];
+                }
+                for vehicle in game.vehicles_mut() {
+                    vehicle.current_hp = 3;
+                    vehicle.current_skill_uses = [0; 8];
+                }
+            }),
     )
-    .unwrap();
-    initial.enable_battles(&files).unwrap();
-    let mut game = GameState::from_snapshot(&initial.game().snapshot());
-    game.set_party([Some(CharId(1)), Some(CharId(0)), None, None, None]);
-    for who in [CharId(0), CharId(1)] {
-        let stats = game.roster_mut().get_mut(who).unwrap();
-        stats.curr_hp = 1;
-        stats.curr_tp = 1;
-        stats.curr_skill_uses = [0; 8];
-    }
-    for vehicle in game.vehicles_mut() {
-        vehicle.current_hp = 3;
-        vehicle.current_skill_uses = [0; 8];
-    }
-    let mut rt = Runtime::from_save(
-        GameData::load(pack).unwrap(),
-        RetailSave {
-            snapshot: game.snapshot(),
-            location: RetailLocation {
-                world_index: 0,
-                map_index_2: 0,
-                map_index: 0x5E,
-                char_x: 368,
-                char_y: 544,
-            },
-        },
-        StepFrames::default(),
-    )
-    .unwrap();
-    rt.enable_battles(&files).unwrap();
-    Some(rt)
 }
 
 fn run_house(yes: bool, delayed: bool) {

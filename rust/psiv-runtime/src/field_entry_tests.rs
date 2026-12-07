@@ -1,27 +1,10 @@
 //! Map-entry checks use the loaded map before movement or encounter rolls.
 use super::*;
 use psiv_core::{CameraGates, CameraPlane, Input, MapId};
-use psiv_data::BattleFiles;
-use std::path::Path;
-
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
 
 fn runtime(map: u16, cell: Cell) -> Option<Runtime> {
-    let pack = Path::new(PACK);
-    if !pack.join("manifest.json").is_file() {
-        eprintln!("runtime pack absent; skipping");
-        return None;
-    }
-    Some(
-        Runtime::new(
-            GameData::load(pack).unwrap(),
-            map,
-            cell,
-            Direction::Up,
-            StepFrames::default(),
-        )
-        .unwrap(),
-    )
+    let data = crate::test_pack::try_game_data("manifest.json")?;
+    Some(Runtime::new(data, map, cell, Direction::Up, StepFrames::default()).unwrap())
 }
 
 #[test]
@@ -136,8 +119,7 @@ fn map_load_rearms_nine_free_encounter_steps_and_the_tenth_roll() {
     let Some(mut rt) = runtime(0x2B, Cell::new(17, 52)) else {
         return;
     };
-    rt.enable_battles(&BattleFiles::load(Path::new(PACK)).unwrap())
-        .unwrap();
+    rt.enable_battles(crate::test_pack::battle_files()).unwrap();
     for _ in 0..20 {
         rt.battles.as_mut().unwrap().clock.step();
     }

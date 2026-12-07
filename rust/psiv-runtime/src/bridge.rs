@@ -784,12 +784,7 @@ mod tests {
     /// Mile (`$01D`) from the local pack: the ranch owner (object 0,
     /// `NPCType7`, `$50`) and the townsfolk walkers (`NPCType2`, `$3C`).
     fn mile() -> Option<MapRecord> {
-        let pack = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack"));
-        if !pack.join("manifest.json").is_file() {
-            eprintln!("pack absent; skipping");
-            return None;
-        }
-        let data = GameData::load(pack).expect("pack loads");
+        let data = crate::test_pack::try_game_data("manifest.json")?;
         Some(data.map(psiv_data::MapId(0x01D)).expect("Mile").clone())
     }
 
@@ -938,12 +933,9 @@ mod tests {
     /// Tinkerbell walks after Rocky instead of standing still.
     #[test]
     fn rocky_house_installs_tinkerbell_controller_and_follows_rocky() {
-        let pack = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack"));
-        if !pack.join("manifest.json").is_file() {
-            eprintln!("pack absent; skipping");
+        let Some(data) = crate::test_pack::try_game_data("manifest.json") else {
             return;
-        }
-        let data = GameData::load(pack).expect("pack loads");
+        };
         let record = data
             .map(psiv_data::MapId(0x065))
             .expect("RockyHouse")

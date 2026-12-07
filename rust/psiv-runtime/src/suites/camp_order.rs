@@ -2,18 +2,12 @@
 use crate::{Runtime, RuntimeEvent};
 use psiv_core::battle::{Side, SliceRolls, choose_target, targetable_party};
 use psiv_core::{CharId, GameState, RetailLocation, RetailSave, StepFrames};
-use psiv_data::{BattleFiles, GameData};
-use std::path::Path;
 
 #[test]
 fn camp_order_is_atomic_preserves_positions_and_stats_and_survives_save() {
-    let pack = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack"));
-    if !pack.join("manifest.json").is_file() {
-        eprintln!("runtime pack not present; skipping");
+    let Some((data, files)) = crate::test_pack::try_both("manifest.json") else {
         return;
-    }
-    let data = GameData::load(pack).unwrap();
-    let files = BattleFiles::load(pack).unwrap();
+    };
     let mut game = GameState::new();
     game.set_party([
         Some(CharId(1)),
@@ -37,7 +31,7 @@ fn camp_order_is_atomic_preserves_positions_and_stats_and_survives_save() {
         StepFrames::default(),
     )
     .unwrap();
-    rt.enable_battles(&files).unwrap();
+    rt.enable_battles(files).unwrap();
     let before = rt.game().snapshot();
     let positions = rt.members();
     for invalid in [
@@ -62,7 +56,7 @@ fn camp_order_is_atomic_preserves_positions_and_stats_and_survives_save() {
     let dir = psiv_testkit::scratch_dir("order");
     rt.save_slot(&dir, 0).unwrap();
     let mut restored = Runtime::load_slot(data, &dir, 0, StepFrames::default()).unwrap();
-    restored.enable_battles(&files).unwrap();
+    restored.enable_battles(files).unwrap();
     assert_eq!(restored.game().snapshot(), expected);
     restored
         .start_battle(0xC1, restored.battle_party())

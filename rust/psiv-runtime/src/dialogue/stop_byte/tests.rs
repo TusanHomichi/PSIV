@@ -9,30 +9,16 @@ use crate::dialogue::{DialogueRunner, DialogueSignal};
 use crate::pad::{Button, Pad};
 use psiv_core::GameState;
 use psiv_data::DialogueSet;
-use std::path::PathBuf;
 use std::sync::Arc;
 
-fn pack_dir() -> PathBuf {
-    match std::env::var_os("PSIV_RUNTIME_PACK") {
-        Some(path) => PathBuf::from(path),
-        None => PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join("runtime-pack"),
-    }
-}
-
 fn pack() -> Option<Arc<DialogueSet>> {
-    let dir = pack_dir();
-    if !dir.join("dialogue").join("trees.json").is_file() {
-        eprintln!("skipping: no dialogue pack at {}", dir.display());
-        return None;
-    }
-    Some(Arc::new(DialogueSet::load(&dir).expect("the pack loads")))
+    crate::test_pack::try_dialogue_set()
 }
 
 /// Each entry's `raw_hex` from the pack file: `(tree, entry id, bytes)`.
 fn raw_entries() -> Vec<(u8, u16, Vec<u8>)> {
-    let text = std::fs::read_to_string(pack_dir().join("dialogue").join("trees.json")).unwrap();
+    let text = std::fs::read_to_string(crate::test_pack::dir().join("dialogue").join("trees.json"))
+        .unwrap();
     let value: serde_json::Value = serde_json::from_str(&text).unwrap();
     let mut found = Vec::new();
     for tree in value["trees"].as_array().unwrap() {

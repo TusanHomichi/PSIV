@@ -1,17 +1,12 @@
 //! All STATUS identities come from the extracted character records.
 use crate::Runtime;
 use psiv_core::{Cell, CharId, Direction, GameState, RetailLocation, RetailSave, StepFrames};
-use psiv_data::{BattleFiles, GameData};
-use std::path::Path;
 
 #[test]
 fn every_character_has_original_profession_age_and_distinct_status_art() {
-    let pack = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack"));
-    if !pack.join("manifest.json").exists() {
+    let Some((data, files)) = crate::test_pack::try_both("manifest.json") else {
         return;
-    }
-    let data = GameData::load(pack).unwrap();
-    let files = BattleFiles::load(pack).unwrap();
+    };
     let mut rt = Runtime::new(
         data.clone(),
         0x47,
@@ -20,7 +15,7 @@ fn every_character_has_original_profession_age_and_distinct_status_art() {
         StepFrames::default(),
     )
     .unwrap();
-    rt.enable_battles(&files).unwrap();
+    rt.enable_battles(files).unwrap();
     let expected = [
         ("HUNTER", Some(16)),
         ("HUNTER", None),
@@ -48,7 +43,7 @@ fn every_character_has_original_profession_age_and_distinct_status_art() {
             },
         };
         let mut selected = Runtime::from_save(data.clone(), save, StepFrames::default()).unwrap();
-        selected.enable_battles(&files).unwrap();
+        selected.enable_battles(files).unwrap();
         let camp = selected.camp_state();
         assert_eq!(camp.party[0].profession, profession);
         assert_eq!(camp.party[0].age, age);
@@ -58,6 +53,6 @@ fn every_character_has_original_profession_age_and_distinct_status_art() {
             .unwrap()
             .png;
         assert_eq!(path, &format!("battle/status_portraits/{id:02x}.png"));
-        assert!(pack.join(path).is_file());
+        assert!(crate::test_pack::dir().join(path).is_file());
     }
 }

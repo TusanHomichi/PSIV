@@ -1,67 +1,47 @@
 //! Real-pack field TECH/SKILL resource, targeting, status and RNG behavior.
+use crate::test_pack::RuntimeFixture;
 use crate::{
     CampAbilityKind::{Skill, Technique},
     CampUseResult, Runtime,
 };
 use psiv_core::battle::Lcg41;
-use psiv_core::{CharId, GameState, RetailLocation, RetailSave, StepFrames, field_healing};
-use psiv_data::{BattleFiles, GameData};
+use psiv_core::{CharId, field_healing};
 use std::path::Path;
 
 fn fixture(caster_status: u8, tp: u16) -> Option<Runtime> {
-    let pack = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack"));
-    if !pack.join("manifest.json").exists() {
-        return None;
-    }
-    let data = GameData::load(pack).unwrap();
-    let files = BattleFiles::load(pack).unwrap();
-    let mut initial = Runtime::new_game(data.clone(), StepFrames::default()).unwrap();
-    initial.enable_battles(&files).unwrap();
-    let mut game = GameState::from_snapshot(&initial.game().snapshot());
-    game.set_party([
-        Some(CharId(0)),
-        Some(CharId(2)),
-        Some(CharId(6)),
-        None,
-        None,
-    ]);
-    for (id, hp, max, status) in [
-        (0, 10, 400, caster_status),
-        (2, 0, 101, 5),
-        (6, 0, 999, 0x40),
-    ] {
-        let stats = game.roster_mut().get_mut(CharId(id)).unwrap();
-        stats.curr_hp = hp;
-        stats.max_hp = max;
-        stats.status = status;
-        stats.curr_tp = tp;
-        stats.max_tp = 500;
-        stats.mental.modified = 31;
-        stats.strength.modified = 40;
-    }
-    let chaz = game.roster_mut().get_mut(CharId(0)).unwrap();
-    chaz.techniques = [1, 34, 24, 27, 36, 37, 35, 25, 26, 28, 29, 39, 40, 0, 0, 0];
-    chaz.skills = [43, 44, 6, 0, 0, 0, 0, 0];
-    chaz.curr_skill_uses = [3; 8];
-    let demi = game.roster_mut().get_mut(CharId(6)).unwrap();
-    demi.skills = [42, 45, 54, 0, 0, 0, 0, 0];
-    demi.curr_skill_uses = [3; 8];
-    let mut rt = Runtime::from_save(
-        data,
-        RetailSave {
-            snapshot: game.snapshot(),
-            location: RetailLocation {
-                world_index: 0,
-                map_index_2: 0,
-                map_index: 0x13,
-                char_x: 768,
-                char_y: 304,
-            },
-        },
-        StepFrames::default(),
-    )
-    .unwrap();
-    rt.enable_battles(&files).unwrap();
+    crate::test_pack::path("manifest.json")?;
+    let mut rt = RuntimeFixture::from_new_game(0x13)
+        .party([
+            Some(CharId(0)),
+            Some(CharId(2)),
+            Some(CharId(6)),
+            None,
+            None,
+        ])
+        .pos_px(768, 304)
+        .build_with(|game| {
+            for (id, hp, max, status) in [
+                (0, 10, 400, caster_status),
+                (2, 0, 101, 5),
+                (6, 0, 999, 0x40),
+            ] {
+                let stats = game.roster_mut().get_mut(CharId(id)).unwrap();
+                stats.curr_hp = hp;
+                stats.max_hp = max;
+                stats.status = status;
+                stats.curr_tp = tp;
+                stats.max_tp = 500;
+                stats.mental.modified = 31;
+                stats.strength.modified = 40;
+            }
+            let chaz = game.roster_mut().get_mut(CharId(0)).unwrap();
+            chaz.techniques = [1, 34, 24, 27, 36, 37, 35, 25, 26, 28, 29, 39, 40, 0, 0, 0];
+            chaz.skills = [43, 44, 6, 0, 0, 0, 0, 0];
+            chaz.curr_skill_uses = [3; 8];
+            let demi = game.roster_mut().get_mut(CharId(6)).unwrap();
+            demi.skills = [42, 45, 54, 0, 0, 0, 0, 0];
+            demi.curr_skill_uses = [3; 8];
+        });
     rt.set_rng_seed(0x0101_5678);
     Some(rt)
 }

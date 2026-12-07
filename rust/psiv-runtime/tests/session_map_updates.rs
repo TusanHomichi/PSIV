@@ -14,7 +14,7 @@ use psiv_runtime::{Button, Pad, RuntimeEvent, Session};
 fn pack_path() -> PathBuf {
     std::env::var_os("PSIV_RUNTIME_PACK")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime-pack"))
+        .unwrap_or_else(psiv_testkit::runtime_pack_dir)
 }
 
 // A negative control copies its inputs instead of requiring privileged symlink

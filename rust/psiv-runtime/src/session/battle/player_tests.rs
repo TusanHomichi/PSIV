@@ -4,22 +4,16 @@ use psiv_core::battle::{Command, status};
 use psiv_core::{Cell, CharId, Direction, StepFrames};
 
 pub(super) fn runtime() -> Option<Runtime> {
-    let pack = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack"));
-    if !pack.join("manifest.json").is_file() {
-        eprintln!("runtime pack not present; skipping");
-        return None;
-    }
+    let (data, files) = crate::test_pack::try_both("manifest.json")?;
     let mut runtime = Runtime::new(
-        psiv_data::GameData::load(pack).expect("decoded runtime pack"),
+        data,
         0x13,
         Cell { x: 48, y: 19 },
         Direction::Down,
         StepFrames::default(),
     )
     .unwrap();
-    runtime
-        .enable_battles(&psiv_data::BattleFiles::load(pack).unwrap())
-        .unwrap();
+    runtime.enable_battles(files).unwrap();
     runtime.game.set_party([
         Some(CharId(1)),
         Some(CharId(0)),
