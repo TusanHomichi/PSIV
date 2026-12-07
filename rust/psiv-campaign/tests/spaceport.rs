@@ -8,9 +8,8 @@
 
 mod common;
 
-use common::pack;
+use common::Scenario;
 use psiv_campaign::driver::Driver;
-use psiv_core::{CharId, Flag, GameState, RetailLocation, RetailSave};
 use psiv_runtime::Session;
 
 const MOTA_SPACEPORT: u16 = 0xBF;
@@ -18,37 +17,10 @@ const MOTA_SPACEPORT: u16 = 0xBF;
 /// A Chaz/Rika/Rune party standing on row `y` of the spaceport's boarding corridor
 /// (column 30), with the flags the post-Zio story holds on arrival.
 fn at_the_gangway(y: u16) -> Option<Session> {
-    let set = pack()?;
-    let initial = Session::start(set.data.clone())
-        .with_battles(set.battle.clone())
-        .field()
-        .expect("the pack boots");
-    let mut game = GameState::from_snapshot(&initial.runtime().game().snapshot());
-    game.set_party([
-        Some(CharId(0)),
-        Some(CharId(5)),
-        Some(CharId(3)),
-        None,
-        None,
-    ]);
-    for flag in [0x08, 0x66, 0x68] {
-        game.set(Flag::event(flag)).expect("flag in range");
-    }
-    Some(
-        Session::start(set.data.clone())
-            .with_battles(set.battle.clone())
-            .from_save(RetailSave {
-                snapshot: game.snapshot(),
-                location: RetailLocation {
-                    world_index: 0,
-                    map_index_2: 0,
-                    map_index: MOTA_SPACEPORT,
-                    char_x: 30 * 16,
-                    char_y: y * 16,
-                },
-            })
-            .expect("the spaceport loads"),
-    )
+    Scenario::new(MOTA_SPACEPORT, 30, y)
+        .party(&[0, 5, 3])
+        .flags(&[0x08, 0x66, 0x68])
+        .build()
 }
 
 /// One step north onto the boarding row starts the ship's scene, which opens

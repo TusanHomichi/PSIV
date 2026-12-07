@@ -8,10 +8,9 @@
 
 use std::sync::OnceLock;
 
+use psiv_core::{CharId, Flag, GameState, PARTY_SLOTS, RetailLocation, RetailSave};
 use psiv_data::{BattleFiles, GameData};
-
-/// The pack directory, relative to this crate.
-pub const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
+use psiv_runtime::Session;
 
 /// The real route this crate ships.
 pub const MAIN_ROUTE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/routes/main.json");
@@ -26,6 +25,10 @@ pub fn bin() -> std::process::Command {
     std::process::Command::new(env!("CARGO_BIN_EXE_psiv-campaign"))
 }
 
+pub fn event_flag(driver: &psiv_campaign::driver::Driver, id: u16) -> bool {
+    driver.runtime().game().is_set(Flag::event(id))
+}
+
 pub struct Pack {
     pub data: GameData,
     pub battle: BattleFiles,
@@ -35,7 +38,7 @@ pub struct Pack {
 /// from a revision's own extractors), else the repository's `runtime-pack`.
 pub fn pack_dir() -> std::path::PathBuf {
     std::env::var_os("PSIV_RUNTIME_PACK")
-        .map_or_else(|| std::path::PathBuf::from(PACK), std::path::PathBuf::from)
+        .map_or_else(psiv_testkit::runtime_pack_dir, std::path::PathBuf::from)
 }
 
 /// The loaded pack, or `None` (after saying so) when it is absent.
@@ -54,6 +57,117 @@ pub fn pack() -> Option<&'static Pack> {
             })
         })
         .as_ref()
+}
+
+/// Builder for hand-placed `Session::from_save` integration test fixtures.
+pub struct Scenario {
+    map: u16,
+    x: u16,
+    y: u16,
+    world_index: u16,
+    map_index_2: u16,
+    party: [Option<CharId>; PARTY_SLOTS],
+    flags: Vec<u16>,
+    items: Vec<u8>,
+    money: Option<u32>,
+}
+
+impl Scenario {
+    pub fn new(map: u16, x: u16, y: u16) -> Self {
+        Self {
+            map,
+            x,
+            y,
+            world_index: 0,
+            map_index_2: 0,
+            party: [None; PARTY_SLOTS],
+            flags: Vec::new(),
+            items: Vec::new(),
+            money: None,
+        }
+    }
+
+    pub fn world(mut self, world_index: u16) -> Self {
+        self.world_index = world_index;
+        self
+    }
+
+    pub fn party(mut self, chars: &[u8]) -> Self {
+        assert!(
+            chars.len() <= PARTY_SLOTS,
+            "party exceeds {PARTY_SLOTS} slots"
+        );
+        self.party = [None; PARTY_SLOTS];
+        for (slot, &who) in chars.iter().enumerate() {
+            self.party[slot] = Some(CharId(who));
+        }
+        self
+    }
+
+    pub fn party_slots(mut self, party: [Option<CharId>; PARTY_SLOTS]) -> Self {
+        self.party = party;
+        self
+    }
+
+    pub fn flags(mut self, flags: &[u16]) -> Self {
+        self.flags.extend_from_slice(flags);
+        self
+    }
+
+    pub fn items(mut self, items: &[u8]) -> Self {
+        self.items.extend_from_slice(items);
+        self
+    }
+
+    pub fn money(mut self, money: u32) -> Self {
+        self.money = Some(money);
+        self
+    }
+
+    pub fn build(self) -> Option<Session> {
+        self.build_with(|_| {})
+    }
+
+    pub fn build_with(self, edit: impl FnOnce(&mut GameState)) -> Option<Session> {
+        self.build_with_state(edit).map(|(session, _)| session)
+    }
+
+    pub fn build_with_state(
+        self,
+        edit: impl FnOnce(&mut GameState),
+    ) -> Option<(Session, GameState)> {
+        let set = pack()?;
+        let initial = Session::start(set.data.clone())
+            .with_battles(set.battle.clone())
+            .field()
+            .expect("the pack boots");
+        let mut game = GameState::from_snapshot(&initial.runtime().game().snapshot());
+        game.set_party(self.party);
+        for flag in self.flags {
+            game.set(Flag::event(flag)).expect("flag in range");
+        }
+        for item in self.items {
+            game.inventory_mut().add(item).expect("room in the bag");
+        }
+        if let Some(money) = self.money {
+            game.set_money(money);
+        }
+        edit(&mut game);
+        let session = Session::start(set.data.clone())
+            .with_battles(set.battle.clone())
+            .from_save(RetailSave {
+                snapshot: game.snapshot(),
+                location: RetailLocation {
+                    world_index: self.world_index,
+                    map_index_2: self.map_index_2,
+                    map_index: self.map,
+                    char_x: self.x * 16,
+                    char_y: self.y * 16,
+                },
+            })
+            .expect("the map loads");
+        Some((session, game))
+    }
 }
 
 /// A command window for fighter `actor` on the actions page, with nothing

@@ -3,10 +3,10 @@
 
 mod common;
 
-use common::map_with;
+use common::{dialogues as lines, open_map, play_ops};
 use psiv_core::{
-    ActorRef, Cell, Direction, EventIndex, Flag, GameState, SceneEffect, SceneInput, SceneOp,
-    SceneRunner, ScriptedActor, StepFrames, scene_for,
+    ActorRef, Cell, Direction, EventIndex, Flag, GameState, SceneEffect, SceneOp, ScriptedActor,
+    scene_for,
 };
 
 const DORM_OWNER: u16 = 0x27;
@@ -18,7 +18,7 @@ const ITEM_PEROLYMATE: u8 = 0x93;
 /// Runs `event` to its end, answering each dialogue and map load at once, and
 /// returns every effect in order.
 fn play(event: u16, state: &mut GameState) -> Vec<SceneEffect> {
-    let map = map_with(&["....", "....", "....", "...."], vec![], vec![]);
+    let map = open_map(4, 4);
     let scene = scene_for(EventIndex(event)).unwrap_or_else(|| panic!("${event:04X} unregistered"));
     let mut cast = vec![ScriptedActor::new(
         ActorRef::PartyMember(0),
@@ -32,39 +32,7 @@ fn play(event: u16, state: &mut GameState) -> Vec<SceneEffect> {
             Direction::Down,
         ));
     }
-    let mut runner = SceneRunner::new(scene.ops, cast, StepFrames::new(8).unwrap());
-    let mut log = Vec::new();
-    let mut input = SceneInput::None;
-    for _ in 0..1_000 {
-        if runner.awaits_palette() {
-            runner.release_palette(1);
-        }
-        let effects = runner.tick(&map, state, input);
-        input = SceneInput::None;
-        for effect in &effects {
-            match effect {
-                SceneEffect::DialogueOpen(_) => input = SceneInput::DialogueClosed,
-                SceneEffect::MapRequested { .. } => input = SceneInput::MapLoaded,
-                SceneEffect::Faulted(fault) => panic!("${event:04X}: {fault:?}"),
-                _ => {}
-            }
-        }
-        log.extend(effects);
-        if runner.is_finished() {
-            return log;
-        }
-    }
-    panic!("${event:04X} did not finish");
-}
-
-/// The dialogue entries the scene opened, in order.
-fn lines(log: &[SceneEffect]) -> Vec<u16> {
-    log.iter()
-        .filter_map(|effect| match effect {
-            SceneEffect::DialogueOpen(id) => Some(id.0),
-            _ => None,
-        })
-        .collect()
+    play_ops(scene.ops, cast, &map, state, 1_000, false, None)
 }
 
 /// The object facings the scene wrote for `npc`, in order.

@@ -11,12 +11,10 @@
 
 mod common;
 
-use common::pack;
+use common::{Scenario, event_flag as flag};
 use psiv_campaign::driver::Driver;
 use psiv_campaign::halt::HaltKind;
-use psiv_core::{
-    Cell, CharId, CollisionType, Direction, Flag, GameState, RetailLocation, RetailSave,
-};
+use psiv_core::{Cell, CollisionType, Direction};
 use psiv_runtime::Session;
 
 const HANGAR: u16 = 0x15F;
@@ -43,49 +41,15 @@ const SPACEPORT_DOOR: [(u16, u16); 4] = [(12, 72), (13, 72), (12, 73), (13, 73)]
 /// A Chaz/Rika/Rune party on `map` at `(x, y)` in world `world`, with the
 /// post-grave flags (`$84` among them) and `extra` event flags.
 fn party_at(map: u16, world: u16, x: u16, y: u16, extra: &[u16]) -> Option<Session> {
-    let set = pack()?;
-    let initial = Session::start(set.data.clone())
-        .with_battles(set.battle.clone())
-        .field()
-        .expect("the pack boots");
-    let mut game = GameState::from_snapshot(&initial.runtime().game().snapshot());
-    game.set_party([
-        Some(CharId(0)),
-        Some(CharId(5)),
-        Some(CharId(3)),
-        None,
-        None,
-    ]);
-    for flag in [
-        0x08, 0x66, 0x68, 0x70, 0x71, 0x72, 0x80, 0x81, 0x84, 0x85, 0x88,
-    ]
-    .iter()
-    .chain(extra)
-    {
-        game.set(Flag::event(*flag)).expect("flag in range");
-    }
-    game.inventory_mut()
-        .add(ITEM_CANCELLER)
-        .expect("room for the Canceller");
-    Some(
-        Session::start(set.data.clone())
-            .with_battles(set.battle.clone())
-            .from_save(RetailSave {
-                snapshot: game.snapshot(),
-                location: RetailLocation {
-                    world_index: world,
-                    map_index_2: 0,
-                    map_index: map,
-                    char_x: x * 16,
-                    char_y: y * 16,
-                },
-            })
-            .expect("the map loads"),
-    )
-}
-
-fn flag(driver: &Driver, id: u16) -> bool {
-    driver.runtime().game().is_set(Flag::event(id))
+    Scenario::new(map, x, y)
+        .world(world)
+        .party(&[0, 5, 3])
+        .flags(&[
+            0x08, 0x66, 0x68, 0x70, 0x71, 0x72, 0x80, 0x81, 0x84, 0x85, 0x88,
+        ])
+        .flags(extra)
+        .items(&[ITEM_CANCELLER])
+        .build()
 }
 
 /// The Landale row is the first row of the Hangar's warp 0, and `RunEvents`

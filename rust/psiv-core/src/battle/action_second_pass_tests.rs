@@ -35,13 +35,13 @@
 //! port's own `Reach::Single` to make the count visible.
 
 use super::*;
+use crate::battle::PartyMember;
 use crate::battle::damage::DAMAGE_DRAWS;
 use crate::battle::rng::SliceRolls;
-use crate::battle::{fixtures, party_fixtures};
-
-fn id(n: u8) -> FighterId {
-    FighterId::new(n).expect("a valid id")
-}
+use crate::battle::{
+    fixtures::{self, RosterBuilder, id},
+    party_fixtures,
+};
 
 /// Alys, Chaz and Hahn against two ZoranBults.
 ///
@@ -52,16 +52,18 @@ fn party_and_enemies() -> (Roster, BattleData) {
     let data = fixtures::data();
     let items = fixtures::items();
     let lookup = |id: u8| items.iter().find(|i| i.id == id).cloned();
-    let mut roster = Roster::new();
+    let mut builder = RosterBuilder::new();
     for record in [fixtures::alys(), fixtures::chaz(), fixtures::hahn()] {
-        roster.add_party_member(
-            record.id,
-            record.name.clone(),
-            Stats::from_character(&record, lookup),
-        );
+        builder = builder.party_member(PartyMember {
+            character: record.id,
+            name: record.name.clone(),
+            stats: Stats::from_character(&record, lookup),
+        });
     }
-    roster.add_enemy(1, &fixtures::zoran_bult());
-    roster.add_enemy(2, &fixtures::zoran_bult());
+    let roster = builder
+        .enemy(1, &fixtures::zoran_bult())
+        .enemy(2, &fixtures::zoran_bult())
+        .build();
     (roster, data)
 }
 

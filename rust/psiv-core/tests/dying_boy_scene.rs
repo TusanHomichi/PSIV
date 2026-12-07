@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::map_with;
+use common::{map_with, timed_dialogues as lines};
 use psiv_core::{
     ActorRef, Cell, CharId, Direction, EventIndex, Flag, GameState, PresentationOp, SceneEffect,
     SceneInput, SceneOp, SceneRunner, ScriptedActor, StepFrames, scene_for,
@@ -83,15 +83,6 @@ fn play(state: &mut GameState) -> (Vec<(usize, SceneEffect)>, SceneRunner) {
         }
     }
     panic!("$86 did not finish");
-}
-
-fn lines(log: &[(usize, SceneEffect)]) -> Vec<u16> {
-    log.iter()
-        .filter_map(|(_, e)| match e {
-            SceneEffect::DialogueOpen(id) => Some(id.0),
-            _ => None,
-        })
-        .collect()
 }
 
 fn resumes(log: &[(usize, SceneEffect)]) -> usize {

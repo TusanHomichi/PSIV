@@ -7,11 +7,11 @@
 
 mod common;
 
+use psiv_core::CharId;
 use psiv_core::battle::{FighterId, Side, item_targets, skill_targets, technique_targets};
-use psiv_core::{CharId, GameState, RetailLocation, RetailSave};
 use psiv_runtime::{Session, TechniqueEntry};
 
-use common::{menu_window, pack};
+use common::{Scenario, menu_window, pack};
 
 /// The mixed party of `mixed_party_cures_use_the_menus_eligible_targets`:
 /// Chaz (who knows RES), Demi the android and Rika (who knows GISAR), with one
@@ -22,49 +22,27 @@ use common::{menu_window, pack};
 /// keeps one HP. Without `recover`, Demi's skill uses are spent, so her own
 /// RECOVER (a self-heal) is not on offer and no cure reaches her.
 fn mixed_party_battle(item_id: u8, hurt: [u16; 3], recover: bool) -> Option<Session> {
-    let set = pack()?;
-    let initial = Session::start(set.data.clone())
-        .with_battles(set.battle.clone())
-        .field()
-        .expect("the pack boots");
-    let mut game = GameState::from_snapshot(&initial.runtime().game().snapshot());
-    game.set_party([
-        Some(CharId(0)),
-        Some(CharId(6)),
-        Some(CharId(5)),
-        None,
-        None,
-    ]);
-    for (character, percent) in [CharId(0), CharId(6), CharId(5)].into_iter().zip(hurt) {
-        let member = game.roster_mut().get_mut(character).unwrap();
-        member.curr_hp = (member.max_hp * percent / 100).max(1);
-    }
-    if !recover {
-        game.roster_mut()
-            .get_mut(CharId(6))
-            .unwrap()
-            .curr_skill_uses = [0; _];
-    }
-    let chaz = game.roster_mut().get_mut(CharId(0)).unwrap();
-    chaz.curr_tp = 20;
-    chaz.techniques[0] = 24;
-    let rika = game.roster_mut().get_mut(CharId(5)).unwrap();
-    rika.curr_tp = 50;
-    rika.techniques[0] = 28;
-    game.inventory_mut().add(item_id).unwrap();
-    let mut session = Session::start(set.data.clone())
-        .with_battles(set.battle.clone())
-        .from_save(RetailSave {
-            snapshot: game.snapshot(),
-            location: RetailLocation {
-                world_index: 0,
-                map_index_2: 0,
-                map_index: 0x15,
-                char_x: 20 * 16,
-                char_y: 10 * 16,
-            },
-        })
-        .expect("the mixed party loads");
+    let mut session = Scenario::new(0x15, 20, 10)
+        .party(&[0, 6, 5])
+        .items(&[item_id])
+        .build_with(|game| {
+            for (character, percent) in [CharId(0), CharId(6), CharId(5)].into_iter().zip(hurt) {
+                let member = game.roster_mut().get_mut(character).unwrap();
+                member.curr_hp = (member.max_hp * percent / 100).max(1);
+            }
+            if !recover {
+                game.roster_mut()
+                    .get_mut(CharId(6))
+                    .unwrap()
+                    .curr_skill_uses = [0; _];
+            }
+            let chaz = game.roster_mut().get_mut(CharId(0)).unwrap();
+            chaz.curr_tp = 20;
+            chaz.techniques[0] = 24;
+            let rika = game.roster_mut().get_mut(CharId(5)).unwrap();
+            rika.curr_tp = 50;
+            rika.techniques[0] = 28;
+        })?;
     assert!(session.debug_battle(0x4e).fault.is_none());
     Some(session)
 }

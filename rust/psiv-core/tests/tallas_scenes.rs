@@ -3,57 +3,23 @@
 
 mod common;
 
-use common::map_with;
+use common::{dialogues as lines, open_map, play_ops};
 use psiv_core::{
-    ActorRef, Cell, Direction, EventIndex, Flag, GameState, SceneEffect, SceneInput, SceneOp,
-    SceneRunner, ScriptedActor, StepFrames, scene_for,
+    ActorRef, Cell, Direction, EventIndex, Flag, GameState, SceneEffect, SceneOp, ScriptedActor,
+    scene_for,
 };
 
 /// Runs `event` to its end, closing each window, and returns its effects.
 fn play(event: u16, state: &mut GameState) -> Vec<SceneEffect> {
     // `MonsenCave`'s size, so Tallas's course stays on the map.
-    let row = ".".repeat(128);
-    let rows = vec![row.as_str(); 128];
-    let map = map_with(&rows, vec![], vec![]);
+    let map = open_map(128, 128);
     let scene = scene_for(EventIndex(event)).unwrap_or_else(|| panic!("${event:04X} unregistered"));
     let cast = vec![
         ScriptedActor::new(ActorRef::PartyMember(0), Cell::new(0, 3), Direction::Up),
         ScriptedActor::new(ActorRef::Npc(0), Cell::new(0, 1), Direction::Down),
         ScriptedActor::new(ActorRef::Npc(2), Cell::new(0x650 / 16, 46), Direction::Down),
     ];
-    let mut runner = SceneRunner::new(scene.ops, cast, StepFrames::new(8).unwrap());
-    let mut log = Vec::new();
-    let mut input = SceneInput::None;
-    for _ in 0..4_000 {
-        let effects = runner.tick(&map, state, input);
-        input = if effects
-            .iter()
-            .any(|e| matches!(e, SceneEffect::DialogueOpen(_)))
-        {
-            SceneInput::DialogueClosed
-        } else {
-            SceneInput::None
-        };
-        log.extend(effects);
-        if runner.is_finished() {
-            break;
-        }
-    }
-    assert!(runner.is_finished(), "${event:04X} did not finish");
-    assert!(
-        !log.iter().any(|e| matches!(e, SceneEffect::Faulted(_))),
-        "{log:?}"
-    );
-    log
-}
-
-fn lines(log: &[SceneEffect]) -> Vec<u16> {
-    log.iter()
-        .filter_map(|e| match e {
-            SceneEffect::DialogueOpen(id) => Some(id.0),
-            _ => None,
-        })
-        .collect()
+    play_ops(scene.ops, cast, &map, state, 4_000, false, None)
 }
 
 /// `$072AD0` and `$072AF6`: the mother turns to the leader (who faces up, so

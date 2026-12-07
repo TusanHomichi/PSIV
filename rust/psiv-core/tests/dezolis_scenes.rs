@@ -7,7 +7,7 @@
 
 mod common;
 
-use common::map_with;
+use common::{dialogues, map_with, open_map, play_ops};
 use psiv_core::{
     ActorRef, Cell, CharId, DialogueId, Direction, EventIndex, Flag, GameState, PixelPos,
     SceneEffect, SceneInput, SceneOp, SceneRunner, ScriptedActor, StepFrames, TRIGGERS,
@@ -35,11 +35,7 @@ fn answer(runner: &SceneRunner, effects: &[SceneEffect]) -> SceneInput {
 }
 
 fn run(event: u16, state: &mut GameState) -> Vec<SceneEffect> {
-    let map = map_with(
-        &["........", "........", "........", "........"],
-        vec![],
-        vec![],
-    );
+    let map = open_map(8, 4);
     let scene =
         scene_for(EventIndex(event)).unwrap_or_else(|| panic!("${event:04X} is not registered"));
     let cast = vec![
@@ -50,24 +46,7 @@ fn run(event: u16, state: &mut GameState) -> Vec<SceneEffect> {
             Direction::Down,
         ),
     ];
-    let mut runner = SceneRunner::new(scene.ops, cast, StepFrames::new(8).unwrap());
-    let mut log: Vec<SceneEffect> = Vec::new();
-    let mut input = SceneInput::None;
-    for _ in 0..2_000 {
-        let effects = runner.tick(&map, state, input);
-        input = answer(&runner, &effects);
-        log.extend(effects);
-        if runner.is_finished() {
-            break;
-        }
-    }
-    assert!(runner.is_finished(), "{} did not finish", scene.name);
-    assert!(
-        !log.iter().any(|e| matches!(e, SceneEffect::Faulted(_))),
-        "{} faulted: {log:?}",
-        scene.name
-    );
-    log
+    play_ops(scene.ops, cast, &map, state, 2_000, false, None)
 }
 
 fn trigger_context(state: &GameState) -> TriggerContext<'_> {
@@ -251,15 +230,6 @@ fn run_grave(map: &mut psiv_core::FieldMap, state: &mut GameState) -> (Vec<Scene
         "{log:?}"
     );
     (log, ticks)
-}
-
-fn dialogues(log: &[SceneEffect]) -> Vec<u16> {
-    log.iter()
-        .filter_map(|e| match e {
-            SceneEffect::DialogueOpen(DialogueId(id)) => Some(*id),
-            _ => None,
-        })
-        .collect()
 }
 
 fn pixel_x(map: &psiv_core::FieldMap, index: usize) -> i32 {

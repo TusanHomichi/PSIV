@@ -7,15 +7,15 @@
 //! that leaves the caller's own "no target" outcome alone.
 
 use super::*;
-use crate::battle::{PartyMember, SliceRolls, fixtures, stats::status};
+use crate::battle::{
+    PartyMember, SliceRolls,
+    fixtures::{self, id},
+    stats::status,
+};
 
 /// The maximum HP every enemy in these tests is seated with, so a slot's
 /// deficit is `20 - hp` and the numbers in each assertion are readable.
 const MAX_HP: u16 = 20;
-
-fn id(n: u8) -> FighterId {
-    FighterId::new(n).unwrap()
-}
 
 /// Chaz against MonsterFlys in enemy slots 6, 7 and 8, at the current HP given.
 fn battlefield(hp: [u16; 3]) -> Roster {

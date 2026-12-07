@@ -10,10 +10,10 @@
 
 mod common;
 
-use common::pack;
+use common::{Scenario, event_flag as flag};
 use psiv_campaign::driver::Driver;
 use psiv_campaign::halt::HaltKind;
-use psiv_core::{CharId, Direction, Flag, GameState, RetailLocation, RetailSave};
+use psiv_core::Direction;
 use psiv_runtime::Session;
 
 const ZELAN: u16 = 0x18D;
@@ -25,41 +25,12 @@ const CANCELLER_HELD: u16 = 0x72;
 /// A Chaz/Rika/Rune party on `map` at cell `(x, y)` with the post-Zio flags and
 /// `extra` event flags.
 fn party_at(map: u16, x: u16, y: u16, extra: &[u16]) -> Option<Session> {
-    let set = pack()?;
-    let initial = Session::start(set.data.clone())
-        .with_battles(set.battle.clone())
-        .field()
-        .expect("the pack boots");
-    let mut game = GameState::from_snapshot(&initial.runtime().game().snapshot());
-    game.set_party([
-        Some(CharId(0)),
-        Some(CharId(5)),
-        Some(CharId(3)),
-        None,
-        None,
-    ]);
-    for flag in [0x08, 0x66, 0x68].iter().chain(extra) {
-        game.set(Flag::event(*flag)).expect("flag in range");
-    }
-    Some(
-        Session::start(set.data.clone())
-            .with_battles(set.battle.clone())
-            .from_save(RetailSave {
-                snapshot: game.snapshot(),
-                location: RetailLocation {
-                    world_index: 0x0300,
-                    map_index_2: 0,
-                    map_index: map,
-                    char_x: x * 16,
-                    char_y: y * 16,
-                },
-            })
-            .expect("the map loads"),
-    )
-}
-
-fn flag(driver: &Driver, id: u16) -> bool {
-    driver.runtime().game().is_set(Flag::event(id))
+    Scenario::new(map, x, y)
+        .world(0x0300)
+        .party(&[0, 5, 3])
+        .flags(&[0x08, 0x66, 0x68])
+        .flags(extra)
+        .build()
 }
 
 /// Wren joins on F1 and the Canceller chest, opened afterwards, makes a field

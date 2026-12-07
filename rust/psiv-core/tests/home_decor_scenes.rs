@@ -3,52 +3,21 @@
 
 mod common;
 
-use common::map_with;
+use common::{dialogues, open_map, play_ops};
 use psiv_core::{
-    ActorRef, Cell, Direction, EventIndex, Flag, GameState, SceneEffect, SceneInput, SceneOp,
-    SceneRunner, ScriptedActor, StepFrames, scene_for,
+    ActorRef, Cell, Direction, EventIndex, Flag, GameState, SceneEffect, SceneOp, ScriptedActor,
+    scene_for,
 };
 
 fn play(event: u16, state: &mut GameState) -> Vec<SceneEffect> {
-    let map = map_with(&["....", "....", "....", "...."], vec![], vec![]);
+    let map = open_map(4, 4);
     let scene = scene_for(EventIndex(event)).expect("registered");
     let cast = vec![ScriptedActor::new(
         ActorRef::PartyMember(0),
         Cell::new(1, 1),
         Direction::Up,
     )];
-    let mut runner = SceneRunner::new(scene.ops, cast, StepFrames::new(8).unwrap());
-    let mut log = Vec::new();
-    let mut input = SceneInput::None;
-    for _ in 0..200 {
-        if runner.awaits_palette() {
-            runner.release_palette(1);
-        }
-        let effects = runner.tick(&map, state, input);
-        input = if effects
-            .iter()
-            .any(|e| matches!(e, SceneEffect::DialogueOpen(_)))
-        {
-            SceneInput::DialogueClosed
-        } else if effects
-            .iter()
-            .any(|e| matches!(e, SceneEffect::MapRequested { .. }))
-        {
-            SceneInput::MapLoaded
-        } else {
-            SceneInput::None
-        };
-        log.extend(effects);
-        if runner.is_finished() {
-            break;
-        }
-    }
-    assert!(runner.is_finished(), "{log:?}");
-    assert!(
-        !log.iter().any(|e| matches!(e, SceneEffect::Faulted(_))),
-        "{log:?}"
-    );
-    log
+    play_ops(scene.ops, cast, &map, state, 200, false, None)
 }
 
 fn loaded(log: &[SceneEffect]) -> (u16, u16, u16, Direction) {
@@ -80,15 +49,7 @@ fn each_souvenir_goes_up_once_with_every_copy_taken() {
             state.inventory_mut().add(held).unwrap();
         }
         let log = play(event, &mut state);
-        assert_eq!(
-            log.iter()
-                .filter_map(|e| match e {
-                    SceneEffect::DialogueOpen(id) => Some(id.0),
-                    _ => None,
-                })
-                .collect::<Vec<_>>(),
-            [line]
-        );
+        assert_eq!(dialogues(&log), [line]);
         assert!(
             !state.inventory().slots().contains(&item),
             "every copy goes"

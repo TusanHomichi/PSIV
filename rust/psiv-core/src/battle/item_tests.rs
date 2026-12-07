@@ -1,9 +1,9 @@
 use super::*;
-use crate::battle::{Battle, Command, Outcome, PartyMember, RoundOrders, SliceRolls, fixtures};
+use crate::battle::{
+    Battle, Command, Outcome, PartyMember, RoundOrders, SliceRolls,
+    fixtures::{self, RosterBuilder, id},
+};
 
-fn id(n: u8) -> FighterId {
-    FighterId::new(n).unwrap()
-}
 fn data() -> BattleData {
     let records = [
         (16, "WOOD-CANE", 18, 16, 4, 16, 0, 0, 1, false),
@@ -50,14 +50,15 @@ fn data() -> BattleData {
     ))
 }
 fn roster(data: &BattleData) -> Roster {
-    let mut roster = Roster::new();
-    for record in [fixtures::chaz(), fixtures::alys(), fixtures::hahn()] {
-        let member = PartyMember::seat(&record, data).unwrap();
-        roster.add_party_member(member.character, member.name, member.stats);
-    }
-    roster.add_enemy(1, &fixtures::zoran_bult());
-    roster.add_enemy(2, &fixtures::zoran_bult());
-    roster
+    RosterBuilder::new()
+        .party(
+            data,
+            &[fixtures::chaz(), fixtures::alys(), fixtures::hahn()],
+            |_, _| {},
+        )
+        .enemy(1, &fixtures::zoran_bult())
+        .enemy(2, &fixtures::zoran_bult())
+        .build()
 }
 
 #[test]

@@ -1,9 +1,8 @@
 use super::*;
-use crate::battle::{EnemyRecord, SliceRolls, fixtures};
-
-fn id(n: u8) -> FighterId {
-    FighterId::new(n).unwrap()
-}
+use crate::battle::{
+    EnemyRecord, SliceRolls,
+    fixtures::{self, RosterBuilder, id},
+};
 
 // Deliberately synthetic stats: the captured pack supplies retail records.
 fn setup(enemy: u16) -> (BattleData, Roster) {
@@ -25,10 +24,9 @@ fn setup(enemy: u16) -> (BattleData, Roster) {
             resistance: 0,
             element: 0,
         }]);
-    let mut roster = Roster::new();
-    for slot in 1..=3 {
-        roster.add_enemy(slot, data.enemy(enemy).unwrap()).unwrap();
-    }
+    let roster = RosterBuilder::new()
+        .enemy_copies(3, data.enemy(enemy).unwrap())
+        .build();
     (data, roster)
 }
 

@@ -4,7 +4,11 @@
 
 use super::tests::id;
 use super::*;
-use crate::battle::{EnemySkill, PartyMember, SliceRolls, fixtures, status};
+use crate::battle::{
+    EnemySkill, SliceRolls,
+    fixtures::{self, RosterBuilder},
+    status,
+};
 
 fn data(enemy: u16, ability: u8, target: u8) -> BattleData {
     let mut record = fixtures::zoran_bult();
@@ -30,20 +34,18 @@ fn data(enemy: u16, ability: u8, target: u8) -> BattleData {
 /// Two living party members and a fallen third; the carrier in enemy slot 1
 /// and two more of it beside it.
 fn roster(data: &BattleData, enemy: u16) -> Roster {
-    let mut roster = Roster::new();
-    for _ in 0..3 {
-        let mut stats = PartyMember::seat(&fixtures::alys(), data).unwrap().stats;
-        stats.curr_hp = 999;
-        stats.max_hp = 999;
-        stats.mental_defence.battle = 7;
-        stats.element_props = [4; crate::battle::ELEMENT_SLOTS];
-        roster.add_party_member(0, "constructed".into(), stats);
-    }
-    roster.get_mut(id(3)).unwrap().mark_defeated();
-    for slot in 1..=3 {
-        roster.add_enemy(slot, data.enemy(enemy).unwrap());
-    }
-    roster
+    RosterBuilder::new()
+        .constructed_party(data, &fixtures::alys(), 3, |stats| {
+            stats.curr_hp = 999;
+            stats.max_hp = 999;
+            stats.mental_defence.battle = 7;
+            stats.element_props = [4; crate::battle::ELEMENT_SLOTS];
+        })
+        .enemy_copies(3, data.enemy(enemy).unwrap())
+        .edit(|roster| {
+            roster.get_mut(id(3)).unwrap().mark_defeated();
+        })
+        .build()
 }
 
 fn run(

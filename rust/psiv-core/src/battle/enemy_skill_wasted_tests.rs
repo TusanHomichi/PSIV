@@ -7,12 +7,9 @@
 use super::*;
 use crate::battle::{
     Battle, Command, FormationEnemy, FormationRecord, PartyMember, RoundOrders, SliceRolls,
-    fixtures, status,
+    fixtures::{self, id},
+    status,
 };
-
-fn id(n: u8) -> FighterId {
-    FighterId::new(n).unwrap()
-}
 
 fn kill(r: &mut Roster, n: u8) {
     let f = r.get_mut(id(n)).unwrap();

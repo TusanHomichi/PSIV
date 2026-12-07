@@ -10,10 +10,10 @@
 
 mod common;
 
-use common::pack;
+use common::{Scenario, event_flag as flag, pack};
 use psiv_campaign::driver::Driver;
 use psiv_campaign::field::Settled;
-use psiv_core::{Cell, CharId, Direction, Flag, GameState, RetailLocation, RetailSave};
+use psiv_core::{Cell, Direction};
 use psiv_runtime::Session;
 
 const RYUON_PUB: u16 = 0x14A;
@@ -25,40 +25,12 @@ const SNOWSTORM: u16 = 0x80;
 /// A Chaz/Rika/Rune party on `map` at `(x, y)` with the post-crash flags and
 /// `extra` event flags, Snowstorm set so `Event_OutsideRajaTemple` stays quiet.
 fn party_at(map: u16, x: u16, y: u16, extra: &[u16]) -> Option<Session> {
-    let set = pack()?;
-    let initial = Session::start(set.data.clone())
-        .with_battles(set.battle.clone())
-        .field()
-        .expect("the pack boots");
-    let mut game = GameState::from_snapshot(&initial.runtime().game().snapshot());
-    game.set_party([
-        Some(CharId(0)),
-        Some(CharId(5)),
-        Some(CharId(3)),
-        None,
-        None,
-    ]);
-    for flag in [0x08, 0x66, 0x68, 0x70, 0x71, 0x72, 0x85, 0x88, SNOWSTORM]
-        .iter()
-        .chain(extra)
-    {
-        game.set(Flag::event(*flag)).expect("flag in range");
-    }
-    Some(
-        Session::start(set.data.clone())
-            .with_battles(set.battle.clone())
-            .from_save(RetailSave {
-                snapshot: game.snapshot(),
-                location: RetailLocation {
-                    world_index: 1,
-                    map_index_2: 0,
-                    map_index: map,
-                    char_x: x * 16,
-                    char_y: y * 16,
-                },
-            })
-            .expect("the map loads"),
-    )
+    Scenario::new(map, x, y)
+        .world(1)
+        .party(&[0, 5, 3])
+        .flags(&[0x08, 0x66, 0x68, 0x70, 0x71, 0x72, 0x85, 0x88, SNOWSTORM])
+        .flags(extra)
+        .build()
 }
 
 /// Whether the pack carries Tyler's stair chunk (`$47`, `SCENE_CHUNK_WRITES`):
@@ -77,10 +49,6 @@ fn tyler_atlas_ready() -> bool {
         eprintln!("the pack has no Tyler chunk $47 atlas; rebuild it. skipping");
     }
     ready
-}
-
-fn flag(driver: &Driver, id: u16) -> bool {
-    driver.runtime().game().is_set(Flag::event(id))
 }
 
 /// Talks to the keeper (object 6, dialogue 48, an `$F6 $5C`) and answers the

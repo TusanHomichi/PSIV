@@ -3,8 +3,8 @@
 
 mod common;
 
-use common::map_with;
-use psiv_core::battle::{StatPair, StatTriple, Stats};
+use common::{dialogues as lines, map_with, open_map};
+use psiv_core::battle::Stats;
 use psiv_core::{
     ActorRef, Cell, CharId, Direction, EventIndex, Flag, GameState, PresentationOp, SceneEffect,
     SceneInput, SceneOp, SceneRunner, ScriptedActor, StepFrames, scene_for,
@@ -18,33 +18,13 @@ const DEMI: CharId = CharId(6);
 
 fn member() -> Stats {
     Stats {
-        name_bytes: [0; 6],
-        profession: 0,
         level: 20,
-        experience: 0,
         curr_hp: 100,
         max_hp: 100,
         curr_tp: 0,
         max_tp: 0,
-        status: 0,
-        strength: StatTriple::uniform(8),
-        mental: StatTriple::uniform(6),
-        agility: StatTriple::uniform(7),
-        dexterity: StatTriple::uniform(5),
-        attack: StatPair::default(),
-        defence: StatPair::default(),
-        mental_defence: StatPair::default(),
-        element_props: [0; 14],
-        element_shadow: [0; 14],
-        equipment: [0; 4],
-        techniques: [0; 16],
         skills: [0; 8],
-        curr_skill_uses: [0; 8],
-        max_skill_uses: [0; 8],
-        enemy_id: 0,
-        gain_exp_flag: false,
-        weapon_elements: Default::default(),
-        physical_prop_save: 0,
+        ..common::stats()
     }
 }
 
@@ -61,7 +41,7 @@ fn party(members: &[CharId]) -> GameState {
 
 /// Runs `event` to its end, answering windows, the camera and palette fades at once.
 fn play(event: u16, state: &mut GameState) -> Vec<SceneEffect> {
-    let map = map_with(&["........"; 8], vec![], vec![]);
+    let map = open_map(8, 8);
     let scene = scene_for(EventIndex(event)).expect("registered");
     let mut cast = Vec::new();
     for slot in 0..state.party_len() {
@@ -78,49 +58,7 @@ fn play(event: u16, state: &mut GameState) -> Vec<SceneEffect> {
             Direction::Down,
         ));
     }
-    let mut runner = SceneRunner::new(scene.ops, cast, StepFrames::new(8).unwrap());
-    let mut log = Vec::new();
-    let mut input = SceneInput::None;
-    for _ in 0..5_000 {
-        let effects = runner.tick(&map, state, input);
-        // `Event_Phonon`'s `Pal_VariableFadeOut` lasts as long as the
-        // palette needs, which the runtime measures; this driver holds no
-        // palette, so it answers with a one-frame fade.
-        if runner.awaits_palette() {
-            runner.release_palette(1);
-        }
-        input = if runner.is_waiting_for_camera() {
-            SceneInput::CameraArrived
-        } else if effects.iter().any(|e| {
-            matches!(
-                e,
-                SceneEffect::DialogueOpen(_) | SceneEffect::DialogueResume
-            )
-        }) {
-            SceneInput::DialogueClosed
-        } else {
-            SceneInput::None
-        };
-        log.extend(effects);
-        if runner.is_finished() {
-            break;
-        }
-    }
-    assert!(runner.is_finished(), "${event:04X}: {log:?}");
-    assert!(
-        !log.iter().any(|e| matches!(e, SceneEffect::Faulted(_))),
-        "{log:?}"
-    );
-    log
-}
-
-fn lines(log: &[SceneEffect]) -> Vec<u16> {
-    log.iter()
-        .filter_map(|e| match e {
-            SceneEffect::DialogueOpen(id) => Some(id.0),
-            _ => None,
-        })
-        .collect()
+    common::play_ops(scene.ops, cast, &map, state, 5_000, false, None)
 }
 
 fn chest_facings(log: &[SceneEffect]) -> Vec<Direction> {

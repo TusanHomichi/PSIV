@@ -277,16 +277,11 @@ fn death_pass(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::battle::fixtures;
+    use crate::battle::fixtures::{self, RosterBuilder, id};
     use crate::battle::rng::SliceRolls;
     use crate::battle::stats::status;
 
-    fn id(value: u8) -> FighterId {
-        FighterId::new(value).expect("valid fighter id")
-    }
-
     fn vehicle_roster() -> Roster {
-        let mut roster = Roster::new();
         let vehicle = crate::vehicle::battle_member_with_hp(
             1,
             crate::VehicleRecord {
@@ -299,10 +294,11 @@ mod tests {
             },
         )
         .expect("Land Rover");
-        roster.add_party_member(vehicle.character, vehicle.name, vehicle.stats);
-        roster.add_enemy(1, &fixtures::zoran_bult());
-        roster.add_enemy(2, &fixtures::zoran_bult());
-        roster
+        RosterBuilder::new()
+            .party_member(vehicle)
+            .enemy(1, &fixtures::zoran_bult())
+            .enemy(2, &fixtures::zoran_bult())
+            .build()
     }
 
     #[test]

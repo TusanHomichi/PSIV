@@ -18,9 +18,7 @@ use crate::state::VehicleRecord;
 use crate::vehicle;
 
 /// A one-based fighter id, as the fixture and the log number them.
-pub(crate) fn id(n: u8) -> FighterId {
-    FighterId::new(n).expect("a valid id")
-}
+pub(crate) use crate::battle::fixtures::id;
 
 /// The port's member for a character record: the engine's own fixture helper's
 /// derivation, which the fixture's live RAM is checked against.

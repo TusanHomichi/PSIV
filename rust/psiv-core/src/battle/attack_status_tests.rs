@@ -1,9 +1,9 @@
 use super::*;
-use crate::battle::{PartyMember, SliceRolls, fixtures, status};
-
-fn id(n: u8) -> FighterId {
-    FighterId::new(n).unwrap()
-}
+use crate::battle::{
+    SliceRolls,
+    fixtures::{self, RosterBuilder, id},
+    status,
+};
 
 fn setup(effect: u8) -> (Roster, BattleData) {
     let mut enemy = fixtures::monster_fly();
@@ -12,15 +12,16 @@ fn setup(effect: u8) -> (Roster, BattleData) {
     enemy.dexterity = 10;
     enemy.attack = 1;
     let data = fixtures::data().with_enemies([enemy.clone()]);
-    let mut roster = Roster::new();
-    let mut member = PartyMember::seat(&fixtures::chaz(), &data).unwrap();
-    member.stats.curr_hp = 100;
-    member.stats.max_hp = 100;
-    member.stats.strength.battle = 10;
-    member.stats.agility.battle = 1;
-    member.stats.defence.battle = 999;
-    roster.add_party_member(member.character, member.name, member.stats);
-    roster.add_enemy(1, &enemy);
+    let roster = RosterBuilder::new()
+        .party(&data, &[fixtures::chaz()], |stats, _| {
+            stats.curr_hp = 100;
+            stats.max_hp = 100;
+            stats.strength.battle = 10;
+            stats.agility.battle = 1;
+            stats.defence.battle = 999;
+        })
+        .enemy(1, &enemy)
+        .build();
     (roster, data)
 }
 

@@ -11,8 +11,9 @@
 
 use psiv_core::battle::{StatPair, StatTriple, Stats};
 use psiv_core::{
-    Cell, CollisionGrid, Direction, Effect, FieldMap, FieldState, Input, MapId, Npc, NpcId,
-    StepFrames, SubCellOffset, Topology, Warp,
+    Cell, CollisionGrid, Direction, Effect, FieldMap, FieldState, GameState, Input, MapId, Npc,
+    NpcId, SceneEffect, SceneInput, SceneOp, SceneRunner, ScriptedActor, StepFrames, SubCellOffset,
+    Topology, Warp,
 };
 
 /// ASCII legend for the 4-bit collision types.
@@ -160,7 +161,97 @@ pub fn face_then_act(state: &mut FieldState, map: &FieldMap, dir: Direction) -> 
     press_action(state, map)
 }
 
-/// A roster record a scene can write to.
+/// An open `width`-by-`height` room with no warps and no NPCs.
+pub fn open_map(width: usize, height: usize) -> FieldMap {
+    let row = ".".repeat(width);
+    let rows: Vec<&str> = vec![row.as_str(); height];
+    map(&rows)
+}
+
+/// Extracts every opened dialogue id from a scene effect log in order.
+pub fn dialogues(log: &[SceneEffect]) -> Vec<u16> {
+    log.iter()
+        .filter_map(|e| match e {
+            SceneEffect::DialogueOpen(id) => Some(id.0),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Extracts every opened dialogue id from a tick-stamped scene effect log in order.
+pub fn timed_dialogues(log: &[(usize, SceneEffect)]) -> Vec<u16> {
+    log.iter()
+        .filter_map(|(_, e)| match e {
+            SceneEffect::DialogueOpen(id) => Some(id.0),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A roster record with `curr_hp` and `status` overridden for scene tests.
+pub fn member_stats(curr_hp: u16, status: u8) -> Stats {
+    Stats {
+        curr_hp,
+        status,
+        ..stats()
+    }
+}
+
+/// Drives `ops` with `cast` to completion, answering camera waits, choices,
+/// dialogue opens/resumes, and map load requests immediately.
+pub fn play_ops(
+    ops: &'static [SceneOp],
+    cast: Vec<ScriptedActor>,
+    map: &FieldMap,
+    state: &mut GameState,
+    max_ticks: usize,
+    yes: bool,
+    last_byte: Option<u8>,
+) -> Vec<SceneEffect> {
+    let mut runner = SceneRunner::new(ops, cast, StepFrames::new(8).unwrap());
+    let mut log = Vec::new();
+    let mut input = SceneInput::None;
+    for _ in 0..max_ticks {
+        if runner.awaits_palette() {
+            runner.release_palette(1);
+        }
+        let effects = runner.tick(map, state, input);
+        input = if runner.is_waiting_for_camera() {
+            SceneInput::CameraArrived
+        } else if effects
+            .iter()
+            .any(|e| matches!(e, SceneEffect::ChoiceRequested))
+        {
+            SceneInput::Choice(yes)
+        } else if effects.iter().any(|e| {
+            matches!(
+                e,
+                SceneEffect::DialogueOpen(_)
+                    | SceneEffect::DialogueOpenFromNpc { .. }
+                    | SceneEffect::DialogueResume
+            )
+        }) {
+            runner.set_dialogue_last_byte(last_byte);
+            SceneInput::DialogueClosed
+        } else if effects
+            .iter()
+            .any(|e| matches!(e, SceneEffect::MapRequested { .. }))
+        {
+            SceneInput::MapLoaded
+        } else {
+            SceneInput::None
+        };
+        log.extend(effects);
+        if runner.is_finished() {
+            assert!(
+                !log.iter().any(|e| matches!(e, SceneEffect::Faulted(_))),
+                "{log:?}"
+            );
+            return log;
+        }
+    }
+    panic!("scene did not finish in {max_ticks} ticks: {log:?}");
+}
 pub fn stats() -> Stats {
     Stats {
         name_bytes: [0; 6],

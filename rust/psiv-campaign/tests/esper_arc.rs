@@ -6,11 +6,11 @@
 
 mod common;
 
-use common::pack;
+use common::{Scenario, event_flag as flag};
 use psiv_campaign::driver::Driver;
 use psiv_campaign::halt::HaltKind;
 use psiv_campaign::route::NameOrId;
-use psiv_core::{Cell, CharId, Flag, GameState, RetailLocation, RetailSave};
+use psiv_core::{Cell, Flag};
 use psiv_runtime::Session;
 
 const DEZOLIS: u16 = 0x001;
@@ -26,58 +26,25 @@ const ITEM_ICE_DIGGER: u8 = 0x97;
 /// A Chaz/Rika/Rune/Kyra party on `map` at `(x, y)` with `extra` event flags
 /// and, when asked, the Ice Digger in the pack.
 fn party_at(map: u16, x: u16, y: u16, extra: &[u16], ice_digger: bool) -> Option<Session> {
-    let set = pack()?;
-    let initial = Session::start(set.data.clone())
-        .with_battles(set.battle.clone())
-        .field()
-        .expect("the pack boots");
-    let mut game = GameState::from_snapshot(&initial.runtime().game().snapshot());
-    game.set_party([
-        Some(CharId(0)),
-        Some(CharId(5)),
-        Some(CharId(3)),
-        Some(CharId(9)),
-        None,
-    ]);
-    // The story the party arrives with: Zio and Wren, the Chaos Sorcerer, the
-    // crash landing, the snowstorm talk and Gyuna (so none of their triggers
-    // fires on the first frame), plus the test's own flags.
-    for flag in [
-        0x08, 0x66, 0x68, 0x70, 0x71, 0x72, 0x80, 0x81, 0x84, 0x85, 0x88,
-    ]
-    .iter()
-    .chain(extra)
-    {
-        game.set(Flag::event(*flag)).expect("flag in range");
-    }
+    let world = if map == AIR_CASTLE || map == AIR_CASTLE_F1 {
+        5
+    } else {
+        1
+    };
+    let mut scenario = Scenario::new(map, x, y)
+        .world(world)
+        .party(&[0, 5, 3, 9])
+        // The story the party arrives with: Zio and Wren, the Chaos Sorcerer, the
+        // crash landing, the snowstorm talk and Gyuna (so none of their triggers
+        // fires on the first frame), plus the test's own flags.
+        .flags(&[
+            0x08, 0x66, 0x68, 0x70, 0x71, 0x72, 0x80, 0x81, 0x84, 0x85, 0x88,
+        ])
+        .flags(extra);
     if ice_digger {
-        game.inventory_mut()
-            .add(ITEM_ICE_DIGGER)
-            .expect("room for the Ice Digger");
+        scenario = scenario.items(&[ITEM_ICE_DIGGER]);
     }
-    Some(
-        Session::start(set.data.clone())
-            .with_battles(set.battle.clone())
-            .from_save(RetailSave {
-                snapshot: game.snapshot(),
-                location: RetailLocation {
-                    world_index: if map == AIR_CASTLE || map == AIR_CASTLE_F1 {
-                        5
-                    } else {
-                        1
-                    },
-                    map_index_2: 0,
-                    map_index: map,
-                    char_x: x * 16,
-                    char_y: y * 16,
-                },
-            })
-            .expect("the map loads"),
-    )
-}
-
-fn flag(driver: &Driver, id: u16) -> bool {
-    driver.runtime().game().is_set(Flag::event(id))
+    scenario.build()
 }
 
 fn name(text: &str) -> NameOrId {

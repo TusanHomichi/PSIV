@@ -16,7 +16,9 @@ use crate::battle::skill::{Skill, resolve_skill};
 use crate::battle::technique::{Technique, resolve_technique};
 use crate::battle::{
     BattleData, BattleEvent, BattleItem, ItemSource, PartyMember, Reach, SliceRolls,
-    candidate_targets, fixtures, status,
+    candidate_targets,
+    fixtures::{self, id},
+    status,
 };
 
 /// The maximum HP every enemy in these tests is seated with, so a slot's
@@ -26,10 +28,6 @@ const MAX_HP: u16 = 20;
 /// The draws one damage run takes (`DAMAGE_DRAWS` is sixteen; the owner's own
 /// tests name the count so a scan that stole a draw from it is visible).
 const DAMAGE_RUN: usize = 16;
-
-fn id(n: u8) -> FighterId {
-    FighterId::new(n).unwrap()
-}
 
 /// The records the four command kinds need: a damaging and a non-damaging
 /// single-enemy technique, a damaging and a non-damaging single-enemy skill,

@@ -96,19 +96,21 @@ fn firebreath_data(carriers: &[Carrier]) -> BattleData {
 /// Three party members with defense 7, no magic defense and every element
 /// factor 2, so a number below depends only on the carrier's strength.
 fn firebreath_roster(data: &BattleData, carrier: &Carrier) -> Roster {
-    let mut r = Roster::new();
-    for record in [fixtures::alys(), fixtures::chaz(), fixtures::hahn()] {
-        let mut member = PartyMember::seat(&record, data).unwrap();
-        member.stats.curr_hp = 400;
-        member.stats.max_hp = 400;
-        member.stats.agility.battle = 255;
-        member.stats.defence.battle = 7;
-        member.stats.mental_defence.battle = 0;
-        member.stats.element_props = [2; ELEMENT_SLOTS];
-        r.add_party_member(member.character, member.name, member.stats);
-    }
-    r.add_enemy(1, data.enemy(carrier.enemy_id).unwrap());
-    r
+    fixtures::RosterBuilder::new()
+        .party(
+            data,
+            &[fixtures::alys(), fixtures::chaz(), fixtures::hahn()],
+            |stats, _| {
+                stats.curr_hp = 400;
+                stats.max_hp = 400;
+                stats.agility.battle = 255;
+                stats.defence.battle = 7;
+                stats.mental_defence.battle = 0;
+                stats.element_props = [2; ELEMENT_SLOTS];
+            },
+        )
+        .enemy(1, data.enemy(carrier.enemy_id).unwrap())
+        .build()
 }
 
 /// Resolves one listed pair once and pins the request it makes: one damage run,

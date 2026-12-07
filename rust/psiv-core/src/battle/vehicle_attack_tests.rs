@@ -35,9 +35,7 @@ use crate::battle::{
 use crate::state::VehicleRecord;
 use crate::vehicle;
 
-pub(super) fn id(n: u8) -> FighterId {
-    FighterId::new(n).expect("a valid id")
-}
+pub(super) use crate::battle::fixtures::id;
 
 /// The `$53` capture's sixteen damage draws for round 1, f25098. They sum to
 /// 52 under `andi.w #7`, which is the `S` the log's 165 pins.

@@ -7,10 +7,98 @@
 //! a file — and because a fixture that fails to match the oracle is exactly the
 //! signal a test suite is for.
 
+use super::engine::PartyMember;
+use super::fighters::{FighterId, Roster};
 use super::records::{
     BattleData, Bonuses, CharacterRecord, ELEMENT_SLOTS, EnemyRecord, FormationEnemy,
     FormationRecord, ItemKind, ItemRecord, LevelRecord, LevelTable,
 };
+use super::stats::Stats;
+
+/// Shared fighter-id helper for unit tests (`1..=9`).
+#[must_use]
+pub(crate) fn id(n: u8) -> FighterId {
+    FighterId::new(n).expect("valid fighter id")
+}
+
+/// Chainable builder for test battle [`Roster`] setups.
+pub(crate) struct RosterBuilder {
+    roster: Roster,
+}
+
+impl RosterBuilder {
+    #[must_use]
+    pub(crate) fn new() -> Self {
+        Self {
+            roster: Roster::new(),
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn party(
+        mut self,
+        data: &BattleData,
+        records: &[CharacterRecord],
+        mut adjust: impl FnMut(&mut Stats, usize),
+    ) -> Self {
+        for (slot, record) in records.iter().enumerate() {
+            let mut member = PartyMember::seat(record, data).expect("party member seats");
+            adjust(&mut member.stats, slot);
+            self.roster
+                .add_party_member(member.character, member.name, member.stats);
+        }
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn constructed_party(
+        mut self,
+        data: &BattleData,
+        record: &CharacterRecord,
+        count: usize,
+        mut adjust: impl FnMut(&mut Stats),
+    ) -> Self {
+        for _ in 0..count {
+            let mut stats = PartyMember::seat(record, data)
+                .expect("party copy seats")
+                .stats;
+            adjust(&mut stats);
+            self.roster.add_party_member(0, "constructed".into(), stats);
+        }
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn party_member(mut self, member: PartyMember) -> Self {
+        self.roster
+            .add_party_member(member.character, member.name, member.stats);
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn enemy(mut self, slot: u8, record: &EnemyRecord) -> Self {
+        self.roster
+            .add_enemy(slot, record)
+            .expect("enemy slot free");
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn enemy_copies(self, count: u8, record: &EnemyRecord) -> Self {
+        (1..=count).fold(self, |builder, slot| builder.enemy(slot, record))
+    }
+
+    #[must_use]
+    pub(crate) fn edit(mut self, f: impl FnOnce(&mut Roster)) -> Self {
+        f(&mut self.roster);
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn build(self) -> Roster {
+        self.roster
+    }
+}
 
 /// `generated/items.json`, the entries the opening party wears.
 #[must_use]

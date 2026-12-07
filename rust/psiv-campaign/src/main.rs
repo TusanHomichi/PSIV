@@ -250,7 +250,7 @@ fn pack_dir(args: &Args) -> PathBuf {
     if let Some(dir) = std::env::var_os("PSIV_PACK") {
         return PathBuf::from(dir);
     }
-    let beside_repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime-pack");
+    let beside_repo = psiv_testkit::runtime_pack_dir();
     if beside_repo.join("manifest.json").is_file() {
         beside_repo
     } else {

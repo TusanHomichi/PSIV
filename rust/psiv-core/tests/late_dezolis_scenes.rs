@@ -5,7 +5,7 @@
 
 mod common;
 
-use common::map_with;
+use common::{dialogues, map_with, open_map, play_ops};
 use psiv_core::{
     ActorRef, Cell, DialogueId, Direction, EventIndex, Flag, GameState, PixelPos, SceneEffect,
     SceneInput, SceneRunner, ScriptedActor, StepFrames, scene_for,
@@ -14,11 +14,7 @@ use psiv_core::{
 /// Runs `event` from `state` with the party leader facing `leader`, the two
 /// door guards below it, and returns every effect.
 fn play(event: u16, state: &mut GameState, leader: Direction) -> Vec<SceneEffect> {
-    let map = map_with(
-        &["........", "........", "........", "........"],
-        vec![],
-        vec![],
-    );
+    let map = open_map(8, 4);
     let scene =
         scene_for(EventIndex(event)).unwrap_or_else(|| panic!("${event:04X} is not registered"));
     let cast = vec![
@@ -31,41 +27,7 @@ fn play(event: u16, state: &mut GameState, leader: Direction) -> Vec<SceneEffect
         ScriptedActor::new(ActorRef::PartyMember(3), Cell::new(2, 3), leader),
         ScriptedActor::new(ActorRef::PartyMember(4), Cell::new(2, 3), leader),
     ];
-    let mut runner = SceneRunner::new(scene.ops, cast, StepFrames::new(8).unwrap());
-    let mut log: Vec<SceneEffect> = Vec::new();
-    for _ in 0..2_000 {
-        let input = match log.last() {
-            Some(SceneEffect::DialogueOpen(_) | SceneEffect::DialogueResume) => {
-                SceneInput::DialogueClosed
-            }
-            // Each pan returns on arrival; the runtime's glide is instant here.
-            _ if runner.is_waiting_for_camera() => SceneInput::CameraArrived,
-            _ => SceneInput::None,
-        };
-        if runner.awaits_palette() {
-            runner.release_palette(1);
-        }
-        log.extend(runner.tick(&map, state, input));
-        if runner.is_finished() {
-            break;
-        }
-    }
-    assert!(runner.is_finished(), "{} did not finish", scene.name);
-    assert!(
-        !log.iter().any(|e| matches!(e, SceneEffect::Faulted(_))),
-        "{} faulted: {log:?}",
-        scene.name
-    );
-    log
-}
-
-fn dialogues(log: &[SceneEffect]) -> Vec<u16> {
-    log.iter()
-        .filter_map(|e| match e {
-            SceneEffect::DialogueOpen(DialogueId(id)) => Some(*id),
-            _ => None,
-        })
-        .collect()
+    play_ops(scene.ops, cast, &map, state, 2_000, false, None)
 }
 
 fn dialogue_writes(log: &[SceneEffect]) -> Vec<(usize, u16)> {

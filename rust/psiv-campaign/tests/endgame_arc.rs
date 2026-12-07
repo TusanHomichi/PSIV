@@ -10,13 +10,13 @@ mod common;
 
 use std::path::PathBuf;
 
-use common::{bin, pack};
+use common::{Scenario, bin, event_flag as flag, pack};
 use psiv_campaign::driver::Driver;
 use psiv_campaign::exec::{Memory, execute};
 use psiv_campaign::halt::{HaltKind, Res};
 use psiv_campaign::route::Objective;
 use psiv_campaign::{MapGraph, Position, Target};
-use psiv_core::{Cell, CharId, Direction, Flag, GameState, RetailLocation, RetailSave};
+use psiv_core::{Cell, Direction, Flag};
 use psiv_runtime::Session;
 
 const DEZOLIS: u16 = 0x001;
@@ -70,57 +70,23 @@ fn party_on(
     extra: &[u16],
     ice_digger: bool,
 ) -> Option<Session> {
-    let set = pack()?;
-    let initial = Session::start(set.data.clone())
-        .with_battles(set.battle.clone())
-        .field()
-        .expect("the pack boots");
-    let mut game = GameState::from_snapshot(&initial.runtime().game().snapshot());
-    game.set_party([
-        Some(CharId(0)),
-        Some(CharId(5)),
-        Some(CharId(3)),
-        Some(CharId(7)),
-        None,
-    ]);
-    for flag in [
-        0x08, 0x66, 0x68, 0x70, 0x71, 0x72, 0x80, 0x81, 0x84, 0x85, 0x88,
-    ]
-    .iter()
-    .chain(extra)
-    {
-        game.set(Flag::event(*flag)).expect("flag in range");
-    }
+    let mut scenario = Scenario::new(map, cell.0, cell.1)
+        .world(world)
+        .party(&[0, 5, 3, 7])
+        .flags(&[
+            0x08, 0x66, 0x68, 0x70, 0x71, 0x72, 0x80, 0x81, 0x84, 0x85, 0x88,
+        ])
+        .flags(extra);
     if ice_digger {
-        game.inventory_mut()
-            .add(ITEM_ICE_DIGGER)
-            .expect("room for the Ice Digger");
+        scenario = scenario.items(&[ITEM_ICE_DIGGER]);
     }
-    Some(
-        Session::start(set.data.clone())
-            .with_battles(set.battle.clone())
-            .from_save(RetailSave {
-                snapshot: game.snapshot(),
-                location: RetailLocation {
-                    world_index: world,
-                    map_index_2: 0,
-                    map_index: map,
-                    char_x: cell.0 * 16,
-                    char_y: cell.1 * 16,
-                },
-            })
-            .expect("the map loads"),
-    )
+    scenario.build()
 }
 
 /// Runs one route objective written as the route file writes it.
 fn objective(driver: &mut Driver, json: &str) -> Res {
     let objective: Objective = serde_json::from_str(json).expect("the objective parses");
     execute(driver, &mut Memory::default(), &objective)
-}
-
-fn flag(driver: &Driver, id: u16) -> bool {
-    driver.runtime().game().is_set(Flag::event(id))
 }
 
 fn at(map: u16, (x, y): (u16, u16)) -> Position {

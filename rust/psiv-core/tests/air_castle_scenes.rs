@@ -5,8 +5,8 @@
 
 mod common;
 
-use common::map_with;
-use psiv_core::battle::{StatPair, StatTriple, Stats, status};
+use common::{member_stats, open_map};
+use psiv_core::battle::{Stats, status};
 use psiv_core::{
     ActorRef, Cell, CharId, Direction, EventIndex, Flag, GameState, PresentationOp, SceneEffect,
     SceneInput, SceneOp, SceneRunner, ScriptedActor, StepFrames, scene_for,
@@ -14,33 +14,14 @@ use psiv_core::{
 
 fn member(curr_hp: u16, status: u8) -> Stats {
     Stats {
-        name_bytes: [0; 6],
-        profession: 0,
         level: 30,
-        experience: 0,
-        curr_hp,
         max_hp: 300,
         curr_tp: 3,
         max_tp: 90,
-        status,
-        strength: StatTriple::uniform(8),
-        mental: StatTriple::uniform(6),
-        agility: StatTriple::uniform(7),
-        dexterity: StatTriple::uniform(5),
-        attack: StatPair::default(),
-        defence: StatPair::default(),
-        mental_defence: StatPair::default(),
-        element_props: [0; 14],
-        element_shadow: [0; 14],
-        equipment: [0; 4],
-        techniques: [0; 16],
         skills: [0; 8],
         curr_skill_uses: [0, 1, 0, 0, 0, 0, 0, 0],
         max_skill_uses: [4, 3, 0, 0, 0, 0, 0, 0],
-        enemy_id: 0,
-        gain_exp_flag: false,
-        weapon_elements: Default::default(),
-        physical_prop_save: 0,
+        ..member_stats(curr_hp, status)
     }
 }
 
@@ -65,7 +46,7 @@ fn party() -> GameState {
 /// frame each was emitted on. A map request is answered at once, as the
 /// runtime's load does; the test map is open ground.
 fn play_at(event: u16, state: &mut GameState, leader: Cell) -> Vec<(u32, SceneEffect)> {
-    let map = map_with(&["........"; 8], vec![], vec![]);
+    let map = open_map(8, 8);
     let scene =
         scene_for(EventIndex(event)).unwrap_or_else(|| panic!("${event:04X} is not registered"));
     let cast = vec![

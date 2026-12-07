@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::map_with;
+use common::{dialogues, map_with, open_map, play_ops};
 use psiv_core::{
     ActorRef, Cell, DialogueId, Direction, EventIndex, Flag, GameState, SceneEffect, SceneInput,
     SceneOp, SceneRunner, ScriptedActor, StepFrames, scene_for,
@@ -35,43 +35,17 @@ fn cast() -> Vec<ScriptedActor> {
 
 /// Runs `event` to its end, answering every block at once.
 fn play(event: u16, state: &mut GameState, answers: Answers) -> Vec<SceneEffect> {
-    let map = map_with(&["....", "....", "....", "...."], vec![], vec![]);
+    let map = open_map(4, 4);
     let scene = scene_for(EventIndex(event)).unwrap_or_else(|| panic!("${event:04X} unregistered"));
-    let mut runner = SceneRunner::new(scene.ops, cast(), StepFrames::new(8).unwrap());
-    let mut log: Vec<SceneEffect> = Vec::new();
-    for _ in 0..200 {
-        let input = match log.last() {
-            Some(SceneEffect::DialogueOpen(_) | SceneEffect::DialogueResume) => {
-                runner.set_dialogue_last_byte(answers.last_byte);
-                SceneInput::DialogueClosed
-            }
-            Some(SceneEffect::ChoiceRequested) => SceneInput::Choice(answers.yes),
-            Some(SceneEffect::MapRequested { .. }) => SceneInput::MapLoaded,
-            _ => SceneInput::None,
-        };
-        if runner.awaits_palette() {
-            runner.release_palette(1);
-        }
-        log.extend(runner.tick(&map, state, input));
-        if runner.is_finished() {
-            break;
-        }
-    }
-    assert!(runner.is_finished(), "${event:04X} did not finish");
-    assert!(
-        !log.iter().any(|e| matches!(e, SceneEffect::Faulted(_))),
-        "{log:?}"
-    );
-    log
-}
-
-fn dialogues(log: &[SceneEffect]) -> Vec<u16> {
-    log.iter()
-        .filter_map(|e| match e {
-            SceneEffect::DialogueOpen(DialogueId(id)) => Some(*id),
-            _ => None,
-        })
-        .collect()
+    play_ops(
+        scene.ops,
+        cast(),
+        &map,
+        state,
+        200,
+        answers.yes,
+        answers.last_byte,
+    )
 }
 
 fn faced(log: &[SceneEffect]) -> Vec<(ActorRef, Direction)> {

@@ -1,12 +1,11 @@
 use super::*;
 use crate::battle::{
     Battle, Command, FormationEnemy, FormationRecord, Outcome, PartyMember, RoundOrders, Skipped,
-    SliceRolls, fixtures, status,
+    SliceRolls,
+    fixtures::{self, RosterBuilder, id},
+    status,
 };
 
-fn id(n: u8) -> FighterId {
-    FighterId::new(n).unwrap()
-}
 fn data() -> BattleData {
     let mut boss = fixtures::zoran_bult();
     boss.id = 12;
@@ -36,11 +35,11 @@ fn data() -> BattleData {
         }))
 }
 fn roster(data: &BattleData, boss: u16) -> Roster {
-    let mut r = Roster::new();
-    for (slot, enemy) in [(1, 11), (2, boss), (3, 11)] {
-        r.add_enemy(slot, data.enemy(enemy).unwrap());
-    }
-    r
+    RosterBuilder::new()
+        .enemy(1, data.enemy(11).unwrap())
+        .enemy(2, data.enemy(boss).unwrap())
+        .enemy(3, data.enemy(11).unwrap())
+        .build()
 }
 fn kill(r: &mut Roster, n: u8) {
     let f = r.get_mut(id(n)).unwrap();

@@ -5,9 +5,8 @@
 
 mod common;
 
-use common::pack;
+use common::{Scenario, event_flag as flag};
 use psiv_campaign::driver::Driver;
-use psiv_core::{CharId, Flag, GameState, RetailLocation, RetailSave};
 use psiv_runtime::Session;
 
 const PIATA_DORM: u16 = 0x018;
@@ -34,38 +33,11 @@ const OLD_MAN: usize = 1;
 const BED_BLOCK: usize = 3;
 
 fn party_at(map: u16, x: u16, y: u16, flags: &[u16], items: &[u8]) -> Option<Session> {
-    let set = pack()?;
-    let initial = Session::start(set.data.clone())
-        .with_battles(set.battle.clone())
-        .field()
-        .expect("the pack boots");
-    let mut game = GameState::from_snapshot(&initial.runtime().game().snapshot());
-    game.set_party([Some(CharId(0)), None, None, None, None]);
-    for flag in flags {
-        game.set(Flag::event(*flag)).expect("flag in range");
-    }
-    for item in items {
-        game.inventory_mut().add(*item).expect("room in the bag");
-    }
-    Some(
-        Session::start(set.data.clone())
-            .with_battles(set.battle.clone())
-            .from_save(RetailSave {
-                snapshot: game.snapshot(),
-                location: RetailLocation {
-                    world_index: 0,
-                    map_index_2: 0,
-                    map_index: map,
-                    char_x: x * 16,
-                    char_y: y * 16,
-                },
-            })
-            .expect("the map loads"),
-    )
-}
-
-fn flag(driver: &Driver, id: u16) -> bool {
-    driver.runtime().game().is_set(Flag::event(id))
+    Scenario::new(map, x, y)
+        .party(&[0])
+        .flags(flags)
+        .items(items)
+        .build()
 }
 
 fn holds(driver: &Driver, item: u8) -> bool {
