@@ -20,7 +20,7 @@ use psiv_core::{
 use psiv_data::GameData;
 
 use super::bridge::{build_bespoke, build_wander, clear_bespoke_entry_flags};
-use super::{BridgeError, Runtime};
+use super::{BridgeError, Runtime, SceneScope};
 use crate::geometry::{camera_for_record, driver_of};
 
 /// An error while reading, writing or constructing a runtime save.
@@ -170,13 +170,11 @@ pub(super) fn construct_runtime(
         loot: None,
         scene: None,
         scene_input: SceneInput::None,
-        destination_world: None,
+        scene_scope: SceneScope::default(),
         scene_event: psiv_core::EventIndex(0),
         dialogue_answer: None,
-        scene_choice_pending: false,
         dialogue: super::dialogue::DialogueRunner::with_pack(dialogue_pack),
         dialogue_close: None,
-        scene_tree_address: None,
         scene_panel_sprites: false,
         quake: None,
         game_cleared: false,
@@ -204,16 +202,13 @@ pub(super) fn construct_runtime(
         battle_entry: None,
         effects,
         vehicle: None,
-        boarding_body: None,
         scene_walk_in: None,
         saved_sound_index,
         map_load_flags: 0,
         saved_party_slots: None,
         camera_glide: None,
-        scene_camera_locked: false,
         scene_returned: None,
         scene_tail: None,
-        credits: None,
         garuberk_eye_frames: 0,
         scene_overrides: Default::default(),
     };

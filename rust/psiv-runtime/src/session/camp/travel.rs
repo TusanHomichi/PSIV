@@ -2,7 +2,7 @@
 
 use psiv_data::TravelMessages;
 
-use crate::{CampTravelMenu, Runtime};
+use crate::{CampTravelMenu, Runtime, travel::TravelRefusal};
 
 use super::teardown::{self, WindowTeardown};
 use super::{CampPage, CampView, MenuInput, wrap_index};
@@ -75,7 +75,11 @@ impl CampView {
 
     /// The town list, or the window line the pack's `travel.json` holds for
     /// the outcome (`TravelMessages`).
-    fn show_travel_result(&mut self, runtime: &Runtime, result: Result<CampTravelMenu, String>) {
+    fn show_travel_result(
+        &mut self,
+        runtime: &Runtime,
+        result: Result<CampTravelMenu, TravelRefusal>,
+    ) {
         let messages = runtime.data().travel().map(|travel| &travel.messages);
         match result {
             Ok(CampTravelMenu::Towns(towns)) => {
@@ -222,13 +226,13 @@ impl CampView {
 /// `$FFFFE284` (`loc_5CB66`, `loc_60B26`): the place forbids it, or the caster
 /// lacks the TP. Any other refusal, or one from a pack without travel tables,
 /// is the port's own and keeps its wording.
-fn retail_travel_refusal(messages: Option<&TravelMessages>, reason: String) -> String {
-    let line = messages.and_then(|messages| match reason.as_str() {
-        crate::travel::CANNOT_TELEPORT_HERE => Some(&messages.cannot_be_used),
-        crate::travel::NOT_ENOUGH_TP => Some(&messages.not_enough_tp),
+fn retail_travel_refusal(messages: Option<&TravelMessages>, reason: TravelRefusal) -> String {
+    let line = messages.and_then(|messages| match reason {
+        TravelRefusal::CannotTeleportHere => Some(&messages.cannot_be_used),
+        TravelRefusal::NotEnoughTp => Some(&messages.not_enough_tp),
         _ => None,
     });
-    line.cloned().unwrap_or(reason)
+    line.cloned().unwrap_or_else(|| reason.as_str().to_owned())
 }
 
 /// Rows in one town-list window: `$FFFFE270` holds the towns in groups of
@@ -256,13 +260,13 @@ mod tests {
             not_enough_tp: "tp".into(),
         };
         for (reason, line) in [
-            (crate::travel::CANNOT_TELEPORT_HERE, "place"),
-            (crate::travel::NOT_ENOUGH_TP, "tp"),
-            ("CASTER IS DOWN", "CASTER IS DOWN"),
+            (TravelRefusal::CannotTeleportHere, "place"),
+            (TravelRefusal::NotEnoughTp, "tp"),
+            (TravelRefusal::Caster("CASTER IS DOWN"), "CASTER IS DOWN"),
         ] {
-            assert_eq!(retail_travel_refusal(Some(&messages), reason.into()), line);
+            assert_eq!(retail_travel_refusal(Some(&messages), reason), line);
             // Without the pack's travel tables nothing is put in its place.
-            assert_eq!(retail_travel_refusal(None, reason.into()), reason);
+            assert_eq!(retail_travel_refusal(None, reason), reason.as_str());
         }
     }
 }

@@ -13,7 +13,7 @@ const ALONE_WAIT_FRAMES: u16 = 121;
 const DONE_WAIT_FRAMES: u16 = 61;
 
 /// ORDER's draft: who is still to be placed, and who has been.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OrderDraft {
     /// The cursor on the members still to be placed.
     pub cursor: usize,

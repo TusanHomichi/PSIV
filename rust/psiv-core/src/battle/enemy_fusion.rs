@@ -155,6 +155,11 @@ pub(super) fn owns(enemy: u16, skill: &super::EnemySkill) -> bool {
     reload_of(enemy, skill).is_some()
 }
 
+#[cfg(test)]
+pub(super) fn reload_specs() -> impl Iterator<Item = (u16, u8, u8)> {
+    RELOADS.iter().map(|r| (r.carrier, r.ability, r.effect))
+}
+
 /// Fusion or COMBINE, if `ability` is one of [`RELOADS`] for `actor`.
 ///
 /// Returns the run byte of the new record when the side was reloaded - the

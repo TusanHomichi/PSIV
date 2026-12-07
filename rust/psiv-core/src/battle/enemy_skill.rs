@@ -124,6 +124,16 @@ pub(super) fn owns_heal(enemy: u16, skill: &EnemySkill) -> bool {
     heal_of(enemy, skill).is_some()
 }
 
+#[cfg(test)]
+pub(super) fn heal_specs() -> impl Iterator<Item = (u16, u8)> {
+    HEALS.iter().map(|&(enemy, ability, _)| (enemy, ability))
+}
+
+#[cfg(test)]
+pub(super) const fn float_mine_carriers() -> &'static [u16] {
+    &FLOAT_MINE_CARRIERS
+}
+
 /// Whom a heal arm's object hands to `GetEnemySkillEffectAndRange`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Healed {

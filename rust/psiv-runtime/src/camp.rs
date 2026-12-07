@@ -19,16 +19,26 @@ use crate::{BattleSet, Runtime};
 
 #[derive(Clone)]
 pub(super) struct CampCatalog {
-    names: BTreeMap<u8, String>,
-    professions: BTreeMap<u8, String>,
-    ages: BTreeMap<u8, u16>,
-    item_names: BTreeMap<u8, String>,
-    item_kinds: BTreeMap<u8, u8>,
-    item_masks: BTreeMap<u8, Option<u16>>,
-    /// The record's price word (`InventoryData` `$14`), by item id.
-    item_prices: BTreeMap<u8, u16>,
+    characters: BTreeMap<u8, CampCharacterMeta>,
+    items: BTreeMap<u8, CampItemMeta>,
     effects: BTreeMap<u8, CampItemEffect>,
     levels: BTreeMap<u8, Vec<(u16, u32)>>,
+}
+
+#[derive(Clone)]
+struct CampCharacterMeta {
+    name: String,
+    profession: String,
+    age: Option<u16>,
+}
+
+#[derive(Clone)]
+struct CampItemMeta {
+    name: String,
+    kind_id: u8,
+    usable_by_mask: Option<u16>,
+    /// The record's price word (`InventoryData` `$14`).
+    price: Option<u16>,
 }
 
 #[derive(Clone)]
@@ -42,57 +52,40 @@ struct CampItemEffect {
 
 pub(super) fn catalog(files: &BattleFiles) -> CampCatalog {
     CampCatalog {
-        names: files
-            .characters
-            .characters
-            .iter()
-            .map(|character| (character.character_id, character.label().to_owned()))
-            .collect(),
-        professions: files
+        characters: files
             .characters
             .characters
             .iter()
             .map(|character| {
                 (
                     character.character_id,
-                    character
-                        .profession
-                        .name
-                        .clone()
-                        .unwrap_or_else(|| "UNKNOWN".to_owned()),
+                    CampCharacterMeta {
+                        name: character.label().to_owned(),
+                        profession: character
+                            .profession
+                            .name
+                            .clone()
+                            .unwrap_or_else(|| "UNKNOWN".to_owned()),
+                        age: (character.age != 0).then_some(character.age),
+                    },
                 )
             })
             .collect(),
-        ages: files
-            .characters
-            .characters
-            .iter()
-            .filter(|character| character.age != 0)
-            .map(|character| (character.character_id, character.age))
-            .collect(),
-        item_names: files
+        items: files
             .equipment
             .items
             .iter()
-            .map(|item| (item.id, item.label().to_owned()))
-            .collect(),
-        item_kinds: files
-            .equipment
-            .items
-            .iter()
-            .map(|item| (item.id, item.kind.id))
-            .collect(),
-        item_masks: files
-            .equipment
-            .items
-            .iter()
-            .map(|item| (item.id, item.usable_by_mask()))
-            .collect(),
-        item_prices: files
-            .equipment
-            .items
-            .iter()
-            .filter_map(|item| Some((item.id, item.meseta_cost?)))
+            .map(|item| {
+                (
+                    item.id,
+                    CampItemMeta {
+                        name: item.label().to_owned(),
+                        kind_id: item.kind.id,
+                        usable_by_mask: item.usable_by_mask(),
+                        price: item.meseta_cost,
+                    },
+                )
+            })
             .collect(),
         effects: files
             .abilities
@@ -290,9 +283,10 @@ impl Runtime {
         self.battles
             .as_ref()?
             .camp
-            .item_prices
-            .get(&item)
-            .map(|price| u32::from(*price))
+            .items
+            .get(&item)?
+            .price
+            .map(u32::from)
     }
 
     /// The cartridge's name for an item: the battle pack's, else the name a
@@ -301,7 +295,7 @@ impl Runtime {
     pub fn item_name(&self, item: u8) -> String {
         self.battles
             .as_ref()
-            .and_then(|set| set.camp.item_names.get(&item).cloned())
+            .and_then(|set| set.camp.items.get(&item).map(|meta| meta.name.clone()))
             .or_else(|| {
                 self.data()
                     .shops()?
@@ -326,18 +320,18 @@ impl Runtime {
             return Vec::new();
         };
         let item = |item_id| set.data.item(item_id).ok().cloned();
-        let mask = |item_id| set.camp.item_masks.get(&item_id).copied().flatten();
+        let mask = |item_id| {
+            set.camp
+                .items
+                .get(&item_id)
+                .and_then(|meta| meta.usable_by_mask)
+        };
         battle::equipment_candidates(self.game.inventory(), character_id.0, &item, &mask)
             .into_iter()
             .map(|candidate| CampItem {
                 slot: candidate.inventory_slot,
                 id: candidate.item_id,
-                name: set
-                    .camp
-                    .item_names
-                    .get(&candidate.item_id)
-                    .cloned()
-                    .unwrap_or_else(|| format!("ITEM-{:02X}", candidate.item_id)),
+                name: item_display_name(set, candidate.item_id),
                 usable: false,
                 targeting: 0,
             })
@@ -399,16 +393,11 @@ impl Runtime {
                 reason: "ITEM SLOT EMPTY".to_owned(),
             };
         };
-        let item_name = set
-            .camp
-            .item_names
-            .get(&item_id)
-            .cloned()
-            .unwrap_or_else(|| format!("ITEM-{item_id:02X}"));
+        let item_name = item_display_name(set, item_id);
         let character_name = character_name(set, character_id);
         let mut inventory = self.game.inventory().clone();
         let item = |id| set.data.item(id).ok().cloned();
-        let mask = |id| set.camp.item_masks.get(&id).copied().flatten();
+        let mask = |id| set.camp.items.get(&id).and_then(|meta| meta.usable_by_mask);
         let result = if let Some(hand) = hand {
             battle::equip_item_in_hand(
                 &mut stats,
@@ -479,12 +468,7 @@ impl Runtime {
                 reason: "EQUIPMENT SLOT EMPTY".to_owned(),
             };
         }
-        let item_name = set
-            .camp
-            .item_names
-            .get(&item_id)
-            .cloned()
-            .unwrap_or_else(|| format!("ITEM-{item_id:02X}"));
+        let item_name = item_display_name(set, item_id);
         let character_name = character_name(set, character_id);
         let mut inventory = self.game.inventory().clone();
         let item = |id| set.data.item(id).ok().cloned();
@@ -526,7 +510,8 @@ impl Runtime {
                 reason: "ITEM DATA UNAVAILABLE".to_owned(),
             };
         };
-        if set.camp.item_kinds.get(&item_id).copied() != Some(8) {
+        let item_meta = set.camp.items.get(&item_id);
+        if item_meta.map(|meta| meta.kind_id) != Some(8) {
             return CampUseResult::Unavailable {
                 reason: "NOT A CONSUMABLE".to_owned(),
             };
@@ -553,11 +538,8 @@ impl Runtime {
                 reason: "NO PARTY MEMBER".to_owned(),
             };
         };
-        let item_name = set
-            .camp
-            .item_names
-            .get(&item_id)
-            .cloned()
+        let item_name = item_meta
+            .map(|meta| meta.name.clone())
             .unwrap_or_else(|| effect.name.clone());
         let all_party = battle::is_ally_group_target(effect.targeting);
         let target_ids: Vec<Option<CharId>> = if all_party {
@@ -643,11 +625,7 @@ fn party_snapshot(game: &GameState, set: &BattleSet) -> Vec<CampCharacter> {
                 if item == 0 {
                     "--".to_owned()
                 } else {
-                    set.camp
-                        .item_names
-                        .get(&item)
-                        .cloned()
-                        .unwrap_or_else(|| format!("ITEM-{item:02X}"))
+                    item_display_name(set, item)
                 }
             });
             let next_level_experience = set
@@ -656,17 +634,15 @@ fn party_snapshot(game: &GameState, set: &BattleSet) -> Vec<CampCharacter> {
                 .get(&id.0)
                 .and_then(|levels| levels.iter().find(|(level, _)| *level > stats.level))
                 .map(|(_, experience)| *experience);
+            let character_meta = set.camp.characters.get(&id.0);
             Some(CampCharacter {
                 party_slot,
                 id: id.0,
                 name: character_name(set, id),
-                profession: set
-                    .camp
-                    .professions
-                    .get(&id.0)
-                    .cloned()
+                profession: character_meta
+                    .map(|meta| meta.profession.clone())
                     .unwrap_or_else(|| "UNKNOWN".to_owned()),
-                age: set.camp.ages.get(&id.0).copied(),
+                age: character_meta.and_then(|meta| meta.age),
                 level: stats.level,
                 experience: stats.experience,
                 current_hp: stats.curr_hp,
@@ -697,14 +673,9 @@ fn inventory_snapshot(game: &GameState, set: &BattleSet) -> Vec<CampItem> {
         .map(|(slot, &id)| CampItem {
             slot,
             id,
-            name: set
-                .camp
-                .item_names
-                .get(&id)
-                .cloned()
-                .unwrap_or_else(|| format!("ITEM-{id:02X}")),
+            name: item_display_name(set, id),
             usable: matches!(id, crate::TELEPIPE | crate::ESCAPIPE)
-                || (set.camp.item_kinds.get(&id).copied() == Some(8)
+                || (set.camp.items.get(&id).map(|meta| meta.kind_id) == Some(8)
                     && set.camp.effects.contains_key(&id)),
             targeting: set
                 .camp
@@ -718,8 +689,16 @@ fn inventory_snapshot(game: &GameState, set: &BattleSet) -> Vec<CampItem> {
 impl BattleSet {
     /// A character's display name from the pack (its symbol when unnamed).
     pub(crate) fn character_name(&self, id: u8) -> Option<&str> {
-        self.camp.names.get(&id).map(String::as_str)
+        self.camp.characters.get(&id).map(|meta| meta.name.as_str())
     }
+}
+
+fn item_display_name(set: &BattleSet, item_id: u8) -> String {
+    set.camp
+        .items
+        .get(&item_id)
+        .map(|meta| meta.name.clone())
+        .unwrap_or_else(|| format!("ITEM-{item_id:02X}"))
 }
 
 /// The camp's label for a character, with a placeholder for one the pack

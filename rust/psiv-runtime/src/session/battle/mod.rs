@@ -133,17 +133,26 @@ pub struct BattleFrame {
     pub fault: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BattleFinish {
+    /// Ending beat is currently playing; epilogue runs when the queue drains.
+    EndingBeat(Outcome),
+    /// Queue ran dry with an outcome; `service_finish` runs the epilogue this frame.
+    PendingEpilogue { outcome: Outcome, reward_each: u16 },
+    /// Epilogue ran; close once level-up beats finish.
+    ClosingWhenIdle,
+    /// Ready to hand the frame back to the field on this frame.
+    ReadyToClose,
+}
+
 /// The battle loop's own state.
 pub(crate) struct BattleMode {
     queue: queue::QueuedQueue,
     current: Option<ActiveBeat>,
     /// The load-to-options sequence; it never enters the narration queue.
     opening: Option<opening::Opening>,
-    /// The outcome of the ending beat, until the results page is over.
-    finish_outcome: Option<Outcome>,
-    /// Set when the queue ran dry with an outcome: the epilogue runs on this
-    /// frame.
-    finish_request: Option<(Outcome, u16)>,
+    /// End-of-battle epilogue and idle-close lifecycle.
+    finish: Option<BattleFinish>,
     reward_each: u16,
     reward_meseta: u16,
     defeated_name: Option<String>,
@@ -186,10 +195,6 @@ pub(crate) struct BattleMode {
     top_phase: Option<menu::window_phase::Phase<menu::TopChoice>>,
     /// The sub-window that is open, if any.
     window: Option<Window>,
-    /// Set once the epilogue has run: the presentation closes when idle.
-    close_when_idle: bool,
-    /// Set on the frame the presentation is over.
-    close_ready: bool,
     /// This frame's retail sound cues, in the order the frame raised them.
     sounds: Vec<u8>,
     /// This frame's enemy attack animation cues.
@@ -217,8 +222,7 @@ impl BattleMode {
             queue: queue::QueuedQueue::new(),
             current: None,
             opening: None,
-            finish_outcome: None,
-            finish_request: None,
+            finish: None,
             reward_each: 0,
             reward_meseta: 0,
             defeated_name: None,
@@ -239,8 +243,6 @@ impl BattleMode {
             cursor: 0,
             top_phase: None,
             window: None,
-            close_when_idle: false,
-            close_ready: false,
             sounds: Vec::new(),
             animations: Vec::new(),
             attacks: attacks::AttackTimeline::default(),
@@ -303,7 +305,10 @@ impl BattleMode {
         let _ = self.run_uncommanded_round(runtime);
         self.service_finish(runtime);
         self.refresh_panes();
-        let close_ready = std::mem::take(&mut self.close_ready);
+        let close_ready = matches!(self.finish, Some(BattleFinish::ReadyToClose));
+        if close_ready {
+            self.finish = Some(BattleFinish::ClosingWhenIdle);
+        }
         BattleFrame {
             view: Some(self.view(runtime, close_ready)),
             advance_enemy_overlays: true,
@@ -312,17 +317,23 @@ impl BattleMode {
         }
     }
 
+    pub(super) fn is_ending(&self) -> bool {
+        matches!(
+            self.finish,
+            Some(BattleFinish::EndingBeat(_) | BattleFinish::PendingEpilogue { .. })
+        )
+    }
+
     /// Reads the command surface and returns the orders it produced.
     ///
     /// The gate is the shell's own: `command_open && current.is_none() &&
-    /// events.is_empty()`, plus the two finish flags, so a press during a beat
+    /// events.is_empty()`, plus the ending state, so a press during a beat
     /// cannot issue an order.
     fn take_command(&mut self, runtime: &Runtime, previous: Pad, pad: Pad) -> Option<RoundOrders> {
         if !self.command_open
             || self.current.is_some()
             || !self.queue.is_empty()
-            || self.finish_outcome.is_some()
-            || self.finish_request.is_some()
+            || self.is_ending()
         {
             return None;
         }
@@ -491,8 +502,7 @@ impl BattleMode {
         if !self.command_open
             || self.current.is_some()
             || !self.queue.is_empty()
-            || self.finish_outcome.is_some()
-            || self.finish_request.is_some()
+            || self.is_ending()
             || runtime.battle_pending_priority() != Some(Priority::Ambush)
         {
             return false;
@@ -520,8 +530,9 @@ impl BattleMode {
         self.current = None;
         self.queue.clear();
         self.sounds.clear();
-        self.finish_outcome = None;
-        self.finish_request = None;
+        if self.is_ending() {
+            self.finish = None;
+        }
         self.command_open = true;
     }
 
@@ -582,26 +593,36 @@ impl BattleMode {
         let Some(queued) = self.queue.pop_front() else {
             // The round is over: every party body is drawn again.
             self.acted = None;
-            if let Some(outcome) = self.finish_outcome.take() {
-                self.finish_request = Some((outcome, self.reward_each));
-                self.command_open = false;
-            } else if self.close_when_idle {
-                self.close_ready = true;
-                self.command_open = false;
-            } else {
-                // `Battle_OpenMainOptions` (`ps4.asm:1850`) clears the first
-                // fighter's command byte once, as the options open.
-                if !self.command_open {
-                    // The round's end (`loc_5BAE`, `ps4.asm:8419`) cleared
-                    // the whole command table before it.
-                    self.command_bytes = [0; 5];
-                    self.cursor_memory.end_round();
-                    // `Battle_OpenMainOptions` grows the window open.
-                    self.top_phase = Some(menu::window_phase::Phase::grow());
+            match self.finish {
+                Some(BattleFinish::EndingBeat(outcome)) => {
+                    self.finish = Some(BattleFinish::PendingEpilogue {
+                        outcome,
+                        reward_each: self.reward_each,
+                    });
+                    self.command_open = false;
                 }
-                self.command_open = true;
-                self.message.clear();
-                self.message_kind = MessageKind::None;
+                Some(BattleFinish::ClosingWhenIdle) => {
+                    self.finish = Some(BattleFinish::ReadyToClose);
+                    self.command_open = false;
+                }
+                Some(BattleFinish::ReadyToClose) => {
+                    self.command_open = false;
+                }
+                Some(BattleFinish::PendingEpilogue { .. }) | None => {
+                    // `Battle_OpenMainOptions` (`ps4.asm:1850`) clears the first
+                    // fighter's command byte once, as the options open.
+                    if !self.command_open {
+                        // The round's end (`loc_5BAE`, `ps4.asm:8419`) cleared
+                        // the whole command table before it.
+                        self.command_bytes = [0; 5];
+                        self.cursor_memory.end_round();
+                        // `Battle_OpenMainOptions` grows the window open.
+                        self.top_phase = Some(menu::window_phase::Phase::grow());
+                    }
+                    self.command_open = true;
+                    self.message.clear();
+                    self.message_kind = MessageKind::None;
+                }
             }
             return;
         };
@@ -781,7 +802,7 @@ impl BattleMode {
                     enemy.visible = false;
                 }
             }
-            BattleBeat::End(outcome) => self.finish_outcome = Some(outcome),
+            BattleBeat::End(outcome) => self.finish = Some(BattleFinish::EndingBeat(outcome)),
             _ => {}
         }
         if let BattleEvent::Started { priority, .. } = event
@@ -816,9 +837,14 @@ impl BattleMode {
     /// The battle's epilogue: the round that ended it pays out, its level-up
     /// pages are queued, and the presentation closes once they are watched.
     fn service_finish(&mut self, runtime: &mut Runtime) {
-        let Some((outcome, reward_each)) = self.finish_request.take() else {
+        let Some(BattleFinish::PendingEpilogue {
+            outcome,
+            reward_each,
+        }) = self.finish
+        else {
             return;
         };
+        self.finish = None;
         if outcome == Outcome::Victory {
             self.sounds.push(SFX_VICTORY);
         }
@@ -834,7 +860,7 @@ impl BattleMode {
             sounds: Vec::new(),
             animations: Vec::new(),
         });
-        self.close_when_idle = true;
+        self.finish = Some(BattleFinish::ClosingWhenIdle);
         if self.current.is_none() && self.queue.is_empty() {
             self.start_next_event();
         }

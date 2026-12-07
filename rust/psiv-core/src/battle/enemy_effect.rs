@@ -277,6 +277,13 @@ pub(super) fn owns(enemy: u16, skill: &EnemySkill) -> bool {
     route_of(enemy, skill).is_some()
 }
 
+#[cfg(test)]
+pub(super) fn routed_specs() -> impl Iterator<Item = (u16, u8, u8, u8)> {
+    ROUTES
+        .iter()
+        .map(|r| (r.enemy, r.ability, r.handler.effect(), r.range))
+}
+
 /// What the engine does after [`resolve_effect_skill`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum EffectTurn {

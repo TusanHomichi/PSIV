@@ -145,7 +145,7 @@ pub const ROOT_OPTIONS: [&str; 7] = ["ITEM", "TECH", "SKILL", "EQUIP", "STATE", 
 pub const SYSTEM_OPTIONS: [&str; 3] = ["SAVE", "MSG.SPEED", "BAT.SPEED"];
 
 /// The camp menu: its state and what the shell draws from it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CampView {
     /// The page.
     pub page: CampPage,

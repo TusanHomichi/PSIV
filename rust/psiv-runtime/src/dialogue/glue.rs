@@ -572,10 +572,10 @@ mod tests {
             rt.map_record().map(|record| record.dialogue_tree)
         );
         // Alshline's explicit switch away from Zema's map tree: tree 3.
-        rt.scene_tree_address = Some(0x1E0_BA0);
+        rt.scene_scope.tree_address = Some(0x1E0_BA0);
         assert_eq!(rt.scene_dialogue_tree(), Some(3));
         // An address no packed tree claims must not fall back to town text.
-        rt.scene_tree_address = Some(0x12_3456);
+        rt.scene_scope.tree_address = Some(0x12_3456);
         assert_eq!(rt.scene_dialogue_tree(), None);
     }
 
@@ -605,7 +605,7 @@ mod tests {
         let Some(mut rt) = runtime() else {
             return;
         };
-        rt.scene_tree_address = Some(0x1EB_A90);
+        rt.scene_scope.tree_address = Some(0x1EB_A90);
         assert_eq!(rt.scene_dialogue_tree(), Some(17));
         assert_eq!(
             rt.open_scene_dialogue(0x36, false),
@@ -641,7 +641,7 @@ mod tests {
                         "{}: {rom_addr:#x} is no packed tree",
                         scene.name
                     );
-                    rt.scene_tree_address = Some(*rom_addr);
+                    rt.scene_scope.tree_address = Some(*rom_addr);
                     assert_eq!(
                         rt.scene_dialogue_tree(),
                         expected,

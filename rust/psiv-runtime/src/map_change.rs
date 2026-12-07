@@ -307,7 +307,7 @@ impl Runtime {
         self.camera =
             camera_for_record(leader, &self.map, record).map_err(BridgeError::Rejected)?;
         self.camera_glide = None;
-        self.scene_camera_locked = false;
+        self.scene_scope.camera_locked = false;
         // `loc_518D2`: the load tail clears the status counters and re-arms
         // the ten free steps, and `GameMode_LoadFieldMap` starts the standing
         // tile over.

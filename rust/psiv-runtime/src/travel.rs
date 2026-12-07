@@ -37,6 +37,45 @@ pub(crate) const CANNOT_TELEPORT_HERE: &str = "CANNOT TELEPORT HERE";
 /// The refusal when the caster lacks the technique's TP.
 pub(crate) const NOT_ENOUGH_TP: &str = "NOT ENOUGH TP";
 
+/// Typed refusal returned by the camp travel gates before payment or state
+/// mutation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TravelRefusal {
+    CannotTeleportHere,
+    NotEnoughTp,
+    Unavailable,
+    AbilityNotLearned,
+    Caster(&'static str),
+    NoPartyMember,
+    DestinationNotPacked,
+    DestinationOutsideMap,
+    TownNotAvailable,
+    ItemSlotEmpty,
+    NotATravelItem,
+    NotATelepipe,
+    ItemDataUnavailable,
+}
+
+impl TravelRefusal {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::CannotTeleportHere => CANNOT_TELEPORT_HERE,
+            Self::NotEnoughTp => NOT_ENOUGH_TP,
+            Self::Unavailable => "TRAVEL UNAVAILABLE",
+            Self::AbilityNotLearned => "ABILITY NOT LEARNED",
+            Self::Caster(reason) => reason,
+            Self::NoPartyMember => "NO PARTY MEMBER",
+            Self::DestinationNotPacked => "DESTINATION NOT PACKED",
+            Self::DestinationOutsideMap => "DESTINATION OUTSIDE MAP",
+            Self::TownNotAvailable => "TOWN NOT AVAILABLE",
+            Self::ItemSlotEmpty => "ITEM SLOT EMPTY",
+            Self::NotATravelItem => "NOT A TRAVEL ITEM",
+            Self::NotATelepipe => "NOT A TELEPIPE",
+            Self::ItemDataUnavailable => "ITEM DATA UNAVAILABLE",
+        }
+    }
+}
+
 /// The standing cell a load's start words name: `Map_Start_X`/`_Y` are
 /// eight-pixel units, and the party stands one row below the start's cell, as
 /// on every load that places the party (a RYUKA town, a HINAS exit, a scene's
@@ -104,7 +143,7 @@ impl Runtime {
     /// world is retained until `CommitDestination` after the fade and chunk
     /// reload (`ps4.asm:133677`); a Cancel writes nothing (`ps4.asm:133692`).
     pub(crate) fn answer_destination(&mut self, world: Option<u8>) {
-        self.destination_world = world;
+        self.scene_scope.destination_world = world;
         self.scene_input = match world {
             Some(_) => psiv_core::SceneInput::DestinationChosen,
             None => psiv_core::SceneInput::DestinationCancelled,
@@ -196,32 +235,39 @@ impl Runtime {
         })
     }
 
-    fn travel_available(&self) -> Result<(), String> {
+    fn travel_available(&self) -> Result<(), TravelRefusal> {
         if self.pending_travel.is_some()
             || self.game_over
             || self.scene_active()
             || self.battle.is_some()
             || self.loot.is_some()
         {
-            return Err("TRAVEL UNAVAILABLE".into());
+            return Err(TravelRefusal::Unavailable);
         }
         Ok(())
     }
 
-    fn travel_caster(&self, slot: usize, id: u8) -> Result<(CharId, u16, String), String> {
+    fn travel_caster(&self, slot: usize, id: u8) -> Result<(CharId, u16, String), TravelRefusal> {
         self.travel_available()?;
         let ability = self
             .camp_abilities(slot, CampAbilityKind::Technique)
             .into_iter()
             .find(|ability| ability.id == id && matches!(id, RYUKA | HINAS))
-            .ok_or("ABILITY NOT LEARNED")?;
+            .ok_or(TravelRefusal::AbilityNotLearned)?;
         if let Some(reason) = self.camp_caster_refusal(slot) {
-            return Err(reason.into());
+            return Err(TravelRefusal::Caster(reason));
         }
-        let who = self.game.party_slot(slot).ok_or("NO PARTY MEMBER")?;
-        let stats = self.game.roster().get(who).ok_or("NO PARTY MEMBER")?;
+        let who = self
+            .game
+            .party_slot(slot)
+            .ok_or(TravelRefusal::NoPartyMember)?;
+        let stats = self
+            .game
+            .roster()
+            .get(who)
+            .ok_or(TravelRefusal::NoPartyMember)?;
         if stats.curr_tp < u16::from(ability.cost) {
-            return Err(NOT_ENOUGH_TP.into());
+            return Err(TravelRefusal::NotEnoughTp);
         }
         Ok((who, u16::from(ability.cost), ability.name))
     }
@@ -231,15 +277,15 @@ impl Runtime {
         payment: TravelPayment,
         name: String,
         destination: PendingTravel,
-    ) -> Result<CampTravelMenu, String> {
+    ) -> Result<CampTravelMenu, TravelRefusal> {
         let record = self
             .data
             .map(psiv_data::MapId(destination.map))
-            .ok_or("DESTINATION NOT PACKED")?;
+            .ok_or(TravelRefusal::DestinationNotPacked)?;
         if u32::from(destination.cell.x) >= record.collision.grid.width()
             || u32::from(destination.cell.y) >= record.collision.grid.height()
         {
-            return Err("DESTINATION OUTSIDE MAP".into());
+            return Err(TravelRefusal::DestinationOutsideMap);
         }
         match payment {
             TravelPayment::Technique(who, cost) => {
@@ -247,14 +293,14 @@ impl Runtime {
                     .game
                     .roster_mut()
                     .get_mut(who)
-                    .ok_or("NO PARTY MEMBER")?;
+                    .ok_or(TravelRefusal::NoPartyMember)?;
                 caster.curr_tp = caster.curr_tp.saturating_sub(cost);
             }
             TravelPayment::Item(slot) => {
                 self.game
                     .inventory_mut()
                     .remove_in_field(slot)
-                    .ok_or("ITEM SLOT EMPTY")?;
+                    .ok_or(TravelRefusal::ItemSlotEmpty)?;
             }
         }
         self.pending_travel = Some(destination);
@@ -267,12 +313,12 @@ impl Runtime {
         &mut self,
         slot: usize,
         id: u8,
-    ) -> Result<CampTravelMenu, String> {
+    ) -> Result<CampTravelMenu, TravelRefusal> {
         let (who, cost, name) = self.travel_caster(slot, id)?;
         if id == RYUKA {
             let towns = self.town_destinations();
             return if towns.is_empty() {
-                Err(CANNOT_TELEPORT_HERE.into())
+                Err(TravelRefusal::CannotTeleportHere)
             } else {
                 Ok(CampTravelMenu::Towns(towns))
             };
@@ -281,7 +327,7 @@ impl Runtime {
         self.prepare_travel(TravelPayment::Technique(who, cost), name, destination)
     }
 
-    fn dungeon_destination(&self) -> Result<PendingTravel, String> {
+    fn dungeon_destination(&self) -> Result<PendingTravel, TravelRefusal> {
         let exit = self
             .data
             .travel()
@@ -291,7 +337,7 @@ impl Runtime {
                     .iter()
                     .find(|exit| exit.index != 0 && exit.index == self.dungeon_exit_index)
             })
-            .ok_or(CANNOT_TELEPORT_HERE)?;
+            .ok_or(TravelRefusal::CannotTeleportHere)?;
         let facing =
             direction_from_facing_byte(u16::from(exit.facing)).expect("validated travel facing");
         Ok(PendingTravel {
@@ -308,18 +354,18 @@ impl Runtime {
         &mut self,
         slot: usize,
         index: u8,
-    ) -> Result<CampTravelMenu, String> {
+    ) -> Result<CampTravelMenu, TravelRefusal> {
         let (who, cost, name) = self.travel_caster(slot, RYUKA)?;
         let destination = self.town_destination(index)?;
         self.prepare_travel(TravelPayment::Technique(who, cost), name, destination)
     }
 
-    fn town_destination(&self, index: u8) -> Result<PendingTravel, String> {
+    fn town_destination(&self, index: u8) -> Result<PendingTravel, TravelRefusal> {
         let town = self
             .town_destinations()
             .into_iter()
             .find(|town| town.index == index)
-            .ok_or("TOWN NOT AVAILABLE")?;
+            .ok_or(TravelRefusal::TownNotAvailable)?;
         Ok(PendingTravel {
             map: u16::from(town.world),
             previous_map: town.previous_map,
@@ -328,14 +374,18 @@ impl Runtime {
         })
     }
 
-    fn travel_item(&self, slot: usize) -> Result<(u8, String), String> {
+    fn travel_item(&self, slot: usize) -> Result<(u8, String), TravelRefusal> {
         self.travel_available()?;
-        let id = self.game.inventory().get(slot).ok_or("ITEM SLOT EMPTY")?;
+        let id = self
+            .game
+            .inventory()
+            .get(slot)
+            .ok_or(TravelRefusal::ItemSlotEmpty)?;
         if !matches!(id, TELEPIPE | ESCAPIPE) {
-            return Err("NOT A TRAVEL ITEM".into());
+            return Err(TravelRefusal::NotATravelItem);
         }
         if self.battles.is_none() {
-            return Err("ITEM DATA UNAVAILABLE".into());
+            return Err(TravelRefusal::ItemDataUnavailable);
         }
         Ok((id, self.item_name(id)))
     }
@@ -343,12 +393,15 @@ impl Runtime {
     /// Field ITEM USE bypasses character selection for both pipes. ESCAPIPE
     /// removes the selected slot when the valid exit message opens. TELEPIPE
     /// only browses here; cancelling the town window keeps the entire inventory.
-    pub(crate) fn begin_camp_item_travel(&mut self, slot: usize) -> Result<CampTravelMenu, String> {
+    pub(crate) fn begin_camp_item_travel(
+        &mut self,
+        slot: usize,
+    ) -> Result<CampTravelMenu, TravelRefusal> {
         let (id, name) = self.travel_item(slot)?;
         if id == TELEPIPE {
             let towns = self.town_destinations();
             return if towns.is_empty() {
-                Err(CANNOT_TELEPORT_HERE.into())
+                Err(TravelRefusal::CannotTeleportHere)
             } else {
                 Ok(CampTravelMenu::Towns(towns))
             };
@@ -364,10 +417,10 @@ impl Runtime {
         &mut self,
         slot: usize,
         index: u8,
-    ) -> Result<CampTravelMenu, String> {
+    ) -> Result<CampTravelMenu, TravelRefusal> {
         let (id, name) = self.travel_item(slot)?;
         if id != TELEPIPE {
-            return Err("NOT A TELEPIPE".into());
+            return Err(TravelRefusal::NotATelepipe);
         }
         let destination = self.town_destination(index)?;
         self.prepare_travel(TravelPayment::Item(slot), name, destination)

@@ -108,18 +108,16 @@ pub fn battle_data(files: &BattleFiles) -> Result<BattleData, BridgeError> {
                     record.identity()
                 ))
             };
+            let base = common_ability(record, &reject)?;
             Ok(psiv_core::battle::Technique {
-                id: u8::try_from(record.id).map_err(|_| reject())?,
-                name: record.display_name.clone().ok_or_else(reject)?,
-                effect: record.effect_id,
+                id: base.id,
+                name: base.name,
+                effect: base.effect,
                 cost: record.tp_cost.ok_or_else(reject)?,
                 targeting: record.targeting.as_ref().ok_or_else(reject)?.raw,
-                power: u8::try_from(record.power_or_hit_chance.ok_or_else(reject)?)
-                    .map_err(|_| reject())?,
-                resistance: u8::try_from(record.resistance_stat.as_ref().ok_or_else(reject)?.id)
-                    .map_err(|_| reject())?,
-                element: u8::try_from(record.element.as_ref().ok_or_else(reject)?.id)
-                    .map_err(|_| reject())?,
+                power: base.power,
+                resistance: base.resistance,
+                element: base.element,
             })
         })
         .collect::<Result<Vec<_>, BridgeError>>()?;
@@ -131,20 +129,17 @@ pub fn battle_data(files: &BattleFiles) -> Result<BattleData, BridgeError> {
         .map(|record| {
             let reject =
                 || BridgeError::Rejected(format!("incomplete skill record: {}", record.identity()));
+            let base = common_ability(record, &reject)?;
             Ok(psiv_core::battle::Skill {
-                id: u8::try_from(record.id).map_err(|_| reject())?,
-                name: record.display_name.clone().ok_or_else(reject)?,
-                effect: record.effect_id,
-                power_stat: u8::try_from(record.relevant_stat.as_ref().ok_or_else(reject)?.id)
-                    .map_err(|_| reject())?,
+                id: base.id,
+                name: base.name,
+                effect: base.effect,
+                power_stat: byte_id(record.relevant_stat.as_ref().ok_or_else(reject)?.id, reject)?,
                 requires_weapon: record.requires_weapon.ok_or_else(reject)?,
                 targeting: record.targeting.as_ref().ok_or_else(reject)?.raw,
-                power: u8::try_from(record.power_or_hit_chance.ok_or_else(reject)?)
-                    .map_err(|_| reject())?,
-                resistance: u8::try_from(record.resistance_stat.as_ref().ok_or_else(reject)?.id)
-                    .map_err(|_| reject())?,
-                element: u8::try_from(record.element.as_ref().ok_or_else(reject)?.id)
-                    .map_err(|_| reject())?,
+                power: base.power,
+                resistance: base.resistance,
+                element: base.element,
             })
         })
         .collect::<Result<Vec<_>, BridgeError>>()?;
@@ -201,6 +196,36 @@ pub fn battle_data(files: &BattleFiles) -> Result<BattleData, BridgeError> {
     Ok(data)
 }
 
+struct CommonAbility {
+    id: u8,
+    name: String,
+    effect: u8,
+    power: u8,
+    resistance: u8,
+    element: u8,
+}
+
+fn byte_id(value: u16, reject: impl Fn() -> BridgeError) -> Result<u8, BridgeError> {
+    u8::try_from(value).map_err(|_| reject())
+}
+
+fn common_ability(
+    record: &psiv_data::Ability,
+    reject: &impl Fn() -> BridgeError,
+) -> Result<CommonAbility, BridgeError> {
+    Ok(CommonAbility {
+        id: byte_id(record.id, reject)?,
+        name: record.display_name.clone().ok_or_else(reject)?,
+        effect: record.effect_id,
+        power: byte_id(record.power_or_hit_chance.ok_or_else(reject)?, reject)?,
+        resistance: byte_id(
+            record.resistance_stat.as_ref().ok_or_else(reject)?.id,
+            reject,
+        )?,
+        element: byte_id(record.element.as_ref().ok_or_else(reject)?.id, reject)?,
+    })
+}
+
 fn enemy_skill_records(
     files: &BattleFiles,
 ) -> Result<Vec<psiv_core::battle::EnemySkill>, BridgeError> {
@@ -215,19 +240,16 @@ fn enemy_skill_records(
                     record.identity()
                 ))
             };
+            let base = common_ability(record, &reject)?;
             Ok(psiv_core::battle::EnemySkill {
-                id: u8::try_from(record.id).map_err(|_| reject())?,
-                name: record.display_name.clone().ok_or_else(reject)?,
-                effect: record.effect_id,
-                power_stat: u8::try_from(record.relevant_stat.as_ref().ok_or_else(reject)?.id)
-                    .map_err(|_| reject())?,
+                id: base.id,
+                name: base.name,
+                effect: base.effect,
+                power_stat: byte_id(record.relevant_stat.as_ref().ok_or_else(reject)?.id, reject)?,
                 target: record.target_id.ok_or_else(reject)?,
-                power: u8::try_from(record.power_or_hit_chance.ok_or_else(reject)?)
-                    .map_err(|_| reject())?,
-                resistance: u8::try_from(record.resistance_stat.as_ref().ok_or_else(reject)?.id)
-                    .map_err(|_| reject())?,
-                element: u8::try_from(record.element.as_ref().ok_or_else(reject)?.id)
-                    .map_err(|_| reject())?,
+                power: base.power,
+                resistance: base.resistance,
+                element: base.element,
             })
         })
         .collect()
@@ -253,20 +275,17 @@ fn battle_item_records(
             let reject = || {
                 BridgeError::Rejected(format!("incomplete item-use record: {}", record.identity()))
             };
-            let id = u8::try_from(record.id).map_err(|_| reject())?;
-            let kind = *kinds.get(&id).ok_or_else(reject)?;
+            let base = common_ability(record, &reject)?;
+            let kind = *kinds.get(&base.id).ok_or_else(reject)?;
             Ok(psiv_core::battle::BattleItem {
-                id,
-                name: record.display_name.clone().ok_or_else(reject)?,
-                effect: record.effect_id,
+                id: base.id,
+                name: base.name,
+                effect: base.effect,
                 actor_power: record.parameter_2.ok_or_else(reject)?,
                 targeting: record.targeting_or_parameter_3.ok_or_else(reject)? & 15,
-                power: u8::try_from(record.power_or_hit_chance.ok_or_else(reject)?)
-                    .map_err(|_| reject())?,
-                resistance: u8::try_from(record.resistance_stat.as_ref().ok_or_else(reject)?.id)
-                    .map_err(|_| reject())?,
-                element: u8::try_from(record.element.as_ref().ok_or_else(reject)?.id)
-                    .map_err(|_| reject())?,
+                power: base.power,
+                resistance: base.resistance,
+                element: base.element,
                 object: record.battle_object_or_graphic_id.ok_or_else(reject)?,
                 consumable: kind == 8,
             })
@@ -544,10 +563,7 @@ impl EncounterTable {
                 }
             }
         };
-        let block = self.groups.get(&group)?;
-        let pick = usize::from(rolls.next_roll() & GROUP_MASK);
-        let id = *block.get(pick)?;
-        self.formations.get(&id)
+        self.pick_from_group(group, rolls)
     }
 
     /// Picks a mounted formation using `Battle_SetupEnemyData`'s vehicle
@@ -572,6 +588,10 @@ impl EncounterTable {
         } else {
             13
         };
+        self.pick_from_group(group, rolls)
+    }
+
+    fn pick_from_group(&self, group: u32, rolls: &mut impl Rolls) -> Option<&FormationRecord> {
         let block = self.groups.get(&group)?;
         let pick = usize::from(rolls.next_roll() & GROUP_MASK);
         let id = *block.get(pick)?;

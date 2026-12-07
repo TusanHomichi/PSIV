@@ -33,10 +33,10 @@ fn dirty_scene_state(runtime: &mut Runtime) {
     runtime.scene_panel_sprites = true;
     runtime.garuberk_eye_frames = 4;
     runtime.quake = Some(crate::quake::Quake::new(30, false));
-    runtime.scene_choice_pending = true;
-    runtime.scene_camera_locked = true;
-    runtime.scene_tree_address = Some(0x53F00);
-    runtime.destination_world = Some(1);
+    runtime.scene_scope.choice_pending = true;
+    runtime.scene_scope.camera_locked = true;
+    runtime.scene_scope.tree_address = Some(0x53F00);
+    runtime.scene_scope.destination_world = Some(1);
 }
 
 fn assert_scene_state_cleared(runtime: &Runtime, what: &str) {
@@ -44,10 +44,13 @@ fn assert_scene_state_cleared(runtime: &Runtime, what: &str) {
     assert!(!runtime.scene_panel_sprites, "{what}: panel sprites");
     assert_eq!(runtime.garuberk_eye_frames, 0, "{what}: eye frames");
     assert!(runtime.quake.is_none(), "{what}: quake");
-    assert!(!runtime.scene_choice_pending, "{what}: choice");
-    assert!(!runtime.scene_camera_locked, "{what}: camera lock");
-    assert!(runtime.scene_tree_address.is_none(), "{what}: tree");
-    assert!(runtime.destination_world.is_none(), "{what}: destination");
+    assert!(!runtime.scene_scope.choice_pending, "{what}: choice");
+    assert!(!runtime.scene_scope.camera_locked, "{what}: camera lock");
+    assert!(runtime.scene_scope.tree_address.is_none(), "{what}: tree");
+    assert!(
+        runtime.scene_scope.destination_world.is_none(),
+        "{what}: destination"
+    );
 }
 
 #[test]

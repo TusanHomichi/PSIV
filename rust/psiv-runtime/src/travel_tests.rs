@@ -1,5 +1,6 @@
 //! Real table coverage for entry state, costs, destinations and save words.
 use super::*;
+use crate::travel::TravelRefusal;
 use psiv_core::MapId;
 use psiv_core::battle::status;
 
@@ -135,15 +136,15 @@ fn travel_hinas_keeps_each_maze_entrance_across_interior_maps() {
 fn travel_rejects_blocked_status_tp_map_and_world_without_payment() {
     let Some(mut rt) = fixture() else { return };
     for (status, tp, error) in [
-        (4, 50, "CASTER IS DOWN"),
-        (2, 50, "CASTER IS PARALYZED"),
-        (0, 7, "NOT ENOUGH TP"),
+        (4, 50, TravelRefusal::Caster("CASTER IS DOWN")),
+        (2, 50, TravelRefusal::Caster("CASTER IS PARALYZED")),
+        (0, 7, TravelRefusal::NotEnoughTp),
     ] {
         let stats = rt.game.roster_mut().get_mut(CharId(0)).unwrap();
         stats.status = status;
         stats.curr_tp = tp;
         let before = rt.game.snapshot();
-        assert_eq!(rt.begin_camp_travel(0, RYUKA), Err(error.into()));
+        assert_eq!(rt.begin_camp_travel(0, RYUKA), Err(error));
         assert_eq!(rt.game.snapshot(), before);
     }
     let stats = rt.game.roster_mut().get_mut(CharId(0)).unwrap();
@@ -292,7 +293,7 @@ fn travel_escapipe_requires_an_exit_and_uses_the_inherited_entrance_without_tp()
     let before = rt.game.snapshot();
     assert_eq!(
         rt.begin_camp_item_travel(0),
-        Err("CANNOT TELEPORT HERE".into())
+        Err(TravelRefusal::CannotTeleportHere)
     );
     assert_eq!(rt.game.snapshot(), before);
     rt.change_map_from(MapId(0xA1), Cell::new(31, 32), Direction::Down, 0xD9)
@@ -329,7 +330,10 @@ fn travel_telepipe_rechecks_the_selected_slot_after_browsing() {
     rt.begin_camp_item_travel(0).unwrap();
     rt.game.inventory_mut().remove_in_field(0).unwrap();
     let before = rt.game.snapshot();
-    assert_eq!(rt.select_camp_item_town(0, 0), Err("NOT A TELEPIPE".into()));
+    assert_eq!(
+        rt.select_camp_item_town(0, 0),
+        Err(TravelRefusal::NotATelepipe)
+    );
     assert_eq!(rt.game.snapshot(), before);
     assert!(rt.complete_camp_travel().unwrap().is_empty());
 }

@@ -394,6 +394,11 @@ pub(super) fn owns(enemy: u16, skill: &super::EnemySkill) -> bool {
     effect_is_none(skill.effect) && proven(enemy, skill.id).is_some()
 }
 
+#[cfg(test)]
+pub(super) fn route_pairs() -> impl Iterator<Item = (u16, u8)> {
+    all().map(|route| (route.enemy_id, route.ability))
+}
+
 /// The traced damage requests of one route, for every pair in
 /// [`DAMAGE_SKILL_ROUTES`]: one request against the chosen party target
 /// ([`DamageClass::Single`]) or one per party slot ([`DamageClass::AllParty`]).

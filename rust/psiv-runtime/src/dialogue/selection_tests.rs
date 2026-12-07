@@ -83,12 +83,12 @@ fn scene_explicit_tree_is_not_replaced_by_the_world_selector() {
         .find(|tree| tree.tree != rt.map_record().unwrap().dialogue_tree)
         .unwrap()
         .clone();
-    rt.scene_tree_address = explicit.rom_address();
+    rt.scene_scope.tree_address = explicit.rom_address();
     for world in 0..6 {
         rt.set_world_index(world);
         assert_eq!(rt.scene_dialogue_tree(), Some(explicit.tree));
     }
-    rt.scene_tree_address = Some(u32::MAX);
+    rt.scene_scope.tree_address = Some(u32::MAX);
     assert_eq!(
         rt.scene_dialogue_tree(),
         None,
