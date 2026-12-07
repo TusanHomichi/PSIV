@@ -20,8 +20,9 @@ use super::{ModError, ModManifest, WINDOWS_RESERVED_NAMES};
 use crate::dialogue::DIALOGUE_FORMAT_VERSION;
 use crate::manifest::PACK_FORMAT_VERSION;
 use crate::settings::{
-    DEADZONE_PCT_RANGE, KNOWN_INPUT_ACTIONS, PERCENT_RANGE, PlayerSettings,
-    SETTINGS_FORMAT_VERSION, SETTINGS_SCHEMA_FILE, TURBO_MULTIPLIER_RANGE, WINDOW_SCALE_RANGE,
+    DEADZONE_PCT_RANGE, KNOWN_INPUT_ACTIONS, MIN_SUPPORTED_SETTINGS_FORMAT_VERSION,
+    MONITOR_INDEX_RANGE, PERCENT_RANGE, PlayerSettings, SETTINGS_FORMAT_VERSION,
+    SETTINGS_SCHEMA_FILE, TURBO_MULTIPLIER_RANGE, UI_SCALE_PCT_VALUES, WINDOW_SCALE_RANGE,
 };
 use crate::sound::SOUND_FORMAT_VERSION;
 use crate::sound_test::SOUND_TEST_VERSION;
@@ -277,7 +278,12 @@ fn build_settings_schema() -> Value {
             .get_mut("format_version")
             .and_then(Value::as_object_mut)
     {
-        fv.insert("const".to_owned(), json!(SETTINGS_FORMAT_VERSION));
+        fv.insert(
+            "minimum".to_owned(),
+            json!(MIN_SUPPORTED_SETTINGS_FORMAT_VERSION),
+        );
+        fv.insert("maximum".to_owned(), json!(SETTINGS_FORMAT_VERSION));
+        fv.insert("default".to_owned(), json!(SETTINGS_FORMAT_VERSION));
     }
 
     if let Some(graphics) = out_defs
@@ -291,6 +297,11 @@ fn build_settings_schema() -> Value {
             set_u8_range(props, pct, PERCENT_RANGE);
         }
         set_u8_range(props, "window_scale", WINDOW_SCALE_RANGE);
+        set_optional_u8_range(props, "monitor_index", MONITOR_INDEX_RANGE);
+        set_u8_range(props, "ui_scale_pct", 100..=150);
+        if let Some(obj) = props.get_mut("ui_scale_pct").and_then(Value::as_object_mut) {
+            obj.insert("enum".to_owned(), json!(UI_SCALE_PCT_VALUES));
+        }
     }
 
     if let Some(audio) = out_defs
@@ -347,6 +358,27 @@ fn set_u8_range(props: &mut Map<String, Value>, field: &str, range: RangeInclusi
     if let Some(obj) = props.get_mut(field).and_then(Value::as_object_mut) {
         obj.insert("minimum".to_owned(), json!(range.start()));
         obj.insert("maximum".to_owned(), json!(range.end()));
+    }
+}
+
+fn set_optional_u8_range(props: &mut Map<String, Value>, field: &str, range: RangeInclusive<u8>) {
+    let Some(obj) = props.get_mut(field).and_then(Value::as_object_mut) else {
+        return;
+    };
+    if obj.contains_key("type") {
+        obj.insert("minimum".to_owned(), json!(range.start()));
+        obj.insert("maximum".to_owned(), json!(range.end()));
+        return;
+    }
+    if let Some(any_of) = obj.get_mut("anyOf").and_then(Value::as_array_mut) {
+        for branch in any_of {
+            if !is_null_schema(branch)
+                && let Some(branch_obj) = branch.as_object_mut()
+            {
+                branch_obj.insert("minimum".to_owned(), json!(range.start()));
+                branch_obj.insert("maximum".to_owned(), json!(range.end()));
+            }
+        }
     }
 }
 

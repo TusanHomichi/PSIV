@@ -92,6 +92,11 @@
           "description": "Downmix stereo output to dual-mono.",
           "type": "boolean"
         },
+        "mute_on_unfocus": {
+          "default": false,
+          "description": "Silence audio output while the desktop window loses focus.",
+          "type": "boolean"
+        },
         "muted": {
           "default": false,
           "description": "Mute all audio output while keeping chip timing advancing.",
@@ -117,6 +122,11 @@
           "$ref": "#/$defs/AudioSourceMode",
           "default": "mod_then_chip",
           "description": "Whether mod-provided `.ogg`/`.wav` replacements take precedence over chip audio."
+        },
+        "ui_sfx_enabled": {
+          "default": true,
+          "description": "Enable procedural shell navigation chimes in Options/Pause overlays.",
+          "type": "boolean"
         }
       },
       "type": "object"
@@ -152,6 +162,21 @@
         {
           "const": "seeded",
           "description": "Deterministic fixed-seed LCG starting from `battle_rng_seed`.",
+          "type": "string"
+        }
+      ]
+    },
+    "ControlLayoutPreset": {
+      "description": "Default action layout style applied when switching control presets.",
+      "oneOf": [
+        {
+          "const": "modern",
+          "description": "Modern PC/console layout (`Z`/South Confirm, `X`/East Cancel, `C`/West Camp).",
+          "type": "string"
+        },
+        {
+          "const": "genesis_abc",
+          "description": "Classic 3-button Genesis left-to-right A/B/C ordering (`Z`=A Camp, `X`=B Cancel, `C`=C Confirm).",
           "type": "string"
         }
       ]
@@ -222,6 +247,21 @@
           "minimum": 0,
           "type": "integer"
         },
+        "pause_on_unfocus": {
+          "default": false,
+          "description": "Pause simulation when the desktop window loses focus.",
+          "type": "boolean"
+        },
+        "show_fps_hud": {
+          "default": false,
+          "description": "Display a compact minimal frame-rate overlay in the corner.",
+          "type": "boolean"
+        },
+        "show_turbo_badge": {
+          "default": true,
+          "description": "Display a compact HUD badge while Turbo fast-forward is engaged.",
+          "type": "boolean"
+        },
         "turbo_multiplier": {
           "default": 2,
           "description": "Simulation frame multiplier (`2..=4`) while Turbo is active.",
@@ -255,6 +295,27 @@
           "default": "vsync",
           "description": "Display VSync vs uncapped pacing."
         },
+        "monitor_index": {
+          "default": null,
+          "description": "Optional target OS display index (`None` = Auto / current display, `Some(0..=15)`).",
+          "format": "uint8",
+          "maximum": 15,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "pillarbox_style": {
+          "$ref": "#/$defs/PillarboxStyle",
+          "default": "black",
+          "description": "Pillarbox border style when horizontal margins are visible."
+        },
+        "reduce_flashes": {
+          "default": false,
+          "description": "Soften full-screen battle/event flashes for visual comfort.",
+          "type": "boolean"
+        },
         "scaling_mode": {
           "$ref": "#/$defs/ScalingMode",
           "default": "fit",
@@ -277,6 +338,19 @@
           "default": true,
           "description": "Pillar-box small interior rooms nicely when using widescreen field mode.",
           "type": "boolean"
+        },
+        "ui_scale_pct": {
+          "default": 100,
+          "description": "Shell overlay UI scale percentage (`100`, `125`, or `150`).",
+          "enum": [
+            100,
+            125,
+            150
+          ],
+          "format": "uint8",
+          "maximum": 150,
+          "minimum": 100,
+          "type": "integer"
         },
         "vignette_pct": {
           "default": 12,
@@ -459,6 +533,11 @@
           "maximum": 60,
           "minimum": 5,
           "type": "integer"
+        },
+        "layout_preset": {
+          "$ref": "#/$defs/ControlLayoutPreset",
+          "default": "modern",
+          "description": "Active action-layout preset (`Modern` vs `Genesis A/B/C`)."
         }
       },
       "type": "object"
@@ -515,6 +594,26 @@
         }
       },
       "type": "object"
+    },
+    "PillarboxStyle": {
+      "description": "Pillarbox border appearance when the viewport leaves horizontal margins.",
+      "oneOf": [
+        {
+          "const": "black",
+          "description": "Pure black matte border matching unmodified retail presentation.",
+          "type": "string"
+        },
+        {
+          "const": "algo_starfield",
+          "description": "Subtle procedural 16-bit Algo starfield framing matching the setup backdrop.",
+          "type": "string"
+        },
+        {
+          "const": "ambient_glow",
+          "description": "Soft ambient palette glow sampled along playfield edges.",
+          "type": "string"
+        }
+      ]
     },
     "ScalingMode": {
       "description": "Viewport pixel scaling policy.",
@@ -588,19 +687,21 @@
         "fm_pct": 100,
         "master_pct": 100,
         "mono": false,
+        "mute_on_unfocus": false,
         "muted": false,
         "psg_pct": 100,
         "sfx_pct": 100,
-        "source_mode": "mod_then_chip"
+        "source_mode": "mod_then_chip",
+        "ui_sfx_enabled": true
       },
       "description": "Chip & mod audio mixer settings."
     },
     "format_version": {
-      "const": 1,
-      "default": 1,
+      "default": 2,
       "description": "Schema format version (`SETTINGS_FORMAT_VERSION`).",
       "format": "uint32",
-      "minimum": 0,
+      "maximum": 2,
+      "minimum": 1,
       "type": "integer"
     },
     "gameplay": {
@@ -609,6 +710,9 @@
         "always_turbo": false,
         "battle_rng_mode": "retail_feel",
         "battle_rng_seed": 711800411,
+        "pause_on_unfocus": false,
+        "show_fps_hud": false,
+        "show_turbo_badge": true,
         "turbo_multiplier": 2
       },
       "description": "Battle RNG and turbo simulation settings."
@@ -619,10 +723,14 @@
         "aspect_mode": "retail4x3",
         "curvature_pct": 15,
         "frame_pacing": "vsync",
+        "monitor_index": null,
+        "pillarbox_style": "black",
+        "reduce_flashes": false,
         "scaling_mode": "fit",
         "scanline_strength_pct": 35,
         "shader": "sharp_bilinear",
         "smart_room_pillarbox": true,
+        "ui_scale_pct": 100,
         "vignette_pct": 12,
         "window_mode": "windowed",
         "window_scale": 4
@@ -753,7 +861,8 @@
           }
         },
         "controller_glyphs": "auto",
-        "deadzone_pct": 20
+        "deadzone_pct": 20,
+        "layout_preset": "modern"
       },
       "description": "Keyboard and gamepad remapping settings."
     },

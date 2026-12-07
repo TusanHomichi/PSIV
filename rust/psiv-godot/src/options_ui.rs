@@ -4,21 +4,23 @@
 use godot::classes::box_container::AlignmentMode;
 use godot::classes::control::{LayoutPreset, SizeFlags};
 use godot::classes::{
-    Button, CanvasLayer, CenterContainer, ColorRect, Control, HBoxContainer, ICanvasLayer, Input,
-    InputEvent, InputEventJoypadButton, InputEventJoypadMotion, InputEventKey, Label,
-    ScrollContainer, VBoxContainer,
+    Button, CanvasLayer, CenterContainer, ColorRect, Control, DisplayServer, HBoxContainer,
+    ICanvasLayer, Input, InputEvent, InputEventJoypadButton, InputEventJoypadMotion, InputEventKey,
+    Label, ScrollContainer, VBoxContainer,
 };
 use godot::global::{HorizontalAlignment, Key};
-use godot::obj::EngineEnum;
+use godot::obj::{EngineEnum, Singleton};
 use godot::prelude::*;
-use psiv_data::settings::{BattleRngMode as DataBattleRngMode, PlayerSettings};
+use psiv_data::settings::{
+    BattleRngMode as DataBattleRngMode, BindingSlot, MONITOR_INDEX_RANGE, PlayerSettings,
+};
 
 use crate::Field;
-use crate::input_remap::{
-    assign_primary_joy_axis, assign_primary_joy_button, assign_primary_key, key_to_name,
-    sync_input_map,
+use crate::input_remap::{key_to_name, sync_input_map};
+use crate::options_model::{
+    OptionsTab, RowControl, RowEffect, activate_row, format_binding_slot, reset_one, reset_tab,
+    rows_for_tab, sections_for_tab, start_rebind,
 };
-use crate::options_model::{OptionsTab, RowControl, RowEffect, activate_row, rows_for_tab};
 use crate::pack_setup_style::{
     BORDER_STEEL, TEXT_CYAN, TEXT_GOLD, TEXT_MUTED, TEXT_WHITE, divider, psiv_compact_panel,
     psiv_window, style_button, style_compact_button, styled_label, styled_label_aligned,
@@ -35,6 +37,9 @@ pub(crate) struct DirtyFlags {
 enum UiAction {
     SelectTab(OptionsTab),
     StepRow { row: usize, delta: i32 },
+    StartRebind { row: usize, slot: BindingSlot },
+    ResetRow(usize),
+    ResetTab,
 }
 
 #[derive(GodotClass)]
@@ -44,7 +49,7 @@ pub(crate) struct OptionsOverlay {
     open: bool,
     tab: OptionsTab,
     settings: PlayerSettings,
-    listening_action: Option<String>,
+    listening_rebind: Option<(String, BindingSlot)>,
     dirty: DirtyFlags,
     pending_action: Option<UiAction>,
 
@@ -55,6 +60,15 @@ pub(crate) struct OptionsOverlay {
     close_button: Option<Gd<Button>>,
 }
 
+fn detected_monitor_count() -> u8 {
+    let ds = DisplayServer::singleton();
+    if ds.get_name().to_string().eq_ignore_ascii_case("headless") {
+        return 1;
+    }
+    let max_count = i32::from(*MONITOR_INDEX_RANGE.end()) + 1;
+    ds.get_screen_count().clamp(1, max_count) as u8
+}
+
 impl OptionsOverlay {
     pub(crate) fn create(settings: PlayerSettings) -> Gd<Self> {
         Gd::from_init_fn(|base| Self {
@@ -62,7 +76,7 @@ impl OptionsOverlay {
             open: false,
             tab: OptionsTab::Graphics,
             settings,
-            listening_action: None,
+            listening_rebind: None,
             dirty: DirtyFlags::default(),
             pending_action: None,
             backdrop: None,
@@ -78,12 +92,12 @@ impl OptionsOverlay {
     }
 
     pub(crate) fn is_listening(&self) -> bool {
-        self.listening_action.is_some()
+        self.listening_rebind.is_some()
     }
 
     pub(crate) fn set_open(&mut self, open: bool, settings: &PlayerSettings) {
         self.open = open;
-        self.listening_action = None;
+        self.listening_rebind = None;
         if open {
             self.settings = settings.clone();
             self.rebuild();
@@ -112,11 +126,15 @@ impl OptionsOverlay {
 
     fn close(&mut self) {
         self.open = false;
-        self.listening_action = None;
+        self.listening_rebind = None;
         if let Some(backdrop) = self.backdrop.as_mut() {
             backdrop.set_visible(false);
         }
         self.set_status("");
+    }
+
+    fn reset_tab_clicked(&mut self) {
+        self.queue_action(UiAction::ResetTab);
     }
 
     fn set_status(&mut self, text: &str) {
@@ -134,6 +152,10 @@ impl OptionsOverlay {
             | RowEffect::InputChanged => {
                 self.dirty.any = true;
             }
+            RowEffect::PresetApplied(preset) => {
+                self.dirty.any = true;
+                self.set_status(&format!("Applied {} preset.", preset.label()));
+            }
             RowEffect::WindowLayoutChanged => {
                 self.dirty.any = true;
                 self.dirty.window = true;
@@ -143,11 +165,12 @@ impl OptionsOverlay {
                 self.dirty.any = true;
                 self.dirty.window = true;
             }
-            RowEffect::StartRebind(action) => {
+            RowEffect::StartRebind { action, slot } => {
                 self.set_status(&format!(
-                    "Press any key or controller button for `{action}` (Esc cancels)..."
+                    "Press any key or controller button for `{action}` ({}) (Esc cancels)...",
+                    slot.label()
                 ));
-                self.listening_action = Some(action);
+                self.listening_rebind = Some((action, slot));
                 return;
             }
         }
@@ -156,6 +179,7 @@ impl OptionsOverlay {
 
     fn rebuild(&mut self) {
         let owner = self.to_gd();
+        let monitor_count = detected_monitor_count();
         if let Some(tabs) = self.tabs_box.as_mut() {
             clear_children(tabs.upcast_mut::<godot::classes::Node>());
             for &tab in OptionsTab::ALL {
@@ -178,78 +202,208 @@ impl OptionsOverlay {
 
         if let Some(rows_box) = self.rows_box.as_mut() {
             clear_children(rows_box.upcast_mut::<godot::classes::Node>());
-            let rows = rows_for_tab(&self.settings, self.tab);
-            for (idx, row) in rows.into_iter().enumerate() {
-                let mut hbox = HBoxContainer::new_alloc();
-                hbox.set_h_size_flags(SizeFlags::EXPAND_FILL);
-                hbox.add_theme_constant_override("separation", 10);
+            let rows = rows_for_tab(&self.settings, self.tab, monitor_count);
+            for section in sections_for_tab(&rows) {
+                let header = styled_label(section.title, 13, TEXT_GOLD, false);
+                rows_box.add_child(&header);
 
-                let mut label = styled_label_aligned(
-                    &row.label,
-                    15,
-                    TEXT_WHITE,
-                    false,
-                    HorizontalAlignment::LEFT,
-                );
-                label.set_h_size_flags(SizeFlags::EXPAND_FILL);
-                hbox.add_child(&label);
+                for (idx, row) in rows
+                    .iter()
+                    .enumerate()
+                    .skip(section.start_row)
+                    .take(section.row_count)
+                {
+                    let mut hbox = HBoxContainer::new_alloc();
+                    hbox.set_h_size_flags(SizeFlags::EXPAND_FILL);
+                    hbox.add_theme_constant_override("separation", 8);
 
-                let value_label = styled_label_aligned(
-                    &row.value,
-                    15,
-                    TEXT_CYAN,
-                    false,
-                    HorizontalAlignment::RIGHT,
-                );
-                hbox.add_child(&value_label);
+                    let label_text = if row.is_default {
+                        row.label.clone()
+                    } else {
+                        format!("* {}", row.label)
+                    };
+                    let label_color = if row.is_default {
+                        TEXT_WHITE
+                    } else {
+                        TEXT_GOLD
+                    };
+                    let mut label = styled_label_aligned(
+                        &label_text,
+                        15,
+                        label_color,
+                        false,
+                        HorizontalAlignment::LEFT,
+                    );
+                    label.set_h_size_flags(SizeFlags::EXPAND_FILL);
+                    hbox.add_child(&label);
 
-                match row.control {
-                    RowControl::Step => {
-                        let mut minus = Button::new_alloc();
-                        minus.set_text("<");
-                        style_compact_button(&mut minus);
-                        let mut owner_m = owner.clone();
-                        minus.signals().pressed().connect(move || {
-                            owner_m.bind_mut().queue_action(UiAction::StepRow {
-                                row: idx,
-                                delta: -1,
+                    if !matches!(row.control, RowControl::Binding { .. }) {
+                        let value_label = styled_label_aligned(
+                            &row.value,
+                            15,
+                            TEXT_CYAN,
+                            false,
+                            HorizontalAlignment::RIGHT,
+                        );
+                        hbox.add_child(&value_label);
+                    }
+
+                    match row.control {
+                        RowControl::Slider {
+                            min,
+                            max,
+                            step,
+                            value,
+                        } => {
+                            let tip = format!("{min}..={max} (step {step})");
+                            let mut minus = Button::new_alloc();
+                            minus.set_text("<");
+                            minus.set_disabled(value <= min);
+                            minus.set_tooltip_text(&tip);
+                            style_compact_button(&mut minus);
+                            let mut owner_m = owner.clone();
+                            minus.signals().pressed().connect(move || {
+                                owner_m.bind_mut().queue_action(UiAction::StepRow {
+                                    row: idx,
+                                    delta: -1,
+                                });
                             });
-                        });
-                        hbox.add_child(&minus);
+                            hbox.add_child(&minus);
 
-                        let mut plus = Button::new_alloc();
-                        plus.set_text(">");
-                        style_compact_button(&mut plus);
-                        let mut owner_p = owner.clone();
-                        plus.signals().pressed().connect(move || {
-                            owner_p
-                                .bind_mut()
-                                .queue_action(UiAction::StepRow { row: idx, delta: 1 });
-                        });
-                        hbox.add_child(&plus);
+                            let mut plus = Button::new_alloc();
+                            plus.set_text(">");
+                            plus.set_disabled(value >= max);
+                            plus.set_tooltip_text(&tip);
+                            style_compact_button(&mut plus);
+                            let mut owner_p = owner.clone();
+                            plus.signals().pressed().connect(move || {
+                                owner_p
+                                    .bind_mut()
+                                    .queue_action(UiAction::StepRow { row: idx, delta: 1 });
+                            });
+                            hbox.add_child(&plus);
+                        }
+                        RowControl::Cycle { index, count } => {
+                            let tip = format!("{}/{count}", index + 1);
+                            let mut minus = Button::new_alloc();
+                            minus.set_text("<");
+                            minus.set_disabled(count <= 1);
+                            minus.set_tooltip_text(&tip);
+                            style_compact_button(&mut minus);
+                            let mut owner_m = owner.clone();
+                            minus.signals().pressed().connect(move || {
+                                owner_m.bind_mut().queue_action(UiAction::StepRow {
+                                    row: idx,
+                                    delta: -1,
+                                });
+                            });
+                            hbox.add_child(&minus);
+
+                            let mut plus = Button::new_alloc();
+                            plus.set_text(">");
+                            plus.set_disabled(count <= 1);
+                            plus.set_tooltip_text(&tip);
+                            style_compact_button(&mut plus);
+                            let mut owner_p = owner.clone();
+                            plus.signals().pressed().connect(move || {
+                                owner_p
+                                    .bind_mut()
+                                    .queue_action(UiAction::StepRow { row: idx, delta: 1 });
+                            });
+                            hbox.add_child(&plus);
+                        }
+                        RowControl::Step => {
+                            let mut minus = Button::new_alloc();
+                            minus.set_text("<");
+                            style_compact_button(&mut minus);
+                            let mut owner_m = owner.clone();
+                            minus.signals().pressed().connect(move || {
+                                owner_m.bind_mut().queue_action(UiAction::StepRow {
+                                    row: idx,
+                                    delta: -1,
+                                });
+                            });
+                            hbox.add_child(&minus);
+
+                            let mut plus = Button::new_alloc();
+                            plus.set_text(">");
+                            style_compact_button(&mut plus);
+                            let mut owner_p = owner.clone();
+                            plus.signals().pressed().connect(move || {
+                                owner_p
+                                    .bind_mut()
+                                    .queue_action(UiAction::StepRow { row: idx, delta: 1 });
+                            });
+                            hbox.add_child(&plus);
+                        }
+                        RowControl::Toggle(enabled) => {
+                            let mut toggle = Button::new_alloc();
+                            toggle.set_text(if enabled { "On" } else { "Off" });
+                            style_compact_button(&mut toggle);
+                            let mut owner_t = owner.clone();
+                            toggle.signals().pressed().connect(move || {
+                                owner_t
+                                    .bind_mut()
+                                    .queue_action(UiAction::StepRow { row: idx, delta: 0 });
+                            });
+                            hbox.add_child(&toggle);
+                        }
+                        RowControl::Binding { action } => {
+                            for slot in [BindingSlot::Primary, BindingSlot::Secondary] {
+                                let label = format_binding_slot(&self.settings, action, slot);
+                                let mut btn = Button::new_alloc();
+                                let tag = if slot == BindingSlot::Primary {
+                                    "1"
+                                } else {
+                                    "2"
+                                };
+                                btn.set_text(&format!("{tag}: {label}"));
+                                style_compact_button(&mut btn);
+                                let mut owner_b = owner.clone();
+                                btn.signals().pressed().connect(move || {
+                                    owner_b
+                                        .bind_mut()
+                                        .queue_action(UiAction::StartRebind { row: idx, slot });
+                                });
+                                hbox.add_child(&btn);
+                            }
+                        }
+                        RowControl::ActionTrigger => {
+                            let mut pick = Button::new_alloc();
+                            pick.set_text("Select");
+                            style_compact_button(&mut pick);
+                            let mut owner_p = owner.clone();
+                            pick.signals().pressed().connect(move || {
+                                owner_p
+                                    .bind_mut()
+                                    .queue_action(UiAction::StepRow { row: idx, delta: 0 });
+                            });
+                            hbox.add_child(&pick);
+                        }
                     }
-                    RowControl::ActionTrigger => {
-                        let mut pick = Button::new_alloc();
-                        pick.set_text("Select");
-                        style_compact_button(&mut pick);
-                        let mut owner_p = owner.clone();
-                        pick.signals().pressed().connect(move || {
-                            owner_p
-                                .bind_mut()
-                                .queue_action(UiAction::StepRow { row: idx, delta: 0 });
+
+                    if !matches!(row.control, RowControl::ActionTrigger) {
+                        let mut reset_btn = Button::new_alloc();
+                        reset_btn.set_text("Reset");
+                        reset_btn.set_disabled(row.is_default);
+                        style_compact_button(&mut reset_btn);
+                        let mut owner_r = owner.clone();
+                        reset_btn.signals().pressed().connect(move || {
+                            owner_r.bind_mut().queue_action(UiAction::ResetRow(idx));
                         });
-                        hbox.add_child(&pick);
+                        hbox.add_child(&reset_btn);
                     }
+
+                    let mut panel = psiv_compact_panel(&hbox, 12.0, 6.0, BORDER_STEEL);
+                    panel.set_tooltip_text(row.description);
+                    rows_box.add_child(&panel);
                 }
-
-                let panel = psiv_compact_panel(&hbox, 12.0, 6.0, BORDER_STEEL);
-                rows_box.add_child(&panel);
             }
         }
     }
 
     fn finish_rebind_input(&mut self, event: &Gd<InputEvent>) -> bool {
-        let Some(action) = self.listening_action.clone() else {
+        let Some((action, slot)) = self.listening_rebind.clone() else {
             return false;
         };
         if let Ok(key_ev) = event.clone().try_cast::<InputEventKey>() {
@@ -262,7 +416,7 @@ impl OptionsOverlay {
                 key_ev.get_keycode()
             };
             if code == Key::ESCAPE {
-                self.listening_action = None;
+                self.listening_rebind = None;
                 self.set_status("Rebind cancelled.");
                 return true;
             }
@@ -273,9 +427,12 @@ impl OptionsOverlay {
                     .bindings
                     .entry(action.clone())
                     .or_default();
-                assign_primary_key(entry, name.clone());
-                self.listening_action = None;
-                self.set_status(&format!("Bound `{action}` primary key to `{name}`."));
+                entry.set_key_in_slot(slot, name.clone());
+                self.listening_rebind = None;
+                self.set_status(&format!(
+                    "Bound `{action}` {} key to `{name}`.",
+                    slot.label()
+                ));
                 self.dirty.any = true;
                 self.rebuild();
                 return true;
@@ -292,9 +449,12 @@ impl OptionsOverlay {
                     .bindings
                     .entry(action.clone())
                     .or_default();
-                assign_primary_joy_button(entry, btn);
-                self.listening_action = None;
-                self.set_status(&format!("Bound `{action}` controller button {btn}."));
+                entry.set_joy_button_in_slot(slot, btn);
+                self.listening_rebind = None;
+                self.set_status(&format!(
+                    "Bound `{action}` {} controller button {btn}.",
+                    slot.label()
+                ));
                 self.dirty.any = true;
                 self.rebuild();
                 return true;
@@ -310,9 +470,12 @@ impl OptionsOverlay {
                     .bindings
                     .entry(action.clone())
                     .or_default();
-                assign_primary_joy_axis(entry, axis, val > 0.0);
-                self.listening_action = None;
-                self.set_status(&format!("Bound `{action}` controller axis {axis}."));
+                entry.set_joy_axis_in_slot(slot, axis, val > 0.0);
+                self.listening_rebind = None;
+                self.set_status(&format!(
+                    "Bound `{action}` {} controller axis {axis}.",
+                    slot.label()
+                ));
                 self.dirty.any = true;
                 self.rebuild();
                 return true;
@@ -370,14 +533,28 @@ impl ICanvasLayer for OptionsOverlay {
         status_label.set_visible(false);
         col.add_child(&status_label);
 
+        let mut footer = HBoxContainer::new_alloc();
+        footer.add_theme_constant_override("separation", 10);
+
+        let mut reset_tab_btn = Button::new_alloc();
+        reset_tab_btn.set_text("Reset Tab");
+        style_button(&mut reset_tab_btn);
+        reset_tab_btn
+            .signals()
+            .pressed()
+            .connect_other(&self.to_gd(), Self::reset_tab_clicked);
+        footer.add_child(&reset_tab_btn);
+
         let mut close = Button::new_alloc();
         close.set_text("Close [Esc / F1]");
+        close.set_h_size_flags(SizeFlags::EXPAND_FILL);
         style_button(&mut close);
         close
             .signals()
             .pressed()
             .connect_other(&self.to_gd(), Self::close);
-        col.add_child(&close);
+        footer.add_child(&close);
+        col.add_child(&footer);
 
         let panel = psiv_window(&col, 28.0, 20.0);
         let mut holder = Control::new_alloc();
@@ -399,10 +576,11 @@ impl ICanvasLayer for OptionsOverlay {
         let Some(action) = self.pending_action.take() else {
             return;
         };
+        let monitor_count = detected_monitor_count();
         match action {
             UiAction::SelectTab(tab) => {
                 self.tab = tab;
-                self.listening_action = None;
+                self.listening_rebind = None;
                 let hint = if tab == OptionsTab::Controls {
                     let family = crate::input_remap::active_controller_glyphs(
                         self.settings.input.controller_glyphs,
@@ -415,9 +593,27 @@ impl ICanvasLayer for OptionsOverlay {
                 self.rebuild();
             }
             UiAction::StepRow { row, delta } => {
-                if let Some(effect) = activate_row(&mut self.settings, self.tab, row, delta) {
+                if let Some(effect) =
+                    activate_row(&mut self.settings, self.tab, row, delta, monitor_count)
+                {
                     self.handle_effect(effect);
                 }
+            }
+            UiAction::StartRebind { row, slot } => {
+                if let Some(effect) = start_rebind(self.tab, row, slot) {
+                    self.handle_effect(effect);
+                }
+            }
+            UiAction::ResetRow(row) => {
+                if let Some(effect) = reset_one(&mut self.settings, self.tab, row) {
+                    self.set_status("Restored default for selected option.");
+                    self.handle_effect(effect);
+                }
+            }
+            UiAction::ResetTab => {
+                let effect = reset_tab(&mut self.settings, self.tab);
+                self.set_status(&format!("Reset {} tab to defaults.", self.tab.label()));
+                self.handle_effect(effect);
             }
         }
     }
@@ -426,7 +622,7 @@ impl ICanvasLayer for OptionsOverlay {
         if !self.open {
             return;
         }
-        if self.listening_action.is_some() {
+        if self.listening_rebind.is_some() {
             if self.finish_rebind_input(&event)
                 && let Some(mut vp) = self.base().get_viewport()
             {

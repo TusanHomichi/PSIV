@@ -7,8 +7,8 @@ use godot::global::{JoyAxis, JoyButton, Key};
 use godot::obj::{EngineEnum, Singleton};
 use godot::prelude::*;
 use psiv_data::settings::{
-    ActionBinding, ControllerGlyphs, DEADZONE_PCT_RANGE, InputSettings, JoyAxisBinding,
-    KNOWN_INPUT_ACTIONS, default_action_bindings,
+    ControllerGlyphs, DEADZONE_PCT_RANGE, InputSettings, KNOWN_INPUT_ACTIONS,
+    default_action_bindings,
 };
 
 const ACTION_DEADZONE: f32 = 0.2;
@@ -204,46 +204,30 @@ pub(crate) fn active_controller_glyphs(configured: ControllerGlyphs) -> Controll
     ControllerGlyphs::Xbox
 }
 
-fn promote_primary<T>(list: &mut Vec<T>, value: T, same: impl Fn(&T, &T) -> bool) {
-    list.retain(|existing| !same(existing, &value));
-    list.insert(0, value);
-}
-
-/// Applies a newly captured key or joypad press into `settings.input.bindings`.
-pub(crate) fn assign_primary_key(binding: &mut ActionBinding, key_name: String) {
-    promote_primary(&mut binding.keys, key_name, |a, b| {
-        a.eq_ignore_ascii_case(b)
-    });
-}
-
-pub(crate) fn assign_primary_joy_button(binding: &mut ActionBinding, button: u8) {
-    promote_primary(&mut binding.joy_buttons, button, |a, b| a == b);
-}
-
-pub(crate) fn assign_primary_joy_axis(binding: &mut ActionBinding, axis: u8, positive: bool) {
-    promote_primary(
-        &mut binding.joy_axes,
-        JoyAxisBinding { axis, positive },
-        |a, b| a.axis == b.axis && a.positive == b.positive,
-    );
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    use psiv_data::settings::{
+        ActionBinding, BindingSlot, ControlLayoutPreset, JoyAxisBinding, action_bindings_for_preset,
+    };
+
     #[test]
     fn default_keys_round_trip_without_godot_runtime() {
-        let defaults = default_action_bindings();
-        for (action, binding) in &defaults {
-            assert!(!binding.keys.is_empty(), "{action}");
-            for key_name in &binding.keys {
-                let key = key_from_name(key_name)
-                    .unwrap_or_else(|| panic!("unmapped default key `{key_name}` on {action}"));
-                let round = key_to_name(key).expect("key_to_name");
-                assert_eq!(key_from_name(&round), Some(key));
+        for preset in [ControlLayoutPreset::Modern, ControlLayoutPreset::GenesisAbc] {
+            let defaults = action_bindings_for_preset(preset);
+            for (action, binding) in &defaults {
+                assert!(!binding.keys.is_empty(), "{preset:?}:{action}");
+                for key_name in &binding.keys {
+                    let key = key_from_name(key_name).unwrap_or_else(|| {
+                        panic!("unmapped default key `{key_name}` on {preset:?}:{action}")
+                    });
+                    let round = key_to_name(key).expect("key_to_name");
+                    assert_eq!(key_from_name(&round), Some(key));
+                }
             }
         }
+        assert!(!default_action_bindings().is_empty());
     }
 
     #[test]
@@ -301,14 +285,14 @@ mod tests {
                 positive: false,
             }],
         };
-        assign_primary_key(&mut binding, "return".to_owned());
+        binding.set_key_in_slot(BindingSlot::Primary, "return".to_owned());
         assert_eq!(binding.keys, vec!["return", "Z"]);
 
-        assign_primary_joy_button(&mut binding, 2);
+        binding.set_joy_button_in_slot(BindingSlot::Primary, 2);
         assert_eq!(binding.joy_buttons, vec![2, 1]);
 
-        assign_primary_joy_axis(&mut binding, 0, true);
-        assign_primary_joy_axis(&mut binding, 0, false);
+        binding.set_joy_axis_in_slot(BindingSlot::Secondary, 0, true);
+        binding.set_joy_axis_in_slot(BindingSlot::Primary, 0, false);
         assert_eq!(
             binding.joy_axes,
             vec![

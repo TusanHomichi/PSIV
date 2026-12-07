@@ -1,10 +1,13 @@
-//! Pure 4-tab view model and row-stepping state transitions for the live `F1`
-//! Options overlay (`options_ui.rs`). Zero Godot dependencies so every tab and
-//! setting mutation is covered by fast unit tests.
+//! Pure 4-tab view model, section layout, descriptions, and reset transitions
+//! for the live `F1` (`psiv_options`) overlay (`options_ui.rs`). Zero Godot
+//! dependencies so every tab, row, preset, and reset path has fast unit tests.
 
 use psiv_data::settings::{
-    AspectMode, AudioSourceMode, BattleRngMode, ControllerGlyphs, FramePacing, InputSettings,
-    KNOWN_INPUT_ACTIONS, PlayerSettings, ScalingMode, ShaderPreset, WindowMode,
+    AspectMode, AudioSettings, AudioSourceMode, BattleRngMode, BindingSlot, ControlLayoutPreset,
+    ControllerGlyphs, DEFAULT_BATTLE_RNG_SEED, FramePacing, GameplaySettings, GraphicsSettings,
+    InputSettings, KNOWN_INPUT_ACTIONS, MONITOR_INDEX_RANGE, PillarboxStyle, PlayerSettings,
+    ScalingMode, SettingsPreset, ShaderPreset, UI_SCALE_PCT_VALUES, WindowMode,
+    action_bindings_for_preset,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,15 +52,39 @@ impl OptionsTab {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RowControl {
+    Slider {
+        min: u8,
+        max: u8,
+        step: u8,
+        value: u8,
+    },
+    Toggle(bool),
+    Cycle {
+        index: usize,
+        count: usize,
+    },
     Step,
+    Binding {
+        action: &'static str,
+    },
     ActionTrigger,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct OptionRow {
+    pub(crate) section: &'static str,
     pub(crate) label: String,
     pub(crate) value: String,
+    pub(crate) description: &'static str,
+    pub(crate) is_default: bool,
     pub(crate) control: RowControl,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct OptionSection {
+    pub(crate) title: &'static str,
+    pub(crate) start_row: usize,
+    pub(crate) row_count: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,7 +95,8 @@ pub(crate) enum RowEffect {
     AudioChanged,
     GameplayChanged,
     InputChanged,
-    StartRebind(String),
+    PresetApplied(SettingsPreset),
+    StartRebind { action: String, slot: BindingSlot },
 }
 
 pub(crate) fn action_display_name(action: &str) -> &'static str {
@@ -87,37 +115,48 @@ pub(crate) fn action_display_name(action: &str) -> &'static str {
     }
 }
 
-pub(crate) fn format_binding(settings: &PlayerSettings, action: &str) -> String {
+fn action_description(action: &str) -> &'static str {
+    match action {
+        "ui_up" => "Move up in field maps, battle menus, and dialogs.",
+        "ui_down" => "Move down in field maps, battle menus, and dialogs.",
+        "ui_left" => "Move left in field maps, battle menus, and dialogs.",
+        "ui_right" => "Move right in field maps, battle menus, and dialogs.",
+        "ui_accept" => "Confirm selection, talk to NPCs, and advance dialogue (Genesis C).",
+        "ui_cancel" => "Cancel menu selection or back out of dialogs (Genesis B).",
+        "psiv_camp" => "Open the party camp menu on the field (Genesis A).",
+        "psiv_start" => "Pause or open the start menu where supported.",
+        "psiv_turbo" => "Hold to engage Turbo fast-forward multiplier.",
+        "psiv_options" => "Open or close the remaster Options drawer.",
+        _ => "Rebind keyboard or gamepad control for this action.",
+    }
+}
+
+pub(crate) fn format_binding_slot(
+    settings: &PlayerSettings,
+    action: &str,
+    slot: BindingSlot,
+) -> String {
     let Some(binding) = settings.input.bindings.get(action) else {
-        return "(Unbound)".to_owned();
+        return "—".to_owned();
     };
     let mut parts = Vec::new();
-    if !binding.keys.is_empty() {
-        parts.push(binding.keys.join(" / "));
+    if let Some(key) = binding.key_in_slot(slot) {
+        parts.push(key.to_owned());
     }
-    if !binding.joy_buttons.is_empty() {
-        let pads: Vec<String> = binding
-            .joy_buttons
-            .iter()
-            .map(|&btn| format_joy_button_label(settings.input.controller_glyphs, btn))
-            .collect();
-        parts.push(format!("[{}]", pads.join(", ")));
+    if let Some(btn) = binding.joy_button_in_slot(slot) {
+        parts.push(format!(
+            "[{}]",
+            format_joy_button_label(settings.input.controller_glyphs, btn)
+        ));
     }
-    if !binding.joy_axes.is_empty() {
-        let axes: Vec<String> = binding
-            .joy_axes
-            .iter()
-            .map(|axis| {
-                let dir = if axis.positive { "+" } else { "-" };
-                format!("[Axis{}{}]", axis.axis, dir)
-            })
-            .collect();
-        parts.push(axes.join(" "));
+    if let Some(axis) = binding.joy_axis_in_slot(slot) {
+        let dir = if axis.positive { "+" } else { "-" };
+        parts.push(format!("[Axis{}{dir}]", axis.axis));
     }
     if parts.is_empty() {
-        "(Unbound)".to_owned()
+        "—".to_owned()
     } else {
-        parts.join("  ")
+        parts.join(" ")
     }
 }
 
@@ -163,15 +202,24 @@ fn step_u8(val: &mut u8, delta: i32, min: u8, max: u8, step: i32) {
     *val = next as u8;
 }
 
-trait Cycle: Copy {
+trait Cycle: Copy + PartialEq + 'static {
+    const ALL: &'static [Self];
     fn next(self) -> Self;
     fn prev(self) -> Self;
+    fn cycle_control(self) -> RowControl {
+        let index = Self::ALL.iter().position(|&v| v == self).unwrap_or(0);
+        RowControl::Cycle {
+            index,
+            count: Self::ALL.len(),
+        }
+    }
 }
 
 macro_rules! impl_cycle {
     ($($ty:ty),* $(,)?) => {
         $(
             impl Cycle for $ty {
+                const ALL: &'static [Self] = <$ty>::ALL;
                 fn next(self) -> Self {
                     self.next()
                 }
@@ -186,93 +234,245 @@ macro_rules! impl_cycle {
 impl_cycle!(
     AspectMode,
     ScalingMode,
+    PillarboxStyle,
     ShaderPreset,
     WindowMode,
     FramePacing,
     AudioSourceMode,
     BattleRngMode,
     ControllerGlyphs,
+    ControlLayoutPreset,
 );
 
 fn cycle<T: Cycle>(v: T, d: i32) -> T {
     if d >= 0 { v.next() } else { v.prev() }
 }
 
+fn clamped_monitor_count(monitor_count: u8) -> u8 {
+    monitor_count.clamp(1, *MONITOR_INDEX_RANGE.end() + 1)
+}
+
+fn monitor_cycle(monitor_index: Option<u8>, monitor_count: u8) -> (usize, usize) {
+    let count = usize::from(clamped_monitor_count(monitor_count));
+    let total = count + 1;
+    let index = match monitor_index {
+        None => 0,
+        Some(idx) => (usize::from(idx) + 1).min(total - 1),
+    };
+    (index, total)
+}
+
+fn format_monitor(monitor_index: Option<u8>, monitor_count: u8) -> String {
+    match monitor_index {
+        None => "Auto".to_owned(),
+        Some(idx) if idx < clamped_monitor_count(monitor_count) => format!("Display {}", idx + 1),
+        Some(idx) => format!("Display {} (Auto)", idx + 1),
+    }
+}
+
+fn step_monitor(monitor_index: &mut Option<u8>, delta: i32, monitor_count: u8) {
+    let (cur, total) = monitor_cycle(*monitor_index, monitor_count);
+    let step = delta.rem_euclid(total as i32) as usize;
+    let next = (cur + step) % total;
+    *monitor_index = (next > 0).then(|| (next - 1) as u8);
+}
+
+fn ui_scale_index(pct: u8) -> usize {
+    UI_SCALE_PCT_VALUES
+        .iter()
+        .position(|&v| v == pct)
+        .unwrap_or(0)
+}
+
+fn step_ui_scale(pct: &mut u8, delta: i32) {
+    let len = UI_SCALE_PCT_VALUES.len();
+    let cur = ui_scale_index(*pct);
+    let step = delta.rem_euclid(len as i32) as usize;
+    *pct = UI_SCALE_PCT_VALUES[(cur + step) % len];
+}
+
 struct RowSpec {
+    section: &'static str,
     label: &'static str,
-    control: RowControl,
-    value: fn(&PlayerSettings) -> String,
-    activate: fn(&mut PlayerSettings, i32) -> RowEffect,
+    description: &'static str,
+    control: fn(&PlayerSettings, u8) -> RowControl,
+    value: fn(&PlayerSettings, u8) -> String,
+    is_default: fn(&PlayerSettings) -> bool,
+    activate: fn(&mut PlayerSettings, i32, u8) -> Option<RowEffect>,
+    reset: Option<fn(&mut PlayerSettings) -> RowEffect>,
+}
+
+macro_rules! preset_row {
+    ($label:literal, $desc:literal, $preset:expr) => {
+        RowSpec {
+            section: "Presets",
+            label: $label,
+            description: $desc,
+            control: |_, _| RowControl::ActionTrigger,
+            value: |s, _| {
+                if s.matches_preset($preset) {
+                    "Active".into()
+                } else {
+                    "Apply".into()
+                }
+            },
+            is_default: |_| true,
+            activate: |s, d, _| {
+                if d != 0 {
+                    return None;
+                }
+                s.apply_preset($preset);
+                Some(RowEffect::PresetApplied($preset))
+            },
+            reset: None,
+        }
+    };
+}
+
+macro_rules! cycle_row {
+    ($section:literal, $label:literal, $desc:literal, $group:ident.$field:ident: $ty:ty => $effect:expr) => {
+        RowSpec {
+            section: $section,
+            label: $label,
+            description: $desc,
+            control: |s, _| s.$group.$field.cycle_control(),
+            value: |s, _| s.$group.$field.label().into(),
+            is_default: |s| s.$group.$field == <$ty>::default(),
+            activate: |s, d, _| {
+                s.$group.$field = cycle(s.$group.$field, d);
+                Some($effect)
+            },
+            reset: Some(|s| {
+                s.$group.$field = <$ty>::default();
+                $effect
+            }),
+        }
+    };
+}
+
+macro_rules! toggle_row {
+    ($section:literal, $label:literal, $desc:literal, $group:ident.$field:ident: $defaults:ty => $effect:expr) => {
+        RowSpec {
+            section: $section,
+            label: $label,
+            description: $desc,
+            control: |s, _| RowControl::Toggle(s.$group.$field),
+            value: |s, _| on_off(s.$group.$field),
+            is_default: |s| s.$group.$field == <$defaults>::default().$field,
+            activate: |s, _, _| {
+                s.$group.$field = !s.$group.$field;
+                Some($effect)
+            },
+            reset: Some(|s| {
+                s.$group.$field = <$defaults>::default().$field;
+                $effect
+            }),
+        }
+    };
+}
+
+macro_rules! slider_row {
+    ($section:literal, $label:literal, $desc:literal, $group:ident.$field:ident: $defaults:ty, $min:expr, $max:expr, $step:expr, $fmt:literal => $effect:expr) => {
+        RowSpec {
+            section: $section,
+            label: $label,
+            description: $desc,
+            control: |s, _| RowControl::Slider {
+                min: $min,
+                max: $max,
+                step: $step,
+                value: s.$group.$field,
+            },
+            value: |s, _| format!($fmt, s.$group.$field),
+            is_default: |s| s.$group.$field == <$defaults>::default().$field,
+            activate: |s, d, _| {
+                step_u8(&mut s.$group.$field, d, $min, $max, i32::from($step));
+                Some($effect)
+            },
+            reset: Some(|s| {
+                s.$group.$field = <$defaults>::default().$field;
+                $effect
+            }),
+        }
+    };
 }
 
 const GRAPHICS_ROWS: &[RowSpec] = &[
+    preset_row!(
+        "Retail Purist Preset",
+        "Apply 4:3 CRT Classic presentation, pure black borders, and Chip Only audio.",
+        SettingsPreset::RetailPurist
+    ),
+    preset_row!(
+        "Modern Crisp Preset",
+        "Apply 16:9 Field presentation, Sharp Bilinear filtering, and Algo Starfield borders.",
+        SettingsPreset::ModernCrisp
+    ),
+    cycle_row!(
+        "Display",
+        "Aspect Mode",
+        "Choose 4:3 CRT pixel aspect, 1:1 square pixels, 16:9 field expansion, or stretch.",
+        graphics.aspect_mode: AspectMode => RowEffect::GraphicsChanged
+    ),
+    cycle_row!(
+        "Display",
+        "Pixel Scaling",
+        "Smoothly fill available height/width or snap to clean integer multiples.",
+        graphics.scaling_mode: ScalingMode => RowEffect::GraphicsChanged
+    ),
+    cycle_row!(
+        "Display",
+        "Pillarbox Border",
+        "Select border art behind 4:3/1:1 margins: Pure Black, Algo Starfield, or Ambient Glow.",
+        graphics.pillarbox_style: PillarboxStyle => RowEffect::GraphicsChanged
+    ),
+    toggle_row!(
+        "Display",
+        "Smart Room Pillarbox",
+        "Automatically frame small 320px interior maps when 16:9 Field mode is active.",
+        graphics.smart_room_pillarbox: GraphicsSettings => RowEffect::GraphicsChanged
+    ),
+    cycle_row!(
+        "CRT & Shaders",
+        "Shader Preset",
+        "Post-processing filter over the playfield: Crisp Raw, Sharp Bilinear, CRT, or Composite.",
+        graphics.shader: ShaderPreset => RowEffect::GraphicsChanged
+    ),
+    slider_row!(
+        "CRT & Shaders",
+        "Scanlines",
+        "Horizontal scanline intensity for CRT and Composite shader presets (0-100%).",
+        graphics.scanline_strength_pct: GraphicsSettings, 0, 100, 5, "{}%" => RowEffect::GraphicsChanged
+    ),
+    slider_row!(
+        "CRT & Shaders",
+        "CRT Curvature",
+        "Barrel warp curvature intensity for CRT Classic presentation (0-100%).",
+        graphics.curvature_pct: GraphicsSettings, 0, 100, 5, "{}%" => RowEffect::GraphicsChanged
+    ),
+    slider_row!(
+        "CRT & Shaders",
+        "Corner Vignette",
+        "Corner darkening intensity for CRT shader presets (0-100%).",
+        graphics.vignette_pct: GraphicsSettings, 0, 100, 5, "{}%" => RowEffect::GraphicsChanged
+    ),
+    cycle_row!(
+        "Window & Interface",
+        "Window Mode",
+        "Switch between resizable Windowed mode and Borderless Fullscreen.",
+        graphics.window_mode: WindowMode => RowEffect::WindowLayoutChanged
+    ),
     RowSpec {
-        label: "Aspect Mode",
-        control: RowControl::Step,
-        value: |s| s.graphics.aspect_mode.label().into(),
-        activate: |s, d| {
-            s.graphics.aspect_mode = cycle(s.graphics.aspect_mode, d);
-            RowEffect::GraphicsChanged
-        },
-    },
-    RowSpec {
-        label: "Pixel Scaling",
-        control: RowControl::Step,
-        value: |s| s.graphics.scaling_mode.label().into(),
-        activate: |s, d| {
-            s.graphics.scaling_mode = cycle(s.graphics.scaling_mode, d);
-            RowEffect::GraphicsChanged
-        },
-    },
-    RowSpec {
-        label: "Shader Preset",
-        control: RowControl::Step,
-        value: |s| s.graphics.shader.label().into(),
-        activate: |s, d| {
-            s.graphics.shader = cycle(s.graphics.shader, d);
-            RowEffect::GraphicsChanged
-        },
-    },
-    RowSpec {
-        label: "Scanlines",
-        control: RowControl::Step,
-        value: |s| format!("{}%", s.graphics.scanline_strength_pct),
-        activate: |s, d| {
-            step_u8(&mut s.graphics.scanline_strength_pct, d, 0, 100, 5);
-            RowEffect::GraphicsChanged
-        },
-    },
-    RowSpec {
-        label: "CRT Curvature",
-        control: RowControl::Step,
-        value: |s| format!("{}%", s.graphics.curvature_pct),
-        activate: |s, d| {
-            step_u8(&mut s.graphics.curvature_pct, d, 0, 100, 5);
-            RowEffect::GraphicsChanged
-        },
-    },
-    RowSpec {
-        label: "Corner Vignette",
-        control: RowControl::Step,
-        value: |s| format!("{}%", s.graphics.vignette_pct),
-        activate: |s, d| {
-            step_u8(&mut s.graphics.vignette_pct, d, 0, 100, 5);
-            RowEffect::GraphicsChanged
-        },
-    },
-    RowSpec {
-        label: "Window Mode",
-        control: RowControl::Step,
-        value: |s| s.graphics.window_mode.label().into(),
-        activate: |s, d| {
-            s.graphics.window_mode = cycle(s.graphics.window_mode, d);
-            RowEffect::WindowLayoutChanged
-        },
-    },
-    RowSpec {
+        section: "Window & Interface",
         label: "Window Scale",
-        control: RowControl::Step,
-        value: |s| {
+        description: "Preset integer window multiplier over the 320x224 cartridge base raster (1x-8x).",
+        control: |s, _| RowControl::Slider {
+            min: 1,
+            max: 8,
+            step: 1,
+            value: s.graphics.window_scale,
+        },
+        value: |s, _| {
             format!(
                 "{}x ({}x{})",
                 s.graphics.window_scale,
@@ -280,121 +480,149 @@ const GRAPHICS_ROWS: &[RowSpec] = &[
                 224 * u16::from(s.graphics.window_scale)
             )
         },
-        activate: |s, d| {
+        is_default: |s| s.graphics.window_scale == GraphicsSettings::default().window_scale,
+        activate: |s, d, _| {
             step_u8(&mut s.graphics.window_scale, d, 1, 8, 1);
+            Some(RowEffect::WindowLayoutChanged)
+        },
+        reset: Some(|s| {
+            s.graphics.window_scale = GraphicsSettings::default().window_scale;
             RowEffect::WindowLayoutChanged
-        },
+        }),
     },
     RowSpec {
-        label: "Frame Pacing",
-        control: RowControl::Step,
-        value: |s| s.graphics.frame_pacing.label().into(),
-        activate: |s, d| {
-            s.graphics.frame_pacing = cycle(s.graphics.frame_pacing, d);
-            RowEffect::VsyncChanged
+        section: "Window & Interface",
+        label: "Display Monitor",
+        description: "Choose which connected monitor displays the game window (Auto or Display 1..N).",
+        control: |s, count| {
+            let (index, total) = monitor_cycle(s.graphics.monitor_index, count);
+            RowControl::Cycle {
+                index,
+                count: total,
+            }
         },
+        value: |s, count| format_monitor(s.graphics.monitor_index, count),
+        is_default: |s| s.graphics.monitor_index.is_none(),
+        activate: |s, d, count| {
+            step_monitor(&mut s.graphics.monitor_index, d, count);
+            Some(RowEffect::WindowLayoutChanged)
+        },
+        reset: Some(|s| {
+            s.graphics.monitor_index = None;
+            RowEffect::WindowLayoutChanged
+        }),
     },
+    cycle_row!(
+        "Window & Interface",
+        "Frame Pacing",
+        "Synchronize swap timing to display VSync or run uncapped.",
+        graphics.frame_pacing: FramePacing => RowEffect::VsyncChanged
+    ),
     RowSpec {
-        label: "Smart Room Pillarbox",
-        control: RowControl::Step,
-        value: |s| on_off(s.graphics.smart_room_pillarbox),
-        activate: |s, _| {
-            s.graphics.smart_room_pillarbox = !s.graphics.smart_room_pillarbox;
+        section: "Window & Interface",
+        label: "Menu UI Scale",
+        description: "Scale factor for shell overlays (Options, Pause Drawer, Toasts): 100%, 125%, or 150%.",
+        control: |s, _| RowControl::Cycle {
+            index: ui_scale_index(s.graphics.ui_scale_pct),
+            count: UI_SCALE_PCT_VALUES.len(),
+        },
+        value: |s, _| format!("{}%", s.graphics.ui_scale_pct),
+        is_default: |s| s.graphics.ui_scale_pct == GraphicsSettings::default().ui_scale_pct,
+        activate: |s, d, _| {
+            step_ui_scale(&mut s.graphics.ui_scale_pct, d);
+            Some(RowEffect::GraphicsChanged)
+        },
+        reset: Some(|s| {
+            s.graphics.ui_scale_pct = GraphicsSettings::default().ui_scale_pct;
             RowEffect::GraphicsChanged
-        },
+        }),
     },
+    toggle_row!(
+        "Accessibility",
+        "Reduce Screen Flashes",
+        "Soften rapid bright battle and event screen flashes without altering game logic.",
+        graphics.reduce_flashes: GraphicsSettings => RowEffect::GraphicsChanged
+    ),
 ];
 
 const AUDIO_ROWS: &[RowSpec] = &[
-    RowSpec {
-        label: "Master Volume",
-        control: RowControl::Step,
-        value: |s| format!("{}%", s.audio.master_pct),
-        activate: |s, d| {
-            step_u8(&mut s.audio.master_pct, d, 0, 100, 5);
-            RowEffect::AudioChanged
-        },
-    },
-    RowSpec {
-        label: "FM Synth Balance",
-        control: RowControl::Step,
-        value: |s| format!("{}%", s.audio.fm_pct),
-        activate: |s, d| {
-            step_u8(&mut s.audio.fm_pct, d, 0, 100, 5);
-            RowEffect::AudioChanged
-        },
-    },
-    RowSpec {
-        label: "PSG Chiptune Balance",
-        control: RowControl::Step,
-        value: |s| format!("{}%", s.audio.psg_pct),
-        activate: |s, d| {
-            step_u8(&mut s.audio.psg_pct, d, 0, 100, 5);
-            RowEffect::AudioChanged
-        },
-    },
-    RowSpec {
-        label: "Mod BGM Volume",
-        control: RowControl::Step,
-        value: |s| format!("{}%", s.audio.bgm_pct),
-        activate: |s, d| {
-            step_u8(&mut s.audio.bgm_pct, d, 0, 100, 5);
-            RowEffect::AudioChanged
-        },
-    },
-    RowSpec {
-        label: "Mod SFX Volume",
-        control: RowControl::Step,
-        value: |s| format!("{}%", s.audio.sfx_pct),
-        activate: |s, d| {
-            step_u8(&mut s.audio.sfx_pct, d, 0, 100, 5);
-            RowEffect::AudioChanged
-        },
-    },
-    RowSpec {
-        label: "Mute All Audio",
-        control: RowControl::Step,
-        value: |s| on_off(s.audio.muted),
-        activate: |s, _| {
-            s.audio.muted = !s.audio.muted;
-            RowEffect::AudioChanged
-        },
-    },
-    RowSpec {
-        label: "Mono Downmix",
-        control: RowControl::Step,
-        value: |s| on_off(s.audio.mono),
-        activate: |s, _| {
-            s.audio.mono = !s.audio.mono;
-            RowEffect::AudioChanged
-        },
-    },
-    RowSpec {
-        label: "Audio Source",
-        control: RowControl::Step,
-        value: |s| s.audio.source_mode.label().into(),
-        activate: |s, d| {
-            s.audio.source_mode = cycle(s.audio.source_mode, d);
-            RowEffect::AudioChanged
-        },
-    },
+    slider_row!(
+        "Mixer",
+        "Master Volume",
+        "Overall output level across synthesized chips and mod audio tracks (0-100%).",
+        audio.master_pct: AudioSettings, 0, 100, 5, "{}%" => RowEffect::AudioChanged
+    ),
+    slider_row!(
+        "Mixer",
+        "FM Synth Balance",
+        "YM2612 6-channel FM synthesizer gain relative to PSG and PCM channels (0-100%).",
+        audio.fm_pct: AudioSettings, 0, 100, 5, "{}%" => RowEffect::AudioChanged
+    ),
+    slider_row!(
+        "Mixer",
+        "PSG Chiptune Balance",
+        "SN76489 4-channel square/noise chip gain relative to FM synth (0-100%).",
+        audio.psg_pct: AudioSettings, 0, 100, 5, "{}%" => RowEffect::AudioChanged
+    ),
+    slider_row!(
+        "Mixer",
+        "Mod BGM Volume",
+        "Gain applied to external `.ogg`/`.wav` mod music replacements (0-100%).",
+        audio.bgm_pct: AudioSettings, 0, 100, 5, "{}%" => RowEffect::AudioChanged
+    ),
+    slider_row!(
+        "Mixer",
+        "Mod SFX Volume",
+        "Gain applied to external `.ogg`/`.wav` mod sound effect overrides (0-100%).",
+        audio.sfx_pct: AudioSettings, 0, 100, 5, "{}%" => RowEffect::AudioChanged
+    ),
+    toggle_row!(
+        "Mixer",
+        "Mute All Audio",
+        "Silence speaker output while keeping sound driver timing advancing accurately.",
+        audio.muted: AudioSettings => RowEffect::AudioChanged
+    ),
+    toggle_row!(
+        "Mixer",
+        "Mono Downmix",
+        "Fold left and right stereo channels equally to dual-mono output.",
+        audio.mono: AudioSettings => RowEffect::AudioChanged
+    ),
+    cycle_row!(
+        "Chip & Mod Source",
+        "Audio Source",
+        "Choose whether mod audio files override YM2612/PSG playback or force Chip Only.",
+        audio.source_mode: AudioSourceMode => RowEffect::AudioChanged
+    ),
+    toggle_row!(
+        "Shell & Window",
+        "Menu UI Sounds",
+        "Play soft feedback chimes when navigating shell overlays and adjusting sliders.",
+        audio.ui_sfx_enabled: AudioSettings => RowEffect::AudioChanged
+    ),
+    toggle_row!(
+        "Shell & Window",
+        "Mute When Unfocused",
+        "Automatically silence audio while another desktop window has focus.",
+        audio.mute_on_unfocus: AudioSettings => RowEffect::AudioChanged
+    ),
 ];
 
 const GAMEPLAY_ROWS: &[RowSpec] = &[
+    cycle_row!(
+        "Battle",
+        "Battle RNG",
+        "Use exact cartridge Retail LCG, Fair anti-streak quantile bag, or fixed Seeded PRNG.",
+        gameplay.battle_rng_mode: BattleRngMode => RowEffect::GameplayChanged
+    ),
     RowSpec {
-        label: "Battle RNG",
-        control: RowControl::Step,
-        value: |s| s.gameplay.battle_rng_mode.label().into(),
-        activate: |s, d| {
-            s.gameplay.battle_rng_mode = cycle(s.gameplay.battle_rng_mode, d);
-            RowEffect::GameplayChanged
-        },
-    },
-    RowSpec {
+        section: "Battle",
         label: "Deterministic Seed",
-        control: RowControl::Step,
-        value: |s| format!("0x{:08X}", s.gameplay.battle_rng_seed),
-        activate: |s, d| {
+        description: "Starting 32-bit LCG seed used when Battle RNG is set to Seeded.",
+        control: |_, _| RowControl::Step,
+        value: |s, _| format!("0x{:08X}", s.gameplay.battle_rng_seed),
+        is_default: |s| s.gameplay.battle_rng_seed == DEFAULT_BATTLE_RNG_SEED,
+        activate: |s, d, _| {
             s.gameplay.battle_rng_seed = s
                 .gameplay
                 .battle_rng_seed
@@ -402,48 +630,75 @@ const GAMEPLAY_ROWS: &[RowSpec] = &[
             if s.gameplay.battle_rng_seed == 0 {
                 s.gameplay.battle_rng_seed = 1;
             }
-            RowEffect::GameplayChanged
+            Some(RowEffect::GameplayChanged)
         },
-    },
-    RowSpec {
-        label: "Turbo Speed",
-        control: RowControl::Step,
-        value: |s| format!("{}x", s.gameplay.turbo_multiplier),
-        activate: |s, d| {
-            step_u8(&mut s.gameplay.turbo_multiplier, d, 2, 4, 1);
+        reset: Some(|s| {
+            s.gameplay.battle_rng_seed = DEFAULT_BATTLE_RNG_SEED;
             RowEffect::GameplayChanged
-        },
+        }),
     },
-    RowSpec {
-        label: "Always Turbo",
-        control: RowControl::Step,
-        value: |s| on_off(s.gameplay.always_turbo),
-        activate: |s, _| {
-            s.gameplay.always_turbo = !s.gameplay.always_turbo;
-            RowEffect::GameplayChanged
-        },
-    },
+    slider_row!(
+        "Speed & HUD",
+        "Turbo Speed",
+        "Frame-step speed multiplier applied while Turbo is engaged (2x-4x).",
+        gameplay.turbo_multiplier: GameplaySettings, 2, 4, 1, "{}x" => RowEffect::GameplayChanged
+    ),
+    toggle_row!(
+        "Speed & HUD",
+        "Always Turbo",
+        "Keep Turbo speed engaged continuously without holding the Turbo key.",
+        gameplay.always_turbo: GameplaySettings => RowEffect::GameplayChanged
+    ),
+    toggle_row!(
+        "Speed & HUD",
+        "Show Turbo Badge",
+        "Display a compact corner indicator while Turbo fast-forward is running.",
+        gameplay.show_turbo_badge: GameplaySettings => RowEffect::GameplayChanged
+    ),
+    toggle_row!(
+        "Speed & HUD",
+        "Show FPS Overlay",
+        "Display a minimal frame-rate counter in the corner of the window.",
+        gameplay.show_fps_hud: GameplaySettings => RowEffect::GameplayChanged
+    ),
+    toggle_row!(
+        "Window Behavior",
+        "Pause When Unfocused",
+        "Pause simulation steps while the desktop window loses input focus.",
+        gameplay.pause_on_unfocus: GameplaySettings => RowEffect::GameplayChanged
+    ),
 ];
 
 const CONTROLS_HEADER_ROWS: &[RowSpec] = &[
+    cycle_row!(
+        "Controller & Layout",
+        "Button Glyphs",
+        "Prompt badge family shown in menus and footers (Auto, Keyboard, Xbox, PlayStation, Nintendo).",
+        input.controller_glyphs: ControllerGlyphs => RowEffect::InputChanged
+    ),
     RowSpec {
-        label: "Button Glyphs",
-        control: RowControl::Step,
-        value: |s| s.input.controller_glyphs.label().into(),
-        activate: |s, d| {
-            s.input.controller_glyphs = cycle(s.input.controller_glyphs, d);
-            RowEffect::InputChanged
+        section: "Controller & Layout",
+        label: "Control Layout Preset",
+        description: "Switch action bindings between Modern (Z Confirm) and Genesis A/B/C (Z Camp, X Cancel, C Confirm).",
+        control: |s, _| s.input.layout_preset.cycle_control(),
+        value: |s, _| s.input.layout_preset.label().into(),
+        is_default: |s| s.input.layout_preset == ControlLayoutPreset::default(),
+        activate: |s, d, _| {
+            let next = cycle(s.input.layout_preset, d);
+            s.input.apply_layout_preset(next);
+            Some(RowEffect::InputChanged)
         },
-    },
-    RowSpec {
-        label: "Analog Deadzone",
-        control: RowControl::Step,
-        value: |s| format!("{}%", s.input.deadzone_pct),
-        activate: |s, d| {
-            step_u8(&mut s.input.deadzone_pct, d, 5, 60, 5);
+        reset: Some(|s| {
+            s.input.apply_layout_preset(ControlLayoutPreset::default());
             RowEffect::InputChanged
-        },
+        }),
     },
+    slider_row!(
+        "Controller & Layout",
+        "Analog Deadzone",
+        "Minimum controller stick deflection needed to trigger directional actions (5-60%).",
+        input.deadzone_pct: InputSettings, 5, 60, 5, "{}%" => RowEffect::InputChanged
+    ),
 ];
 
 fn static_rows(tab: OptionsTab) -> &'static [RowSpec] {
@@ -455,30 +710,64 @@ fn static_rows(tab: OptionsTab) -> &'static [RowSpec] {
     }
 }
 
-pub(crate) fn rows_for_tab(settings: &PlayerSettings, tab: OptionsTab) -> Vec<OptionRow> {
+pub(crate) fn rows_for_tab(
+    settings: &PlayerSettings,
+    tab: OptionsTab,
+    monitor_count: u8,
+) -> Vec<OptionRow> {
     let mut rows: Vec<OptionRow> = static_rows(tab)
         .iter()
         .map(|spec| OptionRow {
+            section: spec.section,
             label: spec.label.into(),
-            value: (spec.value)(settings),
-            control: spec.control,
+            value: (spec.value)(settings, monitor_count),
+            description: spec.description,
+            is_default: (spec.is_default)(settings),
+            control: (spec.control)(settings, monitor_count),
         })
         .collect();
     if tab == OptionsTab::Controls {
+        let preset_defaults = action_bindings_for_preset(settings.input.layout_preset);
         for &action in KNOWN_INPUT_ACTIONS {
+            let primary = format_binding_slot(settings, action, BindingSlot::Primary);
+            let secondary = format_binding_slot(settings, action, BindingSlot::Secondary);
             rows.push(OptionRow {
+                section: "Action Bindings",
                 label: action_display_name(action).into(),
-                value: format_binding(settings, action),
-                control: RowControl::ActionTrigger,
+                value: format!("1: {primary}  |  2: {secondary}"),
+                description: action_description(action),
+                is_default: settings.input.bindings.get(action) == preset_defaults.get(action),
+                control: RowControl::Binding { action },
             });
         }
         rows.push(OptionRow {
+            section: "Reset",
             label: "Reset Controls to Defaults".into(),
             value: "[Enter]".into(),
+            description: "Restore default glyph mode, layout preset, deadzone, and all action bindings.",
+            is_default: settings.input == InputSettings::default(),
             control: RowControl::ActionTrigger,
         });
     }
     rows
+}
+
+pub(crate) fn sections_for_tab(rows: &[OptionRow]) -> Vec<OptionSection> {
+    let mut sections: Vec<OptionSection> = Vec::new();
+    for (idx, row) in rows.iter().enumerate() {
+        if let Some(last) = sections.last_mut()
+            && last.title == row.section
+        {
+            last.row_count += 1;
+        } else {
+            sections.push(OptionSection {
+                title: row.section,
+                start_row: idx,
+                row_count: 1,
+            });
+        }
+    }
+    sections
 }
 
 /// Applies a step (`delta` in `{-1, 1}`) or confirm (`delta == 0`) on `(tab, row)`.
@@ -487,17 +776,33 @@ pub(crate) fn activate_row(
     tab: OptionsTab,
     row: usize,
     delta: i32,
+    monitor_count: u8,
 ) -> Option<RowEffect> {
-    let d = if delta == 0 { 1 } else { delta.signum() };
+    let normalized = if delta == 0 { 0 } else { delta.signum() };
     if let Some(spec) = static_rows(tab).get(row) {
-        return Some((spec.activate)(settings, d));
+        let step_dir = if normalized == 0 { 1 } else { normalized };
+        return (spec.activate)(
+            settings,
+            if matches!(
+                (spec.control)(settings, monitor_count),
+                RowControl::ActionTrigger
+            ) {
+                normalized
+            } else {
+                step_dir
+            },
+            monitor_count,
+        );
     }
     if tab != OptionsTab::Controls {
         return None;
     }
     let action_idx = row - CONTROLS_HEADER_ROWS.len();
     if let Some(&action) = KNOWN_INPUT_ACTIONS.get(action_idx) {
-        return (delta == 0).then(|| RowEffect::StartRebind(action.to_owned()));
+        return (delta == 0).then(|| RowEffect::StartRebind {
+            action: action.to_owned(),
+            slot: BindingSlot::Primary,
+        });
     }
     if action_idx == KNOWN_INPUT_ACTIONS.len() && delta == 0 {
         settings.input = InputSettings::default();
@@ -506,75 +811,68 @@ pub(crate) fn activate_row(
     None
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// Initiates key/gamepad capture for either Primary or Secondary slot on a Controls binding row.
+pub(crate) fn start_rebind(tab: OptionsTab, row: usize, slot: BindingSlot) -> Option<RowEffect> {
+    if tab != OptionsTab::Controls || row < CONTROLS_HEADER_ROWS.len() {
+        return None;
+    }
+    let action_idx = row - CONTROLS_HEADER_ROWS.len();
+    KNOWN_INPUT_ACTIONS
+        .get(action_idx)
+        .map(|&action| RowEffect::StartRebind {
+            action: action.to_owned(),
+            slot,
+        })
+}
 
-    #[test]
-    fn options_model_steps_every_tab_and_resets_controls() {
-        let mut s = PlayerSettings::default();
-        assert_eq!(rows_for_tab(&s, OptionsTab::Graphics).len(), 10);
-        assert_eq!(rows_for_tab(&s, OptionsTab::Audio).len(), 8);
-        assert_eq!(rows_for_tab(&s, OptionsTab::Gameplay).len(), 4);
-        assert_eq!(
-            rows_for_tab(&s, OptionsTab::Controls).len(),
-            KNOWN_INPUT_ACTIONS.len() + 3
-        );
+/// Resets one setting (or one action binding to its active layout preset) to defaults.
+pub(crate) fn reset_one(
+    settings: &mut PlayerSettings,
+    tab: OptionsTab,
+    row: usize,
+) -> Option<RowEffect> {
+    if let Some(spec) = static_rows(tab).get(row) {
+        return spec.reset.map(|reset_fn| reset_fn(settings));
+    }
+    if tab != OptionsTab::Controls {
+        return None;
+    }
+    let action_idx = row - CONTROLS_HEADER_ROWS.len();
+    let &action = KNOWN_INPUT_ACTIONS.get(action_idx)?;
+    if let Some(default_binding) = action_bindings_for_preset(settings.input.layout_preset)
+        .get(action)
+        .cloned()
+    {
+        settings
+            .input
+            .bindings
+            .insert(action.to_owned(), default_binding);
+    }
+    Some(RowEffect::InputChanged)
+}
 
-        assert_eq!(
-            activate_row(&mut s, OptionsTab::Graphics, 0, 1),
-            Some(RowEffect::GraphicsChanged)
-        );
-        assert_eq!(s.graphics.aspect_mode, AspectMode::SquarePixels);
-        assert_eq!(
-            activate_row(&mut s, OptionsTab::Graphics, 7, 1),
-            Some(RowEffect::WindowLayoutChanged)
-        );
-        assert_eq!(s.graphics.window_scale, 5);
-        assert_eq!(
-            activate_row(&mut s, OptionsTab::Graphics, 8, 1),
-            Some(RowEffect::VsyncChanged)
-        );
-
-        assert_eq!(
-            activate_row(&mut s, OptionsTab::Audio, 5, 0),
-            Some(RowEffect::AudioChanged)
-        );
-        assert!(s.audio.muted);
-
-        assert_eq!(
-            activate_row(&mut s, OptionsTab::Gameplay, 0, 1),
-            Some(RowEffect::GameplayChanged)
-        );
-        assert_eq!(s.gameplay.battle_rng_mode, BattleRngMode::Fair);
-
-        assert_eq!(
-            activate_row(&mut s, OptionsTab::Controls, 1, 1),
-            Some(RowEffect::InputChanged)
-        );
-        assert_eq!(s.input.deadzone_pct, 25);
-
-        assert_eq!(
-            activate_row(&mut s, OptionsTab::Controls, 2, 0),
-            Some(RowEffect::StartRebind(KNOWN_INPUT_ACTIONS[0].to_owned()))
-        );
-        assert_eq!(activate_row(&mut s, OptionsTab::Controls, 2, 1), None);
-        let reset_row = 2 + KNOWN_INPUT_ACTIONS.len();
-        assert_eq!(
-            activate_row(&mut s, OptionsTab::Controls, reset_row, -1),
-            None
-        );
-        assert_eq!(
-            activate_row(&mut s, OptionsTab::Controls, reset_row, 0),
-            Some(RowEffect::InputChanged)
-        );
-        assert_eq!(
-            rows_for_tab(&s, OptionsTab::Controls)[0].control,
-            RowControl::Step
-        );
-        assert_eq!(
-            rows_for_tab(&s, OptionsTab::Controls)[reset_row].control,
-            RowControl::ActionTrigger
-        );
+/// Resets every setting owned by `tab` back to defaults.
+pub(crate) fn reset_tab(settings: &mut PlayerSettings, tab: OptionsTab) -> RowEffect {
+    match tab {
+        OptionsTab::Graphics => {
+            settings.graphics = GraphicsSettings::default();
+            RowEffect::WindowLayoutChanged
+        }
+        OptionsTab::Audio => {
+            settings.audio = AudioSettings::default();
+            RowEffect::AudioChanged
+        }
+        OptionsTab::Gameplay => {
+            settings.gameplay = GameplaySettings::default();
+            RowEffect::GameplayChanged
+        }
+        OptionsTab::Controls => {
+            settings.input = InputSettings::default();
+            RowEffect::InputChanged
+        }
     }
 }
+
+#[cfg(test)]
+#[path = "options_model_tests.rs"]
+mod tests;

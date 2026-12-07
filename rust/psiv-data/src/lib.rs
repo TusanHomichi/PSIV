@@ -135,12 +135,14 @@ pub use presentation::credits::{
 pub use presentation::{PRESENTATION_FILE, PanelPalette, ScenePalettes};
 pub use scene_script::{SceneScriptError, parse_scene_script};
 pub use settings::{
-    ActionBinding, AspectMode, AudioSettings, AudioSourceMode, BattleRngMode, ControllerGlyphs,
-    DEADZONE_PCT_RANGE, DEFAULT_BATTLE_RNG_SEED, FramePacing, GameplaySettings, GraphicsSettings,
-    InputSettings, JoyAxisBinding, KNOWN_INPUT_ACTIONS, ModUserSettings, PERCENT_RANGE,
-    PlayerSettings, SETTINGS_FILE, SETTINGS_FORMAT_VERSION, SETTINGS_SCHEMA_FILE, ScalingMode,
-    SettingsError, ShaderPreset, TURBO_MULTIPLIER_RANGE, WINDOW_SCALE_RANGE, WindowMode,
-    default_action_bindings,
+    ActionBinding, AspectMode, AudioSettings, AudioSourceMode, BattleRngMode, BindingSlot,
+    ControlLayoutPreset, ControllerGlyphs, DEADZONE_PCT_RANGE, DEFAULT_BATTLE_RNG_SEED,
+    FramePacing, GameplaySettings, GraphicsSettings, InputSettings, JoyAxisBinding,
+    KNOWN_INPUT_ACTIONS, MIN_SUPPORTED_SETTINGS_FORMAT_VERSION, MONITOR_INDEX_RANGE,
+    ModUserSettings, PERCENT_RANGE, PillarboxStyle, PlayerSettings, SETTINGS_FILE,
+    SETTINGS_FORMAT_VERSION, SETTINGS_SCHEMA_FILE, ScalingMode, SettingsError, SettingsPreset,
+    ShaderPreset, TURBO_MULTIPLIER_RANGE, UI_SCALE_PCT_VALUES, WINDOW_SCALE_RANGE, WindowMode,
+    action_bindings_for_preset, default_action_bindings,
 };
 pub use ship_menu::{
     BackgroundRecord, COVER_AIR_CASTLE, COVER_KURAN, COVER_RYKROS, Colors, FlightCaption,
