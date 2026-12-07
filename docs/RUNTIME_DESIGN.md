@@ -20,12 +20,11 @@ these crates:
 | [psiv-sound](../rust/psiv-sound/) | Live PSIV driver, FM/PSG/DAC playback, `AudioMix` gain/balance/mute/mono mix controls, and register traces |
 | [psiv-godot](../rust/psiv-godot/) and [godot](../godot/) | Desktop bridge: rendering, viewport/aspect scaling (`viewport.rs`), CRT/shader post-processing (`post_process.rs`), external/chip audio routing (`audio_router.rs`), remappable pad/key input (`input_remap.rs`), `F1` 4-tab Options overlay (`options_ui.rs`) & `settings.json` store (`settings_store.rs`), in-process ROM & MIT sandbox setup (`pack_setup.rs`), per-mod save isolation, and the title Mods manager. The runtime `Session` owns every game mode — field, scenes, dialogue, shops, camp, battle, title and game over |
 | [psiv-campaign](../rust/psiv-campaign/) | The headless campaign runner: plays a route file through `Session::frame(pad)` with ordinary pad input and writes a replayable tape ([campaign runner](campaign/CAMPAIGN_RUNNER.md)) |
-| [psiv-compare](../rust/psiv-compare/) | Presentation comparison (`presentation-rmse`): RGB RMSE of Godot captures against 320×224 oracle frames |
+| [psiv-compare](../rust/psiv-compare/) | Presentation comparison (`presentation-rmse`) and cartridge scene-load work/registry analysis (`psiv-scene-loads`) |
 | [psiv-exit-leaks](../rust/psiv-exit-leaks/) | Godot's leak reports at exit, read from a run's logs: the one check the native verifiers fail a run on ([#123](https://github.com/TusanHomichi/PSIV/issues/123)) |
 | [psiv-check](../rust/psiv-check/) | Repository checks (`docs`, `size`, and source-level `float` guard scanning Rust tokens and CommonMark Rustdoc examples across `psiv-core`, `psiv-data` and `psiv-runtime`) |
 | [psiv-memory-verdict](../rust/psiv-memory-verdict/) | Counter availability and release memory-verdict policy; the Python native verifier calls its JSON bridge |
 | [psiv-native-verify](../rust/psiv-native-verify/) | Native observation contracts, recorded state validation and file identity checks used by the native verifiers |
-| [psiv-scene-loads](../rust/psiv-scene-loads/) | Cartridge scene-load work analysis and observations for presentation timing |
 | [psiv-testkit](../rust/psiv-testkit/) | Scratch directories for the workspace's tests and the campaign runner's replay save store: the one sanctioned `temp_dir()` call ([development](DEVELOPMENT.md#run-checks)) |
 
 Game rules belong in the core; the runtime coordinates them, and Godot presents

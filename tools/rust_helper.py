@@ -50,16 +50,23 @@ class Helper:
     override: str
     what: str
     inputs: tuple[str, ...] = ()
+    binary: str | None = None
+
+    @property
+    def bin_name(self) -> str:
+        return self.binary or self.package
 
     @property
     def executable(self) -> str:
-        return self.package + (".exe" if os.name == "nt" else "")
+        return self.bin_name + (".exe" if os.name == "nt" else "")
 
 
-#: The compiled scene registry (`rust/psiv-scene-loads`, `scene-scope`): every
+#: The compiled scene registry (`psiv-compare`, bin `psiv-scene-loads`,
+#: `scene-scope`): every
 #: registered scene's module, static, name, event and the maps and event
 #: battles it loads and starts, read off the compiled ops with no ROM.
-SCENE_LOADS = Helper("psiv-scene-loads", "PSIV_SCENE_LOADS_BINARY", "scene registry reader")
+SCENE_LOADS = Helper("psiv-compare", "PSIV_SCENE_LOADS_BINARY", "scene registry reader",
+                     binary="psiv-scene-loads")
 
 
 @lru_cache(maxsize=None)
@@ -157,9 +164,9 @@ def resolve(helper: Helper, root: Path, workspace: Path | None = None) -> Path |
                  if current(binary, expected, helper.what)), None)
 
 
-def _cargo_build(args, packages, what: str) -> dict[str, Path]:
+def _cargo_build(args, targets, what: str) -> dict[str, Path]:
     """`cargo build <args> --message-format=json`; returns the last executable
-    Cargo reports for each target named in `packages`."""
+    Cargo reports for each target named in `targets`."""
     built = subprocess.run(["cargo", "build", *args, "--message-format=json"],
                            capture_output=True, text=True, check=False)
     if built.returncode:
@@ -174,9 +181,9 @@ def _cargo_build(args, packages, what: str) -> dict[str, Path]:
                              f"JSON ({error}): {line[:200]}") from error
         name = message.get("target", {}).get("name")
         if message.get("reason") == "compiler-artifact" and message.get("executable") \
-                and name in packages:
+                and name in targets:
             executables[name] = Path(message["executable"])
-    missing = [package for package in packages if package not in executables]
+    missing = [target for target in targets if target not in executables]
     if missing:
         raise ValueError(f"cannot build {what}: cargo reported no {', '.join(missing)} executable")
     return executables
@@ -235,13 +242,14 @@ def _build(root: Path, helpers, workspace: Path | None, what: str) -> dict[str, 
             raise ValueError(f"cannot clean stale {what}: " + cleaned.stderr.strip())
     built = _cargo_build(["--quiet", "--locked", "--manifest-path", manifest, "--target-dir",
                           target, *_packages(missing)],
-                         [helper.package for helper in missing], what)
+                         [helper.bin_name for helper in missing], what)
     for helper in missing:
-        binary = found[helper.override] = built[helper.package]
+        binary = found[helper.override] = built[helper.bin_name]
         if helper.inputs and not current(binary, source_inputs(root, helper.inputs), helper.what):
             raise ValueError(f"built {helper.what} does not match its current source inputs")
     return found
 
 
 def _packages(helpers) -> list[str]:
-    return [argument for helper in helpers for argument in ("-p", helper.package)]
+    return [argument for package in dict.fromkeys(helper.package for helper in helpers)
+            for argument in ("-p", package)]

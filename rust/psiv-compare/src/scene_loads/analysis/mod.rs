@@ -23,7 +23,7 @@ fn number(row: &Row, key: &str, radix: u32) -> Result<u64, String> {
         .map_err(|e| format!("invalid {key}: {e}"))
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Point {
     pub frame: u64,
     pub pc: u32,
@@ -74,7 +74,7 @@ impl Call {
     fn new(routine: &str, start: Point) -> Self {
         Self {
             routine: routine.into(),
-            end: start.clone(),
+            end: start,
             start,
             components: vec![],
             master_cycles: 0,
@@ -101,7 +101,7 @@ pub fn spans(trace: &[Point]) -> Result<Vec<Call>, String> {
         previous = stamp;
         if let Some(&(name, _, _)) = ROUTINES.iter().find(|(_, start, _)| *start == point.pc) {
             if matches!(name, "panel" | "load_art") || !stack.is_empty() {
-                stack.push(Call::new(name, point.clone()));
+                stack.push(Call::new(name, *point));
             }
         } else if let Some(&(name, _, _)) = ROUTINES.iter().find(|(_, _, end)| *end == point.pc) {
             let Some(mut call) = stack.pop() else {
@@ -114,7 +114,7 @@ pub fn spans(trace: &[Point]) -> Result<Vec<Call>, String> {
                 return Err(format!("unmatched {name} return inside {}", call.routine));
             }
             call.master_cycles = stamp - call.start.absolute()?;
-            call.end = point.clone();
+            call.end = *point;
             if let Some(parent) = stack.last_mut() {
                 parent.components.push(call);
             } else {

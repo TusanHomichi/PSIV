@@ -370,7 +370,6 @@ dependencies = [
  "psiv-testkit",
  "serde",
  "serde_json",
- "sha2",
 ]
 
 [[package]]
@@ -454,16 +453,6 @@ dependencies = [
  "psiv-data",
  "psiv-testkit",
  "serde_json",
-]
-
-[[package]]
-name = "psiv-scene-loads"
-version = "0.1.0"
-dependencies = [
- "psiv-pack",
- "serde",
- "serde_json",
- "sha2",
 ]
 
 [[package]]

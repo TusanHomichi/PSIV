@@ -1,9 +1,6 @@
 //! US routine identities. Only offsets, lengths and SHA-256 digests are
 //! stored here; the instruction bytes remain in the user's verified ROM.
 
-use psiv_pack::png::hex;
-use sha2::{Digest, Sha256};
-
 const BOUNDARIES: [(usize, usize, &str); 9] = [
     (
         0x06AF9C,
@@ -54,14 +51,8 @@ const BOUNDARIES: [(usize, usize, &str); 9] = [
 
 fn check(data: &[u8], windows: &[(usize, usize, &str)]) -> Result<(), String> {
     for &(offset, length, expected) in windows {
-        let bytes = data
-            .get(offset..offset + length)
-            .ok_or_else(|| format!("routine boundary {offset:06X} is outside the image"))?;
-        if hex(&Sha256::digest(bytes)) != expected {
-            return Err(format!(
-                "US routine boundary digest mismatch at {offset:06X}"
-            ));
-        }
+        psiv_pack::rom::pinned(data, offset, (length, expected), "US routine boundary")
+            .map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -77,7 +68,7 @@ mod tests {
     #[test]
     fn a_changed_or_truncated_window_fails_identity_verification() {
         let data = b"synthetic boundary";
-        let digest = hex(&Sha256::digest(&data[2..6]));
+        let digest = psiv_pack::rom::sha256(&data[2..6]);
         let windows = [(2, 4, digest.as_str())];
         assert!(check(data, &windows).is_ok());
         let mut changed = data.to_vec();
@@ -87,6 +78,10 @@ mod tests {
                 .unwrap_err()
                 .contains("digest mismatch")
         );
-        assert!(check(&data[..5], &windows).unwrap_err().contains("outside"));
+        assert!(
+            check(&data[..5], &windows)
+                .unwrap_err()
+                .contains("past the end")
+        );
     }
 }

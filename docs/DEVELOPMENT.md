@@ -223,7 +223,7 @@ Agent-assisted contributions read [AGENTS.md](../AGENTS.md) and the
 
 Both gate tiers start the Python suite by provisioning its five Rust helpers
 together (`psiv-native-verify`, `psiv-memory-verdict`, `psiv-check`,
-`psiv-exit-leaks` and `psiv-scene-loads`, through `tools/rust_helper.py`)
+`psiv-exit-leaks` and `psiv-compare`'s `psiv-scene-loads`, through `tools/rust_helper.py`)
 under a build-class reservation (nested under the gate's exclusive hold),
 before any worker starts, and handing every worker the same five binaries.
 Cold or stale Cargo targets need no manual warm-up. A helper with an identity handshake reuses a

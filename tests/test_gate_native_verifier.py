@@ -42,10 +42,11 @@ class FakeCargo:
         target = Path(command[command.index("--target-dir") + 1])
         reports = []
         for package in (command[i + 1] for i, word in enumerate(command) if word == "-p"):
-            executable = target / "debug" / package
+            binary = "psiv-scene-loads" if package == "psiv-compare" else package
+            executable = target / "debug" / binary
             executable.parent.mkdir(parents=True, exist_ok=True)
             executable.touch()
-            reports.append(json.dumps({"reason": "compiler-artifact", "target": {"name": package},
+            reports.append(json.dumps({"reason": "compiler-artifact", "target": {"name": binary},
                                        "executable": str(executable)}))
         return SimpleNamespace(returncode=0, stderr="", stdout="\n".join(reports))
 
@@ -90,7 +91,7 @@ class SuiteHelperPrerequisite(unittest.TestCase):
                 self.assertEqual(len(builds), 1, cargo.commands)
                 build = builds[0]
                 self.assertEqual(sorted(build[i + 1] for i, word in enumerate(build) if word == "-p"),
-                                 sorted(HELPERS))
+                                 sorted("psiv-compare" if b == "psiv-scene-loads" else b for b in HELPERS))
                 self.assertIn("--locked", build)
                 self.assertEqual(Path(build[build.index("--target-dir") + 1]), workspace / "rust-helpers")
                 self.assertEqual(holds, ["build"])

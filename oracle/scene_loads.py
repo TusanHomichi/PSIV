@@ -29,7 +29,7 @@ def sha(path: Path) -> str:
 def run_tool(arguments: list[str], out: Path, name: str) -> None:
     command = ["python3", "tools/heavy_lock.py", "run", "--class", "build", "--",
                "cargo", "run", "--quiet", "--manifest-path", "rust/Cargo.toml",
-               "-p", "psiv-scene-loads", "--", *arguments]
+               "-p", "psiv-compare", "--bin", "psiv-scene-loads", "--", *arguments]
     started = time.monotonic()
     print(f"{name}: progress in {out / (name + '.stderr')}", flush=True)
     with (out / f"{name}.stdout").open("wb") as output, (out / f"{name}.stderr").open("wb") as errors:
@@ -68,7 +68,8 @@ def capture(scene: int, recipe: dict, out: Path, config: dict) -> None:
                ROOT / "rust/psiv-pack/src/presentation/load_work.rs",
                ROOT / "rust/psiv-pack/src/decode/nemesis.rs",
                ROOT / "rust/psiv-pack/src/decode/enigma.rs",
-               *sorted((ROOT / "rust/psiv-scene-loads/src").rglob("*.rs"))]
+               *sorted((ROOT / "rust/psiv-compare/src/scene_loads").rglob("*.rs")),
+               ROOT / "rust/psiv-compare/src/bin/psiv-scene-loads.rs"]
     receipt = {"command": command, "cwd": str(ROOT),
                "input_sha256": {key: sha(path) for key, path in inputs.items()},
                "source_revision": subprocess.check_output(

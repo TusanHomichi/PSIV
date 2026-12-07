@@ -4,12 +4,8 @@
 //! ROM.
 #![forbid(unsafe_code)]
 
-mod analysis;
-mod chunk_writes;
-mod identity;
-mod scope;
-
-use psiv_pack::{Rom, json::dumps, presentation::load_work};
+use psiv_compare::scene_loads::{analysis, chunk_writes, identity, scope};
+use psiv_pack::{Rom, presentation::load_work};
 use serde::Serialize;
 use serde_json::Value;
 use std::io::Write;
@@ -88,10 +84,7 @@ fn run(args: &[String]) -> Result<(), String> {
                     _ => return Err("unknown query".into()),
                 }
                 .map_err(|e| e.to_string())?;
-                work.insert(
-                    query.clone(),
-                    serde_json::from_str(&dumps(&data, true)).map_err(|e| e.to_string())?,
-                );
+                work.insert(query.clone(), data.to_value().map_err(|e| e.to_string())?);
             }
             analysis::attach_work(call, work[&query].clone())?;
             println!(
