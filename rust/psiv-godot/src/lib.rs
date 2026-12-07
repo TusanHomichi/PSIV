@@ -43,7 +43,6 @@ mod options_model;
 mod options_ui;
 mod pack_assets;
 mod pack_setup;
-mod pack_setup_style;
 mod post_process;
 mod resident_memory;
 mod retail_surface;
@@ -52,6 +51,7 @@ mod runtime_events;
 mod rust_heap;
 mod save_dir;
 mod settings_store;
+mod shell_ui;
 mod shop;
 #[path = "sound_hooks.rs"]
 mod sound_hooks;
@@ -351,6 +351,7 @@ struct Field {
     post_process: Option<Gd<post_process::PostProcessLayer>>,
     options_ui: Option<Gd<options_ui::OptionsOverlay>>,
     options_key_down: bool,
+    toast_layer: Option<Gd<shell_ui::ToastLayer>>,
 }
 
 #[godot_api]
@@ -476,6 +477,7 @@ impl INode2D for Field {
             post_process: None,
             options_ui: None,
             options_key_down: false,
+            toast_layer: None,
         }
     }
 
@@ -709,6 +711,13 @@ impl INode2D for Field {
         self.base_mut().add_child(&opts);
         self.options_ui = Some(opts);
 
+        let mut toast = shell_ui::ToastLayer::create();
+        toast
+            .bind_mut()
+            .set_suppressed(self.settings_store.is_verification_neutral());
+        self.base_mut().add_child(&toast);
+        self.toast_layer = Some(toast);
+
         if debug_audio {
             godot_print!("debug: audio override started at {SAMPLE_RATE} Hz");
         }
@@ -784,6 +793,16 @@ impl INode2D for Field {
 }
 
 impl Field {
+    /// Displays a non-blocking top-right notification toast when not verification-neutral.
+    pub(crate) fn show_toast(&mut self, tone: shell_ui::ToastTone, title: &str, detail: &str) {
+        if self.settings_store.is_verification_neutral() {
+            return;
+        }
+        if let Some(toast) = self.toast_layer.as_mut() {
+            toast.bind_mut().push(tone, title, detail);
+        }
+    }
+
     /// One observation point around every real session invocation. The title
     /// dispatch excludes its bootstrap frames; field and battle dispatches
     /// both count through this same adapter after the call returned.

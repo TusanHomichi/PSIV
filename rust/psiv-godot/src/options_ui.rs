@@ -1,12 +1,12 @@
-//! Live `F1` (`psiv_options`) cobalt-blue 4-tab Options overlay and live
-//! settings application bridge on `Field`.
+//! Live `F1` (`psiv_options`) 4-tab Slate-Indigo Glass Options overlay and
+//! live settings application bridge on `Field`.
 
 use godot::classes::box_container::AlignmentMode;
 use godot::classes::control::{LayoutPreset, SizeFlags};
 use godot::classes::{
-    Button, CanvasLayer, CenterContainer, ColorRect, Control, DisplayServer, HBoxContainer,
-    ICanvasLayer, Input, InputEvent, InputEventJoypadButton, InputEventJoypadMotion, InputEventKey,
-    Label, ScrollContainer, VBoxContainer,
+    Button, CanvasLayer, CenterContainer, Control, DisplayServer, HBoxContainer, ICanvasLayer,
+    Input, InputEvent, InputEventJoypadButton, InputEventJoypadMotion, InputEventKey, Label,
+    ScrollContainer, VBoxContainer,
 };
 use godot::global::{HorizontalAlignment, Key};
 use godot::obj::{EngineEnum, Singleton};
@@ -16,14 +16,17 @@ use psiv_data::settings::{
 };
 
 use crate::Field;
-use crate::input_remap::{key_to_name, sync_input_map};
+use crate::input_remap::{active_controller_glyphs, key_to_name, sync_input_map};
 use crate::options_model::{
     OptionsTab, RowControl, RowEffect, activate_row, format_binding_slot, reset_one, reset_tab,
     rows_for_tab, sections_for_tab, start_rebind,
 };
-use crate::pack_setup_style::{
-    BORDER_STEEL, TEXT_CYAN, TEXT_GOLD, TEXT_MUTED, TEXT_WHITE, divider, psiv_compact_panel,
-    psiv_window, style_button, style_compact_button, styled_label, styled_label_aligned,
+use crate::shell_ui::{
+    BORDER_GLASS, BlurBackdrop, ChoicePill, DescriptionPane, LAYER_OPTIONS, OverlayBounds,
+    PanelTransition, PromptAction, SliderWidget, TEXT_GOLD, TEXT_MUTED, TEXT_WHITE, ToastTone,
+    TogglePill, build_prompt_footer, clear_children, compact_card, divider, glass_window,
+    scaled_font, section_header, style_compact_button, style_primary_button, style_tab_button,
+    styled_label, styled_label_aligned, ui_scale_factor,
 };
 use crate::viewport;
 
@@ -40,25 +43,34 @@ enum UiAction {
     StartRebind { row: usize, slot: BindingSlot },
     ResetRow(usize),
     ResetTab,
+    FocusDescription(&'static str),
 }
 
 #[derive(GodotClass)]
 #[class(base=CanvasLayer, no_init)]
 pub(crate) struct OptionsOverlay {
     base: Base<CanvasLayer>,
-    open: bool,
     tab: OptionsTab,
     settings: PlayerSettings,
     listening_rebind: Option<(String, BindingSlot)>,
     dirty: DirtyFlags,
     pending_action: Option<UiAction>,
+    pending_toast: Option<(ToastTone, String, String)>,
+    transition: PanelTransition,
 
-    backdrop: Option<Gd<ColorRect>>,
+    blur: Option<BlurBackdrop>,
+    panel_holder: Option<Gd<Control>>,
+    card_col: Option<Gd<VBoxContainer>>,
+    scroll: Option<Gd<ScrollContainer>>,
     tabs_box: Option<Gd<HBoxContainer>>,
     rows_box: Option<Gd<VBoxContainer>>,
-    status_label: Option<Gd<Label>>,
+    desc_pane: Option<DescriptionPane>,
+    status_label: Option<LabelOrEmpty>,
+    footer_prompts: Option<Gd<HBoxContainer>>,
     close_button: Option<Gd<Button>>,
 }
+
+type LabelOrEmpty = Gd<Label>;
 
 fn detected_monitor_count() -> u8 {
     let ds = DisplayServer::singleton();
@@ -73,40 +85,61 @@ impl OptionsOverlay {
     pub(crate) fn create(settings: PlayerSettings) -> Gd<Self> {
         Gd::from_init_fn(|base| Self {
             base,
-            open: false,
             tab: OptionsTab::Graphics,
             settings,
             listening_rebind: None,
             dirty: DirtyFlags::default(),
             pending_action: None,
-            backdrop: None,
+            pending_toast: None,
+            transition: PanelTransition::new_closed(),
+            blur: None,
+            panel_holder: None,
+            card_col: None,
+            scroll: None,
             tabs_box: None,
             rows_box: None,
+            desc_pane: None,
             status_label: None,
+            footer_prompts: None,
             close_button: None,
         })
     }
 
     pub(crate) fn is_open(&self) -> bool {
-        self.open
+        self.transition.is_open()
     }
 
     pub(crate) fn is_listening(&self) -> bool {
         self.listening_rebind.is_some()
     }
 
+    fn viewport_size(&self) -> Vector2 {
+        self.base()
+            .get_viewport()
+            .map_or(Vector2::new(1280.0, 800.0), |vp| vp.get_visible_rect().size)
+    }
+
+    fn ui_scale(&self) -> f32 {
+        let vp = self.viewport_size();
+        ui_scale_factor(vp.y, self.settings.graphics.ui_scale_pct)
+    }
+
     pub(crate) fn set_open(&mut self, open: bool, settings: &PlayerSettings) {
-        self.open = open;
         self.listening_rebind = None;
         if open {
             self.settings = settings.clone();
+            self.transition
+                .set_open(true, self.settings.graphics.reduce_flashes);
+            self.sync_bounds();
             self.rebuild();
+            self.sync_transition_visuals();
             if let Some(close) = self.close_button.as_mut() {
                 close.grab_focus();
             }
-        }
-        if let Some(backdrop) = self.backdrop.as_mut() {
-            backdrop.set_visible(open);
+        } else {
+            self.transition
+                .set_open(false, self.settings.graphics.reduce_flashes);
+            self.sync_transition_visuals();
         }
         self.set_status("");
     }
@@ -120,16 +153,19 @@ impl OptionsOverlay {
         Some((flags, self.settings.clone()))
     }
 
+    pub(crate) fn take_pending_toast(&mut self) -> Option<(ToastTone, String, String)> {
+        self.pending_toast.take()
+    }
+
     fn queue_action(&mut self, action: UiAction) {
         self.pending_action = Some(action);
     }
 
     fn close(&mut self) {
-        self.open = false;
         self.listening_rebind = None;
-        if let Some(backdrop) = self.backdrop.as_mut() {
-            backdrop.set_visible(false);
-        }
+        self.transition
+            .set_open(false, self.settings.graphics.reduce_flashes);
+        self.sync_transition_visuals();
         self.set_status("");
     }
 
@@ -144,6 +180,45 @@ impl OptionsOverlay {
         }
     }
 
+    fn sync_bounds(&mut self) {
+        let vp = self.viewport_size();
+        let bounds = OverlayBounds::for_viewport(vp, false);
+        let scale = self.ui_scale();
+        if let Some(blur) = self.blur.as_mut() {
+            blur.set_region(bounds.blur_rect, vp.x, bounds.scrim_tint);
+        }
+        if let Some(col) = self.card_col.as_mut() {
+            let w = (bounds.panel_rect.size.x - 56.0).max(560.0);
+            col.set_custom_minimum_size(Vector2::new(w, 0.0));
+        }
+        if let Some(scroll) = self.scroll.as_mut() {
+            let w = (bounds.panel_rect.size.x - 64.0).max(540.0);
+            let h = (bounds.panel_rect.size.y - 250.0 * scale).max(280.0);
+            scroll.set_custom_minimum_size(Vector2::new(w, h));
+        }
+    }
+
+    fn sync_transition_visuals(&mut self) {
+        let visible = self.transition.is_visible();
+        let alpha = self.transition.eased_alpha();
+        let vp = self.viewport_size();
+        let bounds = OverlayBounds::for_viewport(vp, false);
+        if let Some(blur) = self.blur.as_mut() {
+            blur.set_active(visible);
+            if visible {
+                blur.set_region(bounds.blur_rect, vp.x, bounds.scrim_tint);
+                blur.set_intensity(alpha, bounds.scrim_tint);
+            }
+        }
+        if let Some(holder) = self.panel_holder.as_mut() {
+            holder.set_visible(visible);
+            if visible {
+                holder.set_modulate(Color::from_rgba(1.0, 1.0, 1.0, alpha));
+                holder.set_position(Vector2::new(0.0, self.transition.slide_offset_px()));
+            }
+        }
+    }
+
     fn handle_effect(&mut self, effect: RowEffect) {
         match effect {
             RowEffect::GraphicsChanged
@@ -154,7 +229,13 @@ impl OptionsOverlay {
             }
             RowEffect::PresetApplied(preset) => {
                 self.dirty.any = true;
-                self.set_status(&format!("Applied {} preset.", preset.label()));
+                let msg = format!("Applied {} preset.", preset.label());
+                self.set_status(&msg);
+                self.pending_toast = Some((
+                    ToastTone::Success,
+                    format!("{} Applied", preset.label()),
+                    "Display, audio, and HUD defaults updated.".to_owned(),
+                ));
             }
             RowEffect::WindowLayoutChanged => {
                 self.dirty.any = true;
@@ -174,22 +255,38 @@ impl OptionsOverlay {
                 return;
             }
         }
+        self.sync_bounds();
         self.rebuild();
+    }
+
+    fn wire_focus_desc(btn: &mut Gd<Button>, owner: &Gd<Self>, desc: &'static str) {
+        let mut owner_f = owner.clone();
+        btn.signals().focus_entered().connect(move || {
+            owner_f
+                .bind_mut()
+                .queue_action(UiAction::FocusDescription(desc));
+        });
+        let mut owner_h = owner.clone();
+        btn.signals().mouse_entered().connect(move || {
+            owner_h
+                .bind_mut()
+                .queue_action(UiAction::FocusDescription(desc));
+        });
     }
 
     fn rebuild(&mut self) {
         let owner = self.to_gd();
         let monitor_count = detected_monitor_count();
+        let scale = self.ui_scale();
+        let font_row = scaled_font(14, scale);
+
         if let Some(tabs) = self.tabs_box.as_mut() {
             clear_children(tabs.upcast_mut::<godot::classes::Node>());
             for &tab in OptionsTab::ALL {
                 let mut btn = Button::new_alloc();
-                let marker = if tab == self.tab { "> " } else { "" };
-                btn.set_text(&format!("{marker}{}", tab.label()));
-                style_compact_button(&mut btn);
-                if tab == self.tab {
-                    btn.add_theme_color_override("font_color", TEXT_GOLD);
-                }
+                let active = tab == self.tab;
+                btn.set_text(tab.label());
+                style_tab_button(&mut btn, active);
                 let mut owner_clone = owner.clone();
                 btn.signals().pressed().connect(move || {
                     owner_clone
@@ -200,12 +297,12 @@ impl OptionsOverlay {
             }
         }
 
+        let mut first_desc: Option<&'static str> = None;
         if let Some(rows_box) = self.rows_box.as_mut() {
             clear_children(rows_box.upcast_mut::<godot::classes::Node>());
             let rows = rows_for_tab(&self.settings, self.tab, monitor_count);
             for section in sections_for_tab(&rows) {
-                let header = styled_label(section.title, 13, TEXT_GOLD, false);
-                rows_box.add_child(&header);
+                rows_box.add_child(&section_header(section.title, scale));
 
                 for (idx, row) in rows
                     .iter()
@@ -213,14 +310,18 @@ impl OptionsOverlay {
                     .skip(section.start_row)
                     .take(section.row_count)
                 {
+                    if first_desc.is_none() {
+                        first_desc = Some(row.description);
+                    }
+                    let desc = row.description;
                     let mut hbox = HBoxContainer::new_alloc();
                     hbox.set_h_size_flags(SizeFlags::EXPAND_FILL);
-                    hbox.add_theme_constant_override("separation", 8);
+                    hbox.add_theme_constant_override("separation", (8.0 * scale).round() as i32);
 
                     let label_text = if row.is_default {
                         row.label.clone()
                     } else {
-                        format!("* {}", row.label)
+                        format!("• {}", row.label)
                     };
                     let label_color = if row.is_default {
                         TEXT_WHITE
@@ -229,24 +330,13 @@ impl OptionsOverlay {
                     };
                     let mut label = styled_label_aligned(
                         &label_text,
-                        15,
+                        font_row,
                         label_color,
                         false,
                         HorizontalAlignment::LEFT,
                     );
                     label.set_h_size_flags(SizeFlags::EXPAND_FILL);
                     hbox.add_child(&label);
-
-                    if !matches!(row.control, RowControl::Binding { .. }) {
-                        let value_label = styled_label_aligned(
-                            &row.value,
-                            15,
-                            TEXT_CYAN,
-                            false,
-                            HorizontalAlignment::RIGHT,
-                        );
-                        hbox.add_child(&value_label);
-                    }
 
                     match row.control {
                         RowControl::Slider {
@@ -261,6 +351,7 @@ impl OptionsOverlay {
                             minus.set_disabled(value <= min);
                             minus.set_tooltip_text(&tip);
                             style_compact_button(&mut minus);
+                            Self::wire_focus_desc(&mut minus, &owner, desc);
                             let mut owner_m = owner.clone();
                             minus.signals().pressed().connect(move || {
                                 owner_m.bind_mut().queue_action(UiAction::StepRow {
@@ -270,11 +361,15 @@ impl OptionsOverlay {
                             });
                             hbox.add_child(&minus);
 
+                            let slider = SliderWidget::create(value, min, max, &row.value, scale);
+                            hbox.add_child(slider.root());
+
                             let mut plus = Button::new_alloc();
                             plus.set_text(">");
                             plus.set_disabled(value >= max);
                             plus.set_tooltip_text(&tip);
                             style_compact_button(&mut plus);
+                            Self::wire_focus_desc(&mut plus, &owner, desc);
                             let mut owner_p = owner.clone();
                             plus.signals().pressed().connect(move || {
                                 owner_p
@@ -290,6 +385,7 @@ impl OptionsOverlay {
                             minus.set_disabled(count <= 1);
                             minus.set_tooltip_text(&tip);
                             style_compact_button(&mut minus);
+                            Self::wire_focus_desc(&mut minus, &owner, desc);
                             let mut owner_m = owner.clone();
                             minus.signals().pressed().connect(move || {
                                 owner_m.bind_mut().queue_action(UiAction::StepRow {
@@ -299,11 +395,15 @@ impl OptionsOverlay {
                             });
                             hbox.add_child(&minus);
 
+                            let pill = ChoicePill::create(&row.value, scale);
+                            hbox.add_child(pill.root());
+
                             let mut plus = Button::new_alloc();
                             plus.set_text(">");
                             plus.set_disabled(count <= 1);
                             plus.set_tooltip_text(&tip);
                             style_compact_button(&mut plus);
+                            Self::wire_focus_desc(&mut plus, &owner, desc);
                             let mut owner_p = owner.clone();
                             plus.signals().pressed().connect(move || {
                                 owner_p
@@ -316,6 +416,7 @@ impl OptionsOverlay {
                             let mut minus = Button::new_alloc();
                             minus.set_text("<");
                             style_compact_button(&mut minus);
+                            Self::wire_focus_desc(&mut minus, &owner, desc);
                             let mut owner_m = owner.clone();
                             minus.signals().pressed().connect(move || {
                                 owner_m.bind_mut().queue_action(UiAction::StepRow {
@@ -325,9 +426,13 @@ impl OptionsOverlay {
                             });
                             hbox.add_child(&minus);
 
+                            let pill = ChoicePill::create(&row.value, scale);
+                            hbox.add_child(pill.root());
+
                             let mut plus = Button::new_alloc();
                             plus.set_text(">");
                             style_compact_button(&mut plus);
+                            Self::wire_focus_desc(&mut plus, &owner, desc);
                             let mut owner_p = owner.clone();
                             plus.signals().pressed().connect(move || {
                                 owner_p
@@ -337,9 +442,13 @@ impl OptionsOverlay {
                             hbox.add_child(&plus);
                         }
                         RowControl::Toggle(enabled) => {
+                            let pill = TogglePill::create(enabled, scale);
+                            hbox.add_child(pill.root());
+
                             let mut toggle = Button::new_alloc();
-                            toggle.set_text(if enabled { "On" } else { "Off" });
+                            toggle.set_text(if enabled { "Disable" } else { "Enable" });
                             style_compact_button(&mut toggle);
+                            Self::wire_focus_desc(&mut toggle, &owner, desc);
                             let mut owner_t = owner.clone();
                             toggle.signals().pressed().connect(move || {
                                 owner_t
@@ -359,6 +468,7 @@ impl OptionsOverlay {
                                 };
                                 btn.set_text(&format!("{tag}: {label}"));
                                 style_compact_button(&mut btn);
+                                Self::wire_focus_desc(&mut btn, &owner, desc);
                                 let mut owner_b = owner.clone();
                                 btn.signals().pressed().connect(move || {
                                     owner_b
@@ -369,9 +479,13 @@ impl OptionsOverlay {
                             }
                         }
                         RowControl::ActionTrigger => {
+                            let pill = ChoicePill::create(&row.value, scale);
+                            hbox.add_child(pill.root());
+
                             let mut pick = Button::new_alloc();
                             pick.set_text("Select");
                             style_compact_button(&mut pick);
+                            Self::wire_focus_desc(&mut pick, &owner, desc);
                             let mut owner_p = owner.clone();
                             pick.signals().pressed().connect(move || {
                                 owner_p
@@ -387,6 +501,7 @@ impl OptionsOverlay {
                         reset_btn.set_text("Reset");
                         reset_btn.set_disabled(row.is_default);
                         style_compact_button(&mut reset_btn);
+                        Self::wire_focus_desc(&mut reset_btn, &owner, desc);
                         let mut owner_r = owner.clone();
                         reset_btn.signals().pressed().connect(move || {
                             owner_r.bind_mut().queue_action(UiAction::ResetRow(idx));
@@ -394,11 +509,33 @@ impl OptionsOverlay {
                         hbox.add_child(&reset_btn);
                     }
 
-                    let mut panel = psiv_compact_panel(&hbox, 12.0, 6.0, BORDER_STEEL);
+                    let mut panel = compact_card(&hbox, 12.0 * scale, 6.0 * scale, BORDER_GLASS);
                     panel.set_tooltip_text(row.description);
                     rows_box.add_child(&panel);
                 }
             }
+        }
+
+        if let (Some(pane), Some(desc)) = (self.desc_pane.as_mut(), first_desc) {
+            pane.set_text(desc);
+        }
+
+        if let Some(prompts_host) = self.footer_prompts.as_mut() {
+            clear_children(prompts_host.upcast_mut::<godot::classes::Node>());
+            let family = active_controller_glyphs(self.settings.input.controller_glyphs);
+            let strip = build_prompt_footer(
+                family,
+                &[
+                    (PromptAction::PrevNextTab, "Tab"),
+                    (PromptAction::Navigate, "Move"),
+                    (PromptAction::Adjust, "Adjust"),
+                    (PromptAction::Reset, "Reset"),
+                    (PromptAction::Cancel, "Close"),
+                    (PromptAction::Options, "Toggle"),
+                ],
+                scale,
+            );
+            prompts_host.add_child(&strip);
         }
     }
 
@@ -485,38 +622,34 @@ impl OptionsOverlay {
     }
 }
 
-fn clear_children(node: &mut godot::classes::Node) {
-    let count = node.get_child_count();
-    for idx in (0..count).rev() {
-        if let Some(mut child) = node.get_child(idx) {
-            node.remove_child(&child);
-            child.queue_free();
-        }
-    }
-}
-
 #[godot_api]
 impl ICanvasLayer for OptionsOverlay {
     fn ready(&mut self) {
-        self.base_mut().set_layer(110);
+        self.base_mut().set_layer(LAYER_OPTIONS);
 
-        let mut backdrop = ColorRect::new_alloc();
-        backdrop.set_anchors_preset(LayoutPreset::FULL_RECT);
-        backdrop.set_color(Color::from_rgba(0.0, 0.02, 0.08, 0.80));
-        backdrop.set_visible(false);
+        let vp = self.viewport_size();
+        let bounds = OverlayBounds::for_viewport(vp, false);
+        let scale = self.ui_scale();
+        let mut blur = BlurBackdrop::attach_to(&mut self.base_mut(), bounds.scrim_tint);
+        blur.set_region(bounds.blur_rect, vp.x, bounds.scrim_tint);
 
         let mut center = CenterContainer::new_alloc();
         center.set_anchors_preset(LayoutPreset::FULL_RECT);
 
         let mut col = VBoxContainer::new_alloc();
         col.set_custom_minimum_size(Vector2::new(760.0, 0.0));
-        col.add_theme_constant_override("separation", 12);
-        col.add_child(&styled_label("OPTIONS  [F1]", 22, TEXT_GOLD, false));
+        col.add_theme_constant_override("separation", (10.0 * scale).round() as i32);
+        col.add_child(&styled_label(
+            "OPTIONS",
+            scaled_font(22, scale),
+            TEXT_GOLD,
+            false,
+        ));
         col.add_child(&divider());
 
         let mut tabs_box = HBoxContainer::new_alloc();
         tabs_box.set_alignment(AlignmentMode::CENTER);
-        tabs_box.add_theme_constant_override("separation", 10);
+        tabs_box.add_theme_constant_override("separation", (8.0 * scale).round() as i32);
         col.add_child(&tabs_box);
 
         let mut scroll = ScrollContainer::new_alloc();
@@ -525,11 +658,14 @@ impl ICanvasLayer for OptionsOverlay {
 
         let mut rows_box = VBoxContainer::new_alloc();
         rows_box.set_h_size_flags(SizeFlags::EXPAND_FILL);
-        rows_box.add_theme_constant_override("separation", 6);
+        rows_box.add_theme_constant_override("separation", (6.0 * scale).round() as i32);
         scroll.add_child(&rows_box);
         col.add_child(&scroll);
 
-        let mut status_label = styled_label("", 14, TEXT_MUTED, true);
+        let desc_pane = DescriptionPane::create("Select a setting to customize.", scale);
+        col.add_child(desc_pane.root());
+
+        let mut status_label = styled_label("", scaled_font(13, scale), TEXT_MUTED, true);
         status_label.set_visible(false);
         col.add_child(&status_label);
 
@@ -538,7 +674,7 @@ impl ICanvasLayer for OptionsOverlay {
 
         let mut reset_tab_btn = Button::new_alloc();
         reset_tab_btn.set_text("Reset Tab");
-        style_button(&mut reset_tab_btn);
+        style_primary_button(&mut reset_tab_btn);
         reset_tab_btn
             .signals()
             .pressed()
@@ -548,7 +684,7 @@ impl ICanvasLayer for OptionsOverlay {
         let mut close = Button::new_alloc();
         close.set_text("Close [Esc / F1]");
         close.set_h_size_flags(SizeFlags::EXPAND_FILL);
-        style_button(&mut close);
+        style_primary_button(&mut close);
         close
             .signals()
             .pressed()
@@ -556,23 +692,35 @@ impl ICanvasLayer for OptionsOverlay {
         footer.add_child(&close);
         col.add_child(&footer);
 
-        let panel = psiv_window(&col, 28.0, 20.0);
+        let footer_prompts = HBoxContainer::new_alloc();
+        col.add_child(&footer_prompts);
+
+        let panel = glass_window(&col, 24.0, 18.0);
         let mut holder = Control::new_alloc();
         holder.set_anchors_preset(LayoutPreset::FULL_RECT);
+        holder.set_visible(false);
         center.add_child(&panel);
         holder.add_child(&center);
-        backdrop.add_child(&holder);
-        self.base_mut().add_child(&backdrop);
+        self.base_mut().add_child(&holder);
 
-        self.backdrop = Some(backdrop);
+        self.blur = Some(blur);
+        self.panel_holder = Some(holder);
+        self.card_col = Some(col);
+        self.scroll = Some(scroll);
         self.tabs_box = Some(tabs_box);
         self.rows_box = Some(rows_box);
+        self.desc_pane = Some(desc_pane);
         self.status_label = Some(status_label);
+        self.footer_prompts = Some(footer_prompts);
         self.close_button = Some(close);
+        self.sync_bounds();
         self.rebuild();
     }
 
-    fn process(&mut self, _delta: f64) {
+    fn process(&mut self, delta: f64) {
+        if self.transition.tick(delta as f32) {
+            self.sync_transition_visuals();
+        }
         let Some(action) = self.pending_action.take() else {
             return;
         };
@@ -582,9 +730,7 @@ impl ICanvasLayer for OptionsOverlay {
                 self.tab = tab;
                 self.listening_rebind = None;
                 let hint = if tab == OptionsTab::Controls {
-                    let family = crate::input_remap::active_controller_glyphs(
-                        self.settings.input.controller_glyphs,
-                    );
+                    let family = active_controller_glyphs(self.settings.input.controller_glyphs);
                     format!("Active controller glyphs: {family:?}")
                 } else {
                     String::new()
@@ -613,13 +759,23 @@ impl ICanvasLayer for OptionsOverlay {
             UiAction::ResetTab => {
                 let effect = reset_tab(&mut self.settings, self.tab);
                 self.set_status(&format!("Reset {} tab to defaults.", self.tab.label()));
+                self.pending_toast = Some((
+                    ToastTone::Info,
+                    format!("{} Tab Reset", self.tab.label()),
+                    "Settings in this category restored to defaults.".to_owned(),
+                ));
                 self.handle_effect(effect);
+            }
+            UiAction::FocusDescription(desc) => {
+                if let Some(pane) = self.desc_pane.as_mut() {
+                    pane.set_text(desc);
+                }
             }
         }
     }
 
     fn input(&mut self, event: Gd<InputEvent>) {
-        if !self.open {
+        if !self.is_open() {
             return;
         }
         if self.listening_rebind.is_some() {
@@ -671,6 +827,9 @@ impl Field {
     pub(crate) fn apply_live_settings(&mut self, window_changed: bool, window_size_changed: bool) {
         let neutral = self.settings_store.is_verification_neutral();
         let settings = self.settings_store.settings().clone();
+        if let Some(toast) = self.toast_layer.as_mut() {
+            toast.bind_mut().set_suppressed(neutral);
+        }
         if window_changed && !neutral {
             viewport::apply_window_and_vsync(&settings.graphics, window_size_changed);
         }
@@ -711,6 +870,14 @@ impl Field {
             ui.bind_mut().set_open(next_open, &snapshot);
         }
 
+        let toast_req = self
+            .options_ui
+            .as_mut()
+            .and_then(|ui| ui.bind_mut().take_pending_toast());
+        if let Some((tone, title, detail)) = toast_req {
+            self.show_toast(tone, &title, &detail);
+        }
+
         let dirty = self
             .options_ui
             .as_mut()
@@ -719,6 +886,7 @@ impl Field {
             *self.settings_store.settings_mut() = updated;
             if let Err(err) = self.settings_store.save() {
                 godot_warn!("settings save failed: {err}");
+                self.show_toast(ToastTone::Warning, "Settings Not Saved", &err.to_string());
             }
             self.apply_live_settings(flags.window, flags.window_size);
         }

@@ -1,49 +1,41 @@
-//! Phantasy Star IV–inspired procedural styling for the first-run ROM setup
-//! screen (`pack_setup.rs`).
-//!
-//! Draws entirely from procedural primitives and Godot `StyleBoxFlat` themes —
-//! no ROM art, tiles, or copyrighted assets are referenced before the user
-//! supplies their own cartridge image.
+//! Procedural Algo starfield backdrop for standalone screens (`SetupBackdrop`)
+//! and 2-pass Kawase frosted-glass blur backdrop for overlays (`BlurBackdrop`).
 
-use godot::builtin::Side;
+use godot::classes::back_buffer_copy::CopyMode;
 use godot::classes::canvas_item::TextureFilter;
-use godot::classes::control::{LayoutPreset, MouseFilter, SizeFlags};
+use godot::classes::control::{LayoutPreset, MouseFilter};
 use godot::classes::image::Format;
-use godot::classes::text_server::AutowrapMode;
 use godot::classes::{
-    Button, ColorRect, Control, IControl, Image, ImageTexture, Label, PanelContainer, ProgressBar,
-    StyleBoxFlat,
+    BackBufferCopy, CanvasLayer, ColorRect, Control, IControl, Image, ImageTexture, Shader,
+    ShaderMaterial,
 };
-use godot::global::HorizontalAlignment;
 use godot::prelude::*;
 
-/// Logical pixel resolution of the procedural 16-bit space backdrop (exact 4×
-/// integer scale at the default 1280×800 window size).
 const BACKDROP_W: i32 = 320;
 const BACKDROP_H: i32 = 200;
 
-/// Classic Phantasy Star IV window palette (cobalt interior + silver bevels).
-pub(super) const COBALT_BG: Color = Color::from_rgb(0.0, 0.11, 0.48);
-pub(super) const COBALT_DEEP: Color = Color::from_rgb(0.0, 0.06, 0.28);
-pub(super) const COBALT_BRIGHT: Color = Color::from_rgb(0.06, 0.24, 0.72);
-pub(super) const BORDER_SHADOW: Color = Color::from_rgb(0.03, 0.05, 0.14);
-pub(super) const BORDER_SILVER: Color = Color::from_rgb(0.86, 0.91, 0.98);
-pub(super) const BORDER_STEEL: Color = Color::from_rgb(0.40, 0.50, 0.70);
-pub(super) const BORDER_LIP: Color = Color::from_rgb(0.0, 0.04, 0.22);
-pub(super) const DIVIDER_COLOR: Color = Color::from_rgb(0.32, 0.55, 0.88);
+const SHADER_KAWASE_PASS: &str = r#"shader_type canvas_item;
+uniform sampler2D screen_tex : hint_screen_texture, filter_linear;
+uniform float offset_px = 1.5;
+uniform float max_u = 1.0;
+uniform vec4 tint = vec4(0.0, 0.0, 0.0, 0.0);
 
-pub(super) const TEXT_GOLD: Color = Color::from_rgb(0.98, 0.80, 0.28);
-pub(super) const TEXT_CYAN: Color = Color::from_rgb(0.46, 0.94, 0.90);
-pub(super) const TEXT_WHITE: Color = Color::from_rgb(0.96, 0.98, 1.0);
-pub(super) const TEXT_BODY: Color = Color::from_rgb(0.88, 0.93, 1.0);
-pub(super) const TEXT_MUTED: Color = Color::from_rgb(0.64, 0.76, 0.95);
-pub(super) const TEXT_SHADOW: Color = Color::from_rgb(0.0, 0.02, 0.12);
-pub(super) const TEXT_ERROR: Color = Color::from_rgb(1.0, 0.56, 0.54);
-pub(super) const TEXT_GREEN: Color = Color::from_rgb(0.52, 0.95, 0.64);
+void fragment() {
+    vec2 d = SCREEN_PIXEL_SIZE * offset_px;
+    vec2 lo = vec2(0.0005);
+    vec2 hi = vec2(max(max_u - 0.0005, 0.001), 0.9995);
+    vec3 c = texture(screen_tex, clamp(SCREEN_UV + vec2(-d.x, -d.y), lo, hi)).rgb;
+    c += texture(screen_tex, clamp(SCREEN_UV + vec2( d.x, -d.y), lo, hi)).rgb;
+    c += texture(screen_tex, clamp(SCREEN_UV + vec2(-d.x,  d.y), lo, hi)).rgb;
+    c += texture(screen_tex, clamp(SCREEN_UV + vec2( d.x,  d.y), lo, hi)).rgb;
+    vec3 blurred = c * 0.25;
+    COLOR = vec4(mix(blurred, tint.rgb, tint.a), 1.0);
+}
+"#;
 
-/// Procedural 16-bit space starfield backdrop baked at 320×200 with a
-/// checkerboard-dithered cosmic nebula band, a distant twin-star glow, a
-/// stepped-pixel planet horizon in the lower-right corner, and twinkling stars.
+/// Procedural 16-bit space starfield backdrop baked at 320x200 with a
+/// checkerboard-dithered cosmic nebula band, distant twin-star glow, moon,
+/// planet horizon, and ~12 Hz twinkling stars.
 #[derive(GodotClass)]
 #[class(base=Control)]
 pub(crate) struct SetupBackdrop {
@@ -59,12 +51,9 @@ impl SetupBackdrop {
         pixels.resize((BACKDROP_W * BACKDROP_H * 4) as usize);
         let data = pixels.as_mut_slice();
 
-        // Lower-right planet geometry (Algo-inspired sci-fi horizon).
         let planet_cx = BACKDROP_W as f32 * 0.90;
         let planet_cy = BACKDROP_H as f32 * 1.24;
         let planet_r = BACKDROP_H as f32 * 0.62;
-
-        // Upper-left distant moon and upper-right distant golden star glow.
         let moon_cx = BACKDROP_W as f32 * 0.13;
         let moon_cy = BACKDROP_H as f32 * 0.21;
         let moon_r = 13.0_f32;
@@ -80,7 +69,6 @@ impl SetupBackdrop {
                 let checker = (x + y) & 1 == 0;
                 let sparse = (x & 1 == 0) && (y & 1 == 0);
 
-                // 1. Deep space + diagonal 16-bit dithered cobalt/indigo nebula.
                 let band_center = 0.24 + 0.44 * nx + 0.06 * (nx * std::f32::consts::TAU).sin();
                 let dist = ((ny - band_center) * 2.1).abs();
                 let mut rgb: [u8; 3] = if dist < 0.14 {
@@ -95,7 +83,6 @@ impl SetupBackdrop {
                     [3, 5, 16]
                 };
 
-                // 1b. Distant golden star flare in the upper-right sky.
                 let sdx = (fx - star_cx).abs();
                 let sdy = (fy - star_cy).abs();
                 let sd = (sdx * sdx + sdy * sdy).sqrt();
@@ -113,7 +100,6 @@ impl SetupBackdrop {
                     rgb = [34, 28, 46];
                 }
 
-                // 2. Subtle distant indigo/amber moon in the upper-left corner.
                 let mdx = fx - moon_cx;
                 let mdy = fy - moon_cy;
                 let md = (mdx * mdx + mdy * mdy).sqrt();
@@ -140,7 +126,6 @@ impl SetupBackdrop {
                     }
                 }
 
-                // 3. Stepped-pixel aqua/teal planet rim in the lower-right.
                 let pdx = fx - planet_cx;
                 let pdy = fy - planet_cy;
                 let pd = (pdx * pdx + pdy * pdy).sqrt();
@@ -212,7 +197,6 @@ impl IControl for SetupBackdrop {
 
     fn process(&mut self, delta: f64) {
         self.elapsed += delta;
-        // Twinkle at ~12 Hz so software rendering stays light.
         if self.elapsed - self.last_redraw >= 0.08 {
             self.last_redraw = self.elapsed;
             self.base_mut().queue_redraw();
@@ -237,7 +221,6 @@ impl IControl for SetupBackdrop {
             );
         }
 
-        // Deterministic pixel stars snapped to the 320×200 logical grid.
         let sx_scale = w / BACKDROP_W as f32;
         let sy_scale = h / BACKDROP_H as f32;
         let planet_cx = BACKDROP_W as f32 * 0.90;
@@ -258,7 +241,6 @@ impl IControl for SetupBackdrop {
             let kind = step_rng(&mut seed) % 12;
             let phase = (step_rng(&mut seed) % 628) as f64 / 100.0;
 
-            // Keep stars behind the planet and moon silhouettes.
             let pdx = gx - planet_cx;
             let pdy = gy - planet_cy;
             let mdx = gx - moon_cx;
@@ -290,7 +272,6 @@ impl IControl for SetupBackdrop {
                 Rect2::new(Vector2::new(px_x, px_y), Vector2::new(dot_w, dot_h)),
                 color,
             );
-            // Subtle 4-point cross glint on a few bright stars.
             if i % 19 == 0 {
                 let arm = Color::from_rgba(base_color.r, base_color.g, base_color.b, alpha * 0.48);
                 self.base_mut().draw_rect(
@@ -312,179 +293,113 @@ impl IControl for SetupBackdrop {
     }
 }
 
-fn flat_box(
-    bg: Color,
-    border: Color,
-    border_width: i32,
-    corner_radius: i32,
-    pad_x: f32,
-    pad_y: f32,
-) -> Gd<StyleBoxFlat> {
-    let mut style = StyleBoxFlat::new_gd();
-    style.set_bg_color(bg);
-    style.set_border_color(border);
-    style.set_border_width_all(border_width);
-    style.set_corner_radius_all(corner_radius);
-    style.set_corner_detail(1);
-    style.set_anti_aliased(false);
-    style.set_content_margin(Side::LEFT, pad_x);
-    style.set_content_margin(Side::RIGHT, pad_x);
-    style.set_content_margin(Side::TOP, pad_y);
-    style.set_content_margin(Side::BOTTOM, pad_y);
-    style
+fn make_kawase_rect(offset_px: f32, tint: Color) -> Gd<ColorRect> {
+    let mut shader = Shader::new_gd();
+    shader.set_code(SHADER_KAWASE_PASS);
+    let mut material = ShaderMaterial::new_gd();
+    material.set_shader(&shader);
+    material.set_shader_parameter("offset_px", &offset_px.to_variant());
+    material.set_shader_parameter("max_u", &1.0_f32.to_variant());
+    material.set_shader_parameter("tint", &tint.to_variant());
+
+    let mut rect = ColorRect::new_alloc();
+    rect.set_anchors_preset(LayoutPreset::FULL_RECT);
+    rect.set_mouse_filter(MouseFilter::IGNORE);
+    rect.set_color(Color::from_rgba(1.0, 1.0, 1.0, 1.0));
+    rect.set_material(&material);
+    rect.set_visible(false);
+    rect
 }
 
-/// Wraps `content` in a classic Phantasy Star IV cobalt-blue window with a
-/// chamfered multi-step metallic bevel (`shadow -> silver -> steel -> lip`).
-pub(super) fn psiv_window<T: Inherits<godot::classes::Node>>(
-    content: &Gd<T>,
-    pad_x: f32,
-    pad_y: f32,
-) -> Gd<PanelContainer> {
-    let mut outer = PanelContainer::new_alloc();
-    outer.add_theme_stylebox_override(
-        "panel",
-        &flat_box(BORDER_SILVER, BORDER_SHADOW, 3, 8, 3.0, 3.0),
-    );
-
-    let mut mid = PanelContainer::new_alloc();
-    mid.add_theme_stylebox_override("panel", &flat_box(BORDER_LIP, BORDER_STEEL, 3, 5, 3.0, 3.0));
-
-    let mut inner = PanelContainer::new_alloc();
-    inner.add_theme_stylebox_override("panel", &flat_box(COBALT_BG, COBALT_BG, 0, 2, pad_x, pad_y));
-    inner.add_child(content);
-    mid.add_child(&inner);
-    outer.add_child(&mid);
-    outer
+/// 2-pass Kawase frosted-glass backdrop tested for `gl_compatibility` under
+/// `CanvasLayer` (`bbc1 -> pass1 -> bbc2 -> pass2`), disabled cleanly when closed.
+pub(crate) struct BlurBackdrop {
+    bbc1: Gd<BackBufferCopy>,
+    pass1: Gd<ColorRect>,
+    bbc2: Gd<BackBufferCopy>,
+    pass2: Gd<ColorRect>,
 }
 
-/// Builds a crisp shadowed label in the setup screen's retro palette.
-/// Pass `wrap = false` for single-line headers so containers size to the text.
-pub(super) fn styled_label(text: &str, size: i32, color: Color, wrap: bool) -> Gd<Label> {
-    styled_label_aligned(text, size, color, wrap, HorizontalAlignment::CENTER)
-}
+impl BlurBackdrop {
+    /// Creates and attaches all four frosted-glass nodes to `parent` in an inactive state.
+    pub(crate) fn attach_to(parent: &mut Gd<CanvasLayer>, tint: Color) -> Self {
+        let mut bbc1 = BackBufferCopy::new_alloc();
+        bbc1.set_copy_mode(CopyMode::DISABLED);
+        bbc1.set_visible(false);
+        parent.add_child(&bbc1);
 
-/// Builds a shadowed retro label with an explicit horizontal alignment.
-pub(super) fn styled_label_aligned(
-    text: &str,
-    size: i32,
-    color: Color,
-    wrap: bool,
-    align: HorizontalAlignment,
-) -> Gd<Label> {
-    let mut label = Label::new_alloc();
-    label.set_text(text);
-    label.set_autowrap_mode(if wrap {
-        AutowrapMode::WORD_SMART
-    } else {
-        AutowrapMode::OFF
-    });
-    label.set_horizontal_alignment(align);
-    label.add_theme_font_size_override("font_size", size);
-    label.add_theme_color_override("font_color", color);
-    label.add_theme_color_override("font_shadow_color", TEXT_SHADOW);
-    label.add_theme_constant_override("shadow_offset_x", 2);
-    label.add_theme_constant_override("shadow_offset_y", 2);
-    label
-}
+        let pass1 = make_kawase_rect(1.5, Color::from_rgba(0.0, 0.0, 0.0, 0.0));
+        parent.add_child(&pass1);
 
-/// Compact cobalt-blue PSIV badge box for HUD strips and row cards.
-pub(super) fn psiv_compact_panel<T: Inherits<godot::classes::Node>>(
-    content: &Gd<T>,
-    pad_x: f32,
-    pad_y: f32,
-    border: Color,
-) -> Gd<PanelContainer> {
-    let mut panel = PanelContainer::new_alloc();
-    panel.add_theme_stylebox_override("panel", &flat_box(COBALT_DEEP, border, 2, 4, pad_x, pad_y));
-    panel.add_child(content);
-    panel
-}
+        let mut bbc2 = BackBufferCopy::new_alloc();
+        bbc2.set_copy_mode(CopyMode::DISABLED);
+        bbc2.set_visible(false);
+        parent.add_child(&bbc2);
 
-/// Styles a compact secondary or row-action button in the PSIV palette.
-pub(super) fn style_compact_button(button: &mut Gd<Button>) {
-    button.add_theme_font_size_override("font_size", 15);
-    button.set_h_size_flags(SizeFlags::SHRINK_CENTER);
+        let pass2 = make_kawase_rect(3.2, tint);
+        parent.add_child(&pass2);
 
-    let normal = flat_box(COBALT_DEEP, BORDER_SILVER, 2, 4, 14.0, 6.0);
-    let active = flat_box(COBALT_BRIGHT, TEXT_GOLD, 2, 4, 14.0, 6.0);
-    let pressed = flat_box(BORDER_LIP, TEXT_CYAN, 2, 4, 14.0, 6.0);
-    let disabled = flat_box(
-        Color::from_rgb(0.06, 0.10, 0.24),
-        BORDER_STEEL,
-        2,
-        4,
-        14.0,
-        6.0,
-    );
+        Self {
+            bbc1,
+            pass1,
+            bbc2,
+            pass2,
+        }
+    }
 
-    button.add_theme_stylebox_override("normal", &normal);
-    button.add_theme_stylebox_override("hover", &active);
-    button.add_theme_stylebox_override("focus", &active);
-    button.add_theme_stylebox_override("pressed", &pressed);
-    button.add_theme_stylebox_override("disabled", &disabled);
+    /// Toggles backbuffer copies and blur quads cleanly; zero GPU work when inactive.
+    pub(crate) fn set_active(&mut self, active: bool) {
+        let mode = if active {
+            CopyMode::VIEWPORT
+        } else {
+            CopyMode::DISABLED
+        };
+        self.bbc1.set_copy_mode(mode);
+        self.bbc2.set_copy_mode(mode);
+        self.bbc1.set_visible(active);
+        self.pass1.set_visible(active);
+        self.bbc2.set_visible(active);
+        self.pass2.set_visible(active);
+    }
 
-    button.add_theme_color_override("font_color", TEXT_WHITE);
-    button.add_theme_color_override("font_hover_color", TEXT_GOLD);
-    button.add_theme_color_override("font_focus_color", TEXT_GOLD);
-    button.add_theme_color_override("font_pressed_color", TEXT_CYAN);
-    button.add_theme_color_override("font_disabled_color", TEXT_MUTED);
-}
+    /// Updates blur rectangle geometry (full screen or side drawer) and UV clamping.
+    pub(crate) fn set_region(&mut self, rect: Rect2, viewport_w: f32, tint: Color) {
+        let max_u = ((rect.position.x + rect.size.x) / viewport_w.max(1.0)).clamp(0.05, 1.0);
+        for pass in [&mut self.pass1, &mut self.pass2] {
+            pass.set_position(rect.position);
+            pass.set_size(rect.size);
+            if let Some(mat) = pass.get_material()
+                && let Ok(mut smat) = mat.try_cast::<ShaderMaterial>()
+            {
+                smat.set_shader_parameter("max_u", &max_u.to_variant());
+            }
+        }
+        if let Some(mat) = self.pass2.get_material()
+            && let Ok(mut smat) = mat.try_cast::<ShaderMaterial>()
+        {
+            smat.set_shader_parameter("tint", &tint.to_variant());
+        }
+    }
 
-/// Builds a crisp 2px metallic-blue divider line for inside a PSIV dialog box.
-pub(super) fn divider() -> Gd<ColorRect> {
-    let mut line = ColorRect::new_alloc();
-    line.set_color(DIVIDER_COLOR);
-    line.set_custom_minimum_size(Vector2::new(0.0, 2.0));
-    line.set_h_size_flags(SizeFlags::EXPAND_FILL);
-    line
-}
-
-/// Styles the primary action button as a PSIV beveled menu selection box
-/// (metallic silver at rest, bright gold-highlighted cobalt on focus/hover).
-pub(super) fn style_button(button: &mut Gd<Button>) {
-    button.add_theme_font_size_override("font_size", 21);
-    button.set_h_size_flags(SizeFlags::SHRINK_CENTER);
-
-    let normal = flat_box(COBALT_DEEP, BORDER_SILVER, 3, 4, 30.0, 12.0);
-    let active = flat_box(COBALT_BRIGHT, TEXT_GOLD, 3, 4, 30.0, 12.0);
-    let pressed = flat_box(BORDER_LIP, TEXT_CYAN, 3, 4, 30.0, 12.0);
-    let disabled = flat_box(
-        Color::from_rgb(0.06, 0.10, 0.24),
-        BORDER_STEEL,
-        2,
-        4,
-        30.0,
-        12.0,
-    );
-
-    button.add_theme_stylebox_override("normal", &normal);
-    button.add_theme_stylebox_override("hover", &active);
-    button.add_theme_stylebox_override("focus", &active);
-    button.add_theme_stylebox_override("pressed", &pressed);
-    button.add_theme_stylebox_override("disabled", &disabled);
-
-    button.add_theme_color_override("font_color", TEXT_WHITE);
-    button.add_theme_color_override("font_hover_color", TEXT_GOLD);
-    button.add_theme_color_override("font_focus_color", TEXT_GOLD);
-    button.add_theme_color_override("font_pressed_color", TEXT_CYAN);
-    button.add_theme_color_override("font_disabled_color", TEXT_MUTED);
-}
-
-/// Styles a compact retro progress bar shown while `psiv-pack` builds the pack.
-pub(super) fn progress_bar() -> Gd<ProgressBar> {
-    let mut bar = ProgressBar::new_alloc();
-    bar.set_min(0.0);
-    bar.set_max(100.0);
-    bar.set_value(0.0);
-    bar.set_show_percentage(false);
-    bar.set_custom_minimum_size(Vector2::new(420.0, 16.0));
-    bar.set_h_size_flags(SizeFlags::SHRINK_CENTER);
-    bar.set_visible(false);
-
-    let bg = flat_box(COBALT_DEEP, BORDER_SILVER, 2, 2, 0.0, 0.0);
-    let fill = flat_box(TEXT_CYAN, TEXT_CYAN, 0, 0, 0.0, 0.0);
-    bar.add_theme_stylebox_override("background", &bg);
-    bar.add_theme_stylebox_override("fill", &fill);
-    bar
+    /// Scales blur kernel radii and scrim opacity smoothly during fade transitions.
+    pub(crate) fn set_intensity(&mut self, alpha: f32, target_tint: Color) {
+        let a = alpha.clamp(0.0, 1.0);
+        if let Some(mat) = self.pass1.get_material()
+            && let Ok(mut smat) = mat.try_cast::<ShaderMaterial>()
+        {
+            smat.set_shader_parameter("offset_px", &(1.5 * a).to_variant());
+        }
+        if let Some(mat) = self.pass2.get_material()
+            && let Ok(mut smat) = mat.try_cast::<ShaderMaterial>()
+        {
+            smat.set_shader_parameter("offset_px", &(3.2 * a).to_variant());
+            let scaled = Color::from_rgba(
+                target_tint.r,
+                target_tint.g,
+                target_tint.b,
+                target_tint.a * a,
+            );
+            smat.set_shader_parameter("tint", &scaled.to_variant());
+        }
+    }
 }

@@ -4,8 +4,8 @@
 //! Pure state, visibility rules, formatting, and persistence helpers live here
 //! so they are directly covered by Rust unit tests without requiring Godot.
 //! Godot `CanvasLayer` presentation lives in [`error_screen`] and
-//! [`title_overlay`], reusing the procedural PSIV chrome in
-//! [`crate::pack_setup_style`].
+//! [`title_overlay`], reusing the modern glass shell chrome in
+//! [`crate::shell_ui`].
 
 mod error_screen;
 #[cfg(test)]

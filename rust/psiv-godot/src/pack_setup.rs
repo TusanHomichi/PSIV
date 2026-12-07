@@ -30,13 +30,14 @@ use godot::classes::{
 use godot::obj::Singleton;
 use godot::prelude::*;
 use godot::signal::ConnectHandle;
+use psiv_data::settings::ControllerGlyphs;
 use psiv_pack::{Rom, SECTIONS, build_pack, default_workers, install as pack_install};
 
 use crate::install::checkout_instructions;
 use crate::install::{Install, prepare_sandbox_pack, set_session_pack_override};
-use crate::pack_setup_style::{
-    SetupBackdrop, TEXT_BODY, TEXT_CYAN, TEXT_GOLD, TEXT_MUTED, TEXT_WHITE, divider, progress_bar,
-    psiv_window, style_button, styled_label,
+use crate::shell_ui::{
+    PromptAction, SetupBackdrop, TEXT_BODY, TEXT_CYAN, TEXT_GOLD, TEXT_MUTED, TEXT_WHITE,
+    build_prompt_footer, divider, glass_window, progress_bar, style_primary_button, styled_label,
 };
 
 /// The builder's last lines a failed build shows when it named no error.
@@ -351,11 +352,11 @@ impl ICanvasLayer for PackSetup {
             TEXT_CYAN,
             false,
         ));
-        let mut header_panel = psiv_window(&header_box, 38.0, 14.0);
+        let mut header_panel = glass_window(&header_box, 38.0, 14.0);
         header_panel.set_h_size_flags(SizeFlags::SHRINK_CENTER);
         stack.add_child(&header_panel);
 
-        // Main cobalt-blue beveled PSIV dialog window.
+        // Main Slate-Indigo Glass setup dialog window.
         let mut column = VBoxContainer::new_alloc();
         column.set_alignment(AlignmentMode::CENTER);
         column.set_custom_minimum_size(Vector2::new(712.0, 0.0));
@@ -387,7 +388,12 @@ impl ICanvasLayer for PackSetup {
             TEXT_MUTED,
             true,
         ));
-        let main_panel = psiv_window(&column, 42.0, 28.0);
+        column.add_child(&build_prompt_footer(
+            ControllerGlyphs::Auto,
+            &[(PromptAction::Confirm, "Select")],
+            1.0,
+        ));
+        let main_panel = glass_window(&column, 42.0, 28.0);
         stack.add_child(&main_panel);
 
         center.add_child(&stack);
@@ -443,7 +449,7 @@ impl PackSetup {
 
         let mut choose = Button::new_alloc();
         choose.set_text("Choose your ROM file");
-        style_button(&mut choose);
+        style_primary_button(&mut choose);
         choose
             .signals()
             .pressed()
@@ -452,7 +458,7 @@ impl PackSetup {
 
         let mut sandbox = Button::new_alloc();
         sandbox.set_text("Play Sandbox (No ROM)");
-        style_button(&mut sandbox);
+        style_primary_button(&mut sandbox);
         sandbox
             .signals()
             .pressed()
