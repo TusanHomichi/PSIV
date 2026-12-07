@@ -20,11 +20,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 use psiv_data::{
-    CollisionGrid, InnRecord, Npc, ShopCounter, ShopData, ShopGreeting, ShopGroup, ShopInventory,
-    ShopItem, ShopLines,
+    CollisionGrid, Facing, InnRecord, Npc, ShopCounter, ShopGreeting, ShopGroup, ShopItem,
+    ShopLines,
 };
+use serde::Serialize;
 
-use crate::json::{Json, overlay};
+use crate::json::Json;
 use crate::rom::hex6;
 use crate::text::decode_string;
 use crate::{PackError, Rom};
@@ -106,10 +107,201 @@ fn item_names(rom: &Rom) -> Result<HashMap<u64, String>, PackError> {
         .collect())
 }
 
-fn type_json(kind: u8) -> Json {
-    Json::object()
-        .with("id", kind)
-        .with("name", ITEM_TYPES.get(usize::from(kind)).copied())
+#[derive(Serialize)]
+struct ItemTypeOut {
+    id: u8,
+    name: Option<&'static str>,
+}
+
+fn item_type(kind: u8) -> ItemTypeOut {
+    ItemTypeOut {
+        id: kind,
+        name: ITEM_TYPES.get(usize::from(kind)).copied(),
+    }
+}
+
+#[derive(Serialize)]
+struct ShopsFile<'a> {
+    format_version: u32,
+    kind: &'static str,
+    counter_count: usize,
+    inventory_count: usize,
+    inn_count: usize,
+    source: ShopSource,
+    rules: &'a flow::FlowRules,
+    counters: Vec<CounterOut<'a>>,
+    inventories: Vec<InventoryOut>,
+    inns: Vec<InnOut>,
+    portraits: &'a [portraits::Portrait],
+    lines: ShopLines,
+    census: &'a ShopCensus,
+}
+
+#[derive(Serialize)]
+struct ShopSource {
+    locations: LocationsSource,
+    inventories: InventoriesSource,
+    inn_rates: TableSource,
+    greetings: TableSource,
+    portraits: PortraitsSource,
+}
+
+#[derive(Serialize)]
+struct LocationsSource {
+    label: &'static str,
+    rom_offset: String,
+    entry_bytes: usize,
+    terminator: &'static str,
+}
+
+#[derive(Serialize)]
+struct InventoriesSource {
+    label: &'static str,
+    rom_offset: String,
+    rom_end_exclusive: String,
+    terminator: &'static str,
+    indexing: &'static str,
+}
+
+#[derive(Serialize)]
+struct TableSource {
+    label: &'static str,
+    rom_offset: String,
+    entry_bytes: u8,
+}
+
+#[derive(Serialize)]
+struct PortraitsSource {
+    label: &'static str,
+    rom_offset: String,
+}
+
+#[derive(Serialize)]
+struct ShopkeeperOut<'a> {
+    object_index: u32,
+    object_id: u16,
+    symbol: Option<&'a str>,
+    facing: &'a Facing,
+    dialogue_id: u16,
+    x_cell: u32,
+    y_cell: u32,
+}
+
+#[derive(Serialize)]
+struct CounterGreetingOut<'a> {
+    #[serde(flatten)]
+    record: &'a ShopGreeting,
+    rom_offset: &'a str,
+    raw_hex: &'a str,
+}
+
+#[derive(Serialize)]
+struct CounterOut<'a> {
+    id: usize,
+    live: bool,
+    map_id: u16,
+    kind: &'a str,
+    x_cell: u16,
+    y_cell: u16,
+    inn_index: Option<usize>,
+    shop_inventory_index: Option<usize>,
+    portrait: &'a str,
+    group: &'a ShopGroup,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    greeting: Option<CounterGreetingOut<'a>>,
+    rom_offset: &'a str,
+    raw_hex: &'a str,
+    map_symbol: Option<&'static str>,
+    x_pixels: u16,
+    y_pixels: u16,
+    selector: String,
+    index: usize,
+    collision: Option<u8>,
+    shopkeeper: Option<ShopkeeperOut<'a>>,
+}
+
+#[derive(Serialize)]
+struct ShopItemOut {
+    #[serde(flatten)]
+    record: ShopItem,
+    #[serde(rename = "type")]
+    kind: ItemTypeOut,
+    sell_price: u32,
+}
+
+#[derive(Serialize)]
+struct InventoryOut {
+    index: usize,
+    rom_offset: String,
+    raw_hex: String,
+    item_count: usize,
+    items: Vec<ShopItemOut>,
+    reachable: bool,
+    bound_by: Vec<usize>,
+}
+
+#[derive(Serialize)]
+struct InnOut {
+    #[serde(flatten)]
+    record: InnRecord,
+    rom_offset: String,
+    raw_hex: String,
+    portrait: String,
+    cost_by_party_size: BTreeMap<String, u32>,
+    bound_by: Vec<usize>,
+    maps: Vec<Option<&'static str>>,
+}
+
+#[derive(Serialize)]
+struct DeadCounter {
+    id: usize,
+    map_symbol: Option<&'static str>,
+    selector: String,
+    rom_offset: String,
+}
+
+#[derive(Serialize)]
+struct StatRange {
+    min: Option<u64>,
+    max: Option<u64>,
+}
+
+#[derive(Serialize)]
+struct ShopCensus {
+    counters_by_group: BTreeMap<String, usize>,
+    live_counters: usize,
+    dead_counters: Vec<DeadCounter>,
+    counters_bound_to_an_object: usize,
+    live_counters_without_an_object: Vec<usize>,
+    unreachable_inventories: Vec<usize>,
+    inventory_sizes: StatRange,
+    distinct_items_sold: usize,
+    items_never_sold: Vec<u8>,
+    items_sold_with_no_price: Vec<u8>,
+    price_range: StatRange,
+    inn_rates: StatRange,
+    inns_with_alternate_text: Vec<usize>,
+    distinct_portraits: usize,
+    maps_with_a_counter: usize,
+    counter_collision: BTreeMap<String, usize>,
+}
+
+#[derive(Serialize)]
+struct ShopsManifest {
+    file: &'static str,
+    sha256: String,
+    counters: usize,
+    inventories: usize,
+    inns: usize,
+    prices: ManifestPrices,
+    census: ShopCensus,
+}
+
+#[derive(Serialize)]
+struct ManifestPrices {
+    offset: String,
+    sell_divisor: u32,
+    unlimited_stock: bool,
 }
 
 /// A counter's standing cell: `GetChunkAndCollision` adds `$10` to Y.
@@ -120,15 +312,66 @@ fn cell(x: u16, y: u16) -> (u16, u16) {
 struct Counter<'a> {
     row: &'a Location,
     record: ShopCounter,
-    research: Json,
+    rom_offset: String,
+    raw_hex: String,
+    greeting_rom_offset: Option<String>,
+    greeting_raw_hex: Option<String>,
+    shopkeeper: Option<ShopkeeperOut<'a>>,
     collision: Option<u8>,
     bound: bool,
+}
+
+impl<'a> Counter<'a> {
+    fn out(&'a self) -> CounterOut<'a> {
+        let greeting = self
+            .record
+            .greeting
+            .as_ref()
+            .map(|record| CounterGreetingOut {
+                record,
+                rom_offset: self
+                    .greeting_rom_offset
+                    .as_deref()
+                    .expect("greeting offset"),
+                raw_hex: self.greeting_raw_hex.as_deref().expect("greeting hex"),
+            });
+        CounterOut {
+            id: self.record.id,
+            live: self.record.live,
+            map_id: self.record.map_id,
+            kind: &self.record.kind,
+            x_cell: self.record.x_cell,
+            y_cell: self.record.y_cell,
+            inn_index: self.record.inn_index,
+            shop_inventory_index: self.record.shop_inventory_index,
+            portrait: &self.record.portrait,
+            group: &self.record.group,
+            greeting,
+            rom_offset: &self.rom_offset,
+            raw_hex: &self.raw_hex,
+            map_symbol: self.row.map_symbol(),
+            x_pixels: self.row.x,
+            y_pixels: self.row.y,
+            selector: format!("0x{:04X}", self.row.selector),
+            index: self.row.index(),
+            collision: self.collision,
+            shopkeeper: self.shopkeeper.as_ref().map(|npc| ShopkeeperOut {
+                object_index: npc.object_index,
+                object_id: npc.object_id,
+                symbol: npc.symbol,
+                facing: npc.facing,
+                dialogue_id: npc.dialogue_id,
+                x_cell: npc.x_cell,
+                y_cell: npc.y_cell,
+            }),
+        }
+    }
 }
 
 fn counter<'a>(
     id: usize,
     row: &'a Location,
-    objects: &HashMap<(u16, u32, u32), &Npc>,
+    objects: &HashMap<(u16, u32, u32), &'a Npc>,
     maps: &BTreeMap<u16, &ShopMap>,
     flow: &Flow,
     greetings: &[u16],
@@ -170,48 +413,24 @@ fn counter<'a>(
             text_variant: (word >> 8) as u8,
         }),
     };
-    let shopkeeper = match keeper {
-        None => Json::Null,
-        Some(npc) => Json::object()
-            .with("object_index", npc.index)
-            .with("object_id", npc.object_id)
-            .with("symbol", npc.symbol.clone())
-            .with("facing", Json::from_serialize(&npc.facing, "a facing")?)
-            .with("dialogue_id", npc.dialogue_id)
-            .with("x_cell", npc.x_cell)
-            .with("y_cell", npc.y_cell),
-    };
-    let mut research = Json::object()
-        .with("rom_offset", hex6(row.rom_offset))
-        .with("raw_hex", crate::png::hex(&row.raw))
-        .with("map_symbol", row.map_symbol())
-        .with("x_pixels", row.x)
-        .with("y_pixels", row.y)
-        .with("selector", format!("0x{:04X}", row.selector))
-        .with(
-            "group",
-            Json::object()
-                .with("id", row.group_id())
-                .with("name", row.group_name()),
-        )
-        .with("index", index)
-        .with("collision", collision)
-        .with("shopkeeper", shopkeeper);
-    if let Some(word) = greeting {
-        research.insert(
-            "greeting",
-            Json::object()
-                .with("index", index)
-                .with("rom_offset", hex6(flow.greetings_table + index * 2))
-                .with("raw_hex", format!("{word:04x}"))
-                .with("text_variant", word >> 8),
-        );
-    }
+    let shopkeeper = keeper.map(|npc| ShopkeeperOut {
+        object_index: npc.index,
+        object_id: npc.object_id,
+        symbol: npc.symbol.as_deref(),
+        facing: &npc.facing,
+        dialogue_id: npc.dialogue_id,
+        x_cell: npc.x_cell,
+        y_cell: npc.y_cell,
+    });
     Ok(Counter {
         row,
         bound: keeper.is_some(),
         record,
-        research,
+        rom_offset: hex6(row.rom_offset),
+        raw_hex: crate::png::hex(&row.raw),
+        greeting_rom_offset: greeting.map(|_| hex6(flow.greetings_table + index * 2)),
+        greeting_raw_hex: greeting.map(|word| format!("{word:04x}")),
+        shopkeeper,
         collision,
     })
 }
@@ -265,19 +484,11 @@ pub fn build(rom: &Rom, root: &Path, maps: &[ShopMap]) -> Result<Json, PackError
             bound.entry(index).or_default().push(c.record.id);
         }
     }
-    let (inventories, inventory_research) =
-        inventories(&lists, &prices, &names, &descriptions, &bound)?;
-    let (inns, inn_research) = inns(&rates, &counters, &flow)?;
+    let inventories = inventories(&lists, &prices, &names, &descriptions, &bound)?;
+    let inns = inns(&rates, &counters, &flow)?;
     let portraits = portraits::write(data, rom.decodes(), root)?;
 
-    let census = census(
-        &counters,
-        &lists,
-        &inventory_research,
-        &rates,
-        &prices,
-        &flow,
-    );
+    let census = census(&counters, &lists, &inventories, &rates, &prices, &flow);
     let unbound = census_unbound(&counters);
     if !unbound.is_empty() {
         return Err(PackError(format!(
@@ -286,59 +497,39 @@ pub fn build(rom: &Rom, root: &Path, maps: &[ShopMap]) -> Result<Json, PackError
         )));
     }
 
-    let typed = ShopData {
-        portraits: portraits.iter().map(|p| p.record.clone()).collect(),
-        counters: counters.iter().map(|c| c.record.clone()).collect(),
+    let counter_count = counters.len();
+    let inventory_count = lists.len();
+    let inn_count = rates.len();
+    let file = ShopsFile {
+        format_version: crate::PACK_FORMAT_VERSION,
+        kind: "shops",
+        counter_count,
+        inventory_count,
+        inn_count,
+        source: source(&flow),
+        rules: &flow.rules,
+        counters: counters.iter().map(Counter::out).collect(),
         inventories,
         inns,
+        portraits: &portraits,
         lines: lines(rom)?,
+        census: &census,
     };
-    let mut out = Json::from_serialize(&typed, "the shops")?;
-    let research = Json::object()
-        .with("format_version", crate::PACK_FORMAT_VERSION)
-        .with("kind", "shops")
-        .with("counter_count", counters.len())
-        .with("inventory_count", lists.len())
-        .with("inn_count", rates.len())
-        .with("source", source(&flow))
-        .with("rules", flow.json.clone())
-        .with(
-            "counters",
-            counters
-                .iter()
-                .map(|c| c.research.clone())
-                .collect::<Vec<_>>(),
-        )
-        .with("inventories", inventory_research)
-        .with("inns", inn_research)
-        .with("census", census)
-        .with(
-            "portraits",
-            portraits
-                .into_iter()
-                .map(|p| p.research)
-                .collect::<Vec<_>>(),
-        );
-    overlay(&mut out, &research);
-    let sha = crate::write_json(root, FILE, &out)?;
-    let prices = out.at(&["rules", "prices"])?;
-    Ok(Json::object()
-        .with("file", FILE)
-        .with("sha256", sha)
-        .with("counters", out.at(&["counter_count"])?.clone())
-        .with("inventories", out.at(&["inventory_count"])?.clone())
-        .with("inns", out.at(&["inn_count"])?.clone())
-        .with(
-            "prices",
-            Json::object()
-                .with("offset", prices.at(&["price_offset"])?.clone())
-                .with("sell_divisor", prices.at(&["sell", "divisor"])?.clone())
-                .with(
-                    "unlimited_stock",
-                    prices.at(&["stock", "unlimited"])?.clone(),
-                ),
-        )
-        .with("census", out.at(&["census"])?.clone()))
+    let sha = crate::write_typed(root, FILE, &file)?;
+    let manifest = ShopsManifest {
+        file: FILE,
+        sha256: sha,
+        counters: counter_count,
+        inventories: inventory_count,
+        inns: inn_count,
+        prices: ManifestPrices {
+            offset: flow.rules.prices.price_offset,
+            sell_divisor: flow.rules.prices.sell.divisor,
+            unlimited_stock: flow.rules.prices.stock.unlimited,
+        },
+        census,
+    };
+    Json::from_serialize(&manifest, "shops manifest")
 }
 
 /// One `RunText` line in the dialogue charset, up to its `$FF`.
@@ -352,7 +543,7 @@ fn window_line(data: &[u8], address: usize) -> Result<String, PackError> {
         .ok_or_else(|| PackError(format!("line at 0x{address:06X} has no terminator")))?;
     let decoded = decode_string(&tail[..end], "dialogue", 1)
         .map_err(|error| PackError(format!("line at 0x{address:06X}: {error}")))?;
-    match field(&decoded, "text") {
+    match decoded.get("text") {
         Some(Json::Str(text)) => Ok(text.clone()),
         _ => Err(PackError(format!(
             "line at 0x{address:06X} decoded no text"
@@ -379,45 +570,36 @@ fn lines(rom: &Rom) -> Result<ShopLines, PackError> {
     })
 }
 
-fn source(flow: &Flow) -> Json {
-    Json::object()
-        .with(
-            "locations",
-            Json::object()
-                .with("label", tables::LOCATIONS_LABEL)
-                .with("rom_offset", hex6(tables::LOCATIONS_START))
-                .with("entry_bytes", tables::LOCATION_ENTRY_BYTES)
-                .with("terminator", "0xFFFF"),
-        )
-        .with(
-            "inventories",
-            Json::object()
-                .with("label", tables::INVENTORIES_LABEL)
-                .with("rom_offset", hex6(tables::INVENTORIES_START))
-                .with("rom_end_exclusive", hex6(tables::INVENTORIES_END))
-                .with("terminator", "0xFF")
-                .with("indexing", tables::INDEXING),
-        )
-        .with(
-            "inn_rates",
-            Json::object()
-                .with("label", "loc_68112")
-                .with("rom_offset", hex6(flow.inn_table))
-                .with("entry_bytes", 2u8),
-        )
-        .with(
-            "greetings",
-            Json::object()
-                .with("label", "loc_68136")
-                .with("rom_offset", hex6(flow.greetings_table))
-                .with("entry_bytes", 2u8),
-        )
-        .with(
-            "portraits",
-            Json::object()
-                .with("label", "ShopPortraitGroupsPtrs")
-                .with("rom_offset", hex6(flow.portrait_pointers)),
-        )
+fn source(flow: &Flow) -> ShopSource {
+    ShopSource {
+        locations: LocationsSource {
+            label: tables::LOCATIONS_LABEL,
+            rom_offset: hex6(tables::LOCATIONS_START),
+            entry_bytes: tables::LOCATION_ENTRY_BYTES,
+            terminator: "0xFFFF",
+        },
+        inventories: InventoriesSource {
+            label: tables::INVENTORIES_LABEL,
+            rom_offset: hex6(tables::INVENTORIES_START),
+            rom_end_exclusive: hex6(tables::INVENTORIES_END),
+            terminator: "0xFF",
+            indexing: tables::INDEXING,
+        },
+        inn_rates: TableSource {
+            label: "loc_68112",
+            rom_offset: hex6(flow.inn_table),
+            entry_bytes: 2,
+        },
+        greetings: TableSource {
+            label: "loc_68136",
+            rom_offset: hex6(flow.greetings_table),
+            entry_bytes: 2,
+        },
+        portraits: PortraitsSource {
+            label: "ShopPortraitGroupsPtrs",
+            rom_offset: hex6(flow.portrait_pointers),
+        },
+    }
 }
 
 fn inventories(
@@ -426,12 +608,10 @@ fn inventories(
     names: &HashMap<u64, String>,
     descriptions: &[String],
     bound: &BTreeMap<usize, Vec<usize>>,
-) -> Result<(Vec<ShopInventory>, Vec<Json>), PackError> {
-    let mut typed = Vec::new();
-    let mut research = Vec::new();
+) -> Result<Vec<InventoryOut>, PackError> {
+    let mut out = Vec::new();
     for list in lists {
         let mut items = Vec::new();
-        let mut extra = Vec::new();
         for &item in &list.items {
             let p = price(prices, item);
             let display_name = names.get(&u64::from(item)).cloned().ok_or_else(|| {
@@ -440,53 +620,43 @@ fn inventories(
                     list.index
                 ))
             })?;
-            items.push(ShopItem {
-                item_id: item,
-                buy_price: u32::from(p.buy),
-                display_name,
-                symbol: item_symbol(item).expect("checked by the table").to_owned(),
-                description: usize::from(item)
-                    .checked_sub(1)
-                    .and_then(|index| descriptions.get(index))
-                    .cloned()
-                    .ok_or_else(|| {
-                        PackError(format!(
-                            "shop {} sells item {item}, which has no description",
-                            list.index
-                        ))
-                    })?,
+            items.push(ShopItemOut {
+                record: ShopItem {
+                    item_id: item,
+                    buy_price: u32::from(p.buy),
+                    display_name,
+                    symbol: item_symbol(item).expect("checked by the table").to_owned(),
+                    description: usize::from(item)
+                        .checked_sub(1)
+                        .and_then(|index| descriptions.get(index))
+                        .cloned()
+                        .ok_or_else(|| {
+                            PackError(format!(
+                                "shop {} sells item {item}, which has no description",
+                                list.index
+                            ))
+                        })?,
+                },
+                kind: item_type(p.kind),
+                sell_price: p.sell,
             });
-            extra.push(
-                Json::object()
-                    .with("type", type_json(p.kind))
-                    .with("sell_price", p.sell),
-            );
         }
         let by = bound.get(&list.index).cloned().unwrap_or_default();
-        research.push(
-            Json::object()
-                .with("rom_offset", hex6(list.rom_offset))
-                .with("raw_hex", crate::png::hex(&list.raw))
-                .with("item_count", list.items.len())
-                .with("items", extra)
-                .with("reachable", !by.is_empty())
-                .with("bound_by", by),
-        );
-        typed.push(ShopInventory {
+        out.push(InventoryOut {
             index: list.index,
+            rom_offset: hex6(list.rom_offset),
+            raw_hex: crate::png::hex(&list.raw),
+            item_count: list.items.len(),
             items,
+            reachable: !by.is_empty(),
+            bound_by: by,
         });
     }
-    Ok((typed, research))
+    Ok(out)
 }
 
-fn inns(
-    rates: &[u16],
-    counters: &[Counter],
-    flow: &Flow,
-) -> Result<(Vec<InnRecord>, Vec<Json>), PackError> {
-    let mut typed = Vec::new();
-    let mut research = Vec::new();
+fn inns(rates: &[u16], counters: &[Counter], flow: &Flow) -> Result<Vec<InnOut>, PackError> {
+    let mut out = Vec::new();
     for (index, &word) in rates.iter().enumerate() {
         let rate = u32::from(word & 0xFF);
         let portrait = flow.portrait_groups[0]
@@ -496,31 +666,24 @@ fn inns(
             .iter()
             .filter(|c| c.record.inn_index == Some(index))
             .collect();
-        let costs = (1..=MAX_PARTY).fold(Json::object(), |out, size| {
-            out.with(size.to_string(), rate * size)
+        let cost_by_party_size = (1..=MAX_PARTY)
+            .map(|size| (size.to_string(), rate * size))
+            .collect();
+        out.push(InnOut {
+            record: InnRecord {
+                index,
+                rate_per_character: rate,
+                text_variant: (word >> 8) as u8,
+            },
+            rom_offset: hex6(flow.inn_table + index * 2),
+            raw_hex: format!("{word:04x}"),
+            portrait: format!("0x{portrait:06X}"),
+            cost_by_party_size,
+            bound_by: at.iter().map(|c| c.record.id).collect(),
+            maps: at.iter().map(|c| c.row.map_symbol()).collect(),
         });
-        let info = Json::object()
-            .with("rom_offset", hex6(flow.inn_table + index * 2))
-            .with("raw_hex", format!("{word:04x}"))
-            .with("text_variant", word >> 8)
-            .with("portrait", format!("0x{portrait:06X}"))
-            .with("cost_by_party_size", costs)
-            .with(
-                "bound_by",
-                at.iter().map(|c| c.record.id).collect::<Vec<_>>(),
-            )
-            .with(
-                "maps",
-                at.iter().map(|c| c.row.map_symbol()).collect::<Vec<_>>(),
-            );
-        typed.push(InnRecord {
-            index,
-            rate_per_character: rate,
-            text_variant: (word >> 8) as u8,
-        });
-        research.push(info);
     }
-    Ok((typed, research))
+    Ok(out)
 }
 
 fn census_unbound(counters: &[Counter]) -> Vec<usize> {
@@ -534,123 +697,83 @@ fn census_unbound(counters: &[Counter]) -> Vec<usize> {
 fn census(
     counters: &[Counter],
     lists: &[Inventory],
-    inventories: &[Json],
+    inventories: &[InventoryOut],
     rates: &[u16],
     prices: &[Price],
     flow: &Flow,
-) -> Json {
-    let mut groups: BTreeMap<String, usize> = BTreeMap::new();
+) -> ShopCensus {
+    let mut counters_by_group: BTreeMap<String, usize> = BTreeMap::new();
     for c in counters {
-        *groups.entry(c.row.group_id().to_string()).or_default() += 1;
+        *counters_by_group
+            .entry(c.row.group_id().to_string())
+            .or_default() += 1;
     }
     let sold: BTreeSet<u8> = lists.iter().flat_map(|l| l.items.iter().copied()).collect();
-    let unreachable: Vec<usize> = lists
+    let unreachable_inventories: Vec<usize> = inventories
         .iter()
-        .zip(inventories)
-        .filter(|(_, json)| matches!(field(json, "reachable"), Some(Json::Bool(false))))
-        .map(|(list, _)| list.index)
+        .filter(|inv| !inv.reachable)
+        .map(|inv| inv.index)
         .collect();
     let sizes = lists.iter().map(|l| l.items.len());
     let sold_prices = sold.iter().map(|&i| price(prices, i).buy);
     let inn_rates = rates.iter().map(|w| w & 0xFF);
-    let mut collision: BTreeMap<String, usize> = BTreeMap::new();
+    let mut counter_collision: BTreeMap<String, usize> = BTreeMap::new();
     for code in counters.iter().filter_map(|c| c.collision) {
-        *collision.entry(code.to_string()).or_default() += 1;
+        *counter_collision.entry(code.to_string()).or_default() += 1;
     }
-    let range =
-        |min: Option<u64>, max: Option<u64>| Json::object().with("min", min).with("max", max);
+    let range = |min: Option<u64>, max: Option<u64>| StatRange { min, max };
     let distinct_portraits: BTreeSet<u32> =
         flow.portrait_groups.iter().flatten().copied().collect();
-    let as_object = |map: BTreeMap<String, usize>| {
-        map.into_iter()
-            .fold(Json::object(), |out, (key, count)| out.with(key, count))
-    };
-    Json::object()
-        .with("counters_by_group", as_object(groups))
-        .with(
-            "live_counters",
-            counters.iter().filter(|c| c.record.live).count(),
-        )
-        .with(
-            "dead_counters",
-            counters
-                .iter()
-                .filter(|c| !c.record.live)
-                .map(|c| {
-                    Json::object()
-                        .with("id", c.record.id)
-                        .with("map_symbol", c.row.map_symbol())
-                        .with("selector", format!("0x{:04X}", c.row.selector))
-                        .with("rom_offset", hex6(c.row.rom_offset))
-                })
-                .collect::<Vec<_>>(),
-        )
-        .with(
-            "counters_bound_to_an_object",
-            counters.iter().filter(|c| c.bound).count(),
-        )
-        .with("live_counters_without_an_object", census_unbound(counters))
-        .with("unreachable_inventories", unreachable)
-        .with(
-            "inventory_sizes",
-            range(
-                sizes.clone().min().map(|n| n as u64),
-                sizes.max().map(|n| n as u64),
-            ),
-        )
-        .with("distinct_items_sold", sold.len())
-        .with(
-            "items_never_sold",
-            (1..=ITEM_COUNT as u8)
-                .filter(|item| !sold.contains(item))
-                .collect::<Vec<_>>(),
-        )
-        .with(
-            "items_sold_with_no_price",
-            sold.iter()
-                .copied()
-                .filter(|&item| price(prices, item).buy == 0)
-                .collect::<Vec<_>>(),
-        )
-        .with(
-            "price_range",
-            range(
-                sold_prices.clone().min().map(u64::from),
-                sold_prices.max().map(u64::from),
-            ),
-        )
-        .with(
-            "inn_rates",
-            range(
-                inn_rates.clone().min().map(u64::from),
-                inn_rates.max().map(u64::from),
-            ),
-        )
-        .with(
-            "inns_with_alternate_text",
-            rates
-                .iter()
-                .enumerate()
-                .filter(|(_, w)| *w >> 8 != 0)
-                .map(|(index, _)| index)
-                .collect::<Vec<_>>(),
-        )
-        .with("distinct_portraits", distinct_portraits.len())
-        .with(
-            "maps_with_a_counter",
-            counters
-                .iter()
-                .map(|c| c.row.map_id)
-                .collect::<BTreeSet<_>>()
-                .len(),
-        )
-        .with("counter_collision", as_object(collision))
-}
-
-fn field<'a>(json: &'a Json, key: &str) -> Option<&'a Json> {
-    match json {
-        Json::Object(pairs) => pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v),
-        _ => None,
+    ShopCensus {
+        counters_by_group,
+        live_counters: counters.iter().filter(|c| c.record.live).count(),
+        dead_counters: counters
+            .iter()
+            .filter(|c| !c.record.live)
+            .map(|c| DeadCounter {
+                id: c.record.id,
+                map_symbol: c.row.map_symbol(),
+                selector: format!("0x{:04X}", c.row.selector),
+                rom_offset: hex6(c.row.rom_offset),
+            })
+            .collect(),
+        counters_bound_to_an_object: counters.iter().filter(|c| c.bound).count(),
+        live_counters_without_an_object: census_unbound(counters),
+        unreachable_inventories,
+        inventory_sizes: range(
+            sizes.clone().min().map(|n| n as u64),
+            sizes.max().map(|n| n as u64),
+        ),
+        distinct_items_sold: sold.len(),
+        items_never_sold: (1..=ITEM_COUNT as u8)
+            .filter(|item| !sold.contains(item))
+            .collect(),
+        items_sold_with_no_price: sold
+            .iter()
+            .copied()
+            .filter(|&item| price(prices, item).buy == 0)
+            .collect(),
+        price_range: range(
+            sold_prices.clone().min().map(u64::from),
+            sold_prices.max().map(u64::from),
+        ),
+        inn_rates: range(
+            inn_rates.clone().min().map(u64::from),
+            inn_rates.max().map(u64::from),
+        ),
+        inns_with_alternate_text: rates
+            .iter()
+            .enumerate()
+            .filter(|(_, w)| *w >> 8 != 0)
+            .map(|(index, _)| index)
+            .collect(),
+        distinct_portraits: distinct_portraits.len(),
+        maps_with_a_counter: counters
+            .iter()
+            .map(|c| c.row.map_id)
+            .collect::<BTreeSet<_>>()
+            .len(),
+        counter_collision,
     }
 }
 
@@ -666,15 +789,15 @@ mod tests {
 
     #[test]
     fn an_item_type_outside_the_table_has_no_name() {
-        let named = serde_json::Value::try_from(&type_json(8)).unwrap();
+        let named = serde_json::to_value(item_type(8)).unwrap();
         assert_eq!(named["name"], "disposable_item");
-        assert!(serde_json::Value::try_from(&type_json(11)).unwrap()["name"].is_null());
+        assert!(serde_json::to_value(item_type(11)).unwrap()["name"].is_null());
     }
 
     #[test]
     fn counter_portraits_use_inn_or_shop_index_spaces_and_group_two_reuses_shops() {
         let flow = Flow {
-            json: Json::Null,
+            rules: flow::FlowRules::default(),
             sell_divisor: 2,
             inn_table: 0,
             greetings_table: 0,
@@ -729,5 +852,93 @@ mod tests {
             .err()
             .expect("out-of-group portrait accepted");
         assert!(error.0.contains("selects portrait 3"), "{error}");
+    }
+
+    #[test]
+    fn typed_shops_file_round_trips_through_psiv_data() {
+        let rules = flow::FlowRules::default();
+        let flow = Flow {
+            rules,
+            sell_divisor: 2,
+            inn_table: 0,
+            greetings_table: 0,
+            portrait_pointers: 0,
+            portrait_groups: [vec![0x100], vec![0x200]],
+        };
+        let objects = HashMap::new();
+        let maps = BTreeMap::new();
+        let row = Location {
+            rom_offset: 0x68394,
+            raw: [0; 8],
+            map_id: 1,
+            x: 16,
+            y: 32,
+            selector: 0x0100,
+        };
+        let counters = [counter(0, &row, &objects, &maps, &flow, &[0x0102]).unwrap()];
+        let file = ShopsFile {
+            format_version: crate::PACK_FORMAT_VERSION,
+            kind: "shops",
+            counter_count: 1,
+            inventory_count: 1,
+            inn_count: 1,
+            source: source(&flow),
+            rules: &flow.rules,
+            counters: counters.iter().map(Counter::out).collect(),
+            inventories: vec![InventoryOut {
+                index: 0,
+                rom_offset: "0x0681A4".into(),
+                raw_hex: "01ff".into(),
+                item_count: 1,
+                items: vec![ShopItemOut {
+                    record: ShopItem {
+                        item_id: 1,
+                        buy_price: 60,
+                        display_name: "Dagger".into(),
+                        symbol: "ItemID_Dagger".into(),
+                        description: "Desc".into(),
+                    },
+                    kind: item_type(1),
+                    sell_price: 30,
+                }],
+                reachable: true,
+                bound_by: vec![0],
+            }],
+            inns: vec![InnOut {
+                record: InnRecord {
+                    index: 0,
+                    rate_per_character: 10,
+                    text_variant: 0,
+                },
+                rom_offset: "0x068112".into(),
+                raw_hex: "000a".into(),
+                portrait: "0x000100".into(),
+                cost_by_party_size: [("1".to_owned(), 10)].into(),
+                bound_by: Vec::new(),
+                maps: Vec::new(),
+            }],
+            portraits: &[portraits::Portrait {
+                record: psiv_data::ShopPortrait {
+                    art: "0x000100".into(),
+                    png: "shops/portraits/000100.png".into(),
+                },
+                png_sha256: "deadbeef".into(),
+                source_consumed: 16,
+                mapping: "0x2A2B36".into(),
+                size_pixels: [48, 48],
+                cram_line: 2,
+            }],
+            lines: ShopLines {
+                farewell: vec!["Bye".into()],
+                inn_farewell: vec!["Rest".into()],
+            },
+            census: &census(&counters, &[], &[], &[10], &[], &flow),
+        };
+        let bytes = crate::json::pack_bytes_serialize(&file).unwrap();
+        let data: psiv_data::ShopData = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(data.counters.len(), 1);
+        assert_eq!(data.inventories[0].items[0].buy_price, 60);
+        assert_eq!(data.inns[0].rate_per_character, 10);
+        assert_eq!(data.portraits[0].art, "0x000100");
     }
 }

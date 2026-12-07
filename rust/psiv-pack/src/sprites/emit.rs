@@ -672,7 +672,7 @@ fn effects_of(effects: &MapEffects, record: &MapRecord) -> Vec<Json> {
 
 /// A sheet index file, as the Python builder writes it.
 fn write_sheet_file(root: &Path, name: &str, file: &SheetFile) -> Result<String, PackError> {
-    crate::write_json(root, name, &Json::from_serialize(file, name)?)
+    crate::write_typed(root, name, file)
 }
 
 /// What [`write_sprites`] wrote, for the manifest.

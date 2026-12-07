@@ -360,7 +360,31 @@ pub fn default_workers() -> usize {
 pub fn write_json(root: &Path, relative: &str, value: &json::Json) -> Result<String, PackError> {
     let bytes = json::pack_bytes(value);
     write_file(root, relative, &bytes)?;
-    Ok(png::hex(&<sha2::Sha256 as sha2::Digest>::digest(&bytes)))
+    Ok(rom::sha256(&bytes))
+}
+
+/// Write a `serde::Serialize` value as a sorted pack JSON file at `relative`
+/// under `root`, creating its directory; returns the file's SHA-256.
+pub fn write_typed<T: serde::Serialize + ?Sized>(
+    root: &Path,
+    relative: &str,
+    value: &T,
+) -> Result<String, PackError> {
+    let bytes = json::pack_bytes_serialize(value)?;
+    write_file(root, relative, &bytes)?;
+    Ok(rom::sha256(&bytes))
+}
+
+/// Write a `serde::Serialize` value preserving field/key insertion order
+/// (`sort_keys=false`) at `relative` under `root`; returns the file's SHA-256.
+pub fn write_typed_unsorted<T: serde::Serialize + ?Sized>(
+    root: &Path,
+    relative: &str,
+    value: &T,
+) -> Result<String, PackError> {
+    let bytes = json::pack_bytes_unsorted(value)?;
+    write_file(root, relative, &bytes)?;
+    Ok(rom::sha256(&bytes))
 }
 
 /// The PNGs under `directory`, counted and summed in bytes: what the Python

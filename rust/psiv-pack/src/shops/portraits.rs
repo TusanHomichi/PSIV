@@ -5,8 +5,8 @@
 use std::path::Path;
 
 use psiv_data::ShopPortrait;
+use serde::Serialize;
 
-use crate::json::Json;
 use crate::sprites::field::pal_init_line_3;
 use crate::{PackError, gfx, png};
 
@@ -19,9 +19,15 @@ const TILES: usize = 36;
 const COLUMNS: usize = 6;
 
 /// One portrait: the typed record and what the game doesn't read.
+#[derive(Serialize)]
 pub struct Portrait {
+    #[serde(flatten)]
     pub record: ShopPortrait,
-    pub research: Json,
+    pub png_sha256: String,
+    pub source_consumed: usize,
+    pub mapping: String,
+    pub size_pixels: [usize; 2],
+    pub cram_line: u8,
 }
 
 /// Decode and write every distinct portrait, in art-address order.
@@ -67,18 +73,16 @@ pub fn write(
             )?;
             let relative = format!("shops/portraits/{address:06x}.png");
             crate::write_file(root, &relative, &image)?;
-            let research = Json::object()
-                .with("png_sha256", image_sha256)
-                .with("source_consumed", consumed)
-                .with("mapping", format!("0x{MAPPING:06X}"))
-                .with("size_pixels", vec![width, height])
-                .with("cram_line", 2u8);
             Ok(Portrait {
                 record: ShopPortrait {
                     art: format!("0x{address:06X}"),
                     png: relative,
                 },
-                research,
+                png_sha256: image_sha256,
+                source_consumed: consumed,
+                mapping: format!("0x{MAPPING:06X}"),
+                size_pixels: [width, height],
+                cram_line: 2,
             })
         })
         .collect()

@@ -393,7 +393,7 @@ fn write_typed(
     relative: &str,
     value: &impl serde::Serialize,
 ) -> Result<FileEntry, PackError> {
-    let bytes = crate::json::pack_bytes(&crate::json::Json::from_serialize(value, relative)?);
+    let bytes = crate::json::pack_bytes_serialize(value)?;
     crate::write_file(root, relative, &bytes)?;
     Ok(FileEntry {
         file: relative.to_owned(),
