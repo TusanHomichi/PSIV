@@ -13,10 +13,10 @@ use std::path::{Path, PathBuf};
 
 use psiv_campaign::split::chapters_of;
 use psiv_campaign::start::{StartPoint, open_session};
-use psiv_campaign::tape::{Tape, TapeStart};
 use psiv_campaign::verify_continue::sha256_hex;
 use psiv_core::palette::{RED_FADE_STAGES, dbf_frames};
 use psiv_core::{FlagBank, PresentationOp, SceneOp};
+use psiv_runtime::tape::{Tape, TapeStart};
 use psiv_runtime::{Pad, RuntimeEvent, SaveStore};
 use serde::Serialize;
 use serde_json::Value;

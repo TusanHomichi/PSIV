@@ -641,7 +641,7 @@ pub(crate) struct ModTitleState {
 }
 
 impl ModTitleState {
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub(crate) fn new(
         source: ModSourceMode,
         active_mods: Vec<ModManifest>,

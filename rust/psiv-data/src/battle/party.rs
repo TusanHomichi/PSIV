@@ -316,7 +316,7 @@ pub struct ElementRef {
 /// retail really does carry negative bonuses (agility down to `-5`, mental and
 /// dexterity to `-10`), so the difference between the two adders is live rather
 /// than theoretical.
-#[allow(missing_docs)]
+#[expect(missing_docs, reason = "self-describing combat stat fields")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EquipmentBonuses {

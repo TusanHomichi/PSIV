@@ -6,10 +6,13 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
-psiv-core = { path = "../psiv-core" }
-psiv-data = { path = "../psiv-data" }
+psiv-core.workspace = true
+psiv-data.workspace = true
 
 [dev-dependencies]
 # The dialogue layout oracle sidecar is JSON, and `tests_corpus` reads it.
 serde_json.workspace = true
-psiv-testkit = { path = "../psiv-testkit" }
+psiv-testkit.workspace = true
+
+[lints]
+workspace = true

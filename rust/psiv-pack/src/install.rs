@@ -261,7 +261,7 @@ pub fn alive(pid: u32) -> bool {
 }
 
 #[cfg(unix)]
-#[allow(unsafe_code)]
+#[expect(unsafe_code, reason = "Unix kill(pid, 0) liveness probe")]
 fn alive_os(pid: u32) -> bool {
     let Ok(pid) = libc::pid_t::try_from(pid) else {
         return false;
@@ -275,7 +275,10 @@ fn alive_os(pid: u32) -> bool {
 }
 
 #[cfg(windows)]
-#[allow(unsafe_code)]
+#[expect(
+    unsafe_code,
+    reason = "Win32 OpenProcess/GetExitCodeProcess liveness probe"
+)]
 fn alive_os(pid: u32) -> bool {
     use std::ffi::c_void;
     const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
@@ -544,7 +547,10 @@ fn link_to(_: &Path, _: &Path, _: &Path, _: &Path) -> Result<Vec<String>, PackEr
 }
 
 #[cfg(target_os = "linux")]
-#[allow(unsafe_code)]
+#[expect(
+    unsafe_code,
+    reason = "Linux renameat2(RENAME_EXCHANGE) atomic directory swap"
+)]
 fn exchange(first: &Path, second: &Path) -> Result<(), PackError> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt as _;
@@ -573,7 +579,10 @@ fn exchange(first: &Path, second: &Path) -> Result<(), PackError> {
 }
 
 #[cfg(target_os = "macos")]
-#[allow(unsafe_code)]
+#[expect(
+    unsafe_code,
+    reason = "macOS renamex_np(RENAME_SWAP) atomic directory swap"
+)]
 fn exchange(first: &Path, second: &Path) -> Result<(), PackError> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt as _;

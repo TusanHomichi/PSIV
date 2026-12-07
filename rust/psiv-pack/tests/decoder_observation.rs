@@ -3,13 +3,18 @@
 //! here with their hooks enabled and share the library tests' collector.
 use psiv_pack::decode::{Call, DecodeError, Decodes};
 
-#[allow(dead_code)]
 #[path = "../src/decode/enigma.rs"]
 mod enigma;
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "loads production decoder source directly to exercise its test hooks"
+)]
 #[path = "../src/decode/kosinski.rs"]
 mod kosinski;
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "loads production decoder source directly to exercise its test hooks"
+)]
 #[path = "../src/decode/nemesis.rs"]
 mod nemesis;
 #[path = "support/decoder_observed.rs"]

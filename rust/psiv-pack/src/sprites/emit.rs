@@ -262,7 +262,10 @@ fn sprite_reference(
 }
 
 /// `resolve_map_sprites`: every object of one map to a sheet, or to a reason.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "resolves map objects against ROM, staged art, palette, routines, and registries"
+)]
 pub fn resolve_map_sprites(
     rom: &[u8],
     record: &MapRecord,

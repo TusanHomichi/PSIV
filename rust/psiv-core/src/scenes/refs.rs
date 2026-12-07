@@ -41,7 +41,6 @@ impl SceneRefs {
     }
 
     /// Record what `op` refers to.
-    #[allow(clippy::too_many_lines)]
     pub fn add(&mut self, op: &SceneOp) {
         match op {
             SceneOp::LoadMap { map, .. } => self.maps.push(*map),

@@ -306,7 +306,6 @@ impl BattleMode {
                 _ => Vec::new(),
             },
             close_ready,
-            fault: self.fault.clone(),
         }
     }
 }

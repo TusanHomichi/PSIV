@@ -14,7 +14,7 @@ use psiv_campaign::replay::replay_observing;
 use psiv_campaign::route::Route;
 use psiv_campaign::runner::{RunConfig, run};
 use psiv_campaign::split::{ChapterCut, chapters_of, report_chapters, split_tape};
-use psiv_campaign::tape::Tape;
+use psiv_runtime::tape::Tape;
 
 use super::{Args, pack_dir, write_file};
 

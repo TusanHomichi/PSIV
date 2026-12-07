@@ -141,7 +141,10 @@ fn decode(index: usize, raw: [u8; RECORD_BYTES]) -> Result<Command, PackError> {
 }
 
 /// `pixels_per_frame`: a retail velocity is an exact binary fraction.
-#[allow(clippy::float_arithmetic)]
+#[expect(
+    clippy::float_arithmetic,
+    reason = "retail velocity pixels_per_frame is an exact binary fraction"
+)]
 fn per_frame(velocity: i32) -> f64 {
     f64::from(velocity) / f64::from(FIXED_POINT)
 }

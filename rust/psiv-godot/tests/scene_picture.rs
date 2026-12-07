@@ -3,11 +3,17 @@
 //! registered scene records. Imports the production plane state without
 //! starting Godot or loading a ROM.
 
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "imports production picture_plane source without starting Godot"
+)]
 #[path = "../src/cutscene/picture_plane.rs"]
 mod picture_plane;
 
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "imports production cutscene state without starting Godot"
+)]
 #[path = "../src/cutscene/state.rs"]
 mod state;
 

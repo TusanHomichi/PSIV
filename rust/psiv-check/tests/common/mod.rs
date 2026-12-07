@@ -5,7 +5,10 @@
 //! with neither the system nor the user's configuration and no repository
 //! above the case to find: each case's answers are its own.
 
-#![allow(dead_code)] // each test crate uses part of this module
+#![expect(
+    dead_code,
+    reason = "each integration test binary uses a subset of this helper module"
+)]
 
 use std::fs;
 use std::path::{Path, PathBuf};

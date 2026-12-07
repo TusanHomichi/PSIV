@@ -487,7 +487,10 @@ fn blit_patch_tiles(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "builds art-cycle textures from pack assets, base texture, frames, atlas, and blits"
+)]
 fn build_art_cycle_textures(
     assets: &PackAssets,
     palette_images: Option<&std::collections::BTreeMap<String, String>>,

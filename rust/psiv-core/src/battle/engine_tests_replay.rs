@@ -19,7 +19,10 @@
 // The directory is named after this module's own subject; the lint against a
 // module matching its parent's name is the price of `replay/mod.rs` sitting
 // beside it, and the brief's layout is the clearer one.
-#[allow(clippy::module_inception)]
+#[expect(
+    clippy::module_inception,
+    reason = "replay/mod.rs sits beside the replay test driver"
+)]
 #[path = "replay/mod.rs"]
 mod replay;
 

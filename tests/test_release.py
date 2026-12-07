@@ -368,10 +368,13 @@ class PlatformsAgreeWithTheGameAndTheProject(unittest.TestCase):
     and the extension file use."""
 
     def test_the_builder_is_the_one_the_setup_screen_runs(self):
-        install = (ROOT / "rust" / "psiv-godot" / "src" / "install.rs").read_text()
-        name = re.search(r'const BUILDER_NAME: &str = "([^"]+)";', install).group(1)
+        pack_toml = (ROOT / "rust" / "psiv-pack" / "Cargo.toml").read_text(encoding="utf-8")
+        bin_match = re.search(r'\[\[bin\]\]\s*\nname\s*=\s*"([^"]+)"', pack_toml)
+        self.assertIsNotNone(bin_match)
+        name = bin_match.group(1)
         self.assertEqual(name, release.BUILDER_PACKAGE)
-        self.assertIn('format!("{BUILDER_NAME}.exe")', install)
+        install = (ROOT / "rust" / "psiv-godot" / "src" / "install.rs").read_text(encoding="utf-8")
+        self.assertIn(f"-p {name} --", install)
         for platform in PLATFORMS.values():
             expected = f"{name}.exe" if platform.name == "windows" else name
             self.assertEqual(platform.builder, expected)

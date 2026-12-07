@@ -3,6 +3,8 @@
 //! This crate owns pixels and input, zero game rules. Floats are legal here —
 //! they exist only between the engine's integer state and the screen.
 
+#![expect(unsafe_code, reason = "gdext FFI bindings and global heap counter")]
+
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 

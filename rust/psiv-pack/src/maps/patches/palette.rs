@@ -118,7 +118,10 @@ pub(super) fn copied_line(
 /// on paths whose only writes are `object_despawn`. An affected NPC is resolved
 /// again under the post-copy palette and registered like any sheet. Returns the
 /// counts: copies, alternate sheets, repainted NPCs.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "resolves effects against ROM, map record, art, NPCs, routines, and registries"
+)]
 pub fn resolve_palette_effects(
     rom: &[u8],
     record: &MapRecord,

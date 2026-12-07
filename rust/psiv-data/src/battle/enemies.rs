@@ -48,7 +48,7 @@ pub struct Enemy {
 
 /// An enemy's combat stats. `defense` and `magic_defense` keep the pack's
 /// spelling.
-#[allow(missing_docs)]
+#[expect(missing_docs, reason = "self-describing combat stat fields")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EnemyStats {

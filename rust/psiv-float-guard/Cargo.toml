@@ -12,4 +12,7 @@ ra-ap-rustc_lexer = "0.185"
 pulldown-cmark = { version = "0.13", default-features = false }
 
 [dev-dependencies]
-psiv-testkit = { path = "../psiv-testkit" }
+psiv-testkit.workspace = true
+
+[lints]
+workspace = true

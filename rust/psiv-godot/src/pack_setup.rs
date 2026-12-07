@@ -5,22 +5,16 @@
 //! game cannot load (built by an older release, or damaged), `Field` shows
 //! this screen instead of the title. The player picks the ROM (a file dialog,
 //! a file dropped on the window, or one named on the command line), the
-//! screen runs the builder
-//! (`install::builder_command`) as a child process and shows its progress,
-//! and a finished build reloads the scene, which loads the new pack. The
-//! builder checks the ROM's hash and installs the pack whole, so a wrong file
-//! or a failed build leaves any earlier pack as it was.
+//! screen runs `psiv_pack::build_pack` in-process on a background thread and
+//! shows its progress, and a finished build reloads the scene, which loads the
+//! new pack. The builder checks the ROM's hash and installs the pack whole, so
+//! a wrong file or a failed build leaves any earlier pack as it was.
 //!
-//! The builder's side of this is its command line: it reports each finished
-//! part of the pack on stdout as `progress <done>/<total> <part>`
-//! ([`progress`]), and a failure as `<program>: error: <message>` with a
-//! non-zero exit ([`failure`]).
+//! The progress reporter emits lines as `progress <done>/<total> <part>`
+//! ([`progress`]), and a failure as `<program>: error: <message>`
+//! ([`failure`]).
 
-#[cfg(test)]
-use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-#[cfg(test)]
-use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -38,8 +32,6 @@ use godot::prelude::*;
 use godot::signal::ConnectHandle;
 use psiv_pack::{Rom, SECTIONS, build_pack, default_workers, install as pack_install};
 
-#[cfg(test)]
-use crate::install::BuilderCommand;
 use crate::install::checkout_instructions;
 use crate::install::{Install, prepare_sandbox_pack, set_session_pack_override};
 use crate::pack_setup_style::{
@@ -114,10 +106,6 @@ pub(crate) fn command_line_rom(arguments: &[String], user_arguments: &[String]) 
 /// load, or the player cancelled) waits for the player instead of building
 /// from it again.
 static COMMAND_LINE_TAKEN: AtomicBool = AtomicBool::new(false);
-
-/// Windows: start the builder without a console window of its own.
-#[cfg(all(test, windows))]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// An in-process background pack build running on a Rust thread.
 struct InProcessBuildState {
@@ -195,86 +183,6 @@ impl InProcessBuild {
         let (_, succeeded, lines) = self.snapshot();
         (succeeded, lines)
     }
-}
-
-/// A pack build in progress (subprocess wrapper kept for unit tests).
-#[cfg(test)]
-struct Build {
-    child: Child,
-    output: Arc<Mutex<Vec<String>>>,
-    readers: Vec<JoinHandle<()>>,
-}
-
-#[cfg(test)]
-impl Build {
-    fn start(command: &BuilderCommand) -> std::io::Result<Self> {
-        let mut process = Command::new(&command.program);
-        process
-            .args(&command.arguments)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            process.creation_flags(CREATE_NO_WINDOW);
-        }
-        let mut child = process.spawn()?;
-        let output = Arc::new(Mutex::new(Vec::new()));
-        let mut readers = Vec::new();
-        if let Some(stdout) = child.stdout.take() {
-            readers.push(collect(stdout, Arc::clone(&output)));
-        }
-        if let Some(stderr) = child.stderr.take() {
-            readers.push(collect(stderr, Arc::clone(&output)));
-        }
-        Ok(Build {
-            child,
-            output,
-            readers,
-        })
-    }
-
-    /// The builder's lines so far, both streams in arrival order.
-    fn lines(&self) -> Vec<String> {
-        self.output
-            .lock()
-            .map(|lines| lines.clone())
-            .unwrap_or_default()
-    }
-
-    fn finish(mut self) -> (bool, Vec<String>) {
-        let succeeded = self.child.wait().is_ok_and(|status| status.success());
-        for reader in self.readers.drain(..) {
-            let _ = reader.join();
-        }
-        let lines = self.lines();
-        (succeeded, lines)
-    }
-}
-
-#[cfg(test)]
-impl Drop for Build {
-    /// A build still running when the screen goes (the window closed) is
-    /// stopped; the builder's next run removes what it left.
-    fn drop(&mut self) {
-        if matches!(self.child.try_wait(), Ok(None)) {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
-        }
-    }
-}
-
-#[cfg(test)]
-fn collect(stream: impl Read + Send + 'static, into: Arc<Mutex<Vec<String>>>) -> JoinHandle<()> {
-    std::thread::spawn(move || {
-        for line in BufReader::new(stream).split(b'\n').map_while(Result::ok) {
-            let text = String::from_utf8_lossy(&line).trim_end().to_owned();
-            if let Ok(mut lines) = into.lock() {
-                lines.push(text);
-            }
-        }
-    })
 }
 
 /// What the screen says: an installed game asks for the ROM, a checkout
@@ -724,34 +632,14 @@ mod tests {
         assert_eq!(progress(&[]), None);
     }
 
-    #[cfg(unix)]
-    fn shell(script: &str) -> BuilderCommand {
-        BuilderCommand {
-            program: PathBuf::from("sh"),
-            arguments: vec!["-c".into(), script.into()],
-        }
-    }
-
-    #[cfg(unix)]
     #[test]
-    fn a_build_collects_both_streams_and_its_exit_status() {
-        let build = Build::start(&shell("echo built; echo warned >&2")).expect("starts");
-        let (succeeded, mut lines) = build.finish();
-        lines.sort();
-        assert!(succeeded);
-        assert_eq!(lines, ["built", "warned"]);
-
-        let build = Build::start(&shell("echo nope >&2; exit 2")).expect("starts");
-        assert_eq!(build.finish(), (false, vec!["nope".to_owned()]));
-    }
-
-    #[test]
-    fn a_missing_builder_is_an_error_to_show_not_a_panic() {
-        let missing = BuilderCommand {
-            program: PathBuf::from("/nonexistent/psiv-pack"),
-            arguments: Vec::new(),
-        };
-        assert!(Build::start(&missing).is_err());
+    fn in_process_build_reports_missing_rom_without_panicking() {
+        let scratch = psiv_testkit::scratch_dir("pack-setup-missing-rom");
+        let build = InProcessBuild::start(scratch.join("missing.bin"), scratch.join("out"));
+        let (succeeded, lines) = build.finish();
+        assert!(!succeeded);
+        let message = failure(&lines);
+        assert!(!message.is_empty(), "{lines:?}");
     }
 
     #[test]

@@ -34,11 +34,11 @@ use std::process::ExitCode;
 
 use psiv_campaign::cell_plan::Mover;
 use psiv_campaign::route::{FlagRef, Route};
-use psiv_campaign::tape::{Tape, TapeStart, fnv1a64};
 use psiv_campaign::validate::validate;
 use psiv_campaign::{MapGraph, Plan, Position, Target};
 use psiv_core::{Cell, Direction};
 use psiv_data::{BattleFiles, GameData};
+use psiv_runtime::tape::{Tape, TapeStart, fnv1a64};
 
 const USAGE: &str = "usage:\n  psiv-campaign validate <route.json> [--pack DIR]\n  \
 psiv-campaign plan (--from-map M --from-cell X,Y | --from-save FILE) --to-map N [--to-cell X,Y] [--flag bank:id]... [--vehicle N] [--pack DIR]\n  \

@@ -4,7 +4,10 @@
 // Each integration test binary links this module separately, so any helper a
 // given binary does not call reads as dead code there. This is the standard
 // shape for shared test support, not an unused-code smell.
-#![allow(dead_code)]
+#![expect(
+    dead_code,
+    reason = "each integration test binary uses a subset of this helper module"
+)]
 
 use psiv_core::battle::{StatPair, StatTriple, Stats};
 use psiv_core::{

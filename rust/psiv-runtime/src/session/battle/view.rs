@@ -518,9 +518,6 @@ pub struct BattleView {
     pub fusion: Vec<FusionPiece>,
     /// Whether the presentation is over and the field takes the frame back.
     pub close_ready: bool,
-    /// A round the engine refused, for the shell to log. The mode stays open
-    /// with the error page shown, exactly as the shell's own error path did.
-    pub fault: Option<String>,
 }
 
 impl Default for BattleView {
@@ -552,7 +549,6 @@ impl Default for BattleView {
             attacks: Vec::new(),
             fusion: Vec::new(),
             close_ready: false,
-            fault: None,
         }
     }
 }

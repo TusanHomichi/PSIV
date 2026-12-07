@@ -7,6 +7,8 @@
 //! oracle trace will compare, while the oscillator itself is not a hand-wavy
 //! sine approximation.
 
+#![expect(unsafe_code, reason = "Nuked OPN2 C FFI bindings")]
+
 use std::sync::Once;
 
 #[repr(C)]

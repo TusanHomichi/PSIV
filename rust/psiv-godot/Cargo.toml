@@ -9,10 +9,10 @@ license.workspace = true
 crate-type = ["cdylib"]
 
 [dependencies]
-psiv-core = { path = "../psiv-core" }
-psiv-data = { path = "../psiv-data" }
-psiv-pack = { path = "../psiv-pack" }
-psiv-runtime = { path = "../psiv-runtime" }
+psiv-core.workspace = true
+psiv-data.workspace = true
+psiv-pack.workspace = true
+psiv-runtime.workspace = true
 psiv-sound = { path = "../psiv-sound" }
 godot = { version = "0.5", features = ["api-4-7"] }
 serde.workspace = true
@@ -20,4 +20,7 @@ serde_json.workspace = true
 memory-stats = "1.2"
 
 [dev-dependencies]
-psiv-testkit = { path = "../psiv-testkit" }
+psiv-testkit.workspace = true
+
+[lints]
+workspace = true

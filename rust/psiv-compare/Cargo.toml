@@ -23,9 +23,12 @@ path = "src/bin/flight-fades.rs"
 
 [dependencies]
 serde.workspace = true
-psiv-pack = { path = "../psiv-pack" }
+psiv-pack.workspace = true
 serde_json.workspace = true
-sha2 = "0.11"
+sha2.workspace = true
 
 [dev-dependencies]
-psiv-testkit = { path = "../psiv-testkit" }
+psiv-testkit.workspace = true
+
+[lints]
+workspace = true

@@ -193,7 +193,7 @@ class Platform:
     targets: tuple[str, ...]
     #: The extension's file name, as `godot/psiv.gdextension` names it.
     library: str
-    #: The pack builder's file name, as `install::builder_command` runs it.
+    #: The standalone psiv-pack CLI shipped beside the game.
     builder: str
     #: Its preset in `godot/export_presets.cfg`, and what that writes.
     preset: str

@@ -6,7 +6,10 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
-psiv-pack = { path = "../psiv-pack" }
+psiv-pack.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha2 = "0.11"
+sha2.workspace = true
+
+[lints]
+workspace = true

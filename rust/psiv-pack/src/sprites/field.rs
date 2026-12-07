@@ -1,5 +1,5 @@
 //! The field-mode joins: palettes, the party, a map's staged art, vehicles and
-//! chests: `psiv_tools/sprites/field.py`, `vehicles.py` and [retired chest_sprites](https://github.com/TusanHomichi/PSIV/blob/902868b517fd6b8eb0aee15b5dd500623cc7954c/psiv_tools/chest_sprites.py).
+//! chests: `psiv_tools/sprites/field.py` and [retired chest_sprites](https://github.com/TusanHomichi/PSIV/blob/902868b517fd6b8eb0aee15b5dd500623cc7954c/psiv_tools/chest_sprites.py).
 
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
@@ -279,7 +279,8 @@ pub fn party_sprites(
     Ok(sprites)
 }
 
-/// `VEHICLE_RECORDS`: selector, symbol, mapping table, Nemesis art.
+/// `VEHICLE_RECORDS`: selector, symbol, mapping table, Nemesis art
+/// (`FieldObj_LandRover` init blocks `ps4.asm:93123-93207`).
 const VEHICLE_RECORDS: [(u8, &str, usize, usize); 3] = [
     (1, "LandRover", 0x047EF4, 0x296320),
     (2, "IceDigger", 0x047F04, 0x296A54),
@@ -298,7 +299,8 @@ pub struct VehicleSprite {
     pub art_sha256: String,
 }
 
-/// `vehicle_sprites`: vehicle routines write `$60`, CRAM line 3.
+/// `vehicle_sprites`: vehicle routines write `$60`, CRAM line 3;
+/// `loc_51A7A` (`ps4.asm:107728-107747`) decompresses the selected Nemesis blob.
 pub fn vehicle_sprites(
     rom: &[u8],
     decodes: &Decodes,
@@ -495,7 +497,10 @@ fn streamed_source<'a>(
 
 /// `object_sprite`: one placed object's sheet, the way the cartridge draws it.
 /// When it draws nothing, the sprite says why, and nothing covers a hole.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "composes sprite from ROM routine, extents, staged art, palette, facing, and tile"
+)]
 pub fn object_sprite(
     rom: &[u8],
     routine: &FieldObjectRoutine,

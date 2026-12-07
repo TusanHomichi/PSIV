@@ -8,8 +8,7 @@
 //! report and the chapter save carry that separately.
 
 use psiv_runtime::Runtime;
-
-use crate::tape::fnv1a64;
+use psiv_runtime::tape::fnv1a64;
 
 /// A state digest and the text it hashes.
 #[derive(Debug, Clone, PartialEq, Eq)]

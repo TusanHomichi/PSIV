@@ -14,11 +14,14 @@ name = "psiv-campaign"
 path = "src/main.rs"
 
 [dependencies]
-psiv-core = { path = "../psiv-core" }
-psiv-data = { path = "../psiv-data" }
-psiv-runtime = { path = "../psiv-runtime" }
+psiv-core.workspace = true
+psiv-data.workspace = true
+psiv-runtime.workspace = true
 # The replay driver's scratch save store (`Driver::new`).
-psiv-testkit = { path = "../psiv-testkit" }
+psiv-testkit.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha2 = "0.11"
+sha2.workspace = true
+
+[lints]
+workspace = true

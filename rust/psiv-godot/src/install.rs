@@ -4,8 +4,7 @@
 //! pack and the saves in the per-user data folder Godot names for the project
 //! (`config/custom_user_dir_name` in `project.godot`): a release folder may be
 //! read-only, and a game started from a launcher has no useful working
-//! directory. It builds the pack with `psiv-pack`, the pack builder the
-//! release ships beside the game (#216). A checkout run (the editor binary, from a run root or the
+//! directory. It builds the pack in-process via `psiv-pack` (#216). A checkout run (the editor binary, from a run root or the
 //! editor) reads the checkout's `runtime-pack`. Every launch keeps saves in
 //! Godot's per-user data directory (`save_dir.rs`). `PSIV_RUNTIME_PACK` names a pack for either.
 //!
@@ -13,8 +12,6 @@
 //! [`Install::current`] is the thin wrapper over Godot that feeds them.
 
 use std::ffi::OsStr;
-#[cfg(test)]
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -36,10 +33,6 @@ const PACK_NAME: &str = "runtime-pack";
 
 /// The mods directory name, in the user data folder and in a checkout.
 const MODS_NAME: &str = "mods";
-
-/// The pack builder a release ships beside the game's executable.
-#[cfg(test)]
-const BUILDER_NAME: &str = "psiv-pack";
 
 /// How this run was started.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -262,7 +255,7 @@ pub(crate) fn resolve_mods_with_settings(
 
 /// Resolves active mods from `PSIV_MODS` (when set) or `install.mods_dir()`,
 /// returning `(source_mode, mods)`.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn resolve_mods(
     override_mods: Option<&OsStr>,
     session_ignored: bool,
@@ -349,7 +342,7 @@ pub(crate) fn apply_active_mods_with_inputs(
 }
 
 /// Convenience wrapper with default `ModUserSettings` (used by unit tests).
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn apply_active_mods(
     install: &Install,
     base_pack: &Path,
@@ -376,7 +369,7 @@ pub(crate) fn resolve_pack_directory_with_session(
 
 /// The runtime pack a run reads: `PSIV_RUNTIME_PACK` when it is set and not
 /// empty, else the install's own.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn resolve_pack_directory(override_dir: Option<&OsStr>, install: &Install) -> PathBuf {
     resolve_pack_directory_with_session(override_dir, None, install)
 }
@@ -414,7 +407,7 @@ impl PackPaths {
 
 /// What `Field::ready` starts a run from: the one definition of a pack a run
 /// can use, for the boot itself and for the base-pack check that runs before
-/// any mod is validated ([`apply_active_mods`]). A pack that fails it goes to
+/// any mod is validated ([`apply_active_mods_with_settings`]). A pack that fails it goes to
 /// `PackSetup`, never to a later failure: the battle command art is part of
 /// it because `configure_battles` cannot present a battle without it.
 pub(crate) struct StartupPack {
@@ -467,47 +460,6 @@ pub(crate) fn pack_load_problem(pack: &Path, error: &psiv_data::DataError) -> Op
 #[cfg(test)]
 #[path = "install/pack_load_tests.rs"]
 mod pack_load_tests;
-
-/// The command that builds the pack at `pack` from the ROM at `rom`.
-#[cfg(test)]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct BuilderCommand {
-    pub(crate) program: PathBuf,
-    pub(crate) arguments: Vec<OsString>,
-}
-
-/// The operating system a release was built for, which names its programs.
-#[cfg(test)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Platform {
-    Linux,
-    MacOs,
-    Windows,
-}
-
-/// How an installed game at `executable` runs its pack builder on `platform`.
-///
-/// A release ships `psiv-pack` in the executable's own folder (in a macOS
-/// app, `Contents/MacOS`), so a player needs nothing else installed. It takes
-/// the ROM and the pack directory. A checkout has no such command: its pack
-/// is built from the checkout ([`checkout_instructions`]).
-#[cfg(test)]
-pub(crate) fn builder_command(
-    executable: &Path,
-    platform: Platform,
-    rom: &Path,
-    pack: &Path,
-) -> BuilderCommand {
-    let beside = executable.parent().unwrap_or(Path::new("."));
-    let program = match platform {
-        Platform::Windows => beside.join(format!("{BUILDER_NAME}.exe")),
-        Platform::Linux | Platform::MacOs => beside.join(BUILDER_NAME),
-    };
-    BuilderCommand {
-        program,
-        arguments: vec![rom.as_os_str().to_owned(), pack.as_os_str().to_owned()],
-    }
-}
 
 /// How a checkout builds `psiv-pack` and runs it, from the repository root
 /// (docs/DEVELOPMENT.md, "Prepare the local pack"); the ROM and the pack
@@ -619,37 +571,12 @@ mod tests {
                 resolve_pack_directory(Some(OsStr::new("")), &install),
                 install.default_pack()
             );
+            let unicode_pack = Path::new("player data/日本 (pack)");
+            assert_eq!(
+                resolve_pack_directory(Some(unicode_pack.as_os_str()), &install),
+                unicode_pack
+            );
         }
-    }
-
-    fn command(executable: &str, platform: Platform) -> BuilderCommand {
-        builder_command(
-            Path::new(executable),
-            platform,
-            Path::new("/roms/game.md"),
-            Path::new("/data/runtime-pack"),
-        )
-    }
-
-    #[test]
-    fn a_release_runs_the_builder_beside_its_executable() {
-        let linux = command("/games/psiv/psiv.x86_64", Platform::Linux);
-        assert_eq!(linux.program, PathBuf::from("/games/psiv/psiv-pack"));
-
-        let mac = command(
-            "/Applications/PSIV.app/Contents/MacOS/PSIV",
-            Platform::MacOs,
-        );
-        assert_eq!(
-            mac.program,
-            PathBuf::from("/Applications/PSIV.app/Contents/MacOS/psiv-pack")
-        );
-
-        let windows = command("C:/Games/PSIV/PSIV.exe", Platform::Windows);
-        assert_eq!(
-            windows.program,
-            PathBuf::from("C:/Games/PSIV/psiv-pack.exe")
-        );
     }
 
     #[test]
@@ -666,30 +593,6 @@ mod tests {
         assert!(
             text.ends_with(&format!("{CHECKOUT_BUILDER} /path/to/your/ROM /mods/pack")),
             "{text}"
-        );
-    }
-
-    #[test]
-    fn builder_arguments_preserve_unicode_and_spaces_without_shell_parsing() {
-        for platform in [Platform::Linux, Platform::MacOs, Platform::Windows] {
-            let rom = Path::new("games/é 日本 (USA).md");
-            let pack = Path::new("player data/日本 (pack)");
-            let built = builder_command(Path::new("game folder/PSIV"), platform, rom, pack);
-            assert_eq!(built.arguments, [rom.as_os_str(), pack.as_os_str()]);
-            assert_eq!(
-                resolve_pack_directory(Some(pack.as_os_str()), &installed()),
-                pack
-            );
-        }
-    }
-
-    #[test]
-    fn the_builder_gets_the_rom_then_the_pack() {
-        let built = command("/games/psiv/psiv.x86_64", Platform::Linux);
-        let words: Vec<&OsStr> = built.arguments.iter().map(OsString::as_os_str).collect();
-        assert_eq!(
-            words,
-            ["/roms/game.md", "/data/runtime-pack"].map(OsStr::new)
         );
     }
 

@@ -21,7 +21,7 @@
 //!   pads from the session's read-only views;
 //! * [`policy`]: how battles are fought, by name;
 //! * [`exec`], [`runner`]: objectives, chapters, saves and the halt report;
-//! * [`tape`], [`digest`], [`replay`], [`split`], [`prefix`]: the pad tape, its
+//! * [`psiv_runtime::tape`], [`digest`], [`replay`], [`split`], [`prefix`]: the pad tape, its
 //!   replay, its cut at chapter boundaries and the check that a longer route
 //!   left an earlier run's chapters alone.
 //!
@@ -64,7 +64,6 @@ pub mod shopping;
 pub mod split;
 pub mod start;
 pub mod talk;
-pub mod tape;
 pub mod validate;
 pub mod verify_continue;
 pub mod walk;

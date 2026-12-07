@@ -264,7 +264,10 @@ impl super::SceneRunner {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "carries slot, char, tile, facing, state, and effect buffer"
+    )]
     pub(super) fn promote_npc_to_char(
         &mut self,
         npc: usize,

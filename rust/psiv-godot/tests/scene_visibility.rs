@@ -1,7 +1,10 @@
 //! Ordered scene visibility uses the op's snapshot after the live scene ends.
 //! Import the production renderer state without starting Godot or loading a ROM.
 
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "imports production cutscene state without starting Godot"
+)]
 #[path = "../src/cutscene/state.rs"]
 mod state;
 
@@ -18,7 +21,10 @@ fn an_ordered_panel_op_uses_its_snapshot_even_after_the_scene_ended() {
     assert!(!state.scene_sprites_visible(false));
 }
 
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "imports production panel_stack source without starting Godot"
+)]
 #[path = "../src/cutscene/panel_stack.rs"]
 mod panel_stack;
 

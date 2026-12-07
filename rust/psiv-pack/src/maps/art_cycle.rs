@@ -139,7 +139,10 @@ pub fn extract_tile_dma_frames(
 /// variant) and its optional priority overlay. Frames identical to frame 0
 /// reuse frame 0's path without writing (or encoding) a duplicate PNG: one
 /// palette over the same pixels is the same file.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "takes layout, palette, DMA frames, base/overlay PNGs, and outputs"
+)]
 pub fn render_art_cycle_frames(
     decoded: &MapLayout,
     palette: &[[u8; 3]],

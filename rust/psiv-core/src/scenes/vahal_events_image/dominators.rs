@@ -87,7 +87,6 @@ fn decode(rom: &[u8], code: &[u8]) -> Retail {
     }
 }
 
-#[allow(clippy::too_many_lines)]
 fn check(rom: &[u8], ops: &[SceneOp]) -> Vec<String> {
     let (start, end) = event_extents(rom)[&0x91];
     let got = decode(rom, &rom[start..end]);

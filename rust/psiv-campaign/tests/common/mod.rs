@@ -1,7 +1,10 @@
 //! Shared test inputs: the local runtime pack, skipped with a clear message
 //! when it is absent (it is a git-ignored local asset).
 
-#![allow(dead_code)]
+#![expect(
+    dead_code,
+    reason = "each integration test binary uses a subset of this helper module"
+)]
 
 use std::sync::OnceLock;
 

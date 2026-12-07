@@ -23,8 +23,8 @@ use psiv_campaign::replay::replay;
 use psiv_campaign::route::{Chapter, Route};
 use psiv_campaign::runner::{RunConfig, RunResult, run};
 use psiv_campaign::start::{StartPoint, open_session};
-use psiv_campaign::tape::Tape;
 use psiv_core::{CharId, Flag};
+use psiv_runtime::tape::Tape;
 
 use common::{MAIN_ROUTE, bin, main_text, menu_window, pack, pack_dir};
 

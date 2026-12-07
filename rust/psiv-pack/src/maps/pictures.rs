@@ -47,7 +47,10 @@ fn rows(cells: &[u8], width: usize) -> Vec<Json> {
         .collect()
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "takes per-variant layout, palette, DMA, and output accumulators"
+)]
 /// `layout_variants`: the alternate layouts a `layout_replace` swaps in, each a
 /// first-class layout. Appends the pictures to `files`.
 fn layout_variants(
@@ -242,7 +245,6 @@ fn needs_index_images(programs: &[Json]) -> bool {
 /// One map's pictures, as `build_pack`'s loop makes them. The index images come
 /// last: they are every other picture with its palette rewritten. `entries` is
 /// the map's effect list, with its palette effects on it.
-#[allow(clippy::too_many_arguments)]
 pub fn map_pictures(
     rom: &[u8],
     decodes: &Decodes,

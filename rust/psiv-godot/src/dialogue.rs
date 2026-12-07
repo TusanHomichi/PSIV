@@ -243,14 +243,6 @@ impl DialogueWindow {
         }
     }
 
-    /// Whether a window is on screen. The shell gates input on the runtime's
-    /// own view; this is only here so the node and the runtime cannot drift.
-    #[must_use]
-    #[allow(dead_code)] // For a renderer-side assertion in a later node.
-    pub fn is_open(&self) -> bool {
-        self.snapshot.is_some()
-    }
-
     /// Puts the node where the box belongs on screen: the pack's position in
     /// the Genesis frame. The 320x224 retail surface is centred in whatever
     /// viewport the renderer has (the same rule the cutscene panel layer

@@ -35,7 +35,10 @@ pub(crate) struct Provenance {
     /// The frame the opening draw landed on, or `null` for a battle that drew
     /// none - a vehicle battle rolls no `loc_B62A`.
     #[serde(default)]
-    #[allow(dead_code)]
+    #[expect(
+        dead_code,
+        reason = "deserialized from oracle battle fixture JSON schema"
+    )]
     pub(crate) priority_frame: Option<u32>,
     pub(crate) roll_count: u32,
     pub(crate) battle_roll_count: u32,
@@ -46,7 +49,10 @@ pub(crate) struct Provenance {
     /// the capture's rather than the tape's.
     #[serde(default)]
     pub(crate) hp_patch: Option<HpPatch>,
-    #[allow(dead_code)]
+    #[expect(
+        dead_code,
+        reason = "deserialized from oracle battle fixture JSON schema"
+    )]
     pub(crate) undetermined: Vec<String>,
 }
 
@@ -57,10 +63,16 @@ pub(crate) struct HpPatch {
     /// The members (or, in a vehicle battle, the vehicle) the extractor saw
     /// reading that HP; which entry a patch landed on is read off its cells.
     #[serde(default)]
-    #[allow(dead_code)]
+    #[expect(
+        dead_code,
+        reason = "deserialized from oracle battle fixture JSON schema"
+    )]
     pub(crate) members: Vec<String>,
     #[serde(default)]
-    #[allow(dead_code)]
+    #[expect(
+        dead_code,
+        reason = "deserialized from oracle battle fixture JSON schema"
+    )]
     pub(crate) vehicle: bool,
 }
 
@@ -145,7 +157,10 @@ pub(crate) struct SavedRecord {
     #[serde(default)]
     pub(crate) hp: Option<i32>,
     #[serde(default)]
-    #[allow(dead_code)]
+    #[expect(
+        dead_code,
+        reason = "deserialized from oracle battle fixture JSON schema"
+    )]
     pub(crate) max_hp: Option<u16>,
     #[serde(default)]
     pub(crate) skill_mask: Option<u8>,
@@ -212,10 +227,8 @@ impl RollTable {
 #[derive(Debug, Deserialize)]
 pub(crate) struct Round {
     pub(crate) round: u16,
-    #[allow(dead_code)]
     pub(crate) order_frame: u32,
     pub(crate) order: Vec<u8>,
-    #[allow(dead_code)]
     pub(crate) ordering: Vec<u16>,
     /// What each party-side fighter was told to do this round, one entry per
     /// fighter the queue held (`oracle/fixture/assembly.py`'s `command_entry`).
@@ -311,7 +324,10 @@ pub(crate) struct Action {
     pub(crate) actor: u8,
     pub(crate) start_frame: u32,
     pub(crate) end_frame: u32,
-    #[allow(dead_code)]
+    #[expect(
+        dead_code,
+        reason = "deserialized from oracle battle fixture JSON schema"
+    )]
     pub(crate) hit_frame: Option<u32>,
     pub(crate) roll_count: u32,
     #[serde(default)]
@@ -327,7 +343,10 @@ pub(crate) struct Action {
     /// The party-side fighters alive when the action opened; the comparator
     /// reads the targets it resolves, so this is the fixture's own record of
     /// what the log had to aim at.
-    #[allow(dead_code)]
+    #[expect(
+        dead_code,
+        reason = "deserialized from oracle battle fixture JSON schema"
+    )]
     pub(crate) living_opponents: Vec<u8>,
     /// What the action moved on any fighter, either side. `targets` is the
     /// acting side's opponents, which is what a swing can touch; an enemy
@@ -370,7 +389,10 @@ pub(crate) struct Target {
     pub(crate) id: u8,
     pub(crate) hit: String,
     pub(crate) damage: Option<u16>,
-    #[allow(dead_code)]
+    #[expect(
+        dead_code,
+        reason = "deserialized from oracle battle fixture JSON schema"
+    )]
     pub(crate) damage_frame: Option<u32>,
     pub(crate) hp_after: i32,
     pub(crate) died: bool,
@@ -387,11 +409,17 @@ pub(crate) struct OutcomeEntry {
     #[serde(default)]
     pub(crate) truncated: bool,
     #[serde(default)]
-    #[allow(dead_code)]
+    #[expect(
+        dead_code,
+        reason = "deserialized from oracle battle fixture JSON schema"
+    )]
     pub(crate) rounds_captured: u32,
     pub(crate) dead_enemy_ids: Vec<u8>,
     #[serde(default)]
-    #[allow(dead_code)]
+    #[expect(
+        dead_code,
+        reason = "deserialized from oracle battle fixture JSON schema"
+    )]
     pub(crate) dead_party_ids: Vec<u8>,
     pub(crate) experience_total: u16,
     pub(crate) meseta: u16,

@@ -397,7 +397,10 @@ pub struct NameTable {
 }
 
 // One row of `NAME_TABLES`, in the Python dict's field order.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "const table row constructor mirrors Python dict fields"
+)]
 const fn table(
     name: &'static str,
     label: &'static str,

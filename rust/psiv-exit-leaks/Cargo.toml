@@ -14,4 +14,7 @@ name = "psiv-exit-leaks"
 path = "src/main.rs"
 
 [dev-dependencies]
-psiv-testkit = { path = "../psiv-testkit" }
+psiv-testkit.workspace = true
+
+[lints]
+workspace = true

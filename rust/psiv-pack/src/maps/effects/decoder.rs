@@ -245,7 +245,6 @@ impl Decoder<'_> {
         }
     }
 
-    #[allow(clippy::too_many_lines)]
     fn walk(
         &mut self,
         mut pc: i64,

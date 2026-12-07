@@ -15,15 +15,18 @@ path = "src/main.rs"
 
 [dependencies]
 flate2 = "1"
-psiv-core = { path = "../psiv-core" }
-psiv-data = { path = "../psiv-data" }
-psiv-runtime = { path = "../psiv-runtime" }
+psiv-core.workspace = true
+psiv-data.workspace = true
+psiv-runtime.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha2 = "0.11"
+sha2.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [dev-dependencies]
-psiv-testkit = { path = "../psiv-testkit" }
+psiv-testkit.workspace = true
+
+[lints]
+workspace = true

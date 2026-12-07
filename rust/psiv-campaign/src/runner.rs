@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+use psiv_runtime::tape::Tape;
+
 use crate::digest::Digest;
 use crate::driver::{BattleRecord, Driver, MemberAtEnd};
 use crate::exec::{Memory, budget_for, execute};
@@ -16,7 +18,6 @@ use crate::halt::Halt;
 use crate::policy;
 use crate::route::{Chapter, Route};
 use crate::start::{SetupError, StartPoint, open_session};
-use crate::tape::Tape;
 
 /// Everything a run needs.
 #[derive(Debug, Clone)]

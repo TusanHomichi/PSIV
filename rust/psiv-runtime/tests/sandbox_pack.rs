@@ -184,19 +184,17 @@ fn sandbox_pack_loads_title_field_dialogue_chest_warp_and_battle() {
         let frame = session.frame(pad);
         if let Some(battle) = frame.battle {
             assert_eq!(battle.fault, None, "battle fault: {:?}", battle.fault);
-            if let Some(view) = &battle.view {
-                assert_eq!(view.fault, None, "battle view fault: {:?}", view.fault);
-                if matches!(
+            if let Some(view) = &battle.view
+                && (matches!(
                     view.current.as_ref().map(|c| c.beat),
                     Some(
                         psiv_runtime::BattleBeat::Attack(_)
                             | psiv_runtime::BattleBeat::Damage { .. }
                     )
-                ) || view.damage.is_some()
-                {
-                    saw_round = true;
-                    break;
-                }
+                ) || view.damage.is_some())
+            {
+                saw_round = true;
+                break;
             }
         }
     }

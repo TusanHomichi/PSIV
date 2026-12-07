@@ -26,7 +26,10 @@ use psiv_core::{Cell, CharId, Direction, GameState, RetailLocation, RetailSave};
 use psiv_data::{BattleFiles, GameData};
 use psiv_runtime::{BattleView, Button, MenuPage, MenuView, Pad, RuntimeEvent, Session};
 
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "uses a subset of the shared battle_session helper module"
+)]
 mod battle_session;
 
 use battle_session::*;

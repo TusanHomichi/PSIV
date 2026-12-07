@@ -55,7 +55,7 @@ pub struct Level {
 }
 
 /// The four base stats a level record sets.
-#[allow(missing_docs)]
+#[expect(missing_docs, reason = "self-describing combat stat fields")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LevelStats {

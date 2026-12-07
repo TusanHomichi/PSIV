@@ -2,7 +2,10 @@
 //! them, two cells a frame, and read no button meanwhile
 //! (`docs/battle/BATTLE_COMMAND_UI.md`). Split from `session_battle.rs`.
 
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "uses a subset of the shared battle_session helper module"
+)]
 mod battle_session;
 
 use battle_session::*;
