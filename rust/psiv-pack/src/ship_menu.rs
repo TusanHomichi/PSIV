@@ -9,13 +9,12 @@
 
 use std::path::Path;
 
-use psiv_data::{
-    BackgroundRecord, Colors, FlightCaption, PaletteEntry, RomHash, ShipMenuJson, ShipWindow,
-};
+use psiv_data::{BackgroundRecord, Colors, FlightCaption, PaletteEntry, RomHash, ShipWindow};
+use serde::Serialize;
 
 use crate::decode::{Call, Decodes};
 use crate::gfx;
-use crate::json::{Json, overlay};
+use crate::json::Json;
 use crate::rom::sha256;
 use crate::text::decode_name;
 use crate::{PackError, Rom, refuse};
@@ -222,7 +221,75 @@ fn compose_background(
     Ok(out)
 }
 
-fn window(rom: &[u8], id: u8, offset: usize) -> Result<(ShipWindow, Json), PackError> {
+#[derive(Serialize)]
+struct ScreenOut {
+    width: usize,
+    height: usize,
+}
+
+#[derive(Serialize)]
+struct PaletteOut {
+    #[serde(flatten)]
+    entry: PaletteEntry,
+    word: String,
+}
+
+#[derive(Debug, Serialize)]
+struct WindowOut {
+    #[serde(flatten)]
+    window: ShipWindow,
+    rom_offset: String,
+}
+
+#[derive(Debug, Serialize)]
+struct CaptionOut {
+    #[serde(flatten)]
+    caption: FlightCaption,
+    rom_offset: String,
+}
+
+#[derive(Serialize)]
+struct BackgroundOut {
+    #[serde(flatten)]
+    record: BackgroundRecord,
+    sha256: String,
+}
+
+#[derive(Serialize)]
+struct ArtNoteOut {
+    rom_offset: String,
+    vram_tile: String,
+}
+
+#[derive(Serialize)]
+struct ProvenanceOut {
+    loader: &'static str,
+    art: Vec<ArtNoteOut>,
+    palette: String,
+    flight_caption_ptrs: String,
+    place_windows: String,
+}
+
+/// `ship_menu.json`: combines `psiv_data::ShipMenuJson` fields with extractor provenance.
+#[derive(Serialize)]
+pub struct ShipMenuOut {
+    format_version: u32,
+    kind: &'static str,
+    rom_sha256: RomHash,
+    screen: ScreenOut,
+    palette: Vec<PaletteOut>,
+    colors: Colors,
+    windows: Vec<WindowOut>,
+    prompt: String,
+    confirm_suffix: Vec<String>,
+    names: Vec<String>,
+    flight_captions: Vec<CaptionOut>,
+    place_windows: Vec<WindowOut>,
+    backgrounds: Vec<BackgroundOut>,
+    provenance: ProvenanceOut,
+}
+
+fn window(rom: &[u8], id: u8, offset: usize) -> Result<WindowOut, PackError> {
     let Some(&[width, height, x, y]) = rom.get(offset..offset + 4) else {
         return refuse(format!("window {id} runs past the ROM"));
     };
@@ -230,17 +297,16 @@ fn window(rom: &[u8], id: u8, offset: usize) -> Result<(ShipWindow, Json), PackE
     let (Some(width), Some(height)) = (width.checked_add(1), height.checked_add(1)) else {
         return refuse(format!("window {id} is wider or taller than 255 cells"));
     };
-    let record = ShipWindow {
-        id,
-        width,
-        height,
-        x,
-        y,
-    };
-    Ok((
-        record,
-        Json::object().with("rom_offset", format!("0x{offset:06X}")),
-    ))
+    Ok(WindowOut {
+        window: ShipWindow {
+            id,
+            width,
+            height,
+            x,
+            y,
+        },
+        rom_offset: format!("0x{offset:06X}"),
+    })
 }
 
 fn until(rom: &[u8], offset: usize, end: u8) -> Result<&[u8], PackError> {
@@ -251,12 +317,12 @@ fn until(rom: &[u8], offset: usize, end: u8) -> Result<&[u8], PackError> {
     Ok(&tail[..stop])
 }
 
-/// The record, the research laid over it, and the eight backgrounds.
+/// The typed output record and the eight backgrounds.
 pub fn extract_ship_menu(
     rom: &[u8],
     decodes: &Decodes,
     stamp: &str,
-) -> Result<(ShipMenuJson, Json, Vec<Vec<u8>>), PackError> {
+) -> Result<(ShipMenuOut, Vec<Vec<u8>>), PackError> {
     let tiles = vram_tiles(decodes)?;
     let backgrounds = (0..8)
         .map(|covers| compose_background(decodes, covers, &tiles))
@@ -265,21 +331,19 @@ pub fn extract_ship_menu(
     let raw = rom
         .get(PALETTE_OFFSET..PALETTE_OFFSET + PALETTE_WORDS * 2)
         .ok_or_else(|| PackError("the palette runs past the ROM".into()))?;
-    let words: Vec<u16> = raw
+    let palette: Vec<PaletteOut> = raw
         .as_chunks::<2>()
         .0
         .iter()
-        .map(|w| u16::from_be_bytes(*w))
-        .collect();
-    let palette: Vec<PaletteEntry> = words
-        .iter()
-        .map(|&w| PaletteEntry {
-            rgb: gfx::cram_rgb(w),
+        .map(|w| {
+            let word = u16::from_be_bytes(*w);
+            PaletteOut {
+                entry: PaletteEntry {
+                    rgb: gfx::cram_rgb(word),
+                },
+                word: format!("0x{word:04X}"),
+            }
         })
-        .collect();
-    let palette_notes: Vec<Json> = words
-        .iter()
-        .map(|w| Json::object().with("word", format!("0x{w:04X}")))
         .collect();
 
     for (i, expected) in WIN_GROUP_EVENT_HEAD.iter().enumerate() {
@@ -288,17 +352,13 @@ pub fn extract_ship_menu(
             return refuse("WinGroup_Event is not at 0x0693A0");
         }
     }
-    let (windows, window_notes): (Vec<_>, Vec<_>) = WINDOW_IDS
+    let windows = WINDOW_IDS
         .iter()
         .map(|&id| window(rom, id, WIN_GROUP_EVENT + usize::from(id) * 8))
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter()
-        .unzip();
-    let (place_windows, place_notes): (Vec<_>, Vec<_>) = (0..9u8)
+        .collect::<Result<Vec<_>, _>>()?;
+    let place_windows = (0..9u8)
         .map(|id| window(rom, id, PLACE_WINDOWS + usize::from(id) * 8))
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter()
-        .unzip();
+        .collect::<Result<Vec<_>, _>>()?;
 
     let mut names = Vec::with_capacity(WORLD_NAMES);
     let mut cursor = NAMES_OFFSET;
@@ -313,13 +373,17 @@ pub fn extract_ship_menu(
         None => (suffix, &[][..]),
     };
 
-    let (flight_captions, caption_notes) = flight_captions(rom)?;
+    let flight_captions = flight_captions(rom)?;
 
-    let record = ShipMenuJson {
+    let out = ShipMenuOut {
         format_version: 1,
-        kind: "ship_menu".into(),
+        kind: "ship_menu",
         rom_sha256: serde_json::from_value::<RomHash>(stamp.into())
             .map_err(|error| PackError(format!("the ROM's hash doesn't read: {error}")))?,
+        screen: ScreenOut {
+            width: SCREEN_WIDTH,
+            height: SCREEN_HEIGHT,
+        },
         palette,
         colors: Colors {
             highlight: gfx::cram_rgb(0x0EEE),
@@ -334,77 +398,49 @@ pub fn extract_ship_menu(
         names,
         flight_captions,
         place_windows,
-        backgrounds: (0..8)
-            .map(|covers| BackgroundRecord {
-                covers,
-                file: format!("{DIRECTORY}/background_{covers}.idx"),
+        backgrounds: backgrounds
+            .iter()
+            .enumerate()
+            .map(|(covers, data)| BackgroundOut {
+                record: BackgroundRecord {
+                    covers,
+                    file: format!("{DIRECTORY}/background_{covers}.idx"),
+                },
+                sha256: sha256(data),
             })
             .collect(),
-    };
-    let research = Json::object()
-        .with(
-            "screen",
-            Json::object()
-                .with("width", SCREEN_WIDTH)
-                .with("height", SCREEN_HEIGHT),
-        )
-        .with("palette", palette_notes)
-        .with("windows", window_notes)
-        .with("place_windows", place_notes)
-        .with("flight_captions", caption_notes)
-        .with(
-            "backgrounds",
-            backgrounds
+        provenance: ProvenanceOut {
+            loader: "loc_63F00, loc_63F2C, loc_64144 (ps4.asm:133745-133925)",
+            art: ART
                 .iter()
-                .map(|data| Json::object().with("sha256", sha256(data)))
-                .collect::<Vec<_>>(),
-        )
-        .with(
-            "provenance",
-            Json::object()
-                .with(
-                    "loader",
-                    "loc_63F00, loc_63F2C, loc_64144 (ps4.asm:133745-133925)",
-                )
-                .with(
-                    "art",
-                    ART.iter()
-                        .map(|(o, t)| {
-                            Json::object()
-                                .with("rom_offset", format!("0x{o:06X}"))
-                                .with("vram_tile", format!("0x{t:03X}"))
-                        })
-                        .collect::<Vec<_>>(),
-                )
-                .with("palette", format!("0x{PALETTE_OFFSET:06X}"))
-                .with(
-                    "flight_caption_ptrs",
-                    format!("0x{FLIGHT_CAPTION_PTRS:06X}"),
-                )
-                .with("place_windows", format!("0x{PLACE_WINDOWS:06X}")),
-        );
-    Ok((record, research, backgrounds))
+                .map(|(o, t)| ArtNoteOut {
+                    rom_offset: format!("0x{o:06X}"),
+                    vram_tile: format!("0x{t:03X}"),
+                })
+                .collect(),
+            palette: format!("0x{PALETTE_OFFSET:06X}"),
+            flight_caption_ptrs: format!("0x{FLIGHT_CAPTION_PTRS:06X}"),
+            place_windows: format!("0x{PLACE_WINDOWS:06X}"),
+        },
+    };
+    Ok((out, backgrounds))
 }
 
 /// The section.
 pub fn build(rom: &Rom, root: &Path) -> Result<Json, PackError> {
-    let (record, research, backgrounds) =
-        extract_ship_menu(rom.bytes(), rom.decodes(), rom.sha256())?;
+    let (file, backgrounds) = extract_ship_menu(rom.bytes(), rom.decodes(), rom.sha256())?;
     for (covers, data) in backgrounds.iter().enumerate() {
         crate::write_file(root, &format!("{DIRECTORY}/background_{covers}.idx"), data)?;
     }
-    let mut file = Json::from_serialize(&record, "ship_menu.json")?;
-    overlay(&mut file, &research);
     let path = format!("{DIRECTORY}/ship_menu.json");
-    let sha = crate::write_json(root, &path, &file)?;
+    let sha = crate::write_typed(root, &path, &file)?;
     Ok(crate::file_part("ship_menu", &path, sha))
 }
 
 /// The six flight captions, in pointer order: each a bounded `RunText2`
 /// line in the dialogue charset, drawn at once. Also each one's ROM offset.
-fn flight_captions(rom: &[u8]) -> Result<(Vec<FlightCaption>, Vec<Json>), PackError> {
+fn flight_captions(rom: &[u8]) -> Result<Vec<CaptionOut>, PackError> {
     let mut captions = Vec::with_capacity(WORLD_NAMES);
-    let mut notes = Vec::with_capacity(WORLD_NAMES);
     for world in 0..WORLD_NAMES {
         let entry = FLIGHT_CAPTION_PTRS + world * 4;
         let offset = rom
@@ -423,15 +459,17 @@ fn flight_captions(rom: &[u8]) -> Result<(Vec<FlightCaption>, Vec<Json>), PackEr
                 ));
             }
         };
-        captions.push(FlightCaption {
-            world: world as u8,
-            text: decode_name(raw, "dialogue")?,
-            glyph_count: raw.len(),
-            instant: true,
+        captions.push(CaptionOut {
+            caption: FlightCaption {
+                world: world as u8,
+                text: decode_name(raw, "dialogue")?,
+                glyph_count: raw.len(),
+                instant: true,
+            },
+            rom_offset: format!("0x{offset:06X}"),
         });
-        notes.push(Json::object().with("rom_offset", format!("0x{offset:06X}")));
     }
-    Ok((captions, notes))
+    Ok(captions)
 }
 
 #[cfg(test)]
@@ -450,13 +488,17 @@ mod tests {
             rom[entry..entry + 4].copy_from_slice(&(at as u32).to_be_bytes());
             rom[at..at + 4].copy_from_slice(&[0, 27, world as u8 + 1, 0xFF]);
         }
-        let (captions, _) = flight_captions(&rom).unwrap();
+        let captions = flight_captions(&rom).unwrap();
         assert_eq!(
-            captions.iter().map(|c| c.world).collect::<Vec<_>>(),
+            captions.iter().map(|c| c.caption.world).collect::<Vec<_>>(),
             (0..WORLD_NAMES as u8).collect::<Vec<_>>()
         );
-        assert_eq!(captions[0].text, " aA");
-        assert!(captions.iter().all(|c| c.instant && c.glyph_count == 3));
+        assert_eq!(captions[0].caption.text, " aA");
+        assert!(
+            captions
+                .iter()
+                .all(|c| c.caption.instant && c.caption.glyph_count == 3)
+        );
         let len = rom.len() as u32;
         rom[FLIGHT_CAPTION_PTRS..FLIGHT_CAPTION_PTRS + 4].copy_from_slice(&len.to_be_bytes());
         assert!(flight_captions(&rom).unwrap_err().0.contains("outside"));
@@ -470,14 +512,14 @@ mod tests {
         let Some(rom) = crate::test_support::retail_rom("flight caption retail test") else {
             return;
         };
-        let (captions, _) = flight_captions(rom.bytes()).unwrap();
+        let captions = flight_captions(rom.bytes()).unwrap();
         assert_eq!(captions.len(), 6);
         assert!(
             captions
                 .iter()
-                .all(|c| c.glyph_count > 0 && c.glyph_count <= 32)
+                .all(|c| c.caption.glyph_count > 0 && c.caption.glyph_count <= 32)
         );
-        assert!(captions.iter().all(|c| c.text.starts_with(' ')));
+        assert!(captions.iter().all(|c| c.caption.text.starts_with(' ')));
     }
 
     #[test]
@@ -492,7 +534,8 @@ mod tests {
 
     #[test]
     fn a_window_stores_its_size_less_one_and_refuses_256() {
-        let (record, _) = window(&[3, 4, 5, 6], 1, 0).unwrap();
+        let out = window(&[3, 4, 5, 6], 1, 0).unwrap();
+        let record = out.window;
         assert_eq!(
             (record.width, record.height, record.x, record.y),
             (4, 5, 5, 6)

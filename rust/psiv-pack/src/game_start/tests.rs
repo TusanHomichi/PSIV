@@ -563,29 +563,31 @@ fn retail_start_cell_is_walkable_on_the_packed_start_map() {
         .per_map
         .get(&record.id)
         .map_or(&[][..], Vec::as_slice);
-    let (file, _, _) =
+    let (payload, _) =
         crate::maps::file::map_file(rom, record, &section, &pictures, sprites, programs).unwrap();
-    let map = serde_json::Value::try_from(&file).unwrap();
-    assert_eq!(map["id"], control["map"]["id"]);
+    let map = &payload.typed;
+    assert_eq!(u64::from(map.id.0), control["map"]["id"].as_u64().unwrap());
     let x = control["position"]["x_cell"].as_u64().unwrap() as usize;
     let y = control["position"]["y_cell"].as_u64().unwrap() as usize;
-    assert!(x < map["dimensions"]["width_cells"].as_u64().unwrap() as usize);
-    assert!(y < map["dimensions"]["height_cells"].as_u64().unwrap() as usize);
+    assert!(x < map.dimensions.width_cells as usize);
+    assert!(y < map.dimensions.height_cells as usize);
     // Type 0 is ordinary ground, and so is every neighbour: the game does not
     // drop the player onto a warp or into a wall.
-    let rows = &map["collision"]["rows"];
-    let around: Vec<&serde_json::Value> = (y - 1..=y + 1)
-        .flat_map(|row| (x - 1..=x + 1).map(move |column| &rows[row][column]))
-        .collect();
-    assert_eq!(around, [&serde_json::json!(0); 9]);
+    for row in &payload.collision_rows[y - 1..=y + 1] {
+        for &cell in &row[x - 1..=x + 1] {
+            assert_eq!(cell, 0);
+        }
+    }
     // The party is Chaz alone and Alys is a field object, which makes the
     // opening "go and find her" rather than a party of two.
-    let alys = map["npcs"]
-        .as_array()
-        .unwrap()
+    let alys = map
+        .npcs
         .iter()
-        .filter(|npc| npc["symbol"] == "NPCAlysPiata")
+        .filter(|npc| npc.symbol.as_deref() == Some("NPCAlysPiata"))
         .count();
     assert_eq!(alys, 1);
-    assert_eq!(control["music"]["id"], map["music"]["id"]);
+    assert_eq!(
+        control["music"]["id"].as_u64().unwrap(),
+        u64::from(map.music.id)
+    );
 }

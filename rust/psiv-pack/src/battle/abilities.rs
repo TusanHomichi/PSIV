@@ -13,7 +13,8 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use psiv_data::{AbilitiesFile, Ability, AbilityTargeting, EffectTable};
+use psiv_data::{Ability, AbilityTargeting, Combo, EffectTable, NamedId};
+use serde::Serialize;
 
 use super::names::{
     Display, SKILLS, TECHNIQUES, display, element, enemy_skill_symbols, named_byte, stat, target,
@@ -21,7 +22,7 @@ use super::names::{
 };
 use super::range;
 use crate::PackError;
-use crate::json::{Json, overlay};
+use crate::json::Json;
 use crate::m68k;
 use crate::map_symbols::ITEM_SYMBOLS;
 use crate::rom::hex6;
@@ -107,6 +108,7 @@ fn common(record: &mut Ability, raw: &[u8]) {
 }
 
 /// `_decode_targeting`'s names for byte 2.
+#[cfg(test)]
 fn targeting(value: u8) -> Json {
     let range = value & 0x0F;
     let usable = value >> 4;
@@ -152,11 +154,153 @@ fn item_effect(id: u16, symbol: &str, raw: &[u8]) -> Ability {
     record
 }
 
+struct AbilityExtra {
+    rom_offset: String,
+    reserved: Option<[u8; 2]>,
+    reserved_7: Option<u8>,
+    effect_dispatch_target: Option<String>,
+}
+
 /// One kind's table: its records and what each carries beside the schema.
 struct Table {
     kind: &'static str,
     records: Vec<Ability>,
-    extra: Vec<Json>,
+    extra: Vec<AbilityExtra>,
+}
+
+#[derive(Serialize)]
+struct TargetingOut {
+    raw: u8,
+    target_id: u8,
+    target: Option<&'static str>,
+    usability_id: u8,
+    usability: Option<&'static str>,
+}
+
+#[derive(Serialize)]
+struct AbilityOut {
+    id: u16,
+    kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    symbol: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    display_name: Option<String>,
+    effect_id: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tp_cost: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    targeting: Option<TargetingOut>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    target_id: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parameter_2: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    battle_object_or_graphic_id: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    relevant_stat: Option<NamedId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    requires_weapon: Option<bool>,
+    power_or_hit_chance: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    targeting_or_parameter_3: Option<u8>,
+    resistance_stat: Option<NamedId>,
+    element: Option<NamedId>,
+    effect_out_of_range: bool,
+    rom_offset: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reserved: Option<[u8; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reserved_7: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    effect_dispatch_target: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct EffectsOut {
+    #[serde(flatten)]
+    table: EffectTable,
+    label: &'static str,
+    note: &'static str,
+}
+
+impl EffectsOut {
+    pub fn to_json(&self) -> Json {
+        Json::object()
+            .with("table", self.table.table.as_str())
+            .with("count", self.table.count)
+            .with("bounds_checked", self.table.bounds_checked)
+            .with("label", self.label)
+            .with("note", self.note)
+    }
+}
+
+#[derive(Serialize)]
+pub struct AbilityCountsOut {
+    pub techniques: usize,
+    pub skills: usize,
+    pub enemy_skills: usize,
+    pub item_effects: usize,
+    pub combos: usize,
+}
+
+/// Typed `battle/abilities.json` payload streamed directly through [`crate::write_typed`].
+#[derive(Serialize)]
+pub struct AbilitiesOut {
+    format_version: u32,
+    kind: &'static str,
+    record_bytes: usize,
+    pub effects: EffectsOut,
+    pub counts: AbilityCountsOut,
+    techniques: Vec<AbilityOut>,
+    skills: Vec<AbilityOut>,
+    enemy_skills: Vec<AbilityOut>,
+    item_effects: Vec<AbilityOut>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    combos: Vec<Combo>,
+    pub census: Json,
+}
+
+fn ability_outs(table: Table) -> Vec<AbilityOut> {
+    table
+        .records
+        .into_iter()
+        .zip(table.extra)
+        .map(|(record, extra)| AbilityOut {
+            id: record.id,
+            kind: record.kind,
+            symbol: record.symbol,
+            name: record.name,
+            display_name: record.display_name,
+            effect_id: record.effect_id,
+            tp_cost: record.tp_cost,
+            targeting: record.targeting.map(|byte| {
+                let target_id = byte.raw & 0x0F;
+                let usability_id = byte.raw >> 4;
+                TargetingOut {
+                    raw: byte.raw,
+                    target_id,
+                    target: target(target_id),
+                    usability_id,
+                    usability: usability(usability_id),
+                }
+            }),
+            target_id: record.target_id,
+            parameter_2: record.parameter_2,
+            battle_object_or_graphic_id: record.battle_object_or_graphic_id,
+            relevant_stat: record.relevant_stat,
+            requires_weapon: record.requires_weapon,
+            power_or_hit_chance: record.power_or_hit_chance,
+            targeting_or_parameter_3: record.targeting_or_parameter_3,
+            resistance_stat: record.resistance_stat,
+            element: record.element,
+            effect_out_of_range: record.effect_out_of_range,
+            rom_offset: extra.rom_offset,
+            reserved: extra.reserved,
+            reserved_7: extra.reserved_7,
+            effect_dispatch_target: extra.effect_dispatch_target,
+        })
+        .collect()
 }
 
 fn table(
@@ -176,15 +320,12 @@ fn table(
             .get(offset..offset + stride)
             .ok_or_else(|| PackError(format!("{kind} record {id} runs past end of ROM")))?;
         let record = read(id, label, raw);
-        let mut more = Json::object().with("rom_offset", hex6(offset));
-        if kind == "item_effects" {
-            more.insert("reserved_7", raw[6]);
-        } else {
-            more.insert("reserved", vec![raw[6], raw[7]]);
-        }
-        if let Some(byte) = &record.targeting {
-            more.insert("targeting", targeting(byte.raw));
-        }
+        let more = AbilityExtra {
+            rom_offset: hex6(offset),
+            reserved: (kind != "item_effects").then_some([raw[6], raw[7]]),
+            reserved_7: (kind == "item_effects").then_some(raw[6]),
+            effect_dispatch_target: None,
+        };
         records.push(record);
         extra.push(more);
     }
@@ -211,7 +352,7 @@ fn finish(
             continue;
         }
         let target = dispatch_target(rom, record.effect_id)?;
-        extra.insert("effect_dispatch_target", target.as_str());
+        extra.effect_dispatch_target = Some(target.clone());
         out_of_range.push(
             Json::object()
                 .with("kind", table.kind)
@@ -226,10 +367,23 @@ fn finish(
     Ok(())
 }
 
-fn census(file: &AbilitiesFile, count: u8, out_of_range: Vec<Json>) -> Json {
-    let used: BTreeSet<u8> = file.all().map(|r| r.effect_id).collect();
-    let elements: BTreeSet<u16> = file
-        .all()
+fn census(
+    techniques: &[Ability],
+    skills: &[Ability],
+    enemy_skills: &[Ability],
+    item_effects: &[Ability],
+    count: u8,
+    out_of_range: Vec<Json>,
+) -> Json {
+    let all = || {
+        techniques
+            .iter()
+            .chain(skills)
+            .chain(enemy_skills)
+            .chain(item_effects)
+    };
+    let used: BTreeSet<u8> = all().map(|r| r.effect_id).collect();
+    let elements: BTreeSet<u16> = all()
         .filter_map(|r| r.element.as_ref().map(|e| e.id))
         .collect();
     Json::object()
@@ -244,15 +398,11 @@ fn census(file: &AbilitiesFile, count: u8, out_of_range: Vec<Json>) -> Json {
         .with("elements_used", elements.into_iter().collect::<Vec<_>>())
         .with(
             "tp_costs",
-            range(
-                file.techniques
-                    .iter()
-                    .filter_map(|r| r.tp_cost.map(u64::from)),
-            ),
+            range(techniques.iter().filter_map(|r| r.tp_cost.map(u64::from))),
         )
         .with(
             "skills_requiring_a_weapon",
-            file.skills
+            skills
                 .iter()
                 .filter(|r| r.requires_weapon == Some(true))
                 .count(),
@@ -260,7 +410,10 @@ fn census(file: &AbilitiesFile, count: u8, out_of_range: Vec<Json>) -> Json {
 }
 
 /// The whole file.
-pub fn build(rom: &[u8], names: &HashMap<&'static str, Display>) -> Result<Json, PackError> {
+pub fn build(
+    rom: &[u8],
+    names: &HashMap<&'static str, Display>,
+) -> Result<AbilitiesOut, PackError> {
     let count = effect_count(rom)?;
     let enemy_skills = enemy_skill_symbols();
     let mut tables = [
@@ -315,39 +468,42 @@ pub fn build(rom: &[u8], names: &HashMap<&'static str, Display>) -> Result<Json,
     }
     let combos = super::combos::extract(rom)?;
     let [techniques, skills, enemy_skills, item_effects] = tables;
-    let mut over = Json::object()
-        .with("kind", "battle_abilities")
-        .with("record_bytes", ABILITY_BYTES)
-        .with(
-            "effects",
-            Json::object()
-                .with("label", "AbilityEffectsOffs")
-                .with("note", NOTE),
-        );
-    let mut counts = Json::object();
-    for table in [&techniques, &skills, &enemy_skills, &item_effects] {
-        counts.insert(table.kind, table.records.len());
-        over.insert(table.kind, table.extra.clone());
-    }
-    counts.insert("combos", combos.len());
-    let file = AbilitiesFile {
-        format_version: crate::PACK_FORMAT_VERSION,
-        effects: EffectTable {
-            table: hex6(EFFECTS),
-            count: u32::from(count),
-            bounds_checked: false,
-        },
-        techniques: techniques.records,
-        skills: skills.records,
-        enemy_skills: enemy_skills.records,
-        item_effects: item_effects.records,
-        combos,
+    let census = census(
+        &techniques.records,
+        &skills.records,
+        &enemy_skills.records,
+        &item_effects.records,
+        count,
+        out_of_range,
+    );
+    let counts = AbilityCountsOut {
+        techniques: techniques.records.len(),
+        skills: skills.records.len(),
+        enemy_skills: enemy_skills.records.len(),
+        item_effects: item_effects.records.len(),
+        combos: combos.len(),
     };
-    over.insert("counts", counts);
-    over.insert("census", census(&file, count, out_of_range));
-    let mut out = Json::from_serialize(&file, "the abilities")?;
-    overlay(&mut out, &over);
-    Ok(out)
+    Ok(AbilitiesOut {
+        format_version: crate::PACK_FORMAT_VERSION,
+        kind: "battle_abilities",
+        record_bytes: ABILITY_BYTES,
+        effects: EffectsOut {
+            table: EffectTable {
+                table: hex6(EFFECTS),
+                count: u32::from(count),
+                bounds_checked: false,
+            },
+            label: "AbilityEffectsOffs",
+            note: NOTE,
+        },
+        counts,
+        techniques: ability_outs(techniques),
+        skills: ability_outs(skills),
+        enemy_skills: ability_outs(enemy_skills),
+        item_effects: ability_outs(item_effects),
+        combos,
+        census,
+    })
 }
 
 #[cfg(test)]

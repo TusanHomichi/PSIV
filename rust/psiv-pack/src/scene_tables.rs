@@ -11,6 +11,8 @@
 
 use std::path::Path;
 
+use serde::Serialize;
+
 use crate::json::Json;
 use crate::m68k;
 use crate::rom::hex6;
@@ -56,11 +58,76 @@ const MAP_PALETTE: usize = 0x12F510;
 const PAL_INIT_LINE_3: usize = 0x296300;
 const LINE_WORDS: usize = 16;
 
-fn line(rom: &[u8], at: usize) -> Result<Json, PackError> {
-    let colours = gfx::palette_rgb(&gfx::decode_palette(bytes(rom, at, LINE_WORDS * 2)?)?);
-    Ok(Json::from(
-        colours.iter().map(|c| c.to_vec()).collect::<Vec<_>>(),
-    ))
+fn line(rom: &[u8], at: usize) -> Result<Vec<[u8; 3]>, PackError> {
+    Ok(gfx::palette_rgb(&gfx::decode_palette(bytes(
+        rom,
+        at,
+        LINE_WORDS * 2,
+    )?)?))
+}
+
+#[derive(Serialize)]
+struct GuildWindow {
+    id: usize,
+    width: u16,
+    height: u16,
+    x: u8,
+    y: u8,
+    rom_offset: String,
+}
+
+#[derive(Serialize)]
+struct GuildProvenance {
+    event: String,
+    rows: String,
+    money: String,
+    name_offsets: String,
+    pending: String,
+    map_palette: String,
+    font_line: String,
+}
+
+#[derive(Serialize)]
+struct GuildDoc<'a> {
+    format_version: u8,
+    kind: &'static str,
+    rom_sha256: &'a str,
+    window: GuildWindow,
+    names: Vec<String>,
+    pending: String,
+    rows: Vec<Vec<u8>>,
+    money: Vec<u8>,
+    font_line: Vec<[u8; 3]>,
+    done_line: Vec<[u8; 3]>,
+    closed_line: Vec<[u8; 3]>,
+    provenance: GuildProvenance,
+}
+
+#[derive(Serialize)]
+struct FifthRowOut {
+    x: u16,
+    y: u16,
+    character: u8,
+    first_line: u8,
+    picked_flag: u8,
+}
+
+#[derive(Serialize)]
+struct FifthProvenance {
+    event: String,
+    rows: String,
+    records: String,
+    clears: String,
+}
+
+#[derive(Serialize)]
+struct FifthDoc<'a> {
+    format_version: u8,
+    kind: &'static str,
+    rom_sha256: &'a str,
+    rows: Vec<FifthRowOut>,
+    records: Vec<usize>,
+    provenance: FifthProvenance,
 }
 
 /// A job name: window glyphs up to the `$FE` within 32 bytes.
@@ -73,7 +140,7 @@ fn job_name(rom: &[u8], at: usize) -> Result<String, PackError> {
 }
 
 /// `extract_guild`.
-fn guild(rom: &[u8], rom_sha256: &str) -> Result<Json, PackError> {
+fn guild<'a>(rom: &[u8], rom_sha256: &'a str) -> Result<GuildDoc<'a>, PackError> {
     if m68k::w(rom, GUILD_EVENT)? != LEA_ABS_A0
         || m68k::l_usize(rom, GUILD_EVENT + 2)? != GUILD_DATA
     {
@@ -98,38 +165,35 @@ fn guild(rom: &[u8], rom_sha256: &str) -> Result<Json, PackError> {
     let rows = (0..GUILD_ROWS)
         .map(|row| Ok(bytes(rom, GUILD_DATA + row * GUILD_ROW_BYTES, GUILD_ROW_BYTES)?.to_vec()))
         .collect::<Result<Vec<_>, PackError>>()?;
-    Ok(Json::object()
-        .with("format_version", TABLE_FORMAT_VERSION)
-        .with("kind", "guild")
-        .with("rom_sha256", rom_sha256)
-        .with(
-            "window",
-            Json::object()
-                .with("id", GUILD_WINDOW)
-                .with("width", u16::from(width) + 1)
-                .with("height", u16::from(height) + 1)
-                .with("x", x)
-                .with("y", y)
-                .with("rom_offset", hex6(window_at)),
-        )
-        .with("names", names)
-        .with("pending", job_name(rom, PENDING)?)
-        .with("rows", rows)
-        .with("money", bytes(rom, GUILD_MONEY, GUILD_ROWS)?.to_vec())
-        .with("font_line", line(rom, PAL_INIT_LINE_3)?)
-        .with("done_line", line(rom, MAP_PALETTE + 0x20)?)
-        .with("closed_line", line(rom, MAP_PALETTE + 0x40)?)
-        .with(
-            "provenance",
-            Json::object()
-                .with("event", hex6(GUILD_EVENT))
-                .with("rows", hex6(GUILD_DATA))
-                .with("money", hex6(GUILD_MONEY))
-                .with("name_offsets", hex6(GUILD_NAME_OFFSETS))
-                .with("pending", hex6(PENDING))
-                .with("map_palette", hex6(MAP_PALETTE))
-                .with("font_line", hex6(PAL_INIT_LINE_3)),
-        ))
+    Ok(GuildDoc {
+        format_version: TABLE_FORMAT_VERSION,
+        kind: "guild",
+        rom_sha256,
+        window: GuildWindow {
+            id: GUILD_WINDOW,
+            width: u16::from(width) + 1,
+            height: u16::from(height) + 1,
+            x,
+            y,
+            rom_offset: hex6(window_at),
+        },
+        names,
+        pending: job_name(rom, PENDING)?,
+        rows,
+        money: bytes(rom, GUILD_MONEY, GUILD_ROWS)?.to_vec(),
+        font_line: line(rom, PAL_INIT_LINE_3)?,
+        done_line: line(rom, MAP_PALETTE + 0x20)?,
+        closed_line: line(rom, MAP_PALETTE + 0x40)?,
+        provenance: GuildProvenance {
+            event: hex6(GUILD_EVENT),
+            rows: hex6(GUILD_DATA),
+            money: hex6(GUILD_MONEY),
+            name_offsets: hex6(GUILD_NAME_OFFSETS),
+            pending: hex6(PENDING),
+            map_palette: hex6(MAP_PALETTE),
+            font_line: hex6(PAL_INIT_LINE_3),
+        },
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -159,7 +223,7 @@ fn lea_a0(rom: &[u8], at: usize, what: &str) -> Result<usize, PackError> {
 }
 
 /// `extract_fifth`.
-fn fifth(rom: &[u8], rom_sha256: &str) -> Result<Json, PackError> {
+fn fifth<'a>(rom: &[u8], rom_sha256: &'a str) -> Result<FifthDoc<'a>, PackError> {
     if m68k::w(rom, FIFTH_EVENT)? != JSR_ABS
         || m68k::l_usize(rom, FIFTH_EVENT + 2)? != CALC_PARTY_NUMBER
     {
@@ -173,14 +237,13 @@ fn fifth(rom: &[u8], rom_sha256: &str) -> Result<Json, PackError> {
         let at = rows_at + row * FIFTH_ROW_BYTES;
         let raw = bytes(rom, at, FIFTH_ROW_BYTES)?;
         flags.push(raw[6]);
-        rows.push(
-            Json::object()
-                .with("x", m68k::w(rom, at)?)
-                .with("y", m68k::w(rom, at + 2)?)
-                .with("character", raw[4])
-                .with("first_line", raw[5])
-                .with("picked_flag", raw[6]),
-        );
+        rows.push(FifthRowOut {
+            x: m68k::w(rom, at)?,
+            y: m68k::w(rom, at + 2)?,
+            character: raw[4],
+            first_line: raw[5],
+            picked_flag: raw[6],
+        });
     }
     // The scene clears the rows' flags: the routine's own immediates must be
     // those five.
@@ -216,38 +279,48 @@ fn fifth(rom: &[u8], rom_sha256: &str) -> Result<Json, PackError> {
             }
         })
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(Json::object()
-        .with("format_version", TABLE_FORMAT_VERSION)
-        .with("kind", "fifth")
-        .with("rom_sha256", rom_sha256)
-        .with("rows", rows)
-        .with("records", records)
-        .with(
-            "provenance",
-            Json::object()
-                .with("event", hex6(FIFTH_EVENT))
-                .with("rows", hex6(rows_at))
-                .with("records", hex6(records_at))
-                .with("clears", hex6(CLEARS)),
-        ))
+    Ok(FifthDoc {
+        format_version: TABLE_FORMAT_VERSION,
+        kind: "fifth",
+        rom_sha256,
+        rows,
+        records,
+        provenance: FifthProvenance {
+            event: hex6(FIFTH_EVENT),
+            rows: hex6(rows_at),
+            records: hex6(records_at),
+            clears: hex6(CLEARS),
+        },
+    })
 }
 
 /// `guild/guild.json` and `fifth/fifth.json`.
 pub fn build(rom: &Rom, root: &Path) -> Result<Json, PackError> {
     let data = rom.bytes();
-    let guild_sha = crate::write_json(root, "guild/guild.json", &guild(data, rom.sha256())?)?;
-    let fifth_sha = crate::write_json(root, "fifth/fifth.json", &fifth(data, rom.sha256())?)?;
-    let mut part = crate::file_part("guild", "guild/guild.json", guild_sha);
-    crate::json::overlay(
-        &mut part,
-        &crate::file_part("fifth", "fifth/fifth.json", fifth_sha),
-    );
-    Ok(part)
+    let guild_sha = crate::write_typed(root, "guild/guild.json", &guild(data, rom.sha256())?)?;
+    let fifth_sha = crate::write_typed(root, "fifth/fifth.json", &fifth(data, rom.sha256())?)?;
+    Ok(Json::object()
+        .with(
+            "guild",
+            Json::object()
+                .with("path", "guild/guild.json")
+                .with("sha256", guild_sha),
+        )
+        .with(
+            "fifth",
+            Json::object()
+                .with("path", "fifth/fifth.json")
+                .with("sha256", fifth_sha),
+        ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn typed_value<T: Serialize>(value: &T) -> serde_json::Value {
+        serde_json::from_slice(&crate::json::pack_bytes_serialize(value).unwrap()).unwrap()
+    }
 
     fn value(json: &Json) -> serde_json::Value {
         serde_json::Value::try_from(json).unwrap()
@@ -260,7 +333,7 @@ mod tests {
             return;
         };
         let data = rom.bytes();
-        let record = value(&guild(data, rom.sha256()).unwrap());
+        let record = typed_value(&guild(data, rom.sha256()).unwrap());
         for key in ["names", "rows", "money"] {
             assert_eq!(record[key].as_array().unwrap().len(), 8, "{key}");
         }
@@ -293,7 +366,7 @@ mod tests {
             return;
         };
         let data = rom.bytes();
-        let record = value(&fifth(data, rom.sha256()).unwrap());
+        let record = typed_value(&fifth(data, rom.sha256()).unwrap());
         let rows = record["rows"].as_array().unwrap();
         assert_eq!(rows.len(), FIFTH_ROWS);
         let mut characters: Vec<String> = rows.iter().map(|r| r["character"].to_string()).collect();

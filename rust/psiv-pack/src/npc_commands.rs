@@ -381,12 +381,25 @@ pub fn extract_npc_commands(rom: &[u8]) -> Result<Json, PackError> {
         ))
 }
 
+#[derive(serde::Serialize)]
+struct NpcCommandsFile<'a> {
+    format_version: u32,
+    #[serde(flatten)]
+    body: &'a Json,
+}
+
 /// The section.
 pub fn build(rom: &Rom, root: &Path) -> Result<Json, PackError> {
-    let mut file = Json::object().with("format_version", crate::PACK_FORMAT_VERSION);
-    crate::json::overlay(&mut file, &extract_npc_commands(rom.bytes())?);
-    let sha = crate::write_json(root, NAME, &file)?;
-    Ok(Json::object().with("npc_commands", headline(&file, sha)?))
+    let body = extract_npc_commands(rom.bytes())?;
+    let sha = crate::write_typed(
+        root,
+        NAME,
+        &NpcCommandsFile {
+            format_version: crate::PACK_FORMAT_VERSION,
+            body: &body,
+        },
+    )?;
+    Ok(Json::object().with("npc_commands", headline(&body, sha)?))
 }
 
 /// The manifest's headline of the table: the counts and each speed's

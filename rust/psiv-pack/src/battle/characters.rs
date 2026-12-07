@@ -15,9 +15,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use psiv_data::{
-    Character, CharactersFile, DerivedStat, Equipped, Initialized, LevelStats, Loadout, NamedId,
-    Property, SkillSlots, StatusPortrait, TechniqueSlots, WeaponElements,
+    Character, DerivedStat, Equipped, Initialized, LevelStats, Loadout, NamedId, Property,
+    SkillSlots, StatusPortrait, TechniqueSlots, WeaponElements,
 };
+use serde::Serialize;
 
 use super::equipment::Item;
 use super::names::{
@@ -29,7 +30,7 @@ use super::rules::{
     CHARACTER_BYTES, CHARACTER_TABLE, CharInit, ElementRules, Rules, SLOTS, TypeRule,
 };
 use crate::PackError;
-use crate::json::{Json, overlay};
+use crate::json::Json;
 use crate::map_symbols::CHARACTER_SYMBOLS;
 use crate::png::hex;
 use crate::rom::hex6;
@@ -147,7 +148,7 @@ fn initialize(
     record: &Record,
     equipped: &[(&str, &Item)],
     rules: &Rules,
-) -> Result<(Initialized, Json), PackError> {
+) -> Result<(Initialized, BTreeMap<String, i32>), PackError> {
     let mut derived: BTreeMap<String, i32> = BTreeMap::new();
     for pass in &rules.derived.passes {
         let base = record.stat(&pass.base_stat).ok_or_else(|| {
@@ -180,16 +181,8 @@ fn initialize(
     let (props, weapons) = element_bytes(&own, equipped, &rules.elements)
         .map_err(|error| PackError(format!("character {}: {error}", record.id)))?;
     let mut element_props = BTreeMap::new();
-    let mut meanings = Json::object();
     for (name, &value) in PROPERTIES.iter().zip(&props) {
         element_props.insert((*name).to_owned(), Property { value });
-        meanings.insert(*name, Json::object().with("meaning", property_level(value)));
-    }
-    let mut extra = Json::object().with("element_props", meanings);
-    for (name, value) in &derived {
-        if !name.ends_with("_mod") {
-            extra.insert(name.as_str(), *value);
-        }
     }
     let initialized = Initialized {
         stats,
@@ -202,7 +195,13 @@ fn initialize(
             left_hand: named_byte(weapons[1], element),
         },
     };
-    Ok((initialized, extra))
+    let extra_derived: BTreeMap<String, i32> = derived
+        .into_iter()
+        .filter(|(name, _)| {
+            !name.ends_with("_mod") && !matches!(name.as_str(), "atk_pow" | "dfs_pow" | "magic_dfs")
+        })
+        .collect();
+    Ok((initialized, extra_derived))
 }
 
 fn equipped_in(loadout: &Loadout, slot: &str) -> Option<Equipped> {
@@ -338,6 +337,105 @@ fn census(
     Ok((json, refused_count))
 }
 
+#[derive(Serialize)]
+struct PropertyOut {
+    value: u8,
+    meaning: Option<&'static str>,
+}
+
+#[derive(Serialize)]
+struct ProfessionOut {
+    id: u16,
+    symbol: &'static str,
+    display_name: Option<String>,
+}
+
+#[derive(Serialize)]
+struct TechniqueSlotsOut {
+    slots: Vec<u8>,
+    known: Vec<Json>,
+}
+
+#[derive(Serialize)]
+struct SkillSlotsOut {
+    slots: Vec<u8>,
+    uses: Vec<u8>,
+    known: Vec<Json>,
+}
+
+#[derive(Serialize)]
+struct InitializedOut {
+    stats: BTreeMap<String, DerivedStat>,
+    atk_pow: u16,
+    dfs_pow: u16,
+    magic_dfs: u16,
+    element_props: BTreeMap<String, PropertyOut>,
+    weapon_elements: WeaponElements,
+    #[serde(flatten)]
+    extra_derived: BTreeMap<String, i32>,
+}
+
+#[derive(Serialize)]
+struct CharacterOut {
+    character_id: u8,
+    symbol: String,
+    display_name: Option<String>,
+    profession: ProfessionOut,
+    age: u16,
+    status_portrait: Json,
+    level: u16,
+    experience: u32,
+    hp: u16,
+    max_hp: u16,
+    tp: u16,
+    max_tp: u16,
+    stats: LevelStats,
+    properties: BTreeMap<String, PropertyOut>,
+    equipment: Loadout,
+    techniques: TechniqueSlotsOut,
+    skills: SkillSlotsOut,
+    initialized: InitializedOut,
+    rom_offset: String,
+    raw_hex: String,
+}
+
+/// Typed `battle/characters.json` payload streamed directly through [`crate::write_typed`].
+#[derive(Serialize)]
+pub struct CharactersOut {
+    format_version: u32,
+    kind: &'static str,
+    pub count: u32,
+    source: Json,
+    characters: Vec<CharacterOut>,
+    pub census: Json,
+}
+
+struct CharacterMeta {
+    rom_offset: String,
+    raw_hex: String,
+    profession_symbol: &'static str,
+    profession_display: Option<String>,
+    techniques_known: Vec<Json>,
+    skills_known: Vec<Json>,
+    extra_derived: BTreeMap<String, i32>,
+    portrait: Json,
+}
+
+fn with_meanings(props: BTreeMap<String, Property>) -> BTreeMap<String, PropertyOut> {
+    props
+        .into_iter()
+        .map(|(name, prop)| {
+            (
+                name,
+                PropertyOut {
+                    value: prop.value,
+                    meaning: property_level(prop.value),
+                },
+            )
+        })
+        .collect()
+}
+
 /// The whole file. `seated` holds each character's age and
 /// `status_portraits::write` record, by character id.
 pub fn build(
@@ -348,10 +446,10 @@ pub fn build(
     items: &[Item],
     names: &Names,
     seated: &[(u16, Json)],
-) -> Result<Json, PackError> {
+) -> Result<CharactersOut, PackError> {
     let by_id: HashMap<u8, &Item> = items.iter().map(|item| (item.id, item)).collect();
     let mut characters = Vec::new();
-    let mut extra = Vec::new();
+    let mut extras = Vec::new();
     let mut known_counts = Vec::new();
     for (id, symbol) in CHARACTER_SYMBOLS.iter().enumerate() {
         let offset = CHARACTER_TABLE + id * CHARACTER_BYTES;
@@ -391,7 +489,7 @@ pub fn build(
             }
             equipped.push((*slot, *item));
         }
-        let (initialized, initialized_extra) = initialize(&record, &equipped, rules)?;
+        let (initialized, extra_derived) = initialize(&record, &equipped, rules)?;
 
         let profession = record.word(0);
         let profession_symbol = PROFESSIONS
@@ -416,11 +514,9 @@ pub fn build(
             _ => return Err(PackError(format!("portrait {id} has no png"))),
         };
         let mut properties = BTreeMap::new();
-        let mut meanings = Json::object();
         for (index, name) in PROPERTIES.iter().enumerate() {
             let value = record.property(index);
             properties.insert((*name).to_owned(), Property { value });
-            meanings.insert(*name, Json::object().with("meaning", property_level(value)));
         }
         characters.push(Character {
             character_id: id as u8,
@@ -455,22 +551,16 @@ pub fn build(
             },
             initialized,
         });
-        extra.push(
-            Json::object()
-                .with("rom_offset", hex6(offset))
-                .with(
-                    "profession",
-                    Json::object()
-                        .with("symbol", *profession_symbol)
-                        .with("display_name", display(names.professions, profession)),
-                )
-                .with("properties", meanings)
-                .with("techniques", Json::object().with("known", techniques))
-                .with("skills", Json::object().with("known", skills))
-                .with("initialized", initialized_extra)
-                .with("status_portrait", portrait.clone())
-                .with("raw_hex", hex(raw)),
-        );
+        extras.push(CharacterMeta {
+            rom_offset: hex6(offset),
+            raw_hex: hex(raw),
+            profession_symbol,
+            profession_display: display(names.professions, profession),
+            techniques_known: techniques,
+            skills_known: skills,
+            extra_derived,
+            portrait: portrait.clone(),
+        });
     }
     let (census, refused) = census(&characters, &known_counts, types, &by_id)?;
     if refused != 0 {
@@ -479,26 +569,52 @@ pub fn build(
             census.get("equipment_the_owner_cannot_equip")
         )));
     }
-    let file = CharactersFile {
-        format_version: crate::PACK_FORMAT_VERSION,
-        count: characters.len() as u32,
-        characters,
-    };
-    let mut out = Json::from_serialize(&file, "the characters")?;
-    // The profession is `{id, symbol, display_name}`, not a `NamedId`'s
-    // `{id, name}`: drop the schema's name before the research goes on.
-    if let Json::Object(pairs) = &mut out
-        && let Some((_, Json::Array(list))) = pairs.iter_mut().find(|(k, _)| k == "characters")
-    {
-        for character in list {
-            if let Json::Object(fields) = character
-                && let Some((_, Json::Object(profession))) =
-                    fields.iter_mut().find(|(k, _)| k == "profession")
-            {
-                profession.retain(|(k, _)| k != "name");
-            }
-        }
-    }
+    let count = characters.len() as u32;
+    let out_characters = characters
+        .into_iter()
+        .zip(extras)
+        .map(|(ch, meta)| CharacterOut {
+            character_id: ch.character_id,
+            symbol: ch.symbol,
+            display_name: ch.display_name,
+            profession: ProfessionOut {
+                id: ch.profession.id,
+                symbol: meta.profession_symbol,
+                display_name: meta.profession_display,
+            },
+            age: ch.age,
+            status_portrait: meta.portrait,
+            level: ch.level,
+            experience: ch.experience,
+            hp: ch.hp,
+            max_hp: ch.max_hp,
+            tp: ch.tp,
+            max_tp: ch.max_tp,
+            stats: ch.stats,
+            properties: with_meanings(ch.properties),
+            equipment: ch.equipment,
+            techniques: TechniqueSlotsOut {
+                slots: ch.techniques.slots,
+                known: meta.techniques_known,
+            },
+            skills: SkillSlotsOut {
+                slots: ch.skills.slots,
+                uses: ch.skills.uses,
+                known: meta.skills_known,
+            },
+            initialized: InitializedOut {
+                stats: ch.initialized.stats,
+                atk_pow: ch.initialized.atk_pow,
+                dfs_pow: ch.initialized.dfs_pow,
+                magic_dfs: ch.initialized.magic_dfs,
+                element_props: with_meanings(ch.initialized.element_props),
+                weapon_elements: ch.initialized.weapon_elements,
+                extra_derived: meta.extra_derived,
+            },
+            rom_offset: meta.rom_offset,
+            raw_hex: meta.raw_hex,
+        })
+        .collect();
     let applied_by = Json::object()
         .with("label", "InitializeCharStats")
         .with("rom_offset", hex6(init.routine))
@@ -508,21 +624,19 @@ pub fn build(
         )
         .with("struct_bytes", init.struct_bytes)
         .with("note", APPLIED_NOTE);
-    let over = Json::object()
-        .with("kind", "battle_characters")
-        .with(
-            "source",
-            Json::object()
-                .with("label", "InitialCharStats")
-                .with("rom_offset", hex6(init.table))
-                .with("record_bytes", init.record_bytes)
-                .with("applied_by", applied_by)
-                .with("record_layout", init.fields_json()),
-        )
-        .with("characters", extra)
-        .with("census", census);
-    overlay(&mut out, &over);
-    Ok(out)
+    Ok(CharactersOut {
+        format_version: crate::PACK_FORMAT_VERSION,
+        kind: "battle_characters",
+        count,
+        source: Json::object()
+            .with("label", "InitialCharStats")
+            .with("rom_offset", hex6(init.table))
+            .with("record_bytes", init.record_bytes)
+            .with("applied_by", applied_by)
+            .with("record_layout", init.fields_json()),
+        characters: out_characters,
+        census,
+    })
 }
 
 #[cfg(test)]

@@ -10,7 +10,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use psiv_data::{EnemiesFile, Enemy, EnemyAi, EnemyAttack, EnemyStats, Property, Rewards};
+use psiv_data::{Enemy, EnemyAi, EnemyAttack, EnemyStats, Property, Rewards};
+use serde::Serialize;
 
 use super::names::{
     Display, PROPERTIES, basic_attack_status, display, element, enemy_symbols, named_byte,
@@ -18,7 +19,7 @@ use super::names::{
 };
 use super::range;
 use crate::PackError;
-use crate::json::{Json, overlay};
+use crate::json::Json;
 use crate::rom::hex6;
 
 /// `TABLES["enemies"]`.
@@ -64,19 +65,43 @@ fn enemy(id: u16, symbol: &str, record: &[u8]) -> Enemy {
     }
 }
 
-/// What the records carry beside the schema: the offset and each property's
-/// meaning.
-fn research(offset: usize, enemy: &Enemy) -> Json {
-    let mut properties = Json::object();
-    for (name, property) in &enemy.properties {
-        properties.insert(
-            name.as_str(),
-            Json::object().with("meaning", property_level(property.value)),
-        );
-    }
-    Json::object()
-        .with("rom_offset", hex6(offset))
-        .with("properties", properties)
+#[derive(Serialize)]
+struct PropertyOut {
+    value: u8,
+    meaning: Option<&'static str>,
+}
+
+#[derive(Serialize)]
+struct EnemyOut {
+    id: u16,
+    symbol: String,
+    display_name: Option<String>,
+    hp: u16,
+    stats: EnemyStats,
+    attack: EnemyAttack,
+    properties: BTreeMap<String, PropertyOut>,
+    ai: EnemyAi,
+    rewards: Rewards,
+    rom_offset: String,
+}
+
+#[derive(Serialize)]
+struct EnemySourceOut {
+    label: &'static str,
+    rom_offset: String,
+    record_bytes: usize,
+}
+
+/// Typed `battle/enemies.json` payload streamed directly through [`crate::write_typed`].
+#[derive(Serialize)]
+pub struct EnemiesOut {
+    format_version: u32,
+    kind: &'static str,
+    pub count: u32,
+    properties: Vec<String>,
+    source: EnemySourceOut,
+    enemies: Vec<EnemyOut>,
+    pub census: Json,
 }
 
 fn census(enemies: &[Enemy]) -> Json {
@@ -123,9 +148,9 @@ fn census(enemies: &[Enemy]) -> Json {
 }
 
 /// The whole file.
-pub fn build(rom: &[u8], names: &Display) -> Result<Json, PackError> {
+pub fn build(rom: &[u8], names: &Display) -> Result<EnemiesOut, PackError> {
     let mut enemies = Vec::new();
-    let mut extra = Vec::new();
+    let mut offsets = Vec::new();
     for (id, symbol) in enemy_symbols().into_iter().enumerate() {
         let offset = ENEMIES + id * RECORD_BYTES;
         let record = rom
@@ -133,7 +158,7 @@ pub fn build(rom: &[u8], names: &Display) -> Result<Json, PackError> {
             .ok_or_else(|| PackError(format!("Enemy record {id} runs past end of ROM")))?;
         let mut record = enemy(id as u16, symbol, record);
         record.display_name = display(names, record.id);
-        extra.push(research(offset, &record));
+        offsets.push(offset);
         enemies.push(record);
     }
     let properties: BTreeSet<String> = enemies
@@ -141,26 +166,48 @@ pub fn build(rom: &[u8], names: &Display) -> Result<Json, PackError> {
         .flat_map(|e| e.properties.keys().cloned())
         .collect();
     let census = census(&enemies);
-    let file = EnemiesFile {
+    let count = enemies.len() as u32;
+    let enemies = enemies
+        .into_iter()
+        .zip(offsets)
+        .map(|(record, offset)| EnemyOut {
+            id: record.id,
+            symbol: record.symbol,
+            display_name: record.display_name,
+            hp: record.hp,
+            stats: record.stats,
+            attack: record.attack,
+            properties: record
+                .properties
+                .into_iter()
+                .map(|(name, property)| {
+                    (
+                        name,
+                        PropertyOut {
+                            value: property.value,
+                            meaning: property_level(property.value),
+                        },
+                    )
+                })
+                .collect(),
+            ai: record.ai,
+            rewards: record.rewards,
+            rom_offset: hex6(offset),
+        })
+        .collect();
+    Ok(EnemiesOut {
         format_version: crate::PACK_FORMAT_VERSION,
-        count: enemies.len() as u32,
+        kind: "battle_enemies",
+        count,
         properties: properties.into_iter().collect(),
+        source: EnemySourceOut {
+            label: "Battle_EnemyData",
+            rom_offset: hex6(ENEMIES),
+            record_bytes: RECORD_BYTES,
+        },
         enemies,
-    };
-    let mut out = Json::from_serialize(&file, "the enemies")?;
-    let over = Json::object()
-        .with("kind", "battle_enemies")
-        .with(
-            "source",
-            Json::object()
-                .with("label", "Battle_EnemyData")
-                .with("rom_offset", hex6(ENEMIES))
-                .with("record_bytes", RECORD_BYTES),
-        )
-        .with("enemies", extra)
-        .with("census", census);
-    overlay(&mut out, &over);
-    Ok(out)
+        census,
+    })
 }
 
 #[cfg(test)]

@@ -11,12 +11,13 @@
 use std::collections::BTreeMap;
 
 use psiv_data::EquipmentType;
-use psiv_data::{ElementRef, Equipment, EquipmentBonuses, EquipmentFile, EquipmentKindRef};
+use psiv_data::{ElementRef, Equipment, EquipmentBonuses, EquipmentKindRef};
+use serde::Serialize;
 
 use super::names::{Display, ITEM_TYPES, display, element};
 use super::rules::{BONUS_FIELDS, ITEM_BYTES, ITEM_TABLE, Rules, TypeRule};
 use crate::PackError;
-use crate::json::{Json, overlay};
+use crate::json::Json;
 use crate::map_symbols::CHARACTER_SYMBOLS;
 use crate::map_symbols::ITEM_SYMBOLS;
 use crate::png::hex;
@@ -218,16 +219,49 @@ fn equipment_type(rule: &TypeRule) -> EquipmentType {
     }
 }
 
+#[derive(Serialize)]
+struct EquipmentTypeOut {
+    #[serde(flatten)]
+    record: EquipmentType,
+    #[serde(flatten)]
+    research: Json,
+}
+
+#[derive(Serialize)]
+struct EquipmentItemOut {
+    #[serde(flatten)]
+    record: Equipment,
+    rom_offset: String,
+    equippable: bool,
+    slot: Option<&'static str>,
+    equippable_by: Vec<Json>,
+    raw_hex: String,
+}
+
+/// Typed `battle/equipment.json` payload streamed directly through [`crate::write_typed`].
+#[derive(Serialize)]
+pub struct EquipmentOut {
+    format_version: u32,
+    kind: &'static str,
+    pub count: u32,
+    #[serde(skip)]
+    pub equippable_count: usize,
+    source: Json,
+    pub rules: Json,
+    types: Vec<EquipmentTypeOut>,
+    items: Vec<EquipmentItemOut>,
+    pub census: Json,
+}
+
 /// The whole file.
 pub fn build(
     items: &[Item],
     rules: &Rules,
     types: &BTreeMap<u8, TypeRule>,
     names: &Display,
-) -> Result<Json, PackError> {
+) -> Result<EquipmentOut, PackError> {
     let mut rows = Vec::new();
-    let mut records = Vec::new();
-    let mut extra = Vec::new();
+    let mut out_items = Vec::new();
     for item in items {
         let rule = types.get(&item.kind()).ok_or_else(|| {
             PackError(format!(
@@ -237,7 +271,7 @@ pub fn build(
             ))
         })?;
         let display_name = display(names, u16::from(item.id));
-        records.push(Equipment {
+        let record = Equipment {
             id: item.id,
             symbol: item.symbol.to_owned(),
             display_name: display_name.clone(),
@@ -257,29 +291,23 @@ pub fn build(
             two_handed: rule.two_handed,
             post_attack_effect_id: Some(item.raw[19]),
             equippable_by_mask: mask_hex(item.used_by_mask()),
+        };
+        out_items.push(EquipmentItemOut {
+            record,
+            rom_offset: hex6(item.offset),
+            equippable: rule.equippable,
+            slot: rule.slot,
+            equippable_by: owners(item.used_by_mask()),
+            raw_hex: hex(&item.raw),
         });
-        extra.push(
-            Json::object()
-                .with("rom_offset", hex6(item.offset))
-                .with("equippable", rule.equippable)
-                .with("slot", rule.slot)
-                .with("equippable_by", owners(item.used_by_mask()))
-                .with("raw_hex", hex(&item.raw)),
-        );
         rows.push(Row {
             item,
             rule,
             display_name,
         });
     }
+    let equippable_count = rows.iter().filter(|r| r.rule.equippable).count();
     let census = census(&rows, rules);
-    let file = EquipmentFile {
-        format_version: crate::PACK_FORMAT_VERSION,
-        count: records.len() as u32,
-        types: types.values().map(equipment_type).collect(),
-        items: records,
-    };
-    let mut out = Json::from_serialize(&file, "the equipment")?;
     let fields = Json::object()
         .with("usable_by", format!("0x{:02X}", rules.equip.usable_by))
         .with("type", format!("0x{:02X}", rules.equip.type_offset))
@@ -289,29 +317,30 @@ pub fn build(
             format!("0x{:02X}", rules.elements.element_offset),
         )
         .with("post_attack_effect", "0x13");
-    let over = Json::object()
-        .with("kind", "battle_equipment")
-        .with(
-            "source",
-            Json::object()
-                .with("label", "InventoryData")
-                .with("rom_offset", hex6(ITEM_TABLE))
-                .with("record_bytes", ITEM_BYTES)
-                .with("fields", fields)
-                .with("note", NOTE),
-        )
-        .with("rules", rules.to_json())
-        .with(
-            "types",
-            types
-                .values()
-                .map(|r| r.research.clone())
-                .collect::<Vec<_>>(),
-        )
-        .with("items", extra)
-        .with("census", census);
-    overlay(&mut out, &over);
-    Ok(out)
+    let count = out_items.len() as u32;
+    let out_types = types
+        .values()
+        .map(|rule| EquipmentTypeOut {
+            record: equipment_type(rule),
+            research: rule.research.clone(),
+        })
+        .collect();
+    Ok(EquipmentOut {
+        format_version: crate::PACK_FORMAT_VERSION,
+        kind: "battle_equipment",
+        count,
+        equippable_count,
+        source: Json::object()
+            .with("label", "InventoryData")
+            .with("rom_offset", hex6(ITEM_TABLE))
+            .with("record_bytes", ITEM_BYTES)
+            .with("fields", fields)
+            .with("note", NOTE),
+        rules: rules.to_json(),
+        types: out_types,
+        items: out_items,
+        census,
+    })
 }
 
 #[cfg(test)]

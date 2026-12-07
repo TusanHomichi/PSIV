@@ -520,14 +520,14 @@ fn write_map(
         .per_map
         .get(&record.id)
         .map_or(&[][..], Vec::as_slice);
-    let (file, anomalies, typed) = map_file(data, record, &section, &pictures, sprites, programs)?;
-    let sha = crate::write_json(root, &format!("maps/{}.json", map_stem(record)), &file)?;
-    let part = manifest::map_part(record, &section, &pictures, &file, sha, anomalies)?;
+    let (payload, anomalies) = map_file(data, record, &section, &pictures, sprites, programs)?;
+    let sha = crate::write_typed(root, &format!("maps/{}.json", map_stem(record)), &payload)?;
+    let part = manifest::map_part(record, &section, &pictures, &payload.typed, sha, anomalies)?;
     Ok((
         ShopMap {
-            id: typed.id.0,
-            npcs: typed.npcs,
-            collision: typed.collision.grid,
+            id: payload.typed.id.0,
+            npcs: payload.typed.npcs,
+            collision: payload.typed.collision.grid,
         },
         part,
     ))

@@ -13,15 +13,16 @@
 use std::collections::BTreeSet;
 
 use psiv_data::{
-    EncounterGroup, EncounterGroups, Formation, FormationEnemy, FormationsFile, InlineFormation,
-    MapBinding, PositionGrid,
+    EncounterGroup, EncounterGroups, Formation, FormationEnemy, InlineFormation, MapBinding,
+    PositionGrid,
 };
+use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use super::range;
 use crate::PackError;
 use crate::decode::{Call, Decodes};
-use crate::json::{Json, overlay};
+use crate::json::Json;
 use crate::maps::encounters::extract_encounter_binding;
 use crate::png::hex;
 use crate::rom::{hex6, sha256};
@@ -106,10 +107,125 @@ fn typed<T: DeserializeOwned>(value: &Json, what: &str) -> Result<T, PackError> 
         .map_err(|error| PackError(format!("the reader's type refuses {what}: {error}")))
 }
 
+#[derive(Debug)]
+struct FormationMeta {
+    group_1: u8,
+    group_2: u8,
+    enemy_groups: Vec<Vec<u8>>,
+}
+
 /// One decoded record: the typed formation and what the game doesn't read.
+#[derive(Debug)]
 struct Record {
     formation: Formation,
-    research: Json,
+    meta: FormationMeta,
+    block: Option<&'static str>,
+    index_in_block: Option<usize>,
+}
+
+#[derive(Serialize)]
+struct FormationEnemyOut {
+    #[serde(flatten)]
+    enemy: FormationEnemy,
+    groups: Vec<u8>,
+}
+
+#[derive(Serialize)]
+struct FormationBodyOut {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    event_battle_index: Option<u16>,
+    ambush_chance: u8,
+    run_chance: u8,
+    can_run: bool,
+    drop_rate: u8,
+    drop_item: Option<u8>,
+    count: u8,
+    count_matches_entries: bool,
+    group_1_mask: String,
+    group_2_mask: String,
+    group_1_slots: Vec<u8>,
+    group_2_slots: Vec<u8>,
+    enemies: Vec<FormationEnemyOut>,
+}
+
+#[derive(Serialize)]
+struct BlockFormationOut {
+    block: &'static str,
+    index_in_block: usize,
+    #[serde(flatten)]
+    body: FormationBodyOut,
+}
+
+#[derive(Serialize)]
+pub struct InlineFormationOut {
+    label: String,
+    rom_offset: String,
+    loaded_by: String,
+    #[serde(flatten)]
+    body: FormationBodyOut,
+}
+
+#[derive(Serialize)]
+pub struct EncounterGroupsOut {
+    #[serde(flatten)]
+    pub inner: EncounterGroups,
+    source: Json,
+    group_size_bytes: usize,
+}
+
+/// Typed `battle/formations.json` payload streamed directly through [`crate::write_typed`].
+#[derive(Serialize)]
+pub struct FormationsOut {
+    format_version: u32,
+    kind: &'static str,
+    pub formation_count: u32,
+    pub boss_formation_count: u32,
+    formations: Vec<BlockFormationOut>,
+    boss_formations: Vec<BlockFormationOut>,
+    pub inline_formations: Vec<InlineFormationOut>,
+    pub encounter_groups: EncounterGroupsOut,
+    map_bindings: Vec<MapBinding>,
+    position_grids: Vec<Json>,
+    vehicle_groups: Json,
+    table: Json,
+    pub census: Json,
+}
+
+fn into_body(formation: Formation, meta: FormationMeta) -> FormationBodyOut {
+    FormationBodyOut {
+        id: formation.id,
+        event_battle_index: formation.event_battle_index,
+        ambush_chance: formation.ambush_chance,
+        run_chance: formation.run_chance,
+        can_run: formation.can_run,
+        drop_rate: formation.drop_rate,
+        drop_item: formation.drop_item,
+        count: formation.count,
+        count_matches_entries: formation.count_matches_entries,
+        group_1_mask: format!("0x{:02X}", meta.group_1),
+        group_2_mask: format!("0x{:02X}", meta.group_2),
+        group_1_slots: mask_slots(meta.group_1),
+        group_2_slots: mask_slots(meta.group_2),
+        enemies: formation
+            .enemies
+            .into_iter()
+            .zip(meta.enemy_groups)
+            .map(|(enemy, groups)| FormationEnemyOut { enemy, groups })
+            .collect(),
+    }
+}
+
+fn into_block_outs(records: Vec<Record>) -> Vec<BlockFormationOut> {
+    records
+        .into_iter()
+        .map(|r| BlockFormationOut {
+            block: r.block.expect("block formation has block"),
+            index_in_block: r.index_in_block.expect("block formation has index"),
+            body: into_body(r.formation, r.meta),
+        })
+        .collect()
 }
 
 fn mask_slots(mask: u8) -> Vec<u8> {
@@ -136,7 +252,7 @@ fn parse_record(record: &[u8]) -> Result<Record, PackError> {
     }
     let (group_1, group_2) = (record[5], record[6]);
     let mut enemies = Vec::new();
-    let mut groups_json = Vec::new();
+    let mut enemy_groups = Vec::new();
     for (index, pair) in body.as_chunks::<2>().0.iter().enumerate() {
         let slot = index as u8 + 1;
         let bit = 1 << index;
@@ -150,7 +266,7 @@ fn parse_record(record: &[u8]) -> Result<Record, PackError> {
             enemy_id: u16::from(pair[0]),
             position: pair[1],
         });
-        groups_json.push(Json::object().with("groups", groups));
+        enemy_groups.push(groups);
     }
     let declared = record[4];
     let formation = Formation {
@@ -165,15 +281,15 @@ fn parse_record(record: &[u8]) -> Result<Record, PackError> {
         count_matches_entries: usize::from(declared) == enemies.len(),
         enemies,
     };
-    let research = Json::object()
-        .with("group_1_mask", format!("0x{group_1:02X}"))
-        .with("group_2_mask", format!("0x{group_2:02X}"))
-        .with("group_1_slots", mask_slots(group_1))
-        .with("group_2_slots", mask_slots(group_2))
-        .with("enemies", groups_json);
     Ok(Record {
         formation,
-        research,
+        meta: FormationMeta {
+            group_1,
+            group_2,
+            enemy_groups,
+        },
+        block: None,
+        index_in_block: None,
     })
 }
 
@@ -249,8 +365,8 @@ fn parse_block(rom: &[u8], decodes: &Decodes, block: &Block) -> Result<Vec<Recor
                 Some(base) => record.formation.id = Some(base + index as u16),
                 None => record.formation.event_battle_index = Some(index as u16),
             }
-            record.research.insert("block", block.name);
-            record.research.insert("index_in_block", index);
+            record.block = Some(block.name);
+            record.index_in_block = Some(index);
             Ok(record)
         })
         .collect()
@@ -274,7 +390,7 @@ fn count_lea_a0(rom: &[u8], offset: usize) -> usize {
 }
 
 /// `extract_inline_formations`: each accepted only when one `lea` loads it.
-fn inline(rom: &[u8]) -> Result<Vec<(InlineFormation, Json)>, PackError> {
+fn inline(rom: &[u8]) -> Result<Vec<(InlineFormation, FormationMeta)>, PackError> {
     INLINE
         .iter()
         .map(|&(label, offset, loaded_by)| {
@@ -305,7 +421,7 @@ fn inline(rom: &[u8]) -> Result<Vec<(InlineFormation, Json)>, PackError> {
                     loaded_by: loaded_by.to_owned(),
                     formation: record.formation,
                 },
-                record.research,
+                record.meta,
             ))
         })
         .collect()
@@ -363,7 +479,7 @@ fn project(value: &Json, keys: &[&str]) -> Json {
 }
 
 /// The whole file.
-pub fn build(rom: &[u8], decodes: &Decodes) -> Result<Json, PackError> {
+pub fn build(rom: &[u8], decodes: &Decodes) -> Result<FormationsOut, PackError> {
     let mut normal = Vec::new();
     for block in &BLOCKS {
         let records = parse_block(rom, decodes, block)?;
@@ -406,7 +522,7 @@ pub fn build(rom: &[u8], decodes: &Decodes) -> Result<Json, PackError> {
         "cells",
     ];
     let grids_research: Vec<Json> = grid_json.iter().map(|g| project(g, &grid_keys)).collect();
-    let grids: Vec<PositionGrid> = grids_research
+    let _grids: Vec<PositionGrid> = grids_research
         .iter()
         .map(|grid| typed(grid, "a position grid"))
         .collect::<Result<_, _>>()?;
@@ -462,61 +578,45 @@ pub fn build(rom: &[u8], decodes: &Decodes) -> Result<Json, PackError> {
                 .unwrap_or(Json::Null),
         );
 
-    let file = FormationsFile {
+    let formation_count = normal.len() as u32;
+    let boss_formation_count = bosses.len() as u32;
+    let group_count = groups.len() as u32;
+    let vehicle_groups = encounters
+        .json
+        .get("vehicle_groups")
+        .cloned()
+        .unwrap_or(Json::Null);
+    Ok(FormationsOut {
         format_version: crate::PACK_FORMAT_VERSION,
-        formation_count: normal.len() as u32,
-        boss_formation_count: bosses.len() as u32,
-        formations: normal.iter().map(|r| r.formation.clone()).collect(),
-        boss_formations: bosses.iter().map(|r| r.formation.clone()).collect(),
-        inline_formations: inline.iter().map(|(f, _)| f.clone()).collect(),
-        encounter_groups: Some(EncounterGroups {
-            group_count: groups.len() as u32,
-            entries_per_group: INDEX_ENTRIES_PER_GROUP as u32,
-            groups,
-        }),
+        kind: "battle_formations",
+        formation_count,
+        boss_formation_count,
+        formations: into_block_outs(normal),
+        boss_formations: into_block_outs(bosses),
+        inline_formations: inline
+            .into_iter()
+            .map(|(entry, meta)| InlineFormationOut {
+                label: entry.label,
+                rom_offset: entry.rom_offset,
+                loaded_by: entry.loaded_by,
+                body: into_body(entry.formation, meta),
+            })
+            .collect(),
+        encounter_groups: EncounterGroupsOut {
+            inner: EncounterGroups {
+                group_count,
+                entries_per_group: INDEX_ENTRIES_PER_GROUP as u32,
+                groups,
+            },
+            source: index_source,
+            group_size_bytes: INDEX_GROUP_SIZE,
+        },
         map_bindings: bindings,
-        position_grids: grids,
-    };
-    let mut out = Json::from_serialize(&file, "the formations")?;
-    let research = Json::object()
-        .with("kind", "battle_formations")
-        .with(
-            "formations",
-            normal
-                .iter()
-                .map(|r| r.research.clone())
-                .collect::<Vec<_>>(),
-        )
-        .with(
-            "boss_formations",
-            bosses
-                .iter()
-                .map(|r| r.research.clone())
-                .collect::<Vec<_>>(),
-        )
-        .with(
-            "inline_formations",
-            inline.into_iter().map(|(_, j)| j).collect::<Vec<_>>(),
-        )
-        .with(
-            "encounter_groups",
-            Json::object()
-                .with("source", index_source)
-                .with("group_size_bytes", INDEX_GROUP_SIZE),
-        )
-        .with("position_grids", grids_research)
-        .with(
-            "vehicle_groups",
-            encounters
-                .json
-                .get("vehicle_groups")
-                .cloned()
-                .unwrap_or(Json::Null),
-        )
-        .with("table", table)
-        .with("census", census);
-    overlay(&mut out, &research);
-    Ok(out)
+        position_grids: grids_research,
+        vehicle_groups,
+        table,
+        census,
+    })
 }
 
 #[cfg(test)]
@@ -539,9 +639,8 @@ mod tests {
         assert_eq!(f.enemies[2].slot, 3);
         assert_eq!(f.enemies[2].enemy_id, 9);
         assert_eq!(mask_slots(0b011), [1, 2]);
-        let groups = serde_json::Value::try_from(&record.research).unwrap();
-        assert_eq!(groups["enemies"][2]["groups"], serde_json::json!([2]));
-        assert_eq!(groups["enemies"][0]["groups"], serde_json::json!([1]));
+        assert_eq!(record.meta.enemy_groups[2], [2]);
+        assert_eq!(record.meta.enemy_groups[0], [1]);
     }
 
     #[test]
