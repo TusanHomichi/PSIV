@@ -1,4 +1,4 @@
-use psiv_memory_verdict::evaluate;
+use psiv_native_verify::memory_verdict::evaluate;
 use serde_json::{Value, json};
 
 fn sample(available: bool) -> Value {

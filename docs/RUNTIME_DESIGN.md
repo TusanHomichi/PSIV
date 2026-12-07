@@ -23,8 +23,7 @@ these crates:
 | [psiv-compare](../rust/psiv-compare/) | Presentation comparison (`presentation-rmse`) and cartridge scene-load work/registry analysis (`psiv-scene-loads`) |
 | [psiv-exit-leaks](../rust/psiv-exit-leaks/) | Godot's leak reports at exit, read from a run's logs: the one check the native verifiers fail a run on ([#123](https://github.com/TusanHomichi/PSIV/issues/123)) |
 | [psiv-check](../rust/psiv-check/) | Repository checks (`docs`, `size`, and source-level `float` guard scanning Rust tokens and CommonMark Rustdoc examples across `psiv-core`, `psiv-data` and `psiv-runtime`) |
-| [psiv-memory-verdict](../rust/psiv-memory-verdict/) | Counter availability and release memory-verdict policy; the Python native verifier calls its JSON bridge |
-| [psiv-native-verify](../rust/psiv-native-verify/) | Native observation contracts, recorded state validation and file identity checks used by the native verifiers |
+| [psiv-native-verify](../rust/psiv-native-verify/) | Native observation contracts, recorded state validation, file identity checks, and release memory-verdict policy (`memory` bridge) used by the native verifiers |
 | [psiv-testkit](../rust/psiv-testkit/) | Scratch directories for the workspace's tests and the campaign runner's replay save store: the one sanctioned `temp_dir()` call ([development](DEVELOPMENT.md#run-checks)) |
 
 Game rules belong in the core; the runtime coordinates them, and Godot presents

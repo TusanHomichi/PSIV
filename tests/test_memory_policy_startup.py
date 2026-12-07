@@ -42,12 +42,13 @@ class ExistingArtifactTests(unittest.TestCase):
             with self.subTest(lock_class=lock_class), tempfile.TemporaryDirectory() as temp:
                 root = Path(temp)
                 target = root / "target"
-                binary = target / "debug/psiv-memory-verdict"
+                binary = target / "debug/psiv-native-verify"
                 binary.parent.mkdir(parents=True)
                 expected = memory_policy._inputs(memory_policy.ROOT)
                 if stale:
-                    expected["rust/psiv-memory-verdict/src/lib.rs"] = "old source"
+                    expected["rust/psiv-native-verify/src/memory_verdict.rs"] = "old source"
                 binary.write_text(f"#!{sys.executable}\nimport json, sys\n"
+                                  "assert sys.argv[1:] in ([], ['memory']), sys.argv\n"
                                   f"identity = {expected!r}\n"
                                   "request = json.load(sys.stdin)\n"
                                   "print(json.dumps(identity if request.get('operation') == "
@@ -59,7 +60,7 @@ class ExistingArtifactTests(unittest.TestCase):
                                  f"print(json.dumps({{'target_directory': {str(target)!r}}}))\n")
                 cargo.chmod(0o755)
                 env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"])
-                env.pop("PSIV_MEMORY_VERDICT_BINARY", None)
+                env.pop("PSIV_NATIVE_VERIFY_BINARY", None)
                 lock = root / "heavy.lock"
                 env["PSIV_HEAVY_LOCK"] = str(lock)
                 env.pop("PSIV_HEAVY_LOCK_HELD", None)
@@ -78,8 +79,9 @@ class ExistingArtifactTests(unittest.TestCase):
 
 class StartupTests(unittest.TestCase):
     def test_identity_covers_every_policy_source_file(self):
-        source = memory_policy.ROOT / "rust/psiv-memory-verdict/src"
-        expected = {str(path.relative_to(memory_policy.ROOT)) for path in source.rglob("*.rs")}
+        source = memory_policy.ROOT / "rust/psiv-native-verify/src"
+        expected = {str(path.relative_to(memory_policy.ROOT))
+                    for path in source.rglob("*.rs") if path.name != "tests.rs"}
         declared = {name for name in memory_policy.BUILD_INPUTS if name.endswith(".rs")}
         self.assertEqual(declared, expected)
 
@@ -87,7 +89,7 @@ class StartupTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             write_inputs(root, "new")
-            binary = root / "debug/psiv-memory-verdict"
+            binary = root / "debug/psiv-native-verify"
             binary.parent.mkdir()
             binary.touch()
             metadata = subprocess.CompletedProcess([], 0, json.dumps({"target_directory": temp}), "")
@@ -112,18 +114,18 @@ class StartupTests(unittest.TestCase):
                 if command[1] == "metadata":
                     return subprocess.CompletedProcess(command, 0, json.dumps(
                         {"target_directory": str(workspace)}), "")
-                binary = Path(command[command.index("--target-dir") + 1]) / "debug/psiv-memory-verdict"
+                binary = Path(command[command.index("--target-dir") + 1]) / "debug/psiv-native-verify"
                 binary.parent.mkdir(parents=True)
                 binary.touch()
                 return subprocess.CompletedProcess(command, 0, json.dumps({
-                    "reason": "compiler-artifact", "target": {"name": "psiv-memory-verdict"},
+                    "reason": "compiler-artifact", "target": {"name": "psiv-native-verify"},
                     "executable": str(binary)}), "")
 
             with mock.patch.dict(os.environ, {}, clear=True), policy_cache(), \
                     mock.patch("subprocess.run", side_effect=cargo), \
                     mock.patch("tools.heavy_lock.heavy_lock_path", return_value=root / "lock"), \
                     mock.patch("tools.heavy_lock.hold_heavy_lock", return_value=contextlib.nullcontext()):
-                built = workspace / "rust-helpers/debug/psiv-memory-verdict"
+                built = workspace / "rust-helpers/debug/psiv-native-verify"
                 self.assertEqual(memory_policy._resolve(root), built)
                 builds = [command for command in commands if command[:2] == ["cargo", "build"]]
                 self.assertEqual(len(builds), 1, commands)

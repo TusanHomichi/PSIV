@@ -1,15 +1,16 @@
 """The glue between Python tools and the small Rust helpers they run.
 
-Five tools run a Rust executable: the native verifier
-(tools/native_verifier.py) and the memory policy (tools/memory_policy.py),
-both JSON in and out, the float guard (tools/float_guard.py), the exit-leak
-scanner (tools/godot.py) and the scene registry reader (`SCENE_LOADS` here:
-`psiv-scene-loads scene-scope`, which oracle/sweep/route_abilities.py and
-tests/event_census.py share, and `scene-chunk-writes`, which
-tests/test_map_patches.py reads). Each other tool declares its `Helper`; this
-module owns the rest. It reads a helper's source inputs for its identity
-handshake, finds or builds its executable, and runs one JSON request/answer
-exchange.
+Four tools run a Rust executable: the native verifier and memory policy
+(both via `psiv-native-verify`, `tools/native_verifier.py` and
+`tools/memory_policy.py`), `psiv-check` (including the float guard,
+`tools/float_guard.py`), the exit-leak scanner (`tools/godot.py`), and the
+scene registry reader (`SCENE_LOADS` here, `psiv-compare`'s
+`psiv-scene-loads`: `scene-scope`, which `oracle/sweep/route_abilities.py`
+and `tests/event_census.py` share, and `scene-chunk-writes`, which
+`tests/test_map_patches.py` reads). Each other tool declares its `Helper`;
+this module owns the rest. It reads a helper's source inputs for its
+identity handshake, finds or builds its executable, and runs one JSON
+request/answer exchange.
 
 `provision` hands back each helper's executable. A `PSIV_*_BINARY` override
 (a Nix or release build) is used as given. A helper with an identity handshake
@@ -129,9 +130,9 @@ def _output_text(stdout: str, stderr: str) -> str:
     return stderr.strip() or stdout.strip()
 
 
-def exchange(binary: Path, request: dict, what: str):
+def exchange(binary: Path, request: dict, what: str, args: tuple[str, ...] = ()):
     """Send `request` to `binary` as JSON on stdin; returns its JSON answer."""
-    run = subprocess.run([str(binary)], input=json.dumps(request),
+    run = subprocess.run([str(binary), *args], input=json.dumps(request),
                          capture_output=True, text=True, check=False)
     if run.returncode:
         raise ValueError(f"{what} failed (exit {run.returncode}): "

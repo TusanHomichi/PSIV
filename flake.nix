@@ -193,7 +193,7 @@
           cargoToml = ./rust/Cargo.toml;
           cargoLock = ./rust/Cargo.lock;
           postUnpack = "cd $sourceRoot/rust && sourceRoot=.";
-          cargoExtraArgs = "--locked -p psiv-memory-verdict -p psiv-native-verify -p psiv-check";
+          cargoExtraArgs = "--locked -p psiv-native-verify -p psiv-check";
           doCheck = false;
           strictDeps = true;
         };
@@ -294,7 +294,6 @@
         platform-tests = pkgs.runCommand "psiv-platform-tests" {
           passthru.testFiles = map (name: "${lib.replaceStrings [ "." ] [ "/" ] name}.py") platformTests;
           nativeBuildInputs = [ (pythonFor pkgs) pkgs.git ];
-          PSIV_MEMORY_VERDICT_BINARY = "${helpersFor pkgs}/bin/psiv-memory-verdict";
           PSIV_NATIVE_VERIFY_BINARY = "${helpersFor pkgs}/bin/psiv-native-verify";
         } ''
           cp -r --no-preserve=mode ${self} tree

@@ -257,7 +257,7 @@ templates provide neither counter: the receipt marks both unavailable rather
 than interpreting zero as a measurement. RSS remains diagnostic in both
 builds because the system allocator can retain freed pages; it is never used
 as a substitute for counted Rust bytes. Counter availability and verdict
-selection belong to `psiv-memory-verdict`. Before taking a Godot slot, the
+selection belong to `psiv-native-verify` (`psiv-native-verify memory`). Before taking a Godot slot, the
 launcher reuses a local JSON bridge only when its embedded build inputs match
 the current source, or builds it under a build-class reservation. A fresh
 process can reuse that artifact under an inherited Godot or Python holder.

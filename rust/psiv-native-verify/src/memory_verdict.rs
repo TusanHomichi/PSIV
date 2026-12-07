@@ -1,13 +1,72 @@
 //! Build-dependent memory evidence policy. Numeric debug-era diagnostics live
 //! in the existing replay adapter; this module alone owns counter capability,
 //! normalization charges and the selection of checks that establish a pass.
-#![forbid(unsafe_code)]
 
 use serde_json::{Value, json};
 
-mod identity;
-
 type Result<T> = std::result::Result<T, String>;
+
+struct Bracket {
+    static_growth_kb: f64,
+    rust_growth_kb: f64,
+    bound_mb: f64,
+    object_bound: i64,
+    object_growth: i64,
+    orphan_nodes: i64,
+    caches_pass: bool,
+}
+
+impl Bracket {
+    fn from_request(request: &Value, verdict: &Value) -> Result<Self> {
+        let static_growth_kb = request
+            .get("static_growth_kb")
+            .and_then(Value::as_f64)
+            .ok_or("bracket lacks static growth")?;
+        let rust_growth_kb = request
+            .get("rust_growth_kb")
+            .and_then(Value::as_f64)
+            .ok_or("bracket lacks Rust growth")?;
+        let bound_mb = request
+            .get("bound_mb")
+            .and_then(Value::as_f64)
+            .ok_or("bracket lacks bound")?;
+        let object_bound = request
+            .get("object_bound")
+            .and_then(Value::as_i64)
+            .ok_or("bracket lacks object bound")?;
+        let object_growth = verdict
+            .get("object_growth")
+            .and_then(Value::as_i64)
+            .ok_or("bracket lacks object growth")?;
+        let orphan_nodes = verdict
+            .get("orphan_nodes")
+            .and_then(Value::as_i64)
+            .ok_or("bracket lacks orphan count")?;
+        let caches = verdict
+            .get("caches")
+            .and_then(Value::as_object)
+            .ok_or("bracket lacks caches")?;
+        Ok(Self {
+            static_growth_kb,
+            rust_growth_kb,
+            bound_mb,
+            object_bound,
+            object_growth,
+            orphan_nodes,
+            caches_pass: caches
+                .values()
+                .all(|cache| cache.get("pass") == Some(&Value::Bool(true))),
+        })
+    }
+
+    fn passes(&self, available: bool) -> bool {
+        (!available || self.static_growth_kb / 1024.0 <= self.bound_mb)
+            && self.rust_growth_kb / 1024.0 <= self.bound_mb
+            && self.object_growth <= self.object_bound
+            && (!available || self.orphan_nodes == 0)
+            && self.caches_pass
+    }
+}
 
 /// The static counter's availability the samples agree on, or `None` when
 /// there is no sample to say.
@@ -168,42 +227,8 @@ fn finalize(request: Value) -> Result<Value> {
             }
             return Ok(verdict);
         }
-        let static_growth = request
-            .get("static_growth_kb")
-            .and_then(Value::as_f64)
-            .ok_or("bracket lacks static growth")?;
-        let rust_growth = request
-            .get("rust_growth_kb")
-            .and_then(Value::as_f64)
-            .ok_or("bracket lacks Rust growth")?;
-        let bound = request
-            .get("bound_mb")
-            .and_then(Value::as_f64)
-            .ok_or("bracket lacks bound")?;
-        let object_bound = request
-            .get("object_bound")
-            .and_then(Value::as_i64)
-            .ok_or("bracket lacks object bound")?;
-        let objects = verdict
-            .get("object_growth")
-            .and_then(Value::as_i64)
-            .ok_or("bracket lacks object growth")?;
-        let orphans = verdict
-            .get("orphan_nodes")
-            .and_then(Value::as_i64)
-            .ok_or("bracket lacks orphan count")?;
-        let caches = verdict
-            .get("caches")
-            .and_then(Value::as_object)
-            .ok_or("bracket lacks caches")?;
-        let pass = (!available || static_growth / 1024.0 <= bound)
-            && rust_growth / 1024.0 <= bound
-            && objects <= object_bound
-            && (!available || orphans == 0)
-            && caches
-                .values()
-                .all(|cache| cache.get("pass") == Some(&Value::Bool(true)));
-        verdict["pass"] = json!(pass);
+        let bracket = Bracket::from_request(&request, &verdict)?;
+        verdict["pass"] = json!(bracket.passes(available));
         verdict["static_available"] = json!(available);
         verdict["orphan_monitor_available"] = json!(available);
         if !available {
@@ -259,7 +284,7 @@ fn finalize(request: Value) -> Result<Value> {
 /// A request-level error is explicit JSON and can never be read as a pass.
 pub fn evaluate(request: Value) -> Value {
     let result = match request.get("operation").and_then(Value::as_str) {
-        Some("identity") => Ok(identity::build_inputs()),
+        Some("identity") => Ok(crate::identity::build_inputs()),
         Some("prepare") => Ok(prepare(request)),
         Some("finalize") => finalize(request),
         _ => Err("unknown memory policy operation".into()),

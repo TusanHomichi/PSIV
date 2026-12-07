@@ -11,13 +11,12 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from tools import memory_policy, native_verifier, py_suite, rust_helper
+from tools import native_verifier, py_suite, rust_helper
 from tools.gate import FAST_COMMANDS, GATE_COMMANDS
 from tools.py_suite import SLOW_PYTHON_MODULES
 
-#: Each helper the suite's modules run, by package: the variable its workers read.
+#: Each helper the suite's modules run, by binary: the variable its workers read.
 HELPERS = {"psiv-native-verify": "PSIV_NATIVE_VERIFY_BINARY",
-           "psiv-memory-verdict": "PSIV_MEMORY_VERDICT_BINARY",
            "psiv-check": "PSIV_CHECK_BINARY",
            "psiv-exit-leaks": "PSIV_EXIT_LEAKS_BINARY",
            "psiv-scene-loads": "PSIV_SCENE_LOADS_BINARY"}
@@ -30,8 +29,7 @@ class FakeCargo:
 
     def __init__(self):
         root = native_verifier.ROOT
-        self.identity = {"psiv-native-verify": rust_helper.source_inputs(root, native_verifier.INPUTS),
-                         "psiv-memory-verdict": rust_helper.source_inputs(root, memory_policy.BUILD_INPUTS)}
+        self.identity = {"psiv-native-verify": rust_helper.source_inputs(root, native_verifier.INPUTS)}
         self.commands = []
 
     def __call__(self, command, **kwargs):

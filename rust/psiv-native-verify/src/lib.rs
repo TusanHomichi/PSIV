@@ -11,6 +11,8 @@ use sha2::{Digest, Sha256};
 
 pub mod ending_credits;
 pub mod ending_staff;
+pub mod identity;
+pub mod memory_verdict;
 
 /// What the staff and credits endings share: pinned oracle frames, ordered
 /// observations, exact comparisons and the verdict that records them. Each
