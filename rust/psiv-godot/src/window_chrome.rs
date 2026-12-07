@@ -7,13 +7,29 @@
 //! frame: [`WindowTiles`] cuts its nine roles with each plane word's flips
 //! baked in, and [`nine_slice`] is the one order its cells are laid in.
 
-use godot::classes::{Image, ImageTexture};
+use godot::classes::{Image, ImageTexture, Node2D};
 use godot::prelude::*;
 
 use psiv_data::{DialogueSet, Role};
 
 /// The window strip's first cell is VRAM pattern `$680`.
 const WINDOW_BASE_TILE: u16 = 0x680;
+/// Shared field-window z-index: above field actors and sprites, below screen transitions.
+pub(crate) const OVERLAY_Z_INDEX: i32 = 1000;
+
+/// Configures an overlay window node's z-layer and initial hidden state.
+pub(crate) fn init_overlay_node(node: &mut Node2D) {
+    node.set_z_index(OVERLAY_Z_INDEX);
+    node.set_z_as_relative(false);
+    node.set_visible(false);
+}
+
+/// Draws a sequence of prebuilt window or font region quads onto `node`.
+pub(crate) fn draw_quads<'a>(node: &mut Node2D, quads: impl IntoIterator<Item = &'a Quad>) {
+    for quad in quads {
+        node.draw_texture_rect_region(&quad.texture, quad.dest, quad.src);
+    }
+}
 
 /// One blit: a texture, where it goes, and which part of it to use.
 pub(crate) struct Quad {

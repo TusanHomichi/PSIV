@@ -9,7 +9,7 @@
 use godot::classes::{INode2D, Node2D};
 use godot::prelude::*;
 
-use crate::window_chrome::Quad;
+use crate::window_chrome::{Quad, draw_quads};
 
 /// One line's window quads.
 #[derive(GodotClass)]
@@ -30,10 +30,7 @@ impl INode2D for WindowLayer {
 
     fn draw(&mut self) {
         let quads = std::mem::take(&mut self.quads);
-        for quad in &quads {
-            self.base_mut()
-                .draw_texture_rect_region(&quad.texture, quad.dest, quad.src);
-        }
+        draw_quads(&mut self.base_mut(), &quads);
         self.quads = quads;
     }
 }

@@ -35,7 +35,7 @@ unsafe extern "C" {
 static CHIP_TYPE: Once = Once::new();
 
 /// A YM2612 register surface backed by Nuked OPN2 in YM2612 mode.
-pub struct Ym2612 {
+pub(crate) struct Ym2612 {
     chip: *mut PsivYm,
 }
 

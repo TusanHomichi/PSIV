@@ -268,11 +268,7 @@ pub(super) fn compose(screen: &mut BattleScreen) {
         }
     }
     // Sprites after the planes: the cursor's priority bit puts it above them.
-    for quad in quads.into_iter().chain(sprites) {
-        screen
-            .base_mut()
-            .draw_texture_rect_region(&quad.texture, quad.dest, quad.src);
-    }
+    crate::window_chrome::draw_quads(&mut screen.base_mut(), quads.iter().chain(&sprites));
 }
 
 /// The name window shows the first enemy the story still shows, in the order

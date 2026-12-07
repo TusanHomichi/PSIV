@@ -207,6 +207,10 @@ impl SoundRam {
         self.tracks.retain(|state| state.role != Role::Music);
         let effects = std::mem::replace(&mut self.tracks, tracks);
         self.tracks.extend(effects);
+        self.reset_timing(tempo);
+    }
+
+    pub(super) fn reset_timing(&mut self, tempo: u8) {
         self.tempo = tempo;
         self.tempo_counter = tempo;
         self.fade_steps = 0;
@@ -249,12 +253,13 @@ struct TickContext {
 
 impl TickContext {
     fn queue_sound(&mut self, id: u8) {
-        if self
-            .pending_sound
-            .is_none_or(|old| sound_priority(id) >= sound_priority(old))
-        {
-            self.pending_sound = Some(id);
-        }
+        queue_slot(&mut self.pending_sound, id);
+    }
+}
+
+fn queue_slot(slot: &mut Option<u8>, id: u8) {
+    if slot.is_none_or(|old| sound_priority(id) >= sound_priority(old)) {
+        *slot = Some(id);
     }
 }
 
@@ -355,12 +360,7 @@ impl Driver {
         if id < 0x81 {
             return;
         }
-        if self
-            .pending_sound
-            .is_none_or(|old| sound_priority(id) >= sound_priority(old))
-        {
-            self.pending_sound = Some(id);
-        }
+        queue_slot(&mut self.pending_sound, id);
     }
 
     /// `UpdateSound` (`ps4.sound_driver.asm:1-71`): `DoTempo`, `DoFadeOut`,

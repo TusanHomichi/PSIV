@@ -16,11 +16,11 @@ const TP_LABEL_PATTERNS: [u16; 2] = [0x6FA, 0x6F9];
 /// run. The colon/string representation is semantic only; drawing it as
 /// ordinary glyphs overwrites the summary window's right border.
 pub(super) fn draw_level(chrome: &CampChrome, quads: &mut Vec<Quad>, level: u16, cell: (i32, i32)) {
-    draw_text(chrome, quads, "LV", cell);
+    chrome.push_text(quads, "LV", cell);
     // Level uses the ordinary menu-font decimal run ($69B onward). The
     // second decimal run is reserved for the HP/TP values in the summary
     // window and would render `1` as the wrong glyph at the receipt cell.
-    draw_text(chrome, quads, &format!("{level:>2}"), (cell.0 + 2, cell.1));
+    chrome.push_text(quads, &format!("{level:>2}"), (cell.0 + 2, cell.1));
 }
 
 pub(super) fn draw_status_pair(
@@ -38,12 +38,12 @@ pub(super) fn draw_status_pair(
                 quads.push(quad);
             }
         }
-        quads.extend(chrome.text(":", (cell.0 + 2, cell.1)));
+        chrome.push_text(quads, ":", (cell.0 + 2, cell.1));
         if let Some(quad) = chrome.window_word(0x680, (cell.0 + 3, cell.1)) {
             quads.push(quad);
         }
     } else {
-        draw_text(chrome, quads, label, cell);
+        chrome.push_text(quads, label, cell);
     }
     quads.extend(chrome.number(&format!("{current:>3}"), (cell.0 + 3, cell.1)));
     if let Some(quad) = chrome.window_word(STATUS_SLASH_PATTERN, (cell.0 + 6, cell.1)) {
@@ -119,7 +119,7 @@ pub(super) fn draw_status_text(
         (format!("{money} MST"), STATUS_TEXT[18].cell),
     ];
     for (text, cell) in lines {
-        draw_text(chrome, quads, &text, cell);
+        chrome.push_text(quads, &text, cell);
     }
     draw_level(chrome, quads, character.level, STATUS_TEXT[2].cell);
     draw_status_pair(
@@ -138,10 +138,6 @@ pub(super) fn draw_status_text(
         character.max_tp,
         STATUS_TEXT[5].cell,
     );
-}
-
-fn draw_text(chrome: &CampChrome, quads: &mut Vec<Quad>, text: &str, cell: (i32, i32)) {
-    quads.extend(chrome.text(text, cell));
 }
 
 #[cfg(test)]

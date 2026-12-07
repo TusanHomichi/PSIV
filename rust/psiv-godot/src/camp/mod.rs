@@ -23,6 +23,7 @@ use std::rc::Rc;
 use psiv_runtime::{CampView, Frame, FrameMode};
 
 use crate::Field;
+use crate::window_chrome::{draw_quads, init_overlay_node};
 
 use self::chrome::{CampChrome, Quad};
 
@@ -65,19 +66,14 @@ impl INode2D for CampMenu {
     }
 
     fn ready(&mut self) {
-        self.base_mut().set_z_index(1000);
-        self.base_mut().set_z_as_relative(false);
-        self.base_mut().set_visible(false);
+        init_overlay_node(&mut self.base_mut());
     }
 
     fn draw(&mut self) {
         let Some(list) = self.draw_list() else {
             return;
         };
-        for quad in list.quads {
-            self.base_mut()
-                .draw_texture_rect_region(&quad.texture, quad.dest, quad.src);
-        }
+        draw_quads(&mut self.base_mut(), &list.quads);
         if let Some((portrait, rect)) = list.portrait {
             self.base_mut().draw_texture_rect(&portrait, rect, false);
         }
@@ -153,9 +149,11 @@ impl CampMenu {
     pub(crate) fn sync(&mut self, view: Option<&CampView>) {
         match view {
             Some(view) => {
-                self.view = Some(view.clone());
                 self.base_mut().set_visible(true);
-                self.base_mut().queue_redraw();
+                if self.view.as_ref() != Some(view) {
+                    self.view = Some(view.clone());
+                    self.base_mut().queue_redraw();
+                }
             }
             None => {
                 if self.view.take().is_some() {
@@ -202,12 +200,12 @@ impl Field {
         let view = self
             .session
             .as_ref()
-            .and_then(|session| session.camp_view())
-            .cloned();
+            .and_then(|session| session.camp_view());
+        let visible = view.is_some();
         if let Some(menu) = self.camp_menu.as_mut() {
-            menu.bind_mut().sync(view.as_ref());
+            menu.bind_mut().sync(view);
         }
-        if view.is_some() {
+        if visible {
             self.place_camp_menu();
         }
     }
