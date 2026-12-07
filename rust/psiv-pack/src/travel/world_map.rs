@@ -13,6 +13,7 @@ use psiv_data::WorldMapAsset;
 
 use crate::PackError;
 use crate::decode::Decodes;
+use crate::m68k::l_usize;
 use crate::maps::layouts::map_palette_rgb;
 use crate::maps::records::walk_map;
 use crate::png;
@@ -91,13 +92,6 @@ const PLANETS: [PlanetSpec; 2] = [
     },
 ];
 
-fn be32(rom: &[u8], at: usize) -> Result<usize, PackError> {
-    let bytes = rom
-        .get(at..at + 4)
-        .ok_or_else(|| PackError(format!("world map pointer at 0x{at:06X} runs past the ROM")))?;
-    Ok(u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize)
-}
-
 fn check_guards(rom: &[u8]) -> Result<(), PackError> {
     for (offset, length, digest) in WORLD_MAP_GUARDS {
         if !crate::rom::matches_pin(rom, offset, (length, digest)) {
@@ -114,7 +108,7 @@ fn render_planet(
     spec: &PlanetSpec,
     trees: &[(usize, usize)],
 ) -> Result<(Vec<u8>, WorldMapAsset), PackError> {
-    let map_ptr = be32(rom, FIELD_MAP_PTRS + spec.map_id * 4)?;
+    let map_ptr = l_usize(rom, FIELD_MAP_PTRS + spec.map_id * 4)?;
     let record = walk_map(rom, spec.map_id, map_ptr, trees)?;
     let rgb = map_palette_rgb(rom, record.palette.pointer)?;
     let start = spec.palette_line * 16;
@@ -130,7 +124,7 @@ fn render_planet(
     let mut pixels = vec![0u8; width * height];
 
     for strip_index in 0..spec.strips {
-        let strip_ptr = be32(rom, spec.strip_table + strip_index * 4)?;
+        let strip_ptr = l_usize(rom, spec.strip_table + strip_index * 4)?;
         let strip = rom.get(strip_ptr..strip_ptr + STRIP_BYTES).ok_or_else(|| {
             PackError(format!(
                 "world map {} strip {strip_index} at 0x{strip_ptr:06X} runs past the ROM",

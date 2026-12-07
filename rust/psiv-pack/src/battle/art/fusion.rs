@@ -10,7 +10,7 @@ use crate::decode::nemesis;
 use crate::json::Json;
 use crate::m68k;
 use crate::rom::hex6;
-use crate::{PackError, png};
+use crate::{PackError, png, refuse};
 
 /// `BattleObj_Fusion`, its first-run test and `jsr loc_12618`, pinned by
 /// length and SHA-256 (#461).
@@ -31,10 +31,6 @@ const MAPPING_FIELD: u16 = 0x000C;
 /// The Zol slug, whose turn this is and whose palette the pieces use.
 const ZOL_SLUG: usize = 34;
 const PNG_DIRECTORY: &str = "battle/art/fusion";
-
-fn refuse<T>(message: String) -> Result<T, PackError> {
-    Err(PackError(message))
-}
 
 /// `fusion_mappings`: the distinct records `move.l #record,$C(a4)` selects.
 fn mappings(rom: &[u8]) -> Result<Vec<usize>, PackError> {

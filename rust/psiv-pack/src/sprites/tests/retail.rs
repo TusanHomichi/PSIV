@@ -1,6 +1,5 @@
 use super::*;
 use crate::{decode::Decodes, gfx, maps::layouts::map_palette_rgb};
-use sha2::{Digest, Sha256};
 
 /// Independent streamed renderer: read raw six-byte pieces and nibbles at
 /// their ROM addresses. Does not call decode_mapping, decode_tile or compose.
@@ -63,9 +62,7 @@ fn party_tables_geometry_cycles_mirrors_timing_and_pixels_match_retail() {
         assert_eq!(routine.sprite_tile_props, Some(0x40));
         assert_eq!(
             sprite.art_sha256,
-            crate::png::hex(&Sha256::digest(
-                &data[sprite.art_offset..sprite.art_offset + 0x900]
-            ))
+            crate::rom::sha256(&data[sprite.art_offset..sprite.art_offset + 0x900])
         );
         let s = &sprite.sheet;
         assert_eq!(

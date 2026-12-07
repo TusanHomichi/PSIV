@@ -4,7 +4,7 @@
 use crate::PackError;
 use crate::json::Json;
 
-const COLLISION_CELL_PIXELS: i32 = 16;
+const COLLISION_CELL_PIXELS: i32 = psiv_data::COLLISION_CELL_PIXELS as i32;
 /// `XYRangeJmpTbl`'s routines, by range id, less their `XYRange_` prefix.
 pub const XY_RANGES: [&str; 15] = [
     "Null",

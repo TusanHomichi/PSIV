@@ -43,8 +43,7 @@ pub fn bank_address(bank: &str) -> u16 {
 }
 
 fn word(rom: &[u8], at: usize) -> Option<u16> {
-    let bytes = rom.get(at..at + 2)?;
-    Some(u16::from_be_bytes([bytes[0], bytes[1]]))
+    crate::m68k::w(rom, at).ok()
 }
 
 /// Non-overlapping left-to-right matches of `pattern`, where `None` is any

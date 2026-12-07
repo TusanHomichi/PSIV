@@ -22,13 +22,25 @@ impl From<M68kError> for crate::PackError {
 }
 
 fn field<const N: usize>(rom: &[u8], at: usize) -> Result<[u8; N], M68kError> {
-    rom.get(at..at + N)
+    let oob = || {
+        M68kError(format!(
+            "0x{at:06X}: a {N}-byte read runs past the end of the image"
+        ))
+    };
+    let end = at.checked_add(N).ok_or_else(oob)?;
+    rom.get(at..end)
         .map(|bytes| bytes.try_into().expect("N bytes"))
-        .ok_or_else(|| {
-            M68kError(format!(
-                "0x{at:06X}: a {N}-byte read runs past the end of the image"
-            ))
-        })
+        .ok_or_else(oob)
+}
+
+/// The unsigned byte at `at`.
+pub fn u8_at(rom: &[u8], at: usize) -> Result<u8, M68kError> {
+    field::<1>(rom, at).map(|[b]| b)
+}
+
+/// The signed byte at `at`.
+pub fn s8_at(rom: &[u8], at: usize) -> Result<i8, M68kError> {
+    u8_at(rom, at).map(|b| b as i8)
 }
 
 /// The big-endian word at `at`.
@@ -44,6 +56,11 @@ pub fn sw(rom: &[u8], at: usize) -> Result<i16, M68kError> {
 /// The big-endian long at `at`.
 pub fn l(rom: &[u8], at: usize) -> Result<u32, M68kError> {
     field(rom, at).map(u32::from_be_bytes)
+}
+
+/// The big-endian long at `at`, widened to `usize`.
+pub fn l_usize(rom: &[u8], at: usize) -> Result<usize, M68kError> {
+    l(rom, at).map(|v| v as usize)
 }
 
 /// Require `opcode` as the word at `at`.

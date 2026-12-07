@@ -4,8 +4,6 @@
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 
-use sha2::{Digest, Sha256};
-
 use super::compose::{
     Bounds, Reading, Sheet, SheetSequence, SpriteCensus, TileSource, build_sheet, compose_frame,
     mapping_box, union_box,
@@ -20,8 +18,7 @@ use crate::gfx::{self, TILE_SIZE};
 use crate::map_symbols::CHARACTER_SYMBOLS;
 use crate::maps::layouts::TilePatterns;
 use crate::maps::records::MapRecord;
-use crate::png::hex;
-use crate::rom::hex6;
+use crate::rom::{hex6, sha256};
 
 const CHAR_FIELD_ART_PTRS: usize = 0x05E732;
 const CHAR_SPRITE_MAPPINGS_PTRS: usize = 0x05E75E;
@@ -271,9 +268,7 @@ pub fn party_sprites(
             art_offset,
             mappings_addr,
             sheet,
-            art_sha256: hex(&Sha256::digest(
-                &rom[art_offset..art_offset + PARTY_ART_BYTES],
-            )),
+            art_sha256: sha256(&rom[art_offset..art_offset + PARTY_ART_BYTES]),
         });
     }
     Ok(sprites)
@@ -347,7 +342,7 @@ pub fn vehicle_sprites(
             compressed_size: decoded.consumed(),
             art_size: data.len(),
             sheet,
-            art_sha256: hex(&Sha256::digest(&data)),
+            art_sha256: sha256(&data),
         });
     }
     Ok(sprites)

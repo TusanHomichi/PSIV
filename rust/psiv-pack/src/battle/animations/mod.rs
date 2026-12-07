@@ -21,7 +21,7 @@ use super::names::{Display, display, enemy_symbols};
 use crate::json::Json;
 use crate::rom::hex6;
 use crate::sound_defs::SFX_NAMES;
-use crate::{PackError, rom::EXPECTED_SHA256};
+use crate::{PackError, refuse, rom::EXPECTED_SHA256};
 
 const ENEMY_ATTACK_OFFS: usize = 0x00D0A4;
 const ENEMY_ATTACK_COUNT: usize = 153;
@@ -52,18 +52,16 @@ const SOUND_INDEX_ADDRESS: [u8; 4] = [0x00, 0xFF, 0x50, 0x0A];
 /// `ENEMY_ART_TABLE`'s record size, which the source names.
 const ENEMY_ART_STRIDE: usize = 20;
 
-fn refuse<T>(message: String) -> Result<T, PackError> {
-    Err(PackError(message))
+pub(super) fn s16(value: u16) -> i64 {
+    i64::from(value as i16)
 }
 
 pub(crate) fn word(rom: &[u8], at: usize) -> Option<u16> {
-    rom.get(at..at + 2)
-        .map(|b| u16::from_be_bytes([b[0], b[1]]))
+    crate::m68k::w(rom, at).ok()
 }
 
 pub(crate) fn long(rom: &[u8], at: usize) -> Option<u32> {
-    rom.get(at..at + 4)
-        .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+    crate::m68k::l(rom, at).ok()
 }
 
 pub(crate) fn int(value: &Json, key: &str) -> Option<i128> {
@@ -142,7 +140,7 @@ fn attack_routines(rom: &[u8]) -> Result<Vec<usize>, PackError> {
         ));
     }
     if distinct.first() != Some(&0x00D218) || distinct.last() != Some(&0x010ECC) {
-        return refuse("EnemyAttackOffs routine range is not retail".into());
+        return refuse("EnemyAttackOffs routine range is not retail");
     }
     Ok(routines)
 }

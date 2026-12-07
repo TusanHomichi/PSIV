@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use super::{int, long, string, word};
+use super::{int, long, s16, string, word};
 use crate::json::Json;
 use crate::rom::hex6;
 
@@ -51,10 +51,6 @@ fn site(object_id: i128, at: usize, field: u16, kind: &str) -> Json {
         .with("field", format!("${field:02X}(a4)"))
         .with("axis", axis(field))
         .with("kind", kind)
-}
-
-fn s16(value: u16) -> i64 {
-    i64::from(value as i16)
 }
 
 fn s32(value: u32) -> i64 {

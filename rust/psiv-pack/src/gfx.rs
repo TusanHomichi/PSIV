@@ -282,7 +282,6 @@ pub fn decompress_art(
     exact: Option<usize>,
     bound: Option<usize>,
 ) -> Result<ArtRecord, crate::PackError> {
-    use sha2::{Digest, Sha256};
     let refuse = |message: String| Err(crate::PackError(message));
     let header = crate::decode::nemesis::read_header(rom, offset)?;
     let (data, consumed) = decodes.nemesis(offset)?;
@@ -325,8 +324,8 @@ pub fn decompress_art(
         header_word: u16::from_be_bytes([rom[offset], rom[offset + 1]]),
         compressed_size: size,
         tile_count: header.tile_count,
-        compressed_sha256: crate::png::hex(&Sha256::digest(compressed)),
-        decompressed_sha256: crate::png::hex(&Sha256::digest(&data)),
+        compressed_sha256: crate::rom::sha256(compressed),
+        decompressed_sha256: crate::rom::sha256(&data),
         data,
     })
 }

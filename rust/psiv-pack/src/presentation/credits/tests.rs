@@ -112,7 +112,7 @@ fn retail_credits_preserve_all_raw_records_attributes_and_terminators() {
     // run later in the stream and H/V inline branches are covered by decoder
     // synthetic vectors. Attribute bits must survive unchanged here.
     for m in &a.mappings {
-        let literal = word(r, m.rom_addr as usize + 4).unwrap();
+        let literal = crate::m68k::w(r, m.rom_addr as usize + 4).unwrap();
         assert_eq!(m.words[0], literal.wrapping_add(m.base_tile));
     }
 }

@@ -17,7 +17,6 @@ use psiv_data::{
     MapBinding, PositionGrid,
 };
 use serde::de::DeserializeOwned;
-use sha2::{Digest, Sha256};
 
 use super::range;
 use crate::PackError;
@@ -25,7 +24,7 @@ use crate::decode::{Call, Decodes};
 use crate::json::{Json, overlay};
 use crate::maps::encounters::extract_encounter_binding;
 use crate::png::hex;
-use crate::rom::hex6;
+use crate::rom::{hex6, sha256};
 
 const HEADER_SIZE: usize = 7;
 const TERMINATOR: u8 = 0xFF;
@@ -223,7 +222,7 @@ fn decompress(rom: &[u8], decodes: &Decodes, block: &Block) -> Result<(Vec<u8>, 
         .with("rom_end_exclusive", hex6(block.end))
         .with("compression", "kosinski")
         .with("compressed_size", compressed.len())
-        .with("compressed_sha256", hex(&Sha256::digest(compressed)))
+        .with("compressed_sha256", sha256(compressed))
         .with("decompressed_size", bytes.len());
     Ok((bytes, source))
 }

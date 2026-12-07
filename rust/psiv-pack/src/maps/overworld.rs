@@ -9,8 +9,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use sha2::{Digest, Sha256};
-
 use super::layouts::{
     Blob, COLLISION_CELL_TILES, Layout, MapLayout, MapLayoutSpec, Plane, collision_at,
     decode_chunks, decode_collision, decode_layout_section, decode_tilesets, layout_spec,
@@ -22,7 +20,7 @@ use crate::decode::Decodes;
 use crate::json::Json;
 use crate::map_symbols::event_flag_symbol;
 use crate::png::hex;
-use crate::rom::hex6;
+use crate::rom::{hex6, sha256};
 
 pub mod patches;
 pub use patches::{LayoutPatch, PatchWrite, decode_patches};
@@ -365,7 +363,7 @@ pub fn read_page_table(rom: &[u8], map_id: usize, plane: Plane) -> Result<PageTa
         pages.push(Page {
             index,
             rom_offset: pointer,
-            sha256: hex(&Sha256::digest(&rom[pointer..pointer + PAGE_BYTES])),
+            sha256: sha256(&rom[pointer..pointer + PAGE_BYTES]),
             aliases,
         });
     }
@@ -456,7 +454,7 @@ pub fn decode_plane(rom: &[u8], table: &PageTable) -> Result<Layout, PackError> 
             rom_offset: start,
             compressed_length: end - start,
             decompressed_length: end - start,
-            sha256: hex(&Sha256::digest(&rom[start..end])),
+            sha256: sha256(&rom[start..end]),
         },
         anomaly,
     })

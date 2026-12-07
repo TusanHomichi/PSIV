@@ -84,6 +84,11 @@ impl From<png::PngError> for PackError {
     }
 }
 
+/// Convenience constructor for returning `Err(PackError(message))`.
+pub(crate) fn refuse<T>(message: impl Into<String>) -> Result<T, PackError> {
+    Err(PackError(message.into()))
+}
+
 /// One independent part of the pack.
 pub struct Section {
     /// The name the progress line shows.

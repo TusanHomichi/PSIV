@@ -16,7 +16,7 @@ use crate::decode::enigma;
 use crate::json::Json;
 use crate::rom::hex6;
 use crate::rom::safe_filename;
-use crate::{PackError, gfx, png};
+use crate::{PackError, gfx, png, refuse};
 
 /// `BATTLE_BG_TABLE`: art, plane mapping and palette pointers per entry.
 const TABLE: usize = 0x006ED4;
@@ -123,10 +123,6 @@ pub(super) const NO_BACKGROUND: u8 = 0xFF;
 const DARK_FORCE_2_SWAP: (u8, u8) = (4, 5);
 /// `GetMotaBattleBGIndex` stores index+1 and keeps 0 for index 0.
 const MOTA_STORED_BIAS: u8 = 1;
-
-fn refuse<T>(message: String) -> Result<T, PackError> {
-    Err(PackError(message))
-}
 
 fn slice(rom: &[u8], at: usize, len: usize) -> Result<&[u8], PackError> {
     rom.get(at..at + len)

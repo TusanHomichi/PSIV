@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use super::draw::OVERLAY_TRANSPARENT_INDICES;
-use super::layouts::{collision_type_name, unloaded_patterns};
+use super::layouts::{COLLISION_CELL_PIXELS, collision_type_name, unloaded_patterns};
 use super::overworld::{MapSection, check_code_sites, opening_patches};
 use super::patches::ATLAS_TILE_PIXELS;
 use super::pictures::{Pictures, map_stem};
@@ -21,7 +21,6 @@ use crate::sprites::objects::{FIELD_OBJECT_COUNT, FIELD_OBJECTS_JMP_TBL};
 use crate::sprites::records::FACINGS;
 use crate::warps::XY_RANGES;
 
-const COLLISION_CELL_PIXELS: usize = 16;
 const STANDING_CELL_Y_OFFSET: usize = 1;
 const COLLISION_TYPE_SPACE: usize = 16;
 const NAMED_COLLISION_TYPES: [u8; 8] = [0x0, 0x1, 0x2, 0x8, 0x9, 0xA, 0xB, 0xC];

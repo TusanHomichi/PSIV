@@ -8,21 +8,16 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use sha2::{Digest, Sha256};
-
 use crate::json::Json;
 use crate::png::hex;
-use crate::{PackError, Rom};
+use crate::rom::sha256;
+use crate::{PackError, Rom, m68k, refuse};
 
 const RECORD_BYTES: usize = 8;
 const FIXED_POINT: i32 = 256;
 const FACING_UNCHANGED: u8 = 0xFF;
-const COLLISION_CELL_PIXELS: u8 = 16;
+const COLLISION_CELL_PIXELS: u8 = psiv_data::COLLISION_CELL_PIXELS as u8;
 const NAME: &str = "npc_commands.json";
-
-fn refuse<T>(message: String) -> Result<T, PackError> {
-    Err(PackError(message))
-}
 
 fn facing_name(byte: u8) -> Option<&'static str> {
     match byte {
@@ -180,7 +175,7 @@ fn speed_json(
             "rom_end",
             format!("0x{:06X}", offset + commands.len() * RECORD_BYTES),
         )
-        .with("sha256", hex(&Sha256::digest(block)))
+        .with("sha256", sha256(block))
         .with("velocity", velocity)
         .with("pixels_per_frame", per_frame(velocity))
         .with("frames_per_cell", frames.into_iter().collect::<Vec<_>>())
@@ -207,14 +202,7 @@ fn dispatch_site(rom: &[u8]) -> Result<(usize, usize), PackError> {
             hits.len()
         ));
     };
-    let table = u32::from_be_bytes([rom[site + 2], rom[site + 3], rom[site + 4], rom[site + 5]]);
-    Ok((site, table as usize))
-}
-
-fn long(rom: &[u8], at: usize) -> Result<usize, PackError> {
-    rom.get(at..at + 4)
-        .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize)
-        .ok_or_else(|| PackError(format!("a read at 0x{at:06X} runs past the end of the ROM")))
+    Ok((site, m68k::l_usize(rom, site + 2)?))
 }
 
 /// `extract_npc_commands`: the tables, as the pack emits them.
@@ -226,7 +214,7 @@ pub fn extract_npc_commands(rom: &[u8]) -> Result<Json, PackError> {
         ));
     }
     // The tables sit flush behind the pointers, so the gap is the pointer count.
-    let first = long(rom, table)?;
+    let first = m68k::l_usize(rom, table)?;
     if first <= table || !(first - table).is_multiple_of(4) {
         return refuse(format!(
             "the speed table at 0x{table:06X} points at 0x{first:06X}, which is not a whole \
@@ -234,7 +222,7 @@ pub fn extract_npc_commands(rom: &[u8]) -> Result<Json, PackError> {
         ));
     }
     let pointers = (0..(first - table) / 4)
-        .map(|i| long(rom, table + i * 4))
+        .map(|i| m68k::l_usize(rom, table + i * 4))
         .collect::<Result<Vec<_>, _>>()?;
     let strides: BTreeSet<i64> = pointers
         .windows(2)
@@ -281,12 +269,11 @@ pub fn extract_npc_commands(rom: &[u8]) -> Result<Json, PackError> {
     if tables.iter().any(|t| shape(&t.2) != shape(reference)) {
         return refuse(
             "the speed tables do not hold the same commands; the id cannot be read as a \
-             direction independent of the speed"
-                .into(),
+             direction independent of the speed",
         );
     }
     if tables.iter().any(|t| t.2.iter().any(|c| c.unused != 0)) {
-        return refuse("a command's trailing byte is not zero".into());
+        return refuse("a command's trailing byte is not zero");
     }
 
     let directions: BTreeSet<&str> = reference.iter().filter_map(Command::direction).collect();
@@ -514,7 +501,7 @@ mod tests {
         // `lea (abs).l,a1 / add.w d7,d7 / add.w d7,d7 / movea.l (a1,d7.w),a1`.
         assert_eq!(dispatch_site(&data).unwrap(), (0x04A168, 0x04A202));
         assert_eq!(&data[0x04A168..0x04A16A], [0x43, 0xF9]);
-        assert_eq!(long(&data, 0x04A16A).unwrap(), 0x04A202);
+        assert_eq!(m68k::l_usize(&data, 0x04A16A).unwrap(), 0x04A202);
         assert_eq!(payload["dispatch"]["speed_table"], "0x04A202");
         // Three speeds of eleven commands, the tables flush against each other.
         assert_eq!(payload["dispatch"]["speed_count"], 3);
@@ -594,7 +581,6 @@ mod tests {
     /// manifest's headline names the file it wrote.
     #[test]
     fn retail_manifest_headline_names_the_file() {
-        use sha2::Digest;
         let Some(rom) = crate::test_support::retail_rom("npc commands part") else {
             return;
         };
@@ -603,10 +589,7 @@ mod tests {
         let headline = &part["npc_commands"];
         let blob = std::fs::read(root.join(NAME)).unwrap();
         assert_eq!(headline["file"], NAME);
-        assert_eq!(
-            headline["sha256"].as_str().unwrap(),
-            crate::png::hex(&sha2::Sha256::digest(&blob))
-        );
+        assert_eq!(headline["sha256"].as_str().unwrap(), sha256(&blob));
         let file: serde_json::Value = serde_json::from_slice(&blob).unwrap();
         assert_eq!(
             (&file["format_version"], &file["kind"]),

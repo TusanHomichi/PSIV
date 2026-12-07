@@ -16,7 +16,7 @@ use crate::m68k;
 use crate::rom::hex6;
 use crate::ship_menu::WIN_GROUP_EVENT;
 use crate::text::{WINDOW, decode_name};
-use crate::{PackError, Rom, gfx};
+use crate::{PackError, Rom, gfx, refuse};
 
 /// The opcodes the checks look for: `lea (xxx).l, a0`, `jsr (xxx).l` and
 /// `move.b #imm, d0`. These are 68000 instruction encodings.
@@ -26,14 +26,6 @@ const MOVE_B_IMM_D0: u16 = 0x103C;
 
 /// The two files keep their own format version, as the Python writes them.
 const TABLE_FORMAT_VERSION: u8 = 1;
-
-fn refuse<T>(message: String) -> Result<T, PackError> {
-    Err(PackError(message))
-}
-
-fn long(rom: &[u8], at: usize) -> Result<usize, PackError> {
-    Ok(crate::m68k::l(rom, at)? as usize)
-}
 
 fn bytes(rom: &[u8], at: usize, len: usize) -> Result<&[u8], PackError> {
     rom.get(at..at + len)
@@ -82,14 +74,16 @@ fn job_name(rom: &[u8], at: usize) -> Result<String, PackError> {
 
 /// `extract_guild`.
 fn guild(rom: &[u8], rom_sha256: &str) -> Result<Json, PackError> {
-    if m68k::w(rom, GUILD_EVENT)? != LEA_ABS_A0 || long(rom, GUILD_EVENT + 2)? != GUILD_DATA {
-        return refuse("Event_HuntersGuild does not open with its table's lea".into());
+    if m68k::w(rom, GUILD_EVENT)? != LEA_ABS_A0
+        || m68k::l_usize(rom, GUILD_EVENT + 2)? != GUILD_DATA
+    {
+        return refuse("Event_HuntersGuild does not open with its table's lea");
     }
-    if m68k::w(rom, PENDING_LEA)? != LEA_ABS_A0 || long(rom, PENDING_LEA + 2)? != PENDING {
-        return refuse("the list loop does not name GuildText_ListingPending".into());
+    if m68k::w(rom, PENDING_LEA)? != LEA_ABS_A0 || m68k::l_usize(rom, PENDING_LEA + 2)? != PENDING {
+        return refuse("the list loop does not name GuildText_ListingPending");
     }
-    if long(rom, MAP_PALETTE_POINTER)? != MAP_PALETTE {
-        return refuse("HuntersGuild's map record does not name its palette".into());
+    if m68k::l_usize(rom, MAP_PALETTE_POINTER)? != MAP_PALETTE {
+        return refuse("HuntersGuild's map record does not name its palette");
     }
     let window_at = WIN_GROUP_EVENT + GUILD_WINDOW * 8;
     let [width, height, x, y] = *bytes(rom, window_at, 4)? else {
@@ -161,13 +155,15 @@ fn lea_a0(rom: &[u8], at: usize, what: &str) -> Result<usize, PackError> {
     if m68k::w(rom, at)? != LEA_ABS_A0 {
         return refuse(format!("no `lea (...).l, a0` naming {what} at 0x{at:06X}"));
     }
-    long(rom, at + 2)
+    Ok(m68k::l_usize(rom, at + 2)?)
 }
 
 /// `extract_fifth`.
 fn fifth(rom: &[u8], rom_sha256: &str) -> Result<Json, PackError> {
-    if m68k::w(rom, FIFTH_EVENT)? != JSR_ABS || long(rom, FIFTH_EVENT + 2)? != CALC_PARTY_NUMBER {
-        return refuse("Event_PickingFifthCharacter does not open with jsr CalcPartyNumber".into());
+    if m68k::w(rom, FIFTH_EVENT)? != JSR_ABS
+        || m68k::l_usize(rom, FIFTH_EVENT + 2)? != CALC_PARTY_NUMBER
+    {
+        return refuse("Event_PickingFifthCharacter does not open with jsr CalcPartyNumber");
     }
     let rows_at = lea_a0(rom, ROWS_LEA, "loc_72182")?;
     let records_at = lea_a0(rom, RECORDS_LEA, "loc_721B8")?;
@@ -193,7 +189,7 @@ fn fifth(rom: &[u8], rom_sha256: &str) -> Result<Json, PackError> {
         let at = CLEARS + n * 10;
         if m68k::w(rom, at)? != MOVE_B_IMM_D0
             || m68k::w(rom, at + 4)? != JSR_ABS
-            || long(rom, at + 6)? != EVENT_FLAGS_CLEAR
+            || m68k::l_usize(rom, at + 6)? != EVENT_FLAGS_CLEAR
         {
             return refuse(format!(
                 "no `move.b #flag, d0 / jsr EventFlags_Clear` at 0x{at:06X}"
@@ -204,11 +200,11 @@ fn fifth(rom: &[u8], rom_sha256: &str) -> Result<Json, PackError> {
     cleared.sort_unstable();
     flags.sort_unstable();
     if cleared != flags {
-        return refuse("the routine clears flags other than its rows'".into());
+        return refuse("the routine clears flags other than its rows'");
     }
     let records = (0..FIFTH_ROWS)
         .map(|row| {
-            let address = long(rom, records_at + row * 4)?;
+            let address = m68k::l_usize(rom, records_at + row * 4)?;
             let offset = address.checked_sub(CHARACTER_STATS);
             match offset {
                 Some(o) if o.is_multiple_of(RECORD_BYTES) && o / RECORD_BYTES < 16 => {
@@ -377,7 +373,6 @@ mod tests {
     /// file it wrote by its digest.
     #[test]
     fn retail_parts_name_the_files_they_wrote() {
-        use sha2::Digest;
         let Some(rom) = crate::test_support::retail_rom("guild and fifth parts") else {
             return;
         };
@@ -388,7 +383,7 @@ mod tests {
             let bytes = std::fs::read(&path).unwrap();
             assert_eq!(
                 part[key]["sha256"].as_str().unwrap(),
-                crate::png::hex(&sha2::Sha256::digest(&bytes))
+                crate::rom::sha256(&bytes)
             );
             let file: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
             assert_eq!(file["kind"], kind);

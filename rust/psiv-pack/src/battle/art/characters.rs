@@ -15,9 +15,8 @@ use crate::decode::enigma;
 use crate::json::Json;
 use crate::m68k;
 use crate::map_symbols::CHARACTER_SYMBOLS;
-use crate::rom::hex6;
-use crate::rom::safe_filename;
-use crate::{PackError, gfx, png};
+use crate::rom::{hex4, hex6, safe_filename};
+use crate::{PackError, gfx, png, refuse};
 
 #[cfg(test)]
 mod retail_tests;
@@ -75,14 +74,6 @@ const POSE_LABELS: [&[&str]; 11] = [
     &["Idle", "Cast"],
 ];
 
-fn refuse<T>(message: String) -> Result<T, PackError> {
-    Err(PackError(message))
-}
-
-fn hex4(value: u16) -> String {
-    format!("0x{value:04X}")
-}
-
 /// One pose: its mapping and the art it draws from.
 struct Pose {
     mapping: usize,
@@ -112,8 +103,7 @@ fn records(rom: &[u8]) -> Result<Vec<Record>, PackError> {
     if !starts.is_sorted() {
         return refuse(
             "CharBattleLongRangePLCOffs offsets are not ascending; the block boundaries cannot \
-             be derived from them"
-                .into(),
+             be derived from them",
         );
     }
     let ends = starts.iter().skip(1).copied().chain([PLC_END]);

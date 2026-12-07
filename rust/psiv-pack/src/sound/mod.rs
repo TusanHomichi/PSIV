@@ -21,8 +21,9 @@ use psiv_data::sound::schema::{
 };
 use serde_json::{Value, json};
 
+use crate::m68k::{l_usize, sw};
 use crate::png::hex;
-use crate::rom::sha256;
+use crate::rom::{hex2, hex6 as rom_offset, sha256};
 use crate::sound_defs::{
     ANCHORS, COMMAND_SPECS, CommandSpec, KNOWN_REGIONS, META_PAN_ANIM, META_PAN_ANIM_LENGTH,
     META_PAN_ANIM_PAYLOAD, META_PAN_ANIM_TYPE, MUSIC_NAMES, SFX_NAMES, SPECIAL_NAMES,
@@ -68,30 +69,14 @@ fn hx(value: usize, width: usize) -> String {
     format!("0x{value:0width$X}")
 }
 
-fn rom_offset(value: usize) -> String {
-    hx(value, 6)
-}
-
-fn be16(data: &[u8], offset: usize) -> Result<u16, PackError> {
-    data.get(offset..offset + 2)
-        .map(|b| u16::from_be_bytes([b[0], b[1]]))
-        .ok_or_else(|| error(format!("read past ROM at {}", rom_offset(offset))))
-}
-
-fn be32(data: &[u8], offset: usize) -> Result<usize, PackError> {
-    data.get(offset..offset + 4)
-        .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize)
-        .ok_or_else(|| error(format!("read past ROM at {}", rom_offset(offset))))
-}
-
 /// `base + signed(word at word_at)`, a relative branch's target, which can
 /// fall below zero.
 fn relative(rom: &[u8], base: usize, word_at: usize) -> Result<isize, PackError> {
-    let displacement = be16(rom, word_at)? as i16;
+    let displacement = sw(rom, word_at)?;
     Ok(base as isize + isize::from(displacement))
 }
 
-/// [`rom_offset`] of a signed position, as Python formats a negative one.
+/// [`hex6`] of a signed position, as Python formats a negative one.
 fn signed_offset(value: isize) -> String {
     if value < 0 {
         format!("0x-{:05X}", value.unsigned_abs())
@@ -112,7 +97,7 @@ fn range<'a>(data: &'a [u8], start: usize, end: usize, label: &str) -> Result<&'
 }
 
 fn hex_list(values: impl IntoIterator<Item = u8>) -> Vec<String> {
-    values.into_iter().map(|v| hx(usize::from(v), 2)).collect()
+    values.into_iter().map(hex2).collect()
 }
 
 fn counts(counts: &BTreeMap<u8, u32>) -> BTreeMap<String, u32> {
@@ -156,8 +141,8 @@ fn read_pointer_table(
 ) -> Result<Vec<usize>, PackError> {
     let raw = range(rom, offset, offset + count * 4, label)?;
     let pointers = (0..count)
-        .map(|i| be32(raw, i * 4))
-        .collect::<Result<Vec<_>, _>>()?;
+        .map(|i| Ok(l_usize(raw, i * 4)?))
+        .collect::<Result<Vec<_>, PackError>>()?;
     if pointers
         .iter()
         .any(|&p| p < offset + count * 4 || p >= end_limit)

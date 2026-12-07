@@ -89,7 +89,6 @@ fn the_flag_id_comes_from_a_moveq_or_a_move_w() {
 /// (eflags_00 = 01000400).
 #[test]
 fn retail_headline_is_where_a_new_game_begins() {
-    use sha2::Digest;
     let Some(rom) = crate::test_support::shared_retail_rom("game start retail test") else {
         return;
     };
@@ -98,10 +97,7 @@ fn retail_headline_is_where_a_new_game_begins() {
     let blob = std::fs::read(root.join(NAME)).unwrap();
     let start = &part["game_start"];
     assert_eq!(start["file"], NAME);
-    assert_eq!(
-        start["sha256"].as_str().unwrap(),
-        crate::png::hex(&sha2::Sha256::digest(&blob))
-    );
+    assert_eq!(start["sha256"].as_str().unwrap(), crate::rom::sha256(&blob));
     let file: serde_json::Value = serde_json::from_slice(&blob).unwrap();
     assert_eq!(
         (&file["format_version"], &file["kind"]),

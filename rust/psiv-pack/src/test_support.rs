@@ -169,11 +169,7 @@ pub(crate) fn hex(v: &Value) -> usize {
 /// Text from the cartridge, pinned without quoting it: its length in
 /// characters and its SHA-256.
 pub(crate) fn text_pin(text: &str) -> (usize, String) {
-    use sha2::Digest;
-    (
-        text.chars().count(),
-        crate::png::hex(&sha2::Sha256::digest(text.as_bytes())),
-    )
+    (text.chars().count(), crate::rom::sha256(text.as_bytes()))
 }
 
 #[test]

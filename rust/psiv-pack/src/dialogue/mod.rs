@@ -18,7 +18,7 @@ use std::path::Path;
 
 use crate::json::Json;
 use crate::rom::sha256;
-use crate::{PackError, Rom, gfx};
+use crate::{PackError, Rom, gfx, refuse};
 
 /// `Pal_Init_Line_3`, and line 2 of `Pal_Init`, which it must copy.
 const PAL_INIT_LINE_3: usize = 0x296300;
@@ -200,10 +200,6 @@ const SIGNATURES: [(&str, usize, usize, &str, &str); 24] = [
     ),
 ];
 
-fn refuse<T>(message: String) -> Result<T, PackError> {
-    Err(PackError(message))
-}
-
 fn slice<'a>(rom: &'a [u8], at: usize, len: usize, what: &str) -> Result<&'a [u8], PackError> {
     rom.get(at..at + len).ok_or_else(|| {
         PackError(format!(
@@ -293,7 +289,7 @@ pub fn build(rom: &Rom, root: &Path) -> Result<Json, PackError> {
         }
     }
     let Json::Object(roles) = window.at(&["roles"])? else {
-        return refuse("window roles are not an object".into());
+        return refuse("window roles are not an object");
     };
     let mut role_tiles = Json::object();
     for (name, role) in roles {

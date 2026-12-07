@@ -239,10 +239,9 @@ fn retail_dialogue_regions_bytes_controls_actions_and_provenance() {
         assert_eq!(tree["compressed_size"], spec.end - spec.start);
         assert_eq!(tree["decompressed_size"], raw.len());
         assert_eq!(tree["compression"], "kosinski");
-        use sha2::Digest;
         assert_eq!(
             tree["compressed_sha256"],
-            crate::png::hex(&sha2::Sha256::digest(&data[spec.start..spec.end]))
+            crate::rom::sha256(&data[spec.start..spec.end])
         );
         let talk = [31, 32].contains(&spec.tree);
         for (_, bytes) in &entries {

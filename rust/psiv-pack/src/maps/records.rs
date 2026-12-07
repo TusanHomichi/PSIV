@@ -55,16 +55,11 @@ const MUSIC_ID_BASE: i32 = 0x81;
 const CHEST_MESETA_MULTIPLIER: u32 = 100;
 
 fn be16(data: &[u8], offset: usize) -> u16 {
-    u16::from_be_bytes([data[offset], data[offset + 1]])
+    crate::m68k::w(data, offset).expect("in-bounds map word")
 }
 
 fn be32(data: &[u8], offset: usize) -> u32 {
-    u32::from_be_bytes([
-        data[offset],
-        data[offset + 1],
-        data[offset + 2],
-        data[offset + 3],
-    ])
+    crate::m68k::l(data, offset).expect("in-bounds map long")
 }
 
 /// `_map_reference`: the id, its hex form and its symbol, if any.

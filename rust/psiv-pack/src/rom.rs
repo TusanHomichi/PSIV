@@ -24,6 +24,16 @@ pub const EXPECTED_SHA256: &str =
 /// Held by digest rather than raw bytes so source carries no cartridge content (#461).
 pub type Pin = (usize, &'static str);
 
+/// A byte or scalar value formatted as `0x` and two upper-case hex digits.
+pub fn hex2(value: impl Into<u64>) -> String {
+    format!("0x{:02X}", value.into())
+}
+
+/// A word value formatted as `0x` and four upper-case hex digits.
+pub fn hex4(value: u16) -> String {
+    format!("0x{value:04X}")
+}
+
 /// A ROM offset or address as the pack writes it: `0x` and six upper-case
 /// hex digits.
 pub fn hex6(value: usize) -> String {
@@ -173,8 +183,8 @@ impl Rom {
     /// Unchecked bytes, for tests of the machinery around the sections.
     #[cfg(test)]
     pub(crate) fn for_tests(bytes: Vec<u8>) -> Self {
-        let sha256 = hex(&Sha256::digest(&bytes));
-        Rom::new(bytes, sha256)
+        let sha = sha256(&bytes);
+        Rom::new(bytes, sha)
     }
 
     /// Own handle to the same verified image with fresh lazy section caches.
@@ -214,7 +224,7 @@ mod tests {
         let error = Rom::verify(Path::new("other-image"), vec![0; 0x400])
             .err()
             .expect("zeros are not the retail ROM");
-        let sha = hex(&Sha256::digest(vec![0u8; 0x400]));
+        let sha = sha256(&[0u8; 0x400]);
         assert_eq!(
             error.0,
             format!(

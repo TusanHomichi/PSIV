@@ -3,11 +3,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{JUMP_TABLE_LIMIT, Rules, SLOTS, byte, refuse, sites};
+use super::{JUMP_TABLE_LIMIT, Rules, SLOTS, refuse, sites};
 use crate::PackError;
 use crate::battle::names::ITEM_TYPES;
 use crate::json::Json;
-use crate::m68k::{bra_target, expect, pc_relative_table, w};
+use crate::m68k::{bra_target, expect, pc_relative_table, u8_at, w};
 use crate::rom::hex6;
 
 /// One `EquipItemType_*` handler.
@@ -55,15 +55,13 @@ pub fn read_equip_rules(rom: &[u8]) -> Result<EquipRules, PackError> {
         expect(rom, at + 0x0A, 0x3431, "move.w d8(a1,d1.w), d2")?;
         let offset = w(rom, at + 0x0C)? & 0xFF;
         if usable_by.is_some_and(|seen| seen != offset) {
-            return refuse("the two equip-list filters read different words".into());
+            return refuse("the two equip-list filters read different words");
         }
         usable_by = Some(offset);
     }
     let site = super::site(rom, "UpdateEquipment")?;
     if w(rom, site + 2)? & 0xFF != type_offset {
-        return refuse(
-            "UpdateEquipment and the equip-list filter read different type bytes".into(),
-        );
+        return refuse("UpdateEquipment and the equip-list filter read different type bytes");
     }
     let table = pc_relative_table(rom, site + 0x16, 0x4EBB, "jsr EquipItemTypeJmpTbl")?;
     let count =
@@ -123,13 +121,13 @@ fn read_equip_handler(rom: &[u8], start: usize) -> Result<Handler, PackError> {
                 0x11E9 | 0x41F9 => at += 6,
                 0x0C42 => {
                     conditional.insert(w(rom, at + 2)?);
-                    if byte(rom, at + 4)? != 0x67 {
+                    if u8_at(rom, at + 4)? != 0x67 {
                         return refuse(format!(
                             "0x{:06X}: an equip handler's type test is not a `beq.s`",
                             at + 4
                         ));
                     }
-                    pending.push(at + 6 + usize::from(byte(rom, at + 5)?));
+                    pending.push(at + 6 + usize::from(u8_at(rom, at + 5)?));
                     at += 6;
                 }
                 0x7000 | 0x7400 | 0x5340 => at += 2,

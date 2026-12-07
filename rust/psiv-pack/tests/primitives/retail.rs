@@ -3,7 +3,6 @@
 use psiv_pack::decode::{Decodes, enigma, kosinski};
 use psiv_pack::gfx::*;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -17,7 +16,7 @@ fn num(v: &Value) -> usize {
     v.as_u64().unwrap() as usize
 }
 fn sha(data: &[u8]) -> String {
-    psiv_pack::png::hex(&Sha256::digest(data))
+    psiv_pack::rom::sha256(data)
 }
 fn ptr(rom: &[u8], at: usize) -> usize {
     u32::from_be_bytes(rom[at..at + 4].try_into().unwrap()) as usize

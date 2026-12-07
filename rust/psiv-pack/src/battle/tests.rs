@@ -12,7 +12,6 @@ use std::collections::BTreeMap;
 
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 use super::build;
 use crate::test_support::cached_retail;
@@ -163,7 +162,7 @@ fn the_manifest_headline_names_the_routines_and_the_census() {
 fn the_fragment_hashes_are_the_written_files() {
     let Some(retail) = retail() else { return };
     for (key, ..) in RECORD_FILES {
-        let digest = crate::png::hex(&Sha256::digest(retail.texts[key].as_bytes()));
+        let digest = crate::rom::sha256(retail.texts[key].as_bytes());
         assert_eq!(retail.fragment["files"][key]["sha256"], digest, "{key}");
     }
 }

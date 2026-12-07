@@ -17,7 +17,6 @@ use crate::json::Json;
 use crate::rom::hex6;
 use crate::rom::safe_filename;
 use crate::{PackError, png};
-use sha2::{Digest, Sha256};
 
 const BASE_OBJECT_Y: i128 = 0x00D8;
 const PNG_DIRECTORY: &str = "battle/art/enemy_attacks";
@@ -246,7 +245,7 @@ fn zoran_state(rom: &[u8], entry: &mut Json) -> Result<(), PackError> {
         let bytes = rom
             .get(at..at + len)
             .ok_or_else(|| PackError("Zoran attack region outside ROM".into()))?;
-        if png::hex(&Sha256::digest(bytes)) != digest {
+        if crate::rom::sha256(bytes) != digest {
             return Err(PackError(format!(
                 "Zoran attack choreography changed at 0x{at:06X}"
             )));

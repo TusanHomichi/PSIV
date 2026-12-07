@@ -1,12 +1,12 @@
 //! `UpdateCharModStats`: the seven derived-stat passes.
 
 use super::{
-    BONUS_FIELDS, ITEM_BYTES, ITEM_TABLE, JUMP_TABLE_LIMIT, SLOTS, byte, hex2, ram_field, refuse,
+    BONUS_FIELDS, ITEM_BYTES, ITEM_TABLE, JUMP_TABLE_LIMIT, SLOTS, hex2, ram_field, refuse,
     site_of_mod_stats,
 };
 use crate::PackError;
 use crate::json::Json;
-use crate::m68k::{bra_target, expect, l, pc_relative_table, w};
+use crate::m68k::{bra_target, expect, l, pc_relative_table, u8_at, w};
 use crate::rom::hex6;
 
 /// One `ModStatsUpdate_*` handler.
@@ -68,7 +68,7 @@ fn bonus_field(offset: u16) -> Result<&'static str, PackError> {
 
 pub fn read_mod_stats(rom: &[u8]) -> Result<ModStats, PackError> {
     let site = site_of_mod_stats(rom)?;
-    let passes_expected = usize::from(byte(rom, site + 1)?) + 1;
+    let passes_expected = usize::from(u8_at(rom, site + 1)?) + 1;
     let table = pc_relative_table(rom, site + 0x16, 0x4EFB, "jmp UpdateCharModStatsJmpTbl")?;
     let count = crate::m68k::self_bounded_bra_table(
         rom,
@@ -125,7 +125,7 @@ pub fn read_mod_stats(rom: &[u8]) -> Result<ModStats, PackError> {
 
 /// `_read_adder`: `InventoryData`, the record stride and the slot count.
 fn read_adder(rom: &[u8], at: usize, label: &str) -> Result<(usize, u16, usize), PackError> {
-    let slots = usize::from(byte(rom, at + 3)?) + 1;
+    let slots = usize::from(u8_at(rom, at + 3)?) + 1;
     expect(
         rom,
         at + 4,

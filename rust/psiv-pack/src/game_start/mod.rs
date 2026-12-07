@@ -17,15 +17,15 @@ use psiv_data::{
     FlagList, GameStartFile, GameStartMap, HandoffEvent, NewGameFlags, NewGameInit,
     NewGameSettings, PartySlot, TitleHandoff,
 };
-use sha2::{Digest, Sha256};
 
 use crate::json::{Json, overlay};
 use crate::map_symbols::CHARACTER_SYMBOLS;
 use crate::map_symbols::{MAP_SYMBOLS, event_flag_symbol};
 use crate::maps::records::MapRecord;
 use crate::png::hex;
+use crate::rom::sha256;
 use crate::sound_defs::MUSIC_NAMES;
-use crate::{PackError, Rom};
+use crate::{PackError, Rom, m68k, refuse};
 
 pub(super) const GAME_MODE_ROUTINE: u16 = 0xEC20;
 pub(super) const FIELD_MAP_INDEX: u16 = 0xEC28;
@@ -54,7 +54,7 @@ pub(super) const CHARACTER_STATS: u16 = 0xF500;
 pub(super) const PARTY_SLOTS: usize = 6;
 pub(super) const EMPTY_SLOT: u8 = 0xFF;
 pub(super) const START_POS_PIXELS: u64 = 8;
-pub(super) const COLLISION_CELL_PIXELS: u64 = 16;
+pub(super) const COLLISION_CELL_PIXELS: u64 = psiv_data::COLLISION_CELL_PIXELS as u64;
 pub(super) const STANDING_CELL_Y_OFFSET: u64 = 1;
 pub(super) const TITLE_SET_MAP: usize = 0x04335C;
 pub(super) const NEW_GAME_INIT: usize = 0x044414;
@@ -78,18 +78,12 @@ pub(super) const RUN_EVENTS_JMP_TBL_SITE: usize = 0x0560CA;
 pub(super) const CHARACTER_1: u16 = 0xC000;
 pub(super) const FLAG_BANK_BYTES: usize = 0x20;
 
-pub(super) fn refuse<T>(message: String) -> Result<T, PackError> {
-    Err(PackError(message))
-}
-
 pub(super) fn word(rom: &[u8], at: usize) -> u16 {
-    rom.get(at..at + 2)
-        .map_or(0, |b| u16::from_be_bytes([b[0], b[1]]))
+    m68k::w(rom, at).unwrap_or(0)
 }
 
 pub(super) fn long(rom: &[u8], at: usize) -> u32 {
-    rom.get(at..at + 4)
-        .map_or(0, |b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+    m68k::l(rom, at).unwrap_or(0)
 }
 
 /// The flag symbols the chain needs: the shared table, and the two the
@@ -356,7 +350,7 @@ pub(super) fn event_routines(rom: &[u8]) -> Result<Vec<usize>, PackError> {
         }
         routines.push(value);
         if routines.len() > 0x200 {
-            return refuse("EventPtrs does not end within 512 entries".into());
+            return refuse("EventPtrs does not end within 512 entries");
         }
     }
     let first = routines.iter().copied().min().unwrap_or(0);
@@ -648,7 +642,7 @@ fn read_new_game_init(rom: &[u8]) -> Result<(NewGameInit, Json, Vec<u16>, Vec<u1
                         .with("source", format!("0x{extended_source:06X}"))
                         .with("bytes", extended_bytes)
                         .with("raw_hex", hex(extended_table))
-                        .with("sha256", hex(&Sha256::digest(extended_table)))
+                        .with("sha256", sha256(extended_table))
                         .with("first_id", 0x100)
                         .with("set", hex_flags(&extended_set))
                         .with(

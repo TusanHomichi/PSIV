@@ -12,14 +12,13 @@ use std::path::Path;
 use psiv_data::{
     BackgroundRecord, Colors, FlightCaption, PaletteEntry, RomHash, ShipMenuJson, ShipWindow,
 };
-use sha2::{Digest, Sha256};
 
 use crate::decode::{Call, Decodes};
 use crate::gfx;
 use crate::json::{Json, overlay};
-use crate::png::hex;
+use crate::rom::sha256;
 use crate::text::decode_name;
-use crate::{PackError, Rom};
+use crate::{PackError, Rom, refuse};
 
 const DIRECTORY: &str = "ship_menu";
 const SCREEN_WIDTH: usize = 320;
@@ -81,10 +80,6 @@ const WORLD_NAMES: usize = 6;
 const FLIGHT_CAPTION_PTRS: usize = 0x2AAADE;
 /// `WinGroup_PlaceName`: nine name-length-indexed records.
 const PLACE_WINDOWS: usize = 0x0695F8;
-
-fn refuse<T>(message: String) -> Result<T, PackError> {
-    Err(PackError(message))
-}
 
 fn vram_tiles(decodes: &Decodes) -> Result<Vec<Option<[u8; 64]>>, PackError> {
     let mut tiles = vec![None; 0x800];
@@ -290,7 +285,7 @@ pub fn extract_ship_menu(
     for (i, expected) in WIN_GROUP_EVENT_HEAD.iter().enumerate() {
         let at = WIN_GROUP_EVENT + i * 8;
         if rom.get(at..at + 4) != Some(&expected[..]) {
-            return refuse("WinGroup_Event is not at 0x0693A0".into());
+            return refuse("WinGroup_Event is not at 0x0693A0");
         }
     }
     let (windows, window_notes): (Vec<_>, Vec<_>) = WINDOW_IDS
@@ -361,7 +356,7 @@ pub fn extract_ship_menu(
             "backgrounds",
             backgrounds
                 .iter()
-                .map(|data| Json::object().with("sha256", hex(&Sha256::digest(data))))
+                .map(|data| Json::object().with("sha256", sha256(data)))
                 .collect::<Vec<_>>(),
         )
         .with(

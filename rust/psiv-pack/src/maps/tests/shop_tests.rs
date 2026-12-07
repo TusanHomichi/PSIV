@@ -4,7 +4,6 @@ use super::emission_tests::emission;
 use super::retail_tests::{array, num, retail};
 use crate::{json::Json, png};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
 #[test]
@@ -25,7 +24,7 @@ fn shop_file_counts_manifest_prices_rates_and_census_match_the_cartridge() {
     }
     let fragment = &e.fragment["shops"];
     assert_eq!(fragment["file"], "shops.json");
-    assert_eq!(fragment["sha256"], png::hex(&Sha256::digest(&e.shop_bytes)));
+    assert_eq!(fragment["sha256"], crate::rom::sha256(&e.shop_bytes));
     assert_eq!(fragment["prices"]["sell_divisor"], 2);
     assert_eq!(fragment["prices"]["unlimited_stock"], true);
     assert_eq!(fragment["census"], s["census"]);

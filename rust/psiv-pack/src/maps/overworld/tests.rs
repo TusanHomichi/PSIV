@@ -104,7 +104,7 @@ fn pages_follow_the_table_including_aliases_and_row_boundaries() {
                 );
                 assert_eq!(
                     page.sha256,
-                    hex(&Sha256::digest(&r.rom.bytes()[at..at + 1024]))
+                    crate::rom::sha256(&r.rom.bytes()[at..at + 1024])
                 );
             }
             assert_eq!(layout.cells.len(), 128 * 128);
@@ -115,7 +115,7 @@ fn pages_follow_the_table_including_aliases_and_row_boundaries() {
                     .all(|&id| usize::from(id) < m.chunks.words.len())
             );
             if w.map_id == 0 {
-                assert_eq!(hex(&Sha256::digest(&layout.cells)), layout.blob.sha256);
+                assert_eq!(crate::rom::sha256(&layout.cells), layout.blob.sha256);
             } else {
                 let a = Value::try_from(layout.anomaly.as_ref().unwrap()).unwrap();
                 assert_eq!(a["kind"], "aliased_pages");

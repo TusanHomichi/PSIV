@@ -17,9 +17,8 @@ use super::{
 use crate::battle::names::enemy_symbols;
 use crate::decode::{enigma, nemesis};
 use crate::json::Json;
-use crate::rom::hex6;
-use crate::rom::safe_filename;
-use crate::{PackError, gfx, png};
+use crate::rom::{hex4, hex6, safe_filename};
+use crate::{PackError, gfx, png, refuse};
 
 #[cfg(test)]
 mod retail_tests;
@@ -34,10 +33,6 @@ const BANK_ORDER: [usize; 3] = [2, 0, 1];
 /// Enigma stream (`RAW_MAPPING_ENEMY_IDS`).
 const RAW_MAPPING_IDS: [usize; 2] = [0x86, 0x87];
 const PNG_DIRECTORY: &str = "battle/art/enemies";
-
-fn refuse<T>(message: String) -> Result<T, PackError> {
-    Err(PackError(message))
-}
 
 /// One graphics record (`enemy_records`).
 pub struct Record {
@@ -204,10 +199,6 @@ pub fn mapping(rom: &[u8], record: &Record) -> Result<(Vec<u16>, &'static str, u
         ));
     }
     Ok((words, format, columns))
-}
-
-fn hex4(value: u16) -> String {
-    format!("0x{value:04X}")
 }
 
 /// `_enemy_palette_layout`.

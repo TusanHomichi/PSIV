@@ -14,11 +14,12 @@ use std::path::Path;
 use super::enemies::{Record, Source, bank, bounds, mapping, records};
 use super::{compose, enemy_palette};
 use crate::json::Json;
+use crate::m68k;
 use crate::png::hex;
 use crate::rom::hex6;
 use crate::rom::safe_filename;
 use crate::rom::sha256;
-use crate::{PackError, png};
+use crate::{PackError, png, refuse};
 
 /// `ENEMY_SPRITE_MAPPING_TABLE`.
 const TABLE: usize = 0x010FCE;
@@ -46,10 +47,6 @@ const ZORAN_PIN: (usize, &str) = (
 const PNG_DIRECTORY: &str = "battle/art/enemy_overlays";
 const DISABLED: u32 = 0x8000_0000;
 
-fn refuse<T>(message: String) -> Result<T, PackError> {
-    Err(PackError(message))
-}
-
 fn slice<'a>(rom: &'a [u8], at: usize, len: usize, what: &str) -> Result<&'a [u8], PackError> {
     rom.get(at..at + len).ok_or_else(|| {
         PackError(format!(
@@ -58,65 +55,19 @@ fn slice<'a>(rom: &'a [u8], at: usize, len: usize, what: &str) -> Result<&'a [u8
     })
 }
 
-fn word(rom: &[u8], at: usize, what: &str) -> Result<u16, PackError> {
-    let b = slice(rom, at, 2, what)?;
-    Ok(u16::from_be_bytes([b[0], b[1]]))
-}
-
-fn long(rom: &[u8], at: usize, what: &str) -> Result<u32, PackError> {
-    let b = slice(rom, at, 4, what)?;
-    Ok(u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
-}
-
-/// A pinned region of the ROM, refused unless its digest matches.
-fn pinned<'a>(
-    rom: &'a [u8],
-    at: usize,
-    (len, digest): (usize, &str),
-    what: &str,
-    refusal: &str,
-) -> Result<&'a [u8], PackError> {
-    let bytes = slice(rom, at, len, what)?;
-    if sha256(bytes) != digest {
-        return refuse(format!(
-            "{refusal} ({})",
-            crate::rom::pin_mismatch(rom, at, len)
-        ));
-    }
-    Ok(bytes)
-}
-
 /// `verify_enemy_overlay_sources`: the table, ZoranBult's entry and the
 /// animation routine, pinned before anything is decoded.
 fn provenance(rom: &[u8], rom_sha256: &str) -> Result<Json, PackError> {
-    let first = pinned(
-        rom,
-        TABLE,
-        TABLE_PIN,
-        "EnemySpriteMappingsOffs",
-        &format!("EnemySpriteMappingsOffs at 0x{TABLE:06X}: retail signature changed"),
-    )?;
-    let zoran = TABLE + usize::from(word(rom, TABLE + 10 * 2, "ZoranBult table entry")?);
+    let first = crate::rom::pinned(rom, TABLE, TABLE_PIN, "EnemySpriteMappingsOffs")?;
+    let zoran = TABLE + usize::from(m68k::w(rom, TABLE + 10 * 2)?);
     if zoran != ZORAN {
         return refuse(format!(
             "EnemySpriteMappingsOffs ZoranBult entry points to 0x{zoran:06X}, expected \
              0x{ZORAN:06X}"
         ));
     }
-    let descriptors = pinned(
-        rom,
-        ZORAN,
-        ZORAN_PIN,
-        "Mappings_ZoranBult",
-        "Mappings_ZoranBult: retail descriptor signature changed",
-    )?;
-    let animate = pinned(
-        rom,
-        ANIMATE,
-        ANIMATE_PIN,
-        "EnemySprites_Animate",
-        "EnemySprites_Animate: retail opcode signature changed",
-    )?;
+    let descriptors = crate::rom::pinned(rom, ZORAN, ZORAN_PIN, "Mappings_ZoranBult")?;
+    let animate = crate::rom::pinned(rom, ANIMATE, ANIMATE_PIN, "EnemySprites_Animate")?;
     Ok(Json::object()
         .with("rom_sha256", rom_sha256)
         .with("table_signature", hex(first))
@@ -152,7 +103,7 @@ fn sequence(rom: &[u8], raw: u32, label: &str) -> Result<Sequence, PackError> {
             "{label}: sequence wrapper 0x{pointer:06X} is not even"
         ));
     }
-    let data = long(rom, pointer, &format!("{label} sequence wrapper"))? as usize;
+    let data = m68k::l(rom, pointer)? as usize;
     let first = slice(rom, data, 1, &format!("{label} sequence"))?[0];
     if first & 0x80 != 0 {
         let count = usize::from(first & 0x7F);
@@ -389,13 +340,13 @@ type Descriptor = (usize, u8, u8, u32);
 
 /// `_block_for_enemy`: the block and its six-byte descriptors.
 fn block(rom: &[u8], id: usize) -> Result<(usize, Vec<Descriptor>), PackError> {
-    let block = TABLE + usize::from(word(rom, TABLE + id * 2, "enemy sprite table entry")?);
+    let block = TABLE + usize::from(m68k::w(rom, TABLE + id * 2)?);
     if block < DATA_START || block & 1 != 0 {
         return refuse(format!(
             "enemy 0x{id:02X}: EnemySpriteMappingsOffs entry reaches invalid block 0x{block:06X}"
         ));
     }
-    let count = usize::from(word(rom, block, "enemy sprite descriptor count")?) + 1;
+    let count = usize::from(m68k::w(rom, block)?) + 1;
     let mut cursor = block + 2;
     let mut descriptors = Vec::new();
     for index in 0..count {
@@ -750,14 +701,14 @@ mod tests {
             2,
             "a12871fee210fb8619291eaea194581cbd2531e4b23759d225f6806923f63222",
         );
-        assert_eq!(pinned(&rom, 0, pin, "x", "changed").unwrap(), [1, 2]);
-        let error = pinned(&rom, 1, pin, "x", "changed").err().unwrap();
+        assert_eq!(crate::rom::pinned(&rom, 0, pin, "x").unwrap(), [1, 2]);
+        let error = crate::rom::pinned(&rom, 1, pin, "x").err().unwrap();
         // The refusal names what is there by digest, never by its bytes.
         assert_eq!(
             error.0,
-            "changed (sha256 ee9040f65c341855e070ff438eb0ea9d5b831b2a2c270fb7ef592d750408e3b3)"
+            "x at 0x000001: retail digest mismatch (got sha256 ee9040f65c341855e070ff438eb0ea9d5b831b2a2c270fb7ef592d750408e3b3)"
         );
-        assert!(pinned(&rom, 3, pin, "x", "changed").is_err());
+        assert!(crate::rom::pinned(&rom, 3, pin, "x").is_err());
     }
 
     #[test]

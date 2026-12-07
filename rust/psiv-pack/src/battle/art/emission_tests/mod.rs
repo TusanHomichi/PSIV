@@ -11,7 +11,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 use crate::battle::tests::retail;
 use crate::test_support::{JsonTestExt, array, collect_files_under, hex, num as number};
@@ -115,7 +114,7 @@ fn assert_inventory(e: &Emission) {
         let path = format!("battle/art/{key}.json");
         assert_eq!(entry["file"], path);
         let bytes = e.blobs.get(&path).expect("manifest names an absent index");
-        assert_eq!(entry["sha256"], png::hex(&Sha256::digest(bytes)));
+        assert_eq!(entry["sha256"], crate::rom::sha256(bytes));
         let value = &e.indexes[key];
         assert_eq!(value["format_version"], crate::PACK_FORMAT_VERSION);
         assert!(
@@ -209,7 +208,7 @@ fn inventory_rejects_missing_extra_and_misreported_output() {
         if ["png_hash", "reference"].contains(&corruption) {
             let bytes = (serde_json::to_string_pretty(&bad.indexes["enemies"]).unwrap() + "\n")
                 .into_bytes();
-            bad.fragment["files"]["enemies"]["sha256"] = png::hex(&Sha256::digest(&bytes)).into();
+            bad.fragment["files"]["enemies"]["sha256"] = crate::rom::sha256(&bytes).into();
             bad.blobs.insert("battle/art/enemies.json".into(), bytes);
         }
         assert!(

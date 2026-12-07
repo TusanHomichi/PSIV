@@ -20,9 +20,9 @@ pub use mod_stats::ModStats;
 use super::names::PROPERTIES;
 use crate::PackError;
 use crate::json::Json;
-use crate::m68k::{expect, l, w};
-use crate::rom;
-use crate::rom::hex6;
+use crate::m68k::{expect, l, u8_at, w};
+use crate::refuse;
+use crate::rom::{self, hex2, hex6};
 
 /// `EQUIPMENT_SLOTS`, in record order.
 pub const SLOTS: [&str; 4] = ["right_hand", "left_hand", "head", "body"];
@@ -136,20 +136,6 @@ const ELEMENT_NOTE: &str = "a hand holding anything but a shield sets that hand'
 element; a shield or either armour slot instead sets the named element's property to the \
 resistance value. Element slots no item touched fall back to the character record's own byte.";
 
-fn refuse<T>(message: String) -> Result<T, PackError> {
-    Err(PackError(message))
-}
-
-fn hex2(value: impl Into<u64>) -> String {
-    format!("0x{:02X}", value.into())
-}
-
-fn byte(rom: &[u8], at: usize) -> Result<u8, PackError> {
-    rom.get(at)
-        .copied()
-        .ok_or_else(|| PackError(format!("0x{at:06X}: a read runs past the end of the image")))
-}
-
 /// `RAM_FIELDS`: the `Character_Stats` slot names, from `ps4.constants.asm`.
 pub fn ram_field(offset: u16) -> Option<String> {
     let named = match offset {
@@ -245,7 +231,7 @@ pub fn read_attack_rules(rom: &[u8]) -> Result<AttackRules, PackError> {
     expect(rom, site + 0x14, 0x0C00, "cmpi.b #type, d0")?;
     let multi: BTreeSet<u16> = [w(rom, site + 0x10)?, w(rom, site + 0x16)?].into();
     let bound = w(rom, site + 0x16)?;
-    if byte(rom, site + 0x1A)? != 0x6D {
+    if u8_at(rom, site + 0x1A)? != 0x6D {
         return refuse(format!(
             "0x{:06X}: Battle_AttackCommand does not separate weapons with `blt.s`",
             site + 22
@@ -253,7 +239,7 @@ pub fn read_attack_rules(rom: &[u8]) -> Result<AttackRules, PackError> {
     }
     let weapons: BTreeSet<u16> = (1..=bound).collect();
     if !multi.is_subset(&weapons) {
-        return refuse("a multi-target type is not a weapon type".into());
+        return refuse("a multi-target type is not a weapon type");
     }
     Ok(AttackRules {
         routine: site,
@@ -291,14 +277,12 @@ pub fn read_element_rules(rom: &[u8]) -> Result<ElementRules, PackError> {
     let left = self::site(rom, "CharElemsLeftWeapon")?;
     let element_offset = w(rom, right + 2)?;
     if w(rom, left + 2)? != element_offset {
-        return refuse("the two weapon-element writes read different bytes".into());
+        return refuse("the two weapon-element writes read different bytes");
     }
     let resistance = self::site(rom, "CharElemsResistance")?;
     let value = w(rom, resistance + 2)?;
     if w(rom, resistance + 4)? != props {
-        return refuse(
-            "the resistance write and the clearing loop use different property bases".into(),
-        );
+        return refuse("the resistance write and the clearing loop use different property bases");
     }
     if usize::from(elements) != PROPERTIES.len() {
         return refuse(format!(

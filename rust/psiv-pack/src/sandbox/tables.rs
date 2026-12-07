@@ -22,16 +22,7 @@ fn zero_digest() -> String {
     "0".repeat(64)
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
-    use sha2::{Digest as _, Sha256};
-    let hash = Sha256::digest(bytes);
-    let mut out = String::with_capacity(64);
-    for b in hash {
-        use std::fmt::Write as _;
-        let _ = write!(&mut out, "{b:02x}");
-    }
-    out
-}
+use crate::rom::sha256 as sha256_hex;
 
 fn serialize_json(v: &Value) -> Vec<u8> {
     let mut text = serde_json::to_string_pretty(v).expect("sandbox JSON value must serialize");

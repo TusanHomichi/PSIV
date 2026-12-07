@@ -9,8 +9,6 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 
-use sha2::{Digest, Sha256};
-
 use super::ExtractedMaps;
 use super::art_cycle::{TileDmaFrames, extract_tile_dma_frames, render_art_cycle_frames};
 use super::chunk_def_copy::resolve_chunk_def_copies;
@@ -30,7 +28,8 @@ use super::records::MapRecord;
 use super::updates::{MapUpdates, conveyor_belt_chunks, extract_map_updates};
 use crate::decode::{Call, Decodes};
 use crate::json::Json;
-use crate::png::{self, hex};
+use crate::png;
+use crate::rom::sha256;
 use crate::shops::ShopMap;
 use crate::sprites::emit::{MapSprites, field_sprites, write_sprites};
 use crate::{PackError, Rom};
@@ -170,7 +169,7 @@ fn layout_variants(
                 .with("width_cells", grid.width)
                 .with("height_cells", grid.height)
                 .with("rows", rows(&grid.types, grid.width))
-                .with("sha256", hex(&Sha256::digest(&grid.types))),
+                .with("sha256", sha256(&grid.types)),
         )
         .with(
             "vehicle_battle",

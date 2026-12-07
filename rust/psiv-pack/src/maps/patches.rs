@@ -15,9 +15,8 @@ use super::effects::{field, field_mut, int, items, text};
 use super::layouts::{ChunkTable, MapLayout, Plane, TilePatterns, chunk_collision_cells};
 use super::overworld::Overworld;
 use super::records::MapRecord;
-use crate::PackError;
 use crate::json::Json;
-use crate::png;
+use crate::{PackError, png, refuse};
 
 mod palette;
 mod scene_writes;
@@ -29,10 +28,6 @@ pub use scene_writes::{
 
 /// The atlas is one row of 32x32 tiles.
 pub const ATLAS_TILE_PIXELS: usize = CHUNK_PIXELS;
-
-fn refuse<T>(message: String) -> Result<T, PackError> {
-    Err(PackError(message))
-}
 
 /// `scene_patch_chunks`: the original animation chunks this map's live scene
 /// writes need, sorted.
@@ -51,7 +46,7 @@ pub fn scene_patch_chunks(rom: &[u8], record: &MapRecord) -> Result<Vec<u8>, Pac
             Some(table) if table[9] == 0xFF => {
                 chunks.extend([1, 2, 4, 5, 7, 8].map(|i| table[i]));
             }
-            _ => return refuse("BioPlant door animation table is incomplete".into()),
+            _ => return refuse("BioPlant door animation table is incomplete"),
         }
     }
     if events.contains(&0x13) {
@@ -63,7 +58,7 @@ pub fn scene_patch_chunks(rom: &[u8], record: &MapRecord) -> Result<Vec<u8>, Pac
                 Some(table) if table[8] == 0xFF => {
                     chunks.extend(table[1..8].iter().step_by(2));
                 }
-                _ => return refuse("elevator door animation table is incomplete".into()),
+                _ => return refuse("elevator door animation table is incomplete"),
             }
         }
     }
@@ -240,7 +235,7 @@ pub fn resolve_overworld_patches(
     };
     let (width, height) = (decoded.bg.width_chunks, decoded.bg.height_chunks);
     if (decoded.fg.width_chunks, decoded.fg.height_chunks) != (width, height) {
-        return refuse("overworld planes have different dimensions".into());
+        return refuse("overworld planes have different dimensions");
     }
     // Flags in first-seen order, each with its cells in coordinate order.
     let mut by_flag: Vec<(u16, FlagCells)> = Vec::new();
@@ -261,7 +256,7 @@ pub fn resolve_overworld_patches(
         };
         for write in &patch.writes {
             if write.chunk_ids.is_empty() {
-                return refuse("overworld hook contains an empty chunk write".into());
+                return refuse("overworld hook contains an empty chunk write");
             }
             for (step, &chunk_id) in write.chunk_ids.iter().enumerate() {
                 let (x, y) = (write.chunk_x + step, write.chunk_y);
@@ -382,7 +377,7 @@ pub fn patch_atlas(
     composite_pairs: &[(u8, u8)],
 ) -> Result<PatchAtlas, PackError> {
     if chunk_ids.is_empty() && composite_pairs.is_empty() {
-        return refuse("cannot build an atlas from no chunks".into());
+        return refuse("cannot build an atlas from no chunks");
     }
     let (chunks, patterns) = (&decoded.chunks, &decoded.patterns);
     let mut base_tiles = Vec::new();
@@ -527,7 +522,7 @@ pub fn index_overworld_patches(patches: &mut [Json], entries: &[Json]) -> Result
         for tile in tiles {
             let pair = int(tile, "fg_chunk_id").zip(int(tile, "bg_chunk_id"));
             let Some(&index) = pair.and_then(|pair| tile_of.get(&pair)) else {
-                return refuse("no atlas tile for an overworld patch".into());
+                return refuse("no atlas tile for an overworld patch");
             };
             tile.insert("patch_tile", Json::Int(index));
         }

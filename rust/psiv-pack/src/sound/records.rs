@@ -1,6 +1,7 @@
 //! Voices, tracks, the music and effect records and the envelopes.
 
 use super::*;
+use crate::m68k::{l_usize, w};
 
 fn voice(rom: &[u8], start: usize, index: usize) -> Result<Voice, PackError> {
     let at = start + index * VOICE_SIZE;
@@ -121,7 +122,7 @@ pub(super) fn music_record(
     if start + 6 > end {
         return Err(error(format!("{label}: header is truncated")));
     }
-    let voice_relative = be16(rom, start)?;
+    let voice_relative = w(rom, start)?;
     let voice_start = start + usize::from(voice_relative);
     let fm_count = rom[start + 2];
     let psg_count = rom[start + 3];
@@ -144,8 +145,8 @@ pub(super) fn music_record(
     let mut decoded_tracks = Vec::new();
     let mut pos = start + 6;
     for index in 0..fm_count {
-        let track_start = start + usize::from(be16(rom, pos)?);
-        let initial_word = be16(rom, pos + 2)?;
+        let track_start = start + usize::from(w(rom, pos)?);
+        let initial_word = w(rom, pos + 2)?;
         if track_start < descriptor_end || track_start >= end {
             return Err(error(format!(
                 "{label}: FM track {index} pointer leaves record"
@@ -172,8 +173,8 @@ pub(super) fn music_record(
         pos += 4;
     }
     for index in 0..psg_count {
-        let track_start = start + usize::from(be16(rom, pos)?);
-        let initial_word = be16(rom, pos + 2)?;
+        let track_start = start + usize::from(w(rom, pos)?);
+        let initial_word = w(rom, pos + 2)?;
         if track_start < descriptor_end || track_start >= end {
             return Err(error(format!(
                 "{label}: PSG track {index} pointer leaves record"
@@ -245,7 +246,7 @@ pub(super) fn sfx_record(
     if start + 4 > end {
         return Err(error(format!("{label}: header is truncated")));
     }
-    let voice_relative = be16(rom, start)?;
+    let voice_relative = w(rom, start)?;
     let voice_start = start + usize::from(voice_relative);
     if voice_start > end {
         return Err(error(format!("{label}: voice table pointer leaves record")));
@@ -266,9 +267,9 @@ pub(super) fn sfx_record(
     let mut decoded_tracks = Vec::new();
     let mut pos = start + 4;
     for index in 0..track_count {
-        let channel_word = be16(rom, pos)?;
-        let track_start = start + usize::from(be16(rom, pos + 2)?);
-        let initial_word = be16(rom, pos + 4)?;
+        let channel_word = w(rom, pos)?;
+        let track_start = start + usize::from(w(rom, pos + 2)?);
+        let initial_word = w(rom, pos + 4)?;
         if track_start < descriptor_end || track_start >= end {
             return Err(error(format!(
                 "{label}: track {index} pointer leaves record"
@@ -332,7 +333,7 @@ pub(super) fn envelopes(
     const LIMIT: usize = 0xD1C40;
     (0..count)
         .map(|index| {
-            let pointer = be32(rom, table + index * 4)?;
+            let pointer = l_usize(rom, table + index * 4)?;
             let (start, end, terminal) = envelope_span(rom, pointer, LIMIT, kind, index)?;
             let path = format!("raw/driver/{kind}_envelope_{index:02}.bin");
             let data = range(rom, start, end, &format!("{kind} envelope"))?;
