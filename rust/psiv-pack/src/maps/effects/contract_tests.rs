@@ -1,11 +1,9 @@
 //! Extraction contracts from test_map_effects.py (#555). No retail fixtures.
 use super::*;
+use crate::test_support::array;
 use crate::{decode::Decodes, maps::extract_maps};
 use serde_json::{Value, json};
 
-fn array(v: &Value) -> &[Value] {
-    v.as_array().unwrap()
-}
 fn paths(e: &Value) -> &[Value] {
     e.get("paths").map_or(&[], array)
 }

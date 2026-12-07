@@ -98,7 +98,6 @@ mod new_game_tests {
     use psiv_core::{CharId, Flag};
     use psiv_data::GameData;
     use psiv_runtime::Session;
-    use std::path::Path;
 
     /// The retail title initializer: the session's own `new_game` — the call
     /// the title's START makes — copies the money and flag banks `loc_44414`
@@ -107,13 +106,12 @@ mod new_game_tests {
     /// state is pinned.
     #[test]
     fn title_start_preserves_the_retail_initial_state() {
-        let pack = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack"));
-        if !pack.join("manifest.json").is_file() {
-            eprintln!("runtime pack not present; skipping");
+        let Some(data) = crate::test_support::retail_game_data() else {
             return;
-        }
-        let data = GameData::load(pack).expect("pack loads");
-        let session = Session::start(data).new_game().expect("new game starts");
+        };
+        let session = Session::start(data.clone())
+            .new_game()
+            .expect("new game starts");
         let runtime = session.runtime();
         // Retail loc_44414, verified by the Rust game-start extractor's opcode pins.
         assert_eq!(
@@ -143,9 +141,8 @@ mod new_game_tests {
 
     #[test]
     fn continue_requested_slot_registers_mod_scenes() {
-        let scratch = psiv_testkit::scratch_dir("boot-slot-mod-scenes");
-        let pack_dir = scratch.join("runtime-pack");
-        psiv_pack::sandbox::build_sandbox_pack(&pack_dir).expect("sandbox pack builds");
+        let (scratch, _install, pack_dir, _mods_dir) =
+            crate::test_support::sandbox_with_mods("boot-slot-mod-scenes", &[]);
         let data = GameData::load(&pack_dir).expect("sandbox pack loads");
         let store = crate::SaveStore::new(scratch.join("saves"));
 

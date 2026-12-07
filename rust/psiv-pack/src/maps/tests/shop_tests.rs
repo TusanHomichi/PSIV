@@ -185,7 +185,7 @@ fn shop_emission_is_repeatable_and_missing_map_bindings_are_refused() {
         })
         .collect();
     let root = psiv_testkit::scratch_dir("shops-repeat");
-    let fragment = crate::shops::build(&r.rom, &root, &maps).unwrap();
+    let fragment = crate::shops::build(r.rom, &root, &maps).unwrap();
     assert_eq!(Value::try_from(&fragment).unwrap(), e.fragment["shops"]);
     assert_eq!(
         std::fs::read(root.join("shops.json")).unwrap(),
@@ -202,7 +202,7 @@ fn shop_emission_is_repeatable_and_missing_map_bindings_are_refused() {
         .filter(|m| [0x19, 0x1b, 0x26, 0x27, 0x2a, 0x41].contains(&m.id))
         .collect();
     for maps in [filtered.as_slice(), &[]] {
-        let error = crate::shops::build(&r.rom, &root, maps).unwrap_err();
+        let error = crate::shops::build(r.rom, &root, maps).unwrap_err();
         assert!(
             error.0.contains("shopkeeper binding does not hold"),
             "{error}"

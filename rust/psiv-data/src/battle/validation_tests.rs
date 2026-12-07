@@ -9,21 +9,14 @@ use std::path::PathBuf;
 /// the directory holding them.
 fn synthetic() -> (psiv_testkit::TempDir, BattleFiles) {
     let dir = psiv_testkit::scratch_dir("battle-validate");
-    crate::mods::overlay_tests::write_synthetic_pack(&dir);
+    crate::mods::test_fixtures::write_synthetic_pack(&dir);
     let files = BattleFiles::load(&dir).expect("the synthetic battle files load");
     (dir, files)
 }
 
 /// The real pack's battle files, when the pack is present.
 fn real() -> Option<(PathBuf, BattleFiles)> {
-    let dir = std::env::var_os("PSIV_RUNTIME_PACK").map_or_else(
-        || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime-pack"),
-        PathBuf::from,
-    );
-    if !dir.join("battle/enemies.json").is_file() {
-        eprintln!("skipping: no runtime pack at {}", dir.display());
-        return None;
-    }
+    let dir = psiv_testkit::runtime_pack("battle/enemies.json")?;
     let files = BattleFiles::load(&dir).expect("the real battle files load");
     Some((dir, files))
 }

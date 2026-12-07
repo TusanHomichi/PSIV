@@ -18,8 +18,8 @@ const COUNT_MISMATCH: u16 = 0x177;
 /// `lea (xxx).l, a0`.
 const LEA_ABS_A0: [u8; 2] = [0x41, 0xF9];
 
-fn rom(what: &str) -> Option<Vec<u8>> {
-    crate::test_support::retail_rom(what).map(|rom| rom.bytes().to_vec())
+fn rom(what: &str) -> Option<&'static [u8]> {
+    crate::test_support::shared_retail_rom(what).map(crate::Rom::bytes)
 }
 
 fn files() -> Option<(&'static Value, FormationsFile)> {
@@ -34,7 +34,7 @@ fn every_block_decodes_to_its_documented_range() {
     let Some(rom) = rom("formation blocks") else {
         return;
     };
-    let decodes = Decodes::new(&rom);
+    let decodes = Decodes::new(rom);
     let expected = [
         ("Battle_FormationIndexes", 0x77B, 0x1100),
         ("Battle_FormationData1", 0x442, 0x6AC),
@@ -49,7 +49,7 @@ fn every_block_decodes_to_its_documented_range() {
         .collect();
     for (block, (label, compressed, decompressed)) in blocks.into_iter().zip(expected) {
         assert_eq!(block.label, label);
-        let (bytes, source) = decompress(&rom, &decodes, block).unwrap();
+        let (bytes, source) = decompress(rom, &decodes, block).unwrap();
         let source = Value::try_from(&source).unwrap();
         assert_eq!(source["compressed_size"], compressed, "{label}");
         assert_eq!(bytes.len(), decompressed, "{label}");
@@ -57,7 +57,7 @@ fn every_block_decodes_to_its_documented_range() {
         assert_eq!(source["compression"], "kosinski", "{label}");
         assert_eq!(source["compressed_sha256"].as_str().unwrap().len(), 64);
     }
-    let first = Value::try_from(&decompress(&rom, &decodes, &BLOCKS[0]).unwrap().1).unwrap();
+    let first = Value::try_from(&decompress(rom, &decodes, &BLOCKS[0]).unwrap().1).unwrap();
     assert_eq!(
         (&first["rom_offset"], &first["rom_end_exclusive"]),
         (&json!("0x283E6C"), &json!("0x2842AE"))
@@ -69,14 +69,14 @@ fn block_4_runs_to_the_boss_data_and_a_shorter_range_is_refused() {
     let Some(rom) = rom("formation block 4") else {
         return;
     };
-    let decodes = Decodes::new(&rom);
+    let decodes = Decodes::new(rom);
     assert_eq!(BLOCKS[3].end, BOSS_BLOCK.start);
     // The disassembly's first inline range annotation for block 4.
     let short = Block {
         end: 0x284C3D,
         ..BLOCKS[3]
     };
-    let error = decompress(&rom, &decodes, &short).err().unwrap();
+    let error = decompress(rom, &decodes, &short).err().unwrap();
     assert!(error.0.contains("documented range"), "{}", error.0);
 }
 
@@ -85,9 +85,9 @@ fn the_terminator_scan_agrees_with_the_structural_split() {
     let Some(rom) = rom("formation terminators") else {
         return;
     };
-    let decodes = Decodes::new(&rom);
+    let decodes = Decodes::new(rom);
     for block in BLOCKS.iter().chain([&BOSS_BLOCK]) {
-        let (bytes, _) = decompress(&rom, &decodes, block).unwrap();
+        let (bytes, _) = decompress(rom, &decodes, block).unwrap();
         let terminators = bytes.iter().filter(|&&b| b == TERMINATOR).count();
         assert_eq!(split(&bytes).unwrap().len(), terminators, "{}", block.label);
     }
@@ -149,10 +149,10 @@ fn decompressed_blocks_equal_the_disassemblys_plain_listings() {
         return;
     };
     let Some(dir) = oracle_dir() else { return };
-    let decodes = Decodes::new(&rom);
+    let decodes = Decodes::new(rom);
     for (block, file) in BLOCKS.iter().chain([&BOSS_BLOCK]).zip(ORACLE_FILES) {
         let (listing, _) = read_listing(&dir.join(file));
-        let (bytes, _) = decompress(&rom, &decodes, block).unwrap();
+        let (bytes, _) = decompress(rom, &decodes, block).unwrap();
         assert!(bytes == listing, "{} differs from {file}", block.label);
     }
 }
@@ -335,11 +335,11 @@ fn a_group_naming_a_missing_formation_is_refused() {
     let Some(rom) = rom("formation group references") else {
         return;
     };
-    let decodes = Decodes::new(&rom);
+    let decodes = Decodes::new(rom);
     let mut known: BTreeSet<u16> = (0..0x1F8).collect();
-    assert!(groups(&rom, &decodes, &known).is_ok());
+    assert!(groups(rom, &decodes, &known).is_ok());
     known.remove(&0x1F7);
-    let error = groups(&rom, &decodes, &known).err().unwrap();
+    let error = groups(rom, &decodes, &known).err().unwrap();
     assert!(error.0.contains("0x1F7"), "{}", error.0);
 }
 

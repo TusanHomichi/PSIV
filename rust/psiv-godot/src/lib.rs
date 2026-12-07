@@ -56,6 +56,8 @@ mod shop;
 #[path = "sound_hooks.rs"]
 mod sound_hooks;
 mod tape_feed;
+#[cfg(test)]
+pub(crate) mod test_support;
 mod title;
 mod title_bridge;
 mod transitions;

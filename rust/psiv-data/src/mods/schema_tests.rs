@@ -1,14 +1,10 @@
 //! Tests for published JSON Schemas, CI sync guard, schema-vs-loader parity,
 //! and mod/pack version compatibility policy (#790).
 
+use super::test_fixtures::{docs_modding_md, docs_schemas_dir};
 use super::*;
 use psiv_testkit::scratch_dir;
 use serde_json::{Value, json};
-use std::path::PathBuf;
-
-fn docs_schemas_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/schemas")
-}
 
 pub(super) fn load_published_schema(rel: &str) -> Value {
     let path = docs_schemas_dir().join(rel);
@@ -592,9 +588,7 @@ fn patch_schemas_validate_id_keyed_dialogue_shorthands_and_reject_bad_inputs() {
 
 #[test]
 fn modding_guide_examples_validate_against_published_schemas() {
-    let markdown =
-        fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/MODDING.md"))
-            .expect("read docs/MODDING.md");
+    let markdown = fs::read_to_string(docs_modding_md()).expect("read docs/MODDING.md");
     let mut blocks = Vec::new();
     let mut in_json = false;
     let mut current = String::new();

@@ -16,7 +16,7 @@ const UNJUDGED: [&str; 2] = [
 ];
 
 fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    psiv_testkit::repo_root()
 }
 
 /// Whether `text` has `call` outside a comment line.

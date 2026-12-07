@@ -27,7 +27,7 @@ mod keyed;
 mod map_art;
 mod overlay;
 #[cfg(test)]
-pub(crate) mod overlay_tests;
+mod overlay_tests;
 mod patch;
 mod profile;
 mod schema_check;
@@ -36,6 +36,8 @@ mod schema_gen_keyed;
 #[cfg(test)]
 mod schema_tests;
 mod tables;
+#[cfg(test)]
+pub(crate) mod test_fixtures;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

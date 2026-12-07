@@ -739,19 +739,16 @@ mod tests {
         let install = Install::Checkout {
             root: scratch.to_path_buf(),
         };
-        let sandbox_pack = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs/sandbox");
-        let bad_mod = install.mods_dir().join("bad-scene");
-        psiv_data::mods::init_mod_dir(
-            &bad_mod,
-            &psiv_data::mods::ModManifest::new("bad-scene", "Bad Scene", "1.0.0"),
-        )
-        .unwrap();
-        std::fs::create_dir_all(bad_mod.join("scenes")).unwrap();
-        std::fs::write(
-            bad_mod.join("scenes/bad.script"),
-            "scene 0x0001\nname \"bad_npc\"\ntarget_map 0x010\nset_npc_dialogue 99 0\nend\n",
-        )
-        .unwrap();
+        let sandbox_pack = psiv_testkit::sandbox_pack();
+        crate::test_support::install_mod(
+            &install.mods_dir(),
+            "bad-scene",
+            100,
+            &[(
+                "scenes/bad.script",
+                b"scene 0x0001\nname \"bad_npc\"\ntarget_map 0x010\nset_npc_dialogue 99 0\nend\n",
+            )],
+        );
 
         let (source, err) = apply_active_mods_with_inputs(
             None,

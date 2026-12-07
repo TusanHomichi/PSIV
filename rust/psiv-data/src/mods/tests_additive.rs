@@ -2,32 +2,14 @@
 //! round-tripping, multi-mod ordering & conflict detection, full load-time
 //! cross-reference validation, and published JSON Schema enforcement (#792).
 
-use super::overlay_tests::write_synthetic_pack;
 use super::schema_tests::{load_published_schema, validate_against_schema};
+use super::test_fixtures::{
+    init_mod, real_pack, write_json, write_mod_patch, write_synthetic_pack,
+};
 use super::*;
 use crate::{BattleFiles, GameData, MapId};
 use psiv_testkit::scratch_dir;
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
-
-fn write_json(root: &Path, rel: &str, value: &Value) {
-    let path = root.join(rel);
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).unwrap();
-    }
-    fs::write(path, serde_json::to_string_pretty(value).unwrap()).unwrap();
-}
-
-fn real_pack() -> Option<PathBuf> {
-    if let Some(env_pack) = std::env::var_os("PSIV_RUNTIME_PACK") {
-        let pack = PathBuf::from(env_pack);
-        if pack.join("manifest.json").is_file() {
-            return Some(pack);
-        }
-    }
-    let pack = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime-pack");
-    pack.join("manifest.json").is_file().then_some(pack)
-}
 
 fn sample_npc(index: u32, dialogue_id: u16) -> Value {
     json!({
@@ -107,17 +89,12 @@ fn additive_records_round_trip_across_all_five_tables_on_synthetic_pack() {
     let base = scratch.join("base");
     write_synthetic_pack(&base);
 
-    let mod_dir = scratch.join("mods/content-pack");
-    init_mod_dir(
-        &mod_dir,
-        &ModManifest::new("content-pack", "Content Pack", "1.0.0"),
-    )
-    .unwrap();
+    let mod_dir = init_mod(&scratch.join("mods"), "content-pack", 100);
 
     // 1. Add two dialogue entries (lines shorthand + full entry with portrait).
-    write_json(
+    write_mod_patch(
         &mod_dir,
-        "patches/dialogue/trees.json",
+        "dialogue/trees.json",
         &json!({
             "trees": {
                 "1": {
@@ -141,9 +118,9 @@ fn additive_records_round_trip_across_all_five_tables_on_synthetic_pack() {
     );
 
     // 2. Add a map NPC (referencing newly added dialogue entry 2), a treasure chest, and a warp.
-    write_json(
+    write_mod_patch(
         &mod_dir,
-        "patches/maps/010_Piata.json",
+        "maps/010_Piata.json",
         &json!({
             "npcs": {"$add": [sample_npc(1, 2)]},
             "treasure_chests": {"$add": [sample_chest(1, 125)]},
@@ -152,9 +129,9 @@ fn additive_records_round_trip_across_all_five_tables_on_synthetic_pack() {
     );
 
     // 3. Add a battle formation (id 1, referencing existing enemy 10 and drop_item 125).
-    write_json(
+    write_mod_patch(
         &mod_dir,
-        "patches/battle/formations.json",
+        "battle/formations.json",
         &json!({
             "formations": {"$add": [sample_formation(1, 10)]}
         }),
@@ -249,34 +226,28 @@ fn multi_mod_ordering_cross_patching_and_conflict_errors() {
     write_synthetic_pack(&base);
 
     // Mod A (order 10): adds dialogue 2, NPC 1, formation 10.
-    let mod_a = mods_dir.join("mod-a");
-    let mut man_a = ModManifest::new("mod-a", "Mod A", "1.0.0");
-    man_a.order = 10;
-    init_mod_dir(&mod_a, &man_a).unwrap();
-    write_json(
+    let mod_a = init_mod(&mods_dir, "mod-a", 10);
+    write_mod_patch(
         &mod_a,
-        "patches/dialogue/trees.json",
+        "dialogue/trees.json",
         &json!({"trees": {"1": {"entries": {"$add": [{"id": 2, "lines": ["From A"]}]}}}}),
     );
-    write_json(
+    write_mod_patch(
         &mod_a,
-        "patches/maps/010_Piata.json",
+        "maps/010_Piata.json",
         &json!({"npcs": {"$add": [sample_npc(1, 2)]}}),
     );
-    write_json(
+    write_mod_patch(
         &mod_a,
-        "patches/battle/formations.json",
+        "battle/formations.json",
         &json!({"formations": {"$add": [sample_formation(10, 10)]}}),
     );
 
     // Mod B (order 20): patches Mod A's dialogue 2 and formation 10, AND adds dialogue 3 + formation 20.
-    let mod_b = mods_dir.join("mod-b");
-    let mut man_b = ModManifest::new("mod-b", "Mod B", "1.0.0");
-    man_b.order = 20;
-    init_mod_dir(&mod_b, &man_b).unwrap();
-    write_json(
+    let mod_b = init_mod(&mods_dir, "mod-b", 20);
+    write_mod_patch(
         &mod_b,
-        "patches/dialogue/trees.json",
+        "dialogue/trees.json",
         &json!({
             "trees": {
                 "1": {
@@ -288,9 +259,9 @@ fn multi_mod_ordering_cross_patching_and_conflict_errors() {
             }
         }),
     );
-    write_json(
+    write_mod_patch(
         &mod_b,
-        "patches/battle/formations.json",
+        "battle/formations.json",
         &json!({
             "formations": {
                 "10": {"run_chance": 42},
@@ -338,13 +309,10 @@ fn multi_mod_ordering_cross_patching_and_conflict_errors() {
     assert_eq!(dlg.entry(1, 3).unwrap().text, "Added by B");
 
     // Negative control 1: Mod C tries to `$add` formation 10 (already added by Mod A) -> fails closed!
-    let mod_c = mods_dir.join("mod-c");
-    let mut man_c = ModManifest::new("mod-c", "Mod C", "1.0.0");
-    man_c.order = 30;
-    init_mod_dir(&mod_c, &man_c).unwrap();
-    write_json(
+    let mod_c = init_mod(&mods_dir, "mod-c", 30);
+    write_mod_patch(
         &mod_c,
-        "patches/battle/formations.json",
+        "battle/formations.json",
         &json!({"formations": {"$add": [sample_formation(10, 10)]}}),
     );
     let conflict = PackOverlay::load(&base, &discover_mods(&mods_dir).unwrap())
@@ -358,9 +326,9 @@ fn multi_mod_ordering_cross_patching_and_conflict_errors() {
     assert!(conflict.detail.contains("mod-a"), "{conflict}");
 
     // Negative control 2: Mod C tries to `$add` formation 0 (already in base pack) -> fails closed!
-    write_json(
+    write_mod_patch(
         &mod_c,
-        "patches/battle/formations.json",
+        "battle/formations.json",
         &json!({"formations": {"$add": [sample_formation(0, 10)]}}),
     );
     let base_conflict = PackOverlay::load(&base, &discover_mods(&mods_dir).unwrap())
@@ -541,22 +509,16 @@ fn additive_negative_controls_fail_closed_naming_mod_file_and_record_id() {
 
     // 13. Multi-mod attribution: Mod A adds broken map NPC, Mod B validly patches enemies.json ->
     //     error MUST blame Mod A and `maps/010_Piata.json`, not Mod B!
-    let mod_a = scratch.join("attr-a");
-    let mut man_a = ModManifest::new("attr-a", "Attr A", "1.0.0");
-    man_a.order = 10;
-    init_mod_dir(&mod_a, &man_a).unwrap();
-    write_json(
+    let mod_a = init_mod(&scratch, "attr-a", 10);
+    write_mod_patch(
         &mod_a,
-        "patches/maps/010_Piata.json",
+        "maps/010_Piata.json",
         &json!({"treasure_chests": {"$add": [sample_chest(1, 250)]}}),
     );
-    let mod_b = scratch.join("attr-b");
-    let mut man_b = ModManifest::new("attr-b", "Attr B", "1.0.0");
-    man_b.order = 20;
-    init_mod_dir(&mod_b, &man_b).unwrap();
-    write_json(
+    let mod_b = init_mod(&scratch, "attr-b", 20);
+    write_mod_patch(
         &mod_b,
-        "patches/battle/enemies.json",
+        "battle/enemies.json",
         &json!({"enemies": {"10": {"hp": 30}}}),
     );
     let attr_err = PackOverlay::load(
@@ -829,16 +791,11 @@ fn real_pack_additive_records_load_and_diff_round_trip() {
         .expect("Piata has sprite-bearing NPCs");
 
     let scratch = scratch_dir("real-pack");
-    let mod_dir = scratch.join("mods/real-additive");
-    init_mod_dir(
-        &mod_dir,
-        &ModManifest::new("real-additive", "Real Additive", "1.0.0"),
-    )
-    .unwrap();
+    let mod_dir = init_mod(&scratch.join("mods"), "real-additive", 100);
 
-    write_json(
+    write_mod_patch(
         &mod_dir,
-        "patches/dialogue/trees.json",
+        "dialogue/trees.json",
         &json!({
             "trees": {
                 dlg_tree_id.to_string(): {
@@ -853,18 +810,18 @@ fn real_pack_additive_records_load_and_diff_round_trip() {
     let mut new_npc = sample_npc(next_npc_idx, next_dlg_id);
     new_npc["sprite_reason"] = json!(null);
     new_npc["sprite"] = serde_json::to_value(real_sprite).unwrap();
-    write_json(
+    write_mod_patch(
         &mod_dir,
-        "patches/maps/010_Piata.json",
+        "maps/010_Piata.json",
         &json!({
             "npcs": {"$add": [new_npc]},
             "treasure_chests": {"$add": [sample_chest(next_chest_idx, 125)]},
             "warps": {"$add": [sample_warp(next_warp_idx, 0x011, 8, 8)]}
         }),
     );
-    write_json(
+    write_mod_patch(
         &mod_dir,
-        "patches/battle/formations.json",
+        "battle/formations.json",
         &json!({"formations": {"$add": [sample_formation(next_form_id, 10)]}}),
     );
 

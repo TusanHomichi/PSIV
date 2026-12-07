@@ -2,45 +2,33 @@
 //! `DoPanAnim` and `PanAni_Continue` (`ps4.sound_driver.asm:430-545`,
 //! `:1967-1975`).
 
-use crate::{
-    Chip, FmVoice, RegisterWrite, SequenceError, SoundBank, SoundMachine, SoundSequence, SoundTrack,
+use crate::test_support::{
+    raw_notes, run_bank, sequence as base_sequence, trace_bank, ym_port_reg as b4,
 };
+use crate::{SequenceError, SoundBank, SoundMachine, SoundSequence, SoundTrack};
 
 fn sequence(id: u8, tracks: Vec<SoundTrack>) -> SoundSequence {
-    SoundSequence::new(id, 0, vec![FmVoice::fixture()], Vec::new(), tracks)
+    base_sequence(id, 0, tracks)
 }
 
 /// Requests each `(tick, id)` before that tick and returns the machine after
 /// `ticks` ticks.
 fn machine(sequences: Vec<SoundSequence>, queued: &[(u64, u8)], ticks: u64) -> SoundMachine {
-    let mut machine = SoundMachine::with_register_trace();
-    machine.load_bank(SoundBank::new(sequences, Vec::new()));
-    for tick in 0..ticks {
-        for &(_, id) in queued.iter().filter(|(at, _)| *at == tick) {
-            machine.play(id);
-        }
-        let _ = machine.tick();
-    }
-    machine
+    run_bank(SoundBank::new(sequences, Vec::new()), None, queued, ticks)
 }
 
 /// Runs `body` as music `$81` on FM1 and returns its `$B4` writes.
 fn pans(body: &[u8], ticks: u64) -> Vec<(u64, u8)> {
-    let mut machine = machine(
-        vec![sequence(0x81, vec![SoundTrack::fm(0, body.to_vec())])],
+    let log = trace_bank(
+        SoundBank::new(
+            vec![sequence(0x81, vec![SoundTrack::fm(0, body.to_vec())])],
+            Vec::new(),
+        ),
+        None,
         &[(0, 0x81)],
         ticks,
     );
-    assert!(machine.last_error().is_none(), "{:?}", machine.last_error());
-    b4(&machine.take_register_log(), 0, 0xb4)
-}
-
-fn b4(log: &[RegisterWrite], port: u8, register: u8) -> Vec<(u64, u8)> {
-    log.iter()
-        .filter(|write| write.chip == Chip::Ym2612)
-        .filter(|write| write.port == port && write.register == register)
-        .map(|write| (write.tick, write.value))
-        .collect()
+    b4(&log, 0, 0xb4)
 }
 
 fn values(writes: &[(u64, u8)]) -> Vec<u8> {
@@ -49,12 +37,7 @@ fn values(writes: &[(u64, u8)]) -> Vec<u8> {
 
 /// `count` one-frame notes, then `F2`.
 fn notes(count: usize) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    for _ in 0..count {
-        bytes.extend([0x81, 1]);
-    }
-    bytes.push(0xf2);
-    bytes
+    raw_notes(1, count)
 }
 
 /// The retail operands (`$91` FM3, `$92` FM5, `$95` FM3): type 1, table 2,

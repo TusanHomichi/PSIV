@@ -3,9 +3,9 @@
 //! v1.1.0 player already has, which declare pack format 2, keep loading.
 
 use super::*;
-use crate::mods::overlay_tests::write_synthetic_pack;
+use crate::mods::test_fixtures::{docs_modding_md, write_synthetic_pack};
 use crate::mods::{MOD_MANIFEST_FILE, ModManifest, PackOverlay, load_mod};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 #[test]
 fn pack_format_3_is_current_and_mods_for_format_2_still_load() {
@@ -80,10 +80,7 @@ fn a_mod_v1_1_0_wrote_loads_and_validates_over_a_format_3_pack() {
 
 #[test]
 fn the_modding_guide_states_the_live_windows() {
-    let guide = std::fs::read_to_string(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/MODDING.md"),
-    )
-    .unwrap();
+    let guide = std::fs::read_to_string(docs_modding_md()).unwrap();
     let flowed = guide.split_whitespace().collect::<Vec<_>>().join(" ");
     for stated in [
         format!(

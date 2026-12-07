@@ -88,7 +88,7 @@ fn background_planes_palettes_selection_tables_and_reachability() {
         assert_eq!(palette["index_0_forced_black"], true);
         assert_eq!(array(&palette["colors"]).len(), 13);
         let at = hex(&palette["rom_offset"]);
-        let colors = crate::battle::image_tests::palette(&r.rom, at, 13);
+        let colors = crate::battle::image_tests::palette(r.rom, at, 13);
         assert_eq!(palette["colors"], json!(colors));
         assert_eq!(&p.plte[..3], &[0, 0, 0]);
         assert_eq!(&p.plte[3..42], colors.as_flattened());
@@ -125,7 +125,7 @@ fn background_planes_palettes_selection_tables_and_reachability() {
 #[test]
 fn local_disassembly_lists_the_full_selection_tables_including_motavia_tail() {
     let Some(r) = retail() else { return };
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../reference/ps4disasm/ps4.asm");
+    let path = psiv_testkit::repo_root().join("reference/ps4disasm/ps4.asm");
     if !path.try_exists().unwrap() {
         eprintln!("local disassembly absent: background table comparison skipped");
         return;

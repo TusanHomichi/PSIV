@@ -9,8 +9,8 @@ use super::equip::read_equip_rules;
 use super::mod_stats::read_mod_stats;
 use super::*;
 
-fn retail(what: &str) -> Option<Vec<u8>> {
-    crate::test_support::retail_rom(what).map(|rom| rom.bytes().to_vec())
+fn retail(what: &str) -> Option<&'static [u8]> {
+    crate::test_support::shared_retail_rom(what).map(crate::Rom::bytes)
 }
 
 #[test]
@@ -19,10 +19,10 @@ fn every_pinned_site_matches_retail_and_mutated_bytes_fail_closed() {
         return;
     };
     for (label, offsets, len, _) in PINS {
-        assert_eq!(sites(&rom, label).unwrap(), offsets, "{label}");
+        assert_eq!(sites(rom, label).unwrap(), offsets, "{label}");
         for &at in offsets {
             for delta in [0, len - 1] {
-                let mut mutated = rom.clone();
+                let mut mutated = rom.to_vec();
                 mutated[at + delta] ^= 0xFF;
                 let error = sites(&mutated, label).unwrap_err();
                 assert!(error.0.contains(label), "{label}: {}", error.0);
@@ -36,8 +36,8 @@ fn a_rom_with_a_mutated_pinned_routine_is_refused() {
     let Some(rom) = retail("rules refusals") else {
         return;
     };
-    let site = site(&rom, "UpdateCharModStats").unwrap();
-    let mut lost = rom.clone();
+    let site = site(rom, "UpdateCharModStats").unwrap();
+    let mut lost = rom.to_vec();
     lost[site..site + 2].copy_from_slice(&[0x4E, 0x71]);
     let error = read_mod_stats(&lost).err().unwrap();
     assert!(error.0.contains("UpdateCharModStats"), "{}", error.0);
@@ -52,7 +52,7 @@ fn the_record_layout_comes_out_of_the_routine() {
     let Some(rom) = retail("character record layout") else {
         return;
     };
-    let init = read_char_init(&rom).unwrap();
+    let init = read_char_init(rom).unwrap();
     assert_eq!(init.table, CHARACTER_TABLE);
     assert_eq!(init.record_bytes, CHARACTER_BYTES);
     assert_eq!(init.character_stats_ram, 0xFFFF_F500);
@@ -71,7 +71,7 @@ fn the_three_mirrors_and_the_three_array_copies() {
     let Some(rom) = retail("character record mirrors") else {
         return;
     };
-    let init = read_char_init(&rom).unwrap();
+    let init = read_char_init(rom).unwrap();
     let mirrors: BTreeMap<&str, &str> = init
         .fields
         .iter()
@@ -104,7 +104,7 @@ fn the_seven_derived_stat_passes() {
     let Some(rom) = retail("derived stat passes") else {
         return;
     };
-    let mods = read_mod_stats(&rom).unwrap();
+    let mods = read_mod_stats(rom).unwrap();
     let passes: Vec<(&str, &str, &[u16])> = mods
         .passes
         .iter()
@@ -151,7 +151,7 @@ fn the_adders_agree_with_the_item_table() {
     let Some(rom) = retail("bonus adders") else {
         return;
     };
-    let mods = read_mod_stats(&rom).unwrap();
+    let mods = read_mod_stats(rom).unwrap();
     assert_eq!(mods.inventory, ITEM_TABLE);
     assert_eq!(usize::from(mods.stride), ITEM_BYTES);
     assert_eq!(mods.slots, SLOTS.len());
@@ -165,7 +165,7 @@ fn the_equip_jump_table_places_each_type() {
     let Some(rom) = retail("equip jump table") else {
         return;
     };
-    let rules = read_equip_rules(&rom).unwrap();
+    let rules = read_equip_rules(rom).unwrap();
     assert_eq!(rules.max_type, 7);
     assert_eq!(rules.type_offset, 0x0A);
     assert_eq!(rules.usable_by, 0x08);
@@ -194,7 +194,7 @@ fn hands_shields_and_two_handed_types() {
     let Some(rom) = retail("item type rules") else {
         return;
     };
-    let types = type_rules(&read_rules(&rom).unwrap()).unwrap();
+    let types = type_rules(&read_rules(rom).unwrap()).unwrap();
     let left: Vec<u8> = types
         .values()
         .filter(|r| r.slot == Some("left_hand"))
@@ -232,10 +232,10 @@ fn which_types_can_attack() {
     let Some(rom) = retail("attack rules") else {
         return;
     };
-    let rules = read_attack_rules(&rom).unwrap();
+    let rules = read_attack_rules(rom).unwrap();
     assert_eq!(rules.weapon_types, BTreeSet::from([1, 2, 3, 4]));
     assert_eq!(rules.multi_target_types, BTreeSet::from([2, 4]));
-    assert_eq!(rules.get_type, site(&rom, "Battle_GetItemType").unwrap());
+    assert_eq!(rules.get_type, site(rom, "Battle_GetItemType").unwrap());
 }
 
 #[test]
@@ -243,7 +243,7 @@ fn the_element_byte_has_two_readings() {
     let Some(rom) = retail("element rules") else {
         return;
     };
-    let e = read_element_rules(&rom).unwrap();
+    let e = read_element_rules(rom).unwrap();
     assert_eq!(e.element_offset, 0x12);
     assert_eq!(e.type_offset, 0x0A);
     assert_eq!(e.shield_type, 5);
@@ -251,7 +251,7 @@ fn the_element_byte_has_two_readings() {
     assert_eq!(e.resistance_value, 1);
     assert_eq!(e.props, 0x30);
     assert_eq!((e.right, e.left), (0x50, 0x51));
-    let types = type_rules(&read_rules(&rom).unwrap()).unwrap();
+    let types = type_rules(&read_rules(rom).unwrap()).unwrap();
     for rule in types.values() {
         let expected = if rule.is_weapon {
             Some("attack_element")

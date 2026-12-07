@@ -127,29 +127,22 @@ pub(crate) fn pct_to_db(pct: u8, muted: bool) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psiv_data::mods::{ModManifest, discover_mods, init_mod_dir};
-    use std::fs;
+    use psiv_data::mods::discover_mods;
 
     #[test]
     fn external_audio_prefers_higher_priority_mod_over_filename_extension() {
-        let scratch = psiv_testkit::scratch_dir("audio-router-prio");
-        let base = scratch.join("runtime-pack");
-        let mods = scratch.join("mods");
-        psiv_pack::sandbox::build_sandbox_pack(&base).unwrap();
-
-        let mod_low = mods.join("mod-low");
-        let mut m1 = ModManifest::new("mod-low", "Low", "1.0.0");
-        m1.order = 10;
-        init_mod_dir(&mod_low, &m1).unwrap();
-        fs::create_dir_all(mod_low.join("assets/audio/bgm")).unwrap();
-        fs::write(mod_low.join("assets/audio/bgm/Title.ogg"), b"ogg-low").unwrap();
-
+        let (_scratch, _install, base, mods) = crate::test_support::sandbox_with_mods(
+            "audio-router-prio",
+            &[
+                ("mod-low", 10, &[("assets/audio/bgm/Title.ogg", b"ogg-low")]),
+                (
+                    "mod-high",
+                    20,
+                    &[("assets/audio/bgm/0x81.wav", b"wav-high")],
+                ),
+            ],
+        );
         let mod_high = mods.join("mod-high");
-        let mut m2 = ModManifest::new("mod-high", "High", "1.0.0");
-        m2.order = 20;
-        init_mod_dir(&mod_high, &m2).unwrap();
-        fs::create_dir_all(mod_high.join("assets/audio/bgm")).unwrap();
-        fs::write(mod_high.join("assets/audio/bgm/0x81.wav"), b"wav-high").unwrap();
 
         let active = discover_mods(&mods).unwrap();
         let overlay = PackOverlay::load(&base, &active).unwrap();

@@ -1,38 +1,31 @@
 //! Paged extraction contracts retained from test_overworld.py (#554).
 //! Expected page bytes come from the local verified ROM, never a digest fixture.
 use super::*;
-use crate::maps::extract_maps;
+use crate::test_support::cached_retail;
 use serde_json::{Value, json};
 use std::sync::OnceLock;
 
 struct Retail {
-    rom: crate::Rom,
+    rom: &'static crate::Rom,
     records: Vec<MapRecord>,
     worlds: Vec<Overworld>,
 }
 fn retail() -> Option<&'static Retail> {
     static INPUT: OnceLock<Option<Retail>> = OnceLock::new();
-    INPUT
-        .get_or_init(|| {
-            let rom = crate::test_support::retail_rom("overworld extraction tests")?;
-            let decodes = Decodes::new(rom.bytes());
-            let records: Vec<_> = extract_maps(rom.bytes(), &decodes)
-                .unwrap()
-                .real()
-                .cloned()
-                .collect();
-            let worlds = records
-                .iter()
-                .take(2)
-                .map(|r| decode_overworld(rom.bytes(), &decodes, r).unwrap())
-                .collect();
-            Some(Retail {
-                rom,
-                records,
-                worlds,
-            })
-        })
-        .as_ref()
+    cached_retail(&INPUT, "overworld extraction tests", |rom| {
+        let decodes = rom.decodes();
+        let records: Vec<_> = rom.maps().unwrap().real().cloned().collect();
+        let worlds = records
+            .iter()
+            .take(2)
+            .map(|r| decode_overworld(rom.bytes(), decodes, r).unwrap())
+            .collect();
+        Retail {
+            rom,
+            records,
+            worlds,
+        }
+    })
 }
 
 #[test]
@@ -320,7 +313,7 @@ fn every_loader_signature_and_invalid_record_path_is_guarded() {
 
 #[test]
 fn reference_names_the_retail_loader_and_patch_symbols() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../reference/ps4disasm");
+    let root = psiv_testkit::repo_root().join("reference/ps4disasm");
     let read = |name| match std::fs::read_to_string(root.join(name)) {
         Ok(s) => Some(s),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {

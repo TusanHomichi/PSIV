@@ -377,11 +377,9 @@ mod tests {
 
     #[test]
     fn every_scene_dialogue_tree_resolves_from_the_original_pack() {
-        let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime-pack");
-        if !pack.join("dialogue/trees.json").is_file() {
-            eprintln!("runtime pack absent; skipping scene dialogue census");
+        let Some(pack) = psiv_testkit::runtime_pack("manifest.json") else {
             return;
-        }
+        };
         let set = psiv_data::DialogueSet::load(&pack).expect("original dialogue pack");
         let mut state = PresentationState::default();
         state.configure_dialogue_trees(&set);

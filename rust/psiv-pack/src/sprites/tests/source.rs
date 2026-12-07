@@ -123,7 +123,7 @@ fn every_matched_reference_init_block_agrees_on_interaction() {
         bodies.insert(label, &tail[..end]);
     }
     let mut checked = 0;
-    for routine in &r.routines {
+    for routine in r.routines {
         let field_label = format!("FieldObj_{}", routine.symbol);
         let Some(body) = bodies
             .get(field_label.as_str())

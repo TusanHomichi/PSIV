@@ -1,37 +1,35 @@
 //! Local retail checks: no cartridge images, text or digest fixtures (#553).
 
 use super::*;
-use crate::maps::{extract_maps, records::FIELD_MAP_PTRS};
+use crate::maps::records::FIELD_MAP_PTRS;
+use crate::test_support::cached_retail;
 use std::sync::OnceLock;
 
 pub(in crate::maps) struct Retail {
-    pub rom: crate::Rom,
+    pub rom: &'static crate::Rom,
     pub maps: Vec<MapLayout>,
     pub records: Vec<MapRecord>,
 }
 
 pub(in crate::maps) fn retail() -> Option<&'static Retail> {
     static INPUT: OnceLock<Option<Retail>> = OnceLock::new();
-    INPUT
-        .get_or_init(|| {
-            let rom = crate::test_support::retail_rom("layout and drawing tests")?;
-            let decodes = Decodes::new(rom.bytes());
-            let records = extract_maps(rom.bytes(), &decodes).unwrap();
-            let records: Vec<_> = [0x10, 0x1b, 0x92]
-                .into_iter()
-                .map(|id| records.real().find(|r| r.id == id).unwrap().clone())
-                .collect();
-            let maps = records
-                .iter()
-                .map(|record| {
-                    decode_layout_section(rom.bytes(), &decodes, layout_spec(record).unwrap())
-                        .unwrap()
-                        .0
-                })
-                .collect();
-            Some(Retail { rom, maps, records })
-        })
-        .as_ref()
+    cached_retail(&INPUT, "layout and drawing tests", |rom| {
+        let decodes = rom.decodes();
+        let records = rom.maps().unwrap();
+        let records: Vec<_> = [0x10, 0x1b, 0x92]
+            .into_iter()
+            .map(|id| records.real().find(|r| r.id == id).unwrap().clone())
+            .collect();
+        let maps = records
+            .iter()
+            .map(|record| {
+                decode_layout_section(rom.bytes(), decodes, layout_spec(record).unwrap())
+                    .unwrap()
+                    .0
+            })
+            .collect();
+        Retail { rom, maps, records }
+    })
 }
 
 #[test]

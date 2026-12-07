@@ -108,18 +108,8 @@ fn dangling_pack_link_reports_the_original_error() {
 mod stale {
     use super::{DataError, GameData, Path, pack_load_problem};
     use crate::install::{Install, ModSourceMode, StartupPack, apply_active_mods};
+    use crate::test_support::runtime_pack as real_pack;
     use psiv_data::mods::{ModManifest, init_mod_dir};
-
-    /// The checkout's own pack, when it has been built.
-    fn real_pack() -> Option<std::path::PathBuf> {
-        let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime-pack");
-        if pack.join("manifest.json").is_file() {
-            Some(pack)
-        } else {
-            eprintln!("runtime pack not present; skipping");
-            None
-        }
-    }
 
     type Edit = fn(&mut serde_json::Value);
 

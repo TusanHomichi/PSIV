@@ -5,10 +5,7 @@
 use serde_json::{Value, json};
 
 use crate::battle::tests::retail;
-
-fn array(value: &Value) -> &[Value] {
-    value.as_array().unwrap()
-}
+use crate::test_support::array;
 
 /// Shared with the corruption controls: relationships must hold even when
 /// individual fields are otherwise well-formed JSON.

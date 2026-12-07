@@ -5,14 +5,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn real_pack() -> Option<PathBuf> {
-    if let Some(env_pack) = std::env::var_os("PSIV_RUNTIME_PACK") {
-        let pack = PathBuf::from(env_pack);
-        if pack.join("manifest.json").is_file() {
-            return Some(pack);
-        }
-    }
-    let pack = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime-pack");
-    pack.join("manifest.json").is_file().then_some(pack)
+    psiv_testkit::runtime_pack("manifest.json")
 }
 
 #[test]
@@ -231,9 +224,8 @@ fn modding_guide_examples_pass_psiv_pack_mod_check() {
         return;
     };
 
-    let guide =
-        fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/MODDING.md"))
-            .expect("read docs/MODDING.md");
+    let guide = fs::read_to_string(psiv_testkit::repo_root().join("docs/MODDING.md"))
+        .expect("read docs/MODDING.md");
 
     // Extract every ```json block from docs/MODDING.md in order.
     let mut json_blocks = Vec::new();
@@ -316,7 +308,7 @@ fn modding_guide_examples_pass_psiv_pack_mod_check() {
 #[test]
 fn mod_schema_generates_and_checks_sync_without_rom() {
     let binary = env!("CARGO_BIN_EXE_psiv-pack");
-    let published = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/schemas");
+    let published = psiv_testkit::repo_root().join("docs/schemas");
 
     // 1. `--check` passes against the committed `docs/schemas/` directory.
     let check_docs = Command::new(binary)
@@ -765,7 +757,7 @@ fn mod_flags_are_refused_where_a_path_or_value_belongs_without_rom() {
 
 #[test]
 fn mod_check_compiles_scenes_and_validates_dependencies_against_sandbox_pack() {
-    let sandbox_pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs/sandbox");
+    let sandbox_pack = psiv_testkit::sandbox_pack();
     let scratch = psiv_testkit::scratch_dir("pack-mod-check-scenes");
 
     // 1. Out-of-range SetNpcDialogue NPC index must fail closed during `mod check`.
@@ -851,7 +843,7 @@ fn mod_check_compiles_scenes_and_validates_dependencies_against_sandbox_pack() {
 
 #[test]
 fn mod_check_rejects_invalid_entry_override_against_sandbox_pack() {
-    let sandbox_pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs/sandbox");
+    let sandbox_pack = psiv_testkit::sandbox_pack();
     let scratch = psiv_testkit::scratch_dir("pack-mod-check-entry");
 
     let bad_map = scratch.join("bad-map");

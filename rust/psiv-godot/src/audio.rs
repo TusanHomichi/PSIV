@@ -421,28 +421,27 @@ fn load_external_stream(path: &std::path::Path, looping: bool) -> Option<Gd<Audi
 #[cfg(test)]
 mod tests {
     use super::sound_bank_from_data;
-    use psiv_data::GameData;
     use psiv_sound::{Chip, DRIVER_TICK_HZ, RegisterWrite, SAMPLE_RATE, SoundMachine};
-    use std::path::Path;
+    use std::sync::OnceLock;
 
-    fn pack_available() -> bool {
-        let pack = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack"));
-        if !pack.join("manifest.json").is_file() {
+    fn piata_bank() -> Option<&'static psiv_sound::SoundBank> {
+        static BANK: OnceLock<Option<psiv_sound::SoundBank>> = OnceLock::new();
+        let cached = BANK
+            .get_or_init(|| {
+                crate::test_support::retail_game_data()
+                    .map(|data| sound_bank_from_data(data.sound()).expect("sound records resolve"))
+            })
+            .as_ref();
+        if cached.is_none() {
             eprintln!("runtime pack not present; skipping");
-            return false;
         }
-        true
+        cached
     }
 
-    fn piata_bank() -> psiv_sound::SoundBank {
-        let pack = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack"));
-        let data = GameData::load(pack).expect("runtime pack loads");
-        sound_bank_from_data(data.sound()).expect("sound records resolve")
-    }
-
-    fn real_track_log() -> Vec<psiv_sound::RegisterWrite> {
+    fn real_track_log() -> Option<Vec<psiv_sound::RegisterWrite>> {
+        let bank = piata_bank()?;
         let mut machine = SoundMachine::with_register_trace();
-        machine.load_bank(piata_bank());
+        machine.load_bank(bank.clone());
         machine.play(0x84);
         let frames = (SAMPLE_RATE / DRIVER_TICK_HZ) as usize * 3;
         let _ = machine.render_frames(frames);
@@ -451,16 +450,15 @@ mod tests {
             "real track failed: {:?}",
             machine.last_error()
         );
-        machine.take_register_log()
+        Some(machine.take_register_log())
     }
 
     #[test]
     fn real_piata_track_first_ticks_are_deterministic_and_include_dac() {
-        if !pack_available() {
+        let Some(first) = real_track_log() else {
             return;
-        }
-        let first = real_track_log();
-        let second = real_track_log();
+        };
+        let second = real_track_log().unwrap();
         assert_eq!(first, second);
         assert!(first.iter().any(|write| {
             write.chip == Chip::Ym2612 && write.register == 0x2b && write.value == 0x80
@@ -474,20 +472,14 @@ mod tests {
 
     #[test]
     fn debug_track_bank_contains_the_pack_path() {
-        if !pack_available() {
-            return;
-        }
-        let bank = piata_bank();
+        let Some(bank) = piata_bank() else { return };
         assert!(bank.sequences.iter().any(|sequence| sequence.id == 0x84));
         assert!(bank.sequences.iter().any(|sequence| sequence.id == 0xf2));
     }
 
     #[test]
     fn every_extracted_record_can_start_three_driver_ticks() {
-        if !pack_available() {
-            return;
-        }
-        let bank = piata_bank();
+        let Some(bank) = piata_bank() else { return };
         let ids: Vec<u8> = bank.sequences.iter().map(|sequence| sequence.id).collect();
         let frames = (SAMPLE_RATE / DRIVER_TICK_HZ) as usize * 3;
         for id in ids {
@@ -504,8 +496,13 @@ mod tests {
     }
 
     /// Renders `seconds` of one retail record as raw PCM bits.
-    fn retail_pcm(machine: &mut SoundMachine, id: u8, seconds: usize) -> Vec<(u32, u32)> {
-        machine.load_bank(piata_bank());
+    fn retail_pcm(
+        bank: &psiv_sound::SoundBank,
+        machine: &mut SoundMachine,
+        id: u8,
+        seconds: usize,
+    ) -> Vec<(u32, u32)> {
+        machine.load_bank(bank.clone());
         machine.play(id);
         let pcm = machine
             .render_frames(SAMPLE_RATE as usize * seconds)
@@ -560,10 +557,7 @@ mod tests {
     /// over `$91` with `$F9` playing.
     #[test]
     fn every_retail_sound_runs_a_minute_without_an_error() {
-        if !pack_available() {
-            return;
-        }
-        let bank = piata_bank();
+        let Some(bank) = piata_bank() else { return };
         let ids: Vec<u8> = bank.sequences.iter().map(|sequence| sequence.id).collect();
         let count = |range: std::ops::RangeInclusive<u8>| {
             ids.iter().filter(|id| range.contains(id)).count()
@@ -601,13 +595,11 @@ mod tests {
     /// step in the same frame, so each frame's last write is the one heard.
     #[test]
     fn retail_pan_animation_moves_the_channel_note_by_note() {
-        if !pack_available() {
-            return;
-        }
+        let Some(bank) = piata_bank() else { return };
         const CYCLE: [u8; 4] = [0x80, 0xc0, 0x40, 0xc0];
         for (id, port, register) in [(0x91, 0, 0xb6), (0x92, 1, 0xb5), (0x95, 0, 0xb6)] {
             let mut machine = SoundMachine::with_register_trace();
-            machine.load_bank(piata_bank());
+            machine.load_bank(bank.clone());
             machine.play(id);
             run_ticks(&mut machine, 60 * 30);
             assert!(machine.last_error().is_none(), "{:?}", machine.last_error());
@@ -634,12 +626,10 @@ mod tests {
     /// while on its own the effect leaves FM4 silent.
     #[test]
     fn retail_special_effects_hold_fm4_until_fd() {
-        if !pack_available() {
-            return;
-        }
+        let Some(bank) = piata_bank() else { return };
         for id in 0xf8..=0xfa {
             let mut over = SoundMachine::with_register_trace();
-            over.load_bank(piata_bank());
+            over.load_bank(bank.clone());
             over.play(0x91);
             run_ticks(&mut over, 120);
             let _ = over.take_register_log();
@@ -652,7 +642,7 @@ mod tests {
             assert!(over.last_error().is_none(), "{:?}", over.last_error());
 
             let mut alone = SoundMachine::with_register_trace();
-            alone.load_bank(piata_bank());
+            alone.load_bank(bank.clone());
             alone.play(id);
             run_ticks(&mut alone, 240);
             let alone_during = alone.take_register_log();
@@ -677,11 +667,9 @@ mod tests {
     /// second later nothing writes but the DAC finishing its sample.
     #[test]
     fn a_retail_fade_ends_in_silence() {
-        if !pack_available() {
-            return;
-        }
+        let Some(bank) = piata_bank() else { return };
         let mut machine = SoundMachine::with_register_trace();
-        machine.load_bank(piata_bank());
+        machine.load_bank(bank.clone());
         machine.play(0x84);
         run_ticks(&mut machine, 120);
         machine.play(0xfb);
@@ -709,14 +697,12 @@ mod tests {
     /// write that grew the old always-on trace); `$F5` is a battle SFX.
     #[test]
     fn the_live_machine_keeps_no_trace_and_tracing_changes_no_pcm() {
-        if !pack_available() {
-            return;
-        }
+        let Some(bank) = piata_bank() else { return };
         for (id, dac) in [(0x84, true), (0xf5, false)] {
             let mut traced = SoundMachine::with_register_trace();
             let mut live = SoundMachine::new();
-            let traced_pcm = retail_pcm(&mut traced, id, 3);
-            let live_pcm = retail_pcm(&mut live, id, 3);
+            let traced_pcm = retail_pcm(bank, &mut traced, id, 3);
+            let live_pcm = retail_pcm(bank, &mut live, id, 3);
             let log = traced.take_register_log();
             assert!(!log.is_empty(), "{id:#04x} wrote nothing");
             if dac {

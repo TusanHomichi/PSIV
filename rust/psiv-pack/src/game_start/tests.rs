@@ -90,11 +90,11 @@ fn the_flag_id_comes_from_a_moveq_or_a_move_w() {
 #[test]
 fn retail_headline_is_where_a_new_game_begins() {
     use sha2::Digest;
-    let Some(rom) = crate::test_support::retail_rom("game start retail test") else {
+    let Some(rom) = crate::test_support::shared_retail_rom("game start retail test") else {
         return;
     };
     let root = psiv_testkit::scratch_dir("game-start");
-    let part = serde_json::Value::try_from(&build(&rom, &root).unwrap()).unwrap();
+    let part = serde_json::Value::try_from(&build(rom, &root).unwrap()).unwrap();
     let blob = std::fs::read(root.join(NAME)).unwrap();
     let start = &part["game_start"];
     assert_eq!(start["file"], NAME);
@@ -219,18 +219,14 @@ fn eleven_characters_in_id_order_and_six_party_slots() {
 // The retail cases: `TestNewGameAgainstTheRom` and `TestAgainstThePackedMap`.
 
 /// The ROM and `extract_new_game`'s document, read once for every retail test.
-fn retail() -> Option<&'static (Vec<u8>, serde_json::Value)> {
-    static RETAIL: std::sync::OnceLock<Option<(Vec<u8>, serde_json::Value)>> =
+fn retail() -> Option<&'static (&'static [u8], serde_json::Value)> {
+    static RETAIL: std::sync::OnceLock<Option<(&'static [u8], serde_json::Value)>> =
         std::sync::OnceLock::new();
-    RETAIL
-        .get_or_init(|| {
-            let rom = crate::test_support::retail_rom("new game retail tests")?;
-            let data = rom.bytes().to_vec();
-            let maps = extract_maps(&data, &Decodes::new(&data)).unwrap();
-            let (_, json) = extract_new_game(&data, maps.real()).unwrap();
-            Some((data, serde_json::Value::try_from(&json).unwrap()))
-        })
-        .as_ref()
+    crate::test_support::cached_retail(&RETAIL, "new game retail tests", |rom| {
+        let maps = rom.maps().unwrap();
+        let (_, json) = extract_new_game(rom.bytes(), maps.real()).unwrap();
+        (rom.bytes(), serde_json::Value::try_from(&json).unwrap())
+    })
 }
 
 const MAP_PIATA_ACADEMY: u64 = 0x11;
@@ -518,7 +514,7 @@ fn retail_trigger_decoder_reads_gates_and_dispatch() {
 fn retail_moved_sites_are_refused() {
     let Some((rom, _)) = retail() else { return };
     let broken = |at: usize, len: usize| {
-        let mut copy = rom.clone();
+        let mut copy = rom.to_vec();
         copy[at..at + len].fill(0);
         copy
     };

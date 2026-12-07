@@ -267,16 +267,7 @@ fn a_mounted_window_frames_with_the_vehicle_words_in_retail_flips() {
 
 /// The local runtime pack, or `None` (and a note) without one.
 fn local_pack() -> Option<PathBuf> {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let pack = std::env::var_os("PSIV_RUNTIME_PACK")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("runtime-pack"));
-    if pack.exists() {
-        Some(pack)
-    } else {
-        eprintln!("runtime pack not present at {}; skipping", pack.display());
-        None
-    }
+    crate::test_support::runtime_pack()
 }
 
 /// On foot the battle frame is the window art it was before: each of

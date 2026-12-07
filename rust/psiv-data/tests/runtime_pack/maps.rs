@@ -1,12 +1,13 @@
 //! Map retirement consumer contracts (#552), through the actual loader.
 
-use super::{PIATA, require_pack};
+use super::{PIATA, loaded_pack};
 use psiv_data::{CellPos, ContentsType, GameData, MapId, TransitionTable};
 
 #[test]
 fn map_records_keep_their_typed_coordinates_contents_and_ordered_events() {
-    let Some(dir) = require_pack() else { return };
-    let data = GameData::load(&dir).unwrap();
+    let Some((dir, data)) = loaded_pack() else {
+        return;
+    };
     if let Some(p) = data.map(PIATA) {
         assert_eq!(
             (p.dimensions.width_cells, p.dimensions.height_cells),
@@ -45,22 +46,24 @@ fn map_records_keep_their_typed_coordinates_contents_and_ordered_events() {
 
 #[test]
 fn damaged_real_map_fields_are_rejected_by_the_consumer() {
-    let Some(dir) = require_pack() else { return };
-    let data = GameData::load(&dir).unwrap();
+    let Some((_, data)) = loaded_pack() else {
+        return;
+    };
     if !data.contains(PIATA) {
         return;
     }
     let chest_available = data.maps().any(|(_, m)| !m.treasure_chests.is_empty());
     assert_eq!(
-        assert_damaged_fields(&data),
+        assert_damaged_fields(data),
         4 + usize::from(chest_available)
     );
 }
 
 #[test]
 fn a_chestless_subset_still_checks_every_available_field() {
-    let Some(dir) = require_pack() else { return };
-    let data = GameData::load(&dir).unwrap();
+    let Some((_, data)) = loaded_pack() else {
+        return;
+    };
     let Some(p) = data.map(PIATA) else { return };
     assert!(p.treasure_chests.is_empty());
     let mut manifest = data.manifest().clone();

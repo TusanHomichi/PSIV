@@ -3,26 +3,25 @@
 //! (`ps4.sound_driver.asm`).
 
 use super::output::psg_frequency;
+use crate::test_support::{run_sequence, trace_sequence};
 use crate::{
     Chip, FmVoice, PsgEnvelope, RegisterWrite, SequenceError, SoundMachine, SoundSequence,
     SoundTrack,
 };
 
 fn machine(envelopes: Vec<PsgEnvelope>, voices: Vec<FmVoice>, track: SoundTrack) -> SoundMachine {
-    let mut machine = SoundMachine::with_register_trace();
-    machine.load(SoundSequence::new(0x81, 0, voices, envelopes, vec![track]));
-    machine.start();
-    machine
+    run_sequence(
+        SoundSequence::new(0x81, 0, voices, envelopes, vec![track]),
+        0,
+    )
 }
 
 /// Runs `track` as music `$81` for `ticks` driver ticks.
 fn run(envelopes: Vec<PsgEnvelope>, track: SoundTrack, ticks: usize) -> Vec<RegisterWrite> {
-    let mut machine = machine(envelopes, vec![FmVoice::fixture()], track);
-    for _ in 0..ticks {
-        let _ = machine.tick();
-    }
-    assert!(machine.last_error().is_none(), "{:?}", machine.last_error());
-    machine.take_register_log()
+    trace_sequence(
+        SoundSequence::new(0x81, 0, vec![FmVoice::fixture()], envelopes, vec![track]),
+        ticks,
+    )
 }
 
 fn envelope(bytes: &[u8]) -> Vec<PsgEnvelope> {

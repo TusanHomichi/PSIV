@@ -13,33 +13,33 @@ use psiv_data::{
     ActionKind, CHARS_PER_LINE, Ctrl, DataError, DialogueSet, FlagScope, LINES_PER_WINDOW,
     PORTRAIT_HIDE, PageEnd, Role, Segment,
 };
-use std::path::PathBuf;
+use std::sync::OnceLock;
 
 // ---------------------------------------------------------------------------
 // The real pack
 // ---------------------------------------------------------------------------
 
-fn pack_dir() -> PathBuf {
-    match std::env::var_os("PSIV_RUNTIME_PACK") {
-        Some(path) => PathBuf::from(path),
-        None => PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join("runtime-pack"),
-    }
-}
-
-/// The pack, or `None` with a note on stderr when the dialogue slice is absent.
-fn require_dialogue() -> Option<DialogueSet> {
-    let dir = pack_dir();
-    if !dir.join("dialogue").join("trees.json").is_file() {
+/// The pack, cached for the binary lifetime, or `None` with a note on stderr
+/// when the dialogue slice is absent.
+fn require_dialogue() -> Option<&'static DialogueSet> {
+    static SET: OnceLock<Option<DialogueSet>> = OnceLock::new();
+    let dir = psiv_testkit::runtime_pack_dir();
+    let set = SET
+        .get_or_init(|| {
+            if !dir.join("dialogue").join("trees.json").is_file() {
+                return None;
+            }
+            Some(DialogueSet::load(&dir).expect("the real dialogue pack loads and validates"))
+        })
+        .as_ref();
+    if set.is_none() {
         eprintln!(
             "skipping: no dialogue pack at {}. Build one with \
              `psiv-pack <rom> runtime-pack/` (docs/DEVELOPMENT.md), or set PSIV_RUNTIME_PACK.",
             dir.display()
         );
-        return None;
     }
-    Some(DialogueSet::load(&dir).expect("the real dialogue pack loads and validates"))
+    set
 }
 
 #[test]
@@ -157,7 +157,7 @@ fn every_portrait_code_resolves_and_every_portrait_has_art() {
     let Some(set) = require_dialogue() else {
         return;
     };
-    let dir = pack_dir();
+    let dir = psiv_testkit::runtime_pack_dir();
     let mut shown = 0usize;
     let mut hidden = 0usize;
     for tree in &set.trees.trees {

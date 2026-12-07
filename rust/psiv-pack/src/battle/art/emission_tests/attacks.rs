@@ -113,16 +113,16 @@ fn attack_frames_retain_mapping_duration_art_and_disjoint_priority_surfaces() {
         .map(|(index, at)| {
             (
                 index.to_string(),
-                crate::battle::image_tests::word(&r.rom, at),
+                crate::battle::image_tests::word(r.rom, at),
             )
         })
         .into();
     assert_eq!(entries[10]["palette_overrides"], json!(expected));
     // Attack bank begins at Art #1; body staging uses Art #3, #1, #2.
-    let records = super::super::enemies::records(&r.rom).unwrap();
+    let records = super::super::enemies::records(r.rom).unwrap();
     let bounds = super::super::enemies::bounds(&records, r.rom.len());
-    let (body, _) = super::super::enemies::bank(&r.rom, &records[10], &bounds).unwrap();
-    let (attack, _) = super::super::enemies::attack_bank(&r.rom, &records[10], &bounds).unwrap();
+    let (body, _) = super::super::enemies::bank(r.rom, &records[10], &bounds).unwrap();
+    let (attack, _) = super::super::enemies::attack_bank(r.rom, &records[10], &bounds).unwrap();
     assert_eq!(attack.len(), 23);
     assert!(attack == body[4..27]);
     assert_ne!(attack[0], body[0]);
@@ -134,8 +134,7 @@ fn attack_frames_retain_mapping_duration_art_and_disjoint_priority_surfaces() {
 /// skip explicitly; a present incomplete or unreadable corpus fails.
 #[test]
 fn local_receipt_frames_are_shared_between_routine_bodies() {
-    let root =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../oracle/fixtures/battle_animation_art");
+    let root = psiv_testkit::repo_root().join("oracle/fixtures/battle_animation_art");
     if !root.try_exists().unwrap()
         || !std::fs::read_dir(&root).unwrap().any(|entry| {
             entry

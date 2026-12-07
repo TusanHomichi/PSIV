@@ -324,7 +324,7 @@ fn bins(path: &Path) -> Vec<PathBuf> {
 
 #[test]
 fn reference_payloads_pin_stream_lengths_offsets_and_scrolling_text_exception() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../reference/ps4disasm");
+    let root = psiv_testkit::repo_root().join("reference/ps4disasm");
     if !root.exists() {
         eprintln!("local reference absent: primitive source checks skipped");
         return;
@@ -416,7 +416,7 @@ fn reference_payloads_pin_stream_lengths_offsets_and_scrolling_text_exception() 
 // Public integration-test boundary: only absence skips; malformed or unreadable
 // local inputs fail, just as the crate's unit-test fixture loader requires.
 fn retail_rom(what: &str) -> Option<psiv_pack::Rom> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Phantasy Star IV (USA).md");
+    let path = psiv_testkit::repo_root().join("Phantasy Star IV (USA).md");
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {

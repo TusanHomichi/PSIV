@@ -17,6 +17,8 @@ mod driver;
 mod fm;
 mod psg;
 mod sequence;
+#[cfg(test)]
+mod test_support;
 mod trace;
 
 pub use fm::Ym2612;

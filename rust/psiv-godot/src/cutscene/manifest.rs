@@ -407,14 +407,11 @@ mod tests {
     /// loads before building it (`LoadPalette` at word 48).
     #[test]
     fn the_packed_temporary_objects_name_their_lines() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../runtime-pack/presentation/panels.json"
-        );
-        let Ok(raw) = std::fs::read_to_string(path) else {
-            eprintln!("runtime pack not present; skipping");
+        let Some(pack) = crate::test_support::runtime_pack() else {
             return;
         };
+        let raw = std::fs::read_to_string(pack.join("presentation/panels.json"))
+            .expect("presentation/panels.json reads");
         let manifest: PanelManifest = serde_json::from_str(&raw).expect("manifest parses");
         assert!(!manifest.temporary_objects.is_empty());
         for record in &manifest.temporary_objects {

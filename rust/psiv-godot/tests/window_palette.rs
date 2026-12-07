@@ -13,7 +13,8 @@
 mod window_palette;
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use psiv_data::color::cram_rgb;
 use window_palette::{
@@ -310,13 +311,15 @@ fn each_window_family_is_drawn_by_nodes_carrying_their_lines() {
 // ---------------------------------------------------------------------------
 
 fn pack() -> Option<&'static Path> {
-    let pack = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack"));
-    if pack.join("manifest.json").is_file() {
-        Some(pack)
-    } else {
-        eprintln!("runtime pack not present; skipping");
-        None
-    }
+    static PACK: OnceLock<Option<PathBuf>> = OnceLock::new();
+    PACK.get_or_init(|| {
+        let pack = psiv_testkit::runtime_pack("manifest.json");
+        if pack.is_none() {
+            eprintln!("runtime pack not present; skipping");
+        }
+        pack
+    })
+    .as_deref()
 }
 
 fn json(pack: &Path, file: &str) -> serde_json::Value {

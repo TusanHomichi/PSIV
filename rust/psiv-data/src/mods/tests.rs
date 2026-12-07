@@ -1,19 +1,9 @@
+use super::test_fixtures::real_pack;
 use super::*;
 use crate::{BattleFiles, GameData};
 use psiv_testkit::scratch_dir;
 use serde_json::json;
 use std::path::Path;
-
-fn real_pack() -> Option<PathBuf> {
-    if let Some(env_pack) = std::env::var_os("PSIV_RUNTIME_PACK") {
-        let pack = PathBuf::from(env_pack);
-        if pack.join("manifest.json").is_file() {
-            return Some(pack);
-        }
-    }
-    let pack = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime-pack");
-    pack.join("manifest.json").is_file().then_some(pack)
-}
 
 #[test]
 fn id_keyed_patch_and_diff_round_trip() {

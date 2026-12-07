@@ -191,8 +191,7 @@ fn the_vocabulary_documents_every_primary_command_once() {
 /// primary command and the one meta opcode are named in the sound docs.
 #[test]
 fn the_sound_docs_name_every_command() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../docs/sound/SOUND_EXTRACTION.md");
+    let path = psiv_testkit::repo_root().join("docs/sound/SOUND_EXTRACTION.md");
     let document = std::fs::read_to_string(path).unwrap();
     for spec in COMMAND_SPECS.iter() {
         let name = format!("`{:02X}`", spec.opcode);
@@ -327,25 +326,8 @@ fn retail_sound_records_census_and_raw_slices() {
     // A second build writes the same files.
     let again = psiv_testkit::scratch_dir("sound-again");
     build(&rom, &again).unwrap();
-    let listing = |dir: &std::path::Path| {
-        let mut files = Vec::new();
-        let mut stack = vec![dir.join("sound")];
-        while let Some(path) = stack.pop() {
-            for entry in std::fs::read_dir(&path).unwrap() {
-                let path = entry.unwrap().path();
-                if path.is_dir() {
-                    stack.push(path);
-                } else {
-                    files.push((
-                        path.strip_prefix(dir).unwrap().to_owned(),
-                        std::fs::read(&path).unwrap(),
-                    ));
-                }
-            }
-        }
-        files.sort();
-        files
-    };
+    let listing =
+        |dir: &std::path::Path| crate::test_support::collect_files_under(dir, &dir.join("sound"));
     assert!(listing(&root) == listing(&again), "two builds differ");
 
     // Provenance refuses drift.

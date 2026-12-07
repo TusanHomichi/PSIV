@@ -6,6 +6,7 @@
 //! and validates them end-to-end through `PackOverlay::load` against `runtime-pack`
 //! whenever the local pack is present.
 
+use super::test_fixtures::{docs_modding_md as modding_md_path, real_pack};
 use super::*;
 use crate::battle::EnemiesFile;
 use crate::dialogue::TreeFile;
@@ -13,22 +14,6 @@ use crate::{BattleFiles, GameData};
 use psiv_testkit::scratch_dir;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
-
-fn modding_md_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/MODDING.md")
-}
-
-fn real_pack() -> Option<PathBuf> {
-    if let Some(env_pack) = std::env::var_os("PSIV_RUNTIME_PACK") {
-        let pack = PathBuf::from(env_pack);
-        if pack.join("manifest.json").is_file() {
-            return Some(pack);
-        }
-    }
-    let pack = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime-pack");
-    pack.join("manifest.json").is_file().then_some(pack)
-}
 
 #[derive(Debug)]
 struct GuideJsonBlock {

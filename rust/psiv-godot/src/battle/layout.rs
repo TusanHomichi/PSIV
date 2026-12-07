@@ -167,9 +167,8 @@ pub(super) fn append_status_quads(
 mod tests {
     use super::super::attack::enemy_sprite_origin;
     use super::*;
+    use crate::test_support::oracle_layout as oracle;
     use serde_json::Value;
-    use std::fs;
-    use std::path::Path;
 
     #[test]
     fn attack_layers_surround_all_enemy_and_party_planes() {
@@ -183,16 +182,6 @@ mod tests {
             assert!(enemy_bodies.iter().all(|body| *body < low));
             assert!(party_bodies.iter().all(|body| low < *body && *body < high));
         }
-    }
-
-    fn oracle(name: &str) -> Option<Value> {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../oracle/layouts")
-            .join(name);
-        if !path.is_file() {
-            return None;
-        }
-        serde_json::from_str(&fs::read_to_string(path).ok()?).ok()
     }
 
     #[test]

@@ -7,37 +7,20 @@ use std::sync::OnceLock;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::test_support::retail_rom;
+use crate::test_support::cached_retail;
+pub(super) use crate::test_support::{array, hex, num};
 
 pub(super) struct Retail {
-    pub rom: crate::Rom,
+    pub rom: &'static crate::Rom,
     pub records: Value,
 }
 
 pub(super) fn retail() -> Option<&'static Retail> {
     static RETAIL: OnceLock<Option<Retail>> = OnceLock::new();
-    RETAIL
-        .get_or_init(|| {
-            let rom = retail_rom("map record tests")?;
-            let records = Value::try_from(
-                &extract_maps(rom.bytes(), &Decodes::new(rom.bytes()))
-                    .unwrap()
-                    .to_json(rom.bytes()),
-            )
-            .unwrap();
-            Some(Retail { rom, records })
-        })
-        .as_ref()
-}
-
-pub(super) fn array(value: &Value) -> &[Value] {
-    value.as_array().unwrap()
-}
-pub(super) fn num(value: &Value) -> usize {
-    value.as_u64().unwrap() as usize
-}
-fn hex(value: &Value) -> usize {
-    usize::from_str_radix(value.as_str().unwrap().trim_start_matches("0x"), 16).unwrap()
+    cached_retail(&RETAIL, "map record tests", |rom| {
+        let records = Value::try_from(&rom.maps().unwrap().to_json(rom.bytes())).unwrap();
+        Retail { rom, records }
+    })
 }
 
 #[test]

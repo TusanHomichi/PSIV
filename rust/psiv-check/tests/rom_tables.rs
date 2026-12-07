@@ -8,7 +8,6 @@
 mod common;
 
 use std::fs;
-use std::path::{Path, PathBuf};
 
 use common::{Scratch, own_checkout};
 use psiv_check::rom_tables::{
@@ -584,9 +583,7 @@ fn the_tree_has_no_committed_rom_signatures() {
 #[test]
 fn the_real_enemy_table_fails() {
     // The pack's own enemy table, written out, is caught.
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let pack = std::env::var_os("PSIV_RUNTIME_PACK")
-        .map_or_else(|| root.join("runtime-pack"), PathBuf::from);
+    let pack = psiv_testkit::runtime_pack_dir();
     let Ok(text) = fs::read_to_string(pack.join("battle/enemies.json")) else {
         return;
     };

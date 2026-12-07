@@ -29,7 +29,7 @@ pub(super) fn emission() -> Option<&'static Emission> {
         .get_or_init(|| {
             let r = retail()?;
             let root = psiv_testkit::scratch_dir("map-emission");
-            let result = super::pictures::build(&r.rom, &root);
+            let result = super::pictures::build(r.rom, &root);
             let fragment = Value::try_from(&result.unwrap()).unwrap();
             let maps: BTreeMap<usize, Value> = array(&fragment["maps"])
                 .iter()

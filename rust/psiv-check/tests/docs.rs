@@ -16,9 +16,7 @@ use common::{Repo, docs, lines, own_checkout, run_own};
 
 /// A file of this repository, which a case copies.
 fn own(name: &str) -> String {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join(name);
+    let path = psiv_testkit::repo_root().join(name);
     fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()))
 }

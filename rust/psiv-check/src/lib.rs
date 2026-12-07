@@ -99,7 +99,7 @@ mod tests {
     use super::*;
 
     fn repository() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+        psiv_testkit::repo_root()
     }
 
     #[test]

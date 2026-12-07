@@ -8,37 +8,19 @@ mod metadata;
 mod tiles;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 use std::sync::OnceLock;
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::battle::tests::retail;
+use crate::test_support::{JsonTestExt, array, collect_files_under, hex, num as number};
 use crate::{json::Json, png};
 
 struct Emission {
     fragment: Value,
     blobs: BTreeMap<String, Vec<u8>>,
     indexes: BTreeMap<String, Value>,
-}
-
-fn walk(root: &Path, dir: &Path, blobs: &mut BTreeMap<String, Vec<u8>>) {
-    for entry in std::fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            walk(root, &path, blobs);
-        } else {
-            let name = path
-                .strip_prefix(root)
-                .unwrap()
-                .iter()
-                .map(|s| s.to_str().unwrap())
-                .collect::<Vec<_>>()
-                .join("/");
-            blobs.insert(name, std::fs::read(path).unwrap());
-        }
-    }
 }
 
 fn emit(rom: &[u8], animations: &Value) -> Emission {
@@ -54,14 +36,12 @@ fn emit(rom: &[u8], animations: &Value) -> Emission {
         .unwrap(),
     )
     .unwrap();
-    let mut blobs = BTreeMap::new();
-    walk(&root, &root.join("battle/art"), &mut blobs);
+    let blobs = collect_files_under(&root, &root.join("battle/art"));
     let indexes = fragment["files"]
-        .as_object()
-        .unwrap()
+        .req_object()
         .iter()
         .map(|(key, entry)| {
-            let path = entry["file"].as_str().unwrap();
+            let path = entry["file"].req_str();
             (key.clone(), serde_json::from_slice(&blobs[path]).unwrap())
         })
         .collect();
@@ -77,19 +57,9 @@ fn emission() -> Option<&'static Emission> {
     EMISSION
         .get_or_init(|| {
             let r = retail()?;
-            Some(emit(&r.rom, r.file("enemy_animations")))
+            Some(emit(r.rom, r.file("enemy_animations")))
         })
         .as_ref()
-}
-
-fn array(value: &Value) -> &[Value] {
-    value.as_array().unwrap()
-}
-fn number(value: &Value) -> usize {
-    value.as_u64().unwrap() as usize
-}
-fn hex(value: &Value) -> usize {
-    usize::from_str_radix(value.as_str().unwrap().trim_start_matches("0x"), 16).unwrap()
 }
 
 fn image<'a>(e: &'a Emission, entry: &Value) -> png::Image<'a> {
@@ -199,7 +169,7 @@ fn every_file_hash_png_reference_count_and_version_describes_the_emission() {
 fn emitting_twice_keeps_every_path_and_byte_identical() {
     let Some(e) = emission() else { return };
     let r = retail().unwrap();
-    let second = emit(&r.rom, r.file("enemy_animations"));
+    let second = emit(r.rom, r.file("enemy_animations"));
     assert_eq!(e.fragment, second.fragment);
     assert!(
         e.blobs == second.blobs,

@@ -176,6 +176,19 @@ impl Rom {
         let sha256 = hex(&Sha256::digest(&bytes));
         Rom::new(bytes, sha256)
     }
+
+    /// Own handle to the same verified image with fresh lazy section caches.
+    #[cfg(test)]
+    pub(crate) fn fresh_decode_clone(&self) -> Self {
+        Rom {
+            bytes: Arc::clone(&self.bytes),
+            sha256: self.sha256.clone(),
+            decodes: OnceLock::new(),
+            maps: OnceLock::new(),
+            routines: OnceLock::new(),
+            names: OnceLock::new(),
+        }
+    }
 }
 
 /// The refusal, worded as `psiv_tools.core.read_rom` words it. It names the

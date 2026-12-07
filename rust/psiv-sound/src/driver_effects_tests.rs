@@ -3,8 +3,12 @@
 //! `DoFadeOut`, `StopAllSound` and `cfF2_TrkEnd`'s hand-back
 //! (`ps4.sound_driver.asm:602-1144`, `:1783-1856`).
 
+use crate::test_support::{
+    fm_notes as notes, key_ons_for as key_ons, raw_notes as psg_notes, sequence as base_sequence,
+    trace_bank,
+};
 use crate::{
-    Chip, DRIVER_TICK_HZ, DacSample, FmVoice, RegisterWrite, SAMPLE_RATE, SequenceError, SoundBank,
+    Chip, DRIVER_TICK_HZ, DacSample, RegisterWrite, SAMPLE_RATE, SequenceError, SoundBank,
     SoundMachine, SoundSequence, SoundTrack,
 };
 
@@ -12,51 +16,14 @@ use crate::{
 const FM4: u8 = 4;
 
 fn sequence(id: u8, tracks: Vec<SoundTrack>) -> SoundSequence {
-    SoundSequence::new(id, 0, vec![FmVoice::fixture()], Vec::new(), tracks)
-}
-
-/// Voice 0, then `count` notes `$81` of `length` frames, then `F2`.
-fn notes(length: u8, count: usize) -> Vec<u8> {
-    let mut bytes = vec![0xef, 0x00];
-    for _ in 0..count {
-        bytes.extend([0x81, length]);
-    }
-    bytes.push(0xf2);
-    bytes
-}
-
-/// `count` PSG notes `$81` of `length` frames, then `F2`.
-fn psg_notes(length: u8, count: usize) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    for _ in 0..count {
-        bytes.extend([0x81, length]);
-    }
-    bytes.push(0xf2);
-    bytes
+    base_sequence(id, 0, tracks)
 }
 
 /// Requests each `(tick, id)` before that tick and returns the trace after
 /// `ticks` ticks. The driver keeps one request (`$9(a6)`), so each tick takes
 /// at most one; a music start restarts the trace's tick count.
 fn run(sequences: Vec<SoundSequence>, queued: &[(u64, u8)], ticks: u64) -> Vec<RegisterWrite> {
-    let mut machine = SoundMachine::with_register_trace();
-    machine.load_bank(SoundBank::new(sequences, Vec::new()));
-    for tick in 0..ticks {
-        for &(_, id) in queued.iter().filter(|(at, _)| *at == tick) {
-            machine.play(id);
-        }
-        let _ = machine.tick();
-    }
-    assert!(machine.last_error().is_none(), "{:?}", machine.last_error());
-    machine.take_register_log()
-}
-
-fn key_ons(log: &[RegisterWrite], code: u8) -> Vec<u64> {
-    log.iter()
-        .filter(|write| write.chip == Chip::Ym2612 && write.register == 0x28)
-        .filter(|write| write.value == 0xf0 | code)
-        .map(|write| write.tick)
-        .collect()
+    trace_bank(SoundBank::new(sequences, Vec::new()), None, queued, ticks)
 }
 
 fn ym_at(log: &[RegisterWrite], tick: u64) -> Vec<(u8, u8, u8)> {

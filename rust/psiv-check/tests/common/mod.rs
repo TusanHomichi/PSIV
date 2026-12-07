@@ -210,7 +210,7 @@ pub fn text_lines(count: usize, tag: &str) -> String {
 /// This repository, when the case runs in a checkout with its history; a
 /// source tree without `.git` (a packaged build) has no change to list.
 pub fn own_checkout() -> Option<PathBuf> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = psiv_testkit::repo_root();
     root.join(".git").exists().then_some(root)
 }
 

@@ -592,22 +592,21 @@ mod tests {
 
     #[test]
     fn retail_zoran_palette_and_each_choreography_anchor() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Phantasy Star IV (USA).md");
-        let Ok(rom) = std::fs::read(path) else {
-            eprintln!("local ROM absent: Zoran retail test skipped");
+        let Some(rom) = crate::test_support::shared_retail_rom("Zoran retail") else {
             return;
         };
+        let rom = rom.bytes();
         let mut entry = Json::object();
-        zoran_state(&rom, &mut entry).unwrap();
+        zoran_state(rom, &mut entry).unwrap();
         assert_eq!(int(&entry, "palette_line"), Some(2));
         for (index, at) in [(10, 0x010D72), (11, 0x010D78), (12, 0x010D7E)] {
             assert_eq!(
                 int(&field(&entry, "palette_overrides"), &index.to_string()),
-                Some(i128::from(crate::m68k::w(&rom, at).unwrap()))
+                Some(i128::from(crate::m68k::w(rom, at).unwrap()))
             );
         }
         for at in [0x010D68, 0x01519A, 0x01528A] {
-            let mut changed = rom.clone();
+            let mut changed = rom.to_vec();
             changed[at] ^= 1;
             assert!(zoran_state(&changed, &mut Json::object()).is_err());
         }
