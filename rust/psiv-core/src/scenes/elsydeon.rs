@@ -4,24 +4,15 @@
 
 use super::{CHAZ, cutscene3};
 use crate::geom::Direction;
-use crate::scene::{DialogueId, DialogueSource, DialogueWindow, SceneOp};
+use crate::scene::SceneOp;
 use crate::scene_presentation::{PaletteBuffer, PaletteSource, PresentationOp, SAVE_PALETTE};
-use crate::scene_runner::Scene;
-use crate::state::Flag;
-use crate::trigger::EventIndex;
+use crate::scenes::{cutscene, scene, set_event_flag};
 
 const MUSIC_THE_AGE_OF_FABLES: u8 = 0xA1;
 /// `SFXID_Deban` (`ps4.constants.asm:1016`), played under `if revision>0`
 /// (`ps4.asm:157483`) between the `$31` dialogue's wait and the `$12B` panel.
 const SFX_DEBAN: u8 = 0xDC;
 const ITEM_ELSYDEON: u8 = 0x77;
-
-const fn cutscene(id: u16) -> SceneOp {
-    SceneOp::RunDialogue {
-        source: DialogueSource::Entry(DialogueId(id)),
-        window: DialogueWindow::Cutscene,
-    }
-}
 
 /// The white `Cutscene_Elsydeon` fills its buffer with (`move.l #$EEE0EEE`).
 const WHITE: u16 = 0x0EEE;
@@ -59,31 +50,23 @@ const fn palette_copy(
     }
 }
 
-/// `$801E`, `Cutscene_Elsydeon`, `$078584..$078A7B`
-/// (`docs/scenes/83_Elsydeon.md`). Every `VInt_PrepareLoop` of `n` is `n + 1`
-/// frames; the palette loops are forty frames of `Pal_IncreaseTone` or
-/// `loc_58666` each, the white fills `move.l #$EEE0EEE` runs over the live
-/// buffer after a `trap #1` copy to the saved one.
-pub static ELSYDEON: Scene = Scene {
-    name: "Cutscene_Elsydeon",
-    event: EventIndex(0x801E),
-    ops: &[
+scene! {
+    /// `$801E`, `Cutscene_Elsydeon`, `$078584..$078A7B`
+    /// (`docs/scenes/83_Elsydeon.md`). Every `VInt_PrepareLoop` of `n` is `n + 1`
+    /// frames; the palette loops are forty frames of `Pal_IncreaseTone` or
+    /// `loc_58666` each, the white fills `move.l #$EEE0EEE` runs over the live
+    /// buffer after a `trap #1` copy to the saved one.
+    ELSYDEON = "Cutscene_Elsydeon", 0x801E, [
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,
-        SceneOp::PanelCreate { id: 0x129 },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 160 },
+        @panel(0x129, 160),
         // `$0785B2`: `jsr Event_GetAndRunDialogue3`.
         SceneOp::SetRenderSpritesInCutscene { enabled: true },
         cutscene3(0x31),
         SceneOp::WaitFrames { frames: 120 },
         SceneOp::PlaySound { id: SFX_DEBAN },
-        SceneOp::PanelCreate { id: 0x12B },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 30 },
-        SceneOp::PanelCreate { id: 0x12C },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 120 },
+        @panel(0x12B, 30),
+        @panel(0x12C, 120),
         SceneOp::PlaySound {
             id: MUSIC_THE_AGE_OF_FABLES,
         },
@@ -110,17 +93,13 @@ pub static ELSYDEON: Scene = Scene {
         restore(),
         SceneOp::WaitFrames { frames: 40 },
         SceneOp::WaitFrames { frames: 60 },
-        SceneOp::PanelCreate { id: 0x12E },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 20 },
+        @panel(0x12E, 20),
         // `$0786A6`: `move.b #1, (Render_Sprites_In_Cutscenes).w`.
         SceneOp::SetRenderSpritesInCutscene { enabled: true },
         // `$0786AC`: `popdlg` / `jsr Event_RunDialogue3`.
         SceneOp::RunDialogueResume,
         SceneOp::WaitFrames { frames: 30 },
-        SceneOp::PanelCreate { id: 0x12F },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 240 },
+        @panel(0x12F, 240),
         // The whole buffer saved and filled white (`loc_786F2`).
         SAVE_PALETTE,
         palette_copy(PaletteSource::Fill(WHITE), PaletteBuffer::Live, 0, 64),
@@ -131,9 +110,7 @@ pub static ELSYDEON: Scene = Scene {
         restore(),
         SceneOp::WaitFrames { frames: 40 },
         SceneOp::WaitFrames { frames: 60 },
-        SceneOp::PanelCreate { id: 0x130 },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 20 },
+        @panel(0x130, 20),
         // `$078748`: `move.b #1, (Render_Sprites_In_Cutscenes).w`, after the
         // `popdlg` at `$078740`; the page's `RunText` close clears it.
         SceneOp::SetRenderSpritesInCutscene { enabled: true },
@@ -143,12 +120,8 @@ pub static ELSYDEON: Scene = Scene {
         // button (`docs/source-notes/README.md`).
         SceneOp::RunDialogueResume,
         SceneOp::WaitFrames { frames: 30 },
-        SceneOp::PanelCreate { id: 0x131 },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 50 },
-        SceneOp::PanelCreate { id: 0x132 },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 240 },
+        @panel(0x131, 50),
+        @panel(0x132, 240),
         // `loc_787E4`.
         SAVE_PALETTE,
         palette_copy(PaletteSource::Fill(WHITE), PaletteBuffer::Live, 0, 64),
@@ -160,18 +133,10 @@ pub static ELSYDEON: Scene = Scene {
         restore(),
         SceneOp::WaitFrames { frames: 40 },
         SceneOp::WaitFrames { frames: 60 },
-        SceneOp::PanelCreate { id: 0x18C },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 160 },
-        SceneOp::PanelCreate { id: 0x133 },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 160 },
-        SceneOp::PanelCreate { id: 0x134 },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 160 },
-        SceneOp::PanelCreate { id: 0x135 },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 160 },
+        @panel(0x18C, 160),
+        @panel(0x133, 160),
+        @panel(0x134, 160),
+        @panel(0x135, 160),
         // `loc_788B2`.
         tone(),
         SceneOp::WaitFrames { frames: 40 },
@@ -208,22 +173,14 @@ pub static ELSYDEON: Scene = Scene {
         SceneOp::InitVramAndCram,
         SceneOp::Wait { ticks: 60 },
         SceneOp::FadeIn,
-        SceneOp::PanelCreate { id: 0x139 },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 120 },
-        SceneOp::PanelCreate { id: 0x13A },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 160 },
-        SceneOp::PanelCreate { id: 0x13B },
-        SceneOp::DmaPlanes,
+        @panel(0x139, 120),
+        @panel(0x13A, 160),
+        @panel(0x13B),
         // `$078A18`: `move.b #1, (Render_Sprites_In_Cutscenes).w`.
         SceneOp::SetRenderSpritesInCutscene { enabled: true },
         // `$078A1E`: `jsr Event_GetAndRunDialogue5`.
         cutscene(0x32),
-        SceneOp::SetFlag {
-            flag: Flag::event(0xD9),
-            value: true,
-        },
+        set_event_flag(0xD9),
         SceneOp::SetCharacterEquipment {
             who: CHAZ,
             slots: [Some(ITEM_ELSYDEON), Some(0), None, None],
@@ -239,5 +196,6 @@ pub static ELSYDEON: Scene = Scene {
             clear_load_flags: 0x08,
         },
         SceneOp::Return { value: 0 },
-    ],
-};
+
+    ];
+}

@@ -44,25 +44,11 @@
 //! (loc_30FD2, 63467); state 8 jumps to loc_24A9E (63482). Its ten $84C
 //! children (loc_310CA, 63537-63559) draw nothing.
 use super::super::{DamageClass, ObjectDraws};
-use super::DamageRoute;
-
-/// One row with no seal test.
-const fn row(enemy_id: u16, ability: u8, class: DamageClass, draws: ObjectDraws) -> DamageRoute {
-    DamageRoute {
-        enemy_id,
-        ability,
-        class,
-        draws,
-        sealable: false,
-    }
-}
+use super::{DamageRoute, all_party, row, sealed};
 
 /// A GIZAN arm: all party, no call, and a seal test in the object.
 const fn gizan(enemy_id: u16) -> DamageRoute {
-    DamageRoute {
-        sealable: true,
-        ..row(enemy_id, 0x35, DamageClass::AllParty, ObjectDraws::None)
-    }
+    sealed(all_party(enemy_id, 0x35))
 }
 
 pub(super) const ROUTES: &[DamageRoute] = &[

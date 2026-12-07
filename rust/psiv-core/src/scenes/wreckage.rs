@@ -5,13 +5,12 @@
 //! image through its `EventPtrs` slot; the clone's labels are navigation only.
 
 use super::RIKA;
-use super::vahal_common::{sound, standard, wait};
+use super::vahal_common::{sound, wait};
 use crate::geom::Direction;
 use crate::scene::{ActorRef, Axis, SceneOp, WreckageOp};
 use crate::scene_presentation::{CameraSubject, PresentationOp};
-use crate::scene_runner::Scene;
+use crate::scenes::{face, scene, set_event_flag, standard};
 use crate::state::Flag;
-use crate::trigger::EventIndex;
 
 const LEADER: ActorRef = ActorRef::PartyMember(0);
 const RIKA_OBJ: ActorRef = ActorRef::Character(RIKA);
@@ -46,16 +45,14 @@ const fn row_of(actor: ActorRef, target: ActorRef) -> SceneOp {
 
 const WAIT_LEADER: SceneOp = SceneOp::WaitForActor { actor: LEADER };
 
-/// `$0029`, `Event_WreckageEngine`, retail `$06DBE8..$06DE7B`
-/// (`ps4.asm:147172-147370`): read before, one line; otherwise Rika takes the
-/// leader's place at the console, the text resumes with the next member's
-/// portrait, the floor lights outward and the screens brighten,
-/// `EventFlag_WreckageSystem` (`$40`) is set, and Rika and the leader trade
-/// back.
-pub static WRECKAGE_ENGINE: Scene = Scene {
-    name: "Event_WreckageEngine",
-    event: EventIndex(0x0029),
-    ops: &[
+scene! {
+    /// `$0029`, `Event_WreckageEngine`, retail `$06DBE8..$06DE7B`
+    /// (`ps4.asm:147172-147370`): read before, one line; otherwise Rika takes the
+    /// leader's place at the console, the text resumes with the next member's
+    /// portrait, the floor lights outward and the screens brighten,
+    /// `EventFlag_WreckageSystem` (`$40`) is set, and Rika and the leader trade
+    /// back.
+    WRECKAGE_ENGINE = "Event_WreckageEngine", 0x0029, [
         // 0-2: read before, the line `$48` only.
         SceneOp::BranchFlag {
             flag: Flag::event(WRECKAGE_SYSTEM),
@@ -86,10 +83,7 @@ pub static WRECKAGE_ENGINE: Scene = Scene {
         WAIT_LEADER,
         // 17-18: `bclr #0`; Rika faces the console.
         FOLLOW_CHAIN,
-        SceneOp::Face {
-            actor: RIKA_OBJ,
-            facing: Direction::Up,
-        },
+        face(RIKA_OBJ, Direction::Up),
         // 19-22: `popdlg`, `loc_6DCBE`'s portrait, `Event_RunDialogue`, the radar, `Event_MoveCamera` to (leader's X, `$1F0`) at speed 1.
         SceneOp::Wreckage(WreckageOp::ResumePortraitFromParty),
         SceneOp::RunDialogueResume,
@@ -204,10 +198,7 @@ pub static WRECKAGE_ENGINE: Scene = Scene {
         },
         SceneOp::WaitFrames { frames: 8 },
         // 47-49: the flag, `$77 + 1` map-update frames, `popdlg` / `Event_RunDialogue`.
-        SceneOp::SetFlag {
-            flag: Flag::event(WRECKAGE_SYSTEM),
-            value: true,
-        },
+        set_event_flag(WRECKAGE_SYSTEM),
         wait(120),
         SceneOp::RunDialogueResume,
         // 50-63: the swap back, the leader faces up, the camera returns; Rika in slot 0 skips all of it to `loc_6DE58`.
@@ -227,10 +218,7 @@ pub static WRECKAGE_ENGINE: Scene = Scene {
         offset(RIKA_OBJ, -0x10),
         WAIT_LEADER,
         FOLLOW_CHAIN,
-        SceneOp::Face {
-            actor: LEADER,
-            facing: Direction::Up,
-        },
+        face(LEADER, Direction::Up),
         SceneOp::PanCamera {
             subject: CameraSubject::Actor(LEADER),
             speed: 1,
@@ -245,5 +233,6 @@ pub static WRECKAGE_ENGINE: Scene = Scene {
             },
         },
         sound(STOP_SPC_SFX),
-    ],
-};
+
+    ];
+}

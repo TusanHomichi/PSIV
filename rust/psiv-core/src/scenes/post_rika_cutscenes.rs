@@ -12,9 +12,8 @@ use super::{ALYS, CHAZ, DEMI, GRYZ, HAHN};
 use crate::geom::Direction;
 use crate::scene::{ActorRef, DialogueId, DialogueSource, DialogueWindow, SceneOp};
 use crate::scene_presentation::{CameraSubject, PresentationOp, variable_fade};
-use crate::scene_runner::Scene;
+use crate::scenes::{cutscene, face_char, scene, set_event_flag, standard};
 use crate::state::Flag;
-use crate::trigger::EventIndex;
 
 const LEADER: ActorRef = ActorRef::PartyMember(0);
 
@@ -41,12 +40,10 @@ const SFX_SWORD: u8 = 0xF5;
 const SFX_TANDLE: u8 = 0xCE;
 const SOUND_STOP_MUSIC: u8 = 0xFB;
 
-/// `Cutscene_DemiRescue`, CutscenePtrs[$08], retail
-/// `$074A7E..$074B71` (244 bytes).
-pub static DEMI_RESCUE: Scene = Scene {
-    name: "Cutscene_DemiRescue",
-    event: EventIndex(0x8008),
-    ops: &[
+scene! {
+    /// `Cutscene_DemiRescue`, CutscenePtrs[$08], retail
+    /// `$074A7E..$074B71` (244 bytes).
+    DEMI_RESCUE = "Cutscene_DemiRescue", 0x8008, [
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,
         SceneOp::SetRenderSpritesInCutscene { enabled: true },
@@ -57,8 +54,7 @@ pub static DEMI_RESCUE: Scene = Scene {
         },
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,
-        SceneOp::PanelCreate { id: 0x40 },
-        SceneOp::DmaPlanes,
+        @panel(0x40),
         SceneOp::PlaySound { id: SFX_SWORD },
         SceneOp::WaitFrames { frames: 60 },
         SceneOp::PanelDestroyLast,
@@ -66,19 +62,14 @@ pub static DEMI_RESCUE: Scene = Scene {
         SceneOp::PanelDestroyLast,
         SceneOp::DmaPlanes,
         SceneOp::WaitFrames { frames: 10 },
-        SceneOp::PanelCreate { id: 0x42 },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 20 },
+        @panel(0x42, 20),
         SceneOp::SetRenderSpritesInCutscene { enabled: true },
         // `$074B10`: `popdlg` / `jsr Event_RunDialogue2`: nothing is destroyed.
         SceneOp::RunDialogueResumeWithWindow {
             window: DialogueWindow::Retained,
         },
         SceneOp::RestorePartyHp { amount: 0x1C },
-        SceneOp::SetFlag {
-            flag: Flag::event(0x42),
-            value: true,
-        },
+        set_event_flag(0x42),
         SceneOp::SetSavedMusic {
             id: MUSIC_RED_ALERT,
         },
@@ -88,15 +79,12 @@ pub static DEMI_RESCUE: Scene = Scene {
         },
         SceneOp::StartBattle { index: 4 },
         SceneOp::Return { value: 1 },
-    ],
-};
 
-/// `Cutscene_AlysWounded`, CutscenePtrs[$09], retail
-/// `$074B72..$0751FF` (1678 bytes).
-pub static ALYS_WOUNDED: Scene = Scene {
-    name: "Cutscene_AlysWounded",
-    event: EventIndex(0x8009),
-    ops: &[
+    ];
+
+    /// `Cutscene_AlysWounded`, CutscenePtrs[$09], retail
+    /// `$074B72..$0751FF` (1678 bytes).
+    ALYS_WOUNDED = "Cutscene_AlysWounded", 0x8009, [
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,
         SceneOp::SetRenderSpritesInCutscene { enabled: true },
@@ -114,9 +102,7 @@ pub static ALYS_WOUNDED: Scene = Scene {
         SceneOp::Wait { ticks: 60 },
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,
-        SceneOp::PanelCreate { id: 0x4A },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 70 },
+        @panel(0x4A, 70),
         SceneOp::SetRenderSpritesInCutscene { enabled: true },
         // `$074C48`: `popdlg` / `jsr Event_RunDialogue5`, the `Get5` exit.
         SceneOp::RunDialogueResumeWithWindow {
@@ -155,10 +141,7 @@ pub static ALYS_WOUNDED: Scene = Scene {
         SceneOp::SetDialogueTree { rom_addr: TREE_6 },
         // `$074D68`: `clr.b (Render_Sprites_In_Cutscenes).w`.
         SceneOp::SetRenderSpritesInCutscene { enabled: false },
-        SceneOp::RunDialogue {
-            source: DialogueSource::Entry(DialogueId(0x2C)),
-            window: DialogueWindow::Standard,
-        },
+        standard(0x2C),
         // `$074D96`, `$074E26`, `$074E40`: three `popdlg` /
         // `Event_RunDialogue`. Between the first two the cartridge plays
         // `SFXID_HealTechCast` (`$BD`, `$074DB2`) and runs the sparkle object
@@ -170,10 +153,7 @@ pub static ALYS_WOUNDED: Scene = Scene {
         // `$074EBC`: after Saya's last text, before setting her flag and
         // entering the common party replacement at `loc_74ECA`.
         SceneOp::FadeOut,
-        SceneOp::SetFlag {
-            flag: Flag::event(0x12),
-            value: true,
-        },
+        set_event_flag(0x12),
         // Both branches join here at `loc_74ECA`.
         SceneOp::PlaySound { id: MUSIC_PAIN },
         SceneOp::RemovePartyMember { who: HAHN },
@@ -203,10 +183,7 @@ pub static ALYS_WOUNDED: Scene = Scene {
         // `$075044` (`ps4.asm:154465`, inside `if revision>0`): the second
         // tree-6 load, before dialogue `$2D`.
         SceneOp::SetDialogueTree { rom_addr: TREE_6 },
-        SceneOp::RunDialogue {
-            source: DialogueSource::Entry(DialogueId(0x2D)),
-            window: DialogueWindow::Standard,
-        },
+        standard(0x2D),
         // Ten `popdlg`/`Event_RunDialogue` continuations, with the facing
         // writes between them retained by the presentation lane's timing.
         SceneOp::RunDialogueResume,
@@ -238,28 +215,19 @@ pub static ALYS_WOUNDED: Scene = Scene {
             subject: CameraSubject::Actor(LEADER),
             speed: 2,
         },
-        SceneOp::SetFlag {
-            flag: Flag::event(0x47),
-            value: true,
-        },
+        set_event_flag(0x47),
         SceneOp::SetDialogueTree { rom_addr: TREE_5 },
         SceneOp::Return { value: 1 },
-    ],
-};
 
-/// `Cutscene_PsycoWand`, CutscenePtrs[$0A], retail
-/// `$075200..$075A11` (2066 bytes).
-pub static PSYCO_WAND: Scene = Scene {
-    name: "Cutscene_PsycoWand",
-    event: EventIndex(0x800A),
-    ops: &[
+    ];
+
+    /// `Cutscene_PsycoWand`, CutscenePtrs[$0A], retail
+    /// `$075200..$075A11` (2066 bytes).
+    PSYCO_WAND = "Cutscene_PsycoWand", 0x800A, [
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,
         SceneOp::SetRenderSpritesInCutscene { enabled: true },
-        SceneOp::RunDialogue {
-            source: DialogueSource::Entry(DialogueId(5)),
-            window: DialogueWindow::Cutscene,
-        },
+        cutscene(5),
         SceneOp::LoadMap {
             map: 0x3F,
             prev_map: 0x3E,
@@ -280,21 +248,14 @@ pub static PSYCO_WAND: Scene = Scene {
         SceneOp::SetDialogueTree { rom_addr: TREE_6 },
         // `$07534A`: `clr.b (Render_Sprites_In_Cutscenes).w`.
         SceneOp::SetRenderSpritesInCutscene { enabled: false },
-        SceneOp::RunDialogue {
-            source: DialogueSource::Entry(DialogueId(0x2E)),
-            window: DialogueWindow::Standard,
-        },
+        standard(0x2E),
         SceneOp::Presentation {
             op: PresentationOp::RebuildSprites,
         },
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,
-        SceneOp::PanelCreate { id: 0x56 },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 90 },
-        SceneOp::PanelCreate { id: 0x57 },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 20 },
+        @panel(0x56, 90),
+        @panel(0x57, 20),
         SceneOp::SetRenderSpritesInCutscene { enabled: true },
         SceneOp::RunDialogueResume,
         // `$075428`: `move.b #5, ($FFFFED52).w` / `jsr Pal_VariableFadeOut`,
@@ -309,20 +270,12 @@ pub static PSYCO_WAND: Scene = Scene {
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,
         SceneOp::WaitFrames { frames: 60 },
-        SceneOp::PanelCreate { id: 0x5A },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 40 },
-        SceneOp::PanelCreate { id: 0x5B },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 10 },
+        @panel(0x5A, 40),
+        @panel(0x5B, 10),
         SceneOp::SetRenderSpritesInCutscene { enabled: true },
         SceneOp::RunDialogueResume,
-        SceneOp::PanelCreate { id: 0x5D },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 40 },
-        SceneOp::PanelCreate { id: 0x5E },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 120 },
+        @panel(0x5D, 40),
+        @panel(0x5E, 120),
         // `$075500`: `move.b #9, ($FFFFED52).w` / `jsr Pal_VariableFadeOut`.
         variable_fade(false, 9),
         SceneOp::PanelDestroyAll,
@@ -332,51 +285,29 @@ pub static PSYCO_WAND: Scene = Scene {
         SceneOp::Wait { ticks: 90 },
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,
-        SceneOp::PanelCreate { id: 0x60 },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 60 },
-        SceneOp::PanelCreate { id: 0x61 },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 40 },
-        SceneOp::PanelCreate { id: 0x62 },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 80 },
-        SceneOp::PanelCreate { id: 0x63 },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 40 },
-        SceneOp::PanelCreate { id: 0x64 },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 300 },
+        @panel(0x60, 60),
+        @panel(0x61, 40),
+        @panel(0x62, 80),
+        @panel(0x63, 40),
+        @panel(0x64, 300),
         // `$0755D2`: mode 9 again.
         variable_fade(false, 9),
         SceneOp::PanelDestroyAll,
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,
-        SceneOp::PanelCreate { id: 0x65 },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 60 },
-        SceneOp::PanelCreate { id: 0x66 },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 90 },
-        SceneOp::PanelCreate { id: 0x67 },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 60 },
+        @panel(0x65, 60),
+        @panel(0x66, 90),
+        @panel(0x67, 60),
         SceneOp::SetRenderSpritesInCutscene { enabled: true },
         SceneOp::RunDialogueResume,
         SceneOp::PanelDestroyAll,
         SceneOp::DmaPlanes,
         SceneOp::WaitFrames { frames: 90 },
-        SceneOp::PanelCreate { id: 0x69 },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 60 },
-        SceneOp::PanelCreate { id: 0x6A },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 20 },
+        @panel(0x69, 60),
+        @panel(0x6A, 20),
         SceneOp::SetRenderSpritesInCutscene { enabled: true },
         SceneOp::RunDialogueResume,
-        SceneOp::PanelCreate { id: 0x6C },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 120 },
+        @panel(0x6C, 120),
         // `$075772`: mode 9 again.
         variable_fade(false, 9),
         SceneOp::PlaySound {
@@ -432,29 +363,19 @@ pub static PSYCO_WAND: Scene = Scene {
         // after it are not drawn either.
         SceneOp::Wait { ticks: 60 },
         SceneOp::RunDialogueResume,
-        SceneOp::SetFlag {
-            flag: Flag::event(0x63),
-            value: true,
-        },
-        SceneOp::SetFlag {
-            flag: Flag::event(0x67),
-            value: true,
-        },
+        set_event_flag(0x63),
+        set_event_flag(0x67),
         SceneOp::SetDialogueTree { rom_addr: TREE_5 },
         SceneOp::Return { value: 1 },
-    ],
-};
 
-/// `Cutscene_ZioDefeated`, CutscenePtrs[$0B], retail
-/// `$075A12..$075FC7` (1462 bytes).
-pub static ZIO_DEFEATED: Scene = Scene {
-    name: "Cutscene_ZioDefeated",
-    event: EventIndex(0x800B),
-    ops: &[
+    ];
+
+    /// `Cutscene_ZioDefeated`, CutscenePtrs[$0B], retail
+    /// `$075A12..$075FC7` (1462 bytes).
+    ZIO_DEFEATED = "Cutscene_ZioDefeated", 0x800B, [
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,
-        SceneOp::PanelCreate { id: 0x6D },
-        SceneOp::DmaPlanes,
+        @panel(0x6D),
         SceneOp::PlaySound { id: SFX_TANDLE },
         SceneOp::WaitFrames { frames: 6 },
         SceneOp::PlaySound { id: SFX_TANDLE },
@@ -508,15 +429,9 @@ pub static ZIO_DEFEATED: Scene = Scene {
             subject: CameraSubject::Actor(ActorRef::Character(DEMI)),
             speed: 1,
         },
-        SceneOp::Face {
-            actor: ActorRef::Character(DEMI),
-            facing: Direction::Left,
-        },
+        face_char(DEMI, Direction::Left),
         SceneOp::Wait { ticks: 10 },
-        SceneOp::Face {
-            actor: ActorRef::Character(DEMI),
-            facing: Direction::Down,
-        },
+        face_char(DEMI, Direction::Down),
         // `$075BA0`: `popdlg` / `clr.b Render_Sprites_In_Cutscenes` /
         // `jsr Event_RunDialogue`.
         SceneOp::SetRenderSpritesInCutscene { enabled: false },
@@ -535,10 +450,7 @@ pub static ZIO_DEFEATED: Scene = Scene {
             backwards: true,
             frames: 16,
         },
-        SceneOp::Face {
-            actor: ActorRef::Character(DEMI),
-            facing: Direction::Up,
-        },
+        face_char(DEMI, Direction::Up),
         // `$075BF4`: `Event_StepObject` (`d1 = -$10000`, `d2 = $1F`) -> 32
         // frames up from `$1B0` to `$190`.
         SceneOp::StepObjectAlongFacing {
@@ -664,9 +576,7 @@ pub static ZIO_DEFEATED: Scene = Scene {
         SceneOp::FadeOut,
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,
-        SceneOp::PanelCreate { id: 0x70 },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 20 },
+        @panel(0x70, 20),
         SceneOp::SetRenderSpritesInCutscene { enabled: true },
         SceneOp::RunDialogueResumeWithWindow {
             window: DialogueWindow::Cutscene5,
@@ -702,10 +612,7 @@ pub static ZIO_DEFEATED: Scene = Scene {
         // the `$66` page hook active; set only at the scene's end, that load
         // rebuilt the map without the door (collision type 1 at (52..53,
         // 90..91)) until a battle's reload fixed it by luck.
-        SceneOp::SetFlag {
-            flag: Flag::event(0x66),
-            value: true,
-        },
+        set_event_flag(0x66),
         // `$075D72/$075D78/$075D7E`: after the spaceport helper returns.
         SceneOp::FadeOut,
         SceneOp::InitVramAndCram,
@@ -718,15 +625,9 @@ pub static ZIO_DEFEATED: Scene = Scene {
         // `$075D90/$075D96`: a second init/in after loading the tree.
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,
-        SceneOp::PanelCreate { id: 0x73 },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 30 },
-        SceneOp::PanelCreate { id: 0x74 },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 60 },
-        SceneOp::PanelCreate { id: 0x75 },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 20 },
+        @panel(0x73, 30),
+        @panel(0x74, 60),
+        @panel(0x75, 20),
         SceneOp::SetRenderSpritesInCutscene { enabled: true },
         // `$075DF8`: `popdlg` / `jsr Event_RunDialogue5`, the `Get5` exit.
         SceneOp::RunDialogueResumeWithWindow {
@@ -748,21 +649,13 @@ pub static ZIO_DEFEATED: Scene = Scene {
             clear_load_flags: 0x08,
         },
         SceneOp::FadeIn,
-        SceneOp::SetFlag {
-            flag: Flag::event(0x68),
-            value: true,
-        },
-        SceneOp::SetFlag {
-            flag: Flag::event(0x66),
-            value: true,
-        },
-        SceneOp::SetFlag {
-            flag: Flag::event(0x61),
-            value: true,
-        },
+        set_event_flag(0x68),
+        set_event_flag(0x66),
+        set_event_flag(0x61),
         SceneOp::Return { value: 1 },
-    ],
-};
+
+    ];
+}
 
 #[cfg(test)]
 mod tests {

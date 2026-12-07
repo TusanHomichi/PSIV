@@ -8,11 +8,10 @@
 
 use super::RIKA;
 use crate::geom::Direction;
-use crate::scene::{ActorRef, Axis, DialogueId, DialogueSource, DialogueWindow, SceneOp};
+use crate::scene::{ActorRef, Axis, DialogueWindow, SceneOp};
 use crate::scene_presentation::{PresentationAsset, PresentationOp};
-use crate::scene_runner::Scene;
+use crate::scenes::{cutscene, face, scene, set_event_flag, standard};
 use crate::state::Flag;
-use crate::trigger::EventIndex;
 
 const LEADER: ActorRef = ActorRef::PartyMember(0);
 const NPC_0: ActorRef = ActorRef::Npc(0);
@@ -33,11 +32,9 @@ const SFX_RADAR: u8 = 0xF8;
 const SOUND_STOP_SPC: u8 = 0xFD;
 const SOUND_STOP_ALL: u8 = 0xFE;
 
-/// `Event_BioPlantAlarm`, EventPtrs[$12].
-pub static BIO_PLANT_ALARM: Scene = Scene {
-    name: "Event_BioPlantAlarm",
-    event: EventIndex(0x0012),
-    ops: &[
+scene! {
+    /// `Event_BioPlantAlarm`, EventPtrs[$12].
+    BIO_PLANT_ALARM = "Event_BioPlantAlarm", 0x0012, [
         SceneOp::PlaySound { id: SFX_ALARM },
         SceneOp::Presentation {
             op: PresentationOp::FadeToRed { lines: 3 },
@@ -45,10 +42,7 @@ pub static BIO_PLANT_ALARM: Scene = Scene {
         SceneOp::Presentation {
             op: PresentationOp::FadeFromRed { lines: 3 },
         },
-        SceneOp::RunDialogue {
-            source: DialogueSource::Entry(DialogueId(0x0A)),
-            window: DialogueWindow::Standard,
-        },
+        standard(0x0A),
         SceneOp::Presentation {
             op: PresentationOp::ReloadMapChunks,
         },
@@ -56,14 +50,11 @@ pub static BIO_PLANT_ALARM: Scene = Scene {
             flag: Flag::temp(0x08),
             value: true,
         },
-    ],
-};
 
-/// `Event_GirlsSneakingOut`, EventPtrs[$23].
-pub static GIRLS_SNEAKING_OUT: Scene = Scene {
-    name: "Event_GirlsSneakingOut",
-    event: EventIndex(0x0023),
-    ops: &[
+    ];
+
+    /// `Event_GirlsSneakingOut`, EventPtrs[$23].
+    GIRLS_SNEAKING_OUT = "Event_GirlsSneakingOut", 0x0023, [
         SceneOp::WaitFrames { frames: 31 },
         SceneOp::Presentation {
             op: PresentationOp::WindowDestroy { render_mode: 1 },
@@ -108,10 +99,7 @@ pub static GIRLS_SNEAKING_OUT: Scene = Scene {
         SceneOp::Presentation {
             op: PresentationOp::SetGameMode { mode: 0x0C },
         },
-        SceneOp::RunDialogue {
-            source: DialogueSource::Entry(DialogueId(0x3E)),
-            window: DialogueWindow::Standard,
-        },
+        standard(0x3E),
         SceneOp::FadeOut,
         SceneOp::Presentation {
             op: PresentationOp::SetGameMode { mode: 0x18 },
@@ -163,18 +151,12 @@ pub static GIRLS_SNEAKING_OUT: Scene = Scene {
         SceneOp::Presentation {
             op: PresentationOp::WindowCreate { render_mode: 1 },
         },
-        SceneOp::SetFlag {
-            flag: Flag::event(0x46),
-            value: true,
-        },
-    ],
-};
+        set_event_flag(0x46),
 
-/// `Event_ChazHouse`, EventPtrs[$3B].
-pub static CHAZ_HOUSE: Scene = Scene {
-    name: "Event_ChazHouse",
-    event: EventIndex(0x003B),
-    ops: &[
+    ];
+
+    /// `Event_ChazHouse`, EventPtrs[$3B].
+    CHAZ_HOUSE = "Event_ChazHouse", 0x003B, [
         SceneOp::BranchFlag {
             flag: Flag::event(0x42),
             if_set: 1,
@@ -186,10 +168,7 @@ pub static CHAZ_HOUSE: Scene = Scene {
                 portrait: 1,
             },
         },
-        SceneOp::RunDialogue {
-            source: DialogueSource::Entry(DialogueId(0x31)),
-            window: DialogueWindow::Standard,
-        },
+        standard(0x31),
         SceneOp::BranchChoice {
             if_yes: 4,
             if_no: 12,
@@ -219,24 +198,19 @@ pub static CHAZ_HOUSE: Scene = Scene {
             flag: Flag::temp(0x18),
             value: true,
         },
-    ],
-};
 
-/// `Event_LeavingChazHouse`, EventPtrs[$3C].
-pub static LEAVING_CHAZ_HOUSE: Scene = Scene {
-    name: "Event_LeavingChazHouse",
-    event: EventIndex(0x003C),
-    ops: &[SceneOp::SetFlag {
-        flag: Flag::temp(0x18),
-        value: false,
-    }],
-};
+    ];
 
-/// `Cutscene_MeetingRika`, CutscenePtrs[$07].
-pub static MEETING_RIKA: Scene = Scene {
-    name: "Cutscene_MeetingRika",
-    event: EventIndex(0x8007),
-    ops: &[
+    /// `Event_LeavingChazHouse`, EventPtrs[$3C].
+    LEAVING_CHAZ_HOUSE = "Event_LeavingChazHouse", 0x003C, [
+    SceneOp::SetFlag {
+            flag: Flag::temp(0x18),
+            value: false,
+        }
+    ];
+
+    /// `Cutscene_MeetingRika`, CutscenePtrs[$07].
+    MEETING_RIKA = "Cutscene_MeetingRika", 0x8007, [
         // Initial object alignment: copy the leader's X to the script NPC.
         SceneOp::BranchIfAligned {
             a: LEADER,
@@ -251,17 +225,11 @@ pub static MEETING_RIKA: Scene = Scene {
             axis: Axis::X,
             wait: true,
         },
-        SceneOp::Face {
-            actor: NPC_0,
-            facing: Direction::Down,
-        },
+        face(NPC_0, Direction::Down),
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,
         SceneOp::SetRenderSpritesInCutscene { enabled: true },
-        SceneOp::RunDialogue {
-            source: DialogueSource::Entry(DialogueId(0)),
-            window: DialogueWindow::Cutscene,
-        },
+        cutscene(0),
         SceneOp::PlaySound {
             id: MUSIC_DUNGEON_ARRANGE_1,
         },
@@ -327,18 +295,11 @@ pub static MEETING_RIKA: Scene = Scene {
         },
         SceneOp::Wait { ticks: 30 },
         SceneOp::SetRenderSpritesInCutscene { enabled: false },
-        SceneOp::RunDialogue {
-            source: DialogueSource::Entry(DialogueId(1)),
-            window: DialogueWindow::Standard,
-        },
+        standard(1),
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,
-        SceneOp::PanelCreate { id: 0x33 },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 40 },
-        SceneOp::PanelCreate { id: 0x34 },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 20 },
+        @panel(0x33, 40),
+        @panel(0x34, 20),
         SceneOp::SetRenderSpritesInCutscene { enabled: true },
         // `$074750`: `popdlg` / `jsr Event_RunDialogue5`, the `Get5` exit.
         SceneOp::RunDialogueResumeWithWindow {
@@ -376,15 +337,9 @@ pub static MEETING_RIKA: Scene = Scene {
         },
         SceneOp::SetStepOffset { value: 1 },
         SceneOp::Wait { ticks: 30 },
-        SceneOp::Face {
-            actor: NPC_1,
-            facing: Direction::Right,
-        },
+        face(NPC_1, Direction::Right),
         SceneOp::Wait { ticks: 10 },
-        SceneOp::Face {
-            actor: NPC_1,
-            facing: Direction::Up,
-        },
+        face(NPC_1, Direction::Up),
         SceneOp::Wait { ticks: 120 },
         SceneOp::MoveActorTo {
             actor: NPC_1,
@@ -395,10 +350,7 @@ pub static MEETING_RIKA: Scene = Scene {
         SceneOp::PlaySound { id: MUSIC_STOP },
         SceneOp::Wait { ticks: 30 },
         SceneOp::SetRenderSpritesInCutscene { enabled: false },
-        SceneOp::RunDialogue {
-            source: DialogueSource::Entry(DialogueId(2)),
-            window: DialogueWindow::Standard,
-        },
+        standard(2),
         SceneOp::PlaySound { id: SFX_RADAR },
         SceneOp::Wait { ticks: 60 },
         SceneOp::Presentation {
@@ -429,10 +381,7 @@ pub static MEETING_RIKA: Scene = Scene {
             npc_index: 1,
             count: 1,
         },
-        SceneOp::SetFlag {
-            flag: Flag::event(0x34),
-            value: true,
-        },
+        set_event_flag(0x34),
         SceneOp::LoadMap {
             map: 0x24,
             prev_map: 0,
@@ -477,29 +426,17 @@ pub static MEETING_RIKA: Scene = Scene {
             dy: 0x10,
             wait: true,
         },
-        SceneOp::Face {
-            actor: RIKA_ACTOR,
-            facing: Direction::Right,
-        },
+        face(RIKA_ACTOR, Direction::Right),
         SceneOp::Wait { ticks: 20 },
-        SceneOp::Face {
-            actor: RIKA_ACTOR,
-            facing: Direction::Left,
-        },
+        face(RIKA_ACTOR, Direction::Left),
         SceneOp::Wait { ticks: 20 },
-        SceneOp::Face {
-            actor: RIKA_ACTOR,
-            facing: Direction::Down,
-        },
+        face(RIKA_ACTOR, Direction::Down),
         SceneOp::InitVramAndCram,
         SceneOp::SetDialogueTree { rom_addr: TREE_34 },
         SceneOp::PlaySound { id: MUSIC_FAL },
         SceneOp::FadeIn,
         SceneOp::SetRenderSpritesInCutscene { enabled: true },
-        SceneOp::RunDialogue {
-            source: DialogueSource::Entry(DialogueId(3)),
-            window: DialogueWindow::Cutscene,
-        },
+        cutscene(3),
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,
         SceneOp::PlaySound { id: SOUND_STOP_ALL },
@@ -507,21 +444,11 @@ pub static MEETING_RIKA: Scene = Scene {
         SceneOp::PlaySound {
             id: MUSIC_EXPLOSION,
         },
-        SceneOp::PanelCreate { id: 0x3B },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 10 },
-        SceneOp::PanelCreate { id: 0x3C },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 60 },
+        @panel(0x3B, 10),
+        @panel(0x3C, 60),
         SceneOp::SetRenderSpritesInCutscene { enabled: true },
-        SceneOp::RunDialogue {
-            source: DialogueSource::Entry(DialogueId(4)),
-            window: DialogueWindow::Cutscene,
-        },
-        SceneOp::SetFlag {
-            flag: Flag::event(0x35),
-            value: true,
-        },
+        cutscene(4),
+        set_event_flag(0x35),
         SceneOp::LoadMap {
             map: 0,
             prev_map: 0x24,
@@ -539,8 +466,9 @@ pub static MEETING_RIKA: Scene = Scene {
         },
         SceneOp::FadeIn,
         SceneOp::Return { value: 1 },
-    ],
-};
+
+    ];
+}
 
 #[cfg(test)]
 mod tests {

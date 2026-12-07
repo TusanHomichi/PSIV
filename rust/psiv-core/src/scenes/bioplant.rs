@@ -1,14 +1,13 @@
 //! Ordinary BioPlant traversal events, transcribed from the US cartridge.
 use std::borrow::Cow;
 
-use crate::{ActorRef, EventIndex, Flag, Scene, SceneOp};
+use crate::scenes::scene;
+use crate::{ActorRef, Flag, SceneOp};
 
-/// `$06B92E..$06B9AD`: animate the two Birth Valley door chunks, then set
-/// temporary flag 0. The DMA delay is DBRA $10, hence 17 VBlanks per stage.
-pub static BIOPLANT_DOOR: Scene = Scene {
-    name: "Event_BioPlantDoorOpening",
-    event: EventIndex(8),
-    ops: &[
+scene! {
+    /// `$06B92E..$06B9AD`: animate the two Birth Valley door chunks, then set
+    /// temporary flag 0. The DMA delay is DBRA $10, hence 17 VBlanks per stage.
+    BIOPLANT_DOOR = "Event_BioPlantDoorOpening", 8, [
         SceneOp::PlaySound { id: 0xE2 },
         SceneOp::WriteActorMapChunks {
             actor: ActorRef::PartyMember(0),
@@ -29,18 +28,17 @@ pub static BIOPLANT_DOOR: Scene = Scene {
             flag: Flag::temp(0),
             value: true,
         },
-    ],
-};
+
+    ];
+}
 
 const LEADER: ActorRef = ActorRef::PartyMember(0);
 
-/// `$06C2BC`: the runtime checks the live collision-plane chunk is `$4F`
-/// before accepting the interaction. Each DMA call holds one VBlank; the
-/// following DBF is a CPU delay, not a second frame.
-pub static ELEVATOR_DOOR: Scene = Scene {
-    name: "Event_ElevatorDoorOpening",
-    event: EventIndex(0x13),
-    ops: &[
+scene! {
+    /// `$06C2BC`: the runtime checks the live collision-plane chunk is `$4F`
+    /// before accepting the interaction. Each DMA call holds one VBlank; the
+    /// following DBF is a CPU delay, not a second frame.
+    ELEVATOR_DOOR = "Event_ElevatorDoorOpening", 0x13, [
         SceneOp::PlaySound { id: 0xE5 },
         SceneOp::WriteActorMapChunks {
             actor: LEADER,
@@ -62,17 +60,14 @@ pub static ELEVATOR_DOOR: Scene = Scene {
             chunks: Cow::Borrowed(&[(0, 0, 0x53)]),
         },
         SceneOp::WaitFrames { frames: 1 },
-    ],
-};
 
-/// `$06C33E..$06C477`: use this map's transition table, open the arrival door, step
-/// out, overlap the party, then close the chunk behind them.
-/// The five one-frame waits are DMA VBlanks ($06C392, $06C44E/$06C45C),
-/// separate from both fixed fades; $06C466 is only a CPU delay.
-pub static ELEVATOR_RIDE: Scene = Scene {
-    name: "Event_RidingElevator",
-    event: EventIndex(0x14),
-    ops: &[
+    ];
+
+    /// `$06C33E..$06C477`: use this map's transition table, open the arrival door, step
+    /// out, overlap the party, then close the chunk behind them.
+    /// The five one-frame waits are DMA VBlanks ($06C392, $06C44E/$06C45C),
+    /// separate from both fixed fades; $06C466 is only a CPU delay.
+    ELEVATOR_RIDE = "Event_RidingElevator", 0x14, [
         SceneOp::PlaySound { id: 0xE0 },
         SceneOp::FadeOut,
         SceneOp::TakeMapTransition,
@@ -110,5 +105,6 @@ pub static ELEVATOR_RIDE: Scene = Scene {
             chunks: Cow::Borrowed(&[(0, -16, 0x4F)]),
         },
         SceneOp::WaitFrames { frames: 1 },
-    ],
-};
+
+    ];
+}

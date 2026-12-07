@@ -9,9 +9,7 @@ use std::borrow::Cow;
 use crate::Direction;
 use crate::scene::{ActorRef, DialogueId, DialogueSource, DialogueWindow, SceneOp};
 use crate::scene_presentation::{CameraSubject, PresentationOp, SAVE_PALETTE};
-use crate::scene_runner::Scene;
-use crate::state::Flag;
-use crate::trigger::EventIndex;
+use crate::scenes::{face_char, scene, set_event_flag, standard};
 
 use super::{CHAZ, RAJA, RIKA, RUNE, WREN};
 
@@ -27,58 +25,29 @@ const SFX_RED_ALERT: u8 = 0xA9;
 const RYKROS_PALETTE_DELAYS: &[u8] = &[8, 6, 8, 8, 8, 8];
 const RAJA_SICK_COMPANIONS: &[crate::CharId] = &[CHAZ, RUNE, RIKA, WREN];
 
-/// `$8012`, `Cutscene_RajaSick`, `$07734C..$077787`.
-pub static RAJA_SICK: Scene = Scene {
-    name: "Cutscene_RajaSick",
-    event: EventIndex(0x8012),
-    ops: &[
+scene! {
+    /// `$8012`, `Cutscene_RajaSick`, `$07734C..$077787`.
+    RAJA_SICK = "Cutscene_RajaSick", 0x8012, [
         SceneOp::FaceOppositeOf {
             actor: ActorRef::PartyMember(0),
             of: ActorRef::PartyMember(0),
         },
-        SceneOp::RunDialogue {
-            source: DialogueSource::Entry(DialogueId(0x59)),
-            window: DialogueWindow::Standard,
-        },
-        SceneOp::Face {
-            actor: ActorRef::Character(RAJA),
-            facing: Direction::Down,
-        },
+        standard(0x59),
+        face_char(RAJA, Direction::Down),
         SceneOp::Wait { ticks: 10 },
-        SceneOp::Face {
-            actor: ActorRef::Character(RAJA),
-            facing: Direction::Right,
-        },
+        face_char(RAJA, Direction::Right),
         SceneOp::Wait { ticks: 10 },
-        SceneOp::Face {
-            actor: ActorRef::Character(RAJA),
-            facing: Direction::Up,
-        },
+        face_char(RAJA, Direction::Up),
         SceneOp::Wait { ticks: 10 },
-        SceneOp::Face {
-            actor: ActorRef::Character(RAJA),
-            facing: Direction::Left,
-        },
+        face_char(RAJA, Direction::Left),
         SceneOp::Wait { ticks: 10 },
-        SceneOp::Face {
-            actor: ActorRef::Character(RAJA),
-            facing: Direction::Down,
-        },
+        face_char(RAJA, Direction::Down),
         SceneOp::Wait { ticks: 10 },
-        SceneOp::Face {
-            actor: ActorRef::Character(RAJA),
-            facing: Direction::Right,
-        },
+        face_char(RAJA, Direction::Right),
         SceneOp::Wait { ticks: 10 },
-        SceneOp::Face {
-            actor: ActorRef::Character(RAJA),
-            facing: Direction::Up,
-        },
+        face_char(RAJA, Direction::Up),
         SceneOp::Wait { ticks: 10 },
-        SceneOp::Face {
-            actor: ActorRef::Character(RAJA),
-            facing: Direction::Left,
-        },
+        face_char(RAJA, Direction::Left),
         SceneOp::Wait { ticks: 10 },
         SceneOp::LoadArt {
             rom_addr: 0x001D_78CA,
@@ -102,15 +71,9 @@ pub static RAJA_SICK: Scene = Scene {
                 companions: Cow::Borrowed(RAJA_SICK_COMPANIONS),
             },
         },
-        SceneOp::RunDialogue {
-            source: DialogueSource::Entry(DialogueId(0x62)),
-            window: DialogueWindow::Standard,
-        },
+        standard(0x62),
         SceneOp::FadeOut,
-        SceneOp::SetFlag {
-            flag: Flag::event(0x94),
-            value: true,
-        },
+        set_event_flag(0x94),
         SceneOp::RemovePartyMember { who: RAJA },
         SceneOp::Presentation {
             op: PresentationOp::RajaSickResetRaja {
@@ -167,26 +130,11 @@ pub static RAJA_SICK: Scene = Scene {
         SceneOp::Wait { ticks: 48 },
         SceneOp::PlaySound { id: SFX_RED_ALERT },
         SceneOp::Wait { ticks: 10 },
-        SceneOp::RunDialogue {
-            source: DialogueSource::Entry(DialogueId(0x63)),
-            window: DialogueWindow::Standard,
-        },
-        SceneOp::Face {
-            actor: ActorRef::Character(CHAZ),
-            facing: Direction::Down,
-        },
-        SceneOp::Face {
-            actor: ActorRef::Character(RUNE),
-            facing: Direction::Down,
-        },
-        SceneOp::Face {
-            actor: ActorRef::Character(RIKA),
-            facing: Direction::Down,
-        },
-        SceneOp::Face {
-            actor: ActorRef::Character(WREN),
-            facing: Direction::Down,
-        },
+        standard(0x63),
+        face_char(CHAZ, Direction::Down),
+        face_char(RUNE, Direction::Down),
+        face_char(RIKA, Direction::Down),
+        face_char(WREN, Direction::Down),
         // `ps4.asm:156688-156692`: `Character_1`'s live position, speed 4.
         SceneOp::PanCamera {
             subject: CameraSubject::Actor(ActorRef::PartyMember(0)),
@@ -195,30 +143,22 @@ pub static RAJA_SICK: Scene = Scene {
         SceneOp::RunDialogueResume,
         SceneOp::SetSavedMusic { id: SFX_RED_ALERT },
         SceneOp::Return { value: 1 },
-    ],
-};
 
-/// `$801B`, `Cutscene_Rykros`, `$07818E..$078345`.
-pub static RYKROS: Scene = Scene {
-    name: "Cutscene_Rykros",
-    event: EventIndex(0x801B),
-    ops: &[
+    ];
+
+    /// `$801B`, `Cutscene_Rykros`, `$07818E..$078345`.
+    RYKROS = "Cutscene_Rykros", 0x801B, [
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,
-        SceneOp::PanelCreate { id: 0x18B },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 30 },
-        SceneOp::PanelCreate { id: 0x18F },
-        SceneOp::DmaPlanes,
+        @panel(0x18B, 30),
+        @panel(0x18F),
         SceneOp::SetDialogueTree { rom_addr: TREE39 },
         SceneOp::SetRenderSpritesInCutscene { enabled: true },
         SceneOp::RunDialogue {
             source: DialogueSource::Entry(DialogueId(0x16)),
             window: DialogueWindow::Cutscene3,
         },
-        SceneOp::PanelCreate { id: 0x190 },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 20 },
+        @panel(0x190, 20),
         SAVE_PALETTE,
         SceneOp::Presentation {
             op: PresentationOp::PaletteIncreaseTone {
@@ -259,10 +199,8 @@ pub static RYKROS: Scene = Scene {
         SceneOp::RunDialogueResumeWithWindow {
             window: DialogueWindow::Cutscene5,
         },
-        SceneOp::SetFlag {
-            flag: Flag::event(0xD0),
-            value: true,
-        },
+        set_event_flag(0xD0),
         SceneOp::Return { value: 0 },
-    ],
-};
+
+    ];
+}

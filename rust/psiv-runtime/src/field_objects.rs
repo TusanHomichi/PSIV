@@ -1,6 +1,6 @@
 //! Runtime glue for the shared field-object tick.
 
-use psiv_core::{BespokeContext, BespokeFlags, BespokeKind, Cell, Flag, MAX_PARTY_MEMBERS};
+use psiv_core::{BespokeContext, BespokeFlags, BespokeKind, Cell, MAX_PARTY_MEMBERS};
 
 use crate::geometry::{driver_of, object_position};
 use crate::{Runtime, RuntimeEvent};
@@ -9,7 +9,7 @@ impl Runtime {
     /// One frame of field-object visibility: the retail camera box, with
     /// off-screen routines frozen before any movement or RNG draw.
     pub(crate) fn update_visibility(&mut self) {
-        let flags = self.bespoke_flags();
+        let flags = BespokeFlags::from_state(&self.game);
         self.bespoke.sync_flags(&mut self.map, flags);
         let camera = self.camera;
         // Both sets are kept in object order, so one forward pass pairs each
@@ -92,7 +92,7 @@ impl Runtime {
             frame: self.frames,
             driver_pixels: (driver.x >> 16, driver.y >> 16),
             party: party_cells,
-            flags: self.bespoke_flags(),
+            flags: BespokeFlags::from_state(&self.game),
         };
         self.bespoke
             .tick_one_for_npc(npc, &mut self.map, &mut self.rng, context);
@@ -125,7 +125,7 @@ impl Runtime {
             frame: self.frames,
             driver_pixels: (driver.x >> 16, driver.y >> 16),
             party: party_cells,
-            flags: self.bespoke_flags(),
+            flags: BespokeFlags::from_state(&self.game),
         };
         for index in 0..self.map.npcs().len() {
             if self.offscreen.get(index).copied().unwrap_or(true) {
@@ -171,7 +171,7 @@ impl Runtime {
             .filter(|actor| actor.beam_draw().is_some())
             .map(|actor| actor.npc_index())
             .collect();
-        let flags = self.bespoke_flags();
+        let flags = BespokeFlags::from_state(&self.game);
         for index in indices {
             self.bespoke.tick_one_for_npc(
                 index,
@@ -198,16 +198,5 @@ impl Runtime {
             count += 1;
         }
         (cells, count)
-    }
-
-    fn bespoke_flags(&self) -> BespokeFlags {
-        BespokeFlags {
-            principal_confession: self.game.is_set(Flag::event(0x0C)),
-            igglanova_zema: self.game.is_set(Flag::event(0x33)),
-            penguin: self.game.is_set(Flag::event(0x8A)),
-            musk_cats: self.game.is_set(Flag::event(0x90)),
-            inner_sanctuary: self.game.is_set(Flag::event(0x96)),
-            esp_mansion_guards: self.game.is_set(Flag::temp(0x1A)),
-        }
     }
 }

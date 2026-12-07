@@ -7,11 +7,10 @@
 
 use super::{CHAZ, DEMI, GRYZ, RIKA, RUNE};
 use crate::geom::Direction;
-use crate::scene::{ActorRef, DialogueId, DialogueSource, DialogueWindow, SceneOp};
+use crate::scene::{ActorRef, SceneOp};
 use crate::scene_presentation::{CameraSubject, PresentationOp};
-use crate::scene_runner::Scene;
-use crate::state::{CharId, Flag};
-use crate::trigger::EventIndex;
+use crate::scenes::{face, face_char, scene, set_event_flag, standard};
+use crate::state::CharId;
 
 /// `$FFFFC480`, the object whose line `$0A` fires this.
 const INFORMANT: usize = 6;
@@ -19,24 +18,10 @@ const LEADER: ActorRef = ActorRef::PartyMember(0);
 /// `FieldObj_NPCScriptMove`, walking to its `dest` words.
 const SCRIPT_MOVE: u16 = 0x194;
 
-const fn standard(entry: u16) -> SceneOp {
-    SceneOp::RunDialogue {
-        source: DialogueSource::Entry(DialogueId(entry)),
-        window: DialogueWindow::Standard,
-    }
-}
-
 const fn face_informant() -> SceneOp {
     SceneOp::FaceOppositeOf {
         actor: ActorRef::Npc(INFORMANT),
         of: LEADER,
-    }
-}
-
-const fn face(who: CharId, facing: Direction) -> SceneOp {
-    SceneOp::Face {
-        actor: ActorRef::Character(who),
-        facing,
     }
 }
 
@@ -98,23 +83,18 @@ const VINT: SceneOp = SceneOp::WaitFrames { frames: 1 };
 /// `Event_UpdateObjFacing` (`$05A972`, US).
 const SPIN_FRAMES: SceneOp = SceneOp::WaitFrames { frames: 3 };
 
-/// `$002C`, `Event_MonsenEarthquake`, retail `$06E0EA..$06E633` with its
-/// helpers and tables up to `$06E759` (`ps4.asm:147499-147854`). Dialogue `$F6`, tree 12
-/// entry `$0A`, past the chain on `$65`, `$61` and `$60`. Entry `$40` holds the
-/// whole talk, with nine `$F7` stops.
-pub static MONSEN_EARTHQUAKE: Scene = Scene {
-    name: "Event_MonsenEarthquake",
-    event: EventIndex(0x002C),
-    ops: &[
+scene! {
+    /// `$002C`, `Event_MonsenEarthquake`, retail `$06E0EA..$06E633` with its
+    /// helpers and tables up to `$06E759` (`ps4.asm:147499-147854`). Dialogue `$F6`, tree 12
+    /// entry `$0A`, past the chain on `$65`, `$61` and `$60`. Entry `$40` holds the
+    /// whole talk, with nine `$F7` stops.
+    MONSEN_EARTHQUAKE = "Event_MonsenEarthquake", 0x002C, [
         face_informant(),
         standard(0x40),
         SceneOp::SetFollowMode { bits: 0b100 },
         quake(120, false),
         SceneOp::Wait { ticks: 120 },
-        SceneOp::Face {
-            actor: ActorRef::Npc(INFORMANT),
-            facing: Direction::Down,
-        },
+        face(ActorRef::Npc(INFORMANT), Direction::Down),
         dest(CHAZ, 0x2E0, 0x220),
         dest(GRYZ, 0x2F0, 0x220),
         dest(RIKA, 0x300, 0x220),
@@ -129,67 +109,67 @@ pub static MONSEN_EARTHQUAKE: Scene = Scene {
         quake(60, true),
         SceneOp::Wait { ticks: 60 },
         SceneOp::Wait { ticks: 1 },
-        face(CHAZ, Direction::Right),
-        face(GRYZ, Direction::Down),
-        face(RIKA, Direction::Left),
-        face(DEMI, Direction::Up),
+        face_char(CHAZ, Direction::Right),
+        face_char(GRYZ, Direction::Down),
+        face_char(RIKA, Direction::Left),
+        face_char(DEMI, Direction::Up),
         SceneOp::BranchIfPartyMember {
             who: RUNE,
             if_present: 21,
             if_absent: 22,
         },
-        face(RUNE, Direction::Left),
+        face_char(RUNE, Direction::Left),
         SceneOp::SetFollowMode { bits: 0b101 },
         RESUME,
         // Gryz spins, `loc_6E2E2`: twenty turns, two frames after each.
-        face(GRYZ, Direction::Down),
+        face_char(GRYZ, Direction::Down),
         SPIN_FRAMES,
-        face(GRYZ, Direction::Up),
+        face_char(GRYZ, Direction::Up),
         SPIN_FRAMES,
-        face(GRYZ, Direction::Right),
+        face_char(GRYZ, Direction::Right),
         SPIN_FRAMES,
-        face(GRYZ, Direction::Left),
+        face_char(GRYZ, Direction::Left),
         SPIN_FRAMES,
-        face(GRYZ, Direction::Down),
+        face_char(GRYZ, Direction::Down),
         SPIN_FRAMES,
-        face(GRYZ, Direction::Up),
+        face_char(GRYZ, Direction::Up),
         SPIN_FRAMES,
-        face(GRYZ, Direction::Right),
+        face_char(GRYZ, Direction::Right),
         SPIN_FRAMES,
-        face(GRYZ, Direction::Left),
+        face_char(GRYZ, Direction::Left),
         SPIN_FRAMES,
-        face(GRYZ, Direction::Down),
+        face_char(GRYZ, Direction::Down),
         SPIN_FRAMES,
-        face(GRYZ, Direction::Up),
+        face_char(GRYZ, Direction::Up),
         SPIN_FRAMES,
-        face(GRYZ, Direction::Right),
+        face_char(GRYZ, Direction::Right),
         SPIN_FRAMES,
-        face(GRYZ, Direction::Left),
+        face_char(GRYZ, Direction::Left),
         SPIN_FRAMES,
-        face(GRYZ, Direction::Down),
+        face_char(GRYZ, Direction::Down),
         SPIN_FRAMES,
-        face(GRYZ, Direction::Up),
+        face_char(GRYZ, Direction::Up),
         SPIN_FRAMES,
-        face(GRYZ, Direction::Right),
+        face_char(GRYZ, Direction::Right),
         SPIN_FRAMES,
-        face(GRYZ, Direction::Left),
+        face_char(GRYZ, Direction::Left),
         SPIN_FRAMES,
-        face(GRYZ, Direction::Down),
+        face_char(GRYZ, Direction::Down),
         SPIN_FRAMES,
-        face(GRYZ, Direction::Up),
+        face_char(GRYZ, Direction::Up),
         SPIN_FRAMES,
-        face(GRYZ, Direction::Right),
+        face_char(GRYZ, Direction::Right),
         SPIN_FRAMES,
-        face(GRYZ, Direction::Left),
+        face_char(GRYZ, Direction::Left),
         SPIN_FRAMES,
         RESUME,
-        face(GRYZ, Direction::Down),
+        face_char(GRYZ, Direction::Down),
         SceneOp::Wait { ticks: 60 },
         RESUME,
-        face(CHAZ, Direction::Down),
-        face(RIKA, Direction::Down),
+        face_char(CHAZ, Direction::Down),
+        face_char(RIKA, Direction::Down),
         RESUME,
-        face(GRYZ, Direction::Left),
+        face_char(GRYZ, Direction::Left),
         RESUME,
         // The first villager, `$C500`.
         villager(8, 0x42B, 0x230, 0x220),
@@ -212,13 +192,13 @@ pub static MONSEN_EARTHQUAKE: Scene = Scene {
         },
         RESUME,
         // Chaz looks about: `DoMapUpdateLoop($1D)` three times.
-        face(CHAZ, Direction::Left),
+        face_char(CHAZ, Direction::Left),
         SceneOp::Wait { ticks: 30 },
-        face(CHAZ, Direction::Down),
+        face_char(CHAZ, Direction::Down),
         SceneOp::Wait { ticks: 30 },
-        face(CHAZ, Direction::Left),
+        face_char(CHAZ, Direction::Left),
         SceneOp::Wait { ticks: 30 },
-        face(CHAZ, Direction::Down),
+        face_char(CHAZ, Direction::Down),
         RESUME,
         // `$C580` and `$C5C0` come in from the right; `loc_6E698` runs all objects.
         villager(10, 0x42B, 0x3A0, 0x210),
@@ -256,9 +236,7 @@ pub static MONSEN_EARTHQUAKE: Scene = Scene {
             subject: CameraSubject::Actor(LEADER),
             speed: 1,
         },
-        SceneOp::SetFlag {
-            flag: Flag::event(0x60),
-            value: true,
-        },
-    ],
-};
+        set_event_flag(0x60),
+
+    ];
+}

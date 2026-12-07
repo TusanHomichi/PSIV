@@ -10,8 +10,7 @@
 
 use crate::scene::SceneOp;
 use crate::scene_presentation::PresentationOp;
-use crate::scene_runner::Scene;
-use crate::trigger::EventIndex;
+use crate::scenes::scene;
 
 /// `SFXID_Recovery` (`ps4.constants.asm:1001`).
 pub(crate) const SFX_RECOVERY: u8 = 0xCD;
@@ -96,10 +95,8 @@ pub(crate) const fn flash_wait() -> SceneOp {
 /// The body of `Event_Recovery` as a constant array.
 pub(crate) const RECOVERY_OPS: [SceneOp; 16] = recovery_ops_array!();
 
-/// `$0021`, `Event_Recovery`, retail `$06D37C..$06D467` (the body to the `rts`
-/// at `$06D3B8` and its two flash subroutines).
-pub static RECOVERY: Scene = Scene {
-    name: "Event_Recovery",
-    event: EventIndex(0x0021),
-    ops: &RECOVERY_OPS,
-};
+scene! {
+    /// `$0021`, `Event_Recovery`, retail `$06D37C..$06D467` (the body to the `rts`
+    /// at `$06D3B8` and its two flash subroutines).
+    RECOVERY = "Event_Recovery", 0x0021, ops: &RECOVERY_OPS;
+}

@@ -1,7 +1,7 @@
 //! `$02` FLAME BOLT: 0 Helex and 5 ForcedFly, one object chain and one request.
 
-use super::super::{DamageClass, FLAME_BOLT, ObjectDraws};
-use super::DamageRoute;
+use super::super::FLAME_BOLT;
+use super::{DamageRoute, single};
 
 /// **FLAME BOLT `$02`.** `EnemyAttack_ForcedFly` (`ps4.asm:23567`) branches to
 /// `EnemyAttack_MonsterFly` (`ps4.asm:23591`) only for ability 0 and otherwise
@@ -31,22 +31,10 @@ pub(super) const ROUTES: &[DamageRoute] = &[
     // (`ps4.asm:23574`) → object `$48` = BattleObj_HelexFlameBolt
     // (`ps4.asm:30279`), child `$4C` = BattleObj_HelexFlameBolt2
     // (`ps4.asm:30315`); one request at `ps4.asm:30342`.
-    DamageRoute {
-        enemy_id: 0,
-        ability: FLAME_BOLT,
-        class: DamageClass::Single,
-        draws: ObjectDraws::None,
-        sealable: false,
-    },
+    single(0, FLAME_BOLT),
     // `EnemyAttackOffs` `$05` (`ps4.asm:19212`) → `EnemyAttack_ForcedFly`
     // (`ps4.asm:23567`) falls through into `EnemyAttack_Helex` for a nonzero
     // ability: the same object chain and the same single request.
-    DamageRoute {
-        enemy_id: 5,
-        ability: FLAME_BOLT,
-        class: DamageClass::Single,
-        draws: ObjectDraws::None,
-        sealable: false,
-    },
+    single(5, FLAME_BOLT),
     // 71 FrostSaber, `$2E` GIWAT: `EnemyAttackOffs` `$47` (`ps4.asm:19278`) →
 ];

@@ -58,33 +58,11 @@
 //! STAR DUST: EnemyAttack_Acacia ($69, 19312), arm 21109 ($FFFF), $3EC
 //! (loc_20B96, 44101): five slots at 44267. ShadMirage is in no US formation.
 use super::super::{DamageClass, ObjectDraws};
-use super::DamageRoute;
-
-/// One row with no seal test.
-const fn row(enemy_id: u16, ability: u8, class: DamageClass, draws: ObjectDraws) -> DamageRoute {
-    DamageRoute {
-        enemy_id,
-        ability,
-        class,
-        draws,
-        sealable: false,
-    }
-}
-
-const fn single(enemy_id: u16, ability: u8) -> DamageRoute {
-    row(enemy_id, ability, DamageClass::Single, ObjectDraws::None)
-}
-
-const fn all_party(enemy_id: u16, ability: u8) -> DamageRoute {
-    row(enemy_id, ability, DamageClass::AllParty, ObjectDraws::None)
-}
+use super::{DamageRoute, all_party, row, sealed, single};
 
 /// A GIFOI arm: one request, behind its prelude's seal test.
 const fn gifoi(enemy_id: u16) -> DamageRoute {
-    DamageRoute {
-        sealable: true,
-        ..single(enemy_id, 0x48)
-    }
+    sealed(single(enemy_id, 0x48))
 }
 
 pub(super) const ROUTES: &[DamageRoute] = &[

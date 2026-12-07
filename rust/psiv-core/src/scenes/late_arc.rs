@@ -8,16 +8,11 @@
 
 use crate::geom::Direction;
 use crate::scene::{ActorRef, MoneyTest, SavedByte, SceneOp};
-use crate::scene_runner::Scene;
 use crate::scenes::WREN;
 use crate::scenes::recovery::recovery_ops_array;
-use crate::scenes::vahal_common::{
-    SFX_ANDROID_SKILL_IMPLANT, SFX_CHEST_OPENED, set_event, sound, standard, wait,
-};
+use crate::scenes::vahal_common::{SFX_ANDROID_SKILL_IMPLANT, SFX_CHEST_OPENED, sound, wait};
+use crate::scenes::{face, face_leader, scene, set_event_flag, standard};
 use crate::state::Flag;
-use crate::trigger::EventIndex;
-
-const LEADER: ActorRef = ActorRef::PartyMember(0);
 
 /// `EventFlag_PenguinNoMoney`, read by entry `$12`'s `$FA` to pick the keeper's
 /// answer to a YES.
@@ -30,15 +25,6 @@ const PENGUIN_FEE: u32 = 500;
 const PENGUIN_KEEPER: usize = 16;
 /// Raja in bed, `$FFFFC400`.
 const RAJA_IN_BED: usize = 4;
-
-/// `lea (object).w, a4 / lea (Character_1).w, a3 / move.w $6(a3), d0 / bchg #2,
-/// d0 / jsr Event_UpdateObjFacing`. Follow it with [`FACING_VINT`].
-const fn face_leader(npc: usize) -> SceneOp {
-    SceneOp::FaceOppositeOf {
-        actor: ActorRef::Npc(npc),
-        of: LEADER,
-    }
-}
 
 /// The `jsr VInt_Prepare` that ends US retail's `Event_UpdateObjFacing`
 /// (`$05A972`, in the `if grand_cross=0` block): one frame with no map update,
@@ -54,28 +40,23 @@ const fn set_npc_dialogue(npc_index: usize, dialogue_id: u16) -> SceneOp {
     }
 }
 
-/// `$0049`, `Event_MuskCatsGuarding`, retail `$07069E..$0706BF`: the two guards
-/// at `MystVale_Part2`'s entrance speak, take entry `$1D` from now on, and
-/// `EventFlag_MuskCats` (`$90`) sends them aside (`FieldObj_MuskCatGuard`).
-pub static MUSK_CATS_GUARDING: Scene = Scene {
-    name: "Event_MuskCatsGuarding",
-    event: EventIndex(0x0049),
-    ops: &[
+scene! {
+    /// `$0049`, `Event_MuskCatsGuarding`, retail `$07069E..$0706BF`: the two guards
+    /// at `MystVale_Part2`'s entrance speak, take entry `$1D` from now on, and
+    /// `EventFlag_MuskCats` (`$90`) sends them aside (`FieldObj_MuskCatGuard`).
+    MUSK_CATS_GUARDING = "Event_MuskCatsGuarding", 0x0049, [
         standard(0x1C),
         set_npc_dialogue(0, 0x1D),
         set_npc_dialogue(1, 0x1D),
-        set_event(0x90),
-    ],
-};
+        set_event_flag(0x90),
 
-/// `$004A`, `Event_MuskCatElder`, retail `$0706C0..$070701`: the chief gives the
-/// Silver Tusk (`$53`) and `EventFlag_SilverTusk` (`$91`) records it. With all
-/// forty slots taken he says entry `$2E`, which ends before the gift, and
-/// nothing is written, so he offers it again on the next talk.
-pub static MUSK_CAT_ELDER: Scene = Scene {
-    name: "Event_MuskCatElder",
-    event: EventIndex(0x004A),
-    ops: &[
+    ];
+
+    /// `$004A`, `Event_MuskCatElder`, retail `$0706C0..$070701`: the chief gives the
+    /// Silver Tusk (`$53`) and `EventFlag_SilverTusk` (`$91`) records it. With all
+    /// forty slots taken he says entry `$2E`, which ends before the gift, and
+    /// nothing is written, so he offers it again on the next talk.
+    MUSK_CAT_ELDER = "Event_MuskCatElder", 0x004A, [
         // 0: the `dbf` count of non-zero slots / `cmpi.w #40, d0 / bcs.w`.
         SceneOp::BranchIfInventoryFull {
             if_full: 1,
@@ -88,19 +69,16 @@ pub static MUSK_CAT_ELDER: Scene = Scene {
         standard(0x2D),
         // 4: the first zero byte of `Inventory` takes `ItemID_SilvrTusk`.
         SceneOp::AddItem { item: 0x53 },
-        set_event(0x91),
-    ],
-};
+        set_event_flag(0x91),
 
-/// `$004B`, `Event_PenguinOwner`, retail `$070702..$070773`: the purse sets or
-/// clears `EventFlag_PenguinNoMoney` (`$8C`) before entry `$12`, whose `$FA` and
-/// `$F5` pick among three endings. Only the YES with the money ends on `!`
-/// (`$3A`, `revision>0`); it pays, the keeper takes entry `$15` from now on, and
-/// `EventFlag_Penguin` (`$8A`) sets `FieldObj_FellowPenguin` following.
-pub static PENGUIN_OWNER: Scene = Scene {
-    name: "Event_PenguinOwner",
-    event: EventIndex(0x004B),
-    ops: &[
+    ];
+
+    /// `$004B`, `Event_PenguinOwner`, retail `$070702..$070773`: the purse sets or
+    /// clears `EventFlag_PenguinNoMoney` (`$8C`) before entry `$12`, whose `$FA` and
+    /// `$F5` pick among three endings. Only the YES with the money ends on `!`
+    /// (`$3A`, `revision>0`); it pays, the keeper takes entry `$15` from now on, and
+    /// `EventFlag_Penguin` (`$8A`) sets `FieldObj_FellowPenguin` following.
+    PENGUIN_OWNER = "Event_PenguinOwner", 0x004B, [
         face_leader(PENGUIN_KEEPER),
         FACING_VINT,
         // 2: `cmpi.l #500, (Current_Money).w / bcc.s`.
@@ -111,7 +89,7 @@ pub static PENGUIN_OWNER: Scene = Scene {
             if_not: 5,
         },
         // 3: `EventFlags_Set`, `bra.s loc_70738`.
-        set_event(FLAG_PENGUIN_NO_MONEY),
+        set_event_flag(FLAG_PENGUIN_NO_MONEY),
         SceneOp::SkipOps { count: 1 },
         // 5: `EventFlags_Clear`.
         SceneOp::SetFlag {
@@ -137,19 +115,16 @@ pub static PENGUIN_OWNER: Scene = Scene {
             amount: PENGUIN_FEE,
         },
         set_npc_dialogue(PENGUIN_KEEPER, 0x15),
-        set_event(0x8A),
+        set_event_flag(0x8A),
         // 12: `loc_70772: rts`.
-    ],
-};
 
-/// `$005B`, `Event_RajaSick`, retail `$070C30..$070C81`: Raja in bed turns to
-/// the party. Before Dark Force 2 falls he says one of three lines, chosen by
-/// `UpdateRNGSeed` and the seed's low two bits (`$5E` on 0, `$5F` on 1, `$5D` on
-/// 2 and 3); after, entry `$60`.
-pub static RAJA_SICK: Scene = Scene {
-    name: "Event_RajaSick",
-    event: EventIndex(0x005B),
-    ops: &[
+    ];
+
+    /// `$005B`, `Event_RajaSick`, retail `$070C30..$070C81`: Raja in bed turns to
+    /// the party. Before Dark Force 2 falls he says one of three lines, chosen by
+    /// `UpdateRNGSeed` and the seed's low two bits (`$5E` on 0, `$5F` on 1, `$5D` on
+    /// 2 and 3); after, entry `$60`.
+    RAJA_SICK = "Event_RajaSick", 0x005B, [
         face_leader(RAJA_IN_BED),
         // The facing's frame comes before the draw: its VInt stirs the seed.
         FACING_VINT,
@@ -174,30 +149,20 @@ pub static RAJA_SICK: Scene = Scene {
         SceneOp::End,
         // 10: `loc_70C78`.
         standard(0x60),
-    ],
-};
 
-/// `$0067`, `Event_RuneHealingChaz`, retail `$071E56..$071E65`: Rune's line,
-/// then `jsr Event_Recovery` (the census's chain of `$21`, whose ops these are).
-pub static RUNE_HEALING_CHAZ: Scene = Scene {
-    name: "Event_RuneHealingChaz",
-    event: EventIndex(0x0067),
-    ops: &recovery_ops_array!(standard(0x2B)),
-};
+    ];
 
-/// `$006D`, `Event_Hijammer`, retail `$072428..$0724A3`: Wren installs Hijammer
-/// from the chest at `$FFFFC340` (object 1, the chest after `Kuran_F1_Part2`'s
-/// one map object), the shape of `Event_Burstroc`. `EventFlag_Hijammer` (`$5E`)
-/// records it.
-pub static HIJAMMER: Scene = Scene {
-    name: "Event_Hijammer",
-    event: EventIndex(0x006D),
-    ops: &[
+    /// `$0067`, `Event_RuneHealingChaz`, retail `$071E56..$071E65`: Rune's line,
+    /// then `jsr Event_Recovery` (the census's chain of `$21`, whose ops these are).
+    RUNE_HEALING_CHAZ = "Event_RuneHealingChaz", 0x0067, ops: &recovery_ops_array!(standard(0x2B));
+
+    /// `$006D`, `Event_Hijammer`, retail `$072428..$0724A3`: Wren installs Hijammer
+    /// from the chest at `$FFFFC340` (object 1, the chest after `Kuran_F1_Part2`'s
+    /// one map object), the shape of `Event_Burstroc`. `EventFlag_Hijammer` (`$5E`)
+    /// records it.
+    HIJAMMER = "Event_Hijammer", 0x006D, [
         sound(SFX_CHEST_OPENED),
-        SceneOp::Face {
-            actor: ActorRef::Npc(1),
-            facing: Direction::Up,
-        },
+        face(ActorRef::Npc(1), Direction::Up),
         wait(40),
         standard(0x0A),
         wait(40),
@@ -213,6 +178,7 @@ pub static HIJAMMER: Scene = Scene {
             slot: 4,
             skill: 0x20,
         },
-        set_event(0x5E),
-    ],
-};
+        set_event_flag(0x5E),
+
+    ];
+}

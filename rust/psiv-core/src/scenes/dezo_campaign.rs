@@ -7,13 +7,11 @@
 use super::flight::with_ship_menu;
 use super::{KYRA, cutscene3, retained};
 use crate::geom::Direction;
-use crate::scene::{ActorRef, DialogueId, DialogueSource, DialogueWindow, SceneOp};
+use crate::scene::{ActorRef, DialogueWindow, SceneOp};
 use crate::scene_presentation::{
     CounterCycle, PaletteBuffer, PaletteSource, PresentationOp, SAVE_PALETTE, variable_fade,
 };
-use crate::scene_runner::Scene;
-use crate::state::Flag;
-use crate::trigger::EventIndex;
+use crate::scenes::{cutscene, face, scene, set_event_flag, standard};
 
 const LEADER: ActorRef = ActorRef::PartyMember(0);
 const KYRA_ACTOR: ActorRef = ActorRef::Character(KYRA);
@@ -116,29 +114,9 @@ const LE_ROOF_FADE_IN: SceneOp = SceneOp::Presentation {
     },
 };
 
-const fn entry(id: u16) -> DialogueSource {
-    DialogueSource::Entry(DialogueId(id))
-}
-
-const fn standard(id: u16) -> SceneOp {
-    SceneOp::RunDialogue {
-        source: entry(id),
-        window: DialogueWindow::Standard,
-    }
-}
-
-const fn cutscene(id: u16) -> SceneOp {
-    SceneOp::RunDialogue {
-        source: entry(id),
-        window: DialogueWindow::Cutscene,
-    }
-}
-
-/// `$0048`, `Event_MeetingLeRoof`, `$070482..$07069D`.
-pub static MEETING_LE_ROOF: Scene = Scene {
-    name: "Event_MeetingLeRoof",
-    event: EventIndex(0x0048),
-    ops: &[
+scene! {
+    /// `$0048`, `Event_MeetingLeRoof`, `$070482..$07069D`.
+    MEETING_LE_ROOF = "Event_MeetingLeRoof", 0x0048, [
         SceneOp::MoveActorTo {
             actor: LEADER,
             x: 0x1F0,
@@ -197,86 +175,70 @@ pub static MEETING_LE_ROOF: Scene = Scene {
             },
         },
         SceneOp::PlaySound { id: MUSIC_TOWER },
-        SceneOp::SetFlag {
-            flag: Flag::event(0xD1),
-            value: true,
-        },
-    ],
-};
+        set_event_flag(0xD1),
 
-/// `$801C`, `Cutscene_LeRoofAgain`, `$078346..$0784B5`.
-pub static LE_ROOF_AGAIN: Scene = Scene {
-    name: "Cutscene_LeRoofAgain",
-    event: EventIndex(0x801C),
-    ops: with_ship_menu![
-        SceneOp::MoveActorTo {
-            actor: LEADER,
-            x: 0x1F0,
-            y: 0x1F0,
-            wait: true,
-        },
-        SceneOp::Presentation {
-            op: PresentationOp::TwoLinePaletteFade {
-                fade_in: false,
-                mode: 2,
-            },
-        },
-        SceneOp::Wait { ticks: 60 },
-        LE_ROOF_ART,
-        LE_ROOF_PICTURE,
-        LE_ROOF_PALETTE,
-        LE_ROOF_LINE_2_CLEAR,
-        SceneOp::DmaPlanes,
-        SceneOp::PlaySound { id: 0xA1 },
-        SceneOp::Presentation {
-            op: PresentationOp::TwoLinePaletteFade {
-                fade_in: true,
-                mode: 2,
-            },
-        },
-        // `$0783EE..$078420`: `Event_MeetingLeRoof`'s colour loops, 180
-        // passes, `jsr loc_705D6` at `$078406`, then 120.
-        le_roof_cycle(180),
-        LE_ROOF_FADE_IN,
-        le_roof_cycle(120),
-        standard(0x0B),
-        SceneOp::InitVramAndCram,
-        SceneOp::FadeIn,
-        SceneOp::PanelCreate { id: 0x11B },
-        SceneOp::DmaPlanes,
-        // `$07844E`: `move.b #1, (Render_Sprites_In_Cutscenes).w`.
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
-        // `$078454`: `popdlg` / `jsr Event_RunDialogue3`: the panels stay.
-        SceneOp::RunDialogueResumeWithWindow {
-            window: DialogueWindow::Cutscene3,
-        },
-        // `$078460`: `move.b #5, ($FFFFED52).w` / `jsr Pal_VariableFadeOut`.
-        variable_fade(false, 5),
-        // `$07846C`: `moveq #$3B, d0` / `jsr DoMapUpdateLoop`.
-        SceneOp::Wait { ticks: 60 },
-        SceneOp::InitVramAndCram,
-        SceneOp::FadeIn,
-        SceneOp::PanelCreate { id: 0x125 },
-        SceneOp::DmaPlanes,
-        // `$078490`: `move.b #1, (Render_Sprites_In_Cutscenes).w`.
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
-        cutscene(0x0C),
-        SceneOp::SetFlag {
-            flag: Flag::event(0xD6),
-            value: true,
-        },
-        SceneOp::SetFlag {
-            flag: Flag::event(0xD7),
-            value: true,
-        },
-    ],
-};
+    ];
 
-/// `$004C`, `Event_CarnivorousTrees`, `$070774..$070855`.
-pub static CARNIVOROUS_TREES: Scene = Scene {
-    name: "Event_CarnivorousTrees",
-    event: EventIndex(0x004C),
-    ops: &[
+    /// `$801C`, `Cutscene_LeRoofAgain`, `$078346..$0784B5`.
+    LE_ROOF_AGAIN = "Cutscene_LeRoofAgain", 0x801C, ops: with_ship_menu![
+            SceneOp::MoveActorTo {
+                actor: LEADER,
+                x: 0x1F0,
+                y: 0x1F0,
+                wait: true,
+            },
+            SceneOp::Presentation {
+                op: PresentationOp::TwoLinePaletteFade {
+                    fade_in: false,
+                    mode: 2,
+                },
+            },
+            SceneOp::Wait { ticks: 60 },
+            LE_ROOF_ART,
+            LE_ROOF_PICTURE,
+            LE_ROOF_PALETTE,
+            LE_ROOF_LINE_2_CLEAR,
+            SceneOp::DmaPlanes,
+            SceneOp::PlaySound { id: 0xA1 },
+            SceneOp::Presentation {
+                op: PresentationOp::TwoLinePaletteFade {
+                    fade_in: true,
+                    mode: 2,
+                },
+            },
+            // `$0783EE..$078420`: `Event_MeetingLeRoof`'s colour loops, 180
+            // passes, `jsr loc_705D6` at `$078406`, then 120.
+            le_roof_cycle(180),
+            LE_ROOF_FADE_IN,
+            le_roof_cycle(120),
+            standard(0x0B),
+            SceneOp::InitVramAndCram,
+            SceneOp::FadeIn,
+            SceneOp::PanelCreate { id: 0x11B },
+            SceneOp::DmaPlanes,
+            // `$07844E`: `move.b #1, (Render_Sprites_In_Cutscenes).w`.
+            SceneOp::SetRenderSpritesInCutscene { enabled: true },
+            // `$078454`: `popdlg` / `jsr Event_RunDialogue3`: the panels stay.
+            SceneOp::RunDialogueResumeWithWindow {
+                window: DialogueWindow::Cutscene3,
+            },
+            // `$078460`: `move.b #5, ($FFFFED52).w` / `jsr Pal_VariableFadeOut`.
+            variable_fade(false, 5),
+            // `$07846C`: `moveq #$3B, d0` / `jsr DoMapUpdateLoop`.
+            SceneOp::Wait { ticks: 60 },
+            SceneOp::InitVramAndCram,
+            SceneOp::FadeIn,
+            SceneOp::PanelCreate { id: 0x125 },
+            SceneOp::DmaPlanes,
+            // `$078490`: `move.b #1, (Render_Sprites_In_Cutscenes).w`.
+            SceneOp::SetRenderSpritesInCutscene { enabled: true },
+            cutscene(0x0C),
+            set_event_flag(0xD6),
+            set_event_flag(0xD7),
+        ];
+
+    /// `$004C`, `Event_CarnivorousTrees`, `$070774..$070855`.
+    CARNIVOROUS_TREES = "Event_CarnivorousTrees", 0x004C, [
         SceneOp::SetSavedMusic {
             id: MUSIC_DEZOLIS_FIELD,
         },
@@ -309,14 +271,11 @@ pub static CARNIVOROUS_TREES: Scene = Scene {
         SceneOp::PlacePartyY { dy: 0x20 },
         SceneOp::StartBattle { index: 0x0A },
         SceneOp::Return { value: 1 },
-    ],
-};
 
-/// `$004D`, `Event_SavingKyra`, `$070856..$070975`.
-pub static SAVING_KYRA: Scene = Scene {
-    name: "Event_SavingKyra",
-    event: EventIndex(0x004D),
-    ops: &[
+    ];
+
+    /// `$004D`, `Event_SavingKyra`, `$070856..$070975`.
+    SAVING_KYRA = "Event_SavingKyra", 0x004D, [
         SceneOp::BranchIfVehicle {
             // Mounted falls through to the saved music at `$07085E`.
             if_mounted: 1,
@@ -346,45 +305,34 @@ pub static SAVING_KYRA: Scene = Scene {
             id: MUSIC_RED_ALERT,
         },
         SceneOp::Wait { ticks: 1 },
-        SceneOp::PanelCreate { id: 0x98 },
-        SceneOp::DmaPlanes,
+        @panel(0x98),
         SceneOp::SetDialogueTree { rom_addr: TREE_37 },
         retained(0x26),
         // `$07093C..$07095D`: the leader's Y plus `$20`, written to every
         // party object; no walk.
         SceneOp::PlacePartyY { dy: 0x20 },
-        SceneOp::SetFlag {
-            flag: Flag::event(0x95),
-            value: true,
-        },
+        set_event_flag(0x95),
         SceneOp::StartBattle { index: 0x0A },
         SceneOp::Return { value: 1 },
-    ],
-};
 
-/// `$8013`, `Cutscene_MeetingKyra`, `$077788..$077895`.
-pub static MEETING_KYRA: Scene = Scene {
-    name: "Cutscene_MeetingKyra",
-    event: EventIndex(0x8013),
-    ops: &[
-        SceneOp::PanelCreate { id: 0x140 },
-        SceneOp::DmaPlanes,
+    ];
+
+    /// `$8013`, `Cutscene_MeetingKyra`, `$077788..$077895`.
+    MEETING_KYRA = "Cutscene_MeetingKyra", 0x8013, [
+        @panel(0x140),
         SceneOp::SetDialogueTree { rom_addr: TREE_37 },
         // `$0777A6`: `jsr Event_GetAndRunDialogue`.
         standard(0x27),
         SceneOp::InitVramAndCram,
         SceneOp::PlaySound { id: MUSIC_FAL },
         SceneOp::FadeIn,
-        SceneOp::PanelCreate { id: 0x99 },
-        SceneOp::DmaPlanes,
+        @panel(0x99),
         // `$0777D2`: `move.b #1, (Render_Sprites_In_Cutscenes).w`.
         SceneOp::SetRenderSpritesInCutscene { enabled: true },
         // `$0777D8`: `jsr Event_GetAndRunDialogue3`.
         cutscene3(0x28),
         SceneOp::WaitFrames { frames: 60 },
-        SceneOp::PanelCreate { id: 0x9B },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 120 },
+        @panel(0x9B, 120),
         // `$07780A`: `move.b #1, (Render_Sprites_In_Cutscenes).w`.
         SceneOp::SetRenderSpritesInCutscene { enabled: true },
         // `$077810`: `popdlg` / `jsr Event_RunDialogue5`, the `Get5` exit.
@@ -395,10 +343,7 @@ pub static MEETING_KYRA: Scene = Scene {
         SceneOp::Presentation {
             op: PresentationOp::AddMacro { slot: 9 },
         },
-        SceneOp::SetFlag {
-            flag: Flag::event(0xA0),
-            value: true,
-        },
+        set_event_flag(0xA0),
         SceneOp::LoadMap {
             map: 0x001,
             prev_map: 0xFFFF,
@@ -417,8 +362,9 @@ pub static MEETING_KYRA: Scene = Scene {
         SceneOp::SetVehicleIndex { index: 2 },
         SceneOp::SetMapLoadFlags { set: 1, clear: 0 },
         SceneOp::Return { value: 0 },
-    ],
-};
+
+    ];
+}
 
 /// Thirty-two longwords of `$0EEE0EEE` over the live buffer (`loc_7025A`,
 /// `loc_7029C`): an Eclipse Torch flash, after `SAVE_PALETTE` keeps the
@@ -455,11 +401,9 @@ const fn torch_object(
     })
 }
 
-/// `$0047`, `Event_EclipseTorchUsed`, `$07018A..$070481`.
-pub static ECLIPSE_TORCH_USED: Scene = Scene {
-    name: "Event_EclipseTorchUsed",
-    event: EventIndex(0x0047),
-    ops: &[
+scene! {
+    /// `$0047`, `Event_EclipseTorchUsed`, `$07018A..$070481`.
+    ECLIPSE_TORCH_USED = "Event_EclipseTorchUsed", 0x0047, [
         SceneOp::BranchIfVehicle {
             if_mounted: 1,
             // `tst.w Vehicle_Index / beq.w loc_70226` (`$07018E`).
@@ -486,8 +430,7 @@ pub static ECLIPSE_TORCH_USED: Scene = Scene {
         // dismount; one frame, no map updates (`docs/source-notes/README.md`,
         // Dezolis dismounts).
         SceneOp::WaitFrames { frames: 1 },
-        SceneOp::PanelCreate { id: 0x10D },
-        SceneOp::DmaPlanes,
+        @panel(0x10D),
         // `$070238`: `DoMapUpdateLoop($77)`.
         SceneOp::Wait { ticks: 120 },
         // `$07023E`: Deban; `$070246..$070263`: the palette saved, then white.
@@ -552,24 +495,15 @@ pub static ECLIPSE_TORCH_USED: Scene = Scene {
             dest_addr: 0xFFFF_6960,
             words: 16,
         },
-        SceneOp::SetFlag {
-            flag: Flag::event(0x9C),
-            value: true,
-        },
+        set_event_flag(0x9C),
         SceneOp::Return { value: 0 },
-    ],
-};
 
-/// `$004E`, `Event_DarkForce2`, `$070976..$0709A1`.
-pub static DARK_FORCE_2: Scene = Scene {
-    name: "Event_DarkForce2",
-    event: EventIndex(0x004E),
-    ops: &[
+    ];
+
+    /// `$004E`, `Event_DarkForce2`, `$070976..$0709A1`.
+    DARK_FORCE_2 = "Event_DarkForce2", 0x004E, [
         retained(0x3A),
-        SceneOp::SetFlag {
-            flag: Flag::event(0x9E),
-            value: true,
-        },
+        set_event_flag(0x9E),
         SceneOp::SetSavedMusic { id: SOUND_STOP_ALL },
         SceneOp::SetMapLoadFlags {
             set: 0x80,
@@ -577,14 +511,11 @@ pub static DARK_FORCE_2: Scene = Scene {
         },
         SceneOp::StartBattle { index: 0x11 },
         SceneOp::Return { value: 1 },
-    ],
-};
 
-/// `$8014`, `Cutscene_LutzRevelation`, `$077896..$077A2D`.
-pub static LUTZ_REVELATION: Scene = Scene {
-    name: "Cutscene_LutzRevelation",
-    event: EventIndex(0x8014),
-    ops: &[
+    ];
+
+    /// `$8014`, `Cutscene_LutzRevelation`, `$077896..$077A2D`.
+    LUTZ_REVELATION = "Cutscene_LutzRevelation", 0x8014, [
         standard(0x2A),
         SceneOp::Wait { ticks: 30 },
         SceneOp::MoveActorTo {
@@ -619,30 +550,15 @@ pub static LUTZ_REVELATION: Scene = Scene {
             dy: 0,
             wait: true,
         },
-        SceneOp::Face {
-            actor: KYRA_ACTOR,
-            facing: Direction::Up,
-        },
+        face(KYRA_ACTOR, Direction::Up),
         SceneOp::Wait { ticks: 40 },
-        SceneOp::Face {
-            actor: KYRA_ACTOR,
-            facing: Direction::Right,
-        },
+        face(KYRA_ACTOR, Direction::Right),
         SceneOp::Wait { ticks: 10 },
-        SceneOp::Face {
-            actor: KYRA_ACTOR,
-            facing: Direction::Left,
-        },
+        face(KYRA_ACTOR, Direction::Left),
         SceneOp::Wait { ticks: 10 },
-        SceneOp::Face {
-            actor: KYRA_ACTOR,
-            facing: Direction::Right,
-        },
+        face(KYRA_ACTOR, Direction::Right),
         SceneOp::Wait { ticks: 10 },
-        SceneOp::Face {
-            actor: KYRA_ACTOR,
-            facing: Direction::Up,
-        },
+        face(KYRA_ACTOR, Direction::Up),
         SceneOp::Wait { ticks: 60 },
         SceneOp::MoveActorTo {
             actor: KYRA_ACTOR,
@@ -653,19 +569,14 @@ pub static LUTZ_REVELATION: Scene = Scene {
         standard(0x2F),
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,
-        SceneOp::PanelCreate { id: 0x9E },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 100 },
+        @panel(0x9E, 100),
         // `$0779E4`: `move.b #1, (Render_Sprites_In_Cutscenes).w`.
         SceneOp::SetRenderSpritesInCutscene { enabled: true },
         // `$0779EA`: `popdlg` / `jsr Event_RunDialogue5`, the `Get5` exit.
         SceneOp::RunDialogueResumeWithWindow {
             window: DialogueWindow::Cutscene5,
         },
-        SceneOp::SetFlag {
-            flag: Flag::event(0x97),
-            value: true,
-        },
+        set_event_flag(0x97),
         SceneOp::LoadMap {
             map: 0x16F,
             prev_map: 0x16E,
@@ -676,8 +587,9 @@ pub static LUTZ_REVELATION: Scene = Scene {
             clear_load_flags: 0x08,
         },
         SceneOp::Return { value: 0 },
-    ],
-};
+
+    ];
+}
 
 #[path = "dezo_campaign_late.rs"]
 pub(super) mod dezo_campaign_late;

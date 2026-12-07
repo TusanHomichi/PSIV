@@ -7,7 +7,7 @@
 //! is the one chain in the whole table whose object reads `UpdateRNGSeed2`.
 
 use super::super::{DamageClass, EARTHQUAKE, ObjectDraws, SPIRAL_BLD};
-use super::DamageRoute;
+use super::{DamageRoute, all_party, row};
 
 pub(super) const ROUTES: &[DamageRoute] = &[
     // 15 Fanbite, `$08` SPIRAL BLD — the first all-party route.
@@ -29,13 +29,7 @@ pub(super) const ROUTES: &[DamageRoute] = &[
     // member it passes (`$1C = $C`, routine 5, line 14756) in the `loc_147A0`
     // order, which is what the `$1C` gate is waiting for; the flinch is not a
     // damage request.
-    DamageRoute {
-        enemy_id: 15,
-        ability: SPIRAL_BLD,
-        class: DamageClass::AllParty,
-        draws: ObjectDraws::None,
-        sealable: false,
-    },
+    all_party(15, SPIRAL_BLD),
     // 80 SandWorm, `$38` EARTHQUAKE. `EnemyAttackOffs` `$50`
     // (`ps4.asm:19287`) → `EnemyAttack_SandWorm` (`ps4.asm:21658`); `loc_F4D4`
     // (`ps4.asm:21710`) tests `$38` (line 21711), clears
@@ -58,13 +52,12 @@ pub(super) const ROUTES: &[DamageRoute] = &[
     // (lines 47943-47945), and `loc_2438E` (line 47972) draws twice on every
     // fourth frame of the sixty — 28 calls, all of them before the `#$C`
     // writes. That is the route's `draws`, and the only one in the table.
-    DamageRoute {
-        enemy_id: 80,
-        ability: EARTHQUAKE,
-        class: DamageClass::AllParty,
-        draws: ObjectDraws::EarthquakeShake,
-        sealable: false,
-    },
+    row(
+        80,
+        EARTHQUAKE,
+        DamageClass::AllParty,
+        ObjectDraws::EarthquakeShake,
+    ),
     // 149 KingRappy, `$38` EARTHQUAKE. `EnemyAttackOffs` `$95`
     // (`ps4.asm:19356`) → `EnemyAttack_KingRappy` (`ps4.asm:19596`), whose
     // nonzero arm `loc_D516` (line 19608) clears `Current_Target_Index`
@@ -88,11 +81,5 @@ pub(super) const ROUTES: &[DamageRoute] = &[
     // this route takes no call the damage runs do not. It is the control for
     // SandWorm's above: same ability, same class, one object that draws and one
     // that does not.
-    DamageRoute {
-        enemy_id: 149,
-        ability: EARTHQUAKE,
-        class: DamageClass::AllParty,
-        draws: ObjectDraws::None,
-        sealable: false,
-    },
+    all_party(149, EARTHQUAKE),
 ];

@@ -9,11 +9,10 @@
 
 use super::{CHAZ, DEMI, GRYZ, RIKA, RUNE, retained};
 use crate::geom::Direction;
-use crate::scene::{ActorRef, DialogueId, DialogueSource, DialogueWindow, SceneOp};
+use crate::scene::{ActorRef, DialogueWindow, SceneOp};
 use crate::scene_presentation::{CameraSubject, PresentationOp};
-use crate::scene_runner::Scene;
+use crate::scenes::{face_char, scene, set_event_flag, standard};
 use crate::state::Flag;
-use crate::trigger::EventIndex;
 
 const LEADER: ActorRef = ActorRef::PartyMember(0);
 
@@ -33,12 +32,10 @@ const SOUND_STOP_ALL: u8 = 0xFE;
 const ITEM_LAND_ROVER: u8 = 0x96;
 const ITEM_CONTROL_KEY: u8 = 0x99;
 
-/// `Event_MachineCenterAppearing`, EventPtrs[$06], retail
-/// `$06B4B2..$06B6F3` (578 bytes).
-pub static MACHINE_CENTER_APPEARING: Scene = Scene {
-    name: "Event_MachineCenterAppearing",
-    event: EventIndex(0x0006),
-    ops: &[
+scene! {
+    /// `Event_MachineCenterAppearing`, EventPtrs[$06], retail
+    /// `$06B4B2..$06B6F3` (578 bytes).
+    MACHINE_CENTER_APPEARING = "Event_MachineCenterAppearing", 0x0006, [
         SceneOp::Presentation {
             op: PresentationOp::LoadSceneAsset {
                 source_rom_addr: 0x001D3710,
@@ -100,27 +97,15 @@ pub static MACHINE_CENTER_APPEARING: Scene = Scene {
             subject: CameraSubject::Actor(LEADER),
             speed: 2,
         },
-        SceneOp::RunDialogue {
-            source: DialogueSource::Entry(DialogueId(0x0B)),
-            window: DialogueWindow::Standard,
-        },
-        SceneOp::SetFlag {
-            flag: Flag::event(0x43),
-            value: true,
-        },
-    ],
-};
+        standard(0x0B),
+        set_event_flag(0x43),
 
-/// `Event_GettingLandRover`, EventPtrs[$2B], retail
-/// `$06DEBE..$06E0E9` (556 bytes).
-pub static GETTING_LAND_ROVER: Scene = Scene {
-    name: "Event_GettingLandRover",
-    event: EventIndex(0x002B),
-    ops: &[
-        SceneOp::RunDialogue {
-            source: DialogueSource::Entry(DialogueId(9)),
-            window: DialogueWindow::Standard,
-        },
+    ];
+
+    /// `Event_GettingLandRover`, EventPtrs[$2B], retail
+    /// `$06DEBE..$06E0E9` (556 bytes).
+    GETTING_LAND_ROVER = "Event_GettingLandRover", 0x002B, [
+        standard(9),
         SceneOp::SetStepOffset { value: 0 },
         SceneOp::SetFollowMode { bits: 1 },
         // `moveq #$63` + `DoMainUpdatesLoop`: 100 iterations.
@@ -185,29 +170,20 @@ pub static GETTING_LAND_ROVER: Scene = Scene {
             id: MUSIC_LAND_MASTER,
         },
         SceneOp::FadeIn,
-        SceneOp::RunDialogue {
-            source: DialogueSource::Entry(DialogueId(0x0C)),
-            window: DialogueWindow::Standard,
-        },
+        standard(0x0C),
         SceneOp::RemoveItem {
             item: ITEM_CONTROL_KEY,
         },
         SceneOp::AddItem {
             item: ITEM_LAND_ROVER,
         },
-        SceneOp::SetFlag {
-            flag: Flag::event(0x44),
-            value: true,
-        },
-    ],
-};
+        set_event_flag(0x44),
 
-/// `Event_RuneLadaeTower`, EventPtrs[$2E], retail
-/// `$06E930..$06EA15` (230 bytes).
-pub static RUNE_LADEA_TOWER: Scene = Scene {
-    name: "Event_RuneLadaeTower",
-    event: EventIndex(0x002E),
-    ops: &[
+    ];
+
+    /// `Event_RuneLadaeTower`, EventPtrs[$2E], retail
+    /// `$06E930..$06EA15` (230 bytes).
+    RUNE_LADEA_TOWER = "Event_RuneLadaeTower", 0x002E, [
         SceneOp::JoinParty { slot: 4, who: RUNE },
         SceneOp::ConfigureCharacter {
             who: RUNE,
@@ -228,31 +204,19 @@ pub static RUNE_LADEA_TOWER: Scene = Scene {
                 y: 0x3B0,
             },
         },
-        SceneOp::RunDialogue {
-            source: DialogueSource::Entry(DialogueId(6)),
-            window: DialogueWindow::Standard,
-        },
+        standard(6),
         SceneOp::Presentation {
             op: PresentationOp::AddMacro { slot: 3 },
         },
         SceneOp::SetStepOffset { value: 1 },
-        SceneOp::SetFlag {
-            flag: Flag::event(0x62),
-            value: true,
-        },
-    ],
-};
+        set_event_flag(0x62),
 
-/// `Event_PsycoWandChest`, EventPtrs[$2F], retail
-/// `$06EA16..$06EC61` (588 bytes).
-pub static PSYCO_WAND_CHEST: Scene = Scene {
-    name: "Event_PsycoWandChest",
-    event: EventIndex(0x002F),
-    ops: &[
-        SceneOp::RunDialogue {
-            source: DialogueSource::Entry(DialogueId(7)),
-            window: DialogueWindow::Standard,
-        },
+    ];
+
+    /// `Event_PsycoWandChest`, EventPtrs[$2F], retail
+    /// `$06EA16..$06EC61` (588 bytes).
+    PSYCO_WAND_CHEST = "Event_PsycoWandChest", 0x002F, [
+        standard(7),
         SceneOp::PlaySound { id: MUSIC_STOP },
         SceneOp::SetFollowMode { bits: 1 },
         // `moveq #$3B` + `dbf`: 60 update/vblank iterations.
@@ -275,10 +239,7 @@ pub static PSYCO_WAND_CHEST: Scene = Scene {
         },
         SceneOp::Wait { ticks: 30 },
         SceneOp::PlaySound { id: MUSIC_STOP },
-        SceneOp::RunDialogue {
-            source: DialogueSource::Entry(DialogueId(8)),
-            window: DialogueWindow::Standard,
-        },
+        standard(8),
         // `ps4.asm:148069-148073`: `Character_1`'s live `$30` and literal `$160`,
         // speed 1.
         SceneOp::PanCamera {
@@ -303,21 +264,15 @@ pub static PSYCO_WAND_CHEST: Scene = Scene {
         SceneOp::RunDialogueResumeWithWindow {
             window: DialogueWindow::Retained,
         },
-        SceneOp::SetFlag {
-            flag: Flag::event(0x69),
-            value: true,
-        },
+        set_event_flag(0x69),
         SceneOp::StartBattle { index: 5 },
         SceneOp::Return { value: 1 },
-    ],
-};
 
-/// `Event_ZioNurvus`, EventPtrs[$34], retail
-/// `$06F2EA..$06F439` (336 bytes).
-pub static ZIO_NURVUS: Scene = Scene {
-    name: "Event_ZioNurvus",
-    event: EventIndex(0x0034),
-    ops: &[
+    ];
+
+    /// `Event_ZioNurvus`, EventPtrs[$34], retail
+    /// `$06F2EA..$06F439` (336 bytes).
+    ZIO_NURVUS = "Event_ZioNurvus", 0x0034, [
         SceneOp::PlaySound { id: MUSIC_STOP },
         SceneOp::Wait { ticks: 40 },
         // `$06F2FA`: `move.w #$8C89, (a6)`, VDP register 12 with
@@ -360,10 +315,7 @@ pub static ZIO_NURVUS: Scene = Scene {
         // `$0B` of the map's own tree (Nurvus B4 Part2, tree 36). It is not a
         // resume: no saved cursor is read (H22).
         retained(0x0B),
-        SceneOp::SetFlag {
-            flag: Flag::event(0x65),
-            value: true,
-        },
+        set_event_flag(0x65),
         SceneOp::SetSavedMusic { id: SOUND_STOP_ALL },
         SceneOp::SetMapLoadFlags {
             set: 0x88,
@@ -371,22 +323,19 @@ pub static ZIO_NURVUS: Scene = Scene {
         },
         SceneOp::StartBattle { index: 6 },
         SceneOp::Return { value: 1 },
-    ],
-};
 
-/// `Event_ZioFortBarrier`, `EventPtrs[$30]`, retail `$06EC62..$06EE3F`
-/// (477 bytes) — the invisible barrier across Zio Fort's central courtyard.
-///
-/// Decoded from the image rather than from the clone's `if grand_cross=0`
-/// body; every operand below is the byte at the address in the comment. The
-/// last write is Zio Fort Barrier `$64`, which the same map's effect entry
-/// `$42` gates its eight-object despawn on (`BarrierBeam1..4` and the four
-/// `InvisibleBlock` trigger objects at indices 4 to 11), so the courtyard's
-/// warp 8 to Nurvus becomes usable.
-pub static ZIO_FORT_BARRIER: Scene = Scene {
-    name: "Event_ZioFortBarrier",
-    event: EventIndex(0x0030),
-    ops: &[
+    ];
+
+    /// `Event_ZioFortBarrier`, `EventPtrs[$30]`, retail `$06EC62..$06EE3F`
+    /// (477 bytes) — the invisible barrier across Zio Fort's central courtyard.
+    ///
+    /// Decoded from the image rather than from the clone's `if grand_cross=0`
+    /// body; every operand below is the byte at the address in the comment. The
+    /// last write is Zio Fort Barrier `$64`, which the same map's effect entry
+    /// `$42` gates its eight-object despawn on (`BarrierBeam1..4` and the four
+    /// `InvisibleBlock` trigger objects at indices 4 to 11), so the courtyard's
+    /// warp 8 to Nurvus becomes usable.
+    ZIO_FORT_BARRIER = "Event_ZioFortBarrier", 0x0030, [
         // `$06EC62`: `moveq #EventFlag_AfterAlysDeath, d0 / jsr EventFlags_Test
         // / beq.w $6EE0E` — without the Alys-death flag this event is dialogue
         // `$4A` and nothing else.
@@ -396,10 +345,7 @@ pub static ZIO_FORT_BARRIER: Scene = Scene {
             if_clear: 34,
         },
         // `$06EC6E`: dialogue `$44` on the map's own tree.
-        SceneOp::RunDialogue {
-            source: DialogueSource::Entry(DialogueId(0x44)),
-            window: DialogueWindow::Standard,
-        },
+        standard(0x44),
         // `$06EC76..$06ECD9`: five `Event_GetCharacter` /
         // `move.w #x,$38(a4)` / `move.w #y,$3A(a4)` destination pairs in the
         // cartridge's own order — Chaz, Rune, Gryz, Rika, Demi. These are
@@ -447,26 +393,11 @@ pub static ZIO_FORT_BARRIER: Scene = Scene {
             wait: true,
         },
         // `$06ED02`: `loc_5A97C` with d0 = 4 — face each character object up.
-        SceneOp::Face {
-            actor: ActorRef::Character(CHAZ),
-            facing: Direction::Up,
-        },
-        SceneOp::Face {
-            actor: ActorRef::Character(RUNE),
-            facing: Direction::Up,
-        },
-        SceneOp::Face {
-            actor: ActorRef::Character(GRYZ),
-            facing: Direction::Up,
-        },
-        SceneOp::Face {
-            actor: ActorRef::Character(RIKA),
-            facing: Direction::Up,
-        },
-        SceneOp::Face {
-            actor: ActorRef::Character(DEMI),
-            facing: Direction::Up,
-        },
+        face_char(CHAZ, Direction::Up),
+        face_char(RUNE, Direction::Up),
+        face_char(GRYZ, Direction::Up),
+        face_char(RIKA, Direction::Up),
+        face_char(DEMI, Direction::Up),
         // `$06ED0A`: forty object updates, then reveal and one final update
         // (`$06ED12..$06ED40`) before the map-only ramp freezes the sprites.
         SceneOp::Presentation {
@@ -503,10 +434,7 @@ pub static ZIO_FORT_BARRIER: Scene = Scene {
             npc_index: 4,
             count: 8,
         },
-        SceneOp::Face {
-            actor: ActorRef::Character(RUNE),
-            facing: Direction::Down,
-        },
+        face_char(RUNE, Direction::Down),
         // `$06EDA4`: `Event_MoveSingleObject` on Demi to ($300,$370).
         SceneOp::MoveActorTo {
             actor: ActorRef::Character(DEMI),
@@ -514,16 +442,10 @@ pub static ZIO_FORT_BARRIER: Scene = Scene {
             y: 0x370,
             wait: true,
         },
-        SceneOp::Face {
-            actor: ActorRef::Character(DEMI),
-            facing: Direction::Down,
-        },
+        face_char(DEMI, Direction::Down),
         // `$06EDBA`: `DoMapUpdateLoop($1D)`.
         SceneOp::Wait { ticks: 30 },
-        SceneOp::RunDialogue {
-            source: DialogueSource::Entry(DialogueId(0x45)),
-            window: DialogueWindow::Standard,
-        },
+        standard(0x45),
         // `$06EDCA`: `bclr #0`, then `Character_1` — the leader — to
         // ($2F0,$350), then `bclr #2`.
         SceneOp::SetFollowMode { bits: 0b100 },
@@ -542,21 +464,16 @@ pub static ZIO_FORT_BARRIER: Scene = Scene {
             speed: 1,
         },
         SceneOp::SetStepOffset { value: 1 },
-        SceneOp::SetFlag {
-            flag: Flag::event(0x64),
-            value: true,
-        },
+        set_event_flag(0x64),
         // `EventFlags_Set` restores d0, so the event returns the flag id: a
         // non-zero return, the ordinary event hand-off.
         SceneOp::Return { value: 1 },
         // `loc_6EE0E`: dialogue `$4A` for a party that has not seen Alys die.
-        SceneOp::RunDialogue {
-            source: DialogueSource::Entry(DialogueId(0x4A)),
-            window: DialogueWindow::Standard,
-        },
+        standard(0x4A),
         SceneOp::Return { value: 0 },
-    ],
-};
+
+    ];
+}
 
 #[cfg(test)]
 mod tests {

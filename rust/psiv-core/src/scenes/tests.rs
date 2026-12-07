@@ -629,7 +629,7 @@ fn a_spawn_without_its_rebuild_is_reported() {
     assert_eq!(spawns_not_drawn(&[spawn(), wait(), rebuild()]), vec![0]);
     assert_eq!(spawns_not_drawn(&[spawn(), clear(), wait()]), vec![0]);
     assert_eq!(
-        spawns_not_drawn(&[spawn(), aiedo_events::standard(0x1F), rebuild()]),
+        spawns_not_drawn(&[spawn(), standard(0x1F), rebuild()]),
         vec![0]
     );
     assert_eq!(spawns_not_drawn(&[rebuild(), wait(), spawn()]), vec![2]);

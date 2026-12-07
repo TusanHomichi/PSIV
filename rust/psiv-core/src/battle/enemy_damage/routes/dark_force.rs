@@ -8,29 +8,10 @@
 //! $82C = loc_31AB6 (64247), phase 3 -> loc_24A9E, all party.
 //! Its $830/$838/$2AC children are visual only. No chain calls RNG;
 //! nearby loc_320C2 (64847) belongs to death object $81C, not these arms.
-use super::super::{DamageClass, ObjectDraws};
-use super::DamageRoute;
+use super::{DamageRoute, all_party, single};
 
 pub(super) const ROUTES: &[DamageRoute] = &[
-    DamageRoute {
-        enemy_id: 130,
-        ability: 0x1C,
-        class: DamageClass::Single,
-        draws: ObjectDraws::None,
-        sealable: false,
-    },
-    DamageRoute {
-        enemy_id: 130,
-        ability: 0x20,
-        class: DamageClass::AllParty,
-        draws: ObjectDraws::None,
-        sealable: false,
-    },
-    DamageRoute {
-        enemy_id: 130,
-        ability: 0x63,
-        class: DamageClass::AllParty,
-        draws: ObjectDraws::None,
-        sealable: false,
-    },
+    single(130, 0x1C),
+    all_party(130, 0x20),
+    all_party(130, 0x63),
 ];

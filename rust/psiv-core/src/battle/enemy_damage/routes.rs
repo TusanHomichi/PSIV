@@ -44,6 +44,35 @@ pub(crate) struct DamageRoute {
     pub(super) sealable: bool,
 }
 
+/// One route with no seal test.
+const fn row(enemy_id: u16, ability: u8, class: DamageClass, draws: ObjectDraws) -> DamageRoute {
+    DamageRoute {
+        enemy_id,
+        ability,
+        class,
+        draws,
+        sealable: false,
+    }
+}
+
+/// One single-target route with no draws or seal test.
+const fn single(enemy_id: u16, ability: u8) -> DamageRoute {
+    row(enemy_id, ability, DamageClass::Single, ObjectDraws::None)
+}
+
+/// One all-party route with no draws or seal test.
+const fn all_party(enemy_id: u16, ability: u8) -> DamageRoute {
+    row(enemy_id, ability, DamageClass::AllParty, ObjectDraws::None)
+}
+
+/// Marks a route whose object tests the caster's seal state first.
+const fn sealed(route: DamageRoute) -> DamageRoute {
+    DamageRoute {
+        sealable: true,
+        ..route
+    }
+}
+
 /// Every family's rows, one slice per carrier family.
 ///
 /// The order is the order the families were read, and nothing depends on it:

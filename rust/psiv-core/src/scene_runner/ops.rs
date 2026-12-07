@@ -20,6 +20,32 @@ impl SceneRunner {
         state: &mut GameState,
         effects: &mut Vec<SceneEffect>,
     ) -> Option<SceneFault> {
+        self.step_op_inner(map, op, state, effects).err()
+    }
+
+    fn actor_or_fault(&self, actor: ActorRef) -> Result<&ScriptedActor, SceneFault> {
+        self.actor(actor).ok_or(SceneFault::UnknownActor { actor })
+    }
+
+    fn actor_mut_or_fault(&mut self, actor: ActorRef) -> Result<&mut ScriptedActor, SceneFault> {
+        self.actor_mut(actor)
+            .ok_or(SceneFault::UnknownActor { actor })
+    }
+
+    fn check_ok(fault: Option<SceneFault>) -> Result<(), SceneFault> {
+        match fault {
+            Some(fault) => Err(fault),
+            None => Ok(()),
+        }
+    }
+
+    fn step_op_inner(
+        &mut self,
+        map: &crate::map::FieldMap,
+        op: &SceneOp,
+        state: &mut GameState,
+        effects: &mut Vec<SceneEffect>,
+    ) -> Result<(), SceneFault> {
         match *op {
             SceneOp::CommitDestination => {
                 effects.push(SceneEffect::Presentation { op: op.clone() });
@@ -36,21 +62,17 @@ impl SceneRunner {
                 self.blocked = Blocked::Camera;
             }
             SceneOp::MoveActor { actor, to } => {
-                return self.start_actor_move(actor, to, false, effects);
+                return Self::check_ok(self.start_actor_move(actor, to, false, effects));
             }
             SceneOp::SetActorAnimation {
                 actor,
                 ref animation,
             } => {
-                if let Some(fault) = self.select_actor_animation(actor, animation.clone()) {
-                    return Some(fault);
-                }
+                Self::check_ok(self.select_actor_animation(actor, animation.clone()))?;
                 self.pc += 1;
             }
             SceneOp::Face { actor, facing } => {
-                let Some(walker) = self.actor_mut(actor) else {
-                    return Some(SceneFault::UnknownActor { actor });
-                };
+                let walker = self.actor_mut_or_fault(actor)?;
                 walker.facing = facing;
                 walker.animation = None;
                 effects.push(SceneEffect::ActorFaced { actor, facing });
@@ -65,10 +87,8 @@ impl SceneRunner {
                         // The entry index lives on the field object. The engine
                         // does not carry object dialogue ids, so it reports the
                         // source and lets the runtime read the map record.
-                        match self.actor(actor) {
-                            Some(_) => DialogueId(u16::MAX),
-                            None => return Some(SceneFault::UnknownActor { actor }),
-                        }
+                        self.actor_or_fault(actor)?;
+                        DialogueId(u16::MAX)
                     }
                 };
                 effects.push(match source {
@@ -125,7 +145,7 @@ impl SceneRunner {
                     MoneyTest::Unsigned => state.money() < amount,
                 };
                 let target = if below { if_below } else { if_not };
-                return self.jump_to(target);
+                return Self::check_ok(self.jump_to(target));
             }
             SceneOp::BranchIfInventoryFull { if_full, if_not } => {
                 let target = if state.inventory().is_full() {
@@ -133,14 +153,12 @@ impl SceneRunner {
                 } else {
                     if_not
                 };
-                return self.jump_to(target);
+                return Self::check_ok(self.jump_to(target));
             }
             SceneOp::BranchOnRngLow2 { targets } => {
-                let Some(rng) = self.rng.as_mut() else {
-                    return Some(SceneFault::NoRng);
-                };
+                let rng = self.rng.as_mut().ok_or(SceneFault::NoRng)?;
                 let target = targets[usize::from(rng.step() & 3)];
-                return self.jump_to(target);
+                return Self::check_ok(self.jump_to(target));
             }
             SceneOp::SetVehicleIndex { index } => {
                 state.set_vehicle_index(index);
@@ -149,7 +167,7 @@ impl SceneRunner {
             }
             SceneOp::AddItem { item } => {
                 if state.inventory_mut().add(item).is_err() {
-                    return Some(SceneFault::BadWrite);
+                    return Err(SceneFault::BadWrite);
                 }
                 effects.push(SceneEffect::InventoryChanged);
                 self.pc += 1;
@@ -205,11 +223,9 @@ impl SceneRunner {
                 art_tile,
                 facing,
             } => {
-                if let Some(fault) =
-                    self.promote_npc_to_char(npc, char_id, slot, art_tile, facing, state, effects)
-                {
-                    return Some(fault);
-                }
+                Self::check_ok(
+                    self.promote_npc_to_char(npc, char_id, slot, art_tile, facing, state, effects),
+                )?;
                 self.pc += 1;
             }
             SceneOp::StartBattle { index } => {
@@ -231,17 +247,20 @@ impl SceneRunner {
                 self.blocked = Blocked::Map;
             }
             SceneOp::MoveActorTo { actor, x, y, wait } => {
-                return self.start_actor_move(actor, pixel_cell(x, y), wait, effects);
+                return Self::check_ok(self.start_actor_move(
+                    actor,
+                    pixel_cell(x, y),
+                    wait,
+                    effects,
+                ));
             }
             SceneOp::MoveActorToActor {
                 actor,
                 target,
                 wait,
             } => {
-                let Some(to) = self.actor(target).map(|a| a.cell) else {
-                    return Some(SceneFault::UnknownActor { actor: target });
-                };
-                return self.start_actor_move(actor, to, wait, effects);
+                let to = self.actor_or_fault(target)?.cell;
+                return Self::check_ok(self.start_actor_move(actor, to, wait, effects));
             }
             SceneOp::MoveActorToActorAxis {
                 actor,
@@ -249,18 +268,13 @@ impl SceneRunner {
                 axis,
                 wait,
             } => {
-                let Some(target_actor) = self.actor(target) else {
-                    return Some(SceneFault::UnknownActor { actor: target });
-                };
-                let Some(walker) = self.actor(actor) else {
-                    return Some(SceneFault::UnknownActor { actor });
-                };
-                let mut to = walker.cell;
+                let target_cell = self.actor_or_fault(target)?.cell;
+                let mut to = self.actor_or_fault(actor)?.cell;
                 match axis {
-                    Axis::X => to.x = target_actor.cell.x,
-                    Axis::Y => to.y = target_actor.cell.y,
+                    Axis::X => to.x = target_cell.x,
+                    Axis::Y => to.y = target_cell.y,
                 }
-                return self.start_actor_move(actor, to, wait, effects);
+                return Self::check_ok(self.start_actor_move(actor, to, wait, effects));
             }
             SceneOp::MoveActorOffset {
                 actor,
@@ -268,43 +282,37 @@ impl SceneRunner {
                 dy,
                 wait,
             } => {
-                let Some(walker) = self.actor(actor) else {
-                    return Some(SceneFault::UnknownActor { actor });
-                };
+                let walker = self.actor_or_fault(actor)?;
                 let x = (i32::from(walker.cell.x) + dx.div_euclid(crate::geom::CELL_PIXELS))
                     .clamp(0, i32::from(u16::MAX)) as u16;
                 let y = (i32::from(walker.cell.y) + dy.div_euclid(crate::geom::CELL_PIXELS))
                     .clamp(0, i32::from(u16::MAX)) as u16;
                 let to = crate::geom::Cell::new(x, y);
-                return self.start_actor_move(actor, to, wait, effects);
+                return Self::check_ok(self.start_actor_move(actor, to, wait, effects));
             }
             SceneOp::MoveActorCommand {
                 actor,
                 command,
                 wait,
             } => {
-                if let Some(fault) =
-                    self.move_actor_command(map, actor, command, wait, op.clone(), effects)
-                {
-                    return Some(fault);
-                }
+                Self::check_ok(self.move_actor_command(
+                    map,
+                    actor,
+                    command,
+                    wait,
+                    op.clone(),
+                    effects,
+                ))?;
             }
             SceneOp::FaceOppositeOf { actor, of } => {
-                let Some(other) = self.actor(of) else {
-                    return Some(SceneFault::UnknownActor { actor: of });
-                };
-                let facing = other.facing.opposite();
-                let Some(walker) = self.actor_mut(actor) else {
-                    return Some(SceneFault::UnknownActor { actor });
-                };
+                let facing = self.actor_or_fault(of)?.facing.opposite();
+                let walker = self.actor_mut_or_fault(actor)?;
                 walker.facing = facing;
                 effects.push(SceneEffect::ActorFaced { actor, facing });
                 self.pc += 1;
             }
             SceneOp::PlaceActor { actor, x, y } => {
-                let Some(walker) = self.actor_mut(actor) else {
-                    return Some(SceneFault::UnknownActor { actor });
-                };
+                let walker = self.actor_mut_or_fault(actor)?;
                 // An absolute write to `$30`/`$34`: replaces any prior sub-cell
                 // slide while preserving the new coordinate's own sub-cell pixel
                 // remainder (e.g. Demi at `($1E8, $1C0)` in `Cutscene_ZioDefeated`).
@@ -319,7 +327,12 @@ impl SceneRunner {
                 self.pc += 1;
             }
             SceneOp::SetActorDest { actor, x, y } => {
-                return self.start_actor_move(actor, pixel_cell(x, y), false, effects);
+                return Self::check_ok(self.start_actor_move(
+                    actor,
+                    pixel_cell(x, y),
+                    false,
+                    effects,
+                ));
             }
             SceneOp::RestoreMapChunks { ref chunks } => {
                 let chunks = chunks.clone();
@@ -327,16 +340,14 @@ impl SceneRunner {
                 self.pc += 1;
             }
             SceneOp::WriteActorMapChunks { actor, ref chunks } => {
-                let Some(walker) = self.actor(actor) else {
-                    return Some(SceneFault::UnknownActor { actor });
-                };
+                let walker = self.actor_or_fault(actor)?;
                 let position = crate::PixelPos::from_cell(walker.cell);
                 let mut writes = Vec::with_capacity(chunks.len());
                 for &(dx, dy, id) in chunks.as_ref() {
                     let x = position.x + dx;
                     let y = position.y + dy;
                     if x < 0 || y < 0 {
-                        return Some(SceneFault::BadWrite);
+                        return Err(SceneFault::BadWrite);
                     }
                     writes.push(((x / 32) as u32, (y / 32) as u32, id));
                 }
@@ -372,13 +383,13 @@ impl SceneRunner {
             }
             SceneOp::BranchDialogueEnd { if_ended } => {
                 if if_ended > self.scene.len() {
-                    return Some(SceneFault::BadJump { target: if_ended });
+                    return Err(SceneFault::BadJump { target: if_ended });
                 }
-                return if self.dialogue_ended {
+                return Self::check_ok(if self.dialogue_ended {
                     self.jump_to(if_ended)
                 } else {
                     self.skip_by(0)
-                };
+                });
             }
             SceneOp::BranchIfActorGreater {
                 a,
@@ -387,16 +398,14 @@ impl SceneRunner {
                 if_greater,
                 if_not,
             } => {
-                let (Some(first), Some(second)) = (self.actor(a), self.actor(b)) else {
-                    let missing = if self.actor(a).is_none() { a } else { b };
-                    return Some(SceneFault::UnknownActor { actor: missing });
-                };
+                let first = self.actor_or_fault(a)?;
+                let second = self.actor_or_fault(b)?;
                 let greater = match axis {
                     Axis::X => first.cell.x > second.cell.x,
                     Axis::Y => first.cell.y > second.cell.y,
                 };
                 let target = if greater { if_greater } else { if_not };
-                return self.jump_to(target);
+                return Self::check_ok(self.jump_to(target));
             }
             // The three-way `trap #1` exchanges the two character OBJECTS —
             // positions and walk state travel with the object contents, which
@@ -421,14 +430,8 @@ impl SceneRunner {
                 self.pc += 1;
             }
             SceneOp::OverlapCharacters => {
-                let Some((cell, facing)) = self
-                    .actor(ActorRef::PartyMember(0))
-                    .map(|leader| (leader.cell, leader.facing))
-                else {
-                    return Some(SceneFault::UnknownActor {
-                        actor: ActorRef::PartyMember(0),
-                    });
-                };
+                let leader = self.actor_or_fault(ActorRef::PartyMember(0))?;
+                let (cell, facing) = (leader.cell, leader.facing);
                 for slot in 1..PARTY_SLOTS {
                     if let Some(actor) = self.actor_mut(ActorRef::PartyMember(slot)) {
                         *actor = ScriptedActor::new(ActorRef::PartyMember(slot), cell, facing);
@@ -438,14 +441,7 @@ impl SceneRunner {
                 self.pc += 1;
             }
             SceneOp::AlignVehicleBoarding { index } => {
-                let Some(leader_cell) = self
-                    .actor(ActorRef::PartyMember(0))
-                    .map(|leader| leader.cell)
-                else {
-                    return Some(SceneFault::UnknownActor {
-                        actor: ActorRef::PartyMember(0),
-                    });
-                };
+                let leader_cell = self.actor_or_fault(ActorRef::PartyMember(0))?.cell;
                 let snap = crate::vehicle::boarding_snap(leader_cell);
                 for slot in 0..PARTY_SLOTS {
                     if let Some(actor) = self.actor_mut(ActorRef::PartyMember(slot)) {
@@ -522,7 +518,7 @@ impl SceneRunner {
             }
             SceneOp::SetFlag { flag, value } => {
                 if state.write(flag, value).is_err() {
-                    return Some(SceneFault::BadWrite);
+                    return Err(SceneFault::BadWrite);
                 }
                 effects.push(SceneEffect::FlagChanged { flag, value });
                 self.pc += 1;
@@ -541,14 +537,14 @@ impl SceneRunner {
                     }
                 });
                 if !written {
-                    return Some(SceneFault::BadWrite);
+                    return Err(SceneFault::BadWrite);
                 }
                 effects.push(SceneEffect::RosterChanged { who });
                 self.pc += 1;
             }
             SceneOp::JoinParty { slot, who } => {
                 let Ok(displaced) = state.join_party(slot, who) else {
-                    return Some(SceneFault::BadWrite);
+                    return Err(SceneFault::BadWrite);
                 };
                 if let Some(prev) = displaced
                     && prev != who
@@ -561,16 +557,17 @@ impl SceneRunner {
             }
             SceneOp::RemovePartyMember { who } => {
                 let slots = state.party();
-                let Some(remove_at) = slots.iter().position(|member| *member == Some(who)) else {
-                    return Some(SceneFault::BadWrite);
-                };
+                let remove_at = slots
+                    .iter()
+                    .position(|member| *member == Some(who))
+                    .ok_or(SceneFault::BadWrite)?;
                 for slot in remove_at..slots.len().saturating_sub(1) {
                     if state.set_party_slot(slot, slots[slot + 1]).is_err() {
-                        return Some(SceneFault::BadWrite);
+                        return Err(SceneFault::BadWrite);
                     }
                 }
                 if state.set_party_slot(slots.len() - 1, None).is_err() {
-                    return Some(SceneFault::BadWrite);
+                    return Err(SceneFault::BadWrite);
                 }
                 state.remove_from_macros(who);
                 effects.push(SceneEffect::PartyChanged);
@@ -612,10 +609,7 @@ impl SceneRunner {
                 }
             }
             SceneOp::WaitForActor { actor } => {
-                let Some(walker) = self.actor(actor) else {
-                    return Some(SceneFault::UnknownActor { actor });
-                };
-                let walking = walker.is_walking();
+                let walking = self.actor_or_fault(actor)?.is_walking();
                 self.pc += 1;
                 if walking {
                     self.blocked = Blocked::Actor(actor);
@@ -632,11 +626,11 @@ impl SceneRunner {
                 if_clear,
             } => {
                 let target = if state.is_set(flag) { if_set } else { if_clear };
-                return self.jump_to(target);
+                return Self::check_ok(self.jump_to(target));
             }
             SceneOp::BranchChoice { if_yes, if_no } => {
                 if if_yes > self.scene.len() || if_no > self.scene.len() {
-                    return Some(SceneFault::BadJump {
+                    return Err(SceneFault::BadJump {
                         target: if_yes.max(if_no),
                     });
                 }
@@ -652,7 +646,7 @@ impl SceneRunner {
                 } else {
                     if_mounted
                 };
-                return self.jump_to(target);
+                return Self::check_ok(self.jump_to(target));
             }
             SceneOp::BranchIfAligned {
                 a,
@@ -661,16 +655,14 @@ impl SceneRunner {
                 if_aligned,
                 if_not,
             } => {
-                let (Some(first), Some(second)) = (self.actor(a), self.actor(b)) else {
-                    let missing = if self.actor(a).is_none() { a } else { b };
-                    return Some(SceneFault::UnknownActor { actor: missing });
-                };
+                let first = self.actor_or_fault(a)?;
+                let second = self.actor_or_fault(b)?;
                 let aligned = match axis {
                     Axis::X => first.cell.x == second.cell.x,
                     Axis::Y => first.cell.y == second.cell.y,
                 };
                 let target = if aligned { if_aligned } else { if_not };
-                return self.jump_to(target);
+                return Self::check_ok(self.jump_to(target));
             }
             SceneOp::BranchIfActorCoord {
                 actor,
@@ -680,15 +672,15 @@ impl SceneRunner {
                 if_true,
                 if_false,
             } => {
-                let Some(coordinate) = self.coordinate_word(actor, axis) else {
-                    return Some(SceneFault::UnknownActor { actor });
-                };
+                let coordinate = self
+                    .coordinate_word(actor, axis)
+                    .ok_or(SceneFault::UnknownActor { actor })?;
                 let target = if cmp.holds(coordinate, value) {
                     if_true
                 } else {
                     if_false
                 };
-                return self.jump_to(target);
+                return Self::check_ok(self.jump_to(target));
             }
             SceneOp::BranchIfSavedDialogueByte {
                 at,
@@ -705,16 +697,14 @@ impl SceneRunner {
                 } else {
                     if_not
                 };
-                return self.jump_to(target);
+                return Self::check_ok(self.jump_to(target));
             }
             SceneOp::StepObjectAlongFacing {
                 actor,
                 backwards,
                 frames,
             } => {
-                if self.actor(actor).is_none() {
-                    return Some(SceneFault::UnknownActor { actor });
-                }
+                self.actor_or_fault(actor)?;
                 self.start_step(actor, backwards, frames, effects);
                 self.pc += 1;
                 if frames > 0 {
@@ -723,7 +713,7 @@ impl SceneRunner {
             }
             SceneOp::DriftNpcs { ref drifts, frames } => {
                 if let Some(actor) = self.start_drift(drifts, frames) {
-                    return Some(SceneFault::UnknownActor { actor });
+                    return Err(SceneFault::UnknownActor { actor });
                 }
                 self.pc += 1;
                 if frames > 0 {
@@ -750,9 +740,7 @@ impl SceneRunner {
                 self.pc += 1;
             }
             SceneOp::SetArtTile { actor, .. } => {
-                if self.actor(actor).is_none() {
-                    return Some(SceneFault::UnknownActor { actor });
-                }
+                self.actor_or_fault(actor)?;
                 effects.push(SceneEffect::Presentation { op: op.clone() });
                 self.pc += 1;
             }
@@ -856,14 +844,20 @@ impl SceneRunner {
                 effects.push(SceneEffect::Presentation { op: op.clone() });
                 self.pc += 1;
             }
-            SceneOp::FifthCharacter(fifth) => return self.fifth_op(fifth, state, effects),
-            SceneOp::Rocky(rocky) => return self.rocky_op(rocky, state, effects),
-            SceneOp::GetOff(get_off) => return self.get_off_op(get_off, effects),
-            SceneOp::Wreckage(wreckage) => return self.wreckage_op(wreckage, state, effects),
+            SceneOp::FifthCharacter(fifth) => {
+                return Self::check_ok(self.fifth_op(fifth, state, effects));
+            }
+            SceneOp::Rocky(rocky) => {
+                return Self::check_ok(self.rocky_op(rocky, state, effects));
+            }
+            SceneOp::GetOff(get_off) => {
+                return Self::check_ok(self.get_off_op(get_off, effects));
+            }
+            SceneOp::Wreckage(wreckage) => {
+                return Self::check_ok(self.wreckage_op(wreckage, state, effects));
+            }
             SceneOp::Guild(guild) => {
-                if let Some(fault) = self.guild_op(guild, state, effects) {
-                    return Some(fault);
-                }
+                Self::check_ok(self.guild_op(guild, state, effects))?;
             }
             SceneOp::JobBoard(step) => {
                 effects.push(SceneEffect::Presentation { op: op.clone() });
@@ -884,7 +878,7 @@ impl SceneRunner {
                 // the op itself; the session opens the menu.
                 let target = self.pc + 1 + usize::from(cancel_skip);
                 if target > self.scene.len() {
-                    return Some(SceneFault::BadJump { target });
+                    return Err(SceneFault::BadJump { target });
                 }
                 effects.push(SceneEffect::Presentation { op: op.clone() });
                 self.blocked = Blocked::Destination;
@@ -895,11 +889,13 @@ impl SceneRunner {
             }
             SceneOp::SkipUnlessMap { ref maps, skip } => {
                 let skip = if maps.contains(&self.map_id) { 0 } else { skip };
-                return self.skip_by(usize::from(skip));
+                return Self::check_ok(self.skip_by(usize::from(skip)));
             }
-            SceneOp::SkipOps { count } => return self.skip_by(usize::from(count)),
+            SceneOp::SkipOps { count } => {
+                return Self::check_ok(self.skip_by(usize::from(count)));
+            }
             SceneOp::Jump { to } => {
-                return self.jump_to(to);
+                return Self::check_ok(self.jump_to(to));
             }
             SceneOp::ToggleFlag { .. }
             | SceneOp::BranchIfPartyMember { .. }
@@ -908,12 +904,14 @@ impl SceneRunner {
             | SceneOp::SetCharacterSkill { .. }
             | SceneOp::Ride(_)
             | SceneOp::Item(_)
-            | SceneOp::PlacePartyY { .. } => return self.step_mechanic_op(op, state, effects),
+            | SceneOp::PlacePartyY { .. } => {
+                return Self::check_ok(self.step_mechanic_op(op, state, effects));
+            }
             SceneOp::End => {
                 effects.push(SceneEffect::Finished);
                 self.blocked = Blocked::Done;
             }
         }
-        None
+        Ok(())
     }
 }

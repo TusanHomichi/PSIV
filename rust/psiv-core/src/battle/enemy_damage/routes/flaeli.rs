@@ -13,50 +13,13 @@
 //! (54155), whose phase 8 exits through `loc_24A6C` (48468-48474).
 //! Both are also one stored-target request, with no animation RNG calls.
 
-use super::super::{DamageClass, ObjectDraws};
-use super::DamageRoute;
+use super::{DamageRoute, single};
 
 pub(super) const ROUTES: &[DamageRoute] = &[
-    DamageRoute {
-        enemy_id: 111,
-        ability: 0x5A,
-        class: DamageClass::Single,
-        draws: ObjectDraws::None,
-        sealable: false,
-    },
-    DamageRoute {
-        enemy_id: 112,
-        ability: 0x5A,
-        class: DamageClass::Single,
-        draws: ObjectDraws::None,
-        sealable: false,
-    },
-    DamageRoute {
-        enemy_id: 113,
-        ability: 0x5A,
-        class: DamageClass::Single,
-        draws: ObjectDraws::None,
-        sealable: false,
-    },
-    DamageRoute {
-        enemy_id: 138,
-        ability: 0x5A,
-        class: DamageClass::Single,
-        draws: ObjectDraws::None,
-        sealable: false,
-    },
-    DamageRoute {
-        enemy_id: 121,
-        ability: 0x5A,
-        class: DamageClass::Single,
-        draws: ObjectDraws::None,
-        sealable: false,
-    },
-    DamageRoute {
-        enemy_id: 125,
-        ability: 0x5A,
-        class: DamageClass::Single,
-        draws: ObjectDraws::None,
-        sealable: false,
-    },
+    single(111, 0x5A),
+    single(112, 0x5A),
+    single(113, 0x5A),
+    single(138, 0x5A),
+    single(121, 0x5A),
+    single(125, 0x5A),
 ];

@@ -19,7 +19,7 @@ use super::records::EnemyRecord;
 use super::stats::Stats;
 
 /// How many party slots there are.
-pub const PARTY_SLOTS: usize = 5;
+pub use crate::state::PARTY_SLOTS;
 
 /// How many enemy slots there are.
 pub const ENEMY_SLOTS: usize = 4;

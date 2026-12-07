@@ -5,11 +5,10 @@
 //! through their `EventPtrs` slots; the clone's labels are navigation only.
 
 use crate::geom::Direction;
-use crate::scene::{ActorRef, DialogueId, DialogueSource, DialogueWindow, RockyOp, SceneOp};
+use crate::scene::{ActorRef, RockyOp, SceneOp};
 use crate::scene_presentation::PresentationOp;
-use crate::scene_runner::Scene;
+use crate::scenes::{face, face_leader, scene, standard};
 use crate::state::Flag;
-use crate::trigger::EventIndex;
 
 /// `MapID_Krup`.
 const KRUP: &[u16] = &[0x39];
@@ -34,26 +33,10 @@ const RUN: i32 = -0xB0;
 /// `MusicID_AHappySettlement`.
 const MUSIC_A_HAPPY_SETTLEMENT: u8 = 0x9E;
 
-/// `moveq #entry, d0 / jsr Event_GetAndRunDialogue` (`$5AC66`).
-const fn standard(entry: u16) -> SceneOp {
-    SceneOp::RunDialogue {
-        source: DialogueSource::Entry(DialogueId(entry)),
-        window: DialogueWindow::Standard,
-    }
-}
-
 const fn set_flag(id: u16, value: bool) -> SceneOp {
     SceneOp::SetFlag {
         flag: Flag::event(id),
         value,
-    }
-}
-
-/// The object turns to face the leader.
-const fn face_leader(npc: usize) -> SceneOp {
-    SceneOp::FaceOppositeOf {
-        actor: ActorRef::Npc(npc),
-        of: ActorRef::PartyMember(0),
     }
 }
 
@@ -94,29 +77,25 @@ const REBUILD: SceneOp = SceneOp::Presentation {
 };
 const VINT: SceneOp = SceneOp::WaitFrames { frames: 1 };
 
-/// `$0073`, `Event_RockyFound`, retail `$07269E..$0726C3`
-/// (`ps4.asm:152242-152251`): the dog at Monsen (object 7) turns, speaks entry
-/// `$2C` and sets `EventFlag_RockyFound` (`$20`), which sends him to Termi.
-pub static ROCKY_FOUND: Scene = Scene {
-    name: "Event_RockyFound",
-    event: EventIndex(0x0073),
-    ops: &[face_leader(AT_MONSEN), standard(0x2C), set_flag(0x20, true)],
-};
+scene! {
+    /// `$0073`, `Event_RockyFound`, retail `$07269E..$0726C3`
+    /// (`ps4.asm:152242-152251`): the dog at Monsen (object 7) turns, speaks entry
+    /// `$2C` and sets `EventFlag_RockyFound` (`$20`), which sends him to Termi.
+    ROCKY_FOUND = "Event_RockyFound", 0x0073, [face_leader(AT_MONSEN), standard(0x2C), set_flag(0x20, true)];
+}
 
 /// Op index of the caught arm, `loc_727CA`.
 const CAUGHT: u16 = 43;
 
-/// `$0074`, `Event_CatchingRocky`, retail `$0726C4..$072871`
-/// (`ps4.asm:152252-152386`). The routine reads `loc_72866`, one row per map:
-/// the first line, the flag for the map he leaves and the caught line. Each
-/// map's reads are one arm here. Without a shortcake he speaks, runs off,
-/// the line resumes at its `$F7` and that map's escape flag goes on; with one
-/// he speaks, every shortcake goes, `EventFlag_RockyHome` (`$24`) is set and
-/// the party is at his house.
-pub static CATCHING_ROCKY: Scene = Scene {
-    name: "Event_CatchingRocky",
-    event: EventIndex(0x0074),
-    ops: &[
+scene! {
+    /// `$0074`, `Event_CatchingRocky`, retail `$0726C4..$072871`
+    /// (`ps4.asm:152252-152386`). The routine reads `loc_72866`, one row per map:
+    /// the first line, the flag for the map he leaves and the caught line. Each
+    /// map's reads are one arm here. Without a shortcake he speaks, runs off,
+    /// the line resumes at its `$F7` and that map's escape flag goes on; with one
+    /// he speaks, every shortcake goes, `EventFlag_RockyHome` (`$24`) is set and
+    /// the party is at his house.
+    CATCHING_ROCKY = "Event_CatchingRocky", 0x0074, [
         // 0-6: `lea ($FFFFC5C0).w`, `$C4C0` or `$C540`, and the turn.
         SceneOp::SkipUnlessMap {
             maps: std::borrow::Cow::Borrowed(KRUP),
@@ -216,10 +195,8 @@ pub static CATCHING_ROCKY: Scene = Scene {
         },
         SceneOp::FadeIn,
         // 56-57: the owner at `$FFFFC340`, in the new map's tree 11.
-        SceneOp::Face {
-            actor: ActorRef::Npc(1),
-            facing: Direction::Right,
-        },
+        face(ActorRef::Npc(1), Direction::Right),
         standard(0x46),
-    ],
-};
+
+    ];
+}

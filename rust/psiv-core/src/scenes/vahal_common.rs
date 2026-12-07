@@ -2,7 +2,7 @@
 //! scenes (issue #82). Records are `docs/scenes/110_*` onward and
 //! `docs/field/PLATFORMS_AND_BELTS.md`.
 
-use crate::scene::{DialogueId, DialogueSource, DialogueWindow, RideOp, SceneOp};
+use crate::scene::{RideOp, SceneOp};
 use crate::state::Flag;
 
 /// `SFXID_ConveyorBelt` (`ps4.constants.asm:1027`), the platforms' and the
@@ -25,21 +25,8 @@ pub(super) const PLATFORM_OBJECT: u16 = 0x124;
 /// platform sits 60 frames before it moves.
 const PLATFORM_SETTLE_FRAMES: u16 = 60;
 
-/// `Event_GetAndRunDialogue` (`$5AC66`) on entry `entry` of the map's tree.
-pub(super) const fn standard(entry: u16) -> SceneOp {
-    SceneOp::RunDialogue {
-        source: DialogueSource::Entry(DialogueId(entry)),
-        window: DialogueWindow::Standard,
-    }
-}
-
 /// `moveq #id, d0 / jsr EventFlags_Set` (`$57666`).
-pub(super) const fn set_event(id: u16) -> SceneOp {
-    SceneOp::SetFlag {
-        flag: Flag::event(id),
-        value: true,
-    }
-}
+pub(super) use super::set_event_flag as set_event;
 
 /// `move.b #id, (Sound_Index).l`.
 pub(super) const fn sound(id: u8) -> SceneOp {

@@ -11,8 +11,8 @@ use crate::scene::{ActorRef, SceneOp};
 use crate::scene_runner::Scene;
 use crate::scenes::WREN;
 use crate::scenes::dialogue_callers_image::rom;
-use crate::scenes::vahal_common::{set_event, standard};
-use crate::scenes::{vahal_fort, weapon_plant};
+use crate::scenes::vahal_common::set_event;
+use crate::scenes::{standard, vahal_fort, weapon_plant};
 use crate::state::Flag;
 
 /// `skills` in the character record (`ps4.constants.asm:56`).

@@ -6,8 +6,8 @@
 //! for `$33` and both chains make exactly one `$38` request. `AbilityEffect_None`
 //! is the record's effect, so the request is the whole turn.
 
-use super::super::{ACID_BREATH, DamageClass, ObjectDraws};
-use super::DamageRoute;
+use super::super::ACID_BREATH;
+use super::{DamageRoute, single};
 
 /// **Acid Breath `$33`.** `EnemyAttackOffs` (`ps4.asm:19206`) gives
 /// `EnemyAttack_FlattrPlnt` to enemy ids `$4B`, `$4C` and `$4D` — 75 FlattrPlnt,
@@ -46,39 +46,15 @@ pub(super) const ROUTES: &[DamageRoute] = &[
     // `EnemyAttackOffs` `$4B` (`ps4.asm:19282`) → `EnemyAttack_FlattrPlnt`
     // (`ps4.asm:21778`), `$33` arm `loc_F5BE` → BattleObj_AcidBreath
     // (`ps4.asm:38566`); one request at `loc_24AEC` (`ps4.asm:48507`).
-    DamageRoute {
-        enemy_id: 75,
-        ability: ACID_BREATH,
-        class: DamageClass::Single,
-        draws: ObjectDraws::None,
-        sealable: false,
-    },
+    single(75, ACID_BREATH),
     // `EnemyAttackOffs` `$4C` (`ps4.asm:19283`) → the same
     // `EnemyAttack_FlattrPlnt` arm and object.
-    DamageRoute {
-        enemy_id: 76,
-        ability: ACID_BREATH,
-        class: DamageClass::Single,
-        draws: ObjectDraws::None,
-        sealable: false,
-    },
+    single(76, ACID_BREATH),
     // `EnemyAttackOffs` `$55` (`ps4.asm:19292`) → `EnemyAttack_Piercer`
     // (`ps4.asm:21518`), `$33` arm `loc_F2A0` → object `$35C` = `loc_23998`
     // (`ps4.asm:47264`); one request at `loc_23AB6` (`ps4.asm:47344`).
-    DamageRoute {
-        enemy_id: 85,
-        ability: ACID_BREATH,
-        class: DamageClass::Single,
-        draws: ObjectDraws::None,
-        sealable: false,
-    },
+    single(85, ACID_BREATH),
     // `EnemyAttackOffs` `$56` (`ps4.asm:19293`) → the same
     // `EnemyAttack_Piercer` arm and object.
-    DamageRoute {
-        enemy_id: 86,
-        ability: ACID_BREATH,
-        class: DamageClass::Single,
-        draws: ObjectDraws::None,
-        sealable: false,
-    },
+    single(86, ACID_BREATH),
 ];

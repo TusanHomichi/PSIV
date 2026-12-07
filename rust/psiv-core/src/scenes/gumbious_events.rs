@@ -7,11 +7,9 @@
 //! `SetObjectDestination`), as in the other Dezolis scenes.
 
 use crate::geom::Direction;
-use crate::scene::{ActorRef, DialogueId, DialogueSource, DialogueWindow, SceneOp};
+use crate::scene::{ActorRef, SceneOp};
 use crate::scene_presentation::{CameraSubject, PresentationOp};
-use crate::scene_runner::Scene;
-use crate::state::Flag;
-use crate::trigger::EventIndex;
+use crate::scenes::{face, scene, set_event_flag, standard};
 
 /// `DialogueTree37` and `DialogueTree38`: the `DialogueTreesToRAM` operands at
 /// `$06FE56` and `$070174`.
@@ -34,22 +32,11 @@ const LEADER: ActorRef = ActorRef::PartyMember(0);
 /// The monk at (39,22): object 6, `$FFFFC480`.
 const MONK: ActorRef = ActorRef::Npc(6);
 
-const fn standard(entry: u16) -> SceneOp {
-    SceneOp::RunDialogue {
-        source: DialogueSource::Entry(DialogueId(entry)),
-        window: DialogueWindow::Standard,
-    }
-}
-
 /// `jsr Event_RunDialogue` after `popdlg`.
 const RESUME: SceneOp = SceneOp::RunDialogueResume;
 
 const fn wait(ticks: u16) -> SceneOp {
     SceneOp::Wait { ticks }
-}
-
-const fn face(actor: ActorRef, facing: Direction) -> SceneOp {
-    SceneOp::Face { actor, facing }
 }
 
 /// A thief object written at `$FFFFC300 + slot * $40`.
@@ -69,16 +56,14 @@ const fn destination(slot: usize, x: i32, y: i32) -> SceneOp {
     }
 }
 
-/// `$0046`, `Event_EclipseTorchStolen`, retail `$06FE56..$07018A`: the monk's
-/// line, tree 37's entry `$32`, runs the scene. Six robed figures teleport in
-/// around the party (`$FFFFC500..$FFFFC640`, objects 8 to 13), speak, four
-/// more follow (objects 14 to 17) while the torch's two objects are cleared
-/// (`$FFFFC300` and `$FFFFC340`, objects 0 and 1), the figures change shape
-/// and the camera returns to the leader. `$98` is the last write.
-pub static ECLIPSE_TORCH_STOLEN: Scene = Scene {
-    name: "Event_EclipseTorchStolen",
-    event: EventIndex(0x0046),
-    ops: &[
+scene! {
+    /// `$0046`, `Event_EclipseTorchStolen`, retail `$06FE56..$07018A`: the monk's
+    /// line, tree 37's entry `$32`, runs the scene. Six robed figures teleport in
+    /// around the party (`$FFFFC500..$FFFFC640`, objects 8 to 13), speak, four
+    /// more follow (objects 14 to 17) while the torch's two objects are cleared
+    /// (`$FFFFC300` and `$FFFFC340`, objects 0 and 1), the figures change shape
+    /// and the camera returns to the leader. `$98` is the last write.
+    ECLIPSE_TORCH_STOLEN = "Event_EclipseTorchStolen", 0x0046, [
         // `if revision>0`: tree 37.
         SceneOp::SetDialogueTree { rom_addr: TREE_37 },
         SceneOp::FaceOppositeOf {
@@ -170,9 +155,7 @@ pub static ECLIPSE_TORCH_STOLEN: Scene = Scene {
         },
         // `if revision>0`: tree 38.
         SceneOp::SetDialogueTree { rom_addr: TREE_38 },
-        SceneOp::SetFlag {
-            flag: Flag::event(0x98),
-            value: true,
-        },
-    ],
-};
+        set_event_flag(0x98),
+
+    ];
+}

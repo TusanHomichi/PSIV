@@ -8,9 +8,8 @@
 
 use crate::scene::{ActorRef, SceneOp};
 use crate::scene_presentation::{CameraSubject, PresentationOp};
-use crate::scene_runner::Scene;
+use crate::scenes::scene;
 use crate::state::Flag;
-use crate::trigger::EventIndex;
 
 /// `TempEveFlag_StrippersDance` (`$1B`): set when the dancers come out,
 /// cleared when the party leaves. Map trigger `$79` fires `$94` only while it
@@ -87,16 +86,14 @@ const VINT: SceneOp = SceneOp::WaitFrames { frames: 1 };
 /// `($220,$210)`: twelve cells of X then eight of Y at eight frames a cell.
 pub const STRIPPER_WALK_FRAMES: u16 = (12 + 8) * 8;
 
-/// `$0094`, `Event_StrippersAppearing`, retail `$073440..$0735ED`
-/// (`ps4.asm:153164-153251`): the music turns to PaoPao, the camera pans to
-/// the stage, three strippers walk out (objects 1 to 3) and drop their coats
-/// (objects 5 to 7), the camera returns to the leader, the strippers start to
-/// dance and the customer (object 0) takes `FieldObj_StripClubCustomer`, with
-/// new art. `TempEveFlag_StrippersDance` is the last write.
-pub static STRIPPERS_APPEARING: Scene = Scene {
-    name: "Event_StrippersAppearing",
-    event: EventIndex(0x0094),
-    ops: &[
+scene! {
+    /// `$0094`, `Event_StrippersAppearing`, retail `$073440..$0735ED`
+    /// (`ps4.asm:153164-153251`): the music turns to PaoPao, the camera pans to
+    /// the stage, three strippers walk out (objects 1 to 3) and drop their coats
+    /// (objects 5 to 7), the camera returns to the leader, the strippers start to
+    /// dance and the customer (object 0) takes `FieldObj_StripClubCustomer`, with
+    /// new art. `TempEveFlag_StrippersDance` is the last write.
+    STRIPPERS_APPEARING = "Event_StrippersAppearing", 0x0094, [
         // 0-2: `Sound_StopMusic`, `DoMapUpdateLoop(9)`, PaoPao unless saved.
         SceneOp::PlaySound { id: STOP_MUSIC },
         SceneOp::Wait { ticks: 10 },
@@ -171,17 +168,16 @@ pub static STRIPPERS_APPEARING: Scene = Scene {
             flag: STRIPPERS_DANCE,
             value: true,
         },
-    ],
-};
 
-/// `$0095`, `Event_ExitingStripClub`, retail `$0735EE..$0735F5`
-/// (`ps4.asm:153254-153256`): `TempEveFlag_StrippersDance` is cleared, so the
-/// dancers come out again on the next visit.
-pub static EXITING_STRIP_CLUB: Scene = Scene {
-    name: "Event_ExitingStripClub",
-    event: EventIndex(0x0095),
-    ops: &[SceneOp::SetFlag {
-        flag: STRIPPERS_DANCE,
-        value: false,
-    }],
-};
+    ];
+
+    /// `$0095`, `Event_ExitingStripClub`, retail `$0735EE..$0735F5`
+    /// (`ps4.asm:153254-153256`): `TempEveFlag_StrippersDance` is cleared, so the
+    /// dancers come out again on the next visit.
+    EXITING_STRIP_CLUB = "Event_ExitingStripClub", 0x0095, [
+    SceneOp::SetFlag {
+            flag: STRIPPERS_DANCE,
+            value: false,
+        }
+    ];
+}

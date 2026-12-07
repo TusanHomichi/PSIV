@@ -147,9 +147,10 @@ pub use flight::{
 };
 pub use refs::SceneRefs;
 
-use crate::scene::{DialogueId, DialogueSource, DialogueWindow, SceneOp};
+use crate::geom::Direction;
+use crate::scene::{ActorRef, DialogueId, DialogueSource, DialogueWindow, SceneOp};
 use crate::scene_runner::Scene;
-use crate::state::CharId;
+use crate::state::{CharId, Flag};
 use crate::trigger::EventIndex;
 
 /// `CharID_Chaz`. Behaviourally confirmed on the oracle tape.
@@ -175,14 +176,39 @@ pub const KYRA: CharId = CharId(9);
 /// `CharID_Seth`.
 pub const SETH: CharId = CharId(10);
 
+/// Entry `id` of the current dialogue tree.
+pub(crate) const fn entry(id: u16) -> DialogueSource {
+    DialogueSource::Entry(DialogueId(id))
+}
+
+/// `moveq #entry, d0 / jsr Event_GetAndRunDialogue` (`$5AC66`): entry
+/// `entry` of the current tree, closing dialogue windows on exit
+/// ([`DialogueWindow::Standard`]).
+pub(crate) const fn standard(id: u16) -> SceneOp {
+    SceneOp::RunDialogue {
+        source: entry(id),
+        window: DialogueWindow::Standard,
+    }
+}
+
+/// `moveq #entry, d0 / jsr Event_GetAndRunDialogue` (`$5AC66`) inside a
+/// scripted cutscene: the dialogue closes while the scene keeps panels and
+/// actors on screen ([`DialogueWindow::Cutscene`]).
+pub(crate) const fn cutscene(id: u16) -> SceneOp {
+    SceneOp::RunDialogue {
+        source: entry(id),
+        window: DialogueWindow::Cutscene,
+    }
+}
+
 /// `moveq #entry, d0 / jsr Event_GetAndRunDialogue2` (`$5ACDC`): entry
 /// `entry` of the current tree, with the window and panels left on screen
 /// ([`DialogueWindow::Retained`]). The census
 /// `every_dialogue_entry_caller_runs_its_window` (`dialogue_callers.rs`) ties
 /// each use to its cartridge address.
-pub(crate) const fn retained(entry: u16) -> SceneOp {
+pub(crate) const fn retained(id: u16) -> SceneOp {
     SceneOp::RunDialogue {
-        source: DialogueSource::Entry(DialogueId(entry)),
+        source: entry(id),
         window: DialogueWindow::Retained,
     }
 }
@@ -193,12 +219,115 @@ pub(crate) const fn retained(entry: u16) -> SceneOp {
 /// ([`DialogueWindow::Cutscene3`]). The census
 /// `every_dialogue_entry_caller_runs_its_window` ties each use to its
 /// cartridge address.
-pub(crate) const fn cutscene3(entry: u16) -> SceneOp {
+pub(crate) const fn cutscene3(id: u16) -> SceneOp {
     SceneOp::RunDialogue {
-        source: DialogueSource::Entry(DialogueId(entry)),
+        source: entry(id),
         window: DialogueWindow::Cutscene3,
     }
 }
+
+/// `moveq #id, d0 / jsr EventFlags_Set` (`$57666`).
+pub(crate) const fn set_event_flag(id: u16) -> SceneOp {
+    SceneOp::SetFlag {
+        flag: Flag::event(id),
+        value: true,
+    }
+}
+
+/// `lea (object).w, a4 / lea (Character_1).w, a3 / move.w $6(a3), d0 / bchg
+/// #2, d0 / jsr Event_UpdateObjFacing`: map object `npc` turns to face the
+/// party leader.
+pub(crate) const fn face_leader(npc: usize) -> SceneOp {
+    SceneOp::FaceOppositeOf {
+        actor: ActorRef::Npc(npc),
+        of: ActorRef::PartyMember(0),
+    }
+}
+
+/// Turns `actor` to face `facing`.
+pub(crate) const fn face(actor: ActorRef, facing: Direction) -> SceneOp {
+    SceneOp::Face { actor, facing }
+}
+
+/// Turns party character `who` to face `facing`.
+pub(crate) const fn face_char(who: CharId, facing: Direction) -> SceneOp {
+    face(ActorRef::Character(who), facing)
+}
+
+/// Builds a compile-time `[SceneOp; N]` slice while expanding `@panel(id)`
+/// (`PanelCreate` + `DmaPlanes`) and `@panel(id, frames)` (plus `WaitFrames`).
+macro_rules! ops {
+    (@ [$($out:expr,)*]) => {
+        [$($out),*]
+    };
+    (@ [$($out:expr,)*] @panel($id:expr, $frames:expr) $(, $($rest:tt)*)?) => {
+        $crate::scenes::ops!(@ [
+            $($out,)*
+            $crate::scene::SceneOp::PanelCreate { id: $id },
+            $crate::scene::SceneOp::DmaPlanes,
+            $crate::scene::SceneOp::WaitFrames { frames: $frames },
+        ] $($($rest)*)?)
+    };
+    (@ [$($out:expr,)*] @panel($id:expr) $(, $($rest:tt)*)?) => {
+        $crate::scenes::ops!(@ [
+            $($out,)*
+            $crate::scene::SceneOp::PanelCreate { id: $id },
+            $crate::scene::SceneOp::DmaPlanes,
+        ] $($($rest)*)?)
+    };
+    (@ [$($out:expr,)*] $($op:expr,)+ @ $($rest:tt)*) => {
+        $crate::scenes::ops!(@ [$($out,)* $($op,)+] @ $($rest)*)
+    };
+    (@ [$($out:expr,)*] $($op:expr),+ $(,)?) => {
+        [$($out,)* $($op),+]
+    };
+    ($($tt:tt)*) => {
+        $crate::scenes::ops!(@ [] $($tt)*)
+    };
+}
+pub(crate) use ops;
+
+/// Declares one or more `pub static ...: Scene` entries.
+macro_rules! scene {
+    () => {};
+    ($(#[$meta:meta])* $ident:ident = $name:expr, $ev:literal, [$($op:tt)*]; $($rest:tt)*) => {
+        $(#[$meta])*
+        pub static $ident: $crate::scene_runner::Scene = $crate::scene_runner::Scene {
+            name: $name,
+            event: $crate::trigger::EventIndex($ev),
+            ops: &$crate::scenes::ops![$($op)*],
+        };
+        $crate::scenes::scene!($($rest)*);
+    };
+    ($(#[$meta:meta])* $ident:ident = $name:expr, $ev:path, [$($op:tt)*]; $($rest:tt)*) => {
+        $(#[$meta])*
+        pub static $ident: $crate::scene_runner::Scene = $crate::scene_runner::Scene {
+            name: $name,
+            event: $ev,
+            ops: &$crate::scenes::ops![$($op)*],
+        };
+        $crate::scenes::scene!($($rest)*);
+    };
+    ($(#[$meta:meta])* $ident:ident = $name:expr, $ev:literal, ops: $ops:expr; $($rest:tt)*) => {
+        $(#[$meta])*
+        pub static $ident: $crate::scene_runner::Scene = $crate::scene_runner::Scene {
+            name: $name,
+            event: $crate::trigger::EventIndex($ev),
+            ops: $ops,
+        };
+        $crate::scenes::scene!($($rest)*);
+    };
+    ($(#[$meta:meta])* $ident:ident = $name:expr, $ev:path, ops: $ops:expr; $($rest:tt)*) => {
+        $(#[$meta])*
+        pub static $ident: $crate::scene_runner::Scene = $crate::scene_runner::Scene {
+            name: $name,
+            event: $ev,
+            ops: $ops,
+        };
+        $crate::scenes::scene!($($rest)*);
+    };
+}
+pub(crate) use scene;
 
 /// Writes [`SCENES`] and [`SCENE_METADATA`] from one list of `module::STATIC`
 /// paths, so every registered scene carries the module and static that define

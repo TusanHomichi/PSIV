@@ -8,16 +8,15 @@
 
 use super::vahal_common::{
     PlatformRow, SFX_ALARM, SFX_ANDROID_SKILL_IMPLANT, SFX_CHEST_OPENED, SFX_POWER_DOWN, platform,
-    set_event, sound, standard, toggle_temp, wait,
+    set_event, sound, toggle_temp, wait,
 };
 use super::{CHAZ, DEMI, GRYZ, HAHN, KYRA, RAJA, RIKA, RUNE, SETH, WREN};
 use crate::geom::Direction;
 use crate::scene::{ActorRef, Axis, SceneOp};
 use crate::scene_presentation::{CameraSubject, PresentationOp};
-use crate::scene_runner::Scene;
 use crate::scene_runner::drift::CoordCmp;
+use crate::scenes::{face, face_char, scene, standard};
 use crate::state::Flag;
-use crate::trigger::EventIndex;
 
 const LEADER: ActorRef = ActorRef::PartyMember(0);
 
@@ -25,30 +24,20 @@ const LEADER: ActorRef = ActorRef::PartyMember(0);
 /// hands a platform the fourth object slot (`$FFFFC3C0`).
 const PLATFORM_SLOT: usize = 3;
 
-/// `$008D`, `Event_VahalFortEntrance`, retail `$07318E..$07319F`: Demi's
-/// emergency call on the way in, then `EventFlag_VahalFort` (`$B4`).
-pub static VAHAL_FORT_ENTRANCE: Scene = Scene {
-    name: "Event_VahalFortEntrance",
-    event: EventIndex(0x008D),
-    ops: &[standard(0), set_event(0xB4)],
-};
+scene! {
+    /// `$008D`, `Event_VahalFortEntrance`, retail `$07318E..$07319F`: Demi's
+    /// emergency call on the way in, then `EventFlag_VahalFort` (`$B4`).
+    VAHAL_FORT_ENTRANCE = "Event_VahalFortEntrance", 0x008D, [standard(0), set_event(0xB4)];
 
-/// `$008E`, `Event_VahalFortMidway`, retail `$0731A0..$0731B1`: the
-/// conversation in the conveyor-belt room, then `EventFlag_VahalFortMidway`
-/// (`$B5`).
-pub static VAHAL_FORT_MIDWAY: Scene = Scene {
-    name: "Event_VahalFortMidway",
-    event: EventIndex(0x008E),
-    ops: &[standard(3), set_event(0xB5)],
-};
+    /// `$008E`, `Event_VahalFortMidway`, retail `$0731A0..$0731B1`: the
+    /// conversation in the conveyor-belt room, then `EventFlag_VahalFortMidway`
+    /// (`$B5`).
+    VAHAL_FORT_MIDWAY = "Event_VahalFortMidway", 0x008E, [standard(3), set_event(0xB5)];
 
-/// `$0090`, `Event_VahalFortBarrier`, retail `$0731DA..$0731FF`: the first
-/// touch of the force field explains it and sets `EventFlag_VahFortBarrier`
-/// (`$B9`); later touches only say the party cannot get in.
-pub static VAHAL_FORT_BARRIER: Scene = Scene {
-    name: "Event_VahalFortBarrier",
-    event: EventIndex(0x0090),
-    ops: &[
+    /// `$0090`, `Event_VahalFortBarrier`, retail `$0731DA..$0731FF`: the first
+    /// touch of the force field explains it and sets `EventFlag_VahFortBarrier`
+    /// (`$B9`); later touches only say the party cannot get in.
+    VAHAL_FORT_BARRIER = "Event_VahalFortBarrier", 0x0090, [
         SceneOp::BranchFlag {
             flag: Flag::event(0xB9),
             if_set: 4,
@@ -58,8 +47,9 @@ pub static VAHAL_FORT_BARRIER: Scene = Scene {
         set_event(0xB9),
         SceneOp::End,
         standard(2),
-    ],
-};
+
+    ];
+}
 
 /// One `Event_GetCharacter` / `move.w #x, $38(a4)` / `move.w #y, $3A(a4)`
 /// pair: a character's destination, walked once the follow chain is off.
@@ -72,17 +62,15 @@ pub(super) const fn go(who: crate::state::CharId, x: i32, y: i32) -> SceneOp {
     }
 }
 
-/// `$0091`, `Event_DominatorsDefeated`, retail `$073200..$0733B9`: after the
-/// Dominators fall the party gathers before Daughter's terminal, Wren
-/// confronts her, her barrier's palette dies away and the leader steps back.
-///
-/// The fifth member (whoever of Hahn, Gryz, Demi, Raja, Kyra or Seth holds
-/// the last slot, tested in that order) stands at `($2F0,$2E0)`; Chaz, Rune,
-/// Rika and Wren are placed without a membership test.
-pub static DOMINATORS_DEFEATED: Scene = Scene {
-    name: "Event_DominatorsDefeated",
-    event: EventIndex(0x0091),
-    ops: &[
+scene! {
+    /// `$0091`, `Event_DominatorsDefeated`, retail `$073200..$0733B9`: after the
+    /// Dominators fall the party gathers before Daughter's terminal, Wren
+    /// confronts her, her barrier's palette dies away and the leader steps back.
+    ///
+    /// The fifth member (whoever of Hahn, Gryz, Demi, Raja, Kyra or Seth holds
+    /// the last slot, tested in that order) stands at `($2F0,$2E0)`; Chaz, Rune,
+    /// Rika and Wren are placed without a membership test.
+    DOMINATORS_DEFEATED = "Event_DominatorsDefeated", 0x0091, [
         // `$073200..$07324A`: Chaz, Rune, Rika and Wren.
         go(CHAZ, 0x2C0, 0x2E0),
         go(RUNE, 0x2E0, 0x2E0),
@@ -172,10 +160,7 @@ pub static DOMINATORS_DEFEATED: Scene = Scene {
         SceneOp::WaitFrames { frames: 30 },
         // `$073334..$07333C`: Wren faces down, `$073342..$07334A` the
         // dialogue resumes after its yield.
-        SceneOp::Face {
-            actor: ActorRef::Character(WREN),
-            facing: Direction::Down,
-        },
+        face_char(WREN, Direction::Down),
         SceneOp::RunDialogueResume,
         // `$073350`: `EventFlag_DaughterShutDown` (`$BB`).
         set_event(0xBB),
@@ -197,22 +182,16 @@ pub static DOMINATORS_DEFEATED: Scene = Scene {
             subject: CameraSubject::Actor(LEADER),
             speed: 2,
         },
-    ],
-};
 
-/// `$006F`, `Event_PosiBolt`, retail `$072520..$07259D`: Wren installs the
-/// Positron Bolt unit from the chest at `$FFFFC500` (object 8, the chest after
-/// Vahal Fort F3's eight map objects). `EventFlag_MuskCats` `$90` is the
-/// cartridge's own name for the flag; here it records the unit as taken.
-pub static POSI_BOLT: Scene = Scene {
-    name: "Event_PosiBolt",
-    event: EventIndex(0x006F),
-    ops: &[
+    ];
+
+    /// `$006F`, `Event_PosiBolt`, retail `$072520..$07259D`: Wren installs the
+    /// Positron Bolt unit from the chest at `$FFFFC500` (object 8, the chest after
+    /// Vahal Fort F3's eight map objects). `EventFlag_MuskCats` `$90` is the
+    /// cartridge's own name for the flag; here it records the unit as taken.
+    POSI_BOLT = "Event_PosiBolt", 0x006F, [
         sound(SFX_CHEST_OPENED),
-        SceneOp::Face {
-            actor: ActorRef::Npc(8),
-            facing: Direction::Up,
-        },
+        face(ActorRef::Npc(8), Direction::Up),
         wait(40),
         standard(6),
         wait(40),
@@ -229,17 +208,14 @@ pub static POSI_BOLT: Scene = Scene {
             skill: 0x0F,
         },
         set_event(0x90),
-    ],
-};
 
-/// `$001B`, `Event_VahalFortTerminal`, retail `$06CDD4..$06CE17`: the small
-/// terminal flashes the screen red twice and flips the belts' direction flag
-/// for the room's half the leader stands in (`$0B` from `x = $1F0`, `$0C`
-/// below it).
-pub static VAHAL_FORT_TERMINAL: Scene = Scene {
-    name: "Event_VahalFortTerminal",
-    event: EventIndex(0x001B),
-    ops: &[
+    ];
+
+    /// `$001B`, `Event_VahalFortTerminal`, retail `$06CDD4..$06CE17`: the small
+    /// terminal flashes the screen red twice and flips the belts' direction flag
+    /// for the room's half the leader stands in (`$0B` from `x = $1F0`, `$0C`
+    /// below it).
+    VAHAL_FORT_TERMINAL = "Event_VahalFortTerminal", 0x001B, [
         sound(SFX_ALARM),
         SceneOp::Presentation {
             op: PresentationOp::FadeToRed { lines: 3 },
@@ -259,57 +235,50 @@ pub static VAHAL_FORT_TERMINAL: Scene = Scene {
         toggle_temp(0x0B),
         SceneOp::End,
         toggle_temp(0x0C),
-    ],
-};
 
-/// `$0015`, `Event_VahFortMovingPlatform1`, retail `$06C478..$06C607`: the
-/// platform at chunks (22,17)-(23,17) (temp flag `$09` clear) or (22,22)-(23,22)
-/// (set) carries the party to the other end, 80 frames at two pixels a frame.
-pub static VAH_FORT_MOVING_PLATFORM_1: Scene = Scene {
-    name: "Event_VahFortMovingPlatform1",
-    event: EventIndex(0x0015),
-    ops: &platform(
-        PLATFORM_SLOT,
-        0x09,
-        // Flag clear: start row 0, ride row 0.
-        PlatformRow {
-            object: (0x2C0, 0x220),
-            start: &[(22, 17, 0xC2), (23, 17, 0xC3)],
-            ride: (0x0200, 80),
-            end: &[(22, 22, 0xCC), (23, 22, 0xCD)],
-        },
-        // Flag set: start row 1, ride row 1.
-        PlatformRow {
-            object: (0x2C0, 0x2C0),
-            start: &[(22, 22, 0xC0), (23, 22, 0xC1)],
-            ride: (-0x0200, 80),
-            end: &[(22, 17, 0xCC), (23, 17, 0xCD)],
-        },
-    ),
-};
+    ];
 
-/// `$0016`, `Event_VahFortMovingPlatform2`, retail `$06C608..$06C797`: the
-/// second platform, at chunks (22,29)-(23,29) (temp flag `$0A` clear) or
-/// (22,24)-(23,24) (set), which rises 80 frames and sinks back.
-pub static VAH_FORT_MOVING_PLATFORM_2: Scene = Scene {
-    name: "Event_VahFortMovingPlatform2",
-    event: EventIndex(0x0016),
-    ops: &platform(
-        PLATFORM_SLOT,
-        0x0A,
-        // Flag clear: the platform rests at the bottom and rises.
-        PlatformRow {
-            object: (0x2C0, 0x3A0),
-            start: &[(22, 29, 0xC0), (23, 29, 0xC1)],
-            ride: (-0x0200, 80),
-            end: &[(22, 24, 0xCC), (23, 24, 0xCD)],
-        },
-        // Flag set: it rests at the top and sinks.
-        PlatformRow {
-            object: (0x2C0, 0x300),
-            start: &[(22, 24, 0xC0), (23, 24, 0xC1)],
-            ride: (0x0200, 80),
-            end: &[(22, 29, 0xCC), (23, 29, 0xCD)],
-        },
-    ),
-};
+    /// `$0015`, `Event_VahFortMovingPlatform1`, retail `$06C478..$06C607`: the
+    /// platform at chunks (22,17)-(23,17) (temp flag `$09` clear) or (22,22)-(23,22)
+    /// (set) carries the party to the other end, 80 frames at two pixels a frame.
+    VAH_FORT_MOVING_PLATFORM_1 = "Event_VahFortMovingPlatform1", 0x0015, ops: &platform(
+            PLATFORM_SLOT,
+            0x09,
+            // Flag clear: start row 0, ride row 0.
+            PlatformRow {
+                object: (0x2C0, 0x220),
+                start: &[(22, 17, 0xC2), (23, 17, 0xC3)],
+                ride: (0x0200, 80),
+                end: &[(22, 22, 0xCC), (23, 22, 0xCD)],
+            },
+            // Flag set: start row 1, ride row 1.
+            PlatformRow {
+                object: (0x2C0, 0x2C0),
+                start: &[(22, 22, 0xC0), (23, 22, 0xC1)],
+                ride: (-0x0200, 80),
+                end: &[(22, 17, 0xCC), (23, 17, 0xCD)],
+            },
+        );
+
+    /// `$0016`, `Event_VahFortMovingPlatform2`, retail `$06C608..$06C797`: the
+    /// second platform, at chunks (22,29)-(23,29) (temp flag `$0A` clear) or
+    /// (22,24)-(23,24) (set), which rises 80 frames and sinks back.
+    VAH_FORT_MOVING_PLATFORM_2 = "Event_VahFortMovingPlatform2", 0x0016, ops: &platform(
+            PLATFORM_SLOT,
+            0x0A,
+            // Flag clear: the platform rests at the bottom and rises.
+            PlatformRow {
+                object: (0x2C0, 0x3A0),
+                start: &[(22, 29, 0xC0), (23, 29, 0xC1)],
+                ride: (-0x0200, 80),
+                end: &[(22, 24, 0xCC), (23, 24, 0xCD)],
+            },
+            // Flag set: it rests at the top and sinks.
+            PlatformRow {
+                object: (0x2C0, 0x300),
+                start: &[(22, 24, 0xC0), (23, 24, 0xC1)],
+                ride: (0x0200, 80),
+                end: &[(22, 29, 0xCC), (23, 29, 0xCD)],
+            },
+        );
+}

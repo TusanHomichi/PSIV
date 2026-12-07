@@ -35,30 +35,8 @@ use super::{Calls, Guard, Handler, Pick, Route};
 pub(super) const ROUTES: &[Route] = &[
     // EnemyAttack_Warren286 -> $1E0 (loc_1769E, ps4.asm:32706), whose
     // loc_17788 calls GetEnemySkillEffectAndRange once (32771), range 2.
-    Route {
-        enemy: 48,
-        ability: 0x1D,
-        handler: Handler::MagicDefenseUp,
-        range: 2,
-        guard: Guard::MagicDefenceNotRaised,
-        sealable: false,
-        calls: Calls::Once,
-        raises_reinforce_latch: false,
-        pick: Pick::Drawn,
-        removes_caster: false,
-    },
-    Route {
-        enemy: 49,
-        ability: 0x1D,
-        handler: Handler::MagicDefenseUp,
-        range: 2,
-        guard: Guard::MagicDefenceNotRaised,
-        sealable: false,
-        calls: Calls::Once,
-        raises_reinforce_latch: false,
-        pick: Pick::Drawn,
-        removes_caster: false,
-    },
+    barrier(48),
+    barrier(49),
     route(31, 0x10, Handler::AgilityDown, 8),
     route(32, 0x11, Handler::Poison, 8),
     route(57, 0x24, Handler::Poison, 8),
@@ -177,6 +155,14 @@ pub(super) const ROUTES: &[Route] = &[
     route(135, 0x4C, Handler::SleepParalyze, 8),
     route(135, 0x69, Handler::RestoreStats, 9),
 ];
+
+/// A BARRIER arm with the signed caster MDEF guard.
+const fn barrier(enemy: u16) -> Route {
+    Route {
+        guard: Guard::MagicDefenceNotRaised,
+        ..route(enemy, 0x1D, Handler::MagicDefenseUp, 2)
+    }
+}
 
 /// A SHIFT arm with the derived-attack guard: `EnemyAttack_DarkMaraud`'s
 /// (22111-22127, object `$260`) and ShadowSabr's fall-through.
