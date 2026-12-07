@@ -1,11 +1,11 @@
 //! Source-level float guard. Rust tokens and CommonMark blocks have one owner.
 //! No type inference, macro expansion, or generated/included documentation.
-#![forbid(unsafe_code)]
 
 mod docs;
 pub use docs::{Example, examples};
 use ra_ap_rustc_lexer::{DocStyle, FrontmatterAllowed, LiteralKind, TokenKind};
 use serde::Serialize;
+use serde_json::{Value, json};
 use std::{fs, path::Path};
 
 pub const CRATES: [&str; 3] = ["psiv-core", "psiv-data", "psiv-runtime"];
@@ -169,6 +169,7 @@ pub struct Violation {
     pub line: usize,
     pub token: String,
 }
+
 pub fn scan(root: &Path) -> Result<Vec<Violation>, String> {
     fn walk(root: &Path, path: &Path, found: &mut Vec<Violation>) -> Result<(), String> {
         let mut paths: Vec<_> = fs::read_dir(path)
@@ -218,4 +219,36 @@ pub fn scan(root: &Path) -> Result<Vec<Violation>, String> {
         walk(root, &path, &mut found)?;
     }
     Ok(found)
+}
+
+/// Scans the integer-only crates under `root` and returns a [`Report`](crate::Report).
+pub fn report(root: &Path) -> Result<crate::Report, String> {
+    let violations = scan(root)?;
+    let problems: Vec<String> = violations
+        .into_iter()
+        .map(|site| format!("{}:{}: float syntax {}", site.path, site.line, site.token))
+        .collect();
+    let summary = vec![format!(
+        "float guard: {} crate(s), {} problem(s)",
+        CRATES.len(),
+        problems.len()
+    )];
+    Ok(crate::Report { problems, summary })
+}
+
+/// Executes one JSON float-guard request (`float`, `docs`, `scan`).
+pub fn run_json(input: &str) -> Result<Value, String> {
+    let request: Value = serde_json::from_str(input).map_err(|e| e.to_string())?;
+    match request["operation"].as_str() {
+        Some("float") => Ok(json!(float_sites(
+            request["source"].as_str().ok_or("missing source")?
+        ))),
+        Some("docs") => Ok(json!(examples(
+            request["source"].as_str().ok_or("missing source")?
+        )?)),
+        Some("scan") => Ok(json!(scan(Path::new(
+            request["root"].as_str().ok_or("missing root")?
+        ))?)),
+        _ => Err("unknown float guard operation".into()),
+    }
 }

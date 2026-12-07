@@ -22,7 +22,7 @@ these crates:
 | [psiv-campaign](../rust/psiv-campaign/) | The headless campaign runner: plays a route file through `Session::frame(pad)` with ordinary pad input and writes a replayable tape ([campaign runner](campaign/CAMPAIGN_RUNNER.md)) |
 | [psiv-compare](../rust/psiv-compare/) | Presentation comparison (`presentation-rmse`): RGB RMSE of Godot captures against 320×224 oracle frames |
 | [psiv-exit-leaks](../rust/psiv-exit-leaks/) | Godot's leak reports at exit, read from a run's logs: the one check the native verifiers fail a run on ([#123](https://github.com/TusanHomichi/PSIV/issues/123)) |
-| [psiv-float-guard](../rust/psiv-float-guard/) | Source-level float guard scanning Rust tokens and CommonMark Rustdoc examples across `psiv-core`, `psiv-data` and `psiv-runtime` |
+| [psiv-check](../rust/psiv-check/) | Repository checks (`docs`, `size`, and source-level `float` guard scanning Rust tokens and CommonMark Rustdoc examples across `psiv-core`, `psiv-data` and `psiv-runtime`) |
 | [psiv-memory-verdict](../rust/psiv-memory-verdict/) | Counter availability and release memory-verdict policy; the Python native verifier calls its JSON bridge |
 | [psiv-native-verify](../rust/psiv-native-verify/) | Native observation contracts, recorded state validation and file identity checks used by the native verifiers |
 | [psiv-scene-loads](../rust/psiv-scene-loads/) | Cartridge scene-load work analysis and observations for presentation timing |

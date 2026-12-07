@@ -6,12 +6,15 @@
 //! does not take.
 
 use std::env;
+use std::io::{self, Read as _};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::thread;
 
 use psiv_check::repo_files::{repo_files, repository_root};
-use psiv_check::{Report, citations, docs_report, paths, rom_tables, size_report};
+use psiv_check::{
+    Report, citations, docs_report, float_guard, float_report, paths, rom_tables, size_report,
+};
 
 const USAGE: &str = "\
 usage: psiv-check <command> [options]
@@ -20,15 +23,17 @@ Run from the repository root.
 
 commands:
   docs [--disasm PATH] [--pack DIR]  documentation, code paths, citations and cartridge tables
-  all [--disasm PATH] [--pack DIR]   docs, then the file-size rule
+  all [--disasm PATH] [--pack DIR]   docs, size, and the float guard
   paths                              the paths tracked code names
   citations [--disasm PATH]          retail citations against the disassembly
   rom-tables [--pack DIR]            cartridge tables and tiles in the change
   size                               the file-size rule (takes no options)
+  float [--json]                     source-level float guard (or JSON bridge with --json)
 
 options:
   --disasm PATH  the disassembly (default reference/ps4disasm/ps4.asm)
   --pack DIR     the runtime pack (default $PSIV_RUNTIME_PACK, else runtime-pack/)
+  --json         read one JSON float-guard request on stdin (float only)
   -h, --help     show this message
 ";
 
@@ -40,6 +45,7 @@ enum Command {
     Citations,
     RomTables,
     Size,
+    Float,
 }
 
 impl Command {
@@ -51,6 +57,7 @@ impl Command {
             "citations" => Command::Citations,
             "rom-tables" => Command::RomTables,
             "size" => Command::Size,
+            "float" => Command::Float,
             _ => return None,
         })
     }
@@ -59,6 +66,7 @@ impl Command {
         match option {
             "--disasm" => matches!(self, Command::Docs | Command::All | Command::Citations),
             "--pack" => matches!(self, Command::Docs | Command::All | Command::RomTables),
+            "--json" => matches!(self, Command::Float),
             _ => false,
         }
     }
@@ -68,6 +76,7 @@ impl Command {
 struct Options {
     disasm: Option<PathBuf>,
     pack: Option<PathBuf>,
+    json: bool,
 }
 
 enum Parsed {
@@ -90,6 +99,13 @@ fn parse(args: &[String]) -> Result<Parsed, String> {
         };
         if !command.takes(option) {
             return Err(format!("{name} takes no argument {arg}"));
+        }
+        if option == "--json" {
+            if inline.is_some() {
+                return Err(format!("{option} takes no value"));
+            }
+            options.json = true;
+            continue;
         }
         let value = match inline {
             Some(value) => value,
@@ -121,16 +137,20 @@ fn run(command: Command, options: &Options) -> Result<bool, String> {
     let reports = match command {
         Command::Docs => vec![docs_report(&root, &files, disasm, pack)?],
         Command::All => {
-            let (docs, size) = thread::scope(|scope| {
+            let (docs, size, float) = thread::scope(|scope| {
                 let size = scope.spawn(|| size_report(&root, &files));
+                let float = scope.spawn(|| float_report(&root));
                 let docs = docs_report(&root, &files, disasm, pack);
                 (
                     docs,
                     size.join()
                         .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+                    float
+                        .join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
                 )
             });
-            vec![docs?, size]
+            vec![docs?, size, float?]
         }
         Command::Paths => {
             let (problems, count) =
@@ -156,6 +176,7 @@ fn run(command: Command, options: &Options) -> Result<bool, String> {
             }]
         }
         Command::Size => vec![size_report(&root, &files)],
+        Command::Float => vec![float_guard::report(&root)?],
     };
     reports.iter().for_each(print);
     Ok(reports.iter().all(|report| report.problems.is_empty()))
@@ -174,6 +195,23 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if matches!((command, options.json), (Command::Float, true)) {
+        let mut input = String::new();
+        let result = io::stdin()
+            .read_to_string(&mut input)
+            .map_err(|error| error.to_string())
+            .and_then(|_| float_guard::run_json(&input));
+        return match result {
+            Ok(value) => {
+                println!("{value}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("float guard: {error}");
+                ExitCode::from(2)
+            }
+        };
+    }
     match run(command, &options) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::from(1),
@@ -200,15 +238,26 @@ mod tests {
             parse(&args("docs --disasm a --pack=b")),
             Ok(Parsed::Run(Command::Docs, _))
         ));
+        assert!(matches!(
+            parse(&args("float")),
+            Ok(Parsed::Run(Command::Float, Options { json: false, .. }))
+        ));
+        assert!(matches!(
+            parse(&args("float --json")),
+            Ok(Parsed::Run(Command::Float, Options { json: true, .. }))
+        ));
         assert!(matches!(parse(&args("size -h")), Ok(Parsed::Help)));
         for refused in [
             "",
             "lint",
             "size x",
             "size --pack b",
+            "size --json",
             "paths --disasm a",
             "citations --pack b",
             "docs --disasm",
+            "float --pack b",
+            "float --json=1",
         ] {
             assert!(parse(&args(refused)).is_err(), "{refused}");
         }

@@ -7,6 +7,9 @@ publish.workspace = true
 
 [dependencies]
 fancy-regex = "0.20"
+pulldown-cmark = { version = "0.13", default-features = false }
+ra-ap-rustc_lexer = "0.185"
+serde.workspace = true
 serde_json.workspace = true
 sha1 = "0.11"
 sha2.workspace = true

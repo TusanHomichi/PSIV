@@ -18,7 +18,7 @@ from tools.py_suite import SLOW_PYTHON_MODULES
 #: Each helper the suite's modules run, by package: the variable its workers read.
 HELPERS = {"psiv-native-verify": "PSIV_NATIVE_VERIFY_BINARY",
            "psiv-memory-verdict": "PSIV_MEMORY_VERDICT_BINARY",
-           "psiv-float-guard": "PSIV_FLOAT_GUARD_BINARY",
+           "psiv-check": "PSIV_CHECK_BINARY",
            "psiv-exit-leaks": "PSIV_EXIT_LEAKS_BINARY",
            "psiv-scene-loads": "PSIV_SCENE_LOADS_BINARY"}
 

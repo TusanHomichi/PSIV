@@ -24,7 +24,7 @@ platforms are a [roadmap](ROADMAP.md) decision.
 
 The extraction tools use Python's standard library. Pixel-comparison scripts
 also use Pillow and NumPy. The repository's own checks are the Rust binary
-`psiv-check` ([Run checks](#run-checks)). The Linux input audit uses strace (included in the development shell). The float source guard is the Rust binary `psiv-float-guard`, using the Rust
+`psiv-check` ([Run checks](#run-checks)). The Linux input audit uses strace (included in the development shell). The float source guard is built into `psiv-check` (`psiv-check float`), using the Rust
 lexer and pulldown-cmark for CommonMark Rustdoc code blocks. Native automated checks on Linux use Xvfb.
 
 On an x86-64 Nix host with flakes enabled, `nix develop`, or direnv reading
@@ -222,7 +222,7 @@ Agent-assisted contributions read [AGENTS.md](../AGENTS.md) and the
 ## Run checks
 
 Both gate tiers start the Python suite by provisioning its five Rust helpers
-together (`psiv-native-verify`, `psiv-memory-verdict`, `psiv-float-guard`,
+together (`psiv-native-verify`, `psiv-memory-verdict`, `psiv-check`,
 `psiv-exit-leaks` and `psiv-scene-loads`, through `tools/rust_helper.py`)
 under a build-class reservation (nested under the gate's exclusive hold),
 before any worker starts, and handing every worker the same five binaries.
@@ -235,7 +235,7 @@ otherwise retain the stale file. Preparation builds and cleans only in
 workspace target's lock and keeps workspace test executables safe while the
 gate's Rust lane runs. A prebuilt helper named by its `PSIV_*_BINARY` variable
 (`PSIV_NATIVE_VERIFY_BINARY`, `PSIV_MEMORY_VERDICT_BINARY`,
-`PSIV_FLOAT_GUARD_BINARY`, `PSIV_EXIT_LEAKS_BINARY`,
+`PSIV_CHECK_BINARY`, `PSIV_EXIT_LEAKS_BINARY`,
 `PSIV_SCENE_LOADS_BINARY`) is used as given and skips
 its build; direct native verification still requires a current artifact
 ([native replay](campaign/CAMPAIGN_RUNNER.md#native-tape-replay)).
@@ -297,8 +297,8 @@ so a commit from before it still gets the cache.
 
 The repository checks need no local inputs. `psiv-check all` (the
 `rust/psiv-check` crate) runs the documentation check - links, anchors,
-command paths, `yaml` blocks and the code paths each source file names - and
-the [file-size rule](#file-size). With the disassembly present the
+command paths, `yaml` blocks and the code paths each source file names -, the
+[file-size rule](#file-size) and the float guard. With the disassembly present the
 documentation check also reads every `ps4.asm:N` citation against it
 (`rust/psiv-check/src/citations.rs`) and prints `citations: skipped` without
 it. With the runtime pack present it fails a file that copies the pack's battle
@@ -306,7 +306,7 @@ tables (`rust/psiv-check/src/rom_tables.rs`,
 [#149](https://github.com/TusanHomichi/PSIV/issues/149)), and says its record
 scan was skipped without one. Each part also runs alone, as
 `cargo run --manifest-path rust/Cargo.toml -p psiv-check -- docs` (or `paths`,
-`citations`, `rom-tables`, `size`); `--disasm` and `--pack` (or
+`citations`, `rom-tables`, `size`, `float`); `--disasm` and `--pack` (or
 `PSIV_RUNTIME_PACK`) point at inputs kept elsewhere. The gate builds it in a
 target directory of its own, so it never waits on the workspace build. The
 battle replay tests read their records from the same pack and skip without it.
@@ -425,7 +425,7 @@ Hosted CI (`.github/workflows/flake.yml`) runs `nix flake check` on every pull
 request and push to `main`: the part of the gate that needs no local input, in
 the Nix sandbox from the tracked tree alone. That is `psiv-check docs`
 (citations and the table comparison skipped), `psiv-check size`,
-`cargo fmt --check`, strict Clippy
+`psiv-check float`, `cargo fmt --check`, strict Clippy
 and the Rust workspace tests except those that load `runtime-pack` (listed by
 name in `packTests` in `flake.nix`), the gate's own tests (every
 `tests/test_gate*.py`: fake commands in throwaway repositories), the battle
@@ -548,13 +548,13 @@ allowed float sites. The guard ignores strings and non-code
 comments; it does not infer types or inspect external macro expansions or
 examples included from other files. Run it and its regression controls with
 `PYTHONPATH=. python3 -m unittest discover -s tests -p 'test_gate_float_guard*.py'`.
-The Python suite provisions the scanner with the other helpers before its
+The Python suite provisions `psiv-check` with the other helpers before its
 workers start; a focused run builds it once per process into `rust-helpers/`
 under the build reservation. Nix injects its immutable binary through
-`PSIV_FLOAT_GUARD_BINARY`, which can also select a prebuilt scanner for a
+`PSIV_CHECK_BINARY`, which can also select a prebuilt binary for a
 focused run inside a narrower reservation.
-The scanner crate's Rust tests compare the info-string fixture with the pinned
-Rustdoc; run `cargo test --manifest-path rust/Cargo.toml -p psiv-float-guard`
+The crate's Rust tests compare the info-string fixture with the pinned
+Rustdoc; run `cargo test --manifest-path rust/Cargo.toml -p psiv-check`
 under the build reservation for this independent grammar check.
 
 The gate does not

@@ -1,4 +1,4 @@
-//! Shared test fixtures for `psiv_data::mods` tests (zero floats: `psiv-float-guard`).
+//! Shared test fixtures for `psiv_data::mods` tests (zero floats: `psiv-check float`).
 
 use super::*;
 use crate::PACK_FORMAT_VERSION;

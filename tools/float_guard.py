@@ -11,7 +11,7 @@ except ModuleNotFoundError:
 
 ROOT = Path(__file__).resolve().parents[1]
 CRATES = ("psiv-core", "psiv-data", "psiv-runtime")
-HELPER = rust_helper.Helper("psiv-float-guard", "PSIV_FLOAT_GUARD_BINARY", "Rust float guard")
+HELPER = rust_helper.Helper("psiv-check", "PSIV_CHECK_BINARY", "Rust float guard")
 
 
 @lru_cache(maxsize=1)
@@ -23,7 +23,8 @@ def binary():
 
 
 def request(operation, **fields):
-    result = subprocess.run([binary()], input=json.dumps(dict(operation=operation, **fields)),
+    result = subprocess.run([binary(), "float", "--json"],
+                            input=json.dumps(dict(operation=operation, **fields)),
                             text=True, capture_output=True, check=False)
     if result.returncode:
         raise RuntimeError(result.stderr)

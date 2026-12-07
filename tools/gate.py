@@ -118,8 +118,9 @@ EXIT_UNEQUIPPED = 126
 CERTIFY_COMMAND = "nix develop --command python3 tools/certify.py"
 
 #: The repository's own checks (`psiv-check all`): documentation, code paths,
-#: citations, cartridge tables and the file-size rule. It builds in a target
-#: directory of its own, so it never waits on the cargo lane's build lock.
+#: citations, cartridge tables, the file-size rule and the float guard. It builds
+#: in a target directory of its own, so it never waits on the cargo lane's build
+#: lock.
 CHECKS_COMMAND = ("cargo run --locked --quiet --manifest-path rust/Cargo.toml"
                   " --target-dir ${CARGO_TARGET_DIR:-rust/target}/psiv-check -p psiv-check -- all")
 

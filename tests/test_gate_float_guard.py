@@ -85,8 +85,8 @@ class ScannerBinaryTests(unittest.TestCase):
                 commands.append(command)
                 target = Path(command[command.index('--target-dir') + 1])
                 return SimpleNamespace(returncode=0, stderr='', stdout=json.dumps({
-                    'reason': 'compiler-artifact', 'target': {'name': 'psiv-float-guard'},
-                    'executable': str(target / 'debug/psiv-float-guard')}))
+                    'reason': 'compiler-artifact', 'target': {'name': 'psiv-check'},
+                    'executable': str(target / 'debug/psiv-check')}))
 
             def hold(*args, **kwargs):
                 holds.append(kwargs['lock_class'])
@@ -96,16 +96,16 @@ class ScannerBinaryTests(unittest.TestCase):
                     patch('subprocess.run', side_effect=cargo), \
                     patch('tools.heavy_lock.heavy_lock_path', return_value=Path(tmp) / 'lock'), \
                     patch('tools.heavy_lock.hold_heavy_lock', side_effect=hold):
-                os.environ.pop('PSIV_FLOAT_GUARD_BINARY', None)
-                self.assertEqual(float_guard.binary(), str(workspace / 'rust-helpers/debug/psiv-float-guard'))
-                self.assertEqual(float_guard.binary(), str(workspace / 'rust-helpers/debug/psiv-float-guard'))
+                os.environ.pop('PSIV_CHECK_BINARY', None)
+                self.assertEqual(float_guard.binary(), str(workspace / 'rust-helpers/debug/psiv-check'))
+                self.assertEqual(float_guard.binary(), str(workspace / 'rust-helpers/debug/psiv-check'))
         self.assertEqual(len(commands), 1, commands)  # once per process
         self.assertEqual(commands[0][:2], ['cargo', 'build'])
         self.assertEqual(Path(commands[0][commands[0].index('--target-dir') + 1]), workspace / 'rust-helpers')
-        self.assertIn('psiv-float-guard', commands[0])
+        self.assertIn('psiv-check', commands[0])
         self.assertEqual(holds, ['build'])
 
     def test_a_supplied_scanner_needs_no_cargo(self):
-        with patch.dict(os.environ, {'PSIV_FLOAT_GUARD_BINARY': '/supplied/psiv-float-guard'}), \
+        with patch.dict(os.environ, {'PSIV_CHECK_BINARY': '/supplied/psiv-check'}), \
                 patch('subprocess.run', side_effect=AssertionError('cargo')):
-            self.assertEqual(float_guard.binary(), '/supplied/psiv-float-guard')
+            self.assertEqual(float_guard.binary(), '/supplied/psiv-check')

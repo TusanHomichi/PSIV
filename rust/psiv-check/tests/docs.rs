@@ -603,8 +603,10 @@ fn all_runs_the_size_rule_after_the_documentation() {
         .unwrap_or_else(|| panic!("{}", run.out));
     assert!(checked < size, "{}", run.out);
     assert!(run.has("; 0 problem(s)\n"), "{}", run.out);
+    assert!(run.has("1 over the limit; 1 problem(s)\n"), "{}", run.out);
     assert!(
-        run.out.ends_with("1 over the limit; 1 problem(s)\n"),
+        run.out
+            .ends_with("float guard: skipped (no retail crates)\n"),
         "{}",
         run.out
     );

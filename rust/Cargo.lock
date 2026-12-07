@@ -353,6 +353,9 @@ version = "0.1.0"
 dependencies = [
  "fancy-regex",
  "psiv-testkit",
+ "pulldown-cmark",
+ "ra-ap-rustc_lexer",
+ "serde",
  "serde_json",
  "sha1",
  "sha2",
@@ -394,17 +397,6 @@ name = "psiv-exit-leaks"
 version = "0.1.0"
 dependencies = [
  "psiv-testkit",
-]
-
-[[package]]
-name = "psiv-float-guard"
-version = "0.1.0"
-dependencies = [
- "psiv-testkit",
- "pulldown-cmark",
- "ra-ap-rustc_lexer",
- "serde",
- "serde_json",
 ]
 
 [[package]]

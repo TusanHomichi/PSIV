@@ -3,7 +3,7 @@
 //! attribute, and an info string whose braces close before they open is not
 //! Rust (Rustdoc rejects it: `unexpected character '}'`).
 
-use psiv_float_guard::{Example, examples};
+use psiv_check::float_guard::{Example, examples};
 
 fn found(source: &str) -> Vec<(String, Vec<usize>)> {
     examples(source)

@@ -11,6 +11,7 @@ use std::path::Path;
 
 pub mod citations;
 pub mod docs;
+pub mod float_guard;
 mod lanes;
 mod markdown;
 mod parallel;
@@ -90,6 +91,22 @@ pub fn size_report(root: &Path, files: &[String]) -> Report {
     let (problems, counts) = size::check(root, files);
     let summary = vec![size::summary(&counts, problems.len())];
     Report { problems, summary }
+}
+
+/// The source-level float guard at `root`. Fails closed if any retail crate
+/// is present without all three, and skips only in docs-only test trees.
+pub fn float_report(root: &Path) -> Result<Report, String> {
+    let has_retail_crates = is_own_tree(root)
+        || float_guard::CRATES
+            .iter()
+            .any(|name| root.join("rust").join(name).exists());
+    if !has_retail_crates {
+        return Ok(Report {
+            problems: Vec::new(),
+            summary: vec!["float guard: skipped (no retail crates)".to_owned()],
+        });
+    }
+    float_guard::report(root)
 }
 
 #[cfg(test)]
