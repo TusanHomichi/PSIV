@@ -31,7 +31,17 @@ use crate::shell_ui::{
     style_primary_button, styled_label_aligned, ui_scale_factor,
 };
 
-use model::{PauseItem, PauseMenuState, PauseView, can_escape_open_pause, format_controls_legend};
+use model::{
+    PauseItem, PauseMenuState, PauseView, any_joypad_pressed, can_escape_open_pause,
+    format_controls_legend,
+};
+
+fn is_guide_button_pressed(input: &Input) -> bool {
+    let pads = input.get_connected_joypads();
+    any_joypad_pressed((0..pads.len()).map(|i| pads.at(i) as i32), |dev| {
+        input.is_joy_button_pressed(dev, JoyButton::GUIDE)
+    })
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PauseCommand {
@@ -756,7 +766,7 @@ impl Field {
         let pause_trigger_down = esc_down
             || input.is_physical_key_pressed(Key::F10)
             || input.is_physical_key_pressed(Key::PAUSE)
-            || input.is_joy_button_pressed(0, JoyButton::GUIDE);
+            || is_guide_button_pressed(&input);
         let trigger_edge =
             take_trigger_down(pause_trigger_down, &mut self.shell_state.pause_key_down);
 

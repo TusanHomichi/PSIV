@@ -177,6 +177,23 @@ impl PauseMenuState {
     }
 }
 
+/// Returns whether a joypad button is pressed on any connected device,
+/// falling back to device `0` when no joypads are enumerated (for example
+/// synthetic input events in headless runs).
+pub(crate) fn any_joypad_pressed(
+    connected_devices: impl IntoIterator<Item = i32>,
+    mut is_pressed: impl FnMut(i32) -> bool,
+) -> bool {
+    let mut saw_any = false;
+    for dev in connected_devices {
+        saw_any = true;
+        if is_pressed(dev) {
+            return true;
+        }
+    }
+    !saw_any && is_pressed(0)
+}
+
 /// Formats active action bindings and desktop shell hotkeys for the read-only Controls Legend.
 pub(crate) fn format_controls_legend(
     settings: &PlayerSettings,
@@ -262,5 +279,14 @@ mod tests {
                 .iter()
                 .any(|(k, v)| k == "Save Screenshot" && v == "F12")
         );
+    }
+
+    #[test]
+    fn any_joypad_pressed_detects_nonzero_connected_devices_and_empty_fallback() {
+        assert!(any_joypad_pressed([1], |dev| dev == 1));
+        assert!(any_joypad_pressed([1, 3], |dev| dev == 3));
+        assert!(!any_joypad_pressed([1, 3], |_| false));
+        assert!(any_joypad_pressed([], |dev| dev == 0));
+        assert!(!any_joypad_pressed([], |_| false));
     }
 }

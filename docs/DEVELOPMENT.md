@@ -72,15 +72,14 @@ From the repository root:
 git clone https://github.com/alechenninger/ps4disasm reference/ps4disasm
 git -C reference/ps4disasm checkout --detach 5d8dcb56943d2d9430b702950daab4436fb109e8
 ./oracle/build_core.sh
-python3 -m psiv_tools inspect "/path/to/Phantasy Star IV (USA).md"
 cargo run --release --manifest-path rust/Cargo.toml -p psiv-pack -- "/path/to/Phantasy Star IV (USA).md" runtime-pack
 ```
 
 The disassembly is a research reference: the tests, the oracle and the
 documents cite it, and the pack does not read it. The commit above is the one
-the citations were checked against. `inspect` prints the ROM's verified SHA-256
-and refuses any other image; the ROM is an argument to both commands and can
-live anywhere.
+the citations were checked against. `psiv-pack` verifies the ROM's SHA-256 and
+refuses any other image; the ROM is an argument to `psiv-pack` and can live
+anywhere.
 
 `./oracle/build_core.sh` fetches Genesis Plus GX at its pinned commit
 `2d7131c5efa606f649d36e1685a8ca47c24f31b3` into the ignored `oracle/gpgx-src/`,
@@ -106,11 +105,10 @@ The full pack includes all 361 real maps (`psiv-pack` always builds the
 complete map set). The ROM, disassembly checkout and generated pack are
 [local inputs](../AGENTS.md#protect-local-inputs-and-evidence).
 
-`generated/` (the Python research extractor's tables and PNGs) is no runtime,
+`generated/` (from the retired Python research extractor) is no runtime,
 oracle or test input: the oracle tools and the tests read the battle and
-dialogue tables from the runtime pack. The research commands still write it on
-request ([research outputs](EXTRACTION.md#research-outputs)), and Git still
-ignores it.
+dialogue tables from the runtime pack ([research outputs](EXTRACTION.md#research-outputs)),
+and Git still ignores it.
 
 A pack built by an older extractor fails to load with an explicit rebuild
 message; rerun the full pack command above. Preserve any pack that retained
@@ -369,7 +367,6 @@ distinction with the result.
 `psiv-pack` is the sole builder. Its Rust tests preserve the extraction
 contracts ported before Python retirement. The full gate runs these as part of
 `cargo test --workspace`; only absent local inputs may skip their retail cases.
-The independent Python research tools and their tests remain.
 
 | Concern | Contract owner |
 | --- | --- |
