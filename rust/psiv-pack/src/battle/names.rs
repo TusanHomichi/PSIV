@@ -1,4 +1,4 @@
-//! The name tables `psiv_tools/core.py` and `psiv_tools/symbols.py` attach to
+//! The name tables ported from retired `psiv_tools.core` and `psiv_tools.symbols` attached to
 //! battle records: the extractor's names, the disassembly's symbols, and the
 //! byte meanings. They are names for ids, not cartridge content. The
 //! cartridge's own display names come from [`display_names`].

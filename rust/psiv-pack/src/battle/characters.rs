@@ -1,5 +1,5 @@
 //! `battle/characters.json`: the port of `extract_characters` in
-//! `psiv_tools/core.py` and `build_characters` in
+//! retired `psiv_tools.core` and `build_characters` in
 //! [retired battle_records](https://github.com/TusanHomichi/PSIV/blob/902868b517fd6b8eb0aee15b5dd500623cc7954c/psiv_tools/battle_records.py), whose docs give the reasons: the eleven
 //! `InitialCharStats` records, and the RAM `InitializeCharStats` leaves once
 //! it has applied one (the `initialized` block, a conformance vector derived

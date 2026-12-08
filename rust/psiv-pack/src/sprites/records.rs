@@ -1,5 +1,5 @@
 //! Sprite mapping and animation records, byte for byte:
-//! `psiv_tools/sprites/records.py`, whose package docstring is the transcription.
+//! retired `psiv_tools.sprites.records`, whose docstring held the transcription.
 
 use crate::PackError;
 use crate::rom::hex6;

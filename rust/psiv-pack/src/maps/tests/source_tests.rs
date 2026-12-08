@@ -1,4 +1,4 @@
-//! Optional disassembly checks from tests/test_maps.py. The reference fork is
+//! Optional disassembly checks retained from retired `test_maps`. The reference fork is
 //! a symbol oracle only; record behavior is checked against verified retail.
 
 use super::retail_tests::{array, retail};

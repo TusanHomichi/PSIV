@@ -1,7 +1,7 @@
 //! The one ROM the pack is built from, and the check that refuses any other.
 //!
-//! The identity is the image's SHA-256 (`psiv_tools/core.py`,
-//! `EXPECTED_SHA256`). The refusal's wording is the Python builder's, so the
+//! The identity is the image's SHA-256 (retired `psiv_tools.core`,
+//! `EXPECTED_SHA256`). The refusal's wording is the original builder's, so the
 //! setup screen keeps the established refusal wording. CLI tests exercise
 //! wrong and unreadable ROMs without changing the output.
 
@@ -16,7 +16,7 @@ use crate::maps::{ExtractedMaps, extract_maps};
 use crate::png::hex;
 use crate::sprites::objects::{FieldObjectRoutine, scan_field_objects};
 
-/// SHA-256 of the US retail image, as `psiv_tools/core.py` states it.
+/// SHA-256 of the US retail image (matching retired `psiv_tools.core`).
 pub const EXPECTED_SHA256: &str =
     "511f35cc11f88316f8b8940e28ab298bd75a4da193672a80172884d6eb913b6a";
 

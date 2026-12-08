@@ -1,4 +1,4 @@
-//! Retail and optional symbol-oracle checks from tests/test_shops.py (#560).
+//! Retail and optional symbol-oracle checks retained from retired `test_shops` (#560).
 use super::*;
 use crate::test_support::retail_rom;
 use std::collections::{BTreeMap, BTreeSet};

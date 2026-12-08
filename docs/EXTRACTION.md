@@ -147,13 +147,13 @@ The primary level-table block occupies `0x2856B0..0x28A735` (20,614 bytes). The 
 
 ## Graphics
 
-`psiv_tools/nemesis.py` is transcribed from the game's own `NemDecomp` routine, the same way `kosinski.py` was. Its three load-bearing quirks are documented in `docs/source-notes/formats.md`; the short version is that output length comes from the header alone, the routine reads one lookahead byte it may never use (so consumed length is exact-or-plus-one), and XOR mode accumulates over the whole blob.
+`rust/psiv-pack/src/decode/nemesis.rs` transcribes the game's own `NemDecomp` routine, the same way Kosinski decompression was transcribed. Its three load-bearing quirks are documented in `docs/source-notes/formats.md`; the short version is that output length comes from the header alone, the routine reads one lookahead byte it may never use (so consumed length is exact-or-plus-one), and XOR mode accumulates over the whole blob.
 
 Located art: 12 named singletons (fonts, title/Sega art, window tiles), all 36 dialogue portraits via the pointer table at `0x06A4B0`, and 20 distinct battle backgrounds via the 32-entry table at `0x006ED4` — 68 blobs, 10,434 tiles. Battle backgrounds carry an internal length oracle: each art blob's Enigma plane mapping is stored immediately after it, so the compressed length is derivable from the cartridge alone. Portraits are 36 row-major tiles (48×48). Battle palettes are proven to occupy CRAM line 0 indices 1–13 with index 0 forced black.
 
-`extract` emits only metadata (offsets, sizes, tile counts, sha256s, palette values) — decoded pixels never enter committed files. `python -m psiv_tools art <rom> <outdir>` renders the sheets to PNG locally.
+`psiv-pack` emits only metadata (offsets, sizes, tile counts, sha256s, palette values) into committed JSON — decoded pixels go into the local generated pack's PNGs.
 
-Art composes now: `psiv_tools/enigma.py` (transcribed from the game's own `EniDecomp`, which implements a reduced Enigma — V/H flips only) decodes the plane mappings, and `psiv_tools/planes.py` composes art + mapping + palette into finished screens. Art without a proven palette still renders against a grayscale index ramp rather than a guessed line.
+Art composes through `rust/psiv-pack/src/decode/enigma.rs` (transcribed from the game's own `EniDecomp`, which implements a reduced Enigma — V/H flips only) and `rust/psiv-pack/src/gfx.rs` (`compose`), which pair art + mapping + palette into finished screens. Art without a proven palette still renders against a grayscale index ramp rather than a guessed line.
 
 ## Map layouts and collision
 
@@ -161,7 +161,7 @@ Reproduce the layout and collision checks with the local US retail ROM in place
 (see [local prerequisites](DEVELOPMENT.md#prepare-the-local-pack)):
 
 ```bash
-python3 tools/heavy_lock.py run --class python -- python3 -m unittest tests.test_layouts
+cargo test --manifest-path rust/Cargo.toml -p psiv-pack --lib maps::layouts::
 ```
 
 The former hand-selected layout PNG directory is retired; these checks render
@@ -175,7 +175,7 @@ Original map images and all pre-existing map fields remain unchanged.
 See [the census and frame contract](field/MAP_UPDATES.md) for retail citations,
 supported classes, negative controls and full-pack comparison evidence.
 
-Field maps are built from 32×32-pixel chunks: 16 Mega Drive pattern-name words each, Kosinski-compressed and loaded back to back into `Chunk_Table`. Each plane's layout is one byte per chunk, also Kosinski, and the map record says which plane the collision reader uses. Bit 14 of a chunk word — the bit that would be the high palette-select bit — is a collision flag the game masks off before the VDP sees it (so field tiles can only use CRAM lines 0–1), and the four flags of a 2×2-tile cell spell out a 4-bit collision type per 16 pixels (0 normal, 1 map change, 2 recovery, 8 solid, 9 water, $A sand, $B ice, $C shop; 8–C block). Proven on Piata, PiataItemShop and IslandCave; `tests/test_layouts.py` checks the composed town pixels against a pinned digest, all six doorways against collision type 1, and the shop-location table's counter position against a shop cell. The two overworlds use a paged format: uncompressed 1,024-byte pages of chunk ids streamed through a rolling 4KB window as the camera moves, 128×128 chunks per plane, wrapping at 4,096 px on both axes — the planet is a globe. Nine page-copy hooks rewrite layout cells from event flags (spaceports appearing, the Bio Plant sealing); the pack emits those as `layout_patches`. Priority tiles (bit 15, which survives the collision-bit mask) draw above sprites on hardware; every map with priority tiles gets a transparent overlay PNG so the renderer reproduces that ordering.
+Field maps are built from 32×32-pixel chunks: 16 Mega Drive pattern-name words each, Kosinski-compressed and loaded back to back into `Chunk_Table`. Each plane's layout is one byte per chunk, also Kosinski, and the map record says which plane the collision reader uses. Bit 14 of a chunk word — the bit that would be the high palette-select bit — is a collision flag the game masks off before the VDP sees it (so field tiles can only use CRAM lines 0–1), and the four flags of a 2×2-tile cell spell out a 4-bit collision type per 16 pixels (0 normal, 1 map change, 2 recovery, 8 solid, 9 water, $A sand, $B ice, $C shop; 8–C block). Proven on Piata, PiataItemShop and IslandCave; `rust/psiv-pack/src/maps/layouts/retail_tests.rs` checks the composed town pixels against a pinned digest, all six doorways against collision type 1, and the shop-location table's counter position against a shop cell. The two overworlds use a paged format: uncompressed 1,024-byte pages of chunk ids streamed through a rolling 4KB window as the camera moves, 128×128 chunks per plane, wrapping at 4,096 px on both axes — the planet is a globe. Nine page-copy hooks rewrite layout cells from event flags (spaceports appearing, the Bio Plant sealing); the pack emits those as `layout_patches`. Priority tiles (bit 15, which survives the collision-bit mask) draw above sprites on hardware; every map with priority tiles gets a transparent overlay PNG so the renderer reproduces that ordering.
 
 Live scene writes use the same `patch_tiles` atlas as load-time effects;
 `map_effects.scene_patch_chunks` in the manifest records each map's extracted

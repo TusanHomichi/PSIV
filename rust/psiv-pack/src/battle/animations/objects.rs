@@ -1,4 +1,4 @@
-//! The port of `psiv_tools/battle_animation_objects.py`: the byte-level
+//! The port of retired `psiv_tools.battle_animation_objects`: the byte-level
 //! decoders for one battle object's helper calls, `$08`/`$28` pointer
 //! assignments, timed mapping sequences (fixed, variable and selector), and
 //! `LoadPLC1` art loads. That module's docs give the four presentation

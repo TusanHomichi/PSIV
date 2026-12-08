@@ -27,9 +27,9 @@ map reload — is listed with its port status in
 
 **Layout writes are held to the pack.** Every `SceneOp::WriteMapChunks` needs a chunk the pack's
 patch atlas carries for its map (`write_scene_map_chunks` refuses one it cannot resolve, #67).
-`psiv_tools.map_patches.SCENE_CHUNK_WRITES` is the one cited table of those writes (the Rust pack
-builder's `SCENE_CHUNK_WRITES` holds the same rows, `tests/test_map_patches.py`) and
-[`rust/psiv-pack/tests/scene_chunk_atlas.rs`](../../rust/psiv-pack/tests/scene_chunk_atlas.rs)
+`SCENE_CHUNK_WRITES` in `rust/psiv-pack/src/maps/patches/scene_writes.rs` is the
+one cited table of those writes (`rust/psiv-pack/src/maps/patches/retail_tests.rs`)
+and [`rust/psiv-pack/tests/scene_chunk_atlas.rs`](../../rust/psiv-pack/tests/scene_chunk_atlas.rs)
 fails a compiled registry write with no row, or a row the pack does not resolve, naming the scene
 and the chunk.
 

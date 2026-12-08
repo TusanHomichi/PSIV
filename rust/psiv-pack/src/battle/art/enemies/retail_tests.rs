@@ -1,4 +1,4 @@
-//! The static enemy checks from tests/test_battle_art.py (#550).
+//! The static enemy checks retained from retired `test_battle_art` (#550).
 //! Dynamic replacement pieces and their coverage belong to #551.
 
 use super::*;

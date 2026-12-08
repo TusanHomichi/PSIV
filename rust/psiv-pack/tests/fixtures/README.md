@@ -2,10 +2,10 @@
 
 `primitives.json` contains synthetic inputs only. Its 99 decoder calls were
 recorded from the passing `TestEnigmaHeader`, `TestEnigmaDecoder` and
-`TestNemesisDecoder` methods in `tests/test_enigma.py` and `tests/test_gfx.py`
+`TestNemesisDecoder` methods in retired `test_enigma` and `test_gfx`
 at `382f8770`. Each call retains its originating test name, arguments, decoded
 output and consumed length, or an explicit refusal. Header-only calls retain
-the five Rust header fields. The 40 PNGs are `tests/test_png.py`'s indexed and
+the five Rust header fields. The 40 PNGs are retired `test_png`'s indexed and
 RGB examples, re-encoded with filters 0–4 and compression levels 0, 1, 6 and 9,
 split IDAT chunks and an ancillary annotation. Their expected image digests
 come from the original unfiltered images. Compressed file bytes are inputs,

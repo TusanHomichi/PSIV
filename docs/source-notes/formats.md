@@ -36,9 +36,9 @@ rather than emitting placeholders.
 
 ## Kosinski decompression
 
-`psiv_tools/kosinski.py` is a transcription of `KosDecomp` in `ps4.asm`, not an
+`rust/psiv-pack/src/decode/kosinski.rs` is a transcription of `KosDecomp` in `ps4.asm`, not an
 implementation written from a prose description of the format. Each branch of
-the Python decoder names the asm label it corresponds to. Two details were
+the decoder names the asm label it corresponds to. Two details were
 taken from the routine rather than assumed:
 
 - Description fields are 16-bit little-endian and their bits are consumed
@@ -56,7 +56,7 @@ end marker at exactly the annotated end address.
 
 ## Nemesis decompression
 
-`psiv_tools/nemesis.py` is a transcription of `NemDecomp` / `Nem_ProcessCompressedData` /
+`rust/psiv-pack/src/decode/nemesis.rs` is a transcription of `NemDecomp` / `Nem_ProcessCompressedData` /
 `Nem_BuildCodeTable` (`ps4.asm:84605-84797`), not an implementation from a prose
 description. Three details were taken from the routine rather than assumed:
 
@@ -90,7 +90,7 @@ same mirroring phenomenon as the level tables); title palettes `0x1D29BC` /
 
 ## Enigma decompression
 
-`psiv_tools/enigma.py` is a transcription of `EniDecomp` in `ps4.asm`. Six
+`rust/psiv-pack/src/decode/enigma.rs` is a transcription of `EniDecomp` in `ps4.asm`. Six
 details taken from the routine rather than assumed: PSIV implements a reduced
 Enigma (V/H flip flags only — a stream declaring P or CC bits would
 desynchronise, so `read_header` rejects flag bytes above 3); the format entry
@@ -122,7 +122,7 @@ sprite-mapping records after the stream — pinned).
 361 real maps totalling 59,512 bytes over `0x100684..0x1CB01A`, 56 ErrorTrap
 nulls matching the `Null*` symbols). The record grammar is transcribed from
 `GameMode_LoadFieldMap` and its subroutines; consumption rules per section are
-documented in `psiv_tools/maps/records.py`. Notable proven quirks: MapID 0/1
+documented in `rust/psiv-pack/src/maps/records.rs`. Notable proven quirks: MapID 0/1
 (the overworlds) omit the 8-byte layout-pointer section entirely; `$FFFE` in
 the sprite list is not a terminator but a decompress-to-RAM prefix; the scroll
 section has a conditional 6/14/22-byte length; treasure-chest meseta is stored

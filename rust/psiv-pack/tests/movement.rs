@@ -1,8 +1,7 @@
 //! #410: an attack object's `addq`/`subq.w #n,d16(a4)` coordinate writes keep
 //! their own quick value (bits 11-9, 0 means 8) and direction (bit 8). The
 //! decoder once read the effective-address bits, so every one came out
-//! `addq.w #6`. Synthetic code; no ROM. `tests/test_battle_animation_movement.py`
-//! holds the Python decoder to the same cases.
+//! `addq.w #6`. Synthetic code; no ROM (retired `test_battle_animation_movement`).
 
 use psiv_pack::battle::animations::movement::coordinate_sites;
 

@@ -91,7 +91,7 @@ fn write_checked<T: serde::de::DeserializeOwned>(
     crate::write_json(root, relative, &checked)
 }
 
-/// `ENEMY_CRAM_LINES` (`psiv_tools/battle_art.py`): the lines an enemy body
+/// `ENEMY_CRAM_LINES` (from retired `psiv_tools.battle_art`): the lines an enemy body
 /// draws with.
 const ENEMY_CRAM_LINES: [u8; 2] = [1, 2];
 

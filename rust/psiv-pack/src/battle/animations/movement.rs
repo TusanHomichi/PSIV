@@ -1,5 +1,5 @@
-//! `_coordinate_sites` and `_movement_evidence` from
-//! `psiv_tools/battle_animations.py`: a small opcode decoder for the direct
+//! `_coordinate_sites` and `_movement_evidence` from retired
+//! `psiv_tools.battle_animations`: a small opcode decoder for the direct
 //! writes to a battle object's `$2C`/`$2E` position and `$30`/`$34`
 //! fixed-point fields, and the movement verdict for the selected object.
 

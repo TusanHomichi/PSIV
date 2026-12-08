@@ -182,14 +182,14 @@ listed above.
 
 ## Extraction and presentation contract
 
-`psiv_tools/map_updates.py` follows the dispatcher's table pointer, validates all
+`rust/psiv-pack/src/maps/updates.rs` follows the dispatcher's table pointer, validates all
 64 zero-return routine boundaries, decodes gates/clocks/ROM table reads, and
 binds the unchanged list order. Palette words, sine samples and Edge blob
 windows exist only in the ignored pack. The manifest adds `map_updates` census;
 each map adds `map_updates`, `map_update_palette` (64 raw CRAM words), and where
 needed `map_update_images` (original PNG → added index PNG).
 
-`psiv_tools/map_updates_render.py` retains indexed PNG IDAT and alpha bytes and
+`rust/psiv-pack/src/png.rs` (`index_png`) retains indexed PNG IDAT and alpha bytes and
 replaces only PLTE with an index transport. Equal RGB colors remain distinct
 slots. Original PNGs are untouched. Godot maps those slots through the runtime
 CRAM shadow, using the measured [RGB565 ramps](COLOR_PIPELINE.md); all phase,

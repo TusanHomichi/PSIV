@@ -1,4 +1,4 @@
-//! Pixel and priority contracts retained from tests/test_layouts.py and tests/test_render.py.
+//! Pixel and priority contracts retained from retired `test_layouts` and `test_render`.
 use super::tests::{layout, patterns};
 use super::*;
 use crate::maps::layouts::{MapLayout, Plane};

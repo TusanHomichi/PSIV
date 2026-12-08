@@ -1,4 +1,4 @@
-//! The port of `psiv_tools/battle_animation_receipts.py`: the checked-in
+//! The port of retired `psiv_tools.battle_animation_receipts`: the checked-in
 //! oracle receipts that close the residual enemy attack presentations. Those
 //! module docs give the reasons. The receipt file is a tracked fixture, built
 //! into the program so the pack still needs nothing but the ROM.

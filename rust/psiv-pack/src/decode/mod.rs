@@ -1,11 +1,11 @@
 //! The cartridge's three decompressors, and the table that decodes each
 //! stream once per build.
 //!
-//! Each decoder is a transcription of its Python counterpart, which owns the
-//! retail citations (`psiv_tools/nemesis.py`, `kosinski.py`, `enigma.py`).
+//! Each decoder is a transcription of its retired Python counterpart
+//! (`psiv_tools.nemesis`, `kosinski`, `enigma`).
 //! Frozen synthetic and retail contracts check outputs and consumed lengths.
 //!
-//! [`Decodes`] is `psiv_tools/decode_cache.py`'s scope: sections share it,
+//! [`Decodes`] is retired `psiv_tools.decode_cache`'s scope: sections share it,
 //! so a stream several sections read (an enemy's art and its palette
 //! variants) is decoded once. It lives for one build and is keyed by the
 //! decoder and its arguments; the input is always the build's one ROM.

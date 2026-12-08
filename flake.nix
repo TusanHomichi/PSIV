@@ -257,7 +257,6 @@
             "tests.test_native_presentations"
             "tests.test_memory_policy_startup"
             "tests.test_release"
-            "tests.test_text_files"
           ];
         in {
 

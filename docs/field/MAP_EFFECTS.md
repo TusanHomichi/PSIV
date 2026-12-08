@@ -5,7 +5,7 @@ Zema's doors open, Alys no longer standing in the academy. Findings are cited
 to retail addresses; the disassembly clone is an orientation source only, and
 where the two disagree the cartridge wins (§7).
 
-Extractor: `psiv_tools/map_effects/`. Emission: per-map `map_effects` and
+Extractor: `rust/psiv-pack/src/maps/effects/`. Emission: per-map `map_effects` and
 `layout_variants` on each map record, census under `manifest.map_effects`.
 
 ---
@@ -125,7 +125,7 @@ colour.
 
 ### Census by write kind
 
-Every referenced entry, by what its paths write (`tests/test_map_effects.py`
+Every referenced entry, by what its paths write (`rust/psiv-pack/src/maps/effects/contract_tests.rs`
 holds the counts). 117 of the 127 referenced entries decode; the 10 that do
 not are listed in `manifest.map_effects.undecoded_entries` with their reason.
 A path whose only writes are ones this slice does not model is emitted with

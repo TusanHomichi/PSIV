@@ -1,4 +1,4 @@
-//! The `sound` section: raw sound records, the port of `psiv_tools/sound.py`.
+//! The `sound` section: raw sound records, the port of retired `psiv_tools.sound`.
 //!
 //! The cartridge uses a modified SMPS 68k driver. The section keeps that
 //! format as found (records, relative pointers, command bytes, voices,

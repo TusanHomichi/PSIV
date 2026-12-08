@@ -1,5 +1,5 @@
-//! `battle/enemy_animations.json`: the port of
-//! `psiv_tools/battle_animations.py`, whose module docs give the reasons. Each
+//! `battle/enemy_animations.json`: the port of retired
+//! `psiv_tools.battle_animations`. Each
 //! enemy's `EnemyAttackOffs` routine is followed through the battle objects it
 //! creates to the exact `Sound_Index` write, the timed mapping sequence a
 //! retail frame helper consumes, the attack PLC art, and the coordinate

@@ -126,8 +126,7 @@ negative control sets `$85` without a write or reload: the lower-right roof
 stays walkable. All five writes are required while `$85` is still clear, so
 the load hook cannot substitute for the scene's animation.
 
-`tests/test_crash_landing.py` checks the retail map/stride/plane operands,
-all five source rows, plain atlas pixels and priority pixels against a
-one-chunk map render, collision nibbles, and the manifest census. Negative
-controls reject truncated/missing/early terminators and exclude Dezolis from
-the temple chunk census.
+`rust/psiv-pack/src/maps/patches/retail_tests.rs` checks the retail map/stride/plane operands,
+all five source rows, plain atlas pixels and priority pixels, collision nibbles,
+and the manifest census. Negative controls reject truncated/missing/early
+terminators and exclude Dezolis from the temple chunk census.

@@ -153,7 +153,7 @@ APP_FILES = frozenset({
 
 #: The first run's lines the smoke test waits for (`pack_setup.rs`), and the
 #: builder's refusal of a file that is not the ROM (its wording is the
-#: builder's own, kept by `psiv-pack` from `psiv_tools/core.py`).
+#: builder's own, kept by `psiv-pack` from `rust/psiv-pack/src/rom.rs`).
 SETUP_SHOWN = "pack setup: no usable runtime pack at "
 BUILD_STARTED = "pack setup: building "
 NOT_THE_ROM = "is not the US retail ROM PSIV builds from"

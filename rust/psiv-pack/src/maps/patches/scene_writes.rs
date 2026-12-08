@@ -1,8 +1,7 @@
-//! The scene layout writes the atlas must carry: [`SCENE_CHUNK_WRITES`], the
-//! one cited table (`psiv_tools/map_patches.py` keeps the citations, and
-//! `tests/test_map_patches.py` holds its rows to these), and the Garuberk
-//! Tower door tables. `rust/psiv-pack/tests/scene_chunk_atlas.rs` holds the
-//! compiled scene registry and a built pack to both.
+//! The scene layout writes the atlas must carry: [`SCENE_CHUNK_WRITES`] (with
+//! its retail pins) and the Garuberk Tower door tables.
+//! `rust/psiv-pack/tests/scene_chunk_atlas.rs` holds the compiled scene
+//! registry and a built pack to both.
 
 use std::collections::BTreeSet;
 

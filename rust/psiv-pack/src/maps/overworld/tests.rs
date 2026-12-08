@@ -1,4 +1,4 @@
-//! Paged extraction contracts retained from test_overworld.py (#554).
+//! Paged extraction contracts retained from retired `test_overworld` (#554).
 //! Expected page bytes come from the local verified ROM, never a digest fixture.
 use super::*;
 use crate::test_support::cached_retail;

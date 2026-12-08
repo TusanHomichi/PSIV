@@ -327,10 +327,11 @@ numbering, `bit = 7 - (id & 7)`.
 ### Flag-clear extraction
 
 The extractor now recognizes `flag_clear` writes and the byte-immediate form
-used by the retail routines. `psiv_tools/map_effects/` emits the bank and
-flag ID and includes them in its census; `tests/test_map_effects.py` covers
-the decoding. The core also retains the transcribed map-load clear table in
-`rust/psiv-core/src/map_load.rs`. The earlier missing-decoder task is closed.
+used by the retail routines. `rust/psiv-pack/src/maps/effects/` emits the bank
+and flag ID and includes them in its census; `rust/psiv-pack/src/maps/effects/contract_tests.rs`
+and `decoder/tests.rs` cover the decoding. The core also retains the transcribed
+map-load clear table in `rust/psiv-core/src/map_load.rs`. The earlier
+missing-decoder task is closed.
 
 ## Native integration
 

@@ -75,4 +75,4 @@ and `MystVale_Part2`.
   without the job, and the thanks.
 - `rust/psiv-runtime/src/bridge.rs` tests: one-axis position writes on fresh and retained loads, and
   the controllers of rewritten objects on a fresh load and on a refresh.
-- `tests/test_map_effects.py`, `rust/psiv-pack/src/maps/effects/decoder/tests.rs`: the position words.
+- `rust/psiv-pack/src/maps/effects/decoder/tests.rs`: the position words.

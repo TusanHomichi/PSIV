@@ -1,4 +1,4 @@
-//! Extraction contracts from test_map_effects.py (#555). No retail fixtures.
+//! Extraction contracts retained from retired `test_map_effects` (#555). No retail fixtures.
 use super::*;
 use crate::test_support::array;
 use crate::{decode::Decodes, maps::extract_maps};

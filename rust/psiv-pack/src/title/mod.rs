@@ -215,7 +215,7 @@ fn rgb_lists(colours: &[[u8; 3]]) -> Json {
 type TileRange = (u16, u16);
 
 /// `decode_mapping`: the words, checked to their documented size and the
-/// consumer's cell count, the record `planes.py` keeps for them, and the
+/// consumer's cell count, the record retired `psiv_tools.planes` kept for them, and the
 /// patterns they name.
 fn decode_mapping(rom: &Rom, spec: &Spec) -> Result<(Vec<u16>, Json, TileRange), PackError> {
     let (offset, label) = (spec.rom_offset, spec.label);

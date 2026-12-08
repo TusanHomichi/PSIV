@@ -1,4 +1,4 @@
-//! Emitted patch output, not scene fidelity (#554, test_map_patches.py).
+//! Emitted patch output, not scene fidelity (#554, retired `test_map_patches`).
 use super::emission_tests::emission;
 use super::retail_tests::{array, num, retail};
 use crate::maps::{draw, layouts, overworld, patches};

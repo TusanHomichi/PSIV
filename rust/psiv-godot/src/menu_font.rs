@@ -32,7 +32,7 @@ pub(crate) fn retail_glyphs() -> BTreeMap<char, Vector2> {
         );
     }
     // The sheet is the window font from VRAM tile `$681`, so a glyph's index
-    // is its window-charset byte less one (`psiv_tools/text.py`, `WINDOW`):
+    // is its window-charset byte less one (see `rust/psiv-pack/src/text.rs`, `WINDOW`):
     // `-` `$31`, `!` `$32`, `?` `$33`, `:` `$34`, `.` `$53`, `'` `$54`,
     // `,` `$55` (#128: `.` and `,` were read from two other glyphs).
     for (index, ch) in [

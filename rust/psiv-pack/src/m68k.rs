@@ -1,5 +1,5 @@
 //! Just enough 68000 to read tables and short routines out of retail:
-//! `psiv_tools/m68k.py`, which owns the reasons. Big-endian fields, an opcode
+//! retired `psiv_tools.m68k`, which originated the pattern. Big-endian fields, an opcode
 //! at an address, a `bra.w` target, a PC-relative jump table and a
 //! self-bounded `bra.w` table. Deliberately not a disassembler.
 

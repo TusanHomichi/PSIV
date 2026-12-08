@@ -439,7 +439,7 @@ def launcher_problems(name, text):
 def launchers():
     """Every tool, launcher and oracle script: code that could start Godot."""
     return [name for name in repo_files(ROOT, ("*.py", "*.sh"))
-            if name.startswith(("tools/", "godot/", "oracle/", "psiv_tools/"))]
+            if name.startswith(("tools/", "godot/", "oracle/"))]
 
 
 class Census(unittest.TestCase):

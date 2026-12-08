@@ -1,4 +1,4 @@
-//! Nemesis decompression: `psiv_tools/nemesis.py`, which transcribes the
+//! Nemesis decompression: port of retired `psiv_tools.nemesis`, which transcribes the
 //! game's `NemDecomp` / `NemDecomp_Main` and records the three details taken
 //! from the routine (the header fixes the output length; one byte of
 //! lookahead may be read; XOR mode accumulates across rows). This port keeps

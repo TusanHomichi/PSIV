@@ -30,9 +30,9 @@ Entry `$67` (`ps4.asm:110162`) writes the object list on every load:
 | `$D9` and `$DA` set | cleared | present, less the one whose `*Picked` flag is set |
 
 The extractor gave up on this entry until this change. Seven independent gates make 128 paths, the
-reader's limit was 64 (`MAX_PATHS`, `psiv_tools/map_effects/decoder.py`), and an undecoded entry applies
+reader's limit was 64 (`MAX_PATHS`, `rust/psiv-pack/src/maps/effects/decoder.rs`), and an undecoded entry applies
 nothing, so every object stood there from the first visit. The limit is now 256, and the entry decodes
-(`tests/test_map_effects.py`) as every other `object_despawn` does. Correction-ladder rung: that test
+(`rust/psiv-pack/src/maps/effects/contract_tests.rs`) as every other `object_despawn` does. Correction-ladder rung: that test
 pins the entry's whole table, and `census.undecoded_entries` still names each entry the reader refuses.
 
 **The route.** An empty spaceport before Elsydeon makes the route's first visit 16 frames shorter,
@@ -99,7 +99,7 @@ Each is recorded in [the source notes](../source-notes/README.md#other-recorded-
 
 - `rust/psiv-core/tests/fifth_character_scenes.rs`: each friend into the free slot, the exchange in slot 4 and slot 1,
   NO, the macros, and the fault. `rust/psiv-core/src/party.rs`: the walk-in, X first, ending on the trail and at a
-  map load. `tests/test_map_effects.py`: the spaceport's table from the ROM.
+  map load. `rust/psiv-pack/src/maps/effects/contract_tests.rs`: the spaceport's table from the ROM.
 - `rust/psiv-campaign/tests/fifth_character.rs`: pads on the real map from hand-built saves, since the route reaches
   this map after the reunion but takes no fifth and a chapter would run most of the game for a side choice. Who stands
   there in each story state, Hahn joining and walking in, Kyra replacing him and back, NO. State and input-path

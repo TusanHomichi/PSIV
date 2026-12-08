@@ -273,8 +273,8 @@ sizes each job's memory class; this laptop once OOM-killed a five-wide workspace
 build run outside it.
 
 ```text
-PYTHONPATH=. python3 -m unittest tests.test_battle_animations tests.test_battle_pack tests.test_battle_art_pack
-PYTHONPATH=. python3 -m unittest discover -s tests
+cargo test --manifest-path rust/Cargo.toml -p psiv-pack --lib battle::
+cargo test --manifest-path rust/Cargo.toml -p psiv-pack --test movement
 cargo fmt --manifest-path rust/Cargo.toml --all -- --check
 cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings
 cargo test --manifest-path rust/Cargo.toml --workspace

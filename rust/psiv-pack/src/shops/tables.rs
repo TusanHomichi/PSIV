@@ -1,4 +1,4 @@
-//! The two shop tables: the port of `psiv_tools/shops.py`, which owns the
+//! The two shop tables: the port of retired `psiv_tools.shops`, which originated the
 //! retail citations. `ShopInventories` is 49 `$FF`-terminated item lists with
 //! no pointer table in front (`GetOffsetByID_FF_Delim` counts terminators);
 //! `loc_68394` is the `$FFFF`-terminated run of eight-byte counter rows,

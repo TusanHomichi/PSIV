@@ -1,4 +1,4 @@
-//! Kosinski decompression: `psiv_tools/kosinski.py`, which transcribes the
+//! Kosinski decompression: port of retired `psiv_tools.kosinski`, which transcribes the
 //! game's `KosDecomp`. Description fields are little-endian words consumed
 //! LSB first, and a field is reloaded only after its sixteenth bit is taken,
 //! so `consumed` matches the routine's own read count.
@@ -234,7 +234,7 @@ mod tests {
         assert_eq!(out, b"xxxxxx");
     }
 
-    /// A minimal Kosinski encoder for fixtures (tests/test_formations.py's
+    /// A minimal Kosinski encoder for fixtures (from retired `test_formations`'s
     /// `KosinskiWriter`): a description field is reserved the moment the
     /// previous one fills, before the operand bytes of the element whose
     /// bit filled it, as `KosDecomp` reloads.

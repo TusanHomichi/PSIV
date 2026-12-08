@@ -505,7 +505,7 @@ fn raw_signature_constants_fail() {
         "FOO_SIGNATURE = bytearray([0x01, 0x02, 0x03, 0x04])\n",
     ] {
         assert_eq!(
-            rom_signatures_in("psiv_tools/m68k.py", sample).len(),
+            rom_signatures_in("rust/psiv-pack/src/m68k.rs", sample).len(),
             1,
             "{sample}"
         );
@@ -520,7 +520,11 @@ fn find_exactly_and_hex_literals_fail() {
         2
     );
     assert_eq!(
-        rom_signatures_in("psiv_tools/m68k.py", "ANCHOR = \"DE AD BE EF CA FE\"\n").len(),
+        rom_signatures_in(
+            "rust/psiv-pack/src/m68k.rs",
+            "ANCHOR = \"DE AD BE EF CA FE\"\n"
+        )
+        .len(),
         1
     );
 }
@@ -541,14 +545,7 @@ fn digests_png_magic_and_short_opcodes_pass() {
     );
     assert!(
         rom_signatures_in(
-            "psiv_tools/png.py",
-            "PNG_SIGNATURE = b\"\\x89PNG\\r\\n\\x1a\\n\"\n"
-        )
-        .is_empty()
-    );
-    assert!(
-        rom_signatures_in(
-            "psiv_tools/m68k.py",
+            "rust/psiv-pack/src/m68k.rs",
             "if rom[at:at + 4] == bytes.fromhex(\"70004e75\"):\n"
         )
         .is_empty()

@@ -1,4 +1,4 @@
-//! The pack's PNG files: `psiv_tools/png.py`'s encoder, and its image digest.
+//! The pack's PNG files: encoder ported from retired `psiv_tools.png`, and its image digest.
 //!
 //! The same chunks as the Python encoder: IHDR (8-bit, no interlace), PLTE
 //! and a tRNS cut after its last transparent entry for an indexed image, one

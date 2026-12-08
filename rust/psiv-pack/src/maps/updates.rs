@@ -1,4 +1,4 @@
-//! Retail `RunMapUpdates` programs: the port of `psiv_tools/map_updates.py`,
+//! Retail `RunMapUpdates` programs: the port of retired `psiv_tools.map_updates`,
 //! which owns the reasons (#216, slice 3; `docs/field/MAP_UPDATES.md` is the
 //! census). The dispatcher names its own 64-entry `bra.w` table, and code picks
 //! the clocks, CRAM destinations, gates and ROM tables: nothing here embeds a

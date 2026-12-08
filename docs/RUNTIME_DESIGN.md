@@ -12,7 +12,6 @@ these crates:
 
 | Component | Role |
 | --- | --- |
-| [psiv_tools](../psiv_tools/) | Python ROM research tools, research extraction helpers, and oracle and census helpers |
 | [psiv-data](../rust/psiv-data/) | Serde types, `PlayerSettings` & schema ([settings.rs](../rust/psiv-data/src/settings.rs)), pack loading and validation, in-memory mod overlays (`PackOverlay` with dependencies, total conversions, `$add`/`$delete`), `.script` scene DSL ([scene_script/](../rust/psiv-data/src/scene_script/)), JSON Schema generation (`docs/schemas/`), and internal data-driven scene DTOs ([modding](MODDING.md)) |
 | [psiv-pack](../rust/psiv-pack/) | The sole runtime pack builder (`psiv-pack <rom> <pack>`), MIT zero-ROM starter pack generator (`psiv-pack sandbox <out-dir>`, [sandbox/](../rust/psiv-pack/src/sandbox/)), and mod CLI (`psiv-pack mod init/check/diff/schema`): the setup screen, release packages, and repository tools all run it |
 | [psiv-core](../rust/psiv-core/) | Deterministic field, battle (`BattleRngMode`), event, party and save rules; no dependencies or engine types |

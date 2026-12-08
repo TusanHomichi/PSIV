@@ -1,5 +1,5 @@
-//! Warp trigger rectangles, `XYRangeJmpTbl`: `psiv_tools/warps.py`, which owns
-//! the retail citations and why the rectangles are in collision-grid cells.
+//! Warp trigger rectangles, `XYRangeJmpTbl`: port of retired `psiv_tools.warps`, with
+//! retail citations for why the rectangles are in collision-grid cells.
 
 use crate::PackError;
 use crate::json::Json;
@@ -208,7 +208,7 @@ mod tests {
 
     #[test]
     fn every_entry_is_named_and_a_box_is_its_addi_immediates() {
-        // Ported from tests/test_warps.py (#216): the sizes are the `addi.w`
+        // Ported from retired `test_warps` (#216): the sizes are the `addi.w`
         // immediates each `XYRangeJmpTbl` routine adds before comparing.
         let names: Vec<&str> = (0..15).map(|id| xy_range_name(id).unwrap()).collect();
         assert_eq!(names.len(), 15);

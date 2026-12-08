@@ -1,4 +1,4 @@
-//! Colours and tiles: the primitives of `psiv_tools/gfx.py`, which owns the
+//! Colours and tiles: the primitives ported from retired `psiv_tools.gfx`, which owned the
 //! receipts. A CRAM word is `%0000BBB0GGG0RRR0`; its 3-bit levels widen to
 //! 8 bits through the GPGX/RGB565 ramp, the one palette choke point. A
 //! pattern is 32 bytes, two pixels a byte, high nybble first.

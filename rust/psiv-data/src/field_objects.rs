@@ -1,5 +1,5 @@
 //! The disassembly's names for the field object routines, by object id:
-//! `psiv_tools/symbols.py`'s `FIELD_OBJECT_SYMBOLS`. Symbols, not cartridge
+//! retired `psiv_tools.symbols`'s `FIELD_OBJECT_SYMBOLS`. Symbols, not cartridge
 //! text. The pack names each record's own routine (`Npc::symbol`); this table
 //! names one a map-load routine or a scene wrote over it.
 

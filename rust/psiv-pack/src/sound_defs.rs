@@ -1,5 +1,5 @@
 //! Static, source-labelled definitions for [`crate::sound`], copied from
-//! `psiv_tools/sound_defs.py` (which copies them from the disassembly's
+//! retired `psiv_tools.sound_defs` (originally copied from the disassembly's
 //! `sound` directory). The extractor verifies each against the ROM.
 
 /// One primary command of `DefCFlag.txt`. The length includes the opcode;

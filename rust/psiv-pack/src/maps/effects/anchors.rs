@@ -1,5 +1,5 @@
 //! Where the mechanism's routines, flag banks and buffers are in the image:
-//! `psiv_tools/map_effects/anchors.py`, which owns the citations. Each is
+//! retired `psiv_tools.map_effects.anchors` citations migrated here. Each is
 //! derived from the retail image, and a disagreement with the shape the
 //! mechanism assumes fails.
 
@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use crate::PackError;
 
-/// `records.py`'s bound on a `MapDataManager` index.
+/// `maps.records`'s bound on a `MapDataManager` index.
 pub const MAP_DATA_MANAGER_ROUTINES: usize = 0xA0;
 const FLAG_TEST_BLOCK: usize = 0x057624;
 const FLAG_CLEAR_BLOCK: usize = 0x0576A8;

@@ -352,7 +352,7 @@ class OnePlace(unittest.TestCase):
 
     def test_only_the_resolver_knows_the_extension_index(self):
         code = [name for name in repo_files(ROOT, ("*.py", "*.sh", "*.gd"))
-                if name.startswith(("tools/", "godot/", "oracle/", "psiv_tools/"))
+                if name.startswith(("tools/", "godot/", "oracle/"))
                 and name != "tools/godot.py"]
         hits = [name for name in code
                 if "extension_list" in (ROOT / name).read_text(encoding="utf-8", errors="replace")]

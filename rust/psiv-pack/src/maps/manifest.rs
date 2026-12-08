@@ -256,7 +256,7 @@ fn tally(counts: &BTreeMap<i128, i128>) -> Json {
 }
 
 /// `step_timing_json`: what one cell of walking costs, per
-/// `FieldObj_Step_Offset` block (`psiv_tools/sprites/field.py`).
+/// `FieldObj_Step_Offset` block (retired `psiv_tools.sprites.field`).
 pub fn step_timing_json(rom: &[u8]) -> Result<Json, PackError> {
     let mut blocks = Vec::with_capacity(MOVEMENT_BLOCKS);
     let mut normal = None;

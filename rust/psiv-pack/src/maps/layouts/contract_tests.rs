@@ -1,4 +1,4 @@
-//! Synthetic layout contracts retained from tests/test_layouts.py (#553).
+//! Synthetic layout contracts retained from retired `test_layouts` (#553).
 
 use super::tests::{kosinski_literals, rom_of};
 use super::*;

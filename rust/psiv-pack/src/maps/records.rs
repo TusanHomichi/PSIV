@@ -1,5 +1,5 @@
-//! `FieldMapPtrs` and the per-map record grammar: `psiv_tools/maps/records.py`,
-//! which owns the retail citations. `GameMode_LoadFieldMap` is the whole
+//! `FieldMapPtrs` and the per-map record grammar: retired `psiv_tools.maps.records`,
+//! which originated the retail transcription. `GameMode_LoadFieldMap` is the whole
 //! specification: a record has no length or section offsets, so it is read by
 //! replaying the loader's `a0`, section by section.
 

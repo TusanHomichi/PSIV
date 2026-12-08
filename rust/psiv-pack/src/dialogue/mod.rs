@@ -1,4 +1,4 @@
-//! `dialogue/`: the port of `psiv_tools/dialogue_pack/`, whose package docs
+//! `dialogue/`: the port of retired `psiv_tools.dialogue_pack`, whose package docs
 //! walk the proof of every number (#216, slice 7b). This part writes the
 //! dialogue font and its strip, the menu font, the waiting arrow, the window
 //! chrome, the portraits and the trees.

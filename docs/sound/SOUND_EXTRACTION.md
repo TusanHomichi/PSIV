@@ -8,27 +8,24 @@ FM3 behavior that the interpreter needs.
 
 The implementation is split between:
 
-* `psiv_tools.sound_defs`: source-labelled ids, command definitions and the
-  fixed provenance regions.
-* `psiv_tools.sound`: byte verification, control-flow census and deterministic
-  emission.
-* `psiv_pack::lib`: additive pack integration.
-* `rust/psiv-pack/src/sound/` and `sound_defs.rs`: the Rust port
-  ([#216](https://github.com/TusanHomichi/PSIV/issues/216)), which writes the
-  files through `rust/psiv-data/src/sound/schema.rs`, the types the game's
-  loader reads them with. The full gate holds its `sound/` to the Python
-  builder's byte for byte ([Run checks](../DEVELOPMENT.md#run-checks)), so a
-  change to the Python extractor changes the port with it.
+* `rust/psiv-pack/src/sound_defs.rs`: source-labelled ids, command definitions
+  and the fixed provenance regions.
+* `rust/psiv-pack/src/sound/`: byte verification, control-flow census,
+  deterministic emission ([#216](https://github.com/TusanHomichi/PSIV/issues/216)),
+  and Rust unit tests (`cargo test --manifest-path rust/Cargo.toml -p psiv-pack --lib sound::`).
+* `rust/psiv-pack/src/lib.rs`: additive pack integration.
+* `rust/psiv-data/src/sound/schema.rs`: the types the game's loader reads them
+  with.
 
-Run the standalone extractor with:
+Run the pack builder with:
 
 ```text
-python3 -m psiv_tools sound "Phantasy Star IV (USA).md" runtime-pack/
+cargo run --release --manifest-path rust/Cargo.toml -p psiv-pack -- "Phantasy Star IV (USA).md" runtime-pack/
 ```
 
-`psiv-pack ... runtime-pack/` emits the same `sound/` tree
-as part of the pack. `runtime-pack/` is generated and ignored; the raw blobs
-are the canonical output, not the JSON's `raw_hex` convenience fields.
+`psiv-pack ... runtime-pack/` emits the `sound/` tree as part of the pack.
+`runtime-pack/` is generated and ignored; the raw blobs are the canonical
+output, not the JSON's `raw_hex` convenience fields.
 
 ## Provenance and fail-closed behavior
 

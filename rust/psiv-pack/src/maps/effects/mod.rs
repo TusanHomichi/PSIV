@@ -1,5 +1,5 @@
 //! Map effects, the cartridge's flag-gated patches to a loaded map: the port of
-//! `psiv_tools/map_effects/`, which owns the retail citations (#216, slice 3).
+//! retired `psiv_tools.map_effects`, citations migrated here (#216, slice 3).
 //!
 //! The last section of a map record lists indexes into `MapDataManagerJmpTbl`.
 //! Those routines run at map load and only then. [`decoder`] walks each into

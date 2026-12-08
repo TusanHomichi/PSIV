@@ -43,7 +43,7 @@ it ([`renovate.json`](../renovate.json)); a bump of `.godot-version` also runs
 zlib, whose PNG bytes differ from zlib-ng's for the same pixels. That changes
 no digest: every hash that names an image, in the tests and in the pack's
 `png_sha256` fields, is `image_sha256` from
-[`psiv_tools/png.py`](../psiv_tools/png.py), taken over what the file decodes to.
+[`rust/psiv-pack/src/png.rs`](../rust/psiv-pack/src/png.rs), taken over what the file decodes to.
 
 Godot patch releases are taken when they land. A bump changes
 `.godot-version` and runs `python3 tools/godot.py pin`, which takes the
@@ -376,22 +376,18 @@ The independent Python research tools and their tests remain.
 | ROM-only input boundary | `rust/psiv-pack/tests/inputs.rs` audits the real release CLI and rejects injected undeclared reads, including symlink and thread cases. |
 | Manifest and whole builds | `rust/psiv-pack/src/infrastructure_tests.rs` checks ROM identity, references, hashes, PNG totals, canonical JSON, versions, categories and identical serial/parallel builds. |
 | Section assembly | `rust/psiv-pack/src/lib.rs` tests claims, progress, parallel assembly and failed/panicking sections; infrastructure tests reject non-object fragments and a manifest after failure. |
-| Decoder cache | `rust/psiv-pack/src/decode/mod.rs` checks keys, build/ROM lifetimes, shared results across threads and cached deterministic errors. Python's cache remains for research extraction. |
+| Decoder cache | `rust/psiv-pack/src/decode/mod.rs` checks keys, build/ROM lifetimes, shared results across threads and cached deterministic errors. |
 | Atomic install | `rust/psiv-pack/src/install.rs`, `rust/psiv-pack/src/install_tests.rs`, and `rust/psiv-pack/src/install_contract_tests.rs` cover failures, crashes, old readers, retention, alias races, staging recovery, rollback and directory fallback. |
 | CLI and callers | `rust/psiv-pack/tests/cli.rs`, `tests/test_release.py` and `tests/test_local_inputs.py` check the program protocol, packaging and repository consumers. |
 | Writers and primitives | Frozen synthetic acceptance vectors in `rust/psiv-pack/tests/fixtures/harness.json`, `rust/psiv-pack/tests/harness.rs` and `rust/psiv-pack/tests/primitives/` check JSON, PNG CRCs/decoded identity, bounds and decoder behavior. |
 
-The Python pack facade, emitters, installer, filtered-map fixtures and parity
-harness are retired. Python-specific import aliases, exception identity,
-process-global section replay and eviction/deep-copy tests retire with their
-implementations. Independent primitive and renderer optimization checks remain
-in `tests/test_fast_paths.py` alongside their research implementations. Rust
-always builds every map.
-Reader-selection helpers in the former installer suite were test scaffolding,
-not repository APIs; live run-root selection remains covered by
-`tests/test_godot.py`. Pack version/staging ignore checks live in
-`tests/test_gitignore_inputs.py`. The independent selector census retains
-`psiv_tools/dialogue_pack/selection_census.py`; it emits no runtime pack.
+The legacy Python `psiv_tools/` package, Python extractor facades, emitters, installer,
+and duplicate Python extractor test suites are retired; `rust/psiv-pack/` owns all
+runtime extraction, contract tests, and retail checks, while `tests/test_event_coverage.py`
+reads `psiv-pack event-inputs` through `tools/rust_helper.py`. Reader-selection helpers in
+the former installer suite were test scaffolding, not repository APIs; live run-root
+selection remains covered by `tests/test_godot.py`. Pack version/staging ignore checks
+live in `tests/test_gitignore_inputs.py`.
 
 
 The per-commit fast tier is `python3 tools/gate.py --fast`. It runs this list,

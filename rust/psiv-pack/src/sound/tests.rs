@@ -187,7 +187,7 @@ fn the_vocabulary_documents_every_primary_command_once() {
     assert_eq!(vocabulary["total_documented_entries"], 33);
 }
 
-/// Ported from tests/test_sound.py's documentation check (#216): every
+/// Ported from retired `test_sound`'s documentation check (#216): every
 /// primary command and the one meta opcode are named in the sound docs.
 #[test]
 fn the_sound_docs_name_every_command() {
@@ -212,7 +212,7 @@ fn records(file: &serde_json::Value, path: &[&str]) -> Vec<serde_json::Value> {
     node["records"].as_array().unwrap().clone()
 }
 
-/// Ported from tests/test_sound.py (#216): what the retail driver data holds,
+/// Ported from retired `test_sound` (#216): what the retail driver data holds,
 /// read back from the files the section writes.
 #[test]
 fn retail_sound_records_census_and_raw_slices() {

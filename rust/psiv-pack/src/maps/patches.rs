@@ -1,5 +1,5 @@
 //! Making a `layout_write` something a runtime can apply: the port of
-//! `psiv_tools/map_patches.py`, which owns the retail citations (#216, slice 3).
+//! retired `psiv_tools.map_patches` (#216, slice 3).
 //! A write resolves to the collision cells it changes and a tile in the map's
 //! patch atlas, drawn with the map's own tileset and palette.
 //!

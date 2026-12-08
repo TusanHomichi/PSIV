@@ -1,5 +1,5 @@
 //! Field maps: the pointer table, the record grammar and encounter binding,
-//! the port of `psiv_tools/maps/` (#216, slice 3). [`extract_maps`] walks all
+//! the port of retired `psiv_tools.maps` (#216, slice 3). [`extract_maps`] walks all
 //! 417 pointer-table entries. [`layouts`] decodes a record's layout section,
 //! [`overworld`] the two world maps' paged planes, and [`draw`] renders
 //! either. [`effects`] decodes the routines that patch a map as it loads, and

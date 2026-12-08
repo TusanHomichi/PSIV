@@ -1,4 +1,4 @@
-//! Text contracts retained from test_text.py (#559). No cartridge strings or
+//! Text contracts retained from retired `test_text` (#559). No cartridge strings or
 //! content digests are pinned: local reference directives provide the oracle.
 use super::*;
 use crate::test_support::retail_rom;

@@ -30,7 +30,7 @@ in [DEVELOPMENT.md](DEVELOPMENT.md#run-checks), and oracle lanes are in
 
 | Change | Start with | Extend when needed |
 | --- | --- | --- |
-| ROM decoding / pack | Relevant `psiv-pack` Rust tests (`--test sandbox` zero-ROM); Python tool tests | Full gate and Rust pack consumers if pack schema changes |
+| ROM decoding / pack | Relevant `psiv-pack` Rust tests (`--test sandbox` zero-ROM) | Full gate and Rust pack consumers if pack schema changes |
 | Battle / field rules | Relevant `psiv-core` tests | Runtime integration, `psiv-runtime --test sandbox_pack`, original-game comparison, native input |
 | Camp / persistence | Relevant `psiv-runtime/tests/` target | Ordinary input, SAVE, fresh process, CONTINUE |
 | Godot UI / scenes | Build extension, shell unit modules (`settings_store::`, `viewport::`, `post_process::`, `audio_router::`, `input_remap::`, `options_model::`), run affected interaction | Inspected original/native captures (name viewport and region) |
@@ -38,7 +38,7 @@ in [DEVELOPMENT.md](DEVELOPMENT.md#run-checks), and oracle lanes are in
 | Documentation | `cargo run --manifest-path rust/Cargo.toml -p psiv-check -- docs` and `git diff --check` | `tests.test_feature_map`, `psiv-pack mod schema docs/schemas --check`, and code tests if source also changes |
 
 ```bash
-PYTHONPATH=. python3 -m unittest discover -s tests -p 'test_psiv_tools.py'
+cargo test --manifest-path rust/Cargo.toml -p psiv-pack --lib rom::
 cargo test --manifest-path rust/Cargo.toml -p psiv-runtime --lib suites::camp_order::
 ```
 

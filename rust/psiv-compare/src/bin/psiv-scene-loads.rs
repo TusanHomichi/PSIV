@@ -1,10 +1,8 @@
 //! Cartridge scene-load observations; Python owns only capture orchestration.
-//! `scene-scope` lists the compiled scene registry instead, and
-//! `scene-chunk-writes` the pack builder's scene layout-write rows, with no
-//! ROM.
+//! `scene-scope` lists the compiled scene registry instead, with no ROM.
 #![forbid(unsafe_code)]
 
-use psiv_compare::scene_loads::{analysis, chunk_writes, identity, scope};
+use psiv_compare::scene_loads::{analysis, identity, scope};
 use psiv_pack::{Rom, presentation::load_work};
 use serde::Serialize;
 use serde_json::Value;
@@ -23,16 +21,12 @@ fn write(path: &Path, value: &impl Serialize) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-const USAGE: &str = "usage: psiv-scene-loads verify ROM | analyze ROM OUT SCENE ... | scene-scope \
-                     | scene-chunk-writes";
+const USAGE: &str = "usage: psiv-scene-loads verify ROM | analyze ROM OUT SCENE ... | scene-scope";
 
 fn run(args: &[String]) -> Result<(), String> {
     if let [mode] = args {
         let text = match mode.as_str() {
             "scene-scope" => serde_json::to_string_pretty(&scope::scene_scope()),
-            "scene-chunk-writes" => {
-                serde_json::to_string_pretty(&chunk_writes::scene_chunk_writes())
-            }
             _ => return Err(USAGE.into()),
         };
         println!("{}", text.map_err(|e| e.to_string())?);
@@ -113,8 +107,7 @@ mod tests {
     use super::{USAGE, run};
 
     /// A malformed command line is a usage error before the ROM is opened:
-    /// an unknown mode, or a `verify`, `scene-scope` or `scene-chunk-writes`
-    /// with stray arguments,
+    /// an unknown mode, or a `verify` or `scene-scope` with stray arguments,
     /// says what the tool takes instead of failing on the ROM or naming
     /// another mode.
     #[test]
@@ -129,7 +122,6 @@ mod tests {
             vec!["verify"],
             vec!["scene-scope", "extra"],
             vec!["scene-scope", missing],
-            vec!["scene-chunk-writes", "extra"],
             vec![],
         ] {
             let args: Vec<String> = args.into_iter().map(str::to_owned).collect();

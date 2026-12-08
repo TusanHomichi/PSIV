@@ -1,5 +1,5 @@
 //! `battle/art/enemy_overlays.json` and the replacement frames: the port of
-//! `psiv_tools/battle_enemy_overlays.py`, whose module docs give the reasons.
+//! retired `psiv_tools.battle_enemy_overlays`.
 //! `EnemySpriteMappingsOffs` lists, per enemy, the descriptors that copy
 //! animated Art #2 tiles over a run of the body's Art #3 bank. A frame is the
 //! whole body redrawn with one descriptor's tiles replaced, because a

@@ -215,7 +215,7 @@ and the flag-set whose absence would re-fire the trigger forever.
   words land in the next party slot's buffer and are never drawn — dormant
   unless the neighbouring slot isn't redrawn afterwards. Every other pose
   across all eleven characters is exactly 36 words. Found by
-  `psiv_tools/battle_art.py`, which pins the anomaly rather than widening
+  `rust/psiv-pack/src/battle/art/characters.rs`, which pins the anomaly rather than widening
   its size rule.
 - [PARTIALLY CORRECTED — see the FLAG MODEL FINAL entry] RETAIL FINDING (2026-08-15, triple-verified): the cartridge has FOUR flag
   banks, not five. The clone defines `Temp_Event_Flags = $FFFFF156` with its

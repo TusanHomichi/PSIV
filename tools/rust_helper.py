@@ -6,8 +6,8 @@ Five tools run a Rust executable: the native verifier and memory policy
 `tools/float_guard.py`), the exit-leak scanner (`tools/godot.py`), the
 pack extractor (`psiv-pack`, `event-inputs`), and the scene registry reader
 (`SCENE_LOADS` here, `psiv-compare`'s `psiv-scene-loads`: `scene-scope`,
-which `oracle/sweep/route_abilities.py` and `tests/event_census.py` share,
-and `scene-chunk-writes`). Each other tool declares its `Helper`;
+which `oracle/sweep/route_abilities.py` and `tests/event_census.py` share).
+Each other tool declares its `Helper`;
 this module owns the rest. It reads a helper's source inputs for its
 identity handshake, finds or builds its executable, and runs one JSON
 request/answer exchange.
@@ -101,12 +101,6 @@ def scene_scope(root: Path) -> tuple[dict, ...]:
     """`psiv-scene-loads scene-scope`: every registered scene, in `SCENES`
     order, with what it loads and starts."""
     return _scene_loads(root, "scene-scope")
-
-
-def scene_chunk_writes(root: Path) -> tuple[dict, ...]:
-    """`psiv-scene-loads scene-chunk-writes`: the pack builder's scene
-    layout-write rows, in table order."""
-    return _scene_loads(root, "scene-chunk-writes")
 
 
 def source_inputs(root: Path, names) -> dict[str, str]:

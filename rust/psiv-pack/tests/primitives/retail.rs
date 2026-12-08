@@ -1,4 +1,4 @@
-//! Local retail acceptance retained from `test_gfx.py` and `test_enigma.py` (#558).
+//! Local retail acceptance retained from retired `test_gfx` and `test_enigma` (#558).
 //! Fixtures contain offsets, lengths and digests only, never decoded art.
 use psiv_pack::decode::{Decodes, enigma, kosinski};
 use psiv_pack::gfx::*;

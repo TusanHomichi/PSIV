@@ -1,5 +1,5 @@
-//! Which formation group a map rolls from: `psiv_tools/maps/encounters.py`,
-//! which owns the retail citations (`Battle_SetupEnemyData`).
+//! Which formation group a map rolls from: port of retired `psiv_tools.maps.encounters`,
+//! with retail citations (`Battle_SetupEnemyData`).
 
 use std::collections::BTreeSet;
 

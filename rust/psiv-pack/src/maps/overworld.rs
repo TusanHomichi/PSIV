@@ -1,7 +1,5 @@
 //! The two overworlds' paged layouts, MapID 0 (Motavia) and MapID 1 (Dezolis):
-//! the port of `psiv_tools/overworld.py`, which owns the retail citations
-//! (#216, slice 3), and of `pack_layouts.decode_map_section`, the one entry
-//! point that knows both layout paths exist.
+//! the port of retired `psiv_tools.overworld` (#216, slice 3).
 //!
 //! A plane is sixteen raw 1,024-byte pages named by a table of longs, and the
 //! hook routine each page copy jumps to rewrites cells from event flags

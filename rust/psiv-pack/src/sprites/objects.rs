@@ -1,5 +1,5 @@
 //! `FieldObjectsJmpTbl` and the one-time initialisation each routine runs:
-//! `psiv_tools/sprites/objects.py`. Which table an object follows, which art it
+//! retired `psiv_tools.sprites.objects`. Which table an object follows, which art it
 //! draws, its CRAM line and whether it draws at all are immediates in that
 //! block, so the block is read out of the cartridge.
 

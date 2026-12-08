@@ -1,4 +1,4 @@
-//! `psiv_tools/symbols.py`: the disassembly's names for the characters, map
+//! Retired `psiv_tools.symbols`: the disassembly's names for the characters, map
 //! and field object ids, items and the overworld's event flags. Symbols, not cartridge text.
 //! Symbol tables retain the disassembly's naming, independent of pack output.
 

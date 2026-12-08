@@ -1,4 +1,4 @@
-//! Remaining record and encounter contracts from tests/test_maps.py (#552).
+//! Remaining record and encounter contracts retained from retired `test_maps` (#552).
 //! The verified local ROM is the input; no extracted fixture is committed.
 
 use std::collections::{BTreeMap, BTreeSet};
