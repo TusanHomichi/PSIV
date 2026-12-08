@@ -12,6 +12,7 @@ use psiv_data::settings::{BattleRngMode as DataBattleRngMode, JoyAxisBinding};
 use crate::Field;
 use crate::input_remap::{active_controller_glyphs, key_to_name, sync_input_map};
 use crate::options_model::{RowControl, action_display_name};
+use crate::shell_hud::effective_audio_muted;
 use crate::shell_ui::{ToastTone, UiChime};
 use crate::viewport;
 
@@ -310,8 +311,19 @@ impl Field {
         if let Some(pp) = self.post_process.as_mut() {
             pp.bind_mut().apply(&settings.graphics, neutral);
         }
+        if let Some(layer) = self.cutscene_layer.as_mut() {
+            layer
+                .bind_mut()
+                .set_reduce_flashes(!neutral && settings.graphics.reduce_flashes);
+        }
         if let Some(audio) = self.audio.as_mut() {
             audio.apply_settings(&settings.audio);
+            audio.set_unfocus_muted(effective_audio_muted(
+                false,
+                self.shell_state.window_unfocused,
+                settings.audio.mute_on_unfocus,
+                neutral,
+            ));
         }
         let rng = self.core_battle_rng();
         if let Some(session) = self.session.as_mut()
@@ -328,10 +340,10 @@ impl Field {
             .options_ui
             .as_ref()
             .is_some_and(|ui| ui.bind().is_listening());
-        let pressed = if !listening && !self.title_mods_modal_open() {
-            let down = Input::singleton().is_action_pressed("psiv_options");
-            let edge = down && !self.options_key_down;
-            self.options_key_down = down;
+        let down = Input::singleton().is_action_pressed("psiv_options");
+        let edge = down && !self.options_key_down;
+        self.options_key_down = down;
+        let pressed = if !listening && !self.title_mods_modal_open() && !self.pause_drawer_open() {
             edge
         } else {
             false

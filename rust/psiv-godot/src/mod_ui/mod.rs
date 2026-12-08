@@ -726,6 +726,28 @@ impl Field {
         }
     }
 
+    /// Opens the interactive Mods manager modal on demand (e.g. from the Pause drawer),
+    /// allocating `TitleModsOverlay` lazily on vanilla runs so startup parity stays untouched.
+    pub(crate) fn open_mods_manager(&mut self) {
+        if self.title_mods.is_none() {
+            let Some(state) = self.mod_title_state.as_ref() else {
+                self.show_toast(
+                    crate::shell_ui::ToastTone::Info,
+                    "Mods Unavailable",
+                    "No mod directory is configured for this session.",
+                );
+                return;
+            };
+            let mut overlay = TitleModsOverlay::create(state.clone());
+            overlay.bind_mut().sync_phase(TitlePhase::Sega);
+            self.base_mut().add_child(&overlay);
+            self.title_mods = Some(overlay);
+        }
+        if let Some(overlay) = self.title_mods.as_mut() {
+            overlay.bind_mut().open_modal();
+        }
+    }
+
     /// Whether the in-game Mods modal panel currently owns keyboard/pad input.
     pub(crate) fn title_mods_modal_open(&self) -> bool {
         self.title_mods

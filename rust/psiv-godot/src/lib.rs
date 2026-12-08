@@ -43,6 +43,8 @@ mod options_model;
 mod options_ui;
 mod pack_assets;
 mod pack_setup;
+mod pause_ui;
+mod pillarbox;
 mod post_process;
 mod resident_memory;
 mod retail_surface;
@@ -51,6 +53,7 @@ mod runtime_events;
 mod rust_heap;
 mod save_dir;
 mod settings_store;
+mod shell_hud;
 mod shell_ui;
 mod shop;
 #[path = "sound_hooks.rs"]
@@ -348,9 +351,13 @@ struct Field {
     audio: Option<audio::AudioOutput>,
     settings_store: settings_store::SettingsStore,
     viewport_mask: Vec<Gd<ColorRect>>,
+    pillarbox: Option<Gd<pillarbox::PillarboxLayer>>,
     post_process: Option<Gd<post_process::PostProcessLayer>>,
     options_ui: Option<Gd<options_ui::OptionsOverlay>>,
     options_key_down: bool,
+    pause_ui: Option<Gd<pause_ui::PauseDrawer>>,
+    shell_hud: Option<Gd<shell_hud::ShellHud>>,
+    shell_state: shell_hud::ShellRuntimeState,
     toast_layer: Option<Gd<shell_ui::ToastLayer>>,
 }
 
@@ -474,15 +481,24 @@ impl INode2D for Field {
             audio: None,
             settings_store: settings_store::SettingsStore::default(),
             viewport_mask: Vec::new(),
+            pillarbox: None,
             post_process: None,
             options_ui: None,
             options_key_down: false,
+            pause_ui: None,
+            shell_hud: None,
+            shell_state: shell_hud::ShellRuntimeState::default(),
             toast_layer: None,
         }
     }
 
     fn on_notification(&mut self, what: CanvasItemNotification) {
+        self.handle_window_notification(what);
         if what == CanvasItemNotification::EXIT_TREE {
+            if let Some(pillarbox) = self.pillarbox.as_mut() {
+                pillarbox.bind_mut().shutdown();
+            }
+            self.pillarbox = None;
             if let Some(audio) = self.audio.as_mut() {
                 audio.shutdown();
             }
@@ -703,9 +719,21 @@ impl INode2D for Field {
         self.session = Some(session);
         self.attach_window_line();
 
+        let pb = pillarbox::PillarboxLayer::create();
+        self.base_mut().add_child(&pb);
+        self.pillarbox = Some(pb);
+
         let pp = post_process::PostProcessLayer::create();
         self.base_mut().add_child(&pp);
         self.post_process = Some(pp);
+
+        let hud = shell_hud::ShellHud::create();
+        self.base_mut().add_child(&hud);
+        self.shell_hud = Some(hud);
+
+        let pause = pause_ui::PauseDrawer::create(self.settings_store.settings().clone());
+        self.base_mut().add_child(&pause);
+        self.pause_ui = Some(pause);
 
         let opts = options_ui::OptionsOverlay::create(self.settings_store.settings().clone());
         self.base_mut().add_child(&opts);
@@ -736,11 +764,13 @@ impl INode2D for Field {
         );
     }
 
-    fn physics_process(&mut self, _delta: f64) {
+    fn physics_process(&mut self, delta: f64) {
         if let Some(audio) = self.audio.as_mut() {
             audio.fill();
         }
-        if self.poll_options_and_apply() {
+        let options_open = self.poll_options_and_apply();
+        let shell_paused = self.poll_pause_and_shell(delta);
+        if options_open || shell_paused {
             self.sync_viewport();
             return;
         }

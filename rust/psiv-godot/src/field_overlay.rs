@@ -247,8 +247,12 @@ impl Field {
         let color = match visual.color {
             super::transitions::TransitionColor::Black => Color::from_rgba(0.0, 0.0, 0.0, alpha),
             super::transitions::TransitionColor::Cram(word) => {
-                let [r, g, b] = psiv_data::color::cram_rgb(word);
-                Color::from_rgba8(r, g, b, 255)
+                let rgb = psiv_data::color::cram_rgb(word);
+                super::transitions::cram_transition_color(
+                    rgb,
+                    self.settings_store.settings().graphics.reduce_flashes,
+                    self.settings_store.is_verification_neutral(),
+                )
             }
         };
         let z = transition.z_index();

@@ -38,7 +38,8 @@ use crate::shell_ui::{
     styled_label_aligned, ui_scale_factor,
 };
 
-use nav::{HoldRepeater, OptionsNavState, RectLerp, StickAxisState};
+pub(crate) use nav::StickAxisState;
+use nav::{HoldRepeater, OptionsNavState, RectLerp};
 use rows::{
     ActionSink, DeadzoneMeter, RowBuildLayout, RowUiAction, RowVisual, build_tab_rows,
     sync_rows_in_place,

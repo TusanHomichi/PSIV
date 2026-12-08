@@ -8,7 +8,9 @@ use godot::classes::display_server::{VSyncMode, WindowMode as GdWindowMode};
 use godot::classes::{ColorRect, DisplayServer};
 use godot::obj::Singleton;
 use godot::prelude::*;
-use psiv_data::{AspectMode, FramePacing, GraphicsSettings, ScalingMode, WindowMode};
+use psiv_data::{
+    AspectMode, FramePacing, GraphicsSettings, PillarboxStyle, ScalingMode, WindowMode,
+};
 
 use crate::Field;
 
@@ -133,7 +135,24 @@ pub(crate) fn compute_window_size(
     }
 }
 
-/// Applies window mode, optional integer window scaling (`apply_size`), and
+/// Clamps configured `monitor_index` against detected `screen_count`.
+pub(crate) fn resolve_target_screen(monitor_index: Option<u8>, screen_count: i32) -> Option<i32> {
+    let idx = monitor_index?;
+    (screen_count > 0).then(|| i32::from(idx).clamp(0, screen_count - 1))
+}
+
+/// Computes a centered top-left window position inside a monitor's usable rect.
+pub(crate) fn centered_window_position(
+    usable_pos: (i32, i32),
+    usable_size: (i32, i32),
+    win_size: (i32, i32),
+) -> (i32, i32) {
+    let dx = ((usable_size.0 - win_size.0) / 2).max(0);
+    let dy = ((usable_size.1 - win_size.1) / 2).max(0);
+    (usable_pos.0 + dx, usable_pos.1 + dy)
+}
+
+/// Applies window monitor, mode, optional integer scaling (`apply_size`), and
 /// VSync settings via Godot's `DisplayServer` (silently skipped under `headless`).
 pub(crate) fn apply_window_and_vsync(graphics: &GraphicsSettings, apply_size: bool) {
     let mut ds = DisplayServer::singleton();
@@ -144,17 +163,35 @@ pub(crate) fn apply_window_and_vsync(graphics: &GraphicsSettings, apply_size: bo
         WindowMode::Windowed => GdWindowMode::WINDOWED,
         WindowMode::BorderlessFullscreen => GdWindowMode::FULLSCREEN,
     };
-    if ds.window_get_mode() != window_mode {
-        ds.window_set_mode(window_mode);
+    let screen_count = ds.get_screen_count();
+    let mut screen_changed = false;
+    if let Some(target_screen) = resolve_target_screen(graphics.monitor_index, screen_count)
+        && ds.window_get_current_screen() != target_screen
+    {
+        if ds.window_get_mode() != GdWindowMode::WINDOWED {
+            ds.window_set_mode(GdWindowMode::WINDOWED);
+        }
+        ds.window_set_current_screen(target_screen);
+        screen_changed = true;
     }
-    if apply_size && graphics.window_mode == WindowMode::Windowed {
-        let usable = ds.screen_get_usable_rect();
+    let active_screen = ds.window_get_current_screen();
+    if (apply_size || screen_changed) && graphics.window_mode == WindowMode::Windowed {
+        let usable = ds.screen_get_usable_rect_ex().screen(active_screen).done();
         let (w, h) =
             compute_window_size(graphics.window_scale, Some((usable.size.x, usable.size.y)));
         let target = Vector2i::new(w, h);
         if ds.window_get_size() != target {
             ds.window_set_size(target);
         }
+        let (px, py) = centered_window_position(
+            (usable.position.x, usable.position.y),
+            (usable.size.x, usable.size.y),
+            (w, h),
+        );
+        ds.window_set_position(Vector2i::new(px, py));
+    }
+    if ds.window_get_mode() != window_mode {
+        ds.window_set_mode(window_mode);
     }
     let vsync = match graphics.frame_pacing {
         FramePacing::Vsync => VSyncMode::ENABLED,
@@ -166,13 +203,21 @@ pub(crate) fn apply_window_and_vsync(graphics: &GraphicsSettings, apply_size: bo
 }
 
 impl Field {
-    /// Applies current graphics settings to Camera2D zoom and the outer
-    /// presentation pillarbox mask. Bypassed completely when
+    /// Applies current graphics settings to Camera2D zoom, world-space framing
+    /// mask, and outer pillarbox artwork. Bypassed completely when
     /// `verification_neutral` is true so oracle captures remain exact.
     pub(crate) fn sync_viewport(&mut self) {
         if self.settings_store.is_verification_neutral() {
             for bar in &mut self.viewport_mask {
                 bar.set_visible(false);
+            }
+            if let Some(pillarbox) = self.pillarbox.as_mut() {
+                pillarbox.bind_mut().sync(
+                    PillarboxStyle::Black,
+                    Vector2::ZERO,
+                    Vector2::ZERO,
+                    true,
+                );
             }
             return;
         }
@@ -184,7 +229,7 @@ impl Field {
                 r.dimensions.height_pixels as f32,
             )
         });
-        let gfx = &self.settings_store.settings().graphics;
+        let gfx = self.settings_store.settings().graphics.clone();
         let plan = compute_viewport(ViewportInput {
             window_w: viewport_size.x,
             window_h: viewport_size.y,
@@ -204,6 +249,21 @@ impl Field {
         }
 
         let letterbox_on = !self.letterbox.is_empty() && self.letterbox[0].is_visible();
+        let playfield_size = if letterbox_on {
+            Vector2::new(BASE_WIDTH * plan.zoom_x, BASE_HEIGHT * plan.zoom_y)
+        } else if plan.mask_enabled {
+            Vector2::new(
+                plan.mask_world_w * plan.zoom_x,
+                plan.mask_world_h * plan.zoom_y,
+            )
+        } else {
+            viewport_size
+        };
+        if let Some(pillarbox) = self.pillarbox.as_mut() {
+            pillarbox
+                .bind_mut()
+                .sync(gfx.pillarbox_style, viewport_size, playfield_size, false);
+        }
         if !plan.mask_enabled || letterbox_on {
             for bar in &mut self.viewport_mask {
                 bar.set_visible(false);
@@ -399,5 +459,23 @@ mod tests {
         let tiny_plan = compute_viewport(tiny_fit);
         assert!(tiny_plan.zoom_x >= MIN_ZOOM);
         assert!(tiny_plan.zoom_y >= MIN_ZOOM);
+    }
+
+    #[test]
+    fn monitor_resolution_and_centering_clamp_cleanly() {
+        assert_eq!(resolve_target_screen(None, 2), None);
+        assert_eq!(resolve_target_screen(Some(0), 0), None);
+        assert_eq!(resolve_target_screen(Some(0), 2), Some(0));
+        assert_eq!(resolve_target_screen(Some(1), 2), Some(1));
+        assert_eq!(resolve_target_screen(Some(9), 2), Some(1));
+
+        assert_eq!(
+            centered_window_position((1920, 0), (1920, 1080), (1280, 800)),
+            (1920 + 320, 140)
+        );
+        assert_eq!(
+            centered_window_position((0, 0), (1280, 800), (1280, 800)),
+            (0, 0)
+        );
     }
 }

@@ -36,13 +36,20 @@ impl Field {
     }
 
     pub(super) fn flash_field_poison(&mut self) {
+        let reduce = !self.settings_store.is_verification_neutral()
+            && self.settings_store.settings().graphics.reduce_flashes;
+        let color = if reduce {
+            Color::from_rgba(0.70, 0.14, 0.18, 0.35)
+        } else {
+            Color::from_rgb(1.0, 0.0, 0.0)
+        };
         let mut flash = self.status_presentation.flash.take().unwrap_or_else(|| {
             let mut rect = godot::classes::ColorRect::new_alloc();
-            rect.set_color(Color::from_rgb(1.0, 0.0, 0.0));
             rect.set_z_index(1000);
             self.base_mut().add_child(&rect);
             rect
         });
+        flash.set_color(color);
         let viewport = self.base().get_viewport_rect();
         let inverse = self.base().get_canvas_transform().affine_inverse();
         let start = inverse * viewport.position;

@@ -82,6 +82,7 @@ pub(crate) struct CutsceneLayer {
     generic_portrait: Option<Gd<ImageTexture>>,
     generic_portrait_rect: Option<Rect2>,
     red_flash_frames: u8,
+    reduce_flashes: bool,
     /// The plane-A pictures the pack decoded, by the ROM address of their
     /// cells, and each one's indices once first drawn.
     pictures: BTreeMap<u32, picture::PictureAsset>,
@@ -117,6 +118,7 @@ impl INode2D for CutsceneLayer {
             generic_portrait: None,
             generic_portrait_rect: None,
             red_flash_frames: 0,
+            reduce_flashes: false,
             pictures: BTreeMap::new(),
             picture_art: BTreeMap::new(),
             picture: picture_plane::PicturePlane::default(),
@@ -192,6 +194,10 @@ impl CutsceneLayer {
             }
             self.base_mut().queue_redraw();
         }
+    }
+
+    pub(crate) fn set_reduce_flashes(&mut self, reduce: bool) {
+        self.reduce_flashes = reduce;
     }
 
     pub(crate) fn temporary_asset(

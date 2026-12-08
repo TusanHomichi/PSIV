@@ -53,6 +53,7 @@ pub(crate) struct TitleModsOverlay {
     phase: TitlePhase,
     notice_dismissed: bool,
     modal_open: bool,
+    on_demand_open: bool,
     transition: PanelTransition,
     pending_reload: bool,
     pending_action: Option<PendingAction>,
@@ -82,6 +83,7 @@ impl TitleModsOverlay {
             phase: TitlePhase::Sega,
             notice_dismissed: false,
             modal_open: false,
+            on_demand_open: false,
             transition: PanelTransition::new_closed(),
             pending_reload: false,
             pending_action: None,
@@ -100,6 +102,17 @@ impl TitleModsOverlay {
             reload_button: None,
             close_button: None,
         })
+    }
+
+    pub(crate) fn open_modal(&mut self) {
+        self.on_demand_open = true;
+        self.modal_open = true;
+        self.sync_modal_geometry();
+        self.rebuild_modal_rows();
+        self.refresh_visibility();
+        if let Some(close) = self.close_button.as_mut() {
+            close.grab_focus();
+        }
     }
 
     pub(crate) fn is_modal_open(&self) -> bool {
@@ -165,7 +178,7 @@ impl TitleModsOverlay {
             self.state.save_notice.as_ref(),
             self.notice_dismissed,
         );
-        if !vis.show_mods_button && self.modal_open {
+        if !vis.show_mods_button && !self.on_demand_open && self.modal_open {
             self.modal_open = false;
         }
         self.transition.set_open(self.modal_open, false);
@@ -200,6 +213,7 @@ impl TitleModsOverlay {
 
     fn close_modal(&mut self) {
         self.modal_open = false;
+        self.on_demand_open = false;
         self.refresh_visibility();
     }
 

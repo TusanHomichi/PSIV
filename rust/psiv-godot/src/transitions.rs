@@ -233,9 +233,35 @@ pub(crate) fn after_palette_fade_in(cover: Option<Transition>) -> Option<Transit
     cover.filter(|transition| transition.kind != TransitionKind::Doorway)
 }
 
+/// Converts a cartridge CRAM transition RGB triple into the screen overlay color,
+/// softly attenuating bright full-screen flashes when accessibility `reduce_flashes`
+/// is enabled outside `verification_neutral`.
+pub(crate) fn cram_transition_color(
+    rgb: [u8; 3],
+    reduce_flashes: bool,
+    neutral: bool,
+) -> godot::prelude::Color {
+    let [r, g, b] = rgb;
+    if neutral || !reduce_flashes {
+        return godot::prelude::Color::from_rgba8(r, g, b, 255);
+    }
+    let rf = f32::from(r) / 255.0;
+    let gf = f32::from(g) / 255.0;
+    let bf = f32::from(b) / 255.0;
+    let luma = 0.299 * rf + 0.587 * gf + 0.114 * bf;
+    if luma > 0.60 {
+        let scale = 0.45 / luma;
+        godot::prelude::Color::from_rgba(rf * scale, gf * scale, bf * scale, 0.62)
+    } else {
+        godot::prelude::Color::from_rgba8(r, g, b, 255)
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Transition, TransitionColor, TransitionKind, after_palette_fade_in};
+    use super::{
+        Transition, TransitionColor, TransitionKind, after_palette_fade_in, cram_transition_color,
+    };
 
     /// A runtime fade-in ends a doorway cover at any age, and leaves the
     /// other covers, and no cover, as they were.
@@ -408,5 +434,19 @@ mod tests {
         assert!(!transition.finished());
         age_to(&mut transition, 10);
         assert!(transition.finished());
+    }
+
+    #[test]
+    fn reduce_flashes_attenuates_bright_cram_screens_unless_verification_neutral() {
+        let white = cram_transition_color([255, 255, 255], true, true);
+        assert_eq!(white.a, 1.0);
+        assert!((white.r - 1.0).abs() < 1e-5);
+
+        let softened = cram_transition_color([255, 255, 255], true, false);
+        assert!(softened.r < 0.5 && softened.a < 0.7);
+
+        let dark = cram_transition_color([0, 0, 0], true, false);
+        assert_eq!(dark.r, 0.0);
+        assert_eq!(dark.a, 1.0);
     }
 }

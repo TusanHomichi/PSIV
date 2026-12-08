@@ -164,10 +164,13 @@ impl CutsceneLayer {
     /// Draws the red-palette overlay while `red_flash` frames remain.
     pub(super) fn draw_red_flash(&mut self) {
         if self.red_flash_frames > 0 {
-            self.base_mut().draw_rect(
-                Rect2::new(Vector2::ZERO, SCREEN),
-                Color::from_rgba(0.8, 0.0, 0.0, 0.55),
-            );
+            let color = if self.reduce_flashes {
+                Color::from_rgba(0.65, 0.10, 0.14, 0.24)
+            } else {
+                Color::from_rgba(0.8, 0.0, 0.0, 0.55)
+            };
+            self.base_mut()
+                .draw_rect(Rect2::new(Vector2::ZERO, SCREEN), color);
         }
     }
 }

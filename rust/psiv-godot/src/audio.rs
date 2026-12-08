@@ -34,6 +34,7 @@ pub(crate) struct AudioOutput {
     machine: SoundMachine,
     assets: PackAssets,
     settings: AudioSettings,
+    unfocus_muted: bool,
     sound_symbols: BTreeMap<u8, (SoundKind, String)>,
     enabled: bool,
     music_paused: bool,
@@ -81,6 +82,7 @@ impl AudioOutput {
             machine,
             assets,
             settings: AudioSettings::default(),
+            unfocus_muted: false,
             sound_symbols,
             enabled: false,
             music_paused: false,
@@ -106,23 +108,41 @@ impl AudioOutput {
         }
     }
 
-    pub(crate) fn apply_settings(&mut self, settings: &AudioSettings) {
-        self.settings = settings.clone();
+    fn effective_muted(&self) -> bool {
+        self.settings.muted || self.unfocus_muted
+    }
+
+    fn refresh_mix(&mut self) {
+        let muted = self.effective_muted();
         let mix = AudioMix::from_percentages(
-            settings.master_pct,
-            settings.fm_pct,
-            settings.psg_pct,
-            settings.muted,
-            settings.mono,
+            self.settings.master_pct,
+            self.settings.fm_pct,
+            self.settings.psg_pct,
+            muted,
+            self.settings.mono,
         );
         self.machine.set_mix(mix);
-        let bgm_pct = ((u16::from(settings.master_pct) * u16::from(settings.bgm_pct)) / 100) as u8;
-        let sfx_pct = ((u16::from(settings.master_pct) * u16::from(settings.sfx_pct)) / 100) as u8;
+        let bgm_pct =
+            ((u16::from(self.settings.master_pct) * u16::from(self.settings.bgm_pct)) / 100) as u8;
+        let sfx_pct =
+            ((u16::from(self.settings.master_pct) * u16::from(self.settings.sfx_pct)) / 100) as u8;
         if let Some(bgm) = self.external_bgm.as_mut() {
-            bgm.set_volume_db(pct_to_db(bgm_pct, settings.muted));
+            bgm.set_volume_db(pct_to_db(bgm_pct, muted));
         }
         if let Some(sfx) = self.external_sfx.as_mut() {
-            sfx.set_volume_db(pct_to_db(sfx_pct, settings.muted));
+            sfx.set_volume_db(pct_to_db(sfx_pct, muted));
+        }
+    }
+
+    pub(crate) fn apply_settings(&mut self, settings: &AudioSettings) {
+        self.settings = settings.clone();
+        self.refresh_mix();
+    }
+
+    pub(crate) fn set_unfocus_muted(&mut self, muted: bool) {
+        if self.unfocus_muted != muted {
+            self.unfocus_muted = muted;
+            self.refresh_mix();
         }
     }
 
@@ -163,9 +183,10 @@ impl AudioOutput {
                         let vol = ((u16::from(self.settings.master_pct)
                             * u16::from(self.settings.bgm_pct))
                             / 100) as u8;
+                        let muted = self.effective_muted();
                         if let Some(bgm) = self.external_bgm.as_mut() {
                             bgm.set_stream(&stream);
-                            bgm.set_volume_db(pct_to_db(vol, self.settings.muted));
+                            bgm.set_volume_db(pct_to_db(vol, muted));
                             bgm.play();
                             self.external_bgm_playing = true;
                         }
@@ -173,17 +194,18 @@ impl AudioOutput {
                     }
                 }
                 SoundKind::Sfx => {
-                    if let Some(stream) = load_external_stream(&path, false)
-                        && let Some(sfx) = self.external_sfx.as_mut()
-                    {
+                    if let Some(stream) = load_external_stream(&path, false) {
                         let vol = ((u16::from(self.settings.master_pct)
                             * u16::from(self.settings.sfx_pct))
                             / 100) as u8;
-                        sfx.set_stream(&stream);
-                        sfx.set_volume_db(pct_to_db(vol, self.settings.muted));
-                        sfx.play();
-                        self.external_sfx_id = Some(id);
-                        return;
+                        let muted = self.effective_muted();
+                        if let Some(sfx) = self.external_sfx.as_mut() {
+                            sfx.set_stream(&stream);
+                            sfx.set_volume_db(pct_to_db(vol, muted));
+                            sfx.play();
+                            self.external_sfx_id = Some(id);
+                            return;
+                        }
                     }
                 }
                 SoundKind::Control => {}
@@ -235,6 +257,9 @@ impl AudioOutput {
     }
 
     pub(crate) fn play_ui_chime(&mut self, chime: UiChime) {
+        if self.unfocus_muted {
+            return;
+        }
         let Some(gain_pct) = chime_gain_pct(chime, &self.settings) else {
             return;
         };
