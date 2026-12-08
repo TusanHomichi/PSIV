@@ -2,6 +2,9 @@
 //! (`Title_SoundTestLoop`, `SoundTestStrings`, `SoundTestData`,
 //! `ps4.asm:88525-88645`, `346897-347010`).
 
+use psiv_data::{SoundTestFile, SoundTestRepeatOverride, SoundTestTrack};
+use serde::Serialize;
+
 use crate::PackError;
 use crate::json::Json;
 
@@ -75,9 +78,17 @@ fn decode_sound_test_string(
     }
 }
 
-/// Extracts `title/sound_test.json` from the US retail ROM, and its track
-/// count.
-pub(super) fn extract(rom: &[u8]) -> Result<(Json, usize), PackError> {
+#[derive(Debug, Serialize)]
+pub(super) struct SoundTestDoc {
+    kind: &'static str,
+    strings_offset: String,
+    data_offset: String,
+    #[serde(flatten)]
+    file: SoundTestFile,
+}
+
+/// Extracts `title/sound_test.json` from the US retail ROM.
+pub(super) fn extract(rom: &[u8]) -> Result<SoundTestDoc, PackError> {
     // cmpi.b #$2F, ($E200).w -> 0C 38 00 <max> E2 00
     let cmpi = slice(rom, TRACK_MAX_CMPI, 6, "Title_SoundTestLoop track cap")?;
     if cmpi[0..3] != [0x0C, 0x38, 0x00] || cmpi[4..6] != [0xE2, 0x00] {
@@ -159,14 +170,13 @@ pub(super) fn extract(rom: &[u8]) -> Result<(Json, usize), PackError> {
                 )));
             }
         };
-        tracks.push(
-            Json::object()
-                .with("index", idx)
-                .with("title", title)
-                .with("sound_id", sound_id)
-                .with("composer_id", composer_id)
-                .with("composer", composer),
-        );
+        tracks.push(SoundTestTrack {
+            index: idx,
+            title,
+            sound_id,
+            composer_id,
+            composer: composer.to_owned(),
+        });
     }
     let sentinel = *rom
         .get(str_at)
@@ -177,28 +187,28 @@ pub(super) fn extract(rom: &[u8]) -> Result<(Json, usize), PackError> {
         )));
     }
 
-    let doc = Json::object()
-        .with("format_version", 1u8)
-        .with("kind", "psiv_sound_test")
-        .with("strings_offset", super::hex6(strings_offset))
-        .with("data_offset", super::hex6(data_offset))
-        .with("track_count", track_count)
-        .with(
-            "repeat_override",
-            Json::object()
-                .with("when_sound_id", repeat_when_id)
-                .with("play_sound_id", repeat_play_id),
-        )
-        .with("tracks", tracks);
-    Ok((doc, track_count))
+    Ok(SoundTestDoc {
+        kind: "psiv_sound_test",
+        strings_offset: super::hex6(strings_offset),
+        data_offset: super::hex6(data_offset),
+        file: SoundTestFile {
+            format_version: 1,
+            track_count,
+            repeat_override: Some(SoundTestRepeatOverride {
+                when_sound_id: repeat_when_id,
+                play_sound_id: repeat_play_id,
+            }),
+            tracks,
+        },
+    })
 }
 
 /// Writes `title/sound_test.json` and returns its manifest summary.
 pub(super) fn write(rom: &[u8], root: &std::path::Path) -> Result<Json, PackError> {
-    let (doc, count) = extract(rom)?;
-    let sha = crate::write_json(root, PATH, &doc)?;
+    let doc = extract(rom)?;
+    let sha = crate::write_typed(root, PATH, &doc)?;
     Ok(Json::object()
         .with("path", PATH)
         .with("sha256", sha)
-        .with("track_count", count))
+        .with("track_count", doc.file.track_count))
 }

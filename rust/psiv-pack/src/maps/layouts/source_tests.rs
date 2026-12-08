@@ -1,4 +1,4 @@
-//! Symbol-oracle and retail instruction contracts from test_layouts.py.
+//! Symbol-oracle and retail instruction contracts retained from retired `test_layouts`.
 //! Check individual operations/operands, never a copied cartridge fixture.
 use super::*;
 

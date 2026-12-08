@@ -4,45 +4,30 @@
 
 use super::driver_tests::fm_frequencies;
 use super::output::{FM_FREQS, psg_frequency};
-use crate::{
-    Chip, FmVoice, ModulationEnvelope, RegisterWrite, SequenceError, SoundMachine, SoundSequence,
-    SoundTrack,
-};
+use crate::test_support::{run_sequence, sequence as base_sequence, trace_sequence};
+use crate::{Chip, ModulationEnvelope, RegisterWrite, SequenceError, SoundSequence, SoundTrack};
 
 /// The base frequency of note `$81`, the second semitone of octave 0.
 const BASE: u16 = FM_FREQS[1];
 
-fn machine(envelopes: &[&[u8]], track: SoundTrack) -> SoundMachine {
+fn modulated_sequence(envelopes: &[&[u8]], track: SoundTrack) -> SoundSequence {
     let envelopes = envelopes
         .iter()
         .map(|bytes| ModulationEnvelope::from_bytes(bytes.to_vec()))
         .collect();
-    let mut machine = SoundMachine::with_register_trace();
-    machine.load(
-        SoundSequence::new(0x81, 0, vec![FmVoice::fixture()], Vec::new(), vec![track])
-            .with_modulation_envelopes(envelopes),
-    );
-    machine.start();
-    machine
+    base_sequence(0x81, 0, vec![track]).with_modulation_envelopes(envelopes)
 }
 
 /// Runs `track` as music `$81` with `envelopes` for `ticks` ticks.
 fn run(envelopes: &[&[u8]], track: SoundTrack, ticks: usize) -> Vec<RegisterWrite> {
-    let mut machine = machine(envelopes, track);
-    for _ in 0..ticks {
-        let _ = machine.tick();
-    }
-    assert!(machine.last_error().is_none(), "{:?}", machine.last_error());
-    machine.take_register_log()
+    trace_sequence(modulated_sequence(envelopes, track), ticks)
 }
 
 /// The error a track stops with in its first `ticks` ticks.
 fn error(envelopes: &[&[u8]], track: SoundTrack, ticks: usize) -> Option<SequenceError> {
-    let mut machine = machine(envelopes, track);
-    for _ in 0..ticks {
-        let _ = machine.tick();
-    }
-    machine.last_error().cloned()
+    run_sequence(modulated_sequence(envelopes, track), ticks)
+        .last_error()
+        .cloned()
 }
 
 /// FM channel 0 with voice 0, then `body`.

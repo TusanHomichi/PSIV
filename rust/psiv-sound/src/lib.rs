@@ -17,10 +17,12 @@ mod driver;
 mod fm;
 mod psg;
 mod sequence;
+#[cfg(test)]
+mod test_support;
 mod trace;
 
-pub use fm::Ym2612;
-pub use psg::Sn76489;
+pub(crate) use fm::Ym2612;
+pub(crate) use psg::Sn76489;
 pub use sequence::{
     DacSample, FmVoice, ModulationEnvelope, PsgEnvelope, SequenceError, SoundBank, SoundSequence,
     SoundTrack, TrackKind,
@@ -155,14 +157,16 @@ impl SoundMachine {
     /// Loads the extraction-facing sequence and resets all chip state.
     pub fn load(&mut self, sequence: SoundSequence) {
         self.driver.load(sequence);
-        self.ym.reset();
-        self.psg.reset();
-        self.log.clear();
+        self.reset_chips();
     }
 
     /// Loads all extracted music/SFX records and their raw DAC samples.
     pub fn load_bank(&mut self, bank: SoundBank) {
         self.driver.load_bank(bank);
+        self.reset_chips();
+    }
+
+    fn reset_chips(&mut self) {
         self.ym.reset();
         self.psg.reset();
         self.log.clear();

@@ -1,10 +1,10 @@
-//! Warp trigger rectangles, `XYRangeJmpTbl`: `psiv_tools/warps.py`, which owns
-//! the retail citations and why the rectangles are in collision-grid cells.
+//! Warp trigger rectangles, `XYRangeJmpTbl`: port of retired `psiv_tools.warps`, with
+//! retail citations for why the rectangles are in collision-grid cells.
 
 use crate::PackError;
 use crate::json::Json;
 
-const COLLISION_CELL_PIXELS: i32 = 16;
+const COLLISION_CELL_PIXELS: i32 = psiv_data::COLLISION_CELL_PIXELS as i32;
 /// `XYRangeJmpTbl`'s routines, by range id, less their `XYRange_` prefix.
 pub const XY_RANGES: [&str; 15] = [
     "Null",
@@ -208,7 +208,7 @@ mod tests {
 
     #[test]
     fn every_entry_is_named_and_a_box_is_its_addi_immediates() {
-        // Ported from tests/test_warps.py (#216): the sizes are the `addi.w`
+        // Ported from retired `test_warps` (#216): the sizes are the `addi.w`
         // immediates each `XYRangeJmpTbl` routine adds before comparing.
         let names: Vec<&str> = (0..15).map(|id| xy_range_name(id).unwrap()).collect();
         assert_eq!(names.len(), 15);

@@ -87,7 +87,6 @@ fn decode(rom: &[u8], code: &[u8]) -> Retail {
     }
 }
 
-#[allow(clippy::too_many_lines)]
 fn check(rom: &[u8], ops: &[SceneOp]) -> Vec<String> {
     let (start, end) = event_extents(rom)[&0x91];
     let got = decode(rom, &rom[start..end]);
@@ -164,7 +163,7 @@ fn check(rom: &[u8], ops: &[SceneOp]) -> Vec<String> {
     let presentation: Vec<&PresentationOp> = ops
         .iter()
         .filter_map(|op| match op {
-            SceneOp::Presentation { op } => Some(op),
+            SceneOp::Presentation(op) => Some(op),
             _ => None,
         })
         .collect();
@@ -243,7 +242,7 @@ fn check(rom: &[u8], ops: &[SceneOp]) -> Vec<String> {
     let follow: Vec<u8> = ops
         .iter()
         .filter_map(|op| match op {
-            SceneOp::SetFollowMode { bits } => Some(*bits),
+            SceneOp::SetFollowMode(bits) => Some(*bits),
             _ => None,
         })
         .collect();
@@ -257,7 +256,7 @@ fn check(rom: &[u8], ops: &[SceneOp]) -> Vec<String> {
 fn with_presentation(change: impl Fn(&mut PresentationOp)) -> Vec<SceneOp> {
     let mut ops = DOMINATORS_DEFEATED.ops.to_vec();
     for op in &mut ops {
-        if let SceneOp::Presentation { op } = op {
+        if let SceneOp::Presentation(op) = op {
             change(op);
         }
     }

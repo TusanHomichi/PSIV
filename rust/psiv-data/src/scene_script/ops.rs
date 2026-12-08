@@ -11,7 +11,6 @@ use super::parse::{
 };
 use super::{PendingJump, SceneScriptError};
 
-#[allow(clippy::too_many_lines)]
 pub(super) fn compile_op(
     head: &str,
     args: &[String],

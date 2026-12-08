@@ -2,23 +2,14 @@
 //! a scene that faults, a load whose map is missing, an edge-line counter left
 //! by another map, and a vehicle battle that ends unmounted.
 
-use std::path::Path;
-
 use psiv_core::battle::Outcome;
 use psiv_core::{Cell, Direction, Flag, Input, MapId, SceneEffect, StepFrames};
-use psiv_data::{BattleFiles, GameData, UpdateProgram};
+use psiv_data::{GameData, UpdateProgram};
 
 use crate::{EffectOutcome, Runtime, RuntimeEvent, field_map_patched};
 
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
-
 fn data() -> Option<GameData> {
-    let pack = Path::new(PACK);
-    if !pack.join("manifest.json").is_file() {
-        eprintln!("runtime pack not present; skipping");
-        return None;
-    }
-    Some(GameData::load(pack).expect("decoded runtime pack"))
+    crate::test_pack::try_game_data("manifest.json")
 }
 
 /// Map 0's boarding scene (event 9), running.
@@ -42,10 +33,10 @@ fn dirty_scene_state(runtime: &mut Runtime) {
     runtime.scene_panel_sprites = true;
     runtime.garuberk_eye_frames = 4;
     runtime.quake = Some(crate::quake::Quake::new(30, false));
-    runtime.scene_choice_pending = true;
-    runtime.scene_camera_locked = true;
-    runtime.scene_tree_address = Some(0x53F00);
-    runtime.destination_world = Some(1);
+    runtime.scene_scope.choice_pending = true;
+    runtime.scene_scope.camera_locked = true;
+    runtime.scene_scope.tree_address = Some(0x53F00);
+    runtime.scene_scope.destination_world = Some(1);
 }
 
 fn assert_scene_state_cleared(runtime: &Runtime, what: &str) {
@@ -53,10 +44,13 @@ fn assert_scene_state_cleared(runtime: &Runtime, what: &str) {
     assert!(!runtime.scene_panel_sprites, "{what}: panel sprites");
     assert_eq!(runtime.garuberk_eye_frames, 0, "{what}: eye frames");
     assert!(runtime.quake.is_none(), "{what}: quake");
-    assert!(!runtime.scene_choice_pending, "{what}: choice");
-    assert!(!runtime.scene_camera_locked, "{what}: camera lock");
-    assert!(runtime.scene_tree_address.is_none(), "{what}: tree");
-    assert!(runtime.destination_world.is_none(), "{what}: destination");
+    assert!(!runtime.scene_scope.choice_pending, "{what}: choice");
+    assert!(!runtime.scene_scope.camera_locked, "{what}: camera lock");
+    assert!(runtime.scene_scope.tree_address.is_none(), "{what}: tree");
+    assert!(
+        runtime.scene_scope.destination_world.is_none(),
+        "{what}: destination"
+    );
 }
 
 #[test]
@@ -173,7 +167,6 @@ fn an_edge_line_counter_from_a_longer_table_wraps_instead_of_panicking() {
 #[test]
 fn an_unmounted_vehicle_battle_writes_no_vehicle_record() {
     let Some(data) = data() else { return };
-    let pack = Path::new(PACK);
     let mut runtime = Runtime::new(
         data,
         1,
@@ -183,7 +176,7 @@ fn an_unmounted_vehicle_battle_writes_no_vehicle_record() {
     )
     .expect("field runtime");
     runtime
-        .enable_battles(&BattleFiles::load(pack).expect("battle pack"))
+        .enable_battles(crate::test_pack::battle_files())
         .expect("battles enable");
     runtime.game.set(Flag::event(0x80)).expect("flag");
     runtime.set_vehicle_index(2).expect("Ice Digger");

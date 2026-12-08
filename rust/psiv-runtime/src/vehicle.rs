@@ -61,7 +61,7 @@ impl Runtime {
                     runner.park_party(vehicle.cell(), vehicle.facing());
                 }
             }
-            self.boarding_body = None;
+            self.scene_scope.boarding_body = None;
             return Ok(());
         }
         if self
@@ -70,7 +70,7 @@ impl Runtime {
             .is_some_and(|vehicle| vehicle.index() == index)
         {
             self.game.set_vehicle_index(index);
-            self.boarding_body = None;
+            self.scene_scope.boarding_body = None;
             return Ok(());
         }
         let leader = self.party.leader();
@@ -78,7 +78,7 @@ impl Runtime {
             .ok_or_else(|| BridgeError::Rejected(format!("cannot mount vehicle {index}")))?;
         self.game.set_vehicle_index(index);
         self.vehicle = Some(vehicle);
-        self.boarding_body = None;
+        self.scene_scope.boarding_body = None;
         Ok(())
     }
 
@@ -104,7 +104,7 @@ impl Runtime {
     /// replaced `Character_1` but has not written persistent `Vehicle_Index`.
     #[must_use]
     pub fn vehicle_draw_state(&self) -> Option<VehicleState> {
-        self.boarding_body.or(self.vehicle)
+        self.scene_scope.boarding_body.or(self.vehicle)
     }
 
     /// The vehicle's standing cell, used by save placement and renderers.

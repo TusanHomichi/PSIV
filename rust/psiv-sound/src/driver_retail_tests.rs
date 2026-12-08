@@ -3,6 +3,7 @@
 use super::SAMPLES_PER_TICK;
 use super::driver_tests::fm_frequencies;
 use super::output::{FM_FREQS, fm_frequency};
+use crate::test_support::{run_sequence, ym_writes as ym};
 use crate::{
     Chip, FmVoice, RegisterWrite, SequenceError, SoundBank, SoundMachine, SoundSequence, SoundTrack,
 };
@@ -17,20 +18,10 @@ fn voice(algorithm: u8, levels: [u8; 4]) -> FmVoice {
 
 /// Runs `tracks` as music `$81` for `ticks` driver ticks.
 fn run(voices: Vec<FmVoice>, tracks: Vec<SoundTrack>, ticks: usize) -> SoundMachine {
-    let mut machine = SoundMachine::with_register_trace();
-    machine.load(SoundSequence::new(0x81, 0, voices, Vec::new(), tracks));
-    machine.start();
-    for _ in 0..ticks {
-        let _ = machine.tick();
-    }
-    machine
-}
-
-fn ym(log: &[RegisterWrite]) -> Vec<(u8, u8, u8)> {
-    log.iter()
-        .filter(|write| write.chip == Chip::Ym2612)
-        .map(|write| (write.port, write.register, write.value))
-        .collect()
+    run_sequence(
+        SoundSequence::new(0x81, 0, voices, Vec::new(), tracks),
+        ticks,
+    )
 }
 
 fn psg(log: &[RegisterWrite]) -> Vec<u8> {

@@ -93,9 +93,7 @@ fn play_music(
     let tempo = sequences.get(&id).map_or(0, |sequence| sequence.tempo);
     stop_sfx(ram, sequences, bus)?;
     stop_special_sfx(ram, sequences, bus)?;
-    emit_fm_global(bus, 0x27, 0);
-    *bus.fm3 = Fm3Special::default();
-    bus.dac.reset_session();
+    reset_fm3_and_dac(bus);
     ram.install_music(tracks, tempo);
     for slot in 0..MUSIC_FM_SLOTS {
         let code = music_track(&mut ram.tracks, TrackKind::Fm, slot)
@@ -438,6 +436,12 @@ pub(super) fn do_fade_out(ram: &mut SoundRam, bus: &mut ChipBus<'_>) -> bool {
     false
 }
 
+fn reset_fm3_and_dac(bus: &mut ChipBus<'_>) {
+    emit_fm_global(bus, 0x27, 0);
+    *bus.fm3 = Fm3Special::default();
+    bus.dac.reset_session();
+}
+
 /// `StopAllSound` (`ps4.sound_driver.asm:1116-1127`): `$2B = $80` and
 /// `$27 = 0` on port 0, sound RAM cleared up to `$35F`, which keeps the
 /// special PSG slot `$370`; then every FM channel keyed off and every
@@ -446,15 +450,10 @@ pub(super) fn do_fade_out(ram: &mut SoundRam, bus: &mut ChipBus<'_>) -> bool {
 pub(super) fn stop_all(ram: &mut SoundRam, bus: &mut ChipBus<'_>) {
     bus.muted = false;
     emit_fm_global(bus, 0x2b, 0x80);
-    emit_fm_global(bus, 0x27, 0);
+    reset_fm3_and_dac(bus);
     ram.tracks
         .retain(|state| state.role == Role::Special && state.source.kind == TrackKind::Psg);
-    ram.tempo = 0;
-    ram.tempo_counter = 0;
-    ram.fade_steps = 0;
-    ram.fade_delay = 0;
-    *bus.fm3 = Fm3Special::default();
-    bus.dac.reset_session();
+    ram.reset_timing(0);
     for channel in [2, 1, 0] {
         emit_fm_global(bus, 0x28, channel);
         emit_fm_global(bus, 0x28, channel + 4);

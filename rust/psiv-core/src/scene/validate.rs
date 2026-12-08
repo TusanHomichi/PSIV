@@ -244,7 +244,7 @@ pub fn validate_scene_ops(ops: &[SceneOp]) -> Result<(), SceneValidationError> {
     let len = ops.len();
     for (index, op) in ops.iter().enumerate() {
         match op {
-            SceneOp::Jump { to } => check_jump(index, *to, len)?,
+            SceneOp::Jump(to) => check_jump(index, *to, len)?,
             SceneOp::BranchDialogueEnd { if_ended } => check_jump(index, *if_ended, len)?,
             SceneOp::BranchFlag {
                 flag,
@@ -485,7 +485,7 @@ pub fn validate_scene_ops(ops: &[SceneOp]) -> Result<(), SceneValidationError> {
                     ));
                 }
             }
-            SceneOp::SetStepOffset { value } => {
+            SceneOp::SetStepOffset(value) => {
                 if *value > 2 {
                     return Err(SceneValidationError::new(
                         index,
@@ -546,14 +546,14 @@ pub fn validate_scene_ops(ops: &[SceneOp]) -> Result<(), SceneValidationError> {
                 check_jump(index, usize::from(*if_follows), len)?;
             }
             SceneOp::Object(ObjectOp::SpawnAt { at, .. }) => check_actor(index, *at)?,
-            SceneOp::Presentation { op } => check_presentation(index, op)?,
+            SceneOp::Presentation(op) => check_presentation(index, op)?,
             SceneOp::FlightPlanet
             | SceneOp::FlightPan
             | SceneOp::TakeMapTransition
             | SceneOp::ReloadMapPalette
             | SceneOp::ReplaceMapLayout { .. }
             | SceneOp::InitVramAndCram
-            | SceneOp::Return { .. }
+            | SceneOp::Return(_)
             | SceneOp::LoadPalette { .. }
             | SceneOp::LoadArt { .. }
             | SceneOp::SetCameraPos { .. }
@@ -563,8 +563,8 @@ pub fn validate_scene_ops(ops: &[SceneOp]) -> Result<(), SceneValidationError> {
             | SceneOp::IntroTextFadeUp
             | SceneOp::IntroTextFadeDown
             | SceneOp::RunDialogueResume
-            | SceneOp::RunDialogueResumeWithWindow { .. }
-            | SceneOp::SetDialogueTree { .. }
+            | SceneOp::RunDialogueResumeWithWindow(_)
+            | SceneOp::SetDialogueTree(_)
             | SceneOp::SavePartySlots
             | SceneOp::RestorePartySlots
             | SceneOp::RestorePartyHp { .. }
@@ -576,20 +576,20 @@ pub fn validate_scene_ops(ops: &[SceneOp]) -> Result<(), SceneValidationError> {
             | SceneOp::AlignVehicleBoarding { .. }
             | SceneOp::AddMoney { .. }
             | SceneOp::SubtractMoney { .. }
-            | SceneOp::StartBattle { .. }
-            | SceneOp::SetFollowMode { .. }
-            | SceneOp::PlaySound { .. }
+            | SceneOp::StartBattle(_)
+            | SceneOp::SetFollowMode(_)
+            | SceneOp::PlaySound(_)
             | SceneOp::PlayMusicIfSavedDifferent { .. }
-            | SceneOp::SetSavedMusic { .. }
+            | SceneOp::SetSavedMusic(_)
             | SceneOp::FadeIn
             | SceneOp::FadeOut
             | SceneOp::LoadMap { .. }
-            | SceneOp::SetRenderSpritesInCutscene { .. }
-            | SceneOp::WaitFrames { .. }
-            | SceneOp::Wait { .. }
+            | SceneOp::SetRenderSpritesInCutscene(_)
+            | SceneOp::WaitFrames(_)
+            | SceneOp::Wait(_)
             | SceneOp::WaitForStart
             | SceneOp::SetVehicleIndex { .. }
-            | SceneOp::PanelCreate { .. }
+            | SceneOp::PanelCreate(_)
             | SceneOp::PanelDestroyLast
             | SceneOp::PanelDestroyAll
             | SceneOp::DmaPlanes
@@ -781,7 +781,7 @@ mod tests {
     fn validator_rejects_malformed_programs_fail_closed() {
         assert_eq!(validate_scene_ops(&[]).unwrap_err().op_index, 0);
 
-        let bad_jump = [SceneOp::Jump { to: 5 }];
+        let bad_jump = [SceneOp::Jump(5)];
         let err = validate_scene_ops(&bad_jump).unwrap_err();
         assert_eq!(err.op_index, 0);
         assert!(err.reason.contains("jump target 5"));

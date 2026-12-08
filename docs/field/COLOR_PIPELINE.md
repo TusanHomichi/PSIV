@@ -24,7 +24,7 @@ and `170` on green, not `255`.
 The single implementation choke point is `psiv_tools.gfx.palette_rgb`.
 `decode_color` records the logical levels and calls that function; all pack
 emitters that turn decoded CRAM into pixels must call `palette_rgb` as well.
-The receipt-backed constants are `GPGX_RGB565_RAMP` in `psiv_tools/gfx.py`;
+The receipt-backed constants are `GPGX_RGB565_RAMP` in `rust/psiv-pack/src/gfx.rs`;
 the Rust side reads the same ramps from `psiv_data::color` (`cram_rgb`), which
 the pack builder, the field shell's live palette and the battle shell share.
 
@@ -81,7 +81,7 @@ The installed `runtime-pack` was compared with the complete regenerated pack
 at `/tmp/psiv-pack-clean-final.6eBvid` using:
 
 ```sh
-python3 tools/pack_diff.py -q runtime-pack /tmp/psiv-pack-clean-final.6eBvid
+cargo run --manifest-path rust/Cargo.toml -p psiv-pack -- diff -q runtime-pack /tmp/psiv-pack-clean-final.6eBvid
 ```
 
 The result was `Compared: 4315`, `Identical: 4315`, `Differing: 0`, `Only in

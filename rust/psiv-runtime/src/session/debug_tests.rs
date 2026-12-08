@@ -5,22 +5,18 @@
 //! before: a fixture whose banks are blank replays a map-entry trigger, and a
 //! fixture that does not arm the field is not the state the receipt recorded.
 
-use std::path::Path;
-
 use psiv_core::{CharId, Flag, GameState, RetailLocation, RetailSave, StepFrames};
 use psiv_data::GameData;
 
 use crate::pad::Pad;
 use crate::{Runtime, Session};
 
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
-
 fn pack_present() -> bool {
-    Path::new(PACK).join("manifest.json").is_file()
+    crate::test_pack::path("manifest.json").is_some()
 }
 
 fn pack() -> GameData {
-    GameData::load(Path::new(PACK)).expect("pack loads")
+    crate::test_pack::game_data()
 }
 
 /// The first frames the shell spends entering a scene after a landing: does
@@ -80,14 +76,10 @@ fn the_camp_fixture_does_not_replay_piata_chaz_alone() {
 /// A session on the new-game field with battles armed, the way the shell
 /// builds one before a `PSIV_DEBUG_BATTLE_WINDOW` fixture.
 fn armed_session() -> Option<Session> {
-    if !pack_present() {
-        eprintln!("runtime pack not present; skipping");
-        return None;
-    }
-    let files = psiv_data::BattleFiles::load(Path::new(PACK)).expect("battle files load");
+    let (data, files) = crate::test_pack::try_both("manifest.json")?;
     Some(
-        Session::start(pack())
-            .with_battles(files)
+        Session::start(data)
+            .with_battles(files.clone())
             .field()
             .expect("the pack boots"),
     )

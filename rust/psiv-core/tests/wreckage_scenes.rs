@@ -3,8 +3,8 @@
 
 mod common;
 
-use common::map_with;
-use psiv_core::battle::{StatPair, StatTriple, Stats};
+use common::{dialogues as lines, open_map, stats};
+use psiv_core::battle::Stats;
 use psiv_core::{
     ActorRef, Cell, CharId, Direction, EventIndex, Flag, GameState, SceneEffect, SceneInput,
     SceneOp, SceneRunner, ScriptedActor, StepFrames, scene_for,
@@ -17,33 +17,13 @@ const DEMI: CharId = CharId(6);
 
 fn member() -> Stats {
     Stats {
-        name_bytes: [0; 6],
-        profession: 0,
         level: 20,
-        experience: 0,
         curr_hp: 100,
         max_hp: 100,
         curr_tp: 0,
         max_tp: 0,
-        status: 0,
-        strength: StatTriple::uniform(8),
-        mental: StatTriple::uniform(6),
-        agility: StatTriple::uniform(7),
-        dexterity: StatTriple::uniform(5),
-        attack: StatPair::default(),
-        defence: StatPair::default(),
-        mental_defence: StatPair::default(),
-        element_props: [0; 14],
-        element_shadow: [0; 14],
-        equipment: [0; 4],
-        techniques: [0; 16],
         skills: [0; 8],
-        curr_skill_uses: [0; 8],
-        max_skill_uses: [0; 8],
-        enemy_id: 0,
-        gain_exp_flag: false,
-        weapon_elements: Default::default(),
-        physical_prop_save: 0,
+        ..stats()
     }
 }
 
@@ -64,7 +44,7 @@ const SECOND_AT: Cell = Cell::new(4, 6);
 /// Runs `$29` to its end and returns the effects and where each party slot
 /// ended up.
 fn play(state: &mut GameState) -> (Vec<SceneEffect>, Vec<Cell>) {
-    let map = map_with(&["........"; 10], vec![], vec![]);
+    let map = open_map(8, 10);
     let scene = scene_for(EventIndex(0x29)).expect("registered");
     let mut cast = Vec::new();
     for slot in 0..state.party_len() {
@@ -110,15 +90,6 @@ fn play(state: &mut GameState) -> (Vec<SceneEffect>, Vec<Cell>) {
         .map(|slot| runner.actor(ActorRef::PartyMember(slot)).unwrap().cell)
         .collect();
     (log, cells)
-}
-
-fn lines(log: &[SceneEffect]) -> Vec<u16> {
-    log.iter()
-        .filter_map(|e| match e {
-            SceneEffect::DialogueOpen(id) => Some(id.0),
-            _ => None,
-        })
-        .collect()
 }
 
 fn portraits(log: &[SceneEffect]) -> Vec<u8> {
@@ -259,18 +230,18 @@ fn once_read_it_is_one_line() {
 fn the_radar_reset_writes_the_last_two_palette_words() {
     let mut state = party(&[CHAZ, RIKA, DEMI]);
     let (log, _) = play(&mut state);
-    let offsets: Vec<_> = log
-        .iter()
-        .filter_map(|effect| match effect {
-            SceneEffect::Presentation {
-                op:
-                    SceneOp::Presentation {
-                        op: psiv_core::PresentationOp::SetPaletteWords { offset, .. },
-                    },
-            } => Some(*offset),
-            _ => None,
-        })
-        .collect();
+    let offsets: Vec<_> =
+        log.iter()
+            .filter_map(|effect| match effect {
+                SceneEffect::Presentation {
+                    op:
+                        SceneOp::Presentation(psiv_core::PresentationOp::SetPaletteWords {
+                            offset, ..
+                        }),
+                } => Some(*offset),
+                _ => None,
+            })
+            .collect();
     // $FFFFFB7C/$FFFFFB7E, relative to Palette_Table_Buffer ($FFFFFB00).
     assert_eq!(offsets, [0x7C / 2]);
 }

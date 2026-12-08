@@ -14,10 +14,9 @@
 //! multiple of 4, so from white a component is `max(7 - s, saved)` after `s`
 //! such frames; forty frames hold ten, enough for seven levels.
 
-use super::{PACK, pack_present, runtime_at};
+use super::{pack_present, runtime_at};
 use crate::{Runtime, RuntimeEvent};
 use psiv_core::{Cell, CharId, Flag, Input, PaletteSource, PresentationOp, SceneOp, palette};
-use psiv_data::GameData;
 
 /// The words `MapUpdate_DezoSnowstormPal` writes (`$26..$2C(a1)`).
 const SNOW: std::ops::Range<usize> = 19..23;
@@ -88,14 +87,12 @@ fn level(word: u16, shift: u16) -> u16 {
 fn is_white(op: &SceneOp) -> bool {
     matches!(
         op,
-        SceneOp::Presentation {
-            op: PresentationOp::PaletteCopy {
-                source: PaletteSource::Fill(0x0EEE),
-                start: 0,
-                words: 64,
-                ..
-            }
-        }
+        SceneOp::Presentation(PresentationOp::PaletteCopy {
+            source: PaletteSource::Fill(0x0EEE),
+            start: 0,
+            words: 64,
+            ..
+        })
     )
 }
 
@@ -124,9 +121,7 @@ fn flash_failures(ticks: &[Tick], fill: usize) -> Vec<String> {
     if !ticks[restore].emits(|op| {
         matches!(
             op,
-            SceneOp::Presentation {
-                op: PresentationOp::PaletteRestoreTone { frames: 40 }
-            }
+            SceneOp::Presentation(PresentationOp::PaletteRestoreTone { frames: 40 })
         )
     }) {
         failures.push("no forty-frame restore after the two frames".to_owned());
@@ -185,7 +180,7 @@ fn the_eclipse_torch_flashes_twice_and_restores_the_cram() {
     assert_eq!(fills[1] - fills[0], 42, "two frames and forty between them");
     for &fill in &fills {
         assert!(
-            ticks[fill].emits(|op| matches!(op, SceneOp::PlaySound { id: 0xDC })),
+            ticks[fill].emits(|op| matches!(op, SceneOp::PlaySound(0xDC))),
             "Deban with the fill"
         );
         assert_eq!(flash_failures(&ticks, fill), Vec::<String>::new());
@@ -194,7 +189,7 @@ fn the_eclipse_torch_flashes_twice_and_restores_the_cram() {
     // `DoMapUpdateLoop($77)` spends 120 map-update frames before the fill.
     let panel = ticks
         .iter()
-        .position(|tick| tick.emits(|op| matches!(op, SceneOp::PanelCreate { id: 0x10D })))
+        .position(|tick| tick.emits(|op| matches!(op, SceneOp::PanelCreate(0x10D))))
         .expect("the panel");
     assert!(ticks[panel].emits(|op| matches!(op, SceneOp::DmaPlanes)));
     assert_eq!(ticks[panel].calls, ticks[panel - 1].calls);
@@ -224,9 +219,7 @@ fn the_eclipse_torch_flashes_twice_and_restores_the_cram() {
     assert!(
         ticks[objects].emits(|op| matches!(
             op,
-            SceneOp::Presentation {
-                op: psiv_core::PresentationOp::ReloadMapChunks
-            }
+            SceneOp::Presentation(psiv_core::PresentationOp::ReloadMapChunks)
         )),
         "RefreshPlaneBG redraw must fire on the chunk-copy tick before dialogue $2A"
     );
@@ -237,7 +230,7 @@ fn the_eclipse_torch_flashes_twice_and_restores_the_cram() {
         "all 9 flames exist un-advanced on the VInt-only frame"
     );
     assert!(ticks[objects].torch.iter().all(|(_, m)| m.is_none()));
-    assert!(ticks[objects + 1].emits(|op| matches!(op, SceneOp::PlaySound { id: 0xB9 })));
+    assert!(ticks[objects + 1].emits(|op| matches!(op, SceneOp::PlaySound(0xB9))));
     assert_eq!(
         ticks[objects + 1].torch.len(),
         9,
@@ -301,7 +294,7 @@ fn dezolis_load_and_continue_apply_eclipse_torch_chunk_copy_only_when_flag_9c_is
     if !pack_present() {
         return;
     }
-    let data = GameData::load(std::path::Path::new(PACK)).expect("pack");
+    let data = crate::test_pack::game_data();
     if data
         .map(psiv_data::MapId(1))
         .is_some_and(|r| r.chunk_def_copies.is_empty())

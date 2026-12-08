@@ -490,87 +490,122 @@ fn snapshot_from_payload(
     }
 }
 
-fn encode_stats(stats: &Stats, bytes: &mut [u8]) {
-    bytes[0x00..0x06].copy_from_slice(&stats.name_bytes);
-    write_u16(bytes, 0x06, stats.profession);
-    write_u16(bytes, 0x08, stats.level);
-    write_u32(bytes, 0x0A, stats.experience);
-    write_u16(bytes, 0x0E, stats.curr_hp);
-    write_u16(bytes, 0x10, stats.max_hp);
-    write_u16(bytes, 0x12, stats.curr_tp);
-    write_u16(bytes, 0x14, stats.max_tp);
-    bytes[0x16] = stats.status;
-    encode_triple(bytes, 0x18, stats.strength);
-    encode_triple(bytes, 0x1B, stats.mental);
-    encode_triple(bytes, 0x1E, stats.agility);
-    encode_triple(bytes, 0x21, stats.dexterity);
-    encode_pair(bytes, 0x24, stats.attack);
-    encode_pair(bytes, 0x28, stats.defence);
-    encode_pair(bytes, 0x2C, stats.mental_defence);
-    for (index, (&property, &shadow)) in stats
-        .element_props
-        .iter()
-        .zip(stats.element_shadow.iter())
-        .enumerate()
-    {
-        bytes[0x30 + index * 2] = property;
-        bytes[0x31 + index * 2] = shadow;
-    }
-    bytes[0x4C..0x50].copy_from_slice(&stats.equipment);
-    bytes[0x50..0x52].copy_from_slice(&stats.weapon_elements);
-    bytes[0x52..0x62].copy_from_slice(&stats.techniques);
-    bytes[0x62..0x6A].copy_from_slice(&stats.skills);
-    for (index, (&current, &maximum)) in stats
-        .curr_skill_uses
-        .iter()
-        .zip(stats.max_skill_uses.iter())
-        .enumerate()
-    {
-        bytes[0x6A + index * 2] = current;
-        bytes[0x6B + index * 2] = maximum;
-    }
-    bytes[0x7A] = u8::from(stats.gain_exp_flag);
-    bytes[0x7B] = stats.physical_prop_save;
+fn read_array<const N: usize>(slice: &[u8]) -> [u8; N] {
+    slice.try_into().expect("fixed SRAM field slice")
 }
 
-fn decode_stats(bytes: &[u8]) -> Stats {
-    let element_props = core::array::from_fn(|index| bytes[0x30 + index * 2]);
-    let element_shadow = core::array::from_fn(|index| bytes[0x31 + index * 2]);
-    let name_bytes = core::array::from_fn(|index| bytes[index]);
-    let techniques = core::array::from_fn(|index| bytes[0x52 + index]);
-    let skills = core::array::from_fn(|index| bytes[0x62 + index]);
-    let curr_skill_uses = core::array::from_fn(|index| bytes[0x6A + index * 2]);
-    let max_skill_uses = core::array::from_fn(|index| bytes[0x6B + index * 2]);
-    Stats {
-        name_bytes,
-        profession: read_u16(bytes, 0x06),
-        level: read_u16(bytes, 0x08),
-        experience: read_u32(bytes, 0x0A),
-        curr_hp: read_u16(bytes, 0x0E),
-        max_hp: read_u16(bytes, 0x10),
-        curr_tp: read_u16(bytes, 0x12),
-        max_tp: read_u16(bytes, 0x14),
-        status: bytes[0x16],
-        strength: decode_triple(bytes, 0x18),
-        mental: decode_triple(bytes, 0x1B),
-        agility: decode_triple(bytes, 0x1E),
-        dexterity: decode_triple(bytes, 0x21),
-        attack: decode_pair(bytes, 0x24),
-        defence: decode_pair(bytes, 0x28),
-        mental_defence: decode_pair(bytes, 0x2C),
-        element_props,
-        element_shadow,
-        weapon_elements: [bytes[0x50], bytes[0x51]],
-        equipment: [bytes[0x4C], bytes[0x4D], bytes[0x4E], bytes[0x4F]],
-        techniques,
-        skills,
-        curr_skill_uses,
-        max_skill_uses,
-        physical_prop_save: bytes[0x7B],
-        enemy_id: 0,
-        gain_exp_flag: bytes[0x7A] != 0,
-    }
+/// Generates paired big-endian SRAM encoders and decoders from a single literal
+/// offset table so field byte positions stay in lockstep.
+macro_rules! codec {
+    ($encode:ident, $decode:ident, $ty:ident { $($body:tt)* }) => {
+        fn $encode(value: &$ty, bytes: &mut [u8]) {
+            codec!(@enc value, bytes; $($body)*);
+        }
+        fn $decode(bytes: &[u8]) -> $ty {
+            codec!(@dec bytes, $ty, []; $($body)*)
+        }
+    };
+    (@enc $value:expr, $bytes:expr;) => {};
+    (@enc $value:expr, $bytes:expr; bytes $start:literal..$end:literal => $field:ident, $($rest:tt)*) => {
+        $bytes[$start..$end].copy_from_slice(&$value.$field);
+        codec!(@enc $value, $bytes; $($rest)*);
+    };
+    (@enc $value:expr, $bytes:expr; u8 $off:literal => $field:ident, $($rest:tt)*) => {
+        $bytes[$off] = $value.$field;
+        codec!(@enc $value, $bytes; $($rest)*);
+    };
+    (@enc $value:expr, $bytes:expr; bool $off:literal => $field:ident, $($rest:tt)*) => {
+        $bytes[$off] = u8::from($value.$field);
+        codec!(@enc $value, $bytes; $($rest)*);
+    };
+    (@enc $value:expr, $bytes:expr; u16 $off:literal => $field:ident, $($rest:tt)*) => {
+        write_u16($bytes, $off, $value.$field);
+        codec!(@enc $value, $bytes; $($rest)*);
+    };
+    (@enc $value:expr, $bytes:expr; u32 $off:literal => $field:ident, $($rest:tt)*) => {
+        write_u32($bytes, $off, $value.$field);
+        codec!(@enc $value, $bytes; $($rest)*);
+    };
+    (@enc $value:expr, $bytes:expr; triple $off:literal => $field:ident, $($rest:tt)*) => {
+        encode_triple($bytes, $off, $value.$field);
+        codec!(@enc $value, $bytes; $($rest)*);
+    };
+    (@enc $value:expr, $bytes:expr; pair $off:literal => $field:ident, $($rest:tt)*) => {
+        encode_pair($bytes, $off, $value.$field);
+        codec!(@enc $value, $bytes; $($rest)*);
+    };
+    (@enc $value:expr, $bytes:expr; interleaved_u8 $off:literal => ($even:ident, $odd:ident), $($rest:tt)*) => {
+        for (index, (&e, &o)) in $value.$even.iter().zip($value.$odd.iter()).enumerate() {
+            $bytes[$off + index * 2] = e;
+            $bytes[$off + 1 + index * 2] = o;
+        }
+        codec!(@enc $value, $bytes; $($rest)*);
+    };
+    (@enc $value:expr, $bytes:expr; default $field:ident = $expr:expr, $($rest:tt)*) => {
+        codec!(@enc $value, $bytes; $($rest)*);
+    };
+    (@dec $bytes:expr, $ty:ident, [$($inits:tt)*];) => {
+        $ty { $($inits)* }
+    };
+    (@dec $bytes:expr, $ty:ident, [$($inits:tt)*]; bytes $start:literal..$end:literal => $field:ident, $($rest:tt)*) => {
+        codec!(@dec $bytes, $ty, [$($inits)* $field: read_array(&$bytes[$start..$end]),]; $($rest)*)
+    };
+    (@dec $bytes:expr, $ty:ident, [$($inits:tt)*]; u8 $off:literal => $field:ident, $($rest:tt)*) => {
+        codec!(@dec $bytes, $ty, [$($inits)* $field: $bytes[$off],]; $($rest)*)
+    };
+    (@dec $bytes:expr, $ty:ident, [$($inits:tt)*]; bool $off:literal => $field:ident, $($rest:tt)*) => {
+        codec!(@dec $bytes, $ty, [$($inits)* $field: $bytes[$off] != 0,]; $($rest)*)
+    };
+    (@dec $bytes:expr, $ty:ident, [$($inits:tt)*]; u16 $off:literal => $field:ident, $($rest:tt)*) => {
+        codec!(@dec $bytes, $ty, [$($inits)* $field: read_u16($bytes, $off),]; $($rest)*)
+    };
+    (@dec $bytes:expr, $ty:ident, [$($inits:tt)*]; u32 $off:literal => $field:ident, $($rest:tt)*) => {
+        codec!(@dec $bytes, $ty, [$($inits)* $field: read_u32($bytes, $off),]; $($rest)*)
+    };
+    (@dec $bytes:expr, $ty:ident, [$($inits:tt)*]; triple $off:literal => $field:ident, $($rest:tt)*) => {
+        codec!(@dec $bytes, $ty, [$($inits)* $field: decode_triple($bytes, $off),]; $($rest)*)
+    };
+    (@dec $bytes:expr, $ty:ident, [$($inits:tt)*]; pair $off:literal => $field:ident, $($rest:tt)*) => {
+        codec!(@dec $bytes, $ty, [$($inits)* $field: decode_pair($bytes, $off),]; $($rest)*)
+    };
+    (@dec $bytes:expr, $ty:ident, [$($inits:tt)*]; interleaved_u8 $off:literal => ($even:ident, $odd:ident), $($rest:tt)*) => {
+        codec!(@dec $bytes, $ty, [$($inits)*
+            $even: core::array::from_fn(|index| $bytes[$off + index * 2]),
+            $odd: core::array::from_fn(|index| $bytes[$off + 1 + index * 2]),
+        ]; $($rest)*)
+    };
+    (@dec $bytes:expr, $ty:ident, [$($inits:tt)*]; default $field:ident = $expr:expr, $($rest:tt)*) => {
+        codec!(@dec $bytes, $ty, [$($inits)* $field: $expr,]; $($rest)*)
+    };
 }
+
+codec!(encode_stats, decode_stats, Stats {
+    bytes 0x00..0x06 => name_bytes,
+    u16 0x06 => profession,
+    u16 0x08 => level,
+    u32 0x0A => experience,
+    u16 0x0E => curr_hp,
+    u16 0x10 => max_hp,
+    u16 0x12 => curr_tp,
+    u16 0x14 => max_tp,
+    u8 0x16 => status,
+    triple 0x18 => strength,
+    triple 0x1B => mental,
+    triple 0x1E => agility,
+    triple 0x21 => dexterity,
+    pair 0x24 => attack,
+    pair 0x28 => defence,
+    pair 0x2C => mental_defence,
+    interleaved_u8 0x30 => (element_props, element_shadow),
+    bytes 0x4C..0x50 => equipment,
+    bytes 0x50..0x52 => weapon_elements,
+    bytes 0x52..0x62 => techniques,
+    bytes 0x62..0x6A => skills,
+    interleaved_u8 0x6A => (curr_skill_uses, max_skill_uses),
+    bool 0x7A => gain_exp_flag,
+    u8 0x7B => physical_prop_save,
+    default enemy_id = 0,
+});
 
 fn encode_macro(record: &MacroRecord, bytes: &mut [u8]) {
     for (index, command) in record.commands.iter().enumerate() {
@@ -596,34 +631,14 @@ fn decode_macro(bytes: &[u8]) -> MacroRecord {
     }
 }
 
-fn encode_vehicle(record: &VehicleRecord, bytes: &mut [u8]) {
-    write_u16(bytes, 0x00, record.current_hp);
-    write_u16(bytes, 0x02, record.max_hp);
-    bytes[0x04] = record.skill_mask;
-    bytes[0x05] = record.reserved_05;
-    for (index, (&current, &maximum)) in record
-        .current_skill_uses
-        .iter()
-        .zip(record.max_skill_uses.iter())
-        .enumerate()
-    {
-        bytes[0x06 + index * 2] = current;
-        bytes[0x07 + index * 2] = maximum;
-    }
-    bytes[0x16..0x20].copy_from_slice(&record.reserved_tail);
-}
-
-fn decode_vehicle(bytes: &[u8]) -> VehicleRecord {
-    VehicleRecord {
-        current_hp: read_u16(bytes, 0x00),
-        max_hp: read_u16(bytes, 0x02),
-        skill_mask: bytes[0x04],
-        reserved_05: bytes[0x05],
-        current_skill_uses: core::array::from_fn(|index| bytes[0x06 + index * 2]),
-        max_skill_uses: core::array::from_fn(|index| bytes[0x07 + index * 2]),
-        reserved_tail: core::array::from_fn(|index| bytes[0x16 + index]),
-    }
-}
+codec!(encode_vehicle, decode_vehicle, VehicleRecord {
+    u16 0x00 => current_hp,
+    u16 0x02 => max_hp,
+    u8 0x04 => skill_mask,
+    u8 0x05 => reserved_05,
+    interleaved_u8 0x06 => (current_skill_uses, max_skill_uses),
+    bytes 0x16..0x20 => reserved_tail,
+});
 
 fn encode_triple(bytes: &mut [u8], offset: usize, value: StatTriple) {
     bytes[offset] = value.base;

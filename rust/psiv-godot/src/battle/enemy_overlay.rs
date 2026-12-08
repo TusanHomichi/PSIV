@@ -10,90 +10,13 @@
 use godot::builtin::{Rect2i, Vector2i};
 use godot::classes::{Image, ImageTexture};
 use godot::prelude::*;
-use serde::Deserialize;
-
-#[derive(Clone, Deserialize)]
-pub(super) struct EnemyOverlayFile {
-    pub(super) enemies: Vec<EnemyOverlayFileEntry>,
-}
-
-#[derive(Clone, Deserialize)]
-pub(super) struct EnemyOverlayFileEntry {
-    pub(super) id: u16,
-    pub(super) pieces: Vec<EnemyOverlayPieceFile>,
-}
-
-#[derive(Clone, Deserialize)]
-pub(super) struct EnemyOverlayPieceFile {
-    pub(super) enabled: bool,
-    pub(super) initial_png: Option<String>,
-    pub(super) frames: Vec<EnemyOverlayFrameFile>,
-    pub(super) durations: Vec<u8>,
-    pub(super) placements: Vec<EnemyOverlayPlacementFile>,
-}
-
-#[derive(Clone, Deserialize)]
-pub(super) struct EnemyOverlayFrameFile {
-    pub(super) png: String,
-}
-
-#[derive(Clone, Deserialize)]
-pub(super) struct EnemyOverlayPlacementFile {
-    pub(super) offset_pixels: [i32; 2],
-    pub(super) size_pixels: [i32; 2],
-}
-
-/// `battle/art/enemy_attacks.json`: exact attack-object frame sheets. The
-/// index also carries partial/deferred enemies with no frame paths, so a
-/// missing asset cannot silently become a guessed animation.
-#[derive(Clone, Deserialize)]
-pub(super) struct EnemyAttackArtFile {
-    pub(super) enemies: Vec<EnemyAttackArtFileEntry>,
-}
-
-#[derive(Clone, Deserialize)]
-pub(super) struct EnemyAttackArtFileEntry {
-    pub(super) id: u16,
-    pub(super) status: String,
-    pub(super) movement: EnemyAttackMovementFile,
-    #[serde(default)]
-    pub(super) palette_line: Option<u8>,
-    #[serde(default)]
-    pub(super) palette_overrides: std::collections::BTreeMap<usize, u16>,
-    #[serde(default)]
-    pub(super) origin_pixels: Option<[i32; 2]>,
-    #[serde(default)]
-    pub(super) frames: Vec<EnemyAttackFrameFile>,
-}
-
-#[derive(Clone, Deserialize)]
-pub(super) struct EnemyAttackMovementFile {
-    pub(super) status: String,
-    pub(super) runtime: EnemyAttackRuntimeMotion,
-}
-
-#[derive(Clone, Deserialize)]
-pub(super) struct EnemyAttackRuntimeMotion {
-    pub(super) kind: String,
-    pub(super) initial_offset_pixels: [i32; 2],
-    pub(super) step_pixels: [i32; 2],
-    #[serde(default)]
-    pub(super) limit_offset_pixels: Option<[i32; 2]>,
-}
-
-#[derive(Clone, Deserialize)]
-pub(super) struct EnemyAttackFrameFile {
-    pub(super) index: usize,
-    pub(super) low_priority_png: String,
-    pub(super) high_priority_png: String,
-    pub(super) duration: u8,
-}
+use psiv_data::EnemyOverlayPlacement;
 
 struct RuntimePiece {
     initial: Gd<Image>,
     frames: Vec<Gd<Image>>,
     durations: Vec<u8>,
-    placements: Vec<EnemyOverlayPlacementFile>,
+    placements: Vec<EnemyOverlayPlacement>,
     frame: usize,
     timer: u8,
     frozen: bool,
@@ -103,7 +26,7 @@ pub(super) struct AnimationPiece {
     pub(super) initial: Gd<Image>,
     pub(super) frames: Vec<Gd<Image>>,
     pub(super) durations: Vec<u8>,
-    pub(super) placements: Vec<EnemyOverlayPlacementFile>,
+    pub(super) placements: Vec<EnemyOverlayPlacement>,
 }
 
 /// Godot-side attack layer. The PNGs are line-relative and are recoloured by
@@ -282,21 +205,20 @@ fn clock_at_phase(frame_count: usize, durations: &[u8], phase: usize) -> (usize,
 
 #[cfg(test)]
 mod tests {
-    use super::{EnemyAttackFrameFile, advance_clock, clock_at_phase};
+    use super::{advance_clock, clock_at_phase};
+    use psiv_data::EnemyAttackFrame;
 
     #[test]
     fn attack_frames_require_both_priority_surfaces() {
         let old = r#"{"index":0,"png":"canonical.png","duration":2}"#;
-        let error = serde_json::from_str::<EnemyAttackFrameFile>(old)
-            .err()
-            .unwrap();
+        let error = serde_json::from_str::<EnemyAttackFrame>(old).err().unwrap();
         assert!(error.to_string().contains("low_priority_png"));
         let current = r#"{"index":0,"png":"canonical.png","low_priority_png":"low.png","high_priority_png":"high.png","duration":2}"#;
-        let frame = serde_json::from_str::<EnemyAttackFrameFile>(current).unwrap();
+        let frame = serde_json::from_str::<EnemyAttackFrame>(current).unwrap();
         assert_eq!(frame.low_priority_png, "low.png");
         assert_eq!(frame.high_priority_png, "high.png");
         let missing_high = r#"{"index":0,"low_priority_png":"low.png","duration":2}"#;
-        assert!(serde_json::from_str::<EnemyAttackFrameFile>(missing_high).is_err());
+        assert!(serde_json::from_str::<EnemyAttackFrame>(missing_high).is_err());
     }
 
     #[test]

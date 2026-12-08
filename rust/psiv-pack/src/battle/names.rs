@@ -1,4 +1,4 @@
-//! The name tables `psiv_tools/core.py` and `psiv_tools/symbols.py` attach to
+//! The name tables ported from retired `psiv_tools.core` and `psiv_tools.symbols` attached to
 //! battle records: the extractor's names, the disassembly's symbols, and the
 //! byte meanings. They are names for ids, not cartridge content. The
 //! cartridge's own display names come from [`display_names`].
@@ -73,7 +73,7 @@ pub const SKILLS: [&str; 54] = [
     "Recover2",
 ];
 
-/// `ENEMY_SYMBOLS`, by enemy id; whitespace-separated, as in `symbols.py`.
+/// `ENEMY_SYMBOLS`, by enemy id; whitespace-separated, as in retired `psiv_tools.symbols`.
 const ENEMY_SYMBOL_TEXT: &str = "
 Helex MonsterFly GunnerBit SensorBit ProtectBit ForcedFly Neowhistle Seeker Sweeper
 Xanafalgue ZoranBult Gicefalgue Igglanova Guilgenova Locusta Fanbite Grasshound Slave

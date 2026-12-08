@@ -186,11 +186,14 @@ fn scene_chunk_tables_preserve_animation_collision_and_map_ownership() {
             );
         }
     }
-    assert!(
-        scene_patch_chunks(data, maps.real().find(|r| r.id == 0).unwrap())
-            .unwrap()
-            .is_empty()
-    );
+    for map_id in [0, 1] {
+        assert!(
+            scene_patch_chunks(data, maps.real().find(|r| r.id == map_id).unwrap())
+                .unwrap()
+                .is_empty(),
+            "map {map_id}"
+        );
+    }
 }
 
 #[test]

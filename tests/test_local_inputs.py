@@ -8,7 +8,7 @@ fake builder that records what it built. `SharedCacheCase` links two
 worktrees at one commit: the pack is built once and both link the same
 entry; a commit that changes `psiv-pack`'s sources or `oracle/fixtures/`
 builds the pack again, and its negative controls, one that changes
-`psiv_tools/` or another crate, build nothing (that the retired research
+`tools/` or another crate, build nothing (that the retired research
 extract, `generated/`, is neither built nor linked is
 `tests/test_gate_local_inputs.py`'s, which the flake's gate-tests run).
 `ConcurrentCase` starts two worktrees at once: the second waits on the
@@ -124,8 +124,8 @@ class ScratchCase(unittest.TestCase):
         git(self.main, "config", "user.email", "test@example.invalid")
         git(self.main, "config", "user.name", "test")
         (self.main / ".gitignore").write_text(IGNORED)
-        (self.main / "psiv_tools").mkdir()
-        (self.main / "psiv_tools" / "core.py").write_text("EXTRACTOR = 1\n")
+        (self.main / "tools").mkdir()
+        (self.main / "tools" / "local_inputs.py").write_text("TOOL = 1\n")
         for crate in ("psiv-pack", "psiv-data", "psiv-core"):
             (self.main / "rust" / crate).mkdir(parents=True)
             (self.main / "rust" / crate / "lib.rs").write_text("// 1\n")
@@ -182,11 +182,11 @@ class SharedCacheCase(ScratchCase):
         self.assertEqual(frame.read_bytes(), b"png")
         self.assertFalse(git(second, "status", "--porcelain"))
 
-    def test_negative_control_a_changed_research_extractor_builds_nothing(self):
+    def test_negative_control_a_changed_non_keyed_tool_builds_nothing(self):
         builds = Builds()
         old = self.worktree("old")
         link(old, build=builds)
-        self.commit("psiv_tools/core.py", "EXTRACTOR = 2\n")
+        self.commit("tools/local_inputs.py", "TOOL = 2\n")
         new = self.worktree("new")
         link(new, build=builds)
         self.assertEqual(builds.names(), ["runtime-pack"])
@@ -286,7 +286,7 @@ class RefusalCase(ScratchCase):
     def test_negative_control_changes_elsewhere_are_not(self):
         worktree = self.worktree("elsewhere")
         (worktree / "README.md").write_text("edited\n")
-        (worktree / "psiv_tools" / "core.py").write_text("EXTRACTOR = 3\n")
+        (worktree / "tools" / "local_inputs.py").write_text("TOOL = 3\n")
         (worktree / "rust" / "psiv-runtime" / "src" / "lib.rs").write_text("// edited\n")
         link(worktree, build=Builds())
         self.assertTrue((worktree / "runtime-pack").is_symlink())
@@ -468,7 +468,7 @@ class SnapshotCase(ScratchCase):
         builds = Builds()
 
         def editing(entry, worktree, source, output):
-            edited = [Path(worktree) / "psiv_tools" / "core.py",
+            edited = [Path(worktree) / "tools" / "local_inputs.py",
                       Path(worktree) / "rust" / "psiv-pack" / "lib.rs"]
             committed = [path.read_text() for path in edited]
             for path in edited:
@@ -546,7 +546,7 @@ class BuildCommandCase(ScratchCase):
         # (the override, else a default relative to where it runs) and records
         # each `run` with the directory and lock it ran with.
         self.tree = self.worktree("first")
-        (self.tree / "tools").mkdir()
+        (self.tree / "tools").mkdir(exist_ok=True)
         self.calls = self.scratch / "calls.json"
         (self.tree / "tools" / "heavy_lock.py").write_text(
             "import json, os, pathlib, sys\n"

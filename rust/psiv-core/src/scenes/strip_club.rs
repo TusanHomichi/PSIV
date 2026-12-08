@@ -8,9 +8,8 @@
 
 use crate::scene::{ActorRef, SceneOp};
 use crate::scene_presentation::{CameraSubject, PresentationOp};
-use crate::scene_runner::Scene;
+use crate::scenes::scene;
 use crate::state::Flag;
-use crate::trigger::EventIndex;
 
 /// `TempEveFlag_StrippersDance` (`$1B`): set when the dancers come out,
 /// cleared when the party leaves. Map trigger `$79` fires `$94` only while it
@@ -50,56 +49,46 @@ const fn stripper(slot: usize, object_id: u16, x: i32, y: i32) -> SceneOp {
 }
 
 const fn walk(slot: usize, x: i32, y: i32) -> SceneOp {
-    SceneOp::Presentation {
-        op: PresentationOp::WalkObject {
-            slot,
-            x,
-            y,
-            y_first: false,
-        },
-    }
+    SceneOp::Presentation(PresentationOp::WalkObject {
+        slot,
+        x,
+        y,
+        y_first: false,
+    })
 }
 
 const fn drift(slot: usize) -> SceneOp {
-    SceneOp::Presentation {
-        op: PresentationOp::DriftObject {
-            slot,
-            step_x: COAT_STEP_X,
-            step_y: COAT_STEP_Y,
-        },
-    }
+    SceneOp::Presentation(PresentationOp::DriftObject {
+        slot,
+        step_x: COAT_STEP_X,
+        step_y: COAT_STEP_Y,
+    })
 }
 
 const fn facing_word(slot: usize, facing_word: u16) -> SceneOp {
-    SceneOp::Presentation {
-        op: PresentationOp::SetObjectFacingWord { slot, facing_word },
-    }
+    SceneOp::Presentation(PresentationOp::SetObjectFacingWord { slot, facing_word })
 }
 
 /// `Field_UpdateObjects`, `Field_LoadSprites`, `Field_BuildSprites`,
 /// `RunMapUpdates`, then one `VInt_Prepare`.
-const REBUILD: SceneOp = SceneOp::Presentation {
-    op: PresentationOp::RebuildSprites,
-};
-const VINT: SceneOp = SceneOp::WaitFrames { frames: 1 };
+const REBUILD: SceneOp = SceneOp::Presentation(PresentationOp::RebuildSprites);
+const VINT: SceneOp = SceneOp::WaitFrames(1);
 
 /// Frames of `Event_MoveObjectStatic` on stripper 1, from `($160,$190)` to
 /// `($220,$210)`: twelve cells of X then eight of Y at eight frames a cell.
 pub const STRIPPER_WALK_FRAMES: u16 = (12 + 8) * 8;
 
-/// `$0094`, `Event_StrippersAppearing`, retail `$073440..$0735ED`
-/// (`ps4.asm:153164-153251`): the music turns to PaoPao, the camera pans to
-/// the stage, three strippers walk out (objects 1 to 3) and drop their coats
-/// (objects 5 to 7), the camera returns to the leader, the strippers start to
-/// dance and the customer (object 0) takes `FieldObj_StripClubCustomer`, with
-/// new art. `TempEveFlag_StrippersDance` is the last write.
-pub static STRIPPERS_APPEARING: Scene = Scene {
-    name: "Event_StrippersAppearing",
-    event: EventIndex(0x0094),
-    ops: &[
+scene! {
+    /// `$0094`, `Event_StrippersAppearing`, retail `$073440..$0735ED`
+    /// (`ps4.asm:153164-153251`): the music turns to PaoPao, the camera pans to
+    /// the stage, three strippers walk out (objects 1 to 3) and drop their coats
+    /// (objects 5 to 7), the camera returns to the leader, the strippers start to
+    /// dance and the customer (object 0) takes `FieldObj_StripClubCustomer`, with
+    /// new art. `TempEveFlag_StrippersDance` is the last write.
+    STRIPPERS_APPEARING = "Event_StrippersAppearing", 0x0094, [
         // 0-2: `Sound_StopMusic`, `DoMapUpdateLoop(9)`, PaoPao unless saved.
-        SceneOp::PlaySound { id: STOP_MUSIC },
-        SceneOp::Wait { ticks: 10 },
+        SceneOp::PlaySound(STOP_MUSIC),
+        SceneOp::Wait(10),
         SceneOp::PlayMusicIfSavedDifferent { id: MUSIC_PAO_PAO },
         // 3: `Event_MoveCamera` to `($220,$1C0)`, speed 1: the routine returns
         // on arrival, so nothing walks until the stage is framed.
@@ -119,11 +108,9 @@ pub static STRIPPERS_APPEARING: Scene = Scene {
         // 11-12: `Event_MoveObjectStatic` on object 1: every object runs until
         // it stands on `($220,$210)`.
         walk(1, 0x220, 0x210),
-        SceneOp::Wait {
-            ticks: STRIPPER_WALK_FRAMES,
-        },
+        SceneOp::Wait(STRIPPER_WALK_FRAMES),
         // 13: `DoMapUpdateLoop($3B)`.
-        SceneOp::Wait { ticks: 60 },
+        SceneOp::Wait(60),
         // 14-16: `$073508` `moveq #$10, d0` -> `$6(a4)` on objects 1 to 3.
         facing_word(1, 0x10),
         facing_word(2, 0x10),
@@ -138,7 +125,7 @@ pub static STRIPPERS_APPEARING: Scene = Scene {
         REBUILD,
         VINT,
         // 22: `DoMainUpdatesLoop($59)`.
-        SceneOp::Wait { ticks: 90 },
+        SceneOp::Wait(90),
         // 23: `$C400`, `$C440`, `$C480` cleared: objects 4 to 6. The third
         // coat (object 7) is left flying.
         SceneOp::DespawnNpc {
@@ -171,17 +158,16 @@ pub static STRIPPERS_APPEARING: Scene = Scene {
             flag: STRIPPERS_DANCE,
             value: true,
         },
-    ],
-};
 
-/// `$0095`, `Event_ExitingStripClub`, retail `$0735EE..$0735F5`
-/// (`ps4.asm:153254-153256`): `TempEveFlag_StrippersDance` is cleared, so the
-/// dancers come out again on the next visit.
-pub static EXITING_STRIP_CLUB: Scene = Scene {
-    name: "Event_ExitingStripClub",
-    event: EventIndex(0x0095),
-    ops: &[SceneOp::SetFlag {
-        flag: STRIPPERS_DANCE,
-        value: false,
-    }],
-};
+    ];
+
+    /// `$0095`, `Event_ExitingStripClub`, retail `$0735EE..$0735F5`
+    /// (`ps4.asm:153254-153256`): `TempEveFlag_StrippersDance` is cleared, so the
+    /// dancers come out again on the next visit.
+    EXITING_STRIP_CLUB = "Event_ExitingStripClub", 0x0095, [
+    SceneOp::SetFlag {
+            flag: STRIPPERS_DANCE,
+            value: false,
+        }
+    ];
+}

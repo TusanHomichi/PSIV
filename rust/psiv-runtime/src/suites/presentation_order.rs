@@ -1,44 +1,12 @@
 //! Presentation-effect ordering at the runtime scene boundary.
 
-use std::path::Path;
-
-use crate::{Runtime, RuntimeEvent};
-use psiv_core::{CharId, GameState, Input, RetailLocation, RetailSave, SceneOp, StepFrames};
-use psiv_data::GameData;
-
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
-
-fn runtime_with_four_party_at(map: u16) -> Runtime {
-    let data = GameData::load(Path::new(PACK)).expect("pack loads");
-    let mut game = GameState::new();
-    for (slot, id) in [CharId(0), CharId(1), CharId(2), CharId(4)]
-        .into_iter()
-        .enumerate()
-    {
-        game.set_party_slot(slot, Some(id))
-            .expect("party slot exists");
-    }
-    Runtime::from_save(
-        data,
-        RetailSave {
-            snapshot: game.snapshot(),
-            location: RetailLocation {
-                world_index: 0,
-                map_index_2: 0,
-                map_index: map,
-                char_x: 16,
-                char_y: 16,
-            },
-        },
-        StepFrames::default(),
-    )
-    .expect("runtime with seeded party starts")
-}
+use super::scene_harness::runtime_with_four_party_at;
+use crate::RuntimeEvent;
+use psiv_core::{Input, SceneOp, StepFrames};
 
 #[test]
 fn presentation_events_keep_scene_order_and_tick_boundaries() {
-    if !Path::new(PACK).join("manifest.json").is_file() {
-        eprintln!("runtime pack not present; skipping");
+    if crate::test_pack::path("manifest.json").is_none() {
         return;
     }
 
@@ -79,7 +47,7 @@ fn presentation_events_keep_scene_order_and_tick_boundaries() {
     assert_eq!(seen[2].0, seen[1].0 + 1, "one frame after the op");
     assert!(matches!(
         seen[3].2,
-        SceneOp::SetRenderSpritesInCutscene { enabled: true }
+        SceneOp::SetRenderSpritesInCutscene(true)
     ));
     assert!(seen[3].0 > seen[2].0, "the scene waits for its fade-in");
     assert!(seen.windows(2).all(|pair| {
@@ -93,13 +61,13 @@ fn panel_op_snapshot_survives_a_later_dialogue_close() {
     use psiv_core::{EventIndex, SceneRunner};
     use psiv_data::{DialogueEntry, Segment};
 
-    if !Path::new(PACK).join("manifest.json").is_file() {
+    if crate::test_pack::path("manifest.json").is_none() {
         eprintln!("runtime pack not present; skipping");
         return;
     }
     static OPS: &[SceneOp] = &[
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
-        SceneOp::WaitFrames { frames: 100 },
+        SceneOp::SetRenderSpritesInCutscene(true),
+        SceneOp::WaitFrames(100),
     ];
     let mut runtime = runtime_with_four_party_at(0xAC);
     let entry = DialogueEntry {
@@ -132,7 +100,7 @@ fn panel_op_snapshot_survives_a_later_dialogue_close() {
         .iter()
         .find_map(|event| match event {
             RuntimeEvent::ScenePresentation {
-                op: SceneOp::SetRenderSpritesInCutscene { enabled: true },
+                op: SceneOp::SetRenderSpritesInCutscene(true),
                 panel_dialogue_mode,
             } => Some(*panel_dialogue_mode),
             _ => None,
@@ -151,7 +119,7 @@ fn session_input_close_precedes_a_same_frame_panel_op() {
     use psiv_core::{EventIndex, SceneRunner};
     use psiv_data::{DialogueEntry, Segment};
 
-    if !Path::new(PACK).join("manifest.json").is_file() {
+    if crate::test_pack::path("manifest.json").is_none() {
         eprintln!("runtime pack not present; skipping");
         return;
     }
@@ -166,9 +134,9 @@ fn session_input_close_precedes_a_same_frame_panel_op() {
     // Session closes in the input half, before the scene writes again.
     runtime.scene_event = EventIndex(0x8007);
     static LOOP: &[SceneOp] = &[
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
-        SceneOp::WaitFrames { frames: 1 },
-        SceneOp::Jump { to: 0 },
+        SceneOp::SetRenderSpritesInCutscene(true),
+        SceneOp::WaitFrames(1),
+        SceneOp::Jump(0),
     ];
     runtime.scene = Some(SceneRunner::new(LOOP, Vec::new(), StepFrames::default()));
     let mut session = crate::Session::new(runtime);
@@ -187,7 +155,7 @@ fn session_input_close_precedes_a_same_frame_panel_op() {
             assert!(frame.events.iter().any(|event| matches!(
                 event,
                 RuntimeEvent::ScenePresentation {
-                    op: SceneOp::SetRenderSpritesInCutscene { enabled: true },
+                    op: SceneOp::SetRenderSpritesInCutscene(true),
                     panel_dialogue_mode: true,
                 }
             )));

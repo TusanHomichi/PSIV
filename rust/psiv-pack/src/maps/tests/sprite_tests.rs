@@ -369,7 +369,7 @@ fn camp_npc_resolves_to_its_content_named_line_three_sheet() {
     let expected = crate::sprites::field::object_sprite(
         rom,
         routine,
-        &crate::sprites::objects::facing_table_extents(&r.routines),
+        &crate::sprites::objects::facing_table_extents(r.routines),
         &art,
         &palette,
         object.facing_dir,

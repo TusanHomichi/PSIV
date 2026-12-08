@@ -4,10 +4,9 @@
 
 mod common;
 
-use common::pack;
+use common::Scenario;
 use psiv_campaign::driver::Driver;
-use psiv_core::{Cell, CharId, Direction, Flag, GameState, RetailLocation, RetailSave};
-use psiv_runtime::Session;
+use psiv_core::{Cell, CharId, Direction, Flag};
 
 const PLATE_SYSTEM_F3: u16 = 0x0BD;
 const PLATE_SYSTEM_F4: u16 = 0x0BE;
@@ -17,27 +16,10 @@ const RIKA: CharId = CharId(5);
 const DEMI: CharId = CharId(6);
 
 fn party_at(map: u16, x: u16, y: u16, members: [Option<CharId>; 5]) -> Option<Driver> {
-    let set = pack()?;
-    let initial = Session::start(set.data.clone())
-        .with_battles(set.battle.clone())
-        .field()
-        .expect("the pack boots");
-    let mut game = GameState::from_snapshot(&initial.runtime().game().snapshot());
-    game.set_party(members);
-    let session = Session::start(set.data.clone())
-        .with_battles(set.battle.clone())
-        .from_save(RetailSave {
-            snapshot: game.snapshot(),
-            location: RetailLocation {
-                world_index: 0,
-                map_index_2: 0,
-                map_index: map,
-                char_x: x * 16,
-                char_y: y * 16,
-            },
-        })
-        .expect("the map loads");
-    Some(Driver::new(session, None))
+    Scenario::new(map, x, y)
+        .party_slots(members)
+        .build()
+        .map(|session| Driver::new(session, None))
 }
 
 /// The chest at `(27,20)` (object 3 after the floor's three elevators):
@@ -114,15 +96,12 @@ fn the_engine_light_expands_from_the_pack() {
         .ops
         .iter()
         .find_map(|op| match op {
-            SceneOp::Presentation {
-                op:
-                    PresentationOp::PaletteCycleFromTable {
-                        source_rom_addr,
-                        second_skip,
-                        steps,
-                        ..
-                    },
-            } => Some((*source_rom_addr, *second_skip, *steps)),
+            SceneOp::Presentation(PresentationOp::PaletteCycleFromTable {
+                source_rom_addr,
+                second_skip,
+                steps,
+                ..
+            }) => Some((*source_rom_addr, *second_skip, *steps)),
             _ => None,
         })
         .expect("the light record");

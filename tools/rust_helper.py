@@ -1,15 +1,16 @@
 """The glue between Python tools and the small Rust helpers they run.
 
-Five tools run a Rust executable: the native verifier
-(tools/native_verifier.py) and the memory policy (tools/memory_policy.py),
-both JSON in and out, the float guard (tools/float_guard.py), the exit-leak
-scanner (tools/godot.py) and the scene registry reader (`SCENE_LOADS` here:
-`psiv-scene-loads scene-scope`, which oracle/sweep/route_abilities.py and
-tests/event_census.py share, and `scene-chunk-writes`, which
-tests/test_map_patches.py reads). Each other tool declares its `Helper`; this
-module owns the rest. It reads a helper's source inputs for its identity
-handshake, finds or builds its executable, and runs one JSON request/answer
-exchange.
+Five tools run a Rust executable: the native verifier and memory policy
+(both via `psiv-native-verify`, `tools/native_verifier.py` and
+`tools/memory_policy.py`), `psiv-check` (including the float guard,
+`tools/float_guard.py`), the exit-leak scanner (`tools/godot.py`), the
+pack extractor (`psiv-pack`, `event-inputs`), and the scene registry reader
+(`SCENE_LOADS` here, `psiv-compare`'s `psiv-scene-loads`: `scene-scope`,
+which `oracle/sweep/route_abilities.py` and `tests/event_census.py` share).
+Each other tool declares its `Helper`;
+this module owns the rest. It reads a helper's source inputs for its
+identity handshake, finds or builds its executable, and runs one JSON
+request/answer exchange.
 
 `provision` hands back each helper's executable. A `PSIV_*_BINARY` override
 (a Nix or release build) is used as given. A helper with an identity handshake
@@ -19,7 +20,7 @@ without a handshake. That run builds into `rust-helpers/` under the Cargo
 target directory (`HELPER_TARGET`). It never waits on Cargo's lock on the
 workspace target, which the gate's Rust lane holds, and its stale-output
 cleanup never deletes a workspace test executable. The Python suite provisions
-all five once before its workers start (tools/py_suite.py).
+all of them once before its workers start (tools/py_suite.py).
 
 A failed Cargo build or a helper that exits non-zero is reported with its own
 output, before anything is parsed as JSON, so a compile error or a crash is
@@ -50,16 +51,38 @@ class Helper:
     override: str
     what: str
     inputs: tuple[str, ...] = ()
+    binary: str | None = None
+
+    @property
+    def bin_name(self) -> str:
+        return self.binary or self.package
 
     @property
     def executable(self) -> str:
-        return self.package + (".exe" if os.name == "nt" else "")
+        return self.bin_name + (".exe" if os.name == "nt" else "")
 
 
-#: The compiled scene registry (`rust/psiv-scene-loads`, `scene-scope`): every
+#: The pack extractor (`psiv-pack`, `event-inputs`).
+PACK = Helper("psiv-pack", "PSIV_PACK_BINARY", "runtime pack extractor")
+
+#: The compiled scene registry (`psiv-compare`, bin `psiv-scene-loads`,
+#: `scene-scope`): every
 #: registered scene's module, static, name, event and the maps and event
 #: battles it loads and starts, read off the compiled ops with no ROM.
-SCENE_LOADS = Helper("psiv-scene-loads", "PSIV_SCENE_LOADS_BINARY", "scene registry reader")
+SCENE_LOADS = Helper("psiv-compare", "PSIV_SCENE_LOADS_BINARY", "scene registry reader",
+                     binary="psiv-scene-loads")
+
+
+@lru_cache(maxsize=None)
+def event_inputs(root: Path, rom: Path) -> dict:
+    """`psiv-pack event-inputs <rom>`: real map event/interaction lists and `$F6` refs."""
+    binary = provision(root, [PACK])[PACK.override]
+    run = subprocess.run([str(binary), "event-inputs", str(rom)],
+                         capture_output=True, text=True, check=False)
+    if run.returncode:
+        raise ValueError(f"{PACK.what} event-inputs failed (exit {run.returncode}): "
+                         + _output_text(run.stdout, run.stderr))
+    return json.loads(run.stdout)
 
 
 @lru_cache(maxsize=None)
@@ -78,12 +101,6 @@ def scene_scope(root: Path) -> tuple[dict, ...]:
     """`psiv-scene-loads scene-scope`: every registered scene, in `SCENES`
     order, with what it loads and starts."""
     return _scene_loads(root, "scene-scope")
-
-
-def scene_chunk_writes(root: Path) -> tuple[dict, ...]:
-    """`psiv-scene-loads scene-chunk-writes`: the pack builder's scene
-    layout-write rows, in table order."""
-    return _scene_loads(root, "scene-chunk-writes")
 
 
 def source_inputs(root: Path, names) -> dict[str, str]:
@@ -122,9 +139,9 @@ def _output_text(stdout: str, stderr: str) -> str:
     return stderr.strip() or stdout.strip()
 
 
-def exchange(binary: Path, request: dict, what: str):
+def exchange(binary: Path, request: dict, what: str, args: tuple[str, ...] = ()):
     """Send `request` to `binary` as JSON on stdin; returns its JSON answer."""
-    run = subprocess.run([str(binary)], input=json.dumps(request),
+    run = subprocess.run([str(binary), *args], input=json.dumps(request),
                          capture_output=True, text=True, check=False)
     if run.returncode:
         raise ValueError(f"{what} failed (exit {run.returncode}): "
@@ -157,9 +174,9 @@ def resolve(helper: Helper, root: Path, workspace: Path | None = None) -> Path |
                  if current(binary, expected, helper.what)), None)
 
 
-def _cargo_build(args, packages, what: str) -> dict[str, Path]:
+def _cargo_build(args, targets, what: str) -> dict[str, Path]:
     """`cargo build <args> --message-format=json`; returns the last executable
-    Cargo reports for each target named in `packages`."""
+    Cargo reports for each target named in `targets`."""
     built = subprocess.run(["cargo", "build", *args, "--message-format=json"],
                            capture_output=True, text=True, check=False)
     if built.returncode:
@@ -174,9 +191,9 @@ def _cargo_build(args, packages, what: str) -> dict[str, Path]:
                              f"JSON ({error}): {line[:200]}") from error
         name = message.get("target", {}).get("name")
         if message.get("reason") == "compiler-artifact" and message.get("executable") \
-                and name in packages:
+                and name in targets:
             executables[name] = Path(message["executable"])
-    missing = [package for package in packages if package not in executables]
+    missing = [target for target in targets if target not in executables]
     if missing:
         raise ValueError(f"cannot build {what}: cargo reported no {', '.join(missing)} executable")
     return executables
@@ -235,13 +252,14 @@ def _build(root: Path, helpers, workspace: Path | None, what: str) -> dict[str, 
             raise ValueError(f"cannot clean stale {what}: " + cleaned.stderr.strip())
     built = _cargo_build(["--quiet", "--locked", "--manifest-path", manifest, "--target-dir",
                           target, *_packages(missing)],
-                         [helper.package for helper in missing], what)
+                         [helper.bin_name for helper in missing], what)
     for helper in missing:
-        binary = found[helper.override] = built[helper.package]
+        binary = found[helper.override] = built[helper.bin_name]
         if helper.inputs and not current(binary, source_inputs(root, helper.inputs), helper.what):
             raise ValueError(f"built {helper.what} does not match its current source inputs")
     return found
 
 
 def _packages(helpers) -> list[str]:
-    return [argument for helper in helpers for argument in ("-p", helper.package)]
+    return [argument for package in dict.fromkeys(helper.package for helper in helpers)
+            for argument in ("-p", package)]

@@ -368,12 +368,9 @@ mod tests {
 
     #[test]
     fn rescued_zema_and_petrified_birth_valley_select_their_actual_palette_sheets() {
-        let pack = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack"));
-        if !pack.join("manifest.json").is_file() {
-            eprintln!("runtime pack not present; skipping");
+        let Some(data) = crate::test_pack::try_game_data("manifest.json") else {
             return;
-        }
-        let data = psiv_data::GameData::load(pack).expect("pack loads");
+        };
         let zema = data.map(psiv_data::MapId(0x24)).unwrap();
         let valley = data.map(psiv_data::MapId(0x2c)).unwrap();
         let mut game = GameState::new();
@@ -416,17 +413,9 @@ mod tests {
     /// must be in it: both buffers, the gated line only, the rest the map's.
     #[test]
     fn map_entry_palette_copies_reach_both_buffers_under_their_gates() {
-        if !std::path::Path::new(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../runtime-pack/manifest.json"
-        ))
-        .is_file()
-        {
-            eprintln!("pack absent; skipping");
+        let Some(data) = crate::test_pack::try_game_data("manifest.json") else {
             return;
-        }
-        let pack = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack"));
-        let data = psiv_data::GameData::load(pack).expect("pack loads");
+        };
         let zema = data.map(psiv_data::MapId(0x24)).unwrap();
         let valley = data.map(psiv_data::MapId(0x2c)).unwrap();
         let mut game = GameState::new();
@@ -488,12 +477,7 @@ mod tests {
     /// wins), only on paths whose gates hold, and only on their own line.
     #[test]
     fn map_entry_copies_follow_dispatcher_order_and_gates() {
-        if !std::path::Path::new(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../runtime-pack/manifest.json"
-        ))
-        .is_file()
-        {
+        if crate::test_pack::path("manifest.json").is_none() {
             eprintln!("pack absent; skipping");
             return;
         }
@@ -537,12 +521,7 @@ mod tests {
     /// renderer keeps the baked colours.
     #[test]
     fn only_a_sixty_four_word_shadow_is_live() {
-        if !std::path::Path::new(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../runtime-pack/manifest.json"
-        ))
-        .is_file()
-        {
+        if crate::test_pack::path("manifest.json").is_none() {
             eprintln!("pack absent; skipping");
             return;
         }
@@ -563,12 +542,9 @@ mod tests {
     /// the BG write selects the variant. A source no variant names stays loud.
     #[test]
     fn a_layout_pair_whose_one_plane_is_the_base_selects_the_variant() {
-        let pack = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack"));
-        if !pack.join("manifest.json").is_file() {
-            eprintln!("pack absent; skipping");
+        let Some(data) = crate::test_pack::try_game_data("manifest.json") else {
             return;
-        }
-        let data = psiv_data::GameData::load(pack).expect("pack loads");
+        };
         let part2 = data
             .map(psiv_data::MapId(0x19A))
             .expect("GaruberkTower_Part2");
@@ -628,11 +604,7 @@ mod tests {
     }
 
     fn record_with(effects: Vec<MapEffect>, npcs: usize) -> MapRecord {
-        let data = psiv_data::GameData::load(std::path::Path::new(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../runtime-pack"
-        )))
-        .expect("pack loads");
+        let data = crate::test_pack::game_data();
         let mut record = data
             .map(psiv_data::MapId(0x013))
             .expect("fixture map")
@@ -645,13 +617,7 @@ mod tests {
 
     #[test]
     fn a_set_gate_applies_only_when_the_flag_is_set() {
-        if !std::path::Path::new(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../runtime-pack/manifest.json"
-        ))
-        .is_file()
-        {
-            eprintln!("pack absent; skipping");
+        if crate::test_pack::path("manifest.json").is_none() {
             return;
         }
         let record = record_with(
@@ -666,13 +632,7 @@ mod tests {
 
     #[test]
     fn out_of_range_objects_are_counted_not_applied() {
-        if !std::path::Path::new(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../runtime-pack/manifest.json"
-        ))
-        .is_file()
-        {
-            eprintln!("pack absent; skipping");
+        if crate::test_pack::path("manifest.json").is_none() {
             return;
         }
         let record = record_with(
@@ -690,13 +650,7 @@ mod tests {
 
     #[test]
     fn an_unknown_bank_is_loud() {
-        if !std::path::Path::new(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../runtime-pack/manifest.json"
-        ))
-        .is_file()
-        {
-            eprintln!("pack absent; skipping");
+        if crate::test_pack::path("manifest.json").is_none() {
             return;
         }
         let mut effect = gated_effect(1, "set", vec![write("object_despawn", 0)]);
@@ -712,12 +666,9 @@ mod tests {
         // Map_Layout_BG at chunks (22,37) and (25,37), unconditionally (#38).
         // Aiedo's collision reads BG, so both chunks are collision; the
         // picture is the cell's FG over the new BG.
-        let pack = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack"));
-        if !pack.join("manifest.json").is_file() {
-            eprintln!("pack absent; skipping");
+        let Some(data) = crate::test_pack::try_game_data("manifest.json") else {
             return;
-        }
-        let data = psiv_data::GameData::load(pack).expect("current pack loads");
+        };
         let record = data.map(psiv_data::MapId(0x054)).expect("Aiedo");
         let out = evaluate(record, &mut GameState::new());
         let tiles = record
@@ -760,12 +711,9 @@ mod tests {
 
     #[test]
     fn motavia_page_hook_opens_only_with_saved_flag_and_survives_map_refreshes() {
-        let pack = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack"));
-        if !pack.join("manifest.json").is_file() {
-            eprintln!("pack absent; skipping");
+        let Some(data) = crate::test_pack::try_game_data("manifest.json") else {
             return;
-        }
-        let data = psiv_data::GameData::load(pack).expect("current pack loads");
+        };
         let record = data.map(psiv_data::MapId(0)).expect("Motavia");
         let crossing = psiv_core::Cell::new(84, 66);
         let mut game = GameState::new();
@@ -904,12 +852,9 @@ mod door_regression {
     /// and leaves the map buildable.
     #[test]
     fn map_012_with_its_flag_clear_entry_still_builds() {
-        let pack = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack"));
-        if !pack.join("manifest.json").is_file() {
-            eprintln!("pack absent; skipping");
+        let Some(data) = crate::test_pack::try_game_data("manifest.json") else {
             return;
-        }
-        let data = psiv_data::GameData::load(pack).expect("pack loads");
+        };
         let record = data.map(psiv_data::MapId(0x012)).expect("map $012");
 
         // Gate: entry $18 clears temp $13 only while event $0B is clear.

@@ -6,157 +6,23 @@
 //! battle-requested path. The scenes that own them are covered per scene in
 //! `next_arc_scenes.rs`, and the whole chain in `next_arc.rs`.
 
-use std::path::Path;
-
+use super::scene_harness::{relocate_with_edit_and_battles, runtime_with_battles_at};
 use crate::{Runtime, RuntimeEvent};
 use psiv_core::battle::{BattleEvent, Outcome, RoundOrders};
-use psiv_core::{
-    Cell, CharId, Direction, Flag, GameState, Input, RetailLocation, RetailSave, StepFrames,
-};
-use psiv_data::{BattleFiles, GameData};
-
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
-
-fn runtime_at(map: u16) -> Runtime {
-    let data = GameData::load(Path::new(PACK)).expect("pack loads");
-    Runtime::new(
-        data,
-        map,
-        Cell::new(1, 1),
-        Direction::Down,
-        StepFrames::default(),
-    )
-    .expect("runtime starts")
-}
-
-fn runtime_with_battles_at(map: u16) -> Runtime {
-    let mut runtime = runtime_at(map);
-    let files = BattleFiles::load(Path::new(PACK)).expect("battle files load");
-    runtime.enable_battles(&files).expect("battles enable");
-    runtime
-}
-
-fn relocate_with_edit<F>(runtime: &Runtime, map: u16, edit: F) -> Runtime
-where
-    F: FnOnce(&mut GameState),
-{
-    let mut game = GameState::from_snapshot(&runtime.game().snapshot());
-    edit(&mut game);
-    Runtime::from_save(
-        runtime.data().clone(),
-        RetailSave {
-            snapshot: game.snapshot(),
-            location: RetailLocation {
-                world_index: 0,
-                map_index_2: 0,
-                map_index: map,
-                char_x: 0x1E0,
-                char_y: 0x120,
-            },
-        },
-        StepFrames::default(),
-    )
-    .expect("runtime relocates with edited persistent state")
-}
-
-fn relocate_with_edit_and_battles<F>(runtime: &Runtime, map: u16, edit: F) -> Runtime
-where
-    F: FnOnce(&mut GameState),
-{
-    let mut relocated = relocate_with_edit(runtime, map, edit);
-    let files = BattleFiles::load(Path::new(PACK)).expect("battle files load");
-    relocated
-        .enable_battles(&files)
-        .expect("battles enable after edited relocation");
-    relocated
-}
+use psiv_core::{CharId, Flag, Input};
 
 fn drive_until_battle(runtime: &mut Runtime, event: u16) -> Vec<RuntimeEvent> {
-    assert!(runtime.start_event(event), "event {event:#x} starts");
-    let mut log = Vec::new();
-    for _ in 0..20_000 {
-        let events = runtime.tick(Input::Neutral);
-        let battle_started = events
-            .iter()
-            .any(|item| matches!(item, RuntimeEvent::SceneBattleStarted { .. }));
-        for item in &events {
-            assert!(
-                !matches!(item, RuntimeEvent::SceneFaulted { .. }),
-                "event {event:#x} faulted: {item:?}"
-            );
-            if matches!(item, RuntimeEvent::SceneChoiceRequested) {
-                runtime.dialogue_choice(true);
-            }
-            if matches!(
-                item,
-                RuntimeEvent::SceneDialogue { .. } | RuntimeEvent::SceneDialogueResume
-            ) {
-                runtime.dialogue_closed();
-            }
-        }
-        log.extend(events);
-        if battle_started {
-            return log;
-        }
-    }
-    panic!("event {event:#x} never requested its battle");
+    super::scene_harness::drive_until_battle(runtime, event, false)
 }
 
 fn resolve_scene_battle(runtime: &mut Runtime) -> Outcome {
-    resolve_scene_battle_with_limit(runtime, 400)
-}
-
-fn resolve_scene_battle_with_limit(runtime: &mut Runtime, max_rounds: usize) -> Outcome {
-    let mut outcome = None;
-    let mut last_events = Vec::new();
-    for _ in 0..max_rounds {
-        let events = runtime
-            .battle_round(&RoundOrders::attack_all())
-            .expect("battle round resolves");
-        last_events = events.clone();
-        for event in events {
-            if let BattleEvent::Ended { outcome: result } = event {
-                outcome = Some(result);
-            }
-        }
-        if outcome.is_some() {
-            break;
-        }
-    }
-    let outcome = outcome.unwrap_or_else(|| {
-        panic!(
-            "scene battle ends; active={} party_len={} last={:?}",
-            runtime.battle_active(),
-            runtime.battle_party().len(),
-            last_events
-        )
-    });
-    runtime.finish_battle_for_outcome(outcome, 0);
-
-    for _ in 0..100 {
-        let events = runtime.tick(Input::Neutral);
-        for item in &events {
-            if matches!(item, RuntimeEvent::SceneChoiceRequested) {
-                runtime.dialogue_choice(true);
-            }
-            if matches!(
-                item,
-                RuntimeEvent::SceneDialogue { .. } | RuntimeEvent::SceneDialogueResume
-            ) {
-                runtime.dialogue_closed();
-            }
-        }
-        if !runtime.scene_active() {
-            return outcome;
-        }
-    }
-    panic!("scene did not consume BattleFinished");
+    super::scene_harness::resolve_scene_battle(runtime, false)
 }
 
 #[test]
 fn first_zio_runs_five_stages_and_returns_without_killing_or_rewarding_party() {
     use psiv_core::battle::{Command, FirstZioAction, Side};
-    if !Path::new(PACK).join("battle").is_dir() {
+    if crate::test_pack::path("battle").is_none() {
         return;
     }
     let mut runtime = runtime_with_battles_at(0xAC);
@@ -276,7 +142,7 @@ fn first_zio_runs_five_stages_and_returns_without_killing_or_rewarding_party() {
 
 #[test]
 fn servant_battle_uses_the_existing_battle_requested_path() {
-    if !Path::new(PACK).join("battle").is_dir() {
+    if crate::test_pack::path("battle").is_none() {
         eprintln!("pack battle section not present; skipping");
         return;
     }

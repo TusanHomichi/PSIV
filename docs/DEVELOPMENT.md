@@ -24,7 +24,7 @@ platforms are a [roadmap](ROADMAP.md) decision.
 
 The extraction tools use Python's standard library. Pixel-comparison scripts
 also use Pillow and NumPy. The repository's own checks are the Rust binary
-`psiv-check` ([Run checks](#run-checks)). The Linux input audit uses strace (included in the development shell). The float source guard is the Rust binary `psiv-float-guard`, using the Rust
+`psiv-check` ([Run checks](#run-checks)). The Linux input audit uses strace (included in the development shell). The float source guard is built into `psiv-check` (`psiv-check float`), using the Rust
 lexer and pulldown-cmark for CommonMark Rustdoc code blocks. Native automated checks on Linux use Xvfb.
 
 On an x86-64 Nix host with flakes enabled, `nix develop`, or direnv reading
@@ -43,7 +43,7 @@ it ([`renovate.json`](../renovate.json)); a bump of `.godot-version` also runs
 zlib, whose PNG bytes differ from zlib-ng's for the same pixels. That changes
 no digest: every hash that names an image, in the tests and in the pack's
 `png_sha256` fields, is `image_sha256` from
-[`psiv_tools/png.py`](../psiv_tools/png.py), taken over what the file decodes to.
+[`rust/psiv-pack/src/png.rs`](../rust/psiv-pack/src/png.rs), taken over what the file decodes to.
 
 Godot patch releases are taken when they land. A bump changes
 `.godot-version` and runs `python3 tools/godot.py pin`, which takes the
@@ -72,15 +72,14 @@ From the repository root:
 git clone https://github.com/alechenninger/ps4disasm reference/ps4disasm
 git -C reference/ps4disasm checkout --detach 5d8dcb56943d2d9430b702950daab4436fb109e8
 ./oracle/build_core.sh
-python3 -m psiv_tools inspect "/path/to/Phantasy Star IV (USA).md"
 cargo run --release --manifest-path rust/Cargo.toml -p psiv-pack -- "/path/to/Phantasy Star IV (USA).md" runtime-pack
 ```
 
 The disassembly is a research reference: the tests, the oracle and the
 documents cite it, and the pack does not read it. The commit above is the one
-the citations were checked against. `inspect` prints the ROM's verified SHA-256
-and refuses any other image; the ROM is an argument to both commands and can
-live anywhere.
+the citations were checked against. `psiv-pack` verifies the ROM's SHA-256 and
+refuses any other image; the ROM is an argument to `psiv-pack` and can live
+anywhere.
 
 `./oracle/build_core.sh` fetches Genesis Plus GX at its pinned commit
 `2d7131c5efa606f649d36e1685a8ca47c24f31b3` into the ignored `oracle/gpgx-src/`,
@@ -106,11 +105,10 @@ The full pack includes all 361 real maps (`psiv-pack` always builds the
 complete map set). The ROM, disassembly checkout and generated pack are
 [local inputs](../AGENTS.md#protect-local-inputs-and-evidence).
 
-`generated/` (the Python research extractor's tables and PNGs) is no runtime,
+`generated/` (from the retired Python research extractor) is no runtime,
 oracle or test input: the oracle tools and the tests read the battle and
-dialogue tables from the runtime pack. The research commands still write it on
-request ([research outputs](EXTRACTION.md#research-outputs)), and Git still
-ignores it.
+dialogue tables from the runtime pack ([research outputs](EXTRACTION.md#research-outputs)),
+and Git still ignores it.
 
 A pack built by an older extractor fails to load with an explicit rebuild
 message; rerun the full pack command above. Preserve any pack that retained
@@ -200,10 +198,10 @@ cannot load.
 Players download one archive per system, Linux, Windows and macOS, which the
 [player's guide](PLAYING.md) describes. The
 [release workflow](../.github/workflows/release.yml) builds them on GitHub's
-runners with [`tools/package/release.py`](../tools/package/release.py), whose
-docstring owns the steps: each system's extension and `psiv-pack`, the export
+runners with [`psiv-release`](../rust/psiv-release/src/lib.rs), which
+owns the steps: each system's extension and `psiv-pack`, the export
 of every platform from Linux, the
-[third-party notices](../tools/package/notices.py), and an archive per system
+[third-party notices](../rust/psiv-release/src/notices.rs), and an archive per system
 that is checked for exactly the files a release holds and started headless,
 as a first run, on its own system. It runs on every pull request that touches
 the packaging, and pushing a version tag (for example `v1.1.0`) publishes the archives as
@@ -221,11 +219,11 @@ Agent-assisted contributions read [AGENTS.md](../AGENTS.md) and the
 
 ## Run checks
 
-Both gate tiers start the Python suite by provisioning its five Rust helpers
-together (`psiv-native-verify`, `psiv-memory-verdict`, `psiv-float-guard`,
-`psiv-exit-leaks` and `psiv-scene-loads`, through `tools/rust_helper.py`)
+Both gate tiers start the Python suite by provisioning its four Rust helpers
+together (`psiv-native-verify`, `psiv-check`, `psiv-exit-leaks` and
+`psiv-compare`'s `psiv-scene-loads`, through `tools/rust_helper.py`)
 under a build-class reservation (nested under the gate's exclusive hold),
-before any worker starts, and handing every worker the same five binaries.
+before any worker starts, and handing every worker the same four binaries.
 Cold or stale Cargo targets need no manual warm-up. A helper with an identity handshake reuses a
 build that answers with its current inputs; the rest go to one Cargo run,
 which is their freshness check. If only stale handshake executables exist,
@@ -234,8 +232,7 @@ otherwise retain the stale file. Preparation builds and cleans only in
 `rust-helpers/` under the Cargo target directory, so it never waits on the
 workspace target's lock and keeps workspace test executables safe while the
 gate's Rust lane runs. A prebuilt helper named by its `PSIV_*_BINARY` variable
-(`PSIV_NATIVE_VERIFY_BINARY`, `PSIV_MEMORY_VERDICT_BINARY`,
-`PSIV_FLOAT_GUARD_BINARY`, `PSIV_EXIT_LEAKS_BINARY`,
+(`PSIV_NATIVE_VERIFY_BINARY`, `PSIV_CHECK_BINARY`, `PSIV_EXIT_LEAKS_BINARY`,
 `PSIV_SCENE_LOADS_BINARY`) is used as given and skips
 its build; direct native verification still requires a current artifact
 ([native replay](campaign/CAMPAIGN_RUNNER.md#native-tape-replay)).
@@ -297,8 +294,8 @@ so a commit from before it still gets the cache.
 
 The repository checks need no local inputs. `psiv-check all` (the
 `rust/psiv-check` crate) runs the documentation check - links, anchors,
-command paths, `yaml` blocks and the code paths each source file names - and
-the [file-size rule](#file-size). With the disassembly present the
+command paths, `yaml` blocks and the code paths each source file names -, the
+[file-size rule](#file-size) and the float guard. With the disassembly present the
 documentation check also reads every `ps4.asm:N` citation against it
 (`rust/psiv-check/src/citations.rs`) and prints `citations: skipped` without
 it. With the runtime pack present it fails a file that copies the pack's battle
@@ -306,7 +303,7 @@ tables (`rust/psiv-check/src/rom_tables.rs`,
 [#149](https://github.com/TusanHomichi/PSIV/issues/149)), and says its record
 scan was skipped without one. Each part also runs alone, as
 `cargo run --manifest-path rust/Cargo.toml -p psiv-check -- docs` (or `paths`,
-`citations`, `rom-tables`, `size`); `--disasm` and `--pack` (or
+`citations`, `rom-tables`, `size`, `float`); `--disasm` and `--pack` (or
 `PSIV_RUNTIME_PACK`) point at inputs kept elsewhere. The gate builds it in a
 target directory of its own, so it never waits on the workspace build. The
 battle replay tests read their records from the same pack and skip without it.
@@ -370,29 +367,24 @@ distinction with the result.
 `psiv-pack` is the sole builder. Its Rust tests preserve the extraction
 contracts ported before Python retirement. The full gate runs these as part of
 `cargo test --workspace`; only absent local inputs may skip their retail cases.
-The independent Python research tools and their tests remain.
 
 | Concern | Contract owner |
 | --- | --- |
 | ROM-only input boundary | `rust/psiv-pack/tests/inputs.rs` audits the real release CLI and rejects injected undeclared reads, including symlink and thread cases. |
 | Manifest and whole builds | `rust/psiv-pack/src/infrastructure_tests.rs` checks ROM identity, references, hashes, PNG totals, canonical JSON, versions, categories and identical serial/parallel builds. |
 | Section assembly | `rust/psiv-pack/src/lib.rs` tests claims, progress, parallel assembly and failed/panicking sections; infrastructure tests reject non-object fragments and a manifest after failure. |
-| Decoder cache | `rust/psiv-pack/src/decode/mod.rs` checks keys, build/ROM lifetimes, shared results across threads and cached deterministic errors. Python's cache remains for research extraction. |
+| Decoder cache | `rust/psiv-pack/src/decode/mod.rs` checks keys, build/ROM lifetimes, shared results across threads and cached deterministic errors. |
 | Atomic install | `rust/psiv-pack/src/install.rs`, `rust/psiv-pack/src/install_tests.rs`, and `rust/psiv-pack/src/install_contract_tests.rs` cover failures, crashes, old readers, retention, alias races, staging recovery, rollback and directory fallback. |
-| CLI and callers | `rust/psiv-pack/tests/cli.rs`, `tests/test_release.py` and `tests/test_local_inputs.py` check the program protocol, packaging and repository consumers. |
+| CLI and callers | `rust/psiv-pack/tests/cli.rs`, `rust/psiv-release/tests/` and `tests/test_local_inputs.py` check the program protocol, packaging and repository consumers. |
 | Writers and primitives | Frozen synthetic acceptance vectors in `rust/psiv-pack/tests/fixtures/harness.json`, `rust/psiv-pack/tests/harness.rs` and `rust/psiv-pack/tests/primitives/` check JSON, PNG CRCs/decoded identity, bounds and decoder behavior. |
 
-The Python pack facade, emitters, installer, filtered-map fixtures and parity
-harness are retired. Python-specific import aliases, exception identity,
-process-global section replay and eviction/deep-copy tests retire with their
-implementations. Independent primitive and renderer optimization checks remain
-in `tests/test_fast_paths.py` alongside their research implementations. Rust
-always builds every map.
-Reader-selection helpers in the former installer suite were test scaffolding,
-not repository APIs; live run-root selection remains covered by
-`tests/test_godot.py`. Pack version/staging ignore checks live in
-`tests/test_gitignore_inputs.py`. The independent selector census retains
-`psiv_tools/dialogue_pack/selection_census.py`; it emits no runtime pack.
+The legacy Python `psiv_tools/` package, Python extractor facades, emitters, installer,
+and duplicate Python extractor test suites are retired; `rust/psiv-pack/` owns all
+runtime extraction, contract tests, and retail checks, while `tests/test_event_coverage.py`
+reads `psiv-pack event-inputs` through `tools/rust_helper.py`. Reader-selection helpers in
+the former installer suite were test scaffolding, not repository APIs; live run-root
+selection remains covered by `tests/test_godot.py`. Pack version/staging ignore checks
+live in `tests/test_gitignore_inputs.py`.
 
 
 The per-commit fast tier is `python3 tools/gate.py --fast`. It runs this list,
@@ -425,7 +417,7 @@ Hosted CI (`.github/workflows/flake.yml`) runs `nix flake check` on every pull
 request and push to `main`: the part of the gate that needs no local input, in
 the Nix sandbox from the tracked tree alone. That is `psiv-check docs`
 (citations and the table comparison skipped), `psiv-check size`,
-`cargo fmt --check`, strict Clippy
+`psiv-check float`, `cargo fmt --check`, strict Clippy
 and the Rust workspace tests except those that load `runtime-pack` (listed by
 name in `packTests` in `flake.nix`), the gate's own tests (every
 `tests/test_gate*.py`: fake commands in throwaway repositories), the battle
@@ -517,7 +509,7 @@ every chapter save and fails on any halt
 issue link and a date) and on a listed halt that no longer occurs
 ([the rule](campaign/CAMPAIGN_RUNNER.md#the-runner); its headless resumes run in
 parallel and take no lock); then the closed-issue deferral check,
-`python3 tools/check_issue_refs.py --cache <receipt dir>/issue-states.json`,
+`cargo run --manifest-path rust/Cargo.toml -p psiv-check -- issues --cache <receipt dir>/issue-states.json`,
 which asks `gh` for the issue states in one cached call and fails on a
 statement that still defers to a closed issue (an `until #N` or `tracked in #N`
 sentence); a history mention (`fixed in #N`, `PR #N merged`) carries no
@@ -548,13 +540,13 @@ allowed float sites. The guard ignores strings and non-code
 comments; it does not infer types or inspect external macro expansions or
 examples included from other files. Run it and its regression controls with
 `PYTHONPATH=. python3 -m unittest discover -s tests -p 'test_gate_float_guard*.py'`.
-The Python suite provisions the scanner with the other helpers before its
+The Python suite provisions `psiv-check` with the other helpers before its
 workers start; a focused run builds it once per process into `rust-helpers/`
 under the build reservation. Nix injects its immutable binary through
-`PSIV_FLOAT_GUARD_BINARY`, which can also select a prebuilt scanner for a
+`PSIV_CHECK_BINARY`, which can also select a prebuilt binary for a
 focused run inside a narrower reservation.
-The scanner crate's Rust tests compare the info-string fixture with the pinned
-Rustdoc; run `cargo test --manifest-path rust/Cargo.toml -p psiv-float-guard`
+The crate's Rust tests compare the info-string fixture with the pinned
+Rustdoc; run `cargo test --manifest-path rust/Cargo.toml -p psiv-check`
 under the build reservation for this independent grammar check.
 
 The gate does not
@@ -848,7 +840,7 @@ memory replay under an inherited Godot-class holder, prepare the Rust policy
 binary under its build reservation:
 
 ```bash
-python3 tools/heavy_lock.py run --class build -- cargo build --locked --manifest-path rust/Cargo.toml -p psiv-memory-verdict
+python3 tools/heavy_lock.py run --class build -- cargo build --locked --manifest-path rust/Cargo.toml -p psiv-native-verify
 python3 tools/heavy_lock.py run --class python -- python3 -m unittest tests.test_native_rss tests.test_memory_policy_startup
 ```
 

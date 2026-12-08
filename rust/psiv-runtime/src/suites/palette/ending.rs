@@ -2,12 +2,9 @@
 //! (`$078F9C`, `$079BD2`, `$07A0FA`) on the pack: what `Runtime::cram`
 //! holds on every frame of each, checked by hand with [`check_tone`].
 
-use std::path::Path;
-
 use super::{Frame, check_tone, pack_present, runtime_on};
 use crate::RuntimeEvent;
 use psiv_core::{CharId, Input, PresentationOp, SceneOp, palette};
-use psiv_data::GameData;
 
 /// Frames each loop runs: `moveq #$3B, d7` / `dbra`.
 const LOOP: usize = 60;
@@ -50,9 +47,7 @@ fn ending_loops() -> Option<Vec<ToneLoop>> {
             record |= matches!(
                 event,
                 RuntimeEvent::ScenePresentation {
-                    op: SceneOp::Presentation {
-                        op: PresentationOp::PaletteIncreaseTone { .. }
-                    },
+                    op: SceneOp::Presentation(PresentationOp::PaletteIncreaseTone { .. }),
                     ..
                 }
             );
@@ -186,9 +181,7 @@ fn ending_init_fade() -> Option<InitFade> {
         let tone = emitted(&|op| {
             matches!(
                 op,
-                SceneOp::Presentation {
-                    op: PresentationOp::PaletteIncreaseTone { .. }
-                }
+                SceneOp::Presentation(PresentationOp::PaletteIncreaseTone { .. })
             )
         });
         let fade_out = emitted(&|op| matches!(op, SceneOp::FadeOut));
@@ -281,7 +274,7 @@ fn check_init_fade(fade: &InitFade, pal_init: &[u16; 64]) -> Vec<String> {
 }
 
 fn pal_init() -> [u16; 64] {
-    let data = psiv_data::GameData::load(std::path::Path::new(super::PACK)).expect("pack loads");
+    let data = crate::test_pack::game_data();
     let words = data
         .scene_palettes()
         .words(0x0009_F2BC)
@@ -394,9 +387,7 @@ fn ending_to_third_loop() -> Option<Vec<Frame>> {
 fn is_tone(op: &SceneOp) -> bool {
     matches!(
         op,
-        SceneOp::Presentation {
-            op: PresentationOp::PaletteIncreaseTone { .. }
-        }
+        SceneOp::Presentation(PresentationOp::PaletteIncreaseTone { .. })
     )
 }
 
@@ -417,7 +408,7 @@ fn presentation_at(frames: &[Frame], from: usize, test: fn(&PresentationOp) -> b
     tick_of(
         frames,
         from,
-        |op| matches!(op, SceneOp::Presentation { op } if test(op)),
+        |op| matches!(op, SceneOp::Presentation(op) if test(op)),
     )
 }
 
@@ -454,9 +445,7 @@ fn the_staff_roll_and_credits_ramp_reach_the_third_loop() {
     let out = presentation_at(&frames, 0, |op| {
         matches!(op, PresentationOp::EndingStaffRollFadeOut { .. })
     });
-    let music = tick_of(&frames, out, |op| {
-        matches!(op, SceneOp::PlaySound { id: 0xAE })
-    });
+    let music = tick_of(&frames, out, |op| matches!(op, SceneOp::PlaySound(0xAE)));
     let fade_in = presentation_at(&frames, music, |op| {
         matches!(op, PresentationOp::EndingStaffRollFadeIn { .. })
     });
@@ -503,7 +492,7 @@ fn the_staff_roll_and_credits_ramp_reach_the_third_loop() {
         "sixty restore frames, then one black Out pass"
     );
     assert_eq!(credits_in - credits_init, 1, "Init spends its DMA frame");
-    let data = GameData::load(Path::new(super::PACK)).expect("pack loads");
+    let data = crate::test_pack::game_data();
     let credits_assets = data
         .ending_credits()
         .expect("the pack carries EndingCreditsAssets");
@@ -630,9 +619,7 @@ fn the_pack_credits_stages_match_retail_oracle_counters() {
             if emits(event, |op| {
                 matches!(
                     op,
-                    SceneOp::Presentation {
-                        op: PresentationOp::EndingCreditsStage { stage: 2, .. }
-                    }
+                    SceneOp::Presentation(PresentationOp::EndingCreditsStage { stage: 2, .. })
                 )
             }) {
                 stage1_exit = prev_credits.clone();
@@ -640,9 +627,7 @@ fn the_pack_credits_stages_match_retail_oracle_counters() {
             if emits(event, |op| {
                 matches!(
                     op,
-                    SceneOp::Presentation {
-                        op: PresentationOp::EndingCreditsStage { stage: 3, .. }
-                    }
+                    SceneOp::Presentation(PresentationOp::EndingCreditsStage { stage: 3, .. })
                 )
             }) {
                 stage2_exit = prev_credits.clone();
@@ -650,9 +635,7 @@ fn the_pack_credits_stages_match_retail_oracle_counters() {
             if emits(event, |op| {
                 matches!(
                     op,
-                    SceneOp::Presentation {
-                        op: PresentationOp::EndingCreditsPaletteRamp { .. }
-                    }
+                    SceneOp::Presentation(PresentationOp::EndingCreditsPaletteRamp { .. })
                 )
             }) {
                 stage3_exit = prev_credits.clone();

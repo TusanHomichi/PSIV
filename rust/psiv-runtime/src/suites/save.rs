@@ -1,7 +1,5 @@
 //! Runtime-level save/load proof: file I/O plus the loaded-runtime seam.
 
-use std::path::Path;
-
 use crate::Runtime;
 use psiv_core::battle::{StatPair, StatTriple, Stats};
 use psiv_core::{
@@ -10,14 +8,8 @@ use psiv_core::{
 };
 use psiv_data::GameData;
 
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
-
 fn load() -> Option<GameData> {
-    if !Path::new(PACK).join("manifest.json").is_file() {
-        eprintln!("runtime pack not present at {PACK}; skipping save test");
-        return None;
-    }
-    Some(GameData::load(Path::new(PACK)).expect("pack loads and validates"))
+    crate::test_pack::try_game_data("manifest.json")
 }
 
 pub(crate) fn stats(index: u8) -> Stats {

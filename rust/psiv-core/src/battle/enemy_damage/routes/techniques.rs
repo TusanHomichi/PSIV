@@ -7,50 +7,13 @@
 //! (57574-57593). SaLews loads $798 (loc_E136,20414;
 //! loc_299BE,54905) and ends in loc_24BB6.
 //! Zio2 remains owned by the specialized Zio resolver.
-use super::super::{DamageClass, ObjectDraws};
-use super::DamageRoute;
+use super::{DamageRoute, all_party};
 
 pub(super) const ROUTES: &[DamageRoute] = &[
-    DamageRoute {
-        enemy_id: 108,
-        ability: 0x4F,
-        class: DamageClass::AllParty,
-        draws: ObjectDraws::None,
-        sealable: false,
-    },
-    DamageRoute {
-        enemy_id: 111,
-        ability: 0x4F,
-        class: DamageClass::AllParty,
-        draws: ObjectDraws::None,
-        sealable: false,
-    },
-    DamageRoute {
-        enemy_id: 112,
-        ability: 0x4F,
-        class: DamageClass::AllParty,
-        draws: ObjectDraws::None,
-        sealable: false,
-    },
-    DamageRoute {
-        enemy_id: 113,
-        ability: 0x4F,
-        class: DamageClass::AllParty,
-        draws: ObjectDraws::None,
-        sealable: false,
-    },
-    DamageRoute {
-        enemy_id: 138,
-        ability: 0x4F,
-        class: DamageClass::AllParty,
-        draws: ObjectDraws::None,
-        sealable: false,
-    },
-    DamageRoute {
-        enemy_id: 121,
-        ability: 0x4F,
-        class: DamageClass::AllParty,
-        draws: ObjectDraws::None,
-        sealable: false,
-    },
+    all_party(108, 0x4F),
+    all_party(111, 0x4F),
+    all_party(112, 0x4F),
+    all_party(113, 0x4F),
+    all_party(138, 0x4F),
+    all_party(121, 0x4F),
 ];

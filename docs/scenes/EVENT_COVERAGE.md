@@ -296,5 +296,5 @@ the leader's live position, a table row is a write and a four-frame `Wait`
 (`RunMapUpdates` per frame), and `MoveActorOffset` is the `tst.w $2A(a4)` walk.
 What the tower did need was the layout swap of its first eye
 (`SceneOp::ReplaceMapLayout`), the door chunks in its maps' scene chunk atlas
-(`psiv_tools/map_patches.py`) and the closed-door guard as a rule of the
+(`rust/psiv-pack/src/maps/patches/scene_writes.rs`) and the closed-door guard as a rule of the
 interaction probe (`CLOSED_DOOR_GUARDS`).

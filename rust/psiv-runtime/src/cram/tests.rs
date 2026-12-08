@@ -37,7 +37,7 @@ fn filled(word: u16) -> [u16; 64] {
 }
 
 fn op(op: PresentationOp) -> SceneOp {
-    SceneOp::Presentation { op }
+    SceneOp::Presentation(op)
 }
 
 /// Runs `op` the way a scene does: applied on frame `start`, then `frames - 1`
@@ -647,13 +647,7 @@ fn scene_loads_read_the_pack() {
         &mut 0,
     );
     assert_eq!(cram.view().words[48..], [0x0004; 16]);
-    let _ = cram.apply(
-        &SceneOp::PanelCreate { id: 0x18B },
-        0,
-        &palettes,
-        None,
-        &mut 0,
-    );
+    let _ = cram.apply(&SceneOp::PanelCreate(0x18B), 0, &palettes, None, &mut 0);
     // $8100: line 0; $E100: `$E1 & $70` = $60 bytes, line 3.
     assert_eq!(cram.view().words[..16], [0x0006; 16]);
     assert_eq!(cram.view().words[16..32], [0x0002; 16]);

@@ -729,8 +729,7 @@ mod tests {
         resumed
     }
 
-    static WAIT_FIVE: [crate::scene::SceneOp; 1] =
-        [crate::scene::SceneOp::WaitFrames { frames: 5 }];
+    static WAIT_FIVE: [crate::scene::SceneOp; 1] = [crate::scene::SceneOp::WaitFrames(5)];
 
     /// A scene entered and left while several members walk in, at every tick
     /// of the walk: between steps, mid-step, after the first arrives, and

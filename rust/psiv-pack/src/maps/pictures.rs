@@ -9,8 +9,6 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 
-use sha2::{Digest, Sha256};
-
 use super::ExtractedMaps;
 use super::art_cycle::{TileDmaFrames, extract_tile_dma_frames, render_art_cycle_frames};
 use super::chunk_def_copy::resolve_chunk_def_copies;
@@ -30,7 +28,8 @@ use super::records::MapRecord;
 use super::updates::{MapUpdates, conveyor_belt_chunks, extract_map_updates};
 use crate::decode::{Call, Decodes};
 use crate::json::Json;
-use crate::png::{self, hex};
+use crate::png;
+use crate::rom::sha256;
 use crate::shops::ShopMap;
 use crate::sprites::emit::{MapSprites, field_sprites, write_sprites};
 use crate::{PackError, Rom};
@@ -47,7 +46,10 @@ fn rows(cells: &[u8], width: usize) -> Vec<Json> {
         .collect()
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "takes per-variant layout, palette, DMA, and output accumulators"
+)]
 /// `layout_variants`: the alternate layouts a `layout_replace` swaps in, each a
 /// first-class layout. Appends the pictures to `files`.
 fn layout_variants(
@@ -167,7 +169,7 @@ fn layout_variants(
                 .with("width_cells", grid.width)
                 .with("height_cells", grid.height)
                 .with("rows", rows(&grid.types, grid.width))
-                .with("sha256", hex(&Sha256::digest(&grid.types))),
+                .with("sha256", sha256(&grid.types)),
         )
         .with(
             "vehicle_battle",
@@ -242,7 +244,6 @@ fn needs_index_images(programs: &[Json]) -> bool {
 /// One map's pictures, as `build_pack`'s loop makes them. The index images come
 /// last: they are every other picture with its palette rewritten. `entries` is
 /// the map's effect list, with its palette effects on it.
-#[allow(clippy::too_many_arguments)]
 pub fn map_pictures(
     rom: &[u8],
     decodes: &Decodes,
@@ -519,14 +520,14 @@ fn write_map(
         .per_map
         .get(&record.id)
         .map_or(&[][..], Vec::as_slice);
-    let (file, anomalies, typed) = map_file(data, record, &section, &pictures, sprites, programs)?;
-    let sha = crate::write_json(root, &format!("maps/{}.json", map_stem(record)), &file)?;
-    let part = manifest::map_part(record, &section, &pictures, &file, sha, anomalies)?;
+    let (payload, anomalies) = map_file(data, record, &section, &pictures, sprites, programs)?;
+    let sha = crate::write_typed(root, &format!("maps/{}.json", map_stem(record)), &payload)?;
+    let part = manifest::map_part(record, &section, &pictures, &payload.typed, sha, anomalies)?;
     Ok((
         ShopMap {
-            id: typed.id.0,
-            npcs: typed.npcs,
-            collision: typed.collision.grid,
+            id: payload.typed.id.0,
+            npcs: payload.typed.npcs,
+            collision: payload.typed.collision.grid,
         },
         part,
     ))

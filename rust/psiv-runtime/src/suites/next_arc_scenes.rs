@@ -7,63 +7,20 @@
 //! maps keep working. The campaign chain is in `next_arc.rs`; the scripted
 //! battles are in `next_arc_battles.rs`.
 
-use std::path::Path;
-
-use crate::{Runtime, RuntimeEvent};
-use psiv_core::battle::{BattleEvent, Outcome, RoundOrders};
-use psiv_core::{
-    Cell, CharId, Direction, Flag, GameState, Input, RetailLocation, RetailSave, SceneOp,
-    StepFrames,
+use super::scene_harness::{
+    relocate_with_battles, relocate_with_edit, runtime_at, runtime_with_four_party_at,
 };
-use psiv_data::{BattleFiles, GameData};
-
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
-
-fn runtime_at(map: u16) -> Runtime {
-    let data = GameData::load(Path::new(PACK)).expect("pack loads");
-    Runtime::new(
-        data,
-        map,
-        Cell::new(1, 1),
-        Direction::Down,
-        StepFrames::default(),
-    )
-    .expect("runtime starts")
-}
-
-fn runtime_with_four_party_at(map: u16) -> Runtime {
-    let data = GameData::load(Path::new(PACK)).expect("pack loads");
-    let mut game = GameState::new();
-    let fourth = if map == 0xD8 { CharId(3) } else { CharId(4) };
-    for (slot, id) in [CharId(0), CharId(1), CharId(2), fourth]
-        .into_iter()
-        .enumerate()
-    {
-        game.set_party_slot(slot, Some(id))
-            .expect("party slot exists");
-    }
-    Runtime::from_save(
-        data,
-        RetailSave {
-            snapshot: game.snapshot(),
-            location: RetailLocation {
-                world_index: 0,
-                map_index_2: 0,
-                map_index: map,
-                char_x: 16,
-                char_y: 16,
-            },
-        },
-        StepFrames::default(),
-    )
-    .expect("runtime with seeded party starts")
-}
+use crate::{Runtime, RuntimeEvent};
+use psiv_core::battle::Outcome;
+use psiv_core::{
+    Cell, CharId, Direction, Flag, GameState, Input, RetailLocation, RetailSave, StepFrames,
+};
 
 /// A runtime at `map` with the pack's own character records (not the synthetic
 /// party `runtime_with_four_party_at` seats) and battles enabled: the scene
 /// ops that write a roster record need a real one.
 fn runtime_with_pack_records_at(map: u16) -> Runtime {
-    let data = GameData::load(Path::new(PACK)).expect("pack loads");
+    let data = crate::test_pack::game_data();
     let initial = crate::Session::start(data.clone())
         .field()
         .expect("the pack boots");
@@ -94,200 +51,26 @@ fn runtime_with_pack_records_at(map: u16) -> Runtime {
     )
     .expect("runtime with pack records starts");
     runtime
-        .enable_battles(&BattleFiles::load(Path::new(PACK)).expect("battle files load"))
+        .enable_battles(crate::test_pack::battle_files())
         .expect("battles enable");
     runtime
 }
 
-fn relocate_with_state(runtime: &Runtime, map: u16) -> Runtime {
-    Runtime::from_save(
-        runtime.data().clone(),
-        RetailSave {
-            snapshot: runtime.game().snapshot(),
-            location: RetailLocation {
-                world_index: 0,
-                map_index_2: 0,
-                map_index: map,
-                char_x: 0x1E0,
-                char_y: 0x120,
-            },
-        },
-        StepFrames::default(),
-    )
-    .expect("runtime relocates with persistent state")
-}
-
-fn relocate_with_edit<F>(runtime: &Runtime, map: u16, edit: F) -> Runtime
-where
-    F: FnOnce(&mut GameState),
-{
-    let mut game = GameState::from_snapshot(&runtime.game().snapshot());
-    edit(&mut game);
-    Runtime::from_save(
-        runtime.data().clone(),
-        RetailSave {
-            snapshot: game.snapshot(),
-            location: RetailLocation {
-                world_index: 0,
-                map_index_2: 0,
-                map_index: map,
-                char_x: 0x1E0,
-                char_y: 0x120,
-            },
-        },
-        StepFrames::default(),
-    )
-    .expect("runtime relocates with edited persistent state")
-}
-
-fn relocate_with_battles(runtime: &Runtime, map: u16) -> Runtime {
-    let mut relocated = relocate_with_state(runtime, map);
-    let files = BattleFiles::load(Path::new(PACK)).expect("battle files load");
-    relocated
-        .enable_battles(&files)
-        .expect("battles enable after relocation");
-    relocated
-}
-
 fn drive_scene(runtime: &mut Runtime, event: u16) -> Vec<RuntimeEvent> {
-    assert!(runtime.start_event(event), "event {event:#x} starts");
-    let mut log = Vec::new();
-    let mut start_pressed = false;
-    for _ in 0..50_000 {
-        let input = if start_pressed {
-            start_pressed = false;
-            Input::Action
-        } else {
-            Input::Neutral
-        };
-        let events = runtime.tick(input);
-        for item in &events {
-            assert!(
-                !matches!(item, RuntimeEvent::SceneFaulted { .. }),
-                "event {event:#x} faulted: {item:?}; party={:?}; actors={:?}",
-                runtime.game().party_members(),
-                runtime.scene_actors()
-            );
-            if matches!(item, RuntimeEvent::SceneChoiceRequested) {
-                runtime.dialogue_choice(true);
-            }
-            if matches!(
-                item,
-                RuntimeEvent::SceneDialogue { .. } | RuntimeEvent::SceneDialogueResume
-            ) {
-                runtime.dialogue_closed();
-            }
-            if matches!(
-                item,
-                RuntimeEvent::ScenePresentation {
-                    op: SceneOp::WaitForStart,
-                    ..
-                }
-            ) {
-                start_pressed = true;
-            }
-            assert!(
-                !matches!(item, RuntimeEvent::SceneBattleStarted { .. }),
-                "event {event:#x} unexpectedly owns a battle"
-            );
-        }
-        log.extend(events);
-        if !runtime.scene_active() {
-            return log;
-        }
-    }
-    panic!(
-        "event {event:#x} did not finish; tail: {:?}",
-        &log[log.len().saturating_sub(8)..]
-    );
+    super::scene_harness::drive_scene(runtime, event, false)
 }
 
 fn drive_until_battle(runtime: &mut Runtime, event: u16) -> Vec<RuntimeEvent> {
-    assert!(runtime.start_event(event), "event {event:#x} starts");
-    let mut log = Vec::new();
-    for _ in 0..20_000 {
-        let events = runtime.tick(Input::Neutral);
-        let battle_started = events
-            .iter()
-            .any(|item| matches!(item, RuntimeEvent::SceneBattleStarted { .. }));
-        for item in &events {
-            assert!(
-                !matches!(item, RuntimeEvent::SceneFaulted { .. }),
-                "event {event:#x} faulted: {item:?}"
-            );
-            if matches!(item, RuntimeEvent::SceneChoiceRequested) {
-                runtime.dialogue_choice(true);
-            }
-            if matches!(
-                item,
-                RuntimeEvent::SceneDialogue { .. } | RuntimeEvent::SceneDialogueResume
-            ) {
-                runtime.dialogue_closed();
-            }
-        }
-        log.extend(events);
-        if battle_started {
-            return log;
-        }
-    }
-    panic!("event {event:#x} never requested its battle");
+    super::scene_harness::drive_until_battle(runtime, event, false)
 }
 
 fn resolve_scene_battle(runtime: &mut Runtime) -> Outcome {
-    resolve_scene_battle_with_limit(runtime, 400)
-}
-
-fn resolve_scene_battle_with_limit(runtime: &mut Runtime, max_rounds: usize) -> Outcome {
-    let mut outcome = None;
-    let mut last_events = Vec::new();
-    for _ in 0..max_rounds {
-        let events = runtime
-            .battle_round(&RoundOrders::attack_all())
-            .expect("battle round resolves");
-        last_events = events.clone();
-        for event in events {
-            if let BattleEvent::Ended { outcome: result } = event {
-                outcome = Some(result);
-            }
-        }
-        if outcome.is_some() {
-            break;
-        }
-    }
-    let outcome = outcome.unwrap_or_else(|| {
-        panic!(
-            "scene battle ends; active={} party_len={} last={:?}",
-            runtime.battle_active(),
-            runtime.battle_party().len(),
-            last_events
-        )
-    });
-    runtime.finish_battle_for_outcome(outcome, 0);
-
-    for _ in 0..100 {
-        let events = runtime.tick(Input::Neutral);
-        for item in &events {
-            if matches!(item, RuntimeEvent::SceneChoiceRequested) {
-                runtime.dialogue_choice(true);
-            }
-            if matches!(
-                item,
-                RuntimeEvent::SceneDialogue { .. } | RuntimeEvent::SceneDialogueResume
-            ) {
-                runtime.dialogue_closed();
-            }
-        }
-        if !runtime.scene_active() {
-            return outcome;
-        }
-    }
-    panic!("scene did not consume BattleFinished");
+    super::scene_harness::resolve_scene_battle(runtime, false)
 }
 
 #[test]
 fn every_next_arc_scene_reaches_its_return_edge() {
-    if !Path::new(PACK).join("manifest.json").is_file() {
-        eprintln!("runtime pack not present; skipping");
+    if crate::test_pack::path("manifest.json").is_none() {
         return;
     }
 
@@ -347,7 +130,7 @@ fn every_next_arc_scene_reaches_its_return_edge() {
 
 #[test]
 fn the_followup_chain_carries_alarm_through_rika_recruitment() {
-    if !Path::new(PACK).join("manifest.json").is_file() {
+    if crate::test_pack::path("manifest.json").is_none() {
         eprintln!("runtime pack not present; skipping");
         return;
     }
@@ -376,7 +159,7 @@ fn the_followup_chain_carries_alarm_through_rika_recruitment() {
 
 #[test]
 fn the_shop_and_house_followups_write_their_retail_flags() {
-    if !Path::new(PACK).join("manifest.json").is_file() {
+    if crate::test_pack::path("manifest.json").is_none() {
         eprintln!("runtime pack not present; skipping");
         return;
     }
@@ -401,7 +184,7 @@ fn the_shop_and_house_followups_write_their_retail_flags() {
 
 #[test]
 fn dorin_motion_lands_in_the_live_field_map() {
-    if !Path::new(PACK).join("manifest.json").is_file() {
+    if crate::test_pack::path("manifest.json").is_none() {
         eprintln!("runtime pack not present; skipping");
         return;
     }
@@ -423,14 +206,12 @@ fn dorin_motion_lands_in_the_live_field_map() {
 
 #[test]
 fn the_arc_walks_from_holt_through_tonoe_to_birth_valley() {
-    if !Path::new(PACK).join("battle").is_dir() {
+    let Some(files) = crate::test_pack::try_battle_files("battle") else {
         eprintln!("pack battle section not present; skipping");
         return;
-    }
+    };
     let mut runtime = runtime_with_four_party_at(0x2B);
-    runtime
-        .enable_battles(&BattleFiles::load(Path::new(PACK)).unwrap())
-        .unwrap();
+    runtime.enable_battles(files).unwrap();
 
     let _ = drive_scene(&mut runtime, 0x8002);
     assert_eq!(runtime.map_id().0, 0x24);
@@ -477,12 +258,10 @@ fn the_arc_walks_from_holt_through_tonoe_to_birth_valley() {
 /// dialogue `$4A` and stops.
 #[test]
 fn the_zio_fort_barrier_walks_its_ring_and_opens_the_courtyard() {
-    if !Path::new(PACK).join("manifest.json").is_file() {
+    let Some(data) = crate::test_pack::try_game_data("manifest.json") else {
         eprintln!("runtime pack not present; skipping");
         return;
-    }
-
-    let data = GameData::load(Path::new(PACK)).expect("pack loads");
+    };
     let mut game = GameState::new();
     // The campaign's own roster order at this point: Gryz leads, and Rune
     // has joined from the Ladea Tower pair.
@@ -613,7 +392,7 @@ fn the_zio_fort_barrier_walks_its_ring_and_opens_the_courtyard() {
 
 #[test]
 fn refaze_grants_megid_only_on_the_yes_arm() {
-    if !Path::new(PACK).join("manifest.json").is_file() {
+    if crate::test_pack::path("manifest.json").is_none() {
         eprintln!("runtime pack not present; skipping");
         return;
     }

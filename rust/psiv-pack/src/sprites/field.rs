@@ -1,10 +1,8 @@
 //! The field-mode joins: palettes, the party, a map's staged art, vehicles and
-//! chests: `psiv_tools/sprites/field.py`, `vehicles.py` and [retired chest_sprites](https://github.com/TusanHomichi/PSIV/blob/902868b517fd6b8eb0aee15b5dd500623cc7954c/psiv_tools/chest_sprites.py).
+//! chests: retired `psiv_tools.sprites.field` and [retired chest_sprites](https://github.com/TusanHomichi/PSIV/blob/902868b517fd6b8eb0aee15b5dd500623cc7954c/psiv_tools/chest_sprites.py).
 
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
-
-use sha2::{Digest, Sha256};
 
 use super::compose::{
     Bounds, Reading, Sheet, SheetSequence, SpriteCensus, TileSource, build_sheet, compose_frame,
@@ -20,8 +18,7 @@ use crate::gfx::{self, TILE_SIZE};
 use crate::map_symbols::CHARACTER_SYMBOLS;
 use crate::maps::layouts::TilePatterns;
 use crate::maps::records::MapRecord;
-use crate::png::hex;
-use crate::rom::hex6;
+use crate::rom::{hex6, sha256};
 
 const CHAR_FIELD_ART_PTRS: usize = 0x05E732;
 const CHAR_SPRITE_MAPPINGS_PTRS: usize = 0x05E75E;
@@ -271,15 +268,14 @@ pub fn party_sprites(
             art_offset,
             mappings_addr,
             sheet,
-            art_sha256: hex(&Sha256::digest(
-                &rom[art_offset..art_offset + PARTY_ART_BYTES],
-            )),
+            art_sha256: sha256(&rom[art_offset..art_offset + PARTY_ART_BYTES]),
         });
     }
     Ok(sprites)
 }
 
-/// `VEHICLE_RECORDS`: selector, symbol, mapping table, Nemesis art.
+/// `VEHICLE_RECORDS`: selector, symbol, mapping table, Nemesis art
+/// (`FieldObj_LandRover` init blocks `ps4.asm:93123-93207`).
 const VEHICLE_RECORDS: [(u8, &str, usize, usize); 3] = [
     (1, "LandRover", 0x047EF4, 0x296320),
     (2, "IceDigger", 0x047F04, 0x296A54),
@@ -298,7 +294,8 @@ pub struct VehicleSprite {
     pub art_sha256: String,
 }
 
-/// `vehicle_sprites`: vehicle routines write `$60`, CRAM line 3.
+/// `vehicle_sprites`: vehicle routines write `$60`, CRAM line 3;
+/// `loc_51A7A` (`ps4.asm:107728-107747`) decompresses the selected Nemesis blob.
 pub fn vehicle_sprites(
     rom: &[u8],
     decodes: &Decodes,
@@ -345,7 +342,7 @@ pub fn vehicle_sprites(
             compressed_size: decoded.consumed(),
             art_size: data.len(),
             sheet,
-            art_sha256: hex(&Sha256::digest(&data)),
+            art_sha256: sha256(&data),
         });
     }
     Ok(sprites)
@@ -495,7 +492,10 @@ fn streamed_source<'a>(
 
 /// `object_sprite`: one placed object's sheet, the way the cartridge draws it.
 /// When it draws nothing, the sprite says why, and nothing covers a hole.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "composes sprite from ROM routine, extents, staged art, palette, facing, and tile"
+)]
 pub fn object_sprite(
     rom: &[u8],
     routine: &FieldObjectRoutine,

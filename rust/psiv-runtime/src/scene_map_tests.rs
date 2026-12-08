@@ -17,31 +17,19 @@ mod tyler;
 #[path = "scene_vahal_tests.rs"]
 mod vahal;
 
-/// The pack this target builds against. `PSIV_RUNTIME_PACK` lets a lane test a
-/// pack it built itself (the same escape hatch `dialogue::glue::tests` uses).
-fn pack_dir() -> std::path::PathBuf {
-    match std::env::var_os("PSIV_RUNTIME_PACK") {
-        Some(path) => std::path::PathBuf::from(path),
-        None => std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join("runtime-pack"),
-    }
-}
-
-/// Real-pack suites skip only an absent local input; loading a present pack
-/// remains an assertion, so a stale or malformed pack still fails.
 fn pack_present() -> bool {
-    let path = pack_dir();
-    if !path.join("manifest.json").is_file() {
-        eprintln!("runtime pack not present at {}; skipping", path.display());
-        return false;
-    }
-    true
+    crate::test_pack::path("manifest.json").is_some()
 }
 
 fn fixture(map: u16, cell: Cell) -> Runtime {
-    let data = GameData::load(&pack_dir()).unwrap();
-    Runtime::new(data, map, cell, Direction::Up, StepFrames::default()).unwrap()
+    Runtime::new(
+        crate::test_pack::game_data(),
+        map,
+        cell,
+        Direction::Up,
+        StepFrames::default(),
+    )
+    .unwrap()
 }
 
 fn checked_tick(rt: &mut Runtime, input: Input) -> Vec<RuntimeEvent> {
@@ -179,11 +167,10 @@ fn alarm_blocks_for_eight_stages_in_each_direction_before_dialogue() {
             match event {
                 RuntimeEvent::ScenePresentation {
                     op:
-                        psiv_core::SceneOp::Presentation {
-                            op:
-                                psiv_core::PresentationOp::FadeToRed { .. }
-                                | psiv_core::PresentationOp::FadeFromRed { .. },
-                        },
+                        psiv_core::SceneOp::Presentation(
+                            psiv_core::PresentationOp::FadeToRed { .. }
+                            | psiv_core::PresentationOp::FadeFromRed { .. },
+                        ),
                     ..
                 } => fade_ticks.push(tick),
                 RuntimeEvent::SceneDialogue { .. } => {

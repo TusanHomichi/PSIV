@@ -6,34 +6,38 @@
 //! `PSIV_RUNTIME_PACK` to point somewhere else.
 
 use psiv_data::{BattleFiles, ELEMENT_SLOTS};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
-fn pack_dir() -> PathBuf {
-    match std::env::var_os("PSIV_RUNTIME_PACK") {
-        Some(path) => PathBuf::from(path),
-        None => PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join("runtime-pack"),
+fn require_battle_dir() -> Option<&'static Path> {
+    static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+    let dir = psiv_testkit::runtime_pack_dir();
+    let found = DIR
+        .get_or_init(|| dir.join("battle/enemies.json").is_file().then_some(dir))
+        .as_deref();
+    if found.is_none() {
+        eprintln!(
+            "skipping: no battle/ under {}. Build a pack with \
+             `psiv-pack <rom> runtime-pack/` (docs/DEVELOPMENT.md), or set PSIV_RUNTIME_PACK.",
+            psiv_testkit::runtime_pack_dir().display()
+        );
     }
+    found
 }
 
-fn require_battle() -> Option<PathBuf> {
-    let dir = pack_dir();
-    if dir.join("battle/enemies.json").is_file() {
-        return Some(dir);
-    }
-    eprintln!(
-        "skipping: no battle/ under {}. Build a pack with \
-         `psiv-pack <rom> runtime-pack/` (docs/DEVELOPMENT.md), or set PSIV_RUNTIME_PACK.",
-        dir.display()
-    );
-    None
+fn require_battle() -> Option<&'static BattleFiles> {
+    static FILES: OnceLock<Option<BattleFiles>> = OnceLock::new();
+    let dir = require_battle_dir()?;
+    FILES
+        .get_or_init(|| Some(BattleFiles::load(dir).expect("battle/ loads")))
+        .as_ref()
 }
 
 #[test]
 fn the_whole_battle_directory_loads_and_validates() {
-    let Some(dir) = require_battle() else { return };
-    let files = BattleFiles::load(&dir).expect("battle/ loads");
+    let Some(files) = require_battle() else {
+        return;
+    };
 
     // The census the packer prints on the way out.
     assert_eq!(files.enemies.enemies.len(), 153);
@@ -56,8 +60,9 @@ fn the_whole_battle_directory_loads_and_validates() {
 fn the_records_the_oracle_logged_are_the_records_the_pack_carries() {
     // Tape 07 and 09 read these seven stats out of live RAM and matched them
     // against `generated/enemies.json`; this closes the loop through the pack.
-    let Some(dir) = require_battle() else { return };
-    let files = BattleFiles::load(&dir).expect("battle/ loads");
+    let Some(files) = require_battle() else {
+        return;
+    };
 
     let zoran = files
         .enemies
@@ -100,8 +105,9 @@ fn the_records_the_oracle_logged_are_the_records_the_pack_carries() {
 fn every_element_property_value_is_one_the_damage_pipeline_expects() {
     // The factor multiplies damage and then divides by four, so a value the
     // scout did not see would change the arithmetic's reachable range.
-    let Some(dir) = require_battle() else { return };
-    let files = BattleFiles::load(&dir).expect("battle/ loads");
+    let Some(files) = require_battle() else {
+        return;
+    };
 
     let mut seen: Vec<u8> = files
         .enemies
@@ -116,8 +122,9 @@ fn every_element_property_value_is_one_the_damage_pipeline_expects() {
 
 #[test]
 fn the_formation_the_scouts_worked_example_uses_is_what_it_says_it_is() {
-    let Some(dir) = require_battle() else { return };
-    let files = BattleFiles::load(&dir).expect("battle/ loads");
+    let Some(files) = require_battle() else {
+        return;
+    };
 
     let first = &files.formations.formations[0];
     assert_eq!(first.id, Some(0));
@@ -133,8 +140,9 @@ fn the_formation_the_scouts_worked_example_uses_is_what_it_says_it_is() {
 #[test]
 fn the_one_formation_whose_count_lies_is_the_one_the_notes_name() {
     // docs/source-notes/README.md: formation 0x177 declares four enemies and lists three.
-    let Some(dir) = require_battle() else { return };
-    let files = BattleFiles::load(&dir).expect("battle/ loads");
+    let Some(files) = require_battle() else {
+        return;
+    };
 
     let liars: Vec<String> = files
         .formations
@@ -149,8 +157,9 @@ fn the_one_formation_whose_count_lies_is_the_one_the_notes_name() {
 
 #[test]
 fn an_encounter_group_holds_the_thirty_two_entries_the_roll_masks_for() {
-    let Some(dir) = require_battle() else { return };
-    let files = BattleFiles::load(&dir).expect("battle/ loads");
+    let Some(files) = require_battle() else {
+        return;
+    };
     let groups = files
         .formations
         .encounter_groups
@@ -167,8 +176,9 @@ fn an_encounter_group_holds_the_thirty_two_entries_the_roll_masks_for() {
 
 #[test]
 fn the_level_tables_start_where_the_pointer_table_says() {
-    let Some(dir) = require_battle() else { return };
-    let files = BattleFiles::load(&dir).expect("battle/ loads");
+    let Some(files) = require_battle() else {
+        return;
+    };
 
     let chaz = &files.levels.characters[0];
     assert_eq!(chaz.character, "Chaz");
@@ -197,8 +207,9 @@ fn the_level_tables_start_where_the_pointer_table_says() {
 
 #[test]
 fn the_dispatch_table_is_the_forty_four_entries_at_0x0061be() {
-    let Some(dir) = require_battle() else { return };
-    let files = BattleFiles::load(&dir).expect("battle/ loads");
+    let Some(files) = require_battle() else {
+        return;
+    };
     assert_eq!(files.abilities.effects.count, 44);
     assert_eq!(files.abilities.effects.table, "0x0061BE");
     assert!(
@@ -213,7 +224,9 @@ fn black_wave_is_the_only_record_the_load_would_have_refused() {
     // must not contain one -- which it does not, because `Zio3`'s BLACK WAVE
     // is flagged and the packer's own census names it. Parsing the file
     // directly is how that gets checked without tripping the validator.
-    let Some(dir) = require_battle() else { return };
+    let Some(dir) = require_battle_dir() else {
+        return;
+    };
     let text = std::fs::read_to_string(dir.join("battle/abilities.json")).expect("readable");
     let file: psiv_data::AbilitiesFile = serde_json::from_str(&text).expect("parses");
 
@@ -225,7 +238,9 @@ fn black_wave_is_the_only_record_the_load_would_have_refused() {
     );
     // The pack still loads: refusing it would refuse every retail pack.
     // `usable()` is where the rejection lives.
-    let files = BattleFiles::load(&dir).expect("battle/ loads");
+    let Some(files) = require_battle() else {
+        return;
+    };
     assert_eq!(files.abilities.rejected().count(), 1);
     assert_eq!(
         files.abilities.usable().count(),
@@ -247,8 +262,9 @@ fn black_wave_is_the_only_record_the_load_would_have_refused() {
 
 #[test]
 fn the_party_files_load_and_agree_with_each_other() {
-    let Some(dir) = require_battle() else { return };
-    let files = BattleFiles::load(&dir).expect("battle/ loads");
+    let Some(files) = require_battle() else {
+        return;
+    };
     assert_eq!(files.characters.characters.len(), 11);
     assert_eq!(files.equipment.items.len(), 160);
     assert_eq!(files.equipment.types.len(), 10);
@@ -273,8 +289,9 @@ fn the_type_table_is_the_one_the_engine_hardcodes() {
     // `psiv_core::battle::ItemKind` encodes this table. The two cannot be
     // compared directly across the crate boundary, so both are pinned against
     // the pack and meet in the middle.
-    let Some(dir) = require_battle() else { return };
-    let files = BattleFiles::load(&dir).expect("battle/ loads");
+    let Some(files) = require_battle() else {
+        return;
+    };
 
     /// `(type byte, name, slot, two-handed, weapon, multi-target, element role)`
     type Row = (
@@ -375,8 +392,9 @@ fn the_type_table_is_the_one_the_engine_hardcodes() {
 fn every_item_agrees_with_its_own_type_entry() {
     // The per-item convenience flags are derived from the type table, so a
     // disagreement would mean the pack contradicts itself.
-    let Some(dir) = require_battle() else { return };
-    let files = BattleFiles::load(&dir).expect("battle/ loads");
+    let Some(files) = require_battle() else {
+        return;
+    };
     for item in &files.equipment.items {
         let entry = files
             .equipment
@@ -399,8 +417,9 @@ fn every_item_agrees_with_its_own_type_entry() {
 fn the_element_byte_really_does_have_two_jobs() {
     // The dual role docs/source-notes/disassembly-discrepancies.md records: the same byte is an attack element on
     // a weapon and a granted resistance on armour.
-    let Some(dir) = require_battle() else { return };
-    let files = BattleFiles::load(&dir).expect("battle/ loads");
+    let Some(files) = require_battle() else {
+        return;
+    };
 
     let hunt_knife = files.equipment.item(2).expect("Hunt-Knife");
     assert_eq!(hunt_knife.element.id, 1);
@@ -429,8 +448,9 @@ fn the_conformance_vectors_are_the_numbers_the_engine_reproduces() {
     // The other half of `psiv_core::battle::party_tests`. That suite seats each
     // record and asserts it derives these; this one asserts these are what the
     // live pack holds. Together they close the loop across the crate boundary.
-    let Some(dir) = require_battle() else { return };
-    let files = BattleFiles::load(&dir).expect("battle/ loads");
+    let Some(files) = require_battle() else {
+        return;
+    };
 
     let by_id = |id: u8| {
         files
@@ -479,8 +499,9 @@ fn the_conformance_vectors_are_the_numbers_the_engine_reproduces() {
 
 #[test]
 fn three_characters_start_with_a_non_physical_weapon() {
-    let Some(dir) = require_battle() else { return };
-    let files = BattleFiles::load(&dir).expect("battle/ loads");
+    let Some(files) = require_battle() else {
+        return;
+    };
     let energy: Vec<&str> = files
         .characters
         .characters
@@ -506,8 +527,9 @@ fn retail_equipment_carries_genuinely_negative_bonuses() {
     // Which is why the byte adder's lack of sign extension is a live
     // difference rather than a curiosity. The census names the ranges; this
     // finds the records.
-    let Some(dir) = require_battle() else { return };
-    let files = BattleFiles::load(&dir).expect("battle/ loads");
+    let Some(files) = require_battle() else {
+        return;
+    };
     let negative: Vec<&str> = files
         .equipment
         .items

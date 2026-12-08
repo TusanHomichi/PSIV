@@ -13,9 +13,7 @@ fn data() -> Option<&'static GameData> {
     DATA.get_or_init(|| {
         let root = std::env::var_os("PSIV_RUNTIME_PACK")
             .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime-pack")
-            });
+            .unwrap_or_else(psiv_testkit::runtime_pack_dir);
         if !root.join("manifest.json").is_file() {
             eprintln!("runtime pack not present at {}; skipping", root.display());
             return None;

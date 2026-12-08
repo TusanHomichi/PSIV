@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use godot::prelude::*;
 
-use psiv_core::{Cell, Direction, PARTY_SLOTS, SCREEN_HEIGHT, SCREEN_WIDTH};
+use psiv_core::{PARTY_SLOTS, SCREEN_HEIGHT, SCREEN_WIDTH};
 
 use super::cutscene::TemporarySpriteAsset;
 use super::view::{SpriteStrip, StripNode, camp_receipt_frame, sequence_name};
@@ -70,7 +70,6 @@ impl Field {
         let scene_sprites_visible = self
             .presentation
             .sprites_visible(runtime.scene_event(), runtime.panel_dialogue_mode());
-        let active_npcs: Vec<bool> = runtime.map().npcs().iter().map(|npc| npc.active).collect();
         let beams: Vec<_> = runtime
             .bespoke_actors()
             .iter()
@@ -158,63 +157,8 @@ impl Field {
         // character occupies which slot comes from game-start state; until it
         // lands, slot index selects the party sheet directly (no followers
         // exist yet, so this is forward wiring, not a guess shipped).
-        struct FollowerDraw {
-            sheet_id: String,
-            walking: bool,
-            facing: Direction,
-            cell: Cell,
-            offset: (i32, i32),
-        }
-        let mut fdraws: Vec<Option<FollowerDraw>> = Vec::new();
-        {
-            let members = runtime.members();
-            for (slot, member) in members.iter().enumerate().skip(1) {
-                // Sheet by the CHARACTER in the slot, not the slot number.
-                let char_id = runtime
-                    .game()
-                    .party_slot(slot)
-                    .map(|c| c.0 as usize)
-                    .unwrap_or(slot);
-                let sheet_id = runtime.data().party_sheet(char_id).map(|s| s.id.clone());
-                // A scene that drives this member displaces the caterpillar
-                // draw, same as the leader above.
-                let scripted = runtime.scene_party_actor(slot).cloned();
-                fdraws.push(sheet_id.map(|sheet_id| match scripted {
-                    Some(actor) => FollowerDraw {
-                        sheet_id,
-                        walking: actor.is_walking(),
-                        facing: actor.facing,
-                        cell: actor.cell,
-                        offset: actor.render_offset_16ths(step_frames),
-                    },
-                    // The caterpillar is lockstep: followers walk exactly when
-                    // the leader walks, and the leader's `walking` flag also
-                    // bridges the one-tick gap between chained steps that made
-                    // followers glide like the dead.
-                    None => FollowerDraw {
-                        sheet_id,
-                        walking,
-                        facing: member.facing,
-                        cell: member.cell,
-                        offset: member.render_offset_16ths,
-                    },
-                }));
-            }
-            let missing: Vec<String> = fdraws
-                .iter()
-                .flatten()
-                .filter(|d| !self.sheet_views.contains_key(&d.sheet_id))
-                .map(|d| d.sheet_id.clone())
-                .collect();
-            for sheet_id in missing {
-                if let Some(sheet) = runtime.data().sheet(&sheet_id)
-                    && let Some(view) = SpriteStrip::from_sheet(&self.pack_assets, sheet)
-                {
-                    self.sheet_views.insert(sheet_id, view);
-                }
-            }
-        }
-        while self.follower_nodes.len() < fdraws.len() {
+        let follower_count = runtime.members().len().saturating_sub(1);
+        while self.follower_nodes.len() < follower_count {
             let node = StripNode::alloc(5);
             self.base_mut().add_child(node.node());
             self.follower_nodes.push((node, "", 0));
@@ -225,20 +169,64 @@ impl Field {
                 self.base_mut().move_child(&party, -1);
             }
         }
-        for (idx, draw) in fdraws.iter().enumerate() {
-            let Some(draw) = draw else { continue };
-            let Some(view) = self.sheet_views.get(&draw.sheet_id) else {
-                continue;
-            };
-            let (node, seq, start) = &mut self.follower_nodes[idx];
-            let name = sequence_name(draw.walking, draw.facing);
-            if *seq != name || frozen.get(idx + 1).copied().unwrap_or(false) {
-                *seq = name;
-                *start = self.anim_tick;
+        let mut follower_drawn = [false; PARTY_SLOTS];
+        if let Some(runtime) = self.session.as_ref().map(Session::runtime) {
+            let cram = self.cram.borrow();
+            for (idx, member) in runtime.members().iter().skip(1).enumerate() {
+                let slot = idx + 1;
+                // Sheet by the CHARACTER in the slot, not the slot number.
+                let char_id = runtime
+                    .game()
+                    .party_slot(slot)
+                    .map(|c| c.0 as usize)
+                    .unwrap_or(slot);
+                let Some(sheet) = runtime.data().party_sheet(char_id) else {
+                    continue;
+                };
+                if let Some(drawn) = follower_drawn.get_mut(idx) {
+                    *drawn = true;
+                }
+                if !self.sheet_views.contains_key(&sheet.id)
+                    && let Some(view) = SpriteStrip::from_sheet(&self.pack_assets, sheet)
+                {
+                    self.sheet_views.insert(sheet.id.clone(), view);
+                }
+                let Some(view) = self.sheet_views.get(&sheet.id) else {
+                    continue;
+                };
+                // A scene that drives this member displaces the caterpillar
+                // draw, same as the leader above.
+                let (f_walking, f_facing, f_cell, f_offset) = match runtime.scene_party_actor(slot)
+                {
+                    Some(actor) => (
+                        actor.is_walking(),
+                        actor.facing,
+                        actor.cell,
+                        actor.render_offset_16ths(step_frames),
+                    ),
+                    // The caterpillar is lockstep: followers walk exactly when
+                    // the leader walks, and the leader's `walking` flag also
+                    // bridges the one-tick gap between chained steps that made
+                    // followers glide like the dead.
+                    None => (
+                        walking,
+                        member.facing,
+                        member.cell,
+                        member.render_offset_16ths,
+                    ),
+                };
+                let Some((node, seq, start)) = self.follower_nodes.get_mut(idx) else {
+                    continue;
+                };
+                let name = sequence_name(f_walking, f_facing);
+                if *seq != name || frozen.get(slot).copied().unwrap_or(false) {
+                    *seq = name;
+                    *start = self.anim_tick;
+                }
+                let frame = view.frame_at(seq, self.anim_tick - *start);
+                view.apply(node, frame, &cram);
+                node.set_position(view.draw_pos(f_cell, f_offset));
             }
-            let frame = view.frame_at(seq, self.anim_tick - *start);
-            view.apply(node, frame, &self.cram.borrow());
-            node.set_position(view.draw_pos(draw.cell, draw.offset));
         }
 
         // Static NPCs replay their idle sequence in place; objects a field
@@ -250,20 +238,6 @@ impl Field {
             .runtime()
             .map(psiv_runtime::Runtime::object_motions)
             .unwrap_or_default();
-        // Only a moved object reads its live sub-cell anchor.
-        let npc_offsets: Vec<(i32, i32)> = if motions.is_empty() {
-            Vec::new()
-        } else {
-            self.runtime()
-                .map(|rt| {
-                    rt.map()
-                        .npcs()
-                        .iter()
-                        .map(|npc| (i32::from(npc.offset.x), i32::from(npc.offset.y)))
-                        .collect()
-                })
-                .unwrap_or_default()
-        };
         for entry in &mut self.npc_nodes {
             let Some(view) = self.sheet_views.get(&entry.sheet) else {
                 continue;
@@ -280,7 +254,13 @@ impl Field {
             match motion {
                 Some(w) => {
                     let name = sequence_name(w.stepping, w.facing);
-                    let npc_offset = npc_offsets.get(w.npc_index).copied().unwrap_or((0, 0));
+                    let npc_offset = self
+                        .session
+                        .as_ref()
+                        .and_then(|session| session.runtime().map().npcs().get(w.npc_index))
+                        .map_or((0, 0), |npc| {
+                            (i32::from(npc.offset.x), i32::from(npc.offset.y))
+                        });
                     // Not every sheet animates every way; frame 0 is the
                     // sheet's own fallback, same as the cartridge's art.
                     let frame = camp_receipt_frame(entry.index, &entry.sheet)
@@ -466,15 +446,21 @@ impl Field {
             follower.0.set_visible(
                 scene_sprites_visible
                     && vehicle_state.is_none()
-                    && fdraws.get(index).is_some_and(Option::is_some)
+                    && follower_drawn.get(index).copied().unwrap_or(false)
                     && party_visible.get(index + 1).copied().unwrap_or(true),
             );
         }
         if let Some(vehicle) = self.vehicle.as_mut() {
             vehicle.set_visible(scene_sprites_visible && vehicle_state.is_some());
         }
+        let npcs = self
+            .session
+            .as_ref()
+            .map(|session| session.runtime().map().npcs());
         for npc in &mut self.npc_nodes {
-            let active = active_npcs.get(npc.index).copied().unwrap_or(false);
+            let active = npcs
+                .and_then(|npcs| npcs.get(npc.index))
+                .is_some_and(|npc| npc.active);
             npc.node.set_visible(
                 scene_sprites_visible
                     && active

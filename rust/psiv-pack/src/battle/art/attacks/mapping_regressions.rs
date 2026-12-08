@@ -1,4 +1,4 @@
-//! ROM-free extractor checks from tests/test_gate_battle_attack.py (#551).
+//! ROM-free extractor checks retained from retired `test_gate_battle_attack` (#551).
 //! Non-square sprites catch a row/column stride swap that square sprites miss.
 use super::*;
 

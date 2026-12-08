@@ -29,6 +29,9 @@
 
 use std::fmt::Write as _;
 
+mod ser;
+pub use ser::{dumps_serialize, pack_bytes_serialize, pack_bytes_unsorted};
+
 /// A JSON value with Python's number kinds and an ordered object.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Json {
@@ -169,6 +172,33 @@ impl<T: Into<Json>> From<Vec<T>> for Json {
 impl<T: Into<Json>> From<Option<T>> for Json {
     fn from(value: Option<T>) -> Self {
         value.map_or(Json::Null, Into::into)
+    }
+}
+
+impl serde::Serialize for Json {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::{SerializeMap, SerializeSeq};
+        match self {
+            Json::Null => serializer.serialize_unit(),
+            Json::Bool(b) => serializer.serialize_bool(*b),
+            Json::Int(i) => serializer.serialize_i128(*i),
+            Json::Float(f) => serializer.serialize_f64(*f),
+            Json::Str(s) => serializer.serialize_str(s),
+            Json::Array(items) => {
+                let mut seq = serializer.serialize_seq(Some(items.len()))?;
+                for item in items {
+                    seq.serialize_element(item)?;
+                }
+                seq.end()
+            }
+            Json::Object(pairs) => {
+                let mut map = serializer.serialize_map(Some(pairs.len()))?;
+                for (k, v) in pairs {
+                    map.serialize_entry(k, v)?;
+                }
+                map.end()
+            }
+        }
     }
 }
 

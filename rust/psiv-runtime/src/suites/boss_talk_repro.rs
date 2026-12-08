@@ -1,21 +1,14 @@
 //! Live-QA regression: the map-$17 interaction area must win before the
 //! invisible blocker probe and hand the scene-owned battle to the runtime.
 
-use std::path::Path;
-
 use crate::{Runtime, RuntimeEvent};
 use psiv_core::{Cell, Direction, Input, StepFrames};
-use psiv_data::{BattleFiles, GameData};
-
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
 
 #[test]
 fn the_igglanova_area_starts_the_scene_before_the_blocker() {
-    if !Path::new(PACK).join("battle").is_dir() {
-        eprintln!("pack absent; skipping");
+    let Some((data, files)) = crate::test_pack::try_both("battle") else {
         return;
-    }
-    let data = GameData::load(Path::new(PACK)).expect("pack loads");
+    };
     let mut runtime = Runtime::new(
         data,
         0x017,
@@ -24,8 +17,7 @@ fn the_igglanova_area_starts_the_scene_before_the_blocker() {
         StepFrames::default(),
     )
     .expect("runtime starts below Igglanova");
-    let files = BattleFiles::load(Path::new(PACK)).expect("battle files load");
-    runtime.enable_battles(&files).expect("battles enable");
+    runtime.enable_battles(files).expect("battles enable");
     // This fixture starts after the automatic container conversation. Map
     // entry now checks that conversation before accepting a new action.
     runtime.set_event_flag(0x0D).unwrap();

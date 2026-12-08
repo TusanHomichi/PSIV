@@ -4,12 +4,9 @@
 
 mod timing;
 
-use std::path::Path;
-
-use super::{PACK, pack_present, runtime_at};
+use super::{pack_present, runtime_at};
 use crate::{Runtime, RuntimeEvent};
 use psiv_core::{CharId, Flag, Input, PresentationOp, SceneOp, palette};
-use psiv_data::GameData;
 
 /// One tick of a Le Roof run: the frame count, the events, the palette and
 /// the map-update calls so far.
@@ -108,7 +105,7 @@ fn le_roof_emitted(
         .iter()
         .position(|tick| {
             tick.events.iter().any(|event| {
-                matches!(event, RuntimeEvent::ScenePresentation { op: SceneOp::Presentation { op }, .. } if pick(op))
+                matches!(event, RuntimeEvent::ScenePresentation { op: SceneOp::Presentation(op), .. } if pick(op))
             })
         })
         .expect("the record is emitted")
@@ -182,7 +179,7 @@ fn meeting_le_roof_cycles_and_fades_in_its_palette() {
         return;
     }
     let ticks = le_roof_run(0x0048, &[], |_| false);
-    let data = GameData::load(Path::new(PACK)).expect("pack loads");
+    let data = crate::test_pack::game_data();
     let ramp = data
         .scene_palettes()
         .words(0x0007_0626)
@@ -224,26 +221,24 @@ fn meeting_le_roof_cycles_and_fades_in_its_palette() {
     assert!(ticks[third + 120].events.iter().any(|event| matches!(
         event,
         RuntimeEvent::ScenePresentation {
-            op: SceneOp::PlaySound { id: 0xFB },
+            op: SceneOp::PlaySound(0xFB),
             ..
         }
     )));
 
     let mut cram = crate::cram::Cram::default();
     let _ = cram.apply(
-        &SceneOp::Presentation {
-            op: PresentationOp::PaletteGrowIn {
-                source_rom_addr: 0x0007_0626,
-                offset: 2,
-                words: 9,
-                passes: 71,
-                cycle: psiv_core::CounterCycle {
-                    source_rom_addr: 0x0007_0672,
-                    offset: 11,
-                    entries: 11,
-                },
+        &SceneOp::Presentation(PresentationOp::PaletteGrowIn {
+            source_rom_addr: 0x0007_0626,
+            offset: 2,
+            words: 9,
+            passes: 71,
+            cycle: psiv_core::CounterCycle {
+                source_rom_addr: 0x0007_0672,
+                offset: 11,
+                entries: 11,
             },
-        },
+        }),
         0,
         &psiv_data::ScenePalettes::default(),
         None,
@@ -267,7 +262,7 @@ fn meeting_le_roof_gives_back_the_room_palette() {
     if !pack_present() {
         return;
     }
-    let data = GameData::load(Path::new(PACK)).expect("pack loads");
+    let data = crate::test_pack::game_data();
     let silence = data
         .scene_palettes()
         .words(0x0018_711A)
@@ -322,7 +317,7 @@ fn meeting_le_roof_gives_back_the_room_palette() {
                 matches!(
                     event,
                     RuntimeEvent::ScenePresentation {
-                        op: SceneOp::PlaySound { id: 0xFB },
+                        op: SceneOp::PlaySound(0xFB),
                         ..
                     }
                 )
@@ -395,12 +390,12 @@ fn le_roof_again_cycles_then_waits_with_map_updates() {
         matches!(
             event,
             RuntimeEvent::ScenePresentation {
-                op: SceneOp::PanelCreate { id: 0x125 },
+                op: SceneOp::PanelCreate(0x125),
                 ..
             }
         )
     });
-    let data = GameData::load(Path::new(PACK)).expect("pack loads");
+    let data = crate::test_pack::game_data();
     let ramp = data.scene_palettes().words(0x0007_0626).unwrap().to_vec();
     let cycle = data.scene_palettes().words(0x0007_0672).unwrap().to_vec();
     let first = le_roof_emitted(&ticks, 0, |op| {

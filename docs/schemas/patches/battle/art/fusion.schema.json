@@ -43,7 +43,7 @@
   "description": "Sparse JSON patch schema for `patches/battle/art/fusion.json`, generated from `psiv-data` Rust types with strict unknown-field rejection (`additionalProperties: false`).",
   "properties": {
     "format_version": {
-      "const": 3,
+      "const": 4,
       "description": "The pack's format version.",
       "format": "uint32",
       "minimum": 0,

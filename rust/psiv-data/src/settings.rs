@@ -7,13 +7,35 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
 use std::io;
+use std::ops::RangeInclusive;
 use std::path::Path;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+/// Earliest settings `format_version` accepted when reading existing `settings.json` files.
+pub const MIN_SUPPORTED_SETTINGS_FORMAT_VERSION: u32 = 1;
+
 /// Format version written to `settings.json`.
-pub const SETTINGS_FORMAT_VERSION: u32 = 1;
+pub const SETTINGS_FORMAT_VERSION: u32 = 2;
+
+/// Valid inclusive percentage range for audio/shader sliders (`0..=100`).
+pub const PERCENT_RANGE: RangeInclusive<u8> = 0..=100;
+
+/// Valid inclusive integer window scaling multiplier (`1..=8`).
+pub const WINDOW_SCALE_RANGE: RangeInclusive<u8> = 1..=8;
+
+/// Valid inclusive target monitor index when overriding display output (`0..=15`).
+pub const MONITOR_INDEX_RANGE: RangeInclusive<u8> = 0..=15;
+
+/// Allowed shell menu UI scale percentages (`100`, `125`, `150`).
+pub const UI_SCALE_PCT_VALUES: &[u8] = &[100, 125, 150];
+
+/// Valid inclusive Turbo speed multiplier (`2..=4`).
+pub const TURBO_MULTIPLIER_RANGE: RangeInclusive<u8> = 2..=4;
+
+/// Valid inclusive analog stick deadzone percentage (`5..=60`).
+pub const DEADZONE_PCT_RANGE: RangeInclusive<u8> = 5..=60;
 
 /// Default filename for persisted user settings inside the workspace / user data directory.
 pub const SETTINGS_FILE: &str = "settings.json";
@@ -21,397 +43,219 @@ pub const SETTINGS_FILE: &str = "settings.json";
 /// Relative filename of the published `settings.json` JSON Schema under `docs/schemas/`.
 pub const SETTINGS_SCHEMA_FILE: &str = "settings.schema.json";
 
-/// Presentation aspect-ratio policy for the playfield viewport.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum AspectMode {
-    /// Preserve the 4:3 CRT television display aspect (with 320x224 content width-stretched slightly to 4:3).
-    #[default]
-    Retail4x3,
-    /// Use square 1:1 game pixels (exact 10:7 storage aspect ratio of 320x224).
-    SquarePixels,
-    /// Expand horizontal field presentation to 16:9 when inside full-frame field/title view.
-    WidescreenField,
-    /// Fill the entire window regardless of aspect ratio.
-    Stretch,
+macro_rules! cycle_enum {
+    (
+        $(#[$enum_meta:meta])*
+        pub enum $name:ident {
+            $(
+                $(#[$var_meta:meta])*
+                $variant:ident => $label:literal,
+            )+
+        }
+    ) => {
+        $(#[$enum_meta])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+        #[serde(rename_all = "snake_case")]
+        #[repr(usize)]
+        pub enum $name {
+            $(
+                $(#[$var_meta])*
+                $variant,
+            )+
+        }
+
+        impl $name {
+            /// Ordered variants for UI cycling.
+            pub const ALL: &'static [Self] = &[$(Self::$variant,)+];
+
+            /// Return the next option in cycle order.
+            #[must_use]
+            pub const fn next(self) -> Self {
+                Self::ALL[(self as usize + 1) % Self::ALL.len()]
+            }
+
+            /// Return the previous option in cycle order.
+            #[must_use]
+            pub const fn prev(self) -> Self {
+                Self::ALL[(self as usize + Self::ALL.len() - 1) % Self::ALL.len()]
+            }
+
+            /// Human-readable label for menus.
+            #[must_use]
+            pub const fn label(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $label,)+
+                }
+            }
+        }
+    };
 }
 
-impl AspectMode {
-    /// Ordered variants for UI cycling.
-    pub const ALL: &'static [Self] = &[
-        Self::Retail4x3,
-        Self::SquarePixels,
-        Self::WidescreenField,
-        Self::Stretch,
-    ];
-
-    /// Return the next mode in cycle order.
-    #[must_use]
-    pub const fn next(self) -> Self {
-        match self {
-            Self::Retail4x3 => Self::SquarePixels,
-            Self::SquarePixels => Self::WidescreenField,
-            Self::WidescreenField => Self::Stretch,
-            Self::Stretch => Self::Retail4x3,
-        }
-    }
-
-    /// Return the previous mode in cycle order.
-    #[must_use]
-    pub const fn prev(self) -> Self {
-        match self {
-            Self::Retail4x3 => Self::Stretch,
-            Self::SquarePixels => Self::Retail4x3,
-            Self::WidescreenField => Self::SquarePixels,
-            Self::Stretch => Self::WidescreenField,
-        }
-    }
-
-    /// Human-readable label for menus.
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Retail4x3 => "4:3 CRT PAR",
-            Self::SquarePixels => "1:1 Square",
-            Self::WidescreenField => "16:9 Field",
-            Self::Stretch => "Stretch",
-        }
-    }
-}
-
-/// Viewport pixel scaling policy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ScalingMode {
-    /// Scale smoothly to fill the largest rectangle allowed by `AspectMode`.
-    #[default]
-    Fit,
-    /// Lock scale factor to an integer multiple of the native pixel grid when it fits.
-    Integer,
-}
-
-impl ScalingMode {
-    /// Ordered variants for UI cycling.
-    pub const ALL: &'static [Self] = &[Self::Fit, Self::Integer];
-
-    /// Return the next mode in cycle order.
-    #[must_use]
-    pub const fn next(self) -> Self {
-        match self {
-            Self::Fit => Self::Integer,
-            Self::Integer => Self::Fit,
-        }
-    }
-
-    /// Return the previous mode in cycle order.
-    #[must_use]
-    pub const fn prev(self) -> Self {
-        self.next()
-    }
-
-    /// Human-readable label for menus.
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Fit => "Fit Window",
-            Self::Integer => "Integer Scale",
-        }
+const fn clamp_range(value: u8, range: RangeInclusive<u8>) -> u8 {
+    if value < *range.start() {
+        *range.start()
+    } else if value > *range.end() {
+        *range.end()
+    } else {
+        value
     }
 }
 
-/// Post-processing shader preset applied by the presentation layer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ShaderPreset {
-    /// Raw nearest-neighbor pixels with no shader effects.
-    CrispRaw,
-    /// Crisp upscaling with fractional subpixel anti-shimmer filtering.
-    #[default]
-    SharpBilinear,
-    /// Light scanlines and subtle phosphor warmth.
-    CrtSubtle,
-    /// Classic CRT scanlines, aperture grille mask, curvature, and corner vignette.
-    CrtClassic,
-    /// Horizontal NTSC/Genesis composite chroma-bleed simulation.
-    CompositeDither,
-}
-
-impl ShaderPreset {
-    /// Ordered variants for UI cycling.
-    pub const ALL: &'static [Self] = &[
-        Self::CrispRaw,
-        Self::SharpBilinear,
-        Self::CrtSubtle,
-        Self::CrtClassic,
-        Self::CompositeDither,
-    ];
-
-    /// Return the next preset in cycle order.
-    #[must_use]
-    pub const fn next(self) -> Self {
-        match self {
-            Self::CrispRaw => Self::SharpBilinear,
-            Self::SharpBilinear => Self::CrtSubtle,
-            Self::CrtSubtle => Self::CrtClassic,
-            Self::CrtClassic => Self::CompositeDither,
-            Self::CompositeDither => Self::CrispRaw,
-        }
-    }
-
-    /// Return the previous preset in cycle order.
-    #[must_use]
-    pub const fn prev(self) -> Self {
-        match self {
-            Self::CrispRaw => Self::CompositeDither,
-            Self::SharpBilinear => Self::CrispRaw,
-            Self::CrtSubtle => Self::SharpBilinear,
-            Self::CrtClassic => Self::CrtSubtle,
-            Self::CompositeDither => Self::CrtClassic,
-        }
-    }
-
-    /// Human-readable label for menus.
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::CrispRaw => "Crisp Raw",
-            Self::SharpBilinear => "Sharp Bilinear",
-            Self::CrtSubtle => "CRT Subtle",
-            Self::CrtClassic => "CRT Classic",
-            Self::CompositeDither => "Composite",
-        }
+const fn snap_ui_scale_pct(value: u8) -> u8 {
+    match value {
+        0..=112 => 100,
+        113..=137 => 125,
+        _ => 150,
     }
 }
 
-/// Native OS window presentation mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum WindowMode {
-    /// Resizable OS window.
-    #[default]
-    Windowed,
-    /// Fullscreen borderless desktop window.
-    BorderlessFullscreen,
+fn check_range(
+    field: &'static str,
+    value: u8,
+    range: RangeInclusive<u8>,
+) -> Result<(), SettingsError> {
+    if !range.contains(&value) {
+        let detail = if *range.start() == 0 {
+            format!("{value} exceeds {}", range.end())
+        } else {
+            format!(
+                "{value} must be between {} and {}",
+                range.start(),
+                range.end()
+            )
+        };
+        return Err(SettingsError::OutOfRange { field, detail });
+    }
+    Ok(())
 }
 
-impl WindowMode {
-    /// Ordered variants for UI cycling.
-    pub const ALL: &'static [Self] = &[Self::Windowed, Self::BorderlessFullscreen];
-
-    /// Return the next window mode in cycle order.
-    #[must_use]
-    pub const fn next(self) -> Self {
-        match self {
-            Self::Windowed => Self::BorderlessFullscreen,
-            Self::BorderlessFullscreen => Self::Windowed,
-        }
-    }
-
-    /// Return the previous window mode in cycle order.
-    #[must_use]
-    pub const fn prev(self) -> Self {
-        self.next()
-    }
-
-    /// Human-readable label for menus.
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Windowed => "Windowed",
-            Self::BorderlessFullscreen => "Borderless Full",
-        }
+cycle_enum! {
+    /// Presentation aspect-ratio policy for the playfield viewport.
+    pub enum AspectMode {
+        /// Preserve the 4:3 CRT television display aspect (with 320x224 content width-stretched slightly to 4:3).
+        #[default]
+        Retail4x3 => "4:3 CRT PAR",
+        /// Use square 1:1 game pixels (exact 10:7 storage aspect ratio of 320x224).
+        SquarePixels => "1:1 Square",
+        /// Expand horizontal field presentation to 16:9 when inside full-frame field/title view.
+        WidescreenField => "16:9 Field",
+        /// Fill the entire window regardless of aspect ratio.
+        Stretch => "Stretch",
     }
 }
 
-/// Frame synchronization preference.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum FramePacing {
-    /// Synchronize display swaps to monitor VSync (60 Hz logic cadence).
-    #[default]
-    Vsync,
-    /// Disable OS VSync while keeping simulation timing gated cleanly.
-    Uncapped,
-}
-
-impl FramePacing {
-    /// Ordered variants for UI cycling.
-    pub const ALL: &'static [Self] = &[Self::Vsync, Self::Uncapped];
-
-    /// Return the next frame pacing option.
-    #[must_use]
-    pub const fn next(self) -> Self {
-        match self {
-            Self::Vsync => Self::Uncapped,
-            Self::Uncapped => Self::Vsync,
-        }
-    }
-
-    /// Return the previous frame pacing option.
-    #[must_use]
-    pub const fn prev(self) -> Self {
-        self.next()
-    }
-
-    /// Human-readable label for menus.
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Vsync => "VSync",
-            Self::Uncapped => "Uncapped",
-        }
+cycle_enum! {
+    /// Viewport pixel scaling policy.
+    pub enum ScalingMode {
+        /// Scale smoothly to fill the largest rectangle allowed by `AspectMode`.
+        #[default]
+        Fit => "Fit Window",
+        /// Lock scale factor to an integer multiple of the native pixel grid when it fits.
+        Integer => "Integer Scale",
     }
 }
 
-/// Preference between mod-provided external audio overrides and live chip synthesis.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum AudioSourceMode {
-    /// Prefer external `.ogg`/`.wav` mod tracks when present, falling back to YM2612 + SN76489.
-    #[default]
-    ModThenChip,
-    /// Ignore external mod audio files and synthesize exclusively through YM2612 + SN76489.
-    ChipOnly,
-}
-
-impl AudioSourceMode {
-    /// Ordered variants for UI cycling.
-    pub const ALL: &'static [Self] = &[Self::ModThenChip, Self::ChipOnly];
-
-    /// Return the next source mode in cycle order.
-    #[must_use]
-    pub const fn next(self) -> Self {
-        match self {
-            Self::ModThenChip => Self::ChipOnly,
-            Self::ChipOnly => Self::ModThenChip,
-        }
-    }
-
-    /// Return the previous source mode in cycle order.
-    #[must_use]
-    pub const fn prev(self) -> Self {
-        self.next()
-    }
-
-    /// Human-readable label for menus.
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::ModThenChip => "Mod + Chip",
-            Self::ChipOnly => "Chip Only",
-        }
+cycle_enum! {
+    /// Post-processing shader preset applied by the presentation layer.
+    pub enum ShaderPreset {
+        /// Raw nearest-neighbor pixels with no shader effects.
+        CrispRaw => "Crisp Raw",
+        /// Crisp upscaling with fractional subpixel anti-shimmer filtering.
+        #[default]
+        SharpBilinear => "Sharp Bilinear",
+        /// Light scanlines and subtle phosphor warmth.
+        CrtSubtle => "CRT Subtle",
+        /// Classic CRT scanlines, aperture grille mask, curvature, and corner vignette.
+        CrtClassic => "CRT Classic",
+        /// Horizontal NTSC/Genesis composite chroma-bleed simulation.
+        CompositeDither => "Composite",
     }
 }
 
-/// Selectable battle PRNG strategy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum BattleRngMode {
-    /// Exact cartridge `Battle_Random` 41-bit LCG stepped by retail battle calls.
-    #[default]
-    RetailFeel,
-    /// Bag-shuffled / anti-streak balanced generator over high/low outcome quantiles.
-    Fair,
-    /// Deterministic fixed-seed LCG starting from `battle_rng_seed`.
-    Seeded,
-}
-
-impl BattleRngMode {
-    /// Ordered variants for UI cycling.
-    pub const ALL: &'static [Self] = &[Self::RetailFeel, Self::Fair, Self::Seeded];
-
-    /// Return the next battle RNG mode in cycle order.
-    #[must_use]
-    pub const fn next(self) -> Self {
-        match self {
-            Self::RetailFeel => Self::Fair,
-            Self::Fair => Self::Seeded,
-            Self::Seeded => Self::RetailFeel,
-        }
-    }
-
-    /// Return the previous battle RNG mode in cycle order.
-    #[must_use]
-    pub const fn prev(self) -> Self {
-        match self {
-            Self::RetailFeel => Self::Seeded,
-            Self::Fair => Self::RetailFeel,
-            Self::Seeded => Self::Fair,
-        }
-    }
-
-    /// Human-readable label for menus.
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::RetailFeel => "Retail LCG",
-            Self::Fair => "Fair",
-            Self::Seeded => "Seeded",
-        }
+cycle_enum! {
+    /// Native OS window presentation mode.
+    pub enum WindowMode {
+        /// Resizable OS window.
+        #[default]
+        Windowed => "Windowed",
+        /// Fullscreen borderless desktop window.
+        BorderlessFullscreen => "Borderless Full",
     }
 }
 
-/// Button prompt / badge family displayed in Godot UI hints.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ControllerGlyphs {
-    /// Detect from the most recently active device or connected joypad name.
-    #[default]
-    Auto,
-    /// Keyboard key names (`Z`, `X`, `Arrows`, `F1`).
-    Keyboard,
-    /// Xbox face buttons (`A`, `B`, `X`, `Y`).
-    Xbox,
-    /// PlayStation symbols (`Cross`, `Circle`, `Square`, `Triangle`).
-    PlayStation,
-    /// Nintendo layout (`B`, `A`, `Y`, `X`).
-    Nintendo,
+cycle_enum! {
+    /// Frame synchronization preference.
+    pub enum FramePacing {
+        /// Synchronize display swaps to monitor VSync (60 Hz logic cadence).
+        #[default]
+        Vsync => "VSync",
+        /// Disable OS VSync while keeping simulation timing gated cleanly.
+        Uncapped => "Uncapped",
+    }
 }
 
-impl ControllerGlyphs {
-    /// Ordered variants for UI cycling.
-    pub const ALL: &'static [Self] = &[
-        Self::Auto,
-        Self::Keyboard,
-        Self::Xbox,
-        Self::PlayStation,
-        Self::Nintendo,
-    ];
-
-    /// Return the next glyph family in cycle order.
-    #[must_use]
-    pub const fn next(self) -> Self {
-        match self {
-            Self::Auto => Self::Keyboard,
-            Self::Keyboard => Self::Xbox,
-            Self::Xbox => Self::PlayStation,
-            Self::PlayStation => Self::Nintendo,
-            Self::Nintendo => Self::Auto,
-        }
+cycle_enum! {
+    /// Preference between mod-provided external audio overrides and live chip synthesis.
+    pub enum AudioSourceMode {
+        /// Prefer external `.ogg`/`.wav` mod tracks when present, falling back to YM2612 + SN76489.
+        #[default]
+        ModThenChip => "Mod + Chip",
+        /// Ignore external mod audio files and synthesize exclusively through YM2612 + SN76489.
+        ChipOnly => "Chip Only",
     }
+}
 
-    /// Return the previous glyph family in cycle order.
-    #[must_use]
-    pub const fn prev(self) -> Self {
-        match self {
-            Self::Auto => Self::Nintendo,
-            Self::Keyboard => Self::Auto,
-            Self::Xbox => Self::Keyboard,
-            Self::PlayStation => Self::Xbox,
-            Self::Nintendo => Self::PlayStation,
-        }
+cycle_enum! {
+    /// Selectable battle PRNG strategy.
+    pub enum BattleRngMode {
+        /// Exact cartridge `Battle_Random` 41-bit LCG stepped by retail battle calls.
+        #[default]
+        RetailFeel => "Retail LCG",
+        /// Bag-shuffled / anti-streak balanced generator over high/low outcome quantiles.
+        Fair => "Fair",
+        /// Deterministic fixed-seed LCG starting from `battle_rng_seed`.
+        Seeded => "Seeded",
     }
+}
 
-    /// Human-readable label for menus.
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Auto => "Auto",
-            Self::Keyboard => "Keyboard",
-            Self::Xbox => "Xbox",
-            Self::PlayStation => "PlayStation",
-            Self::Nintendo => "Nintendo",
-        }
+cycle_enum! {
+    /// Button prompt / badge family displayed in Godot UI hints.
+    pub enum ControllerGlyphs {
+        /// Detect from the most recently active device or connected joypad name.
+        #[default]
+        Auto => "Auto",
+        /// Keyboard key names (`Z`, `X`, `Arrows`, `F1`).
+        Keyboard => "Keyboard",
+        /// Xbox face buttons (`A`, `B`, `X`, `Y`).
+        Xbox => "Xbox",
+        /// PlayStation symbols (`Cross`, `Circle`, `Square`, `Triangle`).
+        PlayStation => "PlayStation",
+        /// Nintendo layout (`B`, `A`, `Y`, `X`).
+        Nintendo => "Nintendo",
+    }
+}
+
+cycle_enum! {
+    /// Pillarbox border appearance when the viewport leaves horizontal margins.
+    pub enum PillarboxStyle {
+        /// Pure black matte border matching unmodified retail presentation.
+        #[default]
+        Black => "Pure Black",
+        /// Subtle procedural 16-bit Algo starfield framing matching the setup backdrop.
+        AlgoStarfield => "Algo Starfield",
+        /// Soft ambient palette glow sampled along playfield edges.
+        AmbientGlow => "Ambient Glow",
+    }
+}
+
+cycle_enum! {
+    /// Default action layout style applied when switching control presets.
+    pub enum ControlLayoutPreset {
+        /// Modern PC/console layout (`Z`/South Confirm, `X`/East Cancel, `C`/West Camp).
+        #[default]
+        Modern => "Modern",
+        /// Classic 3-button Genesis left-to-right A/B/C ordering (`Z`=A Camp, `X`=B Cancel, `C`=C Confirm).
+        GenesisAbc => "Genesis A/B/C",
     }
 }
 
@@ -426,6 +270,8 @@ pub struct GraphicsSettings {
     pub scaling_mode: ScalingMode,
     /// Post-processing shader preset.
     pub shader: ShaderPreset,
+    /// Pillarbox border style when horizontal margins are visible.
+    pub pillarbox_style: PillarboxStyle,
     /// Native window mode.
     pub window_mode: WindowMode,
     /// Display VSync vs uncapped pacing.
@@ -440,6 +286,12 @@ pub struct GraphicsSettings {
     pub vignette_pct: u8,
     /// Default integer window multiplier (`1..=8`) over 320x224 when resizing to a preset scale.
     pub window_scale: u8,
+    /// Optional target OS display index (`None` = Auto / current display, `Some(0..=15)`).
+    pub monitor_index: Option<u8>,
+    /// Soften full-screen battle/event flashes for visual comfort.
+    pub reduce_flashes: bool,
+    /// Shell overlay UI scale percentage (`100`, `125`, or `150`).
+    pub ui_scale_pct: u8,
 }
 
 impl Default for GraphicsSettings {
@@ -448,6 +300,7 @@ impl Default for GraphicsSettings {
             aspect_mode: AspectMode::default(),
             scaling_mode: ScalingMode::default(),
             shader: ShaderPreset::default(),
+            pillarbox_style: PillarboxStyle::default(),
             window_mode: WindowMode::default(),
             frame_pacing: FramePacing::default(),
             smart_room_pillarbox: true,
@@ -455,6 +308,9 @@ impl Default for GraphicsSettings {
             curvature_pct: 15,
             vignette_pct: 12,
             window_scale: 4,
+            monitor_index: None,
+            reduce_flashes: false,
+            ui_scale_pct: 100,
         }
     }
 }
@@ -464,36 +320,37 @@ impl GraphicsSettings {
     #[must_use]
     pub fn sanitized(&self) -> Self {
         let mut out = self.clone();
-        out.scanline_strength_pct = out.scanline_strength_pct.min(100);
-        out.curvature_pct = out.curvature_pct.min(100);
-        out.vignette_pct = out.vignette_pct.min(100);
-        out.window_scale = out.window_scale.clamp(1, 8);
+        out.scanline_strength_pct = clamp_range(out.scanline_strength_pct, PERCENT_RANGE);
+        out.curvature_pct = clamp_range(out.curvature_pct, PERCENT_RANGE);
+        out.vignette_pct = clamp_range(out.vignette_pct, PERCENT_RANGE);
+        out.window_scale = clamp_range(out.window_scale, WINDOW_SCALE_RANGE);
+        out.monitor_index = out
+            .monitor_index
+            .map(|idx| clamp_range(idx, MONITOR_INDEX_RANGE));
+        out.ui_scale_pct = snap_ui_scale_pct(out.ui_scale_pct);
         out
     }
 
     fn validate(&self) -> Result<(), SettingsError> {
-        if self.scanline_strength_pct > 100 {
-            return Err(SettingsError::OutOfRange {
-                field: "graphics.scanline_strength_pct",
-                detail: format!("{} exceeds 100", self.scanline_strength_pct),
-            });
+        check_range(
+            "graphics.scanline_strength_pct",
+            self.scanline_strength_pct,
+            PERCENT_RANGE,
+        )?;
+        check_range("graphics.curvature_pct", self.curvature_pct, PERCENT_RANGE)?;
+        check_range("graphics.vignette_pct", self.vignette_pct, PERCENT_RANGE)?;
+        check_range(
+            "graphics.window_scale",
+            self.window_scale,
+            WINDOW_SCALE_RANGE,
+        )?;
+        if let Some(monitor_index) = self.monitor_index {
+            check_range("graphics.monitor_index", monitor_index, MONITOR_INDEX_RANGE)?;
         }
-        if self.curvature_pct > 100 {
+        if !UI_SCALE_PCT_VALUES.contains(&self.ui_scale_pct) {
             return Err(SettingsError::OutOfRange {
-                field: "graphics.curvature_pct",
-                detail: format!("{} exceeds 100", self.curvature_pct),
-            });
-        }
-        if self.vignette_pct > 100 {
-            return Err(SettingsError::OutOfRange {
-                field: "graphics.vignette_pct",
-                detail: format!("{} exceeds 100", self.vignette_pct),
-            });
-        }
-        if !(1..=8).contains(&self.window_scale) {
-            return Err(SettingsError::OutOfRange {
-                field: "graphics.window_scale",
-                detail: format!("{} must be between 1 and 8", self.window_scale),
+                field: "graphics.ui_scale_pct",
+                detail: format!("{} must be one of 100, 125, or 150", self.ui_scale_pct),
             });
         }
         Ok(())
@@ -521,6 +378,10 @@ pub struct AudioSettings {
     pub muted: bool,
     /// Downmix stereo output to dual-mono.
     pub mono: bool,
+    /// Enable procedural shell navigation chimes in Options/Pause overlays.
+    pub ui_sfx_enabled: bool,
+    /// Silence audio output while the desktop window loses focus.
+    pub mute_on_unfocus: bool,
 }
 
 impl Default for AudioSettings {
@@ -534,6 +395,8 @@ impl Default for AudioSettings {
             sfx_pct: 100,
             muted: false,
             mono: false,
+            ui_sfx_enabled: true,
+            mute_on_unfocus: false,
         }
     }
 }
@@ -543,11 +406,11 @@ impl AudioSettings {
     #[must_use]
     pub fn sanitized(&self) -> Self {
         let mut out = self.clone();
-        out.master_pct = out.master_pct.min(100);
-        out.fm_pct = out.fm_pct.min(100);
-        out.psg_pct = out.psg_pct.min(100);
-        out.bgm_pct = out.bgm_pct.min(100);
-        out.sfx_pct = out.sfx_pct.min(100);
+        out.master_pct = clamp_range(out.master_pct, PERCENT_RANGE);
+        out.fm_pct = clamp_range(out.fm_pct, PERCENT_RANGE);
+        out.psg_pct = clamp_range(out.psg_pct, PERCENT_RANGE);
+        out.bgm_pct = clamp_range(out.bgm_pct, PERCENT_RANGE);
+        out.sfx_pct = clamp_range(out.sfx_pct, PERCENT_RANGE);
         out
     }
 
@@ -559,12 +422,7 @@ impl AudioSettings {
             ("audio.bgm_pct", self.bgm_pct),
             ("audio.sfx_pct", self.sfx_pct),
         ] {
-            if value > 100 {
-                return Err(SettingsError::OutOfRange {
-                    field,
-                    detail: format!("{value} exceeds 100"),
-                });
-            }
+            check_range(field, value, PERCENT_RANGE)?;
         }
         Ok(())
     }
@@ -586,6 +444,12 @@ pub struct GameplaySettings {
     pub turbo_multiplier: u8,
     /// Keep Turbo active continuously without holding the Turbo key.
     pub always_turbo: bool,
+    /// Pause simulation when the desktop window loses focus.
+    pub pause_on_unfocus: bool,
+    /// Display a compact HUD badge while Turbo fast-forward is engaged.
+    pub show_turbo_badge: bool,
+    /// Display a compact minimal frame-rate overlay in the corner.
+    pub show_fps_hud: bool,
 }
 
 impl Default for GameplaySettings {
@@ -595,6 +459,9 @@ impl Default for GameplaySettings {
             battle_rng_seed: DEFAULT_BATTLE_RNG_SEED,
             turbo_multiplier: 2,
             always_turbo: false,
+            pause_on_unfocus: false,
+            show_turbo_badge: true,
+            show_fps_hud: false,
         }
     }
 }
@@ -604,18 +471,16 @@ impl GameplaySettings {
     #[must_use]
     pub fn sanitized(&self) -> Self {
         let mut out = self.clone();
-        out.turbo_multiplier = out.turbo_multiplier.clamp(2, 4);
+        out.turbo_multiplier = clamp_range(out.turbo_multiplier, TURBO_MULTIPLIER_RANGE);
         out
     }
 
     fn validate(&self) -> Result<(), SettingsError> {
-        if !(2..=4).contains(&self.turbo_multiplier) {
-            return Err(SettingsError::OutOfRange {
-                field: "gameplay.turbo_multiplier",
-                detail: format!("{} must be between 2 and 4", self.turbo_multiplier),
-            });
-        }
-        Ok(())
+        check_range(
+            "gameplay.turbo_multiplier",
+            self.turbo_multiplier,
+            TURBO_MULTIPLIER_RANGE,
+        )
     }
 }
 
@@ -663,6 +528,8 @@ pub const KNOWN_INPUT_ACTIONS: &[&str] = &[
 pub struct InputSettings {
     /// Prompt glyph family displayed in UI bars.
     pub controller_glyphs: ControllerGlyphs,
+    /// Active action-layout preset (`Modern` vs `Genesis A/B/C`).
+    pub layout_preset: ControlLayoutPreset,
     /// Analog stick deadzone percentage (`5..=60`).
     pub deadzone_pct: u8,
     /// Action name -> bound keyboard keys and joypad controls.
@@ -671,21 +538,29 @@ pub struct InputSettings {
 
 impl Default for InputSettings {
     fn default() -> Self {
+        let layout_preset = ControlLayoutPreset::default();
         Self {
             controller_glyphs: ControllerGlyphs::default(),
+            layout_preset,
             deadzone_pct: 20,
-            bindings: default_action_bindings(),
+            bindings: action_bindings_for_preset(layout_preset),
         }
     }
 }
 
 impl InputSettings {
+    /// Switches `layout_preset` and replaces action bindings with that preset's canonical mapping.
+    pub fn apply_layout_preset(&mut self, preset: ControlLayoutPreset) {
+        self.layout_preset = preset;
+        self.bindings = action_bindings_for_preset(preset);
+    }
+
     /// Ensure all known actions exist (backfilling any missing default actions) and clamp deadzone.
     #[must_use]
     pub fn sanitized(&self) -> Self {
         let mut out = self.clone();
-        out.deadzone_pct = out.deadzone_pct.clamp(5, 60);
-        let defaults = default_action_bindings();
+        out.deadzone_pct = clamp_range(out.deadzone_pct, DEADZONE_PCT_RANGE);
+        let defaults = action_bindings_for_preset(out.layout_preset);
         for (action, binding) in defaults {
             out.bindings.entry(action).or_insert(binding);
         }
@@ -693,12 +568,7 @@ impl InputSettings {
     }
 
     fn validate(&self) -> Result<(), SettingsError> {
-        if !(5..=60).contains(&self.deadzone_pct) {
-            return Err(SettingsError::OutOfRange {
-                field: "input.deadzone_pct",
-                detail: format!("{} must be between 5 and 60", self.deadzone_pct),
-            });
-        }
+        check_range("input.deadzone_pct", self.deadzone_pct, DEADZONE_PCT_RANGE)?;
         for action in self.bindings.keys() {
             if !KNOWN_INPUT_ACTIONS.contains(&action.as_str()) {
                 return Err(SettingsError::UnknownInputAction {
@@ -708,37 +578,6 @@ impl InputSettings {
         }
         Ok(())
     }
-}
-
-/// Default input bindings matching `godot/project.godot` plus client hotkeys (`psiv_turbo`, `psiv_options`).
-#[must_use]
-pub fn default_action_bindings() -> BTreeMap<String, ActionBinding> {
-    let mut map = BTreeMap::new();
-    let mut insert = |name: &str, keys: &[&str], buttons: &[u8], axes: &[(u8, bool)]| {
-        map.insert(
-            name.to_owned(),
-            ActionBinding {
-                keys: keys.iter().map(|s| (*s).to_owned()).collect(),
-                joy_buttons: buttons.to_vec(),
-                joy_axes: axes
-                    .iter()
-                    .map(|&(axis, positive)| JoyAxisBinding { axis, positive })
-                    .collect(),
-            },
-        );
-    };
-
-    insert("ui_up", &["Up", "W"], &[11], &[(1, false)]);
-    insert("ui_down", &["Down", "S"], &[12], &[(1, true)]);
-    insert("ui_left", &["Left", "A"], &[13], &[(0, false)]);
-    insert("ui_right", &["Right", "D"], &[14], &[(0, true)]);
-    insert("ui_accept", &["Enter", "Space", "Z"], &[0], &[]);
-    insert("ui_cancel", &["Escape", "X"], &[1], &[]);
-    insert("psiv_camp", &["C"], &[2], &[]);
-    insert("psiv_start", &["Tab"], &[6], &[]);
-    insert("psiv_turbo", &["QuoteLeft", "F2"], &[10], &[]);
-    insert("psiv_options", &["F1"], &[4], &[]);
-    map
 }
 
 /// Persisted user mod enable/disable overrides and explicit load order.
@@ -893,7 +732,9 @@ impl PlayerSettings {
 
     /// Validate invariants without silently rewriting out-of-range values.
     pub fn validate(&self) -> Result<(), SettingsError> {
-        if self.format_version != SETTINGS_FORMAT_VERSION {
+        if !(MIN_SUPPORTED_SETTINGS_FORMAT_VERSION..=SETTINGS_FORMAT_VERSION)
+            .contains(&self.format_version)
+        {
             return Err(SettingsError::UnsupportedFormatVersion {
                 version: self.format_version,
                 expected: SETTINGS_FORMAT_VERSION,
@@ -953,7 +794,7 @@ impl fmt::Display for SettingsError {
             Self::Json(err) => write!(f, "invalid settings JSON: {err}"),
             Self::UnsupportedFormatVersion { version, expected } => write!(
                 f,
-                "unsupported settings format_version {version}; expected {expected}"
+                "unsupported settings format_version {version}; expected {MIN_SUPPORTED_SETTINGS_FORMAT_VERSION}..={expected}"
             ),
             Self::OutOfRange { field, detail } => {
                 write!(f, "settings field `{field}` out of range: {detail}")
@@ -987,6 +828,13 @@ impl From<serde_json::Error> for SettingsError {
         Self::Json(value)
     }
 }
+
+#[path = "settings_presets.rs"]
+mod presets;
+
+pub use presets::{
+    BindingSlot, SettingsPreset, action_bindings_for_preset, default_action_bindings,
+};
 
 #[cfg(test)]
 #[path = "settings_tests.rs"]

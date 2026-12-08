@@ -27,8 +27,8 @@ impl Runtime {
                     tree
                 })
             }
-            DialogueSource::Scene if self.scene_tree_address.is_some() => {
-                let address = self.scene_tree_address?;
+            DialogueSource::Scene if self.scene_scope.tree_address.is_some() => {
+                let address = self.scene_scope.tree_address?;
                 self.dialogue_pack()
                     .trees
                     .trees

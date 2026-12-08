@@ -3,23 +3,15 @@
 //! another spelling, profile sidecars of another format, multi-byte profile
 //! slugs, dialogue shorthand edge cases and the shop/equipment cross-check.
 
-use super::overlay_tests::write_synthetic_pack;
+use super::test_fixtures::{
+    init_mod, write_file as write, write_mod_asset, write_mod_patch, write_synthetic_pack,
+};
 use super::*;
 use psiv_testkit::scratch_dir;
 use serde_json::{Value, json};
 
-fn write(root: &Path, rel: &str, bytes: &[u8]) {
-    let path = root.join(rel);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, bytes).unwrap();
-}
-
 fn new_mod(root: &Path, id: &str, order: i32) -> PathBuf {
-    let dir = root.join("mods").join(id);
-    let mut manifest = ModManifest::new(id, id, "1.0.0");
-    manifest.order = order;
-    init_mod_dir(&dir, &manifest).unwrap();
-    dir
+    init_mod(&root.join("mods"), id, order)
 }
 
 fn loaded(dir: &Path) -> DiscoveredMod {
@@ -99,10 +91,10 @@ fn mod_assets_cannot_shadow_or_feed_patched_json() {
 
     // And the other order: an asset cannot replace a file an earlier mod patched.
     let tweak = new_mod(&root, "tweak", 5);
-    write(
+    write_mod_patch(
         &tweak,
-        "patches/battle/enemies.json",
-        br#"{"enemies":{"10":{"hp":50}}}"#,
+        "battle/enemies.json",
+        &json!({"enemies":{"10":{"hp":50}}}),
     );
     let err = PackOverlay::load(&base, &[loaded(&tweak), loaded(&shadow)])
         .expect_err("an asset cannot clobber a patched table");
@@ -110,7 +102,7 @@ fn mod_assets_cannot_shadow_or_feed_patched_json() {
 
     // Every path is supplied one way: patched in memory or as an asset.
     let art = new_mod(&root, "art", 30);
-    write(&art, "assets/maps/010_Piata.png", b"png");
+    write_mod_asset(&art, "maps/010_Piata.png", b"png");
     let overlay = PackOverlay::load(&base, &[loaded(&tweak), loaded(&notes), loaded(&art)])
         .expect("disjoint patches and assets load");
     for patched in overlay.patched_files() {

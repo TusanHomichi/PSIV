@@ -9,11 +9,11 @@
 use std::path::Path;
 
 use psiv_runtime::Pad;
+use psiv_runtime::tape::{Tape, TapeStart, fnv1a64};
 
 use crate::digest::Digest;
 use crate::driver::Driver;
 use crate::start::{Pack, SetupError, StartPoint, read_save};
-use crate::tape::{Tape, TapeStart, fnv1a64};
 
 /// What a replay ended on.
 #[derive(Debug, Clone, PartialEq, Eq)]

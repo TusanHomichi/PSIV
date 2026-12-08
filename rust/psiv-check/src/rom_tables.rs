@@ -30,11 +30,10 @@
 //!   tile beside it still fails. No comment or other text in a file can
 //!   exempt a tile. This needs no local input.
 //! - **Committed ROM byte signatures (#461).** Under `rust/psiv-pack/src/`
-//!   and `psiv_tools/` (the PNG magic header's files excepted), raw byte/hex
-//!   `SIGNATURE` constants, `find_exactly(` opcode searches, and non-digest
-//!   hex byte-sequence literals of five or more bytes fail; pin retail
-//!   regions by `(offset, length, SHA-256)` instead. This needs no local
-//!   input.
+//!   (the PNG magic header's file excepted), raw byte/hex `SIGNATURE`
+//!   constants, `find_exactly(` opcode searches, and non-digest hex
+//!   byte-sequence literals of five or more bytes fail; pin retail regions by
+//!   `(offset, length, SHA-256)` instead. This needs no local input.
 //!
 //! Only paths and counts are printed; the pack's names and values never leave
 //! the process.
@@ -117,9 +116,9 @@ static HEX_NUMBER: LazyLock<Regex> = LazyLock::new(|| compile(r"^0x[0-9A-Fa-f]{6
 static NUMBER: LazyLock<Regex> = LazyLock::new(|| compile(r"\d+"));
 
 /// Extractor trees guarded against committed ROM byte signatures (#461).
-const SIGNATURE_GUARD_PREFIXES: [&str; 2] = ["rust/psiv-pack/src/", "psiv_tools/"];
+const SIGNATURE_GUARD_PREFIXES: [&str; 1] = ["rust/psiv-pack/src/"];
 /// Format-magic files exempt from the ROM-signature guard (PNG header).
-const SIGNATURE_GUARD_EXEMPT: [&str; 2] = ["rust/psiv-pack/src/png.rs", "psiv_tools/png.py"];
+const SIGNATURE_GUARD_EXEMPT: [&str; 1] = ["rust/psiv-pack/src/png.rs"];
 /// Raw-byte SIGNATURE constants in Rust or Python.
 static RAW_SIGNATURE_CONST: LazyLock<Regex> = LazyLock::new(|| {
     compile(concat!(

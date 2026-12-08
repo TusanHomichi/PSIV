@@ -1,7 +1,7 @@
 //! The one ROM the pack is built from, and the check that refuses any other.
 //!
-//! The identity is the image's SHA-256 (`psiv_tools/core.py`,
-//! `EXPECTED_SHA256`). The refusal's wording is the Python builder's, so the
+//! The identity is the image's SHA-256 (retired `psiv_tools.core`,
+//! `EXPECTED_SHA256`). The refusal's wording is the original builder's, so the
 //! setup screen keeps the established refusal wording. CLI tests exercise
 //! wrong and unreadable ROMs without changing the output.
 
@@ -16,13 +16,23 @@ use crate::maps::{ExtractedMaps, extract_maps};
 use crate::png::hex;
 use crate::sprites::objects::{FieldObjectRoutine, scan_field_objects};
 
-/// SHA-256 of the US retail image, as `psiv_tools/core.py` states it.
+/// SHA-256 of the US retail image (matching retired `psiv_tools.core`).
 pub const EXPECTED_SHA256: &str =
     "511f35cc11f88316f8b8940e28ab298bd75a4da193672a80172884d6eb913b6a";
 
 /// A pinned region of the US retail ROM: `(length, sha256)`.
 /// Held by digest rather than raw bytes so source carries no cartridge content (#461).
 pub type Pin = (usize, &'static str);
+
+/// A byte or scalar value formatted as `0x` and two upper-case hex digits.
+pub fn hex2(value: impl Into<u64>) -> String {
+    format!("0x{:02X}", value.into())
+}
+
+/// A word value formatted as `0x` and four upper-case hex digits.
+pub fn hex4(value: u16) -> String {
+    format!("0x{value:04X}")
+}
 
 /// A ROM offset or address as the pack writes it: `0x` and six upper-case
 /// hex digits.
@@ -173,8 +183,21 @@ impl Rom {
     /// Unchecked bytes, for tests of the machinery around the sections.
     #[cfg(test)]
     pub(crate) fn for_tests(bytes: Vec<u8>) -> Self {
-        let sha256 = hex(&Sha256::digest(&bytes));
-        Rom::new(bytes, sha256)
+        let sha = sha256(&bytes);
+        Rom::new(bytes, sha)
+    }
+
+    /// Own handle to the same verified image with fresh lazy section caches.
+    #[cfg(test)]
+    pub(crate) fn fresh_decode_clone(&self) -> Self {
+        Rom {
+            bytes: Arc::clone(&self.bytes),
+            sha256: self.sha256.clone(),
+            decodes: OnceLock::new(),
+            maps: OnceLock::new(),
+            routines: OnceLock::new(),
+            names: OnceLock::new(),
+        }
     }
 }
 
@@ -201,7 +224,7 @@ mod tests {
         let error = Rom::verify(Path::new("other-image"), vec![0; 0x400])
             .err()
             .expect("zeros are not the retail ROM");
-        let sha = hex(&Sha256::digest(vec![0u8; 0x400]));
+        let sha = sha256(&[0u8; 0x400]);
         assert_eq!(
             error.0,
             format!(

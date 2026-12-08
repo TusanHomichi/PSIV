@@ -1,63 +1,42 @@
 //! Real pack enemy dispatch, presentation cues and persistent battle handoff.
 use crate::Runtime;
+use crate::test_pack::RuntimeFixture;
 use psiv_core::battle::{BattleEvent, Command, FighterId, Outcome, RoundOrders};
-use psiv_core::{Cell, CharId, Direction, GameState, RetailLocation, RetailSave, StepFrames};
-use psiv_data::{BattleFiles, GameData};
+use psiv_core::{Cell, CharId, Direction, GameState, StepFrames};
 use std::path::Path;
 
 #[cfg(test)]
 #[path = "combat_enemy_attacks/zio.rs"]
 mod zio;
 
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
+pub(super) fn motavia_fixture(edit: impl FnOnce(&mut GameState)) -> Runtime {
+    RuntimeFixture::new(0x2B)
+        .boot_at(0x2B, Cell::new(17, 52), Direction::Up)
+        .pos_px(17 * 16, 52 * 16)
+        .party([
+            Some(CharId(1)),
+            Some(CharId(0)),
+            Some(CharId(2)),
+            None,
+            None,
+        ])
+        .build_with(edit)
+}
 
 #[test]
 fn flattrplnt_acid_breath_has_its_own_turn_sound_cues_and_save_handoff() {
-    let pack = Path::new(PACK);
-    if !pack.join("manifest.json").is_file() {
+    if crate::test_pack::path("manifest.json").is_none() {
         eprintln!("runtime pack absent; skipping");
         return;
     }
-    let files = BattleFiles::load(pack).unwrap();
-    let mut initial = Runtime::new(
-        GameData::load(pack).unwrap(),
-        0x2B,
-        Cell::new(17, 52),
-        Direction::Up,
-        StepFrames::default(),
-    )
-    .unwrap();
-    initial.enable_battles(&files).unwrap();
-    let mut game = GameState::from_snapshot(&initial.game().snapshot());
-    game.set_party([
-        Some(CharId(1)),
-        Some(CharId(0)),
-        Some(CharId(2)),
-        None,
-        None,
-    ]);
-    // Constructed durability fixture, unrelated to the connected native save.
-    for character in [1, 0, 2] {
-        let stats = game.roster_mut().get_mut(CharId(character)).unwrap();
-        stats.max_hp = 400;
-        stats.curr_hp = 400;
-    }
-    let mut runtime = Runtime::from_save(
-        GameData::load(pack).unwrap(),
-        RetailSave {
-            snapshot: game.snapshot(),
-            location: RetailLocation {
-                world_index: 0,
-                map_index_2: 0,
-                map_index: 0x2B,
-                char_x: 17 * 16,
-                char_y: 52 * 16,
-            },
-        },
-        StepFrames::default(),
-    )
-    .unwrap();
-    runtime.enable_battles(&files).unwrap();
+    let mut runtime = motavia_fixture(|game| {
+        // Constructed durability fixture, unrelated to the connected native save.
+        for character in [1, 0, 2] {
+            let stats = game.roster_mut().get_mut(CharId(character)).unwrap();
+            stats.max_hp = 400;
+            stats.curr_hp = 400;
+        }
+    });
     if let Some(dir) = std::env::var_os("PSIV_ENEMY_ATTACK_SAVE_DIR") {
         runtime.save_slot(Path::new(&dir), 0).unwrap();
     }
@@ -147,13 +126,15 @@ fn flattrplnt_acid_breath_has_its_own_turn_sound_cues_and_save_handoff() {
     let dir = psiv_testkit::scratch_dir("acid-save");
     runtime.save_slot(&dir, 0).unwrap();
     let mut loaded = Runtime::load_slot(
-        GameData::load(pack).unwrap(),
+        crate::test_pack::game_data(),
         &dir,
         0,
         StepFrames::default(),
     )
     .unwrap();
-    loaded.enable_battles(&files).unwrap();
+    loaded
+        .enable_battles(crate::test_pack::battle_files())
+        .unwrap();
     assert_eq!(loaded.game().snapshot(), runtime.game().snapshot());
 }
 
@@ -165,58 +146,25 @@ fn flattrplnt_acid_breath_has_its_own_turn_sound_cues_and_save_handoff() {
 /// `UnsupportedAbility` and swinging.
 #[test]
 fn newly_supported_acid_breath_carriers_resolve_in_their_real_formations() {
-    let pack = Path::new(PACK);
-    if !pack.join("manifest.json").is_file() {
+    if crate::test_pack::path("manifest.json").is_none() {
         eprintln!("runtime pack absent; skipping");
         return;
     }
-    let files = BattleFiles::load(pack).unwrap();
     // Fixed seeds, first round each; the loop below tolerates a later one.
     for (formation, carrier, seed) in [
         (0xD5u16, 76u16, 0x9E37_79B9u32),
         (0x129u16, 85u16, 0x0101_5678u32),
     ] {
-        let mut initial = Runtime::new(
-            GameData::load(pack).unwrap(),
-            0x2B,
-            Cell::new(17, 52),
-            Direction::Up,
-            StepFrames::default(),
-        )
-        .unwrap();
-        initial.enable_battles(&files).unwrap();
-        let mut game = GameState::from_snapshot(&initial.game().snapshot());
-        game.set_party([
-            Some(CharId(1)),
-            Some(CharId(0)),
-            Some(CharId(2)),
-            None,
-            None,
-        ]);
-        // Constructed durability fixture, unrelated to the connected native
-        // save: headroom for the round search, so no member's death ends the
-        // battle before the carrier's `$33` roll shows up.
-        for character in [1, 0, 2] {
-            let stats = game.roster_mut().get_mut(CharId(character)).unwrap();
-            stats.max_hp = 999;
-            stats.curr_hp = 999;
-        }
-        let mut runtime = Runtime::from_save(
-            GameData::load(pack).unwrap(),
-            RetailSave {
-                snapshot: game.snapshot(),
-                location: RetailLocation {
-                    world_index: 0,
-                    map_index_2: 0,
-                    map_index: 0x2B,
-                    char_x: 17 * 16,
-                    char_y: 52 * 16,
-                },
-            },
-            StepFrames::default(),
-        )
-        .unwrap();
-        runtime.enable_battles(&files).unwrap();
+        let mut runtime = motavia_fixture(|game| {
+            // Constructed durability fixture, unrelated to the connected native
+            // save: headroom for the round search, so no member's death ends the
+            // battle before the carrier's `$33` roll shows up.
+            for character in [1, 0, 2] {
+                let stats = game.roster_mut().get_mut(CharId(character)).unwrap();
+                stats.max_hp = 999;
+                stats.curr_hp = 999;
+            }
+        });
         runtime
             .start_battle_timeline(formation, runtime.battle_party())
             .unwrap();
@@ -295,40 +243,17 @@ fn newly_supported_acid_breath_carriers_resolve_in_their_real_formations() {
 
 #[test]
 fn carrion_crawler_thread_replaces_its_attack_in_the_real_formation() {
-    let pack = Path::new(PACK);
-    if !pack.join("manifest.json").is_file() {
+    if crate::test_pack::path("manifest.json").is_none() {
         return;
     }
-    let files = BattleFiles::load(pack).unwrap();
-    let mut initial = Runtime::new(
-        GameData::load(pack).unwrap(),
-        0x47,
-        Cell::new(30, 45),
-        Direction::Down,
-        StepFrames::default(),
-    )
-    .unwrap();
-    initial.enable_battles(&files).unwrap();
-    let mut game = GameState::from_snapshot(&initial.game().snapshot());
     // Original Raja is sturdy enough to observe the four crawlers without
     // fabricated stats or consuming the connected campaign save.
-    game.set_party([Some(CharId(8)), None, None, None, None]);
-    let mut rt = Runtime::from_save(
-        GameData::load(pack).unwrap(),
-        RetailSave {
-            snapshot: game.snapshot(),
-            location: RetailLocation {
-                world_index: 0,
-                map_index: 0x47,
-                map_index_2: 0x42,
-                char_x: 480,
-                char_y: 720,
-            },
-        },
-        StepFrames::default(),
-    )
-    .unwrap();
-    rt.enable_battles(&files).unwrap();
+    let mut rt = RuntimeFixture::new(0x47)
+        .boot_at(0x47, Cell::new(30, 45), Direction::Down)
+        .map_index_2(0x42)
+        .pos_px(480, 720)
+        .party([Some(CharId(8)), None, None, None, None])
+        .build_with(|_| {});
     rt.set_rng_seed(0x1234_5678);
     rt.start_battle(0x9b, rt.battle_party()).unwrap();
     let mut seen = 0;
@@ -417,7 +342,7 @@ fn carrion_crawler_thread_replaces_its_attack_in_the_real_formation() {
     let dir = psiv_testkit::scratch_dir("thread-save");
     rt.save_slot(&dir, 0).unwrap();
     let loaded = Runtime::load_slot(
-        GameData::load(pack).unwrap(),
+        crate::test_pack::game_data(),
         &dir,
         0,
         StepFrames::default(),
@@ -433,52 +358,19 @@ fn carrion_crawler_thread_replaces_its_attack_in_the_real_formation() {
 /// physical swing — rather than announcing `UnsupportedAbility` and swinging.
 #[test]
 fn helex_flame_bolt_resolves_in_its_real_formation() {
-    let pack = Path::new(PACK);
-    if !pack.join("manifest.json").is_file() {
+    if crate::test_pack::path("manifest.json").is_none() {
         eprintln!("runtime pack absent; skipping");
         return;
     }
-    let files = BattleFiles::load(pack).unwrap();
-    let mut initial = Runtime::new(
-        GameData::load(pack).unwrap(),
-        0x2B,
-        Cell::new(17, 52),
-        Direction::Up,
-        StepFrames::default(),
-    )
-    .unwrap();
-    initial.enable_battles(&files).unwrap();
-    let mut game = GameState::from_snapshot(&initial.game().snapshot());
-    game.set_party([
-        Some(CharId(1)),
-        Some(CharId(0)),
-        Some(CharId(2)),
-        None,
-        None,
-    ]);
-    // Constructed durability fixture, unrelated to the connected native save:
-    // two Helex cannot end the battle before their `$02` roll shows up.
-    for character in [1, 0, 2] {
-        let stats = game.roster_mut().get_mut(CharId(character)).unwrap();
-        stats.max_hp = 999;
-        stats.curr_hp = 999;
-    }
-    let mut runtime = Runtime::from_save(
-        GameData::load(pack).unwrap(),
-        RetailSave {
-            snapshot: game.snapshot(),
-            location: RetailLocation {
-                world_index: 0,
-                map_index_2: 0,
-                map_index: 0x2B,
-                char_x: 17 * 16,
-                char_y: 52 * 16,
-            },
-        },
-        StepFrames::default(),
-    )
-    .unwrap();
-    runtime.enable_battles(&files).unwrap();
+    let mut runtime = motavia_fixture(|game| {
+        // Constructed durability fixture, unrelated to the connected native save:
+        // two Helex cannot end the battle before their `$02` roll shows up.
+        for character in [1, 0, 2] {
+            let stats = game.roster_mut().get_mut(CharId(character)).unwrap();
+            stats.max_hp = 999;
+            stats.curr_hp = 999;
+        }
+    });
     runtime
         .start_battle_timeline(0x5E, runtime.battle_party())
         .unwrap();
@@ -561,7 +453,7 @@ fn helex_flame_bolt_resolves_in_its_real_formation() {
     let dir = psiv_testkit::scratch_dir("flame-save");
     runtime.save_slot(&dir, 0).unwrap();
     let loaded = Runtime::load_slot(
-        GameData::load(pack).unwrap(),
+        crate::test_pack::game_data(),
         &dir,
         0,
         StepFrames::default(),
@@ -579,58 +471,25 @@ fn helex_flame_bolt_resolves_in_its_real_formation() {
 /// for the ability and no physical swing by that caster.
 #[test]
 fn motavia_single_target_abilities_resolve_in_their_real_formations() {
-    let pack = Path::new(PACK);
-    if !pack.join("manifest.json").is_file() {
+    if crate::test_pack::path("manifest.json").is_none() {
         eprintln!("runtime pack absent; skipping");
         return;
     }
-    let files = BattleFiles::load(pack).unwrap();
     for (formation, carrier, abilities, seed) in [
         (0x53u16, 81u16, &[55u8][..], 0x9E37_79B9u32),
         (0x2Au16, 99u16, &[64u8, 68][..], 0x0101_5678u32),
     ] {
-        let mut initial = Runtime::new(
-            GameData::load(pack).unwrap(),
-            0x2B,
-            Cell::new(17, 52),
-            Direction::Up,
-            StepFrames::default(),
-        )
-        .unwrap();
-        initial.enable_battles(&files).unwrap();
-        let mut game = GameState::from_snapshot(&initial.game().snapshot());
-        game.set_party([
-            Some(CharId(1)),
-            Some(CharId(0)),
-            Some(CharId(2)),
-            None,
-            None,
-        ]);
-        // Constructed durability fixture, unrelated to the connected native
-        // save: headroom for the round search, so no member's death ends the
-        // battle before the carrier's roll shows up. DesrtLeach's SAND STORM
-        // is the strongest of these records.
-        for character in [1, 0, 2] {
-            let stats = game.roster_mut().get_mut(CharId(character)).unwrap();
-            stats.max_hp = 999;
-            stats.curr_hp = 999;
-        }
-        let mut runtime = Runtime::from_save(
-            GameData::load(pack).unwrap(),
-            RetailSave {
-                snapshot: game.snapshot(),
-                location: RetailLocation {
-                    world_index: 0,
-                    map_index_2: 0,
-                    map_index: 0x2B,
-                    char_x: 17 * 16,
-                    char_y: 52 * 16,
-                },
-            },
-            StepFrames::default(),
-        )
-        .unwrap();
-        runtime.enable_battles(&files).unwrap();
+        let mut runtime = motavia_fixture(|game| {
+            // Constructed durability fixture, unrelated to the connected native
+            // save: headroom for the round search, so no member's death ends the
+            // battle before the carrier's roll shows up. DesrtLeach's SAND STORM
+            // is the strongest of these records.
+            for character in [1, 0, 2] {
+                let stats = game.roster_mut().get_mut(CharId(character)).unwrap();
+                stats.max_hp = 999;
+                stats.curr_hp = 999;
+            }
+        });
         runtime
             .start_battle_timeline(formation, runtime.battle_party())
             .unwrap();
@@ -715,64 +574,31 @@ fn motavia_single_target_abilities_resolve_in_their_real_formations() {
 /// started by scenes, so it is covered by the core tests alone.
 #[test]
 fn motavia_all_party_abilities_resolve_in_their_real_formations() {
-    let pack = Path::new(PACK);
-    if !pack.join("manifest.json").is_file() {
+    if crate::test_pack::path("manifest.json").is_none() {
         eprintln!("runtime pack absent; skipping");
         return;
     }
-    let files = BattleFiles::load(pack).unwrap();
     for (formation, carrier, ability, display, seed) in [
         (0x37u16, 15u16, 8u8, "SPIRAL BLD", 0x9E37_79B9u32),
         (0x3Bu16, 80u16, 56u8, "EARTHQUAKE", 0x0101_5678u32),
     ] {
-        let mut initial = Runtime::new(
-            GameData::load(pack).unwrap(),
-            0x2B,
-            Cell::new(17, 52),
-            Direction::Up,
-            StepFrames::default(),
-        )
-        .unwrap();
-        initial.enable_battles(&files).unwrap();
-        let mut game = GameState::from_snapshot(&initial.game().snapshot());
-        game.set_party([
-            Some(CharId(1)),
-            Some(CharId(0)),
-            Some(CharId(2)),
-            None,
-            None,
-        ]);
-        // Constructed durability fixture, unrelated to the connected native
-        // save: SPIRAL BLD and EARTHQUAKE take more than a hundred hit points
-        // off each member per use, so a realistic defense would let the round
-        // search lose a member — and with it a target of the whole-party case —
-        // before the ability roll showed up. `battle_party` hands these stats to
-        // the battle unchanged, and a defense word this large clamps both
-        // records to `loc_266C`'s minimum damage, so every member is still in
-        // the fight for the whole search. The numbers themselves are pinned by
-        // the core tests.
-        for character in [1, 0, 2] {
-            let stats = game.roster_mut().get_mut(CharId(character)).unwrap();
-            stats.max_hp = 999;
-            stats.curr_hp = 999;
-            stats.defence.battle = 5000;
-        }
-        let mut runtime = Runtime::from_save(
-            GameData::load(pack).unwrap(),
-            RetailSave {
-                snapshot: game.snapshot(),
-                location: RetailLocation {
-                    world_index: 0,
-                    map_index_2: 0,
-                    map_index: 0x2B,
-                    char_x: 17 * 16,
-                    char_y: 52 * 16,
-                },
-            },
-            StepFrames::default(),
-        )
-        .unwrap();
-        runtime.enable_battles(&files).unwrap();
+        let mut runtime = motavia_fixture(|game| {
+            // Constructed durability fixture, unrelated to the connected native
+            // save: SPIRAL BLD and EARTHQUAKE take more than a hundred hit points
+            // off each member per use, so a realistic defense would let the round
+            // search lose a member — and with it a target of the whole-party case —
+            // before the ability roll showed up. `battle_party` hands these stats to
+            // the battle unchanged, and a defense word this large clamps both
+            // records to `loc_266C`'s minimum damage, so every member is still in
+            // the fight for the whole search. The numbers themselves are pinned by
+            // the core tests.
+            for character in [1, 0, 2] {
+                let stats = game.roster_mut().get_mut(CharId(character)).unwrap();
+                stats.max_hp = 999;
+                stats.curr_hp = 999;
+                stats.defence.battle = 5000;
+            }
+        });
         runtime
             .start_battle_timeline(formation, runtime.battle_party())
             .unwrap();

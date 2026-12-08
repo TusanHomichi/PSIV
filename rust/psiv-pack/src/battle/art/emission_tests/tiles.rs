@@ -25,7 +25,7 @@ fn command_and_damage_streams_retain_vram_addresses_rows_and_palette() {
             assert_eq!(stream["rom_offset"], format!("0x{at:X}"));
             assert_eq!(stream["tile_count"], count);
             assert_eq!(stream["first_vram_tile"], first);
-            let (raw, _) = crate::decode::nemesis::decompress(&r.rom, at).unwrap();
+            let (raw, _) = crate::decode::nemesis::decompress(r.rom, at).unwrap();
             for (index, tile) in tiles[position..position + count].iter().enumerate() {
                 assert_eq!(tile["vram_tile"], first + index);
                 let rows = array(&tile["rows"]);
@@ -46,7 +46,7 @@ fn command_and_damage_streams_retain_vram_addresses_rows_and_palette() {
         assert_eq!(position, tiles.len());
     }
     let words: Vec<_> = (0..15)
-        .map(|i| crate::battle::image_tests::word(&r.rom, 0x76A4 + i * 2))
+        .map(|i| crate::battle::image_tests::word(r.rom, 0x76A4 + i * 2))
         .collect();
     assert_eq!(e.indexes["command_ui"]["palette_line_3"], json!(words));
 }
@@ -65,7 +65,7 @@ fn the_mounted_window_stream_and_line_2_words_are_the_retail_ones() {
     assert_eq!(stream["rom_offset"], "0x27D152");
     assert_eq!(stream["tile_count"], 9);
     assert_eq!(stream["first_vram_tile"], 0x196);
-    let (raw, _) = crate::decode::nemesis::decompress(&r.rom, 0x27D152).unwrap();
+    let (raw, _) = crate::decode::nemesis::decompress(r.rom, 0x27D152).unwrap();
     let tiles = array(&mounted["tiles"]);
     assert_eq!(tiles.len(), 9);
     for (index, tile) in tiles.iter().enumerate() {
@@ -84,7 +84,7 @@ fn the_mounted_window_stream_and_line_2_words_are_the_retail_ones() {
         e.indexes["command_ui"]["tile_count"], 38,
         "on-foot tiles only"
     );
-    let word = |at| crate::battle::image_tests::word(&r.rom, at);
+    let word = |at| crate::battle::image_tests::word(r.rom, at);
     assert_eq!(word(0x769A), 0x21FC);
     assert_eq!(word(0x76A0), 0xFB5C);
     assert_eq!(mounted["line_2_fill"], 0x0460);
@@ -121,12 +121,12 @@ fn the_vehicle_panels_are_loc_748a_s_art_and_maps() {
         let vehicle = index + 1;
         assert_eq!(panel["vehicle_index"], vehicle);
         let entry = 0x748A + 8 * index;
-        assert_eq!(crate::m68k::l(&r.rom, entry).unwrap(), art_at);
-        assert_eq!(crate::m68k::l(&r.rom, entry + 4).unwrap(), map_at);
+        assert_eq!(crate::m68k::l(r.rom, entry).unwrap(), art_at);
+        assert_eq!(crate::m68k::l(r.rom, entry + 4).unwrap(), map_at);
         assert_eq!(panel["art"]["rom_offset"], format!("0x{art_at:X}"));
         assert_eq!(panel["map"]["rom_offset"], format!("0x{map_at:X}"));
         assert_eq!(panel["art"]["tile_count"], count);
-        let (raw, _) = crate::decode::nemesis::decompress(&r.rom, art_at as usize).unwrap();
+        let (raw, _) = crate::decode::nemesis::decompress(r.rom, art_at as usize).unwrap();
         let tiles = array(&panel["tiles"]);
         assert_eq!(tiles.len(), count);
         for (tile_index, tile) in tiles.iter().enumerate() {
@@ -142,7 +142,7 @@ fn the_vehicle_panels_are_loc_748a_s_art_and_maps() {
             assert_eq!(rows, expected, "vehicle {vehicle} tile {tile_index}");
         }
         let (words, _) =
-            crate::decode::enigma::decompress(&r.rom, map_at as usize, 0xE19F, None).unwrap();
+            crate::decode::enigma::decompress(r.rom, map_at as usize, 0xE19F, None).unwrap();
         let tilemap = array(&panel["tilemap"]);
         assert_eq!(tilemap.len(), 13);
         let emitted: Vec<u64> = tilemap
@@ -175,8 +175,7 @@ fn the_vehicle_panels_are_loc_748a_s_art_and_maps() {
 #[test]
 fn local_oracle_vram_and_cram_match_emitted_command_and_digit_tiles() {
     let Some(e) = emission() else { return };
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../oracle/states/battle_command_idle_vdp_25000.json");
+    let path = psiv_testkit::repo_root().join("oracle/states/battle_command_idle_vdp_25000.json");
     if !path.try_exists().unwrap() {
         eprintln!("local command VDP state absent: tile oracle comparison skipped");
         return;

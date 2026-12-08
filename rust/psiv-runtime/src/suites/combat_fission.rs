@@ -1,58 +1,27 @@
 //! First-boss Fission: live formation slots, repeat kills and save handoff.
+use crate::test_pack::{RuntimeFixture, fighter_id as id};
 use crate::{Runtime, RuntimeEvent};
-use psiv_core::battle::{BattleEvent, Command, FighterId, ItemSource, Outcome, RoundOrders, Side};
-use psiv_core::{
-    Cell, CharId, Direction, GameState, Input, RetailLocation, RetailSave, StepFrames,
-};
-use psiv_data::{BattleFiles, GameData};
+use psiv_core::battle::{BattleEvent, Command, ItemSource, Outcome, RoundOrders, Side};
+use psiv_core::{Cell, CharId, Direction, Input, StepFrames};
 use std::path::Path;
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
-fn id(n: u8) -> FighterId {
-    FighterId::new(n).unwrap()
-}
 
 #[test]
 fn igglanova_replaces_the_killed_neighbor_then_can_be_defeated_and_saved() {
-    let pack = Path::new(PACK);
-    if !pack.join("manifest.json").is_file() {
+    if crate::test_pack::path("manifest.json").is_none() {
         eprintln!("runtime pack absent; skipping");
         return;
     }
-    let files = BattleFiles::load(pack).unwrap();
-    let mut initial = Runtime::new(
-        GameData::load(pack).unwrap(),
-        0x13,
-        Cell::new(48, 19),
-        Direction::Down,
-        StepFrames::default(),
-    )
-    .unwrap();
-    initial.enable_battles(&files).unwrap();
-    let mut game = GameState::from_snapshot(&initial.game().snapshot());
-    game.set_party([
-        Some(CharId(0)),
-        Some(CharId(1)),
-        Some(CharId(2)),
-        None,
-        None,
-    ]);
-    game.inventory_mut().add(139).unwrap();
-    let mut runtime = Runtime::from_save(
-        GameData::load(pack).unwrap(),
-        RetailSave {
-            snapshot: game.snapshot(),
-            location: RetailLocation {
-                world_index: 0,
-                map_index_2: 0,
-                map_index: 0x17,
-                char_x: 0x1E0,
-                char_y: 0x120,
-            },
-        },
-        StepFrames::default(),
-    )
-    .unwrap();
-    runtime.enable_battles(&files).unwrap();
+    let mut runtime = RuntimeFixture::new(0x17)
+        .party([
+            Some(CharId(0)),
+            Some(CharId(1)),
+            Some(CharId(2)),
+            None,
+            None,
+        ])
+        .build_with(|game| {
+            game.inventory_mut().add(139).unwrap();
+        });
     if let Some(dir) = std::env::var_os("PSIV_FISSION_SMOKE_SAVE_DIR") {
         runtime.save_slot(Path::new(&dir), 0).unwrap();
     }
@@ -189,13 +158,15 @@ fn igglanova_replaces_the_killed_neighbor_then_can_be_defeated_and_saved() {
     let directory = psiv_testkit::scratch_dir("fission-save");
     runtime.save_slot(&directory, 0).unwrap();
     let mut continued = Runtime::load_slot(
-        GameData::load(pack).unwrap(),
+        crate::test_pack::game_data(),
         &directory,
         0,
         StepFrames::default(),
     )
     .unwrap();
-    continued.enable_battles(&files).unwrap();
+    continued
+        .enable_battles(crate::test_pack::battle_files())
+        .unwrap();
     assert_eq!(continued.game().snapshot(), saved);
 }
 
@@ -203,47 +174,24 @@ fn igglanova_replaces_the_killed_neighbor_then_can_be_defeated_and_saved() {
 /// FloatMine2 formations below. The HP headroom is a constructed fixture, not
 /// campaign state: FloatMine2 hits for 136 and Tower for 100, and the round
 /// search needs the battle to outlive it.
-fn durable_runtime(pack: &Path) -> Runtime {
-    let files = BattleFiles::load(pack).unwrap();
-    let mut initial = Runtime::new(
-        GameData::load(pack).unwrap(),
-        0x2B,
-        Cell::new(17, 52),
-        Direction::Up,
-        StepFrames::default(),
-    )
-    .unwrap();
-    initial.enable_battles(&files).unwrap();
-    let mut game = GameState::from_snapshot(&initial.game().snapshot());
-    game.set_party([
-        Some(CharId(1)),
-        Some(CharId(0)),
-        Some(CharId(2)),
-        None,
-        None,
-    ]);
-    for character in [1, 0, 2] {
-        let stats = game.roster_mut().get_mut(CharId(character)).unwrap();
-        stats.max_hp = 999;
-        stats.curr_hp = 999;
-    }
-    let mut runtime = Runtime::from_save(
-        GameData::load(pack).unwrap(),
-        RetailSave {
-            snapshot: game.snapshot(),
-            location: RetailLocation {
-                world_index: 0,
-                map_index_2: 0,
-                map_index: 0x2B,
-                char_x: 17 * 16,
-                char_y: 52 * 16,
-            },
-        },
-        StepFrames::default(),
-    )
-    .unwrap();
-    runtime.enable_battles(&files).unwrap();
-    runtime
+fn durable_runtime() -> Runtime {
+    RuntimeFixture::new(0x2B)
+        .boot_at(0x2B, Cell::new(17, 52), Direction::Up)
+        .pos_px(17 * 16, 52 * 16)
+        .party([
+            Some(CharId(1)),
+            Some(CharId(0)),
+            Some(CharId(2)),
+            None,
+            None,
+        ])
+        .build_with(|game| {
+            for character in [1, 0, 2] {
+                let stats = game.roster_mut().get_mut(CharId(character)).unwrap();
+                stats.max_hp = 999;
+                stats.curr_hp = 999;
+            }
+        })
 }
 
 /// `EnemyAttackOffs` `$32` (`ps4.asm:19257`) sends 50 FloatMine2 to
@@ -258,12 +206,11 @@ fn durable_runtime(pack: &Path) -> Runtime {
 /// ability event in this battle belongs to a FloatMine2.
 #[test]
 fn floatmine2_formations_spend_fission2_and_waiting_turns_without_a_swing() {
-    let pack = Path::new(PACK);
-    if !pack.join("manifest.json").is_file() {
+    if crate::test_pack::path("manifest.json").is_none() {
         eprintln!("runtime pack absent; skipping");
         return;
     }
-    let mut runtime = durable_runtime(pack);
+    let mut runtime = durable_runtime();
     runtime
         .start_battle_timeline(263, runtime.battle_party())
         .unwrap();
@@ -357,12 +304,11 @@ fn floatmine2_formations_spend_fission2_and_waiting_turns_without_a_swing() {
 /// because the empty slots turn the roll into WARNING first.
 #[test]
 fn a_commndball_starts_alone_and_its_first_action_calls_a_neighbour_back() {
-    let pack = Path::new(PACK);
-    if !pack.join("manifest.json").is_file() {
+    if crate::test_pack::path("manifest.json").is_none() {
         eprintln!("runtime pack absent; skipping");
         return;
     }
-    let mut runtime = durable_runtime(pack);
+    let mut runtime = durable_runtime();
     runtime
         .start_battle_timeline(292, runtime.battle_party())
         .unwrap();
@@ -416,12 +362,11 @@ fn a_commndball_starts_alone_and_its_first_action_calls_a_neighbour_back() {
 /// fallback.
 #[test]
 fn detonation_on_a_float_mine_formation_damages_the_party_and_removes_only_its_neighbours() {
-    let pack = Path::new(PACK);
-    if !pack.join("manifest.json").is_file() {
+    if crate::test_pack::path("manifest.json").is_none() {
         eprintln!("runtime pack absent; skipping");
         return;
     }
-    let mut runtime = durable_runtime(pack);
+    let mut runtime = durable_runtime();
     runtime
         .start_battle_timeline(293, runtime.battle_party())
         .unwrap();

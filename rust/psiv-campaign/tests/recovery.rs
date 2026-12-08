@@ -5,11 +5,11 @@
 
 mod common;
 
-use common::pack;
+use common::Scenario;
 use psiv_campaign::driver::Driver;
 use psiv_campaign::route::NameOrId;
 use psiv_core::battle::status;
-use psiv_core::{CharId, Flag, GameState, RetailLocation, RetailSave};
+use psiv_core::{CharId, GameState};
 use psiv_runtime::Session;
 
 /// `Technique_REVER`: technique 36, battle effect 21, costs 12 TP.
@@ -38,13 +38,7 @@ fn party_with_fallen_android(chaz_tp: u16) -> Option<Session> {
 }
 
 fn party_of(chaz_tp: u16, android: bool) -> Option<Session> {
-    let set = pack()?;
-    let initial = Session::start(set.data.clone())
-        .with_battles(set.battle.clone())
-        .field()
-        .expect("the pack boots");
-    let mut game = GameState::from_snapshot(&initial.runtime().game().snapshot());
-    game.set_party(if android {
+    let party = if android {
         [
             Some(CharId(0)),
             Some(CharId(7)),
@@ -60,48 +54,36 @@ fn party_of(chaz_tp: u16, android: bool) -> Option<Session> {
             None,
             None,
         ]
-    });
-    for flag in [
-        0x08, 0x66, 0x68, 0x70, 0x71, 0x72, 0x80, 0x81, 0x84, 0x85, 0x88,
-    ] {
-        game.set(Flag::event(flag)).expect("flag in range");
-    }
-    for id in [CharId(5), CharId(3)] {
-        let member = game.roster_mut().get_mut(id).expect("a party member");
-        member.techniques.fill(0);
-        member.curr_tp = 0;
-    }
-    let chaz = game.roster_mut().get_mut(CharId(0)).expect("Chaz");
-    chaz.techniques.fill(0);
-    chaz.techniques[0] = REVER;
-    chaz.techniques[1] = RES;
-    chaz.curr_tp = chaz_tp;
-    let rika = game.roster_mut().get_mut(CharId(5)).expect("Rika");
-    rika.curr_hp = 0;
-    rika.status |= status::DEAD;
-    let rune = game.roster_mut().get_mut(CharId(3)).expect("Rune");
-    rune.curr_hp = rune.max_hp / 2;
-    if android {
-        let wren = game.roster_mut().get_mut(CharId(7)).expect("Wren");
-        wren.curr_hp = 0;
-        wren.status |= status::DEAD;
-        wren.profession = psiv_core::battle::PROFESSION_ANDROID;
-    }
-    Some(
-        Session::start(set.data.clone())
-            .with_battles(set.battle.clone())
-            .from_save(RetailSave {
-                snapshot: game.snapshot(),
-                location: RetailLocation {
-                    world_index: 1,
-                    map_index_2: 0,
-                    map_index: DEZOLIS,
-                    char_x: BELOW_GUMBIOUS.0 * 16,
-                    char_y: BELOW_GUMBIOUS.1 * 16,
-                },
-            })
-            .expect("the map loads"),
-    )
+    };
+    Scenario::new(DEZOLIS, BELOW_GUMBIOUS.0, BELOW_GUMBIOUS.1)
+        .world(1)
+        .party_slots(party)
+        .flags(&[
+            0x08, 0x66, 0x68, 0x70, 0x71, 0x72, 0x80, 0x81, 0x84, 0x85, 0x88,
+        ])
+        .build_with(|game| {
+            for id in [CharId(5), CharId(3)] {
+                let member = game.roster_mut().get_mut(id).expect("a party member");
+                member.techniques.fill(0);
+                member.curr_tp = 0;
+            }
+            let chaz = game.roster_mut().get_mut(CharId(0)).expect("Chaz");
+            chaz.techniques.fill(0);
+            chaz.techniques[0] = REVER;
+            chaz.techniques[1] = RES;
+            chaz.curr_tp = chaz_tp;
+            let rika = game.roster_mut().get_mut(CharId(5)).expect("Rika");
+            rika.curr_hp = 0;
+            rika.status |= status::DEAD;
+            let rune = game.roster_mut().get_mut(CharId(3)).expect("Rune");
+            rune.curr_hp = rune.max_hp / 2;
+            if android {
+                let wren = game.roster_mut().get_mut(CharId(7)).expect("Wren");
+                wren.curr_hp = 0;
+                wren.status |= status::DEAD;
+                wren.profession = psiv_core::battle::PROFESSION_ANDROID;
+            }
+        })
 }
 
 /// `(current HP, maximum HP)` of the camp party member `name`.
@@ -195,47 +177,22 @@ fn restore_skips_a_fallen_android_instead_of_halting() {
 /// Chaz, Rika and Rune at full HP with no technique and no TP, on the same
 /// spot as [`party_of`], changed by `setup` before the save loads.
 fn party_set_up(setup: impl FnOnce(&mut GameState)) -> Option<Session> {
-    let set = pack()?;
-    let initial = Session::start(set.data.clone())
-        .with_battles(set.battle.clone())
-        .field()
-        .expect("the pack boots");
-    let mut game = GameState::from_snapshot(&initial.runtime().game().snapshot());
-    game.set_party([
-        Some(CharId(0)),
-        Some(CharId(5)),
-        Some(CharId(3)),
-        None,
-        None,
-    ]);
-    for flag in [
-        0x08, 0x66, 0x68, 0x70, 0x71, 0x72, 0x80, 0x81, 0x84, 0x85, 0x88,
-    ] {
-        game.set(Flag::event(flag)).expect("flag in range");
-    }
-    for id in [CharId(0), CharId(5), CharId(3)] {
-        let member = game.roster_mut().get_mut(id).expect("a party member");
-        member.techniques.fill(0);
-        member.curr_tp = 0;
-        member.curr_hp = member.max_hp;
-        member.status = 0;
-    }
-    setup(&mut game);
-    Some(
-        Session::start(set.data.clone())
-            .with_battles(set.battle.clone())
-            .from_save(RetailSave {
-                snapshot: game.snapshot(),
-                location: RetailLocation {
-                    world_index: 1,
-                    map_index_2: 0,
-                    map_index: DEZOLIS,
-                    char_x: BELOW_GUMBIOUS.0 * 16,
-                    char_y: BELOW_GUMBIOUS.1 * 16,
-                },
-            })
-            .expect("the map loads"),
-    )
+    Scenario::new(DEZOLIS, BELOW_GUMBIOUS.0, BELOW_GUMBIOUS.1)
+        .world(1)
+        .party(&[0, 5, 3])
+        .flags(&[
+            0x08, 0x66, 0x68, 0x70, 0x71, 0x72, 0x80, 0x81, 0x84, 0x85, 0x88,
+        ])
+        .build_with(|game| {
+            for id in [CharId(0), CharId(5), CharId(3)] {
+                let member = game.roster_mut().get_mut(id).expect("a party member");
+                member.techniques.fill(0);
+                member.curr_tp = 0;
+                member.curr_hp = member.max_hp;
+                member.status = 0;
+            }
+            setup(game);
+        })
 }
 
 /// Gives `who` the techniques `known` and 100 TP.

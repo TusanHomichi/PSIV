@@ -1,4 +1,4 @@
-//! The port of `psiv_tools/battle_animation_objects.py`: the byte-level
+//! The port of retired `psiv_tools.battle_animation_objects`: the byte-level
 //! decoders for one battle object's helper calls, `$08`/`$28` pointer
 //! assignments, timed mapping sequences (fixed, variable and selector), and
 //! `LoadPLC1` art loads. That module's docs give the four presentation
@@ -6,7 +6,7 @@
 
 use std::collections::BTreeSet;
 
-use super::{int, long, string, word};
+use super::{int, long, s16, string, word};
 use crate::decode::nemesis;
 use crate::json::Json;
 use crate::rom::hex6;
@@ -21,10 +21,6 @@ const FRAME_HELPERS: [(i64, &str); 5] = [
 const LOAD_PLC1: i64 = 0x00B790;
 const PLC_OFFSET: usize = 0x27E88A;
 const TILE_SIZE: usize = 32;
-
-fn s16(value: u16) -> i64 {
-    i64::from(value as i16)
-}
 
 /// `_call_target`: jsr/jmp abs.l, or jsr/jmp (d16,pc) as the Python reads it.
 fn call_target(rom: &[u8], at: usize) -> Option<i64> {
@@ -450,12 +446,7 @@ impl PlcArt {
         let mut patterns = std::collections::BTreeMap::new();
         for (first, data) in &self.streams {
             for (pattern, chunk) in (*first..).zip(data.chunks(TILE_SIZE)) {
-                let mut tile = [0u8; 64];
-                for (i, byte) in chunk.iter().enumerate() {
-                    tile[i * 2] = byte >> 4;
-                    tile[i * 2 + 1] = byte & 0x0F;
-                }
-                patterns.insert(pattern, tile);
+                patterns.insert(pattern, crate::gfx::decode_tile_bytes(chunk));
             }
         }
         let Some((&last, _)) = patterns.last_key_value() else {

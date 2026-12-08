@@ -1,4 +1,4 @@
-//! test_map_updates.py's extractor contracts; comparison tooling stays Python.
+//! Extractor contracts retained from retired `test_map_updates`; comparison tooling stays Python.
 use super::*;
 use crate::{decode::Decodes, maps::extract_maps};
 use serde_json::{Value, json};

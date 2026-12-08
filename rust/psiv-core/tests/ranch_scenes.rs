@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::map_with;
+use common::open_map;
 use psiv_core::{
     ActorRef, Cell, Direction, EventIndex, Flag, GameState, SceneEffect, SceneInput, SceneRunner,
     ScriptedActor, StepFrames, scene_for,
@@ -18,9 +18,7 @@ fn play(event: u16, state: &mut GameState) -> Vec<SceneEffect> {
 /// Plays `event` with the owner at `owner`, two rows above the leader at
 /// (20,47). Returns the log and the tick (from 0) each effect came on.
 fn play_from(event: u16, state: &mut GameState, owner: Cell) -> (Vec<SceneEffect>, Vec<usize>) {
-    let row = ".".repeat(64);
-    let rows = vec![row.as_str(); 64];
-    let map = map_with(&rows, vec![], vec![]);
+    let map = open_map(64, 64);
     let scene = scene_for(EventIndex(event)).unwrap_or_else(|| panic!("${event:04X} unregistered"));
     let cast = vec![
         ScriptedActor::new(ActorRef::PartyMember(0), Cell::new(20, 47), Direction::Up),

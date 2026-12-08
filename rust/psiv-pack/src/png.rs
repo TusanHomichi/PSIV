@@ -1,4 +1,4 @@
-//! The pack's PNG files: `psiv_tools/png.py`'s encoder, and its image digest.
+//! The pack's PNG files: encoder ported from retired `psiv_tools.png`, and its image digest.
 //!
 //! The same chunks as the Python encoder: IHDR (8-bit, no interlace), PLTE
 //! and a tRNS cut after its last transparent entry for an indexed image, one
@@ -212,43 +212,10 @@ pub fn indexed_sha256(
 /// An indexed PNG this encoder wrote, under another palette of the same
 /// length: the file [`encode_indexed`] writes for the same pixels and
 /// transparency under `palette`, byte for byte, without deflating the rows
-/// again. Only PLTE and its CRC change.
+/// again. Only PLTE and its CRC change. One owner:
+/// [`psiv_data::color::replace_palette`].
 pub fn recolor_indexed(png: &[u8], palette: &[[u8; 3]]) -> Result<Vec<u8>, PngError> {
-    if png.len() < 8 || &png[..8] != SIGNATURE {
-        return Err(PngError("missing PNG signature".into()));
-    }
-    let mut pos = 8;
-    let mut indexed = false;
-    while pos + 12 <= png.len() {
-        let length = u32::from_be_bytes(png[pos..pos + 4].try_into().unwrap()) as usize;
-        let kind = &png[pos + 4..pos + 8];
-        let end = pos + 12 + length;
-        if end > png.len() {
-            break;
-        }
-        match kind {
-            b"IHDR" => indexed = length == 13 && png[pos + 8 + 9] == COLOR_TYPE_INDEXED,
-            b"PLTE" if indexed => {
-                if length != 3 * palette.len() {
-                    return Err(PngError(format!(
-                        "a palette of {} colours cannot replace one of {}",
-                        palette.len(),
-                        length / 3
-                    )));
-                }
-                let mut out = Vec::with_capacity(png.len());
-                out.extend_from_slice(&png[..pos]);
-                chunk(&mut out, b"PLTE", palette.as_flattened());
-                out.extend_from_slice(&png[end..]);
-                return Ok(out);
-            }
-            _ => {}
-        }
-        pos = end;
-    }
-    Err(PngError(
-        "only an indexed PNG with a palette can be recoloured".into(),
-    ))
+    psiv_data::color::replace_palette(png, palette).map_err(PngError)
 }
 
 /// `index_png`: an indexed PNG with its palette replaced by `(index, 0, 0)`,

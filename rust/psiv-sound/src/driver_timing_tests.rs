@@ -2,46 +2,13 @@
 //! suppressed music track running on while an effect holds its channel
 //! (`ps4.sound_driver.asm`).
 
-use crate::{
-    Chip, DacSample, FmVoice, RegisterWrite, SAMPLE_RATE, SoundBank, SoundMachine, SoundSequence,
-    SoundTrack,
-};
-
-fn sequence(id: u8, tempo: u8, tracks: Vec<SoundTrack>) -> SoundSequence {
-    SoundSequence::new(id, tempo, vec![FmVoice::fixture()], Vec::new(), tracks)
-}
+use crate::test_support::{fm_notes as notes, key_ons_for as key_ons, sequence, trace_bank};
+use crate::{Chip, DacSample, RegisterWrite, SAMPLE_RATE, SoundBank, SoundMachine, SoundTrack};
 
 /// Plays `$81` from `bank`, queues each `(tick, id)` before that tick, and
 /// returns the trace after `ticks` ticks.
 fn run(bank: SoundBank, queued: &[(u64, u8)], ticks: u64) -> Vec<RegisterWrite> {
-    let mut machine = SoundMachine::with_register_trace();
-    machine.load_bank(bank);
-    machine.play(0x81);
-    for tick in 0..ticks {
-        for &(_, id) in queued.iter().filter(|(at, _)| *at == tick) {
-            machine.play(id);
-        }
-        let _ = machine.tick();
-    }
-    assert!(machine.last_error().is_none(), "{:?}", machine.last_error());
-    machine.take_register_log()
-}
-
-fn key_ons(log: &[RegisterWrite], code: u8) -> Vec<u64> {
-    log.iter()
-        .filter(|write| write.chip == Chip::Ym2612 && write.register == 0x28)
-        .filter(|write| write.value == 0xf0 | code)
-        .map(|write| write.tick)
-        .collect()
-}
-
-fn notes(length: u8, count: usize) -> Vec<u8> {
-    let mut bytes = vec![0xef, 0x00];
-    for _ in 0..count {
-        bytes.extend([0x81, length]);
-    }
-    bytes.push(0xf2);
-    bytes
+    trace_bank(bank, Some(0x81), queued, ticks)
 }
 
 /// Tempo 4 delays every music track a frame every fourth frame, so 6-frame

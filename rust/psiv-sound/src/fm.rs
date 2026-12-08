@@ -7,6 +7,8 @@
 //! oracle trace will compare, while the oscillator itself is not a hand-wavy
 //! sine approximation.
 
+#![expect(unsafe_code, reason = "Nuked OPN2 C FFI bindings")]
+
 use std::sync::Once;
 
 #[repr(C)]
@@ -33,7 +35,7 @@ unsafe extern "C" {
 static CHIP_TYPE: Once = Once::new();
 
 /// A YM2612 register surface backed by Nuked OPN2 in YM2612 mode.
-pub struct Ym2612 {
+pub(crate) struct Ym2612 {
     chip: *mut PsivYm,
 }
 

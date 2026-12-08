@@ -93,7 +93,7 @@ fn the_dominators_barrier_writes_line_zero_words_twelve_and_thirteen() {
         .iter()
         .filter_map(|effect| match effect {
             SceneEffect::Presentation {
-                op: SceneOp::Presentation { op },
+                op: SceneOp::Presentation(op),
             } if matches!(
                 op,
                 PresentationOp::SetPaletteWords { .. }

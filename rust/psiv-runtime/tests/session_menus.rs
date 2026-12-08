@@ -7,8 +7,11 @@
 //! the cases they guard: a purchase the purse cannot cover changes nothing, and
 //! the Camp button does not open the menu while a scene runs.
 
-use std::path::Path;
-use std::sync::OnceLock;
+#[expect(
+    dead_code,
+    reason = "integration test targets use different subsets of common helpers"
+)]
+mod common;
 
 use psiv_core::{CharId, GameState, RetailLocation, RetailSave};
 use psiv_data::{BattleFiles, GameData};
@@ -16,8 +19,6 @@ use psiv_runtime::{
     Button, CampPage, Frame, FrameMode, Pad, Routed, Runtime, RuntimeEvent, SaveStore, Session,
     ShopPage,
 };
-
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
 
 /// Piata's item shop (`PiataItemShop`, map `$1B`): the party stands two cells
 /// below the shopkeeper at (33,30) with the counter between them.
@@ -29,19 +30,12 @@ const INN: (u16, u16, u16) = (0x19, 41, 32);
 const FIELD: (u16, u16, u16) = (0x13, 48, 19);
 
 fn pack_present() -> bool {
-    Path::new(PACK).join("manifest.json").is_file()
+    common::pack_path("manifest.json").is_some()
 }
 
-/// The pack, read once for the whole test binary.
-fn pack() -> &'static (GameData, BattleFiles) {
-    static PACK_FILES: OnceLock<(GameData, BattleFiles)> = OnceLock::new();
-    PACK_FILES.get_or_init(|| {
-        let path = Path::new(PACK);
-        (
-            GameData::load(path).expect("pack loads"),
-            BattleFiles::load(path).expect("battle files load"),
-        )
-    })
+/// The pack, cached for the whole test binary.
+fn pack() -> (GameData, BattleFiles) {
+    (common::game_data(), common::battle_files())
 }
 
 /// A session standing at `(map, x, y)` with `game`'s party, battle data loaded

@@ -65,8 +65,8 @@ instruction shape, decodes the entry cutoff and extra-slot offset, locates the
 pointer table via its `lea` operand and resolves pointers against freshly
 walked Kosinski tree starts. Malformed opcodes, truncated tables and unknown
 tree pointers fail emission. `psiv-data` validates six world entries and every
-tree reference, including the high-entry override. The independent research
-census retains its decoder in `psiv_tools/dialogue_pack/selection.py`.
+tree reference, including the high-entry override. `rust/psiv-pack/src/dialogue/trees/retirement.rs`
+also preserves the census contracts across all 361 maps and 505 type-0 areas.
 
 `rust/psiv-runtime/src/dialogue/selection.rs` is the sole indexed-open selector.
 NPC opens, type-0 area opens and default/explicit scene opens all use it.
@@ -84,13 +84,10 @@ Speak on a type-0 area opens the world-selected dialogue window.
 
 ## Census and issue #42
 
-Reproduction (repository-owned census entry point):
+Reproduction (run via Rust `cargo test` in `rust/psiv-pack`):
 
 ```bash
-python3 -m psiv_tools.dialogue_pack.selection_census \
-  "Phantasy Star IV (USA).md" runtime-pack \
-  --json build/census.json \
-  --markdown build/census-table.md
+cargo test --manifest-path rust/Cargo.toml -p psiv-pack --lib dialogue::trees::
 ```
 
 All **361 real maps**, **505 type-0 areas on 145 maps**, and all six legal

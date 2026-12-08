@@ -21,8 +21,8 @@
 //! ENEMY_ABILITIES.md` §4) with a regular list of five zeros and three `$21`
 //! slots, so every roll it makes is either FIREBREATH or a plain attack.
 
-use super::super::{DamageClass, FIREBREATH, ObjectDraws};
-use super::DamageRoute;
+use super::super::FIREBREATH;
+use super::{DamageRoute, single};
 
 pub(super) const ROUTES: &[DamageRoute] = &[
     // 58 FlameNewt, `$21` FIREBREATH. `EnemyAttackOffs` `$3A`
@@ -40,13 +40,7 @@ pub(super) const ROUTES: &[DamageRoute] = &[
     // writes one `move.w #$C, $2(a3)` at line 42097. The flinches on the way
     // (`move.w #5, $2(a3)`, lines 42064 and 42174) are not requests, and
     // nothing in the chain calls `UpdateRNGSeed2`.
-    DamageRoute {
-        enemy_id: 58,
-        ability: FIREBREATH,
-        class: DamageClass::Single,
-        draws: ObjectDraws::None,
-        sealable: false,
-    },
+    single(58, FIREBREATH),
     // 59 StoneHeads, `$21` FIREBREATH: `EnemyAttackOffs` `$3B`
     // (`ps4.asm:19266`) → `EnemyAttack_StoneHeads` (`ps4.asm:22350`), whose
     // `$21` test (`cmpi.w #$21`, line 22371) takes `loc_FE06` (line 22370).
@@ -59,37 +53,19 @@ pub(super) const ROUTES: &[DamageRoute] = &[
     // (`ps4.asm:31390`) sends state 4 to `loc_1650E` (`ps4.asm:31447`), the one
     // request, at line 31453, behind the `$1C` gate. No `UpdateRNGSeed2` call
     // is in either object.
-    DamageRoute {
-        enemy_id: 59,
-        ability: FIREBREATH,
-        class: DamageClass::Single,
-        draws: ObjectDraws::None,
-        sealable: false,
-    },
+    single(59, FIREBREATH),
     // 83 Ripper, `$21` FIREBREATH: `EnemyAttackOffs` `$53` (`ps4.asm:19290`) →
     // `EnemyAttack_Ripper` (`ps4.asm:21587`), `$21` test at line 21604 taking
     // `loc_F372` (line 21603), which writes `$34C` (line 21617) =
     // `loc_23D0A` (`ps4.asm:47507`) with `$38`. Its phase table `loc_23D32`
     // (`ps4.asm:47518`) sends state 4 to `loc_23E46` (`ps4.asm:47592`): the one
     // request at line 47600, against `$38(a4)` and behind the same `$1C` gate.
-    DamageRoute {
-        enemy_id: 83,
-        ability: FIREBREATH,
-        class: DamageClass::Single,
-        draws: ObjectDraws::None,
-        sealable: false,
-    },
+    single(83, FIREBREATH),
     // 84 BladeRight, `$21` FIREBREATH: `EnemyAttackOffs` `$54` (`ps4.asm:19291`)
     // → the same `EnemyAttack_Ripper` arm, object and request. BladeRight's
     // regular list is the same five zeros and three `$21` slots; its conditional
     // `$3A` COMBINE3 is a separate row (§3 of the census) and not this one.
-    DamageRoute {
-        enemy_id: 84,
-        ability: FIREBREATH,
-        class: DamageClass::Single,
-        draws: ObjectDraws::None,
-        sealable: false,
-    },
+    single(84, FIREBREATH),
     // 117 GyLaguiah, `$21` FIREBREATH: `EnemyAttackOffs` `$75`
     // (`ps4.asm:19324`) → `EnemyAttack_GyLaguiah` (`ps4.asm:20519`), `$21` test
     // at line 20528 taking `loc_E2DC` (line 20527), which writes `$780` (line
@@ -101,13 +77,7 @@ pub(super) const ROUTES: &[DamageRoute] = &[
     // (`ps4.asm:48468`) makes the route's one request at line 48474. The
     // tail's own `$1C` gate and `($FFFF416C)` wait are shared with every other
     // `loc_24A6C` row.
-    DamageRoute {
-        enemy_id: 117,
-        ability: FIREBREATH,
-        class: DamageClass::Single,
-        draws: ObjectDraws::None,
-        sealable: false,
-    },
+    single(117, FIREBREATH),
 ];
 
 // **133 ProfoundDarkness1's FIREBREATH is a row of `endgame_bosses.rs`.**

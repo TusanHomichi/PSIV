@@ -76,10 +76,7 @@ pub(super) fn load(dir: &Path) -> Option<BattleData> {
 
 /// `PSIV_RUNTIME_PACK`, or the checkout's ignored `runtime-pack/`.
 pub(super) fn pack_dir() -> PathBuf {
-    std::env::var_os("PSIV_RUNTIME_PACK").map_or_else(
-        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime-pack"),
-        PathBuf::from,
-    )
+    std::env::var_os("PSIV_RUNTIME_PACK").map_or_else(psiv_testkit::runtime_pack_dir, PathBuf::from)
 }
 
 fn read_json<T: serde::de::DeserializeOwned>(dir: &Path, name: &str) -> T {

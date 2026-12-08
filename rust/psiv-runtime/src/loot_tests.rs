@@ -2,24 +2,18 @@
 use super::*;
 use psiv_core::Input;
 use psiv_core::{ChestOutcome, Inventory};
-use std::path::Path;
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
 
 fn fixture(map: u16, x: u16, y: u16) -> Option<Runtime> {
-    let pack = Path::new(PACK);
-    if !pack.join("manifest.json").exists() {
-        return None;
-    }
+    let (data, files) = crate::test_pack::try_both("manifest.json")?;
     let mut rt = Runtime::new(
-        GameData::load(pack).unwrap(),
+        data,
         map,
         Cell::new(x, y),
         Direction::Up,
         StepFrames::default(),
     )
     .unwrap();
-    rt.enable_battles(&psiv_data::BattleFiles::load(pack).unwrap())
-        .unwrap();
+    rt.enable_battles(files).unwrap();
     rt.tick(Input::Neutral);
     assert!(!rt.scene_active());
     Some(rt)

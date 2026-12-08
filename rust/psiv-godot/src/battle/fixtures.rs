@@ -186,13 +186,8 @@ impl Field {
     /// Basement binding) choose another formation and its background, for the
     /// pairs that need one (the Zol slugs' Passageway).
     pub(crate) fn start_window_debug_battle(&mut self, spec: &str) {
-        let hex = |var: DebugVar| {
-            debug_config::value(var).and_then(|value| {
-                u16::from_str_radix(value.trim().trim_start_matches("0x"), 16).ok()
-            })
-        };
-        let formation = hex(DebugVar::BattleFormation).unwrap_or(0x008A);
-        let map = hex(DebugVar::BattleMap);
+        let formation = debug_config::hex_u16(DebugVar::BattleFormation).unwrap_or(0x008A);
+        let map = debug_config::hex_u16(DebugVar::BattleMap);
         let Some(frame) = self
             .session
             .as_mut()

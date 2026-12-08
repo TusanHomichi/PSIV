@@ -1,29 +1,49 @@
-//! Live `F1` (`psiv_options`) cobalt-blue 4-tab Options overlay and live
-//! settings application bridge on `Field`.
+//! Live `F1` (`psiv_options`) controller-first Slate-Indigo Glass Options
+//! overlay with a 38% live-preview Graphics drawer, smart conflict-swapping
+//! input rebinding, and live Settings application on `Field`.
 
-use godot::classes::box_container::AlignmentMode;
-use godot::classes::control::{LayoutPreset, SizeFlags};
+#[path = "options_ui/input_bridge.rs"]
+mod input_bridge;
+#[path = "options_ui/nav.rs"]
+mod nav;
+#[path = "options_ui/rebind.rs"]
+mod rebind;
+#[path = "options_ui/rows.rs"]
+mod rows;
+#[cfg(test)]
+#[path = "options_ui/tests.rs"]
+mod tests;
+
+use std::collections::VecDeque;
+
+use godot::classes::control::{FocusMode, LayoutPreset, SizeFlags};
+use godot::classes::scroll_container::ScrollMode;
 use godot::classes::{
-    Button, CanvasLayer, CenterContainer, ColorRect, Control, HBoxContainer, ICanvasLayer, Input,
-    InputEvent, InputEventJoypadButton, InputEventJoypadMotion, InputEventKey, Label,
-    ScrollContainer, VBoxContainer,
+    Button, CanvasLayer, Control, DisplayServer, HBoxContainer, ICanvasLayer, InputEvent, Label,
+    PanelContainer, ScrollContainer, VBoxContainer,
 };
-use godot::global::{HorizontalAlignment, Key};
-use godot::obj::EngineEnum;
+use godot::global::HorizontalAlignment;
 use godot::prelude::*;
-use psiv_data::settings::{BattleRngMode as DataBattleRngMode, PlayerSettings};
+use psiv_data::settings::{BindingSlot, ControllerGlyphs, MONITOR_INDEX_RANGE, PlayerSettings};
 
-use crate::Field;
-use crate::input_remap::{
-    assign_primary_joy_axis, assign_primary_joy_button, assign_primary_key, key_to_name,
-    sync_input_map,
+use crate::input_remap::active_controller_glyphs;
+use crate::options_model::{
+    AudioPreviewKind, OptionRow, OptionsTab, RowControl, RowEffect, action_display_name,
+    activate_row, audio_preview_for_row, reset_one, reset_tab, rows_for_tab, start_rebind,
 };
-use crate::options_model::{OptionsTab, RowEffect, activate_row, rows_for_tab};
-use crate::pack_setup_style::{
-    BORDER_STEEL, TEXT_CYAN, TEXT_GOLD, TEXT_MUTED, TEXT_WHITE, divider, psiv_compact_panel,
-    psiv_window, style_button, style_compact_button, styled_label, styled_label_aligned,
+use crate::shell_ui::{
+    BlurBackdrop, DescriptionPane, LAYER_OPTIONS, OverlayBounds, PanelTransition, PromptAction,
+    TEXT_CYAN, TEXT_GOLD, TEXT_MUTED, ToastTone, UiChime, apply_window_style, build_prompt_footer,
+    clear_children, divider, keycap_badge, scaled_font, style_primary_button, style_tab_button,
+    styled_label_aligned, ui_scale_factor,
 };
-use crate::viewport;
+
+pub(crate) use nav::StickAxisState;
+use nav::{HoldRepeater, OptionsNavState, RectLerp};
+use rows::{
+    ActionSink, DeadzoneMeter, RowBuildLayout, RowUiAction, RowVisual, build_tab_rows,
+    sync_rows_in_place,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct DirtyFlags {
@@ -32,69 +52,165 @@ pub(crate) struct DirtyFlags {
     pub(crate) any: bool,
 }
 
+#[derive(Clone, Copy, Debug)]
 enum UiAction {
     SelectTab(OptionsTab),
-    StepRow { row: usize, delta: i32 },
+    Row(RowUiAction),
+    ResetTab,
+    Close,
 }
 
 #[derive(GodotClass)]
 #[class(base=CanvasLayer, no_init)]
 pub(crate) struct OptionsOverlay {
     base: Base<CanvasLayer>,
-    open: bool,
-    tab: OptionsTab,
+    nav: OptionsNavState,
+    repeater: HoldRepeater,
+    stick: StickAxisState,
+    rect_lerp: RectLerp,
     settings: PlayerSettings,
-    listening_action: Option<String>,
+    current_rows: Vec<OptionRow>,
+    row_visuals: Vec<RowVisual>,
+    deadzone_meter: Option<DeadzoneMeter>,
+    listening_rebind: Option<(String, BindingSlot)>,
+    rebind_cooldown_s: f32,
+    chime_cooldown_s: f32,
     dirty: DirtyFlags,
-    pending_action: Option<UiAction>,
+    pending_actions: VecDeque<UiAction>,
+    pending_toast: Option<(ToastTone, String, String)>,
+    pending_chime: Option<UiChime>,
+    transition: PanelTransition,
+    last_viewport: Vector2,
+    last_ui_scale_pct: u8,
+    last_glyphs: ControllerGlyphs,
 
-    backdrop: Option<Gd<ColorRect>>,
+    blur: Option<BlurBackdrop>,
+    panel_holder: Option<Gd<Control>>,
+    panel: Option<Gd<PanelContainer>>,
+    live_preview_badge: Option<Gd<PanelContainer>>,
     tabs_box: Option<Gd<HBoxContainer>>,
+    tab_buttons: Vec<Gd<Button>>,
+    scroll: Option<Gd<ScrollContainer>>,
     rows_box: Option<Gd<VBoxContainer>>,
+    desc_pane: Option<DescriptionPane>,
     status_label: Option<Gd<Label>>,
-    close_button: Option<Gd<Button>>,
+    footer_prompts: Option<Gd<HBoxContainer>>,
+}
+
+impl ActionSink for OptionsOverlay {
+    fn dispatch_row_action(owner: &mut Gd<Self>, action: RowUiAction) {
+        owner.bind_mut().queue_action(UiAction::Row(action));
+    }
+}
+
+fn detected_monitor_count() -> u8 {
+    let ds = DisplayServer::singleton();
+    if ds.get_name().to_string().eq_ignore_ascii_case("headless") {
+        return 1;
+    }
+    let max_count = i32::from(*MONITOR_INDEX_RANGE.end()) + 1;
+    ds.get_screen_count().clamp(1, max_count) as u8
+}
+
+fn tab_hint_text(tab: OptionsTab, settings: &PlayerSettings) -> String {
+    if tab == OptionsTab::Controls {
+        let family = active_controller_glyphs(settings.input.controller_glyphs);
+        format!("Controller prompts: {family:?} (Arrows/D-Pad select Primary or Secondary slot)")
+    } else {
+        String::new()
+    }
 }
 
 impl OptionsOverlay {
     pub(crate) fn create(settings: PlayerSettings) -> Gd<Self> {
+        let initial_bounds = OverlayBounds::for_viewport(Vector2::new(1280.0, 800.0), true);
+        let initial_scale = settings.graphics.ui_scale_pct;
+        let initial_glyphs = settings.input.controller_glyphs;
         Gd::from_init_fn(|base| Self {
             base,
-            open: false,
-            tab: OptionsTab::Graphics,
+            nav: OptionsNavState::new(),
+            repeater: HoldRepeater::new(),
+            stick: StickAxisState::new(),
+            rect_lerp: RectLerp::new(initial_bounds.panel_rect),
             settings,
-            listening_action: None,
+            current_rows: Vec::new(),
+            row_visuals: Vec::new(),
+            deadzone_meter: None,
+            listening_rebind: None,
+            rebind_cooldown_s: 0.0,
+            chime_cooldown_s: 0.0,
             dirty: DirtyFlags::default(),
-            pending_action: None,
-            backdrop: None,
+            pending_actions: VecDeque::new(),
+            pending_toast: None,
+            pending_chime: None,
+            transition: PanelTransition::new_closed(),
+            last_viewport: Vector2::new(1280.0, 800.0),
+            last_ui_scale_pct: initial_scale,
+            last_glyphs: initial_glyphs,
+            blur: None,
+            panel_holder: None,
+            panel: None,
+            live_preview_badge: None,
             tabs_box: None,
+            tab_buttons: Vec::new(),
+            scroll: None,
             rows_box: None,
+            desc_pane: None,
             status_label: None,
-            close_button: None,
+            footer_prompts: None,
         })
     }
 
     pub(crate) fn is_open(&self) -> bool {
-        self.open
+        self.transition.is_open()
     }
 
     pub(crate) fn is_listening(&self) -> bool {
-        self.listening_action.is_some()
+        self.listening_rebind.is_some()
+    }
+
+    fn is_drawer(&self) -> bool {
+        self.nav.tab() == OptionsTab::Graphics
+    }
+
+    fn viewport_size(&self) -> Vector2 {
+        self.base()
+            .get_viewport()
+            .map_or(Vector2::new(1280.0, 800.0), |vp| vp.get_visible_rect().size)
+    }
+
+    fn ui_scale(&self) -> f32 {
+        let vp = self.viewport_size();
+        ui_scale_factor(vp.y, self.settings.graphics.ui_scale_pct)
     }
 
     pub(crate) fn set_open(&mut self, open: bool, settings: &PlayerSettings) {
-        self.open = open;
-        self.listening_action = None;
+        self.listening_rebind = None;
+        self.repeater.clear();
+        self.stick.clear();
+        self.pending_actions.clear();
         if open {
             self.settings = settings.clone();
-            self.rebuild();
-            if let Some(close) = self.close_button.as_mut() {
-                close.grab_focus();
-            }
+            self.last_ui_scale_pct = self.settings.graphics.ui_scale_pct;
+            self.last_glyphs = self.settings.input.controller_glyphs;
+            let vp = self.viewport_size();
+            self.last_viewport = vp;
+            let bounds = OverlayBounds::for_viewport(vp, self.is_drawer());
+            self.rect_lerp.snap(bounds.panel_rect);
+            self.transition
+                .set_open(true, self.settings.graphics.reduce_flashes);
+            self.apply_panel_geometry();
+            self.rebuild_tab();
+            self.apply_panel_geometry();
+            self.sync_transition_visuals();
+            self.set_status(&tab_hint_text(self.nav.tab(), &self.settings));
+            self.queue_chime(UiChime::Confirm, false);
+        } else {
+            self.transition
+                .set_open(false, self.settings.graphics.reduce_flashes);
+            self.sync_transition_visuals();
+            self.set_status("");
         }
-        if let Some(backdrop) = self.backdrop.as_mut() {
-            backdrop.set_visible(open);
-        }
-        self.set_status("");
     }
 
     pub(crate) fn take_dirty(&mut self) -> Option<(DirtyFlags, PlayerSettings)> {
@@ -106,17 +222,49 @@ impl OptionsOverlay {
         Some((flags, self.settings.clone()))
     }
 
+    pub(crate) fn take_pending_toast(&mut self) -> Option<(ToastTone, String, String)> {
+        self.pending_toast.take()
+    }
+
+    pub(crate) fn take_pending_chime(&mut self) -> Option<UiChime> {
+        self.pending_chime.take()
+    }
+
     fn queue_action(&mut self, action: UiAction) {
-        self.pending_action = Some(action);
+        self.pending_actions.push_back(action);
+    }
+
+    fn queue_chime(&mut self, chime: UiChime, throttle: bool) {
+        if throttle && self.chime_cooldown_s > 0.0 {
+            return;
+        }
+        self.pending_chime = Some(chime);
+        if throttle || matches!(chime, UiChime::FmPreview | UiChime::PsgPreview) {
+            self.chime_cooldown_s = 0.065;
+        }
+    }
+
+    fn close_with_cancel_chime(&mut self) {
+        self.queue_chime(UiChime::Cancel, false);
+        self.close();
     }
 
     fn close(&mut self) {
-        self.open = false;
-        self.listening_action = None;
-        if let Some(backdrop) = self.backdrop.as_mut() {
-            backdrop.set_visible(false);
-        }
+        self.listening_rebind = None;
+        self.repeater.clear();
+        self.stick.clear();
+        self.transition
+            .set_open(false, self.settings.graphics.reduce_flashes);
+        self.sync_transition_visuals();
         self.set_status("");
+    }
+
+    fn close_clicked(&mut self) {
+        self.queue_action(UiAction::Close);
+    }
+
+    fn reset_tab_clicked(&mut self) {
+        self.queue_action(UiAction::ResetTab);
     }
 
     fn set_status(&mut self, text: &str) {
@@ -126,13 +274,288 @@ impl OptionsOverlay {
         }
     }
 
-    fn handle_effect(&mut self, effect: RowEffect) {
+    fn apply_panel_geometry(&mut self) {
+        let rect = self.rect_lerp.current();
+        let scale = self.ui_scale();
+        let is_drawer = self.is_drawer();
+        let pad_x = if is_drawer { 18.0 } else { 24.0 } * scale.min(1.25);
+        let pad_y = if is_drawer { 14.0 } else { 18.0 } * scale.min(1.25);
+        if let Some(panel) = self.panel.as_mut() {
+            panel.set_position(rect.position);
+            panel.set_size(rect.size);
+            apply_window_style(panel, is_drawer, pad_x, pad_y);
+        }
+        if let Some(badge) = self.live_preview_badge.as_mut() {
+            badge.set_visible(is_drawer);
+        }
+    }
+
+    fn sync_transition_visuals(&mut self) {
+        let visible = self.transition.is_visible();
+        let alpha = self.transition.eased_alpha();
+        let vp = self.viewport_size();
+        let bounds = OverlayBounds::for_viewport(vp, self.is_drawer());
+        let cur_rect = self.rect_lerp.current();
+        let blur_rect = if self.is_drawer() {
+            let right =
+                (cur_rect.position.x + cur_rect.size.x).clamp(bounds.blur_rect.size.x, vp.x);
+            Rect2::new(Vector2::ZERO, Vector2::new(right, vp.y))
+        } else {
+            bounds.blur_rect
+        };
+        if let Some(blur) = self.blur.as_mut() {
+            blur.set_active(visible);
+            if visible {
+                blur.set_region(blur_rect, vp.x, bounds.scrim_tint);
+                blur.set_intensity(alpha, bounds.scrim_tint);
+            }
+        }
+        let is_drawer = self.is_drawer();
+        let slide_y = if is_drawer {
+            0.0
+        } else {
+            self.transition.slide_offset_px()
+        };
+        if let Some(holder) = self.panel_holder.as_mut() {
+            holder.set_visible(visible);
+            if visible {
+                holder.set_modulate(Color::from_rgba(1.0, 1.0, 1.0, alpha));
+                holder.set_position(Vector2::new(0.0, slide_y));
+            }
+        }
+    }
+
+    fn rebuild_tabs_and_footer(&mut self) {
+        let owner = self.to_gd();
+        let scale = self.ui_scale();
+        if let Some(tabs) = self.tabs_box.as_mut() {
+            clear_children(tabs.upcast_mut::<godot::classes::Node>());
+            self.tab_buttons.clear();
+            for &tab in OptionsTab::ALL {
+                let mut btn = Button::new_alloc();
+                btn.set_text(tab.label());
+                btn.set_focus_mode(FocusMode::NONE);
+                style_tab_button(&mut btn, tab == self.nav.tab());
+                let mut owner_clone = owner.clone();
+                btn.signals().pressed().connect(move || {
+                    owner_clone
+                        .bind_mut()
+                        .queue_action(UiAction::SelectTab(tab));
+                });
+                tabs.add_child(&btn);
+                self.tab_buttons.push(btn);
+            }
+        }
+        let is_drawer = self.is_drawer();
+        let active_tab = self.nav.tab();
+        if let Some(prompts_host) = self.footer_prompts.as_mut() {
+            clear_children(prompts_host.upcast_mut::<godot::classes::Node>());
+            let family = active_controller_glyphs(self.settings.input.controller_glyphs);
+            let drawer_hints = [
+                (PromptAction::PrevNextTab, "Tab"),
+                (PromptAction::Navigate, "Move"),
+                (PromptAction::Adjust, "Edit"),
+                (PromptAction::Reset, "Reset"),
+                (PromptAction::Cancel, "Close"),
+            ];
+            let controls_hints = [
+                (PromptAction::PrevNextTab, "Tab"),
+                (PromptAction::Navigate, "Move"),
+                (PromptAction::Confirm, "Bind"),
+                (PromptAction::Clear, "Clear 2"),
+                (PromptAction::Reset, "Reset"),
+                (PromptAction::Cancel, "Close"),
+            ];
+            let modal_hints = [
+                (PromptAction::PrevNextTab, "Tab"),
+                (PromptAction::Navigate, "Move"),
+                (PromptAction::Adjust, "Edit"),
+                (PromptAction::Reset, "Reset"),
+                (PromptAction::Cancel, "Back"),
+                (PromptAction::Options, "Close"),
+            ];
+            let strip = if is_drawer {
+                build_prompt_footer(family, &drawer_hints, scale.min(1.05))
+            } else if active_tab == OptionsTab::Controls {
+                build_prompt_footer(family, &controls_hints, scale)
+            } else {
+                build_prompt_footer(family, &modal_hints, scale)
+            };
+            prompts_host.add_child(&strip);
+        }
+    }
+
+    fn sync_tab_button_styles(&mut self) {
+        let active_tab = self.nav.tab();
+        for (btn, &tab) in self.tab_buttons.iter_mut().zip(OptionsTab::ALL.iter()) {
+            style_tab_button(btn, tab == active_tab);
+        }
+    }
+
+    fn sync_focused_description_and_scroll(&mut self) {
+        let focused = self.nav.focused_row();
+        if let (Some(pane), Some(row)) = (self.desc_pane.as_mut(), self.current_rows.get(focused)) {
+            pane.set_text(row.description);
+        }
+        if let (Some(scroll), Some(vis)) = (self.scroll.as_mut(), self.row_visuals.get(focused)) {
+            scroll.ensure_control_visible(&vis.panel.clone().upcast::<Control>());
+        }
+    }
+
+    fn sync_in_place(&mut self) {
+        let monitor_count = detected_monitor_count();
+        let tab = self.nav.tab();
+        self.current_rows = rows_for_tab(&self.settings, tab, monitor_count);
+        self.nav.clamp_row(self.current_rows.len());
+        let scale = self.ui_scale();
+        let panel_w = self.rect_lerp.current().size.x;
+        let eff_scale = if self.is_drawer() {
+            scale.min((panel_w / 490.0).max(0.85))
+        } else {
+            scale
+        };
+        sync_rows_in_place(
+            &mut self.row_visuals,
+            &self.current_rows,
+            &self.settings,
+            self.nav.focused_row(),
+            self.nav.binding_slot(),
+            self.listening_rebind.as_ref(),
+            eff_scale,
+        );
+        self.sync_tab_button_styles();
+        if let Some(row) = self.current_rows.get(self.nav.focused_row())
+            && let Some(pane) = self.desc_pane.as_mut()
+        {
+            pane.set_text(row.description);
+        }
+        if self.last_ui_scale_pct != self.settings.graphics.ui_scale_pct {
+            self.last_ui_scale_pct = self.settings.graphics.ui_scale_pct;
+            self.rebuild_tab();
+        } else if self.last_glyphs != self.settings.input.controller_glyphs {
+            self.last_glyphs = self.settings.input.controller_glyphs;
+            self.rebuild_tabs_and_footer();
+        }
+    }
+
+    fn rebuild_tab(&mut self) {
+        let monitor_count = detected_monitor_count();
+        let tab = self.nav.tab();
+        let scale = self.ui_scale();
+        let is_drawer = self.is_drawer();
+        let bounds = OverlayBounds::for_viewport(self.viewport_size(), is_drawer);
+        let rows = rows_for_tab(&self.settings, tab, monitor_count);
+        self.nav.clamp_row(rows.len());
+
+        self.rebuild_tabs_and_footer();
+        let owner = self.to_gd();
+        if let Some(rows_box) = self.rows_box.as_mut() {
+            let layout = RowBuildLayout {
+                tab,
+                rows: &rows,
+                scale,
+                is_drawer,
+                panel_w: bounds.panel_rect.size.x,
+            };
+            let (visuals, meter) = build_tab_rows(rows_box, &owner, &self.settings, &layout);
+            self.row_visuals = visuals;
+            self.deadzone_meter = meter;
+        }
+        self.current_rows = rows;
+        let eff_scale = if is_drawer {
+            scale.min((bounds.panel_rect.size.x / 490.0).max(0.85))
+        } else {
+            scale
+        };
+        sync_rows_in_place(
+            &mut self.row_visuals,
+            &self.current_rows,
+            &self.settings,
+            self.nav.focused_row(),
+            self.nav.binding_slot(),
+            self.listening_rebind.as_ref(),
+            eff_scale,
+        );
+        self.sync_focused_description_and_scroll();
+    }
+
+    fn switch_tab(&mut self, next_tab: OptionsTab) {
+        if next_tab == self.nav.tab() {
+            return;
+        }
+        self.listening_rebind = None;
+        self.repeater.clear();
+        let monitor_count = detected_monitor_count();
+        let next_rows = rows_for_tab(&self.settings, next_tab, monitor_count);
+        self.nav.select_tab(next_tab, next_rows.len());
+        let vp = self.viewport_size();
+        let next_bounds = OverlayBounds::for_viewport(vp, self.is_drawer());
+        self.rect_lerp.set_target(
+            next_bounds.panel_rect,
+            self.settings.graphics.reduce_flashes,
+        );
+        self.set_status(&tab_hint_text(next_tab, &self.settings));
+        self.rebuild_tab();
+        self.apply_panel_geometry();
+        self.sync_transition_visuals();
+        self.queue_chime(UiChime::Confirm, false);
+    }
+
+    fn apply_step_or_activate(&mut self, row: usize, delta: i32, from_repeat: bool) {
+        if let Some(RowControl::Binding { .. }) =
+            self.current_rows.get(row).map(|spec| spec.control)
+        {
+            if delta != 0 {
+                if self.nav.step_binding_slot(delta) {
+                    self.sync_in_place();
+                    self.queue_chime(UiChime::Move, true);
+                }
+                return;
+            }
+            if !from_repeat
+                && let Some(effect) = start_rebind(self.nav.tab(), row, self.nav.binding_slot())
+            {
+                self.handle_effect(effect, row, false);
+            }
+            return;
+        }
+        if from_repeat
+            && matches!(
+                self.current_rows.get(row).map(|r| r.control),
+                Some(RowControl::Toggle(_) | RowControl::ActionTrigger)
+            )
+        {
+            return;
+        }
+        let monitor_count = detected_monitor_count();
+        if let Some(effect) = activate_row(
+            &mut self.settings,
+            self.nav.tab(),
+            row,
+            delta,
+            monitor_count,
+        ) {
+            self.handle_effect(effect, row, from_repeat);
+        }
+    }
+
+    fn handle_effect(&mut self, effect: RowEffect, row: usize, from_repeat: bool) {
         match effect {
             RowEffect::GraphicsChanged
             | RowEffect::AudioChanged
             | RowEffect::GameplayChanged
             | RowEffect::InputChanged => {
                 self.dirty.any = true;
+            }
+            RowEffect::PresetApplied(preset) => {
+                self.dirty.any = true;
+                self.dirty.window = true;
+                self.set_status(&format!("Applied {} preset.", preset.label()));
+                self.pending_toast = Some((
+                    ToastTone::Success,
+                    format!("{} Applied", preset.label()),
+                    "Display, audio, and HUD defaults updated.".to_owned(),
+                ));
             }
             RowEffect::WindowLayoutChanged => {
                 self.dirty.any = true;
@@ -143,188 +566,80 @@ impl OptionsOverlay {
                 self.dirty.any = true;
                 self.dirty.window = true;
             }
-            RowEffect::StartRebind(action) => {
+            RowEffect::StartRebind { action, slot } => {
+                let name = action_display_name(&action);
                 self.set_status(&format!(
-                    "Press any key or controller button for `{action}` (Esc cancels)..."
+                    "Press any key or controller input for {name} ({}) (Esc cancels)...",
+                    slot.label()
                 ));
-                self.listening_action = Some(action);
+                self.listening_rebind = Some((action, slot));
+                self.repeater.clear();
+                self.sync_in_place();
+                self.queue_chime(UiChime::Confirm, false);
                 return;
             }
         }
-        self.rebuild();
-    }
-
-    fn rebuild(&mut self) {
-        let owner = self.to_gd();
-        if let Some(tabs) = self.tabs_box.as_mut() {
-            clear_children(tabs.upcast_mut::<godot::classes::Node>());
-            for &tab in OptionsTab::ALL {
-                let mut btn = Button::new_alloc();
-                let marker = if tab == self.tab { "> " } else { "" };
-                btn.set_text(&format!("{marker}{}", tab.label()));
-                style_compact_button(&mut btn);
-                if tab == self.tab {
-                    btn.add_theme_color_override("font_color", TEXT_GOLD);
-                }
-                let mut owner_clone = owner.clone();
-                btn.signals().pressed().connect(move || {
-                    owner_clone
-                        .bind_mut()
-                        .queue_action(UiAction::SelectTab(tab));
-                });
-                tabs.add_child(&btn);
-            }
-        }
-
-        if let Some(rows_box) = self.rows_box.as_mut() {
-            clear_children(rows_box.upcast_mut::<godot::classes::Node>());
-            let rows = rows_for_tab(&self.settings, self.tab);
-            for (idx, row) in rows.into_iter().enumerate() {
-                let mut hbox = HBoxContainer::new_alloc();
-                hbox.set_h_size_flags(SizeFlags::EXPAND_FILL);
-                hbox.add_theme_constant_override("separation", 10);
-
-                let mut label = styled_label_aligned(
-                    &row.label,
-                    15,
-                    TEXT_WHITE,
-                    false,
-                    HorizontalAlignment::LEFT,
-                );
-                label.set_h_size_flags(SizeFlags::EXPAND_FILL);
-                hbox.add_child(&label);
-
-                let value_label = styled_label_aligned(
-                    &row.value,
-                    15,
-                    TEXT_CYAN,
-                    false,
-                    HorizontalAlignment::RIGHT,
-                );
-                hbox.add_child(&value_label);
-
-                if row.can_step {
-                    let mut minus = Button::new_alloc();
-                    minus.set_text("<");
-                    style_compact_button(&mut minus);
-                    let mut owner_m = owner.clone();
-                    minus.signals().pressed().connect(move || {
-                        owner_m.bind_mut().queue_action(UiAction::StepRow {
-                            row: idx,
-                            delta: -1,
-                        });
-                    });
-                    hbox.add_child(&minus);
-
-                    let mut plus = Button::new_alloc();
-                    plus.set_text(">");
-                    style_compact_button(&mut plus);
-                    let mut owner_p = owner.clone();
-                    plus.signals().pressed().connect(move || {
-                        owner_p
-                            .bind_mut()
-                            .queue_action(UiAction::StepRow { row: idx, delta: 1 });
-                    });
-                    hbox.add_child(&plus);
-                } else if row.is_action_trigger {
-                    let mut pick = Button::new_alloc();
-                    pick.set_text("Select");
-                    style_compact_button(&mut pick);
-                    let mut owner_p = owner.clone();
-                    pick.signals().pressed().connect(move || {
-                        owner_p
-                            .bind_mut()
-                            .queue_action(UiAction::StepRow { row: idx, delta: 0 });
-                    });
-                    hbox.add_child(&pick);
-                }
-
-                let panel = psiv_compact_panel(&hbox, 12.0, 6.0, BORDER_STEEL);
-                rows_box.add_child(&panel);
-            }
-        }
-    }
-
-    fn finish_rebind_input(&mut self, event: &Gd<InputEvent>) -> bool {
-        let Some(action) = self.listening_action.clone() else {
-            return false;
+        let chime = match audio_preview_for_row(self.nav.tab(), row) {
+            Some(AudioPreviewKind::Fm) => UiChime::FmPreview,
+            Some(AudioPreviewKind::Psg) => UiChime::PsgPreview,
+            None => UiChime::Confirm,
         };
-        if let Ok(key_ev) = event.clone().try_cast::<InputEventKey>() {
-            if !key_ev.is_pressed() || key_ev.is_echo() {
-                return true;
-            }
-            let code = if key_ev.get_physical_keycode() != Key::NONE {
-                key_ev.get_physical_keycode()
-            } else {
-                key_ev.get_keycode()
-            };
-            if code == Key::ESCAPE {
-                self.listening_action = None;
-                self.set_status("Rebind cancelled.");
-                return true;
-            }
-            if let Some(name) = key_to_name(code) {
-                let entry = self
-                    .settings
-                    .input
-                    .bindings
-                    .entry(action.clone())
-                    .or_default();
-                assign_primary_key(entry, name.clone());
-                self.listening_action = None;
-                self.set_status(&format!("Bound `{action}` primary key to `{name}`."));
-                self.dirty.any = true;
-                self.rebuild();
-                return true;
-            }
-        } else if let Ok(btn_ev) = event.clone().try_cast::<InputEventJoypadButton>() {
-            if !btn_ev.is_pressed() {
-                return true;
-            }
-            let ord = btn_ev.get_button_index().ord();
-            if let Ok(btn) = u8::try_from(ord) {
-                let entry = self
-                    .settings
-                    .input
-                    .bindings
-                    .entry(action.clone())
-                    .or_default();
-                assign_primary_joy_button(entry, btn);
-                self.listening_action = None;
-                self.set_status(&format!("Bound `{action}` controller button {btn}."));
-                self.dirty.any = true;
-                self.rebuild();
-                return true;
-            }
-        } else if let Ok(axis_ev) = event.clone().try_cast::<InputEventJoypadMotion>() {
-            let val = axis_ev.get_axis_value();
-            if val.abs() >= 0.65
-                && let Ok(axis) = u8::try_from(axis_ev.get_axis().ord())
-            {
-                let entry = self
-                    .settings
-                    .input
-                    .bindings
-                    .entry(action.clone())
-                    .or_default();
-                assign_primary_joy_axis(entry, axis, val > 0.0);
-                self.listening_action = None;
-                self.set_status(&format!("Bound `{action}` controller axis {axis}."));
-                self.dirty.any = true;
-                self.rebuild();
-                return true;
-            }
-        }
-        true
+        self.queue_chime(
+            chime,
+            from_repeat || matches!(chime, UiChime::FmPreview | UiChime::PsgPreview),
+        );
+        self.sync_in_place();
     }
-}
 
-fn clear_children(node: &mut godot::classes::Node) {
-    let count = node.get_child_count();
-    for idx in (0..count).rev() {
-        if let Some(mut child) = node.get_child(idx) {
-            node.remove_child(&child);
-            child.queue_free();
+    fn process_action(&mut self, action: UiAction) {
+        match action {
+            UiAction::SelectTab(tab) => self.switch_tab(tab),
+            UiAction::ResetTab => {
+                let effect = reset_tab(&mut self.settings, self.nav.tab());
+                self.dirty.any = true;
+                if matches!(effect, RowEffect::WindowLayoutChanged) {
+                    self.dirty.window = true;
+                    self.dirty.window_size = true;
+                }
+                self.set_status(&format!(
+                    "Reset {} tab to defaults.",
+                    self.nav.tab().label()
+                ));
+                self.pending_toast = Some((
+                    ToastTone::Info,
+                    format!("{} Tab Reset", self.nav.tab().label()),
+                    "Settings in this category restored to defaults.".to_owned(),
+                ));
+                self.queue_chime(UiChime::Confirm, false);
+                self.sync_in_place();
+            }
+            UiAction::Close => self.close_with_cancel_chime(),
+            UiAction::Row(RowUiAction::FocusDescription(desc)) => {
+                if let Some(pane) = self.desc_pane.as_mut() {
+                    pane.set_text(desc);
+                }
+            }
+            UiAction::Row(RowUiAction::StepRow { row, delta }) => {
+                self.nav.set_focused_row(row, self.current_rows.len());
+                self.apply_step_or_activate(row, delta, false);
+                self.sync_focused_description_and_scroll();
+            }
+            UiAction::Row(RowUiAction::StartRebind { row, slot }) => {
+                self.nav.set_focused_row(row, self.current_rows.len());
+                self.nav.set_binding_slot(slot);
+                if let Some(effect) = start_rebind(self.nav.tab(), row, slot) {
+                    self.handle_effect(effect, row, false);
+                }
+                self.sync_focused_description_and_scroll();
+            }
+            UiAction::Row(RowUiAction::ResetRow(row)) => {
+                self.nav.set_focused_row(row, self.current_rows.len());
+                if let Some(effect) = reset_one(&mut self.settings, self.nav.tab(), row) {
+                    self.set_status("Restored default for selected option.");
+                    self.handle_effect(effect, row, false);
+                }
+                self.sync_focused_description_and_scroll();
+            }
         }
     }
 }
@@ -332,98 +647,186 @@ fn clear_children(node: &mut godot::classes::Node) {
 #[godot_api]
 impl ICanvasLayer for OptionsOverlay {
     fn ready(&mut self) {
-        self.base_mut().set_layer(110);
+        self.base_mut().set_layer(LAYER_OPTIONS);
 
-        let mut backdrop = ColorRect::new_alloc();
-        backdrop.set_anchors_preset(LayoutPreset::FULL_RECT);
-        backdrop.set_color(Color::from_rgba(0.0, 0.02, 0.08, 0.80));
-        backdrop.set_visible(false);
+        let vp = self.viewport_size();
+        self.last_viewport = vp;
+        let bounds = OverlayBounds::for_viewport(vp, self.is_drawer());
+        let scale = self.ui_scale();
+        self.rect_lerp.snap(bounds.panel_rect);
 
-        let mut center = CenterContainer::new_alloc();
-        center.set_anchors_preset(LayoutPreset::FULL_RECT);
+        let mut blur = BlurBackdrop::attach_to(&mut self.base_mut(), bounds.scrim_tint);
+        blur.set_region(bounds.blur_rect, vp.x, bounds.scrim_tint);
 
         let mut col = VBoxContainer::new_alloc();
-        col.set_custom_minimum_size(Vector2::new(760.0, 0.0));
-        col.add_theme_constant_override("separation", 12);
-        col.add_child(&styled_label("OPTIONS  [F1]", 22, TEXT_GOLD, false));
+        col.set_h_size_flags(SizeFlags::EXPAND_FILL);
+        col.set_v_size_flags(SizeFlags::EXPAND_FILL);
+        col.add_theme_constant_override("separation", (8.0 * scale).round() as i32);
+
+        let mut header_row = HBoxContainer::new_alloc();
+        header_row.add_theme_constant_override("separation", 10);
+        let mut title = styled_label_aligned(
+            "OPTIONS",
+            scaled_font(20, scale),
+            TEXT_GOLD,
+            false,
+            HorizontalAlignment::LEFT,
+        );
+        title.set_h_size_flags(SizeFlags::EXPAND_FILL);
+        header_row.add_child(&title);
+
+        let badge = keycap_badge("LIVE PREVIEW ▸", TEXT_CYAN, scale);
+        header_row.add_child(&badge);
+        col.add_child(&header_row);
         col.add_child(&divider());
 
         let mut tabs_box = HBoxContainer::new_alloc();
-        tabs_box.set_alignment(AlignmentMode::CENTER);
-        tabs_box.add_theme_constant_override("separation", 10);
+        tabs_box.set_h_size_flags(SizeFlags::EXPAND_FILL);
+        tabs_box.add_theme_constant_override("separation", (6.0 * scale).round() as i32);
         col.add_child(&tabs_box);
 
         let mut scroll = ScrollContainer::new_alloc();
-        scroll.set_custom_minimum_size(Vector2::new(740.0, 340.0));
         scroll.set_h_size_flags(SizeFlags::EXPAND_FILL);
+        scroll.set_v_size_flags(SizeFlags::EXPAND_FILL);
+        scroll.set_horizontal_scroll_mode(ScrollMode::DISABLED);
 
         let mut rows_box = VBoxContainer::new_alloc();
         rows_box.set_h_size_flags(SizeFlags::EXPAND_FILL);
-        rows_box.add_theme_constant_override("separation", 6);
+        rows_box.add_theme_constant_override("separation", (6.0 * scale).round() as i32);
         scroll.add_child(&rows_box);
         col.add_child(&scroll);
 
-        let mut status_label = styled_label("", 14, TEXT_MUTED, true);
+        let desc_pane = DescriptionPane::create("Select a setting to customize.", scale);
+        col.add_child(desc_pane.root());
+
+        let mut status_label = styled_label_aligned(
+            "",
+            scaled_font(12, scale),
+            TEXT_MUTED,
+            true,
+            HorizontalAlignment::LEFT,
+        );
+        status_label.set_h_size_flags(SizeFlags::EXPAND_FILL);
+        status_label.set_custom_minimum_size(Vector2::new(240.0 * scale, 0.0));
         status_label.set_visible(false);
         col.add_child(&status_label);
 
+        let mut footer = HBoxContainer::new_alloc();
+        footer.add_theme_constant_override("separation", 8);
+
+        let mut reset_tab_btn = Button::new_alloc();
+        reset_tab_btn.set_text("Reset Tab");
+        reset_tab_btn.set_focus_mode(FocusMode::NONE);
+        style_primary_button(&mut reset_tab_btn);
+        reset_tab_btn
+            .signals()
+            .pressed()
+            .connect_other(&self.to_gd(), Self::reset_tab_clicked);
+        footer.add_child(&reset_tab_btn);
+
         let mut close = Button::new_alloc();
         close.set_text("Close [Esc / F1]");
-        style_button(&mut close);
+        close.set_focus_mode(FocusMode::NONE);
+        style_primary_button(&mut close);
+        close.set_h_size_flags(SizeFlags::EXPAND_FILL);
         close
             .signals()
             .pressed()
-            .connect_other(&self.to_gd(), Self::close);
-        col.add_child(&close);
+            .connect_other(&self.to_gd(), Self::close_clicked);
+        footer.add_child(&close);
+        col.add_child(&footer);
 
-        let panel = psiv_window(&col, 28.0, 20.0);
+        let footer_prompts = HBoxContainer::new_alloc();
+        col.add_child(&footer_prompts);
+
+        let mut panel = PanelContainer::new_alloc();
+        panel.add_child(&col);
+        apply_window_style(&mut panel, self.is_drawer(), 18.0, 14.0);
+
         let mut holder = Control::new_alloc();
         holder.set_anchors_preset(LayoutPreset::FULL_RECT);
-        center.add_child(&panel);
-        holder.add_child(&center);
-        backdrop.add_child(&holder);
-        self.base_mut().add_child(&backdrop);
+        holder.set_visible(false);
+        holder.add_child(&panel);
+        self.base_mut().add_child(&holder);
 
-        self.backdrop = Some(backdrop);
+        self.blur = Some(blur);
+        self.panel_holder = Some(holder);
+        self.panel = Some(panel);
+        self.live_preview_badge = Some(badge);
         self.tabs_box = Some(tabs_box);
+        self.scroll = Some(scroll);
         self.rows_box = Some(rows_box);
+        self.desc_pane = Some(desc_pane);
         self.status_label = Some(status_label);
-        self.close_button = Some(close);
-        self.rebuild();
+        self.footer_prompts = Some(footer_prompts);
+
+        self.apply_panel_geometry();
+        self.rebuild_tab();
+        self.apply_panel_geometry();
     }
 
-    fn process(&mut self, _delta: f64) {
-        let Some(action) = self.pending_action.take() else {
-            return;
-        };
-        match action {
-            UiAction::SelectTab(tab) => {
-                self.tab = tab;
-                self.listening_action = None;
-                let hint = if tab == OptionsTab::Controls {
-                    let family = crate::input_remap::active_controller_glyphs(
-                        self.settings.input.controller_glyphs,
-                    );
-                    format!("Active controller glyphs: {family:?}")
-                } else {
-                    String::new()
-                };
-                self.set_status(&hint);
-                self.rebuild();
-            }
-            UiAction::StepRow { row, delta } => {
-                if let Some(effect) = activate_row(&mut self.settings, self.tab, row, delta) {
-                    self.handle_effect(effect);
+    fn process(&mut self, delta: f64) {
+        let dt = delta as f32;
+        if self.rebind_cooldown_s > 0.0 {
+            self.rebind_cooldown_s = (self.rebind_cooldown_s - dt).max(0.0);
+        }
+        if self.chime_cooldown_s > 0.0 {
+            self.chime_cooldown_s = (self.chime_cooldown_s - dt).max(0.0);
+        }
+
+        let vp = self.viewport_size();
+        if self.is_open() && (vp - self.last_viewport).length_squared() > 0.5 {
+            self.last_viewport = vp;
+            let target = OverlayBounds::for_viewport(vp, self.is_drawer());
+            self.rect_lerp.snap(target.panel_rect);
+            self.rebuild_tab();
+            self.apply_panel_geometry();
+            self.sync_transition_visuals();
+        }
+
+        let anim_moved = self.transition.tick(dt);
+        let rect_moved = self.rect_lerp.tick(dt);
+        if rect_moved {
+            self.apply_panel_geometry();
+        }
+        if anim_moved || rect_moved {
+            self.sync_transition_visuals();
+        }
+
+        while let Some(action) = self.pending_actions.pop_front() {
+            self.process_action(action);
+        }
+
+        if self.is_open() && self.listening_rebind.is_none() {
+            let focused = self.nav.focused_row();
+            let accel = matches!(
+                self.current_rows.get(focused).map(|r| r.control),
+                Some(RowControl::Slider { .. })
+            );
+            let (dy, dx) = self.repeater.tick(dt, accel);
+            if dy != 0 {
+                let step = dy.signum();
+                for _ in 0..dy.abs() {
+                    self.move_vertical_and_sync(step, false);
                 }
+            }
+            if dx != 0 {
+                let step = dx.signum();
+                for _ in 0..dx.abs() {
+                    self.apply_step_or_activate(self.nav.focused_row(), step, true);
+                }
+            }
+            if self.nav.tab() == OptionsTab::Controls {
+                self.poll_deadzone_meter();
             }
         }
     }
 
     fn input(&mut self, event: Gd<InputEvent>) {
-        if !self.open {
+        if !self.is_open() {
             return;
         }
-        if self.listening_action.is_some() {
+        if self.listening_rebind.is_some() {
             if self.finish_rebind_input(&event)
                 && let Some(mut vp) = self.base().get_viewport()
             {
@@ -431,124 +834,13 @@ impl ICanvasLayer for OptionsOverlay {
             }
             return;
         }
-        if let Ok(key_ev) = event.clone().try_cast::<InputEventKey>()
-            && key_ev.is_pressed()
-            && !key_ev.is_echo()
+        if event.is_action("psiv_options") {
+            return;
+        }
+        if self.handle_nav_input(&event)
+            && let Some(mut vp) = self.base().get_viewport()
         {
-            match key_ev.get_keycode() {
-                Key::ESCAPE => {
-                    self.close();
-                    if let Some(mut vp) = self.base().get_viewport() {
-                        vp.set_input_as_handled();
-                    }
-                }
-                Key::TAB => {
-                    self.tab = if key_ev.is_shift_pressed() {
-                        self.tab.prev()
-                    } else {
-                        self.tab.next()
-                    };
-                    self.rebuild();
-                    if let Some(mut vp) = self.base().get_viewport() {
-                        vp.set_input_as_handled();
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-}
-
-impl Field {
-    pub(crate) fn core_battle_rng(&self) -> psiv_core::BattleRngMode {
-        let gp = &self.settings_store.settings().gameplay;
-        match gp.battle_rng_mode {
-            DataBattleRngMode::RetailFeel => psiv_core::BattleRngMode::RetailFeel,
-            DataBattleRngMode::Fair => psiv_core::BattleRngMode::Fair,
-            DataBattleRngMode::Seeded => psiv_core::BattleRngMode::Seeded(gp.battle_rng_seed),
-        }
-    }
-
-    pub(crate) fn apply_live_settings(&mut self, window_changed: bool, window_size_changed: bool) {
-        let neutral = self.settings_store.is_verification_neutral();
-        let settings = self.settings_store.settings().clone();
-        if window_changed && !neutral {
-            viewport::apply_window_and_vsync(&settings.graphics, window_size_changed);
-        }
-        self.sync_viewport();
-        if let Some(pp) = self.post_process.as_mut() {
-            pp.bind_mut().apply(&settings.graphics, neutral);
-        }
-        if let Some(audio) = self.audio.as_mut() {
-            audio.apply_settings(&settings.audio);
-        }
-        let rng = self.core_battle_rng();
-        if let Some(session) = self.session.as_mut()
-            && session.battle_rng_mode() != rng
-        {
-            session.set_battle_rng(rng);
-        }
-        sync_input_map(&settings.input, neutral);
-    }
-
-    /// Returns true while the Options menu is open and owns the frame.
-    pub(crate) fn poll_options_and_apply(&mut self) -> bool {
-        let listening = self
-            .options_ui
-            .as_ref()
-            .is_some_and(|ui| ui.bind().is_listening());
-        let pressed = if !listening && !self.title_mods_modal_open() {
-            let down = Input::singleton().is_action_pressed("psiv_options");
-            let edge = down && !self.options_key_down;
-            self.options_key_down = down;
-            edge
-        } else {
-            false
-        };
-
-        if pressed && let Some(ui) = self.options_ui.as_mut() {
-            let next_open = !ui.bind().is_open();
-            let snapshot = self.settings_store.settings().clone();
-            ui.bind_mut().set_open(next_open, &snapshot);
-        }
-
-        let dirty = self
-            .options_ui
-            .as_mut()
-            .and_then(|ui| ui.bind_mut().take_dirty());
-        if let Some((flags, updated)) = dirty {
-            *self.settings_store.settings_mut() = updated;
-            if let Err(err) = self.settings_store.save() {
-                godot_warn!("settings save failed: {err}");
-            }
-            self.apply_live_settings(flags.window, flags.window_size);
-        }
-
-        self.options_ui
-            .as_ref()
-            .is_some_and(|ui| ui.bind().is_open())
-    }
-
-    pub(crate) fn turbo_steps(&self) -> usize {
-        if self.settings_store.is_verification_neutral() {
-            return 1;
-        }
-        if self.session.as_ref().is_some_and(|s| s.title().is_some()) {
-            return 1;
-        }
-        if self
-            .options_ui
-            .as_ref()
-            .is_some_and(|ui| ui.bind().is_open())
-        {
-            return 1;
-        }
-        let gp = &self.settings_store.settings().gameplay;
-        let held = Input::singleton().is_action_pressed("psiv_turbo");
-        if gp.always_turbo || held {
-            usize::from(gp.turbo_multiplier.clamp(2, 4))
-        } else {
-            1
+            vp.set_input_as_handled();
         }
     }
 }

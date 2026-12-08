@@ -559,7 +559,7 @@ if mid['e1_id'] != '10' or mid['e1_hp'] != '25' or mid['e1_atk'] != '16' \
     bad(f"enemy 1 stats are not the ZoranBult record: id={mid['e1_id']} "
         f"hp={mid['e1_hp']} atk={mid['e1_atk']} dfs={mid['e1_dfs']} "
         f"agi={mid['e1_agi_bat']} str={mid['e1_str_bat']} dex={mid['e1_dex_bat']}")
-ok("enemy RAM matches generated/enemies.json id 10 (ZoranBult): hp 25, "
+ok("enemy RAM matches battle/enemies.json id 10 (ZoranBult): hp 25, "
    "atk 16, def 2, agi 6, str 18, dex 8")
 
 # EXP: total accumulates 12 per kill, then divides by the living party count.

@@ -11,6 +11,8 @@ use sha2::{Digest, Sha256};
 
 pub mod ending_credits;
 pub mod ending_staff;
+pub mod identity;
+pub mod memory_verdict;
 
 /// What the staff and credits endings share: pinned oracle frames, ordered
 /// observations, exact comparisons and the verdict that records them. Each
@@ -242,6 +244,164 @@ mod ending_shared {
                 "-observations" => self.observations(directory(request)?),
                 "" => self.verify(request),
                 _ => Err("unknown native verification operation".into()),
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) mod test_contract {
+        use super::*;
+
+        pub(crate) fn ok_comparisons<P: Frame>(ending: &Ending<P>) -> Value {
+            json!(
+                ending
+                    .pairs
+                    .iter()
+                    .map(|p| json!({
+                        "label": p.label(),
+                        "rmse": "0.000000",
+                        "comparison": "Rust comparison report"
+                    }))
+                    .collect::<Vec<_>>()
+            )
+        }
+
+        pub(crate) fn assert_observations_contract<P: Frame>(
+            ending: &Ending<P>,
+            valid: impl Fn() -> Value,
+            required_fields: &[&str],
+            swap: (usize, usize),
+            mut_index: usize,
+            bad_values: &[(&str, Value)],
+        ) {
+            assert!(ending.validate_observations(&valid()).is_ok());
+            for field in required_fields {
+                let mut bad = valid();
+                bad[mut_index].as_object_mut().unwrap().remove(*field);
+                assert!(
+                    ending.validate_observations(&bad).is_err(),
+                    "missing {field}"
+                );
+            }
+            let first = valid()[0].clone();
+            for bad in [Value::Null, json!([]), json!([first])] {
+                assert!(ending.validate_observations(&bad).is_err());
+            }
+            let mut reordered = valid();
+            reordered.as_array_mut().unwrap().swap(swap.0, swap.1);
+            assert!(ending.validate_observations(&reordered).is_err());
+            for (field, wrong) in bad_values {
+                let mut bad = valid();
+                bad[mut_index][*field] = wrong.clone();
+                assert!(
+                    ending.validate_observations(&bad).is_err(),
+                    "{field}: {bad}"
+                );
+            }
+        }
+
+        pub(crate) fn assert_comparisons_contract<P: Frame>(
+            ending: &Ending<P>,
+            negative: &Value,
+            rmse_index: usize,
+        ) {
+            let valid = ok_comparisons(ending);
+            assert!(
+                ending
+                    .validate_comparisons(&valid, negative, &json!([]))
+                    .is_ok()
+            );
+            for metric in [
+                Value::Null,
+                json!(0),
+                json!("0"),
+                json!("0.000001"),
+                json!("NaN"),
+            ] {
+                let mut bad = valid.clone();
+                bad[rmse_index]["rmse"] = metric;
+                assert!(
+                    ending
+                        .validate_comparisons(&bad, negative, &json!([]))
+                        .is_err()
+                );
+            }
+            let mut reordered = valid.clone();
+            reordered.as_array_mut().unwrap().swap(1, 2);
+            assert!(
+                ending
+                    .validate_comparisons(&reordered, negative, &json!([]))
+                    .is_err()
+            );
+            assert!(
+                ending
+                    .validate_comparisons(&json!([]), negative, &json!([]))
+                    .is_err()
+            );
+            let mut missing_report = valid;
+            missing_report[0]["comparison"] = json!("");
+            assert!(
+                ending
+                    .validate_comparisons(&missing_report, negative, &json!([]))
+                    .is_err()
+            );
+        }
+
+        pub(crate) fn assert_negative_control_contract<P: Frame>(ending: &Ending<P>) {
+            let valid = ok_comparisons(ending);
+            for metric in [
+                Value::Null,
+                json!(0),
+                json!("0.000000"),
+                json!("-1"),
+                json!("NaN"),
+                json!("inf"),
+                json!("not a metric"),
+            ] {
+                let bad = json!({"rmse": metric, "comparison": "report"});
+                assert!(
+                    ending
+                        .validate_comparisons(&valid, &bad, &json!([]))
+                        .is_err()
+                );
+            }
+            for leaks in [json!(["leak"]), Value::Null] {
+                assert!(
+                    ending
+                        .validate_comparisons(
+                            &valid,
+                            &json!({"rmse": "1.0", "comparison": "r"}),
+                            &leaks
+                        )
+                        .is_err()
+                );
+            }
+        }
+
+        pub(crate) fn assert_bridge_contract(
+            prefix: &str,
+            pairs: usize,
+            region: Value,
+            tape: &str,
+            scratch: &str,
+            valid_captures: &Value,
+            bad_payloads: &[&str],
+        ) {
+            let plan = crate::exchange(&json!({"operation": format!("{prefix}-plan")})).unwrap();
+            assert_eq!(plan["pairs"].as_array().unwrap().len(), pairs);
+            assert_eq!(plan["region"], region);
+            assert_eq!(plan["tape"], tape);
+            let directory = psiv_testkit::scratch_dir(scratch);
+            let file = directory.join("captures.json");
+            std::fs::write(&file, valid_captures.to_string()).unwrap();
+            let request = json!({
+                "operation": format!("{prefix}-observations"),
+                "directory": directory.path()
+            });
+            assert_eq!(&crate::exchange(&request).unwrap(), valid_captures);
+            for bad in bad_payloads {
+                std::fs::write(&file, bad).unwrap();
+                assert!(crate::exchange(&request).is_err());
             }
         }
     }

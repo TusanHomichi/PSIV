@@ -1,11 +1,11 @@
-//! `_coordinate_sites` and `_movement_evidence` from
-//! `psiv_tools/battle_animations.py`: a small opcode decoder for the direct
+//! `_coordinate_sites` and `_movement_evidence` from retired
+//! `psiv_tools.battle_animations`: a small opcode decoder for the direct
 //! writes to a battle object's `$2C`/`$2E` position and `$30`/`$34`
 //! fixed-point fields, and the movement verdict for the selected object.
 
 use std::collections::BTreeSet;
 
-use super::{int, long, string, word};
+use super::{int, long, s16, string, word};
 use crate::json::Json;
 use crate::rom::hex6;
 
@@ -51,10 +51,6 @@ fn site(object_id: i128, at: usize, field: u16, kind: &str) -> Json {
         .with("field", format!("${field:02X}(a4)"))
         .with("axis", axis(field))
         .with("kind", kind)
-}
-
-fn s16(value: u16) -> i64 {
-    i64::from(value as i16)
 }
 
 fn s32(value: u32) -> i64 {

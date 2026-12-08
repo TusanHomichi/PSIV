@@ -24,48 +24,74 @@ const LATCH: u8 = 0xFE;
 
 /// The event/temp bits read by field-object routines in this module.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct BespokeFlags {
-    /// `EventFlag_PrincipalConfession` (`$0C`).
-    pub principal_confession: bool,
-    /// `EventFlag_IgglanovaZema` (`$33`).
-    pub igglanova_zema: bool,
-    /// `EventFlag_Penguin` (`$8A`).
-    pub penguin: bool,
-    /// `EventFlag_MuskCats` (`$90`).
-    pub musk_cats: bool,
-    /// `EventFlag_InnerSanctuary` (`$96`).
-    pub inner_sanctuary: bool,
-    /// `TempEveFlag_EspMansionGuards` (`$1A`).
-    pub esp_mansion_guards: bool,
-}
+pub struct BespokeFlags(u8);
 
 /// A flag a bespoke routine branches on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
 pub enum BespokeFlag {
     /// Base event bank.
-    PrincipalConfession,
+    PrincipalConfession = 0,
     /// Base event bank.
-    IgglanovaZema,
+    IgglanovaZema = 1,
     /// Base event bank.
-    Penguin,
+    Penguin = 2,
     /// Base event bank.
-    MuskCats,
+    MuskCats = 3,
     /// Base event bank.
-    InnerSanctuary,
+    InnerSanctuary = 4,
     /// Temporary event bank.
-    EspMansionGuards,
+    EspMansionGuards = 5,
 }
 
 impl BespokeFlag {
-    const fn enabled(self, flags: BespokeFlags) -> bool {
+    /// All tracked bespoke event/temp flags in canonical order.
+    pub const ALL: [BespokeFlag; 6] = [
+        BespokeFlag::PrincipalConfession,
+        BespokeFlag::IgglanovaZema,
+        BespokeFlag::Penguin,
+        BespokeFlag::MuskCats,
+        BespokeFlag::InnerSanctuary,
+        BespokeFlag::EspMansionGuards,
+    ];
+
+    /// The persistent event or temporary flag backing this bespoke branch.
+    #[must_use]
+    pub const fn state_flag(self) -> crate::state::Flag {
         match self {
-            BespokeFlag::PrincipalConfession => flags.principal_confession,
-            BespokeFlag::IgglanovaZema => flags.igglanova_zema,
-            BespokeFlag::Penguin => flags.penguin,
-            BespokeFlag::MuskCats => flags.musk_cats,
-            BespokeFlag::InnerSanctuary => flags.inner_sanctuary,
-            BespokeFlag::EspMansionGuards => flags.esp_mansion_guards,
+            BespokeFlag::PrincipalConfession => crate::state::Flag::event(0x0C),
+            BespokeFlag::IgglanovaZema => crate::state::Flag::event(0x33),
+            BespokeFlag::Penguin => crate::state::Flag::event(0x8A),
+            BespokeFlag::MuskCats => crate::state::Flag::event(0x90),
+            BespokeFlag::InnerSanctuary => crate::state::Flag::event(0x96),
+            BespokeFlag::EspMansionGuards => crate::state::Flag::temp(0x1A),
         }
+    }
+}
+
+impl BespokeFlags {
+    /// Captures all bespoke event/temp bits from `state`.
+    #[must_use]
+    pub fn from_state(state: &crate::state::GameState) -> BespokeFlags {
+        let mut out = BespokeFlags::default();
+        for flag in BespokeFlag::ALL {
+            if state.is_set(flag.state_flag()) {
+                out = out.with(flag);
+            }
+        }
+        out
+    }
+
+    /// Returns `self` with `flag` set.
+    #[must_use]
+    pub const fn with(self, flag: BespokeFlag) -> Self {
+        BespokeFlags(self.0 | (1 << (flag as u8)))
+    }
+
+    /// Whether `flag` is set.
+    #[must_use]
+    pub const fn is_set(self, flag: BespokeFlag) -> bool {
+        self.0 & (1 << (flag as u8)) != 0
     }
 }
 
@@ -539,7 +565,8 @@ impl BespokeSet {
                 ..
             } = actor.kind
             {
-                let _ = map.set_npc_interactable(actor.npc_index, !flags.penguin);
+                let _ =
+                    map.set_npc_interactable(actor.npc_index, !flags.is_set(BespokeFlag::Penguin));
             }
         }
     }
@@ -655,7 +682,7 @@ impl BespokeSet {
                 target: FollowTarget::PartyTail,
                 follow_when_set,
                 ..
-            } => flag.enabled(context.flags) != follow_when_set,
+            } => context.flags.is_set(flag) != follow_when_set,
             _ => true,
         };
         if uses_leash && !actor.leash.accepts_delta(dx as i8, dy as i8) {
@@ -714,7 +741,7 @@ impl BespokeSet {
                 after,
                 ..
             } => {
-                if flag.enabled(context.flags) {
+                if context.flags.is_set(flag) {
                     self.next_pattern(index, after)
                 } else {
                     before
@@ -727,7 +754,7 @@ impl BespokeSet {
                 follow_when_set,
                 ..
             } => {
-                if flag.enabled(context.flags) == follow_when_set {
+                if context.flags.is_set(flag) == follow_when_set {
                     follow_command(
                         map,
                         self.actors[index].npc_index,
@@ -740,7 +767,7 @@ impl BespokeSet {
                 }
             }
             BespokeKind::FlaggedRandom { flag, kind, .. } => {
-                if flag.enabled(context.flags) {
+                if context.flags.is_set(flag) {
                     self.next_random(index, kind, rolls, context)
                 } else {
                     0

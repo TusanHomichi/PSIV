@@ -12,10 +12,9 @@ use std::collections::BTreeMap;
 
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 use super::build;
-use crate::test_support::retail_rom;
+use crate::test_support::cached_retail;
 use psiv_testkit::scratch_dir;
 
 /// The record files `build` writes, by manifest key, with their `kind`.
@@ -35,10 +34,11 @@ pub(super) const RECORD_FILES: [(&str, &str, &str); 7] = [
 
 /// One emission: the ROM, the `battle` fragment and each record file's text.
 pub(super) struct Retail {
-    pub rom: Vec<u8>,
+    pub rom: &'static [u8],
     pub fragment: Value,
     pub texts: BTreeMap<&'static str, String>,
     pub files: BTreeMap<&'static str, Value>,
+    pub animations_analysis: Value,
 }
 
 impl Retail {
@@ -73,22 +73,24 @@ fn emit(rom: &crate::Rom, name: &str) -> (Value, BTreeMap<&'static str, String>)
 /// The battle section built once from the local retail ROM.
 pub(super) fn retail() -> Option<&'static Retail> {
     static RETAIL: std::sync::OnceLock<Option<Retail>> = std::sync::OnceLock::new();
-    RETAIL
-        .get_or_init(|| {
-            let rom = retail_rom("battle retail tests")?;
-            let (fragment, texts) = emit(&rom, "battle");
-            let files = texts
-                .iter()
-                .map(|(key, text)| (*key, serde_json::from_str(text).unwrap()))
-                .collect();
-            Some(Retail {
-                rom: rom.bytes().to_vec(),
-                fragment,
-                texts,
-                files,
-            })
-        })
-        .as_ref()
+    cached_retail(&RETAIL, "battle retail tests", |rom| {
+        let (fragment, texts) = emit(rom, "battle");
+        let files = texts
+            .iter()
+            .map(|(key, text)| (*key, serde_json::from_str(text).unwrap()))
+            .collect();
+        let display = super::names::display_names(rom).unwrap();
+        let enemy_names = display.get("enemies").cloned().unwrap_or_default();
+        let animations_analysis =
+            Value::try_from(&super::animations::build(rom.bytes(), &enemy_names).unwrap()).unwrap();
+        Retail {
+            rom: rom.bytes(),
+            fragment,
+            texts,
+            files,
+            animations_analysis,
+        }
+    })
 }
 
 #[test]
@@ -166,7 +168,7 @@ fn the_manifest_headline_names_the_routines_and_the_census() {
 fn the_fragment_hashes_are_the_written_files() {
     let Some(retail) = retail() else { return };
     for (key, ..) in RECORD_FILES {
-        let digest = crate::png::hex(&Sha256::digest(retail.texts[key].as_bytes()));
+        let digest = crate::rom::sha256(retail.texts[key].as_bytes());
         assert_eq!(retail.fragment["files"][key]["sha256"], digest, "{key}");
     }
 }
@@ -183,7 +185,7 @@ fn every_file_is_sorted_two_space_json_ending_in_a_newline() {
 #[test]
 fn emitting_twice_writes_the_same_bytes() {
     let Some(retail) = retail() else { return };
-    let rom = crate::Rom::for_tests(retail.rom.clone());
+    let rom = crate::Rom::for_tests(retail.rom.to_vec());
     let (fragment, texts) = emit(&rom, "battle-again");
     assert_eq!(fragment, retail.fragment);
     assert_eq!(texts, retail.texts);
@@ -211,7 +213,7 @@ fn every_character_equips_items_the_equipment_file_holds() {
 #[test]
 fn text_name_counts_line_up_with_emitted_record_tables() {
     let Some(r) = retail() else { return };
-    let names = Value::try_from(&crate::text::extract_names(&r.rom).unwrap()).unwrap();
+    let names = Value::try_from(&crate::text::extract_names(r.rom).unwrap()).unwrap();
     for (name_table, file, key) in [
         ("enemy_names", "enemies", "enemies"),
         ("enemy_skill_names", "abilities", "enemy_skills"),
@@ -230,4 +232,39 @@ fn text_name_counts_line_up_with_emitted_record_tables() {
     // id zero); no combo record file is emitted by the runtime pack.
     assert_eq!(names["combo_names"].as_array().unwrap().len() + 1, 15);
     assert_eq!(names["combo_names"][0]["id"], 1);
+}
+
+#[test]
+fn enemy_animations_pack_file_omits_extractor_provenance_and_reads_back_typed() {
+    let Some(r) = retail() else { return };
+    let typed: psiv_data::EnemyAnimationsFile = r.typed("enemy_animations");
+    assert_eq!(typed.animations.len(), 153);
+    let entries = r.file("enemy_animations")["animations"].as_array().unwrap();
+    assert_eq!(entries.len(), 153);
+    for entry in entries {
+        for stripped in [
+            "object_records",
+            "attack_plc",
+            "oracle_receipt",
+            "routine_classification",
+            "routine_classification_reason",
+            "frame_sequence_why_not",
+        ] {
+            assert!(
+                entry.get(stripped).is_none(),
+                "enemy {} kept stripped key {stripped}",
+                entry["enemy_id"]
+            );
+        }
+        if let Some(seq) = entry["frame_sequence"].as_object() {
+            assert!(
+                !seq.contains_key("mapping_records"),
+                "enemy {} frame_sequence kept mapping_records",
+                entry["enemy_id"]
+            );
+        }
+        let movement = entry["movement"].as_object().unwrap();
+        assert!(!movement.contains_key("writes"));
+        assert!(!movement.contains_key("runtime"));
+    }
 }

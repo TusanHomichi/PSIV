@@ -5,10 +5,9 @@
 
 mod common;
 
-use common::pack;
+use common::Scenario;
 use psiv_campaign::driver::Driver;
-use psiv_core::{Cell, CharId, Direction, Flag, GameState, PixelPos, RetailLocation, RetailSave};
-use psiv_runtime::Session;
+use psiv_core::{Cell, CharId, Direction, Flag, PixelPos};
 
 const WRECKAGE_F2_PART4: u16 = 0x0B6;
 const CHAZ: CharId = CharId(0);
@@ -16,30 +15,11 @@ const RIKA: CharId = CharId(5);
 const DEMI: CharId = CharId(6);
 
 fn party_at(x: u16, y: u16, flags: &[u16]) -> Option<Driver> {
-    let set = pack()?;
-    let initial = Session::start(set.data.clone())
-        .with_battles(set.battle.clone())
-        .field()
-        .expect("the pack boots");
-    let mut game = GameState::from_snapshot(&initial.runtime().game().snapshot());
-    game.set_party([Some(CHAZ), Some(RIKA), Some(DEMI), None, None]);
-    for flag in flags {
-        game.set(Flag::event(*flag)).expect("flag in range");
-    }
-    let session = Session::start(set.data.clone())
-        .with_battles(set.battle.clone())
-        .from_save(RetailSave {
-            snapshot: game.snapshot(),
-            location: RetailLocation {
-                world_index: 0,
-                map_index_2: 0,
-                map_index: WRECKAGE_F2_PART4,
-                char_x: x * 16,
-                char_y: y * 16,
-            },
-        })
-        .expect("the map loads");
-    Some(Driver::new(session, None))
+    Scenario::new(WRECKAGE_F2_PART4, x, y)
+        .party_slots([Some(CHAZ), Some(RIKA), Some(DEMI), None, None])
+        .flags(flags)
+        .build()
+        .map(|session| Driver::new(session, None))
 }
 
 /// The console row (areas 0 to 2 at row 33) fires `$29`: Rika reads it, the

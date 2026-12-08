@@ -6,15 +6,14 @@
 //! clone's labels are navigation only.
 
 use super::vahal_common::{
-    SFX_ANDROID_SKILL_IMPLANT, SFX_CHEST_OPENED, SFX_POWER_DOWN, sound, standard, wait,
+    SFX_ANDROID_SKILL_IMPLANT, SFX_CHEST_OPENED, SFX_POWER_DOWN, sound, wait,
 };
 use super::{CHAZ, DEMI, GRYZ, RIKA, RUNE};
 use crate::geom::Direction;
 use crate::scene::{ActorRef, SceneOp};
 use crate::scene_presentation::{CameraSubject, PresentationOp, RESTORE_PALETTE, variable_fade};
-use crate::scene_runner::Scene;
+use crate::scenes::{face, face_char, scene, set_event_flag, standard};
 use crate::state::Flag;
-use crate::trigger::EventIndex;
 
 /// `SFXID_Megid`.
 const SFX_MEGID: u8 = 0xC0;
@@ -25,21 +24,16 @@ const SFX_RECOVERY: u8 = 0xCD;
 /// (`$FFFFC3C0`).
 const PHONON_CHEST: ActorRef = ActorRef::Npc(3);
 
-/// `$006C`, `Event_Phonon`, retail `$0722F6..$072427`: the chest in Plate
-/// System F3 opens; with Demi in the party she takes the Phonon unit (entry
-/// `$4E`, the flashes, skill slot 5 := `SkillID_Phonon`); without her entry
-/// `$4F` plays, the lid shuts and `ChestFlag_Phonon` (`$42`) is cleared so
-/// the chest can be opened again.
-pub static PHONON: Scene = Scene {
-    name: "Event_Phonon",
-    event: EventIndex(0x006C),
-    ops: &[
+scene! {
+    /// `$006C`, `Event_Phonon`, retail `$0722F6..$072427`: the chest in Plate
+    /// System F3 opens; with Demi in the party she takes the Phonon unit (entry
+    /// `$4E`, the flashes, skill slot 5 := `SkillID_Phonon`); without her entry
+    /// `$4F` plays, the lid shuts and `ChestFlag_Phonon` (`$42`) is cleared so
+    /// the chest can be opened again.
+    PHONON = "Event_Phonon", 0x006C, [
         // 0-2
         sound(SFX_CHEST_OPENED),
-        SceneOp::Face {
-            actor: PHONON_CHEST,
-            facing: Direction::Up,
-        },
+        face(PHONON_CHEST, Direction::Up),
         wait(40),
         // 3: `FindCharacterSlot(CharID_Demi)`, `bmi.w loc_72404`.
         SceneOp::BranchIfPartyMember {
@@ -82,16 +76,14 @@ pub static PHONON: Scene = Scene {
         // 29-32: `loc_72404`.
         standard(0x4F),
         sound(SFX_CHEST_OPENED),
-        SceneOp::Face {
-            actor: PHONON_CHEST,
-            facing: Direction::Down,
-        },
+        face(PHONON_CHEST, Direction::Down),
         SceneOp::SetFlag {
             flag: Flag::chest(0x42),
             value: false,
         },
-    ],
-};
+
+    ];
+}
 
 const LEADER: ActorRef = ActorRef::PartyMember(0);
 
@@ -105,13 +97,6 @@ const fn dest(who: crate::state::CharId, x: i32, y: i32) -> SceneOp {
     }
 }
 
-const fn face(who: crate::state::CharId, facing: Direction) -> SceneOp {
-    SceneOp::Face {
-        actor: ActorRef::Character(who),
-        facing,
-    }
-}
-
 /// `Palette_Line_2 + $18` (`Palette_Table_Buffer + $38`, line 2's word 12),
 /// as the word offset [`PresentationOp::SetPaletteWords`] takes.
 const ENGINE_LIGHT_WORDS: u16 = 0x1C;
@@ -121,24 +106,20 @@ const ENGINE_LIGHT_WORDS: u16 = 0x1C;
 /// advanced pointer, so the sixth and twelfth passes read the first word of
 /// `loc_6E922`'s code. The table's words stay in the pack
 /// (`presentation/panels.json`, `palettes`).
-const ENGINE_LIGHT: SceneOp = SceneOp::Presentation {
-    op: PresentationOp::PaletteCycleFromTable {
-        source_rom_addr: 0x0006_E908,
-        offset: ENGINE_LIGHT_WORDS,
-        second_skip: 0xE,
-        steps: 16,
-        frame_delay: 8,
-    },
-};
+const ENGINE_LIGHT: SceneOp = SceneOp::Presentation(PresentationOp::PaletteCycleFromTable {
+    source_rom_addr: 0x0006_E908,
+    offset: ENGINE_LIGHT_WORDS,
+    second_skip: 0xE,
+    steps: 16,
+    frame_delay: 8,
+});
 
-/// `$002D`, `Event_PlateSysEngine`, retail `$06E75A..$06E907`: the party
-/// gathers at Plate System F4's engine, Demi reads it (entry `$41`), its
-/// light pulses down and goes out, the leader steps back and
-/// `EventFlag_PlateEngine` (`$61`) is set.
-pub static PLATE_SYS_ENGINE: Scene = Scene {
-    name: "Event_PlateSysEngine",
-    event: EventIndex(0x002D),
-    ops: &[
+scene! {
+    /// `$002D`, `Event_PlateSysEngine`, retail `$06E75A..$06E907`: the party
+    /// gathers at Plate System F4's engine, Demi reads it (entry `$41`), its
+    /// light pulses down and goes out, the leader steps back and
+    /// `EventFlag_PlateEngine` (`$61`) is set.
+    PLATE_SYS_ENGINE = "Event_PlateSysEngine", 0x002D, [
         // 0-5: the party's places around the engine; Rune only if present.
         dest(CHAZ, 0x1E0, 0x190),
         dest(GRYZ, 0x1C0, 0x180),
@@ -152,46 +133,44 @@ pub static PLATE_SYS_ENGINE: Scene = Scene {
         dest(RUNE, 0x230, 0x170),
         // 6-8: `FieldObj_Step_Offset := 0`, `bset #0, Char_Move_Flags`,
         // `DoMainUpdatesLoop($4F)`.
-        SceneOp::SetStepOffset { value: 0 },
-        SceneOp::SetFollowMode { bits: 0b1 },
+        SceneOp::SetStepOffset(0),
+        SceneOp::SetFollowMode(0b1),
         wait(80),
         // 9-14
-        face(CHAZ, Direction::Up),
-        face(GRYZ, Direction::Up),
-        face(RIKA, Direction::Up),
-        face(DEMI, Direction::Up),
+        face_char(CHAZ, Direction::Up),
+        face_char(GRYZ, Direction::Up),
+        face_char(RIKA, Direction::Up),
+        face_char(DEMI, Direction::Up),
         SceneOp::BranchIfPartyMember {
             who: RUNE,
             if_present: 14,
             if_absent: 15,
         },
-        face(RUNE, Direction::Right),
+        face_char(RUNE, Direction::Right),
         // 15-16
         standard(0x41),
         sound(SFX_POWER_DOWN),
         // 17: the light.
         ENGINE_LIGHT,
         // 18-19: the last colour, immediates, then five more `loc_6E922` waits.
-        SceneOp::Presentation {
-            op: PresentationOp::SetPaletteWords {
+        SceneOp::Presentation(PresentationOp::SetPaletteWords {
                 offset: ENGINE_LIGHT_WORDS,
                 first: 0x0EC0,
                 second: 0x00CE,
-            },
-        },
-        SceneOp::WaitFrames { frames: 40 },
+            }),
+        SceneOp::WaitFrames(40),
         // 20: `RunMapUpdates`, `VInt_Prepare`: one frame that updates the map.
         wait(1),
         // 21-24: Demi looks right, then down.
-        face(DEMI, Direction::Right),
+        face_char(DEMI, Direction::Right),
         wait(15),
-        face(DEMI, Direction::Down),
+        face_char(DEMI, Direction::Down),
         wait(30),
         // 25: `popdlg` / `Event_RunDialogue`.
         SceneOp::RunDialogueResume,
         // 26-28: `bclr #0, Char_Move_Flags`, `Event_MoveSingleObject` on
         // `Character_1` to `($1E0,$1C0)`, `DoMainUpdatesLoop($3B)`.
-        SceneOp::SetFollowMode { bits: 0 },
+        SceneOp::SetFollowMode(0),
         SceneOp::MoveActorTo {
             actor: LEADER,
             x: 0x1E0,
@@ -201,16 +180,14 @@ pub static PLATE_SYS_ENGINE: Scene = Scene {
         wait(60),
         // 29-30: `FieldObj_Step_Offset := 1`, `Event_MoveCamera` to the
         // leader at speed 1.
-        SceneOp::SetStepOffset { value: 1 },
+        SceneOp::SetStepOffset(1),
         SceneOp::PanCamera {
             subject: CameraSubject::Actor(LEADER),
             speed: 1,
         },
         // 31-32: `loc_53F14` on `Map_Palettes_Addr`, `EventFlag_PlateEngine`.
         SceneOp::ReloadMapPalette,
-        SceneOp::SetFlag {
-            flag: Flag::event(0x61),
-            value: true,
-        },
-    ],
-};
+        set_event_flag(0x61),
+
+    ];
+}

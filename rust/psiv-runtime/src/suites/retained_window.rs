@@ -1,10 +1,6 @@
 //! Window exits exercised through the runtime's input/scene/window frame order.
 //! The core caller census ties these window kinds to the US image and docs.
 
-use std::path::Path;
-
-use psiv_data::BattleFiles;
-
 use super::palette::{pack_present, runtime_on};
 use crate::dialogue::glue::SceneDialogueOpen;
 use crate::{Button, DialogueSignal, DialogueView, Pad, Runtime, RuntimeEvent};
@@ -79,12 +75,9 @@ fn check_exit(window: DialogueWindow, resume: bool) {
         },
     }];
     if resume {
-        ops.push(SceneOp::RunDialogueResumeWithWindow { window });
+        ops.push(SceneOp::RunDialogueResumeWithWindow(window));
     }
-    ops.extend([
-        SceneOp::WaitFrames { frames: 8 },
-        SceneOp::Return { value: 1 },
-    ]);
+    ops.extend([SceneOp::WaitFrames(8), SceneOp::Return(1)]);
     let scene = Box::leak(Box::new(Scene {
         name: "window exit fixture",
         event: EventIndex(0x5A),
@@ -106,14 +99,12 @@ fn check_exit(window: DialogueWindow, resume: bool) {
             // which portraits or panels the packed entry loaded beforehand.
             let (cram, cycle) = runtime.effects.cram_and_cycle_index();
             cram.apply(
-                &SceneOp::Presentation {
-                    op: psiv_core::PresentationOp::PaletteCopy {
-                        source: psiv_core::PaletteSource::Fill(0x642),
-                        destination: psiv_core::PaletteBuffer::Live,
-                        start: 0,
-                        words: 64,
-                    },
-                },
+                &SceneOp::Presentation(psiv_core::PresentationOp::PaletteCopy {
+                    source: psiv_core::PaletteSource::Fill(0x642),
+                    destination: psiv_core::PaletteBuffer::Live,
+                    start: 0,
+                    words: 64,
+                }),
                 runtime.frames,
                 runtime.data.scene_palettes(),
                 None,
@@ -180,9 +171,7 @@ fn every_retained_caller_holds_its_page_including_the_four_resumes() {
                     window: DialogueWindow::Retained,
                     ..
                 } => false,
-                SceneOp::RunDialogueResumeWithWindow {
-                    window: DialogueWindow::Retained,
-                } => true,
+                SceneOp::RunDialogueResumeWithWindow(DialogueWindow::Retained) => true,
                 _ => continue,
             };
             let routine = if resume { "R2" } else { "D2" };
@@ -226,9 +215,8 @@ fn air_castle_removes_the_torch_and_runs_all_five_records_on_the_close_frame() {
         return;
     }
     let mut runtime = runtime_on(0x187, [Some(CharId(0)), None, None, None, None], &[]);
-    let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime-pack");
     runtime
-        .enable_battles(&BattleFiles::load(&pack).expect("battle files"))
+        .enable_battles(crate::test_pack::battle_files())
         .expect("battles enabled");
     runtime
         .game

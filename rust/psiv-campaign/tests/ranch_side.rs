@@ -3,40 +3,19 @@
 
 mod common;
 
-use common::pack;
+use common::{Scenario, event_flag as flag};
 use psiv_campaign::driver::Driver;
-use psiv_core::{Cell, CharId, Flag, GameState, RetailLocation, RetailSave};
+use psiv_core::Cell;
 use psiv_runtime::Session;
 
 const MILE: u16 = 0x01D;
 const OWNER: usize = 0;
 
 fn party_at(x: u16, y: u16, flags: &[u16]) -> Option<Session> {
-    let set = pack()?;
-    let initial = Session::start(set.data.clone())
-        .with_battles(set.battle.clone())
-        .field()
-        .expect("the pack boots");
-    let mut game = GameState::from_snapshot(&initial.runtime().game().snapshot());
-    game.set_party([Some(CharId(0)), Some(CharId(1)), None, None, None]);
-    for flag in flags {
-        game.set(Flag::event(*flag)).expect("flag in range");
-    }
-    Some(
-        Session::start(set.data.clone())
-            .with_battles(set.battle.clone())
-            .from_save(RetailSave {
-                snapshot: game.snapshot(),
-                location: RetailLocation {
-                    world_index: 0,
-                    map_index_2: 0,
-                    map_index: MILE,
-                    char_x: x * 16,
-                    char_y: y * 16,
-                },
-            })
-            .expect("the map loads"),
-    )
+    Scenario::new(MILE, x, y)
+        .party(&[0, 1])
+        .flags(flags)
+        .build()
 }
 
 /// Whether a movement controller (a walker or a bespoke routine) runs him.
@@ -47,10 +26,6 @@ fn drives_owner(driver: &Driver) -> bool {
         .iter()
         .any(|a| a.npc_index() == OWNER)
         || runtime.wanderers().iter().any(|w| w.npc_index() == OWNER)
-}
-
-fn flag(driver: &Driver, id: u16) -> bool {
-    driver.runtime().game().is_set(Flag::event(id))
 }
 
 /// Tree 3 entry `$11`: `$19` (the guild's job) set reaches `$F6 $70`. He ends

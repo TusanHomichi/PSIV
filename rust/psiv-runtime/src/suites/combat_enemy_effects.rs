@@ -3,57 +3,32 @@
 //! out of the battle (`docs/battle/ENEMY_EFFECT_ABILITIES.md`,
 //! `docs/battle/ENEMY_FUSION.md`).
 use crate::Runtime;
+use crate::test_pack::RuntimeFixture;
 use psiv_core::battle::{BattleEvent, Command, Outcome, RoundOrders, Side, status};
-use psiv_core::{Cell, CharId, Direction, GameState, RetailLocation, RetailSave, StepFrames};
-use psiv_data::{BattleFiles, GameData};
-use std::path::Path;
-
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
+use psiv_core::{Cell, CharId, Direction};
 
 /// A runtime on a constructed durability fixture: Chaz, Alys and Hahn with 999
 /// HP, unrelated to any native save, so that a formation's opening rounds can be
 /// watched.
-pub(super) fn runtime(pack: &Path, files: &BattleFiles) -> Runtime {
-    let mut initial = Runtime::new(
-        GameData::load(pack).unwrap(),
-        0x2B,
-        Cell::new(17, 52),
-        Direction::Up,
-        StepFrames::default(),
-    )
-    .unwrap();
-    initial.enable_battles(files).unwrap();
-    let mut game = GameState::from_snapshot(&initial.game().snapshot());
-    game.set_party([
-        Some(CharId(1)),
-        Some(CharId(0)),
-        Some(CharId(2)),
-        None,
-        None,
-    ]);
-    for character in [1, 0, 2] {
-        let stats = game.roster_mut().get_mut(CharId(character)).unwrap();
-        stats.max_hp = 999;
-        stats.curr_hp = 999;
-        assert_eq!(stats.status, 0, "the fixture starts with no ailment");
-    }
-    let mut rt = Runtime::from_save(
-        GameData::load(pack).unwrap(),
-        RetailSave {
-            snapshot: game.snapshot(),
-            location: RetailLocation {
-                world_index: 0,
-                map_index: 0x2B,
-                map_index_2: 0,
-                char_x: 17 * 16,
-                char_y: 52 * 16,
-            },
-        },
-        StepFrames::default(),
-    )
-    .unwrap();
-    rt.enable_battles(files).unwrap();
-    rt
+pub(super) fn runtime() -> Runtime {
+    RuntimeFixture::new(0x2B)
+        .boot_at(0x2B, Cell::new(17, 52), Direction::Up)
+        .pos_px(17 * 16, 52 * 16)
+        .party([
+            Some(CharId(1)),
+            Some(CharId(0)),
+            Some(CharId(2)),
+            None,
+            None,
+        ])
+        .build_with(|game| {
+            for character in [1, 0, 2] {
+                let stats = game.roster_mut().get_mut(CharId(character)).unwrap();
+                stats.max_hp = 999;
+                stats.curr_hp = 999;
+                assert_eq!(stats.status, 0, "the fixture starts with no ailment");
+            }
+        })
 }
 
 fn leave(rt: &mut Runtime) {
@@ -77,17 +52,15 @@ fn leave(rt: &mut Runtime) {
 
 #[test]
 fn flyscreamr_voice_sleeps_a_member_and_the_battle_exit_wakes_every_sleeper() {
-    let pack = Path::new(PACK);
-    if !pack.join("manifest.json").is_file() {
+    if crate::test_pack::path("manifest.json").is_none() {
         eprintln!("runtime pack absent; skipping");
         return;
     }
-    let files = BattleFiles::load(pack).unwrap();
     // Pack formation 0xD7 is three FlyScreamr (enemy 76), whose regular list
     // holds `$34` VOICE twice and `$33` ACIDBREATH three times.
     let mut slept = false;
     'seeds: for seed in 0..64u32 {
-        let mut rt = runtime(pack, &files);
+        let mut rt = runtime();
         rt.set_rng_seed(0x0BAD_F00D ^ seed.wrapping_mul(0x9E37_79B1));
         rt.start_battle(0xD7, rt.battle_party()).unwrap();
         for _ in 0..4 {
@@ -152,13 +125,11 @@ fn flyscreamr_voice_sleeps_a_member_and_the_battle_exit_wakes_every_sleeper() {
 
 #[test]
 fn two_zol_slugs_fuse_into_one_metaslug_in_the_real_formation() {
-    let pack = Path::new(PACK);
-    if !pack.join("manifest.json").is_file() {
+    if crate::test_pack::path("manifest.json").is_none() {
         eprintln!("runtime pack absent; skipping");
         return;
     }
-    let files = BattleFiles::load(pack).unwrap();
-    let mut rt = runtime(pack, &files);
+    let mut rt = runtime();
     rt.set_rng_seed(0x0BAD_F00D);
     // Pack formation 0xD2 is two ZolSlug (enemy 34); with exactly two on the
     // field every slug turn is Fusion.

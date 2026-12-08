@@ -5,38 +5,27 @@ use std::collections::BTreeMap;
 use psiv_data::{
     COMMAND_UI_ART_PATH, CREDITS_FILE, CREDITS_VERSION, CreditsArt, CreditsCommands,
     CreditsFontUpload, CreditsMapping, CreditsPalette, CreditsText, DAMAGE_DIGIT_ART_PATH,
-    EndingCreditsAssets, FUSION_ART_PATH, PACK_FORMAT_VERSION, PRESENTATION_FILE, Role,
-    SOUND_TEST_FILE, TITLE_PALETTE_CYCLE_FILE,
+    EndingCreditsAssets, EnemyOverlayEntry, EnemyOverlayFile, FUSION_ART_PATH, PACK_FORMAT_VERSION,
+    PRESENTATION_FILE, Role, SOUND_TEST_FILE, Sequence, SequenceFrame, Sheet, SheetFile,
+    SoundTestFile, SoundTestTrack, TITLE_PALETTE_CYCLE_FILE,
 };
 use serde_json::{Map, Value, json};
 
 use super::art::DIALOGUE_CHARS;
 use super::battle_tables::{
-    build_backgrounds_json, build_battle_characters_art, build_battle_enemies_art,
-    build_characters_json, build_command_ui_art, build_damage_digit_art, build_enemies_json,
-    build_enemy_animations_json, build_enemy_attacks_art, build_equipment_json,
+    build_abilities_json, build_backgrounds_json, build_battle_characters_art,
+    build_battle_enemies_art, build_characters_json, build_command_ui_art, build_damage_digit_art,
+    build_enemies_json, build_enemy_animations_json, build_enemy_attacks_art, build_equipment_json,
     build_formations_json, build_fusion_art_json, build_levels_json,
 };
+use crate::rom::sha256 as sha256_hex;
 
 fn zero_digest() -> String {
     "0".repeat(64)
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
-    use sha2::{Digest as _, Sha256};
-    let hash = Sha256::digest(bytes);
-    let mut out = String::with_capacity(64);
-    for b in hash {
-        use std::fmt::Write as _;
-        let _ = write!(&mut out, "{b:02x}");
-    }
-    out
-}
-
-fn serialize_json(v: &Value) -> Vec<u8> {
-    let mut text = serde_json::to_string_pretty(v).expect("sandbox JSON value must serialize");
-    text.push('\n');
-    text.into_bytes()
+fn serialize_typed<T: serde::Serialize>(v: &T) -> Vec<u8> {
+    crate::json::pack_bytes_serialize(v).expect("sandbox JSON value must serialize")
 }
 
 pub(super) fn generate_all_tables(
@@ -47,39 +36,34 @@ pub(super) fn generate_all_tables(
     let version = PACK_FORMAT_VERSION;
 
     // 1. Maps
-    let town_json = build_town_map_json(version);
-    let town_bytes = serialize_json(&town_json);
+    let town_bytes = serialize_typed(&build_town_map_json(version));
     let town_sha = sha256_hex(&town_bytes);
     out.push(("maps/010_SandboxTown.json".to_owned(), town_bytes));
 
-    let hall_json = build_hall_map_json(version);
-    let hall_bytes = serialize_json(&hall_json);
+    let hall_bytes = serialize_typed(&build_hall_map_json(version));
     let hall_sha = sha256_hex(&hall_bytes);
     out.push(("maps/011_SandboxHall.json".to_owned(), hall_bytes));
 
     // 2. Guild & Fifth & Credits
-    let guild_bytes = serialize_json(&build_guild_json(&digest));
+    let guild_bytes = serialize_typed(&build_guild_json(&digest));
     let guild_sha = sha256_hex(&guild_bytes);
     out.push(("guild/guild.json".to_owned(), guild_bytes));
 
-    let fifth_bytes = serialize_json(&build_fifth_json(&digest));
+    let fifth_bytes = serialize_typed(&build_fifth_json(&digest));
     let fifth_sha = sha256_hex(&fifth_bytes);
     out.push(("fifth/fifth.json".to_owned(), fifth_bytes));
 
     let credits = build_credits_assets(&digest);
-    out.push((
-        CREDITS_FILE.to_owned(),
-        serialize_json(&serde_json::to_value(&credits).expect("credits JSON")),
-    ));
+    out.push((CREDITS_FILE.to_owned(), serialize_typed(&credits)));
 
     // 3. Game start & Title
     out.push((
         "game_start.json".to_owned(),
-        serialize_json(&build_game_start_json(version)),
+        serialize_typed(&build_game_start_json(version)),
     ));
     out.push((
         TITLE_PALETTE_CYCLE_FILE.to_owned(),
-        serialize_json(&json!({
+        serialize_typed(&json!({
             "frames": {},
             "press_start": {
                 "main_frame_offset": 0,
@@ -90,49 +74,60 @@ pub(super) fn generate_all_tables(
     ));
     out.push((
         SOUND_TEST_FILE.to_owned(),
-        serialize_json(&json!({
-            "format_version": 1,
-            "track_count": 1,
-            "tracks": [{
-                "index": 0,
-                "title": "SANDBOX PULSE",
-                "sound_id": 0x81,
-                "composer_id": 0,
-                "composer": "ORIGINAL MIT"
-            }]
-        })),
+        serialize_typed(&SoundTestFile {
+            format_version: 1,
+            track_count: 1,
+            repeat_override: None,
+            tracks: vec![SoundTestTrack {
+                index: 0,
+                title: "SANDBOX PULSE".into(),
+                sound_id: 0x81,
+                composer_id: 0,
+                composer: "ORIGINAL MIT".into(),
+            }],
+        }),
     ));
 
     // 4. Sprites
     out.push((
         "sprites/party.json".to_owned(),
-        serialize_json(&build_party_sprites(version)),
+        serialize_typed(&build_sprite_sheet(
+            version,
+            "field_party",
+            "Robin",
+            "sprites/hero.png",
+        )),
     ));
     out.push((
         "sprites/npcs.json".to_owned(),
-        serialize_json(&build_npc_sprites(version)),
+        serialize_typed(&build_sprite_sheet(
+            version,
+            "field_npcs",
+            "Guide",
+            "sprites/guide.png",
+        )),
     ));
 
     // 5. Dialogue
     out.push((
         "dialogue/font.json".to_owned(),
-        serialize_json(&build_font_json(version)),
+        serialize_typed(&build_font_json(version)),
     ));
     out.push((
         "dialogue/window.json".to_owned(),
-        serialize_json(&build_window_json(version)),
+        serialize_typed(&build_window_json(version)),
     ));
     out.push((
         "dialogue/portraits.json".to_owned(),
-        serialize_json(&build_portraits_json(version)),
+        serialize_typed(&build_portraits_json(version)),
     ));
     out.push((
         "dialogue/trees.json".to_owned(),
-        serialize_json(&build_trees_json(version)),
+        serialize_typed(&build_trees_json(version)),
     ));
     out.push((
         PRESENTATION_FILE.to_owned(),
-        serialize_json(&json!({
+        serialize_typed(&json!({
             "format_version": version,
             "palettes": [],
             "panels": [],
@@ -146,73 +141,74 @@ pub(super) fn generate_all_tables(
     // 6. Battle data + art
     out.push((
         "battle/enemies.json".to_owned(),
-        serialize_json(&build_enemies_json(version)),
+        serialize_typed(&build_enemies_json(version)),
     ));
     out.push((
         "battle/enemy_animations.json".to_owned(),
-        serialize_json(&build_enemy_animations_json(version, &digest)),
+        serialize_typed(&build_enemy_animations_json(version, &digest)),
     ));
     out.push((
         "battle/equipment.json".to_owned(),
-        serialize_json(&build_equipment_json(version)),
+        serialize_typed(&build_equipment_json(version)),
     ));
     out.push((
         "battle/characters.json".to_owned(),
-        serialize_json(&build_characters_json(version)),
+        serialize_typed(&build_characters_json(version)),
     ));
     out.push((
         "battle/levels.json".to_owned(),
-        serialize_json(&build_levels_json(version)),
+        serialize_typed(&build_levels_json(version)),
     ));
     out.push((
         "battle/abilities.json".to_owned(),
-        serialize_json(&json!({
-            "format_version": version,
-            "effects": { "table": "0x000000", "count": 44, "bounds_checked": false },
-            "techniques": [],
-            "skills": [],
-            "enemy_skills": [],
-            "item_effects": [],
-            "combos": []
-        })),
+        serialize_typed(&build_abilities_json(version)),
     ));
     out.push((
         "battle/formations.json".to_owned(),
-        serialize_json(&build_formations_json(version)),
+        serialize_typed(&build_formations_json(version)),
     ));
     out.push((
         FUSION_ART_PATH.to_owned(),
-        serialize_json(&build_fusion_art_json(version)),
+        serialize_typed(&build_fusion_art_json(version)),
     ));
     out.push((
         "battle/art/backgrounds.json".to_owned(),
-        serialize_json(&build_backgrounds_json(version)),
+        serialize_typed(&build_backgrounds_json(version)),
     ));
     out.push((
         COMMAND_UI_ART_PATH.to_owned(),
-        serialize_json(&build_command_ui_art(version)),
+        serialize_typed(&build_command_ui_art(version)),
     ));
     out.push((
         DAMAGE_DIGIT_ART_PATH.to_owned(),
-        serialize_json(&build_damage_digit_art(version)),
+        serialize_typed(&build_damage_digit_art(version)),
     ));
     out.push((
         "battle/art/enemies.json".to_owned(),
-        serialize_json(&build_battle_enemies_art()),
+        serialize_typed(&build_battle_enemies_art()),
     ));
     out.push((
         "battle/art/enemy_overlays.json".to_owned(),
-        serialize_json(
-            &json!({ "enemies": [{ "id": 10, "pieces": [] }, { "id": 11, "pieces": [] }] }),
-        ),
+        serialize_typed(&EnemyOverlayFile {
+            enemies: vec![
+                EnemyOverlayEntry {
+                    id: 10,
+                    pieces: Vec::new(),
+                },
+                EnemyOverlayEntry {
+                    id: 11,
+                    pieces: Vec::new(),
+                },
+            ],
+        }),
     ));
     out.push((
         "battle/art/enemy_attacks.json".to_owned(),
-        serialize_json(&build_enemy_attacks_art()),
+        serialize_typed(&build_enemy_attacks_art()),
     ));
     out.push((
         "battle/art/characters.json".to_owned(),
-        serialize_json(&build_battle_characters_art()),
+        serialize_typed(&build_battle_characters_art()),
     ));
 
     // 7. Manifest last so it carries exact map & PNG SHA-256 digests
@@ -283,43 +279,82 @@ pub(super) fn generate_all_tables(
             "chest_flags_set": []
         }
     });
-    out.push(("manifest.json".to_owned(), serialize_json(&manifest)));
+    out.push(("manifest.json".to_owned(), serialize_typed(&manifest)));
     out
 }
 
-fn build_town_map_json(version: u32) -> Value {
-    let mut rows = Vec::with_capacity(14);
-    for y in 0..14u32 {
-        let mut row = Vec::with_capacity(20);
-        for x in 0..20u32 {
-            let cell = if x == 0 || x == 19 || y == 0 || y == 13 {
-                8
-            } else if x == 10 && y == 2 {
-                1
-            } else {
-                0
-            };
+struct SandboxMapSpec<'a> {
+    version: u32,
+    id: u16,
+    id_hex: &'a str,
+    symbol: &'a str,
+    png: &'a str,
+    width_cells: u32,
+    height_cells: u32,
+    door: (u32, u32),
+    changes_music: bool,
+    random_battles: u8,
+    warp: Value,
+    npcs: Vec<Value>,
+    treasure_chests: Vec<Value>,
+}
+
+fn build_sandbox_map(spec: SandboxMapSpec<'_>) -> Value {
+    let mut rows = Vec::with_capacity(spec.height_cells as usize);
+    for y in 0..spec.height_cells {
+        let mut row = Vec::with_capacity(spec.width_cells as usize);
+        for x in 0..spec.width_cells {
+            let cell =
+                if x == 0 || x == spec.width_cells - 1 || y == 0 || y == spec.height_cells - 1 {
+                    8
+                } else if (x, y) == spec.door {
+                    1
+                } else {
+                    0
+                };
             row.push(cell);
         }
         rows.push(row);
     }
     json!({
-        "format_version": version,
-        "id": 16,
-        "id_hex": "0x010",
-        "symbol": "SandboxTown",
+        "format_version": spec.version,
+        "id": spec.id,
+        "id_hex": spec.id_hex,
+        "symbol": spec.symbol,
         "record_offset": "0x000000",
-        "png": "maps/010_SandboxTown.png",
+        "png": spec.png,
         "dimensions": {
-            "width_cells": 20, "height_cells": 14,
-            "width_chunks": 10, "height_chunks": 7,
-            "width_pixels": 320, "height_pixels": 224, "cell_pixels": 16
+            "width_cells": spec.width_cells, "height_cells": spec.height_cells,
+            "width_chunks": spec.width_cells / 2, "height_chunks": spec.height_cells / 2,
+            "width_pixels": spec.width_cells * 16, "height_pixels": spec.height_cells * 16,
+            "cell_pixels": 16
         },
-        "collision": { "plane": "bg", "plane_byte": 1, "width_cells": 20, "height_cells": 14, "rows": rows },
-        "music": { "id": 129, "symbol": "SandboxTown", "changes_music": true },
-        "flags": { "poison": 0, "random_battles": 0, "town_teleport": 0, "dungeon_teleport_index": 0 },
+        "collision": {
+            "plane": "bg", "plane_byte": 1,
+            "width_cells": spec.width_cells, "height_cells": spec.height_cells, "rows": rows
+        },
+        "music": { "id": 129, "symbol": spec.symbol, "changes_music": spec.changes_music },
+        "flags": { "poison": 0, "random_battles": spec.random_battles, "town_teleport": 0, "dungeon_teleport_index": 0 },
         "dialogue_tree": 1,
-        "warps": [{
+        "warps": [spec.warp],
+        "npcs": spec.npcs,
+        "treasure_chests": spec.treasure_chests
+    })
+}
+
+fn build_town_map_json(version: u32) -> Value {
+    build_sandbox_map(SandboxMapSpec {
+        version,
+        id: 16,
+        id_hex: "0x010",
+        symbol: "SandboxTown",
+        png: "maps/010_SandboxTown.png",
+        width_cells: 20,
+        height_cells: 14,
+        door: (10, 2),
+        changes_music: true,
+        random_battles: 0,
+        warp: json!({
             "index": 0, "table": 2, "trigger": "map_change_tile",
             "record_offset": "0x000000",
             "range": { "id": 3, "name": "XYExact" },
@@ -329,9 +364,9 @@ fn build_town_map_json(version: u32) -> Value {
             "destination": { "x_cell": 5, "y_cell": 7 },
             "facing": { "id": 4, "name": "up" },
             "character_alignment": 0
-        }],
-        "npcs": [
-            {
+        }),
+        npcs: vec![
+            json!({
                 "index": 0, "record_offset": "0x000000", "object_id": 56, "symbol": "NPCType1",
                 "x_pixels": 128, "y_pixels": 64, "x_cell": 8, "y_cell": 5,
                 "facing": { "id": 0, "name": "down" },
@@ -341,8 +376,8 @@ fn build_town_map_json(version: u32) -> Value {
                     "idle_sequence": "idle_down", "walk_sequence": "walk_down"
                 },
                 "sprite_reason": null
-            },
-            {
+            }),
+            json!({
                 "index": 1, "record_offset": "0x000000", "object_id": 56, "symbol": "NPCType1",
                 "x_pixels": 192, "y_pixels": 80, "x_cell": 12, "y_cell": 6,
                 "facing": { "id": 0, "name": "down" },
@@ -352,51 +387,31 @@ fn build_town_map_json(version: u32) -> Value {
                     "idle_sequence": "idle_down", "walk_sequence": "walk_down"
                 },
                 "sprite_reason": null
-            }
+            }),
         ],
-        "treasure_chests": [{
+        treasure_chests: vec![json!({
             "index": 0, "record_offset": "0x000000",
             "x_cell": 15, "y_cell": 5, "x_pixels": 240, "y_pixels": 64,
             "white_chest": false, "object_symbol": "TreasureChest",
             "contents_type": "item", "item_id": 125, "item_symbol": "Tonic",
             "meseta": null, "chest_flag": 0
-        }]
+        })],
     })
 }
 
 fn build_hall_map_json(version: u32) -> Value {
-    let mut rows = Vec::with_capacity(10);
-    for y in 0..10u32 {
-        let mut row = Vec::with_capacity(12);
-        for x in 0..12u32 {
-            let cell = if x == 0 || x == 11 || y == 0 || y == 9 {
-                8
-            } else if x == 5 && y == 8 {
-                1
-            } else {
-                0
-            };
-            row.push(cell);
-        }
-        rows.push(row);
-    }
-    json!({
-        "format_version": version,
-        "id": 17,
-        "id_hex": "0x011",
-        "symbol": "SandboxHall",
-        "record_offset": "0x000000",
-        "png": "maps/011_SandboxHall.png",
-        "dimensions": {
-            "width_cells": 12, "height_cells": 10,
-            "width_chunks": 6, "height_chunks": 5,
-            "width_pixels": 192, "height_pixels": 160, "cell_pixels": 16
-        },
-        "collision": { "plane": "bg", "plane_byte": 1, "width_cells": 12, "height_cells": 10, "rows": rows },
-        "music": { "id": 129, "symbol": "SandboxHall", "changes_music": false },
-        "flags": { "poison": 0, "random_battles": 1, "town_teleport": 0, "dungeon_teleport_index": 0 },
-        "dialogue_tree": 1,
-        "warps": [{
+    build_sandbox_map(SandboxMapSpec {
+        version,
+        id: 17,
+        id_hex: "0x011",
+        symbol: "SandboxHall",
+        png: "maps/011_SandboxHall.png",
+        width_cells: 12,
+        height_cells: 10,
+        door: (5, 8),
+        changes_music: false,
+        random_battles: 1,
+        warp: json!({
             "index": 0, "table": 2, "trigger": "map_change_tile",
             "record_offset": "0x000000",
             "range": { "id": 3, "name": "XYExact" },
@@ -406,8 +421,8 @@ fn build_hall_map_json(version: u32) -> Value {
             "destination": { "x_cell": 10, "y_cell": 3 },
             "facing": { "id": 0, "name": "down" },
             "character_alignment": 0
-        }],
-        "npcs": [{
+        }),
+        npcs: vec![json!({
             "index": 0, "record_offset": "0x000000", "object_id": 56, "symbol": "NPCType1",
             "x_pixels": 80, "y_pixels": 48, "x_cell": 5, "y_cell": 4,
             "facing": { "id": 0, "name": "down" },
@@ -417,14 +432,14 @@ fn build_hall_map_json(version: u32) -> Value {
                 "idle_sequence": "idle_down", "walk_sequence": "walk_down"
             },
             "sprite_reason": null
-        }],
-        "treasure_chests": [{
+        })],
+        treasure_chests: vec![json!({
             "index": 1, "record_offset": "0x000000",
             "x_cell": 8, "y_cell": 4, "x_pixels": 128, "y_pixels": 48,
             "white_chest": false, "object_symbol": "TreasureChest",
             "contents_type": "meseta", "item_id": null, "item_symbol": null,
             "meseta": 250, "chest_flag": 1
-        }]
+        })],
     })
 }
 
@@ -574,62 +589,53 @@ fn build_game_start_json(version: u32) -> Value {
     })
 }
 
-fn build_sequences() -> Value {
-    let seq = |a: usize, b: usize| {
-        json!({
-            "frames": [
-                { "index": a, "duration_ticks": 8 },
-                { "index": b, "duration_ticks": 8 }
-            ],
-            "loop": true
-        })
+fn build_sequences() -> BTreeMap<String, Sequence> {
+    let seq = |a: u32, b: u32| Sequence {
+        frames: vec![
+            SequenceFrame {
+                index: a,
+                duration_ticks: 8,
+            },
+            SequenceFrame {
+                index: b,
+                duration_ticks: 8,
+            },
+        ],
+        looping: true,
+        sequence_offset: None,
     };
-    json!({
-        "idle_down": seq(0, 0),
-        "walk_down": seq(0, 1),
-        "idle_up": seq(2, 2),
-        "walk_up": seq(2, 3),
-        "idle_left": seq(4, 4),
-        "walk_left": seq(4, 5),
-        "idle_right": seq(6, 6),
-        "walk_right": seq(6, 7)
-    })
+    BTreeMap::from([
+        ("idle_down".into(), seq(0, 0)),
+        ("walk_down".into(), seq(0, 1)),
+        ("idle_up".into(), seq(2, 2)),
+        ("walk_up".into(), seq(2, 3)),
+        ("idle_left".into(), seq(4, 4)),
+        ("walk_left".into(), seq(4, 5)),
+        ("idle_right".into(), seq(6, 6)),
+        ("walk_right".into(), seq(6, 7)),
+    ])
 }
 
-fn build_party_sprites(version: u32) -> Value {
-    json!({
-        "format_version": version,
-        "kind": "field_party",
-        "sheet_count": 1,
-        "sheets": [{
-            "id": "Robin",
-            "png": "sprites/hero.png",
-            "frame_width": 16,
-            "frame_height": 24,
-            "frame_count": 8,
-            "origin_x": 8,
-            "origin_y": 24,
-            "sequences": build_sequences()
-        }]
-    })
-}
-
-fn build_npc_sprites(version: u32) -> Value {
-    json!({
-        "format_version": version,
-        "kind": "field_npcs",
-        "sheet_count": 1,
-        "sheets": [{
-            "id": "Guide",
-            "png": "sprites/guide.png",
-            "frame_width": 16,
-            "frame_height": 24,
-            "frame_count": 8,
-            "origin_x": 8,
-            "origin_y": 24,
-            "sequences": build_sequences()
-        }]
-    })
+fn build_sprite_sheet(version: u32, kind: &str, id: &str, png: &str) -> SheetFile {
+    SheetFile {
+        format_version: version,
+        kind: Some(kind.into()),
+        sheet_count: 1,
+        sheets: vec![Sheet {
+            id: id.into(),
+            png: png.into(),
+            frame_width: 16,
+            frame_height: 24,
+            frame_count: 8,
+            origin_x: 8,
+            origin_y: 24,
+            sequences: build_sequences(),
+            palette: None,
+            research: Map::new(),
+        }],
+        palette_variants: Vec::new(),
+        research: Map::new(),
+    }
 }
 
 fn build_font_json(version: u32) -> Value {

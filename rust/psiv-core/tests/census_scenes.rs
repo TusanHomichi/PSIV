@@ -126,7 +126,7 @@ fn the_sandworm_sets_its_flag_and_fights_battle_2() {
     assert!(played.effects.iter().any(|e| matches!(
         e,
         SceneEffect::Presentation {
-            op: SceneOp::SetSavedMusic { id: 0x9E }
+            op: SceneOp::SetSavedMusic(0x9E)
         }
     )));
     assert_eq!(returned(&played), Some(1));

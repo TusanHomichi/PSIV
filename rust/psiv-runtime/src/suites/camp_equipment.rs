@@ -2,18 +2,12 @@
 use crate::{CampEquipResult, Runtime};
 use psiv_core::battle::EquipSlot;
 use psiv_core::{CharId, GameState, RetailLocation, RetailSave, StepFrames};
-use psiv_data::{BattleFiles, GameData};
-use std::path::Path;
 
 #[test]
 fn alys_can_equip_two_slashers_and_keep_them_after_reload() {
-    let pack = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack"));
-    if !pack.join("manifest.json").is_file() {
-        eprintln!("runtime pack not present; skipping");
+    let Some((data, files)) = crate::test_pack::try_both("manifest.json") else {
         return;
-    }
-    let data = GameData::load(pack).unwrap();
-    let files = BattleFiles::load(pack).unwrap();
+    };
     let mut game = GameState::new();
     game.set_party([Some(CharId(1)), None, None, None, None]);
     game.inventory_mut().add(9).unwrap();
@@ -34,7 +28,7 @@ fn alys_can_equip_two_slashers_and_keep_them_after_reload() {
         StepFrames::default(),
     )
     .unwrap();
-    runtime.enable_battles(&files).unwrap();
+    runtime.enable_battles(files).unwrap();
     for hand in [EquipSlot::RightHand, EquipSlot::LeftHand] {
         let slot = runtime
             .game()
@@ -67,7 +61,7 @@ fn alys_can_equip_two_slashers_and_keep_them_after_reload() {
         location,
     };
     let mut restored = Runtime::from_save(data, save, StepFrames::default()).unwrap();
-    restored.enable_battles(&files).unwrap();
+    restored.enable_battles(files).unwrap();
     let stats = restored.game().roster().get(CharId(1)).unwrap();
     assert_eq!(&stats.equipment[..2], &[9, 9]);
     assert_eq!(stats.attack.derived, attack);

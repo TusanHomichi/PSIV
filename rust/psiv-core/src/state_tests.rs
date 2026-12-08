@@ -464,9 +464,7 @@ fn story_party_ops_update_in_use_macros_without_duplicating() {
             slot: 2,
             who: CharId(2),
         },
-        SceneOp::Presentation {
-            op: PresentationOp::AddMacro { slot: 2 },
-        },
+        SceneOp::Presentation(PresentationOp::AddMacro { slot: 2 }),
         SceneOp::PromoteNpcToChar {
             npc: 0,
             char_id: CharId(4),

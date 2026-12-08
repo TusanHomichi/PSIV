@@ -2,12 +2,11 @@
 
 [Project overview](../README.md) · [Documentation index](README.md)
 
-`psiv-pack` ([`rust/psiv-pack`](../rust/psiv-pack/)) is the sole runtime
-pack builder, used by both repository tools and release downloads. The Python
-research tools retain independent ROM inspection, table extraction, art export,
-sound extraction and census commands. Commands below run from the repository
-root. Runtime extraction and installation contracts run in the Rust suite
-([build, run and verify](DEVELOPMENT.md#run-checks)).
+`psiv-pack` ([`rust/psiv-pack`](../rust/psiv-pack/)) is the sole ROM extractor and
+runtime pack builder, used by repository tools, tests, and release downloads
+(replacing the retired Python `psiv_tools/` package). Commands below run from the
+repository root. Runtime extraction and installation contracts run in the Rust
+suite ([build, run and verify](DEVELOPMENT.md#run-checks)).
 
 ## Supported ROM
 
@@ -32,14 +31,14 @@ The ROM is **not included** and should never be committed to this project.
 - 504 battle formations plus 27 boss formations, Kosinski-decompressed from the retail blobs
 - 68 encounter formation-index groups (32 candidate formations each)
 - 49 shop inventories plus the shop-location table binding each shop to a map position (inns hold a separate index space)
-- 68 Nemesis-compressed art blobs (10,434 tiles): all 36 dialogue portraits, 20 battle backgrounds, fonts, title art — decoded and verifiable, with a `python -m psiv_tools art` command rendering them to PNG sheets locally
+- 68 Nemesis-compressed art blobs (10,434 tiles): all 36 dialogue portraits, 20 battle backgrounds, fonts, title art — decoded and verified in `rust/psiv-pack/`
 - Mega Drive CRAM palettes: the init/title palettes plus the 31-entry battle-background palette table, with the original 3-bit levels preserved next to widened RGB
 - 10 localized name tables decoded straight from the cartridge (153 enemies, 112 enemy skills, 160 items twice in two fonts, 40 techniques, 54 skills, 54 places, 14 combos, 11 characters, 8 professions), attached to their records as `display_name` alongside the disassembly `symbol`
 - all 43 Kosinski-compressed dialogue trees: 2,736 entries with control codes fully identified and preserved (zero unknown bytes across the corpus)
 - all 417 map records (361 real, 56 null): tilesets, sprites, dimensions, warps, NPC objects, treasure chests, tile animations, dialogue-tree binding, interaction areas, events, palettes, and per-map flags, walked with the loader's own grammar
 - per-map encounter binding: the 416-byte map→group table plus the two Kosinski position grids for the overworlds, cross-validated against the 68 encounter groups
 - map layouts and collision: 32×32-pixel chunks, per-plane layouts, and the 4-bit-per-cell collision grid, proven by rendering Piata/PiataItemShop/IslandCave and cross-checking warp doorways against collision type 1
-- 35 Enigma-compressed plane mappings (35,436 cells): 20 battle backgrounds, the title screen, the Sega logo and the four title portraits, composed against their art and palettes into finished PNGs by `python -m psiv_tools planes`
+- 35 Enigma-compressed plane mappings (35,436 cells): 20 battle backgrounds, the title screen, the Sega logo and the four title portraits, composed against their art and palettes into finished PNGs by `psiv-pack`
 - a runtime pack (`psiv-pack`, gitignored output): all 361 maps — every interior plus both overworld planets — as lean per-map JSON + composed PNG + a priority-overlay PNG for the Rust runtime — collision grids, warp trigger rects transcribed from the 15 `XYRangeJmpTbl` routines (retail uses 9), NPCs, treasure, and a census of what the data actually contains vs what the code permits
 - field sprites (pack format 1): all 11 party sheets and 183 deduplicated NPC sheets with animation sequences transcribed from the cartridge's own `SprMapsPtrs_*`/`FieldObj_Animate` tables — per-frame tick durations, H-flip mirrors, per-object CRAM-line palettes proven from the `$13(a4)` byte, and the 91 invisible trigger objects classified with reasons instead of drawn
 - exact ROM offsets and raw bytes for every extracted record
@@ -50,61 +49,26 @@ The item and enemy `symbol` fields are stable identifiers transcribed from the p
 
 ## Run it
 
-From the project directory, with Python 3.10+:
+From the repository root, with the local prerequisites built ([prepare the local pack](DEVELOPMENT.md#prepare-the-local-pack)):
 
 ```bash
-python -m psiv_tools inspect "/path/to/Phantasy Star IV (USA).md"
-python -m psiv_tools extract "/path/to/Phantasy Star IV (USA).md" generated
+cargo run --release --manifest-path rust/Cargo.toml -p psiv-pack -- "/path/to/Phantasy Star IV (USA).md" runtime-pack
 ```
 
-`extract` writes only the JSON tables; [`regenerate`](#research-outputs)
-writes every research output at once:
-
-```text
-generated/
-├── metadata.json                (the ROM's identity and hashes)
-├── layout_validation.json
-├── tables.json
-├── characters.json
-├── items.json
-├── enemies.json
-├── enemy_skills.json
-├── progression.json
-├── techniques.json
-├── skills.json
-├── combos.json
-├── vehicles.json
-├── formations.json
-├── formation_indexes.json
-├── shops.json
-├── graphics.json
-├── names.json
-├── dialogue.json
-├── maps.json
-├── encounters.json
-├── planes.json
-├── gfx/                         (art sheets, PNG)
-├── planes/                      (composed plane screens, PNG)
-└── battle_art/                  (enemies/ and characters/, PNG)
-```
+`psiv-pack` verifies the ROM's SHA-256 and refuses any other image. Other
+subcommands in the same binary (`rust/psiv-pack/src/main.rs`) generate the
+zero-ROM starter pack (`sandbox <out-dir>`), inspect declared section claims
+(`--claims`), extract event input tables (`event-inputs <rom>`), compare packs
+(`diff`), and manage community mods (`mod <init|diff|check|schema>`).
 
 ## Research outputs
 
-The research outputs come from four producers: `extract` (the JSON tables),
-`art` (`gfx/`), `planes` (`planes/`) and `battle-art` (`battle_art/`). One
-command runs all of them, in that order, into one directory:
-
-```bash
-python3 -m psiv_tools regenerate "/path/to/Phantasy Star IV (USA).md" generated
-```
-
-It prints each step's duration. The directory is a research aid, written on
-request and ignored by Git: no runtime, oracle or test code reads it, and a
-worktree neither builds nor links it (`tools/local_inputs.py`). The oracle
-tools and the tests read the runtime pack `psiv-pack` writes instead: the
-battle tables under `battle/` (formations, encounter groups and map bindings,
-enemies, abilities, characters, levels), the map registry `manifest.json`, and
-the dialogue trees `dialogue/trees.json`.
+The legacy Python `psiv_tools` research emitter (`generated/`) is retired.
+Git still ignores `generated/`, and no runtime, oracle, or test code reads it
+(`tools/local_inputs.py`). The oracle tools and tests read the runtime pack
+`psiv-pack` writes instead: the battle tables under `battle/` (formations,
+encounter groups and map bindings, enemies, abilities, characters, levels), the
+map registry `manifest.json`, and the dialogue trees `dialogue/trees.json`.
 
 ## Proven retail-layout tables
 
@@ -147,13 +111,13 @@ The primary level-table block occupies `0x2856B0..0x28A735` (20,614 bytes). The 
 
 ## Graphics
 
-`psiv_tools/nemesis.py` is transcribed from the game's own `NemDecomp` routine, the same way `kosinski.py` was. Its three load-bearing quirks are documented in `docs/source-notes/formats.md`; the short version is that output length comes from the header alone, the routine reads one lookahead byte it may never use (so consumed length is exact-or-plus-one), and XOR mode accumulates over the whole blob.
+`rust/psiv-pack/src/decode/nemesis.rs` transcribes the game's own `NemDecomp` routine, the same way Kosinski decompression was transcribed. Its three load-bearing quirks are documented in `docs/source-notes/formats.md`; the short version is that output length comes from the header alone, the routine reads one lookahead byte it may never use (so consumed length is exact-or-plus-one), and XOR mode accumulates over the whole blob.
 
 Located art: 12 named singletons (fonts, title/Sega art, window tiles), all 36 dialogue portraits via the pointer table at `0x06A4B0`, and 20 distinct battle backgrounds via the 32-entry table at `0x006ED4` — 68 blobs, 10,434 tiles. Battle backgrounds carry an internal length oracle: each art blob's Enigma plane mapping is stored immediately after it, so the compressed length is derivable from the cartridge alone. Portraits are 36 row-major tiles (48×48). Battle palettes are proven to occupy CRAM line 0 indices 1–13 with index 0 forced black.
 
-`extract` emits only metadata (offsets, sizes, tile counts, sha256s, palette values) — decoded pixels never enter committed files. `python -m psiv_tools art <rom> <outdir>` renders the sheets to PNG locally.
+`psiv-pack` emits only metadata (offsets, sizes, tile counts, sha256s, palette values) into committed JSON — decoded pixels go into the local generated pack's PNGs.
 
-Art composes now: `psiv_tools/enigma.py` (transcribed from the game's own `EniDecomp`, which implements a reduced Enigma — V/H flips only) decodes the plane mappings, and `psiv_tools/planes.py` composes art + mapping + palette into finished screens. Art without a proven palette still renders against a grayscale index ramp rather than a guessed line.
+Art composes through `rust/psiv-pack/src/decode/enigma.rs` (transcribed from the game's own `EniDecomp`, which implements a reduced Enigma — V/H flips only) and `rust/psiv-pack/src/gfx.rs` (`compose`), which pair art + mapping + palette into finished screens. Art without a proven palette still renders against a grayscale index ramp rather than a guessed line.
 
 ## Map layouts and collision
 
@@ -161,7 +125,7 @@ Reproduce the layout and collision checks with the local US retail ROM in place
 (see [local prerequisites](DEVELOPMENT.md#prepare-the-local-pack)):
 
 ```bash
-python3 tools/heavy_lock.py run --class python -- python3 -m unittest tests.test_layouts
+cargo test --manifest-path rust/Cargo.toml -p psiv-pack --lib maps::layouts::
 ```
 
 The former hand-selected layout PNG directory is retired; these checks render
@@ -175,7 +139,7 @@ Original map images and all pre-existing map fields remain unchanged.
 See [the census and frame contract](field/MAP_UPDATES.md) for retail citations,
 supported classes, negative controls and full-pack comparison evidence.
 
-Field maps are built from 32×32-pixel chunks: 16 Mega Drive pattern-name words each, Kosinski-compressed and loaded back to back into `Chunk_Table`. Each plane's layout is one byte per chunk, also Kosinski, and the map record says which plane the collision reader uses. Bit 14 of a chunk word — the bit that would be the high palette-select bit — is a collision flag the game masks off before the VDP sees it (so field tiles can only use CRAM lines 0–1), and the four flags of a 2×2-tile cell spell out a 4-bit collision type per 16 pixels (0 normal, 1 map change, 2 recovery, 8 solid, 9 water, $A sand, $B ice, $C shop; 8–C block). Proven on Piata, PiataItemShop and IslandCave; `tests/test_layouts.py` checks the composed town pixels against a pinned digest, all six doorways against collision type 1, and the shop-location table's counter position against a shop cell. The two overworlds use a paged format: uncompressed 1,024-byte pages of chunk ids streamed through a rolling 4KB window as the camera moves, 128×128 chunks per plane, wrapping at 4,096 px on both axes — the planet is a globe. Nine page-copy hooks rewrite layout cells from event flags (spaceports appearing, the Bio Plant sealing); the pack emits those as `layout_patches`. Priority tiles (bit 15, which survives the collision-bit mask) draw above sprites on hardware; every map with priority tiles gets a transparent overlay PNG so the renderer reproduces that ordering.
+Field maps are built from 32×32-pixel chunks: 16 Mega Drive pattern-name words each, Kosinski-compressed and loaded back to back into `Chunk_Table`. Each plane's layout is one byte per chunk, also Kosinski, and the map record says which plane the collision reader uses. Bit 14 of a chunk word — the bit that would be the high palette-select bit — is a collision flag the game masks off before the VDP sees it (so field tiles can only use CRAM lines 0–1), and the four flags of a 2×2-tile cell spell out a 4-bit collision type per 16 pixels (0 normal, 1 map change, 2 recovery, 8 solid, 9 water, $A sand, $B ice, $C shop; 8–C block). Proven on Piata, PiataItemShop and IslandCave; `rust/psiv-pack/src/maps/layouts/retail_tests.rs` checks the composed town pixels against a pinned digest, all six doorways against collision type 1, and the shop-location table's counter position against a shop cell. The two overworlds use a paged format: uncompressed 1,024-byte pages of chunk ids streamed through a rolling 4KB window as the camera moves, 128×128 chunks per plane, wrapping at 4,096 px on both axes — the planet is a globe. Nine page-copy hooks rewrite layout cells from event flags (spaceports appearing, the Bio Plant sealing); the pack emits those as `layout_patches`. Priority tiles (bit 15, which survives the collision-bit mask) draw above sprites on hardware; every map with priority tiles gets a transparent overlay PNG so the renderer reproduces that ordering.
 
 Live scene writes use the same `patch_tiles` atlas as load-time effects;
 `map_effects.scene_patch_chunks` in the manifest records each map's extracted
@@ -250,14 +214,14 @@ references without requiring any private input.
 With the ROM fixture at the repository root (gitignored):
 
 ```bash
-PYTHONPATH=. python -m unittest discover -s tests -v
+cargo test --manifest-path rust/Cargo.toml -p psiv-pack --no-fail-fast
 ```
 
 The current suite covers ROM identity/checksum, known-layout signatures, dataset counts, representative character/ability/item/enemy records, signed equipment bonuses, level-table pointers, level 2 data, the full level-table mirror, and exact table boundaries.
 
-The Kosinski decoder tests need no ROM: they run against hand-built streams covering literal runs, inline matches, full matches, extended counts, the extra-byte 0/1 distinction, the end marker, and the description-field reload boundary. The formation tests additionally round-trip every decompressed blob against the uncompressed `dc.b` sources in `reference/ps4disasm/battles/`, which is the acceptance criterion for the decoder.
+The Kosinski decoder tests need no ROM: they run against hand-built streams covering literal runs, inline matches, full matches, extended counts, the extra-byte 0/1 distinction, the end marker, and the description-field reload boundary. The formation tests round-trip every decompressed blob against the uncompressed `dc.b` sources in `reference/ps4disasm/battles/`, which is the acceptance criterion for the decoder.
 
-`reference/` is a local, gitignored clone of the public disassembly. The two oracle-backed tests skip with an explicit message when it is missing; restore it with:
+`reference/` is a local, gitignored clone of the public disassembly. Oracle-backed tests skip with an explicit message when it is missing; restore it with:
 
 ```bash
 git clone --depth 1 https://github.com/alechenninger/ps4disasm reference/ps4disasm
@@ -265,7 +229,7 @@ git clone --depth 1 https://github.com/alechenninger/ps4disasm reference/ps4disa
 
 ## Why Python first?
 
-The extractor stays in Python so it remains executable and testable as the
-research bench. The native runtime consumes its output through the Rust/Godot
-workspace below; porting fixed-width big-endian readers and structs into that
-runtime is intentionally boring once the formats are proven.
+The extractor began in Python so it could stay executable and testable as the
+research bench, and was ported into `rust/psiv-pack/` once the formats and
+retail digests were proven so the native runtime and pack builder share one
+verified implementation.

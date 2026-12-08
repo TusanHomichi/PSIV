@@ -8,13 +8,10 @@
 
 use super::*;
 use crate::battle::fixtures;
+pub(super) use crate::battle::fixtures::id;
 use crate::battle::rng::SliceRolls;
 use crate::battle::stats::status;
 use crate::battle::{Roster, Stats};
-
-pub(super) fn id(n: u8) -> FighterId {
-    FighterId::new(n).expect("a fighter id")
-}
 
 /// An enemy record standing in for a pack record: only the id and the AI block
 /// matter to the dispatch.
@@ -164,7 +161,7 @@ fn only_the_two_arms_without_a_d1_leave_the_scan_running() {
 fn every_condition_id_the_pack_names_maps_to_an_arm() {
     let path = match std::env::var_os("PSIV_RUNTIME_PACK") {
         Some(dir) => std::path::PathBuf::from(dir),
-        None => std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime-pack"),
+        None => psiv_testkit::runtime_pack_dir(),
     }
     .join("battle/enemies.json");
     let Ok(text) = std::fs::read_to_string(&path) else {

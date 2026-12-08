@@ -1,4 +1,4 @@
-//! Colours and tiles: the primitives of `psiv_tools/gfx.py`, which owns the
+//! Colours and tiles: the primitives ported from retired `psiv_tools.gfx`, which owned the
 //! receipts. A CRAM word is `%0000BBB0GGG0RRR0`; its 3-bit levels widen to
 //! 8 bits through the GPGX/RGB565 ramp, the one palette choke point. A
 //! pattern is 32 bytes, two pixels a byte, high nybble first.
@@ -147,6 +147,17 @@ pub fn palette_words_rgb(words: &[u16]) -> Vec<[u8; 3]> {
     words.iter().map(|&word| cram_rgb(word)).collect()
 }
 
+/// Decode up to 32 packed 4bpp pattern bytes into 64 palette indices, zero-padding
+/// any trailing slice shorter than [`TILE_SIZE`].
+pub fn decode_tile_bytes(chunk: &[u8]) -> [u8; 64] {
+    let mut out = [0u8; 64];
+    for (i, byte) in chunk.iter().take(TILE_SIZE).enumerate() {
+        out[2 * i] = byte >> 4;
+        out[2 * i + 1] = byte & 0x0F;
+    }
+    out
+}
+
 /// `decode_tile`: one pattern into 64 palette indices, row-major.
 pub fn decode_tile(chunk: &[u8]) -> Result<[u8; 64], GraphicsError> {
     if chunk.len() != TILE_SIZE {
@@ -155,12 +166,120 @@ pub fn decode_tile(chunk: &[u8]) -> Result<[u8; 64], GraphicsError> {
             chunk.len()
         )));
     }
-    let mut out = [0u8; 64];
-    for (i, byte) in chunk.iter().enumerate() {
-        out[2 * i] = byte >> 4;
-        out[2 * i + 1] = byte & 0x0F;
+    Ok(decode_tile_bytes(chunk))
+}
+
+/// Decode every complete 32-byte pattern in `data`, ignoring any trailing partial
+/// bytes.
+pub fn decode_whole_tiles(data: &[u8]) -> Vec<[u8; 64]> {
+    data.as_chunks::<TILE_SIZE>()
+        .0
+        .iter()
+        .map(|chunk| decode_tile_bytes(chunk))
+        .collect()
+}
+
+/// VDP sprite size attribute byte (`%0000HHVV`) -> `(columns, rows)` in 8px tiles.
+pub const fn vdp_sprite_size(size: u8) -> (usize, usize) {
+    ((((size >> 2) & 3) + 1) as usize, ((size & 3) + 1) as usize)
+}
+
+/// How an opaque sprite pixel combines with already-written canvas pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlendMode {
+    /// Hardware SAT sprite order: the first opaque sprite pixel at a canvas
+    /// coordinate wins, leaving later sprites beneath it.
+    FirstOpaqueWins,
+    /// Painter order: each later opaque sprite pixel overwrites earlier ones.
+    OverwriteOpaque,
+}
+
+/// One column-major VDP sprite placed on a pixel canvas.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpriteBlit {
+    pub x: i32,
+    pub y: i32,
+    pub width_tiles: usize,
+    pub height_tiles: usize,
+    pub first_tile: usize,
+    pub h_flip: bool,
+    pub v_flip: bool,
+}
+
+/// Blit `sprite` (column-major 8x8 patterns, whole-sprite H/V flip, index 0
+/// transparent) into `dest` (`canvas.0 * canvas.1`), calling `on_write(idx, px)`
+/// for every pixel written.
+pub fn blit_sprite(
+    canvas: (usize, usize),
+    sprite: SpriteBlit,
+    tiles: &[[u8; 64]],
+    mode: BlendMode,
+    dest: &mut [u8],
+    mut occupied: Option<&mut [bool]>,
+    mut on_write: impl FnMut(usize, u8),
+) -> Result<(), crate::PackError> {
+    let (canvas_w, canvas_h) = canvas;
+    let total = canvas_w
+        .checked_mul(canvas_h)
+        .ok_or_else(|| crate::PackError("sprite canvas dimensions overflow".into()))?;
+    if dest.len() != total {
+        return Err(crate::PackError(format!(
+            "sprite destination has {} pixels, expected {}x{}",
+            dest.len(),
+            canvas_w,
+            canvas_h
+        )));
     }
-    Ok(out)
+    if matches!(mode, BlendMode::FirstOpaqueWins) {
+        let len = occupied.as_deref().map(<[bool]>::len);
+        if len != Some(total) {
+            return Err(crate::PackError(format!(
+                "FirstOpaqueWins requires an occupancy mask matching {}x{}",
+                canvas_w, canvas_h
+            )));
+        }
+    }
+    let px_w = sprite.width_tiles * TILE_WIDTH;
+    let px_h = sprite.height_tiles * TILE_HEIGHT;
+    let max_x = i64::try_from(canvas_w).unwrap_or(i64::MAX);
+    let max_y = i64::try_from(canvas_h).unwrap_or(i64::MAX);
+    for y in 0..px_h {
+        let sy = if sprite.v_flip { px_h - 1 - y } else { y };
+        for x in 0..px_w {
+            let sx = if sprite.h_flip { px_w - 1 - x } else { x };
+            let tile_idx =
+                sprite.first_tile + (sx / TILE_WIDTH) * sprite.height_tiles + sy / TILE_HEIGHT;
+            let tile = tiles.get(tile_idx).ok_or_else(|| {
+                crate::PackError(format!(
+                    "sprite pattern {tile_idx} is outside its {}-tile bank",
+                    tiles.len()
+                ))
+            })?;
+            let pixel = tile[(sy % TILE_HEIGHT) * TILE_WIDTH + sx % TILE_WIDTH];
+            if pixel == 0 {
+                continue;
+            }
+            let target_x = i64::from(sprite.x) + x as i64;
+            let target_y = i64::from(sprite.y) + y as i64;
+            if !(0..max_x).contains(&target_x) || !(0..max_y).contains(&target_y) {
+                return Err(crate::PackError(format!(
+                    "attack sprite pixel ({target_x}, {target_y}) is outside its \
+                     {canvas_w}x{canvas_h} canvas"
+                )));
+            }
+            let target = target_y as usize * canvas_w + target_x as usize;
+            if matches!(mode, BlendMode::FirstOpaqueWins) {
+                let occ = occupied.as_deref_mut().expect("checked above");
+                if occ[target] {
+                    continue;
+                }
+                occ[target] = true;
+            }
+            dest[target] = pixel;
+            on_write(target, pixel);
+        }
+    }
+    Ok(())
 }
 
 /// `decode_tiles`.
@@ -282,7 +401,6 @@ pub fn decompress_art(
     exact: Option<usize>,
     bound: Option<usize>,
 ) -> Result<ArtRecord, crate::PackError> {
-    use sha2::{Digest, Sha256};
     let refuse = |message: String| Err(crate::PackError(message));
     let header = crate::decode::nemesis::read_header(rom, offset)?;
     let (data, consumed) = decodes.nemesis(offset)?;
@@ -325,8 +443,8 @@ pub fn decompress_art(
         header_word: u16::from_be_bytes([rom[offset], rom[offset + 1]]),
         compressed_size: size,
         tile_count: header.tile_count,
-        compressed_sha256: crate::png::hex(&Sha256::digest(compressed)),
-        decompressed_sha256: crate::png::hex(&Sha256::digest(&data)),
+        compressed_sha256: crate::rom::sha256(compressed),
+        decompressed_sha256: crate::rom::sha256(&data),
         data,
     })
 }
@@ -427,5 +545,121 @@ mod tests {
         assert!(compose_sheet(&[], 2).is_err());
         assert!(compose_sheet(&[tile], 0).is_err());
         assert!(render_sheet(&[tile], &GRAYSCALE_RAMP, 16, Some(0)).is_ok());
+    }
+
+    #[test]
+    fn vdp_sprite_blit_modes_flips_and_bounds() {
+        assert_eq!(vdp_sprite_size(0x09), (3, 2));
+        assert_eq!(decode_whole_tiles(&[0x12; 65]).len(), 2);
+
+        let tiles = [[1u8; 64], [2u8; 64], [3u8; 64], [4u8; 64]];
+        let sprite = |first_tile, h_flip, v_flip| SpriteBlit {
+            x: 0,
+            y: 0,
+            width_tiles: 2,
+            height_tiles: 2,
+            first_tile,
+            h_flip,
+            v_flip,
+        };
+        for (h, v, corners) in [
+            (false, false, [1, 3, 2, 4]),
+            (true, false, [3, 1, 4, 2]),
+            (false, true, [2, 4, 1, 3]),
+            (true, true, [4, 2, 3, 1]),
+        ] {
+            let mut dest = vec![0u8; 16 * 16];
+            blit_sprite(
+                (16, 16),
+                sprite(0, h, v),
+                &tiles,
+                BlendMode::OverwriteOpaque,
+                &mut dest,
+                None,
+                |_, _| {},
+            )
+            .unwrap();
+            assert_eq!([dest[0], dest[8], dest[128], dest[136]], corners);
+        }
+
+        let single = |first_tile| SpriteBlit {
+            x: 0,
+            y: 0,
+            width_tiles: 1,
+            height_tiles: 1,
+            first_tile,
+            h_flip: false,
+            v_flip: false,
+        };
+        let mut first_wins = vec![0u8; 64];
+        let mut occ = vec![false; 64];
+        blit_sprite(
+            (8, 8),
+            single(0),
+            &tiles,
+            BlendMode::FirstOpaqueWins,
+            &mut first_wins,
+            Some(&mut occ),
+            |_, _| {},
+        )
+        .unwrap();
+        blit_sprite(
+            (8, 8),
+            single(1),
+            &tiles,
+            BlendMode::FirstOpaqueWins,
+            &mut first_wins,
+            Some(&mut occ),
+            |_, _| {},
+        )
+        .unwrap();
+        assert_eq!(first_wins[0], 1);
+
+        let mut overwrite = vec![0u8; 64];
+        blit_sprite(
+            (8, 8),
+            single(0),
+            &tiles,
+            BlendMode::OverwriteOpaque,
+            &mut overwrite,
+            None,
+            |_, _| {},
+        )
+        .unwrap();
+        blit_sprite(
+            (8, 8),
+            single(1),
+            &tiles,
+            BlendMode::OverwriteOpaque,
+            &mut overwrite,
+            None,
+            |_, _| {},
+        )
+        .unwrap();
+        assert_eq!(overwrite[0], 2);
+
+        let err = blit_sprite(
+            (8, 8),
+            SpriteBlit { x: 4, ..single(0) },
+            &tiles,
+            BlendMode::OverwriteOpaque,
+            &mut overwrite,
+            None,
+            |_, _| {},
+        )
+        .unwrap_err();
+        assert!(err.0.contains("outside its 8x8 canvas"));
+        assert!(
+            blit_sprite(
+                (8, 8),
+                single(99),
+                &tiles,
+                BlendMode::OverwriteOpaque,
+                &mut overwrite,
+                None,
+                |_, _| {},
+            )
+            .is_err()
+        );
     }
 }

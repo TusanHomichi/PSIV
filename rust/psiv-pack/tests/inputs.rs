@@ -11,10 +11,7 @@ fn actual_rust_builder_reads_only_declared_inputs_and_rejects_injected_reads() {
     use std::path::Path;
     use std::process::Command;
     use std::time::Instant;
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .unwrap();
+    let repo = psiv_testkit::repo_root().canonicalize().unwrap();
     let rom_name = "Phantasy Star IV (USA).md";
     let Some(bytes) = audit::retail_bytes(&repo.join(rom_name)) else {
         return;

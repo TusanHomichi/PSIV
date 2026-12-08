@@ -20,7 +20,7 @@ use crate::decode::Decodes;
 use crate::json::Json;
 use crate::rom::hex6;
 use crate::sprites::objects::facing_table_extents;
-use crate::{PackError, Rom, gfx, png};
+use crate::{PackError, Rom, gfx, png, refuse};
 
 const ROM_PANEL_TABLE: usize = 0x07B000;
 const PANEL_RECORD_SIZE: usize = 0x1E;
@@ -133,10 +133,6 @@ const PALETTE_REQUESTS: [(usize, usize); 25] = [
     (0x07_A274, 22),
     (0x07_A2A0, 10),
 ];
-
-fn refuse<T>(message: String) -> Result<T, PackError> {
-    Err(PackError(message))
-}
 
 /// Every panel id decoded into the presentation pack, sorted and distinct:
 /// dialogue `$F2 LoadPanel` actions plus every `SceneOp::PanelCreate` in the
@@ -274,7 +270,7 @@ fn panel(
         palette_a,
     )?;
     if (a.width, a.height) != (columns * 8, rows * 8) {
-        return refuse("Panel A dimensions disagree with its record".into());
+        return refuse("Panel A dimensions disagree with its record");
     }
     let b = if art_b != 0xFFFF && mapping_b != 0 {
         let b = layer(
@@ -287,7 +283,7 @@ fn panel(
             palette_b,
         )?;
         if (b.width, b.height) != (a.width, a.height) {
-            return refuse("Panel B dimensions disagree with Panel A".into());
+            return refuse("Panel B dimensions disagree with Panel A");
         }
         Some(b)
     } else {
@@ -620,7 +616,7 @@ mod tests {
         let synthetic = [psiv_core::Scene {
             event: psiv_core::EventIndex(0x00FF),
             name: "Synthetic_MissingPanel",
-            ops: &[psiv_core::SceneOp::PanelCreate { id: 0x01BF }],
+            ops: &[psiv_core::SceneOp::PanelCreate(0x01BF)],
         }];
         assert_eq!(
             psiv_core::missing_panel_ids(&synthetic, &decoded),

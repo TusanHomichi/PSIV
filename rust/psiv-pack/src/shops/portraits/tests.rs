@@ -3,7 +3,6 @@ use super::*;
 use crate::decode::nemesis;
 use crate::test_support::retail_rom;
 use psiv_testkit::scratch_dir;
-use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::io::Write;
 
@@ -65,10 +64,9 @@ fn all_eight_portraits_keep_source_pixels_palette_and_shared_images() {
     for (record, art) in records.iter().zip(expected_art) {
         assert_eq!(record.record.art, format!("0x{art:06X}"));
         assert_eq!(record.record.png, format!("shops/portraits/{art:06x}.png"));
-        let extra = Value::try_from(&record.research).unwrap();
-        assert_eq!(extra["size_pixels"], json!([48, 48]));
-        assert_eq!(extra["cram_line"], 2);
-        assert_eq!(extra["mapping"], "0x2A2B36");
+        assert_eq!(record.size_pixels, [48, 48]);
+        assert_eq!(record.cram_line, 2);
+        assert_eq!(record.mapping, "0x2A2B36");
         let bytes = std::fs::read(root.join(&record.record.png)).unwrap();
         let image = png::decode(&bytes).unwrap();
         assert_eq!((image.width, image.height, image.colour), (48, 48, 3));
@@ -76,7 +74,7 @@ fn all_eight_portraits_keep_source_pixels_palette_and_shared_images() {
         assert_eq!(image.trns, [0]);
         let (raw, consumed) = nemesis::decompress(data, art as usize).unwrap();
         assert_eq!(raw.len(), 36 * 32);
-        assert_eq!(extra["source_consumed"], consumed);
+        assert_eq!(record.source_consumed, consumed);
         // Read packed nibbles directly; do not reuse decode_tiles or the
         // production compositor to predict the pixels under test.
         let mut expected = Vec::new();
@@ -90,7 +88,7 @@ fn all_eight_portraits_keep_source_pixels_palette_and_shared_images() {
         assert_eq!(image.pixels, expected, "portrait pixels at {art:#x}");
         assert!(expected.iter().any(|&p| p != 0));
         let digest = png::image_sha256(&bytes).unwrap();
-        assert_eq!(extra["png_sha256"], digest);
+        assert_eq!(record.png_sha256, digest);
         let alternate = uncompressed_png(&bytes);
         assert_ne!(alternate, bytes);
         assert_eq!(png::image_sha256(&alternate).unwrap(), digest);

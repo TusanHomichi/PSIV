@@ -2,22 +2,14 @@
 //! map until the 1-in-32 roll fires, and check the formation came from that
 //! map's own group.
 
-use std::path::Path;
-
 use crate::{EncounterClock, Runtime, RuntimeEvent};
 use psiv_core::{Cell, CollisionType, Direction, Input, StepFrames};
-use psiv_data::{BattleFiles, GameData};
-
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
 
 #[test]
 fn walking_an_encounter_map_rolls_a_formation_from_its_group() {
-    if !Path::new(PACK).join("battle").is_dir() {
-        eprintln!("pack battle section not present; skipping");
+    let Some((data, files)) = crate::test_pack::try_both("battle") else {
         return;
-    }
-    let files = BattleFiles::load(Path::new(PACK)).expect("battle files load");
-    let data = GameData::load(Path::new(PACK)).expect("pack loads");
+    };
 
     // Pick a group-bound map and a spot where two vertically adjacent cells
     // are walkable, unsuppressed, and inside the map — derived from the pack
@@ -61,7 +53,7 @@ fn walking_an_encounter_map_rolls_a_formation_from_its_group() {
 
     let mut rt =
         Runtime::new(data, map_id, spawn, Direction::Down, StepFrames::default()).expect("spawn");
-    rt.enable_battles(&files).expect("battle data converts");
+    rt.enable_battles(files).expect("battle data converts");
 
     let group_formations: Vec<u16> = files
         .formations
@@ -109,12 +101,9 @@ fn walking_an_encounter_map_rolls_a_formation_from_its_group() {
 
 #[test]
 fn a_battle_round_trips_through_the_roster() {
-    if !Path::new(PACK).join("battle").is_dir() {
-        eprintln!("pack battle section not present; skipping");
+    let Some((data, files)) = crate::test_pack::try_both("battle") else {
         return;
-    }
-    let files = BattleFiles::load(Path::new(PACK)).expect("battle files load");
-    let data = GameData::load(Path::new(PACK)).expect("pack loads");
+    };
 
     // Spawn at game start (Chaz alone), enable battles: the roster seats all
     // eleven from the pack through the one seating path.
@@ -127,7 +116,7 @@ fn a_battle_round_trips_through_the_roster() {
         psiv_core::StepFrames::default(),
     )
     .expect("spawn");
-    rt.enable_battles(&files).expect("battles enable");
+    rt.enable_battles(files).expect("battles enable");
 
     let party = rt.battle_party();
     assert_eq!(party.len(), 1, "Chaz alone at first control");
@@ -188,12 +177,9 @@ fn a_battle_round_trips_through_the_roster() {
 
 #[test]
 fn victory_item_drop_grants_when_space_exists_and_queues_swap_when_pack_is_full() {
-    let pack = Path::new(PACK);
-    if !pack.join("manifest.json").exists() {
+    let Some((data, files)) = crate::test_pack::try_both("manifest.json") else {
         return;
-    }
-    let data = GameData::load(pack).unwrap();
-    let files = psiv_data::BattleFiles::load(pack).unwrap();
+    };
     let (formation_id, expected_item) = files
         .formations
         .formations
@@ -217,7 +203,7 @@ fn victory_item_drop_grants_when_space_exists_and_queues_swap_when_pack_is_full(
             StepFrames::default(),
         )
         .unwrap();
-        rt.enable_battles(&files).unwrap();
+        rt.enable_battles(files).unwrap();
         rt.frames = seed_frames;
         let mut party = rt.battle_party();
         for m in &mut party {
@@ -284,7 +270,7 @@ fn victory_item_drop_grants_when_space_exists_and_queues_swap_when_pack_is_full(
         StepFrames::default(),
     )
     .unwrap();
-    rt.enable_battles(&files).unwrap();
+    rt.enable_battles(files).unwrap();
     rt.frames = seed_frames;
     *rt.game.inventory_mut() = psiv_core::Inventory::from_slots([125; 40]);
     let mut party = rt.battle_party();

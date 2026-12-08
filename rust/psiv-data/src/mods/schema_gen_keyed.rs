@@ -18,7 +18,10 @@ use std::collections::{BTreeMap, BTreeSet};
 /// - Additive-capable tables (`spec.allow_add`) additionally allow an explicit
 ///   `"$add"` array property on the object form whose items must satisfy the
 ///   complete-record `<Item>New` schema (all required fields, `additionalProperties: false`).
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "carries schema node, path, keyed spec, raw defs, output defs, and visited set"
+)]
 pub(super) fn build_keyed_array_schema(
     obj: &Map<String, Value>,
     arr_nullable: bool,

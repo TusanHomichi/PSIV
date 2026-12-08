@@ -524,7 +524,7 @@ mod tests {
     };
     use crate::DataError;
     use crate::mods::PackOverlay;
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
 
     /// An overlay whose base pack does not exist, holding only `files`.
     fn overlay(files: &[(&str, &str)]) -> PackOverlay {
@@ -656,11 +656,9 @@ mod tests {
     /// the SFX channel bytes `$04`/`$05` land on FM4/FM5.
     #[test]
     fn the_real_pack_decodes_retail_channels() {
-        let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime-pack");
-        if !pack.join("manifest.json").is_file() {
-            eprintln!("runtime pack not present; skipping");
+        let Some(pack) = psiv_testkit::runtime_pack("manifest.json") else {
             return;
-        }
+        };
         let sound = SoundFiles::load(&pack).expect("sound/ loads");
         for record in sound.music_records() {
             let dac: Vec<_> = record.tracks.iter().filter(|track| track.dac).collect();

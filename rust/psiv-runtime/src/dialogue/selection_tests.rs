@@ -1,27 +1,18 @@
 //! Live selector, scene-tree and missing-data controls for issue #79.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use psiv_core::{Cell, Direction, StepFrames};
-use psiv_data::GameData;
 
 use super::DialogueSignal;
 use super::selection::DialogueSource;
 use crate::Runtime;
 
 fn runtime() -> Option<Runtime> {
-    let path = std::env::var_os("PSIV_RUNTIME_PACK").map_or_else(
-        || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime-pack"),
-        PathBuf::from,
-    );
-    if !path.join("manifest.json").is_file() {
-        eprintln!("skipping: runtime pack absent at {}", path.display());
-        return None;
-    }
+    let data = crate::test_pack::try_game_data("manifest.json")?;
     Some(
         Runtime::new(
-            GameData::load(&path).expect("pack loads"),
+            data,
             0x10,
             Cell::new(14, 21),
             Direction::Down,
@@ -92,12 +83,12 @@ fn scene_explicit_tree_is_not_replaced_by_the_world_selector() {
         .find(|tree| tree.tree != rt.map_record().unwrap().dialogue_tree)
         .unwrap()
         .clone();
-    rt.scene_tree_address = explicit.rom_address();
+    rt.scene_scope.tree_address = explicit.rom_address();
     for world in 0..6 {
         rt.set_world_index(world);
         assert_eq!(rt.scene_dialogue_tree(), Some(explicit.tree));
     }
-    rt.scene_tree_address = Some(u32::MAX);
+    rt.scene_scope.tree_address = Some(u32::MAX);
     assert_eq!(
         rt.scene_dialogue_tree(),
         None,

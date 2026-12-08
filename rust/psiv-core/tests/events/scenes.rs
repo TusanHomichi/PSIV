@@ -226,7 +226,7 @@ fn a_wait_blocks_for_exactly_its_tick_count() {
     let map = map_with(&["..", ".."], vec![], vec![]);
     let mut state = GameState::new();
     static WAITING: &[SceneOp] = &[
-        SceneOp::Wait { ticks: 3 },
+        SceneOp::Wait(3),
         SceneOp::SetFlag {
             flag: Flag::event(1),
             value: true,
@@ -258,7 +258,7 @@ fn a_wait_blocks_for_exactly_its_tick_count() {
 fn a_zero_tick_wait_does_not_block() {
     let map = map_with(&["..", ".."], vec![], vec![]);
     let mut state = GameState::new();
-    static NOWAIT: &[SceneOp] = &[SceneOp::Wait { ticks: 0 }, SceneOp::End];
+    static NOWAIT: &[SceneOp] = &[SceneOp::Wait(0), SceneOp::End];
     let mut runner = SceneRunner::new(NOWAIT, vec![], frames());
     assert_eq!(
         runner.tick(&map, &mut state, SceneInput::None),
@@ -321,9 +321,7 @@ fn dialogue_resume_retains_or_replaces_its_window_routine() {
             window: DialogueWindow::Cutscene,
         },
         SceneOp::RunDialogueResume,
-        SceneOp::RunDialogueResumeWithWindow {
-            window: DialogueWindow::Ending,
-        },
+        SceneOp::RunDialogueResumeWithWindow(DialogueWindow::Ending),
         SceneOp::End,
     ];
     let mut runner = SceneRunner::new(OPS, vec![], frames());
@@ -435,7 +433,7 @@ fn an_unknown_actor_faults_rather_than_being_ignored() {
 fn a_jump_loop_with_no_wait_faults_instead_of_hanging() {
     let map = map_with(&["..", ".."], vec![], vec![]);
     let mut state = GameState::new();
-    static LOOP: &[SceneOp] = &[SceneOp::Jump { to: 0 }];
+    static LOOP: &[SceneOp] = &[SceneOp::Jump(0)];
     let mut runner = SceneRunner::new(LOOP, vec![], frames());
 
     assert_eq!(
@@ -448,7 +446,7 @@ fn a_jump_loop_with_no_wait_faults_instead_of_hanging() {
 fn a_jump_past_the_end_faults() {
     let map = map_with(&["..", ".."], vec![], vec![]);
     let mut state = GameState::new();
-    static BAD: &[SceneOp] = &[SceneOp::Jump { to: 99 }, SceneOp::End];
+    static BAD: &[SceneOp] = &[SceneOp::Jump(99), SceneOp::End];
     let mut runner = SceneRunner::new(BAD, vec![], frames());
     assert_eq!(
         runner.tick(&map, &mut state, SceneInput::None),
@@ -460,13 +458,13 @@ fn a_jump_past_the_end_faults() {
 fn running_off_the_end_finishes_cleanly() {
     let map = map_with(&["..", ".."], vec![], vec![]);
     let mut state = GameState::new();
-    static NO_END: &[SceneOp] = &[SceneOp::PlaySound { id: 3 }];
+    static NO_END: &[SceneOp] = &[SceneOp::PlaySound(3)];
     let mut runner = SceneRunner::new(NO_END, vec![], frames());
     assert_eq!(
         runner.tick(&map, &mut state, SceneInput::None),
         vec![
             SceneEffect::Presentation {
-                op: SceneOp::PlaySound { id: 3 }
+                op: SceneOp::PlaySound(3)
             },
             SceneEffect::Finished
         ]

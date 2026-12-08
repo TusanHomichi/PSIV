@@ -51,8 +51,7 @@ fn landale_runtime() -> Runtime {
 
 #[test]
 fn the_spaceport_door_is_on_the_live_map_when_landale_ends() {
-    if !pack_dir().join("manifest.json").is_file() {
-        eprintln!("pack absent; skipping");
+    if !pack_present() {
         return;
     }
     let mut rt = landale_runtime();
@@ -100,8 +99,7 @@ fn the_spaceport_door_is_on_the_live_map_when_landale_ends() {
 /// above are the scene's doing and not the map's default.
 #[test]
 fn without_the_scene_dezolis_has_no_spaceport_door() {
-    if !pack_dir().join("manifest.json").is_file() {
-        eprintln!("pack absent; skipping");
+    if !pack_present() {
         return;
     }
     let rt = fixture(0x01, Cell::new(9, 74));
@@ -137,8 +135,7 @@ fn step_down(rt: &mut Runtime) -> Vec<RuntimeEvent> {
 /// campaign's `step_onto` objective rests on this ordering.
 #[test]
 fn a_trigger_on_a_warp_cell_wins_over_the_warp() {
-    if !pack_dir().join("manifest.json").is_file() {
-        eprintln!("pack absent; skipping");
+    if !pack_present() {
         return;
     }
     let mut rt = fixture(0x15F, Cell::new(26, 82));

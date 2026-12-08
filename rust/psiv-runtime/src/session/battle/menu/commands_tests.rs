@@ -11,13 +11,7 @@ use psiv_core::{CharId, GameState, RetailLocation, RetailSave, StepFrames};
 /// Formation `$8A`, the Academy Basement party the shell fixtures use.
 const FORMATION: u16 = 0x8A;
 
-fn id(n: u8) -> FighterId {
-    FighterId::new(n).unwrap()
-}
-
-fn pack() -> &'static std::path::Path {
-    std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack"))
-}
+use crate::test_pack::fighter_id as id;
 
 fn battle() -> Option<Runtime> {
     battle_with(|_| {})
@@ -26,12 +20,7 @@ fn battle() -> Option<Runtime> {
 /// The shell fixture's battle, after `prepare` adjusts the runtime's party
 /// before the battle starts from it.
 fn battle_with(prepare: impl FnOnce(&mut GameState)) -> Option<Runtime> {
-    let pack = pack();
-    if !pack.join("manifest.json").is_file() {
-        eprintln!("runtime pack not present; skipping");
-        return None;
-    }
-    let files = psiv_data::BattleFiles::load(pack).unwrap();
+    let (data, files) = crate::test_pack::try_both("manifest.json")?;
     let mut game = GameState::new();
     game.set_party([
         Some(CharId(0)),
@@ -41,7 +30,7 @@ fn battle_with(prepare: impl FnOnce(&mut GameState)) -> Option<Runtime> {
         None,
     ]);
     let mut runtime = Runtime::from_save(
-        psiv_data::GameData::load(pack).unwrap(),
+        data,
         RetailSave {
             snapshot: game.snapshot(),
             location: RetailLocation {
@@ -55,7 +44,7 @@ fn battle_with(prepare: impl FnOnce(&mut GameState)) -> Option<Runtime> {
         StepFrames::default(),
     )
     .unwrap();
-    runtime.enable_battles(&files).unwrap();
+    runtime.enable_battles(files).unwrap();
     prepare(&mut runtime.game);
     runtime
         .start_battle(FORMATION, runtime.battle_party())
@@ -876,21 +865,18 @@ fn command_bytes_follow_the_cartridge_writes() {
 /// carries.
 #[test]
 fn mounted_skill_slots_read_the_live_battle_record() {
-    let pack = pack();
-    if !pack.join("manifest.json").is_file() {
-        eprintln!("runtime pack not present; skipping");
+    let Some((data, files)) = crate::test_pack::try_both("manifest.json") else {
         return;
-    }
-    let files = psiv_data::BattleFiles::load(pack).unwrap();
+    };
     let mut runtime = Runtime::new(
-        psiv_data::GameData::load(pack).unwrap(),
+        data,
         0x13,
         psiv_core::Cell { x: 48, y: 19 },
         psiv_core::Direction::Down,
         StepFrames::default(),
     )
     .unwrap();
-    runtime.enable_battles(&files).unwrap();
+    runtime.enable_battles(files).unwrap();
     runtime.set_vehicle_index(1).unwrap();
     let party = runtime.battle_party();
     assert_eq!(party.len(), 1, "a mounted battle seats the vehicle alone");

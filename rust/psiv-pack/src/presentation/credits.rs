@@ -1,23 +1,13 @@
 //! $079D0C's ROM-only credits inputs. No composed images or baked palettes:
 //! the consumer needs raw 4bpp and complete pattern names for changing CRAM.
 use super::slice;
+use crate::m68k::{l, w};
 use crate::{PackError, Rom};
 use psiv_data::{
     CreditsArt, CreditsCommands, CreditsFontUpload, CreditsMapping, CreditsPalette, CreditsText,
     EndingCreditsAssets,
 };
 use std::path::Path;
-
-fn word(rom: &[u8], at: usize) -> Result<u16, PackError> {
-    Ok(u16::from_be_bytes(
-        slice(rom, at, 2, "credits word")?.try_into().unwrap(),
-    ))
-}
-fn long(rom: &[u8], at: usize) -> Result<u32, PackError> {
-    Ok(u32::from_be_bytes(
-        slice(rom, at, 4, "credits pointer")?.try_into().unwrap(),
-    ))
-}
 
 fn text(rom: &[u8], start: usize, count: usize, end: usize) -> Result<Vec<CreditsText>, PackError> {
     let mut at = start;
@@ -53,9 +43,9 @@ pub(super) fn extract(rom: &Rom) -> Result<EndingCreditsAssets, PackError> {
     }
     let font_upload = CreditsFontUpload {
         rom_addr: 0x7A26C,
-        destination_tile: word(data, 0x7A26C)?,
-        art_rom_addr: long(data, 0x7A26E)?,
-        terminator: word(data, 0x7A272)?,
+        destination_tile: w(data, 0x7A26C)?,
+        art_rom_addr: l(data, 0x7A26E)?,
+        terminator: w(data, 0x7A272)?,
     };
     let (tiles, consumed) = rom.decodes().nemesis(font_upload.art_rom_addr as usize)?;
     art.push(CreditsArt {
@@ -131,8 +121,7 @@ pub(super) fn extract(rom: &Rom) -> Result<EndingCreditsAssets, PackError> {
 
 pub(super) fn build(rom: &Rom, root: &Path) -> Result<crate::json::Json, PackError> {
     let assets = extract(rom)?;
-    let file = crate::json::Json::from_serialize(&assets, psiv_data::CREDITS_FILE)?;
-    let sha256 = crate::write_json(root, psiv_data::CREDITS_FILE, &file)?;
+    let sha256 = crate::write_typed(root, psiv_data::CREDITS_FILE, &assets)?;
     Ok(crate::json::Json::object()
         .with("file", psiv_data::CREDITS_FILE)
         .with("sha256", sha256)

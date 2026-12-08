@@ -14,7 +14,7 @@ use super::{CampPage, CampView, wrap_index};
 pub const MACRO_ACTIONS: [&str; 5] = ["ATTACK", "TECH", "SKILL", "ITEM", "DEFENSE"];
 
 /// State of the Camp `MACRO` viewer and builder.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MacroDraft {
     /// Selected macro slot (`0..8`, `'A'`..=`'H'`).
     pub slot: usize,

@@ -5,11 +5,10 @@
 //! navigation only.
 
 use crate::geom::Direction;
-use crate::scene::{ActorRef, Axis, DialogueId, DialogueSource, DialogueWindow, SceneOp};
+use crate::scene::{ActorRef, Axis, SceneOp};
 use crate::scene_presentation::PresentationOp;
-use crate::scene_runner::Scene;
 use crate::scene_types::{ObjectOp, RockyOp};
-use crate::trigger::EventIndex;
+use crate::scenes::{face, scene, standard};
 
 /// `Sound_StopMusic`.
 const STOP_MUSIC: u8 = 0xFB;
@@ -38,7 +37,7 @@ const fn spin_face(facing: Direction) -> SceneOp {
 }
 
 const fn spin_wait() -> SceneOp {
-    SceneOp::WaitFrames { frames: 3 }
+    SceneOp::WaitFrames(3)
 }
 
 /// `d1` counts 0 to 3 and wraps, so the facings run down, up, right, left.
@@ -52,22 +51,18 @@ const fn spin_turn_op(index: usize) -> SceneOp {
     }
 }
 
-/// `$0096`, `Event_PenguinFeedStolen`, retail `$0735F6..$0736E9`
-/// (`ps4.asm:153259-153328`): map trigger `$7B` in `ZosaItemShop` fires it
-/// on the row at `y = $260` while `GetItem` finds a Pengu Feed. The music
-/// turns, a thief appears in slot 2, runs under the leader, spins five times,
-/// runs off to the right and is gone; entry `$10` follows, the shop's music
-/// comes back, and every Pengu Feed `GetItem` can find is taken.
-pub static PENGUIN_FEED_STOLEN: Scene = Scene {
-    name: "Event_PenguinFeedStolen",
-    event: EventIndex(0x0096),
-    ops: &[
+scene! {
+    /// `$0096`, `Event_PenguinFeedStolen`, retail `$0735F6..$0736E9`
+    /// (`ps4.asm:153259-153328`): map trigger `$7B` in `ZosaItemShop` fires it
+    /// on the row at `y = $260` while `GetItem` finds a Pengu Feed. The music
+    /// turns, a thief appears in slot 2, runs under the leader, spins five times,
+    /// runs off to the right and is gone; entry `$10` follows, the shop's music
+    /// comes back, and every Pengu Feed `GetItem` can find is taken.
+    PENGUIN_FEED_STOLEN = "Event_PenguinFeedStolen", 0x0096, [
         // 0-2: `$0735F6..$07360D`.
-        SceneOp::PlaySound { id: STOP_MUSIC },
-        SceneOp::Wait { ticks: 17 },
-        SceneOp::PlaySound {
-            id: MUSIC_DEZORIS_DE_DON,
-        },
+        SceneOp::PlaySound(STOP_MUSIC),
+        SceneOp::Wait(17),
+        SceneOp::PlaySound(MUSIC_DEZORIS_DE_DON),
         // 3-5: `$07360E..$07363F`: the slot's words, one `RunSingleObject`,
         // the sprite rebuild and a `VInt_Prepare`.
         SceneOp::Object(ObjectOp::Spawn {
@@ -78,10 +73,8 @@ pub static PENGUIN_FEED_STOLEN: Scene = Scene {
             y: THIEF_Y,
             solid: false,
         }),
-        SceneOp::Presentation {
-            op: PresentationOp::RebuildSprites,
-        },
-        SceneOp::WaitFrames { frames: 1 },
+        SceneOp::Presentation(PresentationOp::RebuildSprites),
+        SceneOp::WaitFrames(1),
         // 6: `$073640..$073655`: `Event_MoveSingleObject` to the leader's X on
         // its own row.
         SceneOp::MoveActorToActorAxis {
@@ -133,12 +126,9 @@ pub static PENGUIN_FEED_STOLEN: Scene = Scene {
         spin_turn_op(7),
         // 47-49: `$07368C..$07369B`: facing 0 and the helper's own
         // `VInt_Prepare`, then `DoMainUpdatesLoop($1D)`.
-        SceneOp::Face {
-            actor: ActorRef::Npc(THIEF),
-            facing: Direction::Down,
-        },
-        SceneOp::WaitFrames { frames: 1 },
-        SceneOp::Wait { ticks: 30 },
+        face(ActorRef::Npc(THIEF), Direction::Down),
+        SceneOp::WaitFrames(1),
+        SceneOp::Wait(30),
         // 50-51: `$07369C..$0736AF`: off to `($2D0,$270)`, `clr.w (a4)`.
         SceneOp::MoveActorTo {
             actor: ActorRef::Npc(THIEF),
@@ -151,16 +141,11 @@ pub static PENGUIN_FEED_STOLEN: Scene = Scene {
             count: 1,
         },
         // 52: `$0736B0..$0736B9`: entry `$10`.
-        SceneOp::RunDialogue {
-            source: DialogueSource::Entry(DialogueId(0x10)),
-            window: DialogueWindow::Standard,
-        },
+        standard(0x10),
         // 53-55: `$0736BA..$0736D1`.
-        SceneOp::PlaySound { id: STOP_MUSIC },
-        SceneOp::Wait { ticks: 17 },
-        SceneOp::PlaySound {
-            id: MUSIC_NOW_ON_SALE,
-        },
+        SceneOp::PlaySound(STOP_MUSIC),
+        SceneOp::Wait(17),
+        SceneOp::PlaySound(MUSIC_NOW_ON_SALE),
         // 56: `loc_736D2`, `$0736D2..$0736E7`: `GetItem`, `clr.b (a0)`,
         // `ReorderInventory`, until `GetItem` finds none. 57: `loc_736E8`,
         // `rts`.
@@ -168,5 +153,6 @@ pub static PENGUIN_FEED_STOLEN: Scene = Scene {
             item: ITEM_PENGU_FEED,
         }),
         SceneOp::End,
-    ],
-};
+
+    ];
+}

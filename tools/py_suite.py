@@ -71,9 +71,7 @@ PATTERN = "test*.py"
 #: rename cannot leave a stale entry here.
 SLOW_PYTHON_MODULES = {
     "test_oracle_battle_fixture_reload": 32.0,
-    "test_map_patches": 12.8,
     "test_oracle_host_binary": 12.3,
-    "test_sprites": 7.2,
 }
 
 #: Seconds each module of 3 s or more took in one full Python suite, plus every
@@ -101,9 +99,6 @@ SCHEDULE_SECONDS = {
     "test_local_inputs": 4.4,
     "test_gate_lock_reads": 3.4,
     "test_resume_check": 3.3,
-    "test_battle_animations": 3.3,
-    "test_sprites": 1.4,
-    "test_map_patches": 0.7,
 }
 
 #: The most worker processes the suite runs: the measured fastest count (#166,
@@ -361,11 +356,11 @@ def prepare_helpers():
     """Each Rust helper a module runs, by its override variable: provisioned
     together, before any worker starts, under the build reservation."""
     try:
-        from tools import float_guard, godot, memory_policy, native_verifier, rust_helper
+        from tools import float_guard, godot, native_verifier, rust_helper
     except ModuleNotFoundError:
-        import float_guard, godot, memory_policy, native_verifier, rust_helper
+        import float_guard, godot, native_verifier, rust_helper
     return rust_helper.provision(Path(TOOLS_DIR).parent, (
-        native_verifier.HELPER, memory_policy.HELPER, float_guard.HELPER, godot.EXIT_LEAKS,
+        native_verifier.HELPER, float_guard.HELPER, godot.EXIT_LEAKS, rust_helper.PACK,
         rust_helper.SCENE_LOADS))
 
 

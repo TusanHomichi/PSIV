@@ -1,6 +1,6 @@
 //! Chunks, plane layouts, tile collision and the VRAM image of a map's layout
-//! section: the port of `psiv_tools/layouts.py` and [retired pack_layouts](https://github.com/TusanHomichi/PSIV/blob/902868b517fd6b8eb0aee15b5dd500623cc7954c/psiv_tools/pack_layouts.py),
-//! which own the retail citations (#216, slice 3).
+//! section: the port of retired `psiv_tools.layouts` and [retired pack_layouts](https://github.com/TusanHomichi/PSIV/blob/902868b517fd6b8eb0aee15b5dd500623cc7954c/psiv_tools/pack_layouts.py),
+//! citations migrated here (#216, slice 3).
 //!
 //! The two world maps store no layout pointers, so [`layout_spec`] refuses
 //! them; their planes come from [`super::overworld`]. The checks that cannot
@@ -10,8 +10,6 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use sha2::{Digest, Sha256};
-
 use super::draw::{CHUNK_BYTES, CHUNK_PIXELS, CHUNK_TILES, CHUNK_WORDS, TILE_PIXELS, VRAM_TILES};
 use super::draw::{collision_flag, tile_index, vdp_word};
 use super::records::MapRecord;
@@ -19,13 +17,13 @@ use crate::PackError;
 use crate::decode::{Call, Decoded, Decodes};
 use crate::gfx::{self, Color};
 use crate::json::Json;
-use crate::png::hex;
-use crate::rom::hex6;
+use crate::rom::{hex6, sha256};
 
 /// `GetChunkAndCollision` picks a quadrant with bit 1 of the tile coordinate,
 /// so one collision cell covers 2x2 tiles.
 pub const COLLISION_CELL_TILES: usize = 2;
 pub const COLLISION_CELL_PIXELS: usize = COLLISION_CELL_TILES * TILE_PIXELS;
+const _: () = assert!(COLLISION_CELL_PIXELS == psiv_data::COLLISION_CELL_PIXELS as usize);
 /// Layout cells are single bytes, so a map can name at most 256 chunks.
 pub const MAX_CHUNKS: usize = 256;
 /// `Map_Layout_FG` to `Map_Layout_BG`.
@@ -90,7 +88,7 @@ fn decompress_blob(
         rom_offset: offset,
         compressed_length: consumed,
         decompressed_length: decoded.bytes().len(),
-        sha256: hex(&Sha256::digest(&rom[offset..offset + consumed])),
+        sha256: sha256(&rom[offset..offset + consumed]),
     };
     Ok((decoded, blob))
 }
@@ -227,7 +225,7 @@ impl Layout {
             .with("distinct_chunks", self.distinct_chunks().len())
             .with("highest_chunk_id", highest_cell(&self.cells))
             .with("blob", self.blob.to_json())
-            .with("sha256", hex(&Sha256::digest(&self.cells)))
+            .with("sha256", sha256(&self.cells))
     }
 }
 
@@ -347,7 +345,7 @@ impl CollisionGrid {
                 "walkable_cells",
                 self.types.iter().filter(|&&v| !is_blocking(v)).count(),
             )
-            .with("sha256", hex(&Sha256::digest(&self.types)))
+            .with("sha256", sha256(&self.types))
     }
 }
 

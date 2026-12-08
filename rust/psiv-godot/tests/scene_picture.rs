@@ -3,11 +3,17 @@
 //! registered scene records. Imports the production plane state without
 //! starting Godot or loading a ROM.
 
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "imports production picture_plane source without starting Godot"
+)]
 #[path = "../src/cutscene/picture_plane.rs"]
 mod picture_plane;
 
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "imports production cutscene state without starting Godot"
+)]
 #[path = "../src/cutscene/state.rs"]
 mod state;
 
@@ -68,9 +74,7 @@ fn meeting_le_roof_shows_the_galaxy_from_its_dma_to_the_map_reload() {
     assert!(matches!(ops[8], SceneOp::DmaPlanes));
     assert!(matches!(
         ops[18],
-        SceneOp::Presentation {
-            op: PresentationOp::ReloadMapChunks
-        }
+        SceneOp::Presentation(PresentationOp::ReloadMapChunks)
     ));
     assert_eq!(shown(ops), [(8, Some(GALAXY)), (18, None)]);
     assert_eq!(run(ops)[5].0, PictureChange::Staged(GALAXY));
@@ -96,21 +100,17 @@ fn a_picture_needs_its_cells_after_its_art_before_the_dma() {
         .filter(|op| {
             !matches!(
                 op,
-                SceneOp::Presentation {
-                    op: PresentationOp::LoadSceneAsset { .. }
-                }
+                SceneOp::Presentation(PresentationOp::LoadSceneAsset { .. })
             )
         })
         .cloned()
         .collect();
     assert_eq!(shown(&without), []);
 
-    let cells = SceneOp::Presentation {
-        op: PresentationOp::LoadSceneAsset {
-            source_rom_addr: GALAXY,
-            destination_ram: 0xFFFF_0000,
-        },
-    };
+    let cells = SceneOp::Presentation(PresentationOp::LoadSceneAsset {
+        source_rom_addr: GALAXY,
+        destination_ram: 0xFFFF_0000,
+    });
     let art = SceneOp::LoadArt {
         rom_addr: GALAXY_ART.0,
         tile: GALAXY_ART.1,
@@ -126,12 +126,10 @@ fn a_picture_needs_its_cells_after_its_art_before_the_dma() {
     );
     assert_eq!(early[2].1, None);
 
-    let other = SceneOp::Presentation {
-        op: PresentationOp::LoadSceneAsset {
-            source_rom_addr: 0x001D_3710,
-            destination_ram: 0xFFFF_0000,
-        },
-    };
+    let other = SceneOp::Presentation(PresentationOp::LoadSceneAsset {
+        source_rom_addr: 0x001D_3710,
+        destination_ram: 0xFFFF_0000,
+    });
     assert_eq!(
         run(&[art.clone(), other, SceneOp::DmaPlanes])[1].0,
         PictureChange::None
@@ -141,7 +139,7 @@ fn a_picture_needs_its_cells_after_its_art_before_the_dma() {
         art,
         cells,
         SceneOp::DmaPlanes,
-        SceneOp::PanelCreate { id: 0x11B },
+        SceneOp::PanelCreate(0x11B),
         SceneOp::DmaPlanes,
         SceneOp::InitVramAndCram,
         SceneOp::DmaPlanes,
@@ -170,12 +168,10 @@ fn a_teardown_drops_a_staged_and_a_shown_picture_for_good() {
         rom_addr: GALAXY_ART.0,
         tile: GALAXY_ART.1,
     };
-    let cells = SceneOp::Presentation {
-        op: PresentationOp::LoadSceneAsset {
-            source_rom_addr: GALAXY,
-            destination_ram: 0xFFFF_0000,
-        },
-    };
+    let cells = SceneOp::Presentation(PresentationOp::LoadSceneAsset {
+        source_rom_addr: GALAXY,
+        destination_ram: 0xFFFF_0000,
+    });
     let mut presentation = PresentationState::default();
     presentation.load_art(GALAXY_ART.0, GALAXY_ART.1);
     let loaded = |art: u32, tile: u16| presentation.art_loaded(art, tile);
@@ -201,9 +197,7 @@ fn a_buffer_clear_keeps_the_picture_until_its_dma_then_removes_it() {
         visible: Some(GALAXY),
     };
     plane.consume(
-        &SceneOp::Presentation {
-            op: PresentationOp::ClearPlanes,
-        },
+        &SceneOp::Presentation(PresentationOp::ClearPlanes),
         picture_art,
         |_, _| true,
     );

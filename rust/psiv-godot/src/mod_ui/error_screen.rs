@@ -13,15 +13,16 @@ use godot::classes::{
 use godot::global::HorizontalAlignment;
 use godot::prelude::*;
 use psiv_data::mods::{ModError, set_mod_enabled};
+use psiv_data::settings::ControllerGlyphs;
 
 use crate::install::{Install, ModSourceMode, set_session_ignore_mods};
 use crate::mod_ui::{ModErrorView, apply_mod_toggle_to_user_settings};
-use crate::pack_setup_style::{
-    BORDER_STEEL, SetupBackdrop, TEXT_BODY, TEXT_CYAN, TEXT_ERROR, TEXT_GOLD, TEXT_MUTED,
-    TEXT_WHITE, divider, psiv_compact_panel, psiv_window, style_button, styled_label,
-    styled_label_aligned,
-};
 use crate::settings_store::SettingsStore;
+use crate::shell_ui::{
+    BORDER_GLASS, PromptAction, SetupBackdrop, TEXT_BODY, TEXT_CYAN, TEXT_ERROR, TEXT_GOLD,
+    TEXT_MUTED, TEXT_WHITE, build_prompt_footer, compact_card, divider, glass_window,
+    style_primary_button, styled_label, styled_label_aligned,
+};
 
 #[derive(GodotClass)]
 #[class(base=CanvasLayer, no_init)]
@@ -151,7 +152,7 @@ impl ICanvasLayer for ModErrorScreen {
         header_box.add_theme_constant_override("separation", 4);
         header_box.add_child(&styled_label("PHANTASY STAR IV", 28, TEXT_GOLD, false));
         header_box.add_child(&styled_label(&self.view.subtitle, 14, TEXT_ERROR, false));
-        let mut header_panel = psiv_window(&header_box, 36.0, 12.0);
+        let mut header_panel = glass_window(&header_box, 36.0, 12.0);
         header_panel.set_h_size_flags(SizeFlags::SHRINK_CENTER);
         stack.add_child(&header_panel);
 
@@ -185,7 +186,7 @@ impl ICanvasLayer for ModErrorScreen {
             true,
             HorizontalAlignment::LEFT,
         ));
-        let detail_panel = psiv_compact_panel(&details, 18.0, 14.0, BORDER_STEEL);
+        let detail_panel = compact_card(&details, 18.0, 14.0, BORDER_GLASS);
         column.add_child(&detail_panel);
 
         column.add_child(&styled_label(&self.view.recovery_hint, 15, TEXT_BODY, true));
@@ -198,7 +199,7 @@ impl ICanvasLayer for ModErrorScreen {
         if let Some(label) = &self.view.disable_button_label {
             let mut disable = Button::new_alloc();
             disable.set_text(label);
-            style_button(&mut disable);
+            style_primary_button(&mut disable);
             disable
                 .signals()
                 .pressed()
@@ -209,7 +210,7 @@ impl ICanvasLayer for ModErrorScreen {
 
         let mut retry = Button::new_alloc();
         retry.set_text("Retry");
-        style_button(&mut retry);
+        style_primary_button(&mut retry);
         retry
             .signals()
             .pressed()
@@ -221,7 +222,7 @@ impl ICanvasLayer for ModErrorScreen {
 
         let mut unmodified = Button::new_alloc();
         unmodified.set_text("Launch Unmodified");
-        style_button(&mut unmodified);
+        style_primary_button(&mut unmodified);
         unmodified
             .signals()
             .pressed()
@@ -234,7 +235,16 @@ impl ICanvasLayer for ModErrorScreen {
         status.set_visible(false);
         column.add_child(&status);
 
-        let main_panel = psiv_window(&column, 36.0, 24.0);
+        column.add_child(&build_prompt_footer(
+            ControllerGlyphs::Auto,
+            &[
+                (PromptAction::Navigate, "Move"),
+                (PromptAction::Confirm, "Select Action"),
+            ],
+            1.0,
+        ));
+
+        let main_panel = glass_window(&column, 36.0, 24.0);
         stack.add_child(&main_panel);
 
         center.add_child(&stack);

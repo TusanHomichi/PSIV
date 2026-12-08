@@ -23,7 +23,7 @@ fn object_table_init_visibility_streaming_and_palette_extents() {
     let mut hidden = Vec::new();
     let mut alternates = BTreeMap::new();
     let starts: BTreeSet<_> = r.routines.iter().map(|p| p.rom_offset).collect();
-    for routine in &r.routines {
+    for routine in r.routines {
         let Some((start, end)) = init_bounds(rom, routine.rom_offset).unwrap() else {
             no_init.push(routine.symbol);
             continue;
@@ -105,7 +105,7 @@ fn object_table_init_visibility_streaming_and_palette_extents() {
                 .builds_sprites
         );
     }
-    let extents = facing_table_extents(&r.routines);
+    let extents = facing_table_extents(r.routines);
     for (symbol, size) in [("Chaz", 4), ("Elevator", 2)] {
         assert_eq!(
             extents[&r
@@ -144,7 +144,7 @@ fn interaction_readers_zeroed_slots_and_all_routine_answers() {
     assert!(0xc000 + longs * 4 >= 0xcfc0 + 0x40);
     assert_eq!(r.routines.iter().filter(|p| p.interactable).count(), 104);
     let mut sources = BTreeMap::<&str, usize>::new();
-    for p in &r.routines {
+    for p in r.routines {
         *sources.entry(&p.interactable_source).or_default() += 1;
     }
     assert_eq!(sources["bset #3, $2(a4) in the init block"], 104);

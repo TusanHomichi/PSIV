@@ -13,6 +13,7 @@
 //! record and the port's timeline, so those two are the whole input.
 
 use super::*;
+use crate::battle::fixtures::id as fighter;
 
 /// One enemy ability action: enemy 6's POISON (`$11`) on FighterId(1), the
 /// slot its pass resolved with no damage word behind it.
@@ -45,10 +46,6 @@ const POISON_ON_A_CLEAN_SLOT: &str = r#"{
     "living_opponents": [1, 2, 3]
   }]
 }"#;
-
-fn fighter(number: u8) -> FighterId {
-    FighterId::new(number).expect("a seated fighter id")
-}
 
 fn round() -> Round {
     serde_json::from_str(POISON_ON_A_CLEAN_SLOT).expect("the round parses")

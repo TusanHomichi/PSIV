@@ -1,63 +1,37 @@
 //! Real-pack POISON (`$11`) dispatch: a live Caterpillr formation, the
 //! wind-up cue and the status the field carries afterwards.
 use crate::Runtime;
+use crate::test_pack::RuntimeFixture;
 use psiv_core::battle::{BattleEvent, Command, Outcome, RoundOrders, status};
-use psiv_core::{Cell, CharId, Direction, GameState, RetailLocation, RetailSave, StepFrames};
-use psiv_data::{BattleFiles, GameData};
-use std::path::Path;
-
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
+use psiv_core::{Cell, CharId, Direction, StepFrames};
 
 #[test]
 fn caterpillar_poison_replaces_its_attack_in_the_real_formation() {
-    let pack = Path::new(PACK);
-    if !pack.join("manifest.json").is_file() {
+    if crate::test_pack::path("manifest.json").is_none() {
         eprintln!("runtime pack absent; skipping");
         return;
     }
-    let files = BattleFiles::load(pack).unwrap();
-    let mut initial = Runtime::new(
-        GameData::load(pack).unwrap(),
-        0x2B,
-        Cell::new(17, 52),
-        Direction::Up,
-        StepFrames::default(),
-    )
-    .unwrap();
-    initial.enable_battles(&files).unwrap();
-    let mut game = GameState::from_snapshot(&initial.game().snapshot());
-    game.set_party([
-        Some(CharId(1)),
-        Some(CharId(0)),
-        Some(CharId(2)),
-        None,
-        None,
-    ]);
-    // Constructed durability fixture, unrelated to the connected native save:
-    // three Caterpillrs hit hard, and the run needs several rounds for the
-    // weighted ability roll to reach `$11`.
-    for character in [1, 0, 2] {
-        let stats = game.roster_mut().get_mut(CharId(character)).unwrap();
-        stats.max_hp = 400;
-        stats.curr_hp = 400;
-        assert_eq!(stats.status, 0, "the fixture starts with no ailment");
-    }
-    let mut rt = Runtime::from_save(
-        GameData::load(pack).unwrap(),
-        RetailSave {
-            snapshot: game.snapshot(),
-            location: RetailLocation {
-                world_index: 0,
-                map_index: 0x2B,
-                map_index_2: 0,
-                char_x: 17 * 16,
-                char_y: 52 * 16,
-            },
-        },
-        StepFrames::default(),
-    )
-    .unwrap();
-    rt.enable_battles(&files).unwrap();
+    let mut rt = RuntimeFixture::new(0x2B)
+        .boot_at(0x2B, Cell::new(17, 52), Direction::Up)
+        .pos_px(17 * 16, 52 * 16)
+        .party([
+            Some(CharId(1)),
+            Some(CharId(0)),
+            Some(CharId(2)),
+            None,
+            None,
+        ])
+        .build_with(|game| {
+            // Constructed durability fixture, unrelated to the connected native save:
+            // three Caterpillrs hit hard, and the run needs several rounds for the
+            // weighted ability roll to reach `$11`.
+            for character in [1, 0, 2] {
+                let stats = game.roster_mut().get_mut(CharId(character)).unwrap();
+                stats.max_hp = 400;
+                stats.curr_hp = 400;
+                assert_eq!(stats.status, 0, "the fixture starts with no ailment");
+            }
+        });
     rt.set_rng_seed(0x0BAD_F00D);
     // Pack formation 0x39 is enemy id 32 three times over: the Caterpillr trio
     // whose record 17 is `$11` in four of its eight ability slots.
@@ -157,7 +131,7 @@ fn caterpillar_poison_replaces_its_attack_in_the_real_formation() {
     let dir = psiv_testkit::scratch_dir("poison-save");
     rt.save_slot(&dir, 0).unwrap();
     let loaded = Runtime::load_slot(
-        GameData::load(pack).unwrap(),
+        crate::test_pack::game_data(),
         &dir,
         0,
         StepFrames::default(),

@@ -4,8 +4,7 @@
 //! `psiv-pack` fills these and serializes them as `json.dumps(...,
 //! indent=2, sort_keys=True)` does; the loader deserializes the same types,
 //! so a writer that disagrees with the reader fails to compile. Field names
-//! and nesting are the Python builder's (`psiv_tools/sound.py`), which the
-//! full gate's parity step holds both builders to until the switch.
+//! and nesting match the retired `psiv_tools.sound` schema.
 //!
 //! The driver's research blocks (provenance, timing notes, the command
 //! vocabulary, the loop-command notes, fixed constants and pointer tables)

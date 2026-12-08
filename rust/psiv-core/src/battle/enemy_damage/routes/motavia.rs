@@ -7,11 +7,8 @@
 //! shared tails (`loc_24A6C`, `loc_24AEC`, `loc_24B20`, `loc_24B64`) or through
 //! a request in the object's own phase table.
 
-use super::super::{
-    DamageClass, FLODBREATH, FOI, GIWAT, LOVEL_EYES, MAELSTROM, ObjectDraws, ROUND_EYES,
-    SAND_STORM, WAT,
-};
-use super::DamageRoute;
+use super::super::{FLODBREATH, FOI, GIWAT, LOVEL_EYES, MAELSTROM, ROUND_EYES, SAND_STORM, WAT};
+use super::{DamageRoute, sealed, single};
 
 /// **GIWAT `$2E`.** One arm per routine, all loading a target-carrying object:
 ///
@@ -104,209 +101,95 @@ pub(super) const ROUTES: &[DamageRoute] = &[
     // (`ps4.asm:21987`) writing object `$2B4` (line 22003) = `loc_1D5AA`
     // (`ps4.asm:39951`) with the drawn target; one request at line 40042
     // behind `btst #3, $4(a4)`, target `movea.l $38(a4), a3` (line 40039).
-    DamageRoute {
-        enemy_id: 71,
-        ability: GIWAT,
-        class: DamageClass::Single,
-        draws: ObjectDraws::None,
-        sealable: true,
-    },
+    sealed(single(71, GIWAT)),
     // 77 TechPlant, `$2E` GIWAT: `EnemyAttackOffs` `$4D` (`ps4.asm:19284`) →
     // `EnemyAttack_FlattrPlnt` arm `loc_F6C4` (`ps4.asm:21846`), writing `$2FC`
     // (line 21861) = `BattleObj_EnemyGiwat` (`ps4.asm:38195`) plus the visual
     // child `$2F0` (line 21867); `jmp loc_24AEC` at line 38215, one request at
     // line 48513.
-    DamageRoute {
-        enemy_id: 77,
-        ability: GIWAT,
-        class: DamageClass::Single,
-        draws: ObjectDraws::None,
-        sealable: true,
-    },
+    sealed(single(77, GIWAT)),
     // 91 HewGilla, `$2E` GIWAT: `EnemyAttackOffs` `$5B` (`ps4.asm:19298`) →
     // `EnemyAttack_HewGilla` (`ps4.asm:21395`); `$2E` is the else arm
     // `loc_F108` (`ps4.asm:21426`), writing `$390` (line 21430) =
     // `loc_22670` (`ps4.asm:45925`); `bra.w loc_24B20` at line 45943, one
     // request at line 48529.
-    DamageRoute {
-        enemy_id: 91,
-        ability: GIWAT,
-        class: DamageClass::Single,
-        draws: ObjectDraws::None,
-        sealable: false,
-    },
+    single(91, GIWAT),
     // 101 DarkWitch, `$2E` GIWAT: `EnemyAttackOffs` `$65` (`ps4.asm:19308`) →
     // `EnemyAttack_TechUser` (`ps4.asm:21156`), arm `loc_EE0E`
     // (`ps4.asm:21229`) writing `$3C4` (line 21244) = `loc_21852`
     // (`ps4.asm:45013`); phase 8 reaches `loc_21D08` (`ps4.asm:45302`), one
     // request at line 45310.
-    DamageRoute {
-        enemy_id: 101,
-        ability: GIWAT,
-        class: DamageClass::Single,
-        draws: ObjectDraws::None,
-        sealable: true,
-    },
+    sealed(single(101, GIWAT)),
     // 122 DElmLars, `$2E` GIWAT: `EnemyAttackOffs` `$7A` (`ps4.asm:19329`) →
     // `EnemyAttack_DElmLars` (`ps4.asm:20222`), arm `loc_DFBE`
     // (`ps4.asm:20300`) writing `$7B8` (line 20315) = `loc_28F76`
     // (`ps4.asm:54226`); `jmp loc_24A6C` at line 54242, one request at
     // line 48474.
-    DamageRoute {
-        enemy_id: 122,
-        ability: GIWAT,
-        class: DamageClass::Single,
-        draws: ObjectDraws::None,
-        sealable: true,
-    },
+    sealed(single(122, GIWAT)),
     // 123 XeAThoul, `$2E` GIWAT: `EnemyAttackOffs` `$7B` (`ps4.asm:19330`) →
     // the same `EnemyAttack_DElmLars` arm, object and request.
-    DamageRoute {
-        enemy_id: 123,
-        ability: GIWAT,
-        class: DamageClass::Single,
-        draws: ObjectDraws::None,
-        sealable: true,
-    },
+    sealed(single(123, GIWAT)),
     // 81 DesrtLeach, `$37` SAND STORM: `EnemyAttackOffs` `$51`
     // (`ps4.asm:19288`) → `EnemyAttack_SandWorm` (`ps4.asm:21658`), arm
     // `loc_F48A` (`ps4.asm:21692`) writing `$328` (line 21707) =
     // `BattleObj_SandStorm` (`ps4.asm:48204`); `bra.w loc_24B64` at line 48217,
     // one request at line 48547.
-    DamageRoute {
-        enemy_id: 81,
-        ability: SAND_STORM,
-        class: DamageClass::Single,
-        draws: ObjectDraws::None,
-        sealable: false,
-    },
+    single(81, SAND_STORM),
     // 82 Leviathan, `$39` MAELSTROM: `EnemyAttackOffs` `$52`
     // (`ps4.asm:19289`) → `EnemyAttack_SandWorm`'s else arm `loc_F4FA`
     // (`ps4.asm:21720`), writing `$338` (line 21733) =
     // `BattleObj_Maelstrom` (`ps4.asm:47766`); `bra.w loc_24B64` at line 47780,
     // one request at line 48547.
-    DamageRoute {
-        enemy_id: 82,
-        ability: MAELSTROM,
-        class: DamageClass::Single,
-        draws: ObjectDraws::None,
-        sealable: false,
-    },
+    single(82, MAELSTROM),
     // 90 Depcen, `$3F` FLODBREATH: `EnemyAttackOffs` `$5A`
     // (`ps4.asm:19297`) → `EnemyAttack_Ismounos` (`ps4.asm:21434`), whose
     // nonzero arm `loc_F13C` (`ps4.asm:21443`) writes `$380` (line 21451) =
     // `BattleObj_FlodBreath` (`ps4.asm:46319`); `bra.w loc_24B20` at line
     // 46335, one request at line 48529.
-    DamageRoute {
-        enemy_id: 90,
-        ability: FLODBREATH,
-        class: DamageClass::Single,
-        draws: ObjectDraws::None,
-        sealable: false,
-    },
+    single(90, FLODBREATH),
     // 91 HewGilla, `$3F` FLODBREATH: `EnemyAttackOffs` `$5B`
     // (`ps4.asm:19298`) → `EnemyAttack_HewGilla`'s `$3F` arm (test at line
     // 21400), writing `$384` (line 21409) = `loc_22A90` (`ps4.asm:46199`);
     // `bra.w loc_24B20` at line 46213, one request at line 48529.
-    DamageRoute {
-        enemy_id: 91,
-        ability: FLODBREATH,
-        class: DamageClass::Single,
-        draws: ObjectDraws::None,
-        sealable: false,
-    },
+    single(91, FLODBREATH),
     // 92 Elmelew, `$3F` FLODBREATH: `EnemyAttackOffs` `$5C`
     // (`ps4.asm:19299`) → the same `EnemyAttack_HewGilla` arm, object and
     // request.
-    DamageRoute {
-        enemy_id: 92,
-        ability: FLODBREATH,
-        class: DamageClass::Single,
-        draws: ObjectDraws::None,
-        sealable: false,
-    },
+    single(92, FLODBREATH),
     // 91 HewGilla, `$40` WAT: `EnemyAttack_HewGilla`'s `$40` arm `loc_F0CC`
     // (`ps4.asm:21412`, test at line 21418) writes `$388` (line 21423) =
     // `BattleObj_EnemyWat` (`ps4.asm:45978`); `bra.w loc_24B20` at line 45995,
     // one request at line 48529.
-    DamageRoute {
-        enemy_id: 91,
-        ability: WAT,
-        class: DamageClass::Single,
-        draws: ObjectDraws::None,
-        sealable: false,
-    },
+    single(91, WAT),
     // 92 Elmelew, `$40` WAT: `EnemyAttackOffs` `$5C` (`ps4.asm:19299`) → the
     // same arm and object.
-    DamageRoute {
-        enemy_id: 92,
-        ability: WAT,
-        class: DamageClass::Single,
-        draws: ObjectDraws::None,
-        sealable: false,
-    },
+    single(92, WAT),
     // 99 TechUser, `$40` WAT: `EnemyAttackOffs` `$63` (`ps4.asm:19306`) →
     // `EnemyAttack_TechUser`'s `$40` arm `loc_EDC4` (`ps4.asm:21211`), writing
     // `$3C0` (line 21226) = `loc_218D6` (`ps4.asm:45047`); phase 8 reaches
     // `loc_21D08`, one request at line 45310.
-    DamageRoute {
-        enemy_id: 99,
-        ability: WAT,
-        class: DamageClass::Single,
-        draws: ObjectDraws::None,
-        sealable: true,
-    },
+    sealed(single(99, WAT)),
     // 100 TechMaster, `$40` WAT: `EnemyAttackOffs` `$64` (`ps4.asm:19307`) →
     // the same `EnemyAttack_TechUser` arm and object.
-    DamageRoute {
-        enemy_id: 100,
-        ability: WAT,
-        class: DamageClass::Single,
-        draws: ObjectDraws::None,
-        sealable: true,
-    },
+    sealed(single(100, WAT)),
     // 114 Juza, `$40` WAT: `EnemyAttackOffs` `$72` (`ps4.asm:19321`) →
     // `EnemyAttack_Juza` (`ps4.asm:20575`), arm `loc_E3DE` (`ps4.asm:20593`)
     // writing `$744` (line 20608) = `loc_2B006` (`ps4.asm:56437`); phase 8
     // reaches `loc_2B192` (line 56452), one request at line 56553.
-    DamageRoute {
-        enemy_id: 114,
-        ability: WAT,
-        class: DamageClass::Single,
-        draws: ObjectDraws::None,
-        sealable: true,
-    },
+    sealed(single(114, WAT)),
     // 99 TechUser, `$44` FOI: `EnemyAttack_TechUser`'s first arm (test at
     // line 21157) writes `$3B0` (line 21171) = `loc_21BF0`
     // (`ps4.asm:45229`); phase 8 reaches `loc_21D08`, one request at
     // line 45310.
-    DamageRoute {
-        enemy_id: 99,
-        ability: FOI,
-        class: DamageClass::Single,
-        draws: ObjectDraws::None,
-        sealable: true,
-    },
+    sealed(single(99, FOI)),
     // 100 TechMaster, `$44` FOI: `EnemyAttackOffs` `$64` (`ps4.asm:19307`) →
     // the same `EnemyAttack_TechUser` arm and object.
-    DamageRoute {
-        enemy_id: 100,
-        ability: FOI,
-        class: DamageClass::Single,
-        draws: ObjectDraws::None,
-        sealable: true,
-    },
+    sealed(single(100, FOI)),
     // 114 Juza, `$44` FOI: `EnemyAttack_Juza`'s first arm (`ps4.asm:20575`,
     // test at line 20576) writes `$740` (line 20590) = `loc_2B08E`
     // (`ps4.asm:56477`); phase 8 reaches `loc_2B192`, one request at
     // line 56553.
-    DamageRoute {
-        enemy_id: 114,
-        ability: FOI,
-        class: DamageClass::Single,
-        draws: ObjectDraws::None,
-        sealable: true,
-    },
+    sealed(single(114, FOI)),
     // 147 Rappy, `$6D` ROUND EYES: `EnemyAttackOffs` `$93`
     // (`ps4.asm:19354`) → `EnemyAttack_Rappy` (`ps4.asm:19578`), whose
     // nonzero arm `loc_D4BE` (`ps4.asm:19583`) writes object `$8F8`
@@ -314,23 +197,11 @@ pub(super) const ROUTES: &[DamageRoute] = &[
     // object itself and then reaches `loc_D200` (`ps4.asm:19395`) for the
     // parent pointer; phase 8 jumps to `loc_24B20` (line 67775), one request
     // at line 48529.
-    DamageRoute {
-        enemy_id: 147,
-        ability: ROUND_EYES,
-        class: DamageClass::Single,
-        draws: ObjectDraws::None,
-        sealable: false,
-    },
+    single(147, ROUND_EYES),
     // 148 BlueRappy, `$6E` LOVEL EYES: `EnemyAttackOffs` `$94`
     // (`ps4.asm:19355`) → the same routine's else arm `loc_D4DE`
     // (`ps4.asm:19592`), writing object `$8FC` (line 19593) =
     // `BattleObj_LovelEyes` (`ps4.asm:67729`); phase 8 jumps to `loc_24B20`
     // (line 67744), one request at line 48529.
-    DamageRoute {
-        enemy_id: 148,
-        ability: LOVEL_EYES,
-        class: DamageClass::Single,
-        draws: ObjectDraws::None,
-        sealable: false,
-    },
+    single(148, LOVEL_EYES),
 ];

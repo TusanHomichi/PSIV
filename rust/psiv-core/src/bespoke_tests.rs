@@ -117,10 +117,7 @@ fn a_flagged_random_routine_is_quiet_until_its_event_gate() {
     assert_eq!(rolls.drawn(), 0);
     assert_eq!(map.npcs()[0].cell, Cell::new(2, 2));
 
-    let flags = BespokeFlags {
-        igglanova_zema: true,
-        ..BespokeFlags::default()
-    };
+    let flags = BespokeFlags::default().with(BespokeFlag::IgglanovaZema);
     set.tick_one_for_npc(0, &mut map, &mut rolls, context(&[], flags, 0));
     assert_eq!(rolls.drawn(), 1);
     assert_eq!(map.npcs()[0].facing, Direction::Down);
@@ -219,10 +216,7 @@ fn run_guards(kinds: [BespokeKind; 2], ticks: u16) -> (Cell, Cell) {
     let mut map = guard_pair();
     let mut set = BespokeSet::build(&map, &[(0, kinds[0]), (1, kinds[1])]).unwrap();
     let mut rolls = SliceRolls::new(&[]);
-    let flags = BespokeFlags {
-        esp_mansion_guards: true,
-        ..BespokeFlags::default()
-    };
+    let flags = BespokeFlags::default().with(BespokeFlag::EspMansionGuards);
     for frame in 0..ticks {
         for npc in 0..2 {
             set.tick_one_for_npc(npc, &mut map, &mut rolls, context(&[], flags, frame));

@@ -2,25 +2,16 @@
 use crate::Runtime;
 use psiv_core::battle::{BattleEvent, Outcome, RoundOrders};
 use psiv_core::{RetailLocation, RetailSave, StepFrames};
-use psiv_data::{BattleFiles, GameData};
-use std::path::Path;
-
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
 
 fn fixture(money: u32) -> Option<Runtime> {
-    let pack = Path::new(PACK);
-    if !pack.join("manifest.json").exists() {
-        return None;
-    }
-    let files = BattleFiles::load(pack).unwrap();
-    let mut initial =
-        Runtime::new_game(GameData::load(pack).unwrap(), StepFrames::default()).unwrap();
-    initial.enable_battles(&files).unwrap();
+    let (data, files) = crate::test_pack::try_both("manifest.json")?;
+    let mut initial = Runtime::new_game(data.clone(), StepFrames::default()).unwrap();
+    initial.enable_battles(files).unwrap();
     let mut snapshot = initial.game().snapshot();
     snapshot.money = money;
     snapshot.party = [1, 0, 2, 0xFF, 0xFF];
     let mut rt = Runtime::from_save(
-        GameData::load(pack).unwrap(),
+        data,
         RetailSave {
             snapshot,
             location: RetailLocation {
@@ -34,7 +25,7 @@ fn fixture(money: u32) -> Option<Runtime> {
         StepFrames::default(),
     )
     .unwrap();
-    rt.enable_battles(&files).unwrap();
+    rt.enable_battles(files).unwrap();
     rt.set_rng_seed(0x0101_5678);
     rt.start_battle_timeline(0x8A, rt.battle_party()).unwrap();
     Some(rt)
@@ -78,7 +69,7 @@ fn victory_pays_the_displayed_meseta_once_and_the_save_keeps_it() {
     let dir = psiv_testkit::scratch_dir("reward-save");
     rt.save_slot(&dir, 0).unwrap();
     let restored = Runtime::load_slot(
-        GameData::load(Path::new(PACK)).unwrap(),
+        crate::test_pack::game_data(),
         &dir,
         0,
         StepFrames::default(),

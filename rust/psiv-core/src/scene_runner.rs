@@ -324,9 +324,7 @@ impl SceneRunner {
                     .is_some_and(|op| {
                         matches!(
                             op,
-                            SceneOp::Presentation {
-                                op: crate::PresentationOp::BarrierBeamUpdates { .. }
-                            }
+                            SceneOp::Presentation(crate::PresentationOp::BarrierBeamUpdates { .. })
                         )
                     }))
     }
@@ -342,21 +340,22 @@ impl SceneRunner {
         match self.blocked {
             // `InitVRAMAndCRAM`'s fade and frame, with the op still current.
             Blocked::Ticks(_) if self.init_faded_out => false,
-            Blocked::Ticks(_) => self
-                .pc
-                .checked_sub(1)
-                .and_then(|pc| self.scene.get(pc))
-                .is_some_and(|op| {
-                    matches!(
-                        op,
-                        SceneOp::Wait { .. }
-                            | SceneOp::Presentation {
-                                op: crate::PresentationOp::BarrierBeamUpdates { reveal: false, .. }
-                            }
-                            | SceneOp::StepObjectAlongFacing { .. }
-                            | SceneOp::Ride(RideOp::Platform { .. })
-                    )
-                }),
+            Blocked::Ticks(_) => {
+                self.pc
+                    .checked_sub(1)
+                    .and_then(|pc| self.scene.get(pc))
+                    .is_some_and(|op| {
+                        matches!(
+                            op,
+                            SceneOp::Wait(_)
+                                | SceneOp::Presentation(
+                                    crate::PresentationOp::BarrierBeamUpdates { reveal: false, .. }
+                                )
+                                | SceneOp::StepObjectAlongFacing { .. }
+                                | SceneOp::Ride(RideOp::Platform { .. })
+                        )
+                    })
+            }
             Blocked::Actor(_) | Blocked::Camera | Blocked::JobBoardHold | Blocked::PartyAtRest => {
                 true
             }
@@ -418,9 +417,10 @@ impl SceneRunner {
                 self.scene.get(self.pc),
                 Some(
                     SceneOp::FadeIn
-                        | SceneOp::Presentation {
-                            op: crate::PresentationOp::VariablePaletteFade { fade_in: true, .. }
-                        }
+                        | SceneOp::Presentation(crate::PresentationOp::VariablePaletteFade {
+                            fade_in: true,
+                            ..
+                        })
                 )
             )
     }

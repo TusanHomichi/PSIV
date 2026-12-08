@@ -9,11 +9,15 @@
 //! serialized record ([`overlay`]): the research fields, and the integer
 //! collision rows the Python builder writes where the type writes hex.
 
+use std::collections::BTreeMap;
+
 use psiv_data::{
-    Cell, CellRect, Collision, ContentsType, Dimensions, Direction, Facing, InteractionArea,
-    InteractionFlagType, InteractionSource, MapId, MapRecord as MapFile, MapRef, Npc, RangeRef,
-    SpriteFacing, SpriteRef, TransitionTable, Treasure, VehicleBattleLayout, Warp, WarpSource,
+    Cell, CellRect, ChunkDefCopy, Collision, ContentsType, Dimensions, Direction, Facing, Flags,
+    InteractionArea, InteractionFlagType, InteractionSource, MapId, MapRecord as MapFile, MapRef,
+    Music, Npc, OverworldLayoutPatch, OverworldPatch, Plane, RangeRef, SpriteFacing, SpriteRef,
+    TransitionTable, Treasure, VehicleBattleLayout, Warp, WarpSource,
 };
+use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use super::effects::{field, text};
@@ -22,7 +26,7 @@ use super::overworld::MapSection;
 use super::pictures::Pictures;
 use super::records::{MapRecord, map_reference};
 use crate::PackError;
-use crate::json::{Json, overlay};
+use crate::json::Json;
 use crate::m68k::w;
 use crate::map_symbols::{ITEM_SYMBOLS, MAP_SYMBOLS};
 use crate::rom::hex6;
@@ -347,11 +351,12 @@ fn treasure_chests(record: &MapRecord, references: &[Json]) -> Result<Vec<Treasu
     Ok(out)
 }
 
-fn int_rows(cells: &[u8], width: usize) -> Vec<Json> {
-    cells
-        .chunks_exact(width)
-        .map(|row| Json::from(row.to_vec()))
-        .collect()
+fn int_rows(cells: &[u8], width: usize) -> Vec<Vec<u8>> {
+    cells.chunks_exact(width).map(<[u8]>::to_vec).collect()
+}
+
+fn json_rows(rows: &[Vec<u8>]) -> Vec<Json> {
+    rows.iter().cloned().map(Json::from).collect()
 }
 
 /// `bind_updates`' palette: the map's 48 words with line 2 spliced in.
@@ -368,8 +373,220 @@ fn update_palette(rom: &[u8], pointer: usize) -> Result<Vec<u16>, PackError> {
     Ok(words)
 }
 
-/// The file, the warp anomalies the manifest reports, and the typed record
-/// (the shops read its objects and collision).
+/// Built map file ready to stream through `crate::write_typed`, paired with
+/// its validated [`MapFile`] for `manifest` and `shops` without re-cloning.
+pub struct MapFilePayload {
+    pub typed: MapFile,
+    pub collision_rows: Vec<Vec<u8>>,
+    map_effects: Json,
+    map_updates: Json,
+    layout_variants: Json,
+    patch_tiles: Option<Json>,
+    npc_sprites: Vec<Option<Json>>,
+    chest_sprites: Vec<Json>,
+}
+
+#[derive(Serialize)]
+struct CollisionOut<'a> {
+    plane: Plane,
+    plane_byte: u8,
+    width_cells: u32,
+    height_cells: u32,
+    rows: &'a [Vec<u8>],
+}
+
+#[derive(Serialize)]
+struct WarpOut<'a> {
+    index: u32,
+    table: TransitionTable,
+    trigger: &'a str,
+    record_offset: &'a str,
+    range: &'a RangeRef,
+    source: &'a WarpSource,
+    rect: &'a Option<CellRect>,
+    target: &'a MapRef,
+    destination: &'a Cell,
+    facing: &'a Facing,
+    character_alignment: u8,
+}
+
+#[derive(Serialize)]
+struct NpcOut<'a> {
+    index: u32,
+    record_offset: &'a str,
+    object_id: u16,
+    symbol: &'a Option<String>,
+    x_pixels: u32,
+    y_pixels: u32,
+    x_cell: u32,
+    y_cell: u32,
+    facing: &'a Facing,
+    dialogue_id: u16,
+    sprite: Option<&'a Json>,
+    sprite_reason: &'a Option<String>,
+    art_tile: u32,
+    interactable: bool,
+    camera_bypass: bool,
+}
+
+#[derive(Serialize)]
+struct TreasureOut<'a> {
+    index: u32,
+    record_offset: &'a str,
+    x_cell: u32,
+    y_cell: u32,
+    x_pixels: u32,
+    y_pixels: u32,
+    white_chest: bool,
+    object_symbol: &'a Option<String>,
+    sprite: &'a Json,
+    contents_type: ContentsType,
+    item_id: &'a Option<u16>,
+    item_symbol: &'a Option<String>,
+    meseta: &'a Option<u32>,
+    chest_flag: u16,
+}
+
+#[derive(Serialize)]
+struct MapFileView<'a> {
+    format_version: u32,
+    id: MapId,
+    symbol: &'a Option<String>,
+    png: &'a str,
+    png_over: &'a Option<String>,
+    dimensions: &'a Dimensions,
+    collision: CollisionOut<'a>,
+    scroll: &'a psiv_data::MapScroll,
+    music: &'a Music,
+    flags: &'a Flags,
+    dialogue_tree: u8,
+    events: &'a [u16],
+    warps: Vec<WarpOut<'a>>,
+    interaction_areas: &'a [InteractionArea],
+    npcs: Vec<NpcOut<'a>>,
+    treasure_chests: Vec<TreasureOut<'a>>,
+    map_effects: &'a Json,
+    map_updates: &'a Json,
+    map_update_palette: &'a Option<Vec<u16>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    map_update_images: &'a BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    art_cycle_images: &'a BTreeMap<String, Vec<String>>,
+    layout_variants: &'a Json,
+    vehicle_battle: &'a Option<VehicleBattleLayout>,
+    patch_tiles: Option<&'a Json>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    layout_patches: &'a Vec<OverworldLayoutPatch>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    overworld_patches: &'a Option<Vec<OverworldPatch>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    chunk_def_copies: &'a Vec<ChunkDefCopy>,
+}
+
+impl Serialize for MapFilePayload {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let f = &self.typed;
+        let warps = f
+            .warps
+            .iter()
+            .map(|warp| WarpOut {
+                index: warp.index,
+                table: warp.table,
+                trigger: &warp.trigger,
+                record_offset: &warp.record_offset,
+                range: &warp.range,
+                source: &warp.source,
+                rect: &warp.rect,
+                target: &warp.target,
+                destination: &warp.destination,
+                facing: &warp.facing,
+                character_alignment: warp.character_alignment,
+            })
+            .collect();
+        let npcs = f
+            .npcs
+            .iter()
+            .zip(&self.npc_sprites)
+            .map(|(npc, sprite)| NpcOut {
+                index: npc.index,
+                record_offset: &npc.record_offset,
+                object_id: npc.object_id,
+                symbol: &npc.symbol,
+                x_pixels: npc.x_pixels,
+                y_pixels: npc.y_pixels,
+                x_cell: npc.x_cell,
+                y_cell: npc.y_cell,
+                facing: &npc.facing,
+                dialogue_id: npc.dialogue_id,
+                sprite: sprite.as_ref(),
+                sprite_reason: &npc.sprite_reason,
+                art_tile: npc.art_tile,
+                interactable: npc.interactable,
+                camera_bypass: npc.camera_bypass,
+            })
+            .collect();
+        let treasure_chests = f
+            .treasure_chests
+            .iter()
+            .zip(&self.chest_sprites)
+            .map(|(chest, sprite)| TreasureOut {
+                index: chest.index,
+                record_offset: &chest.record_offset,
+                x_cell: chest.x_cell,
+                y_cell: chest.y_cell,
+                x_pixels: chest.x_pixels,
+                y_pixels: chest.y_pixels,
+                white_chest: chest.white_chest,
+                object_symbol: &chest.object_symbol,
+                sprite,
+                contents_type: chest.contents_type,
+                item_id: &chest.item_id,
+                item_symbol: &chest.item_symbol,
+                meseta: &chest.meseta,
+                chest_flag: chest.chest_flag,
+            })
+            .collect();
+        let view = MapFileView {
+            format_version: f.format_version,
+            id: f.id,
+            symbol: &f.symbol,
+            png: &f.png,
+            png_over: &f.png_over,
+            dimensions: &f.dimensions,
+            collision: CollisionOut {
+                plane: f.collision.plane,
+                plane_byte: f.collision.plane_byte,
+                width_cells: f.collision.grid.width(),
+                height_cells: f.collision.grid.height(),
+                rows: &self.collision_rows,
+            },
+            scroll: &f.scroll,
+            music: &f.music,
+            flags: &f.flags,
+            dialogue_tree: f.dialogue_tree,
+            events: &f.events,
+            warps,
+            interaction_areas: &f.interaction_areas,
+            npcs,
+            treasure_chests,
+            map_effects: &self.map_effects,
+            map_updates: &self.map_updates,
+            map_update_palette: &f.map_update_palette,
+            map_update_images: &f.map_update_images,
+            art_cycle_images: &f.art_cycle_images,
+            layout_variants: &self.layout_variants,
+            vehicle_battle: &f.vehicle_battle,
+            patch_tiles: self.patch_tiles.as_ref(),
+            layout_patches: &f.layout_patches,
+            overworld_patches: &f.overworld_patches,
+            chunk_def_copies: &f.chunk_def_copies,
+        };
+        view.serialize(serializer)
+    }
+}
+
+/// The file payload (typed record + research fields) and the warp anomalies
+/// the manifest reports.
 pub fn map_file(
     rom: &[u8],
     record: &MapRecord,
@@ -377,7 +594,7 @@ pub fn map_file(
     pictures: &Pictures,
     sprites: &MapSprites,
     programs: &[Json],
-) -> Result<(Json, Vec<Json>, MapFile), PackError> {
+) -> Result<(MapFilePayload, Vec<Json>), PackError> {
     let decoded: &MapLayout = section.layout();
     let grid = &decoded.collision;
     let layout = decoded.collision_layout();
@@ -399,9 +616,9 @@ pub fn map_file(
         .with("plane_byte", decoded.spec.collision_plane)
         .with("width_cells", grid.width)
         .with("height_cells", grid.height)
-        .with("rows", collision_rows.clone());
+        .with("rows", json_rows(&collision_rows));
     let collision: Collision = typed(&collision_json, "the collision grid")?;
-    let vehicle_rows = int_rows(&layout.cells, layout.width_chunks);
+    let vehicle_rows = json_rows(&int_rows(&layout.cells, layout.width_chunks));
     let vehicle_json = Json::object()
         .with("plane", layout.plane.name())
         .with("width_chunks", layout.width_chunks)
@@ -426,11 +643,11 @@ pub fn map_file(
         .unwrap_or_default()
         .into_iter()
         .collect();
-    let file = MapFile {
+    let typed = MapFile {
         format_version: crate::PACK_FORMAT_VERSION,
         id: MapId(record.id as u16),
         symbol: Some(record.symbol.to_owned()),
-        png: png.clone(),
+        png,
         png_over: has_over.then(|| format!("maps/{stem}_over.png")),
         dimensions: Dimensions {
             width_cells: grid.width as u32,
@@ -463,7 +680,7 @@ pub fn map_file(
             .as_ref()
             .map(|tiles| typed(tiles, "the patch tiles"))
             .transpose()?,
-        layout_patches: typed(&Json::from(layout_patches.clone()), "the layout patches")?,
+        layout_patches: typed(&Json::from(layout_patches), "the layout patches")?,
         overworld_patches: overworld
             .map(|_| {
                 typed(
@@ -477,49 +694,17 @@ pub fn map_file(
             "the chunk definition copies",
         )?,
     };
-    let mut out = Json::from_serialize(&file, &format!("map {:#x}", record.id))?;
-
-    // What the game doesn't read, and what the Python builder writes differently.
-    let warp_targets: Vec<Json> = file
-        .warps
-        .iter()
-        .map(|warp| {
-            let target = usize::from(warp.target.id.0);
-            Json::object().with(
-                "target",
-                Json::object().with("id_hex", text(&map_reference(target), "id_hex")),
-            )
-        })
-        .collect();
-    let npc_sprites: Vec<Json> = sprites
-        .npcs
-        .iter()
-        .map(|meta| Json::object().with("sprite", meta.sprite.clone()))
-        .collect();
-    let chest_sprites: Vec<Json> = sprites
-        .chests
-        .iter()
-        .map(|reference| Json::object().with("sprite", reference.clone()))
-        .collect();
-    let research = Json::object()
-        .with("id_hex", text(&map_reference(record.id), "id_hex"))
-        .with("record_offset", hex6(record.pointer))
-        .with("collision", Json::object().with("rows", collision_rows))
-        .with("scroll", part("scroll")?.clone())
-        .with("warps", warp_targets)
-        .with("npcs", npc_sprites)
-        .with("treasure_chests", chest_sprites);
-    overlay(&mut out, &research);
-    // These came as an extractor's JSON and the reader's type parsed them, so
-    // they go out as they came: the type would add a null for each field a
-    // write of another kind doesn't have.
-    out.insert("map_effects", map_effects_json);
-    out.insert("map_updates", updates_json);
-    out.insert("layout_variants", variants_json);
-    if let Some(tiles) = &pictures.patch_tiles {
-        out.insert("patch_tiles", tiles.clone());
-    }
-    Ok((out, anomalies, file))
+    let payload = MapFilePayload {
+        typed,
+        collision_rows,
+        map_effects: map_effects_json,
+        map_updates: updates_json,
+        layout_variants: variants_json,
+        patch_tiles: pictures.patch_tiles.clone(),
+        npc_sprites: sprites.npcs.iter().map(|m| m.sprite.clone()).collect(),
+        chest_sprites: sprites.chests.clone(),
+    };
+    Ok((payload, anomalies))
 }
 
 #[cfg(test)]

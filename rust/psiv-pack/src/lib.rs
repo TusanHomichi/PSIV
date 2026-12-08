@@ -40,6 +40,8 @@ use std::sync::mpsc;
 pub mod battle;
 pub mod decode;
 pub mod dialogue;
+pub mod diff;
+pub mod event_inputs;
 pub mod game_start;
 pub mod gfx;
 pub mod install;
@@ -82,6 +84,11 @@ impl From<png::PngError> for PackError {
     fn from(error: png::PngError) -> Self {
         PackError(error.0)
     }
+}
+
+/// Convenience constructor for returning `Err(PackError(message))`.
+pub(crate) fn refuse<T>(message: impl Into<String>) -> Result<T, PackError> {
+    Err(PackError(message.into()))
 }
 
 /// One independent part of the pack.
@@ -332,8 +339,8 @@ pub fn build_pack(
 pub fn write_manifest(rom: &Rom, root: &Path, parts: json::Json) -> Result<(), PackError> {
     let mut manifest = json::Json::object()
         .with("format_version", PACK_FORMAT_VERSION)
-        // Keep the established generator marker for pack-format compatibility.
-        .with("generator", "psiv_tools.pack")
+        // Identify `psiv-pack` as the generator in the v4 manifest.
+        .with("generator", "psiv-pack")
         .with(
             "rom",
             json::Json::object()
@@ -355,7 +362,31 @@ pub fn default_workers() -> usize {
 pub fn write_json(root: &Path, relative: &str, value: &json::Json) -> Result<String, PackError> {
     let bytes = json::pack_bytes(value);
     write_file(root, relative, &bytes)?;
-    Ok(png::hex(&<sha2::Sha256 as sha2::Digest>::digest(&bytes)))
+    Ok(rom::sha256(&bytes))
+}
+
+/// Write a `serde::Serialize` value as a sorted pack JSON file at `relative`
+/// under `root`, creating its directory; returns the file's SHA-256.
+pub fn write_typed<T: serde::Serialize + ?Sized>(
+    root: &Path,
+    relative: &str,
+    value: &T,
+) -> Result<String, PackError> {
+    let bytes = json::pack_bytes_serialize(value)?;
+    write_file(root, relative, &bytes)?;
+    Ok(rom::sha256(&bytes))
+}
+
+/// Write a `serde::Serialize` value preserving field/key insertion order
+/// (`sort_keys=false`) at `relative` under `root`; returns the file's SHA-256.
+pub fn write_typed_unsorted<T: serde::Serialize + ?Sized>(
+    root: &Path,
+    relative: &str,
+    value: &T,
+) -> Result<String, PackError> {
+    let bytes = json::pack_bytes_unsorted(value)?;
+    write_file(root, relative, &bytes)?;
+    Ok(rom::sha256(&bytes))
 }
 
 /// The PNGs under `directory`, counted and summed in bytes: what the Python
@@ -402,86 +433,7 @@ pub fn write_file(root: &Path, relative: &str, bytes: &[u8]) -> Result<(), PackE
 }
 
 #[cfg(test)]
-pub(crate) mod test_support {
-    /// The checkout's retail ROM, for a test of what the pack holds; `None`,
-    /// with a line saying `what` was skipped, only when no file is there. A
-    /// file that is there but cannot be read or is not the retail image
-    /// fails the test: a skip must never hide a broken input or a broken
-    /// check.
-    pub fn retail_rom(what: &str) -> Option<crate::Rom> {
-        retail_rom_at(
-            &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../Phantasy Star IV (USA).md"),
-            what,
-        )
-    }
-
-    /// [`retail_rom`] for the file at `path`.
-    pub fn retail_rom_at(path: &std::path::Path, what: &str) -> Option<crate::Rom> {
-        retail_rom_from_read(path, what, std::fs::read(path))
-    }
-
-    // Keep the I/O error kind until the skip decision; Rom::read formats it
-    // into PackError, which cannot distinguish absence from other failures.
-    pub fn retail_rom_from_read(
-        path: &std::path::Path,
-        what: &str,
-        read: std::io::Result<Vec<u8>>,
-    ) -> Option<crate::Rom> {
-        let bytes = match read {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                eprintln!("local retail ROM absent: {what} skipped");
-                return None;
-            }
-            Err(error) => panic!("cannot read {} for {what}: {error}", path.display()),
-        };
-        match crate::Rom::verify(path, bytes) {
-            Ok(rom) => Some(rom),
-            Err(error) => panic!("the local ROM is there but unusable for {what}: {error}"),
-        }
-    }
-
-    #[test]
-    fn retail_fixture_skips_only_not_found() {
-        use std::io::{Error, ErrorKind};
-        let path = std::path::Path::new("fixture.rom");
-        assert!(retail_rom_from_read(path, "missing", Err(ErrorKind::NotFound.into())).is_none());
-        for kind in [
-            ErrorKind::PermissionDenied,
-            ErrorKind::InvalidData,
-            ErrorKind::UnexpectedEof,
-            ErrorKind::Other,
-        ] {
-            assert!(
-                std::panic::catch_unwind(|| {
-                    retail_rom_from_read(path, "unreadable", Err(Error::from(kind)))
-                })
-                .is_err(),
-                "{kind:?} must fail"
-            );
-        }
-        for bytes in [Vec::new(), vec![0; 128], vec![0; 3 * 1024 * 1024]] {
-            assert!(
-                std::panic::catch_unwind(|| {
-                    retail_rom_from_read(path, "invalid or truncated", Ok(bytes))
-                })
-                .is_err(),
-                "verification errors must fail"
-            );
-        }
-    }
-
-    /// Text from the cartridge, pinned without quoting it: its length in
-    /// characters and its SHA-256.
-    pub fn text_pin(text: &str) -> (usize, String) {
-        use sha2::Digest;
-        (
-            text.chars().count(),
-            crate::png::hex(&sha2::Sha256::digest(text.as_bytes())),
-        )
-    }
-}
+pub(crate) mod test_support;
 
 #[cfg(test)]
 mod tests {

@@ -4,9 +4,9 @@
 
 mod common;
 
-use common::pack;
+use common::Scenario;
 use psiv_campaign::driver::Driver;
-use psiv_core::{Cell, CharId, Flag, GameState, RetailLocation, RetailSave};
+use psiv_core::{Cell, CharId, Flag};
 use psiv_runtime::Session;
 
 const MONSEN: u16 = 0x073;
@@ -18,31 +18,10 @@ const RIKA: CharId = CharId(5);
 const DEMI: CharId = CharId(6);
 
 fn party_at(party: [Option<CharId>; 5], flags: &[u16]) -> Option<Session> {
-    let set = pack()?;
-    let initial = Session::start(set.data.clone())
-        .with_battles(set.battle.clone())
-        .field()
-        .expect("the pack boots");
-    let mut game = GameState::from_snapshot(&initial.runtime().game().snapshot());
-    game.set_party(party);
-    for flag in flags {
-        game.set(Flag::event(*flag)).expect("flag in range");
-    }
-    Some(
-        Session::start(set.data.clone())
-            .with_battles(set.battle.clone())
-            .from_save(RetailSave {
-                snapshot: game.snapshot(),
-                location: RetailLocation {
-                    world_index: 0,
-                    map_index_2: 0,
-                    map_index: MONSEN,
-                    char_x: 47 * 16,
-                    char_y: 36 * 16,
-                },
-            })
-            .expect("the map loads"),
-    )
+    Scenario::new(MONSEN, 47, 36)
+        .party_slots(party)
+        .flags(flags)
+        .build()
 }
 
 fn plays_through(party: [Option<CharId>; 5]) {

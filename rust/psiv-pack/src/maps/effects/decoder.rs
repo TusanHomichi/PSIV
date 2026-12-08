@@ -1,5 +1,5 @@
 //! The instruction reader: one routine walked into the paths it can take, the
-//! port of `psiv_tools/map_effects/decoder.py`, which owns the reasons.
+//! port of retired `psiv_tools.map_effects.decoder`.
 //!
 //! Not a 68000 emulator. It models immediates, `lea`, stores through an address
 //! register, conditional branches, the flag tests and `GetMapLayoutOffset`;
@@ -245,7 +245,6 @@ impl Decoder<'_> {
         }
     }
 
-    #[allow(clippy::too_many_lines)]
     fn walk(
         &mut self,
         mut pc: i64,

@@ -15,10 +15,10 @@
 //! Game; `tools/verify_native_route.py` replays that once and compares each
 //! chapter's save at the frame the chapter ended on.
 
+use psiv_runtime::tape::{Tape, TapeStart, fnv1a64};
 use serde_json::Value;
 
 use crate::runner::ChapterSummary;
-use crate::tape::{Tape, TapeStart, fnv1a64};
 
 /// One chapter as the completed report records it.
 #[derive(Debug, Clone, PartialEq, Eq)]

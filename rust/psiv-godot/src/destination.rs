@@ -27,6 +27,7 @@ use psiv_runtime::{DestinationPhase, DestinationView};
 
 use crate::Field;
 use crate::camp::chrome::{CampChrome, Quad};
+use crate::window_chrome::init_overlay_node;
 use crate::window_layer::WindowLayer;
 
 /// The window the prompt (and then the typed message) sits in: `WinGroup_Event`
@@ -80,9 +81,7 @@ impl INode2D for DestinationScreen {
     }
 
     fn ready(&mut self) {
-        self.base_mut().set_z_index(1000);
-        self.base_mut().set_z_as_relative(false);
-        self.base_mut().set_visible(false);
+        init_overlay_node(&mut self.base_mut());
         self.windows();
     }
 
@@ -216,9 +215,15 @@ impl DestinationScreen {
         ) {
             if let Some(window) = menu.place_window(name.chars().count()) {
                 let (x, y) = (i32::from(window.x), i32::from(window.y));
-                let mut quads =
-                    chrome.frame_cells(x, y, i32::from(window.width), i32::from(window.height));
-                quads.extend(chrome.text(name, (x + 2, y + 1)));
+                let mut quads = Vec::new();
+                chrome.push_frame_cells(
+                    &mut quads,
+                    x,
+                    y,
+                    i32::from(window.width),
+                    i32::from(window.height),
+                );
+                chrome.push_text(&mut quads, name, (x + 2, y + 1));
                 return quads;
             }
             return Vec::new();
@@ -233,23 +238,26 @@ impl DestinationScreen {
             && view.prompt_columns > 0
         {
             let (x, y) = (i32::from(window.x), i32::from(window.y));
-            quads.extend(chrome.frame_cells(
+            chrome.push_frame_cells(
+                &mut quads,
                 x + i32::from(window.width.saturating_sub(view.prompt_columns)) / 2,
                 y,
                 i32::from(view.prompt_columns),
                 i32::from(window.height),
-            ));
+            );
             if view.prompt_ready
                 && matches!(
                     view.phase,
                     DestinationPhase::Choosing | DestinationPhase::Opening
                 )
             {
-                quads.extend(chrome.text(menu.prompt(), (x + 1, y + 1)));
+                chrome.push_text(&mut quads, menu.prompt(), (x + 1, y + 1));
             } else {
                 for (line, text) in view.typed.split('\n').enumerate() {
-                    quads.extend(
-                        chrome.text(text, (x + 1, y + 1 + line as i32 * MESSAGE_LINE_ROWS)),
+                    chrome.push_text(
+                        &mut quads,
+                        text,
+                        (x + 1, y + 1 + line as i32 * MESSAGE_LINE_ROWS),
                     );
                 }
             }
@@ -261,12 +269,13 @@ impl DestinationScreen {
             && let Some(window) = menu.window(list_id)
         {
             let (x, y) = (i32::from(window.x), i32::from(window.y));
-            quads.extend(chrome.frame_cells(
+            chrome.push_frame_cells(
+                &mut quads,
                 x + i32::from(window.width.saturating_sub(view.list_columns)) / 2,
                 y,
                 i32::from(view.list_columns),
                 i32::from(window.height),
-            ));
+            );
             if view.phase == DestinationPhase::Opening {
                 return quads;
             }
@@ -289,7 +298,7 @@ impl DestinationScreen {
                 };
                 quads.extend(chrome.window_word(pattern, (x + 1, line)));
                 if let Some(name) = menu.name(world) {
-                    quads.extend(chrome.text(name, (x + 3, line)));
+                    chrome.push_text(&mut quads, name, (x + 3, line));
                 }
             }
         }
@@ -301,37 +310,26 @@ impl Field {
     /// Hands the destination node what the session shows, and places it over
     /// the camera's frame.
     pub(crate) fn present_destination(&mut self) {
-        let view = self
-            .session
-            .as_ref()
-            .and_then(|session| session.destination_view())
-            .cloned();
-        let flight = self
-            .session
-            .as_ref()
-            .and_then(|session| session.flight_view())
-            .cloned();
-        let arrival = flight.as_ref().and_then(|view| view.arrival.as_deref());
+        let top_left = self.surface_top_left();
+        let session = self.session.as_ref();
+        let view = session.and_then(|session| session.destination_view());
+        let flight = session.and_then(|session| session.flight_view());
+        let arrival = flight.and_then(|view| view.arrival.as_deref());
         let fading_palette = view
-            .as_ref()
             .filter(|view| view.phase == DestinationPhase::Fading)
-            .and(self.session.as_ref())
+            .and(session)
             .map(|session| session.runtime().cram().words[..32].try_into().unwrap());
+        let open = view.is_some() || arrival.is_some();
         if let Some(screen) = self.destination.as_mut() {
-            screen
-                .bind_mut()
-                .sync(view.as_ref(), arrival, fading_palette);
+            screen.bind_mut().sync(view, arrival, fading_palette);
+            if open && let Some(top_left) = top_left {
+                screen.set_position(top_left);
+            }
         }
         if let Some(layer) = self.cutscene_layer.as_mut() {
             layer
                 .bind_mut()
-                .sync_flight_caption(flight.as_ref().and_then(|view| view.caption.as_deref()));
-        }
-        if (view.is_some() || arrival.is_some())
-            && let Some(top_left) = self.surface_top_left()
-            && let Some(screen) = self.destination.as_mut()
-        {
-            screen.set_position(top_left);
+                .sync_flight_caption(flight.and_then(|view| view.caption.as_deref()));
         }
     }
 }

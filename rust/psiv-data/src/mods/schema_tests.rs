@@ -1,14 +1,10 @@
 //! Tests for published JSON Schemas, CI sync guard, schema-vs-loader parity,
 //! and mod/pack version compatibility policy (#790).
 
+use super::test_fixtures::{docs_modding_md, docs_schemas_dir};
 use super::*;
 use psiv_testkit::scratch_dir;
 use serde_json::{Value, json};
-use std::path::PathBuf;
-
-fn docs_schemas_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/schemas")
-}
 
 pub(super) fn load_published_schema(rel: &str) -> Value {
     let path = docs_schemas_dir().join(rel);
@@ -592,9 +588,7 @@ fn patch_schemas_validate_id_keyed_dialogue_shorthands_and_reject_bad_inputs() {
 
 #[test]
 fn modding_guide_examples_validate_against_published_schemas() {
-    let markdown =
-        fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/MODDING.md"))
-            .expect("read docs/MODDING.md");
+    let markdown = fs::read_to_string(docs_modding_md()).expect("read docs/MODDING.md");
     let mut blocks = Vec::new();
     let mut in_json = false;
     let mut current = String::new();
@@ -801,18 +795,59 @@ fn version_compatibility_policy_handles_additive_and_breaking_bumps() {
 #[test]
 fn settings_and_new_mod_manifest_and_delete_schemas_validate() {
     let settings_schema = load_published_schema(crate::SETTINGS_SCHEMA_FILE);
-    let default_settings = serde_json::to_value(crate::PlayerSettings::default()).unwrap();
-    validate_against_schema(&settings_schema, &default_settings)
-        .expect("default PlayerSettings must match settings.schema.json");
+    for valid_settings in [
+        serde_json::to_value(crate::PlayerSettings::default()).unwrap(),
+        serde_json::to_value(crate::PlayerSettings::from_preset(
+            crate::SettingsPreset::RetailPurist,
+        ))
+        .unwrap(),
+        serde_json::to_value(crate::PlayerSettings::from_preset(
+            crate::SettingsPreset::ModernCrisp,
+        ))
+        .unwrap(),
+        json!({ "format_version": 1, "graphics": { "monitor_index": null } }),
+        json!({ "format_version": 2, "graphics": { "monitor_index": 0, "ui_scale_pct": 125 } }),
+    ] {
+        validate_against_schema(&settings_schema, &valid_settings)
+            .unwrap_or_else(|e| panic!("valid PlayerSettings rejected by schema: {e}"));
+        let raw = serde_json::to_string(&valid_settings).unwrap();
+        crate::PlayerSettings::from_json(&raw)
+            .unwrap_or_else(|e| panic!("valid PlayerSettings rejected at runtime: {e}"));
+    }
 
-    let bad_field = json!({ "format_version": 1, "extra_field": true });
-    assert!(validate_against_schema(&settings_schema, &bad_field).is_err());
-
-    let bad_pct = json!({ "format_version": 1, "audio": { "master_pct": 101 } });
-    assert!(validate_against_schema(&settings_schema, &bad_pct).is_err());
-
-    let bad_action = json!({ "format_version": 1, "input": { "bindings": { "fly": {} } } });
-    assert!(validate_against_schema(&settings_schema, &bad_action).is_err());
+    for (label, bad_settings) in [
+        ("version 0", json!({ "format_version": 0 })),
+        (
+            "version too new",
+            json!({ "format_version": crate::SETTINGS_FORMAT_VERSION + 1 }),
+        ),
+        (
+            "unknown field",
+            json!({ "format_version": 2, "extra_field": true }),
+        ),
+        (
+            "pct out of range",
+            json!({ "format_version": 2, "audio": { "master_pct": 101 } }),
+        ),
+        (
+            "ui_scale invalid step",
+            json!({ "format_version": 2, "graphics": { "ui_scale_pct": 110 } }),
+        ),
+        (
+            "monitor_index out of range",
+            json!({ "format_version": 2, "graphics": { "monitor_index": 99 } }),
+        ),
+        (
+            "unknown input action",
+            json!({ "format_version": 2, "input": { "bindings": { "fly": {} } } }),
+        ),
+    ] {
+        validate_against_schema(&settings_schema, &bad_settings)
+            .expect_err(&format!("schema must reject {label}: {bad_settings}"));
+        let raw = serde_json::to_string(&bad_settings).unwrap();
+        crate::PlayerSettings::from_json(&raw)
+            .expect_err(&format!("runtime must reject {label}: {bad_settings}"));
+    }
 
     let mod_schema = load_published_schema(MOD_SCHEMA_FILE);
     let tc_mod = json!({

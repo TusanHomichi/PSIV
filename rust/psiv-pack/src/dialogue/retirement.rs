@@ -1,12 +1,11 @@
 //! Dialogue extraction contracts from the Python suite (#557).
 use super::*;
-use crate::test_support::retail_rom;
-use psiv_testkit::scratch_dir;
+use crate::test_support::{JsonTestExt, cached_retail, emit_section};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::OnceLock};
 
 pub(crate) struct Emission {
-    pub rom: Rom,
+    pub rom: &'static Rom,
     pub fragment: Value,
     pub files: BTreeMap<String, Vec<u8>>,
 }
@@ -17,38 +16,14 @@ impl Emission {
 }
 pub(crate) fn emission() -> Option<&'static Emission> {
     static EMISSION: OnceLock<Option<Emission>> = OnceLock::new();
-    EMISSION
-        .get_or_init(|| {
-            let rom = retail_rom("dialogue extraction")?;
-            let root = scratch_dir("dialogue");
-            let fragment =
-                Value::try_from(&build(&rom, &root).unwrap()).unwrap()["dialogue"].clone();
-            fn collect(root: &Path, at: &Path, files: &mut BTreeMap<String, Vec<u8>>) {
-                for entry in std::fs::read_dir(at).unwrap() {
-                    let path = entry.unwrap().path();
-                    if path.is_dir() {
-                        collect(root, &path, files);
-                    } else {
-                        files.insert(
-                            path.strip_prefix(root)
-                                .unwrap()
-                                .to_str()
-                                .unwrap()
-                                .replace('\\', "/"),
-                            std::fs::read(path).unwrap(),
-                        );
-                    }
-                }
-            }
-            let mut files = BTreeMap::new();
-            collect(&root, &root, &mut files);
-            Some(Emission {
-                rom,
-                fragment,
-                files,
-            })
-        })
-        .as_ref()
+    cached_retail(&EMISSION, "dialogue extraction", |rom| {
+        let (fragment, files) = emit_section("dialogue", |root| build(rom, root));
+        Emission {
+            rom,
+            fragment: fragment["dialogue"].clone(),
+            files,
+        }
+    })
 }
 
 fn check_references(fragment: &Value, files: &BTreeMap<String, Vec<u8>>) -> Result<(), String> {
@@ -61,7 +36,7 @@ fn check_references(fragment: &Value, files: &BTreeMap<String, Vec<u8>>) -> Resu
         ("menu_font", "path", "png_sha256"),
         ("portraits", "path", "sha256"),
     ] {
-        let path = fragment[section][path_key].as_str().unwrap();
+        let path = fragment[section][path_key].req_str();
         let bytes = files.get(path).ok_or_else(|| format!("missing {path}"))?;
         let digest = if path.ends_with(".png") {
             crate::png::image_sha256(bytes).map_err(|e| e.to_string())?
@@ -96,9 +71,9 @@ fn emitted_references_versions_signatures_and_rebuild_are_consistent() {
         e.fragment["signatures"],
         Value::try_from(&Json::from(check_signatures(e.rom.bytes()).unwrap())).unwrap()
     );
-    let root = scratch_dir("dialogue-repeat");
+    let root = psiv_testkit::scratch_dir("dialogue-repeat");
     assert_eq!(
-        Value::try_from(&build(&e.rom, &root).unwrap()).unwrap()["dialogue"],
+        Value::try_from(&build(e.rom, &root).unwrap()).unwrap()["dialogue"],
         e.fragment
     );
     for (path, bytes) in &e.files {

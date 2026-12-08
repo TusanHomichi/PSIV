@@ -1,5 +1,5 @@
 //! Where the mechanism's routines, flag banks and buffers are in the image:
-//! `psiv_tools/map_effects/anchors.py`, which owns the citations. Each is
+//! retired `psiv_tools.map_effects.anchors` citations migrated here. Each is
 //! derived from the retail image, and a disagreement with the shape the
 //! mechanism assumes fails.
 
@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use crate::PackError;
 
-/// `records.py`'s bound on a `MapDataManager` index.
+/// `maps.records`'s bound on a `MapDataManager` index.
 pub const MAP_DATA_MANAGER_ROUTINES: usize = 0xA0;
 const FLAG_TEST_BLOCK: usize = 0x057624;
 const FLAG_CLEAR_BLOCK: usize = 0x0576A8;
@@ -43,8 +43,7 @@ pub fn bank_address(bank: &str) -> u16 {
 }
 
 fn word(rom: &[u8], at: usize) -> Option<u16> {
-    let bytes = rom.get(at..at + 2)?;
-    Some(u16::from_be_bytes([bytes[0], bytes[1]]))
+    crate::m68k::w(rom, at).ok()
 }
 
 /// Non-overlapping left-to-right matches of `pattern`, where `None` is any

@@ -1,7 +1,7 @@
 //! Frozen writer acceptance vectors in `tests/fixtures/harness.json`.
 //! Recorded from the former Python builder; synthetic cases only.
 
-use psiv_pack::json::{Json, dumps};
+use psiv_pack::json::{Json, dumps, dumps_serialize};
 use psiv_pack::png::{encode_indexed, encode_rgb, image_sha256};
 use serde_json::Value;
 
@@ -70,6 +70,19 @@ fn json_matches_python_dumps() {
                 &expected[from..(at + 60).min(expected.len())]
             );
         }
+    }
+}
+
+#[test]
+fn serde_serializer_matches_python_dumps() {
+    let cases = fixture()["json"].as_array().unwrap().clone();
+    assert!(cases.len() > 20, "the fixture has its cases");
+    for case in &cases {
+        let value = untag(&case["value"]);
+        let sort_keys = case["sort_keys"].as_bool().unwrap();
+        let expected = case["text"].as_str().unwrap();
+        let actual = dumps_serialize(&value, sort_keys).unwrap();
+        assert_eq!(actual, expected, "sort_keys={sort_keys}");
     }
 }
 

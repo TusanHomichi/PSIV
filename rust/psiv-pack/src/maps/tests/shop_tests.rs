@@ -4,7 +4,6 @@ use super::emission_tests::emission;
 use super::retail_tests::{array, num, retail};
 use crate::{json::Json, png};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
 #[test]
@@ -25,7 +24,7 @@ fn shop_file_counts_manifest_prices_rates_and_census_match_the_cartridge() {
     }
     let fragment = &e.fragment["shops"];
     assert_eq!(fragment["file"], "shops.json");
-    assert_eq!(fragment["sha256"], png::hex(&Sha256::digest(&e.shop_bytes)));
+    assert_eq!(fragment["sha256"], crate::rom::sha256(&e.shop_bytes));
     assert_eq!(fragment["prices"]["sell_divisor"], 2);
     assert_eq!(fragment["prices"]["unlimited_stock"], true);
     assert_eq!(fragment["census"], s["census"]);
@@ -185,7 +184,7 @@ fn shop_emission_is_repeatable_and_missing_map_bindings_are_refused() {
         })
         .collect();
     let root = psiv_testkit::scratch_dir("shops-repeat");
-    let fragment = crate::shops::build(&r.rom, &root, &maps).unwrap();
+    let fragment = crate::shops::build(r.rom, &root, &maps).unwrap();
     assert_eq!(Value::try_from(&fragment).unwrap(), e.fragment["shops"]);
     assert_eq!(
         std::fs::read(root.join("shops.json")).unwrap(),
@@ -202,7 +201,7 @@ fn shop_emission_is_repeatable_and_missing_map_bindings_are_refused() {
         .filter(|m| [0x19, 0x1b, 0x26, 0x27, 0x2a, 0x41].contains(&m.id))
         .collect();
     for maps in [filtered.as_slice(), &[]] {
-        let error = crate::shops::build(&r.rom, &root, maps).unwrap_err();
+        let error = crate::shops::build(r.rom, &root, maps).unwrap_err();
         assert!(
             error.0.contains("shopkeeper binding does not hold"),
             "{error}"

@@ -2,17 +2,9 @@
 //! never does (`rust/psiv-runtime/src/scene_return.rs`).
 use super::*;
 use psiv_core::{EventIndex, Input, MapId, PresentationOp, Scene, SceneOp};
-use std::path::Path;
-
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
 
 fn pack() -> Option<GameData> {
-    let pack = Path::new(PACK);
-    if !pack.join("manifest.json").is_file() {
-        eprintln!("runtime pack absent; skipping");
-        return None;
-    }
-    Some(GameData::load(pack).unwrap())
+    crate::test_pack::try_game_data("manifest.json")
 }
 
 /// A walkable cell on `map`, found the way a fixture would place the party.
@@ -35,7 +27,7 @@ const fn mount_and_return(value: u16) -> [SceneOp; 3] {
     [
         SceneOp::SetVehicleIndex { index: 2 },
         SceneOp::SetMapLoadFlags { set: 1, clear: 0 },
-        SceneOp::Return { value },
+        SceneOp::Return(value),
     ]
 }
 
@@ -57,7 +49,7 @@ static MOUNT_CUTSCENE_NONZERO: Scene = Scene {
 static BARE_CUTSCENE: Scene = Scene {
     name: "test cutscene: return 0",
     event: EventIndex(0x8FF2),
-    ops: &[SceneOp::Return { value: 0 }],
+    ops: &[SceneOp::Return(0)],
 };
 static SKIP_FADE_CUTSCENE: Scene = Scene {
     name: "test cutscene: bset #7, return 0",
@@ -67,7 +59,7 @@ static SKIP_FADE_CUTSCENE: Scene = Scene {
             set: 0x80,
             clear: 0,
         },
-        SceneOp::Return { value: 0 },
+        SceneOp::Return(0),
     ],
 };
 
@@ -85,10 +77,7 @@ impl Run {
             .iter()
             .filter_map(|(tick, event)| match event {
                 RuntimeEvent::ScenePresentation {
-                    op:
-                        SceneOp::Presentation {
-                            op: PresentationOp::FieldReload { setup, fade },
-                        },
+                    op: SceneOp::Presentation(PresentationOp::FieldReload { setup, fade }),
                     ..
                 } => Some((*tick, *setup, *fade)),
                 _ => None,

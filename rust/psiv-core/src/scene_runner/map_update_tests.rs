@@ -12,8 +12,8 @@ fn retail_waits_dispatch_updates_but_vint_and_ending_start_waits_do_not() {
     let mut state = GameState::new();
     let mut runner = SceneRunner::new(
         &[
-            SceneOp::Wait { ticks: 3 },
-            SceneOp::WaitFrames { frames: 3 },
+            SceneOp::Wait(3),
+            SceneOp::WaitFrames(3),
             SceneOp::WaitForStart,
             SceneOp::End,
         ],
@@ -193,15 +193,15 @@ fn tick_of(ticks: &[(Vec<SceneEffect>, bool)], op: SceneOp) -> usize {
 #[test]
 fn init_vram_and_cram_fades_out_then_spends_its_frame_without_map_updates() {
     static OPS: &[SceneOp] = &[
-        SceneOp::Wait { ticks: 2 },
+        SceneOp::Wait(2),
         SceneOp::InitVramAndCram,
-        SceneOp::PlaySound { id: 1 },
+        SceneOp::PlaySound(1),
         SceneOp::End,
     ];
     let ticks = fade_trace(OPS, 5);
     let fade = tick_of(&ticks, SceneOp::FadeOut);
     let init = tick_of(&ticks, SceneOp::InitVramAndCram);
-    let next = tick_of(&ticks, SceneOp::PlaySound { id: 1 });
+    let next = tick_of(&ticks, SceneOp::PlaySound(1));
     assert_eq!((init - fade, next - init), (5, 1));
     assert!(ticks[..fade].iter().any(|(_, updates)| *updates));
     assert!(ticks[fade..next].iter().all(|(_, updates)| !updates));
@@ -225,13 +225,13 @@ fn the_fixed_fades_wait_for_their_answer_without_map_updates() {
     static OPS: &[SceneOp] = &[
         SceneOp::FadeOut,
         SceneOp::FadeIn,
-        SceneOp::PlaySound { id: 1 },
+        SceneOp::PlaySound(1),
         SceneOp::End,
     ];
     let ticks = fade_trace(OPS, 4);
     let out = tick_of(&ticks, SceneOp::FadeOut);
     let fade_in = tick_of(&ticks, SceneOp::FadeIn);
-    let next = tick_of(&ticks, SceneOp::PlaySound { id: 1 });
+    let next = tick_of(&ticks, SceneOp::PlaySound(1));
     assert_eq!((fade_in - out, next - fade_in), (4, 4));
     assert!(ticks[out..next].iter().all(|(_, updates)| !updates));
 }
@@ -242,12 +242,12 @@ fn the_fixed_fades_wait_for_their_answer_without_map_updates() {
 #[test]
 fn a_wait_in_the_fades_place_is_seen_updating_the_map() {
     static OPS: &[SceneOp] = &[
-        SceneOp::Wait { ticks: 2 },
-        SceneOp::Wait { ticks: 5 },
-        SceneOp::PlaySound { id: 1 },
+        SceneOp::Wait(2),
+        SceneOp::Wait(5),
+        SceneOp::PlaySound(1),
         SceneOp::End,
     ];
     let ticks = fade_trace(OPS, 5);
-    let next = tick_of(&ticks, SceneOp::PlaySound { id: 1 });
+    let next = tick_of(&ticks, SceneOp::PlaySound(1));
     assert!(ticks[2..next].iter().any(|(_, updates)| *updates));
 }

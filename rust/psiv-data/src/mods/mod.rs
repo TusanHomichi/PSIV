@@ -27,7 +27,7 @@ mod keyed;
 mod map_art;
 mod overlay;
 #[cfg(test)]
-pub(crate) mod overlay_tests;
+mod overlay_tests;
 mod patch;
 mod profile;
 mod schema_check;
@@ -36,6 +36,8 @@ mod schema_gen_keyed;
 #[cfg(test)]
 mod schema_tests;
 mod tables;
+#[cfg(test)]
+pub(crate) mod test_fixtures;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -505,12 +507,7 @@ fn collect_recursive(
     visited_dirs: &mut std::collections::BTreeSet<PathBuf>,
     out: &mut Vec<PathBuf>,
 ) -> Result<(), ModError> {
-    let entries = fs::read_dir(current)
-        .map_err(|error| ModError::new(mod_id, label, format!("could not read dir: {error}")))?;
-    for entry in entries {
-        let entry = entry.map_err(|error| {
-            ModError::new(mod_id, label, format!("could not read dir entry: {error}"))
-        })?;
+    for entry in fs_util::read_dir_entries(current, mod_id, label, "dir")? {
         let name = entry.file_name();
         let name_lossy = name.to_string_lossy();
         if name_lossy.starts_with('.') || name_lossy.starts_with('_') {

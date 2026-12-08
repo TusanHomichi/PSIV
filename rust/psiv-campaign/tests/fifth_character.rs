@@ -5,9 +5,9 @@
 
 mod common;
 
-use common::pack;
+use common::{Scenario, event_flag as flag};
 use psiv_campaign::driver::{Driver, standing_cell};
-use psiv_core::{Cell, CharId, Direction, Flag, GameState, RetailLocation, RetailSave};
+use psiv_core::{Cell, CharId, Direction};
 use psiv_runtime::Session;
 
 const MOTA_SPACEPORT: u16 = 0x0BF;
@@ -27,45 +27,20 @@ const OBJECT_HAHN: usize = 6;
 const OBJECT_KYRA: usize = 9;
 
 fn at_spaceport(fifth: Option<CharId>, flags: &[u16]) -> Option<Session> {
-    let set = pack()?;
-    let initial = Session::start(set.data.clone())
-        .with_battles(set.battle.clone())
-        .field()
-        .expect("the pack boots");
-    let mut game = GameState::from_snapshot(&initial.runtime().game().snapshot());
-    game.set_party([
-        Some(CharId(0)),
-        Some(CharId(3)),
-        Some(CharId(5)),
-        Some(CharId(7)),
-        fifth,
-    ]);
-    for flag in flags {
-        game.set(Flag::event(*flag)).expect("flag in range");
-    }
-    Some(
-        Session::start(set.data.clone())
-            .with_battles(set.battle.clone())
-            .from_save(RetailSave {
-                snapshot: game.snapshot(),
-                location: RetailLocation {
-                    world_index: 0,
-                    map_index_2: 0,
-                    map_index: MOTA_SPACEPORT,
-                    char_x: 30 * 16,
-                    char_y: 28 * 16,
-                },
-            })
-            .expect("the map loads"),
-    )
+    Scenario::new(MOTA_SPACEPORT, 30, 28)
+        .party_slots([
+            Some(CharId(0)),
+            Some(CharId(3)),
+            Some(CharId(5)),
+            Some(CharId(7)),
+            fifth,
+        ])
+        .flags(flags)
+        .build()
 }
 
 fn active(driver: &Driver, object: usize) -> bool {
     driver.runtime().map().npcs()[object].active
-}
-
-fn flag(driver: &Driver, id: u16) -> bool {
-    driver.runtime().game().is_set(Flag::event(id))
 }
 
 /// `MapDataMan_MotaSpaceport`: who is on the map for each state of the story.

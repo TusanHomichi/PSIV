@@ -3,13 +3,10 @@
 //! are worked by hand from the routine each op cites (a component's level
 //! formula, not the code under test) from the map's own palette in the pack.
 
-use std::path::Path;
-
 use crate::{Runtime, RuntimeEvent};
 use psiv_core::{
     CharId, Flag, GameState, Input, PresentationOp, RetailLocation, RetailSave, SceneOp, StepFrames,
 };
-use psiv_data::GameData;
 
 mod dialogue_continuations;
 mod display;
@@ -20,14 +17,8 @@ mod ending_window;
 mod fixed_aftermaths;
 mod le_roof;
 
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
-
 pub(super) fn pack_present() -> bool {
-    let present = Path::new(PACK).join("manifest.json").is_file();
-    if !present {
-        eprintln!("runtime pack not present; skipping");
-    }
-    present
+    crate::test_pack::path("manifest.json").is_some()
 }
 
 pub(super) fn runtime_on(map: u16, party: [Option<CharId>; 5], flags: &[Flag]) -> Runtime {
@@ -40,7 +31,7 @@ pub(super) fn runtime_at(
     party: [Option<CharId>; 5],
     flags: &[Flag],
 ) -> Runtime {
-    let data = GameData::load(Path::new(PACK)).expect("pack loads");
+    let data = crate::test_pack::game_data();
     let initial = crate::Session::start(data.clone())
         .field()
         .expect("the pack boots");
@@ -138,7 +129,7 @@ pub(super) fn emitted(frames: &[Frame], pick: impl Fn(&PresentationOp) -> bool) 
         .iter()
         .position(|frame| {
             frame.events.iter().any(|event| {
-                matches!(event, RuntimeEvent::ScenePresentation { op: SceneOp::Presentation { op }, .. } if pick(op))
+                matches!(event, RuntimeEvent::ScenePresentation { op: SceneOp::Presentation(op), .. } if pick(op))
             })
         })
         .expect("the record is emitted")
@@ -284,12 +275,10 @@ fn the_anger_tower_check_catches_a_dropped_hold() {
     let start = runtime.cram().words;
     // The tone without its hold, through the same CRAM model.
     let mut frames = Vec::new();
-    let op = SceneOp::Presentation {
-        op: PresentationOp::PaletteIncreaseTone {
-            frames: 40,
-            hold: None,
-        },
-    };
+    let op = SceneOp::Presentation(PresentationOp::PaletteIncreaseTone {
+        frames: 40,
+        hold: None,
+    });
     let palettes = runtime.data().scene_palettes().clone();
     let first = runtime.frames;
     let cram = &mut runtime.effects.cram;
@@ -367,7 +356,7 @@ fn the_rykros_cycle_blocks_its_frames() {
             .ops
             .iter()
             .filter_map(|op| match op {
-                SceneOp::PanelCreate { id } if palettes.panel(*id).is_none() => Some(*id),
+                SceneOp::PanelCreate(id) if palettes.panel(*id).is_none() => Some(*id),
                 _ => None,
             })
             .collect::<Vec<_>>()
@@ -600,9 +589,7 @@ fn vehicle_boarding_loads_the_pack_palette_before_exposing_the_body() {
             .position(|op| {
                 matches!(
                     op,
-                    SceneOp::Presentation {
-                        op: PresentationOp::LoadSceneAsset { .. }
-                    }
+                    SceneOp::Presentation(PresentationOp::LoadSceneAsset { .. })
                 )
             })
             .unwrap();
@@ -611,9 +598,7 @@ fn vehicle_boarding_loads_the_pack_palette_before_exposing_the_body() {
             .position(|op| {
                 matches!(
                     op,
-                    SceneOp::Presentation {
-                        op: PresentationOp::PaletteCopy { .. }
-                    }
+                    SceneOp::Presentation(PresentationOp::PaletteCopy { .. })
                 )
             })
             .unwrap();
@@ -625,9 +610,7 @@ fn vehicle_boarding_loads_the_pack_palette_before_exposing_the_body() {
             .position(|op| {
                 matches!(
                     op,
-                    SceneOp::Presentation {
-                        op: PresentationOp::PaletteCopy { .. }
-                    }
+                    SceneOp::Presentation(PresentationOp::PaletteCopy { .. })
                 )
             })
             .unwrap();

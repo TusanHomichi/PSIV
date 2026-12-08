@@ -1,33 +1,8 @@
 //! Builder infrastructure contracts retained independently of Python parity.
 use super::*;
+use crate::test_support::collect_files as files;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-
-fn files(root: &Path) -> BTreeMap<String, Vec<u8>> {
-    fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let entry = entry.unwrap();
-            let path = entry.path();
-            assert!(!entry.file_type().unwrap().is_symlink());
-            if path.is_dir() {
-                walk(root, &path, out);
-            } else {
-                out.insert(
-                    path.strip_prefix(root)
-                        .unwrap()
-                        .to_str()
-                        .unwrap()
-                        .replace('\\', "/"),
-                    std::fs::read(&path).unwrap(),
-                );
-            }
-        }
-    }
-    let mut out = BTreeMap::new();
-    walk(root, root, &mut out);
-    out
-}
 
 /// Check declarations against bytes, rather than comparing two builders that
 /// could share the same bad inventory. Every manifest file reference is read.
@@ -52,7 +27,7 @@ fn inventory(value: &Value, files: &BTreeMap<String, Vec<u8>>) -> Result<usize, 
                 let digest = if name.ends_with(".png") {
                     png::image_sha256(bytes).map_err(|e| e.0)?
                 } else {
-                    png::hex(&Sha256::digest(bytes))
+                    rom::sha256(bytes)
                 };
                 let expected = object.get(digest_field).or_else(|| {
                     (field == "path" && name.ends_with(".png"))
@@ -86,7 +61,7 @@ fn inventory(value: &Value, files: &BTreeMap<String, Vec<u8>>) -> Result<usize, 
 
 #[test]
 fn inventory_refuses_missing_files_wrong_hashes_and_wrong_sizes() {
-    let good = serde_json::json!({"file":"a.json", "sha256":png::hex(&Sha256::digest(b"{}")), "size_bytes":2});
+    let good = serde_json::json!({"file":"a.json", "sha256":rom::sha256(b"{}"), "size_bytes":2});
     let bytes = [("a.json".to_owned(), b"{}".to_vec())].into();
     assert_eq!(inventory(&good, &bytes), Ok(1));
     assert!(
@@ -131,10 +106,7 @@ fn whole_pack_manifest_inventory_and_serial_parallel_builds_agree() {
         );
     }
     let manifest: Value = serde_json::from_slice(&first[MANIFEST_NAME]).unwrap();
-    assert_eq!(
-        manifest["rom"]["sha256"],
-        png::hex(&Sha256::digest(rom.bytes()))
-    );
+    assert_eq!(manifest["rom"]["sha256"], crate::rom::sha256(rom.bytes()));
     assert_eq!(manifest["rom"]["size_bytes"], rom.bytes().len());
     assert_eq!(manifest["format_version"], PACK_FORMAT_VERSION);
     assert!(

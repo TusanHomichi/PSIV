@@ -15,6 +15,11 @@
 //!
 //! Always on, so the measured binary is the shipped one.
 
+#![expect(
+    unsafe_code,
+    reason = "GlobalAlloc wrapper forwarding to std::alloc::System"
+)]
+
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicU64, Ordering};
 

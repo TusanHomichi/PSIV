@@ -89,19 +89,15 @@ fn the_flag_id_comes_from_a_moveq_or_a_move_w() {
 /// (eflags_00 = 01000400).
 #[test]
 fn retail_headline_is_where_a_new_game_begins() {
-    use sha2::Digest;
-    let Some(rom) = crate::test_support::retail_rom("game start retail test") else {
+    let Some(rom) = crate::test_support::shared_retail_rom("game start retail test") else {
         return;
     };
     let root = psiv_testkit::scratch_dir("game-start");
-    let part = serde_json::Value::try_from(&build(&rom, &root).unwrap()).unwrap();
+    let part = serde_json::Value::try_from(&build(rom, &root).unwrap()).unwrap();
     let blob = std::fs::read(root.join(NAME)).unwrap();
     let start = &part["game_start"];
     assert_eq!(start["file"], NAME);
-    assert_eq!(
-        start["sha256"].as_str().unwrap(),
-        crate::png::hex(&sha2::Sha256::digest(&blob))
-    );
+    assert_eq!(start["sha256"].as_str().unwrap(), crate::rom::sha256(&blob));
     let file: serde_json::Value = serde_json::from_slice(&blob).unwrap();
     assert_eq!(
         (&file["format_version"], &file["kind"]),
@@ -219,18 +215,14 @@ fn eleven_characters_in_id_order_and_six_party_slots() {
 // The retail cases: `TestNewGameAgainstTheRom` and `TestAgainstThePackedMap`.
 
 /// The ROM and `extract_new_game`'s document, read once for every retail test.
-fn retail() -> Option<&'static (Vec<u8>, serde_json::Value)> {
-    static RETAIL: std::sync::OnceLock<Option<(Vec<u8>, serde_json::Value)>> =
+fn retail() -> Option<&'static (&'static [u8], serde_json::Value)> {
+    static RETAIL: std::sync::OnceLock<Option<(&'static [u8], serde_json::Value)>> =
         std::sync::OnceLock::new();
-    RETAIL
-        .get_or_init(|| {
-            let rom = crate::test_support::retail_rom("new game retail tests")?;
-            let data = rom.bytes().to_vec();
-            let maps = extract_maps(&data, &Decodes::new(&data)).unwrap();
-            let (_, json) = extract_new_game(&data, maps.real()).unwrap();
-            Some((data, serde_json::Value::try_from(&json).unwrap()))
-        })
-        .as_ref()
+    crate::test_support::cached_retail(&RETAIL, "new game retail tests", |rom| {
+        let maps = rom.maps().unwrap();
+        let (_, json) = extract_new_game(rom.bytes(), maps.real()).unwrap();
+        (rom.bytes(), serde_json::Value::try_from(&json).unwrap())
+    })
 }
 
 const MAP_PIATA_ACADEMY: u64 = 0x11;
@@ -518,7 +510,7 @@ fn retail_trigger_decoder_reads_gates_and_dispatch() {
 fn retail_moved_sites_are_refused() {
     let Some((rom, _)) = retail() else { return };
     let broken = |at: usize, len: usize| {
-        let mut copy = rom.clone();
+        let mut copy = rom.to_vec();
         copy[at..at + len].fill(0);
         copy
     };
@@ -571,29 +563,31 @@ fn retail_start_cell_is_walkable_on_the_packed_start_map() {
         .per_map
         .get(&record.id)
         .map_or(&[][..], Vec::as_slice);
-    let (file, _, _) =
+    let (payload, _) =
         crate::maps::file::map_file(rom, record, &section, &pictures, sprites, programs).unwrap();
-    let map = serde_json::Value::try_from(&file).unwrap();
-    assert_eq!(map["id"], control["map"]["id"]);
+    let map = &payload.typed;
+    assert_eq!(u64::from(map.id.0), control["map"]["id"].as_u64().unwrap());
     let x = control["position"]["x_cell"].as_u64().unwrap() as usize;
     let y = control["position"]["y_cell"].as_u64().unwrap() as usize;
-    assert!(x < map["dimensions"]["width_cells"].as_u64().unwrap() as usize);
-    assert!(y < map["dimensions"]["height_cells"].as_u64().unwrap() as usize);
+    assert!(x < map.dimensions.width_cells as usize);
+    assert!(y < map.dimensions.height_cells as usize);
     // Type 0 is ordinary ground, and so is every neighbour: the game does not
     // drop the player onto a warp or into a wall.
-    let rows = &map["collision"]["rows"];
-    let around: Vec<&serde_json::Value> = (y - 1..=y + 1)
-        .flat_map(|row| (x - 1..=x + 1).map(move |column| &rows[row][column]))
-        .collect();
-    assert_eq!(around, [&serde_json::json!(0); 9]);
+    for row in &payload.collision_rows[y - 1..=y + 1] {
+        for &cell in &row[x - 1..=x + 1] {
+            assert_eq!(cell, 0);
+        }
+    }
     // The party is Chaz alone and Alys is a field object, which makes the
     // opening "go and find her" rather than a party of two.
-    let alys = map["npcs"]
-        .as_array()
-        .unwrap()
+    let alys = map
+        .npcs
         .iter()
-        .filter(|npc| npc["symbol"] == "NPCAlysPiata")
+        .filter(|npc| npc.symbol.as_deref() == Some("NPCAlysPiata"))
         .count();
     assert_eq!(alys, 1);
-    assert_eq!(control["music"]["id"], map["music"]["id"]);
+    assert_eq!(
+        control["music"]["id"].as_u64().unwrap(),
+        u64::from(map.music.id)
+    );
 }

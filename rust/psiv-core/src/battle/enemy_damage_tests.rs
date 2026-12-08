@@ -19,11 +19,13 @@
 //! and roster builders around them.
 
 use super::*;
-use crate::battle::{ELEMENT_SLOTS, EnemySkill, PartyMember, fixtures, status};
+use crate::battle::{
+    ELEMENT_SLOTS, EnemySkill,
+    fixtures::{self, RosterBuilder},
+    status,
+};
 
-pub(super) fn id(n: u8) -> FighterId {
-    FighterId::new(n).unwrap()
-}
+pub(super) use crate::battle::fixtures::id;
 
 pub(super) fn kill(r: &mut Roster, n: u8) {
     let f = r.get_mut(id(n)).unwrap();
@@ -258,17 +260,19 @@ pub(super) fn motavia_data(carriers: &[Carrier], abilities: &[u8]) -> BattleData
 /// factor 2 (normal), so a number below depends only on the carrier's stat and
 /// the record's bytes.
 pub(super) fn motavia_roster(data: &BattleData, carrier: &Carrier) -> Roster {
-    let mut r = Roster::new();
-    for record in [fixtures::alys(), fixtures::chaz(), fixtures::hahn()] {
-        let mut member = PartyMember::seat(&record, data).unwrap();
-        member.stats.curr_hp = 400;
-        member.stats.max_hp = 400;
-        member.stats.agility.battle = 255;
-        member.stats.defence.battle = 7;
-        member.stats.mental_defence.battle = 0;
-        member.stats.element_props = [2; ELEMENT_SLOTS];
-        r.add_party_member(member.character, member.name, member.stats);
-    }
-    r.add_enemy(1, data.enemy(carrier.enemy_id).unwrap());
-    r
+    RosterBuilder::new()
+        .party(
+            data,
+            &[fixtures::alys(), fixtures::chaz(), fixtures::hahn()],
+            |stats, _| {
+                stats.curr_hp = 400;
+                stats.max_hp = 400;
+                stats.agility.battle = 255;
+                stats.defence.battle = 7;
+                stats.mental_defence.battle = 0;
+                stats.element_props = [2; ELEMENT_SLOTS];
+            },
+        )
+        .enemy(1, data.enemy(carrier.enemy_id).unwrap())
+        .build()
 }

@@ -53,7 +53,8 @@ impl Runtime {
     /// `EndingCreditsAssets` until the final Termi map load (`$07A13A`).
     #[must_use]
     pub fn ending_credits(&self) -> Option<&crate::EndingCreditsView> {
-        self.credits
+        self.scene_scope
+            .credits
             .as_ref()
             .map(crate::credits::EndingCredits::view)
     }

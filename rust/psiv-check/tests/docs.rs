@@ -16,9 +16,7 @@ use common::{Repo, docs, lines, own_checkout, run_own};
 
 /// A file of this repository, which a case copies.
 fn own(name: &str) -> String {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join(name);
+    let path = psiv_testkit::repo_root().join(name);
     fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()))
 }
@@ -605,8 +603,10 @@ fn all_runs_the_size_rule_after_the_documentation() {
         .unwrap_or_else(|| panic!("{}", run.out));
     assert!(checked < size, "{}", run.out);
     assert!(run.has("; 0 problem(s)\n"), "{}", run.out);
+    assert!(run.has("1 over the limit; 1 problem(s)\n"), "{}", run.out);
     assert!(
-        run.out.ends_with("1 over the limit; 1 problem(s)\n"),
+        run.out
+            .ends_with("float guard: skipped (no retail crates)\n"),
         "{}",
         run.out
     );

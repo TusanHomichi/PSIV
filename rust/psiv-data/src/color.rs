@@ -71,23 +71,17 @@ fn crc32(parts: &[&[u8]]) -> u32 {
     !crc
 }
 
-/// An indexed PNG with its palette replaced by `(index, 0, 0)`, its IDAT,
-/// dimensions and transparency kept. Decoded, each pixel's red channel is its
-/// palette index and its alpha the file's transparency, so the renderer reads
-/// the index rather than guessing a slot from an RGB value two slots can share.
-///
-/// # Errors
-///
-/// A file that is not a PNG, is truncated, is not indexed (colour type 3) or
-/// has no palette.
-pub fn index_png(data: &[u8]) -> Result<Vec<u8>, String> {
+fn rewrite_plte(
+    data: &[u8],
+    build: impl FnOnce(usize) -> Result<Vec<u8>, String>,
+) -> Result<Vec<u8>, String> {
     if !data.starts_with(SIGNATURE) {
         return Err("palette-index input is not a PNG".into());
     }
     let mut out = Vec::with_capacity(data.len());
     out.extend_from_slice(SIGNATURE);
     let mut at = SIGNATURE.len();
-    let mut found = false;
+    let mut build = Some(build);
     while at < data.len() {
         let truncated = || "palette-index input is truncated".to_owned();
         let head: [u8; 4] = data
@@ -115,21 +109,59 @@ pub fn index_png(data: &[u8]) -> Result<Vec<u8>, String> {
                      three-byte entries"
                 ));
             }
-            let palette: Vec<u8> = (0..size / 3).flat_map(|i| [i as u8, 0, 0]).collect();
+            let Some(make) = build.take() else {
+                return Err("palette-index input has multiple PLTE chunks".into());
+            };
+            let palette = make(size)?;
             out.extend_from_slice(&(palette.len() as u32).to_be_bytes());
             out.extend_from_slice(b"PLTE");
             out.extend_from_slice(&palette);
             out.extend_from_slice(&crc32(&[b"PLTE", &palette]).to_be_bytes());
-            found = true;
         } else {
             out.extend_from_slice(whole);
         }
         at = end;
     }
-    if !found {
+    if build.is_some() {
         return Err("palette-index input has no palette".into());
     }
     Ok(out)
+}
+
+/// An indexed PNG with its palette replaced by `(index, 0, 0)`, its IDAT,
+/// dimensions and transparency kept. Decoded, each pixel's red channel is its
+/// palette index and its alpha the file's transparency, so the renderer reads
+/// the index rather than guessing a slot from an RGB value two slots can share.
+///
+/// # Errors
+///
+/// A file that is not a PNG, is truncated, is not indexed (colour type 3) or
+/// has no palette.
+pub fn index_png(data: &[u8]) -> Result<Vec<u8>, String> {
+    rewrite_plte(data, |size| {
+        Ok((0..size / 3).flat_map(|i| [i as u8, 0, 0]).collect())
+    })
+}
+
+/// An indexed PNG with its `PLTE` replaced by `palette` (must match the
+/// existing palette length), keeping `IHDR`, `tRNS`, `IDAT`, and `IEND`
+/// intact without re-deflating image rows.
+///
+/// # Errors
+///
+/// A file that is not a PNG, is truncated, is not indexed (colour type 3),
+/// has no palette, or has a different palette size than `palette`.
+pub fn replace_palette(data: &[u8], palette: &[[u8; 3]]) -> Result<Vec<u8>, String> {
+    rewrite_plte(data, |size| {
+        if size != 3 * palette.len() {
+            return Err(format!(
+                "a palette of {} colours cannot replace one of {}",
+                palette.len(),
+                size / 3
+            ));
+        }
+        Ok(palette.as_flattened().to_vec())
+    })
 }
 
 /// Which CRAM slot each palette index of an indexed pack PNG draws from.
@@ -240,6 +272,28 @@ mod tests {
     fn the_crc_is_png_s() {
         // The IEND chunk every PNG ends with.
         assert_eq!(crc32(&[b"IEND"]), 0xAE42_6082);
+    }
+
+    #[test]
+    fn replace_palette_rewrites_only_plte_and_rejects_bad_inputs() {
+        let original = tiny_indexed();
+        let swapped = replace_palette(&original, &[[10, 20, 30], [40, 50, 60]]).unwrap();
+        assert_eq!(swapped.len(), original.len());
+        let plte = swapped.windows(4).position(|w| w == b"PLTE").unwrap();
+        assert_eq!(&swapped[plte + 4..plte + 10], &[10, 20, 30, 40, 50, 60]);
+        assert_eq!(
+            &swapped[plte + 10..plte + 14],
+            &crc32(&[b"PLTE", &[10, 20, 30, 40, 50, 60]]).to_be_bytes()
+        );
+        assert_eq!(&swapped[..plte + 4], &original[..plte + 4]);
+        assert_eq!(&swapped[plte + 14..], &original[plte + 14..]);
+
+        assert!(replace_palette(&original, &[[0, 0, 0]]).is_err());
+        assert!(replace_palette(b"not a png", &[[0, 0, 0], [1, 1, 1]]).is_err());
+        assert!(replace_palette(&original[..original.len() - 2], &[[0, 0, 0], [1, 1, 1]]).is_err());
+        let mut rgb = original;
+        rgb[25] = 2;
+        assert!(replace_palette(&rgb, &[[0, 0, 0], [1, 1, 1]]).is_err());
     }
 
     #[test]

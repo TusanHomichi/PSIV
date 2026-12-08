@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use super::draw::OVERLAY_TRANSPARENT_INDICES;
-use super::layouts::{collision_type_name, unloaded_patterns};
+use super::layouts::{COLLISION_CELL_PIXELS, collision_type_name, unloaded_patterns};
 use super::overworld::{MapSection, check_code_sites, opening_patches};
 use super::patches::ATLAS_TILE_PIXELS;
 use super::pictures::{Pictures, map_stem};
@@ -21,7 +21,6 @@ use crate::sprites::objects::{FIELD_OBJECT_COUNT, FIELD_OBJECTS_JMP_TBL};
 use crate::sprites::records::FACINGS;
 use crate::warps::XY_RANGES;
 
-const COLLISION_CELL_PIXELS: usize = 16;
 const STANDING_CELL_Y_OFFSET: usize = 1;
 const COLLISION_TYPE_SPACE: usize = 16;
 const NAMED_COLLISION_TYPES: [u8; 8] = [0x0, 0x1, 0x2, 0x8, 0x9, 0xA, 0xB, 0xC];
@@ -53,10 +52,6 @@ fn with_target(target: &Json, extra: &Json) -> Json {
     let mut out = target.clone();
     crate::json::overlay(&mut out, extra);
     out
-}
-
-fn ints(value: &Json, key: &str) -> Result<Vec<i128>, PackError> {
-    value.at(&[key])?.items()?.iter().map(Json::int).collect()
 }
 
 /// One map's share of the manifest.
@@ -92,7 +87,7 @@ pub fn map_part(
     record: &MapRecord,
     section: &MapSection,
     pictures: &Pictures,
-    file: &Json,
+    file: &psiv_data::MapRecord,
     json_sha256: String,
     anomalies: Vec<Json>,
 ) -> Result<MapPart, PackError> {
@@ -101,7 +96,6 @@ pub fn map_part(
     let decoded = section.layout();
     let over = pictures.over_sha256.as_deref();
     let priority_tiles = pictures.priority.tiles_fg + pictures.priority.tiles_bg;
-    let dimensions = file.at(&["dimensions"])?;
     let inventory = with_target(
         &target,
         &Json::object()
@@ -117,10 +111,10 @@ pub fn map_part(
             .with("png_sha256", pictures.base_sha256.as_str())
             .with("png_over_sha256", over)
             .with("priority_tiles", priority_tiles)
-            .with("width_cells", dimensions.at(&["width_cells"])?.clone())
-            .with("height_cells", dimensions.at(&["height_cells"])?.clone())
-            .with("width_pixels", dimensions.at(&["width_pixels"])?.clone())
-            .with("height_pixels", dimensions.at(&["height_pixels"])?.clone()),
+            .with("width_cells", file.dimensions.width_cells)
+            .with("height_cells", file.dimensions.height_cells)
+            .with("width_pixels", file.dimensions.width_pixels)
+            .with("height_pixels", file.dimensions.height_pixels),
     );
 
     let mut warp_anomalies = Vec::with_capacity(anomalies.len());
@@ -160,26 +154,26 @@ pub fn map_part(
 
     let mut warp_targets = Vec::new();
     let mut warp_facings = Vec::new();
-    for warp in file.at(&["warps"])?.items()? {
-        let warp_target = warp.at(&["target"])?;
-        warp_targets.push((warp_target.at(&["id"])?.int()?, warp_target.clone()));
-        warp_facings.push(warp.at(&["facing", "id"])?.int()?);
+    for warp in &file.warps {
+        warp_targets.push((
+            i128::from(warp.target.id.0),
+            map_reference(usize::from(warp.target.id.0)),
+        ));
+        warp_facings.push(i128::from(warp.facing.id));
     }
     let mut npc_facings = Vec::new();
     let mut npc_interactable = Vec::new();
     let mut mute_dialogue = Vec::new();
-    for npc in file.at(&["npcs"])?.items()? {
-        npc_facings.push(npc.at(&["facing", "id"])?.int()?);
-        let interactable = npc.at(&["interactable"])? == &Json::Bool(true);
-        npc_interactable.push(interactable);
-        let dialogue = npc.at(&["dialogue_id"])?;
-        if !matches!(dialogue, Json::Null | Json::Int(0)) && !interactable {
+    for npc in &file.npcs {
+        npc_facings.push(i128::from(npc.facing.id));
+        npc_interactable.push(npc.interactable);
+        if npc.dialogue_id != 0 && !npc.interactable {
             mute_dialogue.push(with_target(
                 &target,
                 &Json::object()
-                    .with("npc_index", npc.at(&["index"])?.clone())
-                    .with("symbol", npc.at(&["symbol"])?.clone())
-                    .with("dialogue_id", dialogue.clone()),
+                    .with("npc_index", npc.index)
+                    .with("symbol", npc.symbol.as_deref())
+                    .with("dialogue_id", npc.dialogue_id),
             ));
         }
     }
@@ -216,8 +210,8 @@ pub fn map_part(
         overworld: section.overworld().map(|world| world.to_json()),
         unloaded,
         collision: decoded.collision.histogram(),
-        dialogue_tree: file.at(&["dialogue_tree"])?.int()?,
-        events: ints(file, "events")?,
+        dialogue_tree: i128::from(file.dialogue_tree),
+        events: file.events.iter().copied().map(i128::from).collect(),
         warp_targets,
         warp_facings,
         npc_facings,
@@ -262,7 +256,7 @@ fn tally(counts: &BTreeMap<i128, i128>) -> Json {
 }
 
 /// `step_timing_json`: what one cell of walking costs, per
-/// `FieldObj_Step_Offset` block (`psiv_tools/sprites/field.py`).
+/// `FieldObj_Step_Offset` block (retired `psiv_tools.sprites.field`).
 pub fn step_timing_json(rom: &[u8]) -> Result<Json, PackError> {
     let mut blocks = Vec::with_capacity(MOVEMENT_BLOCKS);
     let mut normal = None;

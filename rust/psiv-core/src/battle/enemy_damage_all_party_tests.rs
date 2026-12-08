@@ -118,24 +118,24 @@ fn all_party_data(carriers: &[Carrier], abilities: &[u8]) -> BattleData {
 /// the *taking* fighter's stats. Slot 4 and 5 stay empty, which is the
 /// five-slot loop's other case.
 fn all_party_roster(data: &BattleData, carrier: &Carrier) -> Roster {
-    let mut r = Roster::new();
-    for (record, defence, physical) in [
-        (fixtures::alys(), 7u16, 2u8),
-        (fixtures::chaz(), 12, 3),
-        (fixtures::hahn(), 3, 2),
-    ] {
-        let mut member = PartyMember::seat(&record, data).unwrap();
-        member.stats.curr_hp = 400;
-        member.stats.max_hp = 400;
-        member.stats.agility.battle = 255;
-        member.stats.defence.battle = defence;
-        member.stats.mental_defence.battle = 0;
-        member.stats.element_props = [2; ELEMENT_SLOTS];
-        member.stats.element_props[0] = physical;
-        r.add_party_member(member.character, member.name, member.stats);
-    }
-    r.add_enemy(1, data.enemy(carrier.enemy_id).unwrap());
-    r
+    let specs = [(7u16, 2u8), (12, 3), (3, 2)];
+    fixtures::RosterBuilder::new()
+        .party(
+            data,
+            &[fixtures::alys(), fixtures::chaz(), fixtures::hahn()],
+            |stats, slot| {
+                let (defence, physical) = specs[slot];
+                stats.curr_hp = 400;
+                stats.max_hp = 400;
+                stats.agility.battle = 255;
+                stats.defence.battle = defence;
+                stats.mental_defence.battle = 0;
+                stats.element_props = [2; ELEMENT_SLOTS];
+                stats.element_props[0] = physical;
+            },
+        )
+        .enemy(1, data.enemy(carrier.enemy_id).unwrap())
+        .build()
 }
 
 /// The three numbers `record_damage` gives this roster for one carrier: slot

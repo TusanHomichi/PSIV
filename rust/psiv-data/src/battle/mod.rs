@@ -566,6 +566,7 @@ pub struct NamedId {
 
 mod abilities;
 mod animations;
+mod art;
 pub(crate) mod backgrounds;
 mod command_art;
 mod damage_art;
@@ -584,8 +585,15 @@ pub use animations::{
     EnemyAnimationFrameSequence, EnemyAnimationSfxWrite, EnemyAnimationSource,
     EnemyAnimationTableSource, EnemyAnimationsFile,
 };
+pub use art::{
+    BackgroundArtEntry, BackgroundArtFile, CharacterArtEntry, CharacterArtFile,
+    CharacterPaletteFile, CharacterPaletteVariant, CharacterPoseEntry, EnemyArtEntry, EnemyArtFile,
+    EnemyAttackArtEntry, EnemyAttackArtFile, EnemyAttackFrame, EnemyAttackMovement,
+    EnemyAttackRuntimeMotion, EnemyOverlayEntry, EnemyOverlayFile, EnemyOverlayFrame,
+    EnemyOverlayPiece, EnemyOverlayPlacement, EnemyPaletteFileLayout,
+};
 pub use backgrounds::{BATTLE_BACKGROUNDS_PATH, BattleBackgrounds, MOTAVIA_TERRAIN_ENTRIES};
-pub use command_art::{COMMAND_UI_ART_PATH, CommandUiArt, CommandUiTile};
+pub use command_art::{COMMAND_UI_ART_PATH, CommandUiArt, CommandUiTile, MountedWindowArt};
 pub use damage_art::{DAMAGE_DIGIT_ART_PATH, DamageDigitArt};
 pub use enemies::{EnemiesFile, Enemy, EnemyAi, EnemyAttack, EnemyStats, Rewards};
 pub use formations::{

@@ -37,6 +37,14 @@ enum FileOverride {
     ModAsset(PathBuf),
 }
 
+/// How one pack-relative file resolves after layer lookup.
+enum ResolvedFile<'a> {
+    /// JSON table held in memory.
+    Memory(&'a str),
+    /// On-disk mod asset or base-pack fallback file.
+    Disk(PathBuf),
+}
+
 /// Validated pack records loaded alongside a [`PackOverlay`].
 ///
 /// Returned by [`PackOverlay::load_validated`] so callers such as the Godot
@@ -582,6 +590,24 @@ impl PackOverlay {
         map_art::redirect_is_stale(&self.asset_layers, image_rel, index_rel)
     }
 
+    fn resolve(&self, rel_path: &str) -> Option<ResolvedFile<'_>> {
+        let norm = normalize_pack_rel_path(rel_path)?;
+        Some(match self.overrides.get(&norm) {
+            Some(FileOverride::Memory(text)) => ResolvedFile::Memory(text.as_str()),
+            Some(FileOverride::ModAsset(path)) => ResolvedFile::Disk(path.clone()),
+            None => ResolvedFile::Disk(self.base_pack.join(&norm)),
+        })
+    }
+
+    fn resolve_io(&self, rel_path: &str) -> io::Result<ResolvedFile<'_>> {
+        self.resolve(rel_path).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("invalid pack-relative path: {rel_path:?}"),
+            )
+        })
+    }
+
     /// Resolves a pack-relative disk asset path, checking active mods' `assets/`
     /// in reverse load order (latest mod wins) before falling back to `base_pack`.
     ///
@@ -590,11 +616,9 @@ impl PackOverlay {
     /// [`Self::read_text`] or [`Self::read_asset_bytes`]).
     #[must_use]
     pub fn resolve_asset(&self, rel_path: &str) -> Option<PathBuf> {
-        let norm = normalize_pack_rel_path(rel_path)?;
-        match self.overrides.get(&norm) {
-            Some(FileOverride::ModAsset(path)) => Some(path.clone()),
-            Some(FileOverride::Memory(_)) => None,
-            None => Some(self.base_pack.join(&norm)),
+        match self.resolve(rel_path)? {
+            ResolvedFile::Disk(path) => Some(path),
+            ResolvedFile::Memory(_) => None,
         }
     }
 
@@ -660,45 +684,28 @@ impl PackOverlay {
     /// patched file, a mod asset, or a base pack file).
     #[must_use]
     pub fn is_file(&self, rel_path: &str) -> bool {
-        let Some(norm) = normalize_pack_rel_path(rel_path) else {
-            return false;
-        };
-        match self.overrides.get(&norm) {
-            Some(FileOverride::Memory(_)) => true,
-            Some(FileOverride::ModAsset(path)) => path.is_file(),
-            None => self.base_pack.join(&norm).is_file(),
+        match self.resolve(rel_path) {
+            Some(ResolvedFile::Memory(_)) => true,
+            Some(ResolvedFile::Disk(path)) => path.is_file(),
+            None => false,
         }
     }
 
     /// Reads raw bytes for `rel_path` from the overlay (in-memory patched JSON,
     /// winning mod asset, or base pack fallback).
     pub fn read_asset_bytes(&self, rel_path: &str) -> io::Result<Vec<u8>> {
-        let norm = normalize_pack_rel_path(rel_path).ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("invalid pack-relative path: {rel_path:?}"),
-            )
-        })?;
-        match self.overrides.get(&norm) {
-            Some(FileOverride::Memory(text)) => Ok(text.as_bytes().to_vec()),
-            Some(FileOverride::ModAsset(path)) => fs::read(path),
-            None => fs::read(self.base_pack.join(&norm)),
+        match self.resolve_io(rel_path)? {
+            ResolvedFile::Memory(text) => Ok(text.as_bytes().to_vec()),
+            ResolvedFile::Disk(path) => fs::read(path),
         }
     }
 
     /// Reads UTF-8 text for `rel_path` from the overlay (in-memory patched JSON,
     /// winning mod asset, or base pack fallback).
     pub fn read_text(&self, rel_path: &str) -> io::Result<String> {
-        let norm = normalize_pack_rel_path(rel_path).ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("invalid pack-relative path: {rel_path:?}"),
-            )
-        })?;
-        match self.overrides.get(&norm) {
-            Some(FileOverride::Memory(text)) => Ok(text.clone()),
-            Some(FileOverride::ModAsset(path)) => fs::read_to_string(path),
-            None => fs::read_to_string(self.base_pack.join(&norm)),
+        match self.resolve_io(rel_path)? {
+            ResolvedFile::Memory(text) => Ok(text.to_owned()),
+            ResolvedFile::Disk(path) => fs::read_to_string(path),
         }
     }
 

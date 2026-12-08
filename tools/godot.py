@@ -18,7 +18,7 @@ the same without printing the path.
 writes `tools/godot-downloads.json` for the version `.godot-version` pins: the
 official Linux editor zip and export templates, with the SHA-512 sums from the
 release's `SHA512-SUMS.txt`. `flake.nix` downloads the editor from it, and a
-release build the templates (`tools/package/release.py`). Renovate bumps
+release build the templates (`rust/psiv-release`). Renovate bumps
 `.godot-version` when Godot releases (`renovate.json`); `tests/test_flake.py`
 fails until `pin` has run for the new version. It needs no Godot.
 

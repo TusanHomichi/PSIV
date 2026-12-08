@@ -181,7 +181,7 @@ fn the_credits_ramp_reads_primary_from_d5_and_secondary_from_step_nine() {
 
 fn presentation(op: &SceneOp) -> Option<PresentationOp> {
     match op {
-        SceneOp::Presentation { op } => Some(op.clone()),
+        SceneOp::Presentation(op) => Some(op.clone()),
         _ => None,
     }
 }
@@ -203,30 +203,22 @@ fn the_staff_roll_runs_its_loops_waits_and_music_in_retail_order() {
         })
         .expect("the staff fade out");
     let expected = [
-        SceneOp::Presentation {
-            op: PresentationOp::EndingStaffRollFadeOut {
-                palette_offset: 0x5E,
-                step: 0x222,
-            },
-        },
-        SceneOp::WaitFrames { frames: 180 },
-        SceneOp::PlaySound { id: 0xAE },
-        SceneOp::WaitFrames { frames: 180 },
-        SceneOp::Presentation {
-            op: PresentationOp::EndingStaffRollFadeIn {
-                palette_offset: 0x5E,
-                step: 0x222,
-                target_bit: 0x0C,
-            },
-        },
-        SceneOp::Presentation {
-            op: PresentationOp::ClearPlanes,
-        },
+        SceneOp::Presentation(PresentationOp::EndingStaffRollFadeOut {
+            palette_offset: 0x5E,
+            step: 0x222,
+        }),
+        SceneOp::WaitFrames(180),
+        SceneOp::PlaySound(0xAE),
+        SceneOp::WaitFrames(180),
+        SceneOp::Presentation(PresentationOp::EndingStaffRollFadeIn {
+            palette_offset: 0x5E,
+            step: 0x222,
+            target_bit: 0x0C,
+        }),
+        SceneOp::Presentation(PresentationOp::ClearPlanes),
         SceneOp::DmaPlanes,
-        SceneOp::Presentation {
-            op: PresentationOp::PaletteRestoreTone { frames: 60 },
-        },
-        SceneOp::WaitFrames { frames: 60 },
+        SceneOp::Presentation(PresentationOp::PaletteRestoreTone { frames: 60 }),
+        SceneOp::WaitFrames(60),
         SceneOp::InitVramAndCram,
     ];
     assert_eq!(scene.ops[at..at + expected.len()], expected);
@@ -248,37 +240,31 @@ fn the_staff_roll_runs_its_loops_waits_and_music_in_retail_order() {
     assert_eq!(
         scene.ops[ramp..ramp + 3],
         [
-            SceneOp::Presentation {
-                op: PresentationOp::EndingCreditsPaletteRamp {
-                    primary_rom_addr: 0x0007_A274,
-                    primary_ram: 0xFFFF_FB24,
-                    primary_words: 8,
-                    secondary_rom_addr: 0x0007_A2A0,
-                    secondary_ram: 0xFFFF_FB3C,
-                    secondary_words: 2,
-                    secondary_from: 9,
-                    steps: 14,
-                },
-            },
-            SceneOp::Presentation {
-                op: PresentationOp::PaletteIncreaseTone {
-                    frames: 60,
-                    hold: None,
-                },
-            },
-            SceneOp::WaitFrames { frames: 60 },
+            SceneOp::Presentation(PresentationOp::EndingCreditsPaletteRamp {
+                primary_rom_addr: 0x0007_A274,
+                primary_ram: 0xFFFF_FB24,
+                primary_words: 8,
+                secondary_rom_addr: 0x0007_A2A0,
+                secondary_ram: 0xFFFF_FB3C,
+                secondary_words: 2,
+                secondary_from: 9,
+                steps: 14,
+            }),
+            SceneOp::Presentation(PresentationOp::PaletteIncreaseTone {
+                frames: 60,
+                hold: None,
+            }),
+            SceneOp::WaitFrames(60),
         ]
     );
 }
 
 static FADE_THEN_SOUND: [SceneOp; 3] = [
-    SceneOp::Presentation {
-        op: PresentationOp::EndingStaffRollFadeOut {
-            palette_offset: 0x5E,
-            step: 0x222,
-        },
-    },
-    SceneOp::PlaySound { id: 0xAE },
+    SceneOp::Presentation(PresentationOp::EndingStaffRollFadeOut {
+        palette_offset: 0x5E,
+        step: 0x222,
+    }),
+    SceneOp::PlaySound(0xAE),
     SceneOp::End,
 ];
 
@@ -293,9 +279,7 @@ fn the_ending_loops_hold_the_scene_for_the_frames_the_runtime_answers() {
     assert!(matches!(
         first.as_slice(),
         [SceneEffect::Presentation {
-            op: SceneOp::Presentation {
-                op: PresentationOp::EndingStaffRollFadeOut { .. }
-            }
+            op: SceneOp::Presentation(PresentationOp::EndingStaffRollFadeOut { .. })
         }]
     ));
     assert!(runner.awaits_palette());
@@ -310,7 +294,7 @@ fn the_ending_loops_hold_the_scene_for_the_frames_the_runtime_answers() {
             matches!(
                 e,
                 SceneEffect::Presentation {
-                    op: SceneOp::PlaySound { id: 0xAE }
+                    op: SceneOp::PlaySound(0xAE)
                 }
             )
         }) {

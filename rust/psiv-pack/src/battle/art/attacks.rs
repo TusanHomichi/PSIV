@@ -13,11 +13,11 @@ use std::path::Path;
 use super::enemies::{attack_bank, bounds, records};
 use super::enemy_palette;
 use crate::battle::animations::objects::plc_art;
+use crate::gfx::{self, BlendMode, SpriteBlit};
 use crate::json::Json;
 use crate::rom::hex6;
 use crate::rom::safe_filename;
 use crate::{PackError, png};
-use sha2::{Digest, Sha256};
 
 const BASE_OBJECT_Y: i128 = 0x00D8;
 const PNG_DIRECTORY: &str = "battle/art/enemy_attacks";
@@ -180,48 +180,43 @@ fn render(
     canvas: Canvas,
     pivot: (i128, i128),
 ) -> Result<[Vec<u8>; 3], PackError> {
-    let size = (canvas.width * canvas.height) as usize;
-    let mut layers = [vec![0u8; size], vec![0u8; size], vec![0u8; size]];
+    let (width, height) = (canvas.width as usize, canvas.height as usize);
+    let size = width * height;
+    let [mut all, mut low, mut high] = [vec![0u8; size], vec![0u8; size], vec![0u8; size]];
     let mut occupied = vec![false; size];
     if !matches!(record.get("hidden"), Some(Json::Bool(true))) {
         for s in sprites(record) {
-            let (sx0, sy0) = (pivot.0 + s.x - canvas.min_x, pivot.1 + s.y - canvas.min_y);
-            for y in 0..s.height * 8 {
-                let source_y = if s.v_flip { s.height * 8 - 1 - y } else { y };
-                for x in 0..s.width * 8 {
-                    let source_x = if s.h_flip { s.width * 8 - 1 - x } else { x };
-                    let index = s.tile + (source_x / 8) * s.height + source_y / 8;
-                    let tile = usize::try_from(index)
-                        .ok()
-                        .and_then(|i| tiles.get(i))
-                        .ok_or_else(|| {
-                            PackError(format!("attack sprite pattern {index} is outside its bank"))
-                        })?;
-                    let pixel = tile[((source_y % 8) * 8 + source_x % 8) as usize];
-                    if pixel == 0 {
-                        continue;
-                    }
-                    let (target_x, target_y) = (sx0 + x, sy0 + y);
-                    if !(0..canvas.width).contains(&target_x)
-                        || !(0..canvas.height).contains(&target_y)
-                    {
-                        return Err(PackError(format!(
-                            "attack sprite pixel ({target_x}, {target_y}) is outside its {}x{} \
-                             canvas",
-                            canvas.width, canvas.height
-                        )));
-                    }
-                    let target = (target_y * canvas.width + target_x) as usize;
-                    if !occupied[target] {
-                        occupied[target] = true;
-                        layers[0][target] = pixel;
-                        layers[if s.priority { 2 } else { 1 }][target] = pixel;
-                    }
-                }
-            }
+            let first_tile = usize::try_from(s.tile).map_err(|_| {
+                PackError(format!(
+                    "attack sprite pattern {} is outside its bank",
+                    s.tile
+                ))
+            })?;
+            let (width_tiles, height_tiles) = (
+                usize::try_from(s.width).unwrap_or(0),
+                usize::try_from(s.height).unwrap_or(0),
+            );
+            let target_layer = if s.priority { &mut high } else { &mut low };
+            gfx::blit_sprite(
+                (width, height),
+                SpriteBlit {
+                    x: (pivot.0 + s.x - canvas.min_x) as i32,
+                    y: (pivot.1 + s.y - canvas.min_y) as i32,
+                    width_tiles,
+                    height_tiles,
+                    first_tile,
+                    h_flip: s.h_flip,
+                    v_flip: s.v_flip,
+                },
+                tiles,
+                BlendMode::FirstOpaqueWins,
+                &mut all,
+                Some(&mut occupied),
+                |idx, px| target_layer[idx] = px,
+            )?;
         }
     }
-    Ok(layers)
+    Ok([all, low, high])
 }
 
 /// Pin the USA strike choreography before exposing its palette writes.
@@ -246,7 +241,7 @@ fn zoran_state(rom: &[u8], entry: &mut Json) -> Result<(), PackError> {
         let bytes = rom
             .get(at..at + len)
             .ok_or_else(|| PackError("Zoran attack region outside ROM".into()))?;
-        if png::hex(&Sha256::digest(bytes)) != digest {
+        if crate::rom::sha256(bytes) != digest {
             return Err(PackError(format!(
                 "Zoran attack choreography changed at 0x{at:06X}"
             )));
@@ -263,7 +258,12 @@ fn zoran_state(rom: &[u8], entry: &mut Json) -> Result<(), PackError> {
 
 /// `emit_enemy_attack_art`: write the frames and return the index, from the
 /// enemy-animation file this pack writes beside it.
-pub fn write(rom: &[u8], root: &Path, animations: &Json) -> Result<Json, PackError> {
+pub fn write(
+    rom: &[u8],
+    decodes: &crate::decode::Decodes,
+    root: &Path,
+    animations: &Json,
+) -> Result<Json, PackError> {
     let records = records(rom)?;
     let bounds = bounds(&records, rom.len());
     let mut entries = Vec::new();
@@ -283,9 +283,7 @@ pub fn write(rom: &[u8], root: &Path, animations: &Json) -> Result<Json, PackErr
                 "movement",
                 Json::object()
                     .with("status", field(&movement, "status"))
-                    .with("reason", field(&movement, "reason"))
-                    .with("runtime", movement_pixels(&movement))
-                    .with("writes", field(&movement, "writes")),
+                    .with("runtime", movement_pixels(&movement)),
             )
             .with("frames", Vec::<Json>::new())
             .with(
@@ -323,7 +321,7 @@ pub fn write(rom: &[u8], root: &Path, animations: &Json) -> Result<Json, PackErr
             continue;
         }
         let record = &records[id];
-        let (mut tiles, sources) = attack_bank(rom, record, &bounds)?;
+        let (mut tiles, sources) = attack_bank(rom, decodes, record, &bounds)?;
         if string(&animation, "routine_offset") == Some("0x010D68") {
             zoran_state(rom, &mut entry)?;
         }
@@ -592,22 +590,21 @@ mod tests {
 
     #[test]
     fn retail_zoran_palette_and_each_choreography_anchor() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Phantasy Star IV (USA).md");
-        let Ok(rom) = std::fs::read(path) else {
-            eprintln!("local ROM absent: Zoran retail test skipped");
+        let Some(rom) = crate::test_support::shared_retail_rom("Zoran retail") else {
             return;
         };
+        let rom = rom.bytes();
         let mut entry = Json::object();
-        zoran_state(&rom, &mut entry).unwrap();
+        zoran_state(rom, &mut entry).unwrap();
         assert_eq!(int(&entry, "palette_line"), Some(2));
         for (index, at) in [(10, 0x010D72), (11, 0x010D78), (12, 0x010D7E)] {
             assert_eq!(
                 int(&field(&entry, "palette_overrides"), &index.to_string()),
-                Some(i128::from(crate::m68k::w(&rom, at).unwrap()))
+                Some(i128::from(crate::m68k::w(rom, at).unwrap()))
             );
         }
         for at in [0x010D68, 0x01519A, 0x01528A] {
-            let mut changed = rom.clone();
+            let mut changed = rom.to_vec();
             changed[at] ^= 1;
             assert!(zoran_state(&changed, &mut Json::object()).is_err());
         }

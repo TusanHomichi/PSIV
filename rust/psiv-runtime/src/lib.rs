@@ -75,6 +75,8 @@ mod shop;
 #[cfg(test)]
 mod suites;
 pub mod tape;
+#[cfg(test)]
+pub(crate) mod test_pack;
 pub mod tools;
 mod travel;
 #[cfg(test)]
@@ -172,17 +174,12 @@ pub struct Runtime {
     loot: Option<loot::PendingLoot>,
     scene: Option<SceneRunner>,
     scene_input: SceneInput,
-    /// A menu answer, committed by the scene after its teardown.
-    destination_world: Option<u8>,
+    scene_scope: SceneScope,
     scene_event: EventIndex,
     dialogue_answer: Option<bool>,
-    scene_choice_pending: bool,
     /// The message box: the retail text loop, its clock and its signals.
     dialogue: dialogue::DialogueRunner,
     dialogue_close: Option<dialogue::close::DialogueClose>,
-    /// The tree a running scene's dialogue entries index into, from its
-    /// `SetDialogueTree` (`$53F00`) op. `None` means the map's own binding.
-    scene_tree_address: Option<u32>,
     /// The cartridge's cutscene-panel byte, which a scene's
     /// `SetRenderSpritesInCutscene` writes and a dialogue close or the scene's
     /// end clears. With it up, a high-bit cutscene's dialogue takes the panel
@@ -260,9 +257,6 @@ pub struct Runtime {
     effects: EffectOutcome,
     /// Mounted field state; `None` means `Vehicle_Index == 0`.
     vehicle: Option<psiv_core::VehicleState>,
-    /// Scene-only body drawn after the boarding object's replacement and
-    /// before the blocking camera pan permits `Vehicle_Index` to be written.
-    boarding_body: Option<psiv_core::VehicleState>,
     /// The party slot a running scene seated off the trail: it walks in once
     /// the scene hands the party back ([`psiv_core::Party::walk_in`]).
     scene_walk_in: Option<usize>,
@@ -284,22 +278,37 @@ pub struct Runtime {
     /// and speed in px/frame. Ticked every frame until arrival, scene or not,
     /// so a scene that ends mid-pan still delivers the camera.
     camera_glide: Option<CameraGlide>,
-    /// `SetFollowMode` bit 2: the scene has locked the camera (the walk
-    /// off-screen in the opening). Cleared when a scene installs or ends.
-    scene_camera_locked: bool,
     /// The value the running scene's `Return` produced (`d0`), read when it
     /// finishes (`scene_return.rs`).
     scene_returned: Option<u16>,
     /// A zero-returning cutscene's field reload, counting down to control.
     scene_tail: Option<scene_return::ReturnTail>,
-    /// `Cutscene_Ending`'s credits planes, scroll state and command runner.
-    credits: Option<credits::EndingCredits>,
     /// Remaining frames of `PresentationOp::GaruberkEyeArtCycle` (`loc_6F91E` /
     /// `loc_6F9BC`), stepping `effects.updates.tile_art_frame` on even frames.
     garuberk_eye_frames: u16,
     /// Internal data-driven scene overrides and custom event registrations
     /// (#793). Checked before the compiled retail registry on event dispatch.
     scene_overrides: std::collections::BTreeMap<EventIndex, std::sync::Arc<[psiv_core::SceneOp]>>,
+}
+
+/// Scene-scoped state cleared both when a new scene installs
+/// ([`Runtime::reset_scene_scope`]) and when a scene ends or faults.
+#[derive(Default)]
+struct SceneScope {
+    /// A menu answer, committed by the scene after its teardown.
+    destination_world: Option<u8>,
+    /// Scene-only body drawn after the boarding object's replacement and
+    /// before the blocking camera pan permits `Vehicle_Index` to be written.
+    boarding_body: Option<psiv_core::VehicleState>,
+    /// `SetFollowMode` bit 2: the scene has locked the camera (the walk
+    /// off-screen in the opening). Cleared when a scene installs or ends.
+    camera_locked: bool,
+    /// The tree a running scene's dialogue entries index into, from its
+    /// `SetDialogueTree` (`$53F00`) op. `None` means the map's own binding.
+    tree_address: Option<u32>,
+    choice_pending: bool,
+    /// `Cutscene_Ending`'s credits planes, scroll state and command runner.
+    credits: Option<credits::EndingCredits>,
 }
 
 /// An `Event_MoveCamera` pan in flight (`camera.rs`): twelve-bit targets,

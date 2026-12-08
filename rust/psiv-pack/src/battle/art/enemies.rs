@@ -1,6 +1,6 @@
 //! `battle/art/enemies.json` and the 153 body PNGs: the port of
 //! `enemy_records`, `enemy_art_bounds`, `build_tile_bank` and `enemy_mapping`
-//! in `psiv_tools/battle_art.py`, and of `enemy_body_png` and
+//! in retired `psiv_tools.battle_art`, and of `enemy_body_png` and
 //! `build_enemies` in [retired battle_art_pack](https://github.com/TusanHomichi/PSIV/blob/902868b517fd6b8eb0aee15b5dd500623cc7954c/psiv_tools/battle_art_pack.py). The first module's
 //! docs give the record layout and the three facts proven about it: the
 //! `+$00` word is a VRAM reservation, the mapping addresses the three art
@@ -17,9 +17,8 @@ use super::{
 use crate::battle::names::enemy_symbols;
 use crate::decode::{enigma, nemesis};
 use crate::json::Json;
-use crate::rom::hex6;
-use crate::rom::safe_filename;
-use crate::{PackError, gfx, png};
+use crate::rom::{hex4, hex6, safe_filename};
+use crate::{PackError, gfx, png, refuse};
 
 #[cfg(test)]
 mod retail_tests;
@@ -34,10 +33,6 @@ const BANK_ORDER: [usize; 3] = [2, 0, 1];
 /// Enigma stream (`RAW_MAPPING_ENEMY_IDS`).
 const RAW_MAPPING_IDS: [usize; 2] = [0x86, 0x87];
 const PNG_DIRECTORY: &str = "battle/art/enemies";
-
-fn refuse<T>(message: String) -> Result<T, PackError> {
-    Err(PackError(message))
-}
 
 /// One graphics record (`enemy_records`).
 pub struct Record {
@@ -109,23 +104,26 @@ pub struct Source {
 /// order.
 pub fn bank(
     rom: &[u8],
+    decodes: &crate::decode::Decodes,
     record: &Record,
     bounds: &BTreeMap<usize, usize>,
 ) -> Result<(Vec<[u8; 64]>, Vec<Source>), PackError> {
-    bank_order(rom, record, bounds, &BANK_ORDER)
+    bank_order(rom, decodes, record, bounds, &BANK_ORDER)
 }
 
 /// loc_7BFA uploads Art #1 at the fighter base copied by loc_12618.
 pub fn attack_bank(
     rom: &[u8],
+    decodes: &crate::decode::Decodes,
     record: &Record,
     bounds: &BTreeMap<usize, usize>,
 ) -> Result<(Vec<[u8; 64]>, Vec<Source>), PackError> {
-    bank_order(rom, record, bounds, &[0])
+    bank_order(rom, decodes, record, bounds, &[0])
 }
 
 fn bank_order(
     rom: &[u8],
+    decodes: &crate::decode::Decodes,
     record: &Record,
     bounds: &BTreeMap<usize, usize>,
     order: &[usize],
@@ -136,7 +134,7 @@ fn bank_order(
         let offset = record.art[field];
         let label = format!("ArtNem_{}Battle{}", record.symbol, field + 1);
         let header = nemesis::read_header(rom, offset)?;
-        let (data, consumed) = nemesis::decompress(rom, offset)?;
+        let (data, consumed) = decodes.nemesis(offset)?;
         if data.len() != usize::from(header.row_count) * 4 {
             return refuse(format!(
                 "{label} at 0x{offset:06X}: decoded {} bytes but the header declares {} patterns",
@@ -206,10 +204,6 @@ pub fn mapping(rom: &[u8], record: &Record) -> Result<(Vec<u16>, &'static str, u
     Ok((words, format, columns))
 }
 
-fn hex4(value: u16) -> String {
-    format!("0x{value:04X}")
-}
-
 /// `_enemy_palette_layout`.
 fn palette_layout(indices: &BTreeSet<u8>) -> Json {
     let mut by_line = Json::object();
@@ -263,13 +257,13 @@ fn palette_layout(indices: &BTreeSet<u8>) -> Json {
 }
 
 /// `build_enemies`: write the body PNGs and return the index.
-pub fn write(rom: &[u8], root: &Path) -> Result<Json, PackError> {
+pub fn write(rom: &[u8], decodes: &crate::decode::Decodes, root: &Path) -> Result<Json, PackError> {
     let records = records(rom)?;
     let bounds = bounds(&records, rom.len());
     let mut entries = Vec::new();
     let mut seen = BTreeSet::new();
     for record in &records {
-        let (tiles, sources) = bank(rom, record, &bounds)?;
+        let (tiles, sources) = bank(rom, decodes, record, &bounds)?;
         let (words, format, columns) = mapping(rom, record)?;
         if words.iter().any(|w| w & 0x6000 != 0) {
             return refuse(format!(

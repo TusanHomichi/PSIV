@@ -42,10 +42,7 @@ impl Session {
                 }
             }
             RuntimeEvent::ScenePresentation {
-                op:
-                    SceneOp::Presentation {
-                        op: PresentationOp::PlaceNameWindow,
-                    },
+                op: SceneOp::Presentation(PresentationOp::PlaceNameWindow),
                 ..
             } => {
                 let arrival = self

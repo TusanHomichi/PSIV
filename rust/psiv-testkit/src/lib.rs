@@ -144,3 +144,41 @@ fn sanitize(label: &str) -> String {
         kept
     }
 }
+
+/// The repository root, resolved from this crate's manifest directory.
+#[must_use]
+pub fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .expect("psiv-testkit lives under <repo>/rust/psiv-testkit")
+        .to_path_buf()
+}
+
+/// The runtime pack directory: `PSIV_RUNTIME_PACK` when set and non-empty,
+/// else `<repo>/runtime-pack`.
+#[must_use]
+pub fn runtime_pack_dir() -> PathBuf {
+    std::env::var_os("PSIV_RUNTIME_PACK")
+        .filter(|value| !value.is_empty())
+        .map_or_else(|| repo_root().join("runtime-pack"), PathBuf::from)
+}
+
+/// Returns the runtime pack directory when `marker` exists inside it, or logs
+/// a skip message and returns `None`.
+#[must_use]
+pub fn runtime_pack(marker: &str) -> Option<PathBuf> {
+    let dir = runtime_pack_dir();
+    if dir.join(marker).exists() {
+        Some(dir)
+    } else {
+        eprintln!("runtime pack not present ({marker}); skipping");
+        None
+    }
+}
+
+/// The committed MIT starter pack directory (`<repo>/packs/sandbox`).
+#[must_use]
+pub fn sandbox_pack() -> PathBuf {
+    repo_root().join("packs/sandbox")
+}

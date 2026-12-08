@@ -77,7 +77,7 @@ fn counts(rom: &[u8], scenes: &[(&str, &[SceneOp])]) -> Vec<Counted> {
         let ops = ops
             .iter()
             .filter_map(|op| match op {
-                SceneOp::SetRenderSpritesInCutscene { enabled } => Some(*enabled),
+                SceneOp::SetRenderSpritesInCutscene(enabled) => Some(*enabled),
                 _ => None,
             })
             .collect();
@@ -170,7 +170,7 @@ fn every_panel_byte_write_is_an_op() {
 fn the_panel_byte_census_rejects_a_missing_extra_or_misordered_op() {
     let Some(rom) = rom() else { return };
     let scene = |name: &str| SCENES.iter().find(|s| s.name == name).unwrap();
-    let is_write = |op: &SceneOp| matches!(op, SceneOp::SetRenderSpritesInCutscene { .. });
+    let is_write = |op: &SceneOp| matches!(op, SceneOp::SetRenderSpritesInCutscene(_));
     let check = |name: &'static str, ops: &[SceneOp], rows: &[Row]| {
         problems(&counts(rom, &[(name, ops)]), rows)
     };
@@ -191,7 +191,7 @@ fn the_panel_byte_census_rejects_a_missing_extra_or_misordered_op() {
     );
 
     let mut extra = scene("Cutscene_MeetingSeth").ops.to_vec();
-    extra.insert(0, SceneOp::SetRenderSpritesInCutscene { enabled: true });
+    extra.insert(0, SceneOp::SetRenderSpritesInCutscene(true));
     assert_eq!(
         check("Cutscene_MeetingSeth", &extra, ROWS),
         [
@@ -202,7 +202,7 @@ fn the_panel_byte_census_rejects_a_missing_extra_or_misordered_op() {
     let crash = scene("Cutscene_CrashLaanding").ops;
     let writes: Vec<usize> = (0..crash.len()).filter(|&i| is_write(&crash[i])).collect();
     let mut flipped = crash.to_vec();
-    flipped[writes[3]] = SceneOp::SetRenderSpritesInCutscene { enabled: true };
+    flipped[writes[3]] = SceneOp::SetRenderSpritesInCutscene(true);
     assert_eq!(
         check("Cutscene_CrashLaanding", &flipped, ROWS),
         [

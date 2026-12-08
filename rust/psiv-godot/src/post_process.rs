@@ -160,7 +160,8 @@ pub(crate) fn shader_code(preset: ShaderPreset) -> &'static str {
 #[godot_api]
 impl ICanvasLayer for PostProcessLayer {
     fn ready(&mut self) {
-        self.base_mut().set_layer(90);
+        self.base_mut()
+            .set_layer(crate::shell_ui::LAYER_POST_PROCESS);
         let mut rect = ColorRect::new_alloc();
         rect.set_anchors_preset(LayoutPreset::FULL_RECT);
         rect.set_mouse_filter(MouseFilter::IGNORE);

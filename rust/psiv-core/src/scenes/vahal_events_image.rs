@@ -195,7 +195,7 @@ fn contains(code: &[u8], text: &str) -> bool {
 fn sounds(ops: &[SceneOp]) -> Vec<u8> {
     ops.iter()
         .filter_map(|op| match op {
-            SceneOp::PlaySound { id } => Some(*id),
+            SceneOp::PlaySound(id) => Some(*id),
             _ => None,
         })
         .collect()
@@ -205,7 +205,7 @@ fn sounds(ops: &[SceneOp]) -> Vec<u8> {
 fn waits(ops: &[SceneOp]) -> Vec<u16> {
     ops.iter()
         .filter_map(|op| match op {
-            SceneOp::Wait { ticks } => Some(*ticks),
+            SceneOp::Wait(ticks) => Some(*ticks),
             _ => None,
         })
         .collect()

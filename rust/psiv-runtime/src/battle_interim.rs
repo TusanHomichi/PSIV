@@ -414,10 +414,7 @@ fn weapon_sound(raw_id: u8) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn id(value: u8) -> FighterId {
-        FighterId::new(value).expect("valid fighter id")
-    }
+    use crate::test_pack::fighter_id as id;
 
     #[test]
     fn late_seal_cancels_brose_and_rimit_sound_but_a_miss_does_not() {

@@ -22,7 +22,7 @@
       godotVersion = lib.trim (builtins.readFile ./.godot-version);
       # The official downloads of each Godot version, with Godot's published
       # SHA-512 sums: the editor zip here, the export templates for the
-      # release workflow (tools/package/release.py). A version bump in
+      # release workflow (rust/psiv-release). A version bump in
       # .godot-version fails here until its downloads are added, so the shell
       # never runs a Godot nobody checked (tests/test_flake.py keeps the two
       # in step).
@@ -39,7 +39,7 @@
           # drivers/egl/egl_manager.cpp:470 (#770). Each wrapper sets these paths
           # for its own process only, so other GL programs started from the shell
           # keep the host's drivers; godot-runtime-env.json shares the exact same
-          # closure with exported Linux binaries (tools/package/linux_runtime.py).
+          # closure with exported Linux binaries (rust/psiv-release/src/linux_runtime.rs).
           driPath = "${pkgs.mesa}/lib/dri";
           eglVendorDir = "${pkgs.mesa}/share/glvnd/egl_vendor.d";
 
@@ -180,8 +180,8 @@
       ];
 
       # The Rust helpers the checks call: the memory and native verdicts the
-      # Python verifiers ask for, the gate's float guard, and psiv-check, the
-      # repository's own checks. Nix checks receive the built binaries:
+      # Python verifiers ask for, and psiv-check, the repository's own
+      # checks and float guard. Nix checks receive the built binaries:
       # sandboxed tests never fetch dependencies or compile them. Their tests
       # run in rust-test, with the rest of the workspace.
       helpersFor = pkgs:
@@ -193,7 +193,7 @@
           cargoToml = ./rust/Cargo.toml;
           cargoLock = ./rust/Cargo.lock;
           postUnpack = "cd $sourceRoot/rust && sourceRoot=.";
-          cargoExtraArgs = "--locked -p psiv-memory-verdict -p psiv-native-verify -p psiv-float-guard -p psiv-check";
+          cargoExtraArgs = "--locked -p psiv-native-verify -p psiv-check";
           doCheck = false;
           strictDeps = true;
         };
@@ -256,8 +256,6 @@
             "tests.test_tape_observations"
             "tests.test_native_presentations"
             "tests.test_memory_policy_startup"
-            "tests.test_release"
-            "tests.test_text_files"
           ];
         in {
 
@@ -281,7 +279,7 @@
             "tests/test_heavy_lock_runner_wait.py"
           ];
           nativeBuildInputs = [ (pythonFor pkgs) pkgs.git ];
-          PSIV_FLOAT_GUARD_BINARY = "${helpersFor pkgs}/bin/psiv-float-guard";
+          PSIV_CHECK_BINARY = "${helpersFor pkgs}/bin/psiv-check";
         } ''
           cp -r --no-preserve=mode ${self} tree
           cd tree
@@ -289,12 +287,11 @@
           python3 -m unittest $(printf '%s\n' tests/test_gate*.py | sed 's/\.py$//; s#/#.#g')
           touch $out
         '';
-        # ROM-free native platform verdicts and release archive checks. These
-        # use synthetic samples and stand-in archives, never local game assets.
+        # ROM-free native platform verdicts. These use synthetic samples, never
+        # local game assets.
         platform-tests = pkgs.runCommand "psiv-platform-tests" {
           passthru.testFiles = map (name: "${lib.replaceStrings [ "." ] [ "/" ] name}.py") platformTests;
           nativeBuildInputs = [ (pythonFor pkgs) pkgs.git ];
-          PSIV_MEMORY_VERDICT_BINARY = "${helpersFor pkgs}/bin/psiv-memory-verdict";
           PSIV_NATIVE_VERIFY_BINARY = "${helpersFor pkgs}/bin/psiv-native-verify";
         } ''
           cp -r --no-preserve=mode ${self} tree
@@ -337,6 +334,14 @@
           cd tree
           git init -q
           ${helpersFor pkgs}/bin/psiv-check size
+          touch $out
+        '';
+        # The source-level float guard (rust/psiv-check/src/float_guard/mod.rs).
+        float = pkgs.runCommand "psiv-float" { passthru.testFiles = [ ]; nativeBuildInputs = [ pkgs.git ]; } ''
+          cp -r --no-preserve=mode ${self} tree
+          cd tree
+          git init -q
+          ${helpersFor pkgs}/bin/psiv-check float
           touch $out
         '';
       };

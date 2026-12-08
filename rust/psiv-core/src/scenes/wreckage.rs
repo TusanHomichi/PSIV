@@ -5,13 +5,12 @@
 //! image through its `EventPtrs` slot; the clone's labels are navigation only.
 
 use super::RIKA;
-use super::vahal_common::{sound, standard, wait};
+use super::vahal_common::{sound, wait};
 use crate::geom::Direction;
 use crate::scene::{ActorRef, Axis, SceneOp, WreckageOp};
 use crate::scene_presentation::{CameraSubject, PresentationOp};
-use crate::scene_runner::Scene;
+use crate::scenes::{face, scene, set_event_flag, standard};
 use crate::state::Flag;
-use crate::trigger::EventIndex;
 
 const LEADER: ActorRef = ActorRef::PartyMember(0);
 const RIKA_OBJ: ActorRef = ActorRef::Character(RIKA);
@@ -23,8 +22,8 @@ const SFX_SPACESHIP_RADAR: u8 = 0xF8;
 const STOP_SPC_SFX: u8 = 0xFD;
 
 /// `bset`/`bclr #0` on `Char_Move_Flags` with bit 2 already set.
-const FOLLOW_FREE: SceneOp = SceneOp::SetFollowMode { bits: 0b101 };
-const FOLLOW_CHAIN: SceneOp = SceneOp::SetFollowMode { bits: 0b100 };
+const FOLLOW_FREE: SceneOp = SceneOp::SetFollowMode(0b101);
+const FOLLOW_CHAIN: SceneOp = SceneOp::SetFollowMode(0b100);
 
 const fn offset(actor: ActorRef, dx: i32) -> SceneOp {
     SceneOp::MoveActorOffset {
@@ -46,16 +45,14 @@ const fn row_of(actor: ActorRef, target: ActorRef) -> SceneOp {
 
 const WAIT_LEADER: SceneOp = SceneOp::WaitForActor { actor: LEADER };
 
-/// `$0029`, `Event_WreckageEngine`, retail `$06DBE8..$06DE7B`
-/// (`ps4.asm:147172-147370`): read before, one line; otherwise Rika takes the
-/// leader's place at the console, the text resumes with the next member's
-/// portrait, the floor lights outward and the screens brighten,
-/// `EventFlag_WreckageSystem` (`$40`) is set, and Rika and the leader trade
-/// back.
-pub static WRECKAGE_ENGINE: Scene = Scene {
-    name: "Event_WreckageEngine",
-    event: EventIndex(0x0029),
-    ops: &[
+scene! {
+    /// `$0029`, `Event_WreckageEngine`, retail `$06DBE8..$06DE7B`
+    /// (`ps4.asm:147172-147370`): read before, one line; otherwise Rika takes the
+    /// leader's place at the console, the text resumes with the next member's
+    /// portrait, the floor lights outward and the screens brighten,
+    /// `EventFlag_WreckageSystem` (`$40`) is set, and Rika and the leader trade
+    /// back.
+    WRECKAGE_ENGINE = "Event_WreckageEngine", 0x0029, [
         // 0-2: read before, the line `$48` only.
         SceneOp::BranchFlag {
             flag: Flag::event(WRECKAGE_SYSTEM),
@@ -66,7 +63,7 @@ pub static WRECKAGE_ENGINE: Scene = Scene {
         SceneOp::End,
         // 3-7: entry `$47` up to its first `$F7`; `FieldObj_Step_Offset := 0`, `bset #2, Char_Move_Flags`; Rika in slot 0 skips the swap to op 19; `bset #0`.
         standard(0x47),
-        SceneOp::SetStepOffset { value: 0 },
+        SceneOp::SetStepOffset(0),
         FOLLOW_CHAIN,
         SceneOp::Wreckage(WreckageOp::BranchIfLeads {
             who: RIKA,
@@ -86,10 +83,7 @@ pub static WRECKAGE_ENGINE: Scene = Scene {
         WAIT_LEADER,
         // 17-18: `bclr #0`; Rika faces the console.
         FOLLOW_CHAIN,
-        SceneOp::Face {
-            actor: RIKA_OBJ,
-            facing: Direction::Up,
-        },
+        face(RIKA_OBJ, Direction::Up),
         // 19-22: `popdlg`, `loc_6DCBE`'s portrait, `Event_RunDialogue`, the radar, `Event_MoveCamera` to (leader's X, `$1F0`) at speed 1.
         SceneOp::Wreckage(WreckageOp::ResumePortraitFromParty),
         SceneOp::RunDialogueResume,
@@ -110,7 +104,7 @@ pub static WRECKAGE_ENGINE: Scene = Scene {
                 (14, 13, 0xA6),
             ]),
         },
-        SceneOp::WaitFrames { frames: 4 },
+        SceneOp::WaitFrames(4),
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[
                 (16, 12, 0xA6),
@@ -119,7 +113,7 @@ pub static WRECKAGE_ENGINE: Scene = Scene {
                 (13, 13, 0xA6),
             ]),
         },
-        SceneOp::WaitFrames { frames: 4 },
+        SceneOp::WaitFrames(4),
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[
                 (17, 12, 0xA6),
@@ -128,7 +122,7 @@ pub static WRECKAGE_ENGINE: Scene = Scene {
                 (12, 13, 0xA6),
             ]),
         },
-        SceneOp::WaitFrames { frames: 4 },
+        SceneOp::WaitFrames(4),
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[
                 (18, 12, 0xA6),
@@ -137,7 +131,7 @@ pub static WRECKAGE_ENGINE: Scene = Scene {
                 (11, 13, 0xA6),
             ]),
         },
-        SceneOp::WaitFrames { frames: 4 },
+        SceneOp::WaitFrames(4),
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[
                 (19, 12, 0xA6),
@@ -146,7 +140,7 @@ pub static WRECKAGE_ENGINE: Scene = Scene {
                 (10, 13, 0xA6),
             ]),
         },
-        SceneOp::WaitFrames { frames: 4 },
+        SceneOp::WaitFrames(4),
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[
                 (20, 12, 0xA6),
@@ -155,7 +149,7 @@ pub static WRECKAGE_ENGINE: Scene = Scene {
                 (9, 13, 0xA6),
             ]),
         },
-        SceneOp::WaitFrames { frames: 4 },
+        SceneOp::WaitFrames(4),
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[
                 (21, 12, 0xA6),
@@ -164,7 +158,7 @@ pub static WRECKAGE_ENGINE: Scene = Scene {
                 (8, 13, 0xA6),
             ]),
         },
-        SceneOp::WaitFrames { frames: 4 },
+        SceneOp::WaitFrames(4),
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[
                 (22, 12, 0xA6),
@@ -173,41 +167,30 @@ pub static WRECKAGE_ENGINE: Scene = Scene {
                 (7, 13, 0xA6),
             ]),
         },
-        SceneOp::WaitFrames { frames: 4 },
+        SceneOp::WaitFrames(4),
         // 39-46: `addi.w #$220, Palette_Table_Buffer+$1A` (word `$D`), eight `VInt_Prepare`s, four times.
-        SceneOp::Presentation {
-            op: PresentationOp::AddPaletteWord {
+        SceneOp::Presentation(PresentationOp::AddPaletteWord {
                 offset: 0x0D,
                 add: 0x0220,
-            },
-        },
-        SceneOp::WaitFrames { frames: 8 },
-        SceneOp::Presentation {
-            op: PresentationOp::AddPaletteWord {
+            }),
+        SceneOp::WaitFrames(8),
+        SceneOp::Presentation(PresentationOp::AddPaletteWord {
                 offset: 0x0D,
                 add: 0x0220,
-            },
-        },
-        SceneOp::WaitFrames { frames: 8 },
-        SceneOp::Presentation {
-            op: PresentationOp::AddPaletteWord {
+            }),
+        SceneOp::WaitFrames(8),
+        SceneOp::Presentation(PresentationOp::AddPaletteWord {
                 offset: 0x0D,
                 add: 0x0220,
-            },
-        },
-        SceneOp::WaitFrames { frames: 8 },
-        SceneOp::Presentation {
-            op: PresentationOp::AddPaletteWord {
+            }),
+        SceneOp::WaitFrames(8),
+        SceneOp::Presentation(PresentationOp::AddPaletteWord {
                 offset: 0x0D,
                 add: 0x0220,
-            },
-        },
-        SceneOp::WaitFrames { frames: 8 },
+            }),
+        SceneOp::WaitFrames(8),
         // 47-49: the flag, `$77 + 1` map-update frames, `popdlg` / `Event_RunDialogue`.
-        SceneOp::SetFlag {
-            flag: Flag::event(WRECKAGE_SYSTEM),
-            value: true,
-        },
+        set_event_flag(WRECKAGE_SYSTEM),
         wait(120),
         SceneOp::RunDialogueResume,
         // 50-63: the swap back, the leader faces up, the camera returns; Rika in slot 0 skips all of it to `loc_6DE58`.
@@ -227,23 +210,19 @@ pub static WRECKAGE_ENGINE: Scene = Scene {
         offset(RIKA_OBJ, -0x10),
         WAIT_LEADER,
         FOLLOW_CHAIN,
-        SceneOp::Face {
-            actor: LEADER,
-            facing: Direction::Up,
-        },
+        face(LEADER, Direction::Up),
         SceneOp::PanCamera {
             subject: CameraSubject::Actor(LEADER),
             speed: 1,
         },
         // 64-66: `loc_6DE58`: `FieldObj_Step_Offset := 1`, `Palette_Table_Buffer` words `$3E`/`$3F` := `$620`/`$2CE`, the radar stopped.
-        SceneOp::SetStepOffset { value: 1 },
-        SceneOp::Presentation {
-            op: PresentationOp::SetPaletteWords {
+        SceneOp::SetStepOffset(1),
+        SceneOp::Presentation(PresentationOp::SetPaletteWords {
                 offset: 0x3E,
                 first: 0x0620,
                 second: 0x02CE,
-            },
-        },
+            }),
         sound(STOP_SPC_SFX),
-    ],
-};
+
+    ];
+}

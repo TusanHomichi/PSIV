@@ -122,27 +122,16 @@ impl Session {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use psiv_core::StepFrames;
-    use psiv_data::{BattleFiles, GameData};
 
     use super::Activity;
     use crate::pad::{Button, Pad};
 
-    const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
-
     fn camp_session() -> Option<crate::Session> {
-        if !Path::new(PACK).join("manifest.json").is_file() {
-            eprintln!("runtime pack not present; skipping");
-            return None;
-        }
-        let data = GameData::load(Path::new(PACK)).expect("pack loads");
+        let (data, files) = crate::test_pack::try_both("manifest.json")?;
         let mut session =
             crate::camp_fixture(data, StepFrames::default()).expect("the fixture builds");
-        session
-            .enable_battles(&BattleFiles::load(Path::new(PACK)).expect("battle pack loads"))
-            .expect("battles enable");
+        session.enable_battles(files).expect("battles enable");
         Some(session)
     }
 

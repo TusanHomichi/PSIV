@@ -46,9 +46,17 @@ pub struct Enemy {
     pub rewards: Rewards,
 }
 
+impl Enemy {
+    /// Cartridge display name when decoded, falling back to the disassembly symbol.
+    #[must_use]
+    pub fn label(&self) -> &str {
+        self.display_name.as_deref().unwrap_or(&self.symbol)
+    }
+}
+
 /// An enemy's combat stats. `defense` and `magic_defense` keep the pack's
 /// spelling.
-#[allow(missing_docs)]
+#[expect(missing_docs, reason = "self-describing combat stat fields")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EnemyStats {

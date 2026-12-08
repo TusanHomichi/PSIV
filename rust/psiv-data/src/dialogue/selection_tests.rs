@@ -6,18 +6,9 @@ use super::DialogueSet;
 use crate::PackOverlay;
 
 fn packed() -> Option<(PathBuf, DialogueSet)> {
-    let path = std::env::var_os("PSIV_RUNTIME_PACK").map_or_else(
-        || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime-pack"),
-        PathBuf::from,
-    );
-    if !path.join("dialogue/trees.json").is_file() {
-        eprintln!("skipping: dialogue pack absent at {}", path.display());
-        return None;
-    }
-    Some((
-        path.clone(),
-        DialogueSet::load(&path).expect("dialogue pack loads"),
-    ))
+    let path = psiv_testkit::runtime_pack("dialogue/trees.json")?;
+    let set = DialogueSet::load(&path).expect("dialogue pack loads");
+    Some((path, set))
 }
 
 #[test]

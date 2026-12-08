@@ -19,14 +19,15 @@
 //! battle running, and cancelling out of a target list must return to the
 //! command window without spending a turn.
 
-use std::path::Path;
-
 use psiv_core::battle::{BattleEvent, Priority, Side, status};
 use psiv_core::{Cell, CharId, Direction, GameState, RetailLocation, RetailSave};
 use psiv_data::{BattleFiles, GameData};
 use psiv_runtime::{BattleView, Button, MenuPage, MenuView, Pad, RuntimeEvent, Session};
 
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "uses a subset of the shared battle_session helper module"
+)]
 mod battle_session;
 
 use battle_session::*;
@@ -43,15 +44,13 @@ const RES: u8 = 24;
 const PSYCHO_WAND: u8 = 0x39;
 
 /// Tape 07's post-opening party on the basement floor, battles armed.
-fn basement_session(pack: &Path) -> Session {
-    field_session(pack, BASEMENT, BASEMENT_SPAWN)
+fn basement_session(data: GameData, files: BattleFiles) -> Session {
+    field_session(data, files, BASEMENT, BASEMENT_SPAWN)
 }
 
 /// The same party on `map` at `cell`, battles armed — a game over an in-memory
 /// save, through the session's own constructor.
-fn field_session(pack: &Path, map: u16, cell: Cell) -> Session {
-    let files = BattleFiles::load(pack).expect("battle files load");
-    let data = GameData::load(pack).expect("pack loads");
+fn field_session(data: GameData, files: BattleFiles, map: u16, cell: Cell) -> Session {
     let initial = Session::start(data.clone())
         .with_battles(files.clone())
         .field()
@@ -83,9 +82,7 @@ fn field_session(pack: &Path, map: u16, cell: Cell) -> Session {
 /// A saved field position one step before the scripted Zio encounter. The
 /// fixture seats ordinary party records and an item; movement, the scene,
 /// battle entry and every battle round then use only `Session::frame` pads.
-fn zio_ambush_session(pack: &Path) -> Session {
-    let files = BattleFiles::load(pack).expect("battle files load");
-    let data = GameData::load(pack).expect("pack loads");
+fn zio_ambush_session(data: GameData, files: BattleFiles) -> Session {
     let initial = Session::start(data.clone())
         .with_battles(files.clone())
         .field()
@@ -284,15 +281,12 @@ fn item_count(session: &Session, item: u8) -> usize {
 
 #[test]
 fn the_encounter_entry_fixture_uses_the_tapes_stage_without_a_lead_in_scene() {
-    let Some(pack) = pack() else {
+    let Some((data, files)) = pack() else {
         return;
     };
-    let data = GameData::load(pack).unwrap();
     let mut session =
         psiv_runtime::encounter_entry_fixture(data, psiv_core::StepFrames::default()).unwrap();
-    session
-        .enable_battles(&BattleFiles::load(pack).unwrap())
-        .unwrap();
+    session.enable_battles(&files).unwrap();
     assert_eq!(session.runtime().map_id().0, BASEMENT);
     for _ in 0..29 {
         tick(&mut session, Pad::NEUTRAL);
@@ -310,10 +304,10 @@ fn the_encounter_entry_fixture_uses_the_tapes_stage_without_a_lead_in_scene() {
 
 #[test]
 fn zio_ambush_uses_no_command_or_item_before_the_first_player_round() {
-    let Some(pack) = pack() else {
+    let Some((data, files)) = pack() else {
         return;
     };
-    let mut session = zio_ambush_session(pack);
+    let mut session = zio_ambush_session(data, files);
     let mut began = false;
     for frame_index in 0..20_000 {
         let dialogue_ready = session
@@ -384,12 +378,10 @@ fn zio_ambush_uses_no_command_or_item_before_the_first_player_round() {
 
 #[test]
 fn comd_press_with_only_sleeping_actors_enters_the_round_without_a_second_press() {
-    let Some(pack) = pack() else {
+    let Some((data, files)) = pack() else {
         return;
     };
-    let files = BattleFiles::load(pack).expect("battle files load");
-    let data = GameData::load(pack).expect("pack loads");
-    let initial = field_session(pack, BASEMENT, BASEMENT_SPAWN);
+    let initial = field_session(data.clone(), files.clone(), BASEMENT, BASEMENT_SPAWN);
     let mut game = GameState::from_snapshot(&initial.runtime().game().snapshot());
     for who in [CharId(0), CharId(1), CharId(2)] {
         game.roster_mut().get_mut(who).unwrap().status = status::ASLEEP;
@@ -444,10 +436,10 @@ fn comd_press_with_only_sleeping_actors_enters_the_round_without_a_second_press(
 
 #[test]
 fn the_first_basement_battle_is_fought_with_pad_presses() {
-    let Some(pack) = pack() else {
+    let Some((data, files)) = pack() else {
         return;
     };
-    let mut session = basement_session(pack);
+    let mut session = basement_session(data, files);
     settle(&mut session);
     let money_before = session.runtime().game().money();
     let experience_before: u64 = session
@@ -642,10 +634,10 @@ fn the_first_basement_battle_is_fought_with_pad_presses() {
 /// no order, no round, nobody hit.
 #[test]
 fn a_pad_that_never_confirms_leaves_the_battle_running() {
-    let Some(pack) = pack() else {
+    let Some((data, files)) = pack() else {
         return;
     };
-    let mut session = basement_session(pack);
+    let mut session = basement_session(data, files);
     settle(&mut session);
     tick(&mut session, Pad::NEUTRAL);
     assert_eq!(walk_until_encounter(&mut session), TAPE_07_FORMATION);
@@ -687,10 +679,10 @@ fn a_pad_that_never_confirms_leaves_the_battle_running() {
 /// without issuing an order.
 #[test]
 fn cancelling_out_of_a_target_list_returns_to_the_menu() {
-    let Some(pack) = pack() else {
+    let Some((data, files)) = pack() else {
         return;
     };
-    let mut session = basement_session(pack);
+    let mut session = basement_session(data, files);
     settle(&mut session);
     tick(&mut session, Pad::NEUTRAL);
     assert_eq!(walk_until_encounter(&mut session), TAPE_07_FORMATION);
@@ -731,9 +723,8 @@ fn cancelling_out_of_a_target_list_returns_to_the_menu() {
 /// Alys's TP when the options came back, and whether the first technique row
 /// was enabled in the list.
 fn alys_casts_her_first_technique(spec: &str) -> Option<(Vec<String>, u16, bool)> {
-    let pack = pack()?;
-    let files = BattleFiles::load(pack).expect("battle files load");
-    let mut session = Session::start(GameData::load(pack).expect("pack loads"))
+    let (data, files) = pack()?;
+    let mut session = Session::start(data)
         .with_battles(files)
         .field()
         .expect("the pack boots");
@@ -821,9 +812,8 @@ fn a_sealed_member_may_choose_a_technique_and_the_cast_is_wasted() {
 
 #[test]
 fn first_beat_of_command_round_keeps_full_dwell_frames() {
-    let Some(pack) = pack() else { return };
-    let files = BattleFiles::load(pack).expect("battle files load");
-    let mut session = Session::start(GameData::load(pack).expect("pack loads"))
+    let Some((data, files)) = pack() else { return };
+    let mut session = Session::start(data)
         .with_battles(files)
         .field()
         .expect("the pack boots");
@@ -891,8 +881,8 @@ fn holding_speak_through_battle_close_blocks_field_action_without_pack() {
 
 #[test]
 fn holding_speak_through_battle_close_does_not_trigger_field_action_on_frame_one() {
-    let Some(pack) = pack() else { return };
-    let mut session = basement_session(pack);
+    let Some((data, files)) = pack() else { return };
+    let mut session = basement_session(data, files);
     settle(&mut session);
     let _formation = walk_until_encounter(&mut session);
     // Fight until the battle's closing confirm page, then hold Speak continuously

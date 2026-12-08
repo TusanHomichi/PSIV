@@ -6,12 +6,10 @@
 //! the US image through its `EventPtrs` slot; the clone's labels are
 //! navigation only.
 
-use super::aiedo_events::{face_leader, set_flag, standard};
 use crate::geom::Direction;
 use crate::scene::{ActorRef, ItemOp, SceneOp};
-use crate::scene_runner::Scene;
+use crate::scenes::{face_leader, scene, set_event_flag, standard};
 use crate::state::Flag;
-use crate::trigger::EventIndex;
 
 /// `EventFlag_DormOwner`: the owner has told the party about her.
 const DORM_OWNER: u16 = 0x27;
@@ -49,27 +47,21 @@ const fn look(facing: Direction) -> SceneOp {
         facing,
     }
 }
-const LOOK_WAIT: SceneOp = SceneOp::Wait { ticks: 10 };
+const LOOK_WAIT: SceneOp = SceneOp::Wait(10);
 
-/// `$0076`, `Event_PiataDormOwner`, retail `$072898..$0728BD`
-/// (`ps4.asm:152399-152408`): the owner (`PiataDorm` object 0,
-/// `Field_Obj_Secondary`) turns to the leader, speaks entry `$6C` and sets
-/// `EventFlag_DormOwner`.
-pub static PIATA_DORM_OWNER: Scene = Scene {
-    name: "Event_PiataDormOwner",
-    event: EventIndex(0x0076),
-    ops: &[face_leader(0), standard(0x6C), set_flag(DORM_OWNER)],
-};
+scene! {
+    /// `$0076`, `Event_PiataDormOwner`, retail `$072898..$0728BD`
+    /// (`ps4.asm:152399-152408`): the owner (`PiataDorm` object 0,
+    /// `Field_Obj_Secondary`) turns to the leader, speaks entry `$6C` and sets
+    /// `EventFlag_DormOwner`.
+    PIATA_DORM_OWNER = "Event_PiataDormOwner", 0x0076, [face_leader(0), standard(0x6C), set_event_flag(DORM_OWNER)];
 
-/// `$0077`, `Event_MissingStudentFound`, retail `$0728BE..$0729E3`
-/// (`ps4.asm:152409-152478`): before the dorm owner has spoken she only says
-/// entry `$52`. After it she speaks, looks round, speaks again and collapses:
-/// the screen goes black, the inn's music starts, `EventFlag_StudentSick` is
-/// set and the party wakes at Kadary's inn.
-pub static MISSING_STUDENT_FOUND: Scene = Scene {
-    name: "Event_MissingStudentFound",
-    event: EventIndex(0x0077),
-    ops: &[
+    /// `$0077`, `Event_MissingStudentFound`, retail `$0728BE..$0729E3`
+    /// (`ps4.asm:152409-152478`): before the dorm owner has spoken she only says
+    /// entry `$52`. After it she speaks, looks round, speaks again and collapses:
+    /// the screen goes black, the inn's music starts, `EventFlag_StudentSick` is
+    /// set and the party wakes at Kadary's inn.
+    MISSING_STUDENT_FOUND = "Event_MissingStudentFound", 0x0077, [
         face_leader(STUDENT_IN_CHURCH),
         // 1: `EventFlags_Test` / `bne.s loc_728E6`.
         SceneOp::BranchFlag {
@@ -95,14 +87,14 @@ pub static MISSING_STUDENT_FOUND: Scene = Scene {
         LOOK_WAIT,
         look(Direction::Down),
         // `moveq #$1D, d0 / jsr DoMapUpdateLoop`.
-        SceneOp::Wait { ticks: 30 },
+        SceneOp::Wait(30),
         standard(0x4D),
         SceneOp::FadeOut,
-        SceneOp::PlaySound { id: STOP_MUSIC },
-        SceneOp::Wait { ticks: 15 },
+        SceneOp::PlaySound(STOP_MUSIC),
+        SceneOp::Wait(15),
         SceneOp::PlayMusicIfSavedDifferent { id: MUSIC_INN },
-        SceneOp::WaitFrames { frames: 1 },
-        set_flag(STUDENT_SICK),
+        SceneOp::WaitFrames(1),
+        set_event_flag(STUDENT_SICK),
         SceneOp::LoadMap {
             map: KADARY_INN,
             prev_map: KADARY,
@@ -114,41 +106,35 @@ pub static MISSING_STUDENT_FOUND: Scene = Scene {
         },
         SceneOp::FadeIn,
         standard(0x53),
-    ],
-};
 
-/// `$0078`, `Event_OldManNearMissingStudent`, retail `$0729E4..$072A25`
-/// (`ps4.asm:152479-152496`): the old man (`KadaryInn` object 1) turns to the
-/// leader. With a Perolymate in the bag he takes it, speaks entry `$4F` and
-/// sets `EventFlag_Perolymate`; without one he speaks entry `$53`.
-pub static OLD_MAN_NEAR_MISSING_STUDENT: Scene = Scene {
-    name: "Event_OldManNearMissingStudent",
-    event: EventIndex(0x0078),
-    ops: &[
+    ];
+
+    /// `$0078`, `Event_OldManNearMissingStudent`, retail `$0729E4..$072A25`
+    /// (`ps4.asm:152479-152496`): the old man (`KadaryInn` object 1) turns to the
+    /// leader. With a Perolymate in the bag he takes it, speaks entry `$4F` and
+    /// sets `EventFlag_Perolymate`; without one he speaks entry `$53`.
+    OLD_MAN_NEAR_MISSING_STUDENT = "Event_OldManNearMissingStudent", 0x0078, [
         face_leader(OLD_MAN),
         SceneOp::Item(ItemOp::Take {
             item: ITEM_PEROLYMATE,
             if_missing: 5,
         }),
         standard(0x4F),
-        set_flag(PEROLYMATE),
+        set_event_flag(PEROLYMATE),
         SceneOp::End,
         // 5: `loc_72A1E`.
         standard(0x53),
-    ],
-};
 
-/// `$0079`, `Event_MissingStudentInBed`, retail `$072A26..$072ACF`
-/// (`ps4.asm:152497-152535`): the student (`KadaryInn` object 2) turns to the
-/// leader. Before the medicine she only says entry `$50`. After it she speaks
-/// entry `$54`, the screen fades, the happy music starts and fades back in
-/// over the inn, `EventFlag_StudentRecovered` is set, and the party stands in
-/// Piata's dorm for entry `$5B`. Unlike `$77` the `Pal_FadeIn` comes before
-/// `RefreshMap`.
-pub static MISSING_STUDENT_IN_BED: Scene = Scene {
-    name: "Event_MissingStudentInBed",
-    event: EventIndex(0x0079),
-    ops: &[
+    ];
+
+    /// `$0079`, `Event_MissingStudentInBed`, retail `$072A26..$072ACF`
+    /// (`ps4.asm:152497-152535`): the student (`KadaryInn` object 2) turns to the
+    /// leader. Before the medicine she only says entry `$50`. After it she speaks
+    /// entry `$54`, the screen fades, the happy music starts and fades back in
+    /// over the inn, `EventFlag_StudentRecovered` is set, and the party stands in
+    /// Piata's dorm for entry `$5B`. Unlike `$77` the `Pal_FadeIn` comes before
+    /// `RefreshMap`.
+    MISSING_STUDENT_IN_BED = "Event_MissingStudentInBed", 0x0079, [
         face_leader(STUDENT_IN_BED),
         SceneOp::BranchFlag {
             flag: Flag::event(PEROLYMATE),
@@ -160,14 +146,14 @@ pub static MISSING_STUDENT_IN_BED: Scene = Scene {
         // 4: `loc_72A4E`.
         standard(0x54),
         SceneOp::FadeOut,
-        SceneOp::PlaySound { id: STOP_MUSIC },
-        SceneOp::Wait { ticks: 15 },
+        SceneOp::PlaySound(STOP_MUSIC),
+        SceneOp::Wait(15),
         SceneOp::PlayMusicIfSavedDifferent {
             id: MUSIC_A_HAPPY_SETTLEMENT,
         },
         SceneOp::FadeIn,
-        SceneOp::WaitFrames { frames: 1 },
-        set_flag(STUDENT_RECOVERED),
+        SceneOp::WaitFrames(1),
+        set_event_flag(STUDENT_RECOVERED),
         SceneOp::LoadMap {
             map: PIATA_DORM,
             prev_map: PIATA,
@@ -178,5 +164,6 @@ pub static MISSING_STUDENT_IN_BED: Scene = Scene {
             clear_load_flags: 0b0000_1000,
         },
         standard(0x5B),
-    ],
-};
+
+    ];
+}

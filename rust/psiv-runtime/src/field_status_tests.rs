@@ -1,21 +1,11 @@
 use super::*;
 use psiv_core::battle::status;
 use psiv_core::{Input, MapId};
-use std::path::Path;
-
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
 
 fn fixture() -> Option<Runtime> {
-    if !Path::new(PACK).join("manifest.json").is_file() {
-        return None;
-    }
-    let mut rt = Runtime::new_game(
-        GameData::load(Path::new(PACK)).unwrap(),
-        StepFrames::default(),
-    )
-    .unwrap();
-    rt.enable_battles(&psiv_data::BattleFiles::load(Path::new(PACK)).unwrap())
-        .unwrap();
+    let (data, files) = crate::test_pack::try_both("manifest.json")?;
+    let mut rt = Runtime::new_game(data, StepFrames::default()).unwrap();
+    rt.enable_battles(files).unwrap();
     rt.battles = None;
     rt.game.set(Flag::event(0x0C)).unwrap();
     rt.game

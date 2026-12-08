@@ -5,9 +5,8 @@
 use super::{PANEL_RECORD_SIZE, be, panel_record_offset, slice};
 use crate::decode::{enigma, nemesis};
 use crate::json::Json;
-use crate::rom::hex6;
+use crate::rom::{hex6, sha256};
 use crate::{PackError, png};
-use sha2::{Digest, Sha256};
 
 /// The actual stream bytes and executed Nemesis paths, independent of scene.
 pub fn art(rom: &[u8], source: usize) -> Result<Json, PackError> {
@@ -15,12 +14,9 @@ pub fn art(rom: &[u8], source: usize) -> Result<Json, PackError> {
     Ok(Json::object()
         .with("source", hex6(source))
         .with("consumed_bytes", consumed)
-        .with(
-            "compressed_sha256",
-            png::hex(&Sha256::digest(&rom[source..source + consumed])),
-        )
+        .with("compressed_sha256", sha256(&rom[source..source + consumed]))
         .with("decoded_bytes", bytes.len())
-        .with("decoded_sha256", png::hex(&Sha256::digest(&bytes)))
+        .with("decoded_sha256", sha256(&bytes))
         .with("xor_mode", work.xor_mode)
         .with("lookup_tokens", work.lookup_tokens)
         .with("inline_tokens", work.inline_tokens)
@@ -46,15 +42,9 @@ pub fn panel(rom: &[u8], id: u16) -> Result<Json, PackError> {
                 .with("source", hex6(source))
                 .with("base_tile", tile)
                 .with("consumed_bytes", consumed)
-                .with(
-                    "compressed_sha256",
-                    png::hex(&Sha256::digest(&rom[source..source + consumed])),
-                )
+                .with("compressed_sha256", sha256(&rom[source..source + consumed]))
                 .with("decoded_words", words.len())
-                .with(
-                    "decoded_sha256",
-                    png::hex(&Sha256::digest(enigma::words_to_bytes(&words))),
-                ),
+                .with("decoded_sha256", sha256(&enigma::words_to_bytes(&words))),
         );
     }
     Ok(Json::object()

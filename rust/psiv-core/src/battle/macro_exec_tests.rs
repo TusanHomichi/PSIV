@@ -2,7 +2,7 @@ use super::*;
 use crate::battle::combo::ComboRecord;
 use crate::battle::engine::{Battle, PartyMember, RoundOrders};
 use crate::battle::event::BattleEvent;
-use crate::battle::fixtures;
+use crate::battle::fixtures::{self, id};
 use crate::battle::item::BattleItem;
 use crate::battle::records::{BattleData, FormationEnemy, FormationRecord};
 use crate::battle::rng::SliceRolls;
@@ -10,10 +10,6 @@ use crate::battle::skill::Skill;
 use crate::battle::stats::{PROFESSION_ANDROID, Stats, status};
 use crate::battle::technique::Technique;
 use crate::{Inventory, MacroCommand, MacroRecord};
-
-fn id(v: u8) -> FighterId {
-    FighterId::new(v).expect("valid fighter id")
-}
 
 fn macro_from(cmds: &[(u8, u8, u8)]) -> MacroRecord {
     let mut rec = MacroRecord::default();

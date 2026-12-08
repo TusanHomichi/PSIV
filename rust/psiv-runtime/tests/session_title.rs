@@ -17,17 +17,20 @@
 //! own state (clone tick 480) is pinned here so a phase-length change cannot
 //! pass unnoticed.
 
+#[expect(
+    dead_code,
+    reason = "integration test targets use different subsets of common helpers"
+)]
+mod common;
+
 use std::path::Path;
 
 use psiv_core::battle::status;
 use psiv_core::{CharId, Flag, GameState, RetailLocation, RetailSave};
-use psiv_data::GameData;
 use psiv_runtime::{
     Button, CampPage, FrameMode, GAME_OVER_FADE_FRAMES, GameOverFrame, Pad, RuntimeEvent,
     SaveStore, Session, TitleEntry, TitleFrame, TitlePhase, TitleView, TitleWindow,
 };
-
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
 
 /// Frames between a driver's presses: a fresh press every fourth frame, with
 /// the released frames in between — the shape the oracle tapes use.
@@ -42,11 +45,7 @@ const CERTIFIED_TITLE_TICK: u32 = 480;
 const UP_FRAMES: u32 = 8;
 
 fn pack_present() -> bool {
-    Path::new(PACK).join("manifest.json").is_file()
-}
-
-fn pack() -> &'static Path {
-    Path::new(PACK)
+    common::pack_path("manifest.json").is_some()
 }
 
 /// A run directory this test owns. Every save goes here — never the checkout's
@@ -60,8 +59,8 @@ fn run_dir(name: &str) -> psiv_testkit::TempDir {
 /// is what fills the character records; a bare initializer has party slots and
 /// nothing in them yet).
 fn new_game_state() -> GameState {
-    let data = GameData::load(pack()).expect("pack loads");
-    let files = psiv_data::BattleFiles::load(pack()).expect("battle files load");
+    let data = common::game_data();
+    let files = common::battle_files();
     let initial = Session::start(data)
         .with_battles(files)
         .new_game()
@@ -72,8 +71,8 @@ fn new_game_state() -> GameState {
 /// A session standing at `(map, x, y)` with `game`'s party, saving through
 /// `directory`.
 fn session_at(place: (u16, u16, u16), game: &GameState, directory: &Path) -> Session {
-    let data = GameData::load(pack()).expect("pack loads");
-    let files = psiv_data::BattleFiles::load(pack()).expect("battle files load");
+    let data = common::game_data();
+    let files = common::battle_files();
     let (map, x, y) = place;
     Session::start(data)
         .with_battles(files)
@@ -94,7 +93,7 @@ fn session_at(place: (u16, u16, u16), game: &GameState, directory: &Path) -> Ses
 /// The power-on session the shell builds before the title: a runtime at the
 /// pack's own spawn, with the title owning its frames.
 fn power_on(directory: &Path) -> Session {
-    let data = GameData::load(pack()).expect("pack loads");
+    let data = common::game_data();
     // The shell's own boot: the pack's first control, at the title.
     Session::start(data)
         .with_saves(SaveStore::new(directory))
@@ -105,7 +104,7 @@ fn power_on(directory: &Path) -> Session {
 /// CONTINUE through the session's own constructor: the load a player's row
 /// performs, over this test's run directory.
 fn continue_slot(directory: &Path, slot: usize) -> Result<Session, String> {
-    let data = GameData::load(pack()).expect("pack loads");
+    let data = common::game_data();
     Session::start(data)
         .with_saves(SaveStore::new(directory))
         .continue_slot(slot)

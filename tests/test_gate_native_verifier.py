@@ -11,15 +11,15 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from tools import memory_policy, native_verifier, py_suite, rust_helper
+from tools import native_verifier, py_suite, rust_helper
 from tools.gate import FAST_COMMANDS, GATE_COMMANDS
 from tools.py_suite import SLOW_PYTHON_MODULES
 
-#: Each helper the suite's modules run, by package: the variable its workers read.
+#: Each helper the suite's modules run, by binary: the variable its workers read.
 HELPERS = {"psiv-native-verify": "PSIV_NATIVE_VERIFY_BINARY",
-           "psiv-memory-verdict": "PSIV_MEMORY_VERDICT_BINARY",
-           "psiv-float-guard": "PSIV_FLOAT_GUARD_BINARY",
+           "psiv-check": "PSIV_CHECK_BINARY",
            "psiv-exit-leaks": "PSIV_EXIT_LEAKS_BINARY",
+           "psiv-pack": "PSIV_PACK_BINARY",
            "psiv-scene-loads": "PSIV_SCENE_LOADS_BINARY"}
 
 
@@ -30,8 +30,7 @@ class FakeCargo:
 
     def __init__(self):
         root = native_verifier.ROOT
-        self.identity = {"psiv-native-verify": rust_helper.source_inputs(root, native_verifier.INPUTS),
-                         "psiv-memory-verdict": rust_helper.source_inputs(root, memory_policy.BUILD_INPUTS)}
+        self.identity = {"psiv-native-verify": rust_helper.source_inputs(root, native_verifier.INPUTS)}
         self.commands = []
 
     def __call__(self, command, **kwargs):
@@ -42,10 +41,11 @@ class FakeCargo:
         target = Path(command[command.index("--target-dir") + 1])
         reports = []
         for package in (command[i + 1] for i, word in enumerate(command) if word == "-p"):
-            executable = target / "debug" / package
+            binary = "psiv-scene-loads" if package == "psiv-compare" else package
+            executable = target / "debug" / binary
             executable.parent.mkdir(parents=True, exist_ok=True)
             executable.touch()
-            reports.append(json.dumps({"reason": "compiler-artifact", "target": {"name": package},
+            reports.append(json.dumps({"reason": "compiler-artifact", "target": {"name": binary},
                                        "executable": str(executable)}))
         return SimpleNamespace(returncode=0, stderr="", stdout="\n".join(reports))
 
@@ -90,7 +90,7 @@ class SuiteHelperPrerequisite(unittest.TestCase):
                 self.assertEqual(len(builds), 1, cargo.commands)
                 build = builds[0]
                 self.assertEqual(sorted(build[i + 1] for i, word in enumerate(build) if word == "-p"),
-                                 sorted(HELPERS))
+                                 sorted("psiv-compare" if b == "psiv-scene-loads" else b for b in HELPERS))
                 self.assertIn("--locked", build)
                 self.assertEqual(Path(build[build.index("--target-dir") + 1]), workspace / "rust-helpers")
                 self.assertEqual(holds, ["build"])

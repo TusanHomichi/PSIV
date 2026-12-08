@@ -32,8 +32,7 @@ fn collect_files(root: &Path, prefix: &Path, out: &mut BTreeMap<PathBuf, Vec<u8>
 
 #[test]
 fn committed_sandbox_pack_matches_fresh_generation() {
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let committed_root = repo.join("packs/sandbox");
+    let committed_root = psiv_testkit::sandbox_pack();
     assert!(
         committed_root.join("manifest.json").is_file(),
         "missing packs/sandbox/manifest.json"

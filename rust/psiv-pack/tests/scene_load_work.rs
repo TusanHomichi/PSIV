@@ -5,7 +5,6 @@ use psiv_pack::{
     json::Json,
     presentation::load_work::{art, panel},
 };
-use sha2::{Digest, Sha256};
 
 #[test]
 fn timing_queries_do_not_require_a_renderable_panel() {
@@ -54,7 +53,7 @@ fn equal_output_sizes_do_not_imply_equal_work() {
 }
 
 fn digest(bytes: &[u8]) -> Json {
-    psiv_pack::png::hex(&Sha256::digest(bytes)).into()
+    psiv_pack::rom::sha256(bytes).into()
 }
 
 #[test]

@@ -20,7 +20,9 @@ use super::{ModError, ModManifest, WINDOWS_RESERVED_NAMES};
 use crate::dialogue::DIALOGUE_FORMAT_VERSION;
 use crate::manifest::PACK_FORMAT_VERSION;
 use crate::settings::{
-    KNOWN_INPUT_ACTIONS, PlayerSettings, SETTINGS_FORMAT_VERSION, SETTINGS_SCHEMA_FILE,
+    DEADZONE_PCT_RANGE, KNOWN_INPUT_ACTIONS, MIN_SUPPORTED_SETTINGS_FORMAT_VERSION,
+    MONITOR_INDEX_RANGE, PERCENT_RANGE, PlayerSettings, SETTINGS_FORMAT_VERSION,
+    SETTINGS_SCHEMA_FILE, TURBO_MULTIPLIER_RANGE, UI_SCALE_PCT_VALUES, WINDOW_SCALE_RANGE,
 };
 use crate::sound::SOUND_FORMAT_VERSION;
 use crate::sound_test::SOUND_TEST_VERSION;
@@ -29,6 +31,7 @@ use schemars::generate::SchemaSettings;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::ops::RangeInclusive;
 use std::path::Path;
 
 /// Relative filename of the published `mod.json` JSON Schema.
@@ -102,7 +105,9 @@ pub fn write_mod_schemas(out_dir: &Path) -> Result<Vec<String>, ModError> {
         )
     })?;
 
-    let existing = collect_existing_schema_files(out_dir)?;
+    let existing = super::fs_util::walk_files_rel(out_dir, "schema", "schema directory", |rel| {
+        rel.ends_with(".schema.json")
+    })?;
     for rel in existing {
         if !schemas.contains_key(&rel) {
             let stale = out_dir.join(&rel);
@@ -162,7 +167,9 @@ pub fn check_mod_schemas(dir: &Path) -> Result<(), Vec<String>> {
         }
     }
 
-    match collect_existing_schema_files(dir) {
+    match super::fs_util::walk_files_rel(dir, "schema", "schema directory", |rel| {
+        rel.ends_with(".schema.json")
+    }) {
         Ok(existing) => {
             for rel in existing {
                 if !expected.contains_key(&rel) {
@@ -180,53 +187,6 @@ pub fn check_mod_schemas(dir: &Path) -> Result<(), Vec<String>> {
     } else {
         Err(problems)
     }
-}
-
-fn collect_existing_schema_files(root: &Path) -> Result<Vec<String>, ModError> {
-    let mut out = Vec::new();
-    if !root.is_dir() {
-        return Ok(out);
-    }
-    collect_schema_files_recursive(root, root, &mut out)?;
-    out.sort();
-    Ok(out)
-}
-
-fn collect_schema_files_recursive(
-    root: &Path,
-    current: &Path,
-    out: &mut Vec<String>,
-) -> Result<(), ModError> {
-    let entries = fs::read_dir(current).map_err(|error| {
-        ModError::new(
-            "schema",
-            current.display().to_string(),
-            format!("could not read schema directory: {error}"),
-        )
-    })?;
-    for entry in entries {
-        let entry = entry.map_err(|error| {
-            ModError::new(
-                "schema",
-                current.display().to_string(),
-                format!("could not read directory entry: {error}"),
-            )
-        })?;
-        let path = entry.path();
-        if path.is_dir() {
-            collect_schema_files_recursive(root, &path, out)?;
-        } else if path.is_file() {
-            let rel = path
-                .strip_prefix(root)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .replace('\\', "/");
-            if rel.ends_with(".schema.json") {
-                out.push(rel);
-            }
-        }
-    }
-    Ok(())
 }
 
 fn raw_schema_value<T: JsonSchema>() -> Value {
@@ -318,7 +278,12 @@ fn build_settings_schema() -> Value {
             .get_mut("format_version")
             .and_then(Value::as_object_mut)
     {
-        fv.insert("const".to_owned(), json!(SETTINGS_FORMAT_VERSION));
+        fv.insert(
+            "minimum".to_owned(),
+            json!(MIN_SUPPORTED_SETTINGS_FORMAT_VERSION),
+        );
+        fv.insert("maximum".to_owned(), json!(SETTINGS_FORMAT_VERSION));
+        fv.insert("default".to_owned(), json!(SETTINGS_FORMAT_VERSION));
     }
 
     if let Some(graphics) = out_defs
@@ -329,14 +294,13 @@ fn build_settings_schema() -> Value {
             .and_then(Value::as_object_mut)
     {
         for pct in ["scanline_strength_pct", "curvature_pct", "vignette_pct"] {
-            if let Some(field) = props.get_mut(pct).and_then(Value::as_object_mut) {
-                field.insert("minimum".to_owned(), json!(0));
-                field.insert("maximum".to_owned(), json!(100));
-            }
+            set_u8_range(props, pct, PERCENT_RANGE);
         }
-        if let Some(ws) = props.get_mut("window_scale").and_then(Value::as_object_mut) {
-            ws.insert("minimum".to_owned(), json!(1));
-            ws.insert("maximum".to_owned(), json!(8));
+        set_u8_range(props, "window_scale", WINDOW_SCALE_RANGE);
+        set_optional_u8_range(props, "monitor_index", MONITOR_INDEX_RANGE);
+        set_u8_range(props, "ui_scale_pct", 100..=150);
+        if let Some(obj) = props.get_mut("ui_scale_pct").and_then(Value::as_object_mut) {
+            obj.insert("enum".to_owned(), json!(UI_SCALE_PCT_VALUES));
         }
     }
 
@@ -346,10 +310,7 @@ fn build_settings_schema() -> Value {
         && let Some(props) = audio.get_mut("properties").and_then(Value::as_object_mut)
     {
         for pct in ["master_pct", "fm_pct", "psg_pct", "bgm_pct", "sfx_pct"] {
-            if let Some(field) = props.get_mut(pct).and_then(Value::as_object_mut) {
-                field.insert("minimum".to_owned(), json!(0));
-                field.insert("maximum".to_owned(), json!(100));
-            }
+            set_u8_range(props, pct, PERCENT_RANGE);
         }
     }
 
@@ -359,12 +320,8 @@ fn build_settings_schema() -> Value {
         && let Some(props) = gameplay
             .get_mut("properties")
             .and_then(Value::as_object_mut)
-        && let Some(turbo) = props
-            .get_mut("turbo_multiplier")
-            .and_then(Value::as_object_mut)
     {
-        turbo.insert("minimum".to_owned(), json!(2));
-        turbo.insert("maximum".to_owned(), json!(4));
+        set_u8_range(props, "turbo_multiplier", TURBO_MULTIPLIER_RANGE);
     }
 
     if let Some(input) = out_defs
@@ -372,10 +329,7 @@ fn build_settings_schema() -> Value {
         .and_then(Value::as_object_mut)
         && let Some(props) = input.get_mut("properties").and_then(Value::as_object_mut)
     {
-        if let Some(dz) = props.get_mut("deadzone_pct").and_then(Value::as_object_mut) {
-            dz.insert("minimum".to_owned(), json!(5));
-            dz.insert("maximum".to_owned(), json!(60));
-        }
+        set_u8_range(props, "deadzone_pct", DEADZONE_PCT_RANGE);
         if let Some(bindings) = props.get_mut("bindings").and_then(Value::as_object_mut) {
             bindings.insert(
                 "propertyNames".to_owned(),
@@ -398,6 +352,34 @@ fn build_settings_schema() -> Value {
     );
     attach_defs(obj, out_defs);
     canonicalize_json(transformed)
+}
+
+fn set_u8_range(props: &mut Map<String, Value>, field: &str, range: RangeInclusive<u8>) {
+    if let Some(obj) = props.get_mut(field).and_then(Value::as_object_mut) {
+        obj.insert("minimum".to_owned(), json!(range.start()));
+        obj.insert("maximum".to_owned(), json!(range.end()));
+    }
+}
+
+fn set_optional_u8_range(props: &mut Map<String, Value>, field: &str, range: RangeInclusive<u8>) {
+    let Some(obj) = props.get_mut(field).and_then(Value::as_object_mut) else {
+        return;
+    };
+    if obj.contains_key("type") {
+        obj.insert("minimum".to_owned(), json!(range.start()));
+        obj.insert("maximum".to_owned(), json!(range.end()));
+        return;
+    }
+    if let Some(any_of) = obj.get_mut("anyOf").and_then(Value::as_array_mut) {
+        for branch in any_of {
+            if !is_null_schema(branch)
+                && let Some(branch_obj) = branch.as_object_mut()
+            {
+                branch_obj.insert("minimum".to_owned(), json!(range.start()));
+                branch_obj.insert("maximum".to_owned(), json!(range.end()));
+            }
+        }
+    }
 }
 
 fn build_mod_profile_schema() -> Value {

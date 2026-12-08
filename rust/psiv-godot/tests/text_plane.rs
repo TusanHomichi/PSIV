@@ -5,9 +5,7 @@ use psiv_core::{EventIndex, PresentationOp, SceneOp, scene_for};
 use text_plane::{TextCell, TextPlane};
 
 fn clear() -> SceneOp {
-    SceneOp::Presentation {
-        op: PresentationOp::ClearPlanes,
-    }
+    SceneOp::Presentation(PresentationOp::ClearPlanes)
 }
 
 #[test]
@@ -59,10 +57,10 @@ fn retail_staff_destinations_need_each_transfer_and_survive_palette_ops() {
         }
         if matches!(
             op,
-            SceneOp::Presentation {
-                op: PresentationOp::EndingStaffRollFadeOut { .. }
+            SceneOp::Presentation(
+                PresentationOp::EndingStaffRollFadeOut { .. }
                     | PresentationOp::EndingStaffRollFadeIn { .. }
-            }
+            )
         ) {
             assert_eq!(
                 transferred, 4,
@@ -73,9 +71,7 @@ fn retail_staff_destinations_need_each_transfer_and_survive_palette_ops() {
         if rolling
             && matches!(
                 op,
-                SceneOp::Presentation {
-                    op: PresentationOp::PaletteRestoreTone { .. }
-                }
+                SceneOp::Presentation(PresentationOp::PaletteRestoreTone { .. })
             )
         {
             assert!(

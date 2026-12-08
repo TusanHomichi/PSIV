@@ -1,6 +1,6 @@
-//! The port of `psiv_tools/battle_animation_mapping.py`: one retail six-byte
+//! The port of retired `psiv_tools.battle_animation_mapping`: one retail six-byte
 //! VDP sprite mapping record (a count-minus-one byte, then the entries), and
-//! `_frame_sequence_evidence` from `battle_animations.py`, which resolves each
+//! `_frame_sequence_evidence` from retired `battle_animations`, which resolves each
 //! selected record's patterns against the enemy bank and the attack PLC art.
 
 use super::{int, string};

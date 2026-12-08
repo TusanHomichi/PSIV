@@ -231,7 +231,6 @@ fn coordinate(value: &Value) -> Option<u16> {
     let in_range =
         float.is_finite() && float.fract() == 0.0 && (0.0..=f64::from(u16::MAX)).contains(&float);
     // Exact: an integral float in `0..=u16::MAX` converts without loss.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     in_range.then_some(float as u16)
 }
 

@@ -151,7 +151,7 @@ FrostSaber.
 **Negative controls**, each run against `every_fixture_replays_as_recorded`: the
 spark window at 29 (section 2), the old partner rule (section 3), ANOTHRGATE at 235
 calls (fails), and the inline formation's lea count at zero or two
-(`tests/test_inline_formations.py`).
+(`rust/psiv-pack/src/battle/formations/retail_tests.rs`).
 
 ## 6. The route
 

@@ -1,25 +1,31 @@
 //! Shared by the battle session tests: the pack, the frame loop, and the
 //! waits for the battle windows to open and close (#51).
 
-use std::path::Path;
+use std::sync::OnceLock;
 
+use psiv_data::{BattleFiles, GameData};
 use psiv_runtime::{
     BATTLE_DWELL_FRAMES, BattleView, BeatView, Button, CommandMenuView, Frame, MenuView, Pad,
     Session,
 };
 
-pub const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
-
 /// Tape 07's formation: two Zoran Bults at positions `$0E` and `$1A`.
 pub const TAPE_07_FORMATION: u16 = 0x8A;
 
-pub fn pack() -> Option<&'static Path> {
-    let pack = Path::new(PACK);
-    if !pack.join("manifest.json").is_file() {
-        eprintln!("runtime pack not present; skipping");
-        return None;
-    }
-    Some(pack)
+pub fn pack() -> Option<(GameData, BattleFiles)> {
+    static CACHE: OnceLock<Option<(GameData, BattleFiles)>> = OnceLock::new();
+    CACHE
+        .get_or_init(|| {
+            let Some(pack) = psiv_testkit::runtime_pack("manifest.json") else {
+                eprintln!("runtime pack not present; skipping");
+                return None;
+            };
+            Some((
+                GameData::load(&pack).expect("pack loads"),
+                BattleFiles::load(&pack).expect("battle files load"),
+            ))
+        })
+        .clone()
 }
 
 /// One frame the way the shipped shell runs it: one call, the session's
@@ -344,7 +350,7 @@ pub fn synthetic_battle_session(label: &str) -> Session {
     let manifest_json = format!(
         r#"{{
             "format_version": {version},
-            "generator": "psiv_tools.pack",
+            "generator": "psiv-pack",
             "rom": {{"sha256": "{DIGEST}", "size_bytes": 3145728}},
             "collision": {{"cell_pixels": 16, "blocking_types": [8, 9, 10, 11, 12]}},
             "warps": {{

@@ -1,7 +1,7 @@
-//! `dialogue/trees.json`: the port of `extract_dialogue` in
-//! `psiv_tools/text.py`, of [retired flow](https://github.com/TusanHomichi/PSIV/blob/902868b517fd6b8eb0aee15b5dd500623cc7954c/psiv_tools/dialogue_pack/flow.py) (control
+//! `dialogue/trees.json`: the port of `extract_dialogue` in retired
+//! `psiv_tools.text`, of [retired flow](https://github.com/TusanHomichi/PSIV/blob/902868b517fd6b8eb0aee15b5dd500623cc7954c/psiv_tools/dialogue_pack/flow.py) (control
 //! segments, `RunText_CharacterLoop` as pagination, the system messages) and
-//! `selection.py`, and of `window_json` and `interaction_json` in
+//! `dialogue_pack.selection`, and of `window_json` and `interaction_json` in
 //! [retired window](https://github.com/TusanHomichi/PSIV/blob/902868b517fd6b8eb0aee15b5dd500623cc7954c/psiv_tools/dialogue_pack/window.py). Those modules' docs give the reasons.
 
 use super::{DIALOGUE_CRAM_LINE, refuse, slice};
@@ -130,6 +130,7 @@ const SELECTION_PINS: [(usize, usize, &str); 4] = [
         "b11de8a6ab939268cfda45b94a49f7eabb3f0572d01b9ba1180e07f276954130",
     ),
 ];
+/// `loc_63BC4` Destination menu `dbf #5` (`ps4.asm:133524-133538`).
 const WORLD_COUNT: usize = 6;
 
 fn string<'a>(value: &'a Json, key: &str) -> Option<&'a str> {
@@ -173,8 +174,7 @@ fn control_segment(segment: &Json) -> Result<Json, PackError> {
             "control code $FB occurs in the script, but the retail jump table sends $FB to \
              TextCtrlCode_Null (an rts) and the retail interaction preamble has no $FB branch; \
              psiv_tools.text decodes it with the Grand Cross handler's three operand bytes, \
-             which would be wrong here"
-                .into(),
+             which would be wrong here",
         );
     }
     let name = CONTROLS
@@ -379,7 +379,7 @@ fn paginate(segments: &[Json]) -> Result<Vec<Json>, PackError> {
             continue;
         }
         let Some(code) = string(segment, "ctrl") else {
-            return refuse("a segment is neither text nor a control code".into());
+            return refuse("a segment is neither text nor a control code");
         };
         match code {
             "0xFC" => {
@@ -625,7 +625,7 @@ fn selection(rom: &[u8], decodes: &Decodes) -> Result<Json, PackError> {
     let word = |at: usize| usize::from(u16::from_be_bytes([code[at], code[at + 1]]));
     let (cutoff, override_offset) = (word(18), word(24));
     if cutoff > 0xFF || !override_offset.is_multiple_of(4) || override_offset < WORLD_COUNT * 4 {
-        return refuse("invalid byte cutoff or world-tree override offset".into());
+        return refuse("invalid byte cutoff or world-tree override offset");
     }
     let table = u32::from_be_bytes([code[28], code[29], code[30], code[31]]) as usize;
     let pointers = slice(rom, table, override_offset + 4, "WorldDialogueTreePtrs")?;
@@ -676,12 +676,12 @@ fn talk_options(rom: &[u8], decodes: &Decodes) -> Result<Json, PackError> {
     let code = slice(rom, TALK_ROUTINE, 0x38, "Win_TalkDialogue")?;
     // cmpi.w #<map>, ($EC28).w at +0x00
     if code[0..2] != [0x0C, 0x78] || code[4..6] != [0xEC, 0x28] {
-        return refuse("Win_TalkDialogue map compare opcode mismatch".into());
+        return refuse("Win_TalkDialogue map compare opcode mismatch");
     }
     let anger_tower_map = u16::from_be_bytes([code[2], code[3]]);
     // move.b #<flag>, d0 at +0x0C; move.b #<entry>, d0 at +0x1C
     if code[0x0C..0x0E] != [0x10, 0x3C] || code[0x1C..0x1E] != [0x10, 0x3C] {
-        return refuse("Win_TalkDialogue Anger Tower flag/entry opcode mismatch".into());
+        return refuse("Win_TalkDialogue Anger Tower flag/entry opcode mismatch");
     }
     let anger_tower_clear_flag = u16::from(code[0x0F]);
     let anger_tower_entry = code[0x1F];
@@ -690,7 +690,7 @@ fn talk_options(rom: &[u8], decodes: &Decodes) -> Result<Json, PackError> {
         || code[0x2A..0x2C] != [0x0C, 0x41]
         || code[0x30..0x32] != [0x20, 0x3C]
     {
-        return refuse("Win_TalkDialogue tree dispatch opcode mismatch".into());
+        return refuse("Win_TalkDialogue tree dispatch opcode mismatch");
     }
     let low_ptr = u32::from_be_bytes([code[0x26], code[0x27], code[0x28], code[0x29]]) as usize;
     let tree_high_from = u16::from_be_bytes([code[0x2C], code[0x2D]]);
@@ -708,7 +708,7 @@ fn talk_options(rom: &[u8], decodes: &Decodes) -> Result<Json, PackError> {
 
     let lea = slice(rom, TALK_TABLE_LEA, 6, "loc_5DF2A lea")?;
     if lea[..2] != LEA_ABS_A0 {
-        return refuse("loc_5DF2A lea opcode mismatch".into());
+        return refuse("loc_5DF2A lea opcode mismatch");
     }
     let table_offset = u32::from_be_bytes([lea[2], lea[3], lea[4], lea[5]]) as usize;
     let mut at = table_offset;
@@ -725,11 +725,11 @@ fn talk_options(rom: &[u8], decodes: &Decodes) -> Result<Json, PackError> {
         );
         at += 2;
         if entries.len() > 256 {
-            return refuse("TalkOption_DialogueIDs terminator not found".into());
+            return refuse("TalkOption_DialogueIDs terminator not found");
         }
     }
     if entries.is_empty() {
-        return refuse("TalkOption_DialogueIDs is empty".into());
+        return refuse("TalkOption_DialogueIDs is empty");
     }
     Ok(Json::object()
         .with("routine_offset", hex6(TALK_ROUTINE))
@@ -842,6 +842,42 @@ pub fn write(
         .with("trees", trees);
     let sha = crate::write_json(root, "dialogue/trees.json", &payload)?;
     Ok((payload, sha))
+}
+
+/// Every `$F6` event reference across the 43 retail dialogue trees, as `(event_id, tree, entry_id)`.
+pub(crate) fn dialogue_event_refs(
+    rom: &[u8],
+    decodes: &Decodes,
+) -> Result<Vec<(u16, usize, usize)>, PackError> {
+    let mut found = Vec::new();
+    for spec in dialogue_tree_specs(rom, decodes)? {
+        let label = format!("DialogueTree{}", spec.tree);
+        let decoded = decodes.get(Call::Kosinski { offset: spec.start })?;
+        let decompressed = decoded.bytes();
+        let (block, _) = trim_tree_alignment(&decompressed, &label)?;
+        let operand_bytes = if TALK_TREES.contains(&spec.tree) {
+            2
+        } else {
+            1
+        };
+        for (entry_id, (_, payload)) in split_terminated(block, 0xFF)?.into_iter().enumerate() {
+            let decoded_entry = decode_string(payload, DIALOGUE, operand_bytes)?;
+            for seg in list(&decoded_entry, "segments") {
+                if string(&seg, "ctrl") == Some("0xF6") {
+                    let ops = operands(&seg)?;
+                    if ops.len() >= 2 {
+                        let value = u16::try_from((ops[0] << 8) | ops[1]).map_err(|_| {
+                            PackError(format!(
+                                "$F6 operand out of u16 range in {label}:{entry_id}"
+                            ))
+                        })?;
+                        found.push((value, spec.tree, entry_id));
+                    }
+                }
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// The control codes `CTRL_NAMES` names.

@@ -1,7 +1,7 @@
 //! Emitted presentation contracts from the retired test_presentation_pack suite (#559).
 use super::*;
 use crate::decode::enigma;
-use crate::test_support::retail_rom;
+use crate::test_support::{array, collect_files, hex, num, retail_rom};
 use psiv_testkit::scratch_dir;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,25 +22,7 @@ fn emission() -> Option<&'static Emission> {
         let rom = retail_rom("presentation records")?;
         let root = scratch_dir("presentation");
         let (_, calls) = crate::decode::observed::during(|| build(&rom, &root).unwrap());
-        fn collect(root: &Path, at: &Path, files: &mut BTreeMap<String, Vec<u8>>) {
-            for entry in std::fs::read_dir(at).unwrap() {
-                let path = entry.unwrap().path();
-                if path.is_dir() {
-                    collect(root, &path, files);
-                } else {
-                    files.insert(
-                        path.strip_prefix(root)
-                            .unwrap()
-                            .to_str()
-                            .unwrap()
-                            .replace('\\', "/"),
-                        std::fs::read(path).unwrap(),
-                    );
-                }
-            }
-        }
-        let mut files = BTreeMap::new();
-        collect(&root, &root, &mut files);
+        let files = collect_files(&root);
         let manifest = serde_json::from_slice(&files["presentation/panels.json"]).unwrap();
         Some(Emission {
             rom,
@@ -50,15 +32,6 @@ fn emission() -> Option<&'static Emission> {
         })
     })
     .as_ref()
-}
-fn hex(v: &Value) -> usize {
-    usize::from_str_radix(v.as_str().unwrap().trim_start_matches("0x"), 16).unwrap()
-}
-fn num(v: &Value) -> usize {
-    v.as_u64().unwrap() as usize
-}
-fn array(v: &Value) -> &[Value] {
-    v.as_array().unwrap()
 }
 fn image<'a>(e: &'a Emission, record: &Value) -> png::Image<'a> {
     png::decode(&e.files[record["png"].as_str().unwrap()]).unwrap()

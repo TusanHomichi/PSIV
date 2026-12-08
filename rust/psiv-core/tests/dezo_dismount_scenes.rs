@@ -56,12 +56,10 @@ fn frame_line(effects: &[SceneEffect], runner: &SceneRunner) -> String {
     for effect in effects {
         let part = match effect {
             SceneEffect::Presentation { op } => match op {
-                SceneOp::PlaySound { id } => format!("sound {id:02X}"),
-                SceneOp::SetSavedMusic { id } => format!("saved {id:02X}"),
-                SceneOp::Presentation {
-                    op: PresentationOp::RebuildSprites,
-                } => "sprites".to_owned(),
-                SceneOp::PanelCreate { id } => format!("panel {id:X}"),
+                SceneOp::PlaySound(id) => format!("sound {id:02X}"),
+                SceneOp::SetSavedMusic(id) => format!("saved {id:02X}"),
+                SceneOp::Presentation(PresentationOp::RebuildSprites) => "sprites".to_owned(),
+                SceneOp::PanelCreate(id) => format!("panel {id:X}"),
                 _ => continue,
             },
             SceneEffect::VehicleChanged { index } => format!("vehicle {index}"),
@@ -230,7 +228,7 @@ fn saving_kyra_rejects_a_panel_dma_that_spends_no_frame() {
         .iter()
         .position(|op| matches!(op, SceneOp::DmaPlanes))
         .unwrap();
-    ops[dma] = SceneOp::Wait { ticks: 0 };
+    ops[dma] = SceneOp::Wait(0);
     let ops = Box::leak(ops.into_boxed_slice());
     assert_eq!(
         check(ops, false, KYRA_ON_FOOT).unwrap_err(),
@@ -281,13 +279,13 @@ fn control_the_old_transitions_fail_their_frame_checks() {
         trees[4].clone(),
         trees[5].clone(),
         trees[7].clone(),
-        SceneOp::Jump { to: 8 },
+        SceneOp::Jump(8),
     ]
     .into_iter()
     .chain(trees[9..].iter().cloned())
     .collect();
-    assert!(matches!(old_trees[7], SceneOp::Jump { to: 8 }));
-    assert!(matches!(old_trees[8], SceneOp::SetDialogueTree { .. }));
+    assert!(matches!(old_trees[7], SceneOp::Jump(8)));
+    assert!(matches!(old_trees[8], SceneOp::SetDialogueTree(_)));
     assert!(matches!(old_trees[10], SceneOp::PlacePartyY { dy: 0x20 }));
     let old_trees: &'static [SceneOp] = Box::leak(old_trees.into_boxed_slice());
     let on_foot = check(old_trees, false, TREES_ON_FOOT).unwrap_err();
@@ -319,14 +317,12 @@ fn control_the_old_transitions_fail_their_frame_checks() {
             if_mounted: 1,
             if_on_foot: 7,
         },
-        SceneOp::SetSavedMusic { id: 0x99 },
-        SceneOp::PlaySound { id: 0xFD },
-        SceneOp::Presentation {
-            op: PresentationOp::RebuildSprites,
-        },
+        SceneOp::SetSavedMusic(0x99),
+        SceneOp::PlaySound(0xFD),
+        SceneOp::Presentation(PresentationOp::RebuildSprites),
         SceneOp::SetVehicleIndex { index: 0 },
-        SceneOp::Wait { ticks: 1 },
-        SceneOp::Jump { to: 7 },
+        SceneOp::Wait(1),
+        SceneOp::Jump(7),
     ];
     old_torch.extend_from_slice(&torch[9..]);
     let old_torch: &'static [SceneOp] = Box::leak(old_torch.into_boxed_slice());
@@ -343,15 +339,15 @@ fn control_the_old_transitions_fail_their_frame_checks() {
     // One repair undone at a time: no `$99` at `$0701A6`, map updates on
     // the object frame at `$070220`, no frame at `$0701B4`.
     let mut no_music = torch.to_vec();
-    no_music[4] = SceneOp::Wait { ticks: 0 };
+    no_music[4] = SceneOp::Wait(0);
     let no_music: &'static [SceneOp] = Box::leak(no_music.into_boxed_slice());
     assert_eq!(run(no_music, true, 3).frames[1], "sprites, frame");
     let mut map_frame = torch.to_vec();
-    map_frame[8] = SceneOp::Wait { ticks: 1 };
+    map_frame[8] = SceneOp::Wait(1);
     let map_frame: &'static [SceneOp] = Box::leak(map_frame.into_boxed_slice());
     assert_eq!(run(map_frame, true, 3).frames[2], "vehicle 0, map");
     let mut no_frame = torch.to_vec();
-    no_frame[6] = SceneOp::Wait { ticks: 0 };
+    no_frame[6] = SceneOp::Wait(0);
     let no_frame: &'static [SceneOp] = Box::leak(no_frame.into_boxed_slice());
     assert_eq!(
         run(no_frame, true, 3).frames[1],

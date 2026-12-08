@@ -18,6 +18,7 @@ import unittest
 
 from oracle import fixture as fx
 from oracle.fixture.__main__ import main as extractor
+from oracle.text_decode import WINDOW_CHARSET, TextDecodeError, decode_name
 from tests.test_oracle_battle_fixture import cartridge_roll, trace_row
 from tests.test_oracle_battle_fixture_forced import (FORCED_MAP, ForcedLog,
                                                      ForcedFixture)
@@ -151,6 +152,15 @@ class ExtractionIsPathFree(ForcedFixture):
         for line in provenance["log_header"] + provenance["trace_header"]:
             self.assertNotIn("lane-evidence", line, line)
             self.assertNotIn("/sweeps", line, line)
+
+
+class OracleTextDecode(unittest.TestCase):
+    def test_window_charset_and_decode_name_match_retail_table(self):
+        self.assertEqual(WINDOW_CHARSET[0], " ")
+        self.assertEqual(WINDOW_CHARSET[0x56], "·")
+        self.assertEqual(decode_name(b"\x03\x40\x39\x52"), "Chaz")
+        with self.assertRaises(TextDecodeError):
+            decode_name(b"\xff")
 
 
 if __name__ == "__main__":

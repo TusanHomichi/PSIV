@@ -1,5 +1,5 @@
 //! PSIV text: the two charsets, the control codes, strings and the name
-//! tables. The port of `psiv_tools/text.py`, which owns the citations (the
+//! tables. The port of retired `psiv_tools.text` (citations migrated here for the
 //! charset files, `TextCtrlCodesJmpTbl`, `TextActionsOffs`, each table's
 //! offsets and signature). Its records are built as the Python builds them,
 //! so the pack JSON matches byte for byte; the dialogue trees (Kosinski)
@@ -382,7 +382,7 @@ pub fn split_terminated(block: &[u8], terminator: u8) -> Result<Vec<(usize, &[u8
     Ok(entries)
 }
 
-/// One name table: `text.py`'s `NAME_TABLES` entry and its digest pin (#461).
+/// One name table: retired `psiv_tools.text`'s `NAME_TABLES` entry and its digest pin (#461).
 pub struct NameTable {
     pub name: &'static str,
     pub label: &'static str,
@@ -397,7 +397,10 @@ pub struct NameTable {
 }
 
 // One row of `NAME_TABLES`, in the Python dict's field order.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "const table row constructor mirrors Python dict fields"
+)]
 const fn table(
     name: &'static str,
     label: &'static str,

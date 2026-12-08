@@ -4,26 +4,21 @@
 //! travel menu and the campaign runner's recovery planner all ask this one
 //! rule. The cases need the runtime pack and skip with a message without one.
 
-use std::path::Path;
+mod common;
 
 use psiv_core::battle::status;
 use psiv_core::{CharId, GameState, RetailLocation, RetailSave};
-use psiv_data::{BattleFiles, GameData};
 use psiv_runtime::Session;
 
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
 /// The Academy corridor the camp fixtures use: no scene, no counter.
 const FIELD: (u16, u16, u16) = (0x13, 48, 19);
 
 /// Chaz and Rika in the corridor, Chaz with status `bits`.
 fn session_with(bits: u8) -> Option<Session> {
-    let path = Path::new(PACK);
-    if !path.join("manifest.json").is_file() {
+    let Some((data, files)) = common::try_both("manifest.json") else {
         eprintln!("runtime pack not present; skipping");
         return None;
-    }
-    let data = GameData::load(path).expect("pack loads");
-    let files = BattleFiles::load(path).expect("battle files load");
+    };
     let initial = Session::start(data.clone())
         .with_battles(files.clone())
         .new_game()

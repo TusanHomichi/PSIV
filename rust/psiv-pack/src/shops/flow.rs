@@ -4,7 +4,10 @@
 //! its retail offset by length and SHA-256 (#461), so `shops.json`'s `rules`
 //! is retail's, not a copy.
 
-use crate::json::Json;
+use std::collections::BTreeMap;
+
+use serde::Serialize;
+
 use crate::m68k::{expect, l, w};
 use crate::rom::hex6;
 use crate::{PackError, Rom, rom};
@@ -82,9 +85,146 @@ const PRICE_BYTES: usize = 2;
 pub const MAX_PARTY: u32 = 5;
 const SKILL_SLOTS: u16 = 8;
 
+#[derive(Default, Serialize)]
+pub struct FlowRules {
+    pub interaction: CounterScanRules,
+    pub prices: PriceRules,
+    pub inn: InnRules,
+    pub presentation: PresentationRules,
+    pub groups: BTreeMap<String, &'static str>,
+}
+
+#[derive(Default, Serialize)]
+pub struct CounterScanRules {
+    pub routine: String,
+    pub called_from: String,
+    pub table: String,
+    pub entry_bytes: usize,
+    pub terminator: String,
+    pub field_map_index: String,
+    pub selector_ram: String,
+    pub fields: Vec<ScanField>,
+    pub matches_on: &'static str,
+    pub note: &'static str,
+}
+
+#[derive(Default, Serialize)]
+pub struct ScanField {
+    pub offset: String,
+    pub compared_against: Option<&'static str>,
+}
+
+#[derive(Default, Serialize)]
+pub struct PriceRules {
+    pub price_offset: String,
+    pub price_bytes: usize,
+    pub encoding: &'static str,
+    pub price_ram: String,
+    pub buy: BuyRule,
+    pub sell: SellRule,
+    pub stock: StockRule,
+}
+
+#[derive(Default, Serialize)]
+pub struct BuyRule {
+    pub rom_offset: String,
+    pub rule: &'static str,
+    pub affordability: &'static str,
+}
+
+#[derive(Default, Serialize)]
+pub struct SellRule {
+    pub rom_offset: String,
+    pub rule: String,
+    pub divisor: u32,
+    pub arithmetic: String,
+}
+
+#[derive(Default, Serialize)]
+pub struct StockRule {
+    pub unlimited: bool,
+    pub note: &'static str,
+}
+
+#[derive(Default, Serialize)]
+pub struct InnRules {
+    pub table: String,
+    pub entry_bytes: u8,
+    pub rate_offset: String,
+    pub variant_offset: &'static str,
+    pub index_ram: String,
+    pub party_count_ram: String,
+    pub total_ram: String,
+    pub rom_offset: String,
+    pub cost: InnCostRule,
+    pub restores: RecoveryRules,
+    pub scripted_rest: ScriptedRestRule,
+}
+
+#[derive(Default, Serialize)]
+pub struct InnCostRule {
+    pub formula: &'static str,
+    pub party_slots: String,
+    pub max_party: u32,
+}
+
+#[derive(Default, Serialize)]
+pub struct RecoveryRules {
+    pub routine: String,
+    pub per_character: Vec<RecoveryWrite>,
+    pub applies_to: &'static str,
+}
+
+#[derive(Default, Serialize)]
+pub struct RecoveryWrite {
+    pub field: String,
+    pub offset: String,
+    pub bytes: u8,
+    pub from: Option<String>,
+    pub value: Option<u16>,
+}
+
+#[derive(Default, Serialize)]
+pub struct ScriptedRestRule {
+    pub rom_offset: String,
+    pub selector: String,
+    pub note: &'static str,
+}
+
+#[derive(Default, Serialize)]
+pub struct PresentationRules {
+    pub portraits: PortraitRules,
+    pub greetings: GreetingRules,
+}
+
+#[derive(Default, Serialize)]
+pub struct PortraitRules {
+    pub pointers: String,
+    pub rom_offset: String,
+    pub groups: Vec<PortraitGroupRule>,
+    pub alternate_group_uses: i64,
+    pub note: String,
+}
+
+#[derive(Default, Serialize)]
+pub struct PortraitGroupRule {
+    pub group: usize,
+    pub rom_offset: String,
+    pub count: usize,
+    pub art: Vec<String>,
+}
+
+#[derive(Default, Serialize)]
+pub struct GreetingRules {
+    pub table: String,
+    pub rom_offset: String,
+    pub entry_bytes: u8,
+    pub note: &'static str,
+}
+
 /// The decoded rules, and the numbers the rest of the build reads from them.
 pub struct Flow {
-    pub json: Json,
+    pub rules: FlowRules,
     pub sell_divisor: u32,
     pub inn_table: usize,
     pub greetings_table: usize,
@@ -117,7 +257,7 @@ fn fail(message: String) -> PackError {
 }
 
 /// `loc_65D12`: the scan that turns an object's position into a selector.
-fn counter_scan(rom: &[u8]) -> Result<(Json, usize, usize), PackError> {
+fn counter_scan(rom: &[u8]) -> Result<(CounterScanRules, usize, usize), PackError> {
     let at0 = site(rom, COUNTER_SCAN, "CounterScan")?;
     let table = l(rom, at0 + 2)? as usize;
     expect(rom, at0 + 6, 0x3438, "move.w (Field_Map_Index).w, d2")?;
@@ -156,38 +296,34 @@ fn counter_scan(rom: &[u8]) -> Result<(Json, usize, usize), PackError> {
              entry; the selector is not the entry's last word"
         )));
     }
-    let mut fields: Vec<Json> = compares
+    let mut fields: Vec<ScanField> = compares
         .iter()
-        .map(|(offset, register)| {
-            Json::object()
-                .with("offset", format!("0x{offset:02X}"))
-                .with("compared_against", *register)
+        .map(|(offset, register)| ScanField {
+            offset: format!("0x{offset:02X}"),
+            compared_against: Some(*register),
         })
         .collect();
-    fields.push(
-        Json::object()
-            .with("offset", format!("0x{selector_offset:02X}"))
-            .with("compared_against", Json::Null),
-    );
+    fields.push(ScanField {
+        offset: format!("0x{selector_offset:02X}"),
+        compared_against: None,
+    });
     let call = site(rom, COUNTER_SCAN_CALL, "CounterScanCall")?;
-    let json = Json::object()
-        .with("routine", hex6(at0))
-        .with("called_from", hex6(call))
-        .with("table", hex6(table))
-        .with("entry_bytes", stride)
-        .with("terminator", format!("0x{terminator:04X}"))
-        .with("field_map_index", ram(field_map_index))
-        .with("selector_ram", ram(selector_ram))
-        .with("fields", fields)
-        .with("matches_on", "position")
-        .with(
-            "note",
-            "the caller reaches this only after Interaction_ChkObjects has matched an object, \
+    let rules = CounterScanRules {
+        routine: hex6(at0),
+        called_from: hex6(call),
+        table: hex6(table),
+        entry_bytes: stride,
+        terminator: format!("0x{terminator:04X}"),
+        field_map_index: ram(field_map_index),
+        selector_ram: ram(selector_ram),
+        fields,
+        matches_on: "position",
+        note: "the caller reaches this only after Interaction_ChkObjects has matched an object, \
              and passes that object's $30/$34 position. The scan never reads the collision \
              grid: a shop is bound to the shopkeeper's position, not to the counter tile in \
              front of them.",
-        );
-    Ok((json, table, stride))
+    };
+    Ok((rules, table, stride))
 }
 
 /// The `addq.w #n, a0` that steps the scan by one entry.
@@ -205,7 +341,7 @@ fn scan_stride(rom: &[u8], at: usize) -> Result<usize, PackError> {
 }
 
 /// The buy and sell rules, from the two instructions that apply them.
-fn prices(rom: &[u8]) -> Result<(Json, u32), PackError> {
+fn prices(rom: &[u8]) -> Result<(PriceRules, u32), PackError> {
     let buy = site(rom, BUY_PRICE, "BuyPrice")?;
     let sell = site(rom, SELL_PRICE, "SellPrice")?;
     for (at, what) in [(buy, "buy"), (sell, "sell")] {
@@ -228,42 +364,30 @@ fn prices(rom: &[u8]) -> Result<(Json, u32), PackError> {
     let count = (shift >> 9) & 7;
     let places = if count == 0 { 8 } else { count };
     let divisor = 1u32 << places;
-    let json = Json::object()
-        .with("price_offset", format!("0x{PRICE_OFFSET:02X}"))
-        .with("price_bytes", PRICE_BYTES)
-        .with("encoding", "binary")
-        .with("price_ram", ram(price_ram))
-        .with(
-            "buy",
-            Json::object()
-                .with("rom_offset", hex6(buy))
-                .with("rule", "the item record's price word, spent unchanged")
-                .with(
-                    "affordability",
-                    "sub.l against Current_Money; a negative result refuses the sale",
-                ),
-        )
-        .with(
-            "sell",
-            Json::object()
-                .with("rom_offset", hex6(sell))
-                .with(
-                    "rule",
-                    format!("the same word divided by {divisor}, rounding down"),
-                )
-                .with("divisor", divisor)
-                .with("arithmetic", format!("lsr.w #{places}")),
-        )
-        .with(
-            "stock",
-            Json::object().with("unlimited", true).with(
-                "note",
-                "the buy list is re-read from ShopInventories, which is ROM, on every visit, \
+    let rules = PriceRules {
+        price_offset: format!("0x{PRICE_OFFSET:02X}"),
+        price_bytes: PRICE_BYTES,
+        encoding: "binary",
+        price_ram: ram(price_ram),
+        buy: BuyRule {
+            rom_offset: hex6(buy),
+            rule: "the item record's price word, spent unchanged",
+            affordability: "sub.l against Current_Money; a negative result refuses the sale",
+        },
+        sell: SellRule {
+            rom_offset: hex6(sell),
+            rule: format!("the same word divided by {divisor}, rounding down"),
+            divisor,
+            arithmetic: format!("lsr.w #{places}"),
+        },
+        stock: StockRule {
+            unlimited: true,
+            note: "the buy list is re-read from ShopInventories, which is ROM, on every visit, \
                  and the purchase path writes only the inventory slot and Current_Money. \
                  Nothing anywhere decrements a shop.",
-            ),
-        );
-    Ok((json, divisor))
+        },
+    };
+    Ok((rules, divisor))
 }
 
 /// `sell_price`: the buy word divided down.
@@ -272,7 +396,7 @@ pub fn sell_price(buy: u16, divisor: u32) -> u32 {
 }
 
 /// The inn rate table, the bill, and what a night restores.
-fn inn_rules(rom: &[u8]) -> Result<(Json, usize), PackError> {
+fn inn_rules(rom: &[u8]) -> Result<(InnRules, usize), PackError> {
     let at = site(rom, INN_RATES, "InnRates")?;
     let table = l(rom, at + 2)? as usize;
     expect(rom, at + 6, 0x1038, "move.b ($FFFFECD1).w, d0")?;
@@ -289,41 +413,32 @@ fn inn_rules(rom: &[u8]) -> Result<(Json, usize), PackError> {
     expect(rom, multiply + 10, 0x11D1, "move.b (a1), (variant).w")?;
 
     let event = site(rom, REST_EVENT, "RestEvent")?;
-    let json = Json::object()
-        .with("table", hex6(table))
-        .with("entry_bytes", 2u8)
-        .with("rate_offset", format!("0x{rate_offset:02X}"))
-        .with("variant_offset", "0x00")
-        .with("index_ram", ram(index_ram))
-        .with("party_count_ram", format!("0x{party_ram:08X}"))
-        .with("total_ram", ram(total_ram))
-        .with("rom_offset", hex6(at))
-        .with(
-            "cost",
-            Json::object()
-                .with("formula", "rate * party_slots")
-                .with(
-                    "party_slots",
-                    format!(
-                        "CalcWinIDAndCharNum counts entries in Current_Party_Slots up to the \
-                         {MAX_PARTY}-slot terminator; a dead member still counts"
-                    ),
-                )
-                .with("max_party", MAX_PARTY),
-        )
-        .with("restores", recovery(rom)?)
-        .with(
-            "scripted_rest",
-            Json::object()
-                .with("rom_offset", hex6(event))
-                .with("selector", format!("0x{:04X}", w(rom, event + 2)?))
-                .with(
-                    "note",
-                    "one selector runs an event instead of an ordinary night, and only while \
-                     both of its gate flags are clear",
-                ),
-        );
-    Ok((json, table))
+    let rules = InnRules {
+        table: hex6(table),
+        entry_bytes: 2,
+        rate_offset: format!("0x{rate_offset:02X}"),
+        variant_offset: "0x00",
+        index_ram: ram(index_ram),
+        party_count_ram: format!("0x{party_ram:08X}"),
+        total_ram: ram(total_ram),
+        rom_offset: hex6(at),
+        cost: InnCostRule {
+            formula: "rate * party_slots",
+            party_slots: format!(
+                "CalcWinIDAndCharNum counts entries in Current_Party_Slots up to the \
+                 {MAX_PARTY}-slot terminator; a dead member still counts"
+            ),
+            max_party: MAX_PARTY,
+        },
+        restores: recovery(rom)?,
+        scripted_rest: ScriptedRestRule {
+            rom_offset: hex6(event),
+            selector: format!("0x{:04X}", w(rom, event + 2)?),
+            note: "one selector runs an event instead of an ordinary night, and only while \
+                 both of its gate flags are clear",
+        },
+    };
+    Ok((rules, table))
 }
 
 fn recovery_field(offset: u16) -> String {
@@ -349,7 +464,7 @@ fn copied_field(offset: u16) -> String {
 }
 
 /// `DoCharRecovery`, walked to its `rts`: the writes a night makes.
-fn recovery(rom: &[u8]) -> Result<Json, PackError> {
+fn recovery(rom: &[u8]) -> Result<RecoveryRules, PackError> {
     let start = sites(rom, RECOVER_HP, "RecoverHp")?[3];
     let mut writes = Vec::new();
     let mut at = start;
@@ -360,18 +475,20 @@ fn recovery(rom: &[u8]) -> Result<Json, PackError> {
         }
         let (first, second) = (w(rom, at + 2)?, w(rom, at + 4)?);
         let write = match opcode {
-            0x3168 | 0x1168 => Json::object()
-                .with("field", copied_field(second))
-                .with("offset", format!("0x{second:02X}"))
-                .with("bytes", if opcode == 0x3168 { 2u8 } else { 1 })
-                .with("from", copied_field(first))
-                .with("value", Json::Null),
-            0x117C => Json::object()
-                .with("field", recovery_field(second))
-                .with("offset", format!("0x{second:02X}"))
-                .with("bytes", 1u8)
-                .with("from", Json::Null)
-                .with("value", first),
+            0x3168 | 0x1168 => RecoveryWrite {
+                field: copied_field(second),
+                offset: format!("0x{second:02X}"),
+                bytes: if opcode == 0x3168 { 2 } else { 1 },
+                from: Some(copied_field(first)),
+                value: None,
+            },
+            0x117C => RecoveryWrite {
+                field: recovery_field(second),
+                offset: format!("0x{second:02X}"),
+                bytes: 1,
+                from: None,
+                value: Some(first),
+            },
             _ => {
                 return Err(fail(format!(
                     "0x{at:06X}: unexpected opcode 0x{opcode:04X} in DoCharRecovery"
@@ -384,20 +501,18 @@ fn recovery(rom: &[u8]) -> Result<Json, PackError> {
             return Err(fail(format!("0x{start:06X}: DoCharRecovery does not end")));
         }
     }
-    Ok(Json::object()
-        .with("routine", hex6(start))
-        .with("per_character", writes)
-        .with(
-            "applies_to",
-            "every occupied party slot, then the three vehicles",
-        ))
+    Ok(RecoveryRules {
+        routine: hex6(start),
+        per_character: writes,
+        applies_to: "every occupied party slot, then the three vehicles",
+    })
 }
 
 /// The portrait groups and the greeting selector, their sizes proven: the
 /// second group ends where the inn rate table begins.
 /// [`presentation`]'s rules, and the tables it found.
 struct Presentation {
-    json: Json,
+    rules: PresentationRules,
     pointers: usize,
     art: [Vec<u32>; 2],
     greetings: usize,
@@ -429,56 +544,40 @@ fn presentation(rom: &[u8], rates: usize) -> Result<Presentation, PackError> {
         art[i] = (0..count)
             .map(|n| l(rom, groups[i] + n * 4))
             .collect::<Result<_, _>>()?;
-        listed.push(
-            Json::object()
-                .with("group", i)
-                .with("rom_offset", hex6(groups[i]))
-                .with("count", count)
-                .with(
-                    "art",
-                    art[i]
-                        .iter()
-                        .map(|a| format!("0x{a:06X}"))
-                        .collect::<Vec<_>>(),
-                ),
-        );
+        listed.push(PortraitGroupRule {
+            group: i,
+            rom_offset: hex6(groups[i]),
+            count,
+            art: art[i].iter().map(|a| format!("0x{a:06X}")).collect(),
+        });
     }
     let selector = site(rom, GREETING_SELECTOR, "GreetingSelector")?;
     let greetings = l(rom, selector + 2)? as usize;
-    let json = Json::object()
-        .with(
-            "portraits",
-            Json::object()
-                .with("pointers", hex6(pointers))
-                .with("rom_offset", hex6(at))
-                .with("groups", listed)
-                .with("alternate_group_uses", i64::from(alternate) - 1)
-                .with(
-                    "note",
-                    format!(
-                        "the selector's high byte picks the group, except that group \
-                         {alternate} reads group {}'s portraits; the low byte indexes within it",
-                        i64::from(alternate) - 1
-                    ),
-                ),
-        )
-        .with(
-            "greetings",
-            Json::object()
-                .with("table", hex6(greetings))
-                .with("rom_offset", hex6(selector))
-                .with("entry_bytes", 2u8)
-                .with(
-                    "note",
-                    "one word per shop: the high byte picks which of two greeting texts is used \
-                     and the low byte picks the noun fragment naming the shop's trade. Inns \
-                     ignore it and use their rate entry's high byte instead. The fragments are \
-                     window text, not dialogue tree entries -- talking to a shopkeeper never \
-                     runs the tree.",
-                ),
-        );
+    let rules = PresentationRules {
+        portraits: PortraitRules {
+            pointers: hex6(pointers),
+            rom_offset: hex6(at),
+            groups: listed,
+            alternate_group_uses: i64::from(alternate) - 1,
+            note: format!(
+                "the selector's high byte picks the group, except that group \
+                 {alternate} reads group {}'s portraits; the low byte indexes within it",
+                i64::from(alternate) - 1
+            ),
+        },
+        greetings: GreetingRules {
+            table: hex6(greetings),
+            rom_offset: hex6(selector),
+            entry_bytes: 2,
+            note: "one word per shop: the high byte picks which of two greeting texts is used \
+                 and the low byte picks the noun fragment naming the shop's trade. Inns \
+                 ignore it and use their rate entry's high byte instead. The fragments are \
+                 window text, not dialogue tree entries -- talking to a shopkeeper never \
+                 runs the tree.",
+        },
+    };
     Ok(Presentation {
-        json,
+        rules,
         pointers,
         art,
         greetings,
@@ -507,22 +606,24 @@ pub fn read_flow(rom: &Rom) -> Result<Flow, PackError> {
     let (prices, sell_divisor) = prices(data)?;
     let (inn, inn_table) = inn_rules(data)?;
     let Presentation {
-        json: presentation,
+        rules: presentation,
         pointers: portrait_pointers,
         art: portrait_groups,
         greetings: greetings_table,
     } = presentation(data, inn_table)?;
-    let groups = SHOP_GROUPS.iter().fold(Json::object(), |out, (id, name)| {
-        out.with(id.to_string(), *name)
-    });
-    let json = Json::object()
-        .with("interaction", interaction)
-        .with("prices", prices)
-        .with("inn", inn)
-        .with("presentation", presentation)
-        .with("groups", groups);
+    let groups = SHOP_GROUPS
+        .iter()
+        .map(|(id, name)| (id.to_string(), *name))
+        .collect();
+    let rules = FlowRules {
+        interaction,
+        prices,
+        inn,
+        presentation,
+        groups,
+    };
     Ok(Flow {
-        json,
+        rules,
         sell_divisor,
         inn_table,
         greetings_table,

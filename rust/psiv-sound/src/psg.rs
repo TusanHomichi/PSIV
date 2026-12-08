@@ -43,7 +43,7 @@ struct ToneChannel {
 }
 
 /// A direct SN76489 protocol/core implementation.
-pub struct Sn76489 {
+pub(crate) struct Sn76489 {
     sample_rate: f32,
     tones: [ToneChannel; 3],
     noise_attenuation: u8,

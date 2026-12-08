@@ -39,9 +39,7 @@ fn destroys_window(events: &[RuntimeEvent]) -> bool {
         matches!(
             event,
             RuntimeEvent::ScenePresentation {
-                op: SceneOp::Presentation {
-                    op: PresentationOp::WindowDestroy { .. }
-                },
+                op: SceneOp::Presentation(PresentationOp::WindowDestroy { .. }),
                 ..
             }
         )

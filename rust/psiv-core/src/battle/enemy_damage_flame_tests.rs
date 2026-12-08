@@ -53,18 +53,20 @@ fn flame_data() -> BattleData {
 /// engine draws. A test about the target's own record changes one of them
 /// before resolving.
 pub(super) fn flame_carrier_roster(data: &BattleData, enemy_id: u16) -> Roster {
-    let mut r = Roster::new();
-    for record in [fixtures::alys(), fixtures::chaz(), fixtures::hahn()] {
-        let mut member = PartyMember::seat(&record, data).unwrap();
-        member.stats.curr_hp = 400;
-        member.stats.max_hp = 400;
-        member.stats.agility.battle = 255;
-        member.stats.element_props[2] = 2;
-        member.stats.mental_defence.battle = 0;
-        r.add_party_member(member.character, member.name, member.stats);
-    }
-    r.add_enemy(1, data.enemy(enemy_id).unwrap());
-    r
+    fixtures::RosterBuilder::new()
+        .party(
+            data,
+            &[fixtures::alys(), fixtures::chaz(), fixtures::hahn()],
+            |stats, _| {
+                stats.curr_hp = 400;
+                stats.max_hp = 400;
+                stats.agility.battle = 255;
+                stats.element_props[2] = 2;
+                stats.mental_defence.battle = 0;
+            },
+        )
+        .enemy(1, data.enemy(enemy_id).unwrap())
+        .build()
 }
 
 fn flame_roster(data: &BattleData) -> Roster {

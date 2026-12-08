@@ -112,7 +112,7 @@ fn retail_credits_preserve_all_raw_records_attributes_and_terminators() {
     // run later in the stream and H/V inline branches are covered by decoder
     // synthetic vectors. Attribute bits must survive unchanged here.
     for m in &a.mappings {
-        let literal = word(r, m.rom_addr as usize + 4).unwrap();
+        let literal = crate::m68k::w(r, m.rom_addr as usize + 4).unwrap();
         assert_eq!(m.words[0], literal.wrapping_add(m.base_tile));
     }
 }
@@ -284,14 +284,11 @@ fn all_three_core_stages_resolve_their_pack_inputs_and_text_ordinals() {
     let scene = psiv_core::scene_for(EventIndex(0x8021)).unwrap();
     let mut stages = 0;
     for op in scene.ops {
-        if let SceneOp::Presentation {
-            op:
-                PresentationOp::EndingCreditsStage {
-                    source_ram,
-                    commands_rom_addr,
-                    ..
-                },
-        } = op
+        if let SceneOp::Presentation(PresentationOp::EndingCreditsStage {
+            source_ram,
+            commands_rom_addr,
+            ..
+        }) = op
         {
             stages += 1;
             assert!(

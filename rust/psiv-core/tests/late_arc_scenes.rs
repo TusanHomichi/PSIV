@@ -149,7 +149,7 @@ impl Play {
                     facing: Direction::Down,
                 },
                 SceneEffect::Presentation {
-                    op: SceneOp::WaitFrames { frames: 1 },
+                    op: SceneOp::WaitFrames(1),
                 },
             ],
             "the facing frame"
@@ -365,7 +365,7 @@ fn wren_installs_hijammer() {
         .ops
         .iter()
         .filter_map(|op| match op {
-            SceneOp::PlaySound { id } => Some(*id),
+            SceneOp::PlaySound(id) => Some(*id),
             _ => None,
         })
         .collect();

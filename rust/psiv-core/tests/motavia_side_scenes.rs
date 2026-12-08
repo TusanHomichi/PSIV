@@ -4,16 +4,16 @@
 
 mod common;
 
-use common::map_with;
+use common::{dialogues as lines, open_map, play_ops};
 use psiv_core::{
-    ActorRef, Cell, Direction, EventIndex, Flag, GameState, PixelPos, SceneEffect, SceneInput,
-    SceneRunner, ScriptedActor, StepFrames, scene_for,
+    ActorRef, Cell, Direction, EventIndex, Flag, GameState, PixelPos, SceneEffect, ScriptedActor,
+    scene_for,
 };
 
 /// Runs `event` to its end with the leader on `leader`, closing every window
 /// at once, and returns its effects.
 fn play(event: u16, leader: Cell, state: &mut GameState) -> Vec<SceneEffect> {
-    let map = map_with(&["....", "....", "....", "...."], vec![], vec![]);
+    let map = open_map(4, 4);
     let scene = scene_for(EventIndex(event)).unwrap_or_else(|| panic!("${event:04X} unregistered"));
     let mut cast = vec![ScriptedActor::new(
         ActorRef::PartyMember(0),
@@ -27,41 +27,7 @@ fn play(event: u16, leader: Cell, state: &mut GameState) -> Vec<SceneEffect> {
             Direction::Down,
         ));
     }
-    let mut runner = SceneRunner::new(scene.ops, cast, StepFrames::new(8).unwrap());
-    let mut log = Vec::new();
-    let mut input = SceneInput::None;
-    for _ in 0..4_000 {
-        let effects = runner.tick(&map, state, input);
-        input = if effects.iter().any(|e| {
-            matches!(
-                e,
-                SceneEffect::DialogueOpen(_) | SceneEffect::DialogueResume
-            )
-        }) {
-            SceneInput::DialogueClosed
-        } else {
-            SceneInput::None
-        };
-        log.extend(effects);
-        if runner.is_finished() {
-            break;
-        }
-    }
-    assert!(runner.is_finished(), "${event:04X} did not finish: {log:?}");
-    assert!(
-        !log.iter().any(|e| matches!(e, SceneEffect::Faulted(_))),
-        "{log:?}"
-    );
-    log
-}
-
-fn lines(log: &[SceneEffect]) -> Vec<u16> {
-    log.iter()
-        .filter_map(|e| match e {
-            SceneEffect::DialogueOpen(id) => Some(id.0),
-            _ => None,
-        })
-        .collect()
+    play_ops(scene.ops, cast, &map, state, 4_000, false, None)
 }
 
 /// A cell whose retail pixel words are `(x, y)`.

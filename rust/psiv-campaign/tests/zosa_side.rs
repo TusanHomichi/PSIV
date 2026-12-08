@@ -4,9 +4,8 @@
 
 mod common;
 
-use common::pack;
+use common::Scenario;
 use psiv_campaign::driver::Driver;
-use psiv_core::{CharId, GameState, RetailLocation, RetailSave};
 use psiv_runtime::Session;
 
 const ZOSA_ITEM_SHOP: u16 = 0x12A;
@@ -19,31 +18,11 @@ const TRIGGER_ROW: u16 = 0x260 / 16 + 1;
 
 /// Chaz alone in the shop standing on cell `(x, y)`, carrying `items`.
 fn shop(x: u16, y: u16, items: &[u8]) -> Option<Session> {
-    let set = pack()?;
-    let initial = Session::start(set.data.clone())
-        .with_battles(set.battle.clone())
-        .field()
-        .expect("the pack boots");
-    let mut game = GameState::from_snapshot(&initial.runtime().game().snapshot());
-    game.set_party([Some(CharId(0)), None, None, None, None]);
-    for item in items {
-        game.inventory_mut().add(*item).expect("room in the bag");
-    }
-    Some(
-        Session::start(set.data.clone())
-            .with_battles(set.battle.clone())
-            .from_save(RetailSave {
-                snapshot: game.snapshot(),
-                location: RetailLocation {
-                    world_index: 1,
-                    map_index_2: 0,
-                    map_index: ZOSA_ITEM_SHOP,
-                    char_x: x * 16,
-                    char_y: y * 16,
-                },
-            })
-            .expect("the map loads"),
-    )
+    Scenario::new(ZOSA_ITEM_SHOP, x, y)
+        .world(1)
+        .party(&[0])
+        .items(items)
+        .build()
 }
 
 fn feeds(driver: &Driver) -> usize {

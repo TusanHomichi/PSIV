@@ -1,11 +1,11 @@
 # Dialogue-embedded actions
 
 Retail dialogue uses control byte `$F2` for an inline action. The extracted
-dialogue JSON preserves the action id and raw operands; the audit view is
-reproducible with:
+dialogue JSON preserves the action id and raw operands; the census and audit
+contract live in `rust/psiv-pack/src/dialogue/census.rs`:
 
-```sh
-python3 -m psiv_tools dialogue-census runtime-pack/dialogue/trees.json --format markdown
+```bash
+cargo test --manifest-path rust/Cargo.toml -p psiv-pack --lib dialogue::census::
 ```
 
 The census below is from all **2,736** extracted entries. Locations are

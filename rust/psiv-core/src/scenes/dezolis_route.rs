@@ -9,14 +9,11 @@
 use std::borrow::Cow;
 
 use crate::geom::Direction;
-use crate::scene::{
-    ActorAnimation, ActorRef, Axis, DialogueId, DialogueSource, DialogueWindow, SavedByte, SceneOp,
-};
+use crate::scene::{ActorAnimation, ActorRef, Axis, SavedByte, SceneOp};
 use crate::scene_presentation::CameraSubject;
-use crate::scene_runner::Scene;
 use crate::scene_runner::drift::{CoordCmp, NpcDrift};
+use crate::scenes::{face, scene, set_event_flag, standard};
 use crate::state::Flag;
-use crate::trigger::EventIndex;
 
 /// `DialogueTree14`, the tree `Event_OutsideRajaTemple` loads (`move.l
 /// #$1E99F0, d0` at `$06FC76`).
@@ -25,27 +22,20 @@ const TREE_14: u32 = 0x001E_99F0;
 /// `EventFlag_Snowstorm`, `$80` (`move.b #$80, d0` at `$06FC8A`).
 const FLAG_SNOWSTORM: u16 = 0x80;
 
-/// `$0043`, `Event_OutsideRajaTemple`, retail `$06FC76..$06FC93`.
-///
-/// `RunEvent_OutsideRajaTemple` (`$0043` is written at `$056D50`) has no
-/// position test, so this plays on the first field frame after every arrival
-/// outside Raja Temple until `$80` is set. The routine ends in a tail
-/// `jmp EventFlags_Set`, so the flag write is its last act.
-pub static OUTSIDE_RAJA_TEMPLE: Scene = Scene {
-    name: "Event_OutsideRajaTemple",
-    event: EventIndex(0x0043),
-    ops: &[
-        SceneOp::SetDialogueTree { rom_addr: TREE_14 },
-        SceneOp::RunDialogue {
-            source: DialogueSource::Entry(DialogueId(6)),
-            window: DialogueWindow::Standard,
-        },
-        SceneOp::SetFlag {
-            flag: Flag::event(FLAG_SNOWSTORM),
-            value: true,
-        },
-    ],
-};
+scene! {
+    /// `$0043`, `Event_OutsideRajaTemple`, retail `$06FC76..$06FC93`.
+    ///
+    /// `RunEvent_OutsideRajaTemple` (`$0043` is written at `$056D50`) has no
+    /// position test, so this plays on the first field frame after every arrival
+    /// outside Raja Temple until `$80` is set. The routine ends in a tail
+    /// `jmp EventFlags_Set`, so the flag write is its last act.
+    OUTSIDE_RAJA_TEMPLE = "Event_OutsideRajaTemple", 0x0043, [
+        SceneOp::SetDialogueTree(TREE_14),
+        standard(6),
+        set_event_flag(FLAG_SNOWSTORM),
+
+    ];
+}
 
 const LEADER: ActorRef = ActorRef::PartyMember(0);
 
@@ -153,17 +143,15 @@ const BACK_CAMERA: SceneOp = SceneOp::PanCamera {
     speed: 4,
 };
 
-/// `$0044`, `Event_TylerGraveOpening`, retail `$06FC94..$06FE1B`.
-///
-/// Reached by dialogue `$F6` (`DialogueTree14` entry 35, the grave's
-/// inscription) on Tyler. The stone's x is the "not yet moved" test: after the
-/// slide the object is no longer at `$120`, so a second interaction only reads
-/// entry `$22`. The first dialogue (entry `$1E`) yields at its `$F7`; after the
-/// grave opens, `popdlg / Event_RunDialogue` resumes its second half.
-pub static TYLER_GRAVE_OPENING: Scene = Scene {
-    name: "Event_TylerGraveOpening",
-    event: EventIndex(0x0044),
-    ops: &[
+scene! {
+    /// `$0044`, `Event_TylerGraveOpening`, retail `$06FC94..$06FE1B`.
+    ///
+    /// Reached by dialogue `$F6` (`DialogueTree14` entry 35, the grave's
+    /// inscription) on Tyler. The stone's x is the "not yet moved" test: after the
+    /// slide the object is no longer at `$120`, so a second interaction only reads
+    /// entry `$22`. The first dialogue (entry `$1E`) yields at its `$F7`; after the
+    /// grave opens, `popdlg / Event_RunDialogue` resumes its second half.
+    TYLER_GRAVE_OPENING = "Event_TylerGraveOpening", 0x0044, [
         // 0: `cmpi.w #$120, $30($C380)` / `bne.w loc_6FE12` ($06FC98).
         SceneOp::BranchIfActorCoord {
             actor: ActorRef::Npc(STONE_LEFT),
@@ -180,14 +168,9 @@ pub static TYLER_GRAVE_OPENING: Scene = Scene {
             if_clear: 2,
         },
         // 2: `moveq #$1E, d0 / jsr Event_GetAndRunDialogue` ($06FCAE).
-        SceneOp::RunDialogue {
-            source: DialogueSource::Entry(DialogueId(0x1E)),
-            window: DialogueWindow::Standard,
-        },
+        standard(0x1E),
         // 3: `loc_6FCB6`.
-        SceneOp::PlaySound {
-            id: SFX_GRAVE_OPENING,
-        },
+        SceneOp::PlaySound(SFX_GRAVE_OPENING),
         // 4-7: `Event_MoveCamera` to the leader's (x + 4, y), then (x, y), speed
         // 4 (`$06FCBE..$06FCE0`): `addq.w #4, d0`, the call, `subq.w #4, d0`,
         // the call. Each blocks until the camera arrives.
@@ -225,23 +208,15 @@ pub static TYLER_GRAVE_OPENING: Scene = Scene {
         },
         // 10-11: after zeroing the steps, `$6(a4)` = 8 on `$C380`, `$C` on `$C3C0`
         // ($06FDA4..$06FDB2): the halves face each other across the opening.
-        SceneOp::Face {
-            actor: ActorRef::Npc(STONE_LEFT),
-            facing: Direction::Right,
-        },
-        SceneOp::Face {
-            actor: ActorRef::Npc(STONE_RIGHT),
-            facing: Direction::Left,
-        },
+        face(ActorRef::Npc(STONE_LEFT), Direction::Right),
+        face(ActorRef::Npc(STONE_RIGHT), Direction::Left),
         // 12: `$06FDB8`.
-        SceneOp::PlaySound {
-            id: SFX_GRAVE_OPENING,
-        },
+        SceneOp::PlaySound(SFX_GRAVE_OPENING),
         // 13-14: the camera again, the same pair ($06FDC0..$06FDE0).
         LEAD_CAMERA,
         BACK_CAMERA,
         // 15: `moveq #$3B, d0 / jsr DoMapUpdateLoop` ($06FDE6).
-        SceneOp::Wait { ticks: 60 },
+        SceneOp::Wait(60),
         // 16: `EventFlags_Test $84` / `bne.b loc_6FE08` ($06FDEE).
         SceneOp::BranchFlag {
             flag: Flag::event(FLAG_TYLER_GRAVE),
@@ -251,34 +226,25 @@ pub static TYLER_GRAVE_OPENING: Scene = Scene {
         // 17: `popdlg / Event_RunDialogue`: the rest of entry `$1E` ($06FDFA).
         SceneOp::RunDialogueResume,
         // 18: `loc_6FE08`: tail `jmp EventFlags_Set` with `$84`.
-        SceneOp::SetFlag {
-            flag: Flag::event(FLAG_TYLER_GRAVE),
-            value: true,
-        },
+        set_event_flag(FLAG_TYLER_GRAVE),
         // 19.
         SceneOp::End,
         // 20: `loc_6FE12`: `moveq #$22, d0 / jmp Event_GetAndRunDialogue`.
-        SceneOp::RunDialogue {
-            source: DialogueSource::Entry(DialogueId(0x22)),
-            window: DialogueWindow::Standard,
-        },
-    ],
-};
+        standard(0x22),
 
-/// `$005C`, `Event_Gyuna`, retail `$070C82..$070CB3`: the Ryuon pub's keeper.
-///
-/// Reached by dialogue `$F6 $00 $5C` (`DialogueTree16` entry 48, the keeper's
-/// own line). Flag `$81` picks the greeting (`$31` before, `$32` after); the
-/// conversation runs with its yes/no questions inside the text, and afterwards
-/// `popdlg` / `cmpi.b #$35, (a0)` reads the byte the text engine stopped on.
-/// That is `$35` only when the last entry run was entry 60 (the space-ship
-/// answer: the byte after its terminator opens entry 61, "...What's the use
-/// now?"), and then `$81` is set: Tyler's grave inscription (`DialogueTree14`
-/// entry 29, `FA 81,6`) only reaches its `$F6` when it is.
-pub static GYUNA: Scene = Scene {
-    name: "Event_Gyuna",
-    event: EventIndex(0x005C),
-    ops: &[
+    ];
+
+    /// `$005C`, `Event_Gyuna`, retail `$070C82..$070CB3`: the Ryuon pub's keeper.
+    ///
+    /// Reached by dialogue `$F6 $00 $5C` (`DialogueTree16` entry 48, the keeper's
+    /// own line). Flag `$81` picks the greeting (`$31` before, `$32` after); the
+    /// conversation runs with its yes/no questions inside the text, and afterwards
+    /// `popdlg` / `cmpi.b #$35, (a0)` reads the byte the text engine stopped on.
+    /// That is `$35` only when the last entry run was entry 60 (the space-ship
+    /// answer: the byte after its terminator opens entry 61, "...What's the use
+    /// now?"), and then `$81` is set: Tyler's grave inscription (`DialogueTree14`
+    /// entry 29, `FA 81,6`) only reaches its `$F6` when it is.
+    GYUNA = "Event_Gyuna", 0x005C, [
         // 0: `move.b #$81, d0 / jsr EventFlags_Test / bne.b loc_70C92`.
         SceneOp::BranchFlag {
             flag: Flag::event(FLAG_GYUNA_TOLD),
@@ -286,17 +252,11 @@ pub static GYUNA: Scene = Scene {
             if_clear: 1,
         },
         // 1: `moveq #$31, d0 / bra.b loc_70C94`.
-        SceneOp::RunDialogue {
-            source: DialogueSource::Entry(DialogueId(0x31)),
-            window: DialogueWindow::Standard,
-        },
+        standard(0x31),
         // 2.
-        SceneOp::Jump { to: 4 },
+        SceneOp::Jump(4),
         // 3: `loc_70C92`: `moveq #$32, d0`.
-        SceneOp::RunDialogue {
-            source: DialogueSource::Entry(DialogueId(0x32)),
-            window: DialogueWindow::Standard,
-        },
+        standard(0x32),
         // 4: `popdlg` / `cmpi.b #$35, (a0)` / `bne.b loc_70CB2` ($070C9A..$070CA6).
         SceneOp::BranchIfSavedDialogueByte {
             at: SavedByte::Next,
@@ -305,14 +265,12 @@ pub static GYUNA: Scene = Scene {
             if_not: 6,
         },
         // 5: `move.b #$81, d0 / jsr EventFlags_Set` ($070CA8).
-        SceneOp::SetFlag {
-            flag: Flag::event(FLAG_GYUNA_TOLD),
-            value: true,
-        },
+        set_event_flag(FLAG_GYUNA_TOLD),
         // 6: `loc_70CB2: rts`.
         SceneOp::End,
-    ],
-};
+
+    ];
+}
 
 /// `EventFlag` `$81`: Gyuna has pointed the party at Tyler's grave.
 const FLAG_GYUNA_TOLD: u16 = 0x81;

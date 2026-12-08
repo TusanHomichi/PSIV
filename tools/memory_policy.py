@@ -22,27 +22,21 @@ from pathlib import Path
 import subprocess
 
 try:
-    from tools import rust_helper
+    from tools import native_verifier, rust_helper
 except ModuleNotFoundError:
+    import native_verifier
     import rust_helper
 
-ROOT = Path(__file__).resolve().parents[1]
-BUILD_INPUTS = (
-    "rust/psiv-memory-verdict/src/identity.rs",
-    "rust/psiv-memory-verdict/src/lib.rs",
-    "rust/psiv-memory-verdict/src/main.rs",
-    "rust/psiv-memory-verdict/Cargo.toml",
-    "rust/Cargo.toml", "rust/Cargo.lock", "rust-toolchain.toml",
-)
-HELPER = rust_helper.Helper("psiv-memory-verdict", "PSIV_MEMORY_VERDICT_BINARY",
-                            "Rust memory policy", BUILD_INPUTS)
+ROOT = native_verifier.ROOT
+BUILD_INPUTS = native_verifier.INPUTS
+HELPER = native_verifier.HELPER
 _policy_binary: Path | None = None
 _policy_inputs: dict | None = None
 _policy_stat: os.stat_result | None = None
 
 
 def _exchange(binary: Path, request: dict) -> dict:
-    output = rust_helper.exchange(binary, request, HELPER.what)
+    output = rust_helper.exchange(binary, request, "Rust memory policy", ("memory",))
     if not isinstance(output, dict):
         raise ValueError(f"Rust memory policy answered {type(output).__name__}, not an object")
     return output

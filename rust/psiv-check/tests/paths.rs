@@ -47,7 +47,7 @@ fn the_repository_tree_passes() {
 
 #[test]
 fn every_exempt_entry_names_a_file_of_this_crate_s_repository() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = psiv_testkit::repo_root();
     for (source, _) in EXEMPT {
         assert!(root.join(source).is_file(), "{source}");
     }

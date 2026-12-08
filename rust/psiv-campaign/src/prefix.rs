@@ -13,8 +13,9 @@
 
 use std::path::Path;
 
+use psiv_runtime::tape::{Tape, fnv1a64};
+
 use crate::split::{ChapterCut, SplitError};
-use crate::tape::{Tape, fnv1a64};
 
 /// What a passing check covered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,7 +105,7 @@ fn chapter_at(chapters: &[ChapterCut], frame: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tape::TapeStart;
+    use psiv_runtime::tape::TapeStart;
 
     fn tape(pads: &[u8]) -> Tape {
         Tape {

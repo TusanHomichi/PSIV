@@ -23,12 +23,12 @@ fn tick_line(runtime: &mut Runtime, calls: &mut u64) -> (String, bool) {
     for event in &events {
         match event {
             RuntimeEvent::ScenePresentation { op, .. } => match op {
-                SceneOp::PlaySound { id } => parts.push(format!("sound {id:02X}")),
-                SceneOp::SetSavedMusic { id } => parts.push(format!("saved {id:02X}")),
+                SceneOp::PlaySound(id) => parts.push(format!("sound {id:02X}")),
+                SceneOp::SetSavedMusic(id) => parts.push(format!("saved {id:02X}")),
                 SceneOp::DmaPlanes => parts.push("dma".to_owned()),
-                SceneOp::Presentation {
-                    op: PresentationOp::RebuildSprites,
-                } => parts.push("sprites".to_owned()),
+                SceneOp::Presentation(PresentationOp::RebuildSprites) => {
+                    parts.push("sprites".to_owned())
+                }
                 _ => {}
             },
             RuntimeEvent::SceneDialogue { entry } => {
@@ -65,9 +65,9 @@ fn tick_line(runtime: &mut Runtime, calls: &mut u64) -> (String, bool) {
 fn dismount_run(event: u16, flags: &[Flag], mounted: bool, limit: usize) -> (Vec<String>, Runtime) {
     let party = [Some(CharId(0)), Some(CharId(1)), None, None, None];
     let mut runtime = runtime_at(0x001, (0xBA0, 0xD0), party, flags);
-    let pack = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
-    let files = psiv_data::BattleFiles::load(std::path::Path::new(pack)).expect("battle files");
-    runtime.enable_battles(&files).expect("battles enable");
+    runtime
+        .enable_battles(crate::test_pack::battle_files())
+        .expect("battles enable");
     if mounted {
         runtime.set_vehicle_index(2).expect("the Ice Digger mounts");
     }

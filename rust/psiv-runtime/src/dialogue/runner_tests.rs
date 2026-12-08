@@ -10,8 +10,7 @@
 use super::{DialogueAction, DialogueRunner, DialogueSignal};
 use crate::pad::{Button, Pad};
 use psiv_core::{Flag, GameState};
-use psiv_data::{ActionKind, Ctrl, DialogueEntry, DialogueSet, FlagScope, Segment};
-use std::path::PathBuf;
+use psiv_data::{ActionKind, Ctrl, DialogueEntry, FlagScope, Segment};
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -78,27 +77,12 @@ fn yes_no() -> Segment {
     })
 }
 
-fn pack_dir() -> PathBuf {
-    match std::env::var_os("PSIV_RUNTIME_PACK") {
-        Some(path) => PathBuf::from(path),
-        None => PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join("runtime-pack"),
-    }
-}
-
 /// A runner with the real pack: its window geometry animates the box, and its
 /// trees resolve mid-message jumps. `None` without the local pack.
 fn packed_runner() -> Option<DialogueRunner> {
-    let dir = pack_dir();
-    if !dir.join("dialogue").join("trees.json").is_file() {
-        eprintln!("skipping: no dialogue pack at {}", dir.display());
-        return None;
-    }
+    let set = crate::test_pack::try_dialogue_set()?;
     let mut runner = DialogueRunner::new();
-    runner.set_pack(std::sync::Arc::new(
-        DialogueSet::load(&dir).expect("the dialogue pack loads"),
-    ));
+    runner.set_pack(set);
     Some(runner)
 }
 

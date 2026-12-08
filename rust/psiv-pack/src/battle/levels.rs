@@ -1,5 +1,5 @@
 //! `battle/levels.json`: the port of `extract_level_progression` in
-//! `psiv_tools/core.py` and `build_levels` in [retired battle_pack](https://github.com/TusanHomichi/PSIV/blob/902868b517fd6b8eb0aee15b5dd500623cc7954c/psiv_tools/battle_pack.py).
+//! retired `psiv_tools.core` and `build_levels` in [retired battle_pack](https://github.com/TusanHomichi/PSIV/blob/902868b517fd6b8eb0aee15b5dd500623cc7954c/psiv_tools/battle_pack.py).
 //! `CharLevelTablePtrs` holds a `(starting level .w, table .l)` pair per
 //! character; each table runs `99 - starting level` 22-byte records.
 //!
@@ -9,12 +9,13 @@
 
 use std::collections::BTreeSet;
 
-use psiv_data::{Level, LevelStats, LevelTable, LevelsFile, NamedId};
+use psiv_data::{Level, LevelStats, LevelTable, NamedId};
+use serde::Serialize;
 
 use super::names::{SKILLS, TECHNIQUES};
 use super::range;
 use crate::PackError;
-use crate::json::{Json, overlay};
+use crate::json::Json;
 use crate::m68k;
 use crate::map_symbols::CHARACTER_SYMBOLS;
 use crate::png::hex;
@@ -54,10 +55,30 @@ fn level(record: &[u8], level: u16) -> Level {
     }
 }
 
+#[derive(Serialize)]
+struct LevelTableOut {
+    #[serde(flatten)]
+    table: LevelTable,
+    table_offset: String,
+    record_count: u16,
+}
+
+/// Typed `battle/levels.json` payload streamed directly through [`crate::write_typed`].
+#[derive(Serialize)]
+pub struct LevelsOut {
+    format_version: u32,
+    kind: &'static str,
+    pub character_count: u32,
+    pub total_records: u32,
+    pointer_table: Json,
+    characters: Vec<LevelTableOut>,
+    pub census: Json,
+}
+
 /// The whole file.
-pub fn build(rom: &[u8]) -> Result<Json, PackError> {
+pub fn build(rom: &[u8]) -> Result<LevelsOut, PackError> {
     let mut tables = Vec::new();
-    let mut research = Vec::new();
+    let mut table_meta = Vec::new();
     let mut pointer_records = Vec::new();
     for (id, name) in CHARACTER_SYMBOLS.iter().enumerate() {
         let at = POINTERS + id * POINTER_BYTES;
@@ -91,11 +112,7 @@ pub fn build(rom: &[u8]) -> Result<Json, PackError> {
             starting_level,
             levels,
         });
-        research.push(
-            Json::object()
-                .with("table_offset", hex6(table))
-                .with("record_count", count),
-        );
+        table_meta.push((hex6(table), count));
     }
     let total: usize = tables.iter().map(|t| t.levels.len()).sum();
     let starting: BTreeSet<u16> = tables.iter().map(|t| t.starting_level).collect();
@@ -126,27 +143,29 @@ pub fn build(rom: &[u8]) -> Result<Json, PackError> {
                 .filter(|t| t.levels.iter().any(|l| l.new_skill.is_some()))
                 .count(),
         );
-    let file = LevelsFile {
+    let character_count = tables.len() as u32;
+    let characters = tables
+        .into_iter()
+        .zip(table_meta)
+        .map(|(table, (table_offset, record_count))| LevelTableOut {
+            table,
+            table_offset,
+            record_count,
+        })
+        .collect();
+    Ok(LevelsOut {
         format_version: crate::PACK_FORMAT_VERSION,
-        character_count: tables.len() as u32,
+        kind: "battle_levels",
+        character_count,
         total_records: total as u32,
-        characters: tables,
-    };
-    let mut out = Json::from_serialize(&file, "the levels")?;
-    let extra = Json::object()
-        .with("kind", "battle_levels")
-        .with(
-            "pointer_table",
-            Json::object()
-                .with("rom_offset", hex6(POINTERS))
-                .with("record_size", POINTER_BYTES)
-                .with("count", CHARACTER_SYMBOLS.len())
-                .with("records", pointer_records),
-        )
-        .with("characters", research)
-        .with("census", census);
-    overlay(&mut out, &extra);
-    Ok(out)
+        pointer_table: Json::object()
+            .with("rom_offset", hex6(POINTERS))
+            .with("record_size", POINTER_BYTES)
+            .with("count", CHARACTER_SYMBOLS.len())
+            .with("records", pointer_records),
+        characters,
+        census,
+    })
 }
 
 #[cfg(test)]

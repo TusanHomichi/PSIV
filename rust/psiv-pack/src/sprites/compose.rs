@@ -1,4 +1,4 @@
-//! Turning mapping records into pixels: `psiv_tools/sprites/compose.py`. Mega
+//! Turning mapping records into pixels: retired `psiv_tools.sprites.compose`. Mega
 //! Drive sprite behaviour (column-major patterns, whole-piece flips, colour 0
 //! transparent), and folding a facing's frames into a deduplicated sheet.
 

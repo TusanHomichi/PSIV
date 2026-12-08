@@ -2,21 +2,14 @@
 //! landing, Event_AlysFound runs through the full runtime loop (scene actors,
 //! dialogue round-trip, party mutation, despawn), and Alys leads.
 
-use std::path::Path;
-
 use crate::{Runtime, RuntimeEvent};
 use psiv_core::{Cell, CharId, Direction, Flag, Input, StepFrames};
-use psiv_data::GameData;
-
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
 
 #[test]
 fn finding_alys_runs_the_scene_and_alys_leads() {
-    if !Path::new(PACK).join("manifest.json").is_file() {
-        eprintln!("runtime pack not present; skipping");
+    let Some(data) = crate::test_pack::try_game_data("manifest.json") else {
         return;
-    }
-    let data = GameData::load(Path::new(PACK)).expect("pack loads");
+    };
 
     // PiataAcademy_F1; the trigger wants x == $260 (column 38) and
     // y >= $F0. Spawn one cell to the right on row 17 (the hallway entry of

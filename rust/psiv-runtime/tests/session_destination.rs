@@ -7,7 +7,6 @@
 //! runtime mutator, and the state that results is read back from the runtime.
 //! The negative controls sit beside the cases they guard.
 
-use std::path::Path;
 use std::sync::OnceLock;
 
 use psiv_core::{
@@ -19,8 +18,6 @@ use psiv_runtime::{
     Button, DestinationPhase, Frame, FrameMode, Pad, Routed, Runtime, RuntimeEvent, Session,
 };
 
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
-
 const MOTA_SPACEPORT: u16 = 0x0BF;
 const ZELAN: u16 = 0x18D;
 const DEZO_SPACEPORT: u16 = 0x0D4;
@@ -31,18 +28,16 @@ fn pack() -> Option<&'static (GameData, BattleFiles)> {
     static PACK_FILES: OnceLock<Option<(GameData, BattleFiles)>> = OnceLock::new();
     PACK_FILES
         .get_or_init(|| {
-            let selected = std::env::var_os("PSIV_RUNTIME_PACK");
-            let path = selected
-                .as_deref()
-                .map(Path::new)
-                .unwrap_or_else(|| Path::new(PACK));
+            let path = std::env::var_os("PSIV_RUNTIME_PACK")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(psiv_testkit::runtime_pack_dir);
             if !path.join("manifest.json").is_file() {
                 eprintln!("runtime pack absent; skipping destination tests");
                 return None;
             }
             Some((
-                GameData::load(path).expect("pack loads"),
-                BattleFiles::load(path).expect("battle files load"),
+                GameData::load(&path).expect("pack loads"),
+                BattleFiles::load(&path).expect("battle files load"),
             ))
         })
         .as_ref()
@@ -633,7 +628,7 @@ fn both_flights_return_control_on_tape_35s_exact_frame() {
         assert_eq!(maps, expected_maps, "tape 35 map-word write edges");
         let requests: Vec<u32> = ops
             .iter()
-            .filter(|(_, op)| *op == SceneOp::PlaySound { id: SFX_PROPELLED })
+            .filter(|(_, op)| *op == SceneOp::PlaySound(SFX_PROPELLED))
             .map(|&(offset, _)| offset)
             .collect();
         assert_eq!(requests, propelled, "tape 35 propulsion SFX requests");
@@ -820,9 +815,7 @@ fn answers_fade_once_after_the_windows_close_and_before_the_map_handoff() {
                             op,
                             SceneOp::PanelDestroyAll
                                 | SceneOp::CommitDestination
-                                | SceneOp::Presentation {
-                                    op: psiv_core::PresentationOp::ReloadMapChunks
-                                }
+                                | SceneOp::Presentation(psiv_core::PresentationOp::ReloadMapChunks)
                         ) =>
                     {
                         teardown.push((offset, op.clone()))
@@ -858,9 +851,7 @@ fn answers_fade_once_after_the_windows_close_and_before_the_map_handoff() {
             (fade_at + 14, SceneOp::PanelDestroyAll),
             (
                 fade_at + 14,
-                SceneOp::Presentation {
-                    op: psiv_core::PresentationOp::ReloadMapChunks,
-                },
+                SceneOp::Presentation(psiv_core::PresentationOp::ReloadMapChunks),
             ),
         ];
         if answer != Button::Cancel {

@@ -58,8 +58,8 @@ fn dbf(rom: &[u8], at: usize, register: u16, head: usize) -> bool {
 /// also rejects inserting a second DMA or wait between the named consumers.
 fn waits(ops: &[SceneOp], span: std::ops::Range<usize>) -> Vec<(usize, u16, bool)> {
     span.filter_map(|i| match ops.get(i) {
-        Some(SceneOp::WaitFrames { frames }) => Some((i, *frames, false)),
-        Some(SceneOp::Wait { ticks }) => Some((i, *ticks, true)),
+        Some(SceneOp::WaitFrames(frames)) => Some((i, *frames, false)),
+        Some(SceneOp::Wait(ticks)) => Some((i, *ticks, true)),
         Some(SceneOp::DmaPlanes) => Some((i, 1, false)),
         _ => None,
     })
@@ -86,9 +86,7 @@ pub(super) fn problems(rom: &[u8], name: &str, ops: &[SceneOp]) -> Vec<String> {
             );
         }
         let expected = if name == "Event_MeetingLeRoof" {
-            SceneOp::Presentation {
-                op: PresentationOp::ReloadMapChunks,
-            }
+            SceneOp::Presentation(PresentationOp::ReloadMapChunks)
         } else {
             SceneOp::WriteMapChunks {
                 chunks: std::borrow::Cow::Borrowed(&[(10, 12, 0x47)]),
@@ -102,7 +100,7 @@ pub(super) fn problems(rom: &[u8], name: &str, ops: &[SceneOp]) -> Vec<String> {
             !ops.get(gap.op + 1).is_some_and(|op| {
                 matches!(
                     op,
-                    SceneOp::DmaPlanes | SceneOp::WaitFrames { .. } | SceneOp::Wait { .. }
+                    SceneOp::DmaPlanes | SceneOp::WaitFrames(_) | SceneOp::Wait(_)
                 )
             }),
             "refresh gap acquired an unverified wait (#546)",
@@ -179,9 +177,7 @@ pub(super) fn problems(rom: &[u8], name: &str, ops: &[SceneOp]) -> Vec<String> {
                     })
                 ) && matches!(
                     ops.get(37),
-                    Some(SceneOp::Presentation {
-                        op: PresentationOp::ReloadMapChunks
-                    })
+                    Some(SceneOp::Presentation(PresentationOp::ReloadMapChunks))
                 ) && matches!(
                     ops.get(43),
                     Some(SceneOp::CopyChunkDefinition {
@@ -253,7 +249,7 @@ pub(super) fn problems(rom: &[u8], name: &str, ops: &[SceneOp]) -> Vec<String> {
                     "Juza table row must write/restore the US chunks in order",
                 );
                 check(
-                    ops.get(2 + i * 2) == Some(&SceneOp::WaitFrames { frames }),
+                    ops.get(2 + i * 2) == Some(&SceneOp::WaitFrames(frames)),
                     "Juza table row must spend delay + 1 DMA frames without updates",
                 );
             }

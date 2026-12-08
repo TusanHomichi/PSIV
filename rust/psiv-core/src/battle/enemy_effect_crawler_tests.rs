@@ -7,12 +7,9 @@
 use super::*;
 use crate::battle::{
     Battle, Command, FormationEnemy, FormationRecord, PartyMember, RoundOrders, SliceRolls,
-    fixtures, status,
+    fixtures::{self, RosterBuilder, id},
+    status,
 };
-
-fn id(n: u8) -> FighterId {
-    FighterId::new(n).unwrap()
-}
 
 /// `resolve_effect_skill`, read as the "did this arm take the turn" answer the
 /// crawler tests ask.
@@ -67,11 +64,10 @@ fn poison_member(data: &BattleData) -> PartyMember {
 }
 
 fn poison_roster(data: &BattleData) -> Roster {
-    let mut r = Roster::new();
-    let member = poison_member(data);
-    r.add_party_member(member.character, member.name, member.stats);
-    r.add_enemy(1, data.enemy(32).unwrap());
-    r
+    RosterBuilder::new()
+        .party_member(poison_member(data))
+        .enemy(1, data.enemy(32).unwrap())
+        .build()
 }
 
 fn one_crawler_formation() -> FormationRecord {

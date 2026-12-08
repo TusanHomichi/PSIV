@@ -5,7 +5,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sha2::{Digest as _, Sha256};
 
 pub type Row = BTreeMap<String, String>;
 
@@ -106,7 +105,7 @@ fn measure(rows: &[Row], calls: &[Row], sites: &[u32]) -> Result<Vec<Value>, Str
         result.push(json!({
             "site": format!("{:06X}", number(&pair[0], "pc", 16)?),
             "start": start, "return": end, "offset": i64::from(start) - 7401,
-            "target_sha256": psiv_pack::png::hex(&Sha256::digest(bytes)),
+            "target_sha256": psiv_pack::rom::sha256(&bytes),
         }));
     }
     Ok(result)

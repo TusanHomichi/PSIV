@@ -1,19 +1,9 @@
+use super::test_fixtures::real_pack;
 use super::*;
 use crate::GameData;
 use psiv_testkit::scratch_dir;
 use serde_json::json;
 use tables::{FilePattern, KEYED_ARRAYS, array_key_field};
-
-fn real_pack() -> Option<PathBuf> {
-    if let Some(env_pack) = std::env::var_os("PSIV_RUNTIME_PACK") {
-        let pack = PathBuf::from(env_pack);
-        if pack.join("manifest.json").is_file() {
-            return Some(pack);
-        }
-    }
-    let pack = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime-pack");
-    pack.join("manifest.json").is_file().then_some(pack)
-}
 
 #[test]
 fn mod_manifest_and_profile_reject_unknown_fields() {

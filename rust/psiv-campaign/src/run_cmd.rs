@@ -11,12 +11,11 @@ use psiv_campaign::driver::MemberAtEnd;
 use psiv_campaign::prefix::check_prefix;
 use psiv_campaign::probe::{Outcome, ProbeConfig, probe};
 use psiv_campaign::replay::replay_observing;
-use psiv_campaign::route::Route;
 use psiv_campaign::runner::{RunConfig, run};
 use psiv_campaign::split::{ChapterCut, chapters_of, report_chapters, split_tape};
-use psiv_campaign::tape::Tape;
+use psiv_runtime::tape::Tape;
 
-use super::{Args, pack_dir, write_file};
+use super::{Args, pack_dir, read_json, read_route, read_tape, run_cli, write_file};
 
 /// The save directory when `--save-dir` is not given: under `build/`, which the
 /// repository ignores.
@@ -25,13 +24,7 @@ const DEFAULT_SAVE_DIR: &str = "build/campaign";
 /// `run <route> [--from-chapter ID] [--until-chapter ID] [--save-dir DIR]
 /// [--tape OUT] [--report OUT] [--pack DIR]`.
 pub fn cmd_run(args: &[String]) -> ExitCode {
-    match run_inner(args) {
-        Ok(code) => code,
-        Err(message) => {
-            eprintln!("{message}");
-            ExitCode::from(1)
-        }
-    }
+    run_cli(1, || run_inner(args))
 }
 
 fn run_inner(args: &[String]) -> Result<ExitCode, String> {
@@ -46,11 +39,8 @@ fn run_inner(args: &[String]) -> Result<ExitCode, String> {
             "pack",
         ],
     )?;
-    let [path] = args.positional.as_slice() else {
-        return Err(super::USAGE.to_owned());
-    };
-    let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
-    let route = Route::parse(&text).map_err(|e| format!("{path}: {e}"))?;
+    let path = args.single_positional()?;
+    let route = read_route(path)?;
     let save_dir = PathBuf::from(args.one("save-dir").unwrap_or(DEFAULT_SAVE_DIR));
     let first_index = args
         .one("from-chapter")
@@ -142,22 +132,13 @@ fn run_inner(args: &[String]) -> Result<ExitCode, String> {
 /// taken on, for re-judging recorded
 /// samples (`tools/verify_native_tape.py`, #92).
 pub fn cmd_replay(args: &[String]) -> ExitCode {
-    match replay_inner(args) {
-        Ok(code) => code,
-        Err(message) => {
-            eprintln!("{message}");
-            ExitCode::from(1)
-        }
-    }
+    run_cli(1, || replay_inner(args))
 }
 
 fn replay_inner(args: &[String]) -> Result<ExitCode, String> {
     let args = Args::parse(args, &["from-save", "pack", "map-every"])?;
-    let [path] = args.positional.as_slice() else {
-        return Err(super::USAGE.to_owned());
-    };
-    let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
-    let tape = Tape::parse(&text).map_err(|e| format!("{path}: {e}"))?;
+    let path = args.single_positional()?;
+    let tape = read_tape(path)?;
     let from_save = args.one("from-save").map(Path::new);
     let map_every = match args.one("map-every") {
         Some(text) => match text.parse::<usize>() {
@@ -198,26 +179,18 @@ fn replay_inner(args: &[String]) -> Result<ExitCode, String> {
 /// chapter's save plays other battles (a slot holds no RNG state), so the
 /// route is verified as one tape, not piece by piece (see `split.rs`).
 pub fn cmd_split_tape(args: &[String]) -> ExitCode {
-    match split_inner(args) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(message) => {
-            eprintln!("{message}");
-            ExitCode::from(1)
-        }
-    }
+    run_cli(1, || {
+        split_inner(args)?;
+        Ok(ExitCode::SUCCESS)
+    })
 }
 
 fn split_inner(args: &[String]) -> Result<(), String> {
     let [tape_path, report_path, out_dir] = args else {
         return Err(super::USAGE.to_owned());
     };
-    let text =
-        std::fs::read_to_string(tape_path).map_err(|e| format!("cannot read {tape_path}: {e}"))?;
-    let tape = Tape::parse(&text).map_err(|e| format!("{tape_path}: {e}"))?;
-    let text = std::fs::read_to_string(report_path)
-        .map_err(|e| format!("cannot read {report_path}: {e}"))?;
-    let report: serde_json::Value =
-        serde_json::from_str(&text).map_err(|e| format!("{report_path}: {e}"))?;
+    let tape = read_tape(tape_path)?;
+    let report = read_json(report_path)?;
     let chapters = chapters_of(&report).map_err(|e| format!("{report_path}: {e}"))?;
     let pieces = split_tape(&tape, &chapters).map_err(|e| e.to_string())?;
     let dir = Path::new(out_dir);
@@ -248,30 +221,25 @@ fn split_inner(args: &[String]) -> Result<(), String> {
 /// hashes the same in the run's save directory. 0 they match, 2 they differ, 1
 /// a usage or input error.
 pub fn cmd_prefix_check(args: &[String]) -> ExitCode {
-    let [base_tape, base_report, run_tape, run_saves] = args else {
-        eprintln!("{}", super::USAGE);
-        return ExitCode::from(1);
-    };
-    let (base, chapters, run) = match prefix_inputs(base_tape, base_report, run_tape) {
-        Ok(inputs) => inputs,
-        Err(message) => {
-            eprintln!("{message}");
-            return ExitCode::from(1);
+    run_cli(1, || {
+        let [base_tape, base_report, run_tape, run_saves] = args else {
+            return Err(super::USAGE.to_owned());
+        };
+        let (base, chapters, run) = prefix_inputs(base_tape, base_report, run_tape)?;
+        match check_prefix(&base, &chapters, &run, Path::new(run_saves)) {
+            Ok(found) => {
+                println!(
+                    "prefix matches: {} chapters, {} frames, every pad and every chapter save",
+                    found.chapters, found.frames
+                );
+                Ok(ExitCode::SUCCESS)
+            }
+            Err(error) => {
+                println!("prefix differs: {error}");
+                Ok(ExitCode::from(2))
+            }
         }
-    };
-    match check_prefix(&base, &chapters, &run, Path::new(run_saves)) {
-        Ok(found) => {
-            println!(
-                "prefix matches: {} chapters, {} frames, every pad and every chapter save",
-                found.chapters, found.frames
-            );
-            ExitCode::SUCCESS
-        }
-        Err(error) => {
-            println!("prefix differs: {error}");
-            ExitCode::from(2)
-        }
-    }
+    })
 }
 
 /// The base tape, the base report's chapters and the run's tape.
@@ -280,36 +248,23 @@ fn prefix_inputs(
     base_report: &str,
     run_tape: &str,
 ) -> Result<(Tape, Vec<ChapterCut>, Tape), String> {
-    let read = |path: &str| -> Result<String, String> {
-        std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))
-    };
-    let base = Tape::parse(&read(base_tape)?).map_err(|e| format!("{base_tape}: {e}"))?;
-    let run = Tape::parse(&read(run_tape)?).map_err(|e| format!("{run_tape}: {e}"))?;
-    let report: serde_json::Value =
-        serde_json::from_str(&read(base_report)?).map_err(|e| format!("{base_report}: {e}"))?;
+    let base = read_tape(base_tape)?;
+    let run = read_tape(run_tape)?;
+    let report = read_json(base_report)?;
     let chapters = chapters_of(&report).map_err(|e| format!("{base_report}: {e}"))?;
     Ok((base, chapters, run))
 }
 
 /// `inspect <slot.sram> [--pack DIR]`: the save's position, party, pack and flags.
 pub fn cmd_inspect(args: &[String]) -> ExitCode {
-    let result = Args::parse(args, &["pack"]).and_then(|args| {
-        let [path] = args.positional.as_slice() else {
-            return Err(super::USAGE.to_owned());
-        };
-        psiv_campaign::inspect::inspect(&pack_dir(&args), Path::new(path))
-            .map_err(|e| e.to_string())
-    });
-    match result {
-        Ok(report) => {
-            print!("{report}");
-            ExitCode::SUCCESS
-        }
-        Err(message) => {
-            eprintln!("{message}");
-            ExitCode::from(1)
-        }
-    }
+    run_cli(1, || {
+        let args = Args::parse(args, &["pack"])?;
+        let path = args.single_positional()?;
+        let report = psiv_campaign::inspect::inspect(&pack_dir(&args), Path::new(path))
+            .map_err(|e| e.to_string())?;
+        print!("{report}");
+        Ok(ExitCode::SUCCESS)
+    })
 }
 
 /// The probe's default spacing between trials' streams, in frames. An idle
@@ -323,13 +278,10 @@ const DEFAULT_PROBE_SPACING: u64 = 65_536;
 /// [--work-dir DIR] [--report OUT] [--pack DIR]`: the boss-margin probe
 /// (#154). Exit 0 when it ran (whatever the win rate), 1 on bad input.
 pub fn cmd_probe(args: &[String]) -> ExitCode {
-    match probe_inner(args) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(message) => {
-            eprintln!("{message}");
-            ExitCode::from(1)
-        }
-    }
+    run_cli(1, || {
+        probe_inner(args)?;
+        Ok(ExitCode::SUCCESS)
+    })
 }
 
 fn probe_inner(args: &[String]) -> Result<(), String> {
@@ -345,11 +297,8 @@ fn probe_inner(args: &[String]) -> Result<(), String> {
             "pack",
         ],
     )?;
-    let [path] = args.positional.as_slice() else {
-        return Err(super::USAGE.to_owned());
-    };
-    let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
-    let route = Route::parse(&text).map_err(|e| format!("{path}: {e}"))?;
+    let path = args.single_positional()?;
+    let route = read_route(path)?;
     let number = |name: &str, default: Option<u64>| -> Result<u64, String> {
         match args.one(name) {
             Some(v) => v.parse().map_err(|_| format!("--{name} must be a number")),

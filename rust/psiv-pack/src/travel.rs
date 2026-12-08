@@ -10,13 +10,48 @@ mod world_map;
 use std::path::Path;
 
 use psiv_data::{
-    DungeonDestination, PlaceEntry, RomHash, TRAVEL_FORMAT_VERSION, TownDestination, TravelData,
-    TravelMessages,
+    DungeonDestination, PlaceEntry, RomHash, TRAVEL_FORMAT_VERSION, TownDestination,
+    TravelMessages, WorldMapAsset,
 };
+use serde::Serialize;
 
-use crate::json::{Json, overlay};
 use crate::text::{decode_name, split_terminated};
 use crate::{PackError, Rom};
+
+#[derive(Debug, Serialize)]
+pub struct TownOut {
+    #[serde(flatten)]
+    item: TownDestination,
+    place_id: u8,
+    rom_offset: usize,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DungeonOut {
+    #[serde(flatten)]
+    item: DungeonDestination,
+    rom_offset: usize,
+}
+
+#[derive(Debug, Serialize)]
+pub struct EntryOut {
+    #[serde(flatten)]
+    item: PlaceEntry,
+    place_id: u8,
+    rom_offset: usize,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TravelOut {
+    format_version: u32,
+    kind: &'static str,
+    rom_sha256: RomHash,
+    towns: Vec<TownOut>,
+    dungeons: Vec<DungeonOut>,
+    entries: Vec<EntryOut>,
+    messages: TravelMessages,
+    world_maps: Vec<WorldMapAsset>,
+}
 
 /// World, table, count. The Motavia loop reads 16 entries although only 13
 /// precede the Dezolis table: its three aliases stay, rather than invented towns.
@@ -104,8 +139,8 @@ fn row(rom: &[u8], offset: usize, size: usize) -> Result<&[u8], PackError> {
         .ok_or_else(|| PackError(format!("a travel row at {offset:#x} runs past the ROM")))
 }
 
-/// `extract_travel`, and the research fields beside the typed record.
-pub fn extract_travel(rom: &[u8], stamp: &str) -> Result<(TravelData, Json), PackError> {
+/// `extract_travel`, typed with research offsets alongside each destination.
+pub fn extract_travel(rom: &[u8], stamp: &str) -> Result<TravelOut, PackError> {
     for (offset, length, digest) in GUARDS {
         if !crate::rom::matches_pin(rom, offset, (length, digest)) {
             return Err(PackError(format!(
@@ -127,7 +162,7 @@ pub fn extract_travel(rom: &[u8], stamp: &str) -> Result<(TravelData, Json), Pac
             .ok_or_else(|| PackError(format!("place {place} is past the {} names", names.len())))
     };
 
-    let (mut towns, mut town_notes) = (Vec::new(), Vec::new());
+    let mut towns = Vec::new();
     for (world, base, count) in TOWN_TABLES {
         for index in 0..count {
             let offset = base + index * 8;
@@ -137,51 +172,51 @@ pub fn extract_travel(rom: &[u8], stamp: &str) -> Result<(TravelData, Json), Pac
                 1 => 16 + index as u16,
                 _ => 25,
             };
-            towns.push(TownDestination {
-                world,
-                index: index as u8,
-                town_flag,
-                name: name(raw[0])?,
-                previous_map: word(raw, 2),
-                x: word(raw, 4),
-                y: word(raw, 6),
+            towns.push(TownOut {
+                item: TownDestination {
+                    world,
+                    index: index as u8,
+                    town_flag,
+                    name: name(raw[0])?,
+                    previous_map: word(raw, 2),
+                    x: word(raw, 4),
+                    y: word(raw, 6),
+                },
+                place_id: raw[0],
+                rom_offset: offset,
             });
-            town_notes.push(
-                Json::object()
-                    .with("place_id", raw[0])
-                    .with("rom_offset", offset),
-            );
         }
     }
-    let (mut dungeons, mut dungeon_notes) = (Vec::new(), Vec::new());
+    let mut dungeons = Vec::new();
     for index in 0..DUNGEON_COUNT {
         let offset = DUNGEON_TABLE + index * 8;
         let raw = row(rom, offset, 8)?;
-        dungeons.push(DungeonDestination {
-            index: index as u8,
-            map: word(raw, 0),
-            x: word(raw, 2),
-            y: word(raw, 4),
-            facing: raw[6],
-            alignment: raw[7],
+        dungeons.push(DungeonOut {
+            item: DungeonDestination {
+                index: index as u8,
+                map: word(raw, 0),
+                x: word(raw, 2),
+                y: word(raw, 4),
+                facing: raw[6],
+                alignment: raw[7],
+            },
+            rom_offset: offset,
         });
-        dungeon_notes.push(Json::object().with("rom_offset", offset));
     }
-    let (mut entries, mut entry_notes) = (Vec::new(), Vec::new());
+    let mut entries = Vec::new();
     for index in 0..ENTRY_COUNT {
         let offset = ENTRY_TABLE + index * 6;
         let raw = row(rom, offset, 6)?;
-        entries.push(PlaceEntry {
-            map: word(raw, 0),
-            previous_map: word(raw, 2),
-            name: name(raw[4])?,
-            selector: raw[5],
+        entries.push(EntryOut {
+            item: PlaceEntry {
+                map: word(raw, 0),
+                previous_map: word(raw, 2),
+                name: name(raw[4])?,
+                selector: raw[5],
+            },
+            place_id: raw[4],
+            rom_offset: offset,
         });
-        entry_notes.push(
-            Json::object()
-                .with("place_id", raw[4])
-                .with("rom_offset", offset),
-        );
     }
     let rom_sha256: RomHash = serde_json::from_value(stamp.into())
         .map_err(|error| PackError(format!("the ROM's hash doesn't read: {error}")))?;
@@ -191,30 +226,23 @@ pub fn extract_travel(rom: &[u8], stamp: &str) -> Result<(TravelData, Json), Pac
         cannot_be_used: decode_message(rom, CANNOT_BE_USED)?,
         not_enough_tp: decode_message(rom, NOT_ENOUGH_TP)?,
     };
-    let data = TravelData {
+    Ok(TravelOut {
         format_version: TRAVEL_FORMAT_VERSION,
-        kind: "field_travel".into(),
+        kind: "field_travel",
         rom_sha256,
         towns,
         dungeons,
         entries,
         messages,
         world_maps: Vec::new(),
-    };
-    let research = Json::object()
-        .with("towns", town_notes)
-        .with("dungeons", dungeon_notes)
-        .with("entries", entry_notes);
-    Ok((data, research))
+    })
 }
 
 /// The section.
-pub fn build(rom: &Rom, root: &Path) -> Result<Json, PackError> {
-    let (mut data, research) = extract_travel(rom.bytes(), rom.sha256())?;
-    data.world_maps = world_map::extract_and_write(rom.bytes(), rom.decodes(), root)?;
-    let mut file = Json::from_serialize(&data, "travel.json")?;
-    overlay(&mut file, &research);
-    let sha = crate::write_json(root, "travel.json", &file)?;
+pub fn build(rom: &Rom, root: &Path) -> Result<crate::json::Json, PackError> {
+    let mut file = extract_travel(rom.bytes(), rom.sha256())?;
+    file.world_maps = world_map::extract_and_write(rom.bytes(), rom.decodes(), root)?;
+    let sha = crate::write_typed(root, "travel.json", &file)?;
     Ok(crate::file_part("travel", "travel.json", sha))
 }
 

@@ -1,5 +1,5 @@
-//! Character extraction and local disassembly oracles from
-//! tests/test_battle_art.py (#550). No cartridge payload or digest is stored.
+//! Character extraction and local disassembly oracles retained from
+//! retired `test_battle_art` (#550). No cartridge payload or digest is stored.
 
 use std::collections::BTreeSet;
 

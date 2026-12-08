@@ -40,12 +40,9 @@ impl PicturePlane {
         art_loaded: impl Fn(u32, u16) -> bool,
     ) -> PictureChange {
         match op {
-            SceneOp::Presentation {
-                op:
-                    PresentationOp::LoadSceneAsset {
-                        source_rom_addr, ..
-                    },
-            } => match picture_art(*source_rom_addr) {
+            SceneOp::Presentation(PresentationOp::LoadSceneAsset {
+                source_rom_addr, ..
+            }) => match picture_art(*source_rom_addr) {
                 Some((art, tile)) if art_loaded(art, tile) => {
                     self.staged = Some(*source_rom_addr);
                     PictureChange::Staged(*source_rom_addr)
@@ -57,9 +54,7 @@ impl PicturePlane {
                 },
                 None => PictureChange::None,
             },
-            SceneOp::Presentation {
-                op: PresentationOp::ClearPlanes,
-            } => {
+            SceneOp::Presentation(PresentationOp::ClearPlanes) => {
                 self.staged = None;
                 PictureChange::None
             }
@@ -67,10 +62,7 @@ impl PicturePlane {
                 self.visible = self.staged;
                 PictureChange::Dma
             }
-            SceneOp::InitVramAndCram
-            | SceneOp::Presentation {
-                op: PresentationOp::ReloadMapChunks,
-            } => {
+            SceneOp::InitVramAndCram | SceneOp::Presentation(PresentationOp::ReloadMapChunks) => {
                 self.clear();
                 PictureChange::Cleared
             }

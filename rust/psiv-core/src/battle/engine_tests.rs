@@ -18,16 +18,12 @@
 use super::*;
 use crate::battle::damage::{DAMAGE_DRAWS, calculate_damage, clamp_damage};
 use crate::battle::fighters::FIGHTER_SLOTS;
-use crate::battle::fixtures;
+use crate::battle::fixtures::{self, id};
 use crate::battle::records::{CharacterRecord, FormationRecord};
 use crate::battle::rewards::level_up;
 use crate::battle::rng::{Lcg41, Rng2, SliceRolls};
 use crate::battle::stats::status;
 use crate::state::VehicleRecord;
-
-fn id(n: u8) -> FighterId {
-    FighterId::new(n).expect("a valid id")
-}
 
 fn member(record: &CharacterRecord, data: &BattleData) -> PartyMember {
     let item = |id: u8| data.item(id).ok().cloned();

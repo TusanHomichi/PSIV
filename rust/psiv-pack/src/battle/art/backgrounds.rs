@@ -1,7 +1,7 @@
 //! `battle/art/backgrounds.json` and the 32 background PNGs: the port of
 //! `background_selection`, `_reachable` and `build_backgrounds` in
-//! [retired battle_art_pack](https://github.com/TusanHomichi/PSIV/blob/902868b517fd6b8eb0aee15b5dd500623cc7954c/psiv_tools/battle_art_pack.py), with the parts of `psiv_tools/planes.py`
-//! and `psiv_tools/gfx.py` they draw on (`_battle_pointers`, `_gap_bounds`,
+//! [retired battle_art_pack](https://github.com/TusanHomichi/PSIV/blob/902868b517fd6b8eb0aee15b5dd500623cc7954c/psiv_tools/battle_art_pack.py), with the parts of retired `psiv_tools.planes`
+//! and `psiv_tools.gfx` they draw on (`_battle_pointers`, `_gap_bounds`,
 //! `decompress_art`, `decode_mapping`, `battle_cram`, `render`). Those
 //! modules cite `Battle_SetupBackground`'s three tables and why each count is
 //! the cartridge's: every art blob and mapping is bounded by the next address
@@ -16,7 +16,7 @@ use crate::decode::enigma;
 use crate::json::Json;
 use crate::rom::hex6;
 use crate::rom::safe_filename;
-use crate::{PackError, gfx, png};
+use crate::{PackError, gfx, png, refuse};
 
 /// `BATTLE_BG_TABLE`: art, plane mapping and palette pointers per entry.
 const TABLE: usize = 0x006ED4;
@@ -28,7 +28,9 @@ const COLUMNS: usize = 64;
 const ROWS: usize = 24;
 /// `PLANE_BUFFER_WORDS`: 64 x 32.
 const PLANE_BUFFER_WORDS: usize = 64 * 32;
-/// The three mappings no later pointer bounds (`BATTLE_BG_EXTRA_LANDMARKS`).
+/// The three mappings no later pointer bounds (`BATTLE_BG_EXTRA_LANDMARKS`);
+/// `loc_27AE00` is the first entry of `loc_748A`, the vehicle-battle art
+/// list (`ps4.asm:10478`).
 const EXTRA_LANDMARKS: [usize; 3] = [0x237A60, 0x23A226, 0x27AE00];
 const PNG_DIRECTORY: &str = "battle/art/backgrounds";
 
@@ -123,10 +125,6 @@ pub(super) const NO_BACKGROUND: u8 = 0xFF;
 const DARK_FORCE_2_SWAP: (u8, u8) = (4, 5);
 /// `GetMotaBattleBGIndex` stores index+1 and keeps 0 for index 0.
 const MOTA_STORED_BIAS: u8 = 1;
-
-fn refuse<T>(message: String) -> Result<T, PackError> {
-    Err(PackError(message))
-}
 
 fn slice(rom: &[u8], at: usize, len: usize) -> Result<&[u8], PackError> {
     rom.get(at..at + len)

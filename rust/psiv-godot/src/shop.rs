@@ -22,6 +22,7 @@ use psiv_runtime::ShopView;
 
 use crate::camp::chrome::CampChrome;
 use crate::pack_assets::PackAssets;
+use crate::window_chrome::{draw_quads, init_overlay_node};
 
 /// A modal shop/inn window owned by the field shell.
 #[derive(GodotClass)]
@@ -51,19 +52,14 @@ impl INode2D for ShopWindow {
     }
 
     fn ready(&mut self) {
-        self.base_mut().set_z_index(1000);
-        self.base_mut().set_z_as_relative(false);
-        self.base_mut().set_visible(false);
+        init_overlay_node(&mut self.base_mut());
     }
 
     fn draw(&mut self) {
         let Some(list) = self.draw_list() else {
             return;
         };
-        for quad in list.0 {
-            self.base_mut()
-                .draw_texture_rect_region(&quad.texture, quad.dest, quad.src);
-        }
+        draw_quads(&mut self.base_mut(), &list.0);
         if let Some((portrait, rect)) = list.1 {
             self.base_mut().draw_texture_rect(&portrait, rect, true);
         }
@@ -146,12 +142,12 @@ impl crate::Field {
         let view = self
             .session
             .as_ref()
-            .and_then(|session| session.shop_view())
-            .cloned();
+            .and_then(|session| session.shop_view());
+        let visible = view.is_some();
         if let Some(shop) = self.shop.as_mut() {
-            shop.bind_mut().sync(view.as_ref());
+            shop.bind_mut().sync(view);
         }
-        if view.is_some() {
+        if visible {
             self.place_shop_window();
         }
     }

@@ -10,3 +10,6 @@ license.workspace = true
 [lib]
 name = "psiv_testkit"
 path = "src/lib.rs"
+
+[lints]
+workspace = true

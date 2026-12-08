@@ -14,8 +14,9 @@ use psiv_data::{SCREEN_HEIGHT, SCREEN_WIDTH};
 use psiv_runtime::WorldMapView;
 
 use crate::Field;
-use crate::camp::chrome::{CampChrome, Quad};
+use crate::camp::chrome::CampChrome;
 use crate::pack_assets::PackAssets;
+use crate::window_chrome::init_overlay_node;
 use crate::window_layer::WindowLayer;
 
 #[derive(GodotClass)]
@@ -43,9 +44,7 @@ impl INode2D for WorldMapScreen {
     }
 
     fn ready(&mut self) {
-        self.base_mut().set_z_index(1000);
-        self.base_mut().set_z_as_relative(false);
-        self.base_mut().set_visible(false);
+        init_overlay_node(&mut self.base_mut());
     }
 
     fn draw(&mut self) {
@@ -165,8 +164,9 @@ impl WorldMapScreen {
         let quads = match self.view.as_ref() {
             Some(view) => {
                 let cols = (view.name.chars().count() as i32).max(7) + 2;
-                let mut out: Vec<Quad> = chrome.frame_cells(1, 1, cols, 3);
-                out.extend(chrome.text(&view.name, (2, 2)));
+                let mut out = Vec::new();
+                chrome.push_frame_cells(&mut out, 1, 1, cols, 3);
+                chrome.push_text(&mut out, &view.name, (2, 2));
                 out
             }
             None => Vec::new(),

@@ -5,7 +5,6 @@ use std::process::{Command, ExitCode};
 
 use psiv_compare::tyler_grave::measure;
 use serde_json::json;
-use sha2::{Digest, Sha256};
 
 const USAGE: &str = "tyler-grave [--output DIR] [--log CSV]";
 const PATCHES: [&str; 10] = [
@@ -22,7 +21,7 @@ const PATCHES: [&str; 10] = [
 ];
 
 fn hash(path: &Path) -> Result<String, Box<dyn std::error::Error>> {
-    Ok(psiv_pack::png::hex(&Sha256::digest(std::fs::read(path)?)))
+    Ok(psiv_pack::rom::sha256(&std::fs::read(path)?))
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -102,7 +101,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let log_bytes = std::fs::read(&log)?;
     let measurement = measure(std::str::from_utf8(&log_bytes)?)?;
     let mut receipt = json!({"measurement":measurement,"command":command,
-        "log_sha256":psiv_pack::png::hex(&Sha256::digest(&log_bytes))});
+        "log_sha256":psiv_pack::rom::sha256(&log_bytes)});
     if rom.is_file() {
         receipt["rom_sha256"] = json!(hash(&rom)?);
     }

@@ -4,9 +4,8 @@
 
 mod common;
 
-use common::pack;
+use common::{Scenario, event_flag};
 use psiv_campaign::driver::Driver;
-use psiv_core::{CharId, Flag, GameState, RetailLocation, RetailSave};
 use psiv_runtime::Session;
 
 const CULVERS_HOUSE: u16 = 0x0E7;
@@ -22,40 +21,11 @@ const BED_BLOCK: usize = 4;
 
 /// Chaz, Rune, Rika, Wren and Raja in Culvers's house at cell `(x, y)`.
 fn house(x: u16, y: u16, flags: &[u16], items: &[u8]) -> Option<Session> {
-    let set = pack()?;
-    let initial = Session::start(set.data.clone())
-        .with_battles(set.battle.clone())
-        .field()
-        .expect("the pack boots");
-    let mut game = GameState::from_snapshot(&initial.runtime().game().snapshot());
-    game.set_party([
-        Some(CharId(0)),
-        Some(CharId(3)),
-        Some(CharId(5)),
-        Some(CharId(7)),
-        Some(CharId(8)),
-    ]);
-    for flag in flags {
-        game.set(Flag::event(*flag)).expect("flag in range");
-    }
-    for item in items {
-        game.inventory_mut().add(*item).expect("room in the bag");
-    }
-    Some(
-        Session::start(set.data.clone())
-            .with_battles(set.battle.clone())
-            .from_save(RetailSave {
-                snapshot: game.snapshot(),
-                location: RetailLocation {
-                    world_index: 0,
-                    map_index_2: 0,
-                    map_index: CULVERS_HOUSE,
-                    char_x: x * 16,
-                    char_y: y * 16,
-                },
-            })
-            .expect("the map loads"),
-    )
+    Scenario::new(CULVERS_HOUSE, x, y)
+        .party(&[0, 3, 5, 7, 8])
+        .flags(flags)
+        .items(items)
+        .build()
 }
 
 fn holds_sword(driver: &Driver) -> bool {
@@ -79,10 +49,7 @@ fn the_alis_sword_cures_the_boy() {
     let scenes = driver.scenes_ended();
     driver.talk(BED_BLOCK).expect("the cure plays");
     assert_eq!(driver.scenes_ended(), scenes + 1, "Event_DyingBoy ran");
-    assert!(
-        driver.runtime().game().is_set(Flag::event(ALIS_SWORD)),
-        "Event_DyingBoy"
-    );
+    assert!(event_flag(&driver, ALIS_SWORD), "Event_DyingBoy");
     assert!(!holds_sword(&driver), "the sword is taken");
 }
 
@@ -100,7 +67,7 @@ fn no_father_or_no_sword_writes_nothing() {
         let mut driver = Driver::new(session, None);
         let before = driver.runtime().game().snapshot();
         driver.talk(BED_BLOCK).expect("he speaks");
-        assert!(!driver.runtime().game().is_set(Flag::event(ALIS_SWORD)));
+        assert!(!event_flag(&driver, ALIS_SWORD));
         assert_eq!(driver.runtime().game().snapshot(), before);
     }
 }

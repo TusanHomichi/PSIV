@@ -895,7 +895,7 @@ $0027F3BC:  00 20 D8 50   04 08 00 12   00 20 D7 7C   00 20 D2 C8   00 20 D2 A6
 $0027F3D0:  00 20 D8 50   04 08 00 1E   00 20 DC E6   00 20 D8 AC   00 20 D8 70
 ```
 
-(Correction 2026-08-15, from the extraction — `psiv_tools/battle_art.py` is
+(Correction 2026-08-15, from the extraction — `rust/psiv-pack/src/battle/art/enemies.rs` is
 now the authoritative decode: the records table is `loc_27F3AE` @ `0x27F3AE`,
 stride 20, 153 entries, ending exactly where the 22-byte palette table
 `loc_27FFA2` begins; the `+$00` word is a VRAM *reservation* advanced by
@@ -951,7 +951,7 @@ the mirrored H-flipped occurrence.
 
 This is a dynamic **tile replacement** path, not a second alpha image to lay
 over the old body. Colour zero in a replacement tile must clear the previous
-body pixel. `psiv_tools/battle_enemy_overlays.py` emits one full-body-sized
+body pixel. `rust/psiv-pack/src/battle/art/overlays.rs` emits one full-body-sized
 indexed PNG for each active piece state; `battle/art/enemy_overlays.json`
 records the destination rectangles, offsets relative to the body, size,
 palette line choice, flips, cadence, and ROM provenance. The Rust renderer

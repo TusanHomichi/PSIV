@@ -353,6 +353,9 @@ version = "0.1.0"
 dependencies = [
  "fancy-regex",
  "psiv-testkit",
+ "pulldown-cmark",
+ "ra-ap-rustc_lexer",
+ "serde",
  "serde_json",
  "sha1",
  "sha2",
@@ -367,7 +370,6 @@ dependencies = [
  "psiv-testkit",
  "serde",
  "serde_json",
- "sha2",
 ]
 
 [[package]]
@@ -397,17 +399,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "psiv-float-guard"
-version = "0.1.0"
-dependencies = [
- "psiv-testkit",
- "pulldown-cmark",
- "ra-ap-rustc_lexer",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "psiv-godot"
 version = "0.1.0"
 dependencies = [
@@ -420,13 +411,6 @@ dependencies = [
  "psiv-sound",
  "psiv-testkit",
  "serde",
- "serde_json",
-]
-
-[[package]]
-name = "psiv-memory-verdict"
-version = "0.1.0"
-dependencies = [
  "serde_json",
 ]
 
@@ -455,6 +439,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "psiv-release"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "flate2",
+ "psiv-testkit",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "psiv-runtime"
 version = "0.1.0"
 dependencies = [
@@ -462,16 +458,6 @@ dependencies = [
  "psiv-data",
  "psiv-testkit",
  "serde_json",
-]
-
-[[package]]
-name = "psiv-scene-loads"
-version = "0.1.0"
-dependencies = [
- "psiv-pack",
- "serde",
- "serde_json",
- "sha2",
 ]
 
 [[package]]

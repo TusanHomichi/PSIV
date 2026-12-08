@@ -1,15 +1,11 @@
 //! The two overworlds' paged layouts, MapID 0 (Motavia) and MapID 1 (Dezolis):
-//! the port of `psiv_tools/overworld.py`, which owns the retail citations
-//! (#216, slice 3), and of `pack_layouts.decode_map_section`, the one entry
-//! point that knows both layout paths exist.
+//! the port of retired `psiv_tools.overworld` (#216, slice 3).
 //!
 //! A plane is sixteen raw 1,024-byte pages named by a table of longs, and the
 //! hook routine each page copy jumps to rewrites cells from event flags
 //! ([`patches`]).
 
 use std::collections::{BTreeMap, BTreeSet};
-
-use sha2::{Digest, Sha256};
 
 use super::layouts::{
     Blob, COLLISION_CELL_TILES, Layout, MapLayout, MapLayoutSpec, Plane, collision_at,
@@ -22,7 +18,7 @@ use crate::decode::Decodes;
 use crate::json::Json;
 use crate::map_symbols::event_flag_symbol;
 use crate::png::hex;
-use crate::rom::hex6;
+use crate::rom::{hex6, sha256};
 
 pub mod patches;
 pub use patches::{LayoutPatch, PatchWrite, decode_patches};
@@ -365,7 +361,7 @@ pub fn read_page_table(rom: &[u8], map_id: usize, plane: Plane) -> Result<PageTa
         pages.push(Page {
             index,
             rom_offset: pointer,
-            sha256: hex(&Sha256::digest(&rom[pointer..pointer + PAGE_BYTES])),
+            sha256: sha256(&rom[pointer..pointer + PAGE_BYTES]),
             aliases,
         });
     }
@@ -456,7 +452,7 @@ pub fn decode_plane(rom: &[u8], table: &PageTable) -> Result<Layout, PackError> 
             rom_offset: start,
             compressed_length: end - start,
             decompressed_length: end - start,
-            sha256: hex(&Sha256::digest(&rom[start..end])),
+            sha256: sha256(&rom[start..end]),
         },
         anomaly,
     })

@@ -4,8 +4,8 @@
 //! Pure state, visibility rules, formatting, and persistence helpers live here
 //! so they are directly covered by Rust unit tests without requiring Godot.
 //! Godot `CanvasLayer` presentation lives in [`error_screen`] and
-//! [`title_overlay`], reusing the procedural PSIV chrome in
-//! [`crate::pack_setup_style`].
+//! [`title_overlay`], reusing the modern glass shell chrome in
+//! [`crate::shell_ui`].
 
 mod error_screen;
 #[cfg(test)]
@@ -641,7 +641,7 @@ pub(crate) struct ModTitleState {
 }
 
 impl ModTitleState {
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub(crate) fn new(
         source: ModSourceMode,
         active_mods: Vec<ModManifest>,
@@ -723,6 +723,28 @@ impl Field {
         }
         if let Some(overlay) = self.title_mods.as_mut() {
             overlay.bind_mut().sync_phase(view.phase);
+        }
+    }
+
+    /// Opens the interactive Mods manager modal on demand (e.g. from the Pause drawer),
+    /// allocating `TitleModsOverlay` lazily on vanilla runs so startup parity stays untouched.
+    pub(crate) fn open_mods_manager(&mut self) {
+        if self.title_mods.is_none() {
+            let Some(state) = self.mod_title_state.as_ref() else {
+                self.show_toast(
+                    crate::shell_ui::ToastTone::Info,
+                    "Mods Unavailable",
+                    "No mod directory is configured for this session.",
+                );
+                return;
+            };
+            let mut overlay = TitleModsOverlay::create(state.clone());
+            overlay.bind_mut().sync_phase(TitlePhase::Sega);
+            self.base_mut().add_child(&overlay);
+            self.title_mods = Some(overlay);
+        }
+        if let Some(overlay) = self.title_mods.as_mut() {
+            overlay.bind_mut().open_modal();
         }
     }
 

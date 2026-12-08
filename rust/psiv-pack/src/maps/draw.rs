@@ -1,6 +1,6 @@
 //! How a chunk's pattern-name words become pixels, and the two map renders
-//! made of them: the port of `psiv_tools/chunk_draw.py`, the rendering half of
-//! `layouts.py` and `psiv_tools/render.py`, which own the retail citations
+//! made of them: the port of retired `psiv_tools.chunk_draw`, the rendering half of
+//! `layouts` and `psiv_tools.render`, with retail citations retained (#216, slice 3).
 //! (#216, slice 3).
 //!
 //! A pixel is `palette_line * 16 + colour_index`. A tile's indices come from

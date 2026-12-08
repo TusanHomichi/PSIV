@@ -75,7 +75,7 @@ the report does not convert CPU cycles into frame budgets. That model and
 runtime consumption are tracked in
 [#681](https://github.com/TusanHomichi/PSIV/issues/681).
 
-`cargo test --manifest-path rust/Cargo.toml -p psiv-scene-loads` runs the
+`cargo test --manifest-path rust/Cargo.toml -p psiv-compare` runs the
 ROM-free trace, frame/seed, coverage, stream-attribution and window-identity
 controls. Use the build reservation as for other Cargo checks. The standalone
 `psiv-pack` example `scene_load_work ROM panel:10d art:1d712c` exposes the same

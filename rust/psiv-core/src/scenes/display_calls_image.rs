@@ -63,12 +63,7 @@ fn retail_calls(rom: &[u8], ranges: &[(usize, usize)]) -> Vec<(usize, Call)> {
 }
 
 fn recorded(op: &SceneOp) -> bool {
-    matches!(
-        op,
-        SceneOp::Presentation {
-            op: PresentationOp::EnableDisplay
-        }
-    )
+    matches!(op, SceneOp::Presentation(PresentationOp::EnableDisplay))
 }
 
 /// Each scene with documented ranges whose records are not its calls.
@@ -138,9 +133,7 @@ fn a_wrong_display_record_is_reported() {
     };
     let ranges = documented_ranges();
     let mut altered_count = 0;
-    let enable = SceneOp::Presentation {
-        op: PresentationOp::EnableDisplay,
-    };
+    let enable = SceneOp::Presentation(PresentationOp::EnableDisplay);
     for scene in SCENES {
         if !ranges.contains_key(scene.name) {
             continue;

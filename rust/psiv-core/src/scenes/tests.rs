@@ -241,10 +241,12 @@ fn walk_order_mismatches(ops: &[SceneOp]) -> Vec<usize> {
     let mut wrong = Vec::new();
     for (index, op) in ops.iter().enumerate() {
         match op {
-            SceneOp::SetFollowMode { bits } => y_first_now = bits & 0b10 != 0,
-            SceneOp::Presentation {
-                op: PresentationOp::WalkObject { y_first, .. },
-            } if *y_first != y_first_now => wrong.push(index),
+            SceneOp::SetFollowMode(bits) => y_first_now = bits & 0b10 != 0,
+            SceneOp::Presentation(PresentationOp::WalkObject { y_first, .. })
+                if *y_first != y_first_now =>
+            {
+                wrong.push(index)
+            }
             _ => {}
         }
     }
@@ -269,15 +271,15 @@ fn every_object_walk_takes_the_axis_order_in_effect() {
 /// an X-first one after it, and one left Y-first after it is cleared.
 #[test]
 fn a_walk_against_the_follow_mode_is_caught() {
-    let walk = |y_first| SceneOp::Presentation {
-        op: PresentationOp::WalkObject {
+    let walk = |y_first| {
+        SceneOp::Presentation(PresentationOp::WalkObject {
             slot: 8,
             x: 0x230,
             y: 0x220,
             y_first,
-        },
+        })
     };
-    let mode = |bits| SceneOp::SetFollowMode { bits };
+    let mode = |bits| SceneOp::SetFollowMode(bits);
     assert_eq!(walk_order_mismatches(&[walk(true)]), [0]);
     assert_eq!(walk_order_mismatches(&[mode(0b111), walk(false)]), [1]);
     assert_eq!(
@@ -294,8 +296,8 @@ fn successors(op: &SceneOp, index: usize) -> Vec<usize> {
     use crate::scene_types::GetOffOp;
     let next = index + 1;
     match op {
-        SceneOp::End | SceneOp::Return { .. } => vec![],
-        SceneOp::Jump { to } => vec![*to],
+        SceneOp::End | SceneOp::Return(_) => vec![],
+        SceneOp::Jump(to) => vec![*to],
         SceneOp::BranchDialogueEnd { if_ended } => vec![*if_ended, next],
         SceneOp::BranchFlag {
             if_set, if_clear, ..
@@ -438,7 +440,7 @@ fn every_scene_loads_the_trees_its_retail_bytes_load() {
         let ported = scene
             .ops
             .iter()
-            .filter(|op| matches!(op, SceneOp::SetDialogueTree { .. }))
+            .filter(|op| matches!(op, SceneOp::SetDialogueTree(_)))
             .count();
         let retail = RETAIL_TREE_LOADS
             .iter()
@@ -470,13 +472,13 @@ fn no_scene_resumes_before_it_opens_a_dialogue() {
                 op,
                 SceneOp::RunDialogue { .. }
                     | SceneOp::RunDialogueResume
-                    | SceneOp::RunDialogueResumeWithWindow { .. }
+                    | SceneOp::RunDialogueResumeWithWindow(_)
             )
         });
         assert!(
             !matches!(
                 first,
-                Some(SceneOp::RunDialogueResume | SceneOp::RunDialogueResumeWithWindow { .. })
+                Some(SceneOp::RunDialogueResume | SceneOp::RunDialogueResumeWithWindow(_))
             ),
             "{} resumes a dialogue it never opened",
             scene.name
@@ -490,12 +492,11 @@ fn no_scene_resumes_before_it_opens_a_dialogue() {
 /// the palette does and the `WaitFrames` after it is the loop's frames.
 fn tone_loop_frames(op: &SceneOp) -> Option<u16> {
     match op {
-        SceneOp::Presentation {
-            op:
-                crate::scene_presentation::PresentationOp::PaletteIncreaseTone { frames, .. }
-                | crate::scene_presentation::PresentationOp::PaletteRestoreTone { frames }
-                | crate::scene_presentation::PresentationOp::PaletteToneFlash { frames, .. },
-        } => Some(*frames),
+        SceneOp::Presentation(
+            crate::scene_presentation::PresentationOp::PaletteIncreaseTone { frames, .. }
+            | crate::scene_presentation::PresentationOp::PaletteRestoreTone { frames }
+            | crate::scene_presentation::PresentationOp::PaletteToneFlash { frames, .. },
+        ) => Some(*frames),
         _ => None,
     }
 }
@@ -507,7 +508,7 @@ fn tone_loops_without_their_frames(ops: &[SceneOp]) -> Vec<usize> {
         .filter_map(|(i, op)| {
             let frames = tone_loop_frames(op)?;
             match ops.get(i + 1) {
-                Some(SceneOp::WaitFrames { frames: waited }) if *waited == frames => None,
+                Some(SceneOp::WaitFrames(waited)) if *waited == frames => None,
                 _ => Some(i),
             }
         })
@@ -532,24 +533,18 @@ fn every_palette_tone_loop_is_followed_by_its_frames() {
 /// is reported at its index.
 #[test]
 fn a_tone_loop_without_its_frames_is_reported() {
-    let tone = || SceneOp::Presentation {
-        op: PresentationOp::PaletteIncreaseTone {
+    let tone = || {
+        SceneOp::Presentation(PresentationOp::PaletteIncreaseTone {
             frames: 60,
             hold: None,
-        },
+        })
     };
     assert_eq!(tone_loops_without_their_frames(&[tone()]), vec![0]);
     assert_eq!(
-        tone_loops_without_their_frames(&[
-            SceneOp::End,
-            tone(),
-            SceneOp::WaitFrames { frames: 59 }
-        ]),
+        tone_loops_without_their_frames(&[SceneOp::End, tone(), SceneOp::WaitFrames(59)]),
         vec![1]
     );
-    assert!(
-        tone_loops_without_their_frames(&[tone(), SceneOp::WaitFrames { frames: 60 }]).is_empty()
-    );
+    assert!(tone_loops_without_their_frames(&[tone(), SceneOp::WaitFrames(60)]).is_empty());
 }
 
 /// Every op index whose `ObjectOp` spawn is not drawn before the scene
@@ -576,9 +571,7 @@ fn spawns_not_drawn(ops: &[SceneOp]) -> Vec<usize> {
         .filter_map(|(i, _)| {
             for op in &ops[i + 1..] {
                 match op {
-                    SceneOp::Presentation {
-                        op: PresentationOp::RebuildSprites,
-                    } => return None,
+                    SceneOp::Presentation(PresentationOp::RebuildSprites) => return None,
                     SceneOp::Object(_)
                     | SceneOp::DespawnNpc { .. }
                     | SceneOp::SetNpcDialogue { .. }
@@ -618,10 +611,8 @@ fn a_spawn_without_its_rebuild_is_reported() {
             solid: true,
         })
     };
-    let rebuild = || SceneOp::Presentation {
-        op: PresentationOp::RebuildSprites,
-    };
-    let wait = || SceneOp::WaitFrames { frames: 30 };
+    let rebuild = || SceneOp::Presentation(PresentationOp::RebuildSprites);
+    let wait = || SceneOp::WaitFrames(30);
     let clear = || SceneOp::DespawnNpc {
         npc_index: 4,
         count: 1,
@@ -629,7 +620,7 @@ fn a_spawn_without_its_rebuild_is_reported() {
     assert_eq!(spawns_not_drawn(&[spawn(), wait(), rebuild()]), vec![0]);
     assert_eq!(spawns_not_drawn(&[spawn(), clear(), wait()]), vec![0]);
     assert_eq!(
-        spawns_not_drawn(&[spawn(), aiedo_events::standard(0x1F), rebuild()]),
+        spawns_not_drawn(&[spawn(), standard(0x1F), rebuild()]),
         vec![0]
     );
     assert_eq!(spawns_not_drawn(&[rebuild(), wait(), spawn()]), vec![2]);
@@ -737,7 +728,7 @@ fn palette_record_fault(op: &PresentationOp) -> Option<&'static str> {
 fn every_palette_record_fits_the_palette_buffer() {
     for scene in SCENES {
         for (index, op) in scene.ops.iter().enumerate() {
-            if let SceneOp::Presentation { op } = op {
+            if let SceneOp::Presentation(op) = op {
                 assert_eq!(
                     palette_record_fault(op),
                     None,

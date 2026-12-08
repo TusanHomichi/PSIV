@@ -1,50 +1,26 @@
 //! Original RIMIT record through the live queue and saved resource balance.
 use crate::Runtime;
+use crate::test_pack::RuntimeFixture;
 use psiv_core::battle::{BattleEvent, Command, Outcome, RoundOrders};
-use psiv_core::{Cell, CharId, Direction, GameState, RetailLocation, RetailSave, StepFrames};
-use psiv_data::{BattleFiles, GameData};
+use psiv_core::{Cell, CharId, Direction, StepFrames};
 use std::path::Path;
 
 fn rimit_fixture() -> Option<Runtime> {
-    let pack = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack"));
-    if !pack.join("manifest.json").exists() {
-        return None;
-    }
-    let files = BattleFiles::load(pack).unwrap();
-    let mut initial = Runtime::new(
-        GameData::load(pack).unwrap(),
-        0x47,
-        Cell::new(30, 45),
-        Direction::Down,
-        StepFrames::default(),
+    crate::test_pack::path("manifest.json")?;
+    Some(
+        RuntimeFixture::new(0x47)
+            .boot_at(0x47, Cell::new(30, 45), Direction::Down)
+            .map_index_2(0x42)
+            .pos_px(480, 720)
+            .party([
+                Some(CharId(8)),
+                Some(CharId(0)),
+                Some(CharId(2)),
+                Some(CharId(4)),
+                Some(CharId(3)),
+            ])
+            .build_with(|_| {}),
     )
-    .unwrap();
-    initial.enable_battles(&files).unwrap();
-    let mut game = GameState::from_snapshot(&initial.game().snapshot());
-    game.set_party([
-        Some(CharId(8)),
-        Some(CharId(0)),
-        Some(CharId(2)),
-        Some(CharId(4)),
-        Some(CharId(3)),
-    ]);
-    let mut rt = Runtime::from_save(
-        GameData::load(pack).unwrap(),
-        RetailSave {
-            snapshot: game.snapshot(),
-            location: RetailLocation {
-                world_index: 0,
-                map_index: 0x47,
-                map_index_2: 0x42,
-                char_x: 480,
-                char_y: 720,
-            },
-        },
-        StepFrames::default(),
-    )
-    .unwrap();
-    rt.enable_battles(&files).unwrap();
-    Some(rt)
 }
 
 #[test]
@@ -107,7 +83,6 @@ fn original_raja_rimit_sleeps_enemies_and_preserves_paid_tp_through_victory_save
     let Some(mut rt) = rimit_fixture() else {
         return;
     };
-    let pack = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack"));
     if let Some(directory) = std::env::var_os("PSIV_RIMIT_SMOKE_SAVE_DIR") {
         rt.save_slot(Path::new(&directory), 0).unwrap();
     }
@@ -164,7 +139,7 @@ fn original_raja_rimit_sleeps_enemies_and_preserves_paid_tp_through_victory_save
     let dir = psiv_testkit::scratch_dir("rimit-save");
     rt.save_slot(&dir, 0).unwrap();
     let loaded = Runtime::load_slot(
-        GameData::load(pack).unwrap(),
+        crate::test_pack::game_data(),
         &dir,
         0,
         StepFrames::default(),

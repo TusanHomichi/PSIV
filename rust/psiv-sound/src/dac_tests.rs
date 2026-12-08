@@ -1,22 +1,14 @@
 //! The Z80 DAC driver's side of the mailbox (`ps4.dac_driver.asm`).
 
 use super::{raw_sample_t_states, scale, volume_sample_t_states};
-use crate::{
-    Chip, DacSample, FmVoice, RegisterWrite, SAMPLE_RATE, SoundBank, SoundMachine, SoundSequence,
-    SoundTrack,
-};
+use crate::test_support::{sequence, ym_reg as ym};
+use crate::{DacSample, RegisterWrite, SAMPLE_RATE, SoundBank, SoundMachine, SoundTrack};
 
 const FRAMES_PER_TICK: usize = (SAMPLE_RATE / crate::DRIVER_TICK_HZ) as usize;
 
 fn bank(track: SoundTrack) -> SoundBank {
     SoundBank::new(
-        vec![SoundSequence::new(
-            0x81,
-            0,
-            vec![FmVoice::fixture()],
-            Vec::new(),
-            vec![track],
-        )],
+        vec![sequence(0x81, 0, vec![track])],
         vec![
             DacSample {
                 id: 0x81,
@@ -38,13 +30,6 @@ fn play(track: SoundTrack, ticks: usize) -> Vec<RegisterWrite> {
     let _ = machine.render_frames(FRAMES_PER_TICK * ticks);
     assert!(machine.last_error().is_none(), "{:?}", machine.last_error());
     machine.take_register_log()
-}
-
-fn ym(log: &[RegisterWrite], register: u8) -> Vec<(u8, u8)> {
-    log.iter()
-        .filter(|write| write.chip == Chip::Ym2612 && write.register == register)
-        .map(|write| (write.port, write.value))
-        .collect()
 }
 
 fn dac_track(bytes: Vec<u8>) -> SoundTrack {

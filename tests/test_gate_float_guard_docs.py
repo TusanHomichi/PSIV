@@ -222,7 +222,7 @@ class ReviewControls(unittest.TestCase):
 
     def test_rustdoc_adjacent_css_boundaries(self):
         import json
-        fixture = Path(__file__).resolve().parents[1] / 'rust/psiv-float-guard/tests/rustdoc_info.json'
+        fixture = Path(__file__).resolve().parents[1] / 'rust/psiv-check/tests/rustdoc_info.json'
         for case in json.loads(fixture.read_text()):
             with self.subTest(info=case['info']):
                 expected = [(2, '1.5')] if case['rust'] else []

@@ -5,7 +5,7 @@
       "png": "battle/art/backgrounds/00_Meadow.png"
     }
   ],
-  "format_version": 3,
+  "format_version": 4,
   "selection": {
     "dark_force_2_swap": {
       "from": 255,

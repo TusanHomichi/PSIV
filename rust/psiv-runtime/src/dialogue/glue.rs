@@ -369,24 +369,9 @@ mod tests {
     use crate::dialogue::DialogueRunner;
     use crate::{Runtime, SceneDialogueOpen};
     use psiv_core::{GameState, StepFrames};
-    use psiv_data::GameData;
-    use std::path::{Path, PathBuf};
-
-    fn pack_dir() -> PathBuf {
-        match std::env::var_os("PSIV_RUNTIME_PACK") {
-            Some(path) => PathBuf::from(path),
-            None => PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../..")
-                .join("runtime-pack"),
-        }
-    }
 
     fn runtime() -> Option<Runtime> {
-        let dir = pack_dir();
-        if !dir.join("dialogue").join("trees.json").is_file() {
-            return None;
-        }
-        let data = GameData::load(Path::new(&dir)).ok()?;
+        let data = crate::test_pack::try_game_data("dialogue/trees.json")?;
         let rt = Runtime::new(
             data,
             0x010,
@@ -404,7 +389,7 @@ mod tests {
         use crate::pad::{Button, Pad};
         use psiv_data::{ActionKind, Ctrl, DialogueEntry, Segment};
 
-        if !pack_dir().join("manifest.json").is_file() {
+        if crate::test_pack::path("manifest.json").is_none() {
             eprintln!("skipping: no runtime pack");
             return;
         }
@@ -587,10 +572,10 @@ mod tests {
             rt.map_record().map(|record| record.dialogue_tree)
         );
         // Alshline's explicit switch away from Zema's map tree: tree 3.
-        rt.scene_tree_address = Some(0x1E0_BA0);
+        rt.scene_scope.tree_address = Some(0x1E0_BA0);
         assert_eq!(rt.scene_dialogue_tree(), Some(3));
         // An address no packed tree claims must not fall back to town text.
-        rt.scene_tree_address = Some(0x12_3456);
+        rt.scene_scope.tree_address = Some(0x12_3456);
         assert_eq!(rt.scene_dialogue_tree(), None);
     }
 
@@ -620,7 +605,7 @@ mod tests {
         let Some(mut rt) = runtime() else {
             return;
         };
-        rt.scene_tree_address = Some(0x1EB_A90);
+        rt.scene_scope.tree_address = Some(0x1EB_A90);
         assert_eq!(rt.scene_dialogue_tree(), Some(17));
         assert_eq!(
             rt.open_scene_dialogue(0x36, false),
@@ -646,7 +631,7 @@ mod tests {
             .collect();
         for scene in psiv_core::SCENES {
             for op in scene.ops {
-                if let psiv_core::SceneOp::SetDialogueTree { rom_addr } = op {
+                if let psiv_core::SceneOp::SetDialogueTree(rom_addr) = op {
                     let expected = trees
                         .iter()
                         .find(|(_, address)| *address == Some(*rom_addr))
@@ -656,7 +641,7 @@ mod tests {
                         "{}: {rom_addr:#x} is no packed tree",
                         scene.name
                     );
-                    rt.scene_tree_address = Some(*rom_addr);
+                    rt.scene_scope.tree_address = Some(*rom_addr);
                     assert_eq!(
                         rt.scene_dialogue_tree(),
                         expected,

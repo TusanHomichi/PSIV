@@ -1,6 +1,10 @@
 use serde_json::json;
 
 use super::*;
+use crate::ending_shared::test_contract::{
+    assert_bridge_contract, assert_comparisons_contract, assert_negative_control_contract,
+    assert_observations_contract,
+};
 
 fn captures() -> Value {
     json!(
@@ -26,112 +30,58 @@ fn captures() -> Value {
     )
 }
 
-fn comparisons() -> Value {
-    json!(
-        PAIRS
-            .iter()
-            .map(|p| json!({
-                "label": p.label,
-                "rmse": "0.000000",
-                "comparison": "Rust comparison report"
-            }))
-            .collect::<Vec<_>>()
-    )
-}
-
 fn negative() -> Value {
     json!({"rmse": "99.123456", "comparison": "Rust negative-control report"})
 }
 
 #[test]
 fn all_eight_phases_require_ordered_ticks_state_cram_and_viewport() {
-    assert!(CREDITS.validate_observations(&captures()).is_ok());
-    for field in [
-        "label",
-        "tick",
-        "stage",
-        "text_counter",
-        "fg_y",
-        "bg_y",
-        "column_scroll",
-        "word0",
-        "word18",
-        "word30",
-        "word47",
-        "word50",
-        "viewport",
-    ] {
-        let mut bad = captures();
-        bad[2].as_object_mut().unwrap().remove(field);
-        assert!(
-            CREDITS.validate_observations(&bad).is_err(),
-            "missing {field}"
-        );
-    }
-    for bad in [Value::Null, json!([]), json!([captures()[0]])] {
-        assert!(CREDITS.validate_observations(&bad).is_err());
-    }
-    let mut reordered = captures();
-    reordered.as_array_mut().unwrap().swap(2, 3);
-    assert!(CREDITS.validate_observations(&reordered).is_err());
-    for (field, wrong) in [
-        ("tick", json!(0)),
-        ("stage", json!(1)),
-        ("column_scroll", json!(false)),
-        ("fg_y", json!(0)),
-        ("word50", json!(0)),
-        ("viewport", json!([320, 224])),
-    ] {
-        let mut bad = captures();
-        bad[2][field] = wrong;
-        assert!(
-            CREDITS.validate_observations(&bad).is_err(),
-            "{field}: {bad}"
-        );
-    }
+    assert_observations_contract(
+        &CREDITS,
+        captures,
+        &[
+            "label",
+            "tick",
+            "stage",
+            "text_counter",
+            "fg_y",
+            "bg_y",
+            "column_scroll",
+            "word0",
+            "word18",
+            "word30",
+            "word47",
+            "word50",
+            "viewport",
+        ],
+        (2, 3),
+        2,
+        &[
+            ("tick", json!(0)),
+            ("stage", json!(1)),
+            ("column_scroll", json!(false)),
+            ("fg_y", json!(0)),
+            ("word50", json!(0)),
+            ("viewport", json!([320, 224])),
+        ],
+    );
 }
 
 #[test]
 fn missing_reordered_or_nonzero_comparisons_and_leaks_never_pass() {
-    assert!(
-        CREDITS
-            .validate_comparisons(&comparisons(), &negative(), &json!([]))
-            .is_ok()
-    );
-    for metric in [Value::Null, json!(0), json!("0.000001"), json!("NaN")] {
-        let mut bad = comparisons();
-        bad[4]["rmse"] = metric;
-        assert!(
-            CREDITS
-                .validate_comparisons(&bad, &negative(), &json!([]))
-                .is_err()
-        );
-    }
-    let mut bad_control = negative();
-    bad_control["rmse"] = json!("0.000000");
-    assert!(
-        CREDITS
-            .validate_comparisons(&comparisons(), &bad_control, &json!([]))
-            .is_err()
-    );
-    assert!(
-        CREDITS
-            .validate_comparisons(&comparisons(), &negative(), &json!(["leak"]))
-            .is_err()
-    );
+    assert_comparisons_contract(&CREDITS, &negative(), 4);
+    assert_negative_control_contract(&CREDITS);
 }
 
 #[test]
 fn the_bridge_exposes_the_credits_plan_and_rejects_bad_observations() {
-    let plan = crate::exchange(&json!({"operation":"ending-credits-plan"})).unwrap();
-    assert_eq!(plan["pairs"].as_array().unwrap().len(), 8);
-    assert_eq!(plan["region"], json!([0, 0, 320, 224]));
-    assert_eq!(plan["tape"], "oracle/tapes/48_ending_credits.tape");
-    let directory = psiv_testkit::scratch_dir("credits-rows");
-    let file = directory.join("captures.json");
-    std::fs::write(&file, captures().to_string()).unwrap();
-    let request = json!({"operation":"ending-credits-observations","directory":directory.path()});
-    assert_eq!(crate::exchange(&request).unwrap(), captures());
-    std::fs::write(&file, "[]").unwrap();
-    assert!(crate::exchange(&request).is_err());
+    assert_bridge_contract(
+        "ending-credits",
+        8,
+        json!([0, 0, 320, 224]),
+        "oracle/tapes/48_ending_credits.tape",
+        "credits-rows",
+        &captures(),
+        &["[]"],
+    );
 }

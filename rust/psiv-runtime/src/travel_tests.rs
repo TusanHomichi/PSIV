@@ -1,26 +1,20 @@
 //! Real table coverage for entry state, costs, destinations and save words.
 use super::*;
+use crate::travel::TravelRefusal;
 use psiv_core::MapId;
 use psiv_core::battle::status;
-use std::path::Path;
-
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
 
 fn fixture() -> Option<Runtime> {
-    let pack = Path::new(PACK);
-    if !pack.join("travel.json").is_file() {
-        return None;
-    }
+    let (data, files) = crate::test_pack::try_both("travel.json")?;
     let mut rt = Runtime::new(
-        GameData::load(pack).unwrap(),
+        data,
         0,
         Cell::new(46, 144),
         Direction::Down,
         StepFrames::default(),
     )
     .unwrap();
-    rt.enable_battles(&psiv_data::BattleFiles::load(pack).unwrap())
-        .unwrap();
+    rt.enable_battles(files).unwrap();
     rt.game.set_party([Some(CharId(0)), None, None, None, None]);
     rt.resize_party();
     rt.game.set(Flag::event(0x0C)).unwrap();
@@ -142,15 +136,15 @@ fn travel_hinas_keeps_each_maze_entrance_across_interior_maps() {
 fn travel_rejects_blocked_status_tp_map_and_world_without_payment() {
     let Some(mut rt) = fixture() else { return };
     for (status, tp, error) in [
-        (4, 50, "CASTER IS DOWN"),
-        (2, 50, "CASTER IS PARALYZED"),
-        (0, 7, "NOT ENOUGH TP"),
+        (4, 50, TravelRefusal::Caster("CASTER IS DOWN")),
+        (2, 50, TravelRefusal::Caster("CASTER IS PARALYZED")),
+        (0, 7, TravelRefusal::NotEnoughTp),
     ] {
         let stats = rt.game.roster_mut().get_mut(CharId(0)).unwrap();
         stats.status = status;
         stats.curr_tp = tp;
         let before = rt.game.snapshot();
-        assert_eq!(rt.begin_camp_travel(0, RYUKA), Err(error.into()));
+        assert_eq!(rt.begin_camp_travel(0, RYUKA), Err(error));
         assert_eq!(rt.game.snapshot(), before);
     }
     let stats = rt.game.roster_mut().get_mut(CharId(0)).unwrap();
@@ -214,7 +208,7 @@ fn travel_native_restart_preserves_inherited_exits_and_legacy_slots_still_load()
             Runtime::load_slot(rt.data.clone(), &directory, 0, StepFrames::default()).unwrap();
         assert_eq!(loaded.dungeon_exit_index(), index);
         loaded
-            .enable_battles(&psiv_data::BattleFiles::load(Path::new(PACK)).unwrap())
+            .enable_battles(crate::test_pack::battle_files())
             .unwrap();
         loaded.begin_camp_travel(0, HINAS).unwrap();
         loaded.complete_camp_travel().unwrap();
@@ -299,7 +293,7 @@ fn travel_escapipe_requires_an_exit_and_uses_the_inherited_entrance_without_tp()
     let before = rt.game.snapshot();
     assert_eq!(
         rt.begin_camp_item_travel(0),
-        Err("CANNOT TELEPORT HERE".into())
+        Err(TravelRefusal::CannotTeleportHere)
     );
     assert_eq!(rt.game.snapshot(), before);
     rt.change_map_from(MapId(0xA1), Cell::new(31, 32), Direction::Down, 0xD9)
@@ -336,7 +330,10 @@ fn travel_telepipe_rechecks_the_selected_slot_after_browsing() {
     rt.begin_camp_item_travel(0).unwrap();
     rt.game.inventory_mut().remove_in_field(0).unwrap();
     let before = rt.game.snapshot();
-    assert_eq!(rt.select_camp_item_town(0, 0), Err("NOT A TELEPIPE".into()));
+    assert_eq!(
+        rt.select_camp_item_town(0, 0),
+        Err(TravelRefusal::NotATelepipe)
+    );
     assert_eq!(rt.game.snapshot(), before);
     assert!(rt.complete_camp_travel().unwrap().is_empty());
 }

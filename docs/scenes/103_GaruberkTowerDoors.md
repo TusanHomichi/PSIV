@@ -85,7 +85,7 @@ elapsed frames and update policy, and the arrival/movement phases. Its controls
 reject a missing frame, an extra frame and the wrong update policy in every row.
 
 The chunks the four tables write (`$30..$3E`) are carried in each tower map's scene chunk atlas
-(`garuberk_door_chunks`, `psiv_tools/map_patches.py`), which `write_scene_map_chunks` needs for
+(`garuberk_door_chunks`, `rust/psiv-pack/src/maps/patches.rs`), which `write_scene_map_chunks` needs for
 their pixels and collision.
 
 ## In the route

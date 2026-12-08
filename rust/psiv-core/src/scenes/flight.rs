@@ -234,9 +234,9 @@ macro_rules! with_planet_screen {
             $crate::scene::SceneOp::SetTextColour { colour: 0 },
             $crate::scene::SceneOp::FadeIn,
             // Caption colour is zero until d0=$6D, after the 191st planet frame.
-            $crate::scene::SceneOp::WaitFrames { frames: 191 },
+            $crate::scene::SceneOp::WaitFrames(191),
             $crate::scene::SceneOp::SetTextColour { colour: 0xEEE },
-            $crate::scene::SceneOp::WaitFrames { frames: 109 },
+            $crate::scene::SceneOp::WaitFrames(109),
             $crate::scene::SceneOp::FadeOut,
             $($after,)*
         ]
@@ -257,9 +257,7 @@ macro_rules! with_ship_menu_array {
                 $crate::scene::SceneOp::InitVramAndCram,
                 $crate::scene::SceneOp::FadeIn,
                 // `SpcSFXID_SpaceshipRadar`, once the list is built (`ps4.asm:133537`).
-                $crate::scene::SceneOp::PlaySound {
-                    id: $crate::scenes::flight::SFX_SPACESHIP_RADAR,
-                },
+                $crate::scene::SceneOp::PlaySound($crate::scenes::flight::SFX_SPACESHIP_RADAR),
                 $crate::scene::SceneOp::DestinationMenu {
                     mask: $crate::scenes::flight::DestinationMask::FlagTable,
                     cancel_skip: $crate::scenes::flight::CANCEL_SKIP,
@@ -268,11 +266,9 @@ macro_rules! with_ship_menu_array {
                 // Panel_DestroyAll / Map_LoadChunks and the chosen-world write.
                 $crate::scene::SceneOp::FadeOut,
                 $crate::scene::SceneOp::PanelDestroyAll,
-                $crate::scene::SceneOp::Presentation {
-                    op: $crate::PresentationOp::ReloadMapChunks,
-                },
+                $crate::scene::SceneOp::Presentation($crate::PresentationOp::ReloadMapChunks),
                 // Map_LoadChunks: four CPU frames on both tape-35 origins.
-                $crate::scene::SceneOp::WaitFrames { frames: 4 },
+                $crate::scene::SceneOp::WaitFrames(4),
                 $crate::scene::SceneOp::CommitDestination,
                 // Both takeoffs write the track only when the saved byte differs.
                 $crate::scene::SceneOp::PlayMusicIfSavedDifferent {
@@ -288,56 +284,50 @@ macro_rules! with_ship_menu_array {
                     leg: $crate::scenes::flight::FlightLeg::Takeoff,
                 },
                 // loc_641A2 ship art (2 frames), loc_64230 sprite DMA (1 frame).
-                $crate::scene::SceneOp::WaitFrames { frames: 3 },
+                $crate::scene::SceneOp::WaitFrames(3),
                 $crate::scene::SceneOp::FadeIn,
                 // Passes 226, 227 and 228 (counter `$E1..$E3`) each request the
                 // propulsion SFX, and each request restarts it (`PlaySFX` clears the
                 // channel, `ps4.sound_driver.asm:757-850`): tape 35 shows the channel's
                 // first note timer reloaded on three frames in a row. 225 + 1 + 1 + 192
                 // is the loop's 419 passes.
-                $crate::scene::SceneOp::Wait { ticks: 225 },
-                $crate::scene::SceneOp::PlaySound {
-                    id: $crate::scenes::flight::SFX_SPACESHIP_PROPELLED,
-                },
-                $crate::scene::SceneOp::Wait { ticks: 1 },
-                $crate::scene::SceneOp::PlaySound {
-                    id: $crate::scenes::flight::SFX_SPACESHIP_PROPELLED,
-                },
-                $crate::scene::SceneOp::Wait { ticks: 1 },
-                $crate::scene::SceneOp::PlaySound {
-                    id: $crate::scenes::flight::SFX_SPACESHIP_PROPELLED,
-                },
-                $crate::scene::SceneOp::Wait { ticks: 192 },
-                $crate::scene::SceneOp::WaitFrames { frames: 60 },
+                $crate::scene::SceneOp::Wait(225),
+                $crate::scene::SceneOp::PlaySound($crate::scenes::flight::SFX_SPACESHIP_PROPELLED),
+                $crate::scene::SceneOp::Wait(1),
+                $crate::scene::SceneOp::PlaySound($crate::scenes::flight::SFX_SPACESHIP_PROPELLED),
+                $crate::scene::SceneOp::Wait(1),
+                $crate::scene::SceneOp::PlaySound($crate::scenes::flight::SFX_SPACESHIP_PROPELLED),
+                $crate::scene::SceneOp::Wait(192),
+                $crate::scene::SceneOp::WaitFrames(60),
                 $crate::scene::SceneOp::SkipOps { count: 4 },
                 // loc_6488A: Pal_FadeIn, 228 iterations.
                 $crate::scene::SceneOp::LoadFlightMap {
                     leg: $crate::scenes::flight::FlightLeg::Takeoff,
                 },
-                $crate::scene::SceneOp::WaitFrames { frames: 3 },
+                $crate::scene::SceneOp::WaitFrames(3),
                 $crate::scene::SceneOp::FadeIn,
-                $crate::scene::SceneOp::Wait { ticks: 228 },
+                $crate::scene::SceneOp::Wait(228),
                 // loc_6472C: fade out, 60 map updates, the planet screen's fade in, 300
                 // frames (`d0 = $12B`, `:134670-134686`) and fade out, 60 more.
                 $crate::scene::SceneOp::FadeOut,
                 // Field_LoadSprites/Field_BuildSprites/VInt_Prepare (:134298-134300).
-                $crate::scene::SceneOp::WaitFrames { frames: 1 },
-                $crate::scene::SceneOp::Wait { ticks: 60 },
+                $crate::scene::SceneOp::WaitFrames(1),
+                $crate::scene::SceneOp::Wait(60),
                 $crate::scene::SceneOp::InitVramAndCram,
             ],
             [
-                $crate::scene::SceneOp::Wait { ticks: 60 },
+                $crate::scene::SceneOp::Wait(60),
                 // Transit: Pal_FadeIn, then loc_64800's `$20000` down by `$200`,
                 // including the terminal pass, then the fade out into the landing.
                 $crate::scene::SceneOp::LoadFlightMap {
                     leg: $crate::scenes::flight::FlightLeg::Transit,
                 },
                 // loc_641A2, loc_64332, then the Y-only pan and its sprite placement VInt.
-                $crate::scene::SceneOp::WaitFrames { frames: 3 },
+                $crate::scene::SceneOp::WaitFrames(3),
                 $crate::scene::SceneOp::FadeIn,
                 $crate::scene::SceneOp::FlightPan,
-                $crate::scene::SceneOp::WaitFrames { frames: 1 },
-                $crate::scene::SceneOp::Wait { ticks: 257 },
+                $crate::scene::SceneOp::WaitFrames(1),
+                $crate::scene::SceneOp::Wait(257),
                 $crate::scene::SceneOp::FadeOut,
                 $crate::scene::SceneOp::LoadFlightMap {
                     leg: $crate::scenes::flight::FlightLeg::Landing,
@@ -346,21 +336,19 @@ macro_rules! with_ship_menu_array {
                 // reload owns everything from here to field control - the map reload,
                 // `Pal_FadeIn`, and `FieldRoutine_PlaceName`'s window when the travel
                 // table names this landing (`rust/psiv-runtime/src/scene_return.rs`).
-                $crate::scene::SceneOp::Return { value: 0 },
+                $crate::scene::SceneOp::Return(0),
                 // $063E8A: Cancel has its own fade before the same teardown.
                 $crate::scene::SceneOp::FadeOut,
                 $crate::scene::SceneOp::PanelDestroyAll,
-                $crate::scene::SceneOp::Presentation {
-                    op: $crate::PresentationOp::ReloadMapChunks,
-                },
+                $crate::scene::SceneOp::Presentation($crate::PresentationOp::ReloadMapChunks),
                 // Four chunk-decompression frames plus 25 of RefreshMap on tape 35.
                 // The map handoff remains the completed reload, 55 frames after Cancel.
-                $crate::scene::SceneOp::WaitFrames { frames: 29 },
+                $crate::scene::SceneOp::WaitFrames(29),
                 // Cancel: back to the start cell of the map it was opened on.
                 $crate::scene::SceneOp::LoadFlightMap {
                     leg: $crate::scenes::flight::FlightLeg::Return,
                 },
-                $crate::scene::SceneOp::Return { value: 0 },
+                $crate::scene::SceneOp::Return(0),
             ],
         )
     };
@@ -597,16 +585,14 @@ mod tests {
                 SceneOp::LoadFlightMap {
                     leg: FlightLeg::Return,
                 },
-                SceneOp::Return { value: 0 },
+                SceneOp::Return(0),
             ];
             let mut expected = Vec::new();
             expected.extend([
                 SceneOp::FadeOut,
                 SceneOp::PanelDestroyAll,
-                SceneOp::Presentation {
-                    op: crate::PresentationOp::ReloadMapChunks,
-                },
-                SceneOp::WaitFrames { frames: 29 },
+                SceneOp::Presentation(crate::PresentationOp::ReloadMapChunks),
+                SceneOp::WaitFrames(29),
             ]);
             expected.extend(return_leg);
             assert_eq!(

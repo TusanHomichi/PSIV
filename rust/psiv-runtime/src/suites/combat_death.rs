@@ -1,46 +1,21 @@
 //! Original Gryz records: instant-death commands, rewards and saved resources.
 use crate::Runtime;
+use crate::test_pack::RuntimeFixture;
 use psiv_core::battle::{BattleEvent, Command, FighterId, Outcome, RoundOrders};
-use psiv_core::{Cell, CharId, Direction, GameState, RetailLocation, RetailSave, StepFrames};
-use psiv_data::{BattleFiles, GameData};
+use psiv_core::{Cell, CharId, Direction, StepFrames};
 use std::path::Path;
-
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
 
 #[test]
 fn gryz_original_crash_and_brose_records_consume_resources_and_survive_save() {
-    let pack = Path::new(PACK);
-    if !pack.join("manifest.json").exists() {
+    if crate::test_pack::path("manifest.json").is_none() {
         return;
     }
-    let files = BattleFiles::load(pack).unwrap();
-    let mut initial = Runtime::new(
-        GameData::load(pack).unwrap(),
-        0x47,
-        Cell::new(30, 45),
-        Direction::Down,
-        StepFrames::default(),
-    )
-    .unwrap();
-    initial.enable_battles(&files).unwrap();
-    let mut game = GameState::from_snapshot(&initial.game().snapshot());
-    game.set_party([Some(CharId(4)), None, None, None, None]);
-    let mut rt = Runtime::from_save(
-        GameData::load(pack).unwrap(),
-        RetailSave {
-            snapshot: game.snapshot(),
-            location: RetailLocation {
-                world_index: 0,
-                map_index: 0x47,
-                map_index_2: 0x42,
-                char_x: 480,
-                char_y: 720,
-            },
-        },
-        StepFrames::default(),
-    )
-    .unwrap();
-    rt.enable_battles(&files).unwrap();
+    let mut rt = RuntimeFixture::new(0x47)
+        .boot_at(0x47, Cell::new(30, 45), Direction::Down)
+        .map_index_2(0x42)
+        .pos_px(480, 720)
+        .party([Some(CharId(4)), None, None, None, None])
+        .build_with(|_| {});
     if let Some(directory) = std::env::var_os("PSIV_DEATH_SMOKE_SAVE_DIR") {
         rt.save_slot(Path::new(&directory), 0).unwrap();
     }
@@ -167,7 +142,7 @@ fn gryz_original_crash_and_brose_records_consume_resources_and_survive_save() {
     let dir = psiv_testkit::scratch_dir("death-save");
     rt.save_slot(&dir, 0).unwrap();
     let loaded = Runtime::load_slot(
-        GameData::load(pack).unwrap(),
+        crate::test_pack::game_data(),
         &dir,
         0,
         StepFrames::default(),

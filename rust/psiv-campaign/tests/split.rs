@@ -6,7 +6,7 @@ mod common;
 
 use std::path::Path;
 
-use psiv_campaign::tape::{Tape, TapeStart, fnv1a64};
+use psiv_runtime::tape::{Tape, TapeStart, fnv1a64};
 
 use common::{MAIN_ROUTE, bin, pack};
 

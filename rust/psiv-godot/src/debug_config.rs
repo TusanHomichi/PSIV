@@ -192,6 +192,22 @@ pub(crate) fn load_slot_argument() -> Option<&'static str> {
     config().load_slot_argument.as_deref()
 }
 
+/// Parses a debug selector's hexadecimal `u16` value, accepting optional
+/// surrounding whitespace and an optional `0x`/`0X` prefix.
+pub(crate) fn parse_hex_u16(raw: &str) -> Option<u16> {
+    let trimmed = raw.trim();
+    let digits = trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+        .unwrap_or(trimmed);
+    u16::from_str_radix(digits, 16).ok()
+}
+
+/// Reads `var` as a hexadecimal `u16` selector.
+pub(crate) fn hex_u16(var: DebugVar) -> Option<u16> {
+    value(var).and_then(parse_hex_u16)
+}
+
 /// One capture a schedule asks for: the viewport at `tick` to the PNG `shot`
 /// and, when `state` names a file, the runtime state at that tick to it.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
@@ -416,6 +432,16 @@ mod tests {
         ] {
             let error = parse_shot_schedule(text).expect_err(text);
             assert!(error.contains(reason), "{text}: {error}");
+        }
+    }
+
+    #[test]
+    fn parse_hex_u16_accepts_optional_prefix_and_refuses_invalid_inputs() {
+        assert_eq!(super::parse_hex_u16("0x8A"), Some(0x008A));
+        assert_eq!(super::parse_hex_u16("0X8a"), Some(0x008A));
+        assert_eq!(super::parse_hex_u16(" 8A "), Some(0x008A));
+        for bad in ["", "0x", "0x0x8A", "10000", "zz"] {
+            assert_eq!(super::parse_hex_u16(bad), None, "{bad:?}");
         }
     }
 }

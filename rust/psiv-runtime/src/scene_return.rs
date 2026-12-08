@@ -85,9 +85,7 @@ impl Runtime {
         let window = self.place_name_applies();
         events.push(RuntimeEvent::ScenePresentation {
             panel_dialogue_mode: self.panel_dialogue_mode(),
-            op: SceneOp::Presentation {
-                op: PresentationOp::FieldReload { setup, fade },
-            },
+            op: SceneOp::Presentation(PresentationOp::FieldReload { setup, fade }),
         });
         self.scene_tail = Some(ReturnTail {
             elapsed: 0,
@@ -125,9 +123,7 @@ impl Runtime {
         if window_at == Some(elapsed) {
             events.push(RuntimeEvent::ScenePresentation {
                 panel_dialogue_mode: self.panel_dialogue_mode(),
-                op: SceneOp::Presentation {
-                    op: PresentationOp::PlaceNameWindow,
-                },
+                op: SceneOp::Presentation(PresentationOp::PlaceNameWindow),
             });
         }
         // The window's loop runs `RunMapUpdates` every frame it is up

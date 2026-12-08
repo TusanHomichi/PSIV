@@ -1,18 +1,18 @@
-//! The scene layout writes the atlas must carry: [`SCENE_CHUNK_WRITES`], the
-//! one cited table (`psiv_tools/map_patches.py` keeps the citations, and
-//! `tests/test_map_patches.py` holds its rows to these), and the Garuberk
-//! Tower door tables. `rust/psiv-pack/tests/scene_chunk_atlas.rs` holds the
-//! compiled scene registry and a built pack to both.
+//! The scene layout writes the atlas must carry: [`SCENE_CHUNK_WRITES`] (with
+//! its retail pins) and the Garuberk Tower door tables.
+//! `rust/psiv-pack/tests/scene_chunk_atlas.rs` holds the compiled scene
+//! registry and a built pack to both.
 
 use std::collections::BTreeSet;
 
-use super::refuse;
-use crate::PackError;
+use crate::{PackError, refuse};
 
 pub(super) const GARUBERK_DOOR_OPENING_1: u8 = 0x03;
 pub(super) const GARUBERK_DOOR_OPENING_2: u8 = 0x04;
 /// The four door tables: `(offset, length)`, `$FF`-terminated rows of
-/// delay and two chunks.
+/// delay and two chunks, opened by `Event_GaruberkTwDoorOpening1/2`
+/// (`loc_6F4D4`, `loc_6F588`) and closed by `Event_GaruberkTwDoorEntered1/2`
+/// (`loc_6F714`, `loc_6F894`, `ps4.asm:148689-148950`).
 const GARUBERK_DOOR_TABLES: [(usize, usize); 4] =
     [(0x6F4D4, 28), (0x6F588, 28), (0x6F714, 16), (0x6F894, 16)];
 /// The closed-door guards (`cmpi.b #$38`) the tables are read behind.
@@ -349,15 +349,10 @@ pub static SCENE_CHUNK_WRITES: &[SceneChunkWrite] = &[
     },
 ];
 
-/// The bytes at `offset` match the pinned `(length, sha256)` (#461).
-fn pinned(rom: &[u8], offset: usize, length: usize, digest: &str) -> bool {
-    crate::rom::matches_pin(rom, offset, (length, digest))
-}
-
 /// `chunk_ids`: what a row writes, with every pinned byte checked.
 pub fn row_chunks(rom: &[u8], row: &SceneChunkWrite) -> Result<BTreeSet<u8>, PackError> {
     for &(offset, length, digest) in row.checks {
-        if !pinned(rom, offset, length, digest) {
+        if !crate::rom::matches_pin(rom, offset, (length, digest)) {
             return refuse(format!("{}: the write at ${offset:06X} moved", row.scene));
         }
     }
@@ -385,7 +380,7 @@ pub fn row_chunks(rom: &[u8], row: &SceneChunkWrite) -> Result<BTreeSet<u8>, Pac
 /// both guards.
 pub fn garuberk_door_chunks(rom: &[u8]) -> Result<BTreeSet<u8>, PackError> {
     for (offset, length, digest) in GARUBERK_DOOR_CHECKS {
-        if !pinned(rom, offset, length, digest) {
+        if !crate::rom::matches_pin(rom, offset, (length, digest)) {
             return refuse(format!("Garuberk door guard at ${offset:06X} moved"));
         }
     }

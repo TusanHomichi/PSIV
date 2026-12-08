@@ -48,6 +48,11 @@ pub(super) fn owns(enemy: u16, skill: &super::EnemySkill) -> bool {
     next_form(enemy, skill).is_some()
 }
 
+#[cfg(test)]
+pub(super) fn form_specs() -> &'static [(u16, u8, u16)] {
+    FORMS
+}
+
 /// The form change, if `ability` is one for `actor`: the ability is cleared
 /// and the actor's slot reloaded from the next form's record.
 ///

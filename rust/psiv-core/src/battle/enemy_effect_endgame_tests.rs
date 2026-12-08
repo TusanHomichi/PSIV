@@ -6,11 +6,10 @@
 //! gate, every other byte is chosen to make one outcome certain.
 
 use super::*;
-use crate::battle::{EnemyRecord, PartyMember, SliceRolls, fixtures};
-
-fn id(n: u8) -> FighterId {
-    FighterId::new(n).unwrap()
-}
+use crate::battle::{
+    EnemyRecord, SliceRolls,
+    fixtures::{self, RosterBuilder, id},
+};
 
 /// A record with no power stat, no resistance (no roll) unless asked for.
 fn skill(ability: u8, effect: u8, range: u8, resistance: u8) -> EnemySkill {
@@ -35,15 +34,12 @@ fn setup(enemy: u16, skill: EnemySkill, enemies: u8) -> (BattleData, Roster) {
     let data = fixtures::data()
         .with_enemies([record])
         .with_enemy_skills([skill]);
-    let mut roster = Roster::new();
-    for _ in 0..3 {
-        let mut stats = PartyMember::seat(&fixtures::alys(), &data).unwrap().stats;
-        stats.element_props = [2; crate::battle::ELEMENT_SLOTS];
-        roster.add_party_member(0, "constructed".into(), stats);
-    }
-    for slot in 1..=enemies {
-        roster.add_enemy(slot, data.enemy(enemy).unwrap()).unwrap();
-    }
+    let roster = RosterBuilder::new()
+        .constructed_party(&data, &fixtures::alys(), 3, |stats| {
+            stats.element_props = [2; crate::battle::ELEMENT_SLOTS];
+        })
+        .enemy_copies(enemies, data.enemy(enemy).unwrap())
+        .build();
     (data, roster)
 }
 

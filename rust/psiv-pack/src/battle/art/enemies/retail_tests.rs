@@ -1,4 +1,4 @@
-//! The static enemy checks from tests/test_battle_art.py (#550).
+//! The static enemy checks retained from retired `test_battle_art` (#550).
 //! Dynamic replacement pieces and their coverage belong to #551.
 
 use super::*;
@@ -19,12 +19,13 @@ fn retail_tables_art_geometry_and_body_completeness() {
         0x280CC8
     );
     let bounds = bounds(&records, rom.len());
+    let decodes = crate::decode::Decodes::new(rom);
     let mut art = BTreeMap::new();
     let (mut equal, mut holes, mut complete, mut symmetric, mut raw) = (0, 0, 0, 0, Vec::new());
     for record in &records {
         assert!((1..=20).contains(&record.half_width));
         assert!((5..=15).contains(&record.height));
-        let (bank, sources) = bank(rom, record, &bounds).unwrap();
+        let (bank, sources) = bank(rom, &decodes, record, &bounds).unwrap();
         for source in sources {
             let (bytes, _) = nemesis::decompress(rom, source.offset).unwrap();
             art.insert(source.offset, bytes);
@@ -80,7 +81,7 @@ fn retail_tables_art_geometry_and_body_completeness() {
         ("Helex", 0x27F3AE, 4, 8)
     );
     assert_eq!(helex.art, [0x20D5F0, 0x20D2C8, 0x20D2A6]);
-    let (_, sources) = bank(rom, helex, &bounds).unwrap();
+    let (_, sources) = bank(rom, &decodes, helex, &bounds).unwrap();
     assert_eq!(
         sources
             .iter()
@@ -144,8 +145,9 @@ fn every_body_png_contains_its_bank_mapping_and_assembled_palette() {
         return;
     };
     let rom = rom.bytes();
+    let decodes = crate::decode::Decodes::new(rom);
     let root = psiv_testkit::scratch_dir("enemy-images");
-    let emitted = serde_json::Value::try_from(&write(rom, &root).unwrap()).unwrap();
+    let emitted = serde_json::Value::try_from(&write(rom, &decodes, &root).unwrap()).unwrap();
     assert_eq!(
         emitted["palette_layout"]["cram_lines"],
         serde_json::json!([1, 2])

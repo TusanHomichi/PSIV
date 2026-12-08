@@ -396,8 +396,7 @@ impl Field {
     pub(super) fn debug_hooks_tick(&mut self) {
         self.capture_debug_state();
         if self.anim_tick == 30
-            && let Some(value) = debug_config::value(DebugVar::EncounterEntry)
-            && let Ok(formation) = u16::from_str_radix(value.trim_start_matches("0x"), 16)
+            && let Some(formation) = debug_config::hex_u16(DebugVar::EncounterEntry)
             && let Some(session) = self.session.as_mut()
         {
             let event = session.debug_encounter_entry(formation);
@@ -410,9 +409,8 @@ impl Field {
         if self.anim_tick == 30
             && let Some(formation) = formation
         {
-            let trimmed = formation.trim_start_matches("0x");
-            match u16::from_str_radix(trimmed, 16) {
-                Ok(id) => {
+            match debug_config::parse_hex_u16(formation) {
+                Some(id) => {
                     godot_print!("debug: starting battle {id:#05x}");
                     self.play_debug_battle_theme();
                     if id == 0x88 && vehicle_battle.is_none() {
@@ -423,7 +421,7 @@ impl Field {
                         self.start_random_battle(id);
                     }
                 }
-                Err(_) => {
+                None => {
                     godot_error!("debug battle selector {formation} is not hex");
                 }
             }
@@ -471,9 +469,8 @@ impl Field {
         if event_frame == Some(self.anim_tick)
             && let Some(value) = debug_config::value(DebugVar::Event)
         {
-            let trimmed = value.trim().trim_start_matches("0x");
-            match u16::from_str_radix(trimmed, 16) {
-                Ok(event) => {
+            match debug_config::parse_hex_u16(value) {
+                Some(event) => {
                     // A map-entry trigger that already started a scene would
                     // make `start_event` refuse and the capture show the wrong
                     // scene (#44): say so instead of blaming the event.
@@ -509,7 +506,7 @@ impl Field {
                         godot_error!("debug event {value} has no transcribed scene");
                     }
                 }
-                Err(_) => {
+                None => {
                     godot_error!("debug event {value} is not a hexadecimal event id");
                 }
             }

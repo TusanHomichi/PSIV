@@ -166,7 +166,7 @@ pub(crate) fn manifest_text(
         })
         .collect();
     format!(
-        r#"{{"format_version": {version}, "generator": "psiv_tools.pack",
+        r#"{{"format_version": {version}, "generator": "psiv-pack",
              "rom": {{"sha256": "{DIGEST}", "size_bytes": 3145728}},
              "collision": {{"cell_pixels": 16, "blocking_types": [8, 9, 10, 11, 12]}},
              "warps": {{"count": {}, "rect_units": "collision cells",

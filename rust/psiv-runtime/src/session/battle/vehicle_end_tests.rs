@@ -6,15 +6,10 @@
 //! vehicle at its static HP (`loc_77AE`, `ps4.asm:11309-11310`), so the saved
 //! HP never changes in a battle.
 
-use std::path::Path;
-
 use psiv_core::battle::{BattleEvent, Command, RoundOrders};
 use psiv_core::{Cell, Direction, Flag, StepFrames};
-use psiv_data::{BattleFiles, GameData};
 
 use crate::Runtime;
-
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
 
 /// The Ice Digger with a saved record at 101 of 960 HP fights encounter 132
 /// (the Dezolis formation the r8 trace met) at full static HP, spends one use
@@ -25,21 +20,18 @@ const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
 /// battle's 960; not writing the uses back leaves the record at 3.
 #[test]
 fn a_vehicle_battle_writes_back_uses_and_never_hp() {
-    let pack = Path::new(PACK);
-    if !pack.join("manifest.json").is_file() {
-        eprintln!("runtime pack absent; skipping");
+    let Some((data, files)) = crate::test_pack::try_both("manifest.json") else {
         return;
-    }
-    let files = BattleFiles::load(pack).unwrap();
+    };
     let mut rt = Runtime::new(
-        GameData::load(pack).unwrap(),
+        data,
         1,
         Cell::new(146, 50),
         Direction::Up,
         StepFrames::default(),
     )
     .unwrap();
-    rt.enable_battles(&files).unwrap();
+    rt.enable_battles(files).unwrap();
     rt.game.set(Flag::event(0x80)).unwrap();
     rt.set_vehicle_index(2).unwrap();
     {

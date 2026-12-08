@@ -2,10 +2,8 @@
 //! front-door change, a defeat or a scene fault closes, what the frame reports
 //! when an encounter cannot start, and the camp's cursor and target rules.
 
-use std::path::Path;
-
 use psiv_core::{Cell, CharId, DestinationMask, Direction, SceneFault, StepFrames};
-use psiv_data::{BattleFiles, GameData};
+use psiv_data::GameData;
 
 use super::camp::{CampPage, CampView, MenuInput};
 use super::destination::DestinationMode;
@@ -16,15 +14,8 @@ use super::{FlightView, FrameMode, Mode, Session};
 use crate::pad::{Button, Pad};
 use crate::{CampItem, Runtime, RuntimeEvent};
 
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
-
 fn data() -> Option<GameData> {
-    let pack = Path::new(PACK);
-    if !pack.join("manifest.json").is_file() {
-        eprintln!("runtime pack not present; skipping");
-        return None;
-    }
-    Some(GameData::load(pack).expect("decoded runtime pack"))
+    crate::test_pack::try_game_data("manifest.json")
 }
 
 /// The field at map `$13` with the battle pack armed and the party `party`.
@@ -38,7 +29,7 @@ fn runtime(data: GameData, party: [Option<CharId>; 5]) -> Runtime {
     )
     .expect("field runtime");
     runtime
-        .enable_battles(&BattleFiles::load(Path::new(PACK)).expect("battle pack"))
+        .enable_battles(crate::test_pack::battle_files())
         .expect("battles enable");
     runtime.game.set_party(party);
     runtime
@@ -275,10 +266,11 @@ fn the_destination_message_types_at_the_players_message_speed() {
 
 #[test]
 fn start_with_battle_rng_and_session_setter_switch_modes() {
-    let Some(data) = data() else { return };
-    let battles = BattleFiles::load(Path::new(PACK)).expect("battle pack");
+    let Some((data, battles)) = crate::test_pack::try_both("manifest.json") else {
+        return;
+    };
     let mut session = super::Session::start(data)
-        .with_battles(battles)
+        .with_battles(battles.clone())
         .with_battle_rng(psiv_core::BattleRngMode::Seeded(0x5555_AAAA))
         .field()
         .expect("field boot");
@@ -297,8 +289,8 @@ fn start_with_battle_rng_and_session_setter_switch_modes() {
 fn reapplying_same_seeded_rng_preserves_generator_state_and_new_seed_resets() {
     use psiv_core::battle::Rolls;
 
-    let sandbox = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../packs/sandbox"));
-    let data = GameData::load(sandbox).expect("sandbox pack");
+    let sandbox = psiv_testkit::sandbox_pack();
+    let data = GameData::load(&sandbox).expect("sandbox pack");
     let seed = 0x1234_5678;
     let mut session = super::Session::start(data)
         .with_battle_rng(psiv_core::BattleRngMode::Seeded(seed))

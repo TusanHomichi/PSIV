@@ -45,7 +45,7 @@ use serde_json::{Value, json};
 type Writes = BTreeMap<&'static str, Vec<(u32, u32, u16)>>;
 
 fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    psiv_testkit::repo_root()
 }
 
 /// The US image, or `None` (with a note) when the file is absent; a file that
@@ -74,17 +74,7 @@ fn rom() -> Option<&'static [u8]> {
 /// `PSIV_RUNTIME_PACK`, else the repo's `runtime-pack`, when it holds a
 /// manifest.
 fn pack() -> Option<PathBuf> {
-    let pack = std::env::var_os("PSIV_RUNTIME_PACK")
-        .map_or_else(|| repo().join("runtime-pack"), PathBuf::from);
-    if pack.join("manifest.json").is_file() {
-        Some(pack)
-    } else {
-        eprintln!(
-            "no runtime pack at {} (set PSIV_RUNTIME_PACK): pack checks skipped",
-            pack.display()
-        );
-        None
-    }
+    psiv_testkit::runtime_pack("manifest.json")
 }
 
 /// Every map record of the pack whose file name `select` takes, sorted.

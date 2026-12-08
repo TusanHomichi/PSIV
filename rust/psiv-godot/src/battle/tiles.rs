@@ -115,8 +115,6 @@ impl CommandTiles {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use psiv_data::CommandUiArt;
 
     /// The pack's command art is what the cartridge's VRAM holds: every tile
@@ -126,14 +124,10 @@ mod tests {
     /// pack or oracle state skips; an existing but stale pack fails.
     #[test]
     fn command_art_matches_the_oracle_vram() {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let pack = std::env::var_os("PSIV_RUNTIME_PACK")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| root.join("runtime-pack"));
-        if !pack.exists() {
-            eprintln!("runtime pack not present at {}; skipping", pack.display());
+        let Some(pack) = crate::test_support::runtime_pack() else {
             return;
-        }
+        };
+        let root = psiv_testkit::repo_root();
         let art = CommandUiArt::load(&pack).expect("existing command art pack must load");
         let state = root.join("oracle/states/battle_command_idle_vdp_25000.json");
         let Ok(text) = std::fs::read_to_string(&state) else {

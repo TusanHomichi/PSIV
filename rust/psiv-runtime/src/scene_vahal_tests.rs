@@ -11,13 +11,10 @@ use super::*;
 use psiv_core::{
     CharId, CollisionType, GameState, Input, PixelPos, RetailLocation, RetailSave, SceneOp,
 };
-use psiv_data::BattleFiles;
 
 /// The pack, loaded once for the whole module.
 fn pack() -> GameData {
-    static DATA: std::sync::OnceLock<GameData> = std::sync::OnceLock::new();
-    DATA.get_or_init(|| GameData::load(&pack_dir()).unwrap())
-        .clone()
+    crate::test_pack::game_data()
 }
 
 /// A runtime on `map` at `cell` with a party of `members` (character ids in
@@ -94,7 +91,7 @@ fn collect(rt: &mut Runtime, events: &[RuntimeEvent], tick: usize, run: &mut Run
         match event {
             RuntimeEvent::MapRefreshed => run.writes.push((tick, rt.effects.chunk_patches.clone())),
             RuntimeEvent::ScenePresentation {
-                op: SceneOp::PlaySound { id },
+                op: SceneOp::PlaySound(id),
                 ..
             } => run.sounds.push(*id),
             RuntimeEvent::SceneDialogue { entry } => {
@@ -627,8 +624,7 @@ fn wren_installs_the_burst_roc_and_the_positron_bolt_from_their_chests() {
     for (map, cell, event, chest, entry, slot, skill, event_flag, chest_flag) in cases {
         let mut rt = rt_at(map, cell, &PARTY, &[]);
         // Seat the roster the way `InitializeCharStats` does, from the pack.
-        let files = BattleFiles::load(&pack_dir()).unwrap();
-        rt.enable_battles(&files).unwrap();
+        rt.enable_battles(crate::test_pack::battle_files()).unwrap();
         let before = rt.game.roster().get(CharId(7)).cloned();
         let label = format!("map ${map:03X}");
         assert!(rt.game.is_clear(Flag::chest(chest_flag)), "{label}");

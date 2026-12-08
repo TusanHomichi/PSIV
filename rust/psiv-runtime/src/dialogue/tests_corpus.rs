@@ -5,8 +5,8 @@
 //! carries. If the flow and the extractor ever disagree, one of them is wrong
 //! about the cartridge.
 
-use super::tests::{pack_dir, pages};
-use psiv_data::{DialogueSet, PageEnd};
+use super::tests::pages;
+use psiv_data::PageEnd;
 use serde_json::Value;
 use std::fs;
 use std::path::PathBuf;
@@ -51,8 +51,7 @@ fn dialogue_window_matches_decoded_tape03_layout() {
     assert_eq!(oracle["captures"]["arrow"]["frame"], 7371);
     assert_eq!(oracle["captures"]["arrow"]["self_check_passed"], true);
 
-    let dir = pack_dir();
-    let set = DialogueSet::load(&dir).expect("the dialogue pack loads");
+    let set = crate::test_pack::try_dialogue_set().expect("the dialogue pack loads");
     let text = set.window.text_window.rect;
     assert_eq!(
         [text.x, text.y, text.width, text.height],
@@ -112,16 +111,9 @@ fn dialogue_window_matches_decoded_tape03_layout() {
 
 #[test]
 fn every_retail_entry_pages_exactly_as_the_extractor_says() {
-    let dir = pack_dir();
-    if !dir.join("dialogue").join("trees.json").is_file() {
-        eprintln!(
-            "skipping: no dialogue pack at {}. Build one with \
-             `psiv-pack <rom> runtime-pack/` (docs/DEVELOPMENT.md, \"Prepare the local pack\").",
-            dir.display()
-        );
+    let Some(set) = crate::test_pack::try_dialogue_set() else {
         return;
-    }
-    let set = DialogueSet::load(&dir).expect("the dialogue pack loads");
+    };
 
     let mut compared = 0usize;
     let mut shown = 0usize;
@@ -151,11 +143,9 @@ fn every_retail_entry_pages_exactly_as_the_extractor_says() {
 
 #[test]
 fn the_corpus_never_needs_a_third_line_or_a_wrapped_word() {
-    let dir = pack_dir();
-    if !dir.join("dialogue").join("trees.json").is_file() {
+    let Some(set) = crate::test_pack::try_dialogue_set() else {
         return;
-    }
-    let set = DialogueSet::load(&dir).expect("the dialogue pack loads");
+    };
     for tree in &set.trees.trees {
         for entry in &tree.entries {
             for (lines, _) in pages(entry) {

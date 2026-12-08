@@ -152,7 +152,7 @@ pub(super) fn flag_setters(rom: &[u8]) -> Result<Vec<(usize, &'static str)>, Pac
     }
     let names: BTreeSet<&str> = setters.iter().map(|(_, n)| *n).collect();
     if names.len() != FLAG_BANKS.len() {
-        return refuse("the four setters do not cover the four banks".into());
+        return refuse("the four setters do not cover the four banks");
     }
     Ok(setters)
 }
@@ -317,7 +317,7 @@ pub(super) fn read_first_control(
         }
     }
     let Some(mut out) = epilogue else {
-        return refuse("the chain did not start at Event_GameStart".into());
+        return refuse("the chain did not start at Event_GameStart");
     };
     out.insert("scene_chain", scenes);
     out.insert(

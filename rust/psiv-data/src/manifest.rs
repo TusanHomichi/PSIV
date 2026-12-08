@@ -18,11 +18,13 @@ use serde::{Deserialize, Serialize};
 /// Kept in step with `psiv-pack`'s `PACK_FORMAT_VERSION`, which moves
 /// whenever an emitted field changes meaning, disappears, or becomes
 /// required, so a pack an older release built is refused at load and the
-/// game offers to rebuild it instead of failing later. Format 3 requires
-/// the mounted battle's window art and vehicle panels in
-/// `battle/art/command_ui.json`. Mods written for an older format may still
-/// load: [`crate::mods::MIN_SUPPORTED_PACK_FORMAT_VERSION`] owns that range.
-pub const PACK_FORMAT_VERSION: u32 = 3;
+/// game offers to rebuild it instead of failing later. Format 4 slims
+/// unconsumed research provenance from `battle/enemy_animations.json`,
+/// `battle/art/enemy_overlays.json`, `battle/art/enemy_attacks.json`, and
+/// `maps/*.json`, and updates manifest `generator` to `"psiv-pack"`. Mods
+/// written for an older format may still load:
+/// [`crate::mods::MIN_SUPPORTED_PACK_FORMAT_VERSION`] owns that range.
+pub const PACK_FORMAT_VERSION: u32 = 4;
 
 /// The pack index.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -160,7 +162,7 @@ mod tests {
     fn manifest_text(extra_maps: &str) -> String {
         format!(
             r#"{{"format_version": {PACK_FORMAT_VERSION},
-                 "generator": "psiv_tools.pack",
+                 "generator": "psiv-pack",
                  "rom": {{"sha256": "{DIGEST}", "size_bytes": 3145728}},
                  "collision": {{"cell_pixels": 16, "blocking_types": [8, 9, 10, 11, 12]}},
                  "warps": {{"count": 7, "rect_units": "collision cells"}},
@@ -184,7 +186,7 @@ mod tests {
         assert_eq!(manifest.format_version, PACK_FORMAT_VERSION);
         assert_eq!(manifest.rom.sha256.as_str(), DIGEST);
         assert_eq!(manifest.rom.size_bytes, 3_145_728);
-        assert_eq!(manifest.generator.as_deref(), Some("psiv_tools.pack"));
+        assert_eq!(manifest.generator.as_deref(), Some("psiv-pack"));
 
         assert!(manifest.packs(MapId(0x010)));
         assert!(!manifest.packs(MapId(0x000)));

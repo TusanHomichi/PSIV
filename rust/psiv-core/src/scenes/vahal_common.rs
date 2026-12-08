@@ -2,7 +2,7 @@
 //! scenes (issue #82). Records are `docs/scenes/110_*` onward and
 //! `docs/field/PLATFORMS_AND_BELTS.md`.
 
-use crate::scene::{DialogueId, DialogueSource, DialogueWindow, RideOp, SceneOp};
+use crate::scene::{RideOp, SceneOp};
 use crate::state::Flag;
 
 /// `SFXID_ConveyorBelt` (`ps4.constants.asm:1027`), the platforms' and the
@@ -25,30 +25,17 @@ pub(super) const PLATFORM_OBJECT: u16 = 0x124;
 /// platform sits 60 frames before it moves.
 const PLATFORM_SETTLE_FRAMES: u16 = 60;
 
-/// `Event_GetAndRunDialogue` (`$5AC66`) on entry `entry` of the map's tree.
-pub(super) const fn standard(entry: u16) -> SceneOp {
-    SceneOp::RunDialogue {
-        source: DialogueSource::Entry(DialogueId(entry)),
-        window: DialogueWindow::Standard,
-    }
-}
-
 /// `moveq #id, d0 / jsr EventFlags_Set` (`$57666`).
-pub(super) const fn set_event(id: u16) -> SceneOp {
-    SceneOp::SetFlag {
-        flag: Flag::event(id),
-        value: true,
-    }
-}
+pub(super) use super::set_event_flag as set_event;
 
 /// `move.b #id, (Sound_Index).l`.
 pub(super) const fn sound(id: u8) -> SceneOp {
-    SceneOp::PlaySound { id }
+    SceneOp::PlaySound(id)
 }
 
 /// `DoMapUpdateLoop` with the retail `d0`; the scene records `d0 + 1`.
 pub(super) const fn wait(ticks: u16) -> SceneOp {
-    SceneOp::Wait { ticks }
+    SceneOp::Wait(ticks)
 }
 
 /// `TempEveFlags_Toggle` (`$576EA`).
@@ -127,7 +114,7 @@ pub(super) const fn platform(
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(clear.start),
         },
-        SceneOp::Jump { to: 8 },
+        SceneOp::Jump(8),
         platform_object(slot, set.object.0, set.object.1),
         SceneOp::OverlapCharacters,
         SceneOp::WriteMapChunks {
@@ -136,9 +123,7 @@ pub(super) const fn platform(
         // `RefreshPlaneFG`, `RunMapUpdates`, `DMAPlane_A_VInt` (`$06C4E0`):
         // the start pair's frame.
         SceneOp::DmaPlanes,
-        SceneOp::WaitFrames {
-            frames: PLATFORM_SETTLE_FRAMES,
-        },
+        SceneOp::WaitFrames(PLATFORM_SETTLE_FRAMES),
         sound(SFX_CONVEYOR_BELT),
         // `lea ride_table(pc), a3` (`$06C4FA`), `TempEveFlags_Test` again.
         test_temp(flag, 16, 12),
@@ -147,7 +132,7 @@ pub(super) const fn platform(
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(clear.end),
         },
-        SceneOp::Jump { to: 19 },
+        SceneOp::Jump(19),
         ride(slot, set.ride.0, set.ride.1),
         toggle_temp(flag),
         SceneOp::WriteMapChunks {

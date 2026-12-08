@@ -34,9 +34,8 @@
 
 use crate::scene::{DialogueSource, DialogueWindow, SceneOp};
 use crate::scene_presentation::{PaletteBuffer, PaletteSource, PresentationOp};
-use crate::scene_runner::Scene;
 use crate::scene_types::{GetOffOp, SystemLine};
-use crate::trigger::EventIndex;
+use crate::scenes::scene;
 
 /// `MusicID_LandMaster` (`ps4.constants.asm:930`).
 const MUSIC_LAND_MASTER: u8 = 0x8D;
@@ -62,98 +61,73 @@ const HYDROFOIL_ART: u32 = 0x0029_71A4;
 /// See [`HYDROFOIL_ART`].
 const HYDROFOIL_PALETTE: u32 = 0x0029_758E;
 
-/// `Event_BoardingLandRover`, EventPtrs[`$09`] (`ps4.asm:144950-145008`).
-pub static BOARDING_LAND_ROVER: Scene = Scene {
-    name: "Event_BoardingLandRover",
-    event: EventIndex(0x0009),
-    ops: &[
+scene! {
+    /// `Event_BoardingLandRover`, EventPtrs[`$09`] (`ps4.asm:144950-145008`).
+    BOARDING_LAND_ROVER = "Event_BoardingLandRover", 0x0009, [
         SceneOp::OverlapCharacters,
-        SceneOp::Presentation {
-            op: PresentationOp::RebuildSprites,
-        },
+        SceneOp::Presentation(PresentationOp::RebuildSprites),
         SceneOp::PlayMusicIfSavedDifferent {
             id: MUSIC_LAND_MASTER,
         },
-        SceneOp::Presentation {
-            op: PresentationOp::LoadSceneAsset {
+        SceneOp::Presentation(PresentationOp::LoadSceneAsset {
                 source_rom_addr: LAND_ROVER_ART,
                 destination_ram: RAM_START,
-            },
-        },
-        SceneOp::Presentation {
-            op: PresentationOp::PaletteCopy {
+            }),
+        SceneOp::Presentation(PresentationOp::PaletteCopy {
                 source: PaletteSource::Rom(LAND_ROVER_PALETTE),
                 destination: PaletteBuffer::Live,
                 start: PALETTE_LINE_4,
                 words: 17,
-            },
-        },
+            }),
         SceneOp::AlignVehicleBoarding { index: 1 },
         SceneOp::SetVehicleIndex { index: 1 },
-    ],
-};
 
-/// `Event_BoardingIceDigger`, EventPtrs[`$0A`] (`ps4.asm:145009-145067`).
-pub static BOARDING_ICE_DIGGER: Scene = Scene {
-    name: "Event_BoardingIceDigger",
-    event: EventIndex(0x000A),
-    ops: &[
+    ];
+
+    /// `Event_BoardingIceDigger`, EventPtrs[`$0A`] (`ps4.asm:145009-145067`).
+    BOARDING_ICE_DIGGER = "Event_BoardingIceDigger", 0x000A, [
         SceneOp::OverlapCharacters,
-        SceneOp::Presentation {
-            op: PresentationOp::RebuildSprites,
-        },
+        SceneOp::Presentation(PresentationOp::RebuildSprites),
         SceneOp::PlayMusicIfSavedDifferent {
             id: MUSIC_LAND_MASTER,
         },
-        SceneOp::Presentation {
-            op: PresentationOp::LoadSceneAsset {
+        SceneOp::Presentation(PresentationOp::LoadSceneAsset {
                 source_rom_addr: ICE_DIGGER_ART,
                 destination_ram: RAM_START,
-            },
-        },
-        SceneOp::Presentation {
-            op: PresentationOp::PaletteCopy {
+            }),
+        SceneOp::Presentation(PresentationOp::PaletteCopy {
                 source: PaletteSource::Rom(ICE_DIGGER_PALETTE),
                 destination: PaletteBuffer::Live,
                 start: PALETTE_LINE_4,
                 words: 17,
-            },
-        },
+            }),
         SceneOp::AlignVehicleBoarding { index: 2 },
         SceneOp::SetVehicleIndex { index: 2 },
-    ],
-};
 
-/// `Event_BoardingHydrofoil`, EventPtrs[`$0B`] (`ps4.asm:145068-145127`).
-pub static BOARDING_HYDROFOIL: Scene = Scene {
-    name: "Event_BoardingHydrofoil",
-    event: EventIndex(0x000B),
-    ops: &[
+    ];
+
+    /// `Event_BoardingHydrofoil`, EventPtrs[`$0B`] (`ps4.asm:145068-145127`).
+    BOARDING_HYDROFOIL = "Event_BoardingHydrofoil", 0x000B, [
         SceneOp::OverlapCharacters,
-        SceneOp::Presentation {
-            op: PresentationOp::RebuildSprites,
-        },
+        SceneOp::Presentation(PresentationOp::RebuildSprites),
         SceneOp::PlayMusicIfSavedDifferent {
             id: MUSIC_LAND_MASTER,
         },
-        SceneOp::Presentation {
-            op: PresentationOp::LoadSceneAsset {
+        SceneOp::Presentation(PresentationOp::LoadSceneAsset {
                 source_rom_addr: HYDROFOIL_ART,
                 destination_ram: RAM_START,
-            },
-        },
-        SceneOp::Presentation {
-            op: PresentationOp::PaletteCopy {
+            }),
+        SceneOp::Presentation(PresentationOp::PaletteCopy {
                 source: PaletteSource::Rom(HYDROFOIL_PALETTE),
                 destination: PaletteBuffer::Live,
                 start: PALETTE_LINE_4,
                 words: 17,
-            },
-        },
+            }),
         SceneOp::AlignVehicleBoarding { index: 3 },
         SceneOp::SetVehicleIndex { index: 3 },
-    ],
-};
+
+    ];
+}
 
 /// `Pal_Init_Line_3`, copied to `Palette_Line_3` (`$FFFFFB40`) on the way
 /// down: `moveq #$10, d7 / trap #1` moves seventeen words, one into line 4.
@@ -162,19 +136,17 @@ const PAL_INIT_LINE_3: u32 = 0x0029_6300;
 /// See [`PAL_INIT_LINE_3`].
 const PALETTE_LINE_3: u8 = 32;
 
-/// `$0010`, `Event_GettingOffVehicle`, EventPtrs[`$10`], retail
-/// `$06BEF8..$06C023` (`ps4.asm:145343-145413`; record
-/// `docs/scenes/207_GettingOffVehicle.md`). `loc_56084` writes the index when
-/// a button reaches the field input while the party rides.
-///
-/// On open ground every character object is rebuilt on the machine's spot and
-/// facing (`loc_6BF4E`), `Vehicle_Index` goes to 0 and the map's music plays.
-/// Anywhere else `CannotGetOffString` opens until a press, the window goes and
-/// the map's chunks reload; the party stays mounted.
-pub static GETTING_OFF_VEHICLE: Scene = Scene {
-    name: "Event_GettingOffVehicle",
-    event: EventIndex(0x0010),
-    ops: &[
+scene! {
+    /// `$0010`, `Event_GettingOffVehicle`, EventPtrs[`$10`], retail
+    /// `$06BEF8..$06C023` (`ps4.asm:145343-145413`; record
+    /// `docs/scenes/207_GettingOffVehicle.md`). `loc_56084` writes the index when
+    /// a button reaches the field input while the party rides.
+    ///
+    /// On open ground every character object is rebuilt on the machine's spot and
+    /// facing (`loc_6BF4E`), `Vehicle_Index` goes to 0 and the map's music plays.
+    /// Anywhere else `CannotGetOffString` opens until a press, the window goes and
+    /// the map's chunks reload; the party stays mounted.
+    GETTING_OFF_VEHICLE = "Event_GettingOffVehicle", 0x0010, [
         // 0: `loc_4587A`, then the `tst.w d7 / bne loc_6BFB4` each machine
         // reaches.
         SceneOp::GetOff(GetOffOp::BranchIfBlocked {
@@ -182,19 +154,15 @@ pub static GETTING_OFF_VEHICLE: Scene = Scene {
             if_clear: 1,
         }),
         // 1-2: `Field_BuildSprites`, `VInt_Prepare`.
-        SceneOp::Presentation {
-            op: PresentationOp::RebuildSprites,
-        },
-        SceneOp::WaitFrames { frames: 1 },
+        SceneOp::Presentation(PresentationOp::RebuildSprites),
+        SceneOp::WaitFrames(1),
         // 3
-        SceneOp::Presentation {
-            op: PresentationOp::PaletteCopy {
+        SceneOp::Presentation(PresentationOp::PaletteCopy {
                 source: PaletteSource::Rom(PAL_INIT_LINE_3),
                 destination: PaletteBuffer::Live,
                 start: PALETTE_LINE_3,
                 words: 17,
-            },
-        },
+            }),
         // 4-5: `loc_6BF4E` and `Vehicle_Index := 0`, then `AdjustMusicIDs`.
         SceneOp::SetVehicleIndex { index: 0 },
         SceneOp::GetOff(GetOffOp::PlayMapMusic),
@@ -205,8 +173,7 @@ pub static GETTING_OFF_VEHICLE: Scene = Scene {
             source: DialogueSource::System(SystemLine::CannotGetOff),
             window: DialogueWindow::Standard,
         },
-        SceneOp::Presentation {
-            op: PresentationOp::ReloadMapChunks,
-        },
-    ],
-};
+        SceneOp::Presentation(PresentationOp::ReloadMapChunks),
+
+    ];
+}

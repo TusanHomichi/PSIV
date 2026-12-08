@@ -1,57 +1,27 @@
 //! Real JSON -> native commands -> victory -> field -> save/continue.
 use crate::Runtime;
-use psiv_core::battle::{BattleEvent, Command, FighterId, Outcome, RoundOrders};
-use psiv_core::{CharId, GameState, RetailLocation, RetailSave, StepFrames};
-use psiv_data::{BattleFiles, GameData};
+use crate::test_pack::{RuntimeFixture, fighter_id as id};
+use psiv_core::battle::{BattleEvent, Command, Outcome, RoundOrders};
+use psiv_core::{CharId, StepFrames};
 use std::path::Path;
-
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
-fn id(n: u8) -> FighterId {
-    FighterId::new(n).unwrap()
-}
 
 #[test]
 fn early_party_techniques_survive_victory_and_save_continue() {
-    let pack = Path::new(PACK);
-    if !pack.join("manifest.json").is_file() {
+    if crate::test_pack::path("manifest.json").is_none() {
         eprintln!("runtime pack not present; skipping");
         return;
     }
-    let files = BattleFiles::load(pack).unwrap();
-    let mut initial = Runtime::new(
-        GameData::load(pack).unwrap(),
-        0x13,
-        psiv_core::Cell { x: 48, y: 19 },
-        psiv_core::Direction::Down,
-        StepFrames::default(),
-    )
-    .unwrap();
-    initial.enable_battles(&files).unwrap();
-    let mut game = GameState::from_snapshot(&initial.game().snapshot());
-    game.set_party([
-        Some(CharId(0)),
-        Some(CharId(1)),
-        Some(CharId(2)),
-        None,
-        None,
-    ]);
-    game.roster_mut().get_mut(CharId(0)).unwrap().curr_hp = 20;
-    let mut runtime = Runtime::from_save(
-        GameData::load(pack).unwrap(),
-        RetailSave {
-            snapshot: game.snapshot(),
-            location: RetailLocation {
-                world_index: 0,
-                map_index_2: 0,
-                map_index: 0x17,
-                char_x: 0x1E0,
-                char_y: 0x120,
-            },
-        },
-        StepFrames::default(),
-    )
-    .unwrap();
-    runtime.enable_battles(&files).unwrap();
+    let mut runtime = RuntimeFixture::new(0x17)
+        .party([
+            Some(CharId(0)),
+            Some(CharId(1)),
+            Some(CharId(2)),
+            None,
+            None,
+        ])
+        .build_with(|game| {
+            game.roster_mut().get_mut(CharId(0)).unwrap().curr_hp = 20;
+        });
     // Optional reproducible Godot fixture. Isolated directory only; the test
     // never touches the player's normal save location.
     if let Some(directory) = std::env::var_os("PSIV_COMBAT_SMOKE_SAVE_DIR") {
@@ -149,12 +119,14 @@ fn early_party_techniques_survive_victory_and_save_continue() {
     let directory = psiv_testkit::scratch_dir("technique-save");
     runtime.save_slot(&directory, 0).unwrap();
     let mut loaded = Runtime::load_slot(
-        GameData::load(pack).unwrap(),
+        crate::test_pack::game_data(),
         &directory,
         0,
         StepFrames::default(),
     )
     .unwrap();
-    loaded.enable_battles(&files).unwrap();
+    loaded
+        .enable_battles(crate::test_pack::battle_files())
+        .unwrap();
     assert_eq!(loaded.game().snapshot(), snapshot);
 }

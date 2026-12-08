@@ -17,10 +17,7 @@ pub(super) fn catalog(files: &psiv_data::BattleFiles) -> BTreeMap<u8, LootItem> 
             (
                 item.id,
                 LootItem {
-                    name: item
-                        .display_name
-                        .clone()
-                        .unwrap_or_else(|| item.symbol.clone()),
+                    name: item.label().to_owned(),
                     // loc_67ABA: type 9 or price zero cannot be discarded. Old packs
                     // without the word remain protected until they are regenerated.
                     necessary: item.kind.id == 9 || item.meseta_cost.is_none_or(|price| price == 0),

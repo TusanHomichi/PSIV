@@ -1,10 +1,7 @@
 //! Family regressions with synthetic parameters; cartridge values stay in the
 //! decoded pack and captured replay fixtures.
 use super::*;
-
-fn id(n: u8) -> FighterId {
-    FighterId::new(n).unwrap()
-}
+use crate::battle::fixtures::{RosterBuilder, id};
 
 fn skill(id: u8, effect: u8, range: u8) -> Skill {
     Skill {
@@ -21,16 +18,17 @@ fn skill(id: u8, effect: u8, range: u8) -> Skill {
 }
 
 fn roster(data: &BattleData) -> Roster {
-    let mut result = Roster::new();
-    for record in [fixtures::chaz(), fixtures::alys(), fixtures::hahn()] {
-        let member = PartyMember::seat(&record, data).unwrap();
-        result.add_party_member(member.character, member.name, member.stats);
-    }
     let mut enemy = fixtures::zoran_bult();
     enemy.hp = 800;
-    result.add_enemy(1, &enemy);
-    result.add_enemy(2, &enemy);
-    result
+    RosterBuilder::new()
+        .party(
+            data,
+            &[fixtures::chaz(), fixtures::alys(), fixtures::hahn()],
+            |_, _| {},
+        )
+        .enemy(1, &enemy)
+        .enemy(2, &enemy)
+        .build()
 }
 
 fn cast(

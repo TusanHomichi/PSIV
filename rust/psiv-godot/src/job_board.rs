@@ -23,6 +23,7 @@ use psiv_runtime::JobBoardView;
 
 use crate::Field;
 use crate::camp::chrome::{CampChrome, Quad};
+use crate::window_chrome::init_overlay_node;
 use crate::window_layer::WindowLayer;
 use crate::window_palette::WindowNode;
 
@@ -70,9 +71,7 @@ impl INode2D for JobBoardScreen {
     }
 
     fn ready(&mut self) {
-        self.base_mut().set_z_index(1000);
-        self.base_mut().set_z_as_relative(false);
-        self.base_mut().set_visible(false);
+        init_overlay_node(&mut self.base_mut());
         self.layers();
     }
 }
@@ -140,15 +139,14 @@ impl JobBoardScreen {
         let (x, y) = (i32::from(window.x), i32::from(window.y));
         let width = i32::from(window.width);
         let columns = i32::from(view.columns);
-        let mut quads = BoardQuads {
-            window: chrome.frame_cells(
-                x + (width - columns) / 2,
-                y,
-                columns,
-                i32::from(window.height),
-            ),
-            ..BoardQuads::default()
-        };
+        let mut quads = BoardQuads::default();
+        chrome.push_frame_cells(
+            &mut quads.window,
+            x + (width - columns) / 2,
+            y,
+            columns,
+            i32::from(window.height),
+        );
         if columns < width {
             return quads;
         }
@@ -187,14 +185,13 @@ impl JobBoardScreen {
 impl Field {
     /// Hands the board node what the session shows, over the camera's frame.
     pub(crate) fn present_job_board(&mut self) {
+        let top_left = self.surface_top_left();
         let view = self
             .session
             .as_ref()
-            .and_then(|session| session.job_board_view())
-            .cloned();
-        let top_left = self.surface_top_left();
+            .and_then(|session| session.job_board_view());
         if let Some(screen) = self.job_board.as_mut() {
-            screen.bind_mut().sync(view.as_ref(), top_left);
+            screen.bind_mut().sync(view, top_left);
         }
     }
 }

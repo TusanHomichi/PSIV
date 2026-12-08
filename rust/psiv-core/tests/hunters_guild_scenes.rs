@@ -198,7 +198,7 @@ fn play(
                     input = SceneInput::DialogueEnded;
                 }
                 SceneEffect::Presentation {
-                    op: SceneOp::SetDialogueTree { rom_addr },
+                    op: SceneOp::SetDialogueTree(rom_addr),
                 } => tree = rom_addr,
                 SceneEffect::ChoiceRequested => input = SceneInput::Choice(yes),
                 SceneEffect::Presentation {
@@ -408,7 +408,7 @@ fn the_scene_holds_the_routines_ten_tree_loads() {
     let loads = scene
         .ops
         .iter()
-        .filter(|op| matches!(op, SceneOp::SetDialogueTree { .. }))
+        .filter(|op| matches!(op, SceneOp::SetDialogueTree(_)))
         .count();
     assert_eq!(loads, 10);
     assert!(

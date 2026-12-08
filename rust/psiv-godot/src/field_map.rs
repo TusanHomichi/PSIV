@@ -95,66 +95,30 @@ impl Field {
             .and_then(|r| r.patch_tiles.clone())
             .filter(|_| !blits.is_empty());
 
+        let ctx = MapLayerContext {
+            assets: &self.pack_assets,
+            palette_images,
+            art_cycles: &art_cycles,
+            atlas: atlas.as_ref(),
+            blits: &blits,
+            live,
+            map_id: id,
+        };
+
         match runtime.map_png().map(str::to_owned) {
             Some(name) => {
-                let source = map_image_source(live, palette_images, &name);
-                let (loaded, indexed) = load_map_image(&self.pack_assets, source, &name);
-                match loaded {
-                    Some(mut image) => {
-                        if let Some(tiles) = &atlas {
-                            // Match the map's colour representation: when a mod
-                            // supplies a baked RGB/RGBA map PNG on a live-palette
-                            // map, load the baked patch atlas so open doors blit
-                            // cleanly instead of colliding with `_indices.png`.
-                            let source = map_image_source(indexed, palette_images, &tiles.png);
-                            match load_map_image(&self.pack_assets, source, &tiles.png) {
-                                (Some(_), atlas_indexed) if atlas_indexed != indexed => {
-                                    godot_error!(
-                                        "patch atlas {} does not match the map's colours",
-                                        tiles.png
-                                    );
-                                }
-                                (Some(atlas_img), _) => {
-                                    blit_patch_tiles(&mut image, &atlas_img, tiles, &blits, true);
-                                    godot_print!(
-                                        "map {id:#05x}: {} patch tile(s) applied",
-                                        blits.len()
-                                    );
-                                }
-                                (None, _) => {
-                                    godot_error!("could not load patch atlas {}", tiles.png);
-                                }
-                            }
-                        }
-                        if let Some(texture) = ImageTexture::create_from_image(&image)
-                            && let Some(sprite) = self.map_sprite.as_mut()
-                        {
-                            sprite.set_texture(&texture);
-                            self.map_palette.attach(sprite, indexed);
-                            any_indexed |= indexed;
-                            // A scene's InitVramAndCram may have blanked the
-                            // field; a map redraw is what restores it — the
-                            // actor sprites ride the same reload.
-                            sprite.set_visible(true);
-                            self.presentation.set_vram_blanked(false);
-                            if let Some(frames) = art_cycles.get(&name).filter(|f| f.len() > 1) {
-                                self.map_art_frames = build_art_cycle_textures(
-                                    &self.pack_assets,
-                                    palette_images,
-                                    &name,
-                                    &texture,
-                                    indexed,
-                                    frames,
-                                    atlas.as_ref(),
-                                    &blits,
-                                    false,
-                                );
-                            }
-                        }
-                    }
-                    None => {
-                        godot_error!("could not load map image {name}");
-                    }
+                if let Some(layer) = load_map_layer(&ctx, &name, false)
+                    && let Some(sprite) = self.map_sprite.as_mut()
+                {
+                    sprite.set_texture(&layer.texture);
+                    self.map_palette.attach(sprite, layer.indexed);
+                    any_indexed |= layer.indexed;
+                    // A scene's InitVramAndCram may have blanked the
+                    // field; a map redraw is what restores it — the
+                    // actor sprites ride the same reload.
+                    sprite.set_visible(true);
+                    self.presentation.set_vram_blanked(false);
+                    self.map_art_frames = layer.art_frames;
                 }
             }
             None => {
@@ -167,58 +131,12 @@ impl Field {
         if let Some(sprite) = self.overlay_sprite.as_mut() {
             match over {
                 Some(name) => {
-                    let source = map_image_source(live, palette_images, &name);
-                    let (loaded, indexed) = load_map_image(&self.pack_assets, source, &name);
-                    match loaded {
-                        Some(mut image) => {
-                            // The overlay atlas mirrors the base one: same
-                            // indices, above-sprites pixels only.
-                            if let Some(tiles) = &atlas
-                                && let Some(over_png) = &tiles.png_over
-                            {
-                                let source = map_image_source(indexed, palette_images, over_png);
-                                let (atlas_img, atlas_indexed) =
-                                    load_map_image(&self.pack_assets, source, over_png);
-                                if atlas_img.is_some() && atlas_indexed != indexed {
-                                    godot_error!(
-                                        "overlay atlas {over_png} does not match the map's colours"
-                                    );
-                                } else if let Some(atlas_img) = atlas_img {
-                                    blit_patch_tiles(&mut image, &atlas_img, tiles, &blits, false);
-                                } else {
-                                    godot_error!("could not load overlay atlas {over_png}");
-                                }
-                            }
-                            match ImageTexture::create_from_image(&image) {
-                                Some(texture) => {
-                                    sprite.set_texture(&texture);
-                                    self.map_palette.attach(sprite, indexed);
-                                    any_indexed |= indexed;
-                                    sprite.set_visible(true);
-                                    if let Some(frames) =
-                                        art_cycles.get(&name).filter(|f| f.len() > 1)
-                                    {
-                                        self.overlay_art_frames = build_art_cycle_textures(
-                                            &self.pack_assets,
-                                            palette_images,
-                                            &name,
-                                            &texture,
-                                            indexed,
-                                            frames,
-                                            atlas.as_ref(),
-                                            &blits,
-                                            true,
-                                        );
-                                    }
-                                }
-                                None => {
-                                    godot_error!("could not texture overlay {name}");
-                                }
-                            }
-                        }
-                        None => {
-                            godot_error!("could not load overlay {name}");
-                        }
+                    if let Some(layer) = load_map_layer(&ctx, &name, true) {
+                        sprite.set_texture(&layer.texture);
+                        self.map_palette.attach(sprite, layer.indexed);
+                        any_indexed |= layer.indexed;
+                        sprite.set_visible(true);
+                        self.overlay_art_frames = layer.art_frames;
                     }
                 }
                 None => sprite.set_visible(false),
@@ -487,26 +405,109 @@ fn blit_patch_tiles(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+struct MapLayerContext<'a> {
+    assets: &'a PackAssets,
+    palette_images: Option<&'a std::collections::BTreeMap<String, String>>,
+    art_cycles: &'a std::collections::BTreeMap<String, Vec<String>>,
+    atlas: Option<&'a psiv_data::PatchTiles>,
+    blits: &'a [(u32, u32, u32)],
+    live: bool,
+    map_id: u16,
+}
+
+struct LoadedMapLayer {
+    texture: Gd<ImageTexture>,
+    indexed: bool,
+    art_frames: Vec<Gd<ImageTexture>>,
+}
+
+fn load_map_layer(ctx: &MapLayerContext<'_>, name: &str, overlay: bool) -> Option<LoadedMapLayer> {
+    let source = map_image_source(ctx.live, ctx.palette_images, name);
+    let (loaded, indexed) = load_map_image(ctx.assets, source, name);
+    let Some(mut image) = loaded else {
+        if overlay {
+            godot_error!("could not load overlay {name}");
+        } else {
+            godot_error!("could not load map image {name}");
+        }
+        return None;
+    };
+    if let Some(tiles) = ctx.atlas {
+        // Match the map's colour representation: when a mod supplies a baked
+        // RGB/RGBA map PNG on a live-palette map, load the baked patch atlas
+        // so open doors blit cleanly instead of colliding with `_indices.png`.
+        // The overlay atlas mirrors the base one: same indices, above-sprites
+        // pixels only.
+        let atlas_png = if overlay {
+            tiles.png_over.as_deref()
+        } else {
+            Some(tiles.png.as_str())
+        };
+        if let Some(atlas_png) = atlas_png {
+            let source = map_image_source(indexed, ctx.palette_images, atlas_png);
+            match load_map_image(ctx.assets, source, atlas_png) {
+                (Some(_), atlas_indexed) if atlas_indexed != indexed => {
+                    if overlay {
+                        godot_error!("overlay atlas {atlas_png} does not match the map's colours");
+                    } else {
+                        godot_error!("patch atlas {atlas_png} does not match the map's colours");
+                    }
+                }
+                (Some(atlas_img), _) => {
+                    blit_patch_tiles(&mut image, &atlas_img, tiles, ctx.blits, !overlay);
+                    if !overlay {
+                        godot_print!(
+                            "map {:#05x}: {} patch tile(s) applied",
+                            ctx.map_id,
+                            ctx.blits.len()
+                        );
+                    }
+                }
+                (None, _) => {
+                    if overlay {
+                        godot_error!("could not load overlay atlas {atlas_png}");
+                    } else {
+                        godot_error!("could not load patch atlas {atlas_png}");
+                    }
+                }
+            }
+        }
+    }
+    let Some(texture) = ImageTexture::create_from_image(&image) else {
+        if overlay {
+            godot_error!("could not texture overlay {name}");
+        }
+        return None;
+    };
+    let art_frames = ctx
+        .art_cycles
+        .get(name)
+        .filter(|f| f.len() > 1)
+        .map(|frames| build_art_cycle_textures(ctx, name, &texture, indexed, frames, overlay))
+        .unwrap_or_default();
+    Some(LoadedMapLayer {
+        texture,
+        indexed,
+        art_frames,
+    })
+}
+
 fn build_art_cycle_textures(
-    assets: &PackAssets,
-    palette_images: Option<&std::collections::BTreeMap<String, String>>,
+    ctx: &MapLayerContext<'_>,
     base_name: &str,
     base_texture: &Gd<ImageTexture>,
     base_indexed: bool,
     frame_names: &[String],
-    atlas: Option<&psiv_data::PatchTiles>,
-    blits: &[(u32, u32, u32)],
     overlay: bool,
 ) -> Vec<Gd<ImageTexture>> {
-    let atlas_img = atlas.and_then(|tiles| {
+    let atlas_img = ctx.atlas.and_then(|tiles| {
         let atlas_name = if overlay {
             tiles.png_over.as_deref()?
         } else {
             tiles.png.as_str()
         };
-        let source = map_image_source(base_indexed, palette_images, atlas_name);
-        let (img, indexed) = load_map_image(assets, source, atlas_name);
+        let source = map_image_source(base_indexed, ctx.palette_images, atlas_name);
+        let (img, indexed) = load_map_image(ctx.assets, source, atlas_name);
         (indexed == base_indexed).then_some(img).flatten()
     });
     frame_names
@@ -515,8 +516,8 @@ fn build_art_cycle_textures(
             if frame_name == base_name {
                 return base_texture.clone();
             }
-            let source = map_image_source(base_indexed, palette_images, frame_name);
-            let (loaded, frame_indexed) = load_map_image(assets, source, frame_name);
+            let source = map_image_source(base_indexed, ctx.palette_images, frame_name);
+            let (loaded, frame_indexed) = load_map_image(ctx.assets, source, frame_name);
             if frame_indexed != base_indexed {
                 godot_error!("art-cycle frame {frame_name} does not match the map's colours");
                 return base_texture.clone();
@@ -525,8 +526,8 @@ fn build_art_cycle_textures(
                 godot_error!("could not load art-cycle frame {frame_name}");
                 return base_texture.clone();
             };
-            if let (Some(tiles), Some(atlas_img)) = (atlas, atlas_img.as_ref()) {
-                blit_patch_tiles(&mut image, atlas_img, tiles, blits, false);
+            if let (Some(tiles), Some(atlas_img)) = (ctx.atlas, atlas_img.as_ref()) {
+                blit_patch_tiles(&mut image, atlas_img, tiles, ctx.blits, false);
             }
             ImageTexture::create_from_image(&image).unwrap_or_else(|| {
                 godot_error!("could not texture art-cycle frame {frame_name}");

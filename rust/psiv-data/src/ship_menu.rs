@@ -447,13 +447,9 @@ mod tests {
     /// destination menu does not): the facts the cartridge states.
     #[test]
     fn the_local_pack_screen_holds_the_cartridges_strings_windows_and_pictures() {
-        let root = std::env::var_os("PSIV_RUNTIME_PACK")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime-pack"));
-        if !root.join("manifest.json").is_file() {
-            eprintln!("runtime pack absent; skipping local ship screen");
+        let Some(root) = psiv_testkit::runtime_pack("manifest.json") else {
             return;
-        }
+        };
         let data = crate::GameData::load(&root).expect("local pack loads");
         let Some(menu) = data.ship_menu() else {
             eprintln!("ship screen absent; skipping local ship screen");

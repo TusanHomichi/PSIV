@@ -1,4 +1,4 @@
-//! Retail `RunMapUpdates` programs: the port of `psiv_tools/map_updates.py`,
+//! Retail `RunMapUpdates` programs: the port of retired `psiv_tools.map_updates`,
 //! which owns the reasons (#216, slice 3; `docs/field/MAP_UPDATES.md` is the
 //! census). The dispatcher names its own 64-entry `bra.w` table, and code picks
 //! the clocks, CRAM destinations, gates and ROM tables: nothing here embeds a
@@ -7,14 +7,11 @@
 
 use std::collections::BTreeMap;
 
-use sha2::{Digest, Sha256};
-
 use super::records::MapRecord;
-use crate::PackError;
 use crate::json::Json;
 use crate::m68k::{bra_target, l, self_bounded_bra_table, sw, w};
-use crate::png::hex;
-use crate::rom::hex6;
+use crate::rom::{hex6, sha256};
+use crate::{PackError, refuse};
 
 #[cfg(test)]
 mod retail_tests;
@@ -22,6 +19,7 @@ mod retail_tests;
 const NAMES: [&str; 64] = [
     "MapUpdate_NoUpdate",
     "MapUpdate_MotaWaterPal",
+    // `MotaTownsWaterCyclingPal`: four columns at byte displacements 0, 8, 16, 24 (`ps4.asm:112992-113016`).
     "MapUpdate_MotaTownsWaterPal",
     "MapUpdate_PiataBasementB2_MonstersPal",
     "MapUpdate_MotaQuicksandPal",
@@ -86,10 +84,6 @@ const NAMES: [&str; 64] = [
     "MapUpdate_NoUpdate7",
 ];
 const NO_OP: [u8; 4] = [0x70, 0x00, 0x4E, 0x75];
-
-fn refuse<T>(message: impl Into<String>) -> Result<T, PackError> {
-    Err(PackError(message.into()))
-}
 
 /// `dispatch_table`: from `RunMapUpdates`, not the fork's build addresses.
 fn dispatch_table(rom: &[u8]) -> Result<usize, PackError> {
@@ -717,7 +711,7 @@ pub fn extract_map_updates<'a>(
                 .with("routine", NAMES[index])
                 .with("address", hex6(address))
                 .with("program", program(rom, code, address, index)?)
-                .with("code_sha256", hex(&Sha256::digest(code))),
+                .with("code_sha256", sha256(code)),
         );
     }
     let mut per_map = BTreeMap::new();

@@ -23,7 +23,7 @@
 //! lock would refuse.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 
@@ -121,7 +121,7 @@ renderer/rendering_method=\"gl_compatibility\"\n";
 static RUNS: Mutex<()> = Mutex::new(());
 
 fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    psiv_testkit::repo_root()
 }
 
 struct Run {

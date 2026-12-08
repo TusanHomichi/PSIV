@@ -8,11 +8,10 @@
 
 use super::RIKA;
 use crate::geom::Direction;
-use crate::scene::{ActorRef, Axis, DialogueId, DialogueSource, DialogueWindow, SceneOp};
+use crate::scene::{ActorRef, Axis, DialogueWindow, SceneOp};
 use crate::scene_presentation::{PresentationAsset, PresentationOp};
-use crate::scene_runner::Scene;
+use crate::scenes::{cutscene, face, scene, set_event_flag, standard};
 use crate::state::Flag;
-use crate::trigger::EventIndex;
 
 const LEADER: ActorRef = ActorRef::PartyMember(0);
 const NPC_0: ActorRef = ActorRef::Npc(0);
@@ -33,168 +32,104 @@ const SFX_RADAR: u8 = 0xF8;
 const SOUND_STOP_SPC: u8 = 0xFD;
 const SOUND_STOP_ALL: u8 = 0xFE;
 
-/// `Event_BioPlantAlarm`, EventPtrs[$12].
-pub static BIO_PLANT_ALARM: Scene = Scene {
-    name: "Event_BioPlantAlarm",
-    event: EventIndex(0x0012),
-    ops: &[
-        SceneOp::PlaySound { id: SFX_ALARM },
-        SceneOp::Presentation {
-            op: PresentationOp::FadeToRed { lines: 3 },
-        },
-        SceneOp::Presentation {
-            op: PresentationOp::FadeFromRed { lines: 3 },
-        },
-        SceneOp::RunDialogue {
-            source: DialogueSource::Entry(DialogueId(0x0A)),
-            window: DialogueWindow::Standard,
-        },
-        SceneOp::Presentation {
-            op: PresentationOp::ReloadMapChunks,
-        },
+scene! {
+    /// `Event_BioPlantAlarm`, EventPtrs[$12].
+    BIO_PLANT_ALARM = "Event_BioPlantAlarm", 0x0012, [
+        SceneOp::PlaySound(SFX_ALARM),
+        SceneOp::Presentation(PresentationOp::FadeToRed { lines: 3 }),
+        SceneOp::Presentation(PresentationOp::FadeFromRed { lines: 3 }),
+        standard(0x0A),
+        SceneOp::Presentation(PresentationOp::ReloadMapChunks),
         SceneOp::SetFlag {
             flag: Flag::temp(0x08),
             value: true,
         },
-    ],
-};
 
-/// `Event_GirlsSneakingOut`, EventPtrs[$23].
-pub static GIRLS_SNEAKING_OUT: Scene = Scene {
-    name: "Event_GirlsSneakingOut",
-    event: EventIndex(0x0023),
-    ops: &[
-        SceneOp::WaitFrames { frames: 31 },
-        SceneOp::Presentation {
-            op: PresentationOp::WindowDestroy { render_mode: 1 },
-        },
-        SceneOp::Presentation {
-            op: PresentationOp::WindowDestroy { render_mode: 1 },
-        },
-        SceneOp::Presentation {
-            op: PresentationOp::WindowDestroy { render_mode: 1 },
-        },
+    ];
+
+    /// `Event_GirlsSneakingOut`, EventPtrs[$23].
+    GIRLS_SNEAKING_OUT = "Event_GirlsSneakingOut", 0x0023, [
+        SceneOp::WaitFrames(31),
+        SceneOp::Presentation(PresentationOp::WindowDestroy { render_mode: 1 }),
+        SceneOp::Presentation(PresentationOp::WindowDestroy { render_mode: 1 }),
+        SceneOp::Presentation(PresentationOp::WindowDestroy { render_mode: 1 }),
         SceneOp::DmaPlanes,
-        SceneOp::Presentation {
-            op: PresentationOp::RebuildSprites,
-        },
+        SceneOp::Presentation(PresentationOp::RebuildSprites),
         // The `VInt_Prepare` after `Field_BuildSprites` ($06D4E2).
-        SceneOp::WaitFrames { frames: 1 },
-        SceneOp::Presentation {
-            op: PresentationOp::SavePartySpriteX { parked_x: 0x65 },
-        },
-        SceneOp::Presentation {
+        SceneOp::WaitFrames(1),
+        SceneOp::Presentation(PresentationOp::SavePartySpriteX { parked_x: 0x65 }),
+        SceneOp::Presentation(
             // `lea Palette_Table_Buffer+$44, a1` / `move.w #$AAA, (a1)+` /
             // `move.w #$666, (a1)`: words $22 and $23.
-            op: PresentationOp::SetPaletteWords {
+            PresentationOp::SetPaletteWords {
                 offset: 0x22,
                 first: 0x0AAA,
                 second: 0x0666,
-            },
-        },
-        SceneOp::Presentation {
+            }),
+        SceneOp::Presentation(
             // `lea Palette_Table_Buffer+$5C, a1`: words $2E and $2F.
-            op: PresentationOp::SetPaletteWords {
+            PresentationOp::SetPaletteWords {
                 offset: 0x2E,
                 first: 0x0620,
                 second: 0x0EEE,
-            },
-        },
+            }),
         SceneOp::FadeIn,
-        SceneOp::PlaySound {
-            id: SFX_DOOR_OPENED,
-        },
-        SceneOp::Wait { ticks: 60 },
-        SceneOp::Presentation {
-            op: PresentationOp::SetGameMode { mode: 0x0C },
-        },
-        SceneOp::RunDialogue {
-            source: DialogueSource::Entry(DialogueId(0x3E)),
-            window: DialogueWindow::Standard,
-        },
+        SceneOp::PlaySound(SFX_DOOR_OPENED),
+        SceneOp::Wait(60),
+        SceneOp::Presentation(PresentationOp::SetGameMode { mode: 0x0C }),
+        standard(0x3E),
         SceneOp::FadeOut,
-        SceneOp::Presentation {
-            op: PresentationOp::SetGameMode { mode: 0x18 },
-        },
-        SceneOp::Presentation {
-            op: PresentationOp::RestorePartySpriteX,
-        },
-        SceneOp::Presentation {
-            op: PresentationOp::ClearHeldInput,
-        },
+        SceneOp::Presentation(PresentationOp::SetGameMode { mode: 0x18 }),
+        SceneOp::Presentation(PresentationOp::RestorePartySpriteX),
+        SceneOp::Presentation(PresentationOp::ClearHeldInput),
         SceneOp::DespawnNpc {
             npc_index: 3,
             count: 2,
         },
-        SceneOp::Presentation {
-            op: PresentationOp::RebuildSprites,
-        },
+        SceneOp::Presentation(PresentationOp::RebuildSprites),
         // The `VInt_Prepare` after `Field_BuildSprites` ($06D580).
-        SceneOp::WaitFrames { frames: 1 },
-        SceneOp::Presentation {
-            op: PresentationOp::WindowCreate { render_mode: 1 },
-        },
-        SceneOp::Presentation {
-            op: PresentationOp::LoadWindowTiles {
+        SceneOp::WaitFrames(1),
+        SceneOp::Presentation(PresentationOp::WindowCreate { render_mode: 1 }),
+        SceneOp::Presentation(PresentationOp::LoadWindowTiles {
                 group: 0,
                 vram: 0xC000,
                 priority: 1,
                 asset: PresentationAsset::WinTilesMeseta,
-            },
-        },
-        SceneOp::Presentation {
-            op: PresentationOp::WindowCreate { render_mode: 1 },
-        },
-        SceneOp::Presentation {
-            op: PresentationOp::LoadPortrait {
+            }),
+        SceneOp::Presentation(PresentationOp::WindowCreate { render_mode: 1 }),
+        SceneOp::Presentation(PresentationOp::LoadPortrait {
                 asset: PresentationAsset::ShopkeeperDialPortrait2,
                 tile: 0x55C,
-            },
-        },
-        SceneOp::Presentation {
-            op: PresentationOp::DrawPortrait {
+            }),
+        SceneOp::Presentation(PresentationOp::DrawPortrait {
                 mapping_rom_addr: 0x002A2B36,
                 x: 6,
                 y: 7,
                 width: 6,
                 height: 6,
-            },
-        },
-        SceneOp::Presentation {
-            op: PresentationOp::WindowCreate { render_mode: 1 },
-        },
-        SceneOp::SetFlag {
-            flag: Flag::event(0x46),
-            value: true,
-        },
-    ],
-};
+            }),
+        SceneOp::Presentation(PresentationOp::WindowCreate { render_mode: 1 }),
+        set_event_flag(0x46),
 
-/// `Event_ChazHouse`, EventPtrs[$3B].
-pub static CHAZ_HOUSE: Scene = Scene {
-    name: "Event_ChazHouse",
-    event: EventIndex(0x003B),
-    ops: &[
+    ];
+
+    /// `Event_ChazHouse`, EventPtrs[$3B].
+    CHAZ_HOUSE = "Event_ChazHouse", 0x003B, [
         SceneOp::BranchFlag {
             flag: Flag::event(0x42),
             if_set: 1,
             if_clear: 2,
         },
-        SceneOp::Presentation {
-            op: PresentationOp::SetDialoguePortrait {
+        SceneOp::Presentation(PresentationOp::SetDialoguePortrait {
                 entry: 0x31,
                 portrait: 1,
-            },
-        },
-        SceneOp::RunDialogue {
-            source: DialogueSource::Entry(DialogueId(0x31)),
-            window: DialogueWindow::Standard,
-        },
+            }),
+        standard(0x31),
         SceneOp::BranchChoice {
             if_yes: 4,
             if_no: 12,
         },
-        SceneOp::PlaySound { id: MUSIC_STOP },
+        SceneOp::PlaySound(MUSIC_STOP),
         SceneOp::FadeOut,
         SceneOp::RecoverStats,
         SceneOp::LoadMap {
@@ -206,11 +141,9 @@ pub static CHAZ_HOUSE: Scene = Scene {
             align: 0,
             clear_load_flags: 0x08,
         },
-        SceneOp::Wait { ticks: 60 },
+        SceneOp::Wait(60),
         SceneOp::FadeIn,
-        SceneOp::PlaySound {
-            id: MUSIC_MOTABIA_TOWN,
-        },
+        SceneOp::PlaySound(MUSIC_MOTABIA_TOWN),
         SceneOp::SetFlag {
             flag: Flag::temp(0x18),
             value: true,
@@ -219,24 +152,19 @@ pub static CHAZ_HOUSE: Scene = Scene {
             flag: Flag::temp(0x18),
             value: true,
         },
-    ],
-};
 
-/// `Event_LeavingChazHouse`, EventPtrs[$3C].
-pub static LEAVING_CHAZ_HOUSE: Scene = Scene {
-    name: "Event_LeavingChazHouse",
-    event: EventIndex(0x003C),
-    ops: &[SceneOp::SetFlag {
-        flag: Flag::temp(0x18),
-        value: false,
-    }],
-};
+    ];
 
-/// `Cutscene_MeetingRika`, CutscenePtrs[$07].
-pub static MEETING_RIKA: Scene = Scene {
-    name: "Cutscene_MeetingRika",
-    event: EventIndex(0x8007),
-    ops: &[
+    /// `Event_LeavingChazHouse`, EventPtrs[$3C].
+    LEAVING_CHAZ_HOUSE = "Event_LeavingChazHouse", 0x003C, [
+    SceneOp::SetFlag {
+            flag: Flag::temp(0x18),
+            value: false,
+        }
+    ];
+
+    /// `Cutscene_MeetingRika`, CutscenePtrs[$07].
+    MEETING_RIKA = "Cutscene_MeetingRika", 0x8007, [
         // Initial object alignment: copy the leader's X to the script NPC.
         SceneOp::BranchIfAligned {
             a: LEADER,
@@ -251,40 +179,26 @@ pub static MEETING_RIKA: Scene = Scene {
             axis: Axis::X,
             wait: true,
         },
-        SceneOp::Face {
-            actor: NPC_0,
-            facing: Direction::Down,
-        },
+        face(NPC_0, Direction::Down),
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
-        SceneOp::RunDialogue {
-            source: DialogueSource::Entry(DialogueId(0)),
-            window: DialogueWindow::Cutscene,
-        },
-        SceneOp::PlaySound {
-            id: MUSIC_DUNGEON_ARRANGE_1,
-        },
-        SceneOp::SetSavedMusic {
-            id: MUSIC_DUNGEON_ARRANGE_1,
-        },
+        SceneOp::SetRenderSpritesInCutscene(true),
+        cutscene(0),
+        SceneOp::PlaySound(MUSIC_DUNGEON_ARRANGE_1),
+        SceneOp::SetSavedMusic(MUSIC_DUNGEON_ARRANGE_1),
         SceneOp::SetMapLoadFlags {
             set: 0x08,
             clear: 0,
         },
-        SceneOp::Presentation {
-            op: PresentationOp::RebuildSprites,
-        },
+        SceneOp::Presentation(PresentationOp::RebuildSprites),
         SceneOp::ObjectAnimation {
             slot: 1,
             object_id: 0x18,
             art_tile: 0x26A,
             frames: 1,
         },
-        SceneOp::Presentation {
-            op: PresentationOp::RebuildSprites,
-        },
-        SceneOp::WaitFrames { frames: 1 },
+        SceneOp::Presentation(PresentationOp::RebuildSprites),
+        SceneOp::WaitFrames(1),
         // RefreshMap after Get5 reloads the field palette (ps4.asm:153924).
         SceneOp::ReloadMapPalette,
         SceneOp::FadeIn,
@@ -294,14 +208,14 @@ pub static MEETING_RIKA: Scene = Scene {
             y: 0x140,
             wait: true,
         },
-        SceneOp::SetStepOffset { value: 0 },
+        SceneOp::SetStepOffset(0),
         SceneOp::MoveActorTo {
             actor: NPC_0,
             x: 0x200,
             y: 0x140,
             wait: true,
         },
-        SceneOp::SetStepOffset { value: 1 },
+        SceneOp::SetStepOffset(1),
         SceneOp::MoveActorTo {
             actor: LEADER,
             x: 0x200,
@@ -325,36 +239,25 @@ pub static MEETING_RIKA: Scene = Scene {
             y: 0x160,
             wait: true,
         },
-        SceneOp::Wait { ticks: 30 },
-        SceneOp::SetRenderSpritesInCutscene { enabled: false },
-        SceneOp::RunDialogue {
-            source: DialogueSource::Entry(DialogueId(1)),
-            window: DialogueWindow::Standard,
-        },
+        SceneOp::Wait(30),
+        SceneOp::SetRenderSpritesInCutscene(false),
+        standard(1),
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,
-        SceneOp::PanelCreate { id: 0x33 },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 40 },
-        SceneOp::PanelCreate { id: 0x34 },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 20 },
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
+        @panel(0x33, 40),
+        @panel(0x34, 20),
+        SceneOp::SetRenderSpritesInCutscene(true),
         // `$074750`: `popdlg` / `jsr Event_RunDialogue5`, the `Get5` exit.
-        SceneOp::RunDialogueResumeWithWindow {
-            window: DialogueWindow::Cutscene5,
-        },
+        SceneOp::RunDialogueResumeWithWindow(DialogueWindow::Cutscene5),
         SceneOp::SetMapLoadFlags {
             set: 0x08,
             clear: 0,
         },
-        SceneOp::Presentation {
-            op: PresentationOp::RebuildSprites,
-        },
+        SceneOp::Presentation(PresentationOp::RebuildSprites),
         // RefreshMap after Run5 reloads the palette (ps4.asm:153982).
         SceneOp::ReloadMapPalette,
         SceneOp::FadeIn,
-        SceneOp::SetFollowMode { bits: 0x04 },
+        SceneOp::SetFollowMode(0x04),
         SceneOp::MoveActorTo {
             actor: LEADER,
             x: 0x1F0,
@@ -367,54 +270,44 @@ pub static MEETING_RIKA: Scene = Scene {
             y: 0x240,
             wait: true,
         },
-        SceneOp::SetStepOffset { value: 0 },
+        SceneOp::SetStepOffset(0),
         SceneOp::MoveActorTo {
             actor: NPC_1,
             x: 0x1F0,
             y: 0x170,
             wait: true,
         },
-        SceneOp::SetStepOffset { value: 1 },
-        SceneOp::Wait { ticks: 30 },
-        SceneOp::Face {
-            actor: NPC_1,
-            facing: Direction::Right,
-        },
-        SceneOp::Wait { ticks: 10 },
-        SceneOp::Face {
-            actor: NPC_1,
-            facing: Direction::Up,
-        },
-        SceneOp::Wait { ticks: 120 },
+        SceneOp::SetStepOffset(1),
+        SceneOp::Wait(30),
+        face(NPC_1, Direction::Right),
+        SceneOp::Wait(10),
+        face(NPC_1, Direction::Up),
+        SceneOp::Wait(120),
         SceneOp::MoveActorTo {
             actor: NPC_1,
             x: 0x1F0,
             y: 0x240,
             wait: true,
         },
-        SceneOp::PlaySound { id: MUSIC_STOP },
-        SceneOp::Wait { ticks: 30 },
-        SceneOp::SetRenderSpritesInCutscene { enabled: false },
-        SceneOp::RunDialogue {
-            source: DialogueSource::Entry(DialogueId(2)),
-            window: DialogueWindow::Standard,
-        },
-        SceneOp::PlaySound { id: SFX_RADAR },
-        SceneOp::Wait { ticks: 60 },
-        SceneOp::Presentation {
+        SceneOp::PlaySound(MUSIC_STOP),
+        SceneOp::Wait(30),
+        SceneOp::SetRenderSpritesInCutscene(false),
+        standard(2),
+        SceneOp::PlaySound(SFX_RADAR),
+        SceneOp::Wait(60),
+        SceneOp::Presentation(
             // `lea Palette_Table_Buffer+$18, a0` / `move.w #$E, d0` / two
             // `move.w d0`: words $0C and $0D.
-            op: PresentationOp::SetPaletteWords {
+            PresentationOp::SetPaletteWords {
                 offset: 0x0C,
                 first: 0x000E,
                 second: 0x000E,
-            },
-        },
+            }),
         // `move.w #$3B,d0` / `VInt_Prepare` / `dbf d0`: 60 frames, no map or
         // object update.
-        SceneOp::WaitFrames { frames: 60 },
+        SceneOp::WaitFrames(60),
         SceneOp::FadeOut,
-        SceneOp::PlaySound { id: SOUND_STOP_SPC },
+        SceneOp::PlaySound(SOUND_STOP_SPC),
         SceneOp::JoinParty { slot: 4, who: RIKA },
         SceneOp::ObjectAnimation {
             slot: 5,
@@ -422,17 +315,12 @@ pub static MEETING_RIKA: Scene = Scene {
             art_tile: 0x55C,
             frames: 1,
         },
-        SceneOp::Presentation {
-            op: PresentationOp::AddMacro { slot: 5 },
-        },
+        SceneOp::Presentation(PresentationOp::AddMacro { slot: 5 }),
         SceneOp::DespawnNpc {
             npc_index: 1,
             count: 1,
         },
-        SceneOp::SetFlag {
-            flag: Flag::event(0x34),
-            value: true,
-        },
+        set_event_flag(0x34),
         SceneOp::LoadMap {
             map: 0x24,
             prev_map: 0,
@@ -442,9 +330,7 @@ pub static MEETING_RIKA: Scene = Scene {
             align: 0,
             clear_load_flags: 0x08,
         },
-        SceneOp::PlaySound {
-            id: MUSIC_MOTABIA_TOWN,
-        },
+        SceneOp::PlaySound(MUSIC_MOTABIA_TOWN),
         SceneOp::LoadArt {
             rom_addr: 0x001289FA,
             tile: 0x4A5,
@@ -456,72 +342,46 @@ pub static MEETING_RIKA: Scene = Scene {
             frames: 1,
         },
         SceneOp::FadeIn,
-        SceneOp::Presentation {
-            op: PresentationOp::SetObjectDestination {
+        SceneOp::Presentation(PresentationOp::SetObjectDestination {
                 slot: 7,
                 x: 0x1F0,
                 y: 0xF0,
-            },
-        },
-        SceneOp::SetFollowMode { bits: 0 },
+            }),
+        SceneOp::SetFollowMode(0),
         SceneOp::MoveActorTo {
             actor: LEADER,
             x: 0x1E0,
             y: 0xF0,
             wait: true,
         },
-        SceneOp::Wait { ticks: 60 },
+        SceneOp::Wait(60),
         SceneOp::MoveActorOffset {
             actor: RIKA_ACTOR,
             dx: 0x10,
             dy: 0x10,
             wait: true,
         },
-        SceneOp::Face {
-            actor: RIKA_ACTOR,
-            facing: Direction::Right,
-        },
-        SceneOp::Wait { ticks: 20 },
-        SceneOp::Face {
-            actor: RIKA_ACTOR,
-            facing: Direction::Left,
-        },
-        SceneOp::Wait { ticks: 20 },
-        SceneOp::Face {
-            actor: RIKA_ACTOR,
-            facing: Direction::Down,
-        },
+        face(RIKA_ACTOR, Direction::Right),
+        SceneOp::Wait(20),
+        face(RIKA_ACTOR, Direction::Left),
+        SceneOp::Wait(20),
+        face(RIKA_ACTOR, Direction::Down),
         SceneOp::InitVramAndCram,
-        SceneOp::SetDialogueTree { rom_addr: TREE_34 },
-        SceneOp::PlaySound { id: MUSIC_FAL },
+        SceneOp::SetDialogueTree(TREE_34),
+        SceneOp::PlaySound(MUSIC_FAL),
         SceneOp::FadeIn,
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
-        SceneOp::RunDialogue {
-            source: DialogueSource::Entry(DialogueId(3)),
-            window: DialogueWindow::Cutscene,
-        },
+        SceneOp::SetRenderSpritesInCutscene(true),
+        cutscene(3),
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,
-        SceneOp::PlaySound { id: SOUND_STOP_ALL },
-        SceneOp::WaitFrames { frames: 1 },
-        SceneOp::PlaySound {
-            id: MUSIC_EXPLOSION,
-        },
-        SceneOp::PanelCreate { id: 0x3B },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 10 },
-        SceneOp::PanelCreate { id: 0x3C },
-        SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 60 },
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
-        SceneOp::RunDialogue {
-            source: DialogueSource::Entry(DialogueId(4)),
-            window: DialogueWindow::Cutscene,
-        },
-        SceneOp::SetFlag {
-            flag: Flag::event(0x35),
-            value: true,
-        },
+        SceneOp::PlaySound(SOUND_STOP_ALL),
+        SceneOp::WaitFrames(1),
+        SceneOp::PlaySound(MUSIC_EXPLOSION),
+        @panel(0x3B, 10),
+        @panel(0x3C, 60),
+        SceneOp::SetRenderSpritesInCutscene(true),
+        cutscene(4),
+        set_event_flag(0x35),
         SceneOp::LoadMap {
             map: 0,
             prev_map: 0x24,
@@ -531,16 +391,13 @@ pub static MEETING_RIKA: Scene = Scene {
             align: 0,
             clear_load_flags: 0x08,
         },
-        SceneOp::PlaySound {
-            id: MUSIC_FIELD_MOTABIA,
-        },
-        SceneOp::SetSavedMusic {
-            id: MUSIC_FIELD_MOTABIA,
-        },
+        SceneOp::PlaySound(MUSIC_FIELD_MOTABIA),
+        SceneOp::SetSavedMusic(MUSIC_FIELD_MOTABIA),
         SceneOp::FadeIn,
-        SceneOp::Return { value: 1 },
-    ],
-};
+        SceneOp::Return(1),
+
+    ];
+}
 
 #[cfg(test)]
 mod tests {
@@ -556,9 +413,9 @@ mod tests {
                 .ops
                 .iter()
                 .filter_map(|op| match op {
-                    SceneOp::Presentation {
-                        op: PresentationOp::SetPaletteWords { offset, .. },
-                    } => Some(*offset),
+                    SceneOp::Presentation(PresentationOp::SetPaletteWords { offset, .. }) => {
+                        Some(*offset)
+                    }
                     _ => None,
                 })
                 .collect();

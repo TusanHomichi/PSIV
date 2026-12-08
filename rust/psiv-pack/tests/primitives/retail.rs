@@ -1,9 +1,8 @@
-//! Local retail acceptance retained from `test_gfx.py` and `test_enigma.py` (#558).
+//! Local retail acceptance retained from retired `test_gfx` and `test_enigma` (#558).
 //! Fixtures contain offsets, lengths and digests only, never decoded art.
 use psiv_pack::decode::{Decodes, enigma, kosinski};
 use psiv_pack::gfx::*;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -17,7 +16,7 @@ fn num(v: &Value) -> usize {
     v.as_u64().unwrap() as usize
 }
 fn sha(data: &[u8]) -> String {
-    psiv_pack::png::hex(&Sha256::digest(data))
+    psiv_pack::rom::sha256(data)
 }
 fn ptr(rom: &[u8], at: usize) -> usize {
     u32::from_be_bytes(rom[at..at + 4].try_into().unwrap()) as usize
@@ -324,7 +323,7 @@ fn bins(path: &Path) -> Vec<PathBuf> {
 
 #[test]
 fn reference_payloads_pin_stream_lengths_offsets_and_scrolling_text_exception() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../reference/ps4disasm");
+    let root = psiv_testkit::repo_root().join("reference/ps4disasm");
     if !root.exists() {
         eprintln!("local reference absent: primitive source checks skipped");
         return;
@@ -416,7 +415,7 @@ fn reference_payloads_pin_stream_lengths_offsets_and_scrolling_text_exception() 
 // Public integration-test boundary: only absence skips; malformed or unreadable
 // local inputs fail, just as the crate's unit-test fixture loader requires.
 fn retail_rom(what: &str) -> Option<psiv_pack::Rom> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Phantasy Star IV (USA).md");
+    let path = psiv_testkit::repo_root().join("Phantasy Star IV (USA).md");
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {

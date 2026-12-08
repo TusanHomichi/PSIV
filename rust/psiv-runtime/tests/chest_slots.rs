@@ -20,6 +20,7 @@
 //! Gated on the runtime pack, which is generated locally and never committed.
 
 use std::path::Path;
+use std::sync::OnceLock;
 
 use psiv_core::{
     CHEST_OPEN_FACING, CHEST_SHUT_FACING, Cell, Chest, ChestContents, FieldMap, Flag, GameState,
@@ -27,7 +28,6 @@ use psiv_core::{
 };
 use psiv_data::{ContentsType, GameData, MapRecord};
 
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
 const ACADEMY_BASEMENT: u16 = 0x015;
 
 /// The pack to read, overridable with `PSIV_PACK`.
@@ -36,8 +36,26 @@ const ACADEMY_BASEMENT: u16 = 0x015;
 /// before refilling — so a test that only ever reads the live directory fails
 /// for reasons that have nothing to do with the code under test. The override
 /// lets a run point at a snapshot.
-fn pack_dir() -> String {
-    std::env::var("PSIV_PACK").unwrap_or_else(|_| PACK.to_string())
+fn load_at(dir: &Path) -> Option<GameData> {
+    if !dir.join("manifest.json").is_file() {
+        eprintln!(
+            "runtime pack not present at {}; skipping chest slot test",
+            dir.display()
+        );
+        return None;
+    }
+    match GameData::load(dir) {
+        Ok(data) => Some(data),
+        Err(e) => {
+            // A pack defect in a map this test does not read should not be
+            // reported as a chest-slot failure. Skip loudly instead.
+            eprintln!(
+                "pack at {} does not load ({e}); skipping chest slot test",
+                dir.display()
+            );
+            None
+        }
+    }
 }
 
 /// The map with its chests appended, built the way `GameMode_LoadFieldMap`
@@ -70,20 +88,13 @@ fn build(record: &MapRecord, state: &GameState) -> FieldMap {
 }
 
 fn load() -> Option<GameData> {
-    let dir = pack_dir();
-    if !Path::new(&dir).join("manifest.json").is_file() {
-        eprintln!("runtime pack not present at {dir}; skipping chest slot test");
-        return None;
+    if let Some(dir) = std::env::var_os("PSIV_PACK") {
+        return load_at(Path::new(&dir));
     }
-    match GameData::load(Path::new(&dir)) {
-        Ok(data) => Some(data),
-        Err(e) => {
-            // A pack defect in a map this test does not read should not be
-            // reported as a chest-slot failure. Skip loudly instead.
-            eprintln!("pack at {dir} does not load ({e}); skipping chest slot test");
-            None
-        }
-    }
+    static DEFAULT_PACK: OnceLock<Option<GameData>> = OnceLock::new();
+    DEFAULT_PACK
+        .get_or_init(|| load_at(&psiv_testkit::runtime_pack_dir()))
+        .clone()
 }
 
 #[test]

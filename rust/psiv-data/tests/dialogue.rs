@@ -13,33 +13,33 @@ use psiv_data::{
     ActionKind, CHARS_PER_LINE, Ctrl, DataError, DialogueSet, FlagScope, LINES_PER_WINDOW,
     PORTRAIT_HIDE, PageEnd, Role, Segment,
 };
-use std::path::PathBuf;
+use std::sync::OnceLock;
 
 // ---------------------------------------------------------------------------
 // The real pack
 // ---------------------------------------------------------------------------
 
-fn pack_dir() -> PathBuf {
-    match std::env::var_os("PSIV_RUNTIME_PACK") {
-        Some(path) => PathBuf::from(path),
-        None => PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join("runtime-pack"),
-    }
-}
-
-/// The pack, or `None` with a note on stderr when the dialogue slice is absent.
-fn require_dialogue() -> Option<DialogueSet> {
-    let dir = pack_dir();
-    if !dir.join("dialogue").join("trees.json").is_file() {
+/// The pack, cached for the binary lifetime, or `None` with a note on stderr
+/// when the dialogue slice is absent.
+fn require_dialogue() -> Option<&'static DialogueSet> {
+    static SET: OnceLock<Option<DialogueSet>> = OnceLock::new();
+    let dir = psiv_testkit::runtime_pack_dir();
+    let set = SET
+        .get_or_init(|| {
+            if !dir.join("dialogue").join("trees.json").is_file() {
+                return None;
+            }
+            Some(DialogueSet::load(&dir).expect("the real dialogue pack loads and validates"))
+        })
+        .as_ref();
+    if set.is_none() {
         eprintln!(
             "skipping: no dialogue pack at {}. Build one with \
              `psiv-pack <rom> runtime-pack/` (docs/DEVELOPMENT.md), or set PSIV_RUNTIME_PACK.",
             dir.display()
         );
-        return None;
     }
-    Some(DialogueSet::load(&dir).expect("the real dialogue pack loads and validates"))
+    set
 }
 
 #[test]
@@ -157,7 +157,7 @@ fn every_portrait_code_resolves_and_every_portrait_has_art() {
     let Some(set) = require_dialogue() else {
         return;
     };
-    let dir = pack_dir();
+    let dir = psiv_testkit::runtime_pack_dir();
     let mut shown = 0usize;
     let mut hidden = 0usize;
     for tree in &set.trees.trees {
@@ -285,7 +285,7 @@ fn actions_are_named_not_numbered() {
 // ---------------------------------------------------------------------------
 
 const FONT: &str = r#"{
-  "format_version": 3,
+  "format_version": 4,
   "png": "dialogue/font.png",
   "by_char": {" ": 0, "A": 1, "H": 8, "i": 35},
   "glyphs": [
@@ -299,7 +299,7 @@ const FONT: &str = r#"{
 }"#;
 
 const PORTRAITS: &str = r#"{
-  "format_version": 3,
+  "format_version": 4,
   "count": 1,
   "portraits": [
     {"id": 1, "symbol": "Chaz", "png": "dialogue/portraits/01_Chaz.png", "duplicate_of": null}
@@ -319,7 +319,7 @@ fn window_json() -> String {
     };
     format!(
         r#"{{
-  "format_version": 3,
+  "format_version": 4,
   "png": "dialogue/window.png",
   "geometry": {{
     "border_cells": 1, "cell_pixels": 8, "shadow": false,
@@ -366,7 +366,7 @@ fn window_json() -> String {
 /// One tree, two entries: a portrait plus a page, and an empty entry.
 fn trees_json() -> String {
     r#"{
-  "format_version": 3,
+  "format_version": 4,
   "tree_count": 1,
   "entry_count": 2,
   "window": {
@@ -599,13 +599,13 @@ fn a_third_line_in_one_window_stops_the_load() {
 fn a_wrong_format_version_stops_the_load() {
     let error = load_fixture(
         "dialogue_version",
-        &trees_json().replace(r#""format_version": 3"#, r#""format_version": 2"#),
+        &trees_json().replace(r#""format_version": 4"#, r#""format_version": 3"#),
         FONT,
         &window_json(),
         PORTRAITS,
     )
-    .expect_err("version 2, an older release's, is not this build's format");
-    assert!(error.to_string().contains("format version 2"), "{error}");
+    .expect_err("version 3, an older release's, is not this build's format");
+    assert!(error.to_string().contains("format version 3"), "{error}");
 }
 
 #[test]

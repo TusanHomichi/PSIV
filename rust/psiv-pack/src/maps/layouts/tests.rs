@@ -156,7 +156,7 @@ fn the_blob_records_what_the_stream_consumed() {
     let (_, blob) = decompress_blob(&rom, &decodes, 4, "Test").unwrap();
     assert_eq!(blob.compressed_length, stream.len());
     assert_eq!(blob.decompressed_length, 2);
-    assert_eq!(blob.sha256, hex(&Sha256::digest(&stream)));
+    assert_eq!(blob.sha256, crate::rom::sha256(&stream));
     let error = decompress_blob(&rom, &decodes, rom.len(), "Test").unwrap_err();
     assert!(error.0.starts_with("Test offset 0x"), "{}", error.0);
 }

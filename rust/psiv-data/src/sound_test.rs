@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::error::DataError;
 
@@ -16,7 +16,7 @@ pub const SOUND_TEST_FILE: &str = "title/sound_test.json";
 pub const SOUND_TEST_VERSION: u32 = 1;
 
 /// One entry in `SoundTestStrings` / `SoundTestData`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SoundTestTrack {
     /// Zero-based track index (`0..track_count`).
     pub index: usize,
@@ -32,7 +32,7 @@ pub struct SoundTestTrack {
 
 /// Retail's repeat-play override (`ps4.asm:88554-88561`): playing
 /// `MusicID_DungeonArrange2` twice in a row plays `MusicID_DungeonArrange2Cont`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SoundTestRepeatOverride {
     /// Track `sound_id` that triggers the alternate track when repeated.
     pub when_sound_id: u8,
@@ -41,14 +41,14 @@ pub struct SoundTestRepeatOverride {
 }
 
 /// Validated `title/sound_test.json`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SoundTestFile {
     /// Pack format version (1).
     pub format_version: u32,
     /// Declared track count, checked against `tracks.len()`.
     pub track_count: usize,
     /// Optional retail repeat-play override (`DungeonArrange2` -> `Cont`).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repeat_override: Option<SoundTestRepeatOverride>,
     /// Ordered tracks (`index == position`).
     pub tracks: Vec<SoundTestTrack>,

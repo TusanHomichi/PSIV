@@ -77,7 +77,7 @@
       "type": "object"
     },
     "format_version": {
-      "const": 3,
+      "const": 4,
       "description": "Pack format; checked against [`DIALOGUE_FORMAT_VERSION`].",
       "format": "uint32",
       "minimum": 0,

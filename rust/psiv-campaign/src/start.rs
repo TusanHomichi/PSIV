@@ -9,8 +9,7 @@ use std::path::{Path, PathBuf};
 
 use psiv_data::{BattleFiles, GameData};
 use psiv_runtime::Session;
-
-use crate::tape::{TapeStart, fnv1a64};
+use psiv_runtime::tape::{TapeStart, fnv1a64};
 
 /// Where a run starts.
 #[derive(Debug, Clone, PartialEq, Eq)]

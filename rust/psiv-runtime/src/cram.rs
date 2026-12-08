@@ -613,9 +613,7 @@ impl Cram {
         let fades_in = matches!(
             op,
             SceneOp::FadeIn
-                | SceneOp::Presentation {
-                    op: PresentationOp::VariablePaletteFade { fade_in: true, .. }
-                }
+                | SceneOp::Presentation(PresentationOp::VariablePaletteFade { fade_in: true, .. })
         );
         if !fades_in {
             self.upload_unshown();
@@ -667,7 +665,7 @@ impl Cram {
             }
             // `Panel_Draw` (`ps4.asm:144392-144401`): each drawn layer's
             // sixteen palette words at its art tile's line.
-            &SceneOp::PanelCreate { id } => {
+            &SceneOp::PanelCreate(id) => {
                 let layers = palettes.panel(id).map(<[_]>::to_vec).unwrap_or_default();
                 for layer in layers {
                     if let Some(found) = self.rom(palettes, layer.rom_addr, 16) {
@@ -676,7 +674,7 @@ impl Cram {
                     }
                 }
             }
-            SceneOp::Presentation { op } => {
+            SceneOp::Presentation(op) => {
                 return self.presentation(op, main_frame_count, palettes, cycle_index);
             }
             _ => {}
@@ -688,7 +686,7 @@ impl Cram {
     /// a scene's.
     pub(crate) fn panel(&mut self, id: u16, palettes: &ScenePalettes) {
         // `Panel_Create` starts no program, so it steps no cycle.
-        let _ = self.apply(&SceneOp::PanelCreate { id }, 0, palettes, None, &mut 0);
+        let _ = self.apply(&SceneOp::PanelCreate(id), 0, palettes, None, &mut 0);
     }
 
     /// The cycle's two series from the pack, or `None` with the address

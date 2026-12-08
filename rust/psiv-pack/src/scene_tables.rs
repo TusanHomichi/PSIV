@@ -11,12 +11,14 @@
 
 use std::path::Path;
 
+use serde::Serialize;
+
 use crate::json::Json;
 use crate::m68k;
 use crate::rom::hex6;
 use crate::ship_menu::WIN_GROUP_EVENT;
 use crate::text::{WINDOW, decode_name};
-use crate::{PackError, Rom, gfx};
+use crate::{PackError, Rom, gfx, refuse};
 
 /// The opcodes the checks look for: `lea (xxx).l, a0`, `jsr (xxx).l` and
 /// `move.b #imm, d0`. These are 68000 instruction encodings.
@@ -26,14 +28,6 @@ const MOVE_B_IMM_D0: u16 = 0x103C;
 
 /// The two files keep their own format version, as the Python writes them.
 const TABLE_FORMAT_VERSION: u8 = 1;
-
-fn refuse<T>(message: String) -> Result<T, PackError> {
-    Err(PackError(message))
-}
-
-fn long(rom: &[u8], at: usize) -> Result<usize, PackError> {
-    Ok(crate::m68k::l(rom, at)? as usize)
-}
 
 fn bytes(rom: &[u8], at: usize, len: usize) -> Result<&[u8], PackError> {
     rom.get(at..at + len)
@@ -64,11 +58,76 @@ const MAP_PALETTE: usize = 0x12F510;
 const PAL_INIT_LINE_3: usize = 0x296300;
 const LINE_WORDS: usize = 16;
 
-fn line(rom: &[u8], at: usize) -> Result<Json, PackError> {
-    let colours = gfx::palette_rgb(&gfx::decode_palette(bytes(rom, at, LINE_WORDS * 2)?)?);
-    Ok(Json::from(
-        colours.iter().map(|c| c.to_vec()).collect::<Vec<_>>(),
-    ))
+fn line(rom: &[u8], at: usize) -> Result<Vec<[u8; 3]>, PackError> {
+    Ok(gfx::palette_rgb(&gfx::decode_palette(bytes(
+        rom,
+        at,
+        LINE_WORDS * 2,
+    )?)?))
+}
+
+#[derive(Serialize)]
+struct GuildWindow {
+    id: usize,
+    width: u16,
+    height: u16,
+    x: u8,
+    y: u8,
+    rom_offset: String,
+}
+
+#[derive(Serialize)]
+struct GuildProvenance {
+    event: String,
+    rows: String,
+    money: String,
+    name_offsets: String,
+    pending: String,
+    map_palette: String,
+    font_line: String,
+}
+
+#[derive(Serialize)]
+struct GuildDoc<'a> {
+    format_version: u8,
+    kind: &'static str,
+    rom_sha256: &'a str,
+    window: GuildWindow,
+    names: Vec<String>,
+    pending: String,
+    rows: Vec<Vec<u8>>,
+    money: Vec<u8>,
+    font_line: Vec<[u8; 3]>,
+    done_line: Vec<[u8; 3]>,
+    closed_line: Vec<[u8; 3]>,
+    provenance: GuildProvenance,
+}
+
+#[derive(Serialize)]
+struct FifthRowOut {
+    x: u16,
+    y: u16,
+    character: u8,
+    first_line: u8,
+    picked_flag: u8,
+}
+
+#[derive(Serialize)]
+struct FifthProvenance {
+    event: String,
+    rows: String,
+    records: String,
+    clears: String,
+}
+
+#[derive(Serialize)]
+struct FifthDoc<'a> {
+    format_version: u8,
+    kind: &'static str,
+    rom_sha256: &'a str,
+    rows: Vec<FifthRowOut>,
+    records: Vec<usize>,
+    provenance: FifthProvenance,
 }
 
 /// A job name: window glyphs up to the `$FE` within 32 bytes.
@@ -81,15 +140,17 @@ fn job_name(rom: &[u8], at: usize) -> Result<String, PackError> {
 }
 
 /// `extract_guild`.
-fn guild(rom: &[u8], rom_sha256: &str) -> Result<Json, PackError> {
-    if m68k::w(rom, GUILD_EVENT)? != LEA_ABS_A0 || long(rom, GUILD_EVENT + 2)? != GUILD_DATA {
-        return refuse("Event_HuntersGuild does not open with its table's lea".into());
+fn guild<'a>(rom: &[u8], rom_sha256: &'a str) -> Result<GuildDoc<'a>, PackError> {
+    if m68k::w(rom, GUILD_EVENT)? != LEA_ABS_A0
+        || m68k::l_usize(rom, GUILD_EVENT + 2)? != GUILD_DATA
+    {
+        return refuse("Event_HuntersGuild does not open with its table's lea");
     }
-    if m68k::w(rom, PENDING_LEA)? != LEA_ABS_A0 || long(rom, PENDING_LEA + 2)? != PENDING {
-        return refuse("the list loop does not name GuildText_ListingPending".into());
+    if m68k::w(rom, PENDING_LEA)? != LEA_ABS_A0 || m68k::l_usize(rom, PENDING_LEA + 2)? != PENDING {
+        return refuse("the list loop does not name GuildText_ListingPending");
     }
-    if long(rom, MAP_PALETTE_POINTER)? != MAP_PALETTE {
-        return refuse("HuntersGuild's map record does not name its palette".into());
+    if m68k::l_usize(rom, MAP_PALETTE_POINTER)? != MAP_PALETTE {
+        return refuse("HuntersGuild's map record does not name its palette");
     }
     let window_at = WIN_GROUP_EVENT + GUILD_WINDOW * 8;
     let [width, height, x, y] = *bytes(rom, window_at, 4)? else {
@@ -104,38 +165,35 @@ fn guild(rom: &[u8], rom_sha256: &str) -> Result<Json, PackError> {
     let rows = (0..GUILD_ROWS)
         .map(|row| Ok(bytes(rom, GUILD_DATA + row * GUILD_ROW_BYTES, GUILD_ROW_BYTES)?.to_vec()))
         .collect::<Result<Vec<_>, PackError>>()?;
-    Ok(Json::object()
-        .with("format_version", TABLE_FORMAT_VERSION)
-        .with("kind", "guild")
-        .with("rom_sha256", rom_sha256)
-        .with(
-            "window",
-            Json::object()
-                .with("id", GUILD_WINDOW)
-                .with("width", u16::from(width) + 1)
-                .with("height", u16::from(height) + 1)
-                .with("x", x)
-                .with("y", y)
-                .with("rom_offset", hex6(window_at)),
-        )
-        .with("names", names)
-        .with("pending", job_name(rom, PENDING)?)
-        .with("rows", rows)
-        .with("money", bytes(rom, GUILD_MONEY, GUILD_ROWS)?.to_vec())
-        .with("font_line", line(rom, PAL_INIT_LINE_3)?)
-        .with("done_line", line(rom, MAP_PALETTE + 0x20)?)
-        .with("closed_line", line(rom, MAP_PALETTE + 0x40)?)
-        .with(
-            "provenance",
-            Json::object()
-                .with("event", hex6(GUILD_EVENT))
-                .with("rows", hex6(GUILD_DATA))
-                .with("money", hex6(GUILD_MONEY))
-                .with("name_offsets", hex6(GUILD_NAME_OFFSETS))
-                .with("pending", hex6(PENDING))
-                .with("map_palette", hex6(MAP_PALETTE))
-                .with("font_line", hex6(PAL_INIT_LINE_3)),
-        ))
+    Ok(GuildDoc {
+        format_version: TABLE_FORMAT_VERSION,
+        kind: "guild",
+        rom_sha256,
+        window: GuildWindow {
+            id: GUILD_WINDOW,
+            width: u16::from(width) + 1,
+            height: u16::from(height) + 1,
+            x,
+            y,
+            rom_offset: hex6(window_at),
+        },
+        names,
+        pending: job_name(rom, PENDING)?,
+        rows,
+        money: bytes(rom, GUILD_MONEY, GUILD_ROWS)?.to_vec(),
+        font_line: line(rom, PAL_INIT_LINE_3)?,
+        done_line: line(rom, MAP_PALETTE + 0x20)?,
+        closed_line: line(rom, MAP_PALETTE + 0x40)?,
+        provenance: GuildProvenance {
+            event: hex6(GUILD_EVENT),
+            rows: hex6(GUILD_DATA),
+            money: hex6(GUILD_MONEY),
+            name_offsets: hex6(GUILD_NAME_OFFSETS),
+            pending: hex6(PENDING),
+            map_palette: hex6(MAP_PALETTE),
+            font_line: hex6(PAL_INIT_LINE_3),
+        },
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -161,13 +219,15 @@ fn lea_a0(rom: &[u8], at: usize, what: &str) -> Result<usize, PackError> {
     if m68k::w(rom, at)? != LEA_ABS_A0 {
         return refuse(format!("no `lea (...).l, a0` naming {what} at 0x{at:06X}"));
     }
-    long(rom, at + 2)
+    Ok(m68k::l_usize(rom, at + 2)?)
 }
 
 /// `extract_fifth`.
-fn fifth(rom: &[u8], rom_sha256: &str) -> Result<Json, PackError> {
-    if m68k::w(rom, FIFTH_EVENT)? != JSR_ABS || long(rom, FIFTH_EVENT + 2)? != CALC_PARTY_NUMBER {
-        return refuse("Event_PickingFifthCharacter does not open with jsr CalcPartyNumber".into());
+fn fifth<'a>(rom: &[u8], rom_sha256: &'a str) -> Result<FifthDoc<'a>, PackError> {
+    if m68k::w(rom, FIFTH_EVENT)? != JSR_ABS
+        || m68k::l_usize(rom, FIFTH_EVENT + 2)? != CALC_PARTY_NUMBER
+    {
+        return refuse("Event_PickingFifthCharacter does not open with jsr CalcPartyNumber");
     }
     let rows_at = lea_a0(rom, ROWS_LEA, "loc_72182")?;
     let records_at = lea_a0(rom, RECORDS_LEA, "loc_721B8")?;
@@ -177,14 +237,13 @@ fn fifth(rom: &[u8], rom_sha256: &str) -> Result<Json, PackError> {
         let at = rows_at + row * FIFTH_ROW_BYTES;
         let raw = bytes(rom, at, FIFTH_ROW_BYTES)?;
         flags.push(raw[6]);
-        rows.push(
-            Json::object()
-                .with("x", m68k::w(rom, at)?)
-                .with("y", m68k::w(rom, at + 2)?)
-                .with("character", raw[4])
-                .with("first_line", raw[5])
-                .with("picked_flag", raw[6]),
-        );
+        rows.push(FifthRowOut {
+            x: m68k::w(rom, at)?,
+            y: m68k::w(rom, at + 2)?,
+            character: raw[4],
+            first_line: raw[5],
+            picked_flag: raw[6],
+        });
     }
     // The scene clears the rows' flags: the routine's own immediates must be
     // those five.
@@ -193,7 +252,7 @@ fn fifth(rom: &[u8], rom_sha256: &str) -> Result<Json, PackError> {
         let at = CLEARS + n * 10;
         if m68k::w(rom, at)? != MOVE_B_IMM_D0
             || m68k::w(rom, at + 4)? != JSR_ABS
-            || long(rom, at + 6)? != EVENT_FLAGS_CLEAR
+            || m68k::l_usize(rom, at + 6)? != EVENT_FLAGS_CLEAR
         {
             return refuse(format!(
                 "no `move.b #flag, d0 / jsr EventFlags_Clear` at 0x{at:06X}"
@@ -204,11 +263,11 @@ fn fifth(rom: &[u8], rom_sha256: &str) -> Result<Json, PackError> {
     cleared.sort_unstable();
     flags.sort_unstable();
     if cleared != flags {
-        return refuse("the routine clears flags other than its rows'".into());
+        return refuse("the routine clears flags other than its rows'");
     }
     let records = (0..FIFTH_ROWS)
         .map(|row| {
-            let address = long(rom, records_at + row * 4)?;
+            let address = m68k::l_usize(rom, records_at + row * 4)?;
             let offset = address.checked_sub(CHARACTER_STATS);
             match offset {
                 Some(o) if o.is_multiple_of(RECORD_BYTES) && o / RECORD_BYTES < 16 => {
@@ -220,38 +279,48 @@ fn fifth(rom: &[u8], rom_sha256: &str) -> Result<Json, PackError> {
             }
         })
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(Json::object()
-        .with("format_version", TABLE_FORMAT_VERSION)
-        .with("kind", "fifth")
-        .with("rom_sha256", rom_sha256)
-        .with("rows", rows)
-        .with("records", records)
-        .with(
-            "provenance",
-            Json::object()
-                .with("event", hex6(FIFTH_EVENT))
-                .with("rows", hex6(rows_at))
-                .with("records", hex6(records_at))
-                .with("clears", hex6(CLEARS)),
-        ))
+    Ok(FifthDoc {
+        format_version: TABLE_FORMAT_VERSION,
+        kind: "fifth",
+        rom_sha256,
+        rows,
+        records,
+        provenance: FifthProvenance {
+            event: hex6(FIFTH_EVENT),
+            rows: hex6(rows_at),
+            records: hex6(records_at),
+            clears: hex6(CLEARS),
+        },
+    })
 }
 
 /// `guild/guild.json` and `fifth/fifth.json`.
 pub fn build(rom: &Rom, root: &Path) -> Result<Json, PackError> {
     let data = rom.bytes();
-    let guild_sha = crate::write_json(root, "guild/guild.json", &guild(data, rom.sha256())?)?;
-    let fifth_sha = crate::write_json(root, "fifth/fifth.json", &fifth(data, rom.sha256())?)?;
-    let mut part = crate::file_part("guild", "guild/guild.json", guild_sha);
-    crate::json::overlay(
-        &mut part,
-        &crate::file_part("fifth", "fifth/fifth.json", fifth_sha),
-    );
-    Ok(part)
+    let guild_sha = crate::write_typed(root, "guild/guild.json", &guild(data, rom.sha256())?)?;
+    let fifth_sha = crate::write_typed(root, "fifth/fifth.json", &fifth(data, rom.sha256())?)?;
+    Ok(Json::object()
+        .with(
+            "guild",
+            Json::object()
+                .with("path", "guild/guild.json")
+                .with("sha256", guild_sha),
+        )
+        .with(
+            "fifth",
+            Json::object()
+                .with("path", "fifth/fifth.json")
+                .with("sha256", fifth_sha),
+        ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn typed_value<T: Serialize>(value: &T) -> serde_json::Value {
+        serde_json::from_slice(&crate::json::pack_bytes_serialize(value).unwrap()).unwrap()
+    }
 
     fn value(json: &Json) -> serde_json::Value {
         serde_json::Value::try_from(json).unwrap()
@@ -264,7 +333,7 @@ mod tests {
             return;
         };
         let data = rom.bytes();
-        let record = value(&guild(data, rom.sha256()).unwrap());
+        let record = typed_value(&guild(data, rom.sha256()).unwrap());
         for key in ["names", "rows", "money"] {
             assert_eq!(record[key].as_array().unwrap().len(), 8, "{key}");
         }
@@ -297,7 +366,7 @@ mod tests {
             return;
         };
         let data = rom.bytes();
-        let record = value(&fifth(data, rom.sha256()).unwrap());
+        let record = typed_value(&fifth(data, rom.sha256()).unwrap());
         let rows = record["rows"].as_array().unwrap();
         assert_eq!(rows.len(), FIFTH_ROWS);
         let mut characters: Vec<String> = rows.iter().map(|r| r["character"].to_string()).collect();
@@ -377,7 +446,6 @@ mod tests {
     /// file it wrote by its digest.
     #[test]
     fn retail_parts_name_the_files_they_wrote() {
-        use sha2::Digest;
         let Some(rom) = crate::test_support::retail_rom("guild and fifth parts") else {
             return;
         };
@@ -388,7 +456,7 @@ mod tests {
             let bytes = std::fs::read(&path).unwrap();
             assert_eq!(
                 part[key]["sha256"].as_str().unwrap(),
-                crate::png::hex(&sha2::Sha256::digest(&bytes))
+                crate::rom::sha256(&bytes)
             );
             let file: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
             assert_eq!(file["kind"], kind);

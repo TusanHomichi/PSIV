@@ -35,7 +35,7 @@ class FlakeCoverage(unittest.TestCase):
                                 f"{name} is listed but there is no such module")
 
     def test_not_executing_shared_list_fails(self):
-        for command in ('tests.test_release', '${lib.concatStringsSep " " anotherList}'):
+        for command in ('tests.test_native_rss', '${lib.concatStringsSep " " anotherList}'):
             with self.subTest(command=command), self.assertRaises(AssertionError):
                 platform_modules(self.flake.replace(
                     '${lib.concatStringsSep " " platformTests}', command,

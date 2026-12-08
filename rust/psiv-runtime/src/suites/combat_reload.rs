@@ -4,25 +4,19 @@
 use super::combat_enemy_effects::runtime;
 use crate::encounters::battle_data;
 use psiv_core::battle::{BattleEvent, Command, RoundOrders};
-use psiv_data::BattleFiles;
-use std::path::Path;
-
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
 
 #[test]
 fn the_pack_carries_both_inline_formations_into_the_battle_data() {
-    let pack = Path::new(PACK);
-    if !pack.join("manifest.json").is_file() {
+    let Some(files) = crate::test_pack::try_battle_files("manifest.json") else {
         eprintln!("runtime pack absent; skipping");
         return;
-    }
-    let files = BattleFiles::load(pack).unwrap();
+    };
     assert!(
         !files.formations.inline_formations.is_empty(),
         "battle/formations.json has no inline_formations: the pack predates them; \
          rebuild it with `psiv-pack` (docs/DEVELOPMENT.md, \"Prepare the local pack\")"
     );
-    let data = battle_data(&files).unwrap();
+    let data = battle_data(files).unwrap();
     for (label, enemy) in [("loc_1A2F4", 36), ("loc_23D00", 87)] {
         let record = data.inline_formation(label).unwrap();
         let seated: Vec<_> = record
@@ -41,14 +35,12 @@ fn a_blade_right_beside_two_frost_sabers_never_combines() {
     // FrostSabers and no HakenLeft. `EnemyAI_HakenLeftExists` wants exactly
     // one HakenLeft, so the BladeRight breathes fire or swings - the arm the
     // port used to fire here is gone.
-    let pack = Path::new(PACK);
-    if !pack.join("manifest.json").is_file() {
+    if crate::test_pack::path("manifest.json").is_none() {
         eprintln!("runtime pack absent; skipping");
         return;
     }
-    let files = BattleFiles::load(pack).unwrap();
     for seed in [0x0BAD_F00D_u32, 0x1234_5678, 0x0F0F_0F0F] {
-        let mut rt = runtime(pack, &files);
+        let mut rt = runtime();
         rt.set_rng_seed(seed);
         rt.start_battle(0x175, rt.battle_party()).unwrap();
         for _ in 0..4 {

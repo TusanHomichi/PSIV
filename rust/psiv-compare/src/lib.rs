@@ -356,3 +356,6 @@ pub mod tyler_grave;
 
 /// Raw CRAM and instruction-boundary checks for tape 35 flight fades.
 pub mod flight_fades;
+
+/// Cartridge scene-load work analysis, routine boundary identity, and compiled scene queries.
+pub mod scene_loads;

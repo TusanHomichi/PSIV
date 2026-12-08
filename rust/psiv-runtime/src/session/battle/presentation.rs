@@ -196,7 +196,7 @@ impl BattleMode {
     }
 
     /// What this frame draws.
-    pub(super) fn view(&self, runtime: &Runtime, close_ready: bool) -> BattleView {
+    pub(super) fn view(&mut self, runtime: &Runtime, close_ready: bool) -> BattleView {
         let menu = if let Some(opening) = self.opening {
             opening.options_width().map(|width| MenuView::Top {
                 cursor: self.cursor,
@@ -251,7 +251,7 @@ impl BattleMode {
                 .and_then(super::opening::Opening::transient_width),
             menu,
             ready: self.command_open,
-            finishing: self.finish_outcome.is_some() || self.finish_request.is_some(),
+            finishing: self.is_ending(),
             cursor: self.cursor,
             message: if self
                 .opening
@@ -296,8 +296,8 @@ impl BattleMode {
             poses,
             current,
             transient: self.transient,
-            sounds: self.sounds.clone(),
-            animations: self.animations.clone(),
+            sounds: std::mem::take(&mut self.sounds),
+            animations: std::mem::take(&mut self.animations),
             attacks: self.attacks.views().to_vec(),
             fusion: match (self.fusion, self.current) {
                 (Some(fusion), Some(active)) => {
@@ -306,7 +306,6 @@ impl BattleMode {
                 _ => Vec::new(),
             },
             close_ready,
-            fault: self.fault.clone(),
         }
     }
 }

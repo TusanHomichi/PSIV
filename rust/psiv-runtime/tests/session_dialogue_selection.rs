@@ -11,10 +11,9 @@ use psiv_runtime::{Button, DialogueSignal, Pad, Session};
 fn pack() -> Option<&'static GameData> {
     static DATA: OnceLock<Option<GameData>> = OnceLock::new();
     DATA.get_or_init(|| {
-        let path = std::env::var_os("PSIV_RUNTIME_PACK").map_or_else(
-            || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime-pack"),
-            PathBuf::from,
-        );
+        let path = std::env::var_os("PSIV_RUNTIME_PACK")
+            .map(PathBuf::from)
+            .unwrap_or_else(psiv_testkit::runtime_pack_dir);
         if !path.join("manifest.json").is_file() {
             eprintln!("skipping: runtime pack absent at {}", path.display());
             return None;

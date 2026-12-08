@@ -5,9 +5,9 @@
 
 mod common;
 
-use common::pack;
+use common::{Scenario, event_flag as flag};
 use psiv_campaign::driver::Driver;
-use psiv_core::{CharId, Flag, GameState, RetailLocation, RetailSave};
+use psiv_core::{CharId, Flag, GameState};
 use psiv_runtime::Session;
 
 const ZOSA: u16 = 0x126;
@@ -31,41 +31,12 @@ const ELSYDEON_CAVE: u16 = 0xD8;
 
 /// Chaz, Rune, Rika and Wren on `map` at `(x, y)` with `money` and `flags`.
 fn party_at(map: u16, x: u16, y: u16, money: u32, flags: &[u16]) -> Option<(Session, GameState)> {
-    let set = pack()?;
-    let initial = Session::start(set.data.clone())
-        .with_battles(set.battle.clone())
-        .field()
-        .expect("the pack boots");
-    let mut game = GameState::from_snapshot(&initial.runtime().game().snapshot());
-    game.set_party([
-        Some(CharId(0)),
-        Some(CharId(3)),
-        Some(CharId(5)),
-        Some(CharId(7)),
-        None,
-    ]);
-    for flag in flags {
-        game.set(Flag::event(*flag)).expect("flag in range");
-    }
-    game.set_money(money);
-    let session = Session::start(set.data.clone())
-        .with_battles(set.battle.clone())
-        .from_save(RetailSave {
-            snapshot: game.snapshot(),
-            location: RetailLocation {
-                world_index: 1,
-                map_index_2: 0,
-                map_index: map,
-                char_x: x * 16,
-                char_y: y * 16,
-            },
-        })
-        .expect("the map loads");
-    Some((session, game))
-}
-
-fn flag(driver: &Driver, id: u16) -> bool {
-    driver.runtime().game().is_set(Flag::event(id))
+    Scenario::new(map, x, y)
+        .world(1)
+        .party(&[0, 3, 5, 7])
+        .flags(flags)
+        .money(money)
+        .build_with_state(|_| {})
 }
 
 /// The guards speak and `EventFlag_MuskCats` (`$90`) is set; from then on they

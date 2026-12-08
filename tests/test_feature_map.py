@@ -441,7 +441,7 @@ class Parsing(unittest.TestCase):
         text = (
             "| Feature | Owning paths | Player reach | Focused test | Ledger |\n"
             "| --- | --- | --- | --- | --- |\n"
-            "| Chests | `rust/psiv-core/src/chest.rs` | Open one | `tests.test_shops` | [x](README.md) |\n"
+            "| Chests | `rust/psiv-core/src/chest.rs` | Open one | `tests.test_godot` | [x](README.md) |\n"
         )
         rows, problems = table_rows(text)
         self.assertEqual(problems, [])
@@ -474,11 +474,11 @@ class Parsing(unittest.TestCase):
         self.assertFalse(resolves("rust/psiv-core/src/*.py", tracked, names))
 
     def test_commands_name_a_crate_a_target_and_a_module(self):
-        names = {"rust/psiv-core/tests/warps.rs", "tests/test_shops.py"}
+        names = {"rust/psiv-core/tests/warps.rs", "tests/test_godot.py"}
         members = {"psiv-core", "psiv-runtime"}
         good = "cargo test --manifest-path rust/Cargo.toml -p psiv-core --test warps"
         self.assertEqual(command_problems(good, members, names), [])
-        self.assertEqual(command_problems("PYTHONPATH=. python3 -m unittest tests.test_shops", members, names), [])
+        self.assertEqual(command_problems("PYTHONPATH=. python3 -m unittest tests.test_godot", members, names), [])
         broken = command_problems("-p psiv-godot --test warps", members, names)
         self.assertTrue(any("rust/psiv-godot/tests/warps.rs" in item for item in broken), broken)
         self.assertTrue(any("not a rust/Cargo.toml member" in item for item in broken), broken)

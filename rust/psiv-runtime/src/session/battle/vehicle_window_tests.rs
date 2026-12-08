@@ -121,13 +121,13 @@ fn the_mounted_skill_window_marks_the_rows_it_visits_and_reopens_where_it_left()
 #[test]
 fn the_view_carries_the_machine_s_hp_only_when_mounted() {
     let Some(mut runtime) = runtime() else { return };
-    let on_foot = player_tests::mode(&mut runtime);
+    let mut on_foot = player_tests::mode(&mut runtime);
     assert_eq!(on_foot.view(&runtime, false).vehicle_hp, None);
     runtime.set_vehicle_index(2).unwrap();
     let party = runtime.battle_party();
     let hp = party[0].stats.curr_hp;
     assert!(hp > 0, "the machine starts at its static HP");
-    let mounted = player_tests::mode(&mut runtime);
+    let mut mounted = player_tests::mode(&mut runtime);
     let view = mounted.view(&runtime, false);
     assert_eq!(view.vehicle_hp, Some(hp));
     assert_eq!(view.party.len(), 1, "the machine is the one fighter");

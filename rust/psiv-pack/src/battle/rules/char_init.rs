@@ -1,12 +1,12 @@
 //! `InitializeCharStats`: the character record's layout.
 
 use super::{
-    CHARACTER_BYTES, CHARACTER_COUNT, CHARACTER_TABLE, byte, hex2, named_ram, ram_field, refuse,
-    site, site_of_mod_stats,
+    CHARACTER_BYTES, CHARACTER_COUNT, CHARACTER_TABLE, hex2, named_ram, ram_field, refuse, site,
+    site_of_mod_stats,
 };
 use crate::PackError;
 use crate::json::Json;
-use crate::m68k::{expect, l, sw, w};
+use crate::m68k::{expect, l, sw, u8_at, w};
 
 /// One field of the character record, as `_field` describes it.
 pub struct Field {
@@ -68,13 +68,13 @@ pub fn read_char_init(rom: &[u8]) -> Result<CharInit, PackError> {
     let site = site(rom, "InitializeCharStats")?;
     let character_stats_ram = 0xFFFF_0000 | u32::from(w(rom, site + 2)?);
     let table = l(rom, site + 6)? as usize;
-    if byte(rom, site + 10)? != 0x7E {
+    if u8_at(rom, site + 10)? != 0x7E {
         return refuse(format!(
             "0x{:06X}: InitializeCharStats does not set its loop counter with `moveq #imm, d7`",
             site + 10
         ));
     }
-    let count = usize::from(byte(rom, site + 11)?) + 1;
+    let count = usize::from(u8_at(rom, site + 11)?) + 1;
 
     let mut fields: Vec<Field> = Vec::new();
     let mut at = site + 12;
@@ -155,7 +155,7 @@ fn copy_block(
     fields: &mut Vec<Field>,
     consumed: usize,
 ) -> Result<(usize, usize), PackError> {
-    let iterations = usize::from(byte(rom, at + 1)?) + 1;
+    let iterations = usize::from(u8_at(rom, at + 1)?) + 1;
     expect(rom, at + 2, 0x45E8, "lea d16(a0), a2")?;
     let ram = w(rom, at + 4)?;
     expect(rom, at + 6, 0x14D9, "move.b (a1)+, (a2)+")?;

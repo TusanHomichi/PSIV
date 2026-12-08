@@ -1,5 +1,5 @@
 //! `battle/art/enemy_overlays.json` and the replacement frames: the port of
-//! `psiv_tools/battle_enemy_overlays.py`, whose module docs give the reasons.
+//! retired `psiv_tools.battle_enemy_overlays`.
 //! `EnemySpriteMappingsOffs` lists, per enemy, the descriptors that copy
 //! animated Art #2 tiles over a run of the body's Art #3 bank. A frame is the
 //! whole body redrawn with one descriptor's tiles replaced, because a
@@ -7,22 +7,19 @@
 //! with bit 31 set are decoded but not drawn: the init routine disables
 //! their sprite slot.
 
+use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
-use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use super::enemies::{Record, Source, bank, bounds, mapping, records};
+use super::enemies::{Record, bank, bounds, mapping, records};
 use super::{compose, enemy_palette};
 use crate::json::Json;
-use crate::png::hex;
-use crate::rom::hex6;
+use crate::m68k;
 use crate::rom::safe_filename;
-use crate::rom::sha256;
-use crate::{PackError, png};
+use crate::{PackError, png, refuse};
 
 /// `ENEMY_SPRITE_MAPPING_TABLE`.
 const TABLE: usize = 0x010FCE;
-const ENTRY_COUNT: usize = 153;
 const DATA_START: usize = 0x011100;
 /// Each pinned region is held by its length and SHA-256, not its bytes: the
 /// source carries no cartridge content, and the provenance below reports the
@@ -46,10 +43,6 @@ const ZORAN_PIN: (usize, &str) = (
 const PNG_DIRECTORY: &str = "battle/art/enemy_overlays";
 const DISABLED: u32 = 0x8000_0000;
 
-fn refuse<T>(message: String) -> Result<T, PackError> {
-    Err(PackError(message))
-}
-
 fn slice<'a>(rom: &'a [u8], at: usize, len: usize, what: &str) -> Result<&'a [u8], PackError> {
     rom.get(at..at + len).ok_or_else(|| {
         PackError(format!(
@@ -58,88 +51,27 @@ fn slice<'a>(rom: &'a [u8], at: usize, len: usize, what: &str) -> Result<&'a [u8
     })
 }
 
-fn word(rom: &[u8], at: usize, what: &str) -> Result<u16, PackError> {
-    let b = slice(rom, at, 2, what)?;
-    Ok(u16::from_be_bytes([b[0], b[1]]))
-}
-
-fn long(rom: &[u8], at: usize, what: &str) -> Result<u32, PackError> {
-    let b = slice(rom, at, 4, what)?;
-    Ok(u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
-}
-
-/// A pinned region of the ROM, refused unless its digest matches.
-fn pinned<'a>(
-    rom: &'a [u8],
-    at: usize,
-    (len, digest): (usize, &str),
-    what: &str,
-    refusal: &str,
-) -> Result<&'a [u8], PackError> {
-    let bytes = slice(rom, at, len, what)?;
-    if sha256(bytes) != digest {
-        return refuse(format!(
-            "{refusal} ({})",
-            crate::rom::pin_mismatch(rom, at, len)
-        ));
-    }
-    Ok(bytes)
-}
-
 /// `verify_enemy_overlay_sources`: the table, ZoranBult's entry and the
 /// animation routine, pinned before anything is decoded.
-fn provenance(rom: &[u8], rom_sha256: &str) -> Result<Json, PackError> {
-    let first = pinned(
-        rom,
-        TABLE,
-        TABLE_PIN,
-        "EnemySpriteMappingsOffs",
-        &format!("EnemySpriteMappingsOffs at 0x{TABLE:06X}: retail signature changed"),
-    )?;
-    let zoran = TABLE + usize::from(word(rom, TABLE + 10 * 2, "ZoranBult table entry")?);
+fn verify_retail_pins(rom: &[u8]) -> Result<(), PackError> {
+    crate::rom::pinned(rom, TABLE, TABLE_PIN, "EnemySpriteMappingsOffs")?;
+    let zoran = TABLE + usize::from(m68k::w(rom, TABLE + 10 * 2)?);
     if zoran != ZORAN {
         return refuse(format!(
             "EnemySpriteMappingsOffs ZoranBult entry points to 0x{zoran:06X}, expected \
              0x{ZORAN:06X}"
         ));
     }
-    let descriptors = pinned(
-        rom,
-        ZORAN,
-        ZORAN_PIN,
-        "Mappings_ZoranBult",
-        "Mappings_ZoranBult: retail descriptor signature changed",
-    )?;
-    let animate = pinned(
-        rom,
-        ANIMATE,
-        ANIMATE_PIN,
-        "EnemySprites_Animate",
-        "EnemySprites_Animate: retail opcode signature changed",
-    )?;
-    Ok(Json::object()
-        .with("rom_sha256", rom_sha256)
-        .with("table_signature", hex(first))
-        .with(
-            "table_signature_sha256",
-            sha256(slice(rom, TABLE, 8, "EnemySpriteMappingsOffs")?),
-        )
-        .with("zoran_mapping_signature", hex(descriptors))
-        .with(
-            "animation_routine",
-            Json::object()
-                .with("label", "EnemySprites_Animate")
-                .with("rom_offset", hex6(ANIMATE))
-                .with("signature", hex(animate))
-                .with("signature_sha256", sha256(animate)),
-        ))
+    crate::rom::pinned(rom, ZORAN, ZORAN_PIN, "Mappings_ZoranBult")?;
+    crate::rom::pinned(rom, ANIMATE, ANIMATE_PIN, "EnemySprites_Animate")?;
+    Ok(())
 }
 
 /// One descriptor's sequence (`_decode_sequence`).
 struct Sequence {
-    pointer: usize,
-    data: usize,
+    #[cfg(test)]
     compact: bool,
+    #[cfg(test)]
     cadence: Option<u8>,
     sources: Vec<u8>,
     durations: Vec<u8>,
@@ -152,7 +84,7 @@ fn sequence(rom: &[u8], raw: u32, label: &str) -> Result<Sequence, PackError> {
             "{label}: sequence wrapper 0x{pointer:06X} is not even"
         ));
     }
-    let data = long(rom, pointer, &format!("{label} sequence wrapper"))? as usize;
+    let data = m68k::l(rom, pointer)? as usize;
     let first = slice(rom, data, 1, &format!("{label} sequence"))?[0];
     if first & 0x80 != 0 {
         let count = usize::from(first & 0x7F);
@@ -162,9 +94,9 @@ fn sequence(rom: &[u8], raw: u32, label: &str) -> Result<Sequence, PackError> {
         let durations = slice(rom, data + 1, count, &format!("{label} durations"))?.to_vec();
         let sources = slice(rom, data + 1 + count, count, &format!("{label} sources"))?.to_vec();
         Ok(Sequence {
-            pointer,
-            data,
+            #[cfg(test)]
             compact: true,
+            #[cfg(test)]
             cadence: None,
             sources,
             durations,
@@ -177,9 +109,9 @@ fn sequence(rom: &[u8], raw: u32, label: &str) -> Result<Sequence, PackError> {
         let cadence = slice(rom, data + 1, 1, &format!("{label} cadence"))?[0];
         let sources = slice(rom, data + 2, count, &format!("{label} sources"))?.to_vec();
         Ok(Sequence {
-            pointer,
-            data,
+            #[cfg(test)]
             compact: false,
+            #[cfg(test)]
             cadence: Some(cadence),
             durations: vec![cadence; count],
             sources,
@@ -249,13 +181,11 @@ fn placements(
 /// One decoded descriptor (`OverlayPiece`).
 struct Piece {
     index: usize,
-    descriptor: usize,
     destination: usize,
     count: usize,
     raw: u32,
     sequence: Sequence,
     placements: Vec<Json>,
-    source_range_valid: bool,
 }
 
 impl Piece {
@@ -267,99 +197,26 @@ impl Piece {
         self.sequence.sources[0]
     }
 
-    /// `runtime_order`: frames 1.. then 0, as the animator advances first.
-    fn runtime_order(&self) -> Vec<usize> {
-        let n = self.sequence.sources.len();
-        if n <= 1 {
-            vec![0]
-        } else {
-            (1..n).chain([0]).collect()
-        }
-    }
-
-    fn metadata(&self, art2: &Json) -> Json {
-        let s = &self.sequence;
-        let order = self.runtime_order();
-        let first = self.placements.first();
-        let from_first = |key: &str| {
-            first
-                .and_then(|p| p.get(key))
-                .cloned()
-                .unwrap_or(Json::Null)
-        };
-        let cells: Vec<Json> = self
+    fn pack_metadata(&self) -> Json {
+        let placements: Vec<Json> = self
             .placements
             .iter()
-            .flat_map(|p| match p.get("cell_indices") {
-                Some(Json::Array(items)) => items.clone(),
-                _ => Vec::new(),
+            .map(|p| {
+                Json::object()
+                    .with(
+                        "offset_pixels",
+                        p.get("offset_pixels").cloned().unwrap_or(Json::Null),
+                    )
+                    .with(
+                        "size_pixels",
+                        p.get("size_pixels").cloned().unwrap_or(Json::Null),
+                    )
             })
             .collect();
         Json::object()
-            .with("piece", self.index)
-            .with("descriptor_rom_offset", hex6(self.descriptor))
             .with("enabled", self.enabled())
-            .with("pointer_flag_bit31", !self.enabled())
-            .with("pointer_rom_value", format!("0x{:08X}", self.raw))
-            .with("pointer", hex6(s.pointer))
-            .with("sequence_data", hex6(s.data))
-            .with("destination_tile", self.destination)
-            .with("tile_count", self.count)
-            .with("destination_tile_end", self.destination + self.count - 1)
-            .with("tile_source", art2.clone())
-            .with("tile_source_addressing", "Art #2 local pattern offsets")
-            .with(
-                "palette",
-                Json::object()
-                    .with("source", "enemy CRAM line")
-                    .with("cram_lines", vec![1u8, 2])
-                    .with("pixel_indices", "line-relative 0-15"),
-            )
-            .with(
-                "sequence_format",
-                if s.compact {
-                    "compact_per_frame_duration"
-                } else {
-                    "constant_cadence"
-                },
-            )
-            .with("frame_count", s.sources.len())
-            .with("cadence", s.cadence)
-            .with("cadence_ticks", s.cadence.map(|c| u16::from(c) + 1))
-            .with("durations", s.durations.clone())
-            .with(
-                "duration_ticks",
-                s.durations
-                    .iter()
-                    .map(|&d| u16::from(d) + 1)
-                    .collect::<Vec<_>>(),
-            )
-            .with("source_patterns", s.sources.clone())
-            .with("initial_source_pattern", self.initial())
-            .with("runtime_order", order.clone())
-            .with(
-                "runtime_source_patterns",
-                order.iter().map(|&i| s.sources[i]).collect::<Vec<_>>(),
-            )
-            .with(
-                "runtime_durations",
-                order.iter().map(|&i| s.durations[i]).collect::<Vec<_>>(),
-            )
-            .with("source_range_valid", self.source_range_valid)
-            .with(
-                "placement_status",
-                if self.placements.is_empty() {
-                    "not_in_body_mapping"
-                } else {
-                    "body_mapping_rectangle"
-                },
-            )
-            .with("offset_pixels", from_first("offset_pixels"))
-            .with("size_pixels", from_first("size_pixels"))
-            .with("flip_h", from_first("flip_h"))
-            .with("flip_v", from_first("flip_v"))
-            .with("placements", self.placements.clone())
-            .with("covered_body_cells", cells)
+            .with("durations", self.sequence.durations.clone())
+            .with("placements", placements)
     }
 }
 
@@ -371,11 +228,8 @@ struct Enemy {
     words: Vec<u16>,
     tiles: Vec<[u8; 64]>,
     art2: (usize, usize),
-    art2_json: Json,
     holes: Vec<usize>,
     pieces: Vec<Piece>,
-    mapping: usize,
-    block: usize,
 }
 
 impl Enemy {
@@ -384,18 +238,18 @@ impl Enemy {
     }
 }
 
-/// A descriptor: its offset, destination tile, tile count and raw pointer.
-type Descriptor = (usize, u8, u8, u32);
+/// A descriptor: destination tile, tile count and raw pointer.
+type Descriptor = (u8, u8, u32);
 
 /// `_block_for_enemy`: the block and its six-byte descriptors.
-fn block(rom: &[u8], id: usize) -> Result<(usize, Vec<Descriptor>), PackError> {
-    let block = TABLE + usize::from(word(rom, TABLE + id * 2, "enemy sprite table entry")?);
+fn block(rom: &[u8], id: usize) -> Result<Vec<Descriptor>, PackError> {
+    let block = TABLE + usize::from(m68k::w(rom, TABLE + id * 2)?);
     if block < DATA_START || block & 1 != 0 {
         return refuse(format!(
             "enemy 0x{id:02X}: EnemySpriteMappingsOffs entry reaches invalid block 0x{block:06X}"
         ));
     }
-    let count = usize::from(word(rom, block, "enemy sprite descriptor count")?) + 1;
+    let count = usize::from(m68k::w(rom, block)?) + 1;
     let mut cursor = block + 2;
     let mut descriptors = Vec::new();
     for index in 0..count {
@@ -406,32 +260,26 @@ fn block(rom: &[u8], id: usize) -> Result<(usize, Vec<Descriptor>), PackError> {
             &format!("enemy 0x{id:02X} descriptor {index}"),
         )?;
         descriptors.push((
-            cursor,
             raw[0],
             raw[1],
             u32::from_be_bytes([raw[2], raw[3], raw[4], raw[5]]),
         ));
         cursor += 6;
     }
-    Ok((block, descriptors))
+    Ok(descriptors)
 }
 
-fn art2_json(source: &Source) -> Json {
-    Json::object()
-        .with("field", format!("+0x{:02X}", 2 + 4 * source.field))
-        .with("rom_offset", hex6(source.offset))
-        .with("first_pattern", source.first_pattern)
-        .with("tile_count", source.tile_count)
-}
-
-/// `decode_enemy_overlay_records`: every enemy, plus the decoded end.
-fn decode(rom: &[u8], records: &[Record]) -> Result<(Vec<Enemy>, usize), PackError> {
+/// `decode_enemy_overlay_records`: every enemy.
+fn decode(
+    rom: &[u8],
+    decodes: &crate::decode::Decodes,
+    records: &[Record],
+) -> Result<Vec<Enemy>, PackError> {
     let bounds = bounds(records, rom.len());
-    let mut max_end = DATA_START;
     let mut out = Vec::new();
     for record in records {
         let id = record.id;
-        let (tiles, sources) = bank(rom, record, &bounds)?;
+        let (tiles, sources) = bank(rom, decodes, record, &bounds)?;
         let (words, _, columns) = mapping(rom, record)?;
         let source = &sources[1];
         let art2 = (source.first_pattern, usize::from(source.tile_count));
@@ -443,22 +291,11 @@ fn decode(rom: &[u8], records: &[Record]) -> Result<(Vec<Enemy>, usize), PackErr
                 (tile != 0 && tiles.get(tile) == Some(&[0; 64])).then_some(index)
             })
             .collect();
-        let (block, descriptors) = block(rom, id)?;
-        max_end = max_end.max(block + 2 + 6 * descriptors.len());
+        let descriptors = block(rom, id)?;
         let mut pieces = Vec::new();
-        for (index, (descriptor, destination, count, raw)) in descriptors.into_iter().enumerate() {
+        for (index, (destination, count, raw)) in descriptors.into_iter().enumerate() {
             let label = format!("enemy 0x{id:02X} piece {index}");
             let sequence = sequence(rom, raw, &label)?;
-            let n = sequence.sources.len();
-            max_end = max_end.max(
-                sequence.data
-                    + 1
-                    + if sequence.cadence.is_none() {
-                        n * 2
-                    } else {
-                        1 + n
-                    },
-            );
             let (destination, count) = (usize::from(destination), usize::from(count));
             let valid = sequence
                 .sources
@@ -478,13 +315,11 @@ fn decode(rom: &[u8], records: &[Record]) -> Result<(Vec<Enemy>, usize), PackErr
             }
             pieces.push(Piece {
                 index,
-                descriptor,
                 destination,
                 count,
                 raw,
                 placements: placements(&words, columns, words.len() / columns, destination, count),
                 sequence,
-                source_range_valid: valid,
             });
         }
         out.push(Enemy {
@@ -494,14 +329,11 @@ fn decode(rom: &[u8], records: &[Record]) -> Result<(Vec<Enemy>, usize), PackErr
             words,
             tiles,
             art2,
-            art2_json: art2_json(source),
             holes,
             pieces,
-            mapping: record.mapping,
-            block,
         });
     }
-    Ok((out, max_end))
+    Ok(out)
 }
 
 /// The enabled pieces whose destination run holds `tile`.
@@ -608,52 +440,20 @@ fn frame(
 
 /// `emit_enemy_overlays`: write every enabled piece's frames and return the
 /// index.
-pub fn write(rom: &[u8], rom_sha256: &str, root: &Path) -> Result<Json, PackError> {
-    let mut provenance = provenance(rom, rom_sha256)?;
+pub fn write(
+    rom: &[u8],
+    decodes: &crate::decode::Decodes,
+    _rom_sha256: &str,
+    root: &Path,
+) -> Result<Json, PackError> {
+    verify_retail_pins(rom)?;
     let records = records(rom)?;
-    let (enemies, max_end) = decode(rom, &records)?;
-    provenance.insert(
-        "table",
-        Json::object()
-            .with("label", "EnemySpriteMappingsOffs")
-            .with("rom_offset", hex6(TABLE))
-            .with("entry_count", ENTRY_COUNT)
-            .with("entry_size", 2u8)
-            .with("data_start", hex6(DATA_START))
-            .with("decoded_data_end_exclusive", hex6(max_end)),
-    );
-    provenance.insert(
-        "descriptor_format",
-        "dc.w descriptor_count_minus_1; dc.b destination_tile, tile_count; dc.l sequence_pointer",
-    );
-    provenance.insert("pointer_flag", "bit31 disables the Enemy_Sprites RAM slot");
-    provenance.insert(
-        "source_art",
-        "ArtNem enemy field +0x06 (Art #2), 32-byte tiles",
-    );
-    provenance.insert(
-        "destination_art",
-        "Art #3 staging bank, 32-byte tile offsets",
-    );
-    provenance.insert(
-        "animation_decode",
-        Json::object()
-            .with("ordinary", "count, cadence, source_pattern[count]")
-            .with(
-                "compact",
-                "0x80|count, duration[count], source_pattern[count]",
-            )
-            .with(
-                "initial_frame",
-                "loc_7C56 startup source; EnemySprites_Animate advances frame then wraps",
-            )
-            .with("timer_ticks", "stored_duration + 1 update calls"),
-    );
+    let enemies = decode(rom, decodes, &records)?;
     let mut entries = Vec::new();
     for enemy in &enemies {
         let mut pieces = Vec::new();
         for piece in &enemy.pieces {
-            let mut meta = piece.metadata(&enemy.art2_json);
+            let mut meta = piece.pack_metadata();
             if !piece.enabled() {
                 meta.insert("initial_png", Json::Null);
                 meta.insert("frames", Vec::<Json>::new());
@@ -683,13 +483,8 @@ pub fn write(rom: &[u8], rom_sha256: &str, root: &Path) -> Result<Json, PackErro
                 };
                 let path = format!("{prefix}_frame{number:02}.png");
                 crate::write_file(root, &path, image)?;
-                let duration = piece.sequence.durations[number];
                 frames.push(
                     Json::object()
-                        .with("frame", number)
-                        .with("source_pattern", source)
-                        .with("duration", duration)
-                        .with("duration_ticks", u16::from(duration) + 1)
                         .with("png", path)
                         .with("png_sha256", image_sha256.as_str()),
                 );
@@ -701,27 +496,12 @@ pub fn write(rom: &[u8], rom_sha256: &str, root: &Path) -> Result<Json, PackErro
             Json::object()
                 .with("id", enemy.id)
                 .with("symbol", enemy.symbol)
-                .with("mapping_rom_offset", hex6(enemy.mapping))
-                .with("mapping_block_rom_offset", hex6(enemy.block))
-                .with("piece_count", enemy.pieces.len())
-                .with(
-                    "enabled_piece_count",
-                    enemy.pieces.iter().filter(|p| p.enabled()).count(),
-                )
-                .with("body_holes", enemy.holes.len())
-                .with("body_hole_cells", enemy.holes.clone())
                 .with("pieces", pieces),
         );
     }
-    let blocks: BTreeSet<usize> = enemies.iter().map(|e| e.block).collect();
     Ok(Json::object()
         .with("format_version", crate::PACK_FORMAT_VERSION)
         .with("kind", "battle_enemy_overlay_art")
-        .with(
-            "table",
-            provenance.get("table").cloned().unwrap_or(Json::Null),
-        )
-        .with("provenance", provenance)
         .with(
             "piece_count",
             enemies.iter().map(|e| e.pieces.len()).sum::<usize>(),
@@ -734,7 +514,6 @@ pub fn write(rom: &[u8], rom_sha256: &str, root: &Path) -> Result<Json, PackErro
                 .filter(|p| p.enabled())
                 .count(),
         )
-        .with("distinct_mapping_blocks", blocks.len())
         .with("coverage", coverage(&enemies))
         .with("enemies", entries))
 }
@@ -750,14 +529,14 @@ mod tests {
             2,
             "a12871fee210fb8619291eaea194581cbd2531e4b23759d225f6806923f63222",
         );
-        assert_eq!(pinned(&rom, 0, pin, "x", "changed").unwrap(), [1, 2]);
-        let error = pinned(&rom, 1, pin, "x", "changed").err().unwrap();
+        assert_eq!(crate::rom::pinned(&rom, 0, pin, "x").unwrap(), [1, 2]);
+        let error = crate::rom::pinned(&rom, 1, pin, "x").err().unwrap();
         // The refusal names what is there by digest, never by its bytes.
         assert_eq!(
             error.0,
-            "changed (sha256 ee9040f65c341855e070ff438eb0ea9d5b831b2a2c270fb7ef592d750408e3b3)"
+            "x at 0x000001: retail digest mismatch (got sha256 ee9040f65c341855e070ff438eb0ea9d5b831b2a2c270fb7ef592d750408e3b3)"
         );
-        assert!(pinned(&rom, 3, pin, "x", "changed").is_err());
+        assert!(crate::rom::pinned(&rom, 3, pin, "x").is_err());
     }
 
     #[test]

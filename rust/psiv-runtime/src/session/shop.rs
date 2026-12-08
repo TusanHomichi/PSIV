@@ -687,9 +687,7 @@ impl Session {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
-    use psiv_data::{GameData, ShopItem};
+    use psiv_data::ShopItem;
 
     use super::{ShopCounter, ShopData, ShopPage, ShopView, text_variant};
     use crate::pad::{Button, Pad};
@@ -741,13 +739,10 @@ mod tests {
     /// and the same press on a stocked list sounds.
     #[test]
     fn an_empty_list_takes_no_pick_sound() {
-        let pack = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack"));
-        if !pack.join("manifest.json").is_file() {
-            eprintln!("runtime pack not present; skipping");
+        let Some(data) = crate::test_pack::try_game_data("manifest.json") else {
             return;
-        }
-        let mut runtime =
-            Runtime::new_game(GameData::load(pack).unwrap(), StepFrames::default()).unwrap();
+        };
+        let mut runtime = Runtime::new_game(data, StepFrames::default()).unwrap();
         let empty = shops();
         let mut stocked = shops();
         stocked.inventories[0].items.push(ShopItem {

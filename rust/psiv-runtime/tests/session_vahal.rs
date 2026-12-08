@@ -11,14 +11,11 @@
 //! platform chunks were added fails here by design (rebuild it, or set
 //! `PSIV_RUNTIME_PACK`).
 
-use std::path::Path;
 use std::sync::OnceLock;
 
 use psiv_core::{CharId, Flag, GameState, RetailLocation, RetailSave};
 use psiv_data::{BattleFiles, GameData};
 use psiv_runtime::{Button, Frame, Pad, Routed, Runtime, RuntimeEvent, Session};
-
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
 
 const VAHAL_FORT: u16 = 0x0C8;
 const VAHAL_F2: u16 = 0x0CA;
@@ -27,18 +24,16 @@ fn pack() -> Option<&'static (GameData, BattleFiles)> {
     static PACK_FILES: OnceLock<Option<(GameData, BattleFiles)>> = OnceLock::new();
     PACK_FILES
         .get_or_init(|| {
-            let selected = std::env::var_os("PSIV_RUNTIME_PACK");
-            let path = selected
-                .as_deref()
-                .map(Path::new)
-                .unwrap_or_else(|| Path::new(PACK));
+            let path = std::env::var_os("PSIV_RUNTIME_PACK")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(psiv_testkit::runtime_pack_dir);
             if !path.join("manifest.json").is_file() {
                 eprintln!("runtime pack absent; skipping Vahal Fort session tests");
                 return None;
             }
             Some((
-                GameData::load(path).expect("pack loads"),
-                BattleFiles::load(path).expect("battle files load"),
+                GameData::load(&path).expect("pack loads"),
+                BattleFiles::load(&path).expect("battle files load"),
             ))
         })
         .as_ref()

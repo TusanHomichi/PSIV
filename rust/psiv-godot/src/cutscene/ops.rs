@@ -92,14 +92,14 @@ impl Field {
                     layer.bind_mut().fade_text(-1);
                 }
             }
-            SceneOp::PlaySound { id } => self.play_scene_sound(id),
-            SceneOp::SetSavedMusic { id } => self.save_scene_music(id),
-            SceneOp::SetRenderSpritesInCutscene { .. } => {
+            SceneOp::PlaySound(id) => self.play_scene_sound(id),
+            SceneOp::SetSavedMusic(id) => self.save_scene_music(id),
+            SceneOp::SetRenderSpritesInCutscene(_) => {
                 // Apply the byte at this op, not the end of Session::frame.
                 let visible = self.presentation.scene_sprites_visible(panel_dialogue_mode);
                 self.apply_scene_sprite_visibility_value(visible);
             }
-            SceneOp::WaitFrames { frames } => {
+            SceneOp::WaitFrames(frames) => {
                 godot_print!("scene wait-frames: {frames}");
             }
             SceneOp::WaitForStart => {
@@ -108,7 +108,7 @@ impl Field {
             SceneOp::MarkGameCleared => {
                 godot_print!("scene marked game cleared");
             }
-            SceneOp::PanelCreate { id } => {
+            SceneOp::PanelCreate(id) => {
                 if let Some(layer) = self.cutscene_layer.as_mut() {
                     layer.bind_mut().panel_create(id);
                 }
@@ -175,20 +175,20 @@ impl Field {
                 self.presentation
                     .step_field_object(slot, step_x, step_y, frames);
             }
-            SceneOp::Presentation { op } => self.consume_presentation_op(op),
+            SceneOp::Presentation(op) => self.consume_presentation_op(op),
             SceneOp::SetArtTile { actor, tile } => {
                 if let psiv_core::ActorRef::Npc(slot) = actor {
                     self.presentation.set_npc_art_tile(slot, tile);
                 }
                 godot_print!("scene art tile: {actor:?} -> {tile:#05x}");
             }
-            SceneOp::SetDialogueTree { rom_addr } => {
+            SceneOp::SetDialogueTree(rom_addr) => {
                 self.presentation.current_dialogue_tree = Some(rom_addr);
             }
             SceneOp::ReloadMapPalette
             | SceneOp::OverlapCharacters
-            | SceneOp::SetFollowMode { .. }
-            | SceneOp::SetStepOffset { .. }
+            | SceneOp::SetFollowMode(_)
+            | SceneOp::SetStepOffset(_)
             | SceneOp::RecoverStats
             | SceneOp::SwapCharSlots { .. }
             | SceneOp::RemoveItem { .. }

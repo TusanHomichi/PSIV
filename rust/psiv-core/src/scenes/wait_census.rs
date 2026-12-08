@@ -350,20 +350,20 @@ fn retail_at(retail: Retail) -> u32 {
 /// `None` for an op that waits nothing.
 fn within_ticks(op: &SceneOp) -> Option<u32> {
     match op {
-        SceneOp::Presentation {
-            op: crate::PresentationOp::PaletteRampFromTable { frame_delay, .. },
-        } => Some(u32::from(*frame_delay)),
-        SceneOp::Presentation {
-            op: crate::PresentationOp::BarrierBeamUpdates { frames, .. },
-        } => Some(u32::from(*frames)),
+        SceneOp::Presentation(crate::PresentationOp::PaletteRampFromTable {
+            frame_delay, ..
+        }) => Some(u32::from(*frame_delay)),
+        SceneOp::Presentation(crate::PresentationOp::BarrierBeamUpdates { frames, .. }) => {
+            Some(u32::from(*frames))
+        }
         SceneOp::StepObjectAlongFacing { frames, .. } => Some(u32::from(*frames)),
-        SceneOp::WaitFrames { frames } => Some(u32::from(*frames)),
-        SceneOp::Presentation {
-            op: crate::PresentationOp::CounterPaletteCycle { frames, .. },
-        } => Some(u32::from(*frames)),
-        SceneOp::Presentation {
-            op: crate::PresentationOp::PaletteGrowIn { passes, .. },
-        } => Some(u32::from(*passes)),
+        SceneOp::WaitFrames(frames) => Some(u32::from(*frames)),
+        SceneOp::Presentation(crate::PresentationOp::CounterPaletteCycle { frames, .. }) => {
+            Some(u32::from(*frames))
+        }
+        SceneOp::Presentation(crate::PresentationOp::PaletteGrowIn { passes, .. }) => {
+            Some(u32::from(*passes))
+        }
         _ => None,
     }
 }
@@ -373,11 +373,11 @@ fn within_ticks(op: &SceneOp) -> Option<u32> {
 fn vint_only(op: &SceneOp) -> bool {
     matches!(
         op,
-        SceneOp::WaitFrames { .. }
-            | SceneOp::Presentation {
-                op: crate::PresentationOp::CounterPaletteCycle { .. }
+        SceneOp::WaitFrames(_)
+            | SceneOp::Presentation(
+                crate::PresentationOp::CounterPaletteCycle { .. }
                     | crate::PresentationOp::PaletteGrowIn { .. }
-            }
+            )
     )
 }
 
@@ -394,7 +394,7 @@ fn claimed_ticks(row: &Row) -> Option<u32> {
     let op = |index: usize| scene(row.scene).ops.get(index);
     match row.claim {
         Wait(index) | Merged(index) => match op(index) {
-            Some(SceneOp::Wait { ticks }) => Some(u32::from(*ticks)),
+            Some(SceneOp::Wait(ticks)) => Some(u32::from(*ticks)),
             _ => None,
         },
         Within(index) => op(index).and_then(within_ticks),
@@ -414,7 +414,7 @@ fn claim_problems(rows: &[Row]) -> Vec<String> {
                 .iter()
                 .filter(|row| row.scene == name && row.claim == Wait(index))
                 .count();
-            if matches!(op, SceneOp::Wait { .. }) && claims != 1 {
+            if matches!(op, SceneOp::Wait(_)) && claims != 1 {
                 problems.push(format!("{name} op {index}: a Wait with {claims} claims"));
             }
         }
@@ -440,7 +440,7 @@ fn claim_problems(rows: &[Row]) -> Vec<String> {
         let ops = censused_ops(row.scene);
         match row.claim {
             Wait(index) => {
-                if !matches!(ops.get(index), Some(SceneOp::Wait { .. })) {
+                if !matches!(ops.get(index), Some(SceneOp::Wait(_))) {
                     problems.push(format!(
                         "{} op {index}: claimed as a Wait, is {:?}",
                         row.scene,
@@ -505,7 +505,7 @@ fn claim_problems(rows: &[Row]) -> Vec<String> {
                 }
             }
             Merged(index) => {
-                if !matches!(ops.get(index), Some(SceneOp::Wait { .. })) {
+                if !matches!(ops.get(index), Some(SceneOp::Wait(_))) {
                     problems.push(format!(
                         "{} op {index}: merged into a Wait, is {:?}",
                         row.scene,

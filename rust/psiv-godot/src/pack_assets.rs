@@ -106,7 +106,7 @@ impl PackAssets {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psiv_data::mods::{ModManifest, discover_mods, init_mod_dir};
+    use psiv_data::mods::discover_mods;
     use std::fs;
 
     #[test]
@@ -137,19 +137,8 @@ mod tests {
         fs::write(base.join("maps/a.png"), b"base-a").unwrap();
         fs::write(base.join("maps/b.png"), b"base-b").unwrap();
 
-        let mod_one = mods_dir.join("one");
-        let mut m1 = ModManifest::new("one", "One", "1.0.0");
-        m1.order = 10;
-        init_mod_dir(&mod_one, &m1).unwrap();
-        fs::create_dir_all(mod_one.join("assets/maps")).unwrap();
-        fs::write(mod_one.join("assets/maps/a.png"), b"one-a").unwrap();
-
-        let mod_two = mods_dir.join("two");
-        let mut m2 = ModManifest::new("two", "Two", "1.0.0");
-        m2.order = 20;
-        init_mod_dir(&mod_two, &m2).unwrap();
-        fs::create_dir_all(mod_two.join("assets/maps")).unwrap();
-        fs::write(mod_two.join("assets/maps/a.png"), b"two-a").unwrap();
+        crate::test_support::install_mod(&mods_dir, "one", 10, &[("assets/maps/a.png", b"one-a")]);
+        crate::test_support::install_mod(&mods_dir, "two", 20, &[("assets/maps/a.png", b"two-a")]);
 
         let discovered = discover_mods(&mods_dir).unwrap();
         assert_eq!(discovered.len(), 2);

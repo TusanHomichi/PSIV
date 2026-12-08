@@ -55,7 +55,7 @@ impl Runtime {
         if quake.frame % 4 == 0 {
             self.translate_scene_effect(
                 SceneEffect::Presentation {
-                    op: SceneOp::PlaySound { id: SHAKE_SOUND },
+                    op: SceneOp::PlaySound(SHAKE_SOUND),
                 },
                 events,
             );

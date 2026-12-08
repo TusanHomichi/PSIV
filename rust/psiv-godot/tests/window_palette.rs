@@ -5,12 +5,16 @@
 //! collected and closed rows. Imports the production module without starting
 //! Godot; the pack-backed checks skip without a local pack.
 
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "imports production window_palette source without starting Godot"
+)]
 #[path = "../src/window_palette.rs"]
 mod window_palette;
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use psiv_data::color::cram_rgb;
 use window_palette::{
@@ -92,8 +96,25 @@ fn art(baked: &[u16; 16]) -> Vec<[u8; 4]> {
     pixels
 }
 
+/// The colour the window shader draws a pixel of baked art in: the live
+/// colour at the first index 1-15 whose baked colour the pixel is, else
+/// the pixel as it is, alpha kept. Index 0 is the VDP's transparent
+/// colour and is never looked up.
+fn line_colour(line: &WindowLine, rgba: [u8; 4]) -> [u8; 4] {
+    let rgb = [rgba[0], rgba[1], rgba[2]];
+    (1..16)
+        .find(|&index| cram_rgb(line.baked[index]) == rgb)
+        .map_or(rgba, |index| {
+            let [r, g, b] = cram_rgb(line.live[index]);
+            [r, g, b, rgba[3]]
+        })
+}
+
 fn draw(line: &WindowLine, pixels: &[[u8; 4]]) -> Vec<[u8; 4]> {
-    pixels.iter().map(|&pixel| line.colour(pixel)).collect()
+    pixels
+        .iter()
+        .map(|&pixel| line_colour(line, pixel))
+        .collect()
 }
 
 /// What goes wrong when `bind` draws art whose tiles name `bound` at rest,
@@ -243,9 +264,9 @@ fn the_shader_rule_keeps_alpha_and_never_looks_up_index_0() {
     live[0] = 0x0E00;
     live[1] = 0x000E;
     let line = WindowLine { baked, live };
-    assert_eq!(line.colour([0, 0, 0, 255]), rgba(0x000E, 255));
-    assert_eq!(line.colour([0, 0, 0, 0]), rgba(0x000E, 0));
-    assert_eq!(line.colour(rgba(baked[7], 128)), rgba(baked[7], 128));
+    assert_eq!(line_colour(&line, [0, 0, 0, 255]), rgba(0x000E, 255));
+    assert_eq!(line_colour(&line, [0, 0, 0, 0]), rgba(0x000E, 0));
+    assert_eq!(line_colour(&line, rgba(baked[7], 128)), rgba(baked[7], 128));
     // Fewer than sixteen baked words, or no such line: no binding.
     assert_eq!(WindowLine::new(2, &cram(), true, &baked[..15], None), None);
     assert_eq!(WindowLine::new(4, &cram(), true, &baked, None), None);
@@ -290,13 +311,15 @@ fn each_window_family_is_drawn_by_nodes_carrying_their_lines() {
 // ---------------------------------------------------------------------------
 
 fn pack() -> Option<&'static Path> {
-    let pack = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack"));
-    if pack.join("manifest.json").is_file() {
-        Some(pack)
-    } else {
-        eprintln!("runtime pack not present; skipping");
-        None
-    }
+    static PACK: OnceLock<Option<PathBuf>> = OnceLock::new();
+    PACK.get_or_init(|| {
+        let pack = psiv_testkit::runtime_pack("manifest.json");
+        if pack.is_none() {
+            eprintln!("runtime pack not present; skipping");
+        }
+        pack
+    })
+    .as_deref()
 }
 
 fn json(pack: &Path, file: &str) -> serde_json::Value {

@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::map_with;
+use common::open_map;
 use psiv_core::{
     ActorRef, Cell, Direction, EventIndex, GameState, ObjectOp, PresentationOp, SceneEffect,
     SceneInput, SceneOp, SceneRunner, ScriptedActor, StepFrames, scene_for,
@@ -11,9 +11,7 @@ use psiv_core::{
 
 /// An open 40-cell room.
 fn room() -> psiv_core::FieldMap {
-    let row = ".".repeat(40);
-    let rows: Vec<&str> = (0..40).map(|_| row.as_str()).collect();
-    map_with(&rows, vec![], vec![])
+    open_map(40, 40)
 }
 
 /// Runs `ops` with the leader at (31, 23) and objects 0 to 9, object `n` at
@@ -156,9 +154,7 @@ fn the_writhing_believer_is_drawn_before_he_writhes() {
     });
     let rebuilt = position(&|e| {
         *e == SceneEffect::Presentation {
-            op: SceneOp::Presentation {
-                op: PresentationOp::RebuildSprites,
-            },
+            op: SceneOp::Presentation(PresentationOp::RebuildSprites),
         }
     });
     assert!(spawned < cleared && cleared < rebuilt, "{log:?}");

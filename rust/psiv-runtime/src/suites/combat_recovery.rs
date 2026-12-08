@@ -1,75 +1,53 @@
 //! Original recovery records through battle commands, rewards and saved roster.
+use crate::test_pack::RuntimeFixture;
 use crate::{Runtime, battle_data};
 use psiv_core::battle::{BattleEvent, Command, FighterId, Outcome, RoundOrders, level_up, status};
-use psiv_core::{Cell, CharId, Direction, GameState, RetailLocation, RetailSave, StepFrames};
-use psiv_data::{BattleFiles, GameData};
+use psiv_core::{Cell, CharId, Direction, StepFrames};
 use std::path::Path;
-const PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack");
 
 #[test]
 fn original_recovery_techniques_cure_revive_and_keep_spent_resources_after_save() {
-    let pack = Path::new(PACK);
-    if !pack.join("manifest.json").exists() {
+    let Some(files) = crate::test_pack::try_battle_files("manifest.json") else {
         return;
-    }
-    let files = BattleFiles::load(pack).unwrap();
-    let data = battle_data(&files).unwrap();
-    let mut initial = Runtime::new(
-        GameData::load(pack).unwrap(),
-        0x47,
-        Cell::new(30, 45),
-        Direction::Down,
-        StepFrames::default(),
-    )
-    .unwrap();
-    initial.enable_battles(&files).unwrap();
-    let mut game = GameState::from_snapshot(&initial.game().snapshot());
-    game.set_party([
-        Some(CharId(8)),
-        Some(CharId(0)),
-        Some(CharId(2)),
-        None,
-        None,
-    ]);
-    // Isolated injured fixture: every level/stat/learned slot comes from the
-    // original table. This is not a campaign save or an earned route receipt.
-    for (who, level) in [(8, 31), (0, 8), (2, 8)] {
-        let stats = game.roster_mut().get_mut(CharId(who)).unwrap();
-        while stats.level < level {
-            stats.experience = data
-                .level_table(who)
-                .unwrap()
-                .next_after(stats.level)
-                .unwrap()
-                .experience_required;
-            level_up(who, stats, &data).unwrap().unwrap();
-        }
-        stats.curr_hp = stats.max_hp;
-        stats.curr_tp = stats.max_tp;
-    }
-    let chaz = game.roster_mut().get_mut(CharId(0)).unwrap();
-    chaz.curr_hp = chaz.max_hp / 2;
-    chaz.status = status::POISONED | status::PARALYZED;
-    let hahn = game.roster_mut().get_mut(CharId(2)).unwrap();
-    hahn.curr_hp = 0;
-    hahn.status = status::DEAD | status::TECH_SEALED;
-    let hahn_quarter = hahn.max_hp / 4;
-    let mut rt = Runtime::from_save(
-        GameData::load(pack).unwrap(),
-        RetailSave {
-            snapshot: game.snapshot(),
-            location: RetailLocation {
-                world_index: 0,
-                map_index: 0x47,
-                map_index_2: 0x42,
-                char_x: 480,
-                char_y: 720,
-            },
-        },
-        StepFrames::default(),
-    )
-    .unwrap();
-    rt.enable_battles(&files).unwrap();
+    };
+    let data = battle_data(files).unwrap();
+    let mut hahn_quarter = 0;
+    let mut rt = RuntimeFixture::new(0x47)
+        .boot_at(0x47, Cell::new(30, 45), Direction::Down)
+        .map_index_2(0x42)
+        .pos_px(480, 720)
+        .party([
+            Some(CharId(8)),
+            Some(CharId(0)),
+            Some(CharId(2)),
+            None,
+            None,
+        ])
+        .build_with(|game| {
+            // Isolated injured fixture: every level/stat/learned slot comes from the
+            // original table. This is not a campaign save or an earned route receipt.
+            for (who, level) in [(8, 31), (0, 8), (2, 8)] {
+                let stats = game.roster_mut().get_mut(CharId(who)).unwrap();
+                while stats.level < level {
+                    stats.experience = data
+                        .level_table(who)
+                        .unwrap()
+                        .next_after(stats.level)
+                        .unwrap()
+                        .experience_required;
+                    level_up(who, stats, &data).unwrap().unwrap();
+                }
+                stats.curr_hp = stats.max_hp;
+                stats.curr_tp = stats.max_tp;
+            }
+            let chaz = game.roster_mut().get_mut(CharId(0)).unwrap();
+            chaz.curr_hp = chaz.max_hp / 2;
+            chaz.status = status::POISONED | status::PARALYZED;
+            let hahn = game.roster_mut().get_mut(CharId(2)).unwrap();
+            hahn.curr_hp = 0;
+            hahn.status = status::DEAD | status::TECH_SEALED;
+            hahn_quarter = hahn.max_hp / 4;
+        });
     if let Some(directory) = std::env::var_os("PSIV_RECOVERY_SMOKE_SAVE_DIR") {
         rt.save_slot(Path::new(&directory), 0).unwrap();
     }
@@ -132,7 +110,7 @@ fn original_recovery_techniques_cure_revive_and_keep_spent_resources_after_save(
     let dir = psiv_testkit::scratch_dir("battle-cures");
     rt.save_slot(&dir, 0).unwrap();
     let loaded = Runtime::load_slot(
-        GameData::load(pack).unwrap(),
+        crate::test_pack::game_data(),
         &dir,
         0,
         StepFrames::default(),

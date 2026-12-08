@@ -1,12 +1,10 @@
 use super::*;
 use crate::battle::{
     Battle, Command, EnemyRecord, FormationEnemy, FormationRecord, PartyMember, RoundOrders,
-    SliceRolls, fixtures, status,
+    SliceRolls,
+    fixtures::{self, id},
+    status,
 };
-
-fn id(n: u8) -> FighterId {
-    FighterId::new(n).unwrap()
-}
 
 /// The records the routes name, exactly as `generated/enemy_skills.json` holds
 /// them (byte 2's low nibble is the range).

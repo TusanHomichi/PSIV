@@ -18,9 +18,9 @@ impl Runtime {
     /// Record the player's latest dialogue choice. A subsequent scene branch
     /// consumes it; if the scene is already waiting, release that gate now.
     pub(crate) fn dialogue_choice(&mut self, yes: bool) {
-        if self.scene_choice_pending {
+        if self.scene_scope.choice_pending {
             self.scene_input = SceneInput::Choice(yes);
-            self.scene_choice_pending = false;
+            self.scene_scope.choice_pending = false;
             self.dialogue_answer = None;
         } else {
             self.dialogue_answer = Some(yes);
@@ -77,7 +77,10 @@ impl Runtime {
             .as_ref()
             .is_some_and(psiv_core::SceneRunner::awaits_credits)
         {
-            let done = match (self.credits.as_mut(), self.data.ending_credits()) {
+            let done = match (
+                self.scene_scope.credits.as_mut(),
+                self.data.ending_credits(),
+            ) {
                 (Some(credits), Some(assets)) => {
                     let (cram, _) = self.effects.cram_and_cycle_index();
                     credits.tick(self.frames, assets, cram)
@@ -164,12 +167,7 @@ impl Runtime {
     /// The fields a scene's start clears for the scene it installs, and its
     /// end or fault clears for the field.
     pub(crate) fn reset_scene_scope(&mut self) {
-        self.destination_world = None;
-        self.boarding_body = None;
-        self.scene_camera_locked = false;
-        self.scene_tree_address = None;
-        self.scene_choice_pending = false;
-        self.credits = None;
+        self.scene_scope = crate::SceneScope::default();
     }
 
     /// The runner and every piece of scene-only state go, on an ending and on
@@ -217,7 +215,7 @@ impl Runtime {
     }
 
     fn tick_scene_camera(&mut self) {
-        if self.scene_camera_locked {
+        if self.scene_scope.camera_locked {
             return;
         }
         let Some(driver) = self.scene_leader_driver() else {
@@ -258,7 +256,7 @@ impl Runtime {
         let shown = self.effects.cram.view().words;
         // A scene's map reload replaces VDP planes and resets scroll mode
         // (`$07A132`: `move.w #$8B00, (a6)` before Termi's `RefreshMap`).
-        self.credits = None;
+        self.scene_scope.credits = None;
         let keep_objects = (self.map_load_flags & !clear_load_flags)
             & crate::map_change::LOAD_FLAG_REFRESH_KEEP_OBJECTS
             != 0;
@@ -336,7 +334,7 @@ impl Runtime {
                 if let Some(answer) = self.dialogue_answer.take() {
                     self.scene_input = SceneInput::Choice(answer);
                 } else {
-                    self.scene_choice_pending = true;
+                    self.scene_scope.choice_pending = true;
                     events.push(RuntimeEvent::SceneChoiceRequested);
                 }
             }
@@ -524,7 +522,7 @@ impl Runtime {
                     });
                     return;
                 };
-                self.boarding_body = Some(body);
+                self.scene_scope.boarding_body = Some(body);
                 if pan_camera {
                     // The object update preceding Event_MoveCamera leaves the
                     // camera's driver at the new sprite position. Otherwise
@@ -537,7 +535,7 @@ impl Runtime {
                     ] {
                         events.push(RuntimeEvent::ScenePresentation {
                             panel_dialogue_mode: self.panel_dialogue_mode(),
-                            op: SceneOp::Presentation { op },
+                            op: SceneOp::Presentation(op),
                         });
                     }
                     let at = psiv_core::PixelPos::from_cell(cell);
@@ -607,7 +605,7 @@ impl Runtime {
                             );
                         }
                         if leg != psiv_core::FlightLeg::Return {
-                            self.scene_camera_locked = true;
+                            self.scene_scope.camera_locked = true;
                             self.scene_input = SceneInput::None;
                             if let Some(runner) = self.scene.as_mut() {
                                 runner.delay_frames(target.refresh_frames(leg));
@@ -662,24 +660,28 @@ impl Runtime {
                 }
                 match &op {
                     SceneOp::InitVramAndCram => {
-                        self.credits = None;
+                        self.scene_scope.credits = None;
                     }
-                    SceneOp::Presentation {
-                        op: psiv_core::PresentationOp::EndingCreditsAssets { .. },
-                    } => {
+                    SceneOp::Presentation(psiv_core::PresentationOp::EndingCreditsAssets {
+                        ..
+                    }) => {
                         if let Some(assets) = self.data.ending_credits() {
                             for palette in &assets.palettes {
                                 self.effects
                                     .cram
                                     .write_slice(palette.start_word, &palette.words);
                             }
-                            self.credits = Some(crate::credits::EndingCredits::new(assets));
+                            self.scene_scope.credits =
+                                Some(crate::credits::EndingCredits::new(assets));
                         }
                     }
-                    SceneOp::Presentation {
-                        op: stage @ psiv_core::PresentationOp::EndingCreditsStage { .. },
-                    } => {
-                        let done = match (self.credits.as_mut(), self.data.ending_credits()) {
+                    SceneOp::Presentation(
+                        stage @ psiv_core::PresentationOp::EndingCreditsStage { .. },
+                    ) => {
+                        let done = match (
+                            self.scene_scope.credits.as_mut(),
+                            self.data.ending_credits(),
+                        ) {
                             (Some(credits), Some(assets)) => {
                                 let (cram, cycle_index) = self.effects.cram_and_cycle_index();
                                 credits.begin_stage(
@@ -701,18 +703,19 @@ impl Runtime {
                             .insert(spawn.slot, psiv_core::EclipseTorchObject::new(spawn));
                     }
                     SceneOp::CommitDestination => {
-                        if let Some(world) = self.destination_world.take() {
+                        if let Some(world) = self.scene_scope.destination_world.take() {
                             self.set_world_index(world);
                         }
                     }
                     // The window and portrait a scene's text left up
                     // (`Runtime::open_scene_dialogue`) go with it.
-                    SceneOp::Presentation {
-                        op: psiv_core::PresentationOp::WindowDestroy { .. },
-                    } => self.dialogue.release_held_page(),
-                    &SceneOp::Presentation {
-                        op: psiv_core::PresentationOp::BarrierBeamUpdates { reveal, .. },
-                    } => {
+                    SceneOp::Presentation(psiv_core::PresentationOp::WindowDestroy { .. }) => {
+                        self.dialogue.release_held_page()
+                    }
+                    &SceneOp::Presentation(psiv_core::PresentationOp::BarrierBeamUpdates {
+                        reveal,
+                        ..
+                    }) => {
                         self.tick_barrier_beams(reveal);
                     }
                     SceneOp::FlightPlanet => {
@@ -746,8 +749,7 @@ impl Runtime {
                         // in that order only when the saved byte differs.
                         if self.saved_sound_index != id {
                             self.saved_sound_index = id;
-                            for chosen in [SceneOp::PlaySound { id }, SceneOp::SetSavedMusic { id }]
-                            {
+                            for chosen in [SceneOp::PlaySound(id), SceneOp::SetSavedMusic(id)] {
                                 events.push(RuntimeEvent::ScenePresentation {
                                     panel_dialogue_mode: self.panel_dialogue_mode(),
                                     op: chosen,
@@ -757,7 +759,7 @@ impl Runtime {
                         events.push(RuntimeEvent::SceneMusicRetained);
                         return;
                     }
-                    &SceneOp::SetSavedMusic { id } => self.saved_sound_index = id,
+                    &SceneOp::SetSavedMusic(id) => self.saved_sound_index = id,
                     SceneOp::GetOff(psiv_core::GetOffOp::PlayMapMusic) => {
                         self.dismount_music(events);
                     }
@@ -765,12 +767,13 @@ impl Runtime {
                         self.set_camera(x, y);
                         self.reseat_scene_camera_driver();
                     }
-                    &SceneOp::Presentation {
-                        op: psiv_core::PresentationOp::Quake { frames, opening },
-                    } => self.quake = Some(crate::quake::Quake::new(frames, opening)),
-                    &SceneOp::Presentation {
-                        op: psiv_core::PresentationOp::GaruberkEyeArtCycle { frames },
-                    } => self.garuberk_eye_frames = frames,
+                    &SceneOp::Presentation(psiv_core::PresentationOp::Quake {
+                        frames,
+                        opening,
+                    }) => self.quake = Some(crate::quake::Quake::new(frames, opening)),
+                    &SceneOp::Presentation(psiv_core::PresentationOp::GaruberkEyeArtCycle {
+                        frames,
+                    }) => self.garuberk_eye_frames = frames,
                     &SceneOp::PanCamera { subject, speed } => {
                         let at = match subject {
                             psiv_core::CameraSubject::At { x, y } => Some(PixelPos { x, y }),
@@ -811,18 +814,18 @@ impl Runtime {
                     // Bit 2 hands the camera to the scene (the opening's
                     // walk off the screen edge); the scripted-leader follow
                     // in `tick_scene_camera` honours it.
-                    &SceneOp::SetFollowMode { bits } => {
-                        self.scene_camera_locked = bits & 0b100 != 0;
+                    &SceneOp::SetFollowMode(bits) => {
+                        self.scene_scope.camera_locked = bits & 0b100 != 0;
                     }
                     // `DialogueTreesToRAM` changes which tree the scene's
                     // dialogue entries and its panel text index into. The
                     // renderer needs it for the panel text; the runtime needs
                     // it to resolve a scene dialogue's own entry, and entry
                     // ids are only meaningful against the current tree.
-                    &SceneOp::SetDialogueTree { rom_addr } => {
-                        self.scene_tree_address = Some(rom_addr);
+                    &SceneOp::SetDialogueTree(rom_addr) => {
+                        self.scene_scope.tree_address = Some(rom_addr);
                     }
-                    &SceneOp::SetRenderSpritesInCutscene { enabled } => {
+                    &SceneOp::SetRenderSpritesInCutscene(enabled) => {
                         self.scene_panel_sprites = enabled;
                     }
                     // The scene's own `bset`/`bclr` writes on `Map_Load_Flags`
@@ -838,9 +841,11 @@ impl Runtime {
                     // (`$04501C`) added its step constants. Written to the
                     // field map so occupancy, collision and the renderer
                     // follow the drift at the cartridge's rate.
-                    &SceneOp::Presentation {
-                        op: psiv_core::PresentationOp::NpcPixelPosition { npc, x, y },
-                    } => {
+                    &SceneOp::Presentation(psiv_core::PresentationOp::NpcPixelPosition {
+                        npc,
+                        x,
+                        y,
+                    }) => {
                         let _ = self.map.set_npc_pixel_position(npc, x, y);
                     }
                     _ => {}

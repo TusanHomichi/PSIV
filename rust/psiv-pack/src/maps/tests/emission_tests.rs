@@ -29,7 +29,7 @@ pub(super) fn emission() -> Option<&'static Emission> {
         .get_or_init(|| {
             let r = retail()?;
             let root = psiv_testkit::scratch_dir("map-emission");
-            let result = super::pictures::build(&r.rom, &root);
+            let result = super::pictures::build(r.rom, &root);
             let fragment = Value::try_from(&result.unwrap()).unwrap();
             let maps: BTreeMap<usize, Value> = array(&fragment["maps"])
                 .iter()
@@ -378,5 +378,26 @@ fn shop_locations_and_interaction_event_words_match_the_map_records() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn emitted_map_files_omit_slimmed_provenance_and_read_back_typed() {
+    let Some(e) = emission() else { return };
+    for m in e.maps.values() {
+        assert!(m.get("id_hex").is_none());
+        assert!(m.get("record_offset").is_none());
+        let scroll = m["scroll"].as_object().unwrap();
+        for stripped in ["rom_offset", "rom_end_exclusive", "raw_hex", "size_bytes"] {
+            assert!(!scroll.contains_key(stripped), "scroll kept {stripped}");
+        }
+        for warp in array(&m["warps"]) {
+            assert!(warp["target"].get("id_hex").is_none());
+        }
+        if let Some(atlas) = m.get("patch_tiles").and_then(|v| v.as_object()) {
+            assert!(!atlas.contains_key("note"));
+        }
+        let parsed: psiv_data::MapRecord = serde_json::from_value(m.clone()).unwrap();
+        assert_eq!(parsed.format_version, crate::PACK_FORMAT_VERSION);
     }
 }

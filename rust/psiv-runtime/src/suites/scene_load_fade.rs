@@ -9,12 +9,10 @@ use super::palette::{pack_present, runtime_at};
 use crate::{Runtime, RuntimeEvent};
 use psiv_core::{CharId, Direction, Input, PresentationOp, SceneOp, SceneRunner, StepFrames};
 
-const FADE_OUT: SceneOp = SceneOp::Presentation {
-    op: PresentationOp::VariablePaletteFade {
-        fade_in: false,
-        mode: 2,
-    },
-};
+const FADE_OUT: SceneOp = SceneOp::Presentation(PresentationOp::VariablePaletteFade {
+    fade_in: false,
+    mode: 2,
+});
 
 const LOAD: SceneOp = SceneOp::LoadMap {
     map: 0x16F,
@@ -26,12 +24,10 @@ const LOAD: SceneOp = SceneOp::LoadMap {
     clear_load_flags: 0x08,
 };
 
-const FADE_IN: SceneOp = SceneOp::Presentation {
-    op: PresentationOp::VariablePaletteFade {
-        fade_in: true,
-        mode: 2,
-    },
-};
+const FADE_IN: SceneOp = SceneOp::Presentation(PresentationOp::VariablePaletteFade {
+    fade_in: true,
+    mode: 2,
+});
 
 /// Runs `ops` on the Inner Sanctuary to their end: each tick's live words,
 /// and the tick the map changed on.
@@ -103,7 +99,7 @@ fn a_load_before_anything_else_shows_the_new_palette() {
     if !pack_present() {
         return;
     }
-    static OPS: &[SceneOp] = &[FADE_OUT, LOAD, SceneOp::Wait { ticks: 1 }, FADE_IN];
+    static OPS: &[SceneOp] = &[FADE_OUT, LOAD, SceneOp::Wait(1), FADE_IN];
     let (words, load) = run(OPS);
     let b1 = *words.last().unwrap();
     assert_eq!(words[load], b1);

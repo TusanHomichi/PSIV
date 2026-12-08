@@ -6,12 +6,9 @@
 //! lives beside it under the same test path prefix
 //! (`suites::combat_enemy_attacks::zio::`).
 
-use super::PACK;
-use crate::Runtime;
+use super::motavia_fixture;
+use psiv_core::CharId;
 use psiv_core::battle::{BattleEvent, Command, FighterId, RoundOrders};
-use psiv_core::{Cell, CharId, Direction, GameState, RetailLocation, RetailSave, StepFrames};
-use psiv_data::{BattleFiles, GameData};
-use std::path::Path;
 
 /// The Zio-arc routes are real-pack reachable, on the maps the campaign runner
 /// walks (the runner log's H15/H16, commit 0faa91b^). `generated/enemies.json` gives
@@ -31,65 +28,32 @@ use std::path::Path;
 /// missing one is a gap the feature map's row owns.
 #[test]
 fn zio_arc_abilities_resolve_in_their_real_formations() {
-    let pack = Path::new(PACK);
-    if !pack.join("manifest.json").is_file() {
+    if crate::test_pack::path("manifest.json").is_none() {
         eprintln!("runtime pack absent; skipping");
         return;
     }
-    let files = BattleFiles::load(pack).unwrap();
     for (formation, carrier, ability, display, party_wide, seed) in [
         (0xDBu16, 83u16, 33u8, "FIREBREATH", false, 0x9E37_79B9u32),
         (0x110u16, 100u16, 71u8, "ZAN", true, 0x0101_5678u32),
         (0xFBu16, 106u16, 77u8, "CORRSION", true, 0x2718_2818u32),
     ] {
-        let mut initial = Runtime::new(
-            GameData::load(pack).unwrap(),
-            0x2B,
-            Cell::new(17, 52),
-            Direction::Up,
-            StepFrames::default(),
-        )
-        .unwrap();
-        initial.enable_battles(&files).unwrap();
-        let mut game = GameState::from_snapshot(&initial.game().snapshot());
-        game.set_party([
-            Some(CharId(1)),
-            Some(CharId(0)),
-            Some(CharId(2)),
-            None,
-            None,
-        ]);
-        // Constructed durability fixture, unrelated to the connected native
-        // save: headroom for the round search, so no member's death ends the
-        // battle before the carrier's roll shows up. The three records resist
-        // with `$07` (magic defense) and TechMaster's plain attack with `$06`
-        // (defense), so both words are pinned high; `battle_party` hands these
-        // stats to the battle unchanged and a resistance this large clamps every
-        // record to `loc_266C`'s minimum damage. The numbers themselves are
-        // pinned by the core tests.
-        for character in [1, 0, 2] {
-            let stats = game.roster_mut().get_mut(CharId(character)).unwrap();
-            stats.max_hp = 999;
-            stats.curr_hp = 999;
-            stats.defence.battle = 5000;
-            stats.mental_defence.battle = 5000;
-        }
-        let mut runtime = Runtime::from_save(
-            GameData::load(pack).unwrap(),
-            RetailSave {
-                snapshot: game.snapshot(),
-                location: RetailLocation {
-                    world_index: 0,
-                    map_index_2: 0,
-                    map_index: 0x2B,
-                    char_x: 17 * 16,
-                    char_y: 52 * 16,
-                },
-            },
-            StepFrames::default(),
-        )
-        .unwrap();
-        runtime.enable_battles(&files).unwrap();
+        let mut runtime = motavia_fixture(|game| {
+            // Constructed durability fixture, unrelated to the connected native
+            // save: headroom for the round search, so no member's death ends the
+            // battle before the carrier's roll shows up. The three records resist
+            // with `$07` (magic defense) and TechMaster's plain attack with `$06`
+            // (defense), so both words are pinned high; `battle_party` hands these
+            // stats to the battle unchanged and a resistance this large clamps every
+            // record to `loc_266C`'s minimum damage. The numbers themselves are
+            // pinned by the core tests.
+            for character in [1, 0, 2] {
+                let stats = game.roster_mut().get_mut(CharId(character)).unwrap();
+                stats.max_hp = 999;
+                stats.curr_hp = 999;
+                stats.defence.battle = 5000;
+                stats.mental_defence.battle = 5000;
+            }
+        });
         runtime
             .start_battle_timeline(formation, runtime.battle_party())
             .unwrap();

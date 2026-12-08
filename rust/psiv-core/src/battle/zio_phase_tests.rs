@@ -4,9 +4,11 @@
 
 use crate::Inventory;
 use crate::battle::{
-    Battle, BattleData, BattleEvent, BattleItem, Command, ELEMENT_SLOTS, EnemySkill, FighterId,
+    Battle, BattleData, BattleEvent, BattleItem, Command, ELEMENT_SLOTS, EnemySkill,
     FirstZioAction, FormationEnemy, FormationRecord, ItemSource, PartyMember, Priority,
-    RoundOrders, SliceRolls, fixtures, status,
+    RoundOrders, SliceRolls,
+    fixtures::{self, id},
+    status,
 };
 
 const MAGIC_BARRIER: FirstZioAction = FirstZioAction::MagicBarrier;
@@ -14,10 +16,6 @@ const PSYCHO_WAND: u8 = 0x39;
 const CORRSION: u8 = 0x4D;
 const HEWN: u8 = 0x4F;
 const BLACK_WAVE2: u8 = 0x6C;
-
-fn id(n: u8) -> FighterId {
-    FighterId::new(n).unwrap()
-}
 
 fn skill(ability: u8, name: &str, (target, power): (u8, u8)) -> EnemySkill {
     EnemySkill {

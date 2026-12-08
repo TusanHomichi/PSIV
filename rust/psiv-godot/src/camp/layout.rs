@@ -315,10 +315,7 @@ pub(super) const STATUS_TEXT: &[TextAnchor] = &[
 
 #[cfg(test)]
 fn oracle() -> Option<Value> {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../oracle/layouts/camp_menu_camera_decode.json");
-    let text = std::fs::read_to_string(path).ok()?;
-    serde_json::from_str(&text).ok()
+    crate::test_support::oracle_layout("camp_menu_camera_decode.json")
 }
 
 #[cfg(test)]

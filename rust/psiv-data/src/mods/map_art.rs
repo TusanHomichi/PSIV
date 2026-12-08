@@ -16,7 +16,6 @@ use super::overlay::normalize_pack_rel_path;
 use super::{ModError, PackOverlay};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 
 /// Whether a `map_update_images` redirect `image_rel -> index_rel` is stale
 /// under `asset_layers` (the `.png` was replaced by a mod at a strictly newer
@@ -73,21 +72,9 @@ pub(super) fn reconcile_replaced_map_update_images(
     let mut map_rels = BTreeSet::new();
     let maps_dir = overlay.base_pack().join("maps");
     if maps_dir.is_dir() {
-        let entries = fs::read_dir(&maps_dir).map_err(|error| {
-            ModError::new(
-                "overlay",
-                "maps",
-                format!("could not read base maps directory: {error}"),
-            )
-        })?;
-        for entry in entries {
-            let entry = entry.map_err(|error| {
-                ModError::new(
-                    "overlay",
-                    "maps",
-                    format!("could not read base maps entry: {error}"),
-                )
-            })?;
+        for entry in
+            super::fs_util::read_dir_entries(&maps_dir, "overlay", "maps", "base maps directory")?
+        {
             let path = entry.path();
             if path.extension().and_then(|ext| ext.to_str()) == Some("json")
                 && path.is_file()

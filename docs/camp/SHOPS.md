@@ -6,7 +6,7 @@ used; `reference/ps4disasm` supplies the labels only. Citation standard is
 `docs/battle/BATTLE_RULES.md`'s: a claim is either a byte offset you can check or it
 is marked as an inference.
 
-Extractors: `psiv_tools/shops.py` (the two tables, pre-existing),
+Extractors: `rust/psiv-pack/src/shops/tables.rs` (the two tables),
 `rust/psiv-pack/src/shops/flow.rs` (the six routines), `rust/psiv-pack/src/shops/mod.rs`
 (`runtime-pack/shops.json`). Tests: `cargo test --manifest-path rust/Cargo.toml -p psiv-pack --lib shops::`.
 

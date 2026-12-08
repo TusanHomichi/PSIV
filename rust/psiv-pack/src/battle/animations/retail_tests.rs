@@ -1,14 +1,11 @@
-//! Record checks from tests/test_battle_animations.py (#551). The battle
+//! Record checks retained from retired `test_battle_animations` (#551). The battle
 //! fixture writes and reads the actual index; no cartridge tables or digests
 //! are copied here. Movement opcode coverage stays in tests/movement.rs.
 
 use serde_json::{Value, json};
 
 use crate::battle::tests::retail;
-
-fn array(value: &Value) -> &[Value] {
-    value.as_array().unwrap()
-}
+use crate::test_support::array;
 
 /// Shared with the corruption controls: relationships must hold even when
 /// individual fields are otherwise well-formed JSON.
@@ -60,7 +57,7 @@ fn assert_sequence(animation: &Value) {
 #[test]
 fn retail_provenance_sfx_and_complete_census() {
     let Some(r) = retail() else { return };
-    let file = r.file("enemy_animations");
+    let file = &r.animations_analysis;
     let source = &file["source"];
     assert_eq!(source["rom_sha256"], crate::rom::EXPECTED_SHA256);
     assert_eq!(source["grand_cross"], 0);
@@ -136,7 +133,7 @@ fn retail_provenance_sfx_and_complete_census() {
 #[test]
 fn distinct_playback_selector_and_external_plc_paths() {
     let Some(r) = retail() else { return };
-    let records = &r.file("enemy_animations")["animations"];
+    let records = &r.animations_analysis["animations"];
     assert_eq!(
         records[10]["movement"]["runtime"]["initial_offset_pixels"],
         json!([0, 16])
@@ -176,7 +173,7 @@ fn distinct_playback_selector_and_external_plc_paths() {
 #[test]
 fn oracle_records_keep_timing_offsets_origins_and_palette_evidence() {
     let Some(r) = retail() else { return };
-    let records = &r.file("enemy_animations")["animations"];
+    let records = &r.animations_analysis["animations"];
     for id in [
         4, 7, 14, 27, 56, 78, 91, 96, 99, 114, 117, 121, 127, 128, 132, 151,
     ] {
@@ -221,7 +218,7 @@ fn oracle_records_keep_timing_offsets_origins_and_palette_evidence() {
 #[test]
 fn sequence_checks_reject_corrupt_durations_and_mapping_relationships() {
     let Some(r) = retail() else { return };
-    let good = &r.file("enemy_animations")["animations"][10];
+    let good = &r.animations_analysis["animations"][10];
     assert_sequence(good);
     for path in ["duration", "pointer", "valid"] {
         let mut bad = good.clone();
@@ -238,4 +235,66 @@ fn sequence_checks_reject_corrupt_durations_and_mapping_relationships() {
             "{path}"
         );
     }
+}
+
+#[test]
+fn receipt_frames_are_shared_across_routine_bodies() {
+    let art_dir = psiv_testkit::repo_root().join("oracle/fixtures/battle_animation_art");
+    if !art_dir.is_dir()
+        || !std::fs::read_dir(&art_dir)
+            .ok()
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .any(|entry| entry.path().extension().and_then(|e| e.to_str()) == Some("png"))
+    {
+        return;
+    }
+    let remainder: Value = serde_json::from_slice(
+        &std::fs::read(
+            art_dir
+                .parent()
+                .unwrap()
+                .join("battle_animation_remainder.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let receipts: std::collections::BTreeMap<String, &Value> = array(&remainder["receipts"])
+        .iter()
+        .map(|receipt| {
+            (
+                receipt["routine_offset"].as_str().unwrap().to_owned(),
+                receipt,
+            )
+        })
+        .collect();
+    let sequence = |routine: &str| -> Vec<(usize, usize, Vec<u8>)> {
+        let receipt = receipts[routine];
+        let prefix = routine.strip_prefix("0x").unwrap_or(routine);
+        (0..array(&receipt["durations"]).len())
+            .map(|index| {
+                let path = art_dir.join(format!("{prefix}_frame{index:02}.png"));
+                let bytes = std::fs::read(&path).unwrap();
+                let image = crate::png::decode(&bytes).unwrap();
+                (image.width, image.height, image.pixels)
+            })
+            .collect()
+    };
+    const SHARED_0: [&str; 8] = [
+        "0x00D526", "0x00D998", "0x00DCD2", "0x00EFB2", "0x00F088", "0x00FCCA", "0x010C7C",
+        "0x010E7A",
+    ];
+    const SHARED_1: [&str; 3] = ["0x00E394", "0x00F53C", "0x010AB4"];
+    let first = sequence(SHARED_0[0]);
+    for &routine in &SHARED_1 {
+        if routine != SHARED_1[0] {
+            assert_eq!(sequence(routine), sequence(SHARED_1[0]), "{routine}");
+        }
+    }
+    for &routine in &SHARED_0[1..] {
+        assert_eq!(sequence(routine), first, "{routine}");
+    }
+    assert_eq!(sequence("0x00E2BE"), [&first[..6], &first[5..8]].concat());
+    assert_ne!(sequence(SHARED_1[0]), first);
 }

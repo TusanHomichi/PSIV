@@ -1,4 +1,4 @@
-//! The port of `psiv_tools/battle_animation_receipts.py`: the checked-in
+//! The port of retired `psiv_tools.battle_animation_receipts`: the checked-in
 //! oracle receipts that close the residual enemy attack presentations. Those
 //! module docs give the reasons. The receipt file is a tracked fixture, built
 //! into the program so the pack still needs nothing but the ROM.
@@ -8,15 +8,11 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 use super::{int, string};
-use crate::PackError;
 use crate::json::Json;
+use crate::{PackError, refuse};
 
 const RECEIPTS: &str =
     include_str!("../../../../../oracle/fixtures/battle_animation_remainder.json");
-
-fn refuse<T>(message: String) -> Result<T, PackError> {
-    Err(PackError(message))
-}
 
 /// `receipt_file` and `receipts_by_routine`, validated as Python validates
 /// them.
@@ -41,20 +37,18 @@ impl Receipts {
         let file: Value = serde_json::from_str(text)
             .map_err(|error| PackError(format!("battle-animation receipt: {error}")))?;
         if file["format_version"] != 1 {
-            return refuse("unsupported battle-animation receipt version".into());
+            return refuse("unsupported battle-animation receipt version");
         }
         if file["source"]["grand_cross"] != 0 {
-            return refuse("battle-animation receipt is not Grand Cross=0".into());
+            return refuse("battle-animation receipt is not Grand Cross=0");
         }
         if file["fixture"]["enemy_position"] != "0x0E" {
-            return refuse(
-                "battle-animation fixture does not record Enemy_Positions[0] = $0E".into(),
-            );
+            return refuse("battle-animation fixture does not record Enemy_Positions[0] = $0E");
         }
         let mut by_routine = BTreeMap::new();
         for receipt in file["receipts"].as_array().into_iter().flatten() {
             let Some(routine) = receipt["routine_offset"].as_str() else {
-                return refuse("duplicate or missing receipt routine offset".into());
+                return refuse("duplicate or missing receipt routine offset");
             };
             if by_routine.contains_key(routine) {
                 return refuse(format!(
@@ -110,11 +104,11 @@ impl Receipts {
         }
         let darkforce1 = file["darkforce1"].clone();
         if !darkforce1.is_object() {
-            return refuse("DarkForce1 palette receipt is missing".into());
+            return refuse("DarkForce1 palette receipt is missing");
         }
         let words = darkforce1["cram_words"].as_array().map_or(0, Vec::len);
         if words != 16 || !(darkforce1["cram_line"] == 1 || darkforce1["cram_line"] == 2) {
-            return refuse("DarkForce1 CRAM receipt is malformed".into());
+            return refuse("DarkForce1 CRAM receipt is malformed");
         }
         Ok(Receipts {
             by_routine,
@@ -151,7 +145,7 @@ impl Receipts {
         let selector = Json::from(&receipt["palette_selector"]);
         let cram_line = Json::from(&receipt["cram_line"]);
         let Some(Json::Object(_)) = animation.get("frame_sequence") else {
-            return refuse("DarkForce1 has no static mapping sequence to resolve".into());
+            return refuse("DarkForce1 has no static mapping sequence to resolve");
         };
         let mut sequence = animation.get("frame_sequence").cloned().expect("checked");
         let mut records = match sequence.get("mapping_records") {
@@ -171,7 +165,7 @@ impl Receipts {
                         ));
                     }
                     if entry.get("palette_bits") != Some(&selector) {
-                        return refuse("DarkForce1 palette selector disagrees with receipt".into());
+                        return refuse("DarkForce1 palette selector disagrees with receipt");
                     }
                     entry.insert("cram_line", cram_line.clone());
                 }

@@ -7,7 +7,8 @@
 
 use crate::PackError;
 use crate::json::Json;
-use crate::m68k::{expect, l, w};
+use crate::m68k::{expect, l, u8_at, w};
+use crate::refuse;
 
 const PALETTE_WORDS: usize = 64;
 const START_OPCODE: u16 = 0x0838; // btst #n, (Joypad_Pressed).w
@@ -59,16 +60,6 @@ const LAG: [(&str, &[(u32, u32)]); 4] = [
 ];
 const NOTE: &str = "Retail CRAM words at Tape 25's frames, derived from the ROM's Sega and title \
 routines; values are decimal Genesis CRAM words.";
-
-fn refuse<T>(message: String) -> Result<T, PackError> {
-    Err(PackError(message))
-}
-
-fn byte(rom: &[u8], at: usize) -> Result<u8, PackError> {
-    rom.get(at)
-        .copied()
-        .ok_or_else(|| PackError(format!("0x{at:06X}: a read runs past the end of the image")))
-}
 
 /// `_imm`: the word operand after the opcode at `at`.
 fn imm(rom: &[u8], at: usize, opcode: u16, what: &str) -> Result<u16, PackError> {
@@ -301,7 +292,7 @@ impl<'a> Boot<'a> {
                 expect(rom, 0x4113C, 0x3341, "move.w d1, 2(a1)")?;
                 let first = usize::from(w(rom, 0x4113A)? / 2);
                 let second = usize::from(w(rom, 0x4113E)? / 2);
-                let value = u16::from(byte(rom, table + usize::from(cycle))?) << 8;
+                let value = u16::from(u8_at(rom, table + usize::from(cycle))?) << 8;
                 self.pal[first] = value;
                 self.pal[second] = value;
             } else if cycle < shine_end {
@@ -312,7 +303,7 @@ impl<'a> Boot<'a> {
                 let count = moveq(rom, 0x41158, 7, "moveq #4, d7")? + 1;
                 let mut index = step + 1;
                 for offset in 0..count {
-                    self.pal[start + offset] = u16::from(byte(rom, table + index)?) << 8;
+                    self.pal[start + offset] = u16::from(u8_at(rom, table + index)?) << 8;
                     index = index.saturating_sub(1);
                 }
                 let table = imm_long(rom, 0x41174, 0x41F9, "lea (loc_411C8).l, a0")? as usize;
@@ -322,7 +313,7 @@ impl<'a> Boot<'a> {
                 for offset in 0..count {
                     let word = self.pal[start - offset];
                     self.pal[start - offset] =
-                        (word & 0xFF00) | u16::from(byte(rom, table + index)?);
+                        (word & 0xFF00) | u16::from(u8_at(rom, table + index)?);
                     index = index.saturating_sub(1);
                 }
             } else if cycle < white_end {
@@ -426,8 +417,7 @@ impl<'a> Boot<'a> {
             if counter == last {
                 return refuse(
                     "TextCounter reached the end of the fading text (loc_426E0), which this \
-                     model does not follow"
-                        .into(),
+                     model does not follow",
                 );
             }
             let next = scroll.wrapping_add(speed);
@@ -452,9 +442,9 @@ impl<'a> Boot<'a> {
     ) -> Result<u32, PackError> {
         let mut at = records;
         loop {
-            let key = byte(self.rom, at)?;
+            let key = u8_at(self.rom, at)?;
             if u32::from(key) == counter & 0xFF {
-                let routine = byte(self.rom, at + 1)?;
+                let routine = u8_at(self.rom, at + 1)?;
                 if routine > 5 {
                     return refuse(format!("0x{at:06X}: fading-text routine {routine}"));
                 }
@@ -566,8 +556,7 @@ impl<'a> Boot<'a> {
             if count < 0 {
                 return refuse(
                     "the prompt timed out into TitleRoutine_CharPortraits, which this model \
-                     does not follow"
-                        .into(),
+                     does not follow",
                 );
             }
         }

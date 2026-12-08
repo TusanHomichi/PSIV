@@ -8,37 +8,18 @@ mod metadata;
 mod tiles;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 use std::sync::OnceLock;
 
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 use crate::battle::tests::retail;
+use crate::test_support::{JsonTestExt, array, collect_files_under, hex, num as number};
 use crate::{json::Json, png};
 
 struct Emission {
     fragment: Value,
     blobs: BTreeMap<String, Vec<u8>>,
     indexes: BTreeMap<String, Value>,
-}
-
-fn walk(root: &Path, dir: &Path, blobs: &mut BTreeMap<String, Vec<u8>>) {
-    for entry in std::fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            walk(root, &path, blobs);
-        } else {
-            let name = path
-                .strip_prefix(root)
-                .unwrap()
-                .iter()
-                .map(|s| s.to_str().unwrap())
-                .collect::<Vec<_>>()
-                .join("/");
-            blobs.insert(name, std::fs::read(path).unwrap());
-        }
-    }
 }
 
 fn emit(rom: &[u8], animations: &Value) -> Emission {
@@ -54,14 +35,12 @@ fn emit(rom: &[u8], animations: &Value) -> Emission {
         .unwrap(),
     )
     .unwrap();
-    let mut blobs = BTreeMap::new();
-    walk(&root, &root.join("battle/art"), &mut blobs);
+    let blobs = collect_files_under(&root, &root.join("battle/art"));
     let indexes = fragment["files"]
-        .as_object()
-        .unwrap()
+        .req_object()
         .iter()
         .map(|(key, entry)| {
-            let path = entry["file"].as_str().unwrap();
+            let path = entry["file"].req_str();
             (key.clone(), serde_json::from_slice(&blobs[path]).unwrap())
         })
         .collect();
@@ -77,19 +56,9 @@ fn emission() -> Option<&'static Emission> {
     EMISSION
         .get_or_init(|| {
             let r = retail()?;
-            Some(emit(&r.rom, r.file("enemy_animations")))
+            Some(emit(r.rom, &r.animations_analysis))
         })
         .as_ref()
-}
-
-fn array(value: &Value) -> &[Value] {
-    value.as_array().unwrap()
-}
-fn number(value: &Value) -> usize {
-    value.as_u64().unwrap() as usize
-}
-fn hex(value: &Value) -> usize {
-    usize::from_str_radix(value.as_str().unwrap().trim_start_matches("0x"), 16).unwrap()
 }
 
 fn image<'a>(e: &'a Emission, entry: &Value) -> png::Image<'a> {
@@ -145,7 +114,7 @@ fn assert_inventory(e: &Emission) {
         let path = format!("battle/art/{key}.json");
         assert_eq!(entry["file"], path);
         let bytes = e.blobs.get(&path).expect("manifest names an absent index");
-        assert_eq!(entry["sha256"], png::hex(&Sha256::digest(bytes)));
+        assert_eq!(entry["sha256"], crate::rom::sha256(bytes));
         let value = &e.indexes[key];
         assert_eq!(value["format_version"], crate::PACK_FORMAT_VERSION);
         assert!(
@@ -199,7 +168,7 @@ fn every_file_hash_png_reference_count_and_version_describes_the_emission() {
 fn emitting_twice_keeps_every_path_and_byte_identical() {
     let Some(e) = emission() else { return };
     let r = retail().unwrap();
-    let second = emit(&r.rom, r.file("enemy_animations"));
+    let second = emit(r.rom, &r.animations_analysis);
     assert_eq!(e.fragment, second.fragment);
     assert!(
         e.blobs == second.blobs,
@@ -239,7 +208,7 @@ fn inventory_rejects_missing_extra_and_misreported_output() {
         if ["png_hash", "reference"].contains(&corruption) {
             let bytes = (serde_json::to_string_pretty(&bad.indexes["enemies"]).unwrap() + "\n")
                 .into_bytes();
-            bad.fragment["files"]["enemies"]["sha256"] = png::hex(&Sha256::digest(&bytes)).into();
+            bad.fragment["files"]["enemies"]["sha256"] = crate::rom::sha256(&bytes).into();
             bad.blobs.insert("battle/art/enemies.json".into(), bytes);
         }
         assert!(
@@ -247,4 +216,43 @@ fn inventory_rejects_missing_extra_and_misreported_output() {
             "{corruption}"
         );
     }
+}
+
+#[test]
+fn slimmed_battle_art_indexes_omit_extractor_provenance_and_read_back_typed() {
+    let Some(e) = emission() else { return };
+    let overlays = &e.indexes["enemy_overlays"];
+    for stripped in ["provenance", "table", "distinct_mapping_blocks"] {
+        assert!(
+            overlays.get(stripped).is_none(),
+            "enemy_overlays kept {stripped}"
+        );
+    }
+    for enemy in array(&overlays["enemies"]) {
+        for stripped in [
+            "mapping_rom_offset",
+            "mapping_block_rom_offset",
+            "body_hole_cells",
+        ] {
+            assert!(enemy.get(stripped).is_none(), "enemy kept {stripped}");
+        }
+        for piece in array(&enemy["pieces"]) {
+            for stripped in ["covered_body_cells", "descriptor_rom_offset"] {
+                assert!(piece.get(stripped).is_none(), "piece kept {stripped}");
+            }
+        }
+    }
+    let typed_overlays: psiv_data::EnemyOverlayFile =
+        serde_json::from_value(overlays.clone()).unwrap();
+    assert_eq!(typed_overlays.enemies.len(), 153);
+
+    let attacks = &e.indexes["enemy_attacks"];
+    for enemy in array(&attacks["enemies"]) {
+        let movement = enemy["movement"].as_object().unwrap();
+        assert!(!movement.contains_key("writes"));
+        assert!(!movement.contains_key("reason"));
+    }
+    let typed_attacks: psiv_data::EnemyAttackArtFile =
+        serde_json::from_value(attacks.clone()).unwrap();
+    assert_eq!(typed_attacks.enemies.len(), 153);
 }

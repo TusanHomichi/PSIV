@@ -8,7 +8,6 @@
 mod common;
 
 use std::fs;
-use std::path::{Path, PathBuf};
 
 use common::{Scratch, own_checkout};
 use psiv_check::rom_tables::{
@@ -506,7 +505,7 @@ fn raw_signature_constants_fail() {
         "FOO_SIGNATURE = bytearray([0x01, 0x02, 0x03, 0x04])\n",
     ] {
         assert_eq!(
-            rom_signatures_in("psiv_tools/m68k.py", sample).len(),
+            rom_signatures_in("rust/psiv-pack/src/m68k.rs", sample).len(),
             1,
             "{sample}"
         );
@@ -521,7 +520,11 @@ fn find_exactly_and_hex_literals_fail() {
         2
     );
     assert_eq!(
-        rom_signatures_in("psiv_tools/m68k.py", "ANCHOR = \"DE AD BE EF CA FE\"\n").len(),
+        rom_signatures_in(
+            "rust/psiv-pack/src/m68k.rs",
+            "ANCHOR = \"DE AD BE EF CA FE\"\n"
+        )
+        .len(),
         1
     );
 }
@@ -542,14 +545,7 @@ fn digests_png_magic_and_short_opcodes_pass() {
     );
     assert!(
         rom_signatures_in(
-            "psiv_tools/png.py",
-            "PNG_SIGNATURE = b\"\\x89PNG\\r\\n\\x1a\\n\"\n"
-        )
-        .is_empty()
-    );
-    assert!(
-        rom_signatures_in(
-            "psiv_tools/m68k.py",
+            "rust/psiv-pack/src/m68k.rs",
             "if rom[at:at + 4] == bytes.fromhex(\"70004e75\"):\n"
         )
         .is_empty()
@@ -584,9 +580,7 @@ fn the_tree_has_no_committed_rom_signatures() {
 #[test]
 fn the_real_enemy_table_fails() {
     // The pack's own enemy table, written out, is caught.
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let pack = std::env::var_os("PSIV_RUNTIME_PACK")
-        .map_or_else(|| root.join("runtime-pack"), PathBuf::from);
+    let pack = psiv_testkit::runtime_pack_dir();
     let Ok(text) = fs::read_to_string(pack.join("battle/enemies.json")) else {
         return;
     };

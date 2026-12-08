@@ -5,11 +5,11 @@
 
 mod common;
 
-use common::map_with;
+use common::{dialogues, map_with, open_map};
 use psiv_core::{
-    ActorRef, Cell, CharId, DialogueId, Direction, EventIndex, FifthRow, FifthTable, Flag,
-    GameState, MacroCommand, SceneEffect, SceneFault, SceneInput, SceneRunner, ScriptedActor,
-    StepFrames, scene_for,
+    ActorRef, Cell, CharId, Direction, EventIndex, FifthRow, FifthTable, Flag, GameState,
+    MacroCommand, SceneEffect, SceneFault, SceneInput, SceneRunner, ScriptedActor, StepFrames,
+    scene_for,
 };
 
 const CHAZ: CharId = CharId(0);
@@ -87,7 +87,7 @@ fn runner_at(row: usize, party_size: usize) -> SceneRunner {
 /// Plays with every dialogue closing at once, `answer` to the prompt and the
 /// camera arriving, to the end.
 fn play(runner: &mut SceneRunner, state: &mut GameState, answer: bool) -> Vec<SceneEffect> {
-    let map = map_with(&["............"; 12], vec![], vec![]);
+    let map = open_map(12, 12);
     let mut log = Vec::new();
     let mut input = SceneInput::None;
     for _ in 0..200 {
@@ -114,15 +114,6 @@ fn play(runner: &mut SceneRunner, state: &mut GameState, answer: bool) -> Vec<Sc
     }
     assert!(runner.is_finished(), "{log:?}");
     log
-}
-
-fn dialogues(log: &[SceneEffect]) -> Vec<u16> {
-    log.iter()
-        .filter_map(|e| match e {
-            SceneEffect::DialogueOpen(DialogueId(id)) => Some(*id),
-            _ => None,
-        })
-        .collect()
 }
 
 fn picked_flags(state: &GameState) -> Vec<u16> {

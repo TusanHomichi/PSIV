@@ -32,7 +32,7 @@ pub(crate) fn retail_glyphs() -> BTreeMap<char, Vector2> {
         );
     }
     // The sheet is the window font from VRAM tile `$681`, so a glyph's index
-    // is its window-charset byte less one (`psiv_tools/text.py`, `WINDOW`):
+    // is its window-charset byte less one (see `rust/psiv-pack/src/text.rs`, `WINDOW`):
     // `-` `$31`, `!` `$32`, `?` `$33`, `:` `$34`, `.` `$53`, `'` `$54`,
     // `,` `$55` (#128: `.` and `,` were read from two other glyphs).
     for (index, ch) in [
@@ -87,12 +87,9 @@ mod glyph_tests {
     /// draws a character the font lacks as its `?` (`CampChrome::glyph`).
     #[test]
     fn every_stocked_description_draws_in_the_menu_font() {
-        let pack = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime-pack"));
-        if !pack.join("manifest.json").is_file() {
-            eprintln!("runtime pack not present; skipping");
+        let Some(data) = crate::test_support::retail_game_data() else {
             return;
-        }
-        let data = psiv_data::GameData::load(pack).unwrap();
+        };
         let shops = data.shops().expect("the pack has shops");
         let glyphs = retail_glyphs();
         for inventory in &shops.inventories {

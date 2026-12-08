@@ -189,7 +189,7 @@ fn a_dropped_tree_op_is_reported() {
     let mut ops = scene(name).ops.to_vec();
     let first = ops
         .iter()
-        .position(|op| matches!(op, SceneOp::SetDialogueTree { rom_addr: TREE_6 }))
+        .position(|op| matches!(op, SceneOp::SetDialogueTree(TREE_6)))
         .expect("Cutscene_AlysWounded loads tree 6");
     ops.remove(first);
     let mut registry = registry_tree_ops();
@@ -231,9 +231,7 @@ fn a_wrong_tree_is_reported() {
         .ops
         .iter()
         .map(|op| match op {
-            SceneOp::SetDialogueTree { rom_addr: TREE_6 } => SceneOp::SetDialogueTree {
-                rom_addr: TREE_6 - 1,
-            },
+            SceneOp::SetDialogueTree(TREE_6) => SceneOp::SetDialogueTree(TREE_6 - 1),
             other => other.clone(),
         })
         .collect();

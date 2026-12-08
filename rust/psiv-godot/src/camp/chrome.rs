@@ -62,16 +62,18 @@ impl CampChrome {
         })
     }
 
-    /// A window frame by its cell rectangle: `(x, y)` is the top-left cell and
-    /// `(w, h)` the size in cells, frame included.
-    pub(crate) fn frame_cells(&self, x: i32, y: i32, w: i32, h: i32) -> Vec<Quad> {
-        self.frame(CellRect::new(x, y, w, h))
+    /// Appends a window frame by its cell rectangle directly into `out`:
+    /// `(x, y)` is the top-left cell and `(w, h)` the size in cells, frame
+    /// included.
+    pub(crate) fn push_frame_cells(&self, out: &mut Vec<Quad>, x: i32, y: i32, w: i32, h: i32) {
+        self.push_frame(out, CellRect::new(x, y, w, h));
     }
 
-    pub(super) fn frame(&self, rect: CellRect) -> Vec<Quad> {
-        nine_slice(rect.w, rect.h)
-            .map(|(role, x, y)| cell_quad(self.tiles.get(role), (rect.x + x, rect.y + y)))
-            .collect()
+    pub(super) fn push_frame(&self, out: &mut Vec<Quad>, rect: CellRect) {
+        out.extend(
+            nine_slice(rect.w, rect.h)
+                .map(|(role, x, y)| cell_quad(self.tiles.get(role), (rect.x + x, rect.y + y))),
+        );
     }
 
     pub(crate) fn window_word(&self, pattern: u16, cell: (i32, i32)) -> Option<Quad> {
@@ -97,15 +99,39 @@ impl CampChrome {
         })
     }
 
-    pub(crate) fn text(&self, text: &str, cell: (i32, i32)) -> Vec<Quad> {
-        let (mut quads, words) = self.text_parts(text, cell);
-        quads.extend(words);
-        quads
+    fn text_quad(&self, character: char, cell: (i32, i32), status_slash: bool) -> Option<Quad> {
+        if character == ' ' {
+            self.window_word(0x680, cell)
+        } else if status_slash && character == '/' {
+            self.window_word(STATUS_SLASH_PATTERN, cell)
+        } else {
+            self.glyph(character, cell)
+        }
     }
 
-    /// [`CampChrome::text`] in two parts: the font's glyphs, and the window
-    /// words it draws for a space and the slash. The Hunter's Guild board
-    /// draws a row's glyphs on the row's own CRAM line (`job_board.rs`).
+    /// Appends camp/menu text quads directly into `out`, using the status
+    /// slash window word for `/` and `$680` for spaces.
+    pub(crate) fn push_text(&self, out: &mut Vec<Quad>, text: &str, cell: (i32, i32)) {
+        for (column, character) in text.chars().enumerate() {
+            let dest_cell = (cell.0 + column as i32, cell.1);
+            out.extend(self.text_quad(character, dest_cell, true));
+        }
+    }
+
+    /// Appends shop text line by line directly into `out`: spaces use `$680`
+    /// while every other character (including `/`) uses the menu font.
+    pub(crate) fn push_shop_text(&self, out: &mut Vec<Quad>, text: &str, cell: (i32, i32)) {
+        for (row, line) in text.lines().enumerate() {
+            for (column, character) in line.chars().enumerate() {
+                let dest_cell = (cell.0 + column as i32, cell.1 + row as i32);
+                out.extend(self.text_quad(character, dest_cell, false));
+            }
+        }
+    }
+
+    /// Splits a string into menu-font glyphs and window-word fills (`' '`, `'/'`).
+    /// The Hunter's Guild board draws a row's glyphs on the row's own CRAM
+    /// line (`job_board.rs`).
     pub(crate) fn text_parts(&self, text: &str, cell: (i32, i32)) -> (Vec<Quad>, Vec<Quad>) {
         let mut glyphs = Vec::new();
         let mut words = Vec::new();

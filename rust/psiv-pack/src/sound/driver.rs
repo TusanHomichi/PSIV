@@ -1,6 +1,7 @@
 //! The driver file's research blocks and the DAC banks.
 
 use super::*;
+use crate::m68k::{l_usize, w};
 
 pub(super) fn command_vocabulary() -> Value {
     let primary: serde_json::Map<String, Value> = COMMAND_SPECS
@@ -43,7 +44,7 @@ pub(super) fn command_vocabulary() -> Value {
 fn fixed_constants(rom: &[u8]) -> Result<Value, PackError> {
     let bytes = |s: usize, e: usize| rom[s..e].to_vec();
     let frequencies = (0..12)
-        .map(|i| be16(rom, 0xD0DE2 + i * 2))
+        .map(|i| w(rom, 0xD0DE2 + i * 2))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(json!({
         "fm_init_bytes": bytes(0xD07D2, 0xD07D9),
@@ -79,7 +80,7 @@ pub(super) fn driver(
 
     let general_start = 0xD1A60;
     let general = (0..8)
-        .map(|i| be32(rom, general_start + i * 4).map(rom_offset))
+        .map(|i| l_usize(rom, general_start + i * 4).map(rom_offset))
         .collect::<Result<Vec<_>, _>>()?;
     let modulation = envelopes(rom, raw_files, "modulation", 0xD1A80, 8)?;
     let volume = envelopes(rom, raw_files, "volume", 0xD1B44, 10)?;
@@ -201,8 +202,8 @@ pub(super) fn dac_banks(
         for local in 0..count {
             let sound_id = dac.bank_table_entries[first_entry + local].sound_id;
             let entry_offset = base + local * 8;
-            let z80_start = usize::from(be16(rom, entry_offset)?.swap_bytes());
-            let length = usize::from(be16(rom, entry_offset + 2)?.swap_bytes());
+            let z80_start = usize::from(w(rom, entry_offset)?.swap_bytes());
+            let length = usize::from(w(rom, entry_offset + 2)?.swap_bytes());
             if z80_start < 0x8000 || length == 0 {
                 return Err(error(format!(
                     "DAC sample {} has invalid Z80 range",

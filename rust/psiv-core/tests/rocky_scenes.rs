@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::grid;
+use common::{grid, timed_dialogues as lines};
 use psiv_core::{
     ActorRef, Cell, Direction, EventIndex, FieldMap, Flag, GameState, INVENTORY_SLOTS, Inventory,
     MapId, SceneEffect, SceneInput, SceneRunner, ScriptedActor, StepFrames, scene_for,
@@ -75,15 +75,6 @@ fn play(event: u16, map_id: u16, state: &mut GameState) -> Vec<(usize, SceneEffe
         "{log:?}"
     );
     log
-}
-
-fn lines(log: &[(usize, SceneEffect)]) -> Vec<u16> {
-    log.iter()
-        .filter_map(|(_, e)| match e {
-            SceneEffect::DialogueOpen(id) => Some(id.0),
-            _ => None,
-        })
-        .collect()
 }
 
 fn has(log: &[(usize, SceneEffect)], wanted: &SceneEffect) -> bool {

@@ -143,25 +143,21 @@ impl Field {
             screen.bind_mut().finish_loading();
             return true;
         }
-        let (setup, label) = match start {
-            BattleStart::Encounter(formation) => {
-                let label = format!("formation {formation:#05x}");
-                let (Some(files), Some(runtime)) = (self.battle_files.as_ref(), self.runtime())
-                else {
-                    godot_error!("encounter {formation:#05x} started with no battle pack");
-                    return false;
-                };
-                (build_setup(files, runtime, formation), label)
-            }
-            BattleStart::EventBattle(index) => {
-                let label = format!("boss event {index}");
-                let (Some(files), Some(runtime)) = (self.battle_files.as_ref(), self.runtime())
-                else {
-                    godot_error!("boss event battle {index} started with no battle pack");
-                    return false;
-                };
-                (build_boss_setup(files, runtime, index), label)
-            }
+        let label = match start {
+            BattleStart::Encounter(formation) => format!("formation {formation:#05x}"),
+            BattleStart::EventBattle(index) => format!("boss event {index}"),
+        };
+        let (Some(files), Some(runtime)) = (self.battle_files.as_ref(), self.runtime()) else {
+            let what = match start {
+                BattleStart::Encounter(formation) => format!("encounter {formation:#05x}"),
+                BattleStart::EventBattle(index) => format!("boss event battle {index}"),
+            };
+            godot_error!("{what} started with no battle pack");
+            return false;
+        };
+        let setup = match start {
+            BattleStart::Encounter(formation) => build_setup(files, runtime, formation),
+            BattleStart::EventBattle(index) => build_boss_setup(files, runtime, index),
         };
         let Some(setup) = setup else {
             return false;
@@ -360,65 +356,24 @@ impl Field {
             return;
         }
         let visibility = FieldVisibility {
-            map: self
-                .map_sprite
-                .as_ref()
-                .is_some_and(|node| node.is_visible()),
-            overlay: self
-                .overlay_sprite
-                .as_ref()
-                .is_some_and(|node| node.is_visible()),
-            party: self.party.as_ref().is_some_and(|node| node.is_visible()),
-            vehicle: self.vehicle.as_ref().is_some_and(|node| node.is_visible()),
-            dialogue: self.dialogue.as_ref().is_some_and(|node| node.is_visible()),
-            npcs: self
-                .npc_nodes
-                .iter()
-                .map(|node| node.node.is_visible())
-                .collect(),
-            followers: self
-                .follower_nodes
-                .iter()
-                .map(|(node, _, _)| node.is_visible())
-                .collect(),
-            belts: self
-                .belt_tile_nodes
-                .iter()
-                .map(|node| node.is_visible())
-                .collect(),
+            map: hide_opt(&mut self.map_sprite),
+            overlay: hide_opt(&mut self.overlay_sprite),
+            party: hide_opt(&mut self.party),
+            vehicle: hide_opt(&mut self.vehicle),
+            dialogue: hide_opt(&mut self.dialogue),
+            npcs: hide_all(&mut self.npc_nodes),
+            followers: hide_all(&mut self.follower_nodes),
+            belts: hide_all(&mut self.belt_tile_nodes),
             temporaries: self
                 .temporary_nodes
-                .iter()
-                .map(|(&slot, node)| (slot, node.is_visible()))
+                .iter_mut()
+                .map(|(&slot, node)| {
+                    let was = node.is_node_visible();
+                    node.set_node_visible(false);
+                    (slot, was)
+                })
                 .collect(),
         };
-        if let Some(node) = self.map_sprite.as_mut() {
-            node.set_visible(false);
-        }
-        if let Some(node) = self.overlay_sprite.as_mut() {
-            node.set_visible(false);
-        }
-        if let Some(node) = self.party.as_mut() {
-            node.set_visible(false);
-        }
-        if let Some(node) = self.vehicle.as_mut() {
-            node.set_visible(false);
-        }
-        if let Some(node) = self.dialogue.as_mut() {
-            node.set_visible(false);
-        }
-        for node in &mut self.npc_nodes {
-            node.node.set_visible(false);
-        }
-        for (node, _, _) in &mut self.follower_nodes {
-            node.set_visible(false);
-        }
-        for node in &mut self.belt_tile_nodes {
-            node.set_visible(false);
-        }
-        for node in self.temporary_nodes.values_mut() {
-            node.set_visible(false);
-        }
         self.battle_field_visibility = Some(visibility);
     }
 
@@ -438,42 +393,110 @@ impl Field {
             screen.bind_mut().release_stage();
         }
         if let Some(visibility) = self.battle_field_visibility.take() {
-            if let Some(node) = self.map_sprite.as_mut() {
-                node.set_visible(visibility.map);
-            }
-            if let Some(node) = self.overlay_sprite.as_mut() {
-                node.set_visible(visibility.overlay);
-            }
-            if let Some(node) = self.party.as_mut() {
-                node.set_visible(visibility.party);
-            }
-            if let Some(node) = self.vehicle.as_mut() {
-                node.set_visible(visibility.vehicle);
-            }
-            if let Some(node) = self.dialogue.as_mut() {
-                node.set_visible(visibility.dialogue);
-            }
-            for (node, was_visible) in self.npc_nodes.iter_mut().zip(visibility.npcs) {
-                node.node.set_visible(was_visible);
-            }
-            for ((node, _, _), was_visible) in
-                self.follower_nodes.iter_mut().zip(visibility.followers)
-            {
-                node.set_visible(was_visible);
-            }
-            for (node, was_visible) in self.belt_tile_nodes.iter_mut().zip(visibility.belts) {
-                node.set_visible(was_visible);
-            }
+            restore_opt(&mut self.map_sprite, visibility.map);
+            restore_opt(&mut self.overlay_sprite, visibility.overlay);
+            restore_opt(&mut self.party, visibility.party);
+            restore_opt(&mut self.vehicle, visibility.vehicle);
+            restore_opt(&mut self.dialogue, visibility.dialogue);
+            restore_all(&mut self.npc_nodes, visibility.npcs);
+            restore_all(&mut self.follower_nodes, visibility.followers);
+            restore_all(&mut self.belt_tile_nodes, visibility.belts);
             for (slot, was_visible) in visibility.temporaries {
-                if let Some(node) = self.temporary_nodes.get_mut(&slot) {
-                    node.set_visible(was_visible);
-                }
+                restore_opt(&mut self.temporary_nodes.get_mut(&slot), was_visible);
             }
         }
         self.set_letterbox(false);
         self.process_events(events);
         self.sync_visuals(false);
         godot_print!("battle presentation ended");
+    }
+}
+
+trait VisibilityNode {
+    fn is_node_visible(&self) -> bool;
+    fn set_node_visible(&mut self, visible: bool);
+}
+
+macro_rules! impl_visibility_node {
+    ($($ty:ty),* $(,)?) => {
+        $(
+            impl VisibilityNode for $ty {
+                fn is_node_visible(&self) -> bool {
+                    self.is_visible()
+                }
+
+                fn set_node_visible(&mut self, visible: bool) {
+                    self.set_visible(visible);
+                }
+            }
+        )*
+    };
+}
+
+impl_visibility_node!(
+    Gd<godot::classes::Sprite2D>,
+    Gd<crate::dialogue::DialogueWindow>,
+    crate::view::StripNode,
+);
+
+impl VisibilityNode for &mut crate::view::StripNode {
+    fn is_node_visible(&self) -> bool {
+        self.is_visible()
+    }
+
+    fn set_node_visible(&mut self, visible: bool) {
+        self.set_visible(visible);
+    }
+}
+
+impl VisibilityNode for super::view::NpcNode {
+    fn is_node_visible(&self) -> bool {
+        self.node.is_visible()
+    }
+
+    fn set_node_visible(&mut self, visible: bool) {
+        self.node.set_visible(visible);
+    }
+}
+
+impl VisibilityNode for (crate::view::StripNode, &'static str, u64) {
+    fn is_node_visible(&self) -> bool {
+        self.0.is_visible()
+    }
+
+    fn set_node_visible(&mut self, visible: bool) {
+        self.0.set_visible(visible);
+    }
+}
+
+fn hide_opt<T: VisibilityNode>(slot: &mut Option<T>) -> bool {
+    slot.as_mut().is_some_and(|node| {
+        let was = node.is_node_visible();
+        node.set_node_visible(false);
+        was
+    })
+}
+
+fn restore_opt<T: VisibilityNode>(slot: &mut Option<T>, was: bool) {
+    if let Some(node) = slot.as_mut() {
+        node.set_node_visible(was);
+    }
+}
+
+fn hide_all<T: VisibilityNode>(nodes: &mut [T]) -> Vec<bool> {
+    nodes
+        .iter_mut()
+        .map(|node| {
+            let was = node.is_node_visible();
+            node.set_node_visible(false);
+            was
+        })
+        .collect()
+}
+
+fn restore_all<T: VisibilityNode>(nodes: &mut [T], was: Vec<bool>) {
+    for (node, was_visible) in nodes.iter_mut().zip(was) {
+        node.set_node_visible(was_visible);
     }
 }
 
@@ -538,12 +561,7 @@ fn build_setup_for_formation(
                 .enemies
                 .iter()
                 .find(|record| record.id == enemy.enemy_id)
-                .map(|record| {
-                    record
-                        .display_name
-                        .clone()
-                        .unwrap_or_else(|| record.symbol.clone())
-                })
+                .map(|record| record.label().to_owned())
                 .unwrap_or_else(|| format!("Enemy {}", enemy.enemy_id));
             EnemyPlacement {
                 fighter_id: 5 + enemy.slot,

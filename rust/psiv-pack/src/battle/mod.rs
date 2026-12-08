@@ -33,6 +33,10 @@ fn range(values: impl Iterator<Item = u64> + Clone) -> Json {
         .with("max", values.max())
 }
 
+fn manifest_entry(path: &str, sha256: String) -> Json {
+    Json::object().with("file", path).with("sha256", sha256)
+}
+
 /// `battle/enemies.json`, `battle/formations.json`, `battle/levels.json`,
 /// `battle/abilities.json`, `battle/characters.json` with
 /// `battle/status_portraits/`, `battle/equipment.json` and
@@ -42,40 +46,32 @@ pub fn build(rom: &Rom, root: &Path) -> Result<Json, PackError> {
     let decodes = rom.decodes();
     let display = names::display_names(rom)?;
     let enemy_names = display.get("enemies").cloned().unwrap_or_default();
-    let mut written = Written::new(root);
-    written.write(
-        "enemies",
-        "battle/enemies.json",
-        enemies::build(data, &enemy_names)?,
-    )?;
+
+    let enemies = enemies::build(data, &enemy_names)?;
+    let enemies_sha = crate::write_typed(root, "battle/enemies.json", &enemies)?;
+
     let enemy_animations = animations::build(data, &enemy_names)?;
-    written.write(
-        "enemy_animations",
-        "battle/enemy_animations.json",
-        enemy_animations.clone(),
-    )?;
-    written.write(
-        "abilities",
-        "battle/abilities.json",
-        abilities::build(data, &display)?,
-    )?;
-    written.write(
-        "formations",
-        "battle/formations.json",
-        formations::build(data, decodes)?,
-    )?;
-    written.write("levels", "battle/levels.json", levels::build(data)?)?;
+    let enemy_animations_pack = animations::pack_file(&enemy_animations)?;
+    let animations_sha =
+        crate::write_typed(root, "battle/enemy_animations.json", &enemy_animations_pack)?;
+
+    let abilities = abilities::build(data, &display)?;
+    let abilities_sha = crate::write_typed(root, "battle/abilities.json", &abilities)?;
+
+    let formations = formations::build(data, decodes)?;
+    let formations_sha = crate::write_typed(root, "battle/formations.json", &formations)?;
+
+    let levels = levels::build(data)?;
+    let levels_sha = crate::write_typed(root, "battle/levels.json", &levels)?;
 
     let rules = rules::read_rules(data)?;
     let types = rules::type_rules(&rules)?;
     let items = equipment::read_items(data)?;
     let empty = names::Display::new();
     let table = |key: &str| display.get(key).unwrap_or(&empty);
-    written.write(
-        "equipment",
-        "battle/equipment.json",
-        equipment::build(&items, &rules, &types, table("items"))?,
-    )?;
+    let equipment = equipment::build(&items, &rules, &types, table("items"))?;
+    let equipment_sha = crate::write_typed(root, "battle/equipment.json", &equipment)?;
+
     let init = rules::read_char_init(data)?;
     let seated = status_portraits::write(data, decodes, root)?
         .into_iter()
@@ -90,166 +86,114 @@ pub fn build(rom: &Rom, root: &Path) -> Result<Json, PackError> {
         skills: table("skills"),
         items: table("items"),
     };
-    written.write(
-        "characters",
-        "battle/characters.json",
-        characters::build(data, &init, &rules, &types, &items, &names, &seated)?,
-    )?;
+    let characters = characters::build(data, &init, &rules, &types, &items, &names, &seated)?;
+    let characters_sha = crate::write_typed(root, "battle/characters.json", &characters)?;
+
     let art = art::build(data, decodes, rom.sha256(), root, &enemy_animations)?;
-    let mut fragment = written.fragment(portrait_count)?;
-    fragment.insert("art", art);
-    Ok(Json::object().with("battle", fragment))
-}
 
-/// The record files as written, for `emit_battle`'s manifest fragment.
-struct Written<'a> {
-    root: &'a Path,
-    files: Vec<(&'static str, &'static str, Json, String)>,
-}
-
-impl<'a> Written<'a> {
-    fn new(root: &'a Path) -> Self {
-        Written {
-            root,
-            files: Vec::new(),
-        }
+    let mut routines = Json::object();
+    for name in ["equip", "attack", "derived_stats", "elements"] {
+        routines.insert(name, equipment.rules.at(&[name, "routine"])?.clone());
     }
+    let derived = equipment
+        .rules
+        .at(&["derived_stats", "passes"])?
+        .items()?
+        .iter()
+        .map(|pass| pass.at(&["stat"]).cloned())
+        .collect::<Result<Vec<_>, _>>()?;
 
-    fn write(
-        &mut self,
-        key: &'static str,
-        path: &'static str,
-        value: Json,
-    ) -> Result<(), PackError> {
-        let sha = crate::write_json(self.root, path, &value)?;
-        self.files.push((key, path, value, sha));
-        Ok(())
-    }
-
-    fn get(&self, key: &str) -> Result<(&'static str, &Json, &str), PackError> {
-        self.files
-            .iter()
-            .find(|(k, ..)| *k == key)
-            .map(|(_, path, value, sha)| (*path, value, sha.as_str()))
-            .ok_or_else(|| PackError(format!("battle file {key} was not written")))
-    }
-
-    /// The file's name and digest, with the named values beside them.
-    fn entry(&self, key: &str, fields: &[(&str, &[&str])]) -> Result<Json, PackError> {
-        let (path, value, sha) = self.get(key)?;
-        let mut entry = Json::object().with("file", path).with("sha256", sha);
-        for (name, at) in fields {
-            entry.insert(*name, value.at(at)?.clone());
-        }
-        Ok(entry)
-    }
-
-    /// `emit_battle`'s return, less the art subtree.
-    fn fragment(&self, portrait_count: usize) -> Result<Json, PackError> {
-        let (_, formations, _) = self.get("formations")?;
-        let (_, abilities, _) = self.get("abilities")?;
-        let (_, equipment, _) = self.get("equipment")?;
-        let mut ability_entry = self.entry("abilities", &[])?;
-        crate::json::overlay(&mut ability_entry, abilities.at(&["counts"])?);
-        let rules = equipment.at(&["rules"])?;
-        let mut routines = Json::object();
-        for name in ["equip", "attack", "derived_stats", "elements"] {
-            routines.insert(name, rules.at(&[name, "routine"])?.clone());
-        }
-        let derived = rules
-            .at(&["derived_stats", "passes"])?
-            .items()?
-            .iter()
-            .map(|pass| pass.at(&["stat"]).cloned())
-            .collect::<Result<Vec<_>, _>>()?;
-        let files = Json::object()
-            .with("enemies", self.entry("enemies", &[("count", &["count"])])?)
-            .with(
-                "formations",
-                self.entry(
-                    "formations",
-                    &[
-                        ("count", &["formation_count"]),
-                        ("boss_count", &["boss_formation_count"]),
-                        ("encounter_groups", &["encounter_groups", "group_count"]),
-                    ],
-                )?
-                .with(
-                    "inline_count",
-                    formations.at(&["inline_formations"])?.items()?.len(),
-                ),
-            )
-            .with(
-                "levels",
-                self.entry(
-                    "levels",
-                    &[
-                        ("characters", &["character_count"]),
-                        ("records", &["total_records"]),
-                    ],
-                )?,
-            )
-            .with("abilities", ability_entry)
-            .with(
-                "characters",
-                self.entry("characters", &[("count", &["count"])])?
-                    .with("portrait_png_count", portrait_count),
-            )
-            .with(
-                "equipment",
-                self.entry(
-                    "equipment",
-                    &[
-                        ("count", &["count"]),
-                        ("equippable", &["census", "equippable"]),
-                    ],
-                )?,
-            )
-            .with(
-                "enemy_animations",
-                self.entry(
-                    "enemy_animations",
-                    &[
-                        ("count", &["count"]),
-                        ("exact_sfx", &["census", "exact_sfx"]),
-                        ("generic_sfx", &["census", "generic_sfx"]),
-                    ],
-                )?,
-            );
-        let mut census = Json::object();
-        for key in [
+    let files = Json::object()
+        .with(
             "enemies",
+            manifest_entry("battle/enemies.json", enemies_sha).with("count", enemies.count),
+        )
+        .with(
             "formations",
+            manifest_entry("battle/formations.json", formations_sha)
+                .with("count", formations.formation_count)
+                .with("boss_count", formations.boss_formation_count)
+                .with(
+                    "encounter_groups",
+                    formations.encounter_groups.inner.group_count,
+                )
+                .with("inline_count", formations.inline_formations.len()),
+        )
+        .with(
             "levels",
+            manifest_entry("battle/levels.json", levels_sha)
+                .with("characters", levels.character_count)
+                .with("records", levels.total_records),
+        )
+        .with(
             "abilities",
+            manifest_entry("battle/abilities.json", abilities_sha)
+                .with("techniques", abilities.counts.techniques)
+                .with("skills", abilities.counts.skills)
+                .with("enemy_skills", abilities.counts.enemy_skills)
+                .with("item_effects", abilities.counts.item_effects)
+                .with("combos", abilities.counts.combos),
+        )
+        .with(
             "characters",
+            manifest_entry("battle/characters.json", characters_sha)
+                .with("count", characters.count)
+                .with("portrait_png_count", portrait_count),
+        )
+        .with(
             "equipment",
+            manifest_entry("battle/equipment.json", equipment_sha)
+                .with("count", equipment.count)
+                .with("equippable", equipment.equippable_count),
+        )
+        .with(
             "enemy_animations",
-        ] {
-            census.insert(key, self.get(key)?.1.at(&["census"])?.clone());
-        }
-        Ok(Json::object()
-            .with("directory", "battle")
-            .with("files", files)
-            .with("ability_effects", abilities.at(&["effects"])?.clone())
-            .with(
-                "equipment_rules",
-                Json::object()
-                    .with("routines", routines)
-                    .with(
-                        "max_equippable_type",
-                        rules.at(&["equip", "max_equippable_type"])?.clone(),
-                    )
-                    .with(
-                        "weapon_types",
-                        rules.at(&["attack", "weapon_types"])?.clone(),
-                    )
-                    .with(
-                        "multi_target_types",
-                        rules.at(&["attack", "multi_target_types"])?.clone(),
-                    )
-                    .with("derived_stats", Json::Array(derived)),
-            )
-            .with("census", census))
-    }
+            manifest_entry("battle/enemy_animations.json", animations_sha)
+                .with("count", enemy_animations_pack.file.count)
+                .with("exact_sfx", enemy_animations_pack.file.census.exact_sfx)
+                .with("generic_sfx", enemy_animations_pack.file.census.generic_sfx),
+        );
+
+    let animations_census =
+        Json::from_serialize(&enemy_animations_pack.file.census, "enemy animation census")?;
+    let census = Json::object()
+        .with("enemies", enemies.census)
+        .with("formations", formations.census)
+        .with("levels", levels.census)
+        .with("abilities", abilities.census)
+        .with("characters", characters.census)
+        .with("equipment", equipment.census)
+        .with("enemy_animations", animations_census);
+
+    let fragment = Json::object()
+        .with("directory", "battle")
+        .with("files", files)
+        .with("ability_effects", abilities.effects.to_json())
+        .with(
+            "equipment_rules",
+            Json::object()
+                .with("routines", routines)
+                .with(
+                    "max_equippable_type",
+                    equipment
+                        .rules
+                        .at(&["equip", "max_equippable_type"])?
+                        .clone(),
+                )
+                .with(
+                    "weapon_types",
+                    equipment.rules.at(&["attack", "weapon_types"])?.clone(),
+                )
+                .with(
+                    "multi_target_types",
+                    equipment
+                        .rules
+                        .at(&["attack", "multi_target_types"])?
+                        .clone(),
+                )
+                .with("derived_stats", Json::Array(derived)),
+        )
+        .with("census", census)
+        .with("art", art);
+    Ok(Json::object().with("battle", fragment))
 }

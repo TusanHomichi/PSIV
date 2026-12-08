@@ -253,7 +253,7 @@ fn size_section(text: &str) -> String {
 
 #[test]
 fn the_documented_exempt_globs_are_the_rule_s() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/DEVELOPMENT.md");
+    let path = psiv_testkit::repo_root().join("docs/DEVELOPMENT.md");
     let section = size_section(&std::fs::read_to_string(path).unwrap_or_default());
     let mut documented: Vec<&str> = section
         .split('`')

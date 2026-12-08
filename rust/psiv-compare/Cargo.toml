@@ -21,11 +21,17 @@ path = "src/bin/tyler-grave.rs"
 name = "flight-fades"
 path = "src/bin/flight-fades.rs"
 
+[[bin]]
+name = "psiv-scene-loads"
+path = "src/bin/psiv-scene-loads.rs"
+
 [dependencies]
 serde.workspace = true
-psiv-pack = { path = "../psiv-pack" }
+psiv-pack.workspace = true
 serde_json.workspace = true
-sha2 = "0.11"
 
 [dev-dependencies]
-psiv-testkit = { path = "../psiv-testkit" }
+psiv-testkit.workspace = true
+
+[lints]
+workspace = true

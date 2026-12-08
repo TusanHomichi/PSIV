@@ -1,4 +1,4 @@
-//! Image identity and refusal contracts from test_png.py and TestPngWriter.
+//! Image identity and refusal contracts retained from retired `test_png` and `TestPngWriter`.
 use flate2::{Compression, write::ZlibEncoder};
 use psiv_pack::png::*;
 use std::io::Write;

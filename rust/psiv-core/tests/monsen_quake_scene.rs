@@ -3,18 +3,16 @@
 
 mod common;
 
-use common::map_with;
+use common::{dialogues, open_map, play_ops};
 use psiv_core::{
     ActorRef, Cell, CharId, Direction, EventIndex, Flag, GameState, PresentationOp, SceneEffect,
-    SceneInput, SceneOp, SceneRunner, ScriptedActor, StepFrames, scene_for,
+    SceneOp, ScriptedActor, scene_for,
 };
 
 const RUNE: CharId = CharId(3);
 
 fn play(rune: bool) -> Vec<SceneEffect> {
-    let row = ".".repeat(64);
-    let rows = vec![row.as_str(); 64];
-    let map = map_with(&rows, vec![], vec![]);
+    let map = open_map(64, 64);
     let scene = scene_for(EventIndex(0x2C)).expect("registered");
     let mut state = GameState::new();
     let mut party = [
@@ -40,33 +38,7 @@ fn play(rune: bool) -> Vec<SceneEffect> {
             Direction::Up,
         ));
     }
-    let mut runner = SceneRunner::new(scene.ops, cast, StepFrames::new(8).unwrap());
-    let mut log = Vec::new();
-    let mut input = SceneInput::None;
-    for _ in 0..4_000 {
-        let effects = runner.tick(&map, &mut state, input);
-        input = if runner.is_waiting_for_camera() {
-            SceneInput::CameraArrived
-        } else if effects.iter().any(|e| {
-            matches!(
-                e,
-                SceneEffect::DialogueOpen(_) | SceneEffect::DialogueResume
-            )
-        }) {
-            SceneInput::DialogueClosed
-        } else {
-            SceneInput::None
-        };
-        log.extend(effects);
-        if runner.is_finished() {
-            break;
-        }
-    }
-    assert!(runner.is_finished(), "did not finish: {log:?}");
-    assert!(
-        !log.iter().any(|e| matches!(e, SceneEffect::Faulted(_))),
-        "{log:?}"
-    );
+    let log = play_ops(scene.ops, cast, &map, &mut state, 4_000, false, None);
     assert!(state.is_set(Flag::event(0x60)));
     log
 }
@@ -75,13 +47,7 @@ fn play(rune: bool) -> Vec<SceneEffect> {
 #[test]
 fn the_talk_resumes_at_each_of_its_nine_stops() {
     let log = play(false);
-    let opens: Vec<_> = log
-        .iter()
-        .filter_map(|e| match e {
-            SceneEffect::DialogueOpen(id) => Some(id.0),
-            _ => None,
-        })
-        .collect();
+    let opens = dialogues(&log);
     assert_eq!(opens, [0x40]);
     let resumes = log
         .iter()
@@ -97,10 +63,7 @@ fn the_shakes_are_the_routines_two() {
         .iter()
         .filter_map(|e| match e {
             SceneEffect::Presentation {
-                op:
-                    SceneOp::Presentation {
-                        op: PresentationOp::Quake { frames, opening },
-                    },
+                op: SceneOp::Presentation(PresentationOp::Quake { frames, opening }),
             } => Some((*frames, *opening)),
             _ => None,
         })

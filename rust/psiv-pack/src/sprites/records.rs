@@ -1,5 +1,5 @@
 //! Sprite mapping and animation records, byte for byte:
-//! `psiv_tools/sprites/records.py`, whose package docstring is the transcription.
+//! retired `psiv_tools.sprites.records`, whose docstring held the transcription.
 
 use crate::PackError;
 use crate::rom::hex6;
@@ -43,31 +43,23 @@ pub(super) fn bounds(rom: &[u8], offset: usize, size: usize) -> Result<(), PackE
 }
 
 pub(super) fn u8_at(rom: &[u8], offset: usize) -> Result<u8, PackError> {
-    bounds(rom, offset, 1)?;
-    Ok(rom[offset])
+    crate::m68k::u8_at(rom, offset).map_err(Into::into)
 }
 
 pub(super) fn s8_at(rom: &[u8], offset: usize) -> Result<i8, PackError> {
-    Ok(u8_at(rom, offset)? as i8)
+    crate::m68k::s8_at(rom, offset).map_err(Into::into)
 }
 
 pub(super) fn u16_at(rom: &[u8], offset: usize) -> Result<u16, PackError> {
-    bounds(rom, offset, 2)?;
-    Ok(u16::from_be_bytes([rom[offset], rom[offset + 1]]))
+    crate::m68k::w(rom, offset).map_err(Into::into)
 }
 
 pub(super) fn s16_at(rom: &[u8], offset: usize) -> Result<i16, PackError> {
-    Ok(u16_at(rom, offset)? as i16)
+    crate::m68k::sw(rom, offset).map_err(Into::into)
 }
 
 pub(super) fn u32_at(rom: &[u8], offset: usize) -> Result<u32, PackError> {
-    bounds(rom, offset, 4)?;
-    Ok(u32::from_be_bytes([
-        rom[offset],
-        rom[offset + 1],
-        rom[offset + 2],
-        rom[offset + 3],
-    ]))
+    crate::m68k::l(rom, offset).map_err(Into::into)
 }
 
 /// One six-byte sprite piece of a mapping record.

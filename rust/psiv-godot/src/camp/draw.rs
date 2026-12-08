@@ -433,7 +433,7 @@ impl CampMenu {
 /// A window: its frame, and the start of the quads that belong to it.
 pub(super) fn frame(chrome: &CampChrome, list: &mut DrawList, rect: layout::CellRect) {
     list.windows.push((rect, list.quads.len()));
-    list.quads.extend(chrome.frame(rect));
+    chrome.push_frame(&mut list.quads, rect);
 }
 
 /// `DestroyAllWindows` over what the page drew (`psiv_runtime::WindowTeardown`):
@@ -464,7 +464,7 @@ fn close_windows(list: &mut DrawList, teardown: &WindowTeardown, chrome: &CampCh
         .map(|(_, quad)| quad)
         .collect();
     if let Some(rect) = closing {
-        quads.extend(chrome.frame(rect));
+        chrome.push_frame(&mut quads, rect);
     }
     list.quads = quads;
     list.windows.clear();
@@ -492,7 +492,7 @@ fn kept_quads(
 }
 
 pub(super) fn draw_text(chrome: &CampChrome, quads: &mut Vec<Quad>, text: &str, cell: (i32, i32)) {
-    quads.extend(chrome.text(text, cell));
+    chrome.push_text(quads, text, cell);
 }
 
 fn draw_root_options(view: &CampView, chrome: &CampChrome, quads: &mut Vec<Quad>) {

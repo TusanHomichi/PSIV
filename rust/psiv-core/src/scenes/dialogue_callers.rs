@@ -129,7 +129,7 @@ fn dialogue_ops(scene: &Scene) -> Vec<(DialogueWindow, u16)> {
                     },
                 ))
             }
-            SceneOp::RunDialogueResumeWithWindow { window } => {
+            SceneOp::RunDialogueResumeWithWindow(window) => {
                 current = *window;
                 Some((*window, RESUME))
             }
@@ -344,13 +344,13 @@ fn no_scene_resumes_before_it_opens_a_dialogue() {
                 op,
                 SceneOp::RunDialogue { .. }
                     | SceneOp::RunDialogueResume
-                    | SceneOp::RunDialogueResumeWithWindow { .. }
+                    | SceneOp::RunDialogueResumeWithWindow(_)
             )
         });
         assert!(
             !matches!(
                 first,
-                Some(SceneOp::RunDialogueResume | SceneOp::RunDialogueResumeWithWindow { .. })
+                Some(SceneOp::RunDialogueResume | SceneOp::RunDialogueResumeWithWindow(_))
             ),
             "{} resumes a dialogue it never opened",
             scene.name
@@ -565,7 +565,7 @@ fn control_a_table_driven_line_is_a_window_the_census_counts() {
     // window for its computed callers (`$071F34`, `$071F44`, `$071F86`).
     let scenes = edited("Event_PickingFifthCharacter", |op| match op {
         SceneOp::FifthCharacter(FifthOp::RunLine { .. } | FifthOp::RunLeaverLine) => {
-            SceneOp::Wait { ticks: 1 }
+            SceneOp::Wait(1)
         }
         other => other.clone(),
     });
@@ -580,7 +580,7 @@ fn control_a_table_driven_line_is_a_window_the_census_counts() {
 }
 
 const fn resume_in(window: DialogueWindow) -> SceneOp {
-    SceneOp::RunDialogueResumeWithWindow { window }
+    SceneOp::RunDialogueResumeWithWindow(window)
 }
 
 /// The `n`th resume op of `name` replaced by `to`.
@@ -592,7 +592,7 @@ fn with_resume(name: &str, n: usize, to: Option<SceneOp>) -> Vec<Scene> {
         .filter(|(_, op)| {
             matches!(
                 op,
-                SceneOp::RunDialogueResume | SceneOp::RunDialogueResumeWithWindow { .. }
+                SceneOp::RunDialogueResume | SceneOp::RunDialogueResumeWithWindow(_)
             )
         })
         .nth(n)

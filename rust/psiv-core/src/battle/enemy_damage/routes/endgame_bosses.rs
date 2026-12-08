@@ -23,17 +23,7 @@
 //! 0, $4C and $69 - MEGID - takes loc_D6F2 ($FFFF) and $8AC (loc_2DF4A,
 //! 60068): `ObjectDraws::Megid`, then loc_24BB6.
 use super::super::{DamageClass, ObjectDraws};
-use super::DamageRoute;
-
-const fn row(enemy_id: u16, ability: u8, class: DamageClass, draws: ObjectDraws) -> DamageRoute {
-    DamageRoute {
-        enemy_id,
-        ability,
-        class,
-        draws,
-        sealable: false,
-    }
-}
+use super::{DamageRoute, row};
 
 pub(super) const ROUTES: &[DamageRoute] = &[
     row(120, 0x59, DamageClass::AllParty, ObjectDraws::None),

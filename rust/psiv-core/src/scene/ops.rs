@@ -151,10 +151,7 @@ pub enum SceneOp {
     /// is ignored (`loc_5A27A`, `ps4.asm:120553-120568`), so
     /// `Event_IgglanovaBattle`'s `moveq #1, d0` (`ps4.asm:152028`) is a
     /// convention of the scene. Both paths are `psiv-runtime`'s `scene_return.rs`.
-    Return {
-        /// The `d0` value.
-        value: u16,
-    },
+    Return(u16),
     /// Branch on the last text stream ending at FF rather than yielding at F7.
     BranchDialogueEnd {
         /// Op index for the completed-conversation return path.
@@ -331,16 +328,10 @@ pub enum SceneOp {
     /// [`SceneOp::RunDialogue`].
     RunDialogueResume,
     /// Resume a saved dialogue through a named retail window routine.
-    RunDialogueResumeWithWindow {
-        /// The retail window routine selected for the resume.
-        window: DialogueWindow,
-    },
+    RunDialogueResumeWithWindow(DialogueWindow),
     /// Point the dialogue system at a different tree (`DialogueTreesToRAM`,
     /// `$53F00`). Entry indices after this are relative to the new tree.
-    SetDialogueTree {
-        /// The tree's ROM address, as the transcription records it.
-        rom_addr: u32,
-    },
+    SetDialogueTree(u32),
     /// Set or clear an event flag.
     SetFlag {
         /// Which flag.
@@ -614,27 +605,15 @@ pub enum SceneOp {
         targets: [usize; 4],
     },
     /// Hand control to a battle (`Event_Battle_Index` + the routine-exit bit).
-    StartBattle {
-        /// The event battle index.
-        index: u16,
-    },
+    StartBattle(u16),
     /// Write `Char_Move_Flags` (`$ECFE`): bit 0 disables the follow chain,
     /// bit 1 picks Y-first auto-pathing, bit 2 locks the camera.
-    SetFollowMode {
-        /// The raw flag bits.
-        bits: u8,
-    },
+    SetFollowMode(u8),
     /// Write `FieldObj_Step_Offset` (`$ECE0`): 0 slower, 1 normal, 2 faster.
-    SetStepOffset {
-        /// The raw value.
-        value: u8,
-    },
+    SetStepOffset(u8),
     /// Play a sound, music track, or the stop-music byte — one `Sound_Index`
     /// write covers all three.
-    PlaySound {
-        /// The sound id.
-        id: u8,
-    },
+    PlaySound(u8),
     /// The boarding events write both sound words only if the saved byte
     /// differs from `id`. Runtime owns that persistent byte and makes this
     /// literal comparison; the three retail callers all pass `$8D`.
@@ -643,10 +622,7 @@ pub enum SceneOp {
         id: u8,
     },
     /// Set `Saved_Sound_Index`, the track restored after an interruption.
-    SetSavedMusic {
-        /// The sound id.
-        id: u8,
-    },
+    SetSavedMusic(u8),
     /// Fade the palette in (`Pal_FadeIn`, `$421D4`): copy the buffer to the
     /// second one, clear it, `VDP_EnableDisplay`'s frame, then one pass a
     /// frame until a pass changes nothing. The runtime's CRAM model runs it
@@ -678,16 +654,10 @@ pub enum SceneOp {
     /// its name, nonzero suppresses field sprites during bit-15 cutscenes
     /// and selects the panel portrait layout; zero selects ordinary field
     /// rendering. The original text terminator clears it.
-    SetRenderSpritesInCutscene {
-        /// The literal nonzero/zero value, not a sprite visibility boolean.
-        enabled: bool,
-    },
+    SetRenderSpritesInCutscene(bool),
     /// Wait without running a map update — `VInt_PrepareLoop` (`$5A7AC`),
     /// which is a *different* wait from [`SceneOp::Wait`].
-    WaitFrames {
-        /// How many frames.
-        frames: u16,
-    },
+    WaitFrames(u16),
     /// Block for a fixed number of ticks, running map updates
     /// (`DoMapUpdateLoop`, `$5A71E`).
     ///
@@ -698,10 +668,7 @@ pub enum SceneOp {
     /// updates field objects first) and in loops of their own, and both are
     /// transcribed as this op today. `scenes/wait_census.rs` records which
     /// retail wait each `Wait` of a censused scene stands for (#470).
-    Wait {
-        /// How many.
-        ticks: u16,
-    },
+    Wait(u16),
     /// Block until `actor` finishes walking.
     WaitForActor {
         /// Who to wait for.
@@ -783,10 +750,7 @@ pub enum SceneOp {
     /// presentation routines (`Panel_Create`). The panel allocator and DMA
     /// are renderer work; retaining the literal id keeps the transcription
     /// auditable without pretending the field engine owns VRAM.
-    PanelCreate {
-        /// The retail panel id.
-        id: u16,
-    },
+    PanelCreate(u16),
     /// Pop the most recently created panel (`Panel_Destroy`, retail $06B168).
     /// The allocator restores its backup stack; it takes no art-ID operand.
     PanelDestroyLast,
@@ -859,10 +823,7 @@ pub enum SceneOp {
     /// Preserve renderer-owned writes whose state is not part of the field
     /// core. The typed payload records the retail primitive and literals;
     /// the runtime is free to consume it without changing scene control flow.
-    Presentation {
-        /// The renderer-owned record.
-        op: PresentationOp,
-    },
+    Presentation(PresentationOp),
     /// `GetItem`, `clr.b (a0)`, `ReorderInventory`, with no test of the
     /// lookup between them: [`crate::Inventory::take_unchecked`], which says
     /// what a miss behind a battle hole clears.
@@ -991,10 +952,7 @@ pub enum SceneOp {
     /// A write to a field-object slot the map's record left empty.
     Object(ObjectOp),
     /// Unconditional jump.
-    Jump {
-        /// Op index.
-        to: usize,
-    },
+    Jump(usize),
     /// Finish the scene.
     End,
 }

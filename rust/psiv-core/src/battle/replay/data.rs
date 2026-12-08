@@ -49,7 +49,10 @@ struct Entry {
     /// The divergence's kind, as [`Divergence::kind`] or `"draws"` names it.
     kind: String,
     /// What the log's action did, for a reader.
-    #[allow(dead_code)]
+    #[expect(
+        dead_code,
+        reason = "deserialized from oracle battle divergence manifest"
+    )]
     action: String,
     /// What the log shows there.
     expected: String,

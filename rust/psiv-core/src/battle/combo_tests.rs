@@ -1,16 +1,12 @@
 use super::*;
 use crate::battle::engine::{Battle, Command, PartyMember, RoundOrders};
 use crate::battle::fighters::FighterId;
-use crate::battle::fixtures;
+use crate::battle::fixtures::{self, id};
 use crate::battle::records::{BattleData, FormationEnemy, FormationRecord};
 use crate::battle::rng::SliceRolls;
 use crate::battle::skill::Skill;
 use crate::battle::stats::{Stats, status};
 use crate::battle::technique::Technique;
-
-fn id(v: u8) -> FighterId {
-    FighterId::new(v).expect("valid fighter id")
-}
 
 fn tech(id: u8, name: &str, cost: u8, power: u8, targeting: u8, element: u8) -> Technique {
     Technique {

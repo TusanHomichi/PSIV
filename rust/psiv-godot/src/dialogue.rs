@@ -23,7 +23,7 @@ use psiv_data::{CHARS_PER_LINE, DialogueSet, LINES_PER_WINDOW, Role};
 use psiv_runtime::DialogueView;
 
 use crate::pack_assets::PackAssets;
-use crate::window_chrome::{Quad, WindowTiles};
+use crate::window_chrome::{OVERLAY_Z_INDEX, Quad, WindowTiles, draw_quads, init_overlay_node};
 
 /// The Genesis's visible frame. The pack states window positions in it, so a
 /// wider viewport keeps the box's margins rather than its coordinates.
@@ -37,7 +37,7 @@ const RETAIL_TEXT_ORIGIN: Vector2 = Vector2::new(8.0, 8.0);
 const RETAIL_TEXT_LINE_PITCH: f32 = 16.0;
 /// Above the field, above the party, above anything a later overlay adds.
 /// The field window surface; opaque screen covers sit above it.
-pub(crate) const Z_INDEX: i32 = 1000;
+pub(crate) const Z_INDEX: i32 = OVERLAY_Z_INDEX;
 
 mod choice;
 
@@ -155,7 +155,7 @@ struct DrawList {
 /// and the runtime owns everything else.
 #[derive(GodotClass)]
 #[class(base=Node2D)]
-pub struct DialogueWindow {
+pub(crate) struct DialogueWindow {
     base: Base<Node2D>,
     view: Option<WindowView>,
     portraits: HashMap<u8, Gd<ImageTexture>>,
@@ -179,9 +179,7 @@ impl INode2D for DialogueWindow {
     }
 
     fn ready(&mut self) {
-        self.base_mut().set_z_index(Z_INDEX);
-        self.base_mut().set_z_as_relative(false);
-        self.base_mut().set_visible(false);
+        init_overlay_node(&mut self.base_mut());
     }
 
     fn physics_process(&mut self, _delta: f64) {
@@ -198,14 +196,7 @@ impl INode2D for DialogueWindow {
         };
         let (texture, rect) = list.fill;
         self.base_mut().draw_texture_rect(&texture, rect, true);
-        for quad in list.quads {
-            self.base_mut()
-                .draw_texture_rect_region(&quad.texture, quad.dest, quad.src);
-        }
-        if let Some(quad) = list.arrow {
-            self.base_mut()
-                .draw_texture_rect_region(&quad.texture, quad.dest, quad.src);
-        }
+        draw_quads(&mut self.base_mut(), list.quads.iter().chain(&list.arrow));
     }
 }
 
@@ -230,7 +221,7 @@ impl DialogueWindow {
     }
 
     /// Takes this frame's runtime view. `None` hides the window.
-    pub fn set_view(&mut self, snapshot: Option<DialogueView>) {
+    pub(crate) fn set_view(&mut self, snapshot: Option<DialogueView>) {
         if let Some(portrait) = snapshot.as_ref().and_then(|view| view.portrait) {
             self.cache_portrait(portrait);
         }
@@ -241,14 +232,6 @@ impl DialogueWindow {
         if changed {
             self.base_mut().queue_redraw();
         }
-    }
-
-    /// Whether a window is on screen. The shell gates input on the runtime's
-    /// own view; this is only here so the node and the runtime cannot drift.
-    #[must_use]
-    #[allow(dead_code)] // For a renderer-side assertion in a later node.
-    pub fn is_open(&self) -> bool {
-        self.snapshot.is_some()
     }
 
     /// Puts the node where the box belongs on screen: the pack's position in
