@@ -4,7 +4,7 @@ The core's existing retail save codec decodes these bytes during replay. This
 module verifies the identity, widths and every initial cell the CSV observes.
 """
 import hashlib
-from psiv_tools.text import decode_name
+from oracle.text_decode import decode_name
 
 from .errors import FixtureError
 

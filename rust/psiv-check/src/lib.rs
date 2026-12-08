@@ -12,6 +12,7 @@ use std::path::Path;
 pub mod citations;
 pub mod docs;
 pub mod float_guard;
+pub mod issues;
 mod lanes;
 mod markdown;
 mod parallel;

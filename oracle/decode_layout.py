@@ -17,7 +17,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from psiv_tools.text import WINDOW_CHARSET
+from oracle.text_decode import WINDOW_CHARSET
 from oracle.scroll_state import (
     ScrollDecodeError,
     decode_scroll_state,

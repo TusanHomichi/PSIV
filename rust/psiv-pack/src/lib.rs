@@ -40,6 +40,7 @@ use std::sync::mpsc;
 pub mod battle;
 pub mod decode;
 pub mod dialogue;
+pub mod diff;
 pub mod game_start;
 pub mod gfx;
 pub mod install;

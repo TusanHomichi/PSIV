@@ -16,7 +16,8 @@ time and in this order:
    chapter save finishes, or halts only where
    `rust/psiv-campaign/routes/resume_manifest.json` lists; its resumes are
    headless runs of about 40 MB, run in parallel, and take no heavy lock;
-4. `python3 tools/check_issue_refs.py` (with `gh` authenticated): a statement
+4. `cargo run --manifest-path rust/Cargo.toml --locked -q -p psiv-check -- issues`
+   (with `gh` authenticated): a statement
    that still defers to a CLOSED issue fails; a history mention is not a
    deferral, and without `gh` the step reports skipped;
 5. `python3 tools/verify_native_flash_attack.py`, the flash-only enemy attack
@@ -82,7 +83,12 @@ def steps(out: Path) -> list[tuple[str, str, str | None]]:
         ("route", f"{CAMPAIGN} run {ROUTE} --save-dir {route} --tape {route}/run.tape "
                   f"--report {route}/report.json", None),
         ("resume", f"python3 tools/resume_check.py --run {route} --out {out / 'resume'}", None),
-        ("issue-refs", f"python3 tools/check_issue_refs.py --cache {out / 'issue-states.json'}", None),
+        (
+            "issue-refs",
+            "cargo run --manifest-path rust/Cargo.toml --locked -q -p psiv-check -- issues "
+            f"--cache {out / 'issue-states.json'}",
+            None,
+        ),
         ("flash-attack", "python3 tools/verify_native_flash_attack.py", OWN),
         ("gate", "python3 tools/gate.py --wait", OWN),
     ]

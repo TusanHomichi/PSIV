@@ -13,7 +13,8 @@ use std::thread;
 
 use psiv_check::repo_files::{repo_files, repository_root};
 use psiv_check::{
-    Report, citations, docs_report, float_guard, float_report, paths, rom_tables, size_report,
+    Report, citations, docs_report, float_guard, float_report, issues, paths, rom_tables,
+    size_report,
 };
 
 const USAGE: &str = "\
@@ -22,18 +23,22 @@ usage: psiv-check <command> [options]
 Run from the repository root.
 
 commands:
-  docs [--disasm PATH] [--pack DIR]  documentation, code paths, citations and cartridge tables
-  all [--disasm PATH] [--pack DIR]   docs, size, and the float guard
-  paths                              the paths tracked code names
-  citations [--disasm PATH]          retail citations against the disassembly
-  rom-tables [--pack DIR]            cartridge tables and tiles in the change
-  size                               the file-size rule (takes no options)
-  float [--json]                     source-level float guard (or JSON bridge with --json)
+  docs [--disasm PATH] [--pack DIR]               documentation, code paths, citations and cartridge tables
+  all [--disasm PATH] [--pack DIR]                docs, size, and the float guard
+  paths                                           the paths tracked code names
+  citations [--disasm PATH]                       retail citations against the disassembly
+  rom-tables [--pack DIR]                         cartridge tables and tiles in the change
+  size                                            the file-size rule (takes no options)
+  float [--json]                                  source-level float guard (or JSON bridge with --json)
+  issues [--repo R] [--cache F] [--states F]      stale deferrals to closed GitHub issues
 
 options:
   --disasm PATH  the disassembly (default reference/ps4disasm/ps4.asm)
   --pack DIR     the runtime pack (default $PSIV_RUNTIME_PACK, else runtime-pack/)
   --json         read one JSON float-guard request on stdin (float only)
+  --repo OWNER/NAME  GitHub repo slug for `issues` (default from origin remote)
+  --cache FILE   written issue-states JSON cache path (default build/issue-states.json)
+  --states FILE  JSON {N: OPEN|CLOSED} map instead of gh, for tests and offline runs
   -h, --help     show this message
 ";
 
@@ -46,6 +51,7 @@ enum Command {
     RomTables,
     Size,
     Float,
+    Issues,
 }
 
 impl Command {
@@ -58,6 +64,7 @@ impl Command {
             "rom-tables" => Command::RomTables,
             "size" => Command::Size,
             "float" => Command::Float,
+            "issues" => Command::Issues,
             _ => return None,
         })
     }
@@ -67,6 +74,7 @@ impl Command {
             "--disasm" => matches!(self, Command::Docs | Command::All | Command::Citations),
             "--pack" => matches!(self, Command::Docs | Command::All | Command::RomTables),
             "--json" => matches!(self, Command::Float),
+            "--repo" | "--cache" | "--states" => matches!(self, Command::Issues),
             _ => false,
         }
     }
@@ -77,6 +85,9 @@ struct Options {
     disasm: Option<PathBuf>,
     pack: Option<PathBuf>,
     json: bool,
+    repo: Option<String>,
+    cache: Option<PathBuf>,
+    states: Option<PathBuf>,
 }
 
 enum Parsed {
@@ -114,12 +125,14 @@ fn parse(args: &[String]) -> Result<Parsed, String> {
                 .cloned()
                 .ok_or_else(|| format!("{option} needs a value"))?,
         };
-        let slot = if option == "--disasm" {
-            &mut options.disasm
-        } else {
-            &mut options.pack
-        };
-        *slot = Some(PathBuf::from(value));
+        match option {
+            "--disasm" => options.disasm = Some(PathBuf::from(value)),
+            "--pack" => options.pack = Some(PathBuf::from(value)),
+            "--repo" => options.repo = Some(value),
+            "--cache" => options.cache = Some(PathBuf::from(value)),
+            "--states" => options.states = Some(PathBuf::from(value)),
+            _ => return Err(format!("{name} takes no argument {option}")),
+        }
     }
     Ok(Parsed::Run(command, options))
 }
@@ -177,6 +190,19 @@ fn run(command: Command, options: &Options) -> Result<bool, String> {
         }
         Command::Size => vec![size_report(&root, &files)],
         Command::Float => vec![float_guard::report(&root)?],
+        Command::Issues => {
+            let cache = options
+                .cache
+                .clone()
+                .unwrap_or_else(|| root.join("build/issue-states.json"));
+            vec![issues::report(
+                &root,
+                &files,
+                options.repo.as_deref(),
+                &cache,
+                options.states.as_deref(),
+            )?]
+        }
     };
     reports.iter().for_each(print);
     Ok(reports.iter().all(|report| report.problems.is_empty()))
@@ -270,5 +296,19 @@ mod tests {
         };
         assert_eq!(options.disasm.as_deref(), Some(Path::new("x/ps4")));
         assert_eq!(options.pack.as_deref(), Some(Path::new("y")));
+    }
+
+    #[test]
+    fn issues_options_parse_and_reject_unknowns() {
+        let Ok(Parsed::Run(Command::Issues, options)) = parse(&args(
+            "issues --repo Owner/Repo --cache build/c.json --states=build/s.json",
+        )) else {
+            panic!("parse failed")
+        };
+        assert_eq!(options.repo.as_deref(), Some("Owner/Repo"));
+        assert_eq!(options.cache.as_deref(), Some(Path::new("build/c.json")));
+        assert_eq!(options.states.as_deref(), Some(Path::new("build/s.json")));
+        assert!(parse(&args("issues --pack b")).is_err());
+        assert!(parse(&args("docs --states b")).is_err());
     }
 }

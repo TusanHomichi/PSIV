@@ -81,7 +81,7 @@ The installed `runtime-pack` was compared with the complete regenerated pack
 at `/tmp/psiv-pack-clean-final.6eBvid` using:
 
 ```sh
-python3 tools/pack_diff.py -q runtime-pack /tmp/psiv-pack-clean-final.6eBvid
+cargo run --manifest-path rust/Cargo.toml -p psiv-pack -- diff -q runtime-pack /tmp/psiv-pack-clean-final.6eBvid
 ```
 
 The result was `Compared: 4315`, `Identical: 4315`, `Differing: 0`, `Only in

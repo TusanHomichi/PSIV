@@ -516,7 +516,7 @@ every chapter save and fails on any halt
 issue link and a date) and on a listed halt that no longer occurs
 ([the rule](campaign/CAMPAIGN_RUNNER.md#the-runner); its headless resumes run in
 parallel and take no lock); then the closed-issue deferral check,
-`python3 tools/check_issue_refs.py --cache <receipt dir>/issue-states.json`,
+`cargo run --manifest-path rust/Cargo.toml -p psiv-check -- issues --cache <receipt dir>/issue-states.json`,
 which asks `gh` for the issue states in one cached call and fails on a
 statement that still defers to a closed issue (an `until #N` or `tracked in #N`
 sentence); a history mention (`fixed in #N`, `PR #N merged`) carries no
