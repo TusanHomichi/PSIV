@@ -24,7 +24,7 @@ fn the_ships_eight_waits_are_claimed_through_its_shared_code() {
     let waits: Vec<usize> = censused_ops(SHIP)
         .iter()
         .enumerate()
-        .filter(|(_, op)| matches!(op, SceneOp::Wait { .. }))
+        .filter(|(_, op)| matches!(op, SceneOp::Wait(_)))
         .map(|(index, _)| index)
         .collect();
     assert_eq!(waits, [14, 16, 18, 20, 26, 29, 38, 44]);
@@ -94,7 +94,7 @@ fn the_ships_claims_reject_a_duplicate_and_a_wrong_merge() {
     assert_eq!(
         claim_problems(&not_a_wait),
         [
-            format!("{SHIP} op 28: merged into a Wait, is Some(WaitFrames {{ frames: 1 }})"),
+            format!("{SHIP} op 28: merged into a Wait, is Some(WaitFrames(1))"),
             format!("{SHIP} op 28: merged into a Wait no row claims"),
         ]
     );

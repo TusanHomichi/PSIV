@@ -391,21 +391,21 @@ mod tests {
     #[test]
     fn set_step_offset_paces_party_walks_at_16_8_and_4_frames() {
         static OPS: &[SceneOp] = &[
-            SceneOp::SetStepOffset { value: 0 },
+            SceneOp::SetStepOffset(0),
             SceneOp::MoveActorTo {
                 actor: ActorRef::PartyMember(0),
                 x: 3 * 16,
                 y: 16,
                 wait: true,
             },
-            SceneOp::SetStepOffset { value: 1 },
+            SceneOp::SetStepOffset(1),
             SceneOp::MoveActorTo {
                 actor: ActorRef::PartyMember(0),
                 x: 4 * 16,
                 y: 16,
                 wait: true,
             },
-            SceneOp::SetStepOffset { value: 2 },
+            SceneOp::SetStepOffset(2),
             SceneOp::MoveActorTo {
                 actor: ActorRef::PartyMember(0),
                 x: 5 * 16,

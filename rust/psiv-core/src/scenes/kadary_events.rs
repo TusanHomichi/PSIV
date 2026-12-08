@@ -53,9 +53,7 @@ scene! {
             routine: FAINTED_PRIEST,
         },
         face(ActorRef::Npc(PRIEST), Direction::Down),
-        SceneOp::WaitFrames {
-            frames: FAINT_FRAMES,
-        },
+        SceneOp::WaitFrames(FAINT_FRAMES),
         // 5-8: `$06D66C..$06D69D`: slot 10's id word from `($74).w` (zero in
         // the US image, so `FieldObj_None` once `FieldObj_InvisibleBlock`'s
         // init sets bit 15), at `($200,$140)` with dialogue `$38`; the init
@@ -73,10 +71,8 @@ scene! {
             npc_index: BLOCK,
             dialogue_id: AFTER_FAINTING,
         },
-        SceneOp::Presentation {
-            op: PresentationOp::RebuildSprites,
-        },
-        SceneOp::WaitFrames { frames: 1 },
+        SceneOp::Presentation(PresentationOp::RebuildSprites),
+        SceneOp::WaitFrames(1),
         // 9-11: `$06D69E..$06D6C7`: `popdlg` / `Event_RunDialogue`, the
         // priest's dialogue `$38`, `Game_Mode_Routine` 0 and
         // `Map_LoadChunks`.
@@ -85,9 +81,7 @@ scene! {
             npc_index: PRIEST,
             dialogue_id: AFTER_FAINTING,
         },
-        SceneOp::Presentation {
-            op: PresentationOp::ReloadMapChunks,
-        },
+        SceneOp::Presentation(PresentationOp::ReloadMapChunks),
 
     ];
 
@@ -119,10 +113,8 @@ scene! {
         // `VInt_Prepare`: 30 frames with only object 9 running. The first
         // pass's sprite calls draw object 9 where object 4 stood and drop
         // object 4, before the loop's first frame is shown.
-        SceneOp::Presentation {
-            op: PresentationOp::RebuildSprites,
-        },
-        SceneOp::WaitFrames { frames: 30 },
+        SceneOp::Presentation(PresentationOp::RebuildSprites),
+        SceneOp::WaitFrames(30),
         // 6: `$06EEB6..$06EEBD`: entry `$1F`, tail `jmp`.
         standard(0x1F),
 

@@ -23,12 +23,12 @@ fn tick_line(runtime: &mut Runtime, calls: &mut u64) -> (String, bool) {
     for event in &events {
         match event {
             RuntimeEvent::ScenePresentation { op, .. } => match op {
-                SceneOp::PlaySound { id } => parts.push(format!("sound {id:02X}")),
-                SceneOp::SetSavedMusic { id } => parts.push(format!("saved {id:02X}")),
+                SceneOp::PlaySound(id) => parts.push(format!("sound {id:02X}")),
+                SceneOp::SetSavedMusic(id) => parts.push(format!("saved {id:02X}")),
                 SceneOp::DmaPlanes => parts.push("dma".to_owned()),
-                SceneOp::Presentation {
-                    op: PresentationOp::RebuildSprites,
-                } => parts.push("sprites".to_owned()),
+                SceneOp::Presentation(PresentationOp::RebuildSprites) => {
+                    parts.push("sprites".to_owned())
+                }
                 _ => {}
             },
             RuntimeEvent::SceneDialogue { entry } => {

@@ -235,10 +235,7 @@ fn the_man_turns_between_the_two_halves_of_his_line() {
             } => Some("object 0 faces down"),
             SceneEffect::DialogueResume => Some("resume"),
             SceneEffect::Presentation {
-                op:
-                    SceneOp::Presentation {
-                        op: psiv_core::PresentationOp::ReloadMapChunks,
-                    },
+                op: SceneOp::Presentation(psiv_core::PresentationOp::ReloadMapChunks),
             } => Some("chunks"),
             _ => None,
         })

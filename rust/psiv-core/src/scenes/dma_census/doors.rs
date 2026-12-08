@@ -119,9 +119,9 @@ pub(super) fn problems(rom: &[u8], name: &str, ops: &[SceneOp]) -> Vec<String> {
         let at = door.table + index * stride;
         let frames = u16::from(rom[at]) + 1;
         let wait = if door.silence {
-            SceneOp::WaitFrames { frames }
+            SceneOp::WaitFrames(frames)
         } else {
-            SceneOp::Wait { ticks: frames }
+            SceneOp::Wait(frames)
         };
         let op = door.first + index * 2;
         let writes = match ops.get(op) {
@@ -166,7 +166,7 @@ pub(super) fn problems(rom: &[u8], name: &str, ops: &[SceneOp]) -> Vec<String> {
             if *actor == leader && chunks.as_ref() == [(0, 0, 0x3C), (0, -16, above)]);
         if jsr_target(rom, door.calls[0]) != Some(DMA_HELPERS[0])
             || !arrival_write
-            || ops.get(3) != Some(&SceneOp::WaitFrames { frames: 1 })
+            || ops.get(3) != Some(&SceneOp::WaitFrames(1))
             || ops.get(4) != Some(&SceneOp::FadeIn)
         {
             errors.push(format!(
@@ -315,7 +315,7 @@ fn door_census_rejects_missing_doubled_and_wrong_policy_frames() {
         if door.calls.len() == 3 {
             for frames in [0, 2] {
                 let mut changed = ops.to_vec();
-                changed[3] = SceneOp::WaitFrames { frames };
+                changed[3] = SceneOp::WaitFrames(frames);
                 assert_eq!(problems(rom, door.name, &changed).len(), 1);
             }
             let mut changed = ops.to_vec();
@@ -332,20 +332,18 @@ fn door_census_rejects_missing_doubled_and_wrong_policy_frames() {
             for change in [-1_i16, 1] {
                 let mut changed = ops.to_vec();
                 changed[at] = match ops[at] {
-                    SceneOp::Wait { ticks } => SceneOp::Wait {
-                        ticks: (ticks as i16 + change) as u16,
-                    },
-                    SceneOp::WaitFrames { frames } => SceneOp::WaitFrames {
-                        frames: (frames as i16 + change) as u16,
-                    },
+                    SceneOp::Wait(ticks) => SceneOp::Wait((ticks as i16 + change) as u16),
+                    SceneOp::WaitFrames(frames) => {
+                        SceneOp::WaitFrames((frames as i16 + change) as u16)
+                    }
                     _ => unreachable!(),
                 };
                 assert_eq!(problems(rom, door.name, &changed).len(), 1);
             }
             let mut changed = ops.to_vec();
             changed[at] = match ops[at] {
-                SceneOp::Wait { ticks } => SceneOp::WaitFrames { frames: ticks },
-                SceneOp::WaitFrames { frames } => SceneOp::Wait { ticks: frames },
+                SceneOp::Wait(ticks) => SceneOp::WaitFrames(ticks),
+                SceneOp::WaitFrames(frames) => SceneOp::Wait(frames),
                 _ => unreachable!(),
             };
             assert_eq!(problems(rom, door.name, &changed).len(), 1);

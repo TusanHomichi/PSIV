@@ -188,13 +188,11 @@ impl SceneRunner {
     fn record_npc_pixel(&mut self, npc: usize, at: (i32, i32), effects: &mut Vec<SceneEffect>) {
         self.overlay_npc_pixel(npc, at);
         effects.push(SceneEffect::Presentation {
-            op: SceneOp::Presentation {
-                op: PresentationOp::NpcPixelPosition {
-                    npc,
-                    x: at.0,
-                    y: at.1,
-                },
-            },
+            op: SceneOp::Presentation(PresentationOp::NpcPixelPosition {
+                npc,
+                x: at.0,
+                y: at.1,
+            }),
         });
     }
 

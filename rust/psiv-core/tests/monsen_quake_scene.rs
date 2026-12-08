@@ -63,10 +63,7 @@ fn the_shakes_are_the_routines_two() {
         .iter()
         .filter_map(|e| match e {
             SceneEffect::Presentation {
-                op:
-                    SceneOp::Presentation {
-                        op: PresentationOp::Quake { frames, opening },
-                    },
+                op: SceneOp::Presentation(PresentationOp::Quake { frames, opening }),
             } => Some((*frames, *opening)),
             _ => None,
         })

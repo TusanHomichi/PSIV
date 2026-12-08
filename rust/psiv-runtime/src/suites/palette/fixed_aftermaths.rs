@@ -75,7 +75,7 @@ fn lashiec_fades_at_the_explosion_planet_and_map_boundaries() {
             );
         }
     }
-    let explosion = at(&frames, 0, SceneOp::PanelCreate { id: 0x10A });
+    let explosion = at(&frames, 0, SceneOp::PanelCreate(0x10A));
     let in_at = at(&frames, explosion, In);
     assert_eq!(in_at - explosion, 1, "panel DMA precedes explosion In");
     let source = frames[in_at - 1].words;

@@ -30,7 +30,7 @@ scene! {
     /// outside Raja Temple until `$80` is set. The routine ends in a tail
     /// `jmp EventFlags_Set`, so the flag write is its last act.
     OUTSIDE_RAJA_TEMPLE = "Event_OutsideRajaTemple", 0x0043, [
-        SceneOp::SetDialogueTree { rom_addr: TREE_14 },
+        SceneOp::SetDialogueTree(TREE_14),
         standard(6),
         set_event_flag(FLAG_SNOWSTORM),
 
@@ -170,9 +170,7 @@ scene! {
         // 2: `moveq #$1E, d0 / jsr Event_GetAndRunDialogue` ($06FCAE).
         standard(0x1E),
         // 3: `loc_6FCB6`.
-        SceneOp::PlaySound {
-            id: SFX_GRAVE_OPENING,
-        },
+        SceneOp::PlaySound(SFX_GRAVE_OPENING),
         // 4-7: `Event_MoveCamera` to the leader's (x + 4, y), then (x, y), speed
         // 4 (`$06FCBE..$06FCE0`): `addq.w #4, d0`, the call, `subq.w #4, d0`,
         // the call. Each blocks until the camera arrives.
@@ -213,14 +211,12 @@ scene! {
         face(ActorRef::Npc(STONE_LEFT), Direction::Right),
         face(ActorRef::Npc(STONE_RIGHT), Direction::Left),
         // 12: `$06FDB8`.
-        SceneOp::PlaySound {
-            id: SFX_GRAVE_OPENING,
-        },
+        SceneOp::PlaySound(SFX_GRAVE_OPENING),
         // 13-14: the camera again, the same pair ($06FDC0..$06FDE0).
         LEAD_CAMERA,
         BACK_CAMERA,
         // 15: `moveq #$3B, d0 / jsr DoMapUpdateLoop` ($06FDE6).
-        SceneOp::Wait { ticks: 60 },
+        SceneOp::Wait(60),
         // 16: `EventFlags_Test $84` / `bne.b loc_6FE08` ($06FDEE).
         SceneOp::BranchFlag {
             flag: Flag::event(FLAG_TYLER_GRAVE),
@@ -258,7 +254,7 @@ scene! {
         // 1: `moveq #$31, d0 / bra.b loc_70C94`.
         standard(0x31),
         // 2.
-        SceneOp::Jump { to: 4 },
+        SceneOp::Jump(4),
         // 3: `loc_70C92`: `moveq #$32, d0`.
         standard(0x32),
         // 4: `popdlg` / `cmpi.b #$35, (a0)` / `bne.b loc_70CB2` ($070C9A..$070CA6).

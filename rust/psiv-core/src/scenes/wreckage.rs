@@ -22,8 +22,8 @@ const SFX_SPACESHIP_RADAR: u8 = 0xF8;
 const STOP_SPC_SFX: u8 = 0xFD;
 
 /// `bset`/`bclr #0` on `Char_Move_Flags` with bit 2 already set.
-const FOLLOW_FREE: SceneOp = SceneOp::SetFollowMode { bits: 0b101 };
-const FOLLOW_CHAIN: SceneOp = SceneOp::SetFollowMode { bits: 0b100 };
+const FOLLOW_FREE: SceneOp = SceneOp::SetFollowMode(0b101);
+const FOLLOW_CHAIN: SceneOp = SceneOp::SetFollowMode(0b100);
 
 const fn offset(actor: ActorRef, dx: i32) -> SceneOp {
     SceneOp::MoveActorOffset {
@@ -63,7 +63,7 @@ scene! {
         SceneOp::End,
         // 3-7: entry `$47` up to its first `$F7`; `FieldObj_Step_Offset := 0`, `bset #2, Char_Move_Flags`; Rika in slot 0 skips the swap to op 19; `bset #0`.
         standard(0x47),
-        SceneOp::SetStepOffset { value: 0 },
+        SceneOp::SetStepOffset(0),
         FOLLOW_CHAIN,
         SceneOp::Wreckage(WreckageOp::BranchIfLeads {
             who: RIKA,
@@ -104,7 +104,7 @@ scene! {
                 (14, 13, 0xA6),
             ]),
         },
-        SceneOp::WaitFrames { frames: 4 },
+        SceneOp::WaitFrames(4),
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[
                 (16, 12, 0xA6),
@@ -113,7 +113,7 @@ scene! {
                 (13, 13, 0xA6),
             ]),
         },
-        SceneOp::WaitFrames { frames: 4 },
+        SceneOp::WaitFrames(4),
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[
                 (17, 12, 0xA6),
@@ -122,7 +122,7 @@ scene! {
                 (12, 13, 0xA6),
             ]),
         },
-        SceneOp::WaitFrames { frames: 4 },
+        SceneOp::WaitFrames(4),
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[
                 (18, 12, 0xA6),
@@ -131,7 +131,7 @@ scene! {
                 (11, 13, 0xA6),
             ]),
         },
-        SceneOp::WaitFrames { frames: 4 },
+        SceneOp::WaitFrames(4),
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[
                 (19, 12, 0xA6),
@@ -140,7 +140,7 @@ scene! {
                 (10, 13, 0xA6),
             ]),
         },
-        SceneOp::WaitFrames { frames: 4 },
+        SceneOp::WaitFrames(4),
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[
                 (20, 12, 0xA6),
@@ -149,7 +149,7 @@ scene! {
                 (9, 13, 0xA6),
             ]),
         },
-        SceneOp::WaitFrames { frames: 4 },
+        SceneOp::WaitFrames(4),
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[
                 (21, 12, 0xA6),
@@ -158,7 +158,7 @@ scene! {
                 (8, 13, 0xA6),
             ]),
         },
-        SceneOp::WaitFrames { frames: 4 },
+        SceneOp::WaitFrames(4),
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[
                 (22, 12, 0xA6),
@@ -167,36 +167,28 @@ scene! {
                 (7, 13, 0xA6),
             ]),
         },
-        SceneOp::WaitFrames { frames: 4 },
+        SceneOp::WaitFrames(4),
         // 39-46: `addi.w #$220, Palette_Table_Buffer+$1A` (word `$D`), eight `VInt_Prepare`s, four times.
-        SceneOp::Presentation {
-            op: PresentationOp::AddPaletteWord {
+        SceneOp::Presentation(PresentationOp::AddPaletteWord {
                 offset: 0x0D,
                 add: 0x0220,
-            },
-        },
-        SceneOp::WaitFrames { frames: 8 },
-        SceneOp::Presentation {
-            op: PresentationOp::AddPaletteWord {
+            }),
+        SceneOp::WaitFrames(8),
+        SceneOp::Presentation(PresentationOp::AddPaletteWord {
                 offset: 0x0D,
                 add: 0x0220,
-            },
-        },
-        SceneOp::WaitFrames { frames: 8 },
-        SceneOp::Presentation {
-            op: PresentationOp::AddPaletteWord {
+            }),
+        SceneOp::WaitFrames(8),
+        SceneOp::Presentation(PresentationOp::AddPaletteWord {
                 offset: 0x0D,
                 add: 0x0220,
-            },
-        },
-        SceneOp::WaitFrames { frames: 8 },
-        SceneOp::Presentation {
-            op: PresentationOp::AddPaletteWord {
+            }),
+        SceneOp::WaitFrames(8),
+        SceneOp::Presentation(PresentationOp::AddPaletteWord {
                 offset: 0x0D,
                 add: 0x0220,
-            },
-        },
-        SceneOp::WaitFrames { frames: 8 },
+            }),
+        SceneOp::WaitFrames(8),
         // 47-49: the flag, `$77 + 1` map-update frames, `popdlg` / `Event_RunDialogue`.
         set_event_flag(WRECKAGE_SYSTEM),
         wait(120),
@@ -224,14 +216,12 @@ scene! {
             speed: 1,
         },
         // 64-66: `loc_6DE58`: `FieldObj_Step_Offset := 1`, `Palette_Table_Buffer` words `$3E`/`$3F` := `$620`/`$2CE`, the radar stopped.
-        SceneOp::SetStepOffset { value: 1 },
-        SceneOp::Presentation {
-            op: PresentationOp::SetPaletteWords {
+        SceneOp::SetStepOffset(1),
+        SceneOp::Presentation(PresentationOp::SetPaletteWords {
                 offset: 0x3E,
                 first: 0x0620,
                 second: 0x02CE,
-            },
-        },
+            }),
         sound(STOP_SPC_SFX),
 
     ];

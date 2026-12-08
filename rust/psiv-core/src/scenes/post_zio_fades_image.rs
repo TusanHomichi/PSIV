@@ -247,11 +247,11 @@ fn trace_scene(ops: &'static [SceneOp], cancel: bool) -> (Vec<Boundary>, GameSta
                     }
                     SceneOp::FadeIn => Some(Boundary::Fade(In)),
                     SceneOp::FadeOut => Some(Boundary::Fade(Out)),
-                    SceneOp::PanelCreate { id } => Some(Boundary::Panel(id)),
+                    SceneOp::PanelCreate(id) => Some(Boundary::Panel(id)),
                     SceneOp::PanelDestroyAll => Some(Boundary::Destroy),
-                    SceneOp::Presentation {
-                        op: crate::PresentationOp::ReloadMapChunks,
-                    } => Some(Boundary::Chunks),
+                    SceneOp::Presentation(crate::PresentationOp::ReloadMapChunks) => {
+                        Some(Boundary::Chunks)
+                    }
                     SceneOp::DestinationMenu { .. } => {
                         input = if cancel {
                             SceneInput::DestinationCancelled

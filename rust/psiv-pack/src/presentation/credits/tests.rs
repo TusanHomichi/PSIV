@@ -284,14 +284,11 @@ fn all_three_core_stages_resolve_their_pack_inputs_and_text_ordinals() {
     let scene = psiv_core::scene_for(EventIndex(0x8021)).unwrap();
     let mut stages = 0;
     for op in scene.ops {
-        if let SceneOp::Presentation {
-            op:
-                PresentationOp::EndingCreditsStage {
-                    source_ram,
-                    commands_rom_addr,
-                    ..
-                },
-        } = op
+        if let SceneOp::Presentation(PresentationOp::EndingCreditsStage {
+            source_ram,
+            commands_rom_addr,
+            ..
+        }) = op
         {
             stages += 1;
             assert!(

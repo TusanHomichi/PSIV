@@ -54,7 +54,7 @@ scene! {
             npc_index: 1,
             dialogue_id: 2,
         },
-        SceneOp::Jump { to: 13 },
+        SceneOp::Jump(13),
         // loc_70A08.
         standard(1),
         SceneOp::SetNpcDialogue {
@@ -76,7 +76,7 @@ scene! {
     /// step aside (`ps4.asm:96583`). The entry is tree 20's; the map's own tree is
     /// 21, so the body loads 20 and puts 21 back (both `if revision>0`).
     PERSISTENT_ESPER_GUARDS = "Event_PersistentEsperGuards", 0x0045, [
-        SceneOp::SetDialogueTree { rom_addr: TREE_20 },
+        SceneOp::SetDialogueTree(TREE_20),
         standard(0x2E),
         SceneOp::SetNpcDialogue {
             npc_index: 3,
@@ -86,7 +86,7 @@ scene! {
             npc_index: 4,
             dialogue_id: 0x23,
         },
-        SceneOp::SetDialogueTree { rom_addr: TREE_21 },
+        SceneOp::SetDialogueTree(TREE_21),
         set_flag(Flag::event(0x96)),
 
     ];

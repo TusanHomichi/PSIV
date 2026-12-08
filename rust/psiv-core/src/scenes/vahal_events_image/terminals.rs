@@ -130,13 +130,9 @@ fn check(rom: &[u8], extents: &Extents, event: usize, ops: &[SceneOp]) -> Vec<St
     }
     let shape = [
         sound(SFX_ALARM),
-        SceneOp::Presentation {
-            op: PresentationOp::FadeToRed { lines: FADE_DELAY },
-        },
+        SceneOp::Presentation(PresentationOp::FadeToRed { lines: FADE_DELAY }),
         sound(SFX_ALARM),
-        SceneOp::Presentation {
-            op: PresentationOp::FadeFromRed { lines: FADE_DELAY },
-        },
+        SceneOp::Presentation(PresentationOp::FadeFromRed { lines: FADE_DELAY }),
         SceneOp::BranchIfActorCoord {
             actor: ActorRef::PartyMember(0),
             axis: Axis::X,

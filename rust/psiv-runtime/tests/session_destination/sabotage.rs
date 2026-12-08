@@ -53,10 +53,7 @@ fn both_sabotage_answers_fade_once_before_teardown_and_keep_the_handoff() {
                         ..
                     } if load_at.is_none() => destroy_at = Some(offset),
                     RuntimeEvent::ScenePresentation {
-                        op:
-                            SceneOp::Presentation {
-                                op: psiv_core::PresentationOp::ReloadMapChunks,
-                            },
+                        op: SceneOp::Presentation(psiv_core::PresentationOp::ReloadMapChunks),
                         ..
                     } if load_at.is_none() => chunks_at = Some(offset),
                     RuntimeEvent::ScenePresentation {

@@ -116,7 +116,7 @@ fn platform_problems(ops: &'static [SceneOp], platform: &Platform, set: bool) ->
         .map(|s| {
             let kind = match s.op {
                 SceneOp::DmaPlanes => "DmaPlanes",
-                SceneOp::WaitFrames { .. } => "WaitFrames",
+                SceneOp::WaitFrames(_) => "WaitFrames",
                 SceneOp::Ride(RideOp::Platform { .. }) => "Ride",
                 _ => "other",
             };
@@ -156,7 +156,7 @@ fn insert(ops: &[SceneOp], at: usize, op: SceneOp) -> &'static [SceneOp] {
     let mut out: Vec<SceneOp> = ops
         .iter()
         .map(|op| match op {
-            &SceneOp::Jump { to } => SceneOp::Jump { to: shift(to) },
+            &SceneOp::Jump(to) => SceneOp::Jump(shift(to)),
             &SceneOp::BranchFlag {
                 flag,
                 if_set,
@@ -179,7 +179,7 @@ fn remove(ops: &[SceneOp], at: usize) -> &'static [SceneOp] {
     let mut out: Vec<SceneOp> = ops
         .iter()
         .map(|op| match op {
-            &SceneOp::Jump { to } => SceneOp::Jump { to: shift(to) },
+            &SceneOp::Jump(to) => SceneOp::Jump(shift(to)),
             &SceneOp::BranchFlag {
                 flag,
                 if_set,

@@ -106,15 +106,13 @@ const ENGINE_LIGHT_WORDS: u16 = 0x1C;
 /// advanced pointer, so the sixth and twelfth passes read the first word of
 /// `loc_6E922`'s code. The table's words stay in the pack
 /// (`presentation/panels.json`, `palettes`).
-const ENGINE_LIGHT: SceneOp = SceneOp::Presentation {
-    op: PresentationOp::PaletteCycleFromTable {
-        source_rom_addr: 0x0006_E908,
-        offset: ENGINE_LIGHT_WORDS,
-        second_skip: 0xE,
-        steps: 16,
-        frame_delay: 8,
-    },
-};
+const ENGINE_LIGHT: SceneOp = SceneOp::Presentation(PresentationOp::PaletteCycleFromTable {
+    source_rom_addr: 0x0006_E908,
+    offset: ENGINE_LIGHT_WORDS,
+    second_skip: 0xE,
+    steps: 16,
+    frame_delay: 8,
+});
 
 scene! {
     /// `$002D`, `Event_PlateSysEngine`, retail `$06E75A..$06E907`: the party
@@ -135,8 +133,8 @@ scene! {
         dest(RUNE, 0x230, 0x170),
         // 6-8: `FieldObj_Step_Offset := 0`, `bset #0, Char_Move_Flags`,
         // `DoMainUpdatesLoop($4F)`.
-        SceneOp::SetStepOffset { value: 0 },
-        SceneOp::SetFollowMode { bits: 0b1 },
+        SceneOp::SetStepOffset(0),
+        SceneOp::SetFollowMode(0b1),
         wait(80),
         // 9-14
         face_char(CHAZ, Direction::Up),
@@ -155,14 +153,12 @@ scene! {
         // 17: the light.
         ENGINE_LIGHT,
         // 18-19: the last colour, immediates, then five more `loc_6E922` waits.
-        SceneOp::Presentation {
-            op: PresentationOp::SetPaletteWords {
+        SceneOp::Presentation(PresentationOp::SetPaletteWords {
                 offset: ENGINE_LIGHT_WORDS,
                 first: 0x0EC0,
                 second: 0x00CE,
-            },
-        },
-        SceneOp::WaitFrames { frames: 40 },
+            }),
+        SceneOp::WaitFrames(40),
         // 20: `RunMapUpdates`, `VInt_Prepare`: one frame that updates the map.
         wait(1),
         // 21-24: Demi looks right, then down.
@@ -174,7 +170,7 @@ scene! {
         SceneOp::RunDialogueResume,
         // 26-28: `bclr #0, Char_Move_Flags`, `Event_MoveSingleObject` on
         // `Character_1` to `($1E0,$1C0)`, `DoMainUpdatesLoop($3B)`.
-        SceneOp::SetFollowMode { bits: 0 },
+        SceneOp::SetFollowMode(0),
         SceneOp::MoveActorTo {
             actor: LEADER,
             x: 0x1E0,
@@ -184,7 +180,7 @@ scene! {
         wait(60),
         // 29-30: `FieldObj_Step_Offset := 1`, `Event_MoveCamera` to the
         // leader at speed 1.
-        SceneOp::SetStepOffset { value: 1 },
+        SceneOp::SetStepOffset(1),
         SceneOp::PanCamera {
             subject: CameraSubject::Actor(LEADER),
             speed: 1,

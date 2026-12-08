@@ -105,7 +105,7 @@ fn le_roof_emitted(
         .iter()
         .position(|tick| {
             tick.events.iter().any(|event| {
-                matches!(event, RuntimeEvent::ScenePresentation { op: SceneOp::Presentation { op }, .. } if pick(op))
+                matches!(event, RuntimeEvent::ScenePresentation { op: SceneOp::Presentation(op), .. } if pick(op))
             })
         })
         .expect("the record is emitted")
@@ -221,26 +221,24 @@ fn meeting_le_roof_cycles_and_fades_in_its_palette() {
     assert!(ticks[third + 120].events.iter().any(|event| matches!(
         event,
         RuntimeEvent::ScenePresentation {
-            op: SceneOp::PlaySound { id: 0xFB },
+            op: SceneOp::PlaySound(0xFB),
             ..
         }
     )));
 
     let mut cram = crate::cram::Cram::default();
     let _ = cram.apply(
-        &SceneOp::Presentation {
-            op: PresentationOp::PaletteGrowIn {
-                source_rom_addr: 0x0007_0626,
-                offset: 2,
-                words: 9,
-                passes: 71,
-                cycle: psiv_core::CounterCycle {
-                    source_rom_addr: 0x0007_0672,
-                    offset: 11,
-                    entries: 11,
-                },
+        &SceneOp::Presentation(PresentationOp::PaletteGrowIn {
+            source_rom_addr: 0x0007_0626,
+            offset: 2,
+            words: 9,
+            passes: 71,
+            cycle: psiv_core::CounterCycle {
+                source_rom_addr: 0x0007_0672,
+                offset: 11,
+                entries: 11,
             },
-        },
+        }),
         0,
         &psiv_data::ScenePalettes::default(),
         None,
@@ -319,7 +317,7 @@ fn meeting_le_roof_gives_back_the_room_palette() {
                 matches!(
                     event,
                     RuntimeEvent::ScenePresentation {
-                        op: SceneOp::PlaySound { id: 0xFB },
+                        op: SceneOp::PlaySound(0xFB),
                         ..
                     }
                 )
@@ -392,7 +390,7 @@ fn le_roof_again_cycles_then_waits_with_map_updates() {
         matches!(
             event,
             RuntimeEvent::ScenePresentation {
-                op: SceneOp::PanelCreate { id: 0x125 },
+                op: SceneOp::PanelCreate(0x125),
                 ..
             }
         )

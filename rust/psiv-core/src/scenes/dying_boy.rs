@@ -83,7 +83,7 @@ scene! {
         // 4: `$072DDC..$072DE3`: entry `$33` up to its first stop.
         standard(0x33),
         // 5: `$072DE4`: `bset #2, (Char_Move_Flags).w`.
-        SceneOp::SetFollowMode { bits: CAMERA_LOCK },
+        SceneOp::SetFollowMode(CAMERA_LOCK),
         // 6-9: `$072DEA..$072E39`: Chaz, Rune, Rika and Wren's `dest` words,
         // with no membership test.
         go(CHAZ, 0x1F0, 0x1C0),
@@ -104,24 +104,22 @@ scene! {
         // 16-27: `loc_72E80`, `$072E80..$072E8B`: `($210,$1A0)` for the member
         // found.
         go(HAHN, 0x210, 0x1A0),
-        SceneOp::Jump { to: AFTER_FIFTH },
+        SceneOp::Jump(AFTER_FIFTH),
         go(GRYZ, 0x210, 0x1A0),
-        SceneOp::Jump { to: AFTER_FIFTH },
+        SceneOp::Jump(AFTER_FIFTH),
         go(DEMI, 0x210, 0x1A0),
-        SceneOp::Jump { to: AFTER_FIFTH },
+        SceneOp::Jump(AFTER_FIFTH),
         go(RAJA, 0x210, 0x1A0),
-        SceneOp::Jump { to: AFTER_FIFTH },
+        SceneOp::Jump(AFTER_FIFTH),
         go(KYRA, 0x210, 0x1A0),
-        SceneOp::Jump { to: AFTER_FIFTH },
+        SceneOp::Jump(AFTER_FIFTH),
         go(SETH, 0x210, 0x1A0),
-        SceneOp::Jump { to: AFTER_FIFTH },
+        SceneOp::Jump(AFTER_FIFTH),
         // 28-30: `loc_72E8C`, `$072E8C..$072E9F`: `FieldObj_Step_Offset` 0,
         // the follow chain off, `DoMainUpdatesLoop($95)`.
-        SceneOp::SetStepOffset { value: 0 },
-        SceneOp::SetFollowMode {
-            bits: CAMERA_LOCK | FOLLOW_OFF,
-        },
-        SceneOp::Wait { ticks: 150 },
+        SceneOp::SetStepOffset(0),
+        SceneOp::SetFollowMode(CAMERA_LOCK | FOLLOW_OFF),
+        SceneOp::Wait(150),
         // 31-33: `$072EA0..$072EC5`: `loc_5A97C` with d0 = 0, Chaz faces left,
         // `popdlg` / `Event_RunDialogue`.
         SceneOp::FaceParty {
@@ -132,12 +130,10 @@ scene! {
         // 34-36: `$072EC6..$072F17`: Chaz's sprite off (`bset #1, $2(a4)`),
         // `FieldObj_ChazAlisSword` in slot 6, run until it writes `$FFFF` to
         // `$1C`. Only that object runs, with no map update.
-        SceneOp::Presentation {
-            op: PresentationOp::SetCharacterVisible {
+        SceneOp::Presentation(PresentationOp::SetCharacterVisible {
                 who: CHAZ,
                 visible: false,
-            },
-        },
+            }),
         SceneOp::ObjectAnimation {
             slot: SWORD_SLOT,
             object_id: SWORD_ROUTINE,
@@ -145,32 +141,24 @@ scene! {
             frames: SWORD_FRAMES,
         },
         // `FieldObj_ChazAlisSword` init (`ps4.asm:99856-99857`): `($1D0, $1B8)`.
-        SceneOp::Presentation {
-            op: PresentationOp::SetObjectDestination {
+        SceneOp::Presentation(PresentationOp::SetObjectDestination {
                 slot: SWORD_SLOT,
                 x: 0x1D0,
                 y: 0x1B8,
-            },
-        },
-        SceneOp::WaitFrames {
-            frames: SWORD_FRAMES,
-        },
+            }),
+        SceneOp::WaitFrames(SWORD_FRAMES),
         // 37-40: `$072F18..$072F43`: Chaz back, slot 6 cleared, one pass and
         // a `VInt_Prepare`.
-        SceneOp::Presentation {
-            op: PresentationOp::SetCharacterVisible {
+        SceneOp::Presentation(PresentationOp::SetCharacterVisible {
                 who: CHAZ,
                 visible: true,
-            },
-        },
+            }),
         SceneOp::DespawnNpc {
             npc_index: SWORD_SLOT,
             count: 1,
         },
-        SceneOp::Presentation {
-            op: PresentationOp::RebuildSprites,
-        },
-        SceneOp::WaitFrames { frames: 1 },
+        SceneOp::Presentation(PresentationOp::RebuildSprites),
+        SceneOp::WaitFrames(1),
         // 41-42: `$072F44..$072F67`: `popdlg` / `Event_RunDialogue`, then
         // `Event_MoveSingleObject` on Chaz to `($1A0,$1C0)`: only he moves.
         SceneOp::RunDialogueResume,
@@ -183,7 +171,7 @@ scene! {
         // 43-45: `$072F68..$072F8D`: the follow chain back on, `popdlg` /
         // `Event_RunDialogue`, `Event_MoveObjectStatic` on `Character_1` to
         // `($1A0,$1D0)` with every object running.
-        SceneOp::SetFollowMode { bits: CAMERA_LOCK },
+        SceneOp::SetFollowMode(CAMERA_LOCK),
         SceneOp::RunDialogueResume,
         SceneOp::MoveActorTo {
             actor: ActorRef::PartyMember(0),
@@ -193,8 +181,8 @@ scene! {
         },
         // 46-49: `$072F8E..$072FA3`: step offset 1, `Char_Move_Flags` clear,
         // `EventFlag_AlisSword`.
-        SceneOp::SetStepOffset { value: 1 },
-        SceneOp::SetFollowMode { bits: 0 },
+        SceneOp::SetStepOffset(1),
+        SceneOp::SetFollowMode(0),
         set_event_flag(ALIS_SWORD),
         SceneOp::End,
         // 50-51: `loc_72FA4`.

@@ -21,12 +21,10 @@ const LOAD: SceneOp = SceneOp::LoadMap {
     clear_load_flags: 0x08,
 };
 
-const FADE_IN: SceneOp = SceneOp::Presentation {
-    op: PresentationOp::VariablePaletteFade {
-        fade_in: true,
-        mode: 2,
-    },
-};
+const FADE_IN: SceneOp = SceneOp::Presentation(PresentationOp::VariablePaletteFade {
+    fade_in: true,
+    mode: 2,
+});
 
 fn room() -> psiv_core::FieldMap {
     let row = ".".repeat(8);
@@ -55,29 +53,27 @@ fn around_the_load(ops: &'static [SceneOp]) -> (bool, bool) {
 
 #[test]
 fn a_load_before_a_variable_fade_in_is_reported_until_the_fade_runs() {
-    static OPS: &[SceneOp] = &[LOAD, FADE_IN, SceneOp::Wait { ticks: 1 }];
+    static OPS: &[SceneOp] = &[LOAD, FADE_IN, SceneOp::Wait(1)];
     assert_eq!(around_the_load(OPS), (true, false));
     // `Pal_FadeIn` copies and clears the same way (#637).
-    static FIXED: &[SceneOp] = &[LOAD, SceneOp::FadeIn, SceneOp::Wait { ticks: 1 }];
+    static FIXED: &[SceneOp] = &[LOAD, SceneOp::FadeIn, SceneOp::Wait(1)];
     assert_eq!(around_the_load(FIXED), (true, false));
 }
 
 #[test]
 fn a_load_before_anything_else_is_not() {
     // A wait spends a VBlank first, so the new palette is shown lit.
-    static WAIT: &[SceneOp] = &[LOAD, SceneOp::Wait { ticks: 2 }, FADE_IN];
+    static WAIT: &[SceneOp] = &[LOAD, SceneOp::Wait(2), FADE_IN];
     assert_eq!(around_the_load(WAIT), (false, false));
     // The fade-outs, fixed and variable.
     static SHELL: &[SceneOp] = &[LOAD, SceneOp::FadeOut];
     assert_eq!(around_the_load(SHELL), (false, false));
     static OUT: &[SceneOp] = &[
         LOAD,
-        SceneOp::Presentation {
-            op: PresentationOp::VariablePaletteFade {
-                fade_in: false,
-                mode: 2,
-            },
-        },
+        SceneOp::Presentation(PresentationOp::VariablePaletteFade {
+            fade_in: false,
+            mode: 2,
+        }),
     ];
     assert_eq!(around_the_load(OUT), (false, false));
 }

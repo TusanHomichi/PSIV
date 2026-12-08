@@ -15,10 +15,10 @@ fn problems(ops: &[SceneOp]) -> Vec<&'static str> {
     check(
         "entry fade before the retained intro window",
         &[
-            PlaySound { id: 0xAD },
+            PlaySound(0xAD),
             InitVramAndCram,
             FadeIn,
-            SetRenderSpritesInCutscene { enabled: true },
+            SetRenderSpritesInCutscene(true),
             RunDialogue {
                 source: DialogueSource::Entry(DialogueId(9)),
                 window: DialogueWindow::EndingIntro,
@@ -28,17 +28,13 @@ fn problems(ops: &[SceneOp]) -> Vec<&'static str> {
     check(
         "intro teardown before the next Init",
         &[
-            Presentation {
-                op: PresentationOp::WindowDestroy { render_mode: 2 },
-            },
-            Presentation {
-                op: PresentationOp::ReloadMapChunks,
-            },
-            WaitFrames { frames: 120 },
+            Presentation(PresentationOp::WindowDestroy { render_mode: 2 }),
+            Presentation(PresentationOp::ReloadMapChunks),
+            WaitFrames(120),
             InitVramAndCram,
-            PlaySound { id: 0xAF },
+            PlaySound(0xAF),
             FadeIn,
-            PanelCreate { id: 0x147 },
+            PanelCreate(0x147),
         ],
     );
     check(
@@ -50,12 +46,12 @@ fn problems(ops: &[SceneOp]) -> Vec<&'static str> {
             },
             InitVramAndCram,
             PanelDestroyAll,
-            WaitFrames { frames: 120 },
-            PanelCreate { id: 0x14C },
+            WaitFrames(120),
+            PanelCreate(0x14C),
             DmaPlanes,
             FadeIn,
-            WaitFrames { frames: 120 },
-            PanelCreate { id: 0x14D },
+            WaitFrames(120),
+            PanelCreate(0x14D),
         ],
     );
     check(
@@ -65,9 +61,7 @@ fn problems(ops: &[SceneOp]) -> Vec<&'static str> {
     let fourth = ops.iter().position(|op| {
         matches!(
             op,
-            Presentation {
-                op: PresentationOp::DmaPlanesLoop { frames: 60 }
-            }
+            Presentation(PresentationOp::DmaPlanesLoop { frames: 60 })
         )
     });
     if !fourth.is_some_and(|i| {
@@ -75,40 +69,27 @@ fn problems(ops: &[SceneOp]) -> Vec<&'static str> {
             ops.get(i + 1..i + 5),
             Some([
                 InitVramAndCram,
-                Presentation {
-                    op: PresentationOp::PaletteCopy { .. }
-                },
-                PanelCreate { id: 0x171 },
+                Presentation(PresentationOp::PaletteCopy { .. }),
+                PanelCreate(0x171),
                 DmaPlanes,
             ])
         )
     }) {
         problems.push("panel 171 follows the fourth Init");
     }
-    let credits = ops.iter().position(|op| {
-        matches!(
-            op,
-            Presentation {
-                op: PresentationOp::EndingCreditsAssets { .. }
-            }
-        )
-    });
+    let credits = ops
+        .iter()
+        .position(|op| matches!(op, Presentation(PresentationOp::EndingCreditsAssets { .. })));
     if !credits.is_some_and(|i| {
         matches!(
             ops.get(i.saturating_sub(3)..i + 3),
             Some([
-                Presentation {
-                    op: PresentationOp::PaletteRestoreTone { frames: 60 }
-                },
-                WaitFrames { frames: 60 },
+                Presentation(PresentationOp::PaletteRestoreTone { frames: 60 }),
+                WaitFrames(60),
                 InitVramAndCram,
-                Presentation {
-                    op: PresentationOp::EndingCreditsAssets { .. }
-                },
+                Presentation(PresentationOp::EndingCreditsAssets { .. }),
                 FadeIn,
-                Presentation {
-                    op: PresentationOp::EndingCreditsStage { stage: 1, .. }
-                },
+                Presentation(PresentationOp::EndingCreditsStage { stage: 1, .. }),
             ])
         )
     }) {
@@ -130,9 +111,7 @@ fn reverted_or_misplaced_credits_fades_fail_the_boundary_check() {
         .position(|op| {
             matches!(
                 op,
-                SceneOp::Presentation {
-                    op: PresentationOp::EndingCreditsAssets { .. }
-                }
+                SceneOp::Presentation(PresentationOp::EndingCreditsAssets { .. })
             )
         })
         .unwrap();

@@ -40,7 +40,7 @@ fn alshline_destroy_loops_pop_lifo_and_commit_only_at_retail_dma_edges() {
     let mut pending_pops = 0;
     for op in scene.ops {
         match *op {
-            SceneOp::PanelCreate { id } => panels.staged.push(id),
+            SceneOp::PanelCreate(id) => panels.staged.push(id),
             SceneOp::PanelDestroyLast => {
                 let visible = panels.visible.clone();
                 visible_before_pop.push(visible.clone());

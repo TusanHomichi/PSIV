@@ -71,9 +71,7 @@ fn le_roof_scenes_reach_their_loops_on_the_retail_frame() {
         matches!(
             event,
             RuntimeEvent::ScenePresentation {
-                op: SceneOp::Presentation {
-                    op: PresentationOp::PaletteGrowIn { .. }
-                },
+                op: SceneOp::Presentation(PresentationOp::PaletteGrowIn { .. }),
                 ..
             }
         )
@@ -103,7 +101,7 @@ fn le_roof_again_fades_its_panel_out_over_the_retail_frames() {
         matches!(
             event,
             RuntimeEvent::ScenePresentation {
-                op: SceneOp::PanelCreate { id: 0x125 },
+                op: SceneOp::PanelCreate(0x125),
                 ..
             }
         )

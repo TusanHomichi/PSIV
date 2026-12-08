@@ -631,7 +631,7 @@ mod tests {
             .collect();
         for scene in psiv_core::SCENES {
             for op in scene.ops {
-                if let psiv_core::SceneOp::SetDialogueTree { rom_addr } = op {
+                if let psiv_core::SceneOp::SetDialogueTree(rom_addr) = op {
                     let expected = trees
                         .iter()
                         .find(|(_, address)| *address == Some(*rom_addr))

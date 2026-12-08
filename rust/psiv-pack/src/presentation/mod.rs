@@ -616,7 +616,7 @@ mod tests {
         let synthetic = [psiv_core::Scene {
             event: psiv_core::EventIndex(0x00FF),
             name: "Synthetic_MissingPanel",
-            ops: &[psiv_core::SceneOp::PanelCreate { id: 0x01BF }],
+            ops: &[psiv_core::SceneOp::PanelCreate(0x01BF)],
         }];
         assert_eq!(
             psiv_core::missing_panel_ids(&synthetic, &decoded),

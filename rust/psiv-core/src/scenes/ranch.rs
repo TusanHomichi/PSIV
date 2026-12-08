@@ -51,12 +51,10 @@ scene! {
             npc_index: 0,
             routine: 0x194,
         },
-        SceneOp::Presentation {
-            op: PresentationOp::RebuildSprites,
-        },
-        SceneOp::WaitFrames { frames: 1 },
+        SceneOp::Presentation(PresentationOp::RebuildSprites),
+        SceneOp::WaitFrames(1),
         // `bset #1, Char_Move_Flags`.
-        SceneOp::SetFollowMode { bits: 2 },
+        SceneOp::SetFollowMode(2),
         SceneOp::MoveActorTo {
             actor: OWNER,
             x: 0x110,
@@ -64,7 +62,7 @@ scene! {
             wait: true,
         },
         face(OWNER, Direction::Down),
-        SceneOp::SetFollowMode { bits: 0 },
+        SceneOp::SetFollowMode(0),
         set_event_flag(0x1A),
 
     ];

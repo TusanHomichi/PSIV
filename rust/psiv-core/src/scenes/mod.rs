@@ -263,15 +263,15 @@ macro_rules! ops {
     (@ [$($out:expr,)*] @panel($id:expr, $frames:expr) $(, $($rest:tt)*)?) => {
         $crate::scenes::ops!(@ [
             $($out,)*
-            $crate::scene::SceneOp::PanelCreate { id: $id },
+            $crate::scene::SceneOp::PanelCreate($id),
             $crate::scene::SceneOp::DmaPlanes,
-            $crate::scene::SceneOp::WaitFrames { frames: $frames },
+            $crate::scene::SceneOp::WaitFrames($frames),
         ] $($($rest)*)?)
     };
     (@ [$($out:expr,)*] @panel($id:expr) $(, $($rest:tt)*)?) => {
         $crate::scenes::ops!(@ [
             $($out,)*
-            $crate::scene::SceneOp::PanelCreate { id: $id },
+            $crate::scene::SceneOp::PanelCreate($id),
             $crate::scene::SceneOp::DmaPlanes,
         ] $($($rest)*)?)
     };
@@ -577,7 +577,7 @@ pub fn panel_create_ids(scenes: &[Scene]) -> Vec<u16> {
         .iter()
         .flat_map(|scene| scene.ops.iter())
         .filter_map(|op| match op {
-            SceneOp::PanelCreate { id } => Some(*id),
+            SceneOp::PanelCreate(id) => Some(*id),
             _ => None,
         })
         .collect();
@@ -593,7 +593,7 @@ pub fn missing_panel_ids(scenes: &[Scene], decoded: &[u16]) -> Vec<(&'static str
     let mut missing = Vec::new();
     for scene in scenes {
         for op in scene.ops {
-            if let SceneOp::PanelCreate { id } = op
+            if let SceneOp::PanelCreate(id) = op
                 && !decoded.contains(id)
             {
                 missing.push((scene.name, *id));

@@ -46,8 +46,8 @@ fn frame_line(effects: &[SceneEffect], runner: &SceneRunner) -> String {
     for effect in effects {
         let part = match effect {
             SceneEffect::Presentation { op } => match op {
-                SceneOp::PlaySound { id } => format!("sound {id:02X}"),
-                SceneOp::PanelCreate { id } => format!("panel {id:X}"),
+                SceneOp::PlaySound(id) => format!("sound {id:02X}"),
+                SceneOp::PanelCreate(id) => format!("panel {id:X}"),
                 SceneOp::PanelDestroyLast => "unpanel".to_owned(),
                 SceneOp::CreateFieldObject {
                     slot,
@@ -65,7 +65,7 @@ fn frame_line(effects: &[SceneEffect], runner: &SceneRunner) -> String {
                     frames,
                     ..
                 } => format!("{object_id:X} {slot} for {frames}"),
-                SceneOp::Presentation { op } => match op {
+                SceneOp::Presentation(op) => match op {
                     PresentationOp::PaletteCopy {
                         source: PaletteSource::Buffer(PaletteBuffer::Live),
                         destination: PaletteBuffer::Saved,
@@ -239,15 +239,15 @@ fn the_eclipse_torch_flashes_twice_then_runs_eighty_main_update_frames() {
 fn control_the_old_flash_and_spawn_timing_fail_the_frame_check() {
     let torch = &torch()[9..];
     let at = |pick: &dyn Fn(&SceneOp) -> bool| torch.iter().position(pick).unwrap();
-    let main_loop = at(&|op| matches!(op, SceneOp::Wait { ticks: 80 }));
+    let main_loop = at(&|op| matches!(op, SceneOp::Wait(80)));
     let objects = at(&|op| matches!(op, SceneOp::CreateEclipseTorch(_)));
     let leak = |ops: Vec<SceneOp>| -> &'static [SceneOp] { Box::leak(ops.into_boxed_slice()) };
 
     // Main's ops before #593: the panel, 120 ticks, Deban, 40 ticks, the
     // panel gone, the art, nine one-frame `ObjectAnimation`s, no main loop.
     let mut old = torch[..3].to_vec();
-    old.push(SceneOp::PlaySound { id: 0xDC });
-    old.push(SceneOp::Wait { ticks: 40 });
+    old.push(SceneOp::PlaySound(0xDC));
+    old.push(SceneOp::Wait(40));
     old.extend_from_slice(&torch[objects - 3..objects]);
     old.extend((0..9).map(|slot| SceneOp::ObjectAnimation {
         slot,
@@ -262,8 +262,8 @@ fn control_the_old_flash_and_spawn_timing_fail_the_frame_check() {
     );
 
     // No second flash: its six ops gone.
-    let second = at(&|op| matches!(op, SceneOp::PlaySound { id: 0xDC })) + 6;
-    assert!(matches!(torch[second], SceneOp::PlaySound { id: 0xDC }));
+    let second = at(&|op| matches!(op, SceneOp::PlaySound(0xDC))) + 6;
+    assert!(matches!(torch[second], SceneOp::PlaySound(0xDC)));
     let mut one_flash = torch.to_vec();
     one_flash.drain(second..second + 6);
     let err = check(leak(one_flash)).unwrap_err();
@@ -271,7 +271,7 @@ fn control_the_old_flash_and_spawn_timing_fail_the_frame_check() {
 
     // The first restore's frames as map-update ticks.
     let mut map_restore = torch.to_vec();
-    map_restore[second - 1] = SceneOp::Wait { ticks: 40 };
+    map_restore[second - 1] = SceneOp::Wait(40);
     assert_eq!(
         check(leak(map_restore)).unwrap_err(),
         r#"run 4: Some(("restore 40, map", 1)), expected Some(("restore 40, frame", 1))"#
@@ -282,7 +282,7 @@ fn control_the_old_flash_and_spawn_timing_fail_the_frame_check() {
     for (index, op) in torch.iter().enumerate() {
         spawn_frames.push(op.clone());
         if (objects..objects + 9).contains(&index) {
-            spawn_frames.push(SceneOp::WaitFrames { frames: 1 });
+            spawn_frames.push(SceneOp::WaitFrames(1));
         }
     }
     let err = check(leak(spawn_frames)).unwrap_err();
@@ -300,7 +300,7 @@ fn control_the_old_flash_and_spawn_timing_fail_the_frame_check() {
         "{err}"
     );
     let mut bare_loop = torch.to_vec();
-    bare_loop[main_loop] = SceneOp::WaitFrames { frames: 80 };
+    bare_loop[main_loop] = SceneOp::WaitFrames(80);
     let err = check(leak(bare_loop)).unwrap_err();
     assert!(
         err.starts_with("run 12: ") && err.contains("sound B9, frame"),

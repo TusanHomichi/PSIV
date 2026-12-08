@@ -109,21 +109,21 @@ scene! {
         },
         // `loc_73296`: `($2F0,$2E0)` for the member found, then past the rest.
         go(HAHN, 0x2F0, 0x2E0),
-        SceneOp::Jump { to: 22 },
+        SceneOp::Jump(22),
         go(GRYZ, 0x2F0, 0x2E0),
-        SceneOp::Jump { to: 22 },
+        SceneOp::Jump(22),
         go(DEMI, 0x2F0, 0x2E0),
-        SceneOp::Jump { to: 22 },
+        SceneOp::Jump(22),
         go(RAJA, 0x2F0, 0x2E0),
-        SceneOp::Jump { to: 22 },
+        SceneOp::Jump(22),
         go(KYRA, 0x2F0, 0x2E0),
-        SceneOp::Jump { to: 22 },
+        SceneOp::Jump(22),
         go(SETH, 0x2F0, 0x2E0),
-        SceneOp::Jump { to: 22 },
+        SceneOp::Jump(22),
         // `$0732A2`: `FieldObj_Step_Offset` 0, `Char_Move_Flags` bits 0 and 1
         // (follow chain off, Y first), then `DoMainUpdatesLoop($77)`.
-        SceneOp::SetStepOffset { value: 0 },
-        SceneOp::SetFollowMode { bits: 0b11 },
+        SceneOp::SetStepOffset(0),
+        SceneOp::SetFollowMode(0b11),
         wait(120),
         // `$0732C0`: `loc_5A97C` with d0 = 4, every character faces up.
         SceneOp::FaceParty {
@@ -137,27 +137,23 @@ scene! {
         // `$0732EC..$073326`: the barrier palette (`lea Palette_Table_Buffer,
         // a0` / `move.w ..., $18(a0)` and `$1A(a0)`: line 0, words 12 and 13)
         // steps down a four-row table, sixteen frames a row.
-        SceneOp::Presentation {
-            op: PresentationOp::SetPaletteWords {
+        SceneOp::Presentation(PresentationOp::SetPaletteWords {
                 offset: 0x0C,
                 first: 0x06CE,
                 second: 0x0CE0,
-            },
-        },
-        SceneOp::WaitFrames { frames: 1 },
-        SceneOp::Presentation {
-            op: PresentationOp::PaletteCycleFromTable {
+            }),
+        SceneOp::WaitFrames(1),
+        SceneOp::Presentation(PresentationOp::PaletteCycleFromTable {
                 source_rom_addr: 0x0007_339A,
                 offset: 0x0C,
                 second_skip: 8,
                 steps: 4,
                 frame_delay: 16,
-            },
-        },
+            }),
         // `$073310`: the `$FFFF` terminator's `VInt_Prepare`, then
         // `loc_5A79C` (`DMAPlanes_VInt` x30, no map updates).
-        SceneOp::WaitFrames { frames: 1 },
-        SceneOp::WaitFrames { frames: 30 },
+        SceneOp::WaitFrames(1),
+        SceneOp::WaitFrames(30),
         // `$073334..$07333C`: Wren faces down, `$073342..$07334A` the
         // dialogue resumes after its yield.
         face_char(WREN, Direction::Down),
@@ -166,7 +162,7 @@ scene! {
         set_event(0xBB),
         // `$07335A`: both follow-chain bits off, then the leader to
         // `($2E0,$2F0)`.
-        SceneOp::SetFollowMode { bits: 0 },
+        SceneOp::SetFollowMode(0),
         SceneOp::MoveActorTo {
             actor: LEADER,
             x: 0x2E0,
@@ -175,7 +171,7 @@ scene! {
         },
         // `$073378`: `DoMainUpdatesLoop($3B)`.
         wait(60),
-        SceneOp::SetStepOffset { value: 1 },
+        SceneOp::SetStepOffset(1),
         // `$073386..$073394`: `Event_MoveCamera` on the leader's live
         // position at speed 2, a tail `jmp`.
         SceneOp::PanCamera {
@@ -217,13 +213,9 @@ scene! {
     /// below it).
     VAHAL_FORT_TERMINAL = "Event_VahalFortTerminal", 0x001B, [
         sound(SFX_ALARM),
-        SceneOp::Presentation {
-            op: PresentationOp::FadeToRed { lines: 3 },
-        },
+        SceneOp::Presentation(PresentationOp::FadeToRed { lines: 3 }),
         sound(SFX_ALARM),
-        SceneOp::Presentation {
-            op: PresentationOp::FadeFromRed { lines: 3 },
-        },
+        SceneOp::Presentation(PresentationOp::FadeFromRed { lines: 3 }),
         SceneOp::BranchIfActorCoord {
             actor: LEADER,
             axis: Axis::X,

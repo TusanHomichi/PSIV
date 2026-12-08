@@ -62,14 +62,10 @@ impl TextPlane {
     pub(crate) fn consume(&mut self, op: &SceneOp) {
         match op {
             SceneOp::DmaPlanes => self.visible = self.staged,
-            SceneOp::Presentation {
-                op: PresentationOp::ClearPlanes,
-            } => self.staged.fill(0),
+            SceneOp::Presentation(PresentationOp::ClearPlanes) => self.staged.fill(0),
             SceneOp::InitVramAndCram
             | SceneOp::LoadMap { .. }
-            | SceneOp::Presentation {
-                op: PresentationOp::ReloadMapChunks,
-            } => self.clear(),
+            | SceneOp::Presentation(PresentationOp::ReloadMapChunks) => self.clear(),
             _ => {}
         }
     }

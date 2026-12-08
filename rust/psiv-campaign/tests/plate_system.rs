@@ -96,15 +96,12 @@ fn the_engine_light_expands_from_the_pack() {
         .ops
         .iter()
         .find_map(|op| match op {
-            SceneOp::Presentation {
-                op:
-                    PresentationOp::PaletteCycleFromTable {
-                        source_rom_addr,
-                        second_skip,
-                        steps,
-                        ..
-                    },
-            } => Some((*source_rom_addr, *second_skip, *steps)),
+            SceneOp::Presentation(PresentationOp::PaletteCycleFromTable {
+                source_rom_addr,
+                second_skip,
+                steps,
+                ..
+            }) => Some((*source_rom_addr, *second_skip, *steps)),
             _ => None,
         })
         .expect("the light record");

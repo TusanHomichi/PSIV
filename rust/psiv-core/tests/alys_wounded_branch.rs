@@ -14,7 +14,7 @@ fn healing_path(already_met_saya: bool) {
     let aftermath = scene
         .ops
         .iter()
-        .position(|op| matches!(op, SceneOp::PlaySound { id: 0xA5 }))
+        .position(|op| matches!(op, SceneOp::PlaySound(0xA5)))
         .unwrap();
     let mut ops = scene.ops[..=aftermath].to_vec();
     ops.push(SceneOp::End);
@@ -46,7 +46,7 @@ fn healing_path(already_met_saya: bool) {
                     input = SceneInput::MapLoaded;
                 }
                 SceneEffect::Presentation {
-                    op: SceneOp::PlaySound { id },
+                    op: SceneOp::PlaySound(id),
                 } => {
                     trace.push(("sound", u16::from(id), DialogueWindow::Standard));
                 }

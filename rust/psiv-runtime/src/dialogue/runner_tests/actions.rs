@@ -119,7 +119,7 @@ fn panel_destroys_wait_only_when_the_global_stack_is_nonempty() {
             let mut runner = DialogueRunner::new();
             let mut game = GameState::new();
             for _ in 0..initial {
-                runner.scene_panel_op(&psiv_core::SceneOp::PanelCreate { id: 1 });
+                runner.scene_panel_op(&psiv_core::SceneOp::PanelCreate(1));
             }
             assert!(runner.open_resolved(
                 &entry(vec![action(kind, id, None, None), set_flag(8), text("x")]),
@@ -186,7 +186,7 @@ fn measured_panel_lag_freezes_the_loop_without_spending_counted_frames() {
 fn blanking_vram_does_not_reset_the_retail_panel_counter() {
     // `InitVRAMAndCRAMAfterFadeOut` clears the planes, not `Panel_Num`.
     let mut runner = DialogueRunner::new();
-    runner.scene_panel_op(&psiv_core::SceneOp::PanelCreate { id: 1 });
+    runner.scene_panel_op(&psiv_core::SceneOp::PanelCreate(1));
     runner.scene_panel_op(&psiv_core::SceneOp::InitVramAndCram);
     assert_eq!(runner.panels, 1);
     runner.scene_panel_op(&psiv_core::SceneOp::PanelDestroyLast);
@@ -206,7 +206,7 @@ fn each_window_returns_the_retail_panel_count_including_retained_pixels() {
         (DialogueWindow::Ending, 1),
     ] {
         let mut runner = DialogueRunner::new();
-        runner.scene_panel_op(&psiv_core::SceneOp::PanelCreate { id: 1 });
+        runner.scene_panel_op(&psiv_core::SceneOp::PanelCreate(1));
         runner.return_panels(Some(window));
         assert_eq!(runner.panels, left, "{window:?}");
     }

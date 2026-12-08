@@ -34,54 +34,48 @@ scene! {
         },
         standard(0x59),
         face_char(RAJA, Direction::Down),
-        SceneOp::Wait { ticks: 10 },
+        SceneOp::Wait(10),
         face_char(RAJA, Direction::Right),
-        SceneOp::Wait { ticks: 10 },
+        SceneOp::Wait(10),
         face_char(RAJA, Direction::Up),
-        SceneOp::Wait { ticks: 10 },
+        SceneOp::Wait(10),
         face_char(RAJA, Direction::Left),
-        SceneOp::Wait { ticks: 10 },
+        SceneOp::Wait(10),
         face_char(RAJA, Direction::Down),
-        SceneOp::Wait { ticks: 10 },
+        SceneOp::Wait(10),
         face_char(RAJA, Direction::Right),
-        SceneOp::Wait { ticks: 10 },
+        SceneOp::Wait(10),
         face_char(RAJA, Direction::Up),
-        SceneOp::Wait { ticks: 10 },
+        SceneOp::Wait(10),
         face_char(RAJA, Direction::Left),
-        SceneOp::Wait { ticks: 10 },
+        SceneOp::Wait(10),
         SceneOp::LoadArt {
             rom_addr: 0x001D_78CA,
             tile: 0x37F,
         },
-        SceneOp::Presentation {
-            op: PresentationOp::RajaSickTemporaryObject {
+        SceneOp::Presentation(PresentationOp::RajaSickTemporaryObject {
                 ram_addr: 0xFFFF_C4C0,
                 object_id: 0x374,
                 art_tile: 0x37F,
                 frames: 20,
-            },
-        },
-        SceneOp::PlaySound { id: 0xE1 },
-        SceneOp::Wait { ticks: 20 },
-        SceneOp::PlaySound { id: 0x9F },
-        SceneOp::Wait { ticks: 20 },
-        SceneOp::Presentation {
-            op: PresentationOp::RajaSickArrangeParty {
+            }),
+        SceneOp::PlaySound(0xE1),
+        SceneOp::Wait(20),
+        SceneOp::PlaySound(0x9F),
+        SceneOp::Wait(20),
+        SceneOp::Presentation(PresentationOp::RajaSickArrangeParty {
                 reference: RAJA,
                 companions: Cow::Borrowed(RAJA_SICK_COMPANIONS),
-            },
-        },
+            }),
         standard(0x62),
         SceneOp::FadeOut,
         set_event_flag(0x94),
         SceneOp::RemovePartyMember { who: RAJA },
-        SceneOp::Presentation {
-            op: PresentationOp::RajaSickResetRaja {
+        SceneOp::Presentation(PresentationOp::RajaSickResetRaja {
                 stats_ram: 0xFFFF_F900,
                 character: RAJA,
                 art_offset: 0x16,
-            },
-        },
+            }),
         SceneOp::LoadMap {
             map: 0x134,
             prev_map: 0x133,
@@ -111,7 +105,7 @@ scene! {
             x: 0x1A0,
             y: 0x1E0,
         },
-        SceneOp::Wait { ticks: 1 },
+        SceneOp::Wait(1),
         SceneOp::FadeIn,
         SceneOp::RunDialogueResume,
         // `ps4.asm:156643-156646`: literal `($1A0,$240)`, speed 4.
@@ -119,17 +113,17 @@ scene! {
             subject: CameraSubject::At { x: 0x1A0, y: 0x240 },
             speed: 4,
         },
-        SceneOp::PlaySound { id: SFX_STAIRS },
-        SceneOp::Wait { ticks: 20 },
+        SceneOp::PlaySound(SFX_STAIRS),
+        SceneOp::Wait(20),
         SceneOp::ObjectAnimation {
             slot: 20,
             object_id: 0x8194,
             art_tile: 0,
             frames: 48,
         },
-        SceneOp::Wait { ticks: 48 },
-        SceneOp::PlaySound { id: SFX_RED_ALERT },
-        SceneOp::Wait { ticks: 10 },
+        SceneOp::Wait(48),
+        SceneOp::PlaySound(SFX_RED_ALERT),
+        SceneOp::Wait(10),
         standard(0x63),
         face_char(CHAZ, Direction::Down),
         face_char(RUNE, Direction::Down),
@@ -141,8 +135,8 @@ scene! {
             speed: 4,
         },
         SceneOp::RunDialogueResume,
-        SceneOp::SetSavedMusic { id: SFX_RED_ALERT },
-        SceneOp::Return { value: 1 },
+        SceneOp::SetSavedMusic(SFX_RED_ALERT),
+        SceneOp::Return(1),
 
     ];
 
@@ -152,55 +146,45 @@ scene! {
         SceneOp::FadeIn,
         @panel(0x18B, 30),
         @panel(0x18F),
-        SceneOp::SetDialogueTree { rom_addr: TREE39 },
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
+        SceneOp::SetDialogueTree(TREE39),
+        SceneOp::SetRenderSpritesInCutscene(true),
         SceneOp::RunDialogue {
             source: DialogueSource::Entry(DialogueId(0x16)),
             window: DialogueWindow::Cutscene3,
         },
         @panel(0x190, 20),
         SAVE_PALETTE,
-        SceneOp::Presentation {
-            op: PresentationOp::PaletteIncreaseTone {
+        SceneOp::Presentation(PresentationOp::PaletteIncreaseTone {
                 frames: 30,
                 hold: None,
-            },
-        },
-        SceneOp::WaitFrames { frames: 30 },
-        SceneOp::PlaySound {
-            id: SFX_BARRIER_BROKEN,
-        },
+            }),
+        SceneOp::WaitFrames(30),
+        SceneOp::PlaySound(SFX_BARRIER_BROKEN),
         // $078220..$078231: `moveq #$1D, d7` / `jsr loc_58666` / `jsr
         // VInt_Prepare` / `dbf`: thirty frames back toward the copy.
-        SceneOp::Presentation {
-            op: PresentationOp::PaletteRestoreTone { frames: 30 },
-        },
-        SceneOp::WaitFrames { frames: 30 },
+        SceneOp::Presentation(PresentationOp::PaletteRestoreTone { frames: 30 }),
+        SceneOp::WaitFrames(30),
         // $07823A, $078264, $07827C: `move.b #1, (Render_Sprites_In_Cutscenes).w`
         // after each `popdlg`, before both `Event_RunDialogue3`s and the
         // `Event_RunDialogue5`. The last text's return cleared it, and the
         // panel portrait layout reads it.
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
+        SceneOp::SetRenderSpritesInCutscene(true),
         SceneOp::RunDialogueResume,
-        SceneOp::WaitFrames { frames: 60 },
+        SceneOp::WaitFrames(60),
         SceneOp::PanelDestroyLast,
         SceneOp::DmaPlanes,
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
+        SceneOp::SetRenderSpritesInCutscene(true),
         SceneOp::RunDialogueResume,
-        SceneOp::Presentation {
-            op: PresentationOp::RykrosPaletteCycle {
+        SceneOp::Presentation(PresentationOp::RykrosPaletteCycle {
                 source_rom_addr: 0x0007_82DA,
                 destination_ram: 0xFFFF_FB2E,
                 words_per_frame: 9,
                 delays: Cow::Borrowed(RYKROS_PALETTE_DELAYS),
-            },
-        },
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
-        SceneOp::RunDialogueResumeWithWindow {
-            window: DialogueWindow::Cutscene5,
-        },
+            }),
+        SceneOp::SetRenderSpritesInCutscene(true),
+        SceneOp::RunDialogueResumeWithWindow(DialogueWindow::Cutscene5),
         set_event_flag(0xD0),
-        SceneOp::Return { value: 0 },
+        SceneOp::Return(0),
 
     ];
 }

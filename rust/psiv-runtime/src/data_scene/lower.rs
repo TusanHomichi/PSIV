@@ -118,13 +118,9 @@ pub(super) fn convert_op(op: &DataSceneOp) -> SceneOp {
         },
         DataSceneOp::RunDialogueResume => SceneOp::RunDialogueResume,
         DataSceneOp::RunDialogueResumeWithWindow { window } => {
-            SceneOp::RunDialogueResumeWithWindow {
-                window: convert_dialogue_window(*window),
-            }
+            SceneOp::RunDialogueResumeWithWindow(convert_dialogue_window(*window))
         }
-        DataSceneOp::SetDialogueTree { rom_addr } => SceneOp::SetDialogueTree {
-            rom_addr: *rom_addr,
-        },
+        DataSceneOp::SetDialogueTree { rom_addr } => SceneOp::SetDialogueTree(*rom_addr),
         DataSceneOp::SetFlag { flag, value } => SceneOp::SetFlag {
             flag: convert_flag(*flag),
             value: *value,
@@ -132,7 +128,7 @@ pub(super) fn convert_op(op: &DataSceneOp) -> SceneOp {
         DataSceneOp::ToggleFlag { flag } => SceneOp::ToggleFlag {
             flag: convert_flag(*flag),
         },
-        DataSceneOp::Jump { to } => SceneOp::Jump { to: *to },
+        DataSceneOp::Jump { to } => SceneOp::Jump(*to),
         DataSceneOp::SkipOps { count } => SceneOp::SkipOps { count: *count },
         DataSceneOp::SkipUnlessMap { maps, skip } => SceneOp::SkipUnlessMap {
             maps: Cow::Owned(maps.clone()),
@@ -314,8 +310,8 @@ pub(super) fn convert_op(op: &DataSceneOp) -> SceneOp {
             ),
             frames: *frames,
         },
-        DataSceneOp::Wait { ticks } => SceneOp::Wait { ticks: *ticks },
-        DataSceneOp::WaitFrames { frames } => SceneOp::WaitFrames { frames: *frames },
+        DataSceneOp::Wait { ticks } => SceneOp::Wait(*ticks),
+        DataSceneOp::WaitFrames { frames } => SceneOp::WaitFrames(*frames),
         DataSceneOp::WaitForActor { actor } => SceneOp::WaitForActor {
             actor: convert_actor(*actor),
         },
@@ -323,8 +319,8 @@ pub(super) fn convert_op(op: &DataSceneOp) -> SceneOp {
             subject: convert_camera_subject(*subject),
             speed: *speed,
         },
-        DataSceneOp::PlaySound { id } => SceneOp::PlaySound { id: *id },
-        DataSceneOp::SetSavedMusic { id } => SceneOp::SetSavedMusic { id: *id },
+        DataSceneOp::PlaySound { id } => SceneOp::PlaySound(*id),
+        DataSceneOp::SetSavedMusic { id } => SceneOp::SetSavedMusic(*id),
         DataSceneOp::FadeIn => SceneOp::FadeIn,
         DataSceneOp::FadeOut => SceneOp::FadeOut,
         DataSceneOp::InitVramAndCram => SceneOp::InitVramAndCram,
@@ -402,19 +398,19 @@ pub(super) fn convert_op(op: &DataSceneOp) -> SceneOp {
         DataSceneOp::RemoveItem { item } => SceneOp::RemoveItem { item: *item },
         DataSceneOp::RestorePartyHp { amount } => SceneOp::RestorePartyHp { amount: *amount },
         DataSceneOp::RecoverStats => SceneOp::RecoverStats,
-        DataSceneOp::StartBattle { index } => SceneOp::StartBattle { index: *index },
-        DataSceneOp::SetFollowMode { bits } => SceneOp::SetFollowMode { bits: *bits },
-        DataSceneOp::SetStepOffset { value } => SceneOp::SetStepOffset { value: *value },
+        DataSceneOp::StartBattle { index } => SceneOp::StartBattle(*index),
+        DataSceneOp::SetFollowMode { bits } => SceneOp::SetFollowMode(*bits),
+        DataSceneOp::SetStepOffset { value } => SceneOp::SetStepOffset(*value),
         DataSceneOp::SetWorldIndex { world } => SceneOp::SetWorldIndex { world: *world },
         DataSceneOp::OverlapCharacters => SceneOp::OverlapCharacters,
         DataSceneOp::SetRenderSpritesInCutscene { enabled } => {
-            SceneOp::SetRenderSpritesInCutscene { enabled: *enabled }
+            SceneOp::SetRenderSpritesInCutscene(*enabled)
         }
-        DataSceneOp::PanelCreate { id } => SceneOp::PanelCreate { id: *id },
+        DataSceneOp::PanelCreate { id } => SceneOp::PanelCreate(*id),
         DataSceneOp::PanelDestroyLast => SceneOp::PanelDestroyLast,
         DataSceneOp::PanelDestroyAll => SceneOp::PanelDestroyAll,
         DataSceneOp::DmaPlanes => SceneOp::DmaPlanes,
-        DataSceneOp::Return { value } => SceneOp::Return { value: *value },
+        DataSceneOp::Return { value } => SceneOp::Return(*value),
         DataSceneOp::End => SceneOp::End,
     }
 }

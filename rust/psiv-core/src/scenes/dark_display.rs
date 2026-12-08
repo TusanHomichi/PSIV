@@ -44,15 +44,14 @@ fn writes(op: &SceneOp) -> Option<Display> {
     match op {
         SceneOp::FadeOut
         | SceneOp::InitVramAndCram
-        | SceneOp::Presentation {
-            op: PresentationOp::VariablePaletteFade { fade_in: false, .. },
-        } => Some(Display::Off),
+        | SceneOp::Presentation(PresentationOp::VariablePaletteFade { fade_in: false, .. }) => {
+            Some(Display::Off)
+        }
         SceneOp::FadeIn
-        | SceneOp::Presentation {
-            op:
-                PresentationOp::VariablePaletteFade { fade_in: true, .. }
-                | PresentationOp::EnableDisplay,
-        } => Some(Display::On),
+        | SceneOp::Presentation(
+            PresentationOp::VariablePaletteFade { fade_in: true, .. }
+            | PresentationOp::EnableDisplay,
+        ) => Some(Display::On),
         _ => None,
     }
 }
@@ -62,7 +61,7 @@ fn draws_a_window(op: &SceneOp) -> bool {
         op,
         SceneOp::RunDialogue { .. }
             | SceneOp::RunDialogueResume
-            | SceneOp::RunDialogueResumeWithWindow { .. }
+            | SceneOp::RunDialogueResumeWithWindow(_)
             | SceneOp::DrawTextToPlane { .. }
     )
 }
@@ -79,7 +78,7 @@ fn walk(scene: &Scene) -> (Vec<usize>, bool) {
             SceneOp::RunDialogue {
                 window: selected, ..
             }
-            | SceneOp::RunDialogueResumeWithWindow { window: selected } => {
+            | SceneOp::RunDialogueResumeWithWindow(selected) => {
                 window = selected;
                 true
             }
@@ -97,9 +96,9 @@ fn walk(scene: &Scene) -> (Vec<usize>, bool) {
         if dialogue && window.fades_on_close() {
             display = Display::Off;
         }
-        let ends = matches!(op, SceneOp::Return { .. } | SceneOp::End);
+        let ends = matches!(op, SceneOp::Return(_) | SceneOp::End);
         if ends || index + 1 == scene.ops.len() {
-            let reloads = cutscene && matches!(op, SceneOp::Return { value: 0 });
+            let reloads = cutscene && matches!(op, SceneOp::Return(0));
             ends_dark |= display == Display::Off && !reloads;
             display = Display::On;
             window = DialogueWindow::Standard;
@@ -166,12 +165,7 @@ fn a_dark_window_or_a_stale_listing_is_reported() {
     );
     // The ending's staff text is drawn after its own VDP_EnableDisplay.
     let ending = without(find("Cutscene_Ending"), &|op| {
-        matches!(
-            op,
-            SceneOp::Presentation {
-                op: PresentationOp::EnableDisplay
-            }
-        )
+        matches!(op, SceneOp::Presentation(PresentationOp::EnableDisplay))
     });
     assert!(problems(&[ending], ENDS_DARK)[0].contains("draw a window"));
     // A listed scene that ends lit is reported, so the list only shrinks.

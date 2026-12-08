@@ -792,8 +792,7 @@ fn getting_off_asks_for_no_exit_music() {
                 matches!(
                     event,
                     RuntimeEvent::ScenePresentation {
-                        op: psiv_core::SceneOp::PlaySound { .. }
-                            | psiv_core::SceneOp::SetSavedMusic { .. },
+                        op: psiv_core::SceneOp::PlaySound(_) | psiv_core::SceneOp::SetSavedMusic(_),
                         ..
                     }
                 )

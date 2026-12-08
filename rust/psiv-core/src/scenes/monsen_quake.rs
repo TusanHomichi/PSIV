@@ -34,9 +34,7 @@ const fn dest(who: CharId, x: i32, y: i32) -> SceneOp {
 }
 
 const fn quake(frames: u16, opening: bool) -> SceneOp {
-    SceneOp::Presentation {
-        op: PresentationOp::Quake { frames, opening },
-    }
+    SceneOp::Presentation(PresentationOp::Quake { frames, opening })
 }
 
 const fn villager(slot: usize, art_tile: u16, x: i32, y: i32) -> SceneOp {
@@ -51,37 +49,31 @@ const fn villager(slot: usize, art_tile: u16, x: i32, y: i32) -> SceneOp {
 
 /// A villager's walk while `Char_Move_Flags` bit 1 is clear: X first.
 const fn walk(slot: usize, x: i32, y: i32) -> SceneOp {
-    SceneOp::Presentation {
-        op: PresentationOp::WalkObject {
-            slot,
-            x,
-            y,
-            y_first: false,
-        },
-    }
+    SceneOp::Presentation(PresentationOp::WalkObject {
+        slot,
+        x,
+        y,
+        y_first: false,
+    })
 }
 
 /// A villager's walk under the `bset #1` at `$06E5D2`: Y first.
 const fn leave(slot: usize, x: i32, y: i32) -> SceneOp {
-    SceneOp::Presentation {
-        op: PresentationOp::WalkObject {
-            slot,
-            x,
-            y,
-            y_first: true,
-        },
-    }
+    SceneOp::Presentation(PresentationOp::WalkObject {
+        slot,
+        x,
+        y,
+        y_first: true,
+    })
 }
 
 /// `popdlg` / `jsr Event_RunDialogue`: the next stretch of entry `$40`.
 const RESUME: SceneOp = SceneOp::RunDialogueResume;
-const REBUILD: SceneOp = SceneOp::Presentation {
-    op: PresentationOp::RebuildSprites,
-};
-const VINT: SceneOp = SceneOp::WaitFrames { frames: 1 };
+const REBUILD: SceneOp = SceneOp::Presentation(PresentationOp::RebuildSprites);
+const VINT: SceneOp = SceneOp::WaitFrames(1);
 /// Two `VInt_Prepare` after the turn, and the one inside
 /// `Event_UpdateObjFacing` (`$05A972`, US).
-const SPIN_FRAMES: SceneOp = SceneOp::WaitFrames { frames: 3 };
+const SPIN_FRAMES: SceneOp = SceneOp::WaitFrames(3);
 
 scene! {
     /// `$002C`, `Event_MonsenEarthquake`, retail `$06E0EA..$06E633` with its
@@ -91,9 +83,9 @@ scene! {
     MONSEN_EARTHQUAKE = "Event_MonsenEarthquake", 0x002C, [
         face_informant(),
         standard(0x40),
-        SceneOp::SetFollowMode { bits: 0b100 },
+        SceneOp::SetFollowMode(0b100),
         quake(120, false),
-        SceneOp::Wait { ticks: 120 },
+        SceneOp::Wait(120),
         face(ActorRef::Npc(INFORMANT), Direction::Down),
         dest(CHAZ, 0x2E0, 0x220),
         dest(GRYZ, 0x2F0, 0x220),
@@ -105,10 +97,10 @@ scene! {
             if_absent: 12,
         },
         dest(RUNE, 0x2A0, 0x210),
-        SceneOp::SetFollowMode { bits: 0b111 },
+        SceneOp::SetFollowMode(0b111),
         quake(60, true),
-        SceneOp::Wait { ticks: 60 },
-        SceneOp::Wait { ticks: 1 },
+        SceneOp::Wait(60),
+        SceneOp::Wait(1),
         face_char(CHAZ, Direction::Right),
         face_char(GRYZ, Direction::Down),
         face_char(RIKA, Direction::Left),
@@ -119,7 +111,7 @@ scene! {
             if_absent: 22,
         },
         face_char(RUNE, Direction::Left),
-        SceneOp::SetFollowMode { bits: 0b101 },
+        SceneOp::SetFollowMode(0b101),
         RESUME,
         // Gryz spins, `loc_6E2E2`: twenty turns, two frames after each.
         face_char(GRYZ, Direction::Down),
@@ -164,7 +156,7 @@ scene! {
         SPIN_FRAMES,
         RESUME,
         face_char(GRYZ, Direction::Down),
-        SceneOp::Wait { ticks: 60 },
+        SceneOp::Wait(60),
         RESUME,
         face_char(CHAZ, Direction::Down),
         face_char(RIKA, Direction::Down),
@@ -176,7 +168,7 @@ scene! {
         REBUILD,
         VINT,
         walk(8, 0x2D0, 0x220),
-        SceneOp::Wait { ticks: 80 },
+        SceneOp::Wait(80),
         SceneOp::FaceParty {
             facing: Direction::Left,
         },
@@ -186,18 +178,18 @@ scene! {
         REBUILD,
         VINT,
         walk(9, 0x2E0, 0x230),
-        SceneOp::Wait { ticks: 88 },
+        SceneOp::Wait(88),
         SceneOp::FaceParty {
             facing: Direction::Down,
         },
         RESUME,
         // Chaz looks about: `DoMapUpdateLoop($1D)` three times.
         face_char(CHAZ, Direction::Left),
-        SceneOp::Wait { ticks: 30 },
+        SceneOp::Wait(30),
         face_char(CHAZ, Direction::Down),
-        SceneOp::Wait { ticks: 30 },
+        SceneOp::Wait(30),
         face_char(CHAZ, Direction::Left),
-        SceneOp::Wait { ticks: 30 },
+        SceneOp::Wait(30),
         face_char(CHAZ, Direction::Down),
         RESUME,
         // `$C580` and `$C5C0` come in from the right; `loc_6E698` runs all objects.
@@ -209,23 +201,23 @@ scene! {
         REBUILD,
         VINT,
         walk(11, 0x310, 0x220),
-        SceneOp::Wait { ticks: 120 },
+        SceneOp::Wait(120),
         RESUME,
         // All four leave, Y first: the cartridge writes the four `dest`s and
         // then `bset #1` before any frame runs, so the bit is set first here.
-        SceneOp::SetFollowMode { bits: 0b111 },
+        SceneOp::SetFollowMode(0b111),
         leave(8, 0x230, 0x220),
         leave(9, 0x230, 0x220),
         leave(10, 0x3D0, 0x210),
         leave(11, 0x3D0, 0x220),
-        SceneOp::Wait { ticks: 120 },
-        SceneOp::SetFollowMode { bits: 0b101 },
+        SceneOp::Wait(120),
+        SceneOp::SetFollowMode(0b101),
         SceneOp::DespawnNpc {
             npc_index: 8,
             count: 4,
         },
         // `bclr #2`, `bclr #0`, the leader steps down, and the camera comes back.
-        SceneOp::SetFollowMode { bits: 0 },
+        SceneOp::SetFollowMode(0),
         SceneOp::MoveActorTo {
             actor: LEADER,
             x: 0x310,

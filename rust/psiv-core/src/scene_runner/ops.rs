@@ -101,8 +101,8 @@ impl SceneRunner {
                 self.blocked = Blocked::Dialogue;
                 self.pc += 1;
             }
-            SceneOp::RunDialogueResume | SceneOp::RunDialogueResumeWithWindow { .. } => {
-                if let SceneOp::RunDialogueResumeWithWindow { window } = *op {
+            SceneOp::RunDialogueResume | SceneOp::RunDialogueResumeWithWindow(_) => {
+                if let SceneOp::RunDialogueResumeWithWindow(window) = *op {
                     self.dialogue_window = window;
                 }
                 effects.push(SceneEffect::DialogueResume);
@@ -228,7 +228,7 @@ impl SceneRunner {
                 )?;
                 self.pc += 1;
             }
-            SceneOp::StartBattle { index } => {
+            SceneOp::StartBattle(index) => {
                 effects.push(SceneEffect::BattleRequested { index });
                 self.blocked = Blocked::Battle;
                 self.pc += 1;
@@ -376,7 +376,7 @@ impl SceneRunner {
                 });
                 self.pc += 1;
             }
-            SceneOp::Return { value } => {
+            SceneOp::Return(value) => {
                 effects.push(SceneEffect::Returned { value });
                 effects.push(SceneEffect::Finished);
                 self.blocked = Blocked::Done;
@@ -467,15 +467,15 @@ impl SceneRunner {
             | SceneOp::DrawTextToPlane { .. }
             | SceneOp::IntroTextFadeUp
             | SceneOp::IntroTextFadeDown
-            | SceneOp::PlaySound { .. }
+            | SceneOp::PlaySound(_)
             | SceneOp::PlayMusicIfSavedDifferent { .. }
-            | SceneOp::SetSavedMusic { .. }
-            | SceneOp::SetDialogueTree { .. }
-            | SceneOp::SetRenderSpritesInCutscene { .. } => {
+            | SceneOp::SetSavedMusic(_)
+            | SceneOp::SetDialogueTree(_)
+            | SceneOp::SetRenderSpritesInCutscene(_) => {
                 effects.push(SceneEffect::Presentation { op: op.clone() });
                 self.pc += 1;
             }
-            SceneOp::SetStepOffset { value } => {
+            SceneOp::SetStepOffset(value) => {
                 self.set_step_offset(value);
                 effects.push(SceneEffect::Presentation { op: op.clone() });
                 self.pc += 1;
@@ -483,7 +483,7 @@ impl SceneRunner {
             // Bit 0 turns the party follow chain off, bit 1 flips walk
             // ordering to Y-first; the camera-lock bit stays a runtime
             // concern, so the op is consumed here AND forwarded.
-            SceneOp::SetFollowMode { bits } => {
+            SceneOp::SetFollowMode(bits) => {
                 self.follow_chain = bits & 0b1 == 0;
                 self.y_first = bits & 0b10 != 0;
                 effects.push(SceneEffect::Presentation { op: op.clone() });
@@ -509,7 +509,7 @@ impl SceneRunner {
                 self.pc += 1;
                 self.blocked = Blocked::Ticks(1);
             }
-            SceneOp::WaitFrames { frames } | SceneOp::StepFieldObject { frames, .. } => {
+            SceneOp::WaitFrames(frames) | SceneOp::StepFieldObject { frames, .. } => {
                 effects.push(SceneEffect::Presentation { op: op.clone() });
                 self.pc += 1;
                 if frames > 0 {
@@ -602,7 +602,7 @@ impl SceneRunner {
                 });
                 self.pc += 1;
             }
-            SceneOp::Wait { ticks } => {
+            SceneOp::Wait(ticks) => {
                 self.pc += 1;
                 if ticks > 0 {
                     self.blocked = Blocked::Ticks(ticks);
@@ -750,26 +750,21 @@ impl SceneRunner {
                 effects.push(SceneEffect::Presentation { op: op.clone() });
                 self.pc += 1;
             }
-            SceneOp::Presentation {
-                op:
-                    crate::PresentationOp::FadeToRed { lines: delay }
-                    | crate::PresentationOp::FadeFromRed { lines: delay },
-            } => {
+            SceneOp::Presentation(
+                crate::PresentationOp::FadeToRed { lines: delay }
+                | crate::PresentationOp::FadeFromRed { lines: delay },
+            ) => {
                 effects.push(SceneEffect::Presentation { op: op.clone() });
                 self.pc += 1;
                 self.blocked = Blocked::Ticks(8 * (u16::from(delay) + 1));
             }
             // `VDP_EnableDisplay`'s `VInt_Prepare`: one frame, no map update.
-            SceneOp::Presentation {
-                op: crate::PresentationOp::EnableDisplay,
-            } => {
+            SceneOp::Presentation(crate::PresentationOp::EnableDisplay) => {
                 effects.push(SceneEffect::Presentation { op: op.clone() });
                 self.pc += 1;
                 self.blocked = Blocked::Ticks(1);
             }
-            SceneOp::Presentation {
-                op: crate::PresentationOp::BarrierBeamUpdates { frames, .. },
-            } => {
+            SceneOp::Presentation(crate::PresentationOp::BarrierBeamUpdates { frames, .. }) => {
                 effects.push(SceneEffect::Presentation { op: op.clone() });
                 self.pc += 1;
                 if frames > 0 {
@@ -780,19 +775,16 @@ impl SceneRunner {
             // Roof colour loops wait inside their loops (`VInt_Prepare` only,
             // so no map update): the op blocks for every frame the cartridge
             // spends in it ([`crate::PresentationOp::palette_loop_frames`]).
-            SceneOp::Presentation {
-                op:
-                    ref palette @ (crate::PresentationOp::PaletteRampFromTable { .. }
-                    | crate::PresentationOp::PaletteCycleFromTable { .. }
-                    | crate::PresentationOp::RykrosPaletteCycle { .. }
-                    | crate::PresentationOp::CounterPaletteCycle { .. }
-                    | crate::PresentationOp::PaletteGrowIn { .. }),
-            } => {
+            SceneOp::Presentation(
+                ref palette @ (crate::PresentationOp::PaletteRampFromTable { .. }
+                | crate::PresentationOp::PaletteCycleFromTable { .. }
+                | crate::PresentationOp::RykrosPaletteCycle { .. }
+                | crate::PresentationOp::CounterPaletteCycle { .. }
+                | crate::PresentationOp::PaletteGrowIn { .. }),
+            ) => {
                 let frames = palette.palette_loop_frames().unwrap_or(0);
                 effects.push(SceneEffect::Presentation {
-                    op: SceneOp::Presentation {
-                        op: palette.clone(),
-                    },
+                    op: SceneOp::Presentation(palette.clone()),
                 });
                 self.pc += 1;
                 if frames > 0 {
@@ -805,41 +797,36 @@ impl SceneRunner {
             // answers with [`SceneRunner::release_palette`].
             SceneOp::FadeIn
             | SceneOp::FadeOut
-            | SceneOp::Presentation {
-                op:
-                    crate::PresentationOp::VariablePaletteFade { .. }
-                    | crate::PresentationOp::TwoLinePaletteFade { .. }
-                    | crate::PresentationOp::EndingStaffRollFadeOut { .. }
-                    | crate::PresentationOp::EndingStaffRollFadeIn { .. }
-                    | crate::PresentationOp::EndingCreditsPaletteRamp { .. },
-            } => {
+            | SceneOp::Presentation(
+                crate::PresentationOp::VariablePaletteFade { .. }
+                | crate::PresentationOp::TwoLinePaletteFade { .. }
+                | crate::PresentationOp::EndingStaffRollFadeOut { .. }
+                | crate::PresentationOp::EndingStaffRollFadeIn { .. }
+                | crate::PresentationOp::EndingCreditsPaletteRamp { .. },
+            ) => {
                 effects.push(SceneEffect::Presentation { op: op.clone() });
                 self.pc += 1;
                 self.blocked = Blocked::Palette;
             }
-            SceneOp::Presentation {
-                op: crate::PresentationOp::EndingCreditsStage { .. },
-            } => {
+            SceneOp::Presentation(crate::PresentationOp::EndingCreditsStage { .. }) => {
                 effects.push(SceneEffect::Presentation { op: op.clone() });
                 self.pc += 1;
                 self.blocked = Blocked::Credits;
             }
-            SceneOp::Presentation {
-                op: crate::PresentationOp::AddMacro { slot },
-            } => {
+            SceneOp::Presentation(crate::PresentationOp::AddMacro { slot }) => {
                 if let Ok(id) = u8::try_from(slot) {
                     state.add_to_macros(CharId(id));
                 }
                 effects.push(SceneEffect::Presentation { op: op.clone() });
                 self.pc += 1;
             }
-            SceneOp::PanelCreate { .. }
+            SceneOp::PanelCreate(_)
             | SceneOp::PanelDestroyLast
             | SceneOp::PanelDestroyAll
             | SceneOp::CreateFieldObject { .. }
             | SceneOp::CreateEclipseTorch(_)
             | SceneOp::ObjectAnimation { .. }
-            | SceneOp::Presentation { .. }
+            | SceneOp::Presentation(_)
             | SceneOp::SetMapLoadFlags { .. } => {
                 effects.push(SceneEffect::Presentation { op: op.clone() });
                 self.pc += 1;
@@ -894,7 +881,7 @@ impl SceneRunner {
             SceneOp::SkipOps { count } => {
                 return Self::check_ok(self.skip_by(usize::from(count)));
             }
-            SceneOp::Jump { to } => {
+            SceneOp::Jump(to) => {
                 return Self::check_ok(self.jump_to(to));
             }
             SceneOp::ToggleFlag { .. }

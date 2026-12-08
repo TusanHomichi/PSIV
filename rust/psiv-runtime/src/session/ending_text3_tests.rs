@@ -46,9 +46,7 @@ fn play(pad: impl Fn(usize) -> Pad) -> Option<Vec<Shown>> {
             matches!(
                 event,
                 RuntimeEvent::ScenePresentation {
-                    op: SceneOp::Presentation {
-                        op: PresentationOp::PaletteIncreaseTone { .. }
-                    },
+                    op: SceneOp::Presentation(PresentationOp::PaletteIncreaseTone { .. }),
                     ..
                 }
             )

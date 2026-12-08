@@ -95,9 +95,7 @@ scene! {
     GIRLS_BAILED_OUT = "Event_GirlsBailedOut", 0x0083, [
         standard(0x61),
         set_event_flag(0x7D),
-        SceneOp::PlaySound {
-            id: MUSIC_A_HAPPY_SETTLEMENT,
-        },
+        SceneOp::PlaySound(MUSIC_A_HAPPY_SETTLEMENT),
         SceneOp::FadeOut,
         SceneOp::LoadMap {
             map: 0x0E4,
@@ -129,9 +127,7 @@ scene! {
         SceneOp::RunDialogueResume,
         // `move.w #0, (Game_Mode_Routine).w / movea.l (Map_Chunk_Addr).w, a0 /
         // jsr Map_LoadChunks`.
-        SceneOp::Presentation {
-            op: PresentationOp::ReloadMapChunks,
-        },
+        SceneOp::Presentation(PresentationOp::ReloadMapChunks),
 
     ];
 
@@ -158,9 +154,7 @@ scene! {
             count: 1,
         },
         SceneOp::RunDialogueResume,
-        SceneOp::Presentation {
-            op: PresentationOp::ReloadMapChunks,
-        },
+        SceneOp::Presentation(PresentationOp::ReloadMapChunks),
 
     ];
 }

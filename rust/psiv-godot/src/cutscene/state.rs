@@ -387,7 +387,7 @@ mod tests {
         assert_eq!(state.scene_dialogue_tree(4), Some(4));
         for scene in psiv_core::SCENES {
             for op in scene.ops {
-                if let psiv_core::SceneOp::SetDialogueTree { rom_addr } = op {
+                if let psiv_core::SceneOp::SetDialogueTree(rom_addr) = op {
                     state.current_dialogue_tree = Some(*rom_addr);
                     assert!(
                         state.scene_dialogue_tree(4).is_some(),

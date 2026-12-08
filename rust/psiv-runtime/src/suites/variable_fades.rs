@@ -161,7 +161,7 @@ fn profound_darkness_fades_back_up_to_the_palette_it_left() {
         matches!(
             event,
             RuntimeEvent::ScenePresentation {
-                op: SceneOp::PlaySound { id: 0xFE },
+                op: SceneOp::PlaySound(0xFE),
                 ..
             }
         )
@@ -190,12 +190,10 @@ fn profound_darkness_fades_back_up_to_the_palette_it_left() {
             matches!(
                 e,
                 RuntimeEvent::ScenePresentation {
-                    op: SceneOp::Presentation {
-                        op: PresentationOp::LoadSceneAsset {
-                            source_rom_addr: 0x001D_E03A,
-                            destination_ram: 0xFFFF_8198
-                        }
-                    },
+                    op: SceneOp::Presentation(PresentationOp::LoadSceneAsset {
+                        source_rom_addr: 0x001D_E03A,
+                        destination_ram: 0xFFFF_8198
+                    }),
                     ..
                 }
             )

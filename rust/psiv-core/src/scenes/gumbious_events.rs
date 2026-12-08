@@ -36,7 +36,7 @@ const MONK: ActorRef = ActorRef::Npc(6);
 const RESUME: SceneOp = SceneOp::RunDialogueResume;
 
 const fn wait(ticks: u16) -> SceneOp {
-    SceneOp::Wait { ticks }
+    SceneOp::Wait(ticks)
 }
 
 /// A thief object written at `$FFFFC300 + slot * $40`.
@@ -51,9 +51,7 @@ const fn thief(slot: usize, object_id: u16, x: i32, y: i32) -> SceneOp {
 }
 
 const fn destination(slot: usize, x: i32, y: i32) -> SceneOp {
-    SceneOp::Presentation {
-        op: PresentationOp::SetObjectDestination { slot, x, y },
-    }
+    SceneOp::Presentation(PresentationOp::SetObjectDestination { slot, x, y })
 }
 
 scene! {
@@ -65,7 +63,7 @@ scene! {
     /// and the camera returns to the leader. `$98` is the last write.
     ECLIPSE_TORCH_STOLEN = "Event_EclipseTorchStolen", 0x0046, [
         // `if revision>0`: tree 37.
-        SceneOp::SetDialogueTree { rom_addr: TREE_37 },
+        SceneOp::SetDialogueTree(TREE_37),
         SceneOp::FaceOppositeOf {
             actor: MONK,
             of: LEADER,
@@ -83,15 +81,13 @@ scene! {
         face(ActorRef::PartyMember(3), Direction::Down),
         face(ActorRef::PartyMember(4), Direction::Down),
         wait(30),
-        SceneOp::PlaySound {
-            id: MUSIC_THE_BLACK_BLOOD,
-        },
+        SceneOp::PlaySound(MUSIC_THE_BLACK_BLOOD),
         // `ps4.asm:149405-149408`: literal `($270,$F0)`, speed 1.
         SceneOp::PanCamera {
             subject: CameraSubject::At { x: 0x270, y: 0xF0 },
             speed: 1,
         },
-        SceneOp::PlaySound { id: SFX_TELEPORT },
+        SceneOp::PlaySound(SFX_TELEPORT),
         thief(8, 0x280, 0x250, 0xF0),
         thief(9, 0x280, 0x270, 0xE0),
         thief(10, 0x280, 0x290, 0xF0),
@@ -101,7 +97,7 @@ scene! {
         // `DoMainUpdatesLoop($61)`.
         wait(98),
         RESUME,
-        SceneOp::PlaySound { id: SFX_TELEPORT },
+        SceneOp::PlaySound(SFX_TELEPORT),
         destination(8, 0x290, 0xF0),
         destination(10, 0x250, 0xF0),
         thief(14, 0x294, 0x250, 0xF0),
@@ -123,7 +119,7 @@ scene! {
         // `DoMainUpdatesLoop($59)`.
         wait(90),
         RESUME,
-        SceneOp::PlaySound { id: SFX_TELEPORT },
+        SceneOp::PlaySound(SFX_TELEPORT),
         // The figures' ids change to `$288` / `$290` (`bset #1, $2(a4)` on the
         // first three).
         thief(8, 0x288, 0x290, 0xF0),
@@ -140,21 +136,17 @@ scene! {
             subject: CameraSubject::Actor(LEADER),
             speed: 1,
         },
-        SceneOp::PlaySound { id: STOP_MUSIC },
+        SceneOp::PlaySound(STOP_MUSIC),
         wait(10),
-        SceneOp::PlaySound {
-            id: MUSIC_SUSPICION,
-        },
+        SceneOp::PlaySound(MUSIC_SUSPICION),
         // `DoMapUpdateLoop(0)`: one iteration.
         wait(1),
         RESUME,
-        SceneOp::PlaySound { id: STOP_MUSIC },
+        SceneOp::PlaySound(STOP_MUSIC),
         wait(10),
-        SceneOp::PlaySound {
-            id: MUSIC_TEMPLE_NGANGBIUS,
-        },
+        SceneOp::PlaySound(MUSIC_TEMPLE_NGANGBIUS),
         // `if revision>0`: tree 38.
-        SceneOp::SetDialogueTree { rom_addr: TREE_38 },
+        SceneOp::SetDialogueTree(TREE_38),
         set_event_flag(0x98),
 
     ];

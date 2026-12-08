@@ -33,7 +33,7 @@ scene! {
             flag: Flag::temp(0x1C),
             value: true,
         },
-        SceneOp::PlaySound { id: SFX_SOUVENIR },
+        SceneOp::PlaySound(SFX_SOUVENIR),
         SceneOp::LoadMap {
             map: CHAZ_HOUSE,
             prev_map: AIEDO,
@@ -59,7 +59,7 @@ scene! {
             flag: Flag::temp(0x1D),
             value: true,
         },
-        SceneOp::PlaySound { id: SFX_SOUVENIR },
+        SceneOp::PlaySound(SFX_SOUVENIR),
         SceneOp::LoadMap {
             map: CHAZ_HOUSE,
             prev_map: AIEDO,

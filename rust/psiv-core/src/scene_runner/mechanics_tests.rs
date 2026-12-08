@@ -135,7 +135,7 @@ impl Played {
             .iter()
             .filter_map(|e| match e {
                 SceneEffect::Presentation {
-                    op: SceneOp::PlaySound { id },
+                    op: SceneOp::PlaySound(id),
                 } => Some(*id),
                 _ => None,
             })

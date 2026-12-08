@@ -25,13 +25,13 @@ fn all_three_boarding_frames_skip_same_track_and_emit_both_writes_on_mismatch() 
                 for emitted in runtime.tick(Input::Neutral) {
                     match emitted {
                         RuntimeEvent::ScenePresentation {
-                            op: SceneOp::PlaySound { id },
+                            op: SceneOp::PlaySound(id),
                             ..
-                        } => sound_writes.push(SceneOp::PlaySound { id }),
+                        } => sound_writes.push(SceneOp::PlaySound(id)),
                         RuntimeEvent::ScenePresentation {
-                            op: SceneOp::SetSavedMusic { id },
+                            op: SceneOp::SetSavedMusic(id),
                             ..
-                        } => sound_writes.push(SceneOp::SetSavedMusic { id }),
+                        } => sound_writes.push(SceneOp::SetSavedMusic(id)),
                         RuntimeEvent::SceneMusicRetained => retained += 1,
                         _ => {}
                     }
@@ -44,10 +44,7 @@ fn all_three_boarding_frames_skip_same_track_and_emit_both_writes_on_mismatch() 
             let expected = if saved == 0x8D {
                 vec![]
             } else {
-                vec![
-                    SceneOp::PlaySound { id: 0x8D },
-                    SceneOp::SetSavedMusic { id: 0x8D },
-                ]
+                vec![SceneOp::PlaySound(0x8D), SceneOp::SetSavedMusic(0x8D)]
             };
             assert_eq!(sound_writes, expected, "event {event}, saved {saved:#04x}");
             assert_eq!(retained, 1, "event {event} retains music at scene end");

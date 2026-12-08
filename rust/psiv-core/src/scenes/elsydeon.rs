@@ -19,19 +19,15 @@ const WHITE: u16 = 0x0EEE;
 
 /// Forty frames of `Pal_IncreaseTone` (`moveq #$27, d7`), nothing held.
 const fn tone() -> SceneOp {
-    SceneOp::Presentation {
-        op: PresentationOp::PaletteIncreaseTone {
-            frames: 40,
-            hold: None,
-        },
-    }
+    SceneOp::Presentation(PresentationOp::PaletteIncreaseTone {
+        frames: 40,
+        hold: None,
+    })
 }
 
 /// Forty frames of `loc_58666` back toward `Palette_Table_Buffer_2`.
 const fn restore() -> SceneOp {
-    SceneOp::Presentation {
-        op: PresentationOp::PaletteRestoreTone { frames: 40 },
-    }
+    SceneOp::Presentation(PresentationOp::PaletteRestoreTone { frames: 40 })
 }
 
 const fn palette_copy(
@@ -40,14 +36,12 @@ const fn palette_copy(
     start: u8,
     words: u8,
 ) -> SceneOp {
-    SceneOp::Presentation {
-        op: PresentationOp::PaletteCopy {
-            source,
-            destination,
-            start,
-            words,
-        },
-    }
+    SceneOp::Presentation(PresentationOp::PaletteCopy {
+        source,
+        destination,
+        start,
+        words,
+    })
 }
 
 scene! {
@@ -61,23 +55,21 @@ scene! {
         SceneOp::FadeIn,
         @panel(0x129, 160),
         // `$0785B2`: `jsr Event_GetAndRunDialogue3`.
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
+        SceneOp::SetRenderSpritesInCutscene(true),
         cutscene3(0x31),
-        SceneOp::WaitFrames { frames: 120 },
-        SceneOp::PlaySound { id: SFX_DEBAN },
+        SceneOp::WaitFrames(120),
+        SceneOp::PlaySound(SFX_DEBAN),
         @panel(0x12B, 30),
         @panel(0x12C, 120),
-        SceneOp::PlaySound {
-            id: MUSIC_THE_AGE_OF_FABLES,
-        },
+        SceneOp::PlaySound(MUSIC_THE_AGE_OF_FABLES),
         // `loc_78608`: the screen brightens to white.
         tone(),
-        SceneOp::WaitFrames { frames: 40 },
+        SceneOp::WaitFrames(40),
         SceneOp::PanelDestroyLast,
         SceneOp::PanelDestroyLast,
         SceneOp::PanelDestroyLast,
         SceneOp::PanelDestroyLast,
-        SceneOp::PanelCreate { id: 0x12D },
+        SceneOp::PanelCreate(0x12D),
         // `Palette_Line_4` to `Palette_2_Line_4` (`moveq #$F, d7 / trap #1`),
         // then eight longwords of white over it (`loc_78652`).
         palette_copy(
@@ -88,17 +80,17 @@ scene! {
         ),
         palette_copy(PaletteSource::Fill(WHITE), PaletteBuffer::Live, 48, 16),
         SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 60 },
+        SceneOp::WaitFrames(60),
         // `loc_7866A`: back from white.
         restore(),
-        SceneOp::WaitFrames { frames: 40 },
-        SceneOp::WaitFrames { frames: 60 },
+        SceneOp::WaitFrames(40),
+        SceneOp::WaitFrames(60),
         @panel(0x12E, 20),
         // `$0786A6`: `move.b #1, (Render_Sprites_In_Cutscenes).w`.
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
+        SceneOp::SetRenderSpritesInCutscene(true),
         // `$0786AC`: `popdlg` / `jsr Event_RunDialogue3`.
         SceneOp::RunDialogueResume,
-        SceneOp::WaitFrames { frames: 30 },
+        SceneOp::WaitFrames(30),
         @panel(0x12F, 240),
         // The whole buffer saved and filled white (`loc_786F2`).
         SAVE_PALETTE,
@@ -108,18 +100,18 @@ scene! {
         SceneOp::DmaPlanes,
         // `loc_7870C`.
         restore(),
-        SceneOp::WaitFrames { frames: 40 },
-        SceneOp::WaitFrames { frames: 60 },
+        SceneOp::WaitFrames(40),
+        SceneOp::WaitFrames(60),
         @panel(0x130, 20),
         // `$078748`: `move.b #1, (Render_Sprites_In_Cutscenes).w`, after the
         // `popdlg` at `$078740`; the page's `RunText` close clears it.
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
+        SceneOp::SetRenderSpritesInCutscene(true),
         // `$078740`: `popdlg`, then the scene's own window code (`Window_Create`,
         // `RunText`, a button wait). The cartridge leaves that window up
         // until `$078810`'s `Window_Destroy`; the port closes it at the
         // button (`docs/source-notes/README.md`).
         SceneOp::RunDialogueResume,
-        SceneOp::WaitFrames { frames: 30 },
+        SceneOp::WaitFrames(30),
         @panel(0x131, 50),
         @panel(0x132, 240),
         // `loc_787E4`.
@@ -131,21 +123,21 @@ scene! {
         SceneOp::DmaPlanes,
         // `loc_7882E`.
         restore(),
-        SceneOp::WaitFrames { frames: 40 },
-        SceneOp::WaitFrames { frames: 60 },
+        SceneOp::WaitFrames(40),
+        SceneOp::WaitFrames(60),
         @panel(0x18C, 160),
         @panel(0x133, 160),
         @panel(0x134, 160),
         @panel(0x135, 160),
         // `loc_788B2`.
         tone(),
-        SceneOp::WaitFrames { frames: 40 },
+        SceneOp::WaitFrames(40),
         SceneOp::PanelDestroyLast,
         SceneOp::PanelDestroyLast,
         SceneOp::PanelDestroyLast,
         SceneOp::PanelDestroyLast,
         SceneOp::PanelDestroyLast,
-        SceneOp::PanelCreate { id: 0x136 },
+        SceneOp::PanelCreate(0x136),
         // Lines 0 and 1 saved (`moveq #$1F, d7 / trap #1`) and filled white
         // (`loc_78902`, sixteen longwords).
         palette_copy(
@@ -156,28 +148,28 @@ scene! {
         ),
         palette_copy(PaletteSource::Fill(WHITE), PaletteBuffer::Live, 0, 32),
         SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 120 },
+        SceneOp::WaitFrames(120),
         // `loc_7891A`.
         restore(),
-        SceneOp::WaitFrames { frames: 40 },
+        SceneOp::WaitFrames(40),
         // `$078932`: `move.b #1, (Render_Sprites_In_Cutscenes).w`, after the
         // `popdlg` at `$07892A`; the page's `RunText` close clears it.
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
+        SceneOp::SetRenderSpritesInCutscene(true),
         // `$07892A`: the second inline page, its window as at `$078740`.
         SceneOp::RunDialogueResume,
-        SceneOp::Wait { ticks: 60 },
+        SceneOp::Wait(60),
         // `loc_7897E`, then `Panel_DestroyAll` and the windows' teardown.
         tone(),
-        SceneOp::WaitFrames { frames: 40 },
+        SceneOp::WaitFrames(40),
         SceneOp::PanelDestroyAll,
         SceneOp::InitVramAndCram,
-        SceneOp::Wait { ticks: 60 },
+        SceneOp::Wait(60),
         SceneOp::FadeIn,
         @panel(0x139, 120),
         @panel(0x13A, 160),
         @panel(0x13B),
         // `$078A18`: `move.b #1, (Render_Sprites_In_Cutscenes).w`.
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
+        SceneOp::SetRenderSpritesInCutscene(true),
         // `$078A1E`: `jsr Event_GetAndRunDialogue5`.
         cutscene(0x32),
         set_event_flag(0xD9),
@@ -195,7 +187,7 @@ scene! {
             align: 0,
             clear_load_flags: 0x08,
         },
-        SceneOp::Return { value: 0 },
+        SceneOp::Return(0),
 
     ];
 }

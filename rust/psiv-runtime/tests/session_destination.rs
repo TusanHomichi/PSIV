@@ -628,7 +628,7 @@ fn both_flights_return_control_on_tape_35s_exact_frame() {
         assert_eq!(maps, expected_maps, "tape 35 map-word write edges");
         let requests: Vec<u32> = ops
             .iter()
-            .filter(|(_, op)| *op == SceneOp::PlaySound { id: SFX_PROPELLED })
+            .filter(|(_, op)| *op == SceneOp::PlaySound(SFX_PROPELLED))
             .map(|&(offset, _)| offset)
             .collect();
         assert_eq!(requests, propelled, "tape 35 propulsion SFX requests");
@@ -815,9 +815,7 @@ fn answers_fade_once_after_the_windows_close_and_before_the_map_handoff() {
                             op,
                             SceneOp::PanelDestroyAll
                                 | SceneOp::CommitDestination
-                                | SceneOp::Presentation {
-                                    op: psiv_core::PresentationOp::ReloadMapChunks
-                                }
+                                | SceneOp::Presentation(psiv_core::PresentationOp::ReloadMapChunks)
                         ) =>
                     {
                         teardown.push((offset, op.clone()))
@@ -853,9 +851,7 @@ fn answers_fade_once_after_the_windows_close_and_before_the_map_handoff() {
             (fade_at + 14, SceneOp::PanelDestroyAll),
             (
                 fade_at + 14,
-                SceneOp::Presentation {
-                    op: psiv_core::PresentationOp::ReloadMapChunks,
-                },
+                SceneOp::Presentation(psiv_core::PresentationOp::ReloadMapChunks),
             ),
         ];
         if answer != Button::Cancel {

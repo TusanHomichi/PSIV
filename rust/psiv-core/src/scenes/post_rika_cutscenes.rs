@@ -46,7 +46,7 @@ scene! {
     DEMI_RESCUE = "Cutscene_DemiRescue", 0x8008, [
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
+        SceneOp::SetRenderSpritesInCutscene(true),
         SceneOp::RunDialogue {
             source: DialogueSource::Entry(DialogueId(0x42)),
             // `$074A92`: `jsr Event_GetAndRunDialogue3`.
@@ -55,30 +55,26 @@ scene! {
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,
         @panel(0x40),
-        SceneOp::PlaySound { id: SFX_SWORD },
-        SceneOp::WaitFrames { frames: 60 },
+        SceneOp::PlaySound(SFX_SWORD),
+        SceneOp::WaitFrames(60),
         SceneOp::PanelDestroyLast,
         SceneOp::DmaPlanes,
         SceneOp::PanelDestroyLast,
         SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 10 },
+        SceneOp::WaitFrames(10),
         @panel(0x42, 20),
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
+        SceneOp::SetRenderSpritesInCutscene(true),
         // `$074B10`: `popdlg` / `jsr Event_RunDialogue2`: nothing is destroyed.
-        SceneOp::RunDialogueResumeWithWindow {
-            window: DialogueWindow::Retained,
-        },
+        SceneOp::RunDialogueResumeWithWindow(DialogueWindow::Retained),
         SceneOp::RestorePartyHp { amount: 0x1C },
         set_event_flag(0x42),
-        SceneOp::SetSavedMusic {
-            id: MUSIC_RED_ALERT,
-        },
+        SceneOp::SetSavedMusic(MUSIC_RED_ALERT),
         SceneOp::SetMapLoadFlags {
             set: 0x88,
             clear: 0,
         },
-        SceneOp::StartBattle { index: 4 },
-        SceneOp::Return { value: 1 },
+        SceneOp::StartBattle(4),
+        SceneOp::Return(1),
 
     ];
 
@@ -87,29 +83,25 @@ scene! {
     ALYS_WOUNDED = "Cutscene_AlysWounded", 0x8009, [
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
+        SceneOp::SetRenderSpritesInCutscene(true),
         SceneOp::RunDialogue {
             source: DialogueSource::Entry(DialogueId(0x43)),
             window: DialogueWindow::Inline,
         },
-        SceneOp::PlaySound { id: SFX_TELEPORT },
+        SceneOp::PlaySound(SFX_TELEPORT),
         // `$074BD6`: `move.b #3, ($FFFFED52).w` / `jsr Pal_VariableFadeOut`.
         variable_fade(false, 3),
         SceneOp::PanelDestroyAll,
-        SceneOp::Presentation {
-            op: PresentationOp::ReloadMapChunks,
-        },
-        SceneOp::Wait { ticks: 60 },
+        SceneOp::Presentation(PresentationOp::ReloadMapChunks),
+        SceneOp::Wait(60),
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,
         @panel(0x4A, 70),
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
+        SceneOp::SetRenderSpritesInCutscene(true),
         // `$074C48`: `popdlg` / `jsr Event_RunDialogue5`, the `Get5` exit.
-        SceneOp::RunDialogueResumeWithWindow {
-            window: DialogueWindow::Cutscene5,
-        },
-        SceneOp::PlaySound { id: SFX_TELEPORT },
-        SceneOp::Wait { ticks: 70 },
+        SceneOp::RunDialogueResumeWithWindow(DialogueWindow::Cutscene5),
+        SceneOp::PlaySound(SFX_TELEPORT),
+        SceneOp::Wait(70),
         SceneOp::BranchFlag {
             flag: Flag::event(0x12),
             if_set: 32,
@@ -127,7 +119,7 @@ scene! {
             align: 4,
             clear_load_flags: 0x08,
         },
-        SceneOp::PlaySound { id: 0x83 },
+        SceneOp::PlaySound(0x83),
         SceneOp::ObjectAnimation {
             slot: 1,
             object_id: 0x8194,
@@ -138,16 +130,16 @@ scene! {
         SceneOp::FadeIn,
         // `$074D5A` (`ps4.asm:154305`, inside `if revision>0`): dialogue `$2C`
         // is tree 6's, not Krup Inn F1's map binding.
-        SceneOp::SetDialogueTree { rom_addr: TREE_6 },
+        SceneOp::SetDialogueTree(TREE_6),
         // `$074D68`: `clr.b (Render_Sprites_In_Cutscenes).w`.
-        SceneOp::SetRenderSpritesInCutscene { enabled: false },
+        SceneOp::SetRenderSpritesInCutscene(false),
         standard(0x2C),
         // `$074D96`, `$074E26`, `$074E40`: three `popdlg` /
         // `Event_RunDialogue`. Between the first two the cartridge plays
         // `SFXID_HealTechCast` (`$BD`, `$074DB2`) and runs the sparkle object
         // `$1A0` to its end (`loc_74DD4`), which is not drawn here.
         SceneOp::RunDialogueResume,
-        SceneOp::PlaySound { id: 0xBD },
+        SceneOp::PlaySound(0xBD),
         SceneOp::RunDialogueResume,
         SceneOp::RunDialogueResume,
         // `$074EBC`: after Saya's last text, before setting her flag and
@@ -155,15 +147,13 @@ scene! {
         SceneOp::FadeOut,
         set_event_flag(0x12),
         // Both branches join here at `loc_74ECA`.
-        SceneOp::PlaySound { id: MUSIC_PAIN },
+        SceneOp::PlaySound(MUSIC_PAIN),
         SceneOp::RemovePartyMember { who: HAHN },
         SceneOp::ClearCharacterStatus { who: HAHN },
         SceneOp::RemovePartyMember { who: ALYS },
         SceneOp::ClearCharacterStatus { who: ALYS },
         SceneOp::JoinParty { slot: 3, who: DEMI },
-        SceneOp::Presentation {
-            op: PresentationOp::AddMacro { slot: 6 },
-        },
+        SceneOp::Presentation(PresentationOp::AddMacro { slot: 6 }),
         SceneOp::LoadMap {
             map: 0x3F,
             prev_map: 0x3E,
@@ -182,7 +172,7 @@ scene! {
         },
         // `$075044` (`ps4.asm:154465`, inside `if revision>0`): the second
         // tree-6 load, before dialogue `$2D`.
-        SceneOp::SetDialogueTree { rom_addr: TREE_6 },
+        SceneOp::SetDialogueTree(TREE_6),
         standard(0x2D),
         // Ten `popdlg`/`Event_RunDialogue` continuations, with the facing
         // writes between them retained by the presentation lane's timing.
@@ -196,14 +186,14 @@ scene! {
         SceneOp::RunDialogueResume,
         SceneOp::RunDialogueResume,
         SceneOp::RunDialogueResume,
-        SceneOp::SetFollowMode { bits: 1 },
+        SceneOp::SetFollowMode(1),
         SceneOp::MoveActorTo {
             actor: LEADER,
             x: 0x210,
             y: 0x210,
             wait: true,
         },
-        SceneOp::SetFollowMode { bits: 0 },
+        SceneOp::SetFollowMode(0),
         SceneOp::MoveActorTo {
             actor: LEADER,
             x: 0x210,
@@ -216,8 +206,8 @@ scene! {
             speed: 2,
         },
         set_event_flag(0x47),
-        SceneOp::SetDialogueTree { rom_addr: TREE_5 },
-        SceneOp::Return { value: 1 },
+        SceneOp::SetDialogueTree(TREE_5),
+        SceneOp::Return(1),
 
     ];
 
@@ -226,7 +216,7 @@ scene! {
     PSYCO_WAND = "Cutscene_PsycoWand", 0x800A, [
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
+        SceneOp::SetRenderSpritesInCutscene(true),
         cutscene(5),
         SceneOp::LoadMap {
             map: 0x3F,
@@ -237,26 +227,22 @@ scene! {
             align: 0,
             clear_load_flags: 0x08,
         },
-        SceneOp::Wait { ticks: 60 },
-        SceneOp::PlaySound {
-            id: MUSIC_HER_LAST_BREATH,
-        },
+        SceneOp::Wait(60),
+        SceneOp::PlaySound(MUSIC_HER_LAST_BREATH),
         SceneOp::FadeIn,
-        SceneOp::SetFollowMode { bits: 1 },
+        SceneOp::SetFollowMode(1),
         // `$07533C` (`ps4.asm:154633`, inside `if revision>0`): dialogue `$2E`
         // reads tree 6, not Krup Inn F1's map binding.
-        SceneOp::SetDialogueTree { rom_addr: TREE_6 },
+        SceneOp::SetDialogueTree(TREE_6),
         // `$07534A`: `clr.b (Render_Sprites_In_Cutscenes).w`.
-        SceneOp::SetRenderSpritesInCutscene { enabled: false },
+        SceneOp::SetRenderSpritesInCutscene(false),
         standard(0x2E),
-        SceneOp::Presentation {
-            op: PresentationOp::RebuildSprites,
-        },
+        SceneOp::Presentation(PresentationOp::RebuildSprites),
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,
         @panel(0x56, 90),
         @panel(0x57, 20),
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
+        SceneOp::SetRenderSpritesInCutscene(true),
         SceneOp::RunDialogueResume,
         // `$075428`: `move.b #5, ($FFFFED52).w` / `jsr Pal_VariableFadeOut`,
         // then `Panel_DestroyAll`: the panels stay up through the fade. The
@@ -264,25 +250,21 @@ scene! {
         // shell's redraw stays behind it, as in `Cutscene_AlysWounded`.
         variable_fade(false, 5),
         SceneOp::PanelDestroyAll,
-        SceneOp::Presentation {
-            op: PresentationOp::ReloadMapChunks,
-        },
+        SceneOp::Presentation(PresentationOp::ReloadMapChunks),
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,
-        SceneOp::WaitFrames { frames: 60 },
+        SceneOp::WaitFrames(60),
         @panel(0x5A, 40),
         @panel(0x5B, 10),
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
+        SceneOp::SetRenderSpritesInCutscene(true),
         SceneOp::RunDialogueResume,
         @panel(0x5D, 40),
         @panel(0x5E, 120),
         // `$075500`: `move.b #9, ($FFFFED52).w` / `jsr Pal_VariableFadeOut`.
         variable_fade(false, 9),
         SceneOp::PanelDestroyAll,
-        SceneOp::Presentation {
-            op: PresentationOp::ReloadMapChunks,
-        },
-        SceneOp::Wait { ticks: 90 },
+        SceneOp::Presentation(PresentationOp::ReloadMapChunks),
+        SceneOp::Wait(90),
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,
         @panel(0x60, 60),
@@ -298,24 +280,22 @@ scene! {
         @panel(0x65, 60),
         @panel(0x66, 90),
         @panel(0x67, 60),
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
+        SceneOp::SetRenderSpritesInCutscene(true),
         SceneOp::RunDialogueResume,
         SceneOp::PanelDestroyAll,
         SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 90 },
+        SceneOp::WaitFrames(90),
         @panel(0x69, 60),
         @panel(0x6A, 20),
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
+        SceneOp::SetRenderSpritesInCutscene(true),
         SceneOp::RunDialogueResume,
         @panel(0x6C, 120),
         // `$075772`: mode 9 again.
         variable_fade(false, 9),
-        SceneOp::PlaySound {
-            id: SOUND_STOP_MUSIC,
-        },
+        SceneOp::PlaySound(SOUND_STOP_MUSIC),
         SceneOp::PanelDestroyAll,
         SceneOp::RecoverStats,
-        SceneOp::WaitFrames { frames: 60 },
+        SceneOp::WaitFrames(60),
         SceneOp::LoadMap {
             map: 0x39,
             prev_map: 0x00,
@@ -335,9 +315,7 @@ scene! {
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[(9, 5, 0x8F), (9, 6, 0x90)]),
         },
-        SceneOp::Presentation {
-            op: PresentationOp::ReloadMapChunks,
-        },
+        SceneOp::Presentation(PresentationOp::ReloadMapChunks),
         SceneOp::ObjectAnimation {
             slot: 1,
             object_id: 0x8194,
@@ -350,23 +328,23 @@ scene! {
             art_tile: 0x0480,
             frames: 1,
         },
-        SceneOp::PlaySound { id: 0x83 },
+        SceneOp::PlaySound(0x83),
         SceneOp::FadeIn,
         // `$0758EA` (`ps4.asm:154938`, inside `if revision>0`): the late
         // resume's lines are tree 6's too.
-        SceneOp::SetDialogueTree { rom_addr: TREE_6 },
+        SceneOp::SetDialogueTree(TREE_6),
         SceneOp::RunDialogueResume,
         // `$075904..$0759A8`: the cartridge walks object `$C600` and Chaz,
         // swaps Chaz's art and turns him (not drawn here), waits out
         // `DoMapUpdateLoop` `$3B`, then `popdlg` / `Event_RunDialogue` at
         // `$0759A8`: the scene's last page. Chaz's two walks and the camera
         // after it are not drawn either.
-        SceneOp::Wait { ticks: 60 },
+        SceneOp::Wait(60),
         SceneOp::RunDialogueResume,
         set_event_flag(0x63),
         set_event_flag(0x67),
-        SceneOp::SetDialogueTree { rom_addr: TREE_5 },
-        SceneOp::Return { value: 1 },
+        SceneOp::SetDialogueTree(TREE_5),
+        SceneOp::Return(1),
 
     ];
 
@@ -376,24 +354,22 @@ scene! {
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,
         @panel(0x6D),
-        SceneOp::PlaySound { id: SFX_TANDLE },
-        SceneOp::WaitFrames { frames: 6 },
-        SceneOp::PlaySound { id: SFX_TANDLE },
-        SceneOp::WaitFrames { frames: 6 },
-        SceneOp::PlaySound { id: SFX_TANDLE },
-        SceneOp::WaitFrames { frames: 3 },
-        SceneOp::WaitFrames { frames: 120 },
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
+        SceneOp::PlaySound(SFX_TANDLE),
+        SceneOp::WaitFrames(6),
+        SceneOp::PlaySound(SFX_TANDLE),
+        SceneOp::WaitFrames(6),
+        SceneOp::PlaySound(SFX_TANDLE),
+        SceneOp::WaitFrames(3),
+        SceneOp::WaitFrames(120),
+        SceneOp::SetRenderSpritesInCutscene(true),
         SceneOp::RunDialogue {
             source: DialogueSource::Entry(DialogueId(0)),
             window: DialogueWindow::Inline,
         },
-        SceneOp::Wait { ticks: 60 },
+        SceneOp::Wait(60),
         SceneOp::PanelDestroyAll,
-        SceneOp::Presentation {
-            op: PresentationOp::ReloadMapChunks,
-        },
-        SceneOp::Wait { ticks: 60 },
+        SceneOp::Presentation(PresentationOp::ReloadMapChunks),
+        SceneOp::Wait(60),
         // `$075B10`: after the second map-update wait, before Demi's refresh.
         SceneOp::FadeOut,
         // `$075B16..$075C56`: Demi's sequence in Nurvus B4 Part 2 (#414).
@@ -430,15 +406,13 @@ scene! {
             speed: 1,
         },
         face_char(DEMI, Direction::Left),
-        SceneOp::Wait { ticks: 10 },
+        SceneOp::Wait(10),
         face_char(DEMI, Direction::Down),
         // `$075BA0`: `popdlg` / `clr.b Render_Sprites_In_Cutscenes` /
         // `jsr Event_RunDialogue`.
-        SceneOp::SetRenderSpritesInCutscene { enabled: false },
-        SceneOp::RunDialogueResumeWithWindow {
-            window: DialogueWindow::Standard,
-        },
-        SceneOp::SetFollowMode { bits: 5 },
+        SceneOp::SetRenderSpritesInCutscene(false),
+        SceneOp::RunDialogueResumeWithWindow(DialogueWindow::Standard),
+        SceneOp::SetFollowMode(5),
         SceneOp::PanCamera {
             subject: CameraSubject::Actor(ActorRef::Character(DEMI)),
             speed: 1,
@@ -458,51 +432,51 @@ scene! {
             backwards: false,
             frames: 32,
         },
-        SceneOp::Wait { ticks: 60 },
+        SceneOp::Wait(60),
         // `$075C04`: `SFXID_RidingElevator` + `loc_75EE0` (10 triples × 8
         // map-update frames at FG `(14..=16, 12)`).
-        SceneOp::PlaySound { id: 0xE0 },
+        SceneOp::PlaySound(0xE0),
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[(14, 12, 0xAD), (15, 12, 0xAE), (16, 12, 0xAF)]),
         },
-        SceneOp::Wait { ticks: 8 },
+        SceneOp::Wait(8),
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[(14, 12, 0xB0), (15, 12, 0xB1), (16, 12, 0xB2)]),
         },
-        SceneOp::Wait { ticks: 8 },
+        SceneOp::Wait(8),
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[(14, 12, 0xB3), (15, 12, 0xB4), (16, 12, 0xB5)]),
         },
-        SceneOp::Wait { ticks: 8 },
+        SceneOp::Wait(8),
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[(14, 12, 0xB6), (15, 12, 0xB7), (16, 12, 0xB8)]),
         },
-        SceneOp::Wait { ticks: 8 },
+        SceneOp::Wait(8),
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[(14, 12, 0xB9), (15, 12, 0xBA), (16, 12, 0xBB)]),
         },
-        SceneOp::Wait { ticks: 8 },
+        SceneOp::Wait(8),
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[(14, 12, 0xB9), (15, 12, 0xBC), (16, 12, 0xBB)]),
         },
-        SceneOp::Wait { ticks: 8 },
+        SceneOp::Wait(8),
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[(14, 12, 0xB9), (15, 12, 0xBD), (16, 12, 0xBB)]),
         },
-        SceneOp::Wait { ticks: 8 },
+        SceneOp::Wait(8),
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[(14, 12, 0xB9), (15, 12, 0xBE), (16, 12, 0xBB)]),
         },
-        SceneOp::Wait { ticks: 8 },
+        SceneOp::Wait(8),
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[(14, 12, 0xB9), (15, 12, 0xBF), (16, 12, 0xBB)]),
         },
-        SceneOp::Wait { ticks: 8 },
+        SceneOp::Wait(8),
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[(14, 12, 0xB9), (15, 12, 0xC0), (16, 12, 0xBB)]),
         },
-        SceneOp::Wait { ticks: 8 },
-        SceneOp::Wait { ticks: 60 },
+        SceneOp::Wait(8),
+        SceneOp::Wait(60),
         // `$075C2A`: `Event_StepObject` (`d1 = -$10000`, `d2 = $2F`) -> 48
         // frames up from `$190` to `$160`.
         SceneOp::StepObjectAlongFacing {
@@ -510,65 +484,63 @@ scene! {
             backwards: false,
             frames: 48,
         },
-        SceneOp::Wait { ticks: 60 },
+        SceneOp::Wait(60),
         // `$075C3A`: `SFXID_RidingElevator` + `loc_75F54` (10 triples × 6
         // map-update frames at FG `(14..=16, 12)`).
-        SceneOp::PlaySound { id: 0xE0 },
+        SceneOp::PlaySound(0xE0),
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[(14, 12, 0xB9), (15, 12, 0xC0), (16, 12, 0xBB)]),
         },
-        SceneOp::Wait { ticks: 6 },
+        SceneOp::Wait(6),
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[(14, 12, 0xB9), (15, 12, 0xBF), (16, 12, 0xBB)]),
         },
-        SceneOp::Wait { ticks: 6 },
+        SceneOp::Wait(6),
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[(14, 12, 0xB9), (15, 12, 0xBE), (16, 12, 0xBB)]),
         },
-        SceneOp::Wait { ticks: 6 },
+        SceneOp::Wait(6),
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[(14, 12, 0xB9), (15, 12, 0xBD), (16, 12, 0xBB)]),
         },
-        SceneOp::Wait { ticks: 6 },
+        SceneOp::Wait(6),
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[(14, 12, 0xB9), (15, 12, 0xBC), (16, 12, 0xBB)]),
         },
-        SceneOp::Wait { ticks: 6 },
+        SceneOp::Wait(6),
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[(14, 12, 0xB9), (15, 12, 0xBA), (16, 12, 0xBB)]),
         },
-        SceneOp::Wait { ticks: 6 },
+        SceneOp::Wait(6),
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[(14, 12, 0xB6), (15, 12, 0xB7), (16, 12, 0xB8)]),
         },
-        SceneOp::Wait { ticks: 6 },
+        SceneOp::Wait(6),
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[(14, 12, 0xB3), (15, 12, 0xB4), (16, 12, 0xB5)]),
         },
-        SceneOp::Wait { ticks: 6 },
+        SceneOp::Wait(6),
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[(14, 12, 0xB0), (15, 12, 0xB1), (16, 12, 0xB2)]),
         },
-        SceneOp::Wait { ticks: 6 },
+        SceneOp::Wait(6),
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[(14, 12, 0xAD), (15, 12, 0xAE), (16, 12, 0xAF)]),
         },
-        SceneOp::Wait { ticks: 6 },
-        SceneOp::Wait { ticks: 60 },
+        SceneOp::Wait(6),
+        SceneOp::Wait(60),
         // `$075C56`.
         SceneOp::RunDialogueResume,
         // `$075C5C`: `SFXID_PowerDown`, map update `$77+1`, then two words of
         // `Palette_Line_2` (`$075C70`, `$075C76`) and sixty frames.
-        SceneOp::PlaySound { id: 0xE4 },
-        SceneOp::Wait { ticks: 120 },
-        SceneOp::Presentation {
-            op: PresentationOp::SetPaletteWords {
+        SceneOp::PlaySound(0xE4),
+        SceneOp::Wait(120),
+        SceneOp::Presentation(PresentationOp::SetPaletteWords {
                 offset: 0x1C,
                 first: 0x0024,
                 second: 0x0240,
-            },
-        },
-        SceneOp::WaitFrames { frames: 60 },
+            }),
+        SceneOp::WaitFrames(60),
         // `$075C94`.
         SceneOp::RunDialogueResume,
         // A fresh screen, panel `$70`, `$13+1` frames, and the `Get5` page
@@ -577,13 +549,11 @@ scene! {
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,
         @panel(0x70, 20),
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
-        SceneOp::RunDialogueResumeWithWindow {
-            window: DialogueWindow::Cutscene5,
-        },
+        SceneOp::SetRenderSpritesInCutscene(true),
+        SceneOp::RunDialogueResumeWithWindow(DialogueWindow::Cutscene5),
         // `$075CDA`: `Sound_StopMusic`, map update `$13+1`.
-        SceneOp::PlaySound { id: 0xFB },
-        SceneOp::Wait { ticks: 20 },
+        SceneOp::PlaySound(0xFB),
+        SceneOp::Wait(20),
         SceneOp::LoadMap {
             map: 0x00,
             prev_map: 0xAC,
@@ -593,9 +563,7 @@ scene! {
             align: 0,
             clear_load_flags: 0x08,
         },
-        SceneOp::PlaySound {
-            id: MUSIC_FIELD_MOTABIA,
-        },
+        SceneOp::PlaySound(MUSIC_FIELD_MOTABIA),
         SceneOp::FadeIn,
         // `jsr (Event_MotaSpaceportAppearing).l` — the routine's `loc_6B7FA`
         // writes BG chunk (26,45) to `$3F` and refreshes the plane, which is
@@ -621,18 +589,16 @@ scene! {
         // loads unguarded after `Event_MotaSpaceportAppearing` (revision
         // independent, so it is a plain transcription gap rather than a
         // revision one).
-        SceneOp::SetDialogueTree { rom_addr: TREE_36 },
+        SceneOp::SetDialogueTree(TREE_36),
         // `$075D90/$075D96`: a second init/in after loading the tree.
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,
         @panel(0x73, 30),
         @panel(0x74, 60),
         @panel(0x75, 20),
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
+        SceneOp::SetRenderSpritesInCutscene(true),
         // `$075DF8`: `popdlg` / `jsr Event_RunDialogue5`, the `Get5` exit.
-        SceneOp::RunDialogueResumeWithWindow {
-            window: DialogueWindow::Cutscene5,
-        },
+        SceneOp::RunDialogueResumeWithWindow(DialogueWindow::Cutscene5),
         SceneOp::RemovePartyMember { who: GRYZ },
         SceneOp::ClearCharacterStatus { who: GRYZ },
         SceneOp::RemovePartyMember { who: DEMI },
@@ -652,7 +618,7 @@ scene! {
         set_event_flag(0x68),
         set_event_flag(0x66),
         set_event_flag(0x61),
-        SceneOp::Return { value: 1 },
+        SceneOp::Return(1),
 
     ];
 }
@@ -667,9 +633,9 @@ mod tests {
             .ops
             .iter()
             .filter_map(|op| match op {
-                SceneOp::Presentation {
-                    op: PresentationOp::SetPaletteWords { offset, .. },
-                } => Some(*offset),
+                SceneOp::Presentation(PresentationOp::SetPaletteWords { offset, .. }) => {
+                    Some(*offset)
+                }
                 _ => None,
             })
             .collect();

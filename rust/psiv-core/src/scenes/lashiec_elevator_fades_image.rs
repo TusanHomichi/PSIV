@@ -5,7 +5,7 @@ use Fixed::{In, Init, Out};
 fn lashiec_exit_matches(ops: &[SceneOp]) -> bool {
     let Some(resume) = ops
         .iter()
-        .position(|op| matches!(op, SceneOp::RunDialogueResumeWithWindow { .. }))
+        .position(|op| matches!(op, SceneOp::RunDialogueResumeWithWindow(_)))
     else {
         return false;
     };

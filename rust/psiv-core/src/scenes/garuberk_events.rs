@@ -37,7 +37,7 @@ const TEMP_EYEBALL_2: u16 = 0x16;
 
 /// One table row's frames: `d0 = 3` around `RefreshPlane`, `RunMapUpdates` and
 /// `DMAPlanes_VInt`, four map-update frames.
-const ROW_FRAMES: SceneOp = SceneOp::Wait { ticks: 4 };
+const ROW_FRAMES: SceneOp = SceneOp::Wait(4);
 
 /// A table row: the chunk above the leader (`-$20`) and the one under.
 const fn row(chunks: &'static [(i32, i32, u16)]) -> SceneOp {
@@ -52,7 +52,7 @@ scene! {
     /// (`ps4.asm:148638-148692`): the guard, `SFXID_Fusion`, then `loc_6F4D4`'s
     /// nine rows, ending on `$34` above and `$3C` under.
     DOOR_OPENING_1 = "Event_GaruberkTwDoorOpening1", 0x0035, [
-        SceneOp::PlaySound { id: SFX_FUSION },
+        SceneOp::PlaySound(SFX_FUSION),
         row(&[(0, -32, 0x30), (0, 0, 0x38)]),
         ROW_FRAMES,
         row(&[(0, -32, 0x31), (0, 0, 0x39)]),
@@ -78,7 +78,7 @@ scene! {
     /// (`ps4.asm:148694-148746`): the same, from `loc_6F588`, ending on `$3E`
     /// above and `$3C` under.
     DOOR_OPENING_2 = "Event_GaruberkTwDoorOpening2", 0x0036, [
-        SceneOp::PlaySound { id: SFX_FUSION },
+        SceneOp::PlaySound(SFX_FUSION),
         row(&[(0, -32, 0x35), (0, 0, 0x38)]),
         ROW_FRAMES,
         row(&[(0, -32, 0x36), (0, 0, 0x39)]),
@@ -110,11 +110,9 @@ scene! {
         SceneOp::FadeOut,
         SceneOp::TakeMapTransition,
         row(&[(0, 0, 0x3C), (0, -16, 0x3E)]),
-        SceneOp::WaitFrames { frames: 1 },
+        SceneOp::WaitFrames(1),
         SceneOp::FadeIn,
-        SceneOp::PlaySound {
-            id: SFX_ENEMY_ATTACK_3,
-        },
+        SceneOp::PlaySound(SFX_ENEMY_ATTACK_3),
         SceneOp::MoveActorOffset {
             actor: LEADER,
             dx: 0,
@@ -122,9 +120,7 @@ scene! {
             wait: true,
         },
         SceneOp::OverlapCharacters,
-        SceneOp::PlaySound {
-            id: SFX_ENEMY_ATTACK_4,
-        },
+        SceneOp::PlaySound(SFX_ENEMY_ATTACK_4),
         row(&[(0, -32, 0x3E), (0, 0, 0x3C)]),
         ROW_FRAMES,
         row(&[(0, -32, 0x3D), (0, 0, 0x3B)]),
@@ -145,11 +141,9 @@ scene! {
         SceneOp::FadeOut,
         SceneOp::TakeMapTransition,
         row(&[(0, 0, 0x3C), (0, -16, 0x34)]),
-        SceneOp::WaitFrames { frames: 1 },
+        SceneOp::WaitFrames(1),
         SceneOp::FadeIn,
-        SceneOp::PlaySound {
-            id: SFX_ENEMY_ATTACK_3,
-        },
+        SceneOp::PlaySound(SFX_ENEMY_ATTACK_3),
         SceneOp::MoveActorOffset {
             actor: LEADER,
             dx: 0,
@@ -157,9 +151,7 @@ scene! {
             wait: true,
         },
         SceneOp::OverlapCharacters,
-        SceneOp::PlaySound {
-            id: SFX_ENEMY_ATTACK_4,
-        },
+        SceneOp::PlaySound(SFX_ENEMY_ATTACK_4),
         row(&[(0, -32, 0x34), (0, 0, 0x3C)]),
         ROW_FRAMES,
         row(&[(0, -32, 0x33), (0, 0, 0x3B)]),
@@ -179,33 +171,25 @@ scene! {
     /// GaruberkTower_Part2's other layout, the one `MapDataMan_GaruberkTowerPart2`
     /// loads while the flag is set.
     EYE_ACTION_1 = "Event_GaruberkTwEyeAction1", 0x0039, [
-        SceneOp::Presentation {
-            op: PresentationOp::LoadSceneAsset {
+        SceneOp::Presentation(PresentationOp::LoadSceneAsset {
                 source_rom_addr: 0x1C_7460,
                 destination_ram: 0xFFFF_0000,
-            },
-        },
-        SceneOp::Presentation {
-            op: PresentationOp::LoadSceneAsset {
+            }),
+        SceneOp::Presentation(PresentationOp::LoadSceneAsset {
                 source_rom_addr: 0x1C_79F0,
                 destination_ram: 0xFFFF_09E0,
-            },
-        },
-        SceneOp::Presentation {
-            op: PresentationOp::LoadSceneAsset {
+            }),
+        SceneOp::Presentation(PresentationOp::LoadSceneAsset {
                 source_rom_addr: 0x1C_7FE0,
                 destination_ram: 0xFFFF_13C0,
-            },
-        },
-        SceneOp::PlaySound { id: SFX_FUSION },
+            }),
+        SceneOp::PlaySound(SFX_FUSION),
         SceneOp::SetFlag {
             flag: Flag::temp(TEMP_EYEBALL),
             value: true,
         },
-        SceneOp::Presentation {
-            op: PresentationOp::GaruberkEyeArtCycle { frames: 60 },
-        },
-        SceneOp::WaitFrames { frames: 60 },
+        SceneOp::Presentation(PresentationOp::GaruberkEyeArtCycle { frames: 60 }),
+        SceneOp::WaitFrames(60),
         SceneOp::ReplaceMapLayout {
             fg: 0x1C_8F7A,
             bg: 0x1C_92BA,
@@ -218,11 +202,9 @@ scene! {
     /// `TempEveFlag_GrbkTwEyeball2`, which `MapDataMan_GaruberkTowerPart6` reads at
     /// the next load of Part6. The layout here does not change.
     EYE_ACTION_2 = "Event_GaruberkTwEyeAction2", 0x003A, [
-        SceneOp::PlaySound { id: SFX_FUSION },
-        SceneOp::Presentation {
-            op: PresentationOp::GaruberkEyeArtCycle { frames: 120 },
-        },
-        SceneOp::WaitFrames { frames: 120 },
+        SceneOp::PlaySound(SFX_FUSION),
+        SceneOp::Presentation(PresentationOp::GaruberkEyeArtCycle { frames: 120 }),
+        SceneOp::WaitFrames(120),
         SceneOp::SetFlag {
             flag: Flag::temp(TEMP_EYEBALL_2),
             value: true,

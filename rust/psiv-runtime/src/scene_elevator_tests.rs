@@ -129,7 +129,7 @@ fn an_added_fade_length_wait_double_counts_frames_even_with_the_same_map_outcome
         .find(|scene| scene.event.0 == 0x14)
         .unwrap();
     let mut altered = scene.ops.to_vec();
-    altered.insert(2, SceneOp::WaitFrames { frames: 14 });
+    altered.insert(2, SceneOp::WaitFrames(14));
     let result = ride(&mut rt, Some(Box::leak(altered.into_boxed_slice())));
     assert!(
         !result.clock_matches(),

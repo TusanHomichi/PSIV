@@ -80,11 +80,11 @@ fn trace(ops: &'static [SceneOp]) -> Vec<String> {
                         assert_eq!(steps.pop().as_deref(), Some("out"));
                         steps.push("init".into());
                     }
-                    SceneOp::PanelCreate { id } => steps.push(format!("panel {id:X}")),
-                    SceneOp::Presentation {
-                        op: PresentationOp::ReloadMapChunks,
-                    } => steps.push("chunks".into()),
-                    SceneOp::SetDialogueTree { rom_addr: 0x1F9020 } => steps.push("tree 36".into()),
+                    SceneOp::PanelCreate(id) => steps.push(format!("panel {id:X}")),
+                    SceneOp::Presentation(PresentationOp::ReloadMapChunks) => {
+                        steps.push("chunks".into())
+                    }
+                    SceneOp::SetDialogueTree(0x1F9020) => steps.push("tree 36".into()),
                     _ => {}
                 },
                 SceneEffect::Faulted(fault) => panic!("Zio faulted: {fault:?}"),
@@ -148,7 +148,7 @@ fn zio_fixed_fades_run_around_dialogue_maps_and_party_removals() {
     // $075D84's tree load separates the two init/in pairs, before panel $73.
     let tree = ops
         .iter()
-        .position(|op| *op == SceneOp::SetDialogueTree { rom_addr: 0x1F9020 })
+        .position(|op| *op == SceneOp::SetDialogueTree(0x1F9020))
         .unwrap();
     assert_eq!(
         &ops[tree - 3..tree + 4],
@@ -156,20 +156,16 @@ fn zio_fixed_fades_run_around_dialogue_maps_and_party_removals() {
             SceneOp::FadeOut,
             SceneOp::InitVramAndCram,
             SceneOp::FadeIn,
-            SceneOp::SetDialogueTree { rom_addr: 0x1F9020 },
+            SceneOp::SetDialogueTree(0x1F9020),
             SceneOp::InitVramAndCram,
             SceneOp::FadeIn,
-            SceneOp::PanelCreate { id: 0x73 },
+            SceneOp::PanelCreate(0x73),
         ]
     );
     // Run5 owns its closing fade at $075DF8, before the removals; no scene Out.
     let text = ops
         .iter()
-        .rposition(|op| {
-            *op == SceneOp::RunDialogueResumeWithWindow {
-                window: DialogueWindow::Cutscene5,
-            }
-        })
+        .rposition(|op| *op == SceneOp::RunDialogueResumeWithWindow(DialogueWindow::Cutscene5))
         .unwrap();
     assert_eq!(ops[text + 1], SceneOp::RemovePartyMember { who: CharId(4) });
 }
@@ -179,7 +175,7 @@ fn missing_or_misplaced_repaired_fades_change_the_zio_trace() {
     let ops = ZIO_DEFEATED.ops;
     let tree = ops
         .iter()
-        .position(|op| matches!(op, SceneOp::SetDialogueTree { .. }))
+        .position(|op| matches!(op, SceneOp::SetDialogueTree(_)))
         .unwrap();
     // The five calls restored at $075D72..$075D96.
     for index in [tree - 3, tree - 2, tree - 1, tree + 1, tree + 2] {
@@ -191,7 +187,7 @@ fn missing_or_misplaced_repaired_fades_change_the_zio_trace() {
         let fade = moved.remove(index);
         let panel = moved
             .iter()
-            .position(|op| *op == SceneOp::PanelCreate { id: 0x73 })
+            .position(|op| *op == SceneOp::PanelCreate(0x73))
             .unwrap();
         moved.insert(panel + 1, fade);
         assert_ne!(trace(Box::leak(moved.into_boxed_slice())), expected());
@@ -205,10 +201,8 @@ fn bioplant_boundary(ops: &[SceneOp]) -> bool {
         matches!(
             span,
             [
-                SceneOp::Presentation {
-                    op: PresentationOp::ReloadMapChunks,
-                },
-                SceneOp::Wait { ticks: 60 },
+                SceneOp::Presentation(PresentationOp::ReloadMapChunks),
+                SceneOp::Wait(60),
                 SceneOp::FadeOut,
                 SceneOp::DespawnNpc {
                     npc_index: 0,
@@ -241,7 +235,7 @@ fn moving_the_second_init_in_before_the_tree_changes_the_trace() {
     let mut ops = ZIO_DEFEATED.ops.to_vec();
     let tree = ops
         .iter()
-        .position(|op| matches!(op, SceneOp::SetDialogueTree { .. }))
+        .position(|op| matches!(op, SceneOp::SetDialogueTree(_)))
         .unwrap();
     // Move the pair across only the tree load: all fourteen fade kinds
     // remain in the same order, but their retail boundary is lost.

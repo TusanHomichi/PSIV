@@ -33,16 +33,13 @@ fn vahals_barrier_expands_four_rows_from_the_pack() {
         .ops
         .iter()
         .find_map(|op| match op {
-            SceneOp::Presentation {
-                op:
-                    PresentationOp::PaletteCycleFromTable {
-                        source_rom_addr,
-                        offset,
-                        second_skip,
-                        steps,
-                        frame_delay,
-                    },
-            } => Some((
+            SceneOp::Presentation(PresentationOp::PaletteCycleFromTable {
+                source_rom_addr,
+                offset,
+                second_skip,
+                steps,
+                frame_delay,
+            }) => Some((
                 *source_rom_addr,
                 *offset,
                 *second_skip,
@@ -73,9 +70,9 @@ fn vahals_barrier_expands_four_rows_from_the_pack() {
         .ops
         .iter()
         .filter_map(|op| match op {
-            SceneOp::Presentation {
-                op: PresentationOp::SetPaletteWords { first, second, .. },
-            } => Some((*first, *second)),
+            SceneOp::Presentation(PresentationOp::SetPaletteWords { first, second, .. }) => {
+                Some((*first, *second))
+            }
             _ => None,
         })
         .collect();
@@ -93,15 +90,12 @@ fn zios_barrier_expands_three_series_from_the_pack() {
         .ops
         .iter()
         .find_map(|op| match op {
-            SceneOp::Presentation {
-                op:
-                    PresentationOp::PaletteRampFromTable {
-                        source_rom_addr,
-                        destination_ram,
-                        steps,
-                        frame_delay,
-                    },
-            } => Some((*source_rom_addr, *destination_ram, *steps, *frame_delay)),
+            SceneOp::Presentation(PresentationOp::PaletteRampFromTable {
+                source_rom_addr,
+                destination_ram,
+                steps,
+                frame_delay,
+            }) => Some((*source_rom_addr, *destination_ram, *steps, *frame_delay)),
             _ => None,
         })
         .expect("the barrier ramp");

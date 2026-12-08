@@ -167,11 +167,10 @@ fn alarm_blocks_for_eight_stages_in_each_direction_before_dialogue() {
             match event {
                 RuntimeEvent::ScenePresentation {
                     op:
-                        psiv_core::SceneOp::Presentation {
-                            op:
-                                psiv_core::PresentationOp::FadeToRed { .. }
-                                | psiv_core::PresentationOp::FadeFromRed { .. },
-                        },
+                        psiv_core::SceneOp::Presentation(
+                            psiv_core::PresentationOp::FadeToRed { .. }
+                            | psiv_core::PresentationOp::FadeFromRed { .. },
+                        ),
                     ..
                 } => fade_ticks.push(tick),
                 RuntimeEvent::SceneDialogue { .. } => {

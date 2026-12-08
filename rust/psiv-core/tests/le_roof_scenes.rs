@@ -51,7 +51,7 @@ fn trace(ops: &'static [SceneOp]) -> String {
                     "F".to_owned()
                 }
                 SceneEffect::Presentation { op } => match op {
-                    SceneOp::Presentation { op } => match op {
+                    SceneOp::Presentation(op) => match op {
                         PresentationOp::FadeFromRed { .. } => "R".to_owned(),
                         PresentationOp::TwoLinePaletteFade { fade_in: true, .. } => {
                             fade = FADE_UP;
@@ -77,7 +77,7 @@ fn trace(ops: &'static [SceneOp]) -> String {
                         PresentationOp::ReloadMapChunks => "M".to_owned(),
                         other => panic!("unexpected record {other:?}"),
                     },
-                    SceneOp::PlaySound { id } => format!("S{id:02X}"),
+                    SceneOp::PlaySound(id) => format!("S{id:02X}"),
                     SceneOp::FadeOut => {
                         fade = FADE_UP;
                         "O".to_owned()
@@ -87,9 +87,9 @@ fn trace(ops: &'static [SceneOp]) -> String {
                         "I".to_owned()
                     }
                     SceneOp::InitVramAndCram => "V".to_owned(),
-                    SceneOp::PanelCreate { .. } => "P".to_owned(),
+                    SceneOp::PanelCreate(_) => "P".to_owned(),
                     // The panel byte (#630) spends no frame and draws nothing here.
-                    SceneOp::DmaPlanes | SceneOp::SetRenderSpritesInCutscene { .. } => continue,
+                    SceneOp::DmaPlanes | SceneOp::SetRenderSpritesInCutscene(_) => continue,
                     other => panic!("unexpected op {other:?}"),
                 },
                 _ => continue,
@@ -152,12 +152,10 @@ fn from(event: u16, first: usize) -> &'static [SceneOp] {
     assert!(
         matches!(
             ops[first],
-            SceneOp::Presentation {
-                op: PresentationOp::TwoLinePaletteFade {
-                    fade_in: true,
-                    mode: 2
-                }
-            }
+            SceneOp::Presentation(PresentationOp::TwoLinePaletteFade {
+                fade_in: true,
+                mode: 2
+            })
         ),
         "op {first} of {event:#x} is the fade up"
     );
@@ -173,7 +171,7 @@ fn from(event: u16, first: usize) -> &'static [SceneOp] {
 #[test]
 fn meeting_le_roof_runs_its_colour_loops_without_map_updates() {
     let ops = scene_for(EventIndex(0x0048)).unwrap().ops;
-    assert!(matches!(ops[9], SceneOp::PlaySound { id: 0xA1 }));
+    assert!(matches!(ops[9], SceneOp::PlaySound(0xA1)));
     assert_eq!(
         trace(from(0x0048, 10)),
         "U .45 C180 .180 G71 .71 C120 .120 D0 .1 C120 .120 SFB B .45 M K18711A U .45 S9A F"
@@ -186,11 +184,9 @@ fn meeting_le_roof_runs_its_colour_loops_without_map_updates() {
 #[test]
 fn a_meeting_le_roof_without_its_palette_return_is_rejected() {
     static NO_RETURN: &[SceneOp] = &[
-        SceneOp::PlaySound { id: 0xFB },
-        SceneOp::Presentation {
-            op: PresentationOp::ReloadMapChunks,
-        },
-        SceneOp::PlaySound { id: 0x9A },
+        SceneOp::PlaySound(0xFB),
+        SceneOp::Presentation(PresentationOp::ReloadMapChunks),
+        SceneOp::PlaySound(0x9A),
         SceneOp::SetFlag {
             flag: Flag::event(0xD1),
             value: true,
@@ -199,7 +195,7 @@ fn a_meeting_le_roof_without_its_palette_return_is_rejected() {
     let ops = scene_for(EventIndex(0x0048)).unwrap().ops;
     let stop = ops
         .iter()
-        .position(|op| matches!(op, SceneOp::PlaySound { id: 0xFB }))
+        .position(|op| matches!(op, SceneOp::PlaySound(0xFB)))
         .expect("the stop");
     assert_eq!(trace(NO_RETURN), "SFB M S9A F");
     assert_eq!(trace(&ops[stop..]), "SFB B .45 M K18711A U .45 S9A F");
@@ -230,25 +226,21 @@ fn le_roof_again_runs_its_loops_then_a_map_update_wait() {
 #[test]
 fn the_old_le_roof_policy_is_rejected() {
     static OLD: &[SceneOp] = &[
-        SceneOp::Presentation {
-            op: PresentationOp::FadeFromRed { lines: 2 },
-        },
-        SceneOp::Wait { ticks: 180 },
-        SceneOp::Wait { ticks: 120 },
+        SceneOp::Presentation(PresentationOp::FadeFromRed { lines: 2 }),
+        SceneOp::Wait(180),
+        SceneOp::Wait(120),
         SceneOp::RunDialogue {
             source: psiv_core::DialogueSource::Entry(DialogueId(0x0B)),
             window: psiv_core::DialogueWindow::Standard,
         },
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,
-        SceneOp::PanelCreate { id: 0x11B },
-        SceneOp::RunDialogueResumeWithWindow {
-            window: psiv_core::DialogueWindow::Cutscene3,
-        },
+        SceneOp::PanelCreate(0x11B),
+        SceneOp::RunDialogueResumeWithWindow(psiv_core::DialogueWindow::Cutscene3),
         SceneOp::FadeOut,
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,
-        SceneOp::PanelCreate { id: 0x125 },
+        SceneOp::PanelCreate(0x125),
         SceneOp::RunDialogue {
             source: psiv_core::DialogueSource::Entry(DialogueId(0x0C)),
             window: psiv_core::DialogueWindow::Cutscene,
@@ -300,13 +292,10 @@ fn both_le_roof_scenes_load_the_picture_before_their_dma() {
         let assets: Vec<_> = ops
             .iter()
             .filter_map(|op| match op {
-                SceneOp::Presentation {
-                    op:
-                        PresentationOp::LoadSceneAsset {
-                            source_rom_addr,
-                            destination_ram,
-                        },
-                } => Some((*source_rom_addr, *destination_ram)),
+                SceneOp::Presentation(PresentationOp::LoadSceneAsset {
+                    source_rom_addr,
+                    destination_ram,
+                }) => Some((*source_rom_addr, *destination_ram)),
                 _ => None,
             })
             .collect();
@@ -314,7 +303,7 @@ fn both_le_roof_scenes_load_the_picture_before_their_dma() {
         assert!(
             !ops.iter().any(|op| matches!(
                 op,
-                SceneOp::PanelCreate { .. } | SceneOp::InitVramAndCram | SceneOp::LoadArt { .. }
+                SceneOp::PanelCreate(_) | SceneOp::InitVramAndCram | SceneOp::LoadArt { .. }
             ) && !std::ptr::eq(*op, ops[0])),
             "{event:#x}: nothing else draws between the art and the DMA"
         );

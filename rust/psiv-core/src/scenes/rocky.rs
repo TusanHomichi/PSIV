@@ -72,10 +72,8 @@ const fn gone(npc: usize) -> SceneOp {
     }
 }
 
-const REBUILD: SceneOp = SceneOp::Presentation {
-    op: PresentationOp::RebuildSprites,
-};
-const VINT: SceneOp = SceneOp::WaitFrames { frames: 1 };
+const REBUILD: SceneOp = SceneOp::Presentation(PresentationOp::RebuildSprites);
+const VINT: SceneOp = SceneOp::WaitFrames(1);
 
 scene! {
     /// `$0073`, `Event_RockyFound`, retail `$07269E..$0726C3`
@@ -190,9 +188,7 @@ scene! {
             clear_load_flags: 0x08,
         },
         // 54-55.
-        SceneOp::PlaySound {
-            id: MUSIC_A_HAPPY_SETTLEMENT,
-        },
+        SceneOp::PlaySound(MUSIC_A_HAPPY_SETTLEMENT),
         SceneOp::FadeIn,
         // 56-57: the owner at `$FFFFC340`, in the new map's tree 11.
         face(ActorRef::Npc(1), Direction::Right),

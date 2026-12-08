@@ -89,7 +89,7 @@ fn sounds(log: &[(u32, SceneEffect)]) -> Vec<(u32, u8)> {
     log.iter()
         .filter_map(|(frame, e)| match e {
             SceneEffect::Presentation {
-                op: SceneOp::PlaySound { id },
+                op: SceneOp::PlaySound(id),
             } => Some((*frame, *id)),
             _ => None,
         })
@@ -131,14 +131,11 @@ fn the_recovery_tile_restores_the_party_after_ninety_six_frames() {
         .filter_map(|(_, e)| match e {
             SceneEffect::Presentation {
                 op:
-                    SceneOp::Presentation {
-                        op:
-                            PresentationOp::PaletteToneFlash {
-                                brighten,
-                                words: 32,
-                                frames: 16,
-                            },
-                    },
+                    SceneOp::Presentation(PresentationOp::PaletteToneFlash {
+                        brighten,
+                        words: 32,
+                        frames: 16,
+                    }),
             } => Some(*brighten),
             _ => None,
         })

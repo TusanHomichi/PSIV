@@ -73,7 +73,7 @@ scene! {
             words: 16,
             start: 48,
         },
-        SceneOp::WaitFrames { frames: 1 },
+        SceneOp::WaitFrames(1),
         SceneOp::CreateFieldObject {
             slot: SEKREAS_SLOT,
             object_id: NPC_SCRIPT_MOVE,
@@ -81,33 +81,23 @@ scene! {
             x: 0x3E0,
             y: 0x1C0,
         },
-        SceneOp::Presentation {
-            op: PresentationOp::RebuildSprites,
-        },
-        SceneOp::WaitFrames { frames: 1 },
-        SceneOp::Presentation {
-            op: PresentationOp::WalkObject {
+        SceneOp::Presentation(PresentationOp::RebuildSprites),
+        SceneOp::WaitFrames(1),
+        SceneOp::Presentation(PresentationOp::WalkObject {
                 slot: SEKREAS_SLOT,
                 x: 0x3E0,
                 y: 0x120,
                 y_first: false,
-            },
-        },
-        SceneOp::Wait {
-            ticks: SEKREAS_WALK_FRAMES,
-        },
+            }),
+        SceneOp::Wait(SEKREAS_WALK_FRAMES),
         SceneOp::RunDialogueResume,
-        SceneOp::Presentation {
-            op: PresentationOp::WalkObject {
+        SceneOp::Presentation(PresentationOp::WalkObject {
                 slot: SEKREAS_SLOT,
                 x: 0x3E0,
                 y: 0x1C0,
                 y_first: false,
-            },
-        },
-        SceneOp::Wait {
-            ticks: SEKREAS_WALK_FRAMES,
-        },
+            }),
+        SceneOp::Wait(SEKREAS_WALK_FRAMES),
         SceneOp::DespawnNpc {
             npc_index: SEKREAS_SLOT,
             count: 1,
@@ -161,13 +151,13 @@ scene! {
         clinic_y(0x140, 14, 20),
         // 8-15: `loc_733F2`, on the row's object.
         face_leader(0x13),
-        SceneOp::Jump { to: 16 },
+        SceneOp::Jump(16),
         face_leader(0xF),
-        SceneOp::Jump { to: 16 },
+        SceneOp::Jump(16),
         face_leader(0xD),
-        SceneOp::Jump { to: 16 },
+        SceneOp::Jump(16),
         face_leader(0x11),
-        SceneOp::Jump { to: 16 },
+        SceneOp::Jump(16),
         // 16-19: `EventFlag_DarkForce2` picks the line.
         SceneOp::BranchFlag {
             flag: Flag::event(0x9E),

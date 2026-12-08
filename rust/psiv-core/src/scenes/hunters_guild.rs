@@ -292,7 +292,7 @@ const fn board(step: JobBoardStep) -> SceneOp {
 }
 
 const HOLD: SceneOp = board(JobBoardStep::Hold);
-const BACK_TO_PROMPT: SceneOp = SceneOp::Jump { to: PROMPT };
+const BACK_TO_PROMPT: SceneOp = SceneOp::Jump(PROMPT);
 
 /// `cmpi.b #$1F, d0 / bcs`: past the tree load when the row's line is below.
 const fn tree_test(line: GuildLine) -> SceneOp {
@@ -308,21 +308,21 @@ static OPS: &[SceneOp] = &[
     SceneOp::Guild(GuildOp::Dispatch),
     // `.doinprogress`.
     tree_test(GuildLine::Progress),
-    SceneOp::SetDialogueTree { rom_addr: TREE_27 },
+    SceneOp::SetDialogueTree(TREE_27),
     row_line(GuildLine::Progress),
-    SceneOp::SetDialogueTree { rom_addr: TREE_26 },
+    SceneOp::SetDialogueTree(TREE_26),
     SceneOp::End,
     // `.handlemiledead`: tree 27's entry `$19`, then both of the job's flags.
-    SceneOp::SetDialogueTree { rom_addr: TREE_27 },
+    SceneOp::SetDialogueTree(TREE_27),
     line(0x19),
-    SceneOp::SetDialogueTree { rom_addr: TREE_26 },
+    SceneOp::SetDialogueTree(TREE_26),
     SceneOp::Guild(GuildOp::RetireFirst),
     SceneOp::End,
     // `.finishquest`: the line, the flag, `mulu.w #1000` onto the purse.
     tree_test(GuildLine::Reward),
-    SceneOp::SetDialogueTree { rom_addr: TREE_27 },
+    SceneOp::SetDialogueTree(TREE_27),
     row_line(GuildLine::Reward),
-    SceneOp::SetDialogueTree { rom_addr: TREE_26 },
+    SceneOp::SetDialogueTree(TREE_26),
     SceneOp::Guild(GuildOp::SetPaid),
     SceneOp::Guild(GuildOp::AddReward),
     SceneOp::End,
@@ -330,11 +330,11 @@ static OPS: &[SceneOp] = &[
     line(0x12),
     SceneOp::End,
     // `.showjobs`: the welcome and its wait, then the list window.
-    SceneOp::PlaySound { id: SFX_SELECTION },
+    SceneOp::PlaySound(SFX_SELECTION),
     board(JobBoardStep::Begin),
     line(0x0F),
     // `jsr DMAPlane_A_VInt`, this leg's alone: a frame with no update.
-    SceneOp::WaitFrames { frames: 1 },
+    SceneOp::WaitFrames(1),
     HOLD,
     board(JobBoardStep::ShowList),
     // `.loadjobcursorboxes`: the boxes, the prompt, the cursor.
@@ -355,24 +355,24 @@ static OPS: &[SceneOp] = &[
     line(0x19),
     HOLD,
     BACK_TO_PROMPT,
-    SceneOp::SetDialogueTree { rom_addr: TREE_27 },
+    SceneOp::SetDialogueTree(TREE_27),
     line(0x3A),
-    SceneOp::SetDialogueTree { rom_addr: TREE_26 },
+    SceneOp::SetDialogueTree(TREE_26),
     HOLD,
     BACK_TO_PROMPT,
     // `.selectjobselected`'s last leg: the offer, `DoMapUpdate_JoypadLoop`,
     // `tst.b Yes_No_Option`.
     tree_test(GuildLine::Offer),
-    SceneOp::SetDialogueTree { rom_addr: TREE_27 },
+    SceneOp::SetDialogueTree(TREE_27),
     row_line(GuildLine::Offer),
-    SceneOp::SetDialogueTree { rom_addr: TREE_26 },
+    SceneOp::SetDialogueTree(TREE_26),
     HOLD,
     SceneOp::BranchChoice {
         if_yes: OFFER + 6,
         if_no: PROMPT,
     },
     SceneOp::Guild(GuildOp::SetTaken),
-    SceneOp::Jump { to: LINGER },
+    SceneOp::Jump(LINGER),
     // The Cancel leg's goodbye, then `.terminateguildwindowloop`: the text
     // stays up until a press, and the windows come down.
     line(0x13),

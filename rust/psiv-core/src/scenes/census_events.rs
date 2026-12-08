@@ -26,10 +26,10 @@ scene! {
     /// sandworm, one in thirty-two per eligible step (`RunEvent_MileSandWorm`).
     MILE_SAND_WORM_BATTLE = "Event_MileSandWormBattle", 0x0071, [
         set_event_flag(0x1B),
-        SceneOp::SetSavedMusic { id: 0x9E },
+        SceneOp::SetSavedMusic(0x9E),
         LOAD_FLAGS_EVENT_BATTLE,
-        SceneOp::StartBattle { index: 0x02 },
-        SceneOp::Return { value: 1 },
+        SceneOp::StartBattle(0x02),
+        SceneOp::Return(1),
 
     ];
 
@@ -38,8 +38,8 @@ scene! {
         retained(0x2F),
         set_event_flag(0x2F),
         LOAD_FLAGS_EVENT_BATTLE,
-        SceneOp::StartBattle { index: 0x07 },
-        SceneOp::Return { value: 1 },
+        SceneOp::StartBattle(0x07),
+        SceneOp::Return(1),
 
     ];
 
@@ -54,8 +54,8 @@ scene! {
         retained(0x36),
         set_event_flag(0xAF),
         LOAD_FLAGS_EVENT_BATTLE,
-        SceneOp::StartBattle { index: 0x13 },
-        SceneOp::Return { value: 1 },
+        SceneOp::StartBattle(0x13),
+        SceneOp::Return(1),
         standard(0x35),
 
     ];
@@ -65,8 +65,8 @@ scene! {
         retained(0x04),
         set_event_flag(0xB6),
         LOAD_FLAGS_EVENT_BATTLE,
-        SceneOp::StartBattle { index: 0x15 },
-        SceneOp::Return { value: 1 },
+        SceneOp::StartBattle(0x15),
+        SceneOp::Return(1),
 
     ];
 }

@@ -68,9 +68,9 @@ const fn prologue_page_op(first: u16, pause: u16, index: usize) -> SceneOp {
         },
         4 => SceneOp::DmaPlanes,
         5 => SceneOp::IntroTextFadeUp,
-        6 => SceneOp::WaitFrames { frames: 900 },
+        6 => SceneOp::WaitFrames(900),
         7 => SceneOp::IntroTextFadeDown,
-        _ => SceneOp::WaitFrames { frames: pause },
+        _ => SceneOp::WaitFrames(pause),
     }
 }
 
@@ -80,13 +80,11 @@ scene! {
         // --- phase 0: open on tree 17, entry $36 ---
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,
-        SceneOp::SetDialogueTree { rom_addr: TREE_17 },
+        SceneOp::SetDialogueTree(TREE_17),
         standard(0x36),
         SceneOp::FadeOut,
         // --- phase 1: ChazHouse ($5E) ---
-        SceneOp::PlaySound {
-            id: MUSIC_MOTAVIA_TOWN,
-        },
+        SceneOp::PlaySound(MUSIC_MOTAVIA_TOWN),
         SceneOp::LoadMap {
             map: 0x5E,
             prev_map: 0x54,
@@ -106,7 +104,7 @@ scene! {
             x: 0x2A0,
             y: 0x240,
         },
-        SceneOp::Wait { ticks: 1 },
+        SceneOp::Wait(1),
         SceneOp::FadeIn,
         SceneOp::SetActorDest {
             actor: SECOND,
@@ -114,23 +112,23 @@ scene! {
             y: 0x250,
         },
         // bits 0 and 1: follow chain off, Y-first ordering on.
-        SceneOp::SetFollowMode { bits: 0b11 },
+        SceneOp::SetFollowMode(0b11),
         SceneOp::MoveActorTo {
             actor: LEADER,
             x: 0x230,
             y: 0x240,
             wait: true,
         },
-        SceneOp::SetFollowMode { bits: 0 },
+        SceneOp::SetFollowMode(0),
         // `$0100FFFF` as a long: Alys, Chaz, empty, empty.
         SceneOp::SetParty {
             slots: [Some(ALYS), Some(CHAZ), None, None, None],
         },
         // Three `trap #1` copies through the `$E200` scratch buffer.
         SceneOp::SwapCharSlots { a: 0, b: 1 },
-        SceneOp::Wait { ticks: 40 },
+        SceneOp::Wait(40),
         face(LEADER, Direction::Up),
-        SceneOp::SetDialogueTree { rom_addr: TREE_17 },
+        SceneOp::SetDialogueTree(TREE_17),
         standard(0x37),
         SceneOp::MoveActorTo {
             actor: LEADER,
@@ -157,7 +155,7 @@ scene! {
             wait: true,
         },
         face(LEADER, Direction::Right),
-        SceneOp::SetDialogueTree { rom_addr: TREE_17 },
+        SceneOp::SetDialogueTree(TREE_17),
         standard(0x38),
         // The walk out of Aiedo: seven waypoints, each driven to completion.
         SceneOp::MoveActorTo {
@@ -202,12 +200,10 @@ scene! {
             y: 0x530,
             wait: true,
         },
-        SceneOp::PlaySound { id: MUSIC_STOP },
+        SceneOp::PlaySound(MUSIC_STOP),
         SceneOp::FadeOut,
         // --- phase 3: Motavia overworld ($00) ---
-        SceneOp::PlaySound {
-            id: MUSIC_FIELD_MOTAVIA,
-        },
+        SceneOp::PlaySound(MUSIC_FIELD_MOTAVIA),
         SceneOp::LoadMap {
             map: 0x00,
             prev_map: 0x54,
@@ -218,7 +214,7 @@ scene! {
             clear_load_flags: 0,
         },
         SceneOp::FadeIn,
-        SceneOp::SetDialogueTree { rom_addr: TREE_17 },
+        SceneOp::SetDialogueTree(TREE_17),
         standard(0x39),
         SceneOp::MoveActorTo {
             actor: LEADER,
@@ -227,14 +223,14 @@ scene! {
             wait: true,
         },
         // bit 2: lock the camera for the walk off-screen.
-        SceneOp::SetFollowMode { bits: 0b100 },
+        SceneOp::SetFollowMode(0b100),
         SceneOp::MoveActorTo {
             actor: LEADER,
             x: 0x3B0,
             y: 0x370,
             wait: true,
         },
-        SceneOp::SetFollowMode { bits: 0 },
+        SceneOp::SetFollowMode(0),
         SceneOp::FadeOut,
         // --- phase 4: the AW 2284 prologue ---
         // `lea loc_1D2A3C, a0` / `lea Palette_Table_Buffer, a1` / `moveq
@@ -253,7 +249,7 @@ scene! {
             vram: 0x0000_9280,
         },
         SceneOp::FadeIn,
-        SceneOp::WaitFrames { frames: 60 },
+        SceneOp::WaitFrames(60),
         SceneOp::SetTextColour { colour: 0x0666 },
         prologue_page_op(0x3A, 90, 0),
         prologue_page_op(0x3A, 90, 1),
@@ -274,8 +270,8 @@ scene! {
         prologue_page_op(0x3E, 120, 7),
         prologue_page_op(0x3E, 120, 8),
         SceneOp::FadeOut,
-        SceneOp::PlaySound { id: MUSIC_STOP },
-        SceneOp::WaitFrames { frames: 40 },
+        SceneOp::PlaySound(MUSIC_STOP),
+        SceneOp::WaitFrames(40),
         // --- phase 5: hand over ---
         // `$00FFFFFF` as a long (slots 1-4) plus a separate byte clearing slot
         // 5: Chaz alone. One `SetParty` covers all five, so the doc's separate
@@ -295,13 +291,9 @@ scene! {
             align: 0,
             clear_load_flags: 0,
         },
-        SceneOp::Wait { ticks: 30 },
-        SceneOp::PlaySound {
-            id: MUSIC_MOTAVIA_TOWN,
-        },
-        SceneOp::SetSavedMusic {
-            id: MUSIC_MOTAVIA_TOWN,
-        },
+        SceneOp::Wait(30),
+        SceneOp::PlaySound(MUSIC_MOTAVIA_TOWN),
+        SceneOp::SetSavedMusic(MUSIC_MOTAVIA_TOWN),
         SceneOp::FadeIn,
         set_event_flag(0x07),
 

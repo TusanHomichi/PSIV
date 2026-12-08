@@ -732,29 +732,25 @@ pub enum CreditsPlane {
 /// `move.b #mode, ($FFFFED52).w` then `jsr Pal_VariableFadeOut`/`In`
 /// (`$05B168`/`$05B1B8`): [`PresentationOp::VariablePaletteFade`].
 pub(crate) const fn variable_fade(fade_in: bool, mode: u8) -> crate::SceneOp {
-    crate::SceneOp::Presentation {
-        op: PresentationOp::VariablePaletteFade { fade_in, mode },
-    }
+    crate::SceneOp::Presentation(PresentationOp::VariablePaletteFade { fade_in, mode })
 }
 
 /// `trap #1` of all 64 words from `Palette_Table_Buffer_2` back to
 /// `Palette_Table_Buffer` (`move.w #$3F, d7`): the restore after a
 /// palette effect.
-pub(crate) const RESTORE_PALETTE: crate::SceneOp = crate::SceneOp::Presentation {
-    op: PresentationOp::PaletteCopy {
+pub(crate) const RESTORE_PALETTE: crate::SceneOp =
+    crate::SceneOp::Presentation(PresentationOp::PaletteCopy {
         source: PaletteSource::Buffer(PaletteBuffer::Saved),
         destination: PaletteBuffer::Live,
         start: 0,
         words: 64,
-    },
-};
+    });
 
 /// The same 64 words the other way, saving the live palette first.
-pub(crate) const SAVE_PALETTE: crate::SceneOp = crate::SceneOp::Presentation {
-    op: PresentationOp::PaletteCopy {
+pub(crate) const SAVE_PALETTE: crate::SceneOp =
+    crate::SceneOp::Presentation(PresentationOp::PaletteCopy {
         source: PaletteSource::Buffer(PaletteBuffer::Live),
         destination: PaletteBuffer::Saved,
         start: 0,
         words: 64,
-    },
-};
+    });

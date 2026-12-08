@@ -143,9 +143,10 @@ fn the_sword_cures_the_boy() {
             matches!(
                 e,
                 SceneEffect::Presentation {
-                    op: SceneOp::Presentation {
-                        op: PresentationOp::SetCharacterVisible { visible: false, .. }
-                    }
+                    op: SceneOp::Presentation(PresentationOp::SetCharacterVisible {
+                        visible: false,
+                        ..
+                    })
                 }
             )
         })
@@ -157,9 +158,10 @@ fn the_sword_cures_the_boy() {
             matches!(
                 e,
                 SceneEffect::Presentation {
-                    op: SceneOp::Presentation {
-                        op: PresentationOp::SetCharacterVisible { visible: true, .. }
-                    }
+                    op: SceneOp::Presentation(PresentationOp::SetCharacterVisible {
+                        visible: true,
+                        ..
+                    })
                 }
             )
         })

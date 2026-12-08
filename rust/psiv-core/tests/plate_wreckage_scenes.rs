@@ -104,11 +104,10 @@ fn palette_records(log: &[SceneEffect]) -> Vec<PresentationOp> {
         .filter_map(|e| match e {
             SceneEffect::Presentation {
                 op:
-                    SceneOp::Presentation {
-                        op:
-                            op @ (PresentationOp::SetPaletteWords { .. }
-                            | PresentationOp::PaletteCycleFromTable { .. }),
-                    },
+                    SceneOp::Presentation(
+                        op @ (PresentationOp::SetPaletteWords { .. }
+                        | PresentationOp::PaletteCycleFromTable { .. }),
+                    ),
             } => Some(op.clone()),
             _ => None,
         })
@@ -195,16 +194,10 @@ fn the_engine_light_runs_one_map_update_before_demi_turns() {
         for e in &effects {
             let mark = match e {
                 SceneEffect::Presentation {
-                    op:
-                        SceneOp::Presentation {
-                            op: PresentationOp::PaletteCycleFromTable { .. },
-                        },
+                    op: SceneOp::Presentation(PresentationOp::PaletteCycleFromTable { .. }),
                 } => Some('L'),
                 SceneEffect::Presentation {
-                    op:
-                        SceneOp::Presentation {
-                            op: PresentationOp::SetPaletteWords { .. },
-                        },
+                    op: SceneOp::Presentation(PresentationOp::SetPaletteWords { .. }),
                 } => Some('H'),
                 SceneEffect::ActorFaced {
                     actor: ActorRef::Character(DEMI),

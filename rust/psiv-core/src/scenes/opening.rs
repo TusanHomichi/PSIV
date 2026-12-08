@@ -112,20 +112,18 @@ scene! {
     /// `FieldRoutine_Cutscene` reloads the map on a zero return, which is how the
     /// office comes back with post-briefing NPC state. Doc: `04_PiataPrincipal.md`.
     PIATA_PRINCIPAL = "Cutscene_PiataPrincipal", EventIndexes::PIATA_PRINCIPAL, [
-        SceneOp::PlaySound { id: MUSIC_STOP },
+        SceneOp::PlaySound(MUSIC_STOP),
         SceneOp::InitVramAndCram,
-        SceneOp::PlaySound {
-            id: MUSIC_SUSPICION,
-        },
+        SceneOp::PlaySound(MUSIC_SUSPICION),
         SceneOp::FadeIn,
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
+        SceneOp::SetRenderSpritesInCutscene(true),
         // Event_GetAndRunDialogue5 — the other window setup.
         cutscene(0x17),
         set_event_flag(0x09),
-        SceneOp::PlaySound { id: MUSIC_STOP },
-        SceneOp::SetSavedMusic { id: 0 },
+        SceneOp::PlaySound(MUSIC_STOP),
+        SceneOp::SetSavedMusic(0),
         // d0 = 0 -> the caller reloads the map.
-        SceneOp::Return { value: 0 },
+        SceneOp::Return(0),
 
     ];
 
@@ -182,7 +180,7 @@ scene! {
         },
         // 4: past the other arm to `loc_6B42A` (retail shares one walk loop at
         //    `loc_6B400`; the two commands are two ops here).
-        SceneOp::Jump { to: 6 },
+        SceneOp::Jump(6),
         // 5: leader is to Hahn's left -> step left (command 4) onto leader's column.
         SceneOp::MoveActorCommand {
             actor: NPC_0,
@@ -204,7 +202,7 @@ scene! {
             facing: Direction::Down,
         },
         // 10: `bset #1,$ECFE` — Char_Move_Flags bit 1, the movement-order bit.
-        SceneOp::SetFollowMode { bits: 0b10 },
+        SceneOp::SetFollowMode(0b10),
         // 11: Event_AddMacro with d0 = CharID_Hahn.
         SceneOp::JoinParty { slot: 2, who: HAHN },
         // 12: `trap #0` with d7 = $2F — 48 longwords = **three** objects. Map $12
@@ -228,18 +226,16 @@ scene! {
     /// The music drops to Mystery, a line plays, half a second passes, the cave
     /// music returns. Doc: `07_BasementContainers.md`.
     BASEMENT_CONTAINERS = "Event_BasementContainers", EventIndexes::BASEMENT_CONTAINERS, [
-        SceneOp::PlaySound { id: MUSIC_MYSTERY },
+        SceneOp::PlaySound(MUSIC_MYSTERY),
         // A bare VInt_Prepare: one frame, no map update, so the sound driver sees
         // the new Sound_Index before the window opens.
-        SceneOp::WaitFrames { frames: 1 },
+        SceneOp::WaitFrames(1),
         // tree 33 entry $0F — "Wh..What's this...?!"
         standard(0x0F),
         // DoMapUpdateLoop with d0 = $1D, so 30 frames, input discarded.
-        SceneOp::Wait { ticks: 30 },
-        SceneOp::PlaySound {
-            id: MUSIC_IN_THE_CAVE,
-        },
-        SceneOp::WaitFrames { frames: 1 },
+        SceneOp::Wait(30),
+        SceneOp::PlaySound(MUSIC_IN_THE_CAVE),
+        SceneOp::WaitFrames(1),
         set_event_flag(0x0D),
 
     ];
@@ -263,9 +259,9 @@ scene! {
         set_event_flag(0x0B),
         // 2: `bset #3,Routine_Exit_Flags` — the dispatcher's epilogue turns this
         //    into a battle *after* the scene returns normally.
-        SceneOp::StartBattle { index: 0 },
+        SceneOp::StartBattle(0),
         // 3: return 1 — both the guard path and the normal path land here.
-        SceneOp::Return { value: 1 },
+        SceneOp::Return(1),
 
     ];
 
@@ -277,13 +273,13 @@ scene! {
     AFTER_IGGLANOVA = "Event_AfterIgglanova", EventIndexes::AFTER_IGGLANOVA, [
         standard(0x12),
         // Slow the actors down for the staging.
-        SceneOp::SetStepOffset { value: 0 },
+        SceneOp::SetStepOffset(0),
         face_char(CHAZ, Direction::Right),
         SceneOp::RunDialogueResume,
         face_char(CHAZ, Direction::Up),
         face_char(ALYS, Direction::Up),
         face_char(HAHN, Direction::Down),
-        SceneOp::Wait { ticks: 30 },
+        SceneOp::Wait(30),
         SceneOp::MoveActorTo {
             actor: ActorRef::Character(HAHN),
             x: 256,
@@ -300,7 +296,7 @@ scene! {
         },
         face(LEADER, Direction::Down),
         // Back to normal walking speed.
-        SceneOp::SetStepOffset { value: 1 },
+        SceneOp::SetStepOffset(1),
         set_event_flag(0x0F),
 
     ];
@@ -312,9 +308,7 @@ scene! {
     /// `10_PrincipalConfession.md`. The clone comments the whole body out to a bare
     /// `rts`, so on the fork the party is never paid and the gates never open.
     PRINCIPAL_CONFESSION = "Event_PrincipalConfession", EventIndexes::PRINCIPAL_CONFESSION, [
-        SceneOp::PlaySound {
-            id: MUSIC_SUSPICION,
-        },
+        SceneOp::PlaySound(MUSIC_SUSPICION),
         // `move.w facing_dir(leader),d0 / bchg #2,d0` — the principal turns to face
         // the leader head-on, from whichever side they approached.
         SceneOp::FaceOppositeOf {
@@ -324,9 +318,7 @@ scene! {
         // tree 33 entry $13, 2106 bytes — the longest entry in the tree.
         standard(0x13),
         SceneOp::AddMoney { amount: 300 },
-        SceneOp::PlaySound {
-            id: MUSIC_MOTAVIA_TOWN,
-        },
+        SceneOp::PlaySound(MUSIC_MOTAVIA_TOWN),
         set_event_flag(0x0C),
 
     ];
@@ -342,7 +334,7 @@ scene! {
     /// original bug or masked by an in-flight map load is an open oracle question,
     /// so it is reproduced exactly rather than "fixed".
     PIATA_GUARDS_REPRIMAND = "Event_PiataGuardsReprimand", EventIndexes::PIATA_GUARDS_REPRIMAND, [
-        SceneOp::PlaySound { id: MUSIC_STOP },
+        SceneOp::PlaySound(MUSIC_STOP),
         SceneOp::FadeOut,
         // Map_Start is in 8-pixel units: ($3E,$56) -> ($1F0,$2B0) px = cell
         // (31, 43), facing down, just inside the gate.
@@ -355,22 +347,14 @@ scene! {
             align: 8,
             clear_load_flags: 0b0000_1000,
         },
-        SceneOp::PlaySound {
-            id: MUSIC_MOTAVIA_TOWN,
-        },
-        SceneOp::SetSavedMusic {
-            id: MUSIC_MOTAVIA_TOWN,
-        },
+        SceneOp::PlaySound(MUSIC_MOTAVIA_TOWN),
+        SceneOp::SetSavedMusic(MUSIC_MOTAVIA_TOWN),
         SceneOp::FadeIn,
-        SceneOp::SetDialogueTree {
-            rom_addr: 0x001F_D7A0,
-        },
+        SceneOp::SetDialogueTree(0x001F_D7A0),
         standard(0x10),
         // Restores tree 1 while standing on a map that binds tree 2. See above.
-        SceneOp::SetDialogueTree {
-            rom_addr: 0x001D_F600,
-        },
-        SceneOp::Return { value: 0 },
+        SceneOp::SetDialogueTree(0x001D_F600),
+        SceneOp::Return(0),
 
     ];
 }

@@ -47,9 +47,7 @@ fn ending_loops() -> Option<Vec<ToneLoop>> {
             record |= matches!(
                 event,
                 RuntimeEvent::ScenePresentation {
-                    op: SceneOp::Presentation {
-                        op: PresentationOp::PaletteIncreaseTone { .. }
-                    },
+                    op: SceneOp::Presentation(PresentationOp::PaletteIncreaseTone { .. }),
                     ..
                 }
             );
@@ -183,9 +181,7 @@ fn ending_init_fade() -> Option<InitFade> {
         let tone = emitted(&|op| {
             matches!(
                 op,
-                SceneOp::Presentation {
-                    op: PresentationOp::PaletteIncreaseTone { .. }
-                }
+                SceneOp::Presentation(PresentationOp::PaletteIncreaseTone { .. })
             )
         });
         let fade_out = emitted(&|op| matches!(op, SceneOp::FadeOut));
@@ -391,9 +387,7 @@ fn ending_to_third_loop() -> Option<Vec<Frame>> {
 fn is_tone(op: &SceneOp) -> bool {
     matches!(
         op,
-        SceneOp::Presentation {
-            op: PresentationOp::PaletteIncreaseTone { .. }
-        }
+        SceneOp::Presentation(PresentationOp::PaletteIncreaseTone { .. })
     )
 }
 
@@ -414,7 +408,7 @@ fn presentation_at(frames: &[Frame], from: usize, test: fn(&PresentationOp) -> b
     tick_of(
         frames,
         from,
-        |op| matches!(op, SceneOp::Presentation { op } if test(op)),
+        |op| matches!(op, SceneOp::Presentation(op) if test(op)),
     )
 }
 
@@ -451,9 +445,7 @@ fn the_staff_roll_and_credits_ramp_reach_the_third_loop() {
     let out = presentation_at(&frames, 0, |op| {
         matches!(op, PresentationOp::EndingStaffRollFadeOut { .. })
     });
-    let music = tick_of(&frames, out, |op| {
-        matches!(op, SceneOp::PlaySound { id: 0xAE })
-    });
+    let music = tick_of(&frames, out, |op| matches!(op, SceneOp::PlaySound(0xAE)));
     let fade_in = presentation_at(&frames, music, |op| {
         matches!(op, PresentationOp::EndingStaffRollFadeIn { .. })
     });
@@ -627,9 +619,7 @@ fn the_pack_credits_stages_match_retail_oracle_counters() {
             if emits(event, |op| {
                 matches!(
                     op,
-                    SceneOp::Presentation {
-                        op: PresentationOp::EndingCreditsStage { stage: 2, .. }
-                    }
+                    SceneOp::Presentation(PresentationOp::EndingCreditsStage { stage: 2, .. })
                 )
             }) {
                 stage1_exit = prev_credits.clone();
@@ -637,9 +627,7 @@ fn the_pack_credits_stages_match_retail_oracle_counters() {
             if emits(event, |op| {
                 matches!(
                     op,
-                    SceneOp::Presentation {
-                        op: PresentationOp::EndingCreditsStage { stage: 3, .. }
-                    }
+                    SceneOp::Presentation(PresentationOp::EndingCreditsStage { stage: 3, .. })
                 )
             }) {
                 stage2_exit = prev_credits.clone();
@@ -647,9 +635,7 @@ fn the_pack_credits_stages_match_retail_oracle_counters() {
             if emits(event, |op| {
                 matches!(
                     op,
-                    SceneOp::Presentation {
-                        op: PresentationOp::EndingCreditsPaletteRamp { .. }
-                    }
+                    SceneOp::Presentation(PresentationOp::EndingCreditsPaletteRamp { .. })
                 )
             }) {
                 stage3_exit = prev_credits.clone();

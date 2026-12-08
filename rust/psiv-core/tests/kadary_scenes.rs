@@ -154,9 +154,7 @@ fn the_writhing_believer_is_drawn_before_he_writhes() {
     });
     let rebuilt = position(&|e| {
         *e == SceneEffect::Presentation {
-            op: SceneOp::Presentation {
-                op: PresentationOp::RebuildSprites,
-            },
+            op: SceneOp::Presentation(PresentationOp::RebuildSprites),
         }
     });
     assert!(spawned < cleared && cleared < rebuilt, "{log:?}");

@@ -20,7 +20,7 @@ pub(super) fn problems(rom: &[u8], ops: &[SceneOp]) -> Vec<String> {
     if ops.len() != 17
         || ops.get(1) != Some(&SceneOp::FadeOut)
         || ops.get(2) != Some(&SceneOp::TakeMapTransition)
-        || ops.get(4) != Some(&SceneOp::WaitFrames { frames: 1 })
+        || ops.get(4) != Some(&SceneOp::WaitFrames(1))
         || ops.get(5) != Some(&SceneOp::FadeIn)
         || !matches!(
             ops.get(6),
@@ -44,7 +44,7 @@ pub(super) fn problems(rom: &[u8], ops: &[SceneOp]) -> Vec<String> {
             || !matches!(ops.get(op), Some(SceneOp::WriteActorMapChunks {
                 actor: ActorRef::PartyMember(0), chunks,
             }) if chunks.as_ref() == [(0, -16, chunk)])
-            || ops.get(op + 1) != Some(&SceneOp::WaitFrames { frames: 1 })
+            || ops.get(op + 1) != Some(&SceneOp::WaitFrames(1))
         {
             errors.push(format!(
                 "elevator: closing row {row} must spend one DMA frame"
@@ -66,12 +66,12 @@ fn added_fade_waits_and_doubled_dma_frames_are_rejected() {
     assert!(problems(rom, ops).is_empty());
     for frames in [1, 14, 16] {
         let mut doubled = ops.to_vec();
-        doubled.insert(2, SceneOp::WaitFrames { frames });
+        doubled.insert(2, SceneOp::WaitFrames(frames));
         assert!(!problems(rom, &doubled).is_empty());
     }
     for index in [4, 10, 12, 14, 16] {
         let mut doubled = ops.to_vec();
-        doubled[index] = SceneOp::WaitFrames { frames: 2 };
+        doubled[index] = SceneOp::WaitFrames(2);
         assert!(!problems(rom, &doubled).is_empty(), "wait {index}");
     }
 }

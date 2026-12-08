@@ -49,38 +49,30 @@ const fn stripper(slot: usize, object_id: u16, x: i32, y: i32) -> SceneOp {
 }
 
 const fn walk(slot: usize, x: i32, y: i32) -> SceneOp {
-    SceneOp::Presentation {
-        op: PresentationOp::WalkObject {
-            slot,
-            x,
-            y,
-            y_first: false,
-        },
-    }
+    SceneOp::Presentation(PresentationOp::WalkObject {
+        slot,
+        x,
+        y,
+        y_first: false,
+    })
 }
 
 const fn drift(slot: usize) -> SceneOp {
-    SceneOp::Presentation {
-        op: PresentationOp::DriftObject {
-            slot,
-            step_x: COAT_STEP_X,
-            step_y: COAT_STEP_Y,
-        },
-    }
+    SceneOp::Presentation(PresentationOp::DriftObject {
+        slot,
+        step_x: COAT_STEP_X,
+        step_y: COAT_STEP_Y,
+    })
 }
 
 const fn facing_word(slot: usize, facing_word: u16) -> SceneOp {
-    SceneOp::Presentation {
-        op: PresentationOp::SetObjectFacingWord { slot, facing_word },
-    }
+    SceneOp::Presentation(PresentationOp::SetObjectFacingWord { slot, facing_word })
 }
 
 /// `Field_UpdateObjects`, `Field_LoadSprites`, `Field_BuildSprites`,
 /// `RunMapUpdates`, then one `VInt_Prepare`.
-const REBUILD: SceneOp = SceneOp::Presentation {
-    op: PresentationOp::RebuildSprites,
-};
-const VINT: SceneOp = SceneOp::WaitFrames { frames: 1 };
+const REBUILD: SceneOp = SceneOp::Presentation(PresentationOp::RebuildSprites);
+const VINT: SceneOp = SceneOp::WaitFrames(1);
 
 /// Frames of `Event_MoveObjectStatic` on stripper 1, from `($160,$190)` to
 /// `($220,$210)`: twelve cells of X then eight of Y at eight frames a cell.
@@ -95,8 +87,8 @@ scene! {
     /// new art. `TempEveFlag_StrippersDance` is the last write.
     STRIPPERS_APPEARING = "Event_StrippersAppearing", 0x0094, [
         // 0-2: `Sound_StopMusic`, `DoMapUpdateLoop(9)`, PaoPao unless saved.
-        SceneOp::PlaySound { id: STOP_MUSIC },
-        SceneOp::Wait { ticks: 10 },
+        SceneOp::PlaySound(STOP_MUSIC),
+        SceneOp::Wait(10),
         SceneOp::PlayMusicIfSavedDifferent { id: MUSIC_PAO_PAO },
         // 3: `Event_MoveCamera` to `($220,$1C0)`, speed 1: the routine returns
         // on arrival, so nothing walks until the stage is framed.
@@ -116,11 +108,9 @@ scene! {
         // 11-12: `Event_MoveObjectStatic` on object 1: every object runs until
         // it stands on `($220,$210)`.
         walk(1, 0x220, 0x210),
-        SceneOp::Wait {
-            ticks: STRIPPER_WALK_FRAMES,
-        },
+        SceneOp::Wait(STRIPPER_WALK_FRAMES),
         // 13: `DoMapUpdateLoop($3B)`.
-        SceneOp::Wait { ticks: 60 },
+        SceneOp::Wait(60),
         // 14-16: `$073508` `moveq #$10, d0` -> `$6(a4)` on objects 1 to 3.
         facing_word(1, 0x10),
         facing_word(2, 0x10),
@@ -135,7 +125,7 @@ scene! {
         REBUILD,
         VINT,
         // 22: `DoMainUpdatesLoop($59)`.
-        SceneOp::Wait { ticks: 90 },
+        SceneOp::Wait(90),
         // 23: `$C400`, `$C440`, `$C480` cleared: objects 4 to 6. The third
         // coat (object 7) is left flying.
         SceneOp::DespawnNpc {

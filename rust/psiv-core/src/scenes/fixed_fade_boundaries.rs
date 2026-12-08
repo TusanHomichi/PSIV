@@ -38,11 +38,7 @@ fn dorin_fades_after_refresh_and_replacement_before_departure() {
     // and Music_TonoeDePon ($81), never before RefreshMap/Get5's close.
     assert_eq!(
         &ops[despawn + 1..despawn + 4],
-        &[
-            SceneOp::FadeIn,
-            SceneOp::Wait { ticks: 20 },
-            SceneOp::PlaySound { id: 0x81 }
-        ]
+        &[SceneOp::FadeIn, SceneOp::Wait(20), SceneOp::PlaySound(0x81)]
     );
 }
 
@@ -58,7 +54,7 @@ fn saya_exit(ops: &[SceneOp]) -> bool {
     flag >= 2
         && ops[flag - 2] == SceneOp::RunDialogueResume
         && ops[flag - 1] == SceneOp::FadeOut
-        && ops[flag + 1] == SceneOp::PlaySound { id: 0xA5 }
+        && ops[flag + 1] == SceneOp::PlaySound(0xA5)
 }
 
 #[test]
@@ -70,10 +66,10 @@ fn alys_wounded_fades_at_both_inns_and_before_the_common_party_tail() {
     assert_eq!(
         &ops[8..12],
         &[
-            SceneOp::Wait { ticks: 60 },
+            SceneOp::Wait(60),
             SceneOp::InitVramAndCram,
             SceneOp::FadeIn,
-            SceneOp::PanelCreate { id: 0x4A },
+            SceneOp::PanelCreate(0x4A),
         ]
     );
     let branch = at(
@@ -86,7 +82,7 @@ fn alys_wounded_fades_at_both_inns_and_before_the_common_party_tail() {
     else {
         unreachable!()
     };
-    assert_eq!(ops[if_set], SceneOp::PlaySound { id: 0xA5 });
+    assert_eq!(ops[if_set], SceneOp::PlaySound(0xA5));
     assert!(matches!(
         ops[if_clear],
         SceneOp::LoadMap {
@@ -108,10 +104,7 @@ fn alys_wounded_fades_at_both_inns_and_before_the_common_party_tail() {
     assert!(if_clear < heal && heal < saya);
     // $074D12, between Saya's construction and tree-6 dialogue $2C.
     assert_eq!(ops[heal + 1], SceneOp::FadeIn);
-    assert_eq!(
-        ops[saya - 2],
-        SceneOp::SetDialogueTree { rom_addr: 0x1E32A0 }
-    );
+    assert_eq!(ops[saya - 2], SceneOp::SetDialogueTree(0x1E32A0));
     assert!(saya_exit(ops));
     assert_eq!(
         &ops[if_set + 1..if_set + 6],

@@ -52,7 +52,7 @@ fn each_vehicle_scene_snaps_the_cast_and_waits_only_for_off_grid_camera() {
             assert!(!effects.iter().any(|effect| matches!(
                 effect,
                 SceneEffect::Presentation {
-                    op: SceneOp::PlaySound { .. } | SceneOp::SetSavedMusic { .. }
+                    op: SceneOp::PlaySound(_) | SceneOp::SetSavedMusic(_)
                 }
             )));
             for slot in 0..2 {
@@ -300,7 +300,7 @@ fn basement_containers_swaps_the_music_around_the_line() {
         .iter()
         .filter_map(|e| match e {
             SceneEffect::Presentation {
-                op: SceneOp::PlaySound { id },
+                op: SceneOp::PlaySound(id),
             } => Some(*id),
             _ => None,
         })
@@ -429,7 +429,7 @@ fn the_guards_reprimand_warps_into_piata_and_restores_the_wrong_tree() {
         .iter()
         .filter_map(|e| match e {
             SceneEffect::Presentation {
-                op: SceneOp::SetDialogueTree { rom_addr },
+                op: SceneOp::SetDialogueTree(rom_addr),
             } => Some(*rom_addr),
             _ => None,
         })

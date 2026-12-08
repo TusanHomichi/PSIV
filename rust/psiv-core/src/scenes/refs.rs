@@ -45,8 +45,8 @@ impl SceneRefs {
         match op {
             SceneOp::LoadMap { map, .. } => self.maps.push(*map),
             SceneOp::LoadFlightMap { leg } => self.flight_legs.push(*leg),
-            SceneOp::StartBattle { index } => self.battles.push(*index),
-            SceneOp::SetDialogueTree { rom_addr } => self.dialogue_trees.push(*rom_addr),
+            SceneOp::StartBattle(index) => self.battles.push(*index),
+            SceneOp::SetDialogueTree(rom_addr) => self.dialogue_trees.push(*rom_addr),
             SceneOp::WriteMapChunks { chunks } => {
                 self.map_chunk_writes.extend(chunks.iter().copied());
             }
@@ -66,7 +66,7 @@ impl SceneRefs {
             | SceneOp::ReplaceMapLayout { .. }
             | SceneOp::CopyChunkDefinition { .. }
             | SceneOp::InitVramAndCram
-            | SceneOp::Return { .. }
+            | SceneOp::Return(_)
             | SceneOp::BranchDialogueEnd { .. }
             | SceneOp::BranchIfActorGreater { .. }
             | SceneOp::BranchIfActorCoord { .. }
@@ -84,7 +84,7 @@ impl SceneRefs {
             | SceneOp::Face { .. }
             | SceneOp::RunDialogue { .. }
             | SceneOp::RunDialogueResume
-            | SceneOp::RunDialogueResumeWithWindow { .. }
+            | SceneOp::RunDialogueResumeWithWindow(_)
             | SceneOp::SetFlag { .. }
             | SceneOp::LearnTechnique { .. }
             | SceneOp::JoinParty { .. }
@@ -115,16 +115,16 @@ impl SceneRefs {
             | SceneOp::BranchIfMoneyBelow { .. }
             | SceneOp::BranchIfInventoryFull { .. }
             | SceneOp::BranchOnRngLow2 { .. }
-            | SceneOp::SetFollowMode { .. }
-            | SceneOp::SetStepOffset { .. }
-            | SceneOp::PlaySound { .. }
+            | SceneOp::SetFollowMode(_)
+            | SceneOp::SetStepOffset(_)
+            | SceneOp::PlaySound(_)
             | SceneOp::PlayMusicIfSavedDifferent { .. }
-            | SceneOp::SetSavedMusic { .. }
+            | SceneOp::SetSavedMusic(_)
             | SceneOp::FadeIn
             | SceneOp::FadeOut
-            | SceneOp::SetRenderSpritesInCutscene { .. }
-            | SceneOp::WaitFrames { .. }
-            | SceneOp::Wait { .. }
+            | SceneOp::SetRenderSpritesInCutscene(_)
+            | SceneOp::WaitFrames(_)
+            | SceneOp::Wait(_)
             | SceneOp::WaitForActor { .. }
             | SceneOp::WaitForStart
             | SceneOp::BranchFlag { .. }
@@ -134,7 +134,7 @@ impl SceneRefs {
             | SceneOp::CopyCharSlot { .. }
             | SceneOp::SetArtTile { .. }
             | SceneOp::SetVehicleIndex { .. }
-            | SceneOp::PanelCreate { .. }
+            | SceneOp::PanelCreate(_)
             | SceneOp::PanelDestroyLast
             | SceneOp::PanelDestroyAll
             | SceneOp::DmaPlanes
@@ -143,7 +143,7 @@ impl SceneRefs {
             | SceneOp::StepFieldObject { .. }
             | SceneOp::StepObjectAlongFacing { .. }
             | SceneOp::ObjectAnimation { .. }
-            | SceneOp::Presentation { .. }
+            | SceneOp::Presentation(_)
             | SceneOp::RemoveItem { .. }
             | SceneOp::AddItem { .. }
             | SceneOp::SetMapLoadFlags { .. }
@@ -167,7 +167,7 @@ impl SceneRefs {
             | SceneOp::GetOff(_)
             | SceneOp::Wreckage(_)
             | SceneOp::Object(_)
-            | SceneOp::Jump { .. }
+            | SceneOp::Jump(_)
             | SceneOp::End => {}
         }
     }
@@ -199,10 +199,8 @@ mod tests {
                 align: 0,
                 clear_load_flags: 0,
             },
-            SceneOp::StartBattle { index: 8 },
-            SceneOp::SetDialogueTree {
-                rom_addr: 0x1E_99F0,
-            },
+            SceneOp::StartBattle(8),
+            SceneOp::SetDialogueTree(0x1E_99F0),
             SceneOp::WriteMapChunks {
                 chunks: Cow::Borrowed(&[(1, 2, 0x03)]),
             },
@@ -219,7 +217,7 @@ mod tests {
             SceneOp::LoadFlightMap {
                 leg: FlightLeg::Return,
             },
-            SceneOp::StartBattle { index: 9 },
+            SceneOp::StartBattle(9),
             SceneOp::End,
         ];
         assert_eq!(

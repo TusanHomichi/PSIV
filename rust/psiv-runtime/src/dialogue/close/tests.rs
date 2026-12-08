@@ -65,8 +65,8 @@ fn close_waits_for_every_fade_level_before_destroying_panels_and_returning() {
                         source: DialogueSource::Entry(DialogueId(0)),
                         window,
                     },
-                    SceneOp::PlaySound { id: 0x81 },
-                    SceneOp::WaitFrames { frames: 100 },
+                    SceneOp::PlaySound(0x81),
+                    SceneOp::WaitFrames(100),
                 ])),
             }));
             assert!(rt.install_runner(scene, scene.event));
@@ -98,14 +98,12 @@ fn close_waits_for_every_fade_level_before_destroying_panels_and_returning() {
             rt.dialogue.revealed = 1;
             let (cram, cycle) = rt.effects.cram_and_cycle_index();
             cram.apply(
-                &SceneOp::Presentation {
-                    op: PresentationOp::PaletteCopy {
-                        source: psiv_core::PaletteSource::Fill(0x642),
-                        destination: psiv_core::PaletteBuffer::Live,
-                        start: 0,
-                        words: 64,
-                    },
-                },
+                &SceneOp::Presentation(PresentationOp::PaletteCopy {
+                    source: psiv_core::PaletteSource::Fill(0x642),
+                    destination: psiv_core::PaletteBuffer::Live,
+                    start: 0,
+                    words: 64,
+                }),
                 rt.frames,
                 rt.data.scene_palettes(),
                 None,
@@ -123,7 +121,7 @@ fn close_waits_for_every_fade_level_before_destroying_panels_and_returning() {
                 assert!(
                     rt.tick(Input::Neutral)
                         .iter()
-                        .any(|e| is_op(e, SceneOp::PlaySound { id: 0x81 }))
+                        .any(|e| is_op(e, SceneOp::PlaySound(0x81)))
                 );
                 assert_eq!(rt.cram().words, [0x642; 64]);
                 assert!(rt.cram().display);
@@ -147,7 +145,7 @@ fn close_waits_for_every_fade_level_before_destroying_panels_and_returning() {
                 events
                     .iter()
                     .skip(1)
-                    .any(|e| is_op(e, SceneOp::PlaySound { id: 0x81 }))
+                    .any(|e| is_op(e, SceneOp::PlaySound(0x81)))
             );
         }
     }
@@ -166,15 +164,11 @@ fn alshline_dark_until_enable(mutate: bool) -> bool {
             .find(|op| {
                 matches!(
                     op,
-                    SceneOp::RunDialogueResumeWithWindow {
-                        window: DialogueWindow::Cutscene5
-                    }
+                    SceneOp::RunDialogueResumeWithWindow(DialogueWindow::Cutscene5)
                 )
             })
             .unwrap();
-        *op = SceneOp::RunDialogueResumeWithWindow {
-            window: DialogueWindow::Standard,
-        };
+        *op = SceneOp::RunDialogueResumeWithWindow(DialogueWindow::Standard);
         scene.ops = Box::leak(ops.into_boxed_slice());
     }
     let scene = Box::leak(Box::new(scene));
@@ -215,14 +209,7 @@ fn alshline_dark_until_enable(mutate: bool) -> bool {
             {
                 built = true;
             }
-            if returned
-                && is_op(
-                    event,
-                    SceneOp::Presentation {
-                        op: PresentationOp::EnableDisplay,
-                    },
-                )
-            {
+            if returned && is_op(event, SceneOp::Presentation(PresentationOp::EnableDisplay)) {
                 enabled = true;
             }
         }

@@ -58,13 +58,9 @@ scene! {
     /// there on, `$11` below it).
     WEAPON_PLANT_TERMINAL = "Event_WeaponPlantTerminal", 0x001C, [
         sound(SFX_ALARM),
-        SceneOp::Presentation {
-            op: PresentationOp::FadeToRed { lines: 3 },
-        },
+        SceneOp::Presentation(PresentationOp::FadeToRed { lines: 3 }),
         sound(SFX_ALARM),
-        SceneOp::Presentation {
-            op: PresentationOp::FadeFromRed { lines: 3 },
-        },
+        SceneOp::Presentation(PresentationOp::FadeFromRed { lines: 3 }),
         SceneOp::BranchIfActorCoord {
             actor: LEADER,
             axis: Axis::X,

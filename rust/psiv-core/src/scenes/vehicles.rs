@@ -65,26 +65,20 @@ scene! {
     /// `Event_BoardingLandRover`, EventPtrs[`$09`] (`ps4.asm:144950-145008`).
     BOARDING_LAND_ROVER = "Event_BoardingLandRover", 0x0009, [
         SceneOp::OverlapCharacters,
-        SceneOp::Presentation {
-            op: PresentationOp::RebuildSprites,
-        },
+        SceneOp::Presentation(PresentationOp::RebuildSprites),
         SceneOp::PlayMusicIfSavedDifferent {
             id: MUSIC_LAND_MASTER,
         },
-        SceneOp::Presentation {
-            op: PresentationOp::LoadSceneAsset {
+        SceneOp::Presentation(PresentationOp::LoadSceneAsset {
                 source_rom_addr: LAND_ROVER_ART,
                 destination_ram: RAM_START,
-            },
-        },
-        SceneOp::Presentation {
-            op: PresentationOp::PaletteCopy {
+            }),
+        SceneOp::Presentation(PresentationOp::PaletteCopy {
                 source: PaletteSource::Rom(LAND_ROVER_PALETTE),
                 destination: PaletteBuffer::Live,
                 start: PALETTE_LINE_4,
                 words: 17,
-            },
-        },
+            }),
         SceneOp::AlignVehicleBoarding { index: 1 },
         SceneOp::SetVehicleIndex { index: 1 },
 
@@ -93,26 +87,20 @@ scene! {
     /// `Event_BoardingIceDigger`, EventPtrs[`$0A`] (`ps4.asm:145009-145067`).
     BOARDING_ICE_DIGGER = "Event_BoardingIceDigger", 0x000A, [
         SceneOp::OverlapCharacters,
-        SceneOp::Presentation {
-            op: PresentationOp::RebuildSprites,
-        },
+        SceneOp::Presentation(PresentationOp::RebuildSprites),
         SceneOp::PlayMusicIfSavedDifferent {
             id: MUSIC_LAND_MASTER,
         },
-        SceneOp::Presentation {
-            op: PresentationOp::LoadSceneAsset {
+        SceneOp::Presentation(PresentationOp::LoadSceneAsset {
                 source_rom_addr: ICE_DIGGER_ART,
                 destination_ram: RAM_START,
-            },
-        },
-        SceneOp::Presentation {
-            op: PresentationOp::PaletteCopy {
+            }),
+        SceneOp::Presentation(PresentationOp::PaletteCopy {
                 source: PaletteSource::Rom(ICE_DIGGER_PALETTE),
                 destination: PaletteBuffer::Live,
                 start: PALETTE_LINE_4,
                 words: 17,
-            },
-        },
+            }),
         SceneOp::AlignVehicleBoarding { index: 2 },
         SceneOp::SetVehicleIndex { index: 2 },
 
@@ -121,26 +109,20 @@ scene! {
     /// `Event_BoardingHydrofoil`, EventPtrs[`$0B`] (`ps4.asm:145068-145127`).
     BOARDING_HYDROFOIL = "Event_BoardingHydrofoil", 0x000B, [
         SceneOp::OverlapCharacters,
-        SceneOp::Presentation {
-            op: PresentationOp::RebuildSprites,
-        },
+        SceneOp::Presentation(PresentationOp::RebuildSprites),
         SceneOp::PlayMusicIfSavedDifferent {
             id: MUSIC_LAND_MASTER,
         },
-        SceneOp::Presentation {
-            op: PresentationOp::LoadSceneAsset {
+        SceneOp::Presentation(PresentationOp::LoadSceneAsset {
                 source_rom_addr: HYDROFOIL_ART,
                 destination_ram: RAM_START,
-            },
-        },
-        SceneOp::Presentation {
-            op: PresentationOp::PaletteCopy {
+            }),
+        SceneOp::Presentation(PresentationOp::PaletteCopy {
                 source: PaletteSource::Rom(HYDROFOIL_PALETTE),
                 destination: PaletteBuffer::Live,
                 start: PALETTE_LINE_4,
                 words: 17,
-            },
-        },
+            }),
         SceneOp::AlignVehicleBoarding { index: 3 },
         SceneOp::SetVehicleIndex { index: 3 },
 
@@ -172,19 +154,15 @@ scene! {
             if_clear: 1,
         }),
         // 1-2: `Field_BuildSprites`, `VInt_Prepare`.
-        SceneOp::Presentation {
-            op: PresentationOp::RebuildSprites,
-        },
-        SceneOp::WaitFrames { frames: 1 },
+        SceneOp::Presentation(PresentationOp::RebuildSprites),
+        SceneOp::WaitFrames(1),
         // 3
-        SceneOp::Presentation {
-            op: PresentationOp::PaletteCopy {
+        SceneOp::Presentation(PresentationOp::PaletteCopy {
                 source: PaletteSource::Rom(PAL_INIT_LINE_3),
                 destination: PaletteBuffer::Live,
                 start: PALETTE_LINE_3,
                 words: 17,
-            },
-        },
+            }),
         // 4-5: `loc_6BF4E` and `Vehicle_Index := 0`, then `AdjustMusicIDs`.
         SceneOp::SetVehicleIndex { index: 0 },
         SceneOp::GetOff(GetOffOp::PlayMapMusic),
@@ -195,9 +173,7 @@ scene! {
             source: DialogueSource::System(SystemLine::CannotGetOff),
             window: DialogueWindow::Standard,
         },
-        SceneOp::Presentation {
-            op: PresentationOp::ReloadMapChunks,
-        },
+        SceneOp::Presentation(PresentationOp::ReloadMapChunks),
 
     ];
 }

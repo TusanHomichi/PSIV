@@ -65,7 +65,7 @@ fn the_le_roof_loops_are_the_retail_palette_helpers() {
         };
         let at = retail_at(row.retail) as usize;
         let end = loop_end(rom, at).expect("the loop's dbf");
-        let SceneOp::Presentation { op } = &scene(row.scene).ops[index] else {
+        let SceneOp::Presentation(op) = &scene(row.scene).ops[index] else {
             panic!("{row:?}: not a palette op");
         };
         match op {
@@ -180,12 +180,9 @@ fn the_campaign_checks_reject_an_omission_and_a_wrong_count() {
     let route_wait = censused_ops(again).len()
         + INSIDE_SPACESHIP_ROUTE
             .iter()
-            .position(|op| *op == SceneOp::Wait { ticks: 225 })
+            .position(|op| *op == SceneOp::Wait(225))
             .unwrap();
-    assert!(matches!(
-        scene(again).ops[route_wait],
-        SceneOp::Wait { ticks: 225 }
-    ));
+    assert!(matches!(scene(again).ops[route_wait], SceneOp::Wait(225)));
     let mut on_route = ROWS.to_vec();
     on_route.push(row(again, Map(0x07_846C), Wait(route_wait)));
     assert_eq!(
@@ -199,10 +196,7 @@ fn the_campaign_checks_reject_an_omission_and_a_wrong_count() {
     // with no row, and a colour loop handed to the op before it (the red
     // fade, which waits no loop) or to a map-updating `Wait`.
     let index_60 = 21;
-    assert!(matches!(
-        scene(again).ops[index_60],
-        SceneOp::Wait { ticks: 60 }
-    ));
+    assert!(matches!(scene(again).ops[index_60], SceneOp::Wait(60)));
     let omitted = without(&|row| !(row.scene == again && row.claim == Wait(index_60)));
     assert_eq!(
         claim_problems(&omitted),

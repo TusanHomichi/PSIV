@@ -56,7 +56,7 @@ scene! {
             subject: CameraSubject::At { x: 0x1F0, y: 0x1C8 },
             speed: 1,
         },
-        SceneOp::Wait { ticks: 60 },
+        SceneOp::Wait(60),
         SceneOp::ObjectAnimation {
             slot: 5,
             object_id: 0x2AC,
@@ -81,13 +81,13 @@ scene! {
             art_tile: 0,
             frames: 15,
         },
-        SceneOp::Wait { ticks: 39 },
-        SceneOp::PlaySound { id: 0xC2 },
-        SceneOp::Wait { ticks: 48 },
-        SceneOp::PlaySound { id: 0xC3 },
-        SceneOp::Wait { ticks: 8 },
-        SceneOp::PlaySound { id: 0xB9 },
-        SceneOp::Wait { ticks: 60 },
+        SceneOp::Wait(39),
+        SceneOp::PlaySound(0xC2),
+        SceneOp::Wait(48),
+        SceneOp::PlaySound(0xC3),
+        SceneOp::Wait(8),
+        SceneOp::PlaySound(0xB9),
+        SceneOp::Wait(60),
         // `ps4.asm:150482-150485`: literal `($1F0,$270)`, speed 8.
         SceneOp::PanCamera {
             subject: CameraSubject::At { x: 0x1F0, y: 0x270 },
@@ -105,7 +105,7 @@ scene! {
             subject: CameraSubject::At { x: 0x1F0, y: 0x1C0 },
             speed: 1,
         },
-        SceneOp::Wait { ticks: 60 },
+        SceneOp::Wait(60),
         SceneOp::ObjectAnimation {
             slot: 5,
             object_id: 0x2BC,
@@ -130,8 +130,8 @@ scene! {
             art_tile: 0,
             frames: 2,
         },
-        SceneOp::PlaySound { id: 0xBE },
-        SceneOp::Wait { ticks: 15 },
+        SceneOp::PlaySound(0xBE),
+        SceneOp::Wait(15),
         SceneOp::ObjectAnimation {
             slot: 5,
             object_id: 0x2B4,
@@ -144,12 +144,12 @@ scene! {
             art_tile: 0,
             frames: 40,
         },
-        SceneOp::PlaySound { id: 0xCD },
-        SceneOp::Wait { ticks: 40 },
-        SceneOp::PlaySound { id: 0xC5 },
-        SceneOp::Wait { ticks: 8 },
-        SceneOp::PlaySound { id: 0xB9 },
-        SceneOp::Wait { ticks: 30 },
+        SceneOp::PlaySound(0xCD),
+        SceneOp::Wait(40),
+        SceneOp::PlaySound(0xC5),
+        SceneOp::Wait(8),
+        SceneOp::PlaySound(0xB9),
+        SceneOp::Wait(30),
         set_event_flag(0xE3),
 
     ];
@@ -158,8 +158,8 @@ scene! {
     DE_VARS = "Event_DeVars", 0x0060, [
         standard(3),
         set_event_flag(0xD4),
-        SceneOp::StartBattle { index: 0x16 },
-        SceneOp::Return { value: 1 },
+        SceneOp::StartBattle(0x16),
+        SceneOp::Return(1),
 
     ];
 
@@ -167,40 +167,38 @@ scene! {
     SA_LEWS = "Event_SaLews", 0x0061, [
         standard(1),
         set_event_flag(0xD2),
-        SceneOp::StartBattle { index: 0x17 },
-        SceneOp::Return { value: 1 },
+        SceneOp::StartBattle(0x17),
+        SceneOp::Return(1),
 
     ];
 
     /// `$0063`, `Event_ReFaze`, `$07157A..$071759`.
     REFAZE = "Event_ReFaze", 0x0063, [
         standard(9),
-        SceneOp::Wait { ticks: 40 },
+        SceneOp::Wait(40),
         face(LEADER, Direction::Right),
-        SceneOp::Wait { ticks: 20 },
+        SceneOp::Wait(20),
         face(LEADER, Direction::Left),
-        SceneOp::Wait { ticks: 20 },
+        SceneOp::Wait(20),
         face(LEADER, Direction::Up),
-        SceneOp::PlaySound { id: 0xFB },
+        SceneOp::PlaySound(0xFB),
         // `$0715DA`: `move.b #5, ($FFFFED52).w` / `jsr
         // Pal_VariableFadeOut_Lines_1_2`.
-        SceneOp::Presentation {
-            op: PresentationOp::TwoLinePaletteFade {
+        SceneOp::Presentation(PresentationOp::TwoLinePaletteFade {
                 fade_in: false,
                 mode: 5,
-            },
-        },
-        SceneOp::Wait { ticks: 60 },
+            }),
+        SceneOp::Wait(60),
         SceneOp::ObjectAnimation {
             slot: 1,
             object_id: 0x2C0,
             art_tile: 0,
             frames: 63,
         },
-        SceneOp::Wait { ticks: 8 },
-        SceneOp::PlaySound { id: 0xC2 },
-        SceneOp::Wait { ticks: 64 },
-        SceneOp::PlaySound { id: 0x9F },
+        SceneOp::Wait(8),
+        SceneOp::PlaySound(0xC2),
+        SceneOp::Wait(64),
+        SceneOp::PlaySound(0x9F),
         SceneOp::RunDialogueResume,
         SceneOp::BranchChoice {
             if_yes: 17,
@@ -210,24 +208,22 @@ scene! {
             character: 0,
             technique: 0x10,
         },
-        SceneOp::PlaySound { id: 0xC0 },
-        SceneOp::SetSavedMusic { id: MUSIC_TOWER },
-        SceneOp::PlaySound { id: MUSIC_TOWER },
+        SceneOp::PlaySound(0xC0),
+        SceneOp::SetSavedMusic(MUSIC_TOWER),
+        SceneOp::PlaySound(MUSIC_TOWER),
         // `$07172C`: `move.b #2, ($FFFFED52).w` / `jsr
         // Pal_VariableFadeToPal2`, up to the words the fade-out copied.
         // Retail refills `Palette_Table_Buffer_2` twice in between
         // (`$0715F0`, all 64 words; `$0716EE`, the map's 32): #574.
-        SceneOp::Presentation {
-            op: PresentationOp::TwoLinePaletteFade {
+        SceneOp::Presentation(PresentationOp::TwoLinePaletteFade {
                 fade_in: true,
                 mode: 2,
-            },
-        },
+            }),
         set_event_flag(0xE1),
-        SceneOp::Return { value: 0 },
+        SceneOp::Return(0),
         set_event_flag(0xE1),
-        SceneOp::StartBattle { index: 0x19 },
-        SceneOp::Return { value: 1 },
+        SceneOp::StartBattle(0x19),
+        SceneOp::Return(1),
 
     ];
 
@@ -239,16 +235,14 @@ scene! {
         // the barrier sound 40 of `loc_58666` back to the copy, so the field
         // gets its palette back. Until those loops are ops (#571) this `Wait`
         // stands for the first and the palette is left as it was.
-        SceneOp::Wait { ticks: 40 },
+        SceneOp::Wait(40),
         SceneOp::ObjectAnimation {
             slot: 0,
             object_id: 0,
             art_tile: 0,
             frames: 10,
         },
-        SceneOp::PlaySound {
-            id: SFX_BARRIER_BROKEN,
-        },
+        SceneOp::PlaySound(SFX_BARRIER_BROKEN),
         set_event_flag(0xE5),
 
     ];
@@ -261,16 +255,14 @@ scene! {
         // the barrier sound 40 of `loc_58666` back to the copy, so the field
         // gets its palette back. Until those loops are ops (#571) this `Wait`
         // stands for the first and the palette is left as it was.
-        SceneOp::Wait { ticks: 40 },
+        SceneOp::Wait(40),
         SceneOp::ObjectAnimation {
             slot: 0,
             object_id: 0,
             art_tile: 0,
             frames: 10,
         },
-        SceneOp::PlaySound {
-            id: SFX_BARRIER_BROKEN,
-        },
+        SceneOp::PlaySound(SFX_BARRIER_BROKEN),
         set_event_flag(0xE6),
 
     ];
@@ -296,14 +288,12 @@ scene! {
             wait: true,
         },
         SceneOp::InitVramAndCram,
-        SceneOp::PlaySound {
-            id: SFX_DOOR_OPENED,
-        },
-        SceneOp::Wait { ticks: 120 },
+        SceneOp::PlaySound(SFX_DOOR_OPENED),
+        SceneOp::Wait(120),
         @panel(0x18E),
         SceneOp::FadeIn,
         // `$07851A`: `move.b #1, (Render_Sprites_In_Cutscenes).w`.
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
+        SceneOp::SetRenderSpritesInCutscene(true),
         cutscene(0x30),
         SceneOp::SavePartySlots,
         SceneOp::SetParty {
@@ -320,7 +310,7 @@ scene! {
             align: 0,
             clear_load_flags: 0x08,
         },
-        SceneOp::Return { value: 0 },
+        SceneOp::Return(0),
 
     ];
 
@@ -332,32 +322,26 @@ scene! {
             y: 0x1C0,
             wait: true,
         },
-        SceneOp::Presentation {
-            op: PresentationOp::SetObjectDestination {
+        SceneOp::Presentation(PresentationOp::SetObjectDestination {
                 slot: 0,
                 x: 0x1E0,
                 y: 0x1B0,
-            },
-        },
-        SceneOp::Presentation {
-            op: PresentationOp::SetObjectDestination {
+            }),
+        SceneOp::Presentation(PresentationOp::SetObjectDestination {
                 slot: 1,
                 x: 0x1F0,
                 y: 0x1B0,
-            },
-        },
-        SceneOp::Wait { ticks: 40 },
+            }),
+        SceneOp::Wait(40),
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,
         @panel(0x13D),
         // `$078AD6`: `move.b #1, (Render_Sprites_In_Cutscenes).w`.
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
+        SceneOp::SetRenderSpritesInCutscene(true),
         cutscene(0),
-        SceneOp::Wait { ticks: 60 },
-        SceneOp::PlaySound {
-            id: MUSIC_TAKE_OFF_LANDALE,
-        },
-        SceneOp::Wait { ticks: 60 },
+        SceneOp::Wait(60),
+        SceneOp::PlaySound(MUSIC_TAKE_OFF_LANDALE),
+        SceneOp::Wait(60),
         SceneOp::InitVramAndCram,
         // `move.b #0, (World_Index).w` (`ps4.asm:157791`)
         SceneOp::SetWorldIndex { world: 0 },
@@ -370,12 +354,8 @@ scene! {
             align: 0,
             clear_load_flags: 0x08,
         },
-        SceneOp::PlaySound {
-            id: MUSIC_MACHINE_CENTER,
-        },
-        SceneOp::SetSavedMusic {
-            id: MUSIC_MACHINE_CENTER,
-        },
+        SceneOp::PlaySound(MUSIC_MACHINE_CENTER),
+        SceneOp::SetSavedMusic(MUSIC_MACHINE_CENTER),
         SceneOp::FadeIn,
         SceneOp::MoveActorTo {
             actor: LEADER,
@@ -383,13 +363,13 @@ scene! {
             y: 0x190,
             wait: true,
         },
-        SceneOp::Wait { ticks: 40 },
+        SceneOp::Wait(40),
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,
         @panel(0x13F, 60),
         @panel(0x13E),
         // `$078BFC`: `move.b #1, (Render_Sprites_In_Cutscenes).w`.
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
+        SceneOp::SetRenderSpritesInCutscene(true),
         cutscene(1),
         set_event_flag(0xDA),
         SceneOp::LoadMap {
@@ -436,7 +416,7 @@ scene! {
             ],
             restore_hp_tp: false,
         },
-        SceneOp::Return { value: 0 },
+        SceneOp::Return(0),
 
     ];
 
@@ -447,7 +427,7 @@ scene! {
             slots: [Some(CHAZ), None, None, None, None],
         },
         SceneOp::RecoverStats,
-        SceneOp::PlaySound { id: SFX_STAIRS },
+        SceneOp::PlaySound(SFX_STAIRS),
         SceneOp::FadeOut,
         SceneOp::LoadMap {
             map: 0xFE,
@@ -464,14 +444,14 @@ scene! {
             speed: 8,
         },
         SceneOp::FadeIn,
-        SceneOp::PlaySound { id: MUSIC_MYSTERY },
-        SceneOp::Wait { ticks: 60 },
+        SceneOp::PlaySound(MUSIC_MYSTERY),
+        SceneOp::Wait(60),
         // `ps4.asm:151990-151993`: literal `($1C0,$260)`, speed 2.
         SceneOp::PanCamera {
             subject: CameraSubject::At { x: 0x1C0, y: 0x260 },
             speed: 2,
         },
-        SceneOp::Return { value: 0 },
+        SceneOp::Return(0),
 
     ];
 
@@ -482,9 +462,7 @@ scene! {
     /// rows step the door open; its last row leaves the boarding row walkable,
     /// where `RunEvent_SilenceTmEnterSpaceship` (leader Y `$120`) waits.
     SILENCE_TM_DOOR_OPENING = "Event_SilenceTmDoorOpening", 0x0042, [
-        SceneOp::PlaySound {
-            id: SFX_DOOR_OPENED,
-        },
+        SceneOp::PlaySound(SFX_DOOR_OPENED),
         // `loc_6FC5C`: per row two chunks into BG row 8 at `a1`
         // (`GetMapLayoutOffset(d1=$F, d2=8, d3=1)`), two into row 9 at `a2`
         // (`(d1=$F, d2=9, d3=1)`), `RefreshPlaneBG`, then the row's delay byte
@@ -497,7 +475,7 @@ scene! {
                 (16, 9, 0x5F),
             ]),
         },
-        SceneOp::WaitFrames { frames: 7 },
+        SceneOp::WaitFrames(7),
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[
                 (15, 8, 0x56),
@@ -506,7 +484,7 @@ scene! {
                 (16, 9, 0x61),
             ]),
         },
-        SceneOp::WaitFrames { frames: 7 },
+        SceneOp::WaitFrames(7),
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[
                 (15, 8, 0x58),
@@ -515,7 +493,7 @@ scene! {
                 (16, 9, 0x63),
             ]),
         },
-        SceneOp::WaitFrames { frames: 7 },
+        SceneOp::WaitFrames(7),
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[
                 (15, 8, 0x5A),
@@ -524,7 +502,7 @@ scene! {
                 (16, 9, 0x65),
             ]),
         },
-        SceneOp::WaitFrames { frames: 7 },
+        SceneOp::WaitFrames(7),
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[
                 (15, 8, 0x5C),
@@ -533,7 +511,7 @@ scene! {
                 (16, 9, 0x67),
             ]),
         },
-        SceneOp::WaitFrames { frames: 7 },
+        SceneOp::WaitFrames(7),
 
     ];
 
@@ -585,7 +563,7 @@ scene! {
             clear: 0,
         },
         // $071564..$071570: battle `$18`, `bset #3, Routine_Exit_Flags`, `rts`.
-        SceneOp::StartBattle { index: 0x18 },
+        SceneOp::StartBattle(0x18),
 
     ];
 
@@ -603,9 +581,7 @@ scene! {
         },
         // $0737CC..$0737E1: dialogue 5, stop the music, fade out.
         standard(5),
-        SceneOp::PlaySound {
-            id: SOUND_STOP_MUSIC,
-        },
+        SceneOp::PlaySound(SOUND_STOP_MUSIC),
         SceneOp::FadeOut,
         // $0737E2..$073811: Rykros (`$2`) from the Anger Tower (`$FC`) at
         // `$44,$C2`, facing 0, alignment 0, `bclr #3, Map_Load_Flags`,
@@ -620,38 +596,30 @@ scene! {
             clear_load_flags: 0x08,
         },
         // $073812..$07381F: the Rykros field music, `jmp Pal_FadeIn`.
-        SceneOp::PlaySound {
-            id: MUSIC_RYUCROSS_FIELD,
-        },
+        SceneOp::PlaySound(MUSIC_RYUCROSS_FIELD),
         SceneOp::FadeIn,
         SceneOp::End,
         // loc_73820: dialogue 6 and `SFXID_BarrierBroken`.
         standard(6),
-        SceneOp::PlaySound {
-            id: SFX_BARRIER_BROKEN,
-        },
+        SceneOp::PlaySound(SFX_BARRIER_BROKEN),
         // $073830..$073855: `moveq #$27, d7`; per frame `Pal_IncreaseTone`,
         // `Pal_Init_Line_3` (`$296300`) copied over `Palette_Line_3`
         // (`$FFFFFB40`, sixteen words), `VInt_Prepare`.
-        SceneOp::Presentation {
-            op: PresentationOp::PaletteIncreaseTone {
+        SceneOp::Presentation(PresentationOp::PaletteIncreaseTone {
                 frames: 40,
                 hold: Some(PaletteHold {
                     source_rom_addr: 0x0029_6300,
                     destination_ram: 0xFFFF_FB40,
                     words: 16,
                 }),
-            },
-        },
-        SceneOp::WaitFrames { frames: 40 },
+            }),
+        SceneOp::WaitFrames(40),
         // $073856..$073867: `moveq #$27, d7`; per frame `loc_58666` steps all
         // 64 words back toward `Palette_Table_Buffer_2`, then `VInt_Prepare`.
         // No hold this time: line 2 steps toward the copy, which the map load
         // filled with the same `Pal_Init_Line_3` words.
-        SceneOp::Presentation {
-            op: PresentationOp::PaletteRestoreTone { frames: 40 },
-        },
-        SceneOp::WaitFrames { frames: 40 },
+        SceneOp::Presentation(PresentationOp::PaletteRestoreTone { frames: 40 }),
+        SceneOp::WaitFrames(40),
         // $073868..$073875: `popdlg` / `jsr Event_RunDialogue`.
         SceneOp::RunDialogueResume,
         // $073876: `move.b #EventFlag_AngerTower, d0` / `jmp EventFlags_Set`.
@@ -662,7 +630,7 @@ scene! {
     /// `$006A`, `Event_AngerTowerExitTop`, `$072262..$0722D1`.
     ANGER_TOWER_EXIT_TOP = "Event_AngerTowerExitTop", 0x006A, [
         SceneOp::RestorePartySlots,
-        SceneOp::PlaySound { id: SFX_STAIRS },
+        SceneOp::PlaySound(SFX_STAIRS),
         SceneOp::FadeOut,
         SceneOp::LoadMap {
             map: 0xFD,
@@ -679,23 +647,21 @@ scene! {
             if_set: 8,
             if_clear: 6,
         },
-        SceneOp::PlaySound { id: MUSIC_TOWER },
-        SceneOp::Return { value: 0 },
+        SceneOp::PlaySound(MUSIC_TOWER),
+        SceneOp::Return(0),
         set_event_flag(0xE7),
-        SceneOp::Return { value: 0 },
+        SceneOp::Return(0),
 
     ];
 
     /// `$8020`, `Cutscene_ProfoundDarkness`, `$078D30..$078F3D`.
     PROFOUND_DARKNESS = "Cutscene_ProfoundDarkness", 0x8020, [
-        SceneOp::PlaySound { id: SFX_TELEPORT },
+        SceneOp::PlaySound(SFX_TELEPORT),
         // `$078D3E`: `move.b #1, ($FFFFED52).w` / `jsr Pal_VariableFadeOut`,
         // then `ClearPlaneABuf`: no `InitVRAMAndCRAM`, whose own fade would
         // overwrite the copy the fade-in restores.
         variable_fade(false, 1),
-        SceneOp::Presentation {
-            op: PresentationOp::ClearPlanes,
-        },
+        SceneOp::Presentation(PresentationOp::ClearPlanes),
         // `$078D4A`: zero `Camera_Y_Pos_FG` and `Camera_X_Pos_FG`.
         SceneOp::SetCameraPos { x: 0, y: 0 },
         // `$078D54..$078D8A`: Nemesis art `$1DD566` -> VRAM tile `$20E`,
@@ -705,12 +671,10 @@ scene! {
             rom_addr: 0x001D_D566,
             tile: 0x20E,
         },
-        SceneOp::Presentation {
-            op: PresentationOp::LoadSceneAsset {
+        SceneOp::Presentation(PresentationOp::LoadSceneAsset {
                 source_rom_addr: 0x001D_E03A,
                 destination_ram: 0xFFFF_8198,
-            },
-        },
+            }),
         // `$078D8C..$078E36`: place `Character_1..5` in V-formation facing Up (`4`).
         SceneOp::Object(ObjectOp::PlacePartyFormation {
             positions: [
@@ -727,22 +691,20 @@ scene! {
         // (`moveq #$3F, d7` / `trap #1`), the teleport sound again, and
         // `Pal_VariableFadeIn` at mode 7 (`$078E64`).
         RESTORE_PALETTE,
-        SceneOp::PlaySound { id: SFX_TELEPORT },
+        SceneOp::PlaySound(SFX_TELEPORT),
         variable_fade(true, 7),
-        SceneOp::PlaySound { id: SOUND_STOP_ALL },
-        SceneOp::Wait { ticks: 600 },
-        SceneOp::PlaySound {
-            id: MUSIC_BLACK_BLOOD,
-        },
+        SceneOp::PlaySound(SOUND_STOP_ALL),
+        SceneOp::Wait(600),
+        SceneOp::PlaySound(MUSIC_BLACK_BLOOD),
         retained(3),
         set_event_flag(0xE8),
-        SceneOp::SetSavedMusic { id: SOUND_STOP_ALL },
+        SceneOp::SetSavedMusic(SOUND_STOP_ALL),
         SceneOp::SetMapLoadFlags {
             set: 0x88,
             clear: 0,
         },
-        SceneOp::StartBattle { index: 0x1A },
-        SceneOp::Return { value: 0 },
+        SceneOp::StartBattle(0x1A),
+        SceneOp::Return(0),
 
     ];
 }

@@ -535,7 +535,7 @@ impl Runtime {
                     ] {
                         events.push(RuntimeEvent::ScenePresentation {
                             panel_dialogue_mode: self.panel_dialogue_mode(),
-                            op: SceneOp::Presentation { op },
+                            op: SceneOp::Presentation(op),
                         });
                     }
                     let at = psiv_core::PixelPos::from_cell(cell);
@@ -662,9 +662,9 @@ impl Runtime {
                     SceneOp::InitVramAndCram => {
                         self.scene_scope.credits = None;
                     }
-                    SceneOp::Presentation {
-                        op: psiv_core::PresentationOp::EndingCreditsAssets { .. },
-                    } => {
+                    SceneOp::Presentation(psiv_core::PresentationOp::EndingCreditsAssets {
+                        ..
+                    }) => {
                         if let Some(assets) = self.data.ending_credits() {
                             for palette in &assets.palettes {
                                 self.effects
@@ -675,9 +675,9 @@ impl Runtime {
                                 Some(crate::credits::EndingCredits::new(assets));
                         }
                     }
-                    SceneOp::Presentation {
-                        op: stage @ psiv_core::PresentationOp::EndingCreditsStage { .. },
-                    } => {
+                    SceneOp::Presentation(
+                        stage @ psiv_core::PresentationOp::EndingCreditsStage { .. },
+                    ) => {
                         let done = match (
                             self.scene_scope.credits.as_mut(),
                             self.data.ending_credits(),
@@ -709,12 +709,13 @@ impl Runtime {
                     }
                     // The window and portrait a scene's text left up
                     // (`Runtime::open_scene_dialogue`) go with it.
-                    SceneOp::Presentation {
-                        op: psiv_core::PresentationOp::WindowDestroy { .. },
-                    } => self.dialogue.release_held_page(),
-                    &SceneOp::Presentation {
-                        op: psiv_core::PresentationOp::BarrierBeamUpdates { reveal, .. },
-                    } => {
+                    SceneOp::Presentation(psiv_core::PresentationOp::WindowDestroy { .. }) => {
+                        self.dialogue.release_held_page()
+                    }
+                    &SceneOp::Presentation(psiv_core::PresentationOp::BarrierBeamUpdates {
+                        reveal,
+                        ..
+                    }) => {
                         self.tick_barrier_beams(reveal);
                     }
                     SceneOp::FlightPlanet => {
@@ -748,8 +749,7 @@ impl Runtime {
                         // in that order only when the saved byte differs.
                         if self.saved_sound_index != id {
                             self.saved_sound_index = id;
-                            for chosen in [SceneOp::PlaySound { id }, SceneOp::SetSavedMusic { id }]
-                            {
+                            for chosen in [SceneOp::PlaySound(id), SceneOp::SetSavedMusic(id)] {
                                 events.push(RuntimeEvent::ScenePresentation {
                                     panel_dialogue_mode: self.panel_dialogue_mode(),
                                     op: chosen,
@@ -759,7 +759,7 @@ impl Runtime {
                         events.push(RuntimeEvent::SceneMusicRetained);
                         return;
                     }
-                    &SceneOp::SetSavedMusic { id } => self.saved_sound_index = id,
+                    &SceneOp::SetSavedMusic(id) => self.saved_sound_index = id,
                     SceneOp::GetOff(psiv_core::GetOffOp::PlayMapMusic) => {
                         self.dismount_music(events);
                     }
@@ -767,12 +767,13 @@ impl Runtime {
                         self.set_camera(x, y);
                         self.reseat_scene_camera_driver();
                     }
-                    &SceneOp::Presentation {
-                        op: psiv_core::PresentationOp::Quake { frames, opening },
-                    } => self.quake = Some(crate::quake::Quake::new(frames, opening)),
-                    &SceneOp::Presentation {
-                        op: psiv_core::PresentationOp::GaruberkEyeArtCycle { frames },
-                    } => self.garuberk_eye_frames = frames,
+                    &SceneOp::Presentation(psiv_core::PresentationOp::Quake {
+                        frames,
+                        opening,
+                    }) => self.quake = Some(crate::quake::Quake::new(frames, opening)),
+                    &SceneOp::Presentation(psiv_core::PresentationOp::GaruberkEyeArtCycle {
+                        frames,
+                    }) => self.garuberk_eye_frames = frames,
                     &SceneOp::PanCamera { subject, speed } => {
                         let at = match subject {
                             psiv_core::CameraSubject::At { x, y } => Some(PixelPos { x, y }),
@@ -813,7 +814,7 @@ impl Runtime {
                     // Bit 2 hands the camera to the scene (the opening's
                     // walk off the screen edge); the scripted-leader follow
                     // in `tick_scene_camera` honours it.
-                    &SceneOp::SetFollowMode { bits } => {
+                    &SceneOp::SetFollowMode(bits) => {
                         self.scene_scope.camera_locked = bits & 0b100 != 0;
                     }
                     // `DialogueTreesToRAM` changes which tree the scene's
@@ -821,10 +822,10 @@ impl Runtime {
                     // renderer needs it for the panel text; the runtime needs
                     // it to resolve a scene dialogue's own entry, and entry
                     // ids are only meaningful against the current tree.
-                    &SceneOp::SetDialogueTree { rom_addr } => {
+                    &SceneOp::SetDialogueTree(rom_addr) => {
                         self.scene_scope.tree_address = Some(rom_addr);
                     }
-                    &SceneOp::SetRenderSpritesInCutscene { enabled } => {
+                    &SceneOp::SetRenderSpritesInCutscene(enabled) => {
                         self.scene_panel_sprites = enabled;
                     }
                     // The scene's own `bset`/`bclr` writes on `Map_Load_Flags`
@@ -840,9 +841,11 @@ impl Runtime {
                     // (`$04501C`) added its step constants. Written to the
                     // field map so occupancy, collision and the renderer
                     // follow the drift at the cartridge's rate.
-                    &SceneOp::Presentation {
-                        op: psiv_core::PresentationOp::NpcPixelPosition { npc, x, y },
-                    } => {
+                    &SceneOp::Presentation(psiv_core::PresentationOp::NpcPixelPosition {
+                        npc,
+                        x,
+                        y,
+                    }) => {
                         let _ = self.map.set_npc_pixel_position(npc, x, y);
                     }
                     _ => {}

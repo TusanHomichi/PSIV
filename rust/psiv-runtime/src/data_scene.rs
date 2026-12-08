@@ -189,7 +189,7 @@ fn validate_pack_cross_refs(
                     }
                 }
             }
-            SceneOp::SetDialogueTree { rom_addr } => {
+            SceneOp::SetDialogueTree(rom_addr) => {
                 if let Some(pack) = dialogue.as_deref()
                     && !pack
                         .trees
@@ -239,8 +239,8 @@ fn validate_pack_cross_refs(
         };
 
         match op {
-            SceneOp::Return { .. } | SceneOp::End => {}
-            SceneOp::Jump { to } => push(*to, next_map, next_tree),
+            SceneOp::Return(_) | SceneOp::End => {}
+            SceneOp::Jump(to) => push(*to, next_map, next_tree),
             SceneOp::SkipOps { count } => {
                 push(index + 1 + usize::from(*count), next_map, next_tree);
             }
@@ -363,7 +363,7 @@ fn validate_op_in_context(
             next_map = None;
             next_tree = None;
         }
-        SceneOp::SetDialogueTree { rom_addr } => {
+        SceneOp::SetDialogueTree(rom_addr) => {
             if let Some(pack) = dialogue {
                 let tree = pack
                     .trees

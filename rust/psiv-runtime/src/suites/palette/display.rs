@@ -27,7 +27,7 @@ impl Tick {
 }
 
 fn presentation(op: &SceneOp, pick: impl Fn(&PresentationOp) -> bool) -> bool {
-    matches!(op, SceneOp::Presentation { op } if pick(op))
+    matches!(op, SceneOp::Presentation(op) if pick(op))
 }
 
 /// Runs `event` on map `$13`, closing every window at once, until `done`

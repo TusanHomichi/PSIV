@@ -74,9 +74,7 @@ fn outside_raja_temple_runs_the_snowstorm_exchange_then_sets_the_flag() {
         matches!(
             e,
             SceneEffect::Presentation {
-                op: SceneOp::SetDialogueTree {
-                    rom_addr: 0x001E_99F0
-                }
+                op: SceneOp::SetDialogueTree(0x001E_99F0)
             }
         )
     });
@@ -196,10 +194,7 @@ fn apply_to_map(map: &mut psiv_core::FieldMap, effects: &[SceneEffect]) {
     for effect in effects {
         match effect {
             SceneEffect::Presentation {
-                op:
-                    SceneOp::Presentation {
-                        op: psiv_core::PresentationOp::NpcPixelPosition { npc, x, y },
-                    },
+                op: SceneOp::Presentation(psiv_core::PresentationOp::NpcPixelPosition { npc, x, y }),
             } => map.set_npc_pixel_position(*npc, *x, *y).unwrap(),
             SceneEffect::ActorFaced {
                 actor: ActorRef::Npc(index),
@@ -281,9 +276,10 @@ fn cells_open_part_way_through_the_slide_follow_the_drift_frame_by_frame() {
             matches!(
                 e,
                 SceneEffect::Presentation {
-                    op: SceneOp::Presentation {
-                        op: psiv_core::PresentationOp::NpcPixelPosition { npc: 2, .. }
-                    }
+                    op: SceneOp::Presentation(psiv_core::PresentationOp::NpcPixelPosition {
+                        npc: 2,
+                        ..
+                    })
                 }
             )
         }) {
@@ -390,9 +386,10 @@ fn occupancy_by_frame(cell: Cell) -> Vec<bool> {
             matches!(
                 e,
                 SceneEffect::Presentation {
-                    op: SceneOp::Presentation {
-                        op: psiv_core::PresentationOp::NpcPixelPosition { npc: 2, .. }
-                    }
+                    op: SceneOp::Presentation(psiv_core::PresentationOp::NpcPixelPosition {
+                        npc: 2,
+                        ..
+                    })
                 }
             )
         });

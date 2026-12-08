@@ -109,7 +109,7 @@ fn tallas_walks_the_records_course_and_leaves() {
             matches!(
                 e,
                 SceneEffect::Presentation {
-                    op: SceneOp::SetSavedMusic { id: 0x8A }
+                    op: SceneOp::SetSavedMusic(0x8A)
                 }
             )
         }),

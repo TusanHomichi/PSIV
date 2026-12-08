@@ -91,7 +91,7 @@ fn collect(rt: &mut Runtime, events: &[RuntimeEvent], tick: usize, run: &mut Run
         match event {
             RuntimeEvent::MapRefreshed => run.writes.push((tick, rt.effects.chunk_patches.clone())),
             RuntimeEvent::ScenePresentation {
-                op: SceneOp::PlaySound { id },
+                op: SceneOp::PlaySound(id),
                 ..
             } => run.sounds.push(*id),
             RuntimeEvent::SceneDialogue { entry } => {

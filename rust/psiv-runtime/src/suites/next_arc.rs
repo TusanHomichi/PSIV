@@ -695,7 +695,7 @@ fn synthetic_scene_chain_reaches_ending_with_explicit_battle_fixtures() {
         matches!(
             item,
             RuntimeEvent::ScenePresentation {
-                op: SceneOp::PanelCreate { id: 0x17E },
+                op: SceneOp::PanelCreate(0x17E),
                 ..
             }
         )

@@ -30,12 +30,12 @@ pub(super) use super::set_event_flag as set_event;
 
 /// `move.b #id, (Sound_Index).l`.
 pub(super) const fn sound(id: u8) -> SceneOp {
-    SceneOp::PlaySound { id }
+    SceneOp::PlaySound(id)
 }
 
 /// `DoMapUpdateLoop` with the retail `d0`; the scene records `d0 + 1`.
 pub(super) const fn wait(ticks: u16) -> SceneOp {
-    SceneOp::Wait { ticks }
+    SceneOp::Wait(ticks)
 }
 
 /// `TempEveFlags_Toggle` (`$576EA`).
@@ -114,7 +114,7 @@ pub(super) const fn platform(
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(clear.start),
         },
-        SceneOp::Jump { to: 8 },
+        SceneOp::Jump(8),
         platform_object(slot, set.object.0, set.object.1),
         SceneOp::OverlapCharacters,
         SceneOp::WriteMapChunks {
@@ -123,9 +123,7 @@ pub(super) const fn platform(
         // `RefreshPlaneFG`, `RunMapUpdates`, `DMAPlane_A_VInt` (`$06C4E0`):
         // the start pair's frame.
         SceneOp::DmaPlanes,
-        SceneOp::WaitFrames {
-            frames: PLATFORM_SETTLE_FRAMES,
-        },
+        SceneOp::WaitFrames(PLATFORM_SETTLE_FRAMES),
         sound(SFX_CONVEYOR_BELT),
         // `lea ride_table(pc), a3` (`$06C4FA`), `TempEveFlags_Test` again.
         test_temp(flag, 16, 12),
@@ -134,7 +132,7 @@ pub(super) const fn platform(
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(clear.end),
         },
-        SceneOp::Jump { to: 19 },
+        SceneOp::Jump(19),
         ride(slot, set.ride.0, set.ride.1),
         toggle_temp(flag),
         SceneOp::WriteMapChunks {

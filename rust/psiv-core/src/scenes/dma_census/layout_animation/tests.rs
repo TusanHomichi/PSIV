@@ -136,12 +136,10 @@ fn census_rejects_missing_doubled_and_wrong_policy_consumers() {
             for delta in [-1_i32, 1] {
                 let mut changed = ops.to_vec();
                 changed[index] = match changed[index] {
-                    SceneOp::WaitFrames { frames } => SceneOp::WaitFrames {
-                        frames: (i32::from(frames) + delta) as u16,
-                    },
-                    SceneOp::Wait { ticks } => SceneOp::Wait {
-                        ticks: (i32::from(ticks) + delta) as u16,
-                    },
+                    SceneOp::WaitFrames(frames) => {
+                        SceneOp::WaitFrames((i32::from(frames) + delta) as u16)
+                    }
+                    SceneOp::Wait(ticks) => SceneOp::Wait((i32::from(ticks) + delta) as u16),
                     _ => unreachable!(),
                 };
                 assert!(
@@ -151,8 +149,8 @@ fn census_rejects_missing_doubled_and_wrong_policy_consumers() {
             }
             let mut changed = ops.to_vec();
             changed[index] = match changed[index] {
-                SceneOp::WaitFrames { frames } => SceneOp::Wait { ticks: frames },
-                SceneOp::Wait { ticks } => SceneOp::WaitFrames { frames: ticks },
+                SceneOp::WaitFrames(frames) => SceneOp::Wait(frames),
+                SceneOp::Wait(ticks) => SceneOp::WaitFrames(ticks),
                 _ => unreachable!(),
             };
             assert!(
@@ -169,7 +167,7 @@ fn census_rejects_missing_doubled_and_wrong_policy_consumers() {
     }
     for gap in REFRESH_GAPS {
         let mut changed = scene(gap.scene).to_vec();
-        changed.insert(gap.op + 1, SceneOp::WaitFrames { frames: 1 });
+        changed.insert(gap.op + 1, SceneOp::WaitFrames(1));
         assert!(!problems(rom, gap.scene, &changed).is_empty());
         let mut changed = rom.to_vec();
         changed[gap.dma + 2..gap.dma + 6].copy_from_slice(&VINT_PREPARE.to_be_bytes());

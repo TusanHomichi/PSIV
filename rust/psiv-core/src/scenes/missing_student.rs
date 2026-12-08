@@ -47,7 +47,7 @@ const fn look(facing: Direction) -> SceneOp {
         facing,
     }
 }
-const LOOK_WAIT: SceneOp = SceneOp::Wait { ticks: 10 };
+const LOOK_WAIT: SceneOp = SceneOp::Wait(10);
 
 scene! {
     /// `$0076`, `Event_PiataDormOwner`, retail `$072898..$0728BD`
@@ -87,13 +87,13 @@ scene! {
         LOOK_WAIT,
         look(Direction::Down),
         // `moveq #$1D, d0 / jsr DoMapUpdateLoop`.
-        SceneOp::Wait { ticks: 30 },
+        SceneOp::Wait(30),
         standard(0x4D),
         SceneOp::FadeOut,
-        SceneOp::PlaySound { id: STOP_MUSIC },
-        SceneOp::Wait { ticks: 15 },
+        SceneOp::PlaySound(STOP_MUSIC),
+        SceneOp::Wait(15),
         SceneOp::PlayMusicIfSavedDifferent { id: MUSIC_INN },
-        SceneOp::WaitFrames { frames: 1 },
+        SceneOp::WaitFrames(1),
         set_event_flag(STUDENT_SICK),
         SceneOp::LoadMap {
             map: KADARY_INN,
@@ -146,13 +146,13 @@ scene! {
         // 4: `loc_72A4E`.
         standard(0x54),
         SceneOp::FadeOut,
-        SceneOp::PlaySound { id: STOP_MUSIC },
-        SceneOp::Wait { ticks: 15 },
+        SceneOp::PlaySound(STOP_MUSIC),
+        SceneOp::Wait(15),
         SceneOp::PlayMusicIfSavedDifferent {
             id: MUSIC_A_HAPPY_SETTLEMENT,
         },
         SceneOp::FadeIn,
-        SceneOp::WaitFrames { frames: 1 },
+        SceneOp::WaitFrames(1),
         set_event_flag(STUDENT_RECOVERED),
         SceneOp::LoadMap {
             map: PIATA_DORM,

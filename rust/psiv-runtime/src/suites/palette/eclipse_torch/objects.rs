@@ -32,10 +32,7 @@ fn spawned() -> Runtime {
             const PARK: Scene = Scene {
                 name: "torch VInt isolation",
                 event: psiv_core::EventIndex(0x47),
-                ops: &[
-                    SceneOp::WaitFrames { frames: 1000 },
-                    SceneOp::Return { value: 1 },
-                ],
+                ops: &[SceneOp::WaitFrames(1000), SceneOp::Return(1)],
             };
             rt.scene = Some(SceneRunner::new(
                 PARK.ops,

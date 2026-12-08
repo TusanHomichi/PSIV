@@ -36,32 +36,24 @@ scene! {
     /// `Event_MachineCenterAppearing`, EventPtrs[$06], retail
     /// `$06B4B2..$06B6F3` (578 bytes).
     MACHINE_CENTER_APPEARING = "Event_MachineCenterAppearing", 0x0006, [
-        SceneOp::Presentation {
-            op: PresentationOp::LoadSceneAsset {
+        SceneOp::Presentation(PresentationOp::LoadSceneAsset {
                 source_rom_addr: 0x001D3710,
                 destination_ram: 0xFFFF0000,
-            },
-        },
-        SceneOp::Presentation {
-            op: PresentationOp::LoadSceneAsset {
+            }),
+        SceneOp::Presentation(PresentationOp::LoadSceneAsset {
                 source_rom_addr: 0x001D2ABC,
                 destination_ram: 0xFFFF0800,
-            },
-        },
-        SceneOp::Presentation {
-            op: PresentationOp::LoadSceneAsset {
+            }),
+        SceneOp::Presentation(PresentationOp::LoadSceneAsset {
                 source_rom_addr: 0x001D2F4E,
                 destination_ram: 0xFFFF1000,
-            },
-        },
+            }),
         // `ps4.asm:144703-144706`: literal `($730,$B40)`, speed 1.
         SceneOp::PanCamera {
             subject: CameraSubject::At { x: 0x730, y: 0xB40 },
             speed: 1,
         },
-        SceneOp::PlaySound {
-            id: SFX_GRAVE_OPENING,
-        },
+        SceneOp::PlaySound(SFX_GRAVE_OPENING),
         // `move.w #$170,d7` + `dbf`: 369 map-update iterations. The countdown's own
         // beats are inside it — the grave objects at d7 `$F8`, and, at d7
         // `$3D` (the 308th iteration), `loc_6B5C0` resolving BG chunk (57,90)
@@ -69,11 +61,11 @@ scene! {
         // refreshing the plane. That write is what puts the Machine Center's
         // *door* on the live overworld: cells (114..115,180..181) read
         // collision `$1` from that chunk, and warp 21 at (114,180) needs it.
-        SceneOp::Wait { ticks: 308 },
+        SceneOp::Wait(308),
         SceneOp::WriteMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[(57, 90, 0xD3)]),
         },
-        SceneOp::Wait { ticks: 61 },
+        SceneOp::Wait(61),
         SceneOp::ObjectAnimation {
             slot: 1,
             object_id: 0x78,
@@ -106,50 +98,42 @@ scene! {
     /// `$06DEBE..$06E0E9` (556 bytes).
     GETTING_LAND_ROVER = "Event_GettingLandRover", 0x002B, [
         standard(9),
-        SceneOp::SetStepOffset { value: 0 },
-        SceneOp::SetFollowMode { bits: 1 },
+        SceneOp::SetStepOffset(0),
+        SceneOp::SetFollowMode(1),
         // `moveq #$63` + `DoMainUpdatesLoop`: 100 iterations.
-        SceneOp::Wait { ticks: 100 },
+        SceneOp::Wait(100),
         SceneOp::RunDialogueResume,
-        SceneOp::PlaySound {
-            id: SFX_SPACESHIP_RADAR,
-        },
-        SceneOp::Wait { ticks: 40 },
+        SceneOp::PlaySound(SFX_SPACESHIP_RADAR),
+        SceneOp::Wait(40),
         // `ps4.asm:147410-147413`: literal `($1E0,$200)`, speed 1.
         SceneOp::PanCamera {
             subject: CameraSubject::At { x: 0x1E0, y: 0x200 },
             speed: 1,
         },
-        SceneOp::PlaySound {
-            id: SFX_CONVEYOR_BELT,
-        },
+        SceneOp::PlaySound(SFX_CONVEYOR_BELT),
         // `move.w #$167,d7` + `dbf`: 360 iterations.
-        SceneOp::Wait { ticks: 360 },
-        SceneOp::PlaySound { id: SOUND_STOP_SPC },
-        SceneOp::Presentation {
-            op: PresentationOp::SetObjectDestination {
+        SceneOp::Wait(360),
+        SceneOp::PlaySound(SOUND_STOP_SPC),
+        SceneOp::Presentation(PresentationOp::SetObjectDestination {
                 slot: 0,
                 x: 0x1E0,
                 y: 0x190,
-            },
-        },
-        SceneOp::Wait { ticks: 30 },
+            }),
+        SceneOp::Wait(30),
         SceneOp::RunDialogueResume,
-        SceneOp::SetFollowMode { bits: 0 },
+        SceneOp::SetFollowMode(0),
         SceneOp::MoveActorTo {
             actor: LEADER,
             x: 0x1E0,
             y: 0x190,
             wait: true,
         },
-        SceneOp::SetStepOffset { value: 1 },
+        SceneOp::SetStepOffset(1),
         SceneOp::FadeOut,
-        SceneOp::PlaySound { id: MUSIC_STOP },
-        SceneOp::Wait { ticks: 15 },
-        SceneOp::SetSavedMusic {
-            id: MUSIC_LAND_MASTER,
-        },
-        SceneOp::WaitFrames { frames: 1 },
+        SceneOp::PlaySound(MUSIC_STOP),
+        SceneOp::Wait(15),
+        SceneOp::SetSavedMusic(MUSIC_LAND_MASTER),
+        SceneOp::WaitFrames(1),
         // `move.w #VehicleID_LandRover, (Vehicle_Index).w` (`$06DFFE`): the
         // event's first of two writes. The refresh below parks the machine
         // (`bclr #3` + `RefreshMap`, `$06E02A`), exactly as retail's does; the
@@ -166,9 +150,7 @@ scene! {
         },
         // `move.w #VehicleID_LandRover, (Vehicle_Index).w` (`$06E09A`).
         SceneOp::SetVehicleIndex { index: 1 },
-        SceneOp::PlaySound {
-            id: MUSIC_LAND_MASTER,
-        },
+        SceneOp::PlaySound(MUSIC_LAND_MASTER),
         SceneOp::FadeIn,
         standard(0x0C),
         SceneOp::RemoveItem {
@@ -196,19 +178,15 @@ scene! {
             art_tile: 0x0554,
             frames: 1,
         },
-        SceneOp::SetStepOffset { value: 0 },
-        SceneOp::Presentation {
-            op: PresentationOp::SetObjectDestination {
+        SceneOp::SetStepOffset(0),
+        SceneOp::Presentation(PresentationOp::SetObjectDestination {
                 slot: 4,
                 x: 0x3D0,
                 y: 0x3B0,
-            },
-        },
+            }),
         standard(6),
-        SceneOp::Presentation {
-            op: PresentationOp::AddMacro { slot: 3 },
-        },
-        SceneOp::SetStepOffset { value: 1 },
+        SceneOp::Presentation(PresentationOp::AddMacro { slot: 3 }),
+        SceneOp::SetStepOffset(1),
         set_event_flag(0x62),
 
     ];
@@ -217,28 +195,26 @@ scene! {
     /// `$06EA16..$06EC61` (588 bytes).
     PSYCO_WAND_CHEST = "Event_PsycoWandChest", 0x002F, [
         standard(7),
-        SceneOp::PlaySound { id: MUSIC_STOP },
-        SceneOp::SetFollowMode { bits: 1 },
+        SceneOp::PlaySound(MUSIC_STOP),
+        SceneOp::SetFollowMode(1),
         // `moveq #$3B` + `dbf`: 60 update/vblank iterations.
-        SceneOp::Wait { ticks: 60 },
-        SceneOp::PlaySound {
-            id: SFX_BARRIER_BROKEN,
-        },
+        SceneOp::Wait(60),
+        SceneOp::PlaySound(SFX_BARRIER_BROKEN),
         SceneOp::ObjectAnimation {
             slot: 1,
             object_id: 4,
             art_tile: 0,
             frames: 1,
         },
-        SceneOp::Wait { ticks: 30 },
+        SceneOp::Wait(30),
         SceneOp::ObjectAnimation {
             slot: 2,
             object_id: 0x1FC,
             art_tile: 0x02E6,
             frames: 18,
         },
-        SceneOp::Wait { ticks: 30 },
-        SceneOp::PlaySound { id: MUSIC_STOP },
+        SceneOp::Wait(30),
+        SceneOp::PlaySound(MUSIC_STOP),
         standard(8),
         // `ps4.asm:148069-148073`: `Character_1`'s live `$30` and literal `$160`,
         // speed 1.
@@ -253,33 +229,25 @@ scene! {
             rom_addr: 0x001D5DF0,
             tile: 0x02E6,
         },
-        SceneOp::PlaySound {
-            id: MUSIC_ENEMY_APPEARANCE,
-        },
-        SceneOp::Wait { ticks: 30 },
-        SceneOp::PlaySound {
-            id: MUSIC_THE_BLACK_BLOOD,
-        },
+        SceneOp::PlaySound(MUSIC_ENEMY_APPEARANCE),
+        SceneOp::Wait(30),
+        SceneOp::PlaySound(MUSIC_THE_BLACK_BLOOD),
         // `$06EB6C`: `popdlg` / `jsr Event_RunDialogue2`: nothing is destroyed.
-        SceneOp::RunDialogueResumeWithWindow {
-            window: DialogueWindow::Retained,
-        },
+        SceneOp::RunDialogueResumeWithWindow(DialogueWindow::Retained),
         set_event_flag(0x69),
-        SceneOp::StartBattle { index: 5 },
-        SceneOp::Return { value: 1 },
+        SceneOp::StartBattle(5),
+        SceneOp::Return(1),
 
     ];
 
     /// `Event_ZioNurvus`, EventPtrs[$34], retail
     /// `$06F2EA..$06F439` (336 bytes).
     ZIO_NURVUS = "Event_ZioNurvus", 0x0034, [
-        SceneOp::PlaySound { id: MUSIC_STOP },
-        SceneOp::Wait { ticks: 40 },
+        SceneOp::PlaySound(MUSIC_STOP),
+        SceneOp::Wait(40),
         // `$06F2FA`: `move.w #$8C89, (a6)`, VDP register 12 with
         // shadow/highlight on. A register write, not palette words.
-        SceneOp::Presentation {
-            op: PresentationOp::ShadowHighlight { enabled: true },
-        },
+        SceneOp::Presentation(PresentationOp::ShadowHighlight { enabled: true }),
         SceneOp::ObjectAnimation {
             slot: 1,
             object_id: 0x1E8,
@@ -292,37 +260,31 @@ scene! {
             art_tile: 0x0580,
             frames: 126,
         },
-        SceneOp::PlaySound {
-            id: MUSIC_ENEMY_APPEARANCE,
-        },
-        SceneOp::Wait { ticks: 126 },
-        SceneOp::Wait { ticks: 20 },
+        SceneOp::PlaySound(MUSIC_ENEMY_APPEARANCE),
+        SceneOp::Wait(126),
+        SceneOp::Wait(20),
         // `$06F3AA`: `move.w #$8C81, (a6)`, shadow/highlight off again.
-        SceneOp::Presentation {
-            op: PresentationOp::ShadowHighlight { enabled: false },
-        },
+        SceneOp::Presentation(PresentationOp::ShadowHighlight { enabled: false }),
         SceneOp::ObjectAnimation {
             slot: 1,
             object_id: 0x1E8,
             art_tile: 0x0347,
             frames: 1,
         },
-        SceneOp::PlaySound {
-            id: MUSIC_THE_BLACK_BLOOD,
-        },
-        SceneOp::Wait { ticks: 1 },
+        SceneOp::PlaySound(MUSIC_THE_BLACK_BLOOD),
+        SceneOp::Wait(1),
         // `$06F3D4`: `moveq #$B, d0 / jsr Event_GetAndRunDialogue2`, entry
         // `$0B` of the map's own tree (Nurvus B4 Part2, tree 36). It is not a
         // resume: no saved cursor is read (H22).
         retained(0x0B),
         set_event_flag(0x65),
-        SceneOp::SetSavedMusic { id: SOUND_STOP_ALL },
+        SceneOp::SetSavedMusic(SOUND_STOP_ALL),
         SceneOp::SetMapLoadFlags {
             set: 0x88,
             clear: 0,
         },
-        SceneOp::StartBattle { index: 6 },
-        SceneOp::Return { value: 1 },
+        SceneOp::StartBattle(6),
+        SceneOp::Return(1),
 
     ];
 
@@ -380,10 +342,10 @@ scene! {
             y: 0x380,
             wait: false,
         },
-        SceneOp::SetStepOffset { value: 0 },
+        SceneOp::SetStepOffset(0),
         // `$06ECE0`: `bset #0` (follow chain off, so each member walks its own
         // destination) and `bset #2` (the scene owns the camera).
-        SceneOp::SetFollowMode { bits: 0b101 },
+        SceneOp::SetFollowMode(0b101),
         // `$06ECFC`: `Event_MoveObjectStatic` on Rune spins every field object
         // until he arrives, which is how the other four walk with him.
         SceneOp::MoveActorTo {
@@ -400,33 +362,27 @@ scene! {
         face_char(DEMI, Direction::Up),
         // `$06ED0A`: forty object updates, then reveal and one final update
         // (`$06ED12..$06ED40`) before the map-only ramp freezes the sprites.
-        SceneOp::Presentation {
-            op: PresentationOp::BarrierBeamUpdates {
+        SceneOp::Presentation(PresentationOp::BarrierBeamUpdates {
                 frames: 40,
                 reveal: false,
-            },
-        },
-        SceneOp::Presentation {
-            op: PresentationOp::BarrierBeamUpdates {
+            }),
+        SceneOp::Presentation(PresentationOp::BarrierBeamUpdates {
                 frames: 1,
                 reveal: true,
-            },
-        },
-        SceneOp::PlaySound { id: SFX_TANDLE },
+            }),
+        SceneOp::PlaySound(SFX_TANDLE),
         // `$06ED42`: `Palette_Line_4` ramped from `loc_6EE16` over seven
         // steps, each waiting `DoMapUpdateLoop($1D)` = 30 frames. The four
         // beam objects' render-flag bit is cleared in the same beat
         // (`$06ED12`); the scene despawns those same objects 60 frames later,
         // so the write is transient presentation with no collision effect.
-        SceneOp::Presentation {
-            op: PresentationOp::PaletteRampFromTable {
+        SceneOp::Presentation(PresentationOp::PaletteRampFromTable {
                 source_rom_addr: 0x0006_EE16,
                 destination_ram: 0xFFFF_FB60,
                 steps: 7,
                 frame_delay: 30,
-            },
-        },
-        SceneOp::Wait { ticks: 60 },
+            }),
+        SceneOp::Wait(60),
         // `$06ED76`: `clr.w` over eight objects from `$FFFFC400` — this map's
         // record objects 4 to 11, the four BarrierBeams and the four
         // InvisibleBlocks.
@@ -444,33 +400,33 @@ scene! {
         },
         face_char(DEMI, Direction::Down),
         // `$06EDBA`: `DoMapUpdateLoop($1D)`.
-        SceneOp::Wait { ticks: 30 },
+        SceneOp::Wait(30),
         standard(0x45),
         // `$06EDCA`: `bclr #0`, then `Character_1` — the leader — to
         // ($2F0,$350), then `bclr #2`.
-        SceneOp::SetFollowMode { bits: 0b100 },
+        SceneOp::SetFollowMode(0b100),
         SceneOp::MoveActorTo {
             actor: LEADER,
             x: 0x2F0,
             y: 0x350,
             wait: true,
         },
-        SceneOp::SetFollowMode { bits: 0b000 },
+        SceneOp::SetFollowMode(0b000),
         // `$06EDE8`: `DoMainUpdatesLoop($3B)`.
-        SceneOp::Wait { ticks: 60 },
+        SceneOp::Wait(60),
         // `$06EDF0`: the camera reads the leader's live position.
         SceneOp::PanCamera {
             subject: CameraSubject::Actor(LEADER),
             speed: 1,
         },
-        SceneOp::SetStepOffset { value: 1 },
+        SceneOp::SetStepOffset(1),
         set_event_flag(0x64),
         // `EventFlags_Set` restores d0, so the event returns the flag id: a
         // non-zero return, the ordinary event hand-off.
-        SceneOp::Return { value: 1 },
+        SceneOp::Return(1),
         // `loc_6EE0E`: dialogue `$4A` for a party that has not seen Alys die.
         standard(0x4A),
-        SceneOp::Return { value: 0 },
+        SceneOp::Return(0),
 
     ];
 }
@@ -484,12 +440,12 @@ mod tests {
         let mut toggles = Vec::new();
         for op in ZIO_NURVUS.ops {
             match op {
-                SceneOp::Presentation {
-                    op: PresentationOp::ShadowHighlight { enabled },
-                } => toggles.push(*enabled),
-                SceneOp::Presentation {
-                    op: PresentationOp::SetPaletteWords { .. },
-                } => panic!("register 12 writes are not palette words"),
+                SceneOp::Presentation(PresentationOp::ShadowHighlight { enabled }) => {
+                    toggles.push(*enabled)
+                }
+                SceneOp::Presentation(PresentationOp::SetPaletteWords { .. }) => {
+                    panic!("register 12 writes are not palette words")
+                }
                 _ => {}
             }
         }

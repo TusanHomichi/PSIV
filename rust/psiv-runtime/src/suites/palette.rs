@@ -129,7 +129,7 @@ pub(super) fn emitted(frames: &[Frame], pick: impl Fn(&PresentationOp) -> bool) 
         .iter()
         .position(|frame| {
             frame.events.iter().any(|event| {
-                matches!(event, RuntimeEvent::ScenePresentation { op: SceneOp::Presentation { op }, .. } if pick(op))
+                matches!(event, RuntimeEvent::ScenePresentation { op: SceneOp::Presentation(op), .. } if pick(op))
             })
         })
         .expect("the record is emitted")
@@ -275,12 +275,10 @@ fn the_anger_tower_check_catches_a_dropped_hold() {
     let start = runtime.cram().words;
     // The tone without its hold, through the same CRAM model.
     let mut frames = Vec::new();
-    let op = SceneOp::Presentation {
-        op: PresentationOp::PaletteIncreaseTone {
-            frames: 40,
-            hold: None,
-        },
-    };
+    let op = SceneOp::Presentation(PresentationOp::PaletteIncreaseTone {
+        frames: 40,
+        hold: None,
+    });
     let palettes = runtime.data().scene_palettes().clone();
     let first = runtime.frames;
     let cram = &mut runtime.effects.cram;
@@ -358,7 +356,7 @@ fn the_rykros_cycle_blocks_its_frames() {
             .ops
             .iter()
             .filter_map(|op| match op {
-                SceneOp::PanelCreate { id } if palettes.panel(*id).is_none() => Some(*id),
+                SceneOp::PanelCreate(id) if palettes.panel(*id).is_none() => Some(*id),
                 _ => None,
             })
             .collect::<Vec<_>>()
@@ -591,9 +589,7 @@ fn vehicle_boarding_loads_the_pack_palette_before_exposing_the_body() {
             .position(|op| {
                 matches!(
                     op,
-                    SceneOp::Presentation {
-                        op: PresentationOp::LoadSceneAsset { .. }
-                    }
+                    SceneOp::Presentation(PresentationOp::LoadSceneAsset { .. })
                 )
             })
             .unwrap();
@@ -602,9 +598,7 @@ fn vehicle_boarding_loads_the_pack_palette_before_exposing_the_body() {
             .position(|op| {
                 matches!(
                     op,
-                    SceneOp::Presentation {
-                        op: PresentationOp::PaletteCopy { .. }
-                    }
+                    SceneOp::Presentation(PresentationOp::PaletteCopy { .. })
                 )
             })
             .unwrap();
@@ -616,9 +610,7 @@ fn vehicle_boarding_loads_the_pack_palette_before_exposing_the_body() {
             .position(|op| {
                 matches!(
                     op,
-                    SceneOp::Presentation {
-                        op: PresentationOp::PaletteCopy { .. }
-                    }
+                    SceneOp::Presentation(PresentationOp::PaletteCopy { .. })
                 )
             })
             .unwrap();

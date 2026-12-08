@@ -25,7 +25,7 @@ pub(super) const HORIZONTAL: (u8, u8) = (0xAC, 0xAF);
 /// and the loop sound stopped.
 pub(super) const fn belt(direction: Direction, chunks: (u8, u8)) -> [SceneOp; 6] {
     [
-        SceneOp::SetStepOffset { value: 0 },
+        SceneOp::SetStepOffset(0),
         sound(SFX_CONVEYOR_BELT),
         SceneOp::Ride(RideOp::Conveyor {
             direction,
@@ -33,7 +33,7 @@ pub(super) const fn belt(direction: Direction, chunks: (u8, u8)) -> [SceneOp; 6]
             last_chunk: chunks.1,
         }),
         SceneOp::OverlapCharacters,
-        SceneOp::SetStepOffset { value: 1 },
+        SceneOp::SetStepOffset(1),
         sound(SOUND_STOP_SFX),
     ]
 }

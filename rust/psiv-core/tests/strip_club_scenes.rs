@@ -73,9 +73,7 @@ fn the_dancers_come_out_and_the_flag_is_the_last_write() {
         .filter_map(|(_, e)| match e {
             SceneEffect::Presentation {
                 op:
-                    SceneOp::Presentation {
-                        op: PresentationOp::SetObjectFacingWord { slot, facing_word },
-                    },
+                    SceneOp::Presentation(PresentationOp::SetObjectFacingWord { slot, facing_word }),
             } => Some((*slot, *facing_word)),
             _ => None,
         })
@@ -141,9 +139,7 @@ fn the_walk_and_the_pause_before_the_coats_take_220_frames() {
     let walk = tick_of(&log, |op| {
         matches!(
             op,
-            SceneOp::Presentation {
-                op: PresentationOp::WalkObject { slot: 1, .. }
-            }
+            SceneOp::Presentation(PresentationOp::WalkObject { slot: 1, .. })
         )
     });
     let coat = tick_of(&log, |op| {
@@ -161,23 +157,16 @@ fn the_walk_and_the_pause_before_the_coats_take_220_frames() {
     let walk_at = at(&|op| {
         matches!(
             op,
-            SceneOp::Presentation {
-                op: PresentationOp::WalkObject { slot: 1, .. }
-            }
+            SceneOp::Presentation(PresentationOp::WalkObject { slot: 1, .. })
         )
     });
-    let SceneOp::Presentation {
-        op: PresentationOp::WalkObject { x, y, .. },
-    } = ops[walk_at]
-    else {
+    let SceneOp::Presentation(PresentationOp::WalkObject { x, y, .. }) = ops[walk_at] else {
         unreachable!()
     };
     let cells = ((x - from.0).abs() + (y - from.1).abs()) / 16;
     assert_eq!(
         ops[walk_at + 1],
-        SceneOp::Wait {
-            ticks: u16::try_from(cells * 8).unwrap()
-        }
+        SceneOp::Wait(u16::try_from(cells * 8).unwrap())
     );
 }
 

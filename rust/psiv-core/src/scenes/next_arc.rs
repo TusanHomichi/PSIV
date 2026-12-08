@@ -80,10 +80,10 @@ scene! {
     PROF_HOLT = "Cutscene_ProfHolt", ArcEventIndexes::PROF_HOLT, [
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,
-        SceneOp::PlaySound { id: 0xAB }, // Music_Mystery
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
+        SceneOp::PlaySound(0xAB), // Music_Mystery
+        SceneOp::SetRenderSpritesInCutscene(true),
         cutscene(0x66),
-        SceneOp::PlaySound { id: MUSIC_STOP },
+        SceneOp::PlaySound(MUSIC_STOP),
         SceneOp::LoadMap {
             map: 0x24,
             prev_map: 0x2B,
@@ -94,15 +94,11 @@ scene! {
             clear_load_flags: 0,
         },
         SceneOp::FadeIn,
-        SceneOp::PlaySound {
-            id: MUSIC_TERRIBLE_SIGHT,
-        },
-        SceneOp::SetSavedMusic {
-            id: MUSIC_TERRIBLE_SIGHT,
-        },
+        SceneOp::PlaySound(MUSIC_TERRIBLE_SIGHT),
+        SceneOp::SetSavedMusic(MUSIC_TERRIBLE_SIGHT),
         SceneOp::AddMoney { amount: 500 },
         set_event_flag(0x10),
-        SceneOp::Return { value: 1 },
+        SceneOp::Return(1),
 
     ];
 
@@ -115,9 +111,9 @@ scene! {
             of: LEADER,
         },
         SceneOp::InitVramAndCram,
-        SceneOp::PlaySound { id: MUSIC_THRAY },
+        SceneOp::PlaySound(MUSIC_THRAY),
         SceneOp::FadeIn,
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
+        SceneOp::SetRenderSpritesInCutscene(true),
         cutscene(3),
         SceneOp::PromoteNpcToChar {
             npc: 4,
@@ -132,9 +128,9 @@ scene! {
         },
         SceneOp::JoinParty { slot: 3, who: RUNE },
         set_event_flag(0x11),
-        SceneOp::PlaySound { id: MUSIC_STOP },
-        SceneOp::SetSavedMusic { id: 0 },
-        SceneOp::Return { value: 0 },
+        SceneOp::PlaySound(MUSIC_STOP),
+        SceneOp::SetSavedMusic(0),
+        SceneOp::Return(0),
 
     ];
 
@@ -145,11 +141,9 @@ scene! {
     /// Dorin's pre-cutscene conversation. It sets the trigger flag consumed by
     /// `RunEvent_Dorin` (`$14`), while `Cutscene_Dorin` replaces Rune with Gryz.
     MEETING_DORIN = "Event_MeetingDorin", ArcEventIndexes::MEETING_DORIN, [
-        SceneOp::PlaySound { id: MUSIC_STOP },
-        SceneOp::Wait { ticks: 10 },
-        SceneOp::PlaySound {
-            id: MUSIC_JIJY_NO_RAG,
-        },
+        SceneOp::PlaySound(MUSIC_STOP),
+        SceneOp::Wait(10),
+        SceneOp::PlaySound(MUSIC_JIJY_NO_RAG),
         SceneOp::FaceOppositeOf {
             actor: NPC_0,
             of: LEADER,
@@ -176,7 +170,7 @@ scene! {
             art_tile: 0,
             frames: 0xA,
         },
-        SceneOp::SetFollowMode { bits: 1 },
+        SceneOp::SetFollowMode(1),
         SceneOp::MoveActorTo {
             actor: ActorRef::Character(ALYS),
             x: 0x200,
@@ -184,8 +178,8 @@ scene! {
             wait: true,
         },
         face_char(ALYS, Direction::Left),
-        SceneOp::PlaySound { id: 0xBE }, // SFX_Foi at the punch keyframe
-        SceneOp::WaitFrames { frames: 130 },
+        SceneOp::PlaySound(0xBE), // SFX_Foi at the punch keyframe
+        SceneOp::WaitFrames(130),
         SceneOp::RunDialogueResume,
         face(NPC_0, Direction::Right),
         SceneOp::RunDialogueResume,
@@ -218,9 +212,9 @@ scene! {
             if_not: 26,
         },
         face(NPC_0, Direction::Right),
-        SceneOp::Jump { to: 27 },
+        SceneOp::Jump(27),
         face(NPC_0, Direction::Down),
-        SceneOp::Jump { to: 27 },
+        SceneOp::Jump(27),
         face(NPC_0, Direction::Up),
         SceneOp::RunDialogueResume,
         SceneOp::ObjectAnimation {
@@ -229,15 +223,13 @@ scene! {
             art_tile: 0,
             frames: 1,
         },
-        SceneOp::SetFollowMode { bits: 0 },
+        SceneOp::SetFollowMode(0),
         set_event_flag(0x36),
-        SceneOp::Return { value: 1 }, // A normal FF reply exits without the punch or story flag.
-        SceneOp::PlaySound { id: MUSIC_STOP },
-        SceneOp::Wait { ticks: 10 },
-        SceneOp::PlaySound {
-            id: MUSIC_TONOE_DE_PON,
-        },
-        SceneOp::Return { value: 0 },
+        SceneOp::Return(1), // A normal FF reply exits without the punch or story flag.
+        SceneOp::PlaySound(MUSIC_STOP),
+        SceneOp::Wait(10),
+        SceneOp::PlaySound(MUSIC_TONOE_DE_PON),
+        SceneOp::Return(0),
 
     ];
 
@@ -247,7 +239,7 @@ scene! {
     DORIN = "Cutscene_Dorin", ArcEventIndexes::DORIN, [
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
+        SceneOp::SetRenderSpritesInCutscene(true),
         cutscene(0x25),
         // Retail sets bit 3 before RefreshMap rather than clearing it.
         SceneOp::SetMapLoadFlags {
@@ -276,10 +268,8 @@ scene! {
         },
         // Pal_FadeIn after RefreshMap and Gryz's sprite build (:153611).
         SceneOp::FadeIn,
-        SceneOp::Wait { ticks: 20 },
-        SceneOp::PlaySound {
-            id: MUSIC_TONOE_DE_PON,
-        },
+        SceneOp::Wait(20),
+        SceneOp::PlaySound(MUSIC_TONOE_DE_PON),
         // C480 is the invisible Rune object; C300 is Dorin's secondary object.
         // Their two destinations are the comparator-visible movement landing.
         SceneOp::MoveActorTo {
@@ -302,7 +292,7 @@ scene! {
             speed: 2,
         },
         set_event_flag(0x30),
-        SceneOp::Return { value: 1 },
+        SceneOp::Return(1),
 
     ];
 
@@ -351,28 +341,26 @@ scene! {
             x: 0x200,
             y: 0x270,
         },
-        SceneOp::SetFollowMode { bits: 0x05 },
+        SceneOp::SetFollowMode(0x05),
         SceneOp::MoveActorTo {
             actor: ActorRef::Character(RUNE),
             x: 0x1F0,
             y: 0x240,
             wait: true,
         },
-        SceneOp::Wait { ticks: 60 },
-        SceneOp::SetFollowMode { bits: 0x04 },
+        SceneOp::Wait(60),
+        SceneOp::SetFollowMode(0x04),
         face_char(CHAZ, Direction::Up),
         face_char(ALYS, Direction::Up),
         face_char(HAHN, Direction::Up),
-        SceneOp::Wait { ticks: 30 },
+        SceneOp::Wait(30),
         face_char(RUNE, Direction::Up),
-        SceneOp::Wait { ticks: 60 },
+        SceneOp::Wait(60),
         SceneOp::RunDialogueResume,
-        SceneOp::Presentation {
-            op: PresentationOp::SetCharacterVisible {
+        SceneOp::Presentation(PresentationOp::SetCharacterVisible {
                 who: RUNE,
                 visible: false,
-            },
-        },
+            }),
         // The object loop is 240 updates. Rune spawns Flaeli on update 70;
         // Flaeli enables the debris counter 26 updates later. The live layout
         // write is ten counter ticks after that (ECF3 == $32), before flag $13.
@@ -382,31 +370,27 @@ scene! {
             art_tile: 0x179,
             frames: 240,
         },
-        SceneOp::Presentation {
-            op: PresentationOp::SetObjectDestination {
+        SceneOp::Presentation(PresentationOp::SetObjectDestination {
                 slot: 0,
                 x: 0x1F0,
                 y: 0x240,
-            },
-        },
-        SceneOp::WaitFrames { frames: 70 },
-        SceneOp::PlaySound { id: 0xBD },
+            }),
+        SceneOp::WaitFrames(70),
+        SceneOp::PlaySound(0xBD),
         SceneOp::ObjectAnimation {
             slot: 1,
             object_id: 0x218,
             art_tile: 0x191,
             frames: 50,
         },
-        SceneOp::Presentation {
-            op: PresentationOp::SetObjectDestination {
+        SceneOp::Presentation(PresentationOp::SetObjectDestination {
                 slot: 1,
                 x: 0x1F0,
                 y: 0x240,
-            },
-        },
-        SceneOp::WaitFrames { frames: 26 },
-        SceneOp::PlaySound { id: SFX_MEGID },
-        SceneOp::WaitFrames { frames: 10 },
+            }),
+        SceneOp::WaitFrames(26),
+        SceneOp::PlaySound(SFX_MEGID),
+        SceneOp::WaitFrames(10),
         // loc_6DBAC: BG chunks (15,14)=$0C,$0D; (15,15)=$14,$15.
         SceneOp::RestoreMapChunks {
             chunks: std::borrow::Cow::Borrowed(&[
@@ -416,16 +400,14 @@ scene! {
                 (16, 15, 0x15),
             ]),
         },
-        SceneOp::WaitFrames { frames: 134 },
-        SceneOp::Presentation {
-            op: PresentationOp::SetCharacterVisible {
+        SceneOp::WaitFrames(134),
+        SceneOp::Presentation(PresentationOp::SetCharacterVisible {
                 who: RUNE,
                 visible: true,
-            },
-        },
-        SceneOp::WaitFrames { frames: 10 },
+            }),
+        SceneOp::WaitFrames(10),
         face_char(RUNE, Direction::Down),
-        SceneOp::SetFollowMode { bits: 0 },
+        SceneOp::SetFollowMode(0),
         // `ps4.asm:183847-183855`: Rune's live position (`Event_GetCharacter`),
         // speed 2.
         SceneOp::PanCamera {
@@ -433,14 +415,14 @@ scene! {
             speed: 2,
         },
         SceneOp::RunDialogueResume,
-        SceneOp::SetFollowMode { bits: 0x02 },
+        SceneOp::SetFollowMode(0x02),
         SceneOp::MoveActorTo {
             actor: LEADER,
             x: 0x1F0,
             y: 0x220,
             wait: true,
         },
-        SceneOp::SetFollowMode { bits: 0 },
+        SceneOp::SetFollowMode(0),
         // `ps4.asm:183864-183868`: `Character_1`'s live position, speed 2.
         SceneOp::PanCamera {
             subject: CameraSubject::Actor(LEADER),
@@ -453,7 +435,7 @@ scene! {
             wait: true,
         },
         set_event_flag(0x13),
-        SceneOp::Return { value: 1 },
+        SceneOp::Return(1),
 
     ];
 
@@ -471,41 +453,31 @@ scene! {
     /// The Alshline barrier and Zema Igglanova battle setup.
     ALSHLINE = "Cutscene_Alshline", ArcEventIndexes::ALSHLINE, [
         SceneOp::InitVramAndCram,
-        SceneOp::PlaySound { id: MUSIC_STOP },
+        SceneOp::PlaySound(MUSIC_STOP),
         SceneOp::FadeIn,
         @panel(0x1A, 20),
         @panel(0x1B),
-        SceneOp::PlaySound {
-            id: SFX_BARRIER_BROKEN,
-        },
-        SceneOp::WaitFrames { frames: 60 },
+        SceneOp::PlaySound(SFX_BARRIER_BROKEN),
+        SceneOp::WaitFrames(60),
         @panel(0x1C),
-        SceneOp::PlaySound {
-            id: SFX_BARRIER_BROKEN,
-        },
-        SceneOp::WaitFrames { frames: 10 },
+        SceneOp::PlaySound(SFX_BARRIER_BROKEN),
+        SceneOp::WaitFrames(10),
         @panel(0x1D),
-        SceneOp::PlaySound {
-            id: SFX_BARRIER_BROKEN,
-        },
-        SceneOp::WaitFrames { frames: 10 },
+        SceneOp::PlaySound(SFX_BARRIER_BROKEN),
+        SceneOp::WaitFrames(10),
         @panel(0x1E),
-        SceneOp::PlaySound {
-            id: SFX_BARRIER_BROKEN,
-        },
-        SceneOp::WaitFrames { frames: 90 },
+        SceneOp::PlaySound(SFX_BARRIER_BROKEN),
+        SceneOp::WaitFrames(90),
         SceneOp::PanelDestroyLast,
         SceneOp::PanelDestroyLast,
         SceneOp::PanelDestroyLast,
         SceneOp::PanelDestroyLast,
         SceneOp::PanelDestroyLast,
         SceneOp::DmaPlanes,
-        SceneOp::WaitFrames { frames: 40 },
+        SceneOp::WaitFrames(40),
         @panel(0x1F),
-        SceneOp::PlaySound {
-            id: MUSIC_HAPPY_SETTLEMENT,
-        },
-        SceneOp::WaitFrames { frames: 60 },
+        SceneOp::PlaySound(MUSIC_HAPPY_SETTLEMENT),
+        SceneOp::WaitFrames(60),
         @panel(0x20, 120),
         SceneOp::PanelDestroyLast,
         SceneOp::DmaPlanes,
@@ -513,30 +485,24 @@ scene! {
         SceneOp::DmaPlanes,
         @panel(0x21, 60),
         @panel(0x22),
-        SceneOp::PlaySound {
-            id: SFX_BARRIER_BROKEN,
-        },
-        SceneOp::WaitFrames { frames: 90 },
-        SceneOp::SetDialogueTree { rom_addr: TREE_3 },
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
+        SceneOp::PlaySound(SFX_BARRIER_BROKEN),
+        SceneOp::WaitFrames(90),
+        SceneOp::SetDialogueTree(TREE_3),
+        SceneOp::SetRenderSpritesInCutscene(true),
         cutscene(0x67),
         // $074366..$07437A: restore Palette_Table_Buffer_2 before the fade-in.
         RESTORE_PALETTE,
-        SceneOp::PlaySound { id: MUSIC_STOP },
-        SceneOp::Wait { ticks: 60 },
+        SceneOp::PlaySound(MUSIC_STOP),
+        SceneOp::Wait(60),
         SceneOp::FadeIn,
-        SceneOp::WaitFrames { frames: 90 },
+        SceneOp::WaitFrames(90),
         @panel(0x25),
-        SceneOp::PlaySound {
-            id: MUSIC_MOTABIA_VILLAGE,
-        },
-        SceneOp::WaitFrames { frames: 60 },
+        SceneOp::PlaySound(MUSIC_MOTABIA_VILLAGE),
+        SceneOp::WaitFrames(60),
         @panel(0x26, 10),
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
+        SceneOp::SetRenderSpritesInCutscene(true),
         // `$0743EA`: `popdlg` / `jsr Event_RunDialogue5`, the `Get5` exit.
-        SceneOp::RunDialogueResumeWithWindow {
-            window: DialogueWindow::Cutscene5,
-        },
+        SceneOp::RunDialogueResumeWithWindow(DialogueWindow::Cutscene5),
         SceneOp::RecoverStats,
         SceneOp::SetMapLoadFlags {
             set: 0,
@@ -579,22 +545,20 @@ scene! {
         },
         // `$074494` (`ps4.asm:153813`): `jsr VDP_EnableDisplay`, "instantly
         // show field (no fade in)", after `Event_RunDialogue5`'s fade-out.
-        SceneOp::Presentation {
-            op: PresentationOp::EnableDisplay,
-        },
+        SceneOp::Presentation(PresentationOp::EnableDisplay),
         SceneOp::MoveActorTo {
             actor: LEADER,
             x: 0x1E0,
             y: 0x100,
             wait: true,
         },
-        SceneOp::SetStepOffset { value: 1 },
+        SceneOp::SetStepOffset(1),
         // `ps4.asm:153819-153822`: literal `($1E0,$A0)`, speed 1.
         SceneOp::PanCamera {
             subject: CameraSubject::At { x: 0x1E0, y: 0xA0 },
             speed: 1,
         },
-        SceneOp::PlaySound { id: SFX_FUSION },
+        SceneOp::PlaySound(SFX_FUSION),
         SceneOp::StepFieldObject {
             slot: 7,
             step_x: 0,
@@ -606,8 +570,8 @@ scene! {
             subject: CameraSubject::At { x: 0x1E0, y: 0xE0 },
             speed: 2,
         },
-        SceneOp::SetDialogueTree { rom_addr: TREE_3 },
-        SceneOp::SetRenderSpritesInCutscene { enabled: false },
+        SceneOp::SetDialogueTree(TREE_3),
+        SceneOp::SetRenderSpritesInCutscene(false),
         retained(0x68),
         SceneOp::DespawnNpc {
             npc_index: 7,
@@ -615,16 +579,14 @@ scene! {
         },
         set_event_flag(0x33),
         SceneOp::RemoveItem { item: 0x8D },
-        SceneOp::SetDialogueTree { rom_addr: TREE_4 },
-        SceneOp::SetSavedMusic {
-            id: MUSIC_MOTABIA_TOWN,
-        },
+        SceneOp::SetDialogueTree(TREE_4),
+        SceneOp::SetSavedMusic(MUSIC_MOTABIA_TOWN),
         SceneOp::SetMapLoadFlags {
             set: 0x88,
             clear: 0,
         },
-        SceneOp::StartBattle { index: 1 },
-        SceneOp::Return { value: 1 },
+        SceneOp::StartBattle(1),
+        SceneOp::Return(1),
 
     ];
 
@@ -633,16 +595,12 @@ scene! {
     ///
     /// The post-battle decision to go to Birth Valley.
     ZEMA_IGGLANOVA_DEFEATED = "Cutscene_ZemaIgglanovaDefeated", ArcEventIndexes::ZEMA_IGGLANOVA_DEFEATED, [
-        SceneOp::PlaySound {
-            id: MUSIC_MOTABIA_TOWN,
-        },
-        SceneOp::SetSavedMusic {
-            id: MUSIC_MOTABIA_TOWN,
-        },
+        SceneOp::PlaySound(MUSIC_MOTABIA_TOWN),
+        SceneOp::SetSavedMusic(MUSIC_MOTABIA_TOWN),
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,
-        SceneOp::SetDialogueTree { rom_addr: TREE_3 },
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
+        SceneOp::SetDialogueTree(TREE_3),
+        SceneOp::SetRenderSpritesInCutscene(true),
         cutscene(0x69),
         SceneOp::AddMoney { amount: 1000 },
         set_event_flag(0x37),
@@ -655,7 +613,7 @@ scene! {
             align: 4,
             clear_load_flags: 0x08,
         },
-        SceneOp::Return { value: 0 },
+        SceneOp::Return(0),
 
     ];
 
@@ -668,8 +626,8 @@ scene! {
             set: 0x08,
             clear: 0,
         },
-        SceneOp::StartBattle { index: 0x14 },
-        SceneOp::Return { value: 1 },
+        SceneOp::StartBattle(0x14),
+        SceneOp::Return(1),
 
     ];
 
@@ -739,14 +697,14 @@ scene! {
         // `$06BD0C`: the second page, before the sparkle.
         SceneOp::RunDialogueResume,
         // `$06BD28`: `SFXID_Res` (`$CC`) as the sparkle object `$1A0` runs.
-        SceneOp::PlaySound { id: 0xCC },
+        SceneOp::PlaySound(0xCC),
         SceneOp::ObjectAnimation {
             slot: 7,
             object_id: 0x1A0,
             art_tile: 0,
             frames: 90,
         },
-        SceneOp::Wait { ticks: 30 },
+        SceneOp::Wait(30),
         // `$06BD6E`, `$06BD8A`, `$06BDA6`: three pages, the actors' facing beats
         // between them not drawn here.
         SceneOp::RunDialogueResume,
@@ -754,10 +712,10 @@ scene! {
         SceneOp::RunDialogueResume,
         // `$06BDD4`: `SFXID_HealTechCast` (`$BD`) between the two steps, then
         // the last page at `$06BDEC`.
-        SceneOp::PlaySound { id: 0xBD },
+        SceneOp::PlaySound(0xBD),
         SceneOp::RunDialogueResume,
         set_event_flag(0x12),
-        SceneOp::Return { value: 1 },
+        SceneOp::Return(1),
 
     ];
 
@@ -772,35 +730,33 @@ scene! {
             if_clear: 17,
         },
         SceneOp::RunDialogueResume,
-        SceneOp::Wait { ticks: 40 },
+        SceneOp::Wait(40),
         SceneOp::MoveActorToActor {
             actor: LEADER,
             target: GRYZ_ACTOR,
             wait: true,
         },
         face(GRYZ_ACTOR, Direction::Up),
-        SceneOp::Wait { ticks: 40 },
+        SceneOp::Wait(40),
         SceneOp::RunDialogueResume,
-        SceneOp::PlaySound {
-            id: SFX_DOOR_OPENED,
-        },
+        SceneOp::PlaySound(SFX_DOOR_OPENED),
         SceneOp::ObjectAnimation {
             slot: 0,
             object_id: 0,
             art_tile: 0,
             frames: 47,
         },
-        SceneOp::Wait { ticks: 1 },
+        SceneOp::Wait(1),
         SceneOp::DespawnNpc {
             npc_index: 0,
             count: 3,
         },
-        SceneOp::Wait { ticks: 1 },
-        SceneOp::SetStepOffset { value: 1 },
+        SceneOp::Wait(1),
+        SceneOp::SetStepOffset(1),
         face(GRYZ_ACTOR, Direction::Up),
         SceneOp::RunDialogueResume,
         set_event_flag(0x31),
-        SceneOp::Return { value: 0 },
+        SceneOp::Return(0),
 
     ];
 }

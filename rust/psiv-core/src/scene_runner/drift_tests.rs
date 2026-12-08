@@ -27,10 +27,7 @@ fn map_of(cells: &[(u16, u16)]) -> FieldMap {
 fn apply(map: &mut FieldMap, effects: &[SceneEffect]) {
     for effect in effects {
         if let SceneEffect::Presentation {
-            op:
-                SceneOp::Presentation {
-                    op: crate::PresentationOp::NpcPixelPosition { npc, x, y },
-                },
+            op: SceneOp::Presentation(crate::PresentationOp::NpcPixelPosition { npc, x, y }),
         } = effect
         {
             map.set_npc_pixel_position(*npc, *x, *y).unwrap();
@@ -307,9 +304,7 @@ fn a_drift_reports_positions_to_the_runtime_every_frame() {
                 matches!(
                     effect,
                     SceneEffect::Presentation {
-                        op: SceneOp::Presentation {
-                            op: crate::PresentationOp::NpcPixelPosition { .. }
-                        }
+                        op: SceneOp::Presentation(crate::PresentationOp::NpcPixelPosition { .. })
                     }
                 )
             })
@@ -460,7 +455,7 @@ fn a_subcell_placement_preserves_its_pixel_remainder_across_vertical_steps() {
             x: 0x1E8,
             y: 0x1C0,
         },
-        SceneOp::Wait { ticks: 1 },
+        SceneOp::Wait(1),
         SceneOp::Face {
             actor: ActorRef::PartyMember(0),
             facing: Direction::Up,
@@ -542,7 +537,7 @@ fn place_actor_replaces_a_drifted_objects_overlay() {
             x: 0x200,
             y: 0x100,
         },
-        SceneOp::Wait { ticks: 1 },
+        SceneOp::Wait(1),
         SceneOp::BranchIfActorCoord {
             actor: ActorRef::Npc(0),
             axis: Axis::X,

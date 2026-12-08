@@ -60,10 +60,8 @@ scene! {
             npc_index: TALLAS,
             routine: TALLAS_ROUTINE,
         },
-        SceneOp::Presentation {
-            op: PresentationOp::RebuildSprites,
-        },
-        SceneOp::WaitFrames { frames: 1 },
+        SceneOp::Presentation(PresentationOp::RebuildSprites),
+        SceneOp::WaitFrames(1),
         // The first two calls name the same spot; the second returns after
         // one frame of the routine, which the runner's arrival takes no frame
         // for. The record says so.
@@ -79,9 +77,7 @@ scene! {
             npc_index: TALLAS,
             count: 1,
         },
-        SceneOp::SetSavedMusic {
-            id: MUSIC_IN_THE_CAVE,
-        },
+        SceneOp::SetSavedMusic(MUSIC_IN_THE_CAVE),
         set_event_flag(0x3E),
 
     ];

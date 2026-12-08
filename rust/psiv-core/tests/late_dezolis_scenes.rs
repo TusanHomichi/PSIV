@@ -399,19 +399,19 @@ fn the_anger_tower_illusion_and_chaz_step_by_retails_table() {
             "the retained line opens on the tick after the 32 step frames ({leader:?})"
         );
         // The map object's per-frame positions reach the field map.
-        let reported: Vec<(i32, i32)> = run
-            .log
-            .iter()
-            .filter_map(|e| match e {
-                SceneEffect::Presentation {
-                    op:
-                        psiv_core::SceneOp::Presentation {
-                            op: psiv_core::PresentationOp::NpcPixelPosition { npc: 0, x, y },
-                        },
-                } => Some((*x, *y)),
-                _ => None,
-            })
-            .collect();
+        let reported: Vec<(i32, i32)> =
+            run.log
+                .iter()
+                .filter_map(|e| match e {
+                    SceneEffect::Presentation {
+                        op:
+                            psiv_core::SceneOp::Presentation(
+                                psiv_core::PresentationOp::NpcPixelPosition { npc: 0, x, y },
+                            ),
+                    } => Some((*x, *y)),
+                    _ => None,
+                })
+                .collect();
         let alys_path: Vec<(i32, i32)> = expected.iter().map(|at| at.1).collect();
         let mut alys_moves = alys_path.clone();
         alys_moves.dedup();
@@ -562,7 +562,7 @@ fn without_elsydeon_the_barrier_sends_the_party_back_to_rykros() {
     assert_eq!(
         presented(&log),
         vec![
-            SceneOp::PlaySound { id: 0xFB },
+            SceneOp::PlaySound(0xFB),
             SceneOp::FadeOut,
             SceneOp::LoadMap {
                 map: 0x002,
@@ -573,7 +573,7 @@ fn without_elsydeon_the_barrier_sends_the_party_back_to_rykros() {
                 align: 0,
                 clear_load_flags: 0x08,
             },
-            SceneOp::PlaySound { id: 0x90 },
+            SceneOp::PlaySound(0x90),
             SceneOp::FadeIn,
         ]
     );
@@ -607,22 +607,18 @@ fn with_elsydeon_the_barrier_breaks_and_sets_e0() {
     assert_eq!(
         presented(&log),
         vec![
-            SceneOp::PlaySound { id: 0xE6 },
-            SceneOp::Presentation {
-                op: PresentationOp::PaletteIncreaseTone {
-                    frames: 40,
-                    hold: Some(PaletteHold {
-                        source_rom_addr: 0x0029_6300,
-                        destination_ram: 0xFFFF_FB40,
-                        words: 16,
-                    }),
-                },
-            },
-            SceneOp::WaitFrames { frames: 40 },
-            SceneOp::Presentation {
-                op: PresentationOp::PaletteRestoreTone { frames: 40 },
-            },
-            SceneOp::WaitFrames { frames: 40 },
+            SceneOp::PlaySound(0xE6),
+            SceneOp::Presentation(PresentationOp::PaletteIncreaseTone {
+                frames: 40,
+                hold: Some(PaletteHold {
+                    source_rom_addr: 0x0029_6300,
+                    destination_ram: 0xFFFF_FB40,
+                    words: 16,
+                }),
+            }),
+            SceneOp::WaitFrames(40),
+            SceneOp::Presentation(PresentationOp::PaletteRestoreTone { frames: 40 }),
+            SceneOp::WaitFrames(40),
         ]
     );
     assert_eq!(flag_writes(&log), vec![(Flag::event(0xE0), true)]);
@@ -645,7 +641,7 @@ fn the_silence_temple_door_steps_open_by_retails_table() {
     let mut state = GameState::new();
     let log = play(0x42, &mut state, Direction::Up);
     let mut wanted: Vec<SceneEffect> = vec![SceneEffect::Presentation {
-        op: SceneOp::PlaySound { id: 0xE2 },
+        op: SceneOp::PlaySound(0xE2),
     }];
     for row in SILENCE_DOOR_TABLE[..25].chunks(5) {
         wanted.push(SceneEffect::MapChunksWritten {
@@ -657,9 +653,7 @@ fn the_silence_temple_door_steps_open_by_retails_table() {
             ],
         });
         wanted.push(SceneEffect::Presentation {
-            op: SceneOp::WaitFrames {
-                frames: u16::from(row[0]) + 1,
-            },
+            op: SceneOp::WaitFrames(u16::from(row[0]) + 1),
         });
     }
     let observed: Vec<SceneEffect> = log

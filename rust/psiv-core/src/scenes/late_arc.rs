@@ -31,7 +31,7 @@ const RAJA_IN_BED: usize = 4;
 /// whose VInt still runs `UpdateRNGSeed` and counts `Main_Frame_Count`
 /// (`ps4.asm:617,623`). The port's facing ops take no frame (#164), so these
 /// scenes spend it here.
-const FACING_VINT: SceneOp = SceneOp::WaitFrames { frames: 1 };
+const FACING_VINT: SceneOp = SceneOp::WaitFrames(1);
 
 const fn set_npc_dialogue(npc_index: usize, dialogue_id: u16) -> SceneOp {
     SceneOp::SetNpcDialogue {

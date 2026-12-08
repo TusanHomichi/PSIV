@@ -28,10 +28,7 @@ fn grave_camera_blocks_and_slab_sequences_follow_every_object_update() {
                     ..
                 } => pans.push(frames),
                 RuntimeEvent::ScenePresentation {
-                    op:
-                        SceneOp::Presentation {
-                            op: PresentationOp::NpcPixelPosition { npc: 2, .. },
-                        },
+                    op: SceneOp::Presentation(PresentationOp::NpcPixelPosition { npc: 2, .. }),
                     ..
                 } => {
                     let animation = rt

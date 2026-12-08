@@ -214,7 +214,7 @@ fn saya_text_and_dorin_departure_are_lit_after_their_close() {
             if events
                 .iter()
                 .filter_map(op)
-                .any(|op| matches!(op, SceneOp::PlaySound { id: 0x81 }))
+                .any(|op| matches!(op, SceneOp::PlaySound(0x81)))
             {
                 assert!(rt.cram().display, "Dorin's departure is visible");
                 assert!(rt.cram().words.iter().any(|w| *w != 0));
@@ -240,7 +240,7 @@ fn crash_landings_inline_window_does_not_fade_panel_86_to_black() {
             if events
                 .iter()
                 .filter_map(op)
-                .any(|op| op == SceneOp::PanelCreate { id: 0x86 })
+                .any(|op| op == SceneOp::PanelCreate(0x86))
             {
                 assert!(rt.cram().display);
                 assert!(rt.cram().words.iter().any(|w| *w != 0));
@@ -274,14 +274,12 @@ fn alshline_copies_its_saved_palette_back_before_the_next_fade_in() {
         if events.iter().filter_map(op).any(|op| {
             matches!(
                 op,
-                SceneOp::Presentation {
-                    op: psiv_core::PresentationOp::PaletteCopy {
-                        source: psiv_core::PaletteSource::Buffer(psiv_core::PaletteBuffer::Saved),
-                        destination: psiv_core::PaletteBuffer::Live,
-                        words: 64,
-                        ..
-                    }
-                }
+                SceneOp::Presentation(psiv_core::PresentationOp::PaletteCopy {
+                    source: psiv_core::PaletteSource::Buffer(psiv_core::PaletteBuffer::Saved),
+                    destination: psiv_core::PaletteBuffer::Live,
+                    words: 64,
+                    ..
+                })
             )
         }) {
             assert_eq!(rt.cram().words, before_close.expect("Get5 closed first"));

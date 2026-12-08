@@ -122,9 +122,11 @@ pub(super) fn trace(ops: &'static [SceneOp], way: Way) -> Vec<Step> {
                     SceneOp::PanelDestroyAll if steps.contains(&Step::Menu) => {
                         steps.push(Step::Destroy)
                     }
-                    SceneOp::Presentation {
-                        op: crate::PresentationOp::ReloadMapChunks,
-                    } if steps.contains(&Step::Menu) => steps.push(Step::Chunks),
+                    SceneOp::Presentation(crate::PresentationOp::ReloadMapChunks)
+                        if steps.contains(&Step::Menu) =>
+                    {
+                        steps.push(Step::Chunks)
+                    }
                     SceneOp::CommitDestination => steps.push(Step::Commit),
                     SceneOp::FadeIn => steps.push(Step::Fade(Fixed::In)),
                     SceneOp::FadeOut => steps.push(Step::Fade(Fixed::Out)),
@@ -138,9 +140,7 @@ pub(super) fn trace(ops: &'static [SceneOp], way: Way) -> Vec<Step> {
                         );
                         steps.push(Step::Fade(Fixed::Init));
                     }
-                    SceneOp::PlaySound {
-                        id: SFX_SPACESHIP_PROPELLED,
-                    } => steps.push(Step::Propelled),
+                    SceneOp::PlaySound(SFX_SPACESHIP_PROPELLED) => steps.push(Step::Propelled),
                     _ => {}
                 },
                 SceneEffect::Faulted(fault) => panic!("the scene faulted: {fault:?}"),

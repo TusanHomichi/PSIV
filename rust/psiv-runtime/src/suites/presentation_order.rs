@@ -47,7 +47,7 @@ fn presentation_events_keep_scene_order_and_tick_boundaries() {
     assert_eq!(seen[2].0, seen[1].0 + 1, "one frame after the op");
     assert!(matches!(
         seen[3].2,
-        SceneOp::SetRenderSpritesInCutscene { enabled: true }
+        SceneOp::SetRenderSpritesInCutscene(true)
     ));
     assert!(seen[3].0 > seen[2].0, "the scene waits for its fade-in");
     assert!(seen.windows(2).all(|pair| {
@@ -66,8 +66,8 @@ fn panel_op_snapshot_survives_a_later_dialogue_close() {
         return;
     }
     static OPS: &[SceneOp] = &[
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
-        SceneOp::WaitFrames { frames: 100 },
+        SceneOp::SetRenderSpritesInCutscene(true),
+        SceneOp::WaitFrames(100),
     ];
     let mut runtime = runtime_with_four_party_at(0xAC);
     let entry = DialogueEntry {
@@ -100,7 +100,7 @@ fn panel_op_snapshot_survives_a_later_dialogue_close() {
         .iter()
         .find_map(|event| match event {
             RuntimeEvent::ScenePresentation {
-                op: SceneOp::SetRenderSpritesInCutscene { enabled: true },
+                op: SceneOp::SetRenderSpritesInCutscene(true),
                 panel_dialogue_mode,
             } => Some(*panel_dialogue_mode),
             _ => None,
@@ -134,9 +134,9 @@ fn session_input_close_precedes_a_same_frame_panel_op() {
     // Session closes in the input half, before the scene writes again.
     runtime.scene_event = EventIndex(0x8007);
     static LOOP: &[SceneOp] = &[
-        SceneOp::SetRenderSpritesInCutscene { enabled: true },
-        SceneOp::WaitFrames { frames: 1 },
-        SceneOp::Jump { to: 0 },
+        SceneOp::SetRenderSpritesInCutscene(true),
+        SceneOp::WaitFrames(1),
+        SceneOp::Jump(0),
     ];
     runtime.scene = Some(SceneRunner::new(LOOP, Vec::new(), StepFrames::default()));
     let mut session = crate::Session::new(runtime);
@@ -155,7 +155,7 @@ fn session_input_close_precedes_a_same_frame_panel_op() {
             assert!(frame.events.iter().any(|event| matches!(
                 event,
                 RuntimeEvent::ScenePresentation {
-                    op: SceneOp::SetRenderSpritesInCutscene { enabled: true },
+                    op: SceneOp::SetRenderSpritesInCutscene(true),
                     panel_dialogue_mode: true,
                 }
             )));

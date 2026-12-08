@@ -29,7 +29,7 @@ fn saya_fades_to_black_before_the_party_changes_and_skips_it_on_repeat() {
         };
         let mut rt = runtime_on(0x8B, party, &flags);
         let (_, frames) = trace(&mut rt, 0x8009);
-        let common = first(&frames, |e| is_op(e, SceneOp::PlaySound { id: 0xA5 }));
+        let common = first(&frames, |e| is_op(e, SceneOp::PlaySound(0xA5)));
         let saya = frames.iter().position(|f| {
             f.events
                 .iter()
