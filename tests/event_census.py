@@ -17,14 +17,14 @@ routine. Both are read from the US image:
    the census naming its address, so a new writer cannot hide.
 2. **Trigger writers** are the immediates inside a `RunEventsJmpTbl` routine
    (`$560E8`, 128 `bra.w` entries; `run_events_jmp_tbl`). A
-   routine is reachable when some map's event list (`psiv_tools.maps`) names a
-   slot that reaches it.
+   routine is reachable when some map's event list (`psiv-pack event-inputs`)
+   names a slot that reaches it.
 3. **Interaction areas.** `Interaction_GetEvent` (`InteractionRoutines[2]`,
    `$58A4C`) loads `Interaction_EventIndexes` (the `lea` at `$58A4C`) and writes
    `table[d4]`; `d4` is byte 9 of a map interaction area whose routine byte is 2.
 4. **Dialogue.** `GetEventFromDialogue` (`$58C9C`) writes the big-endian word
    after a `$F6` control byte; every `$F6` in every tree is read from the
-   decoded trees (`psiv_tools.text.extract_dialogue`).
+   decoded trees (`psiv-pack event-inputs`).
 5. **Item and field-input writers** are the remaining immediate sites, named in
    `OTHER_SITES` (title start, leaving a vehicle, the vehicle and Pennant and
    Wood Carving item actions).
@@ -46,8 +46,6 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from psiv_tools.maps import extract_maps
-from psiv_tools.text import extract_dialogue
 from tools import rust_helper
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -235,14 +233,17 @@ def interaction_table(rom: bytes) -> list[int]:
     return [w16(rom, table + 2 * i) for i in range(INTERACTION_TABLE_WORDS)]
 
 
-def dialogue_events(rom: bytes) -> dict[int, list[tuple[int, int]]]:
+def dialogue_events(
+    rom: bytes,
+    refs: Iterable[dict] | None = None,
+    *,
+    rom_path: Path = ROM,
+) -> dict[int, list[tuple[int, int]]]:
+    if refs is None:
+        refs = rust_helper.event_inputs(ROOT, rom_path)["dialogue_events"]
     found: dict[int, list[tuple[int, int]]] = {}
-    for tree in extract_dialogue(rom)["trees"]:
-        for entry in tree["entries"]:
-            for seg in entry["segments"]:
-                if seg.get("ctrl") == "0xF6":
-                    value = (seg["operands"][0] << 8) | seg["operands"][1]
-                    found.setdefault(value, []).append((tree["tree"], entry["id"]))
+    for ref in refs:
+        found.setdefault(ref["value"], []).append((ref["tree"], ref["entry"]))
     return found
 
 
@@ -284,7 +285,12 @@ class Census:
     sites: list[tuple[int, str, int | None]]
 
 
-def build(rom: bytes, labels_by_index: dict[int, str] | None = None) -> Census:
+def build(
+    rom: bytes,
+    labels_by_index: dict[int, str] | None = None,
+    *,
+    rom_path: Path = ROM,
+) -> Census:
     events_tbl, cutscenes_tbl = pointer_tables(rom)
     names = labels_by_index if labels_by_index is not None else labels()
     census: dict[int, Event] = {}
@@ -300,12 +306,13 @@ def build(rom: bytes, labels_by_index: dict[int, str] | None = None) -> Census:
             )
         return census[index]
 
+    inputs = rust_helper.event_inputs(ROOT, rom_path)
     sites = event_index_sites(rom)
     starts = trigger_starts(rom)
-    maps = [m for m in extract_maps(rom)["maps"] if not m.get("is_null")]
+    maps = inputs["maps"]
     slot_maps: dict[int, list[str]] = {}
     for m in maps:
-        for slot in m["events"]["ids"]:
+        for slot in m["event_ids"]:
             slot_maps.setdefault(slot, []).append(m["symbol"])
     lowest, highest = min(starts), max(starts) + 0x40
     reached_slots: set[int] = set()
@@ -330,16 +337,14 @@ def build(rom: bytes, labels_by_index: dict[int, str] | None = None) -> Census:
 
     table = interaction_table(rom)
     for m in maps:
-        for area in m["interaction_areas"]["entries"]:
-            if area["interaction_type"] == 2:
-                param = area["parameter"]
-                if param >= INTERACTION_TABLE_WORDS:
-                    raise AssertionError(f"{m['symbol']}: interaction parameter {param:#X} is off the table")
-                if table[param]:
-                    event(table[param]).sources.append(
-                        Source("interaction", f"interaction area (table slot ${param:02X})", m["symbol"])
-                    )
-    for value, places in dialogue_events(rom).items():
+        for param in m["interaction_params"]:
+            if param >= INTERACTION_TABLE_WORDS:
+                raise AssertionError(f"{m['symbol']}: interaction parameter {param:#X} is off the table")
+            if table[param]:
+                event(table[param]).sources.append(
+                    Source("interaction", f"interaction area (table slot ${param:02X})", m["symbol"])
+                )
+    for value, places in dialogue_events(rom, inputs["dialogue_events"]).items():
         trees = ", ".join(f"tree {t} entry {e}" for t, e in places)
         event(value).sources.append(Source("dialogue", "`$F6` in dialogue", trees))
 

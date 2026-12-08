@@ -365,7 +365,8 @@ def prepare_helpers():
     except ModuleNotFoundError:
         import float_guard, godot, native_verifier, rust_helper
     return rust_helper.provision(Path(TOOLS_DIR).parent, (
-        native_verifier.HELPER, float_guard.HELPER, godot.EXIT_LEAKS, rust_helper.SCENE_LOADS))
+        native_verifier.HELPER, float_guard.HELPER, godot.EXIT_LEAKS, rust_helper.PACK,
+        rust_helper.SCENE_LOADS))
 
 
 def main(argv=None):

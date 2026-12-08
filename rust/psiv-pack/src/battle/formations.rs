@@ -92,10 +92,14 @@ const INDEX_BLOCK: Block = Block {
 /// Records an object copies over `Enemy_Formation_Data` mid-battle, each found
 /// by the one `lea (<offset>).l, a0` that loads it: (label, offset, loader).
 const INLINE: [(&str, usize, &str); 5] = [
+    // BattleObj_Fusion, frame $14: `lea (loc_1A2F4).l, a0` (`ps4.asm:35832`)
     ("loc_1A2F4", 0x1A2F4, "BattleObj_Fusion"),
+    // `loc_23C84` (`ps4.asm:47491`)
     ("loc_23D00", 0x23D00, "loc_23C84"),
     ("loc_1308C", 0x1308C, "BattleObj_TarantellaCombine"),
+    // `BattleObj_SlugFission` (`ps4.asm:34947`)
     ("loc_1987E", 0x1987E, "BattleObj_SlugFission"),
+    // `loc_223C0` (`ps4.asm:45734`)
     ("loc_224E8", 0x224E8, "loc_223C0"),
 ];
 /// The longest inline record: the header and four enemies.

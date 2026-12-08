@@ -7,9 +7,11 @@ use std::io::Write as _;
 use std::path::Path;
 use std::process::ExitCode;
 
-use psiv_pack::{PackError, Rom, SECTIONS, build_pack, claims, default_workers, diff, install};
+use psiv_pack::{
+    PackError, Rom, SECTIONS, build_pack, claims, default_workers, diff, event_inputs, install,
+};
 
-const USAGE: &str = "usage: psiv-pack <rom> <pack> | psiv-pack sandbox <out-dir> | psiv-pack --claims | psiv-pack diff [-q|--quiet] [--max-diffs N] <pack-a> <pack-b> | psiv-pack mod <init|diff|check|schema> ...";
+const USAGE: &str = "usage: psiv-pack <rom> <pack> | psiv-pack sandbox <out-dir> | psiv-pack --claims | psiv-pack event-inputs <rom> | psiv-pack diff [-q|--quiet] [--max-diffs N] <pack-a> <pack-b> | psiv-pack mod <init|diff|check|schema> ...";
 
 fn run_diff(args: &[String]) -> Result<ExitCode, PackError> {
     let mut quiet = false;
@@ -66,6 +68,12 @@ fn run(args: &[String]) -> Result<ExitCode, PackError> {
         [cmd, out_dir] if cmd == "sandbox" => {
             psiv_pack::sandbox::build_sandbox_pack(Path::new(out_dir))?;
             println!("generated sandbox pack at {out_dir}");
+            Ok(ExitCode::SUCCESS)
+        }
+        [cmd, rom_path] if cmd == "event-inputs" => {
+            let rom = Rom::read(Path::new(rom_path))?;
+            let doc = event_inputs::extract(&rom)?;
+            println!("{}", psiv_pack::json::dumps(&doc, false));
             Ok(ExitCode::SUCCESS)
         }
         [flag] if flag == "--claims" => {

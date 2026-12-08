@@ -130,6 +130,7 @@ const SELECTION_PINS: [(usize, usize, &str); 4] = [
         "b11de8a6ab939268cfda45b94a49f7eabb3f0572d01b9ba1180e07f276954130",
     ),
 ];
+/// `loc_63BC4` Destination menu `dbf #5` (`ps4.asm:133524-133538`).
 const WORLD_COUNT: usize = 6;
 
 fn string<'a>(value: &'a Json, key: &str) -> Option<&'a str> {
@@ -841,6 +842,42 @@ pub fn write(
         .with("trees", trees);
     let sha = crate::write_json(root, "dialogue/trees.json", &payload)?;
     Ok((payload, sha))
+}
+
+/// Every `$F6` event reference across the 43 retail dialogue trees, as `(event_id, tree, entry_id)`.
+pub(crate) fn dialogue_event_refs(
+    rom: &[u8],
+    decodes: &Decodes,
+) -> Result<Vec<(u16, usize, usize)>, PackError> {
+    let mut found = Vec::new();
+    for spec in dialogue_tree_specs(rom, decodes)? {
+        let label = format!("DialogueTree{}", spec.tree);
+        let decoded = decodes.get(Call::Kosinski { offset: spec.start })?;
+        let decompressed = decoded.bytes();
+        let (block, _) = trim_tree_alignment(&decompressed, &label)?;
+        let operand_bytes = if TALK_TREES.contains(&spec.tree) {
+            2
+        } else {
+            1
+        };
+        for (entry_id, (_, payload)) in split_terminated(block, 0xFF)?.into_iter().enumerate() {
+            let decoded_entry = decode_string(payload, DIALOGUE, operand_bytes)?;
+            for seg in list(&decoded_entry, "segments") {
+                if string(&seg, "ctrl") == Some("0xF6") {
+                    let ops = operands(&seg)?;
+                    if ops.len() >= 2 {
+                        let value = u16::try_from((ops[0] << 8) | ops[1]).map_err(|_| {
+                            PackError(format!(
+                                "$F6 operand out of u16 range in {label}:{entry_id}"
+                            ))
+                        })?;
+                        found.push((value, spec.tree, entry_id));
+                    }
+                }
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// The control codes `CTRL_NAMES` names.

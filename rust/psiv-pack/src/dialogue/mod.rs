@@ -11,7 +11,7 @@
 mod art;
 mod census;
 mod chrome;
-mod trees;
+pub(crate) mod trees;
 
 use std::collections::BTreeSet;
 use std::path::Path;

@@ -19,6 +19,7 @@ from tools.py_suite import SLOW_PYTHON_MODULES
 HELPERS = {"psiv-native-verify": "PSIV_NATIVE_VERIFY_BINARY",
            "psiv-check": "PSIV_CHECK_BINARY",
            "psiv-exit-leaks": "PSIV_EXIT_LEAKS_BINARY",
+           "psiv-pack": "PSIV_PACK_BINARY",
            "psiv-scene-loads": "PSIV_SCENE_LOADS_BINARY"}
 
 

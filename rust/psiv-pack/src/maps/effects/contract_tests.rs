@@ -374,6 +374,23 @@ fn retail_census_accounts_for_every_path_object_slot_refusal_and_flag_clear() {
     assert_eq!(chest["entries"], 7);
     assert_eq!(array(&chest["flag_ids"]).len(), 15);
     assert_eq!(chest["bank_address"], "0xFFFFF140");
+    for entry in 0u8..=255 {
+        let key = format!("0x{entry:02X}");
+        let expected: Vec<u8> = chest["by_entry"]
+            .get(&key)
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .map(|n| u8::try_from(n.as_u64().expect("u64 flag id")).expect("u8 flag id"))
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert_eq!(
+            psiv_core::flag_clears_for_entry(entry),
+            expected.as_slice(),
+            "psiv_core::flag_clears_for_entry disagrees for entry {key}"
+        );
+    }
     assert_eq!(
         c["flag_clears"]["event_flags"]["by_entry"],
         json!({"0x1A":[20]})

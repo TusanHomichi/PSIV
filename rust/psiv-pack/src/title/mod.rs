@@ -44,6 +44,10 @@ struct Spec {
     note: Option<&'static str>,
 }
 
+/// `TitleRoutine_CharPortraits`: `ps4.asm:87097`, `ps4.asm:87112`,
+/// `ps4.asm:87127`, `ps4.asm:87143` describe the four Kosinski portrait planes;
+/// `TitleRoutine_ScrollingText` via `loc_42F02` (`ps4.asm:87195`) describes
+/// scrolling text; and `Title_CharPortraitsArtList` (`ps4.asm:87318`) pairs their art.
 /// The Nemesis art the title mappings name: label, offset, documented size.
 const SEGA_LOGO_ART: (&str, usize, usize) = ("ArtNem_SegaLogo", 266_704, 1004);
 const PS_TITLE_ART: (&str, usize, usize) = ("ArtNem_TitlePSTitle", 1_885_306, 2608);

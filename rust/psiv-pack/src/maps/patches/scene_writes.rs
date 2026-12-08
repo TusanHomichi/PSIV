@@ -11,7 +11,9 @@ use crate::{PackError, refuse};
 pub(super) const GARUBERK_DOOR_OPENING_1: u8 = 0x03;
 pub(super) const GARUBERK_DOOR_OPENING_2: u8 = 0x04;
 /// The four door tables: `(offset, length)`, `$FF`-terminated rows of
-/// delay and two chunks.
+/// delay and two chunks, opened by `Event_GaruberkTwDoorOpening1/2`
+/// (`loc_6F4D4`, `loc_6F588`) and closed by `Event_GaruberkTwDoorEntered1/2`
+/// (`loc_6F714`, `loc_6F894`, `ps4.asm:148689-148950`).
 const GARUBERK_DOOR_TABLES: [(usize, usize); 4] =
     [(0x6F4D4, 28), (0x6F588, 28), (0x6F714, 16), (0x6F894, 16)];
 /// The closed-door guards (`cmpi.b #$38`) the tables are read behind.

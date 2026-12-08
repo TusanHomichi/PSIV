@@ -50,7 +50,8 @@ const OFF_ART_PTR: u16 = 0x18;
 
 /// `render_flags` bit 1: `Field_FillSpriteAttributes` returns on it.
 const RENDER_FLAG_NO_SPRITES: u32 = 1;
-/// `render_flags` bit 0: `FieldObj_CalcSpritePos` skips the camera subtraction.
+/// `render_flags` bit 0: `FieldObj_CalcSpritePos` tests before selecting
+/// either camera plane (`ps4.asm:89801-89832`).
 pub const RENDER_FLAG_CAMERA_BYPASS: u32 = 0;
 /// `render_flags` bit 3: tested by the talk probe and the walker's collision.
 pub const RENDER_FLAG_INTERACTABLE: u32 = 3;

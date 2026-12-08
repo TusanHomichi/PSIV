@@ -19,6 +19,7 @@ mod retail_tests;
 const NAMES: [&str; 64] = [
     "MapUpdate_NoUpdate",
     "MapUpdate_MotaWaterPal",
+    // `MotaTownsWaterCyclingPal`: four columns at byte displacements 0, 8, 16, 24 (`ps4.asm:112992-113016`).
     "MapUpdate_MotaTownsWaterPal",
     "MapUpdate_PiataBasementB2_MonstersPal",
     "MapUpdate_MotaQuicksandPal",

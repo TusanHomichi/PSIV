@@ -1,5 +1,5 @@
-//! Enigma decompression: `psiv_tools/enigma.py`, which transcribes the
-//! game's `EniDecomp` and records the six details taken from the routine
+//! Enigma decompression: transcribes the game's `EniDecomp`
+//! (`ps4.asm:85028-85258`) and records the six details taken from the routine
 //! (only the V and H flags; the 7-bit format read given back; `dbf` counts;
 //! the straddle reload; the base added, not or-ed; flag bits without a
 //! refill; the rounded consumed length). This port keeps its branches one

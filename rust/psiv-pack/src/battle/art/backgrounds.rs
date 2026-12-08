@@ -28,7 +28,9 @@ const COLUMNS: usize = 64;
 const ROWS: usize = 24;
 /// `PLANE_BUFFER_WORDS`: 64 x 32.
 const PLANE_BUFFER_WORDS: usize = 64 * 32;
-/// The three mappings no later pointer bounds (`BATTLE_BG_EXTRA_LANDMARKS`).
+/// The three mappings no later pointer bounds (`BATTLE_BG_EXTRA_LANDMARKS`);
+/// `loc_27AE00` is the first entry of `loc_748A`, the vehicle-battle art
+/// list (`ps4.asm:10478`).
 const EXTRA_LANDMARKS: [usize; 3] = [0x237A60, 0x23A226, 0x27AE00];
 const PNG_DIRECTORY: &str = "battle/art/backgrounds";
 

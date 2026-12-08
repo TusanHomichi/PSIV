@@ -1,13 +1,13 @@
 """The glue between Python tools and the small Rust helpers they run.
 
-Four tools run a Rust executable: the native verifier and memory policy
+Five tools run a Rust executable: the native verifier and memory policy
 (both via `psiv-native-verify`, `tools/native_verifier.py` and
 `tools/memory_policy.py`), `psiv-check` (including the float guard,
-`tools/float_guard.py`), the exit-leak scanner (`tools/godot.py`), and the
-scene registry reader (`SCENE_LOADS` here, `psiv-compare`'s
-`psiv-scene-loads`: `scene-scope`, which `oracle/sweep/route_abilities.py`
-and `tests/event_census.py` share, and `scene-chunk-writes`, which
-`tests/test_map_patches.py` reads). Each other tool declares its `Helper`;
+`tools/float_guard.py`), the exit-leak scanner (`tools/godot.py`), the
+pack extractor (`psiv-pack`, `event-inputs`), and the scene registry reader
+(`SCENE_LOADS` here, `psiv-compare`'s `psiv-scene-loads`: `scene-scope`,
+which `oracle/sweep/route_abilities.py` and `tests/event_census.py` share,
+and `scene-chunk-writes`). Each other tool declares its `Helper`;
 this module owns the rest. It reads a helper's source inputs for its
 identity handshake, finds or builds its executable, and runs one JSON
 request/answer exchange.
@@ -20,7 +20,7 @@ without a handshake. That run builds into `rust-helpers/` under the Cargo
 target directory (`HELPER_TARGET`). It never waits on Cargo's lock on the
 workspace target, which the gate's Rust lane holds, and its stale-output
 cleanup never deletes a workspace test executable. The Python suite provisions
-all five once before its workers start (tools/py_suite.py).
+all of them once before its workers start (tools/py_suite.py).
 
 A failed Cargo build or a helper that exits non-zero is reported with its own
 output, before anything is parsed as JSON, so a compile error or a crash is
@@ -62,12 +62,27 @@ class Helper:
         return self.bin_name + (".exe" if os.name == "nt" else "")
 
 
+#: The pack extractor (`psiv-pack`, `event-inputs`).
+PACK = Helper("psiv-pack", "PSIV_PACK_BINARY", "runtime pack extractor")
+
 #: The compiled scene registry (`psiv-compare`, bin `psiv-scene-loads`,
 #: `scene-scope`): every
 #: registered scene's module, static, name, event and the maps and event
 #: battles it loads and starts, read off the compiled ops with no ROM.
 SCENE_LOADS = Helper("psiv-compare", "PSIV_SCENE_LOADS_BINARY", "scene registry reader",
                      binary="psiv-scene-loads")
+
+
+@lru_cache(maxsize=None)
+def event_inputs(root: Path, rom: Path) -> dict:
+    """`psiv-pack event-inputs <rom>`: real map event/interaction lists and `$F6` refs."""
+    binary = provision(root, [PACK])[PACK.override]
+    run = subprocess.run([str(binary), "event-inputs", str(rom)],
+                         capture_output=True, text=True, check=False)
+    if run.returncode:
+        raise ValueError(f"{PACK.what} event-inputs failed (exit {run.returncode}): "
+                         + _output_text(run.stdout, run.stderr))
+    return json.loads(run.stdout)
 
 
 @lru_cache(maxsize=None)
