@@ -73,7 +73,7 @@ pub const SKILLS: [&str; 54] = [
     "Recover2",
 ];
 
-/// `ENEMY_SYMBOLS`, by enemy id; whitespace-separated, as in `symbols.py`.
+/// `ENEMY_SYMBOLS`, by enemy id; whitespace-separated, as in retired `psiv_tools.symbols`.
 const ENEMY_SYMBOL_TEXT: &str = "
 Helex MonsterFly GunnerBit SensorBit ProtectBit ForcedFly Neowhistle Seeker Sweeper
 Xanafalgue ZoranBult Gicefalgue Igglanova Guilgenova Locusta Fanbite Grasshound Slave

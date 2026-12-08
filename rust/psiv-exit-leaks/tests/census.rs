@@ -6,13 +6,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Callers of `godot_command` that do not judge Godot's output, and why.
-const UNJUDGED: [&str; 2] = [
+const UNJUDGED: [&str; 1] = [
     // Defines both; its `run` hands Godot the terminal, so the output is the
     // player's, not captured.
     "tools/godot.py",
-    // The release build exports with the editor and smoke-runs the release
-    // template: packaging, not native verification (#123 scope).
-    "tools/package/release.py",
 ];
 
 fn root() -> PathBuf {

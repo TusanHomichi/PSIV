@@ -1,6 +1,6 @@
 # Prints Godot's own license and copyright records as one JSON line after
 # PSIV-GODOT-RECORDS, for the release's third-party notices
-# (tools/package/release.py export, tools/package/notices.py).
+# (psiv-release export, psiv-release notices).
 extends SceneTree
 
 func _initialize():

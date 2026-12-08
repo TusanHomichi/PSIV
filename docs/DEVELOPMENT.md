@@ -200,10 +200,10 @@ cannot load.
 Players download one archive per system, Linux, Windows and macOS, which the
 [player's guide](PLAYING.md) describes. The
 [release workflow](../.github/workflows/release.yml) builds them on GitHub's
-runners with [`tools/package/release.py`](../tools/package/release.py), whose
-docstring owns the steps: each system's extension and `psiv-pack`, the export
+runners with [`psiv-release`](../rust/psiv-release/src/lib.rs), which
+owns the steps: each system's extension and `psiv-pack`, the export
 of every platform from Linux, the
-[third-party notices](../tools/package/notices.py), and an archive per system
+[third-party notices](../rust/psiv-release/src/notices.rs), and an archive per system
 that is checked for exactly the files a release holds and started headless,
 as a first run, on its own system. It runs on every pull request that touches
 the packaging, and pushing a version tag (for example `v1.1.0`) publishes the archives as
@@ -378,7 +378,7 @@ The independent Python research tools and their tests remain.
 | Section assembly | `rust/psiv-pack/src/lib.rs` tests claims, progress, parallel assembly and failed/panicking sections; infrastructure tests reject non-object fragments and a manifest after failure. |
 | Decoder cache | `rust/psiv-pack/src/decode/mod.rs` checks keys, build/ROM lifetimes, shared results across threads and cached deterministic errors. |
 | Atomic install | `rust/psiv-pack/src/install.rs`, `rust/psiv-pack/src/install_tests.rs`, and `rust/psiv-pack/src/install_contract_tests.rs` cover failures, crashes, old readers, retention, alias races, staging recovery, rollback and directory fallback. |
-| CLI and callers | `rust/psiv-pack/tests/cli.rs`, `tests/test_release.py` and `tests/test_local_inputs.py` check the program protocol, packaging and repository consumers. |
+| CLI and callers | `rust/psiv-pack/tests/cli.rs`, `rust/psiv-release/tests/` and `tests/test_local_inputs.py` check the program protocol, packaging and repository consumers. |
 | Writers and primitives | Frozen synthetic acceptance vectors in `rust/psiv-pack/tests/fixtures/harness.json`, `rust/psiv-pack/tests/harness.rs` and `rust/psiv-pack/tests/primitives/` check JSON, PNG CRCs/decoded identity, bounds and decoder behavior. |
 
 The legacy Python `psiv_tools/` package, Python extractor facades, emitters, installer,

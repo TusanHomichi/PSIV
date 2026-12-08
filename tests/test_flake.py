@@ -2,7 +2,7 @@
 
 `tools/godot-downloads.json` holds, per Godot version, the official editor zip
 (the Nix shell's Godot, `flake.nix`) and the export templates (a release
-build, `tools/package/release.py`), each with Godot's published SHA-512. A bump
+build, `rust/psiv-release`), each with Godot's published SHA-512. A bump
 of `.godot-version` without them passes every other check on a host without
 Nix and leaves the Nix shell refusing to start and the release unable to
 export, so this reads both files and fails at the bump instead; `python3

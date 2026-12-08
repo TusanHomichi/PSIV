@@ -13,7 +13,7 @@
 # `oracle/build_core.sh --sources` only checks the pinned source out: the game's
 # own build compiles one file of it, Nuked OPN2's core/sound/ym3438.c
 # (rust/psiv-sound/build.rs), which the patches do not touch, so a release build
-# needs neither the patches nor the core (tools/package/release.py).
+# needs neither the patches nor the core (rust/psiv-release).
 set -euo pipefail
 cd "$(dirname "$(realpath "$0")")"
 
