@@ -590,8 +590,9 @@ fn a_first_run_sees_only_its_own_save_directory() {
         .collect();
     assert_eq!(psiv_only.len(), 1);
     assert_eq!(psiv_only.get("PSIV_SAVE_DIR"), Some(&"/scratch/saves"));
+    let expected_appdata = PathBuf::from("/home/first").join("AppData");
     assert_eq!(
         env.get("APPDATA").map(String::as_str),
-        Some("/home/first/AppData")
+        Some(expected_appdata.to_string_lossy().as_ref())
     );
 }

@@ -483,6 +483,8 @@ fn publish_step_combines_generated_notes_with_quick_start() {
 struct MesaFixture {
     _dir: psiv_testkit::TempDir,
     mesa: PathBuf,
+    dri_dir: PathBuf,
+    egl_vendor_dir: PathBuf,
     ld_so: PathBuf,
     spec: PathBuf,
     empty_sys_egl: Vec<PathBuf>,
@@ -491,19 +493,21 @@ struct MesaFixture {
 fn setup_mesa() -> MesaFixture {
     let dir = scratch_dir("mesa-env");
     let mesa = dir.join("mesa");
-    fs::create_dir_all(mesa.join("lib/dri")).unwrap();
-    fs::write(mesa.join("lib/dri/libdril_dri.so"), b"").unwrap();
-    fs::create_dir_all(mesa.join("share/glvnd/egl_vendor.d")).unwrap();
-    fs::write(mesa.join("share/glvnd/egl_vendor.d/50_mesa.json"), "{}\n").unwrap();
+    let dri_dir = mesa.join("lib").join("dri");
+    fs::create_dir_all(&dri_dir).unwrap();
+    fs::write(dri_dir.join("libdril_dri.so"), b"").unwrap();
+    let egl_vendor_dir = mesa.join("share").join("glvnd").join("egl_vendor.d");
+    fs::create_dir_all(&egl_vendor_dir).unwrap();
+    fs::write(egl_vendor_dir.join("50_mesa.json"), "{}\n").unwrap();
     let ld_so = dir.join("glibc/lib/ld-linux-x86-64.so.2");
     fs::create_dir_all(ld_so.parent().unwrap()).unwrap();
     fs::write(&ld_so, b"\x7fELF").unwrap();
     let spec = dir.join("godot-runtime-env.json");
     let spec_json = serde_json::json!({
         "LD_LIBRARY_PATH": format!("{}:/nix/store/x11/lib", mesa.join("lib").display()),
-        "LIBGL_DRIVERS_PATH": mesa.join("lib/dri").to_string_lossy(),
+        "LIBGL_DRIVERS_PATH": dri_dir.to_string_lossy(),
         "__GLX_VENDOR_LIBRARY_NAME": "mesa",
-        "__EGL_VENDOR_LIBRARY_DIRS": mesa.join("share/glvnd/egl_vendor.d").to_string_lossy(),
+        "__EGL_VENDOR_LIBRARY_DIRS": egl_vendor_dir.to_string_lossy(),
         "NIX_LD": ld_so.to_string_lossy(),
     });
     fs::write(&spec, serde_json::to_string(&spec_json).unwrap()).unwrap();
@@ -511,6 +515,8 @@ fn setup_mesa() -> MesaFixture {
     MesaFixture {
         _dir: dir,
         mesa,
+        dri_dir,
+        egl_vendor_dir,
         ld_so,
         spec,
         empty_sys_egl,
@@ -552,7 +558,7 @@ fn runtime_env_json_prepends_mesa_sets_egl_and_aligns_nix_ld() {
     );
     assert_eq!(
         out.get("LIBGL_DRIVERS_PATH").map(String::as_str),
-        Some(fx.mesa.join("lib/dri").to_string_lossy().as_ref())
+        Some(fx.dri_dir.to_string_lossy().as_ref())
     );
     assert_eq!(
         out.get("__GLX_VENDOR_LIBRARY_NAME").map(String::as_str),
@@ -560,12 +566,7 @@ fn runtime_env_json_prepends_mesa_sets_egl_and_aligns_nix_ld() {
     );
     assert_eq!(
         out.get("__EGL_VENDOR_LIBRARY_DIRS").map(String::as_str),
-        Some(
-            fx.mesa
-                .join("share/glvnd/egl_vendor.d")
-                .to_string_lossy()
-                .as_ref()
-        )
+        Some(fx.egl_vendor_dir.to_string_lossy().as_ref())
     );
     assert_eq!(
         out.get("NIX_LD").map(String::as_str),
@@ -605,7 +606,7 @@ fn derives_mesa_egl_vendor_dir_from_manual_glx_env_when_system_lacks_glvnd() {
     );
     base.insert(
         "LIBGL_DRIVERS_PATH".to_owned(),
-        fx.mesa.join("lib/dri").to_string_lossy().into_owned(),
+        fx.dri_dir.to_string_lossy().into_owned(),
     );
     base.insert("__GLX_VENDOR_LIBRARY_NAME".to_owned(), "mesa".to_owned());
     assert!(!base.contains_key("__EGL_VENDOR_LIBRARY_DIRS"));
@@ -620,23 +621,18 @@ fn derives_mesa_egl_vendor_dir_from_manual_glx_env_when_system_lacks_glvnd() {
     );
     assert_eq!(
         out.get("__EGL_VENDOR_LIBRARY_DIRS").map(String::as_str),
-        Some(
-            fx.mesa
-                .join("share/glvnd/egl_vendor.d")
-                .to_string_lossy()
-                .as_ref()
-        )
+        Some(fx.egl_vendor_dir.to_string_lossy().as_ref())
     );
 }
 
 #[test]
 fn negative_control_missing_egl_json_is_not_fabricated_and_non_linux_is_noop() {
     let fx = setup_mesa();
-    fs::remove_file(fx.mesa.join("share/glvnd/egl_vendor.d/50_mesa.json")).unwrap();
+    fs::remove_file(fx.egl_vendor_dir.join("50_mesa.json")).unwrap();
     let mut base = BTreeMap::new();
     base.insert(
         "LIBGL_DRIVERS_PATH".to_owned(),
-        fx.mesa.join("lib/dri").to_string_lossy().into_owned(),
+        fx.dri_dir.to_string_lossy().into_owned(),
     );
     let out = linux_runtime::apply_linux_runtime_env(
         &base,
@@ -695,12 +691,7 @@ fn first_run_environment_applies_runtime_env_on_linux_only_and_strips_psiv_var()
         linux_env
             .get("__EGL_VENDOR_LIBRARY_DIRS")
             .map(String::as_str),
-        Some(
-            fx.mesa
-                .join("share/glvnd/egl_vendor.d")
-                .to_string_lossy()
-                .as_ref()
-        )
+        Some(fx.egl_vendor_dir.to_string_lossy().as_ref())
     );
     assert!(!linux_env.contains_key(RUNTIME_ENV_VAR));
     assert!(!win_env.contains_key("__EGL_VENDOR_LIBRARY_DIRS"));

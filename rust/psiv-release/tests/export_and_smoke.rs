@@ -442,8 +442,9 @@ fn smoke_moves_retained_artifacts_to_requested_failure_dir() {
         &mut fake_game_runner(-11, "", &mut commands, &mut envs),
     )
     .expect_err("crash must fail");
+    let canon_target = target.canonicalize().unwrap();
     assert!(
-        err.0.contains(&target.to_string_lossy().into_owned()),
+        err.0.contains(canon_target.to_string_lossy().as_ref()),
         "{}",
         err.0
     );
@@ -456,7 +457,6 @@ fn smoke_moves_retained_artifacts_to_requested_failure_dir() {
         .unwrap(),
     )
     .unwrap();
-    let canon_target = target.canonicalize().unwrap();
     assert_eq!(
         report["retained_dir"],
         canon_target.to_string_lossy().as_ref()

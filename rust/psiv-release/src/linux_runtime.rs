@@ -44,10 +44,33 @@ fn split_paths(value: Option<&str>) -> Vec<String> {
     let Some(text) = value else {
         return Vec::new();
     };
-    text.split(':')
-        .filter(|part| !part.is_empty())
-        .map(str::to_owned)
-        .collect()
+    let bytes = text.as_bytes();
+    let mut parts = Vec::new();
+    let mut start = 0;
+    for (idx, &byte) in bytes.iter().enumerate() {
+        if byte != b':' {
+            continue;
+        }
+        // Keep Windows drive-letter prefixes (`C:\...` or `\\?\C:\...`) intact
+        // so cross-platform unit tests passing Windows scratch paths do not
+        // split the drive letter from the path.
+        let is_drive_colon = ((idx == start + 1 && bytes[start].is_ascii_alphabetic())
+            || (idx == start + 5
+                && text[start..].starts_with(r"\\?\")
+                && bytes[start + 4].is_ascii_alphabetic()))
+            && bytes.get(idx + 1) == Some(&b'\\');
+        if is_drive_colon {
+            continue;
+        }
+        if idx > start {
+            parts.push(text[start..idx].to_owned());
+        }
+        start = idx + 1;
+    }
+    if start < text.len() {
+        parts.push(text[start..].to_owned());
+    }
+    parts
 }
 
 fn prepend_colon_paths(preferred: &str, existing: Option<&str>) -> String {
@@ -87,12 +110,12 @@ fn derive_egl_vendor_dirs(env: &BTreeMap<String, String>) -> Vec<String> {
     let mut candidates = Vec::new();
     for dri_dir in split_paths(env.get("LIBGL_DRIVERS_PATH").map(String::as_str)) {
         if let Some(prefix) = Path::new(&dri_dir).parent().and_then(Path::parent) {
-            candidates.push(prefix.join("share/glvnd/egl_vendor.d"));
+            candidates.push(prefix.join("share").join("glvnd").join("egl_vendor.d"));
         }
     }
     for lib_dir in split_paths(env.get("LD_LIBRARY_PATH").map(String::as_str)) {
         if let Some(prefix) = Path::new(&lib_dir).parent() {
-            candidates.push(prefix.join("share/glvnd/egl_vendor.d"));
+            candidates.push(prefix.join("share").join("glvnd").join("egl_vendor.d"));
         }
     }
     let mut found = Vec::new();
@@ -285,5 +308,26 @@ pub fn run_exec(args: &[String]) -> i32 {
                 1
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_paths;
+
+    #[test]
+    fn split_paths_preserves_windows_drive_colons_while_splitting_posix_lists() {
+        assert_eq!(split_paths(Some(":/a::/b:")), vec!["/a", "/b"]);
+        assert_eq!(split_paths(Some("a:/foo")), vec!["a", "/foo"]);
+        assert_eq!(
+            split_paths(Some(
+                r"C:\Users\runner\mesa\lib:/nix/store/x11/lib:\\?\D:\other\lib"
+            )),
+            vec![
+                r"C:\Users\runner\mesa\lib",
+                "/nix/store/x11/lib",
+                r"\\?\D:\other\lib",
+            ]
+        );
     }
 }
