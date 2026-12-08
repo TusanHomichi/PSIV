@@ -67,6 +67,38 @@ pub(crate) fn format_screenshot_filename(unix_secs: u64, seq: u32) -> String {
     format!("psiv-{unix_secs}-{seq:02}.png")
 }
 
+/// Reserves an unused screenshot filename under `dir` with atomic exclusive
+/// creation (`create_new`), advancing `seq` past existing files so an earlier
+/// screenshot is never overwritten (even across restarts within the same second).
+pub(crate) fn reserve_screenshot_path(
+    dir: &Path,
+    unix_secs: u64,
+    seq: &mut u32,
+) -> std::io::Result<(String, PathBuf)> {
+    const MAX_ATTEMPTS: u32 = 10_000;
+    for _ in 0..MAX_ATTEMPTS {
+        *seq = seq.wrapping_add(1);
+        let filename = format_screenshot_filename(unix_secs, *seq);
+        let full_path = dir.join(&filename);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&full_path)
+        {
+            Ok(file) => {
+                drop(file);
+                return Ok((filename, full_path));
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        format!("exhausted screenshot filenames in {}", dir.display()),
+    ))
+}
+
 /// Smooth rolling FPS and frame-time readout refreshed once every 0.25s.
 #[derive(Clone, Debug)]
 pub(crate) struct FpsTracker {
@@ -308,9 +340,18 @@ impl Field {
         let secs = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        self.shell_state.screenshot_seq = self.shell_state.screenshot_seq.wrapping_add(1);
-        let filename = format_screenshot_filename(secs, self.shell_state.screenshot_seq);
-        let full_path = dir.join(&filename);
+        let (filename, full_path) =
+            match reserve_screenshot_path(&dir, secs, &mut self.shell_state.screenshot_seq) {
+                Ok(reserved) => reserved,
+                Err(err) => {
+                    self.show_toast(
+                        ToastTone::Warning,
+                        "Screenshot Failed",
+                        &format!("Cannot reserve screenshot in {}: {err}", dir.display()),
+                    );
+                    return;
+                }
+            };
         let gpath = GString::from(full_path.to_string_lossy().as_ref());
         let err = img.save_png(&gpath);
         if err == godot::global::Error::OK {
@@ -321,6 +362,7 @@ impl Field {
             }
             self.show_toast(ToastTone::Success, "Screenshot Saved", &filename);
         } else {
+            let _ = std::fs::remove_file(&full_path);
             self.show_toast(
                 ToastTone::Warning,
                 "Screenshot Failed",
@@ -391,5 +433,29 @@ mod tests {
             hi.tick(1.0 / 120.0);
         }
         assert_eq!(hi.tick(1.0 / 120.0), "120 FPS · 8.3 ms");
+    }
+
+    #[test]
+    fn reserve_screenshot_path_skips_existing_files_and_preserves_contents() {
+        let dir = psiv_testkit::scratch_dir("screenshot-reserve");
+        let existing = dir.join("psiv-1700000000-01.png");
+        std::fs::write(&existing, b"earlier-shot").unwrap();
+
+        let mut seq = 0;
+        let (first_name, first_path) =
+            reserve_screenshot_path(dir.path(), 1_700_000_000, &mut seq).unwrap();
+        assert_eq!(first_name, "psiv-1700000000-02.png");
+        assert_eq!(first_path, dir.join("psiv-1700000000-02.png"));
+        assert_eq!(seq, 2);
+        assert!(first_path.is_file());
+        assert_eq!(std::fs::read(&existing).unwrap(), b"earlier-shot");
+
+        let mut restart_seq = 0;
+        let (second_name, second_path) =
+            reserve_screenshot_path(dir.path(), 1_700_000_000, &mut restart_seq).unwrap();
+        assert_eq!(second_name, "psiv-1700000000-03.png");
+        assert_eq!(second_path, dir.join("psiv-1700000000-03.png"));
+        assert_eq!(restart_seq, 3);
+        assert!(second_path.is_file());
     }
 }
