@@ -3,7 +3,7 @@
 
 use godot::classes::control::{MouseFilter, SizeFlags};
 use godot::classes::{ColorRect, Control, HBoxContainer, Label, PanelContainer};
-use godot::global::HorizontalAlignment;
+use godot::global::{HorizontalAlignment, JoyButton};
 use godot::prelude::*;
 use psiv_data::settings::ControllerGlyphs;
 
@@ -27,25 +27,74 @@ pub(crate) enum PromptAction {
     Options,
 }
 
+/// Returns the physical Godot joypad face button mapped to a UI prompt action
+/// under `glyphs` (honoring Nintendo A/B confirm-cancel placement).
+pub(crate) const fn prompt_joy_button(
+    glyphs: ControllerGlyphs,
+    action: PromptAction,
+) -> Option<JoyButton> {
+    match (glyphs, action) {
+        (ControllerGlyphs::Nintendo, PromptAction::Confirm) => Some(JoyButton::B),
+        (ControllerGlyphs::Nintendo, PromptAction::Cancel) => Some(JoyButton::A),
+        (_, PromptAction::Confirm) => Some(JoyButton::A),
+        (_, PromptAction::Cancel) => Some(JoyButton::B),
+        (_, PromptAction::Reset) => Some(JoyButton::Y),
+        (_, PromptAction::Clear) => Some(JoyButton::X),
+        _ => None,
+    }
+}
+
+/// Returns the semantic UI prompt action triggered by a physical Godot joypad
+/// face button under `glyphs`, matching [`prompt_joy_button`].
+pub(crate) const fn joy_button_prompt_action(
+    glyphs: ControllerGlyphs,
+    button: JoyButton,
+) -> Option<PromptAction> {
+    match (glyphs, button) {
+        (ControllerGlyphs::Nintendo, JoyButton::B) => Some(PromptAction::Confirm),
+        (ControllerGlyphs::Nintendo, JoyButton::A) => Some(PromptAction::Cancel),
+        (_, JoyButton::A) => Some(PromptAction::Confirm),
+        (_, JoyButton::B) => Some(PromptAction::Cancel),
+        (_, JoyButton::Y) => Some(PromptAction::Reset),
+        (_, JoyButton::X) => Some(PromptAction::Clear),
+        _ => None,
+    }
+}
+
+/// Returns the printed face-button label on `glyphs` for `button`.
+pub(crate) const fn joy_face_button_label(
+    glyphs: ControllerGlyphs,
+    button: JoyButton,
+) -> Option<&'static str> {
+    match (glyphs, button) {
+        (ControllerGlyphs::PlayStation, JoyButton::A) => Some("Cross"),
+        (ControllerGlyphs::PlayStation, JoyButton::B) => Some("Circle"),
+        (ControllerGlyphs::PlayStation, JoyButton::X) => Some("Square"),
+        (ControllerGlyphs::PlayStation, JoyButton::Y) => Some("Triangle"),
+        (ControllerGlyphs::Nintendo, JoyButton::A) => Some("B"),
+        (ControllerGlyphs::Nintendo, JoyButton::B) => Some("A"),
+        (ControllerGlyphs::Nintendo, JoyButton::X) => Some("Y"),
+        (ControllerGlyphs::Nintendo, JoyButton::Y) => Some("X"),
+        (ControllerGlyphs::Xbox, JoyButton::A) => Some("A"),
+        (ControllerGlyphs::Xbox, JoyButton::B) => Some("B"),
+        (ControllerGlyphs::Xbox, JoyButton::X) => Some("X"),
+        (ControllerGlyphs::Xbox, JoyButton::Y) => Some("Y"),
+        _ => None,
+    }
+}
+
 /// Returns the device-appropriate keycap/button glyph label for `action`.
 pub(crate) const fn prompt_keycap(glyphs: ControllerGlyphs, action: PromptAction) -> &'static str {
+    if let Some(button) = prompt_joy_button(glyphs, action)
+        && let Some(label) = joy_face_button_label(glyphs, button)
+    {
+        return label;
+    }
     match (glyphs, action) {
-        (ControllerGlyphs::PlayStation, PromptAction::Confirm) => "Cross",
-        (ControllerGlyphs::PlayStation, PromptAction::Cancel) => "Circle",
-        (ControllerGlyphs::PlayStation, PromptAction::Reset) => "Triangle",
-        (ControllerGlyphs::PlayStation, PromptAction::Clear) => "Square",
         (ControllerGlyphs::PlayStation, PromptAction::PrevNextTab) => "L1/R1",
         (ControllerGlyphs::PlayStation, PromptAction::Options) => "Create",
-        (ControllerGlyphs::Nintendo, PromptAction::Confirm) => "A",
-        (ControllerGlyphs::Nintendo, PromptAction::Cancel) => "B",
-        (ControllerGlyphs::Nintendo, PromptAction::Reset) => "X",
-        (ControllerGlyphs::Nintendo, PromptAction::Clear) => "Y",
         (ControllerGlyphs::Nintendo, PromptAction::PrevNextTab) => "L/R",
         (ControllerGlyphs::Nintendo, PromptAction::Options) => "Minus",
-        (ControllerGlyphs::Xbox, PromptAction::Confirm) => "A",
-        (ControllerGlyphs::Xbox, PromptAction::Cancel) => "B",
-        (ControllerGlyphs::Xbox, PromptAction::Reset) => "Y",
-        (ControllerGlyphs::Xbox, PromptAction::Clear) => "X",
         (ControllerGlyphs::Xbox, PromptAction::PrevNextTab) => "LB/RB",
         (ControllerGlyphs::Xbox, PromptAction::Options) => "View",
         (ControllerGlyphs::Auto | ControllerGlyphs::Keyboard, PromptAction::Confirm) => "Enter/Z",
@@ -57,6 +106,8 @@ pub(crate) const fn prompt_keycap(glyphs: ControllerGlyphs, action: PromptAction
         (_, PromptAction::Adjust) => "Left/Right",
         (_, PromptAction::Navigate) => "D-Pad",
         (_, PromptAction::Mods) => "M",
+        // Unreachable: all controller face actions return above via `joy_face_button_label`.
+        _ => "",
     }
 }
 

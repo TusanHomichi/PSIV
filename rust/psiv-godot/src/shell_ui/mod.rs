@@ -43,5 +43,5 @@ pub(crate) use theme::{
 pub(crate) use toast::{ToastLayer, ToastTone};
 pub(crate) use widgets::{
     ChoicePill, DescriptionPane, PromptAction, SliderWidget, TogglePill, build_prompt_footer,
-    keycap_badge, section_header,
+    joy_button_prompt_action, keycap_badge, section_header,
 };

@@ -1,10 +1,14 @@
+use godot::global::JoyButton;
+use godot::obj::EngineEnum;
 use godot::prelude::{Rect2, Vector2};
 use psiv_data::settings::ControllerGlyphs;
 
 use super::anim::{CLOSE_DURATION_SECS, OPEN_DURATION_SECS, PanelTransition, SLIDE_OFFSET_PX};
 use super::theme::{OverlayBounds, drawer_width_px, scaled_font, ui_scale_factor};
 use super::toast::{ToastQueue, ToastTone};
-use super::widgets::{PromptAction, prompt_keycap, slider_fill_ratio};
+use super::widgets::{
+    PromptAction, joy_button_prompt_action, prompt_joy_button, prompt_keycap, slider_fill_ratio,
+};
 
 #[test]
 fn responsive_scale_and_drawer_bounds_match_1280x800_and_1920x1080() {
@@ -125,4 +129,53 @@ fn slider_fill_ratio_and_toast_queue_respect_bounds_and_fifo_stack() {
     assert!(q.entries()[0].alpha() < 1.0);
     assert!(q.tick(0.3));
     assert!(q.entries().is_empty());
+}
+
+#[test]
+fn joypad_prompt_actions_match_face_labels_for_every_controller_family() {
+    let families = [
+        ControllerGlyphs::Xbox,
+        ControllerGlyphs::PlayStation,
+        ControllerGlyphs::Nintendo,
+    ];
+    let face_actions = [
+        PromptAction::Confirm,
+        PromptAction::Cancel,
+        PromptAction::Reset,
+        PromptAction::Clear,
+    ];
+    for family in families {
+        for action in face_actions {
+            let btn = prompt_joy_button(family, action).expect("face action maps to joy button");
+            assert_eq!(joy_button_prompt_action(family, btn), Some(action));
+            assert_eq!(
+                crate::options_model::format_joy_button_label(family, btn.ord() as u8),
+                prompt_keycap(family, action)
+            );
+        }
+    }
+    assert_eq!(
+        joy_button_prompt_action(ControllerGlyphs::Nintendo, JoyButton::B),
+        Some(PromptAction::Confirm)
+    );
+    assert_eq!(
+        prompt_keycap(ControllerGlyphs::Nintendo, PromptAction::Confirm),
+        "A"
+    );
+    assert_eq!(
+        joy_button_prompt_action(ControllerGlyphs::Nintendo, JoyButton::A),
+        Some(PromptAction::Cancel)
+    );
+    assert_eq!(
+        prompt_keycap(ControllerGlyphs::Nintendo, PromptAction::Cancel),
+        "B"
+    );
+    assert_eq!(
+        joy_button_prompt_action(ControllerGlyphs::Xbox, JoyButton::A),
+        Some(PromptAction::Confirm)
+    );
+    assert_eq!(
+        joy_button_prompt_action(ControllerGlyphs::PlayStation, JoyButton::B),
+        Some(PromptAction::Cancel)
+    );
 }

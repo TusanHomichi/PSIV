@@ -13,7 +13,7 @@ use crate::Field;
 use crate::input_remap::{active_controller_glyphs, key_to_name, sync_input_map};
 use crate::options_model::{RowControl, action_display_name};
 use crate::shell_hud::effective_audio_muted;
-use crate::shell_ui::{ToastTone, UiChime};
+use crate::shell_ui::{PromptAction, ToastTone, UiChime, joy_button_prompt_action};
 use crate::viewport;
 
 use super::rebind::{CapturedInput, apply_rebind_with_swap, clear_secondary_slot, stick_magnitude};
@@ -224,14 +224,23 @@ impl OptionsOverlay {
         if self.rebind_cooldown_s > 0.0 {
             return true;
         }
-        match btn {
-            JoyButton::B => self.close_with_cancel_chime(),
-            JoyButton::A => self.apply_step_or_activate(self.nav.focused_row(), 0, false),
-            JoyButton::Y => {
-                let focused = self.nav.focused_row();
-                self.queue_action(UiAction::Row(RowUiAction::ResetRow(focused)));
+        let glyphs = active_controller_glyphs(self.settings.input.controller_glyphs);
+        if let Some(action) = joy_button_prompt_action(glyphs, btn) {
+            match action {
+                PromptAction::Cancel => self.close_with_cancel_chime(),
+                PromptAction::Confirm => {
+                    self.apply_step_or_activate(self.nav.focused_row(), 0, false);
+                }
+                PromptAction::Reset => {
+                    let focused = self.nav.focused_row();
+                    self.queue_action(UiAction::Row(RowUiAction::ResetRow(focused)));
+                }
+                PromptAction::Clear => self.clear_focused_secondary_binding(),
+                _ => return false,
             }
-            JoyButton::X => self.clear_focused_secondary_binding(),
+            return true;
+        }
+        match btn {
             JoyButton::LEFT_SHOULDER => self.switch_tab(self.nav.tab().prev()),
             JoyButton::RIGHT_SHOULDER => self.switch_tab(self.nav.tab().next()),
             JoyButton::START => self.queue_action(UiAction::ResetTab),

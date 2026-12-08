@@ -27,8 +27,8 @@ use crate::shell_ui::{
     BORDER_FOCUS, BORDER_GLASS, BlurBackdrop, DescriptionPane, GLASS_SURFACE, GLASS_SURFACE_DEEP,
     GLASS_SURFACE_FOCUS, LAYER_PAUSE, OverlayBounds, PanelTransition, PromptAction, TEXT_CYAN,
     TEXT_ERROR, TEXT_GOLD, TEXT_WHITE, ToastTone, UiChime, apply_window_style, build_prompt_footer,
-    clear_children, compact_card, divider, glass_box, scaled_font, style_compact_button,
-    style_primary_button, styled_label_aligned, ui_scale_factor,
+    clear_children, compact_card, divider, glass_box, joy_button_prompt_action, scaled_font,
+    style_compact_button, style_primary_button, styled_label_aligned, ui_scale_factor,
 };
 
 use model::{
@@ -648,30 +648,42 @@ impl ICanvasLayer for PauseDrawer {
             if !btn_ev.is_pressed() {
                 false
             } else {
-                match btn_ev.get_button_index() {
-                    JoyButton::B | JoyButton::GUIDE => {
-                        self.handle_cancel();
-                        true
+                let glyphs = active_controller_glyphs(self.settings.input.controller_glyphs);
+                let btn = btn_ev.get_button_index();
+                if let Some(action) = joy_button_prompt_action(glyphs, btn) {
+                    match action {
+                        PromptAction::Confirm => {
+                            self.handle_confirm();
+                            true
+                        }
+                        PromptAction::Cancel => {
+                            self.handle_cancel();
+                            true
+                        }
+                        _ => false,
                     }
-                    JoyButton::A => {
-                        self.handle_confirm();
-                        true
+                } else {
+                    match btn {
+                        JoyButton::GUIDE => {
+                            self.handle_cancel();
+                            true
+                        }
+                        JoyButton::DPAD_UP => {
+                            self.move_or_scroll(-1);
+                            true
+                        }
+                        JoyButton::DPAD_DOWN => {
+                            self.move_or_scroll(1);
+                            true
+                        }
+                        JoyButton::DPAD_LEFT | JoyButton::DPAD_RIGHT
+                            if self.state.view == PauseView::ConfirmReturnToTitle =>
+                        {
+                            self.move_or_scroll(1);
+                            true
+                        }
+                        _ => false,
                     }
-                    JoyButton::DPAD_UP => {
-                        self.move_or_scroll(-1);
-                        true
-                    }
-                    JoyButton::DPAD_DOWN => {
-                        self.move_or_scroll(1);
-                        true
-                    }
-                    JoyButton::DPAD_LEFT | JoyButton::DPAD_RIGHT
-                        if self.state.view == PauseView::ConfirmReturnToTitle =>
-                    {
-                        self.move_or_scroll(1);
-                        true
-                    }
-                    _ => false,
                 }
             }
         } else if let Ok(axis_ev) = event.clone().try_cast::<InputEventJoypadMotion>() {
