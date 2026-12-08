@@ -1,6 +1,8 @@
 //! Minimal Godot output bridge for the native PSIV sound machine.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::hash::Hash;
+use std::path::{Path, PathBuf};
 
 use crate::audio_router::{
     AudioPlaybackPlan, SoundKind, classify_sound, pct_to_db, plan_sound_playback,
@@ -22,6 +24,56 @@ use psiv_sound::{
 };
 
 const MAX_PUSH_FRAMES: i32 = 2_048;
+const MAX_EXTERNAL_STREAM_CACHE: usize = 64;
+
+/// Bounded FIFO cache for decoded external mod audio streams so repeated SFX
+/// and BGM triggers avoid main-thread disk I/O and decoding stutter while
+/// keeping memory bounded and clearing cleanly on shutdown (#123).
+struct BoundedStreamCache<K, V> {
+    capacity: usize,
+    entries: HashMap<K, V>,
+    order: VecDeque<K>,
+}
+
+impl<K: Clone + Eq + Hash, V: Clone> BoundedStreamCache<K, V> {
+    fn new(capacity: usize) -> Self {
+        Self {
+            capacity: capacity.max(1),
+            entries: HashMap::new(),
+            order: VecDeque::new(),
+        }
+    }
+
+    fn get_or_try_insert_with<F>(&mut self, key: K, loader: F) -> Option<V>
+    where
+        F: FnOnce(&K) -> Option<V>,
+    {
+        if let Some(existing) = self.entries.get(&key) {
+            return Some(existing.clone());
+        }
+        let loaded = loader(&key)?;
+        while self.entries.len() >= self.capacity {
+            if let Some(evicted) = self.order.pop_front() {
+                self.entries.remove(&evicted);
+            } else {
+                break;
+            }
+        }
+        self.order.push_back(key.clone());
+        self.entries.insert(key, loaded.clone());
+        Some(loaded)
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.order.clear();
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
 
 pub(crate) struct AudioOutput {
     player: Option<Gd<AudioStreamPlayer>>,
@@ -29,6 +81,7 @@ pub(crate) struct AudioOutput {
     external_sfx: Option<Gd<AudioStreamPlayer>>,
     ui_sfx: Option<Gd<AudioStreamPlayer>>,
     ui_chime_streams: [Option<Gd<AudioStreamWav>>; UiChime::COUNT],
+    external_streams: BoundedStreamCache<(PathBuf, bool), Gd<AudioStream>>,
     external_bgm_playing: bool,
     external_sfx_id: Option<u8>,
     machine: SoundMachine,
@@ -77,6 +130,7 @@ impl AudioOutput {
             external_sfx: Some(external_sfx),
             ui_sfx: Some(ui_sfx),
             ui_chime_streams: std::array::from_fn(|_| None),
+            external_streams: BoundedStreamCache::new(MAX_EXTERNAL_STREAM_CACHE),
             external_bgm_playing: false,
             external_sfx_id: None,
             machine,
@@ -159,6 +213,12 @@ impl AudioOutput {
         }
     }
 
+    fn external_stream(&mut self, path: &Path, looping: bool) -> Option<Gd<AudioStream>> {
+        let key = (path.to_path_buf(), looping);
+        self.external_streams
+            .get_or_try_insert_with(key, |(p, is_loop)| load_external_stream(p, *is_loop))
+    }
+
     pub(crate) fn play(&mut self, id: u8) {
         self.enabled = true;
         if self.has_debug_override() {
@@ -176,7 +236,7 @@ impl AudioOutput {
             AudioPlaybackPlan::ExternalFile(path) => match kind {
                 SoundKind::Bgm => {
                     if self.external_bgm.is_some()
-                        && let Some(stream) = load_external_stream(&path, true)
+                        && let Some(stream) = self.external_stream(&path, true)
                     {
                         self.machine.stop_all();
                         self.stop_external_sfx();
@@ -194,7 +254,9 @@ impl AudioOutput {
                     }
                 }
                 SoundKind::Sfx => {
-                    if let Some(stream) = load_external_stream(&path, false) {
+                    if self.external_sfx.is_some()
+                        && let Some(stream) = self.external_stream(&path, false)
+                    {
                         let vol = ((u16::from(self.settings.master_pct)
                             * u16::from(self.settings.sfx_pct))
                             / 100) as u8;
@@ -295,6 +357,7 @@ impl AudioOutput {
             for slot in &mut self.ui_chime_streams {
                 *slot = None;
             }
+            self.external_streams.clear();
             return;
         }
         let mut had_playback = false;
@@ -317,6 +380,7 @@ impl AudioOutput {
         for slot in &mut self.ui_chime_streams {
             *slot = None;
         }
+        self.external_streams.clear();
     }
 
     pub(crate) fn fill(&mut self) {
@@ -452,7 +516,7 @@ fn generator_playback(
         .and_then(|playback| playback.try_cast::<AudioStreamGeneratorPlayback>().ok())
 }
 
-fn load_external_stream(path: &std::path::Path, looping: bool) -> Option<Gd<AudioStream>> {
+fn load_external_stream(path: &Path, looping: bool) -> Option<Gd<AudioStream>> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     let gpath = GString::from(path.to_string_lossy().as_ref());
     match ext.as_str() {
@@ -476,9 +540,83 @@ fn load_external_stream(path: &std::path::Path, looping: bool) -> Option<Gd<Audi
 
 #[cfg(test)]
 mod tests {
-    use super::sound_bank_from_data;
+    use super::{BoundedStreamCache, MAX_EXTERNAL_STREAM_CACHE, sound_bank_from_data};
     use psiv_sound::{Chip, DRIVER_TICK_HZ, RegisterWrite, SAMPLE_RATE, SoundMachine};
+    use std::path::PathBuf;
     use std::sync::OnceLock;
+
+    #[test]
+    fn external_stream_cache_reuses_decoded_entries_evicts_at_cap_and_clears() {
+        assert_eq!(MAX_EXTERNAL_STREAM_CACHE, 64);
+        let mut cache: BoundedStreamCache<(PathBuf, bool), usize> = BoundedStreamCache::new(2);
+        let mut loads = 0usize;
+
+        let k1 = (PathBuf::from("sfx/hit.wav"), false);
+        let k1_loop = (PathBuf::from("sfx/hit.wav"), true);
+        let k2 = (PathBuf::from("bgm/town.ogg"), true);
+        let k3 = (PathBuf::from("sfx/menu.wav"), false);
+
+        // First trigger loads; repeated trigger hits cache without re-loading.
+        let v1 = cache.get_or_try_insert_with(k1.clone(), |_| {
+            loads += 1;
+            Some(101)
+        });
+        assert_eq!(v1, Some(101));
+        let v1_again = cache.get_or_try_insert_with(k1.clone(), |_| {
+            loads += 1;
+            Some(999)
+        });
+        assert_eq!(v1_again, Some(101));
+        assert_eq!(loads, 1);
+
+        // Failed loads do not pollute cache.
+        assert_eq!(
+            cache.get_or_try_insert_with(k1_loop.clone(), |_| None),
+            None
+        );
+        assert_eq!(cache.len(), 1);
+
+        // Second distinct key fills to capacity 2.
+        assert_eq!(
+            cache.get_or_try_insert_with(k2.clone(), |_| {
+                loads += 1;
+                Some(202)
+            }),
+            Some(202)
+        );
+        assert_eq!(cache.len(), 2);
+
+        // Third distinct key evicts oldest (k1) while staying bounded at 2.
+        assert_eq!(
+            cache.get_or_try_insert_with(k3.clone(), |_| {
+                loads += 1;
+                Some(303)
+            }),
+            Some(303)
+        );
+        assert_eq!(cache.len(), 2);
+
+        // k2 is still cached, k1 must reload.
+        assert_eq!(
+            cache.get_or_try_insert_with(k2, |_| {
+                loads += 1;
+                Some(999)
+            }),
+            Some(202)
+        );
+        assert_eq!(loads, 3);
+        assert_eq!(
+            cache.get_or_try_insert_with(k1, |_| {
+                loads += 1;
+                Some(104)
+            }),
+            Some(104)
+        );
+        assert_eq!(loads, 4);
+
+        cache.clear();
+        assert_eq!(cache.len(), 0);
+    }
 
     fn piata_bank() -> Option<&'static psiv_sound::SoundBank> {
         static BANK: OnceLock<Option<psiv_sound::SoundBank>> = OnceLock::new();

@@ -495,6 +495,10 @@ impl INode2D for Field {
     fn on_notification(&mut self, what: CanvasItemNotification) {
         self.handle_window_notification(what);
         if what == CanvasItemNotification::EXIT_TREE {
+            if let Some(post_process) = self.post_process.as_mut() {
+                post_process.bind_mut().shutdown();
+            }
+            self.post_process = None;
             if let Some(pillarbox) = self.pillarbox.as_mut() {
                 pillarbox.bind_mut().shutdown();
             }
@@ -764,12 +768,12 @@ impl INode2D for Field {
         );
     }
 
-    fn physics_process(&mut self, delta: f64) {
+    fn physics_process(&mut self, _delta: f64) {
         if let Some(audio) = self.audio.as_mut() {
             audio.fill();
         }
         let options_open = self.poll_options_and_apply();
-        let shell_paused = self.poll_pause_and_shell(delta);
+        let shell_paused = self.poll_pause_and_shell();
         if options_open || shell_paused {
             self.sync_viewport();
             return;

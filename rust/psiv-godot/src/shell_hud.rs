@@ -118,6 +118,15 @@ impl Default for FpsTracker {
 }
 
 impl FpsTracker {
+    pub(crate) fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub(crate) fn reset_window(&mut self) {
+        self.accum_s = 0.0;
+        self.frames = 0;
+    }
+
     pub(crate) fn tick(&mut self, delta: f64) -> &str {
         if delta > 0.0 && delta.is_finite() {
             self.accum_s += delta;
@@ -133,6 +142,12 @@ impl FpsTracker {
         }
         &self.text
     }
+
+    /// Ticks only while the FPS overlay is actively shown (receiving render
+    /// frame delta from `CanvasLayer::process` rather than fixed physics delta).
+    pub(crate) fn tick_if_enabled(&mut self, enabled: bool, delta: f64) -> Option<&str> {
+        enabled.then(|| self.tick(delta))
+    }
 }
 
 /// Grouped shell runtime tracking flags stored on `Field`.
@@ -144,7 +159,6 @@ pub(crate) struct ShellRuntimeState {
     pub(crate) overlay_close_grace: u8,
     pub(crate) pending_screenshot_frames: u8,
     pub(crate) screenshot_seq: u32,
-    pub(crate) fps_tracker: FpsTracker,
 }
 
 #[derive(GodotClass)]
@@ -157,6 +171,8 @@ pub(crate) struct ShellHud {
     fps_card: Option<Gd<PanelContainer>>,
     fps_label: Option<Gd<Label>>,
     paused_card: Option<Gd<PanelContainer>>,
+    fps_tracker: FpsTracker,
+    fps_enabled: bool,
     last_turbo: usize,
     last_fps_text: String,
 }
@@ -171,21 +187,38 @@ impl ShellHud {
             fps_card: None,
             fps_label: None,
             paused_card: None,
+            fps_tracker: FpsTracker::default(),
+            fps_enabled: false,
             last_turbo: 0,
             last_fps_text: String::new(),
         })
+    }
+
+    fn refresh_fps_label(&mut self) {
+        let text = self.fps_tracker.text();
+        if self.last_fps_text != text
+            && let Some(label) = self.fps_label.as_mut()
+        {
+            self.last_fps_text.clear();
+            self.last_fps_text.push_str(text);
+            label.set_text(text);
+        }
     }
 
     pub(crate) fn sync(
         &mut self,
         visible: bool,
         turbo_steps: usize,
-        fps_text: Option<&str>,
+        show_fps_hud: bool,
         unfocused_paused: bool,
     ) {
         let show_turbo = visible && turbo_steps > 1;
-        let show_fps = visible && fps_text.is_some();
+        let show_fps = visible && show_fps_hud;
         let show_paused = visible && unfocused_paused;
+        if show_fps && !self.fps_enabled {
+            self.fps_tracker.reset_window();
+        }
+        self.fps_enabled = show_fps;
         let any = show_turbo || show_fps || show_paused;
         if let Some(root) = self.root_margin.as_mut() {
             root.set_visible(any);
@@ -206,11 +239,8 @@ impl ShellHud {
         if let Some(card) = self.fps_card.as_mut() {
             card.set_visible(show_fps);
         }
-        if let (Some(text), Some(label)) = (fps_text, self.fps_label.as_mut())
-            && self.last_fps_text != text
-        {
-            self.last_fps_text = text.to_owned();
-            label.set_text(text);
+        if show_fps {
+            self.refresh_fps_label();
         }
         if let Some(card) = self.paused_card.as_mut() {
             card.set_visible(show_paused);
@@ -287,6 +317,16 @@ impl ICanvasLayer for ShellHud {
         self.fps_card = Some(fps_card);
         self.fps_label = Some(fps_label);
         self.paused_card = Some(paused_card);
+    }
+
+    fn process(&mut self, delta: f64) {
+        if self
+            .fps_tracker
+            .tick_if_enabled(self.fps_enabled, delta)
+            .is_some()
+        {
+            self.refresh_fps_label();
+        }
     }
 }
 
@@ -371,11 +411,11 @@ impl Field {
         }
     }
 
-    pub(crate) fn sync_shell_hud(&mut self, delta: f64, overlay_blocking: bool) {
+    pub(crate) fn sync_shell_hud(&mut self, overlay_blocking: bool) {
         let neutral = self.settings_store.is_verification_neutral();
         if neutral {
             if let Some(hud) = self.shell_hud.as_mut() {
-                hud.bind_mut().sync(false, 1, None, false);
+                hud.bind_mut().sync(false, 1, false, false);
             }
             return;
         }
@@ -387,12 +427,11 @@ impl Field {
             gp.pause_on_unfocus,
             false,
         );
-        let fps_text = show_fps.then(|| self.shell_state.fps_tracker.tick(delta).to_owned());
         let turbo_steps = if show_turbo { self.turbo_steps() } else { 1 };
         let visible = !overlay_blocking;
         if let Some(hud) = self.shell_hud.as_mut() {
             hud.bind_mut()
-                .sync(visible, turbo_steps, fps_text.as_deref(), pause_unfocused);
+                .sync(visible, turbo_steps, show_fps, pause_unfocused);
         }
     }
 }
@@ -433,6 +472,20 @@ mod tests {
             hi.tick(1.0 / 120.0);
         }
         assert_eq!(hi.tick(1.0 / 120.0), "120 FPS · 8.3 ms");
+
+        // Disabled/suppressed FPS overlay ignores render deltas and preserves readout.
+        assert_eq!(hi.tick_if_enabled(false, 1.0 / 30.0), None);
+        for _ in 0..20 {
+            assert_eq!(hi.tick_if_enabled(false, 1.0 / 30.0), None);
+        }
+        assert_eq!(hi.text(), "120 FPS · 8.3 ms");
+
+        // Re-enabling after reset measures the true render frame delta cleanly.
+        hi.reset_window();
+        for _ in 0..9 {
+            assert!(hi.tick_if_enabled(true, 1.0 / 30.0).is_some());
+        }
+        assert_eq!(hi.text(), "30 FPS · 33.3 ms");
     }
 
     #[test]

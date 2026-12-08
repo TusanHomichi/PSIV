@@ -738,10 +738,10 @@ impl Field {
     /// Services screenshot hotkeys, Pause drawer triggers & commands, unfocus
     /// pause gating, and the corner HUD. Returns `true` when simulation steps
     /// should remain paused for this frame.
-    pub(crate) fn poll_pause_and_shell(&mut self, delta: f64) -> bool {
+    pub(crate) fn poll_pause_and_shell(&mut self) -> bool {
         let neutral = self.settings_store.is_verification_neutral();
         if neutral {
-            self.sync_shell_hud(delta, true);
+            self.sync_shell_hud(true);
             return false;
         }
 
@@ -836,6 +836,9 @@ impl Field {
                     if let Some(audio) = self.audio.as_mut() {
                         audio.shutdown();
                     }
+                    if let Some(pp) = self.post_process.as_mut() {
+                        pp.bind_mut().shutdown();
+                    }
                     if let Some(pb) = self.pillarbox.as_mut() {
                         pb.bind_mut().shutdown();
                     }
@@ -862,7 +865,7 @@ impl Field {
                 .options_ui
                 .as_ref()
                 .is_some_and(|ui| ui.bind().is_open());
-        self.sync_shell_hud(delta, overlay_blocking);
+        self.sync_shell_hud(overlay_blocking);
 
         let unfocused_paused = should_pause_for_unfocus(
             self.shell_state.window_unfocused,
