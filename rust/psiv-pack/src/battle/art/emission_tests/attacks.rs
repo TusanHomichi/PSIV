@@ -5,7 +5,7 @@ use serde_json::json;
 fn attack_frames_retain_mapping_duration_art_and_disjoint_priority_surfaces() {
     let Some(e) = emission() else { return };
     let r = retail().unwrap();
-    let animations = &r.file("enemy_animations")["animations"];
+    let animations = &r.animations_analysis["animations"];
     let attacks = &e.indexes["enemy_attacks"];
     let receipts: Value = serde_json::from_str(include_str!(
         "../../../../../../oracle/fixtures/battle_animation_remainder.json"

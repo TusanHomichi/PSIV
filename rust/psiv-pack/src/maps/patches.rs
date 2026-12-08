@@ -546,11 +546,6 @@ pub fn atlas_json(
         .with("png_over_sha256", over_sha256)
         .with("tile_pixels", ATLAS_TILE_PIXELS)
         .with("count", entries.len())
-        .with(
-            "note",
-            "Blit tile `index` at (chunk_x * 32, chunk_y * 32) over the baked map PNG; the \
-             overlay tile of the same index goes above sprites.",
-        )
         .with("tiles", entries)
 }
 

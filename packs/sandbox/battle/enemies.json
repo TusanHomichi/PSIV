@@ -196,7 +196,7 @@
       "symbol": "ClockMite"
     }
   ],
-  "format_version": 3,
+  "format_version": 4,
   "properties": [
     "physical",
     "energy",

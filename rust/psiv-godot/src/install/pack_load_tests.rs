@@ -187,7 +187,7 @@ mod stale {
                 error,
                 DataError::FormatVersion {
                     found: 2,
-                    expected: 3
+                    expected: psiv_data::PACK_FORMAT_VERSION,
                 }
             ),
             "{error}"

@@ -660,11 +660,11 @@ mod tests {
     fn an_unusable_pack_says_why_and_asks_for_a_rebuild() {
         let text = introduction(
             Path::new("/data/runtime-pack"),
-            Some("format version 3"),
+            Some("format version 4"),
             true,
             false,
         );
-        assert!(text.contains("can't be used (format version 3)"), "{text}");
+        assert!(text.contains("can't be used (format version 4)"), "{text}");
         assert!(text.contains("Build it again"), "{text}");
     }
 }

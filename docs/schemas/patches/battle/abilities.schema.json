@@ -398,7 +398,7 @@
       ]
     },
     "format_version": {
-      "const": 3,
+      "const": 4,
       "description": "The pack format that wrote this.",
       "format": "uint32",
       "minimum": 0,

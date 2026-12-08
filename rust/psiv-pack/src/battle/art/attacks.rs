@@ -283,9 +283,7 @@ pub fn write(
                 "movement",
                 Json::object()
                     .with("status", field(&movement, "status"))
-                    .with("reason", field(&movement, "reason"))
-                    .with("runtime", movement_pixels(&movement))
-                    .with("writes", field(&movement, "writes")),
+                    .with("runtime", movement_pixels(&movement)),
             )
             .with("frames", Vec::<Json>::new())
             .with(

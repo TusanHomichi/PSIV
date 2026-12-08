@@ -38,6 +38,7 @@ pub(super) struct Retail {
     pub fragment: Value,
     pub texts: BTreeMap<&'static str, String>,
     pub files: BTreeMap<&'static str, Value>,
+    pub animations_analysis: Value,
 }
 
 impl Retail {
@@ -78,11 +79,16 @@ pub(super) fn retail() -> Option<&'static Retail> {
             .iter()
             .map(|(key, text)| (*key, serde_json::from_str(text).unwrap()))
             .collect();
+        let display = super::names::display_names(rom).unwrap();
+        let enemy_names = display.get("enemies").cloned().unwrap_or_default();
+        let animations_analysis =
+            Value::try_from(&super::animations::build(rom.bytes(), &enemy_names).unwrap()).unwrap();
         Retail {
             rom: rom.bytes(),
             fragment,
             texts,
             files,
+            animations_analysis,
         }
     })
 }
@@ -226,4 +232,39 @@ fn text_name_counts_line_up_with_emitted_record_tables() {
     // id zero); no combo record file is emitted by the runtime pack.
     assert_eq!(names["combo_names"].as_array().unwrap().len() + 1, 15);
     assert_eq!(names["combo_names"][0]["id"], 1);
+}
+
+#[test]
+fn enemy_animations_pack_file_omits_extractor_provenance_and_reads_back_typed() {
+    let Some(r) = retail() else { return };
+    let typed: psiv_data::EnemyAnimationsFile = r.typed("enemy_animations");
+    assert_eq!(typed.animations.len(), 153);
+    let entries = r.file("enemy_animations")["animations"].as_array().unwrap();
+    assert_eq!(entries.len(), 153);
+    for entry in entries {
+        for stripped in [
+            "object_records",
+            "attack_plc",
+            "oracle_receipt",
+            "routine_classification",
+            "routine_classification_reason",
+            "frame_sequence_why_not",
+        ] {
+            assert!(
+                entry.get(stripped).is_none(),
+                "enemy {} kept stripped key {stripped}",
+                entry["enemy_id"]
+            );
+        }
+        if let Some(seq) = entry["frame_sequence"].as_object() {
+            assert!(
+                !seq.contains_key("mapping_records"),
+                "enemy {} frame_sequence kept mapping_records",
+                entry["enemy_id"]
+            );
+        }
+        let movement = entry["movement"].as_object().unwrap();
+        assert!(!movement.contains_key("writes"));
+        assert!(!movement.contains_key("runtime"));
+    }
 }

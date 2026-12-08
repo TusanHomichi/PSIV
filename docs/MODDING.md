@@ -108,7 +108,7 @@ release folder) to create a mod:
   "version": "1.0.0",
   "author": "Your Name",
   "description": "Raises early enemy HP and tweaks Hahn's BioPlant greeting",
-  "pack_format_version": 3,
+  "pack_format_version": 4,
   "order": 100,
   "enabled": true
 }
@@ -137,8 +137,8 @@ inclusive compatibility ranges in
 
 - **`format_version`** (current `1`, supported `1..=1`): schema version of
   `mod.json` itself.
-- **`pack_format_version`** (optional, defaults to current `3`, supported
-  `2..=3`): target runtime pack format version. The base pack itself must be
+- **`pack_format_version`** (optional, defaults to current `4`, supported
+  `2..=4`): target runtime pack format version. The base pack itself must be
   the current format: one an older PSIV built is refused at startup, before
   any mod loads, and the setup screen rebuilds it from your ROM. Mods inside
   the supported range keep loading over the rebuilt pack.

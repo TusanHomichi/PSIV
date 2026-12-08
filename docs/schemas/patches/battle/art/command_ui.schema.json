@@ -91,7 +91,7 @@
   "description": "Sparse JSON patch schema for `patches/battle/art/command_ui.json`, generated from `psiv-data` Rust types with strict unknown-field rejection (`additionalProperties: false`).",
   "properties": {
     "format_version": {
-      "const": 3,
+      "const": 4,
       "description": "The pack format that wrote it.",
       "format": "uint32",
       "minimum": 0,

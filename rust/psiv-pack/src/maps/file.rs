@@ -377,10 +377,7 @@ fn update_palette(rom: &[u8], pointer: usize) -> Result<Vec<u16>, PackError> {
 /// its validated [`MapFile`] for `manifest` and `shops` without re-cloning.
 pub struct MapFilePayload {
     pub typed: MapFile,
-    id_hex: String,
-    record_offset: String,
     pub collision_rows: Vec<Vec<u8>>,
-    scroll: Json,
     map_effects: Json,
     map_updates: Json,
     layout_variants: Json,
@@ -399,13 +396,6 @@ struct CollisionOut<'a> {
 }
 
 #[derive(Serialize)]
-struct MapRefOut<'a> {
-    #[serde(flatten)]
-    base: &'a MapRef,
-    id_hex: String,
-}
-
-#[derive(Serialize)]
 struct WarpOut<'a> {
     index: u32,
     table: TransitionTable,
@@ -414,7 +404,7 @@ struct WarpOut<'a> {
     range: &'a RangeRef,
     source: &'a WarpSource,
     rect: &'a Option<CellRect>,
-    target: MapRefOut<'a>,
+    target: &'a MapRef,
     destination: &'a Cell,
     facing: &'a Facing,
     character_alignment: u8,
@@ -461,14 +451,12 @@ struct TreasureOut<'a> {
 struct MapFileView<'a> {
     format_version: u32,
     id: MapId,
-    id_hex: &'a str,
     symbol: &'a Option<String>,
-    record_offset: &'a str,
     png: &'a str,
     png_over: &'a Option<String>,
     dimensions: &'a Dimensions,
     collision: CollisionOut<'a>,
-    scroll: &'a Json,
+    scroll: &'a psiv_data::MapScroll,
     music: &'a Music,
     flags: &'a Flags,
     dialogue_tree: u8,
@@ -501,24 +489,18 @@ impl Serialize for MapFilePayload {
         let warps = f
             .warps
             .iter()
-            .map(|warp| {
-                let target = usize::from(warp.target.id.0);
-                WarpOut {
-                    index: warp.index,
-                    table: warp.table,
-                    trigger: &warp.trigger,
-                    record_offset: &warp.record_offset,
-                    range: &warp.range,
-                    source: &warp.source,
-                    rect: &warp.rect,
-                    target: MapRefOut {
-                        base: &warp.target,
-                        id_hex: text(&map_reference(target), "id_hex").to_owned(),
-                    },
-                    destination: &warp.destination,
-                    facing: &warp.facing,
-                    character_alignment: warp.character_alignment,
-                }
+            .map(|warp| WarpOut {
+                index: warp.index,
+                table: warp.table,
+                trigger: &warp.trigger,
+                record_offset: &warp.record_offset,
+                range: &warp.range,
+                source: &warp.source,
+                rect: &warp.rect,
+                target: &warp.target,
+                destination: &warp.destination,
+                facing: &warp.facing,
+                character_alignment: warp.character_alignment,
             })
             .collect();
         let npcs = f
@@ -567,9 +549,7 @@ impl Serialize for MapFilePayload {
         let view = MapFileView {
             format_version: f.format_version,
             id: f.id,
-            id_hex: &self.id_hex,
             symbol: &f.symbol,
-            record_offset: &self.record_offset,
             png: &f.png,
             png_over: &f.png_over,
             dimensions: &f.dimensions,
@@ -580,7 +560,7 @@ impl Serialize for MapFilePayload {
                 height_cells: f.collision.grid.height(),
                 rows: &self.collision_rows,
             },
-            scroll: &self.scroll,
+            scroll: &f.scroll,
             music: &f.music,
             flags: &f.flags,
             dialogue_tree: f.dialogue_tree,
@@ -663,7 +643,6 @@ pub fn map_file(
         .unwrap_or_default()
         .into_iter()
         .collect();
-    let scroll = part("scroll")?.clone();
     let typed = MapFile {
         format_version: crate::PACK_FORMAT_VERSION,
         id: MapId(record.id as u16),
@@ -680,7 +659,7 @@ pub fn map_file(
             cell_pixels: COLLISION_CELL_PIXELS as u32,
         },
         collision,
-        scroll: typed(&scroll, "the scroll section")?,
+        scroll: typed(part("scroll")?, "the scroll section")?,
         music: typed(part("music")?, "the music")?,
         flags: typed(part("flags")?, "the flags")?,
         dialogue_tree: record.dialogue.tree as u8,
@@ -717,10 +696,7 @@ pub fn map_file(
     };
     let payload = MapFilePayload {
         typed,
-        id_hex: text(&map_reference(record.id), "id_hex").to_owned(),
-        record_offset: hex6(record.pointer),
         collision_rows,
-        scroll,
         map_effects: map_effects_json,
         map_updates: updates_json,
         layout_variants: variants_json,

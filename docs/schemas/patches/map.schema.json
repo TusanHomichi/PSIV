@@ -3264,7 +3264,7 @@
       "type": "object"
     },
     "format_version": {
-      "const": 3,
+      "const": 4,
       "description": "The pack format this record was written in. Repeated per map so a single\nfile is self-describing.",
       "format": "uint32",
       "minimum": 0,

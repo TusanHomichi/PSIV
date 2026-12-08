@@ -339,8 +339,8 @@ pub fn build_pack(
 pub fn write_manifest(rom: &Rom, root: &Path, parts: json::Json) -> Result<(), PackError> {
     let mut manifest = json::Json::object()
         .with("format_version", PACK_FORMAT_VERSION)
-        // Keep the established generator marker for pack-format compatibility.
-        .with("generator", "psiv_tools.pack")
+        // Identify `psiv-pack` as the generator in the v4 manifest.
+        .with("generator", "psiv-pack")
         .with(
             "rom",
             json::Json::object()

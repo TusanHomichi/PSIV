@@ -816,6 +816,29 @@ pub fn build(rom: &[u8], names: &Display) -> Result<Json, PackError> {
     Ok(out)
 }
 
+/// Runtime payload written to `battle/enemy_animations.json` without
+/// extractor-only provenance retained in-memory for `battle::art`.
+#[derive(serde::Serialize)]
+pub struct EnemyAnimationsPackFile {
+    /// File kind tag (`"battle_enemy_animations"`).
+    pub kind: &'static str,
+    /// Typed animation records, provenance summary, and census.
+    #[serde(flatten)]
+    pub file: psiv_data::EnemyAnimationsFile,
+}
+
+/// Project the full extractor analysis down to the slim runtime
+/// `battle/enemy_animations.json` payload.
+pub fn pack_file(analysis: &Json) -> Result<EnemyAnimationsPackFile, PackError> {
+    let file = analysis
+        .deserialize::<psiv_data::EnemyAnimationsFile>()
+        .map_err(|error| PackError(format!("enemy_animations.json does not read back: {error}")))?;
+    Ok(EnemyAnimationsPackFile {
+        kind: "battle_enemy_animations",
+        file,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

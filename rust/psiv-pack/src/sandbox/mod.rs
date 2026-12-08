@@ -1,6 +1,6 @@
 //! Original MIT-licensed zero-ROM starter pack generator (`psiv-pack sandbox`).
 //!
-//! Emits a complete, valid v3 runtime pack using only procedural pixel art,
+//! Emits a complete, valid v4 runtime pack using only procedural pixel art,
 //! bitmap fonts, and original text — zero cartridge bytes, ROM tables, or
 //! copyrighted assets — so PSIV can be built, tested, and played out of the box.
 

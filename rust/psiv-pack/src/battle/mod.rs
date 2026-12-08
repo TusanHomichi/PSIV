@@ -51,8 +51,9 @@ pub fn build(rom: &Rom, root: &Path) -> Result<Json, PackError> {
     let enemies_sha = crate::write_typed(root, "battle/enemies.json", &enemies)?;
 
     let enemy_animations = animations::build(data, &enemy_names)?;
+    let enemy_animations_pack = animations::pack_file(&enemy_animations)?;
     let animations_sha =
-        crate::write_json(root, "battle/enemy_animations.json", &enemy_animations)?;
+        crate::write_typed(root, "battle/enemy_animations.json", &enemy_animations_pack)?;
 
     let abilities = abilities::build(data, &display)?;
     let abilities_sha = crate::write_typed(root, "battle/abilities.json", &abilities)?;
@@ -148,17 +149,13 @@ pub fn build(rom: &Rom, root: &Path) -> Result<Json, PackError> {
         .with(
             "enemy_animations",
             manifest_entry("battle/enemy_animations.json", animations_sha)
-                .with("count", enemy_animations.at(&["count"])?.clone())
-                .with(
-                    "exact_sfx",
-                    enemy_animations.at(&["census", "exact_sfx"])?.clone(),
-                )
-                .with(
-                    "generic_sfx",
-                    enemy_animations.at(&["census", "generic_sfx"])?.clone(),
-                ),
+                .with("count", enemy_animations_pack.file.count)
+                .with("exact_sfx", enemy_animations_pack.file.census.exact_sfx)
+                .with("generic_sfx", enemy_animations_pack.file.census.generic_sfx),
         );
 
+    let animations_census =
+        Json::from_serialize(&enemy_animations_pack.file.census, "enemy animation census")?;
     let census = Json::object()
         .with("enemies", enemies.census)
         .with("formations", formations.census)
@@ -166,10 +163,7 @@ pub fn build(rom: &Rom, root: &Path) -> Result<Json, PackError> {
         .with("abilities", abilities.census)
         .with("characters", characters.census)
         .with("equipment", equipment.census)
-        .with(
-            "enemy_animations",
-            enemy_animations.at(&["census"])?.clone(),
-        );
+        .with("enemy_animations", animations_census);
 
     let fragment = Json::object()
         .with("directory", "battle")

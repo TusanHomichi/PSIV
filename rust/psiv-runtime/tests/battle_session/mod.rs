@@ -350,7 +350,7 @@ pub fn synthetic_battle_session(label: &str) -> Session {
     let manifest_json = format!(
         r#"{{
             "format_version": {version},
-            "generator": "psiv_tools.pack",
+            "generator": "psiv-pack",
             "rom": {{"sha256": "{DIGEST}", "size_bytes": 3145728}},
             "collision": {{"cell_pixels": 16, "blocking_types": [8, 9, 10, 11, 12]}},
             "warps": {{

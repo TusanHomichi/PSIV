@@ -57,7 +57,7 @@ fn assert_sequence(animation: &Value) {
 #[test]
 fn retail_provenance_sfx_and_complete_census() {
     let Some(r) = retail() else { return };
-    let file = r.file("enemy_animations");
+    let file = &r.animations_analysis;
     let source = &file["source"];
     assert_eq!(source["rom_sha256"], crate::rom::EXPECTED_SHA256);
     assert_eq!(source["grand_cross"], 0);
@@ -133,7 +133,7 @@ fn retail_provenance_sfx_and_complete_census() {
 #[test]
 fn distinct_playback_selector_and_external_plc_paths() {
     let Some(r) = retail() else { return };
-    let records = &r.file("enemy_animations")["animations"];
+    let records = &r.animations_analysis["animations"];
     assert_eq!(
         records[10]["movement"]["runtime"]["initial_offset_pixels"],
         json!([0, 16])
@@ -173,7 +173,7 @@ fn distinct_playback_selector_and_external_plc_paths() {
 #[test]
 fn oracle_records_keep_timing_offsets_origins_and_palette_evidence() {
     let Some(r) = retail() else { return };
-    let records = &r.file("enemy_animations")["animations"];
+    let records = &r.animations_analysis["animations"];
     for id in [
         4, 7, 14, 27, 56, 78, 91, 96, 99, 114, 117, 121, 127, 128, 132, 151,
     ] {
@@ -218,7 +218,7 @@ fn oracle_records_keep_timing_offsets_origins_and_palette_evidence() {
 #[test]
 fn sequence_checks_reject_corrupt_durations_and_mapping_relationships() {
     let Some(r) = retail() else { return };
-    let good = &r.file("enemy_animations")["animations"][10];
+    let good = &r.animations_analysis["animations"][10];
     assert_sequence(good);
     for path in ["duration", "pointer", "valid"] {
         let mut bad = good.clone();
