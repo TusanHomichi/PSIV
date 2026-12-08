@@ -76,6 +76,7 @@ fn prompt_keycaps_cover_every_glyph_family_and_action() {
         PromptAction::Confirm,
         PromptAction::Cancel,
         PromptAction::Reset,
+        PromptAction::Clear,
         PromptAction::PrevNextTab,
         PromptAction::Adjust,
         PromptAction::Navigate,

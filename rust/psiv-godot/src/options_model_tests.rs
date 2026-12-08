@@ -269,3 +269,22 @@ fn controls_tab_switches_layout_presets_slots_and_resets() {
         RowControl::ActionTrigger
     );
 }
+
+#[test]
+fn audio_preview_maps_master_fm_and_psg_rows() {
+    assert_eq!(
+        audio_preview_for_row(OptionsTab::Audio, 0),
+        Some(AudioPreviewKind::Fm)
+    );
+    assert_eq!(
+        audio_preview_for_row(OptionsTab::Audio, 1),
+        Some(AudioPreviewKind::Fm)
+    );
+    assert_eq!(
+        audio_preview_for_row(OptionsTab::Audio, 2),
+        Some(AudioPreviewKind::Psg)
+    );
+    assert_eq!(audio_preview_for_row(OptionsTab::Audio, 3), None);
+    assert_eq!(audio_preview_for_row(OptionsTab::Graphics, 0), None);
+    assert_eq!(audio_preview_for_row(OptionsTab::Controls, 0), None);
+}

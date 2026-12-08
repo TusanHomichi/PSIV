@@ -9,6 +9,7 @@ use crate::audio_router::{
 use crate::audio_shutdown::{DriverRead, RETIREMENT_WAIT_US, RetirementWait, SERVER_STEP_FRAMES};
 use crate::debug_config::{self, DebugVar};
 use crate::pack_assets::PackAssets;
+use crate::shell_ui::{UiChime, build_wav_stream, chime_gain_pct};
 use godot::classes::{
     AudioStream, AudioStreamGenerator, AudioStreamGeneratorPlayback, AudioStreamOggVorbis,
     AudioStreamPlayer, AudioStreamWav, Node, audio_stream_wav,
@@ -26,6 +27,8 @@ pub(crate) struct AudioOutput {
     player: Option<Gd<AudioStreamPlayer>>,
     external_bgm: Option<Gd<AudioStreamPlayer>>,
     external_sfx: Option<Gd<AudioStreamPlayer>>,
+    ui_sfx: Option<Gd<AudioStreamPlayer>>,
+    ui_chime_streams: [Option<Gd<AudioStreamWav>>; UiChime::COUNT],
     external_bgm_playing: bool,
     external_sfx_id: Option<u8>,
     machine: SoundMachine,
@@ -54,6 +57,7 @@ impl AudioOutput {
 
         let external_bgm = AudioStreamPlayer::new_alloc();
         let external_sfx = AudioStreamPlayer::new_alloc();
+        let ui_sfx = AudioStreamPlayer::new_alloc();
 
         let mut sound_symbols = BTreeMap::new();
         for rec in files.music_records() {
@@ -70,6 +74,8 @@ impl AudioOutput {
             player: Some(player),
             external_bgm: Some(external_bgm),
             external_sfx: Some(external_sfx),
+            ui_sfx: Some(ui_sfx),
+            ui_chime_streams: std::array::from_fn(|_| None),
             external_bgm_playing: false,
             external_sfx_id: None,
             machine,
@@ -94,6 +100,9 @@ impl AudioOutput {
         }
         if let Some(sfx) = self.external_sfx.as_ref() {
             parent.upcast_mut::<Node>().add_child(sfx);
+        }
+        if let Some(ui) = self.ui_sfx.as_ref() {
+            parent.upcast_mut::<Node>().add_child(ui);
         }
     }
 
@@ -225,6 +234,19 @@ impl AudioOutput {
         }
     }
 
+    pub(crate) fn play_ui_chime(&mut self, chime: UiChime) {
+        let Some(gain_pct) = chime_gain_pct(chime, &self.settings) else {
+            return;
+        };
+        let slot = &mut self.ui_chime_streams[chime.index()];
+        let stream = slot.get_or_insert_with(|| build_wav_stream(chime)).clone();
+        if let Some(player) = self.ui_sfx.as_mut() {
+            player.set_stream(&stream);
+            player.set_volume_db(pct_to_db(gain_pct, false));
+            player.play();
+        }
+    }
+
     pub(crate) fn has_debug_override(&self) -> bool {
         self.debug_track.is_some() || self.debug_tone
     }
@@ -241,7 +263,13 @@ impl AudioOutput {
         if let Some(sfx) = self.external_sfx.take() {
             players.push(sfx);
         }
+        if let Some(ui) = self.ui_sfx.take() {
+            players.push(ui);
+        }
         if players.is_empty() {
+            for slot in &mut self.ui_chime_streams {
+                *slot = None;
+            }
             return;
         }
         let mut had_playback = false;
@@ -260,6 +288,9 @@ impl AudioOutput {
         }
         for player in &mut players {
             player.set_stream(Gd::<AudioStream>::null_arg());
+        }
+        for slot in &mut self.ui_chime_streams {
+            *slot = None;
         }
     }
 

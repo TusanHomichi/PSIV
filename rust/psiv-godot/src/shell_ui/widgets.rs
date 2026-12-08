@@ -19,6 +19,7 @@ pub(crate) enum PromptAction {
     Confirm,
     Cancel,
     Reset,
+    Clear,
     PrevNextTab,
     Adjust,
     Navigate,
@@ -32,21 +33,25 @@ pub(crate) const fn prompt_keycap(glyphs: ControllerGlyphs, action: PromptAction
         (ControllerGlyphs::PlayStation, PromptAction::Confirm) => "Cross",
         (ControllerGlyphs::PlayStation, PromptAction::Cancel) => "Circle",
         (ControllerGlyphs::PlayStation, PromptAction::Reset) => "Triangle",
+        (ControllerGlyphs::PlayStation, PromptAction::Clear) => "Square",
         (ControllerGlyphs::PlayStation, PromptAction::PrevNextTab) => "L1/R1",
         (ControllerGlyphs::PlayStation, PromptAction::Options) => "Create",
         (ControllerGlyphs::Nintendo, PromptAction::Confirm) => "A",
         (ControllerGlyphs::Nintendo, PromptAction::Cancel) => "B",
         (ControllerGlyphs::Nintendo, PromptAction::Reset) => "X",
+        (ControllerGlyphs::Nintendo, PromptAction::Clear) => "Y",
         (ControllerGlyphs::Nintendo, PromptAction::PrevNextTab) => "L/R",
         (ControllerGlyphs::Nintendo, PromptAction::Options) => "Minus",
         (ControllerGlyphs::Xbox, PromptAction::Confirm) => "A",
         (ControllerGlyphs::Xbox, PromptAction::Cancel) => "B",
         (ControllerGlyphs::Xbox, PromptAction::Reset) => "Y",
+        (ControllerGlyphs::Xbox, PromptAction::Clear) => "X",
         (ControllerGlyphs::Xbox, PromptAction::PrevNextTab) => "LB/RB",
         (ControllerGlyphs::Xbox, PromptAction::Options) => "View",
         (ControllerGlyphs::Auto | ControllerGlyphs::Keyboard, PromptAction::Confirm) => "Enter/Z",
         (ControllerGlyphs::Auto | ControllerGlyphs::Keyboard, PromptAction::Cancel) => "Esc/X",
         (ControllerGlyphs::Auto | ControllerGlyphs::Keyboard, PromptAction::Reset) => "R",
+        (ControllerGlyphs::Auto | ControllerGlyphs::Keyboard, PromptAction::Clear) => "Del",
         (ControllerGlyphs::Auto | ControllerGlyphs::Keyboard, PromptAction::PrevNextTab) => "Tab",
         (ControllerGlyphs::Auto | ControllerGlyphs::Keyboard, PromptAction::Options) => "F1",
         (_, PromptAction::Adjust) => "Left/Right",
@@ -136,12 +141,19 @@ pub(crate) struct SliderWidget {
 }
 
 impl SliderWidget {
-    /// Creates a new slider bar initialized to `(value, min, max)` and `label_text`.
-    pub(crate) fn create(value: u8, min: u8, max: u8, label_text: &str, scale: f32) -> Self {
+    /// Creates a slider bar with explicit track (`bar_w`) and readout (`value_w`) widths.
+    pub(crate) fn create(
+        value: u8,
+        min: u8,
+        max: u8,
+        label_text: &str,
+        bar_w: f32,
+        value_w: f32,
+        scale: f32,
+    ) -> Self {
         let mut root = HBoxContainer::new_alloc();
         root.add_theme_constant_override("separation", (8.0 * scale).round() as i32);
 
-        let bar_w = 120.0 * scale;
         let bar_h = 8.0 * scale;
         let mut track = Control::new_alloc();
         track.set_custom_minimum_size(Vector2::new(bar_w, bar_h + 6.0 * scale));
@@ -177,7 +189,7 @@ impl SliderWidget {
             false,
             HorizontalAlignment::RIGHT,
         );
-        value_label.set_custom_minimum_size(Vector2::new(56.0 * scale, 0.0));
+        value_label.set_custom_minimum_size(Vector2::new(value_w, 0.0));
         root.add_child(&value_label);
 
         let mut widget = Self {
@@ -276,6 +288,23 @@ impl ChoicePill {
         self.label.set_text(text);
     }
 
+    /// Highlights the choice pill in cyan when active (e.g. an active preset).
+    pub(crate) fn set_accent(&mut self, active: bool, scale: f32) {
+        let bg = if active { PILL_ON_BG } else { BADGE_BG };
+        let border = if active { TEXT_CYAN } else { BORDER_GLASS };
+        self.panel.add_theme_stylebox_override(
+            "panel",
+            &glass_box(bg, border, 1, 6, 10.0 * scale, 3.0 * scale),
+        );
+        self.label
+            .add_theme_color_override("font_color", if active { TEXT_WHITE } else { TEXT_CYAN });
+    }
+
+    /// Shows or hides the pill without disturbing sibling layout alignment.
+    pub(crate) fn set_visible(&mut self, visible: bool) {
+        self.panel.set_visible(visible);
+    }
+
     pub(crate) fn root(&self) -> &Gd<PanelContainer> {
         &self.panel
     }
@@ -290,6 +319,8 @@ pub(crate) struct DescriptionPane {
 impl DescriptionPane {
     pub(crate) fn create(initial_text: &str, scale: f32) -> Self {
         let mut panel = PanelContainer::new_alloc();
+        panel.set_h_size_flags(SizeFlags::EXPAND_FILL);
+        panel.set_custom_minimum_size(Vector2::new(260.0 * scale, 46.0 * scale));
         panel.add_theme_stylebox_override(
             "panel",
             &glass_box(BADGE_BG, BORDER_GLASS, 1, 6, 12.0 * scale, 7.0 * scale),
@@ -302,6 +333,7 @@ impl DescriptionPane {
             HorizontalAlignment::LEFT,
         );
         label.set_h_size_flags(SizeFlags::EXPAND_FILL);
+        label.set_custom_minimum_size(Vector2::new(220.0 * scale, 32.0 * scale));
         panel.add_child(&label);
         let mut pane = Self { panel, label };
         pane.set_text(initial_text);

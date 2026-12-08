@@ -87,6 +87,23 @@ pub(crate) struct OptionSection {
     pub(crate) row_count: usize,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AudioPreviewKind {
+    Fm,
+    Psg,
+}
+
+pub(crate) fn audio_preview_for_row(tab: OptionsTab, row: usize) -> Option<AudioPreviewKind> {
+    if tab != OptionsTab::Audio {
+        return None;
+    }
+    match AUDIO_ROWS.get(row).map(|spec| spec.label) {
+        Some("Master Volume" | "FM Synth Balance") => Some(AudioPreviewKind::Fm),
+        Some("PSG Chiptune Balance") => Some(AudioPreviewKind::Psg),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum RowEffect {
     GraphicsChanged,

@@ -143,6 +143,44 @@ pub(crate) fn glass_window<T: Inherits<Node>>(
     panel
 }
 
+/// Applies centered modal or full-height left drawer glass window styling in place.
+pub(crate) fn apply_window_style(
+    panel: &mut Gd<PanelContainer>,
+    is_drawer: bool,
+    pad_x: f32,
+    pad_y: f32,
+) {
+    let mut style = if is_drawer {
+        let mut s = glass_box(GLASS_DRAWER_BG, BORDER_GLASS, 0, 0, pad_x, pad_y);
+        s.set_border_width(Side::RIGHT, 1);
+        s.set_shadow_size(14);
+        s.set_shadow_offset(Vector2::new(6.0, 0.0));
+        s
+    } else {
+        let mut s = glass_box(GLASS_PANEL_BG, BORDER_GLASS, 1, 10, pad_x, pad_y);
+        s.set_shadow_size(12);
+        s.set_shadow_offset(Vector2::new(0.0, 4.0));
+        s
+    };
+    style.set_shadow_color(Color::from_rgba(0.0, 0.01, 0.05, 0.45));
+    panel.add_theme_stylebox_override("panel", &style);
+}
+
+/// Applies focused (`BORDER_FOCUS`) or resting (`BORDER_GLASS`) card styling to an option row.
+pub(crate) fn apply_row_card_style(
+    panel: &mut Gd<PanelContainer>,
+    focused: bool,
+    pad_x: f32,
+    pad_y: f32,
+) {
+    let style = if focused {
+        glass_box(GLASS_SURFACE_FOCUS, BORDER_FOCUS, 2, 6, pad_x, pad_y)
+    } else {
+        glass_box(GLASS_SURFACE, BORDER_GLASS, 1, 6, pad_x, pad_y)
+    };
+    panel.add_theme_stylebox_override("panel", &style);
+}
+
 /// Wraps `content` in a compact translucent card for option rows, HUD badges, and toasts.
 pub(crate) fn compact_card<T: Inherits<Node>>(
     content: &Gd<T>,
