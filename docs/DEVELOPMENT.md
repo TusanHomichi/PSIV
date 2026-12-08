@@ -294,7 +294,8 @@ so a commit from before it still gets the cache.
 
 The repository checks need no local inputs. `psiv-check all` (the
 `rust/psiv-check` crate) runs the documentation check - links, anchors,
-command paths, `yaml` blocks and the code paths each source file names -, the
+command paths, `yaml` blocks, the code paths each source file names and
+`flake.nix`'s `packTests` entries against the Rust functions that exist -, the
 [file-size rule](#file-size) and the float guard. With the disassembly present the
 documentation check also reads every `ps4.asm:N` citation against it
 (`rust/psiv-check/src/citations.rs`) and prints `citations: skipped` without

@@ -15,6 +15,7 @@ pub mod float_guard;
 pub mod issues;
 mod lanes;
 mod markdown;
+mod pack_tests;
 mod parallel;
 pub mod paths;
 mod pycode;
@@ -72,6 +73,8 @@ pub fn docs_report(
     problems.extend(citation_problems);
     let (table_problems, tables) = rom_tables::run(root, pack, files)?;
     problems.extend(table_problems);
+    let pack_report = pack_tests::check(root, files);
+    problems.extend(pack_report.problems);
     let checked = format!(
         "checked {} files, {} links, {} anchors, {} command paths, {} yaml blocks, {code_paths} code paths; {} problem(s)",
         counts.files,
@@ -81,10 +84,10 @@ pub fn docs_report(
         counts.yaml_blocks,
         problems.len()
     );
-    Ok(Report {
-        problems,
-        summary: vec![citations, tables, checked],
-    })
+    let mut summary = vec![citations, tables];
+    summary.extend(pack_report.summary);
+    summary.push(checked);
+    Ok(Report { problems, summary })
 }
 
 /// The file-size rule at `root` over `files`.
