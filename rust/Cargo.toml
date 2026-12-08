@@ -1,17 +1,22 @@
 [workspace]
-resolver = "2"
+resolver = "3"
 members = ["psiv-data", "psiv-core", "psiv-runtime", "psiv-sound", "psiv-godot", "psiv-campaign", "psiv-pack", "psiv-compare", "psiv-exit-leaks", "psiv-native-verify", "psiv-check", "psiv-testkit", "psiv-release"]
 
 [workspace.package]
+version = "0.1.0"
 edition = "2024"
 license = "MIT"
+repository = "https://github.com/TusanHomichi/PSIV"
+rust-version = "1.100"
 publish = false
 
 [workspace.dependencies]
+flate2 = "1"
 psiv-core = { path = "psiv-core" }
 psiv-data = { path = "psiv-data" }
 psiv-pack = { path = "psiv-pack" }
 psiv-runtime = { path = "psiv-runtime" }
+psiv-sound = { path = "psiv-sound" }
 psiv-testkit = { path = "psiv-testkit" }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }

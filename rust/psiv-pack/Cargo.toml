@@ -1,7 +1,9 @@
 [package]
 name = "psiv-pack"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
+repository.workspace = true
+rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 
@@ -14,7 +16,7 @@ name = "psiv-pack"
 path = "src/main.rs"
 
 [dependencies]
-flate2 = "1"
+flate2.workspace = true
 psiv-core.workspace = true
 psiv-data.workspace = true
 psiv-runtime.workspace = true

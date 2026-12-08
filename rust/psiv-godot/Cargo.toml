@@ -1,7 +1,9 @@
 [package]
 name = "psiv-godot"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
+repository.workspace = true
+rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 
@@ -13,7 +15,7 @@ psiv-core.workspace = true
 psiv-data.workspace = true
 psiv-pack.workspace = true
 psiv-runtime.workspace = true
-psiv-sound = { path = "../psiv-sound" }
+psiv-sound.workspace = true
 godot = { version = "0.5", features = ["api-4-7"] }
 serde.workspace = true
 serde_json.workspace = true
