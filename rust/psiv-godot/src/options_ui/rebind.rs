@@ -3,13 +3,104 @@
 
 use std::collections::BTreeMap;
 
+use godot::global::{JoyButton, Key};
+use godot::obj::EngineEnum;
 use psiv_data::settings::{
     ActionBinding, BindingSlot, ControllerGlyphs, DEADZONE_PCT_RANGE, JoyAxisBinding,
     KNOWN_INPUT_ACTIONS,
 };
 
+use crate::input_remap::key_to_name;
 use crate::options_model::{action_display_name, format_joy_button_label};
 use crate::shell_ui::ToastTone;
+
+/// Auto-cancel timeout (in seconds) while listening for a rebind input so
+/// controller users can never become soft-locked waiting for Esc.
+pub(crate) const REBIND_TIMEOUT_S: f32 = 5.0;
+
+/// Active rebind listening state with an automatic countdown timeout.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct RebindListenState {
+    pub(crate) action: String,
+    pub(crate) slot: BindingSlot,
+    pub(crate) remaining_s: f32,
+}
+
+impl RebindListenState {
+    pub(crate) fn new(action: String, slot: BindingSlot) -> Self {
+        Self {
+            action,
+            slot,
+            remaining_s: REBIND_TIMEOUT_S,
+        }
+    }
+
+    /// Advances the countdown by `dt` seconds. Returns `true` when expired.
+    pub(crate) fn tick(&mut self, dt: f32) -> bool {
+        if dt > 0.0 {
+            self.remaining_s = (self.remaining_s - dt).max(0.0);
+        }
+        self.remaining_s <= 0.0
+    }
+
+    /// Remaining whole seconds rounded up (`1..=5`, or `0` when expired).
+    pub(crate) fn remaining_secs_ceil(&self) -> u32 {
+        self.remaining_s.ceil().max(0.0) as u32
+    }
+
+    pub(crate) fn matches(&self, action: &str, slot: BindingSlot) -> bool {
+        self.action == action && self.slot == slot
+    }
+
+    /// User-facing status prompt showing the cancel button/key and countdown.
+    pub(crate) fn listening_prompt(&self, glyphs: ControllerGlyphs) -> String {
+        let name = action_display_name(&self.action);
+        let secs = self.remaining_secs_ceil().max(1);
+        match glyphs {
+            ControllerGlyphs::Xbox | ControllerGlyphs::PlayStation | ControllerGlyphs::Nintendo => {
+                format!(
+                    "Press a button for {name} ({})... (Guide or {secs}s cancels)",
+                    self.slot.label()
+                )
+            }
+            ControllerGlyphs::Auto | ControllerGlyphs::Keyboard => format!(
+                "Press a key or button for {name} ({})... (Esc or {secs}s cancels)",
+                self.slot.label()
+            ),
+        }
+    }
+}
+
+/// Pure decision for a key or joypad button pressed while listening for a rebind.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RebindCaptureDecision {
+    Cancel,
+    Bind(CapturedInput),
+    Ignore,
+}
+
+/// Classifies a pressed key during rebind listening (`Escape` always cancels).
+pub(crate) fn classify_rebind_key(code: Key) -> RebindCaptureDecision {
+    if code == Key::ESCAPE {
+        return RebindCaptureDecision::Cancel;
+    }
+    key_to_name(code).map_or(RebindCaptureDecision::Ignore, |name| {
+        RebindCaptureDecision::Bind(CapturedInput::Key(name))
+    })
+}
+
+/// Classifies a pressed joypad button during rebind listening (`Guide` always
+/// cancels and is never bound to a game action).
+pub(crate) fn classify_rebind_joy_button(button: JoyButton) -> RebindCaptureDecision {
+    if button == JoyButton::GUIDE {
+        return RebindCaptureDecision::Cancel;
+    }
+    u8::try_from(button.ord())
+        .ok()
+        .map_or(RebindCaptureDecision::Ignore, |idx| {
+            RebindCaptureDecision::Bind(CapturedInput::JoyButton(idx))
+        })
+}
 
 /// Newly captured keyboard or gamepad event destined for an action slot.
 #[derive(Clone, Debug, PartialEq, Eq)]

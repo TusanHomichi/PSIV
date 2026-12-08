@@ -7,72 +7,123 @@ use godot::classes::{
 use godot::global::{JoyAxis, JoyButton, Key};
 use godot::obj::{EngineEnum, Singleton};
 use godot::prelude::*;
-use psiv_data::settings::{BattleRngMode as DataBattleRngMode, JoyAxisBinding};
+use psiv_data::settings::{BattleRngMode as DataBattleRngMode, ControllerGlyphs, JoyAxisBinding};
 
 use crate::Field;
-use crate::input_remap::{active_controller_glyphs, key_to_name, sync_input_map};
+use crate::input_remap::{
+    active_controller_glyphs, record_joypad_input, record_keyboard_input, sync_input_map,
+};
 use crate::options_model::{RowControl, action_display_name};
 use crate::shell_hud::effective_audio_muted;
 use crate::shell_ui::{PromptAction, ToastTone, UiChime, joy_button_prompt_action};
 use crate::viewport;
 
-use super::rebind::{CapturedInput, apply_rebind_with_swap, clear_secondary_slot, stick_magnitude};
+use super::rebind::{
+    CapturedInput, RebindCaptureDecision, apply_rebind_with_swap, classify_rebind_joy_button,
+    classify_rebind_key, clear_secondary_slot, stick_magnitude,
+};
 use super::rows::RowUiAction;
 use super::{OptionsOverlay, UiAction};
 
+/// Semantic navigation action produced by a joypad button press in Options.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum JoyNavAction {
+    Close,
+    Confirm,
+    ResetRow,
+    ClearSecondary,
+    PrevTab,
+    NextTab,
+    MoveVertical(i8),
+    MoveHorizontal(i8),
+}
+
+/// Pure joypad button -> Options navigation mapper.
+///
+/// `JoyButton::START` closes the Options overlay cleanly rather than wiping
+/// the active tab without confirmation.
+pub(crate) fn joy_button_nav_action(
+    glyphs: ControllerGlyphs,
+    btn: JoyButton,
+) -> Option<JoyNavAction> {
+    if let Some(action) = joy_button_prompt_action(glyphs, btn) {
+        return match action {
+            PromptAction::Cancel => Some(JoyNavAction::Close),
+            PromptAction::Confirm => Some(JoyNavAction::Confirm),
+            PromptAction::Reset => Some(JoyNavAction::ResetRow),
+            PromptAction::Clear => Some(JoyNavAction::ClearSecondary),
+            _ => None,
+        };
+    }
+    match btn {
+        JoyButton::LEFT_SHOULDER => Some(JoyNavAction::PrevTab),
+        JoyButton::RIGHT_SHOULDER => Some(JoyNavAction::NextTab),
+        JoyButton::START => Some(JoyNavAction::Close),
+        JoyButton::DPAD_UP => Some(JoyNavAction::MoveVertical(-1)),
+        JoyButton::DPAD_DOWN => Some(JoyNavAction::MoveVertical(1)),
+        JoyButton::DPAD_LEFT => Some(JoyNavAction::MoveHorizontal(-1)),
+        JoyButton::DPAD_RIGHT => Some(JoyNavAction::MoveHorizontal(1)),
+        _ => None,
+    }
+}
+
 impl OptionsOverlay {
     pub(super) fn finish_rebind_input(&mut self, event: &Gd<InputEvent>) -> bool {
-        let Some((action, slot)) = self.listening_rebind.clone() else {
+        let Some(listen) = self.listening_rebind.clone() else {
             return false;
         };
-        let glyphs = active_controller_glyphs(self.settings.input.controller_glyphs);
-        let captured = if let Ok(key_ev) = event.clone().try_cast::<InputEventKey>() {
+        let decision = if let Ok(key_ev) = event.clone().try_cast::<InputEventKey>() {
             if !key_ev.is_pressed() || key_ev.is_echo() {
                 return true;
             }
+            record_keyboard_input();
+            self.sync_active_glyphs();
             let code = if key_ev.get_physical_keycode() != Key::NONE {
                 key_ev.get_physical_keycode()
             } else {
                 key_ev.get_keycode()
             };
-            if code == Key::ESCAPE {
-                self.listening_rebind = None;
-                self.rebind_cooldown_s = 0.15;
-                self.set_status("Rebind cancelled.");
-                self.queue_chime(UiChime::Cancel, false);
-                self.sync_in_place();
-                return true;
-            }
-            key_to_name(code).map(CapturedInput::Key)
+            classify_rebind_key(code)
         } else if let Ok(btn_ev) = event.clone().try_cast::<InputEventJoypadButton>() {
             if !btn_ev.is_pressed() {
                 return true;
             }
-            u8::try_from(btn_ev.get_button_index().ord())
-                .ok()
-                .map(CapturedInput::JoyButton)
+            record_joypad_input();
+            self.sync_active_glyphs();
+            classify_rebind_joy_button(btn_ev.get_button_index())
         } else if let Ok(axis_ev) = event.clone().try_cast::<InputEventJoypadMotion>() {
             let val = axis_ev.get_axis_value();
             if val.abs() < 0.65 {
                 return false;
             }
-            u8::try_from(axis_ev.get_axis().ord()).ok().map(|axis| {
-                CapturedInput::JoyAxis(JoyAxisBinding {
-                    axis,
-                    positive: val > 0.0,
-                })
-            })
+            record_joypad_input();
+            self.sync_active_glyphs();
+            u8::try_from(axis_ev.get_axis().ord()).ok().map_or(
+                RebindCaptureDecision::Ignore,
+                |axis| {
+                    RebindCaptureDecision::Bind(CapturedInput::JoyAxis(JoyAxisBinding {
+                        axis,
+                        positive: val > 0.0,
+                    }))
+                },
+            )
         } else {
             return false;
         };
 
-        let Some(input_tok) = captured else {
-            return true;
+        let input_tok = match decision {
+            RebindCaptureDecision::Cancel => {
+                self.cancel_rebind("Rebind cancelled.");
+                return true;
+            }
+            RebindCaptureDecision::Ignore => return true,
+            RebindCaptureDecision::Bind(tok) => tok,
         };
+        let glyphs = active_controller_glyphs(self.settings.input.controller_glyphs);
         let outcome = apply_rebind_with_swap(
             &mut self.settings.input.bindings,
-            &action,
-            slot,
+            &listen.action,
+            listen.slot,
             input_tok,
             glyphs,
         );
@@ -154,6 +205,10 @@ impl OptionsOverlay {
             }
             return false;
         }
+        if !key_ev.is_echo() {
+            record_keyboard_input();
+            self.sync_active_glyphs();
+        }
         if key_ev.is_echo() || self.rebind_cooldown_s > 0.0 {
             return matches!(
                 code,
@@ -221,46 +276,35 @@ impl OptionsOverlay {
             }
             return false;
         }
+        record_joypad_input();
+        self.sync_active_glyphs();
         if self.rebind_cooldown_s > 0.0 {
             return true;
         }
         let glyphs = active_controller_glyphs(self.settings.input.controller_glyphs);
-        if let Some(action) = joy_button_prompt_action(glyphs, btn) {
-            match action {
-                PromptAction::Cancel => self.close_with_cancel_chime(),
-                PromptAction::Confirm => {
-                    self.apply_step_or_activate(self.nav.focused_row(), 0, false);
-                }
-                PromptAction::Reset => {
-                    let focused = self.nav.focused_row();
-                    self.queue_action(UiAction::Row(RowUiAction::ResetRow(focused)));
-                }
-                PromptAction::Clear => self.clear_focused_secondary_binding(),
-                _ => return false,
+        let Some(action) = joy_button_nav_action(glyphs, btn) else {
+            return false;
+        };
+        match action {
+            JoyNavAction::Close => self.close_with_cancel_chime(),
+            JoyNavAction::Confirm => {
+                self.apply_step_or_activate(self.nav.focused_row(), 0, false);
             }
-            return true;
-        }
-        match btn {
-            JoyButton::LEFT_SHOULDER => self.switch_tab(self.nav.tab().prev()),
-            JoyButton::RIGHT_SHOULDER => self.switch_tab(self.nav.tab().next()),
-            JoyButton::START => self.queue_action(UiAction::ResetTab),
-            JoyButton::DPAD_UP => {
-                self.repeater.set_vertical(-1);
-                self.move_vertical_and_sync(-1, true);
+            JoyNavAction::ResetRow => {
+                let focused = self.nav.focused_row();
+                self.queue_action(UiAction::Row(RowUiAction::ResetRow(focused)));
             }
-            JoyButton::DPAD_DOWN => {
-                self.repeater.set_vertical(1);
-                self.move_vertical_and_sync(1, true);
+            JoyNavAction::ClearSecondary => self.clear_focused_secondary_binding(),
+            JoyNavAction::PrevTab => self.switch_tab(self.nav.tab().prev()),
+            JoyNavAction::NextTab => self.switch_tab(self.nav.tab().next()),
+            JoyNavAction::MoveVertical(dir) => {
+                self.repeater.set_vertical(dir);
+                self.move_vertical_and_sync(i32::from(dir), true);
             }
-            JoyButton::DPAD_LEFT => {
-                self.repeater.set_horizontal(-1);
-                self.apply_step_or_activate(self.nav.focused_row(), -1, false);
+            JoyNavAction::MoveHorizontal(dir) => {
+                self.repeater.set_horizontal(dir);
+                self.apply_step_or_activate(self.nav.focused_row(), i32::from(dir), false);
             }
-            JoyButton::DPAD_RIGHT => {
-                self.repeater.set_horizontal(1);
-                self.apply_step_or_activate(self.nav.focused_row(), 1, false);
-            }
-            _ => return false,
         }
         true
     }
@@ -275,6 +319,10 @@ impl OptionsOverlay {
         let lx = input.get_joy_axis(dev, JoyAxis::LEFT_X);
         let ly = input.get_joy_axis(dev, JoyAxis::LEFT_Y);
         let (dx_opt, dy_opt) = self.stick.update(lx, ly);
+        if dx_opt.is_some_and(|d| d != 0) || dy_opt.is_some_and(|d| d != 0) {
+            record_joypad_input();
+            self.sync_active_glyphs();
+        }
         if self.rebind_cooldown_s > 0.0 {
             return false;
         }

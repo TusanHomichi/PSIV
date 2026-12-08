@@ -24,26 +24,37 @@ use godot::classes::{
 };
 use godot::global::HorizontalAlignment;
 use godot::prelude::*;
-use psiv_data::settings::{BindingSlot, ControllerGlyphs, MONITOR_INDEX_RANGE, PlayerSettings};
+use psiv_data::settings::{ControllerGlyphs, MONITOR_INDEX_RANGE, PlayerSettings};
 
 use crate::input_remap::active_controller_glyphs;
 use crate::options_model::{
-    AudioPreviewKind, OptionRow, OptionsTab, RowControl, RowEffect, action_display_name,
-    activate_row, audio_preview_for_row, reset_one, reset_tab, rows_for_tab, start_rebind,
+    AudioPreviewKind, OptionRow, OptionsTab, RowControl, RowEffect, activate_row,
+    audio_preview_for_row, reset_one, reset_tab, rows_for_tab, start_rebind,
 };
 use crate::shell_ui::{
     BlurBackdrop, DescriptionPane, LAYER_OPTIONS, OverlayBounds, PanelTransition, PromptAction,
     TEXT_CYAN, TEXT_GOLD, TEXT_MUTED, ToastTone, UiChime, apply_window_style, build_prompt_footer,
-    clear_children, divider, keycap_badge, scaled_font, style_primary_button, style_tab_button,
-    styled_label_aligned, ui_scale_factor,
+    clear_children, divider, keycap_badge, scaled_font, style_primary_button, styled_label_aligned,
+    ui_scale_factor,
 };
 
 pub(crate) use nav::StickAxisState;
 use nav::{HoldRepeater, OptionsNavState, RectLerp};
+use rebind::RebindListenState;
 use rows::{
-    ActionSink, DeadzoneMeter, RowBuildLayout, RowUiAction, RowVisual, build_tab_rows,
-    sync_rows_in_place,
+    ActionSink, DeadzoneMeter, OptionsStyleCache, RowBuildLayout, RowSyncCtx, RowUiAction,
+    RowVisual, StyleCacheKey, build_tab_rows, sync_rows_in_place,
 };
+
+/// Returns the device-aware Close button label for the active glyph family.
+pub(crate) const fn close_button_label(glyphs: ControllerGlyphs) -> &'static str {
+    match glyphs {
+        ControllerGlyphs::Xbox => "Close [B / Start]",
+        ControllerGlyphs::PlayStation => "Close [Circle]",
+        ControllerGlyphs::Nintendo => "Close [B / +]",
+        ControllerGlyphs::Auto | ControllerGlyphs::Keyboard => "Close [Esc / F1]",
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct DirtyFlags {
@@ -72,7 +83,7 @@ pub(crate) struct OptionsOverlay {
     current_rows: Vec<OptionRow>,
     row_visuals: Vec<RowVisual>,
     deadzone_meter: Option<DeadzoneMeter>,
-    listening_rebind: Option<(String, BindingSlot)>,
+    listening_rebind: Option<RebindListenState>,
     rebind_cooldown_s: f32,
     chime_cooldown_s: f32,
     dirty: DirtyFlags,
@@ -82,7 +93,11 @@ pub(crate) struct OptionsOverlay {
     transition: PanelTransition,
     last_viewport: Vector2,
     last_ui_scale_pct: u8,
-    last_glyphs: ControllerGlyphs,
+    last_resolved_glyphs: ControllerGlyphs,
+    style_cache: OptionsStyleCache,
+    last_styled_tab: Option<OptionsTab>,
+    tab_style_gen: u64,
+    last_window_style: Option<StyleCacheKey>,
 
     blur: Option<BlurBackdrop>,
     panel_holder: Option<Gd<Control>>,
@@ -94,6 +109,7 @@ pub(crate) struct OptionsOverlay {
     rows_box: Option<Gd<VBoxContainer>>,
     desc_pane: Option<DescriptionPane>,
     status_label: Option<Gd<Label>>,
+    close_button: Option<Gd<Button>>,
     footer_prompts: Option<Gd<HBoxContainer>>,
 }
 
@@ -125,7 +141,6 @@ impl OptionsOverlay {
     pub(crate) fn create(settings: PlayerSettings) -> Gd<Self> {
         let initial_bounds = OverlayBounds::for_viewport(Vector2::new(1280.0, 800.0), true);
         let initial_scale = settings.graphics.ui_scale_pct;
-        let initial_glyphs = settings.input.controller_glyphs;
         Gd::from_init_fn(|base| Self {
             base,
             nav: OptionsNavState::new(),
@@ -146,7 +161,11 @@ impl OptionsOverlay {
             transition: PanelTransition::new_closed(),
             last_viewport: Vector2::new(1280.0, 800.0),
             last_ui_scale_pct: initial_scale,
-            last_glyphs: initial_glyphs,
+            last_resolved_glyphs: ControllerGlyphs::Keyboard,
+            style_cache: OptionsStyleCache::new(),
+            last_styled_tab: None,
+            tab_style_gen: 0,
+            last_window_style: None,
             blur: None,
             panel_holder: None,
             panel: None,
@@ -157,8 +176,18 @@ impl OptionsOverlay {
             rows_box: None,
             desc_pane: None,
             status_label: None,
+            close_button: None,
             footer_prompts: None,
         })
+    }
+
+    pub(crate) fn shutdown(&mut self) {
+        self.style_cache.clear();
+        self.last_styled_tab = None;
+        self.last_window_style = None;
+        self.row_visuals.clear();
+        self.deadzone_meter = None;
+        self.tab_buttons.clear();
     }
 
     pub(crate) fn is_open(&self) -> bool {
@@ -184,6 +213,23 @@ impl OptionsOverlay {
         ui_scale_factor(vp.y, self.settings.graphics.ui_scale_pct)
     }
 
+    fn effective_row_scale(&self, panel_w: f32) -> f32 {
+        let scale = self.ui_scale();
+        if self.is_drawer() {
+            scale.min((panel_w / 490.0).max(0.85))
+        } else {
+            scale
+        }
+    }
+
+    pub(super) fn cancel_rebind(&mut self, reason: &str) {
+        self.listening_rebind = None;
+        self.rebind_cooldown_s = 0.15;
+        self.set_status(reason);
+        self.queue_chime(UiChime::Cancel, false);
+        self.sync_in_place();
+    }
+
     pub(crate) fn set_open(&mut self, open: bool, settings: &PlayerSettings) {
         self.listening_rebind = None;
         self.repeater.clear();
@@ -192,7 +238,8 @@ impl OptionsOverlay {
         if open {
             self.settings = settings.clone();
             self.last_ui_scale_pct = self.settings.graphics.ui_scale_pct;
-            self.last_glyphs = self.settings.input.controller_glyphs;
+            self.last_resolved_glyphs =
+                active_controller_glyphs(self.settings.input.controller_glyphs);
             let vp = self.viewport_size();
             self.last_viewport = vp;
             let bounds = OverlayBounds::for_viewport(vp, self.is_drawer());
@@ -280,10 +327,14 @@ impl OptionsOverlay {
         let is_drawer = self.is_drawer();
         let pad_x = if is_drawer { 18.0 } else { 24.0 } * scale.min(1.25);
         let pad_y = if is_drawer { 14.0 } else { 18.0 } * scale.min(1.25);
+        let win_key = StyleCacheKey::from_layout(scale.min(1.25), is_drawer);
         if let Some(panel) = self.panel.as_mut() {
             panel.set_position(rect.position);
             panel.set_size(rect.size);
-            apply_window_style(panel, is_drawer, pad_x, pad_y);
+            if self.last_window_style != Some(win_key) {
+                apply_window_style(panel, is_drawer, pad_x, pad_y);
+                self.last_window_style = Some(win_key);
+            }
         }
         if let Some(badge) = self.live_preview_badge.as_mut() {
             badge.set_visible(is_drawer);
@@ -325,32 +376,16 @@ impl OptionsOverlay {
         }
     }
 
-    fn rebuild_tabs_and_footer(&mut self) {
-        let owner = self.to_gd();
-        let scale = self.ui_scale();
-        if let Some(tabs) = self.tabs_box.as_mut() {
-            clear_children(tabs.upcast_mut::<godot::classes::Node>());
-            self.tab_buttons.clear();
-            for &tab in OptionsTab::ALL {
-                let mut btn = Button::new_alloc();
-                btn.set_text(tab.label());
-                btn.set_focus_mode(FocusMode::NONE);
-                style_tab_button(&mut btn, tab == self.nav.tab());
-                let mut owner_clone = owner.clone();
-                btn.signals().pressed().connect(move || {
-                    owner_clone
-                        .bind_mut()
-                        .queue_action(UiAction::SelectTab(tab));
-                });
-                tabs.add_child(&btn);
-                self.tab_buttons.push(btn);
-            }
+    fn rebuild_footer_and_close_label(&mut self, family: ControllerGlyphs) {
+        self.last_resolved_glyphs = family;
+        if let Some(close) = self.close_button.as_mut() {
+            close.set_text(close_button_label(family));
         }
+        let scale = self.ui_scale();
         let is_drawer = self.is_drawer();
         let active_tab = self.nav.tab();
         if let Some(prompts_host) = self.footer_prompts.as_mut() {
             clear_children(prompts_host.upcast_mut::<godot::classes::Node>());
-            let family = active_controller_glyphs(self.settings.input.controller_glyphs);
             let drawer_hints = [
                 (PromptAction::PrevNextTab, "Tab"),
                 (PromptAction::Navigate, "Move"),
@@ -385,11 +420,61 @@ impl OptionsOverlay {
         }
     }
 
+    pub(super) fn sync_active_glyphs(&mut self) {
+        let family = active_controller_glyphs(self.settings.input.controller_glyphs);
+        if family == self.last_resolved_glyphs {
+            return;
+        }
+        self.rebuild_footer_and_close_label(family);
+        if let Some(listen) = self.listening_rebind.as_ref() {
+            let prompt = listen.listening_prompt(family);
+            self.set_status(&prompt);
+        } else if self.nav.tab() == OptionsTab::Controls {
+            self.set_status(&tab_hint_text(OptionsTab::Controls, &self.settings));
+        }
+    }
+
+    fn rebuild_tabs_and_footer(&mut self) {
+        let owner = self.to_gd();
+        let active_tab = self.nav.tab();
+        let eff_scale = self.effective_row_scale(self.rect_lerp.current().size.x);
+        self.style_cache.ensure_for(eff_scale, self.is_drawer());
+        if let Some(tabs) = self.tabs_box.as_mut() {
+            clear_children(tabs.upcast_mut::<godot::classes::Node>());
+            self.tab_buttons.clear();
+            for &tab in OptionsTab::ALL {
+                let mut btn = Button::new_alloc();
+                btn.set_text(tab.label());
+                btn.set_focus_mode(FocusMode::NONE);
+                self.style_cache
+                    .apply_tab_button(&mut btn, tab == active_tab);
+                let mut owner_clone = owner.clone();
+                btn.signals().pressed().connect(move || {
+                    owner_clone
+                        .bind_mut()
+                        .queue_action(UiAction::SelectTab(tab));
+                });
+                tabs.add_child(&btn);
+                self.tab_buttons.push(btn);
+            }
+            self.last_styled_tab = Some(active_tab);
+            self.tab_style_gen = self.style_cache.generation();
+        }
+        let family = active_controller_glyphs(self.settings.input.controller_glyphs);
+        self.rebuild_footer_and_close_label(family);
+    }
+
     fn sync_tab_button_styles(&mut self) {
         let active_tab = self.nav.tab();
-        for (btn, &tab) in self.tab_buttons.iter_mut().zip(OptionsTab::ALL.iter()) {
-            style_tab_button(btn, tab == active_tab);
+        let cache_gen = self.style_cache.generation();
+        if self.last_styled_tab == Some(active_tab) && self.tab_style_gen == cache_gen {
+            return;
         }
+        for (btn, &tab) in self.tab_buttons.iter_mut().zip(OptionsTab::ALL.iter()) {
+            self.style_cache.apply_tab_button(btn, tab == active_tab);
+        }
+        self.last_styled_tab = Some(active_tab);
+        self.tab_style_gen = cache_gen;
     }
 
     fn sync_focused_description_and_scroll(&mut self) {
@@ -407,22 +492,17 @@ impl OptionsOverlay {
         let tab = self.nav.tab();
         self.current_rows = rows_for_tab(&self.settings, tab, monitor_count);
         self.nav.clamp_row(self.current_rows.len());
-        let scale = self.ui_scale();
-        let panel_w = self.rect_lerp.current().size.x;
-        let eff_scale = if self.is_drawer() {
-            scale.min((panel_w / 490.0).max(0.85))
-        } else {
-            scale
+        let eff_scale = self.effective_row_scale(self.rect_lerp.current().size.x);
+        self.style_cache.ensure_for(eff_scale, self.is_drawer());
+        let sync_ctx = RowSyncCtx {
+            settings: &self.settings,
+            focused_row: self.nav.focused_row(),
+            focused_slot: self.nav.binding_slot(),
+            listening: self.listening_rebind.as_ref(),
+            scale: eff_scale,
+            cache: &self.style_cache,
         };
-        sync_rows_in_place(
-            &mut self.row_visuals,
-            &self.current_rows,
-            &self.settings,
-            self.nav.focused_row(),
-            self.nav.binding_slot(),
-            self.listening_rebind.as_ref(),
-            eff_scale,
-        );
+        sync_rows_in_place(&mut self.row_visuals, &self.current_rows, &sync_ctx);
         self.sync_tab_button_styles();
         if let Some(row) = self.current_rows.get(self.nav.focused_row())
             && let Some(pane) = self.desc_pane.as_mut()
@@ -432,9 +512,8 @@ impl OptionsOverlay {
         if self.last_ui_scale_pct != self.settings.graphics.ui_scale_pct {
             self.last_ui_scale_pct = self.settings.graphics.ui_scale_pct;
             self.rebuild_tab();
-        } else if self.last_glyphs != self.settings.input.controller_glyphs {
-            self.last_glyphs = self.settings.input.controller_glyphs;
-            self.rebuild_tabs_and_footer();
+        } else {
+            self.sync_active_glyphs();
         }
     }
 
@@ -444,6 +523,8 @@ impl OptionsOverlay {
         let scale = self.ui_scale();
         let is_drawer = self.is_drawer();
         let bounds = OverlayBounds::for_viewport(self.viewport_size(), is_drawer);
+        let eff_scale = self.effective_row_scale(bounds.panel_rect.size.x);
+        self.style_cache.ensure_for(eff_scale, is_drawer);
         let rows = rows_for_tab(&self.settings, tab, monitor_count);
         self.nav.clamp_row(rows.len());
 
@@ -457,25 +538,21 @@ impl OptionsOverlay {
                 is_drawer,
                 panel_w: bounds.panel_rect.size.x,
             };
-            let (visuals, meter) = build_tab_rows(rows_box, &owner, &self.settings, &layout);
+            let (visuals, meter) =
+                build_tab_rows(rows_box, &owner, &self.settings, &layout, &self.style_cache);
             self.row_visuals = visuals;
             self.deadzone_meter = meter;
         }
         self.current_rows = rows;
-        let eff_scale = if is_drawer {
-            scale.min((bounds.panel_rect.size.x / 490.0).max(0.85))
-        } else {
-            scale
+        let sync_ctx = RowSyncCtx {
+            settings: &self.settings,
+            focused_row: self.nav.focused_row(),
+            focused_slot: self.nav.binding_slot(),
+            listening: self.listening_rebind.as_ref(),
+            scale: eff_scale,
+            cache: &self.style_cache,
         };
-        sync_rows_in_place(
-            &mut self.row_visuals,
-            &self.current_rows,
-            &self.settings,
-            self.nav.focused_row(),
-            self.nav.binding_slot(),
-            self.listening_rebind.as_ref(),
-            eff_scale,
-        );
+        sync_rows_in_place(&mut self.row_visuals, &self.current_rows, &sync_ctx);
         self.sync_focused_description_and_scroll();
     }
 
@@ -567,12 +644,10 @@ impl OptionsOverlay {
                 self.dirty.window = true;
             }
             RowEffect::StartRebind { action, slot } => {
-                let name = action_display_name(&action);
-                self.set_status(&format!(
-                    "Press any key or controller input for {name} ({}) (Esc cancels)...",
-                    slot.label()
-                ));
-                self.listening_rebind = Some((action, slot));
+                let listen = RebindListenState::new(action, slot);
+                let family = active_controller_glyphs(self.settings.input.controller_glyphs);
+                self.set_status(&listen.listening_prompt(family));
+                self.listening_rebind = Some(listen);
                 self.repeater.clear();
                 self.sync_in_place();
                 self.queue_chime(UiChime::Confirm, false);
@@ -725,7 +800,8 @@ impl ICanvasLayer for OptionsOverlay {
         footer.add_child(&reset_tab_btn);
 
         let mut close = Button::new_alloc();
-        close.set_text("Close [Esc / F1]");
+        let init_family = active_controller_glyphs(self.settings.input.controller_glyphs);
+        close.set_text(close_button_label(init_family));
         close.set_focus_mode(FocusMode::NONE);
         style_primary_button(&mut close);
         close.set_h_size_flags(SizeFlags::EXPAND_FILL);
@@ -758,6 +834,7 @@ impl ICanvasLayer for OptionsOverlay {
         self.rows_box = Some(rows_box);
         self.desc_pane = Some(desc_pane);
         self.status_label = Some(status_label);
+        self.close_button = Some(close);
         self.footer_prompts = Some(footer_prompts);
 
         self.apply_panel_geometry();
@@ -797,7 +874,23 @@ impl ICanvasLayer for OptionsOverlay {
             self.process_action(action);
         }
 
-        if self.is_open() && self.listening_rebind.is_none() {
+        if self.is_open() {
+            self.sync_active_glyphs();
+        }
+
+        if self.is_open()
+            && let Some(listen) = self.listening_rebind.as_mut()
+        {
+            let prev_secs = listen.remaining_secs_ceil();
+            if listen.tick(dt) {
+                self.cancel_rebind("Rebind timed out.");
+            } else if listen.remaining_secs_ceil() != prev_secs {
+                let family = active_controller_glyphs(self.settings.input.controller_glyphs);
+                let prompt = listen.listening_prompt(family);
+                self.set_status(&prompt);
+                self.sync_in_place();
+            }
+        } else if self.is_open() {
             let focused = self.nav.focused_row();
             let accel = matches!(
                 self.current_rows.get(focused).map(|r| r.control),
@@ -842,5 +935,9 @@ impl ICanvasLayer for OptionsOverlay {
         {
             vp.set_input_as_handled();
         }
+    }
+
+    fn exit_tree(&mut self) {
+        self.shutdown();
     }
 }

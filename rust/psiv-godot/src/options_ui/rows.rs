@@ -3,7 +3,7 @@
 
 use godot::classes::control::{FocusMode, MouseFilter, SizeFlags};
 use godot::classes::{
-    Button, ColorRect, Control, HBoxContainer, Label, PanelContainer, VBoxContainer,
+    Button, ColorRect, Control, HBoxContainer, Label, PanelContainer, StyleBoxFlat, VBoxContainer,
 };
 use godot::global::HorizontalAlignment;
 use godot::prelude::*;
@@ -12,12 +12,199 @@ use psiv_data::settings::{BindingSlot, PlayerSettings};
 use crate::options_model::{
     OptionRow, OptionsTab, RowControl, format_binding_slot, sections_for_tab,
 };
-use crate::options_ui::rebind::{deadzone_threshold, stick_exceeds_deadzone};
+use crate::options_ui::rebind::{RebindListenState, deadzone_threshold, stick_exceeds_deadzone};
+use crate::shell_ui::theme::{
+    BORDER_SUBTLE, GLASS_SURFACE, GLASS_SURFACE_DEEP, GLASS_SURFACE_DISABLED, GLASS_SURFACE_FOCUS,
+    glass_box,
+};
 use crate::shell_ui::{
     BORDER_FOCUS, BORDER_GLASS, ChoicePill, PILL_OFF_BG, SliderWidget, TEXT_CYAN, TEXT_GOLD,
-    TEXT_MUTED, TEXT_WHITE, TRACK_BG, TogglePill, apply_row_card_style, clear_children,
-    compact_card, scaled_font, section_header, style_compact_button, styled_label_aligned,
+    TEXT_MUTED, TEXT_WHITE, TRACK_BG, TogglePill, clear_children, compact_card, scaled_font,
+    section_header, styled_label_aligned,
 };
+
+/// Quantized layout key controlling invalidation of [`OptionsStyleCache`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StyleCacheKey {
+    scale_milli: u32,
+    is_drawer: bool,
+}
+
+impl StyleCacheKey {
+    pub(crate) fn from_layout(eff_scale: f32, is_drawer: bool) -> Self {
+        Self {
+            scale_milli: (eff_scale.max(0.0) * 1000.0).round() as u32,
+            is_drawer,
+        }
+    }
+
+    pub(crate) fn row_padding(self) -> (f32, f32) {
+        let eff_scale = self.scale_milli as f32 / 1000.0;
+        let pad_x = (if self.is_drawer { 9.0 } else { 12.0 }) * eff_scale;
+        let pad_y = (if self.is_drawer { 5.0 } else { 6.0 }) * eff_scale;
+        (pad_x, pad_y)
+    }
+}
+
+/// Visual state of a compact/binding button inside Options rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BindingButtonState {
+    Normal,
+    Focused,
+    Listening,
+    Modified,
+}
+
+impl BindingButtonState {
+    pub(crate) const fn resolve(
+        is_listening: bool,
+        is_slot_focused: bool,
+        is_modified: bool,
+    ) -> Self {
+        if is_listening {
+            Self::Listening
+        } else if is_slot_focused {
+            Self::Focused
+        } else if is_modified {
+            Self::Modified
+        } else {
+            Self::Normal
+        }
+    }
+}
+
+struct CachedStyleBoxes {
+    row_normal: Gd<StyleBoxFlat>,
+    row_focused: Gd<StyleBoxFlat>,
+    tab_active: Gd<StyleBoxFlat>,
+    tab_inactive: Gd<StyleBoxFlat>,
+    btn_normal: Gd<StyleBoxFlat>,
+    btn_focused: Gd<StyleBoxFlat>,
+    btn_listening: Gd<StyleBoxFlat>,
+    btn_modified: Gd<StyleBoxFlat>,
+    btn_pressed: Gd<StyleBoxFlat>,
+    btn_disabled: Gd<StyleBoxFlat>,
+}
+
+/// Reusable `StyleBoxFlat` cache for `OptionsOverlay`, invalidated only when
+/// `ui_scale` or drawer/modal padding changes, and cleared on shutdown/exit.
+#[derive(Default)]
+pub(crate) struct OptionsStyleCache {
+    key: Option<StyleCacheKey>,
+    generation: u64,
+    boxes: Option<CachedStyleBoxes>,
+}
+
+impl OptionsStyleCache {
+    pub(crate) const fn new() -> Self {
+        Self {
+            key: None,
+            generation: 0,
+            boxes: None,
+        }
+    }
+
+    pub(crate) const fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Ensures cached styleboxes match `(eff_scale, is_drawer)`, rebuilding only
+    /// when invalidated. Returns `true` if rebuilt.
+    pub(crate) fn ensure_for(&mut self, eff_scale: f32, is_drawer: bool) -> bool {
+        let next_key = StyleCacheKey::from_layout(eff_scale, is_drawer);
+        if self.key == Some(next_key) && self.boxes.is_some() {
+            return false;
+        }
+        let (pad_x, pad_y) = next_key.row_padding();
+        self.boxes = Some(CachedStyleBoxes {
+            row_normal: glass_box(GLASS_SURFACE, BORDER_GLASS, 1, 6, pad_x, pad_y),
+            row_focused: glass_box(GLASS_SURFACE_FOCUS, BORDER_FOCUS, 2, 6, pad_x, pad_y),
+            tab_active: glass_box(GLASS_SURFACE_FOCUS, BORDER_FOCUS, 1, 6, 12.0, 6.0),
+            tab_inactive: glass_box(GLASS_SURFACE, BORDER_GLASS, 1, 6, 12.0, 6.0),
+            btn_normal: glass_box(GLASS_SURFACE_DEEP, BORDER_GLASS, 1, 6, 12.0, 5.0),
+            btn_focused: glass_box(GLASS_SURFACE_FOCUS, BORDER_FOCUS, 1, 6, 12.0, 5.0),
+            btn_listening: glass_box(GLASS_SURFACE_FOCUS, BORDER_FOCUS, 2, 6, 12.0, 5.0),
+            btn_modified: glass_box(GLASS_SURFACE_DEEP, TEXT_GOLD, 1, 6, 12.0, 5.0),
+            btn_pressed: glass_box(GLASS_SURFACE_DEEP, TEXT_CYAN, 1, 6, 12.0, 5.0),
+            btn_disabled: glass_box(GLASS_SURFACE_DISABLED, BORDER_SUBTLE, 1, 6, 12.0, 5.0),
+        });
+        self.key = Some(next_key);
+        self.generation = self.generation.wrapping_add(1);
+        true
+    }
+
+    /// Releases all cached Godot `StyleBoxFlat` resources cleanly on exit.
+    pub(crate) fn clear(&mut self) {
+        self.boxes = None;
+        self.key = None;
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    pub(crate) fn apply_row_card(&self, panel: &mut Gd<PanelContainer>, focused: bool) {
+        let Some(boxes) = self.boxes.as_ref() else {
+            return;
+        };
+        let style = if focused {
+            &boxes.row_focused
+        } else {
+            &boxes.row_normal
+        };
+        panel.add_theme_stylebox_override("panel", style);
+    }
+
+    pub(crate) fn apply_tab_button(&self, button: &mut Gd<Button>, active: bool) {
+        let Some(boxes) = self.boxes.as_ref() else {
+            crate::shell_ui::style_tab_button(button, active);
+            return;
+        };
+        button.set_h_size_flags(SizeFlags::EXPAND_FILL);
+        button.add_theme_font_size_override("font_size", 15);
+        let normal = if active {
+            &boxes.tab_active
+        } else {
+            &boxes.tab_inactive
+        };
+        button.add_theme_stylebox_override("normal", normal);
+        button.add_theme_stylebox_override("hover", &boxes.tab_active);
+        button.add_theme_stylebox_override("focus", &boxes.tab_active);
+        button.add_theme_stylebox_override("pressed", &boxes.tab_active);
+        button.add_theme_color_override("font_color", if active { TEXT_GOLD } else { TEXT_MUTED });
+        button.add_theme_color_override("font_hover_color", TEXT_GOLD);
+        button.add_theme_color_override("font_focus_color", TEXT_GOLD);
+        button.add_theme_color_override("font_pressed_color", TEXT_CYAN);
+    }
+
+    pub(crate) fn apply_compact_button(
+        &self,
+        button: &mut Gd<Button>,
+        state: BindingButtonState,
+        font_px: Option<i32>,
+    ) {
+        let Some(boxes) = self.boxes.as_ref() else {
+            return;
+        };
+        button.set_h_size_flags(SizeFlags::SHRINK_CENTER);
+        if let Some(px) = font_px {
+            button.add_theme_font_size_override("font_size", px);
+        }
+        let (normal, font_color) = match state {
+            BindingButtonState::Normal => (&boxes.btn_normal, TEXT_WHITE),
+            BindingButtonState::Focused => (&boxes.btn_focused, TEXT_CYAN),
+            BindingButtonState::Listening => (&boxes.btn_listening, TEXT_GOLD),
+            BindingButtonState::Modified => (&boxes.btn_modified, TEXT_GOLD),
+        };
+        button.add_theme_stylebox_override("normal", normal);
+        button.add_theme_stylebox_override("hover", &boxes.btn_focused);
+        button.add_theme_stylebox_override("focus", &boxes.btn_focused);
+        button.add_theme_stylebox_override("pressed", &boxes.btn_pressed);
+        button.add_theme_stylebox_override("disabled", &boxes.btn_disabled);
+        button.add_theme_color_override("font_color", font_color);
+        button.add_theme_color_override("font_hover_color", TEXT_GOLD);
+        button.add_theme_color_override("font_focus_color", TEXT_GOLD);
+        button.add_theme_color_override("font_pressed_color", TEXT_CYAN);
+        button.add_theme_color_override("font_disabled_color", TEXT_MUTED);
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum RowUiAction {
@@ -49,15 +236,20 @@ enum RowControlVisual {
     },
     Toggle {
         pill: TogglePill,
+        last_enabled: Option<bool>,
     },
     Binding {
         action: &'static str,
         primary: Gd<Button>,
         secondary: Gd<Button>,
+        primary_state: Option<BindingButtonState>,
+        secondary_state: Option<BindingButtonState>,
+        style_gen: u64,
     },
     ActionTrigger {
         pill: ChoicePill,
         button: Gd<Button>,
+        last_accent: Option<bool>,
     },
 }
 
@@ -68,8 +260,9 @@ pub(crate) struct RowVisual {
     label: Gd<Label>,
     control: RowControlVisual,
     reset_btn: Option<Gd<Button>>,
-    pad_x: f32,
-    pad_y: f32,
+    last_focused: Option<bool>,
+    last_is_default: Option<bool>,
+    style_gen: u64,
 }
 
 /// Live horizontal analog stick magnitude bar paired with a gold deadzone line.
@@ -207,12 +400,12 @@ fn make_action_button<T: ActionSink + GodotClass>(
     owner: &Gd<T>,
     desc: &'static str,
     action: RowUiAction,
+    cache: &OptionsStyleCache,
 ) -> Gd<Button> {
     let mut btn = Button::new_alloc();
     btn.set_text(text);
     btn.set_focus_mode(FocusMode::NONE);
-    style_compact_button(&mut btn);
-    btn.add_theme_font_size_override("font_size", font_px);
+    cache.apply_compact_button(&mut btn, BindingButtonState::Normal, Some(font_px));
     if !tooltip.is_empty() {
         btn.set_tooltip_text(tooltip);
     }
@@ -230,6 +423,7 @@ fn make_stepper_pair<T: ActionSink + GodotClass>(
     font_px: i32,
     owner: &Gd<T>,
     desc: &'static str,
+    cache: &OptionsStyleCache,
 ) -> (Gd<Button>, Gd<Button>) {
     let minus = make_action_button(
         "<",
@@ -241,6 +435,7 @@ fn make_stepper_pair<T: ActionSink + GodotClass>(
             row: idx,
             delta: -1,
         },
+        cache,
     );
     let plus = make_action_button(
         ">",
@@ -249,6 +444,7 @@ fn make_stepper_pair<T: ActionSink + GodotClass>(
         owner,
         desc,
         RowUiAction::StepRow { row: idx, delta: 1 },
+        cache,
     );
     (minus, plus)
 }
@@ -257,29 +453,21 @@ fn format_binding_text(
     settings: &PlayerSettings,
     action: &str,
     slot: BindingSlot,
-    listening: Option<&(String, BindingSlot)>,
+    listening: Option<&RebindListenState>,
 ) -> String {
     let tag = if slot == BindingSlot::Primary {
         "1"
     } else {
         "2"
     };
-    if listening.is_some_and(|(a, s)| a == action && *s == slot) {
-        return format!("{tag}: Press key / btn...");
+    if let Some(listen) = listening
+        && listen.matches(action, slot)
+    {
+        let secs = listen.remaining_secs_ceil().max(1);
+        return format!("{tag}: Press input ({secs}s)...");
     }
     let val = format_binding_slot(settings, action, slot);
     format!("{tag}: {val}")
-}
-
-fn style_binding_button(btn: &mut Gd<Button>, is_listening: bool, is_slot_focused: bool) {
-    style_compact_button(btn);
-    if is_listening {
-        btn.add_theme_color_override("font_color", TEXT_GOLD);
-    } else if is_slot_focused {
-        btn.add_theme_color_override("font_color", TEXT_CYAN);
-    } else {
-        btn.add_theme_color_override("font_color", TEXT_WHITE);
-    }
 }
 
 /// Layout parameters shared across all rows built for one Options tab.
@@ -297,6 +485,7 @@ pub(crate) fn build_tab_rows<T: ActionSink + GodotClass>(
     owner: &Gd<T>,
     settings: &PlayerSettings,
     layout: &RowBuildLayout<'_>,
+    cache: &OptionsStyleCache,
 ) -> (Vec<RowVisual>, Option<DeadzoneMeter>) {
     clear_children(rows_box.upcast_mut::<godot::classes::Node>());
     let RowBuildLayout {
@@ -313,8 +502,6 @@ pub(crate) fn build_tab_rows<T: ActionSink + GodotClass>(
     };
     let font_row = scaled_font(if is_drawer { 13 } else { 14 }, eff_scale);
     let font_btn = scaled_font(if is_drawer { 12 } else { 13 }, eff_scale);
-    let pad_x = (if is_drawer { 9.0 } else { 12.0 }) * eff_scale;
-    let pad_y = (if is_drawer { 5.0 } else { 6.0 }) * eff_scale;
     let sep = ((if is_drawer { 5.0 } else { 8.0 }) * eff_scale).round() as i32;
 
     let mut visuals = Vec::with_capacity(rows.len());
@@ -352,7 +539,8 @@ pub(crate) fn build_tab_rows<T: ActionSink + GodotClass>(
                     value,
                 } => {
                     let tip = format!("{min}..={max} (step {step})");
-                    let (mut minus, mut plus) = make_stepper_pair(idx, &tip, font_btn, owner, desc);
+                    let (mut minus, mut plus) =
+                        make_stepper_pair(idx, &tip, font_btn, owner, desc, cache);
                     minus.set_disabled(value <= min);
                     plus.set_disabled(value >= max);
                     hbox.add_child(&minus);
@@ -374,7 +562,8 @@ pub(crate) fn build_tab_rows<T: ActionSink + GodotClass>(
                 }
                 RowControl::Cycle { index, count } => {
                     let tip = format!("{}/{count}", index + 1);
-                    let (mut minus, mut plus) = make_stepper_pair(idx, &tip, font_btn, owner, desc);
+                    let (mut minus, mut plus) =
+                        make_stepper_pair(idx, &tip, font_btn, owner, desc, cache);
                     minus.set_disabled(count <= 1);
                     plus.set_disabled(count <= 1);
                     hbox.add_child(&minus);
@@ -386,7 +575,7 @@ pub(crate) fn build_tab_rows<T: ActionSink + GodotClass>(
                     RowControlVisual::Cycle { pill, minus, plus }
                 }
                 RowControl::Step => {
-                    let (minus, plus) = make_stepper_pair(idx, "", font_btn, owner, desc);
+                    let (minus, plus) = make_stepper_pair(idx, "", font_btn, owner, desc, cache);
                     hbox.add_child(&minus);
 
                     let pill = ChoicePill::create(&row.value, eff_scale);
@@ -406,10 +595,14 @@ pub(crate) fn build_tab_rows<T: ActionSink + GodotClass>(
                         owner,
                         desc,
                         RowUiAction::StepRow { row: idx, delta: 0 },
+                        cache,
                     );
                     hbox.add_child(&button);
 
-                    RowControlVisual::Toggle { pill }
+                    RowControlVisual::Toggle {
+                        pill,
+                        last_enabled: Some(enabled),
+                    }
                 }
                 RowControl::Binding { action } => {
                     let primary = make_action_button(
@@ -422,6 +615,7 @@ pub(crate) fn build_tab_rows<T: ActionSink + GodotClass>(
                             row: idx,
                             slot: BindingSlot::Primary,
                         },
+                        cache,
                     );
                     let secondary = make_action_button(
                         &format_binding_text(settings, action, BindingSlot::Secondary, None),
@@ -433,6 +627,7 @@ pub(crate) fn build_tab_rows<T: ActionSink + GodotClass>(
                             row: idx,
                             slot: BindingSlot::Secondary,
                         },
+                        cache,
                     );
                     hbox.add_child(&primary);
                     hbox.add_child(&secondary);
@@ -441,11 +636,15 @@ pub(crate) fn build_tab_rows<T: ActionSink + GodotClass>(
                         action,
                         primary,
                         secondary,
+                        primary_state: None,
+                        secondary_state: None,
+                        style_gen: 0,
                     }
                 }
                 RowControl::ActionTrigger => {
+                    let active = row.value == "Active";
                     let mut pill = ChoicePill::create(&row.value, eff_scale);
-                    pill.set_visible(row.value == "Active");
+                    pill.set_visible(active);
                     hbox.add_child(pill.root());
 
                     let btn_label = if row.label.contains("Reset") {
@@ -460,10 +659,15 @@ pub(crate) fn build_tab_rows<T: ActionSink + GodotClass>(
                         owner,
                         desc,
                         RowUiAction::StepRow { row: idx, delta: 0 },
+                        cache,
                     );
                     hbox.add_child(&button);
 
-                    RowControlVisual::ActionTrigger { pill, button }
+                    RowControlVisual::ActionTrigger {
+                        pill,
+                        button,
+                        last_accent: None,
+                    }
                 }
             };
 
@@ -477,13 +681,16 @@ pub(crate) fn build_tab_rows<T: ActionSink + GodotClass>(
                     owner,
                     desc,
                     RowUiAction::ResetRow(idx),
+                    cache,
                 );
                 btn.set_disabled(row.is_default);
                 hbox.add_child(&btn);
                 Some(btn)
             };
 
-            let mut panel = compact_card(&hbox, pad_x, pad_y, BORDER_GLASS);
+            let mut panel = PanelContainer::new_alloc();
+            cache.apply_row_card(&mut panel, false);
+            panel.add_child(&hbox);
             panel.set_tooltip_text(row.description);
             rows_box.add_child(&panel);
 
@@ -498,8 +705,9 @@ pub(crate) fn build_tab_rows<T: ActionSink + GodotClass>(
                 label,
                 control,
                 reset_btn,
-                pad_x,
-                pad_y,
+                last_focused: Some(false),
+                last_is_default: None,
+                style_gen: cache.generation(),
             });
         }
     }
@@ -507,37 +715,59 @@ pub(crate) fn build_tab_rows<T: ActionSink + GodotClass>(
     (visuals, deadzone_meter)
 }
 
+/// Parameters passed into [`sync_rows_in_place`] for a single frame update.
+pub(crate) struct RowSyncCtx<'a> {
+    pub(crate) settings: &'a PlayerSettings,
+    pub(crate) focused_row: usize,
+    pub(crate) focused_slot: BindingSlot,
+    pub(crate) listening: Option<&'a RebindListenState>,
+    pub(crate) scale: f32,
+    pub(crate) cache: &'a OptionsStyleCache,
+}
+
 /// Synchronizes all row controls, default markers, focus highlight, and binding
 /// slots completely in place without destroying or recreating child nodes.
 pub(crate) fn sync_rows_in_place(
     visuals: &mut [RowVisual],
     rows: &[OptionRow],
-    settings: &PlayerSettings,
-    focused_row: usize,
-    focused_slot: BindingSlot,
-    listening: Option<&(String, BindingSlot)>,
-    scale: f32,
+    ctx: &RowSyncCtx<'_>,
 ) {
+    let RowSyncCtx {
+        settings,
+        focused_row,
+        focused_slot,
+        listening,
+        scale,
+        cache,
+    } = *ctx;
+    let cache_gen = cache.generation();
     for (idx, (vis, row)) in visuals.iter_mut().zip(rows.iter()).enumerate() {
         let is_focused = idx == focused_row;
-        apply_row_card_style(&mut vis.panel, is_focused, vis.pad_x, vis.pad_y);
+        if vis.last_focused != Some(is_focused) || vis.style_gen != cache_gen {
+            cache.apply_row_card(&mut vis.panel, is_focused);
+            vis.style_gen = cache_gen;
+        }
 
-        let label_text = if row.is_default {
-            row.label.clone()
-        } else {
-            format!("• {}", row.label)
-        };
-        vis.label.set_text(&label_text);
-        vis.label.add_theme_color_override(
-            "font_color",
-            if !row.is_default {
-                TEXT_GOLD
-            } else if is_focused {
-                TEXT_CYAN
+        if vis.last_focused != Some(is_focused) || vis.last_is_default != Some(row.is_default) {
+            let label_text = if row.is_default {
+                row.label.clone()
             } else {
-                TEXT_WHITE
-            },
-        );
+                format!("• {}", row.label)
+            };
+            vis.label.set_text(&label_text);
+            vis.label.add_theme_color_override(
+                "font_color",
+                if !row.is_default {
+                    TEXT_GOLD
+                } else if is_focused {
+                    TEXT_CYAN
+                } else {
+                    TEXT_WHITE
+                },
+            );
+            vis.last_focused = Some(is_focused);
+            vis.last_is_default = Some(row.is_default);
+        }
 
         match (&mut vis.control, row.control) {
             (
@@ -562,21 +792,25 @@ pub(crate) fn sync_rows_in_place(
             (RowControlVisual::Step { pill }, RowControl::Step) => {
                 pill.set_text(&row.value);
             }
-            (RowControlVisual::Toggle { pill }, RowControl::Toggle(enabled)) => {
-                pill.set_enabled(enabled);
+            (RowControlVisual::Toggle { pill, last_enabled }, RowControl::Toggle(enabled)) => {
+                if *last_enabled != Some(enabled) {
+                    pill.set_enabled(enabled);
+                    *last_enabled = Some(enabled);
+                }
             }
             (
                 RowControlVisual::Binding {
                     action,
                     primary,
                     secondary,
+                    primary_state,
+                    secondary_state,
+                    style_gen,
                 },
                 RowControl::Binding { .. },
             ) => {
-                let p_listen =
-                    listening.is_some_and(|(a, s)| a == *action && *s == BindingSlot::Primary);
-                let s_listen =
-                    listening.is_some_and(|(a, s)| a == *action && *s == BindingSlot::Secondary);
+                let p_listen = listening.is_some_and(|l| l.matches(action, BindingSlot::Primary));
+                let s_listen = listening.is_some_and(|l| l.matches(action, BindingSlot::Secondary));
                 primary.set_text(&format_binding_text(
                     settings,
                     action,
@@ -589,22 +823,42 @@ pub(crate) fn sync_rows_in_place(
                     BindingSlot::Secondary,
                     listening,
                 ));
-                style_binding_button(
-                    primary,
+                let next_p = BindingButtonState::resolve(
                     p_listen,
                     is_focused && focused_slot == BindingSlot::Primary,
+                    !row.is_default,
                 );
-                style_binding_button(
-                    secondary,
+                let next_s = BindingButtonState::resolve(
                     s_listen,
                     is_focused && focused_slot == BindingSlot::Secondary,
+                    !row.is_default,
                 );
+                let gen_changed = *style_gen != cache_gen;
+                if gen_changed || *primary_state != Some(next_p) {
+                    cache.apply_compact_button(primary, next_p, None);
+                    *primary_state = Some(next_p);
+                }
+                if gen_changed || *secondary_state != Some(next_s) {
+                    cache.apply_compact_button(secondary, next_s, None);
+                    *secondary_state = Some(next_s);
+                }
+                *style_gen = cache_gen;
             }
-            (RowControlVisual::ActionTrigger { pill, button }, RowControl::ActionTrigger) => {
+            (
+                RowControlVisual::ActionTrigger {
+                    pill,
+                    button,
+                    last_accent,
+                },
+                RowControl::ActionTrigger,
+            ) => {
                 let active = row.value == "Active";
                 pill.set_text(&row.value);
                 pill.set_visible(active);
-                pill.set_accent(active, scale);
+                if *last_accent != Some(active) {
+                    pill.set_accent(active, scale);
+                    *last_accent = Some(active);
+                }
                 button.set_disabled(active && !row.label.contains("Reset"));
             }
             _ => {}

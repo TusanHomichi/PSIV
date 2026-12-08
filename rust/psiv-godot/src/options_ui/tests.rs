@@ -1,15 +1,20 @@
 use std::collections::BTreeMap;
 
+use godot::global::{JoyButton, Key};
 use godot::prelude::{Rect2, Vector2};
 use psiv_data::settings::{
     ActionBinding, BindingSlot, ControllerGlyphs, JoyAxisBinding, default_action_bindings,
 };
 
+use super::close_button_label;
+use super::input_bridge::{JoyNavAction, joy_button_nav_action};
 use super::nav::{HoldRepeater, OptionsNavState, RectLerp, StickAxisState};
 use super::rebind::{
-    CapturedInput, apply_rebind_with_swap, clear_secondary_slot, deadzone_threshold,
-    stick_exceeds_deadzone, stick_magnitude,
+    CapturedInput, REBIND_TIMEOUT_S, RebindCaptureDecision, RebindListenState,
+    apply_rebind_with_swap, classify_rebind_joy_button, classify_rebind_key, clear_secondary_slot,
+    deadzone_threshold, stick_exceeds_deadzone, stick_magnitude,
 };
+use super::rows::{BindingButtonState, OptionsStyleCache, StyleCacheKey};
 use crate::options_model::OptionsTab;
 use crate::shell_ui::ToastTone;
 
@@ -233,4 +238,160 @@ fn smart_rebind_swaps_moves_clears_secondary_and_evaluates_deadzone() {
     assert!((stick_magnitude(0.6, 0.8) - 1.0).abs() < 1e-6);
     assert!(!stick_exceeds_deadzone(0.10, 0.10, 20));
     assert!(stick_exceeds_deadzone(0.20, 0.20, 25));
+}
+
+#[test]
+fn rebind_timeout_and_guide_cancel_without_mutating_bindings() {
+    let bindings = default_action_bindings();
+    let snapshot = bindings.clone();
+
+    let mut listen = RebindListenState::new("ui_accept".to_owned(), BindingSlot::Primary);
+    assert_eq!(listen.remaining_s, REBIND_TIMEOUT_S);
+    assert_eq!(listen.remaining_secs_ceil(), 5);
+    assert!(listen.matches("ui_accept", BindingSlot::Primary));
+    assert!(!listen.matches("ui_accept", BindingSlot::Secondary));
+
+    // Tick 1.1s -> 3.9s remaining -> ceil 4s in prompts.
+    assert!(!listen.tick(1.1));
+    assert_eq!(listen.remaining_secs_ceil(), 4);
+    let pad_prompt = listen.listening_prompt(ControllerGlyphs::Xbox);
+    assert!(
+        pad_prompt.contains("(Guide or 4s cancels)"),
+        "unexpected controller prompt: {pad_prompt}"
+    );
+    let kb_prompt = listen.listening_prompt(ControllerGlyphs::Keyboard);
+    assert!(
+        kb_prompt.contains("(Esc or 4s cancels)"),
+        "unexpected keyboard prompt: {kb_prompt}"
+    );
+
+    // Guide button and Escape immediately cancel without producing a binding.
+    assert_eq!(
+        classify_rebind_joy_button(JoyButton::GUIDE),
+        RebindCaptureDecision::Cancel
+    );
+    assert_eq!(
+        classify_rebind_key(Key::ESCAPE),
+        RebindCaptureDecision::Cancel
+    );
+    assert_eq!(
+        classify_rebind_joy_button(JoyButton::A),
+        RebindCaptureDecision::Bind(CapturedInput::JoyButton(0))
+    );
+    assert_eq!(
+        classify_rebind_key(Key::K),
+        RebindCaptureDecision::Bind(CapturedInput::Key("K".to_owned()))
+    );
+
+    // Remaining time expires cleanly at 5.0s total.
+    assert!(!listen.tick(3.8));
+    assert_eq!(listen.remaining_secs_ceil(), 1);
+    assert!(listen.tick(0.2));
+    assert_eq!(listen.remaining_secs_ceil(), 0);
+    assert_eq!(bindings, snapshot);
+}
+
+#[test]
+fn joy_start_closes_options_instead_of_resetting_tab_and_close_label_tracks_glyphs() {
+    for family in [
+        ControllerGlyphs::Xbox,
+        ControllerGlyphs::PlayStation,
+        ControllerGlyphs::Nintendo,
+        ControllerGlyphs::Keyboard,
+    ] {
+        assert_eq!(
+            joy_button_nav_action(family, JoyButton::START),
+            Some(JoyNavAction::Close),
+            "Start must close Options (never ResetTab) under {family:?}"
+        );
+        assert_eq!(
+            joy_button_nav_action(family, JoyButton::Y),
+            Some(JoyNavAction::ResetRow)
+        );
+        assert_eq!(
+            joy_button_nav_action(family, JoyButton::X),
+            Some(JoyNavAction::ClearSecondary)
+        );
+        assert_eq!(
+            joy_button_nav_action(family, JoyButton::LEFT_SHOULDER),
+            Some(JoyNavAction::PrevTab)
+        );
+        assert_eq!(
+            joy_button_nav_action(family, JoyButton::RIGHT_SHOULDER),
+            Some(JoyNavAction::NextTab)
+        );
+    }
+
+    assert_eq!(
+        joy_button_nav_action(ControllerGlyphs::Xbox, JoyButton::A),
+        Some(JoyNavAction::Confirm)
+    );
+    assert_eq!(
+        joy_button_nav_action(ControllerGlyphs::Xbox, JoyButton::B),
+        Some(JoyNavAction::Close)
+    );
+    assert_eq!(
+        joy_button_nav_action(ControllerGlyphs::Nintendo, JoyButton::B),
+        Some(JoyNavAction::Confirm)
+    );
+    assert_eq!(
+        joy_button_nav_action(ControllerGlyphs::Nintendo, JoyButton::A),
+        Some(JoyNavAction::Close)
+    );
+
+    assert_eq!(
+        close_button_label(ControllerGlyphs::Keyboard),
+        "Close [Esc / F1]"
+    );
+    assert_eq!(
+        close_button_label(ControllerGlyphs::Auto),
+        "Close [Esc / F1]"
+    );
+    assert_eq!(
+        close_button_label(ControllerGlyphs::Xbox),
+        "Close [B / Start]"
+    );
+    assert_eq!(
+        close_button_label(ControllerGlyphs::PlayStation),
+        "Close [Circle]"
+    );
+    assert_eq!(
+        close_button_label(ControllerGlyphs::Nintendo),
+        "Close [B / +]"
+    );
+}
+
+#[test]
+fn style_cache_key_and_binding_button_state_precedence_work_without_godot() {
+    let k1 = StyleCacheKey::from_layout(1.0, true);
+    let k2 = StyleCacheKey::from_layout(1.0001, true);
+    let k_modal = StyleCacheKey::from_layout(1.0, false);
+    let k_scaled = StyleCacheKey::from_layout(1.25, true);
+    assert_eq!(k1, k2);
+    assert_ne!(k1, k_modal);
+    assert_ne!(k1, k_scaled);
+    assert_eq!(k1.row_padding(), (9.0, 5.0));
+    assert_eq!(k_modal.row_padding(), (12.0, 6.0));
+
+    let mut cache = OptionsStyleCache::new();
+    let gen0 = cache.generation();
+    cache.clear();
+    assert_ne!(cache.generation(), gen0);
+
+    assert_eq!(
+        BindingButtonState::resolve(true, true, true),
+        BindingButtonState::Listening
+    );
+    assert_eq!(
+        BindingButtonState::resolve(false, true, true),
+        BindingButtonState::Focused
+    );
+    assert_eq!(
+        BindingButtonState::resolve(false, false, true),
+        BindingButtonState::Modified
+    );
+    assert_eq!(
+        BindingButtonState::resolve(false, false, false),
+        BindingButtonState::Normal
+    );
 }
