@@ -315,7 +315,7 @@ PYTHONPATH=. python3 tools/py_suite.py
 cargo fmt --manifest-path rust/Cargo.toml --all --check
 cargo test --manifest-path rust/Cargo.toml --workspace --no-fail-fast
 cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings
-nix develop --command python3 tools/certify.py
+PSIV_GODOT_SLOTS=4 nix develop --command python3 tools/certify.py --jobs 4
 ```
 
 Run these sequentially: `python3 tools/gate.py` runs exactly this list, in
@@ -460,12 +460,14 @@ dir shared between worktrees does not (the tool's docstring says why). A gate mi
 partial, and a partial gate is recorded as a failure: green takes the full
 tier, on a clean tree, with every command exiting 0 and no input missing.
 The full gate is `python3 tools/gate.py`, run from the root. It runs exactly the six
-commands above, with the env prefixes and flags written there, in two lanes
+commands above, with the env prefixes and flags written there, in three lanes
 side by side (`GATE_LANES`), each running its commands one at a time in the
-order above: the Python checks in one, cargo fmt, test and
-clippy and then certify in the other, so every command that builds the debug
-target stays in one lane and the run takes its longest lane rather than the
-sum of all six. The fast tier is one lane. It
+order above: cargo test and clippy in one, the Python checks and the
+repository checks in another, and cargo fmt followed by certify in the third.
+certify's `psiv-godot` build shares the debug target with the test lane, but
+only waits on it, and the test lane never waits back, so the lanes cannot
+deadlock; the run takes its longest lane rather than the sum of all six. The
+fast tier is one lane. It
 writes one log per command plus `receipt.json` under
 `build/gate/<UTC stamp>-<short sha>/` (or the directory `PSIV_GATE_RECEIPT`
 names, which is how `tools/pr_gate.py` reads its own run's receipt and no
@@ -495,7 +497,9 @@ checkout's `build/` (`build/gate/.lock` and `build/continuation-heavy.lock`).
 The gate's last step is presentation certification, `tools/certify.py [--jobs N]`
 (Godot, Xvfb and the local oracle frames required, the first two from the dev
 shell, which is why the step enters it; pairs and doctrine in
-[scene presentation](scenes/SCENE_PRESENTATION.md)). Every pull request's gate
+[scene presentation](scenes/SCENE_PRESENTATION.md)). The gate runs it with
+four capture workers (`--jobs 4`, `PSIV_GODOT_SLOTS=4`) because it holds the
+machine exclusively. Every pull request's gate
 runs every pair, so a pair that drifts fails that merge rather than the
 next person to run certify
 ([#269](https://github.com/TusanHomichi/PSIV/issues/269)). Run it alone for any change to

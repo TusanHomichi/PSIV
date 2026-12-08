@@ -177,7 +177,8 @@ class DocAgreementCase(unittest.TestCase):
 
     def test_the_full_gate_certifies_and_the_fast_tier_does_not(self):
         # #269: a pair drifted for three days because no merge ran certify.
-        self.assertEqual(CERTIFY_COMMAND, "nix develop --command python3 tools/certify.py")
+        self.assertEqual(CERTIFY_COMMAND,
+                         "PSIV_GODOT_SLOTS=4 nix develop --command python3 tools/certify.py --jobs 4")
         self.assertNotIn(CERTIFY_COMMAND, FAST_COMMANDS)
 
     def test_fast_commands_are_the_second_run_checks_block(self):
