@@ -9,6 +9,7 @@ use serde::ser::{
     SerializeTupleStruct, SerializeTupleVariant,
 };
 
+use super::key_ser::KeySerializer;
 use crate::PackError;
 
 impl ser::Error for PackError {
@@ -51,6 +52,14 @@ pub fn pack_bytes_unsorted<T: serde::Serialize + ?Sized>(value: &T) -> Result<Ve
     Ok(text.into_bytes())
 }
 
+/// Whether a serialized value emitted a JSON integer (for single-line compact
+/// integer array detection matching [`super::dumps`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scalar {
+    Int,
+    Other,
+}
+
 struct Serializer<'a> {
     out: &'a mut String,
     sort_keys: bool,
@@ -63,7 +72,7 @@ impl<'a> Serializer<'a> {
         sort_keys: bool,
         level: usize,
         value: &T,
-    ) -> Result<(), PackError> {
+    ) -> Result<Scalar, PackError> {
         value.serialize(&mut Serializer {
             out,
             sort_keys,
@@ -71,9 +80,9 @@ impl<'a> Serializer<'a> {
         })
     }
 
-    fn write_int(&mut self, v: impl std::fmt::Display) -> Result<(), PackError> {
+    fn write_int(&mut self, v: impl std::fmt::Display) -> Result<Scalar, PackError> {
         let _ = write!(self.out, "{v}");
-        Ok(())
+        Ok(Scalar::Int)
     }
 
     fn write_variant_open(&mut self, variant: &str) {
@@ -107,7 +116,7 @@ impl<'a> Serializer<'a> {
 }
 
 impl<'a> serde::Serializer for &'a mut Serializer<'_> {
-    type Ok = ();
+    type Ok = Scalar;
     type Error = PackError;
 
     type SerializeSeq = SeqSerializer<'a>;
@@ -118,94 +127,101 @@ impl<'a> serde::Serializer for &'a mut Serializer<'_> {
     type SerializeStruct = MapSerializer<'a>;
     type SerializeStructVariant = StructVariantSerializer<'a>;
 
-    fn serialize_bool(self, v: bool) -> Result<(), PackError> {
+    fn serialize_bool(self, v: bool) -> Result<Scalar, PackError> {
         self.out.push_str(if v { "true" } else { "false" });
-        Ok(())
+        Ok(Scalar::Other)
     }
 
-    fn serialize_i8(self, v: i8) -> Result<(), PackError> {
+    fn serialize_i8(self, v: i8) -> Result<Scalar, PackError> {
         self.write_int(v)
     }
 
-    fn serialize_i16(self, v: i16) -> Result<(), PackError> {
+    fn serialize_i16(self, v: i16) -> Result<Scalar, PackError> {
         self.write_int(v)
     }
 
-    fn serialize_i32(self, v: i32) -> Result<(), PackError> {
+    fn serialize_i32(self, v: i32) -> Result<Scalar, PackError> {
         self.write_int(v)
     }
 
-    fn serialize_i64(self, v: i64) -> Result<(), PackError> {
+    fn serialize_i64(self, v: i64) -> Result<Scalar, PackError> {
         self.write_int(v)
     }
 
-    fn serialize_i128(self, v: i128) -> Result<(), PackError> {
+    fn serialize_i128(self, v: i128) -> Result<Scalar, PackError> {
         self.write_int(v)
     }
 
-    fn serialize_u8(self, v: u8) -> Result<(), PackError> {
+    fn serialize_u8(self, v: u8) -> Result<Scalar, PackError> {
         self.write_int(v)
     }
 
-    fn serialize_u16(self, v: u16) -> Result<(), PackError> {
+    fn serialize_u16(self, v: u16) -> Result<Scalar, PackError> {
         self.write_int(v)
     }
 
-    fn serialize_u32(self, v: u32) -> Result<(), PackError> {
+    fn serialize_u32(self, v: u32) -> Result<Scalar, PackError> {
         self.write_int(v)
     }
 
-    fn serialize_u64(self, v: u64) -> Result<(), PackError> {
+    fn serialize_u64(self, v: u64) -> Result<Scalar, PackError> {
         self.write_int(v)
     }
 
-    fn serialize_u128(self, v: u128) -> Result<(), PackError> {
+    fn serialize_u128(self, v: u128) -> Result<Scalar, PackError> {
         self.write_int(v)
     }
 
-    fn serialize_f32(self, v: f32) -> Result<(), PackError> {
+    fn serialize_f32(self, v: f32) -> Result<Scalar, PackError> {
         self.out.push_str(&super::float_repr(f64::from(v)));
-        Ok(())
+        Ok(Scalar::Other)
     }
 
-    fn serialize_f64(self, v: f64) -> Result<(), PackError> {
+    fn serialize_f64(self, v: f64) -> Result<Scalar, PackError> {
         self.out.push_str(&super::float_repr(v));
-        Ok(())
+        Ok(Scalar::Other)
     }
 
-    fn serialize_char(self, v: char) -> Result<(), PackError> {
+    fn serialize_char(self, v: char) -> Result<Scalar, PackError> {
         let mut buf = [0u8; 4];
         self.serialize_str(v.encode_utf8(&mut buf))
     }
 
-    fn serialize_str(self, v: &str) -> Result<(), PackError> {
+    fn serialize_str(self, v: &str) -> Result<Scalar, PackError> {
         super::write_str(self.out, v);
-        Ok(())
+        Ok(Scalar::Other)
     }
 
-    fn serialize_bytes(self, v: &[u8]) -> Result<(), PackError> {
-        let mut seq = self.serialize_seq(Some(v.len()))?;
-        for &byte in v {
-            seq.push(&byte)?;
+    fn serialize_bytes(self, v: &[u8]) -> Result<Scalar, PackError> {
+        if v.is_empty() {
+            self.out.push_str("[]");
+            return Ok(Scalar::Other);
         }
-        seq.finish();
-        Ok(())
+        self.out.push('[');
+        for (i, &byte) in v.iter().enumerate() {
+            if i > 0 {
+                self.out.push_str(", ");
+            }
+            let _ = write!(self.out, "{byte}");
+        }
+        self.out.push(']');
+        Ok(Scalar::Other)
     }
 
-    fn serialize_none(self) -> Result<(), PackError> {
+    fn serialize_none(self) -> Result<Scalar, PackError> {
         self.serialize_unit()
     }
 
-    fn serialize_some<T: serde::Serialize + ?Sized>(self, value: &T) -> Result<(), PackError> {
+    fn serialize_some<T: serde::Serialize + ?Sized>(self, value: &T) -> Result<Scalar, PackError> {
         value.serialize(self)
     }
 
-    fn serialize_unit(self) -> Result<(), PackError> {
+    fn serialize_unit(self) -> Result<Scalar, PackError> {
         self.out.push_str("null");
-        Ok(())
+        Ok(Scalar::Other)
     }
 
-    fn serialize_unit_struct(self, _name: &'static str) -> Result<(), PackError> {
+    fn serialize_unit_struct(self, _name: &'static str) -> Result<Scalar, PackError> {
         self.serialize_unit()
     }
 
@@ -214,7 +230,7 @@ impl<'a> serde::Serializer for &'a mut Serializer<'_> {
         _name: &'static str,
         _variant_index: u32,
         variant: &'static str,
-    ) -> Result<(), PackError> {
+    ) -> Result<Scalar, PackError> {
         self.serialize_str(variant)
     }
 
@@ -222,7 +238,7 @@ impl<'a> serde::Serializer for &'a mut Serializer<'_> {
         self,
         _name: &'static str,
         value: &T,
-    ) -> Result<(), PackError> {
+    ) -> Result<Scalar, PackError> {
         value.serialize(self)
     }
 
@@ -232,21 +248,21 @@ impl<'a> serde::Serializer for &'a mut Serializer<'_> {
         _variant_index: u32,
         variant: &'static str,
         value: &T,
-    ) -> Result<(), PackError> {
+    ) -> Result<Scalar, PackError> {
         self.write_variant_open(variant);
         Serializer::serialize_child(self.out, self.sort_keys, self.level + 1, value)?;
         super::indent(self.out, self.level);
         self.out.push('}');
-        Ok(())
+        Ok(Scalar::Other)
     }
 
-    fn serialize_seq(self, _len: Option<usize>) -> Result<SeqSerializer<'a>, PackError> {
-        Ok(SeqSerializer {
-            out: self.out,
-            sort_keys: self.sort_keys,
-            level: self.level,
-            count: 0,
-        })
+    fn serialize_seq(self, len: Option<usize>) -> Result<SeqSerializer<'a>, PackError> {
+        Ok(SeqSerializer::new(
+            self.out,
+            self.sort_keys,
+            self.level,
+            len,
+        ))
     }
 
     fn serialize_tuple(self, len: usize) -> Result<SeqSerializer<'a>, PackError> {
@@ -266,18 +282,13 @@ impl<'a> serde::Serializer for &'a mut Serializer<'_> {
         _name: &'static str,
         _variant_index: u32,
         variant: &'static str,
-        _len: usize,
+        len: usize,
     ) -> Result<TupleVariantSerializer<'a>, PackError> {
         self.write_variant_open(variant);
         let sort_keys = self.sort_keys;
         let outer_level = self.level;
         Ok(TupleVariantSerializer {
-            seq: SeqSerializer {
-                out: self.out,
-                sort_keys,
-                level: outer_level + 1,
-                count: 0,
-            },
+            seq: SeqSerializer::new(self.out, sort_keys, outer_level + 1, Some(len)),
             outer_level,
         })
     }
@@ -320,39 +331,94 @@ impl<'a> serde::Serializer for &'a mut Serializer<'_> {
     }
 }
 
+enum SeqState {
+    /// Empty so far, or every element seen so far was a JSON integer.
+    /// `buf` stores elements separated by `", "` (without brackets).
+    Compact { buf: String, count: usize },
+    /// At least one non-integer element was seen; streaming multi-line to `out`.
+    Expanded,
+}
+
 struct SeqSerializer<'a> {
     out: &'a mut String,
     sort_keys: bool,
     level: usize,
-    count: usize,
+    state: SeqState,
 }
 
 impl<'a> SeqSerializer<'a> {
-    fn push<T: serde::Serialize + ?Sized>(&mut self, value: &T) -> Result<(), PackError> {
-        if self.count == 0 {
-            self.out.push('[');
-        } else {
-            self.out.push(',');
+    fn new(out: &'a mut String, sort_keys: bool, level: usize, len: Option<usize>) -> Self {
+        let cap = len.map_or(0, |n| n.min(512) * 4);
+        Self {
+            out,
+            sort_keys,
+            level,
+            state: SeqState::Compact {
+                buf: String::with_capacity(cap),
+                count: 0,
+            },
         }
-        super::indent(self.out, self.level + 1);
-        Serializer::serialize_child(self.out, self.sort_keys, self.level + 1, value)?;
-        self.count += 1;
+    }
+
+    fn push<T: serde::Serialize + ?Sized>(&mut self, value: &T) -> Result<(), PackError> {
+        match &mut self.state {
+            SeqState::Compact { buf, count } => {
+                let prev_len = buf.len();
+                if *count > 0 {
+                    buf.push_str(", ");
+                }
+                let elem_start = buf.len();
+                let kind = Serializer::serialize_child(buf, self.sort_keys, self.level + 1, value)?;
+                if kind == Scalar::Int {
+                    *count += 1;
+                } else {
+                    self.out.push('[');
+                    if *count > 0 {
+                        for (i, token) in buf[..prev_len].split(", ").enumerate() {
+                            if i > 0 {
+                                self.out.push(',');
+                            }
+                            super::indent(self.out, self.level + 1);
+                            self.out.push_str(token);
+                        }
+                        self.out.push(',');
+                    }
+                    super::indent(self.out, self.level + 1);
+                    self.out.push_str(&buf[elem_start..]);
+                    self.state = SeqState::Expanded;
+                }
+            }
+            SeqState::Expanded => {
+                self.out.push(',');
+                super::indent(self.out, self.level + 1);
+                Serializer::serialize_child(self.out, self.sort_keys, self.level + 1, value)?;
+            }
+        }
         Ok(())
     }
 
     fn finish(self) -> &'a mut String {
-        if self.count == 0 {
-            self.out.push_str("[]");
-        } else {
-            super::indent(self.out, self.level);
-            self.out.push(']');
+        match self.state {
+            SeqState::Compact { buf, count } => {
+                if count == 0 {
+                    self.out.push_str("[]");
+                } else {
+                    self.out.push('[');
+                    self.out.push_str(&buf);
+                    self.out.push(']');
+                }
+            }
+            SeqState::Expanded => {
+                super::indent(self.out, self.level);
+                self.out.push(']');
+            }
         }
         self.out
     }
 }
 
 impl SerializeSeq for SeqSerializer<'_> {
-    type Ok = ();
+    type Ok = Scalar;
     type Error = PackError;
 
     fn serialize_element<T: serde::Serialize + ?Sized>(
@@ -362,14 +428,14 @@ impl SerializeSeq for SeqSerializer<'_> {
         self.push(value)
     }
 
-    fn end(self) -> Result<(), PackError> {
+    fn end(self) -> Result<Scalar, PackError> {
         self.finish();
-        Ok(())
+        Ok(Scalar::Other)
     }
 }
 
 impl SerializeTuple for SeqSerializer<'_> {
-    type Ok = ();
+    type Ok = Scalar;
     type Error = PackError;
 
     fn serialize_element<T: serde::Serialize + ?Sized>(
@@ -379,14 +445,14 @@ impl SerializeTuple for SeqSerializer<'_> {
         self.push(value)
     }
 
-    fn end(self) -> Result<(), PackError> {
+    fn end(self) -> Result<Scalar, PackError> {
         self.finish();
-        Ok(())
+        Ok(Scalar::Other)
     }
 }
 
 impl SerializeTupleStruct for SeqSerializer<'_> {
-    type Ok = ();
+    type Ok = Scalar;
     type Error = PackError;
 
     fn serialize_field<T: serde::Serialize + ?Sized>(
@@ -396,9 +462,9 @@ impl SerializeTupleStruct for SeqSerializer<'_> {
         self.push(value)
     }
 
-    fn end(self) -> Result<(), PackError> {
+    fn end(self) -> Result<Scalar, PackError> {
         self.finish();
-        Ok(())
+        Ok(Scalar::Other)
     }
 }
 
@@ -408,7 +474,7 @@ struct TupleVariantSerializer<'a> {
 }
 
 impl SerializeTupleVariant for TupleVariantSerializer<'_> {
-    type Ok = ();
+    type Ok = Scalar;
     type Error = PackError;
 
     fn serialize_field<T: serde::Serialize + ?Sized>(
@@ -418,11 +484,11 @@ impl SerializeTupleVariant for TupleVariantSerializer<'_> {
         self.seq.push(value)
     }
 
-    fn end(self) -> Result<(), PackError> {
+    fn end(self) -> Result<Scalar, PackError> {
         let out = self.seq.finish();
         super::indent(out, self.outer_level);
         out.push('}');
-        Ok(())
+        Ok(Scalar::Other)
     }
 }
 
@@ -461,7 +527,8 @@ impl<'a> MapSerializer<'a> {
         match self {
             MapSerializer::Unsorted { out, level, count } => {
                 Self::write_key_prefix(out, *level, count, &key);
-                Serializer::serialize_child(out, false, *level + 1, value)
+                Serializer::serialize_child(out, false, *level + 1, value)?;
+                Ok(())
             }
             MapSerializer::Sorted { level, entries, .. } => {
                 let mut val = String::new();
@@ -521,7 +588,7 @@ impl<'a> MapSerializer<'a> {
 }
 
 impl SerializeMap for MapSerializer<'_> {
-    type Ok = ();
+    type Ok = Scalar;
     type Error = PackError;
 
     fn serialize_key<T: serde::Serialize + ?Sized>(&mut self, key: &T) -> Result<(), PackError> {
@@ -544,7 +611,8 @@ impl SerializeMap for MapSerializer<'_> {
     ) -> Result<(), PackError> {
         match self {
             MapSerializer::Unsorted { out, level, .. } => {
-                Serializer::serialize_child(out, false, *level + 1, value)
+                Serializer::serialize_child(out, false, *level + 1, value)?;
+                Ok(())
             }
             MapSerializer::Sorted {
                 level,
@@ -572,14 +640,14 @@ impl SerializeMap for MapSerializer<'_> {
         self.push_entry(Cow::Owned(key), value)
     }
 
-    fn end(self) -> Result<(), PackError> {
+    fn end(self) -> Result<Scalar, PackError> {
         self.finish()?;
-        Ok(())
+        Ok(Scalar::Other)
     }
 }
 
 impl SerializeStruct for MapSerializer<'_> {
-    type Ok = ();
+    type Ok = Scalar;
     type Error = PackError;
 
     fn serialize_field<T: serde::Serialize + ?Sized>(
@@ -590,9 +658,9 @@ impl SerializeStruct for MapSerializer<'_> {
         self.push_entry(Cow::Borrowed(key), value)
     }
 
-    fn end(self) -> Result<(), PackError> {
+    fn end(self) -> Result<Scalar, PackError> {
         self.finish()?;
-        Ok(())
+        Ok(Scalar::Other)
     }
 }
 
@@ -602,7 +670,7 @@ struct StructVariantSerializer<'a> {
 }
 
 impl SerializeStructVariant for StructVariantSerializer<'_> {
-    type Ok = ();
+    type Ok = Scalar;
     type Error = PackError;
 
     fn serialize_field<T: serde::Serialize + ?Sized>(
@@ -613,194 +681,11 @@ impl SerializeStructVariant for StructVariantSerializer<'_> {
         self.map.push_entry(Cow::Borrowed(key), value)
     }
 
-    fn end(self) -> Result<(), PackError> {
+    fn end(self) -> Result<Scalar, PackError> {
         let out = self.map.finish()?;
         super::indent(out, self.outer_level);
         out.push('}');
-        Ok(())
-    }
-}
-
-struct KeySerializer;
-
-impl serde::Serializer for KeySerializer {
-    type Ok = String;
-    type Error = PackError;
-
-    type SerializeSeq = serde::ser::Impossible<String, PackError>;
-    type SerializeTuple = serde::ser::Impossible<String, PackError>;
-    type SerializeTupleStruct = serde::ser::Impossible<String, PackError>;
-    type SerializeTupleVariant = serde::ser::Impossible<String, PackError>;
-    type SerializeMap = serde::ser::Impossible<String, PackError>;
-    type SerializeStruct = serde::ser::Impossible<String, PackError>;
-    type SerializeStructVariant = serde::ser::Impossible<String, PackError>;
-
-    fn serialize_bool(self, v: bool) -> Result<String, PackError> {
-        Ok(if v { "true" } else { "false" }.to_owned())
-    }
-
-    fn serialize_i8(self, v: i8) -> Result<String, PackError> {
-        Ok(v.to_string())
-    }
-
-    fn serialize_i16(self, v: i16) -> Result<String, PackError> {
-        Ok(v.to_string())
-    }
-
-    fn serialize_i32(self, v: i32) -> Result<String, PackError> {
-        Ok(v.to_string())
-    }
-
-    fn serialize_i64(self, v: i64) -> Result<String, PackError> {
-        Ok(v.to_string())
-    }
-
-    fn serialize_i128(self, v: i128) -> Result<String, PackError> {
-        Ok(v.to_string())
-    }
-
-    fn serialize_u8(self, v: u8) -> Result<String, PackError> {
-        Ok(v.to_string())
-    }
-
-    fn serialize_u16(self, v: u16) -> Result<String, PackError> {
-        Ok(v.to_string())
-    }
-
-    fn serialize_u32(self, v: u32) -> Result<String, PackError> {
-        Ok(v.to_string())
-    }
-
-    fn serialize_u64(self, v: u64) -> Result<String, PackError> {
-        Ok(v.to_string())
-    }
-
-    fn serialize_u128(self, v: u128) -> Result<String, PackError> {
-        Ok(v.to_string())
-    }
-
-    fn serialize_f32(self, _v: f32) -> Result<String, PackError> {
-        Err(PackError("JSON object keys cannot be floats".into()))
-    }
-
-    fn serialize_f64(self, _v: f64) -> Result<String, PackError> {
-        Err(PackError("JSON object keys cannot be floats".into()))
-    }
-
-    fn serialize_char(self, v: char) -> Result<String, PackError> {
-        Ok(v.to_string())
-    }
-
-    fn serialize_str(self, v: &str) -> Result<String, PackError> {
-        Ok(v.to_owned())
-    }
-
-    fn serialize_bytes(self, _v: &[u8]) -> Result<String, PackError> {
-        Err(PackError("JSON object keys cannot be byte arrays".into()))
-    }
-
-    fn serialize_none(self) -> Result<String, PackError> {
-        Err(PackError("JSON object keys cannot be None".into()))
-    }
-
-    fn serialize_some<T: serde::Serialize + ?Sized>(self, _value: &T) -> Result<String, PackError> {
-        Err(PackError("JSON object keys cannot be Option".into()))
-    }
-
-    fn serialize_unit(self) -> Result<String, PackError> {
-        Err(PackError("JSON object keys cannot be unit".into()))
-    }
-
-    fn serialize_unit_struct(self, _name: &'static str) -> Result<String, PackError> {
-        Err(PackError("JSON object keys cannot be unit structs".into()))
-    }
-
-    fn serialize_unit_variant(
-        self,
-        _name: &'static str,
-        _variant_index: u32,
-        variant: &'static str,
-    ) -> Result<String, PackError> {
-        Ok(variant.to_owned())
-    }
-
-    fn serialize_newtype_struct<T: serde::Serialize + ?Sized>(
-        self,
-        _name: &'static str,
-        value: &T,
-    ) -> Result<String, PackError> {
-        value.serialize(self)
-    }
-
-    fn serialize_newtype_variant<T: serde::Serialize + ?Sized>(
-        self,
-        _name: &'static str,
-        _variant_index: u32,
-        _variant: &'static str,
-        _value: &T,
-    ) -> Result<String, PackError> {
-        Err(PackError("JSON object keys cannot be enum variants".into()))
-    }
-
-    fn serialize_seq(
-        self,
-        _len: Option<usize>,
-    ) -> Result<serde::ser::Impossible<String, PackError>, PackError> {
-        Err(PackError("JSON object keys cannot be sequences".into()))
-    }
-
-    fn serialize_tuple(
-        self,
-        _len: usize,
-    ) -> Result<serde::ser::Impossible<String, PackError>, PackError> {
-        Err(PackError("JSON object keys cannot be tuples".into()))
-    }
-
-    fn serialize_tuple_struct(
-        self,
-        _name: &'static str,
-        _len: usize,
-    ) -> Result<serde::ser::Impossible<String, PackError>, PackError> {
-        Err(PackError("JSON object keys cannot be tuple structs".into()))
-    }
-
-    fn serialize_tuple_variant(
-        self,
-        _name: &'static str,
-        _variant_index: u32,
-        _variant: &'static str,
-        _len: usize,
-    ) -> Result<serde::ser::Impossible<String, PackError>, PackError> {
-        Err(PackError(
-            "JSON object keys cannot be tuple variants".into(),
-        ))
-    }
-
-    fn serialize_map(
-        self,
-        _len: Option<usize>,
-    ) -> Result<serde::ser::Impossible<String, PackError>, PackError> {
-        Err(PackError("JSON object keys cannot be maps".into()))
-    }
-
-    fn serialize_struct(
-        self,
-        _name: &'static str,
-        _len: usize,
-    ) -> Result<serde::ser::Impossible<String, PackError>, PackError> {
-        Err(PackError("JSON object keys cannot be structs".into()))
-    }
-
-    fn serialize_struct_variant(
-        self,
-        _name: &'static str,
-        _variant_index: u32,
-        _variant: &'static str,
-        _len: usize,
-    ) -> Result<serde::ser::Impossible<String, PackError>, PackError> {
-        Err(PackError(
-            "JSON object keys cannot be struct variants".into(),
-        ))
+        Ok(Scalar::Other)
     }
 }
 
@@ -897,5 +782,42 @@ mod tests {
         let error = dumps_serialize(&value, true).unwrap_err();
         assert!(error.0.contains("duplicate JSON key"), "{}", error.0);
         assert!(error.0.contains("alpha"), "{}", error.0);
+    }
+
+    #[test]
+    fn direct_serializer_matches_json_tree_for_compact_and_mixed_sequences() {
+        #[derive(Serialize)]
+        struct NewtypeInt(u16);
+
+        #[derive(Serialize)]
+        struct Grids {
+            rows: Vec<Vec<u8>>,
+            newtypes: Vec<NewtypeInt>,
+            opt_all_some: Vec<Option<i32>>,
+            opt_with_none: Vec<Option<i32>>,
+            ints_then_str: (u8, i16, &'static str),
+            int_pair: (u8, i16),
+            floats: Vec<f64>,
+            empty: Vec<u8>,
+        }
+
+        let value = Grids {
+            rows: vec![vec![8, 8, 0], vec![1, 2, 3]],
+            newtypes: vec![NewtypeInt(10), NewtypeInt(20)],
+            opt_all_some: vec![Some(1), Some(-2)],
+            opt_with_none: vec![Some(1), None, Some(3)],
+            ints_then_str: (4, -5, "end"),
+            int_pair: (4, -5),
+            floats: vec![1.0, 2.5],
+            empty: Vec::new(),
+        };
+        let via_tree = dumps(&Json::from_serialize(&value, "grids").unwrap(), true);
+        let direct = dumps_serialize(&value, true).unwrap();
+        assert_eq!(direct, via_tree);
+        assert!(direct.contains("[8, 8, 0]"));
+        assert!(direct.contains("[10, 20]"));
+        assert!(direct.contains("[1, -2]"));
+        assert!(direct.contains("[4, -5]"));
+        assert!(direct.contains("\"floats\": [\n    1.0,\n    2.5\n  ]"));
     }
 }

@@ -636,7 +636,7 @@ mod tests {
         assert!(text.contains("\"pixels_per_frame\": 1.0"), "{text}");
         assert!(text.contains("\"pixels_per_frame\": 2.0"), "{text}");
         assert!(text.contains("\"frames\": 8"), "{text}");
-        assert!(text.contains("\"standing_still\": [\n"), "{text}");
+        assert!(text.contains("\"standing_still\": [1]"), "{text}");
     }
 
     #[test]

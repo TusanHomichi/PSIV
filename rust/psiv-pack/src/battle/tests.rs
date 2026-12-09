@@ -177,7 +177,10 @@ fn the_fragment_hashes_are_the_written_files() {
 fn every_file_is_sorted_two_space_json_ending_in_a_newline() {
     let Some(retail) = retail() else { return };
     for (key, text) in &retail.texts {
-        let canonical = serde_json::to_string_pretty(&retail.files[key]).unwrap() + "\n";
+        let canonical = String::from_utf8(crate::json::pack_bytes(&crate::json::Json::from(
+            &retail.files[key],
+        )))
+        .unwrap();
         assert!(*text == canonical, "{key} is not sorted, indented JSON");
     }
 }
