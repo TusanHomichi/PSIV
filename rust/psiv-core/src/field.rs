@@ -202,6 +202,9 @@ pub enum Effect {
     },
 }
 
+// Hot per-frame field effect enum: measured 64-bit Linux size is 16 B.
+const _: () = assert!(std::mem::size_of::<Effect>() <= 16);
+
 /// Which of the two probes found the object the party is talking to.
 ///
 /// This is not decoration: the cartridge only ever opens a shop from the

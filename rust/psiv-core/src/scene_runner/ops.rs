@@ -902,3 +902,9 @@ impl SceneRunner {
         Ok(())
     }
 }
+
+// Hot scene interpreter types: keep size bounded on 64-bit targets so new
+// variants cannot silently bloat compiled scene slices or per-tick effect queues.
+// Measured 64-bit Linux sizes: SceneOp = 56 B, SceneEffect = 64 B.
+const _: () = assert!(std::mem::size_of::<SceneOp>() <= 56);
+const _: () = assert!(std::mem::size_of::<SceneEffect>() <= 64);
