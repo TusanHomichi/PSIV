@@ -497,7 +497,7 @@ fn instant_death_zeroes_hp_sets_dead_status_and_triggers_zero_dwell_defeat() {
     assert_eq!(battle.message_kind, MessageKind::Wide);
     assert_eq!(
         battle.defeated_name.as_deref(),
-        Some(battle.party[1].name.as_str())
+        Some(battle.party[1].name.as_ref())
     );
     assert_eq!(battle.current.unwrap().remaining, 0);
 }
@@ -568,7 +568,7 @@ fn enemy_stats_reloaded_updates_enemy_id_and_position_for_reseat() {
         sounds: Vec::new(),
         animations: Vec::new(),
     });
-    assert_eq!(battle.enemies[0].name, "RELOADED");
+    assert_eq!(battle.enemies[0].name.as_ref(), "RELOADED");
     assert_eq!(battle.enemies[0].enemy_id, new_id);
     assert_eq!(battle.enemies[0].position, Some(expected_position));
     assert_eq!(battle.names.get(&6).map(String::as_str), Some("RELOADED"));

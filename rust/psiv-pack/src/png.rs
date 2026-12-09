@@ -17,13 +17,25 @@ use sha2::{Digest as _, Sha256};
 const SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
 const COLOR_TYPE_RGB: u8 = 2;
 const COLOR_TYPE_INDEXED: u8 = 3;
-/// The compression level. Any level decodes to the same image; this one is
-/// the speed/size balance zlib picks by default.
-const LEVEL: u32 = 6;
+/// Adaptive PNG deflate compression: any level decodes to the exact same pixels
+/// and [`image_sha256`]. Small buffers (< 8 KiB, e.g. battle sprite frames) use
+/// fast level 1; larger buffers (e.g. map sheets) use level 3 so PNG size stays
+/// compact while avoiding level 6's slow search chains.
+const SMALL_BUFFER_BYTES: usize = 8 * 1024;
+const SMALL_LEVEL: u32 = 1;
+const LARGE_LEVEL: u32 = 3;
 const IMAGE_DIGEST_DOMAIN: &[u8] = b"psiv-image-sha256-v1\0";
 /// How much of the filtered rows reaches the deflater at once: one call per
 /// row (and one per filter byte) costs more than compressing them.
 const DEFLATE_BUFFER: usize = 64 * 1024;
+
+fn compression_for(pixel_bytes: usize) -> Compression {
+    if pixel_bytes < SMALL_BUFFER_BYTES {
+        Compression::new(SMALL_LEVEL)
+    } else {
+        Compression::new(LARGE_LEVEL)
+    }
+}
 
 /// A PNG the encoder refuses to write, or a file the digest cannot read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,11 +91,13 @@ fn check_rows(pixels: &[u8], stride: usize, height: usize) -> Result<(), PngErro
 fn idat(out: &mut Vec<u8>, pixels: &[u8], stride: usize) {
     let encoder = ZlibEncoder::new(
         Vec::with_capacity(pixels.len() / 2 + 64),
-        Compression::new(LEVEL),
+        compression_for(pixels.len()),
     );
     // Never flushed: a flush would end a deflate block early. `into_inner`
-    // only writes what is buffered.
-    let mut rows = BufWriter::with_capacity(DEFLATE_BUFFER, encoder);
+    // only writes what is buffered. Cap capacity to the filtered payload so
+    // small sprite frames do not allocate 64 KiB each.
+    let filtered_len = pixels.len() + pixels.len() / stride;
+    let mut rows = BufWriter::with_capacity(filtered_len.min(DEFLATE_BUFFER), encoder);
     for row in pixels.chunks_exact(stride) {
         rows.write_all(&[0]).expect("writing to a Vec");
         rows.write_all(row).expect("writing to a Vec");
@@ -523,7 +537,7 @@ mod tests {
     /// The rows deflated one `write_all` at a time, as the encoder did
     /// before it buffered them.
     fn unbuffered_idat(pixels: &[u8], stride: usize) -> Vec<u8> {
-        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::new(LEVEL));
+        let mut encoder = ZlibEncoder::new(Vec::new(), compression_for(pixels.len()));
         for row in pixels.chunks_exact(stride) {
             encoder.write_all(&[0]).unwrap();
             encoder.write_all(row).unwrap();

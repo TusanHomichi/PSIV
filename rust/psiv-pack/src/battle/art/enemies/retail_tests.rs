@@ -147,7 +147,10 @@ fn every_body_png_contains_its_bank_mapping_and_assembled_palette() {
     let rom = rom.bytes();
     let decodes = crate::decode::Decodes::new(rom);
     let root = psiv_testkit::scratch_dir("enemy-images");
-    let emitted = serde_json::Value::try_from(&write(rom, &decodes, &root).unwrap()).unwrap();
+    let emitted = serde_json::Value::try_from(
+        &write(rom, &decodes, &root, crate::default_workers()).unwrap(),
+    )
+    .unwrap();
     assert_eq!(
         emitted["palette_layout"]["cram_lines"],
         serde_json::json!([1, 2])

@@ -685,7 +685,7 @@ impl BattleMode {
         {
             self.names.insert(fighter.get(), name.clone());
             if let Some(enemy) = self.enemies.iter_mut().find(|e| e.fighter == fighter.get()) {
-                enemy.name.clone_from(name);
+                enemy.name = std::sync::Arc::from(name.as_str());
                 enemy.enemy_id = *enemy_id;
                 if enemy.position.is_none() {
                     enemy.position = self.positions.get(&enemy.fighter).copied();
@@ -716,7 +716,7 @@ impl BattleMode {
             for enemy in &mut self.enemies {
                 enemy.visible = enemy.fighter == fighter.get();
                 if enemy.fighter == fighter.get() {
-                    enemy.name.clone_from(name);
+                    enemy.name = std::sync::Arc::from(name.as_str());
                     enemy.enemy_id = *enemy_id;
                     enemy.position = Some(*position);
                 }

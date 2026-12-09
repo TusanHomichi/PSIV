@@ -1,5 +1,8 @@
 //! Per-frame cartridge map programs. Source/order census: docs/field/MAP_UPDATES.md.
 
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
 use psiv_core::battle::{Rng2, Rolls};
 use psiv_core::{CameraPlane, Flag};
 use psiv_data::{MapRecord, PalettePhase, PaletteWrite, ScrollMode, UpdateBank, UpdateProgram};
@@ -52,10 +55,31 @@ pub struct MapUpdateView {
     pub belt_revision: u64,
     /// Missing native inputs, surfaced rather than approximated.
     pub unsupported: Vec<UnsupportedMapUpdate>,
+    /// Pre-indexed `chunk_id -> atlas_tile_index` for `ConveyorBelts` updates,
+    /// built once on map load instead of scanning `patch_tiles.tiles` every even frame.
+    belt_tile_by_chunk: Option<Arc<BTreeMap<u16, u32>>>,
 }
 
 impl MapUpdateView {
     pub(crate) fn loaded(record: &MapRecord) -> Self {
+        let has_belts = record
+            .map_updates
+            .iter()
+            .flatten()
+            .any(|entry| matches!(entry.program, UpdateProgram::ConveyorBelts { .. }));
+        let belt_tile_by_chunk = has_belts
+            .then_some(record.patch_tiles.as_ref())
+            .flatten()
+            .map(|atlas| {
+                let mut index = BTreeMap::new();
+                for tile in &atlas.tiles {
+                    if let Some(chunk_id) = tile.chunk_id {
+                        // Match `Iterator::find` first-match semantics.
+                        index.entry(chunk_id).or_insert(tile.index);
+                    }
+                }
+                Arc::new(index)
+            });
         Self {
             unsupported: record
                 .map_updates
@@ -72,6 +96,7 @@ impl MapUpdateView {
                     }
                 })
                 .collect(),
+            belt_tile_by_chunk,
             ..Self::default()
         }
     }
@@ -345,7 +370,7 @@ impl Runtime {
                     if self.frames & 1 != 0 {
                         continue;
                     }
-                    let Some(atlas) = record.patch_tiles.as_ref() else {
+                    let Some(tile_by_chunk) = view.belt_tile_by_chunk.as_deref() else {
                         continue;
                     };
                     let phase = usize::from(self.frames & 7);
@@ -359,16 +384,15 @@ impl Runtime {
                         } else {
                             group.frames_clear[phase]
                         };
-                        let tile = atlas
-                            .tiles
-                            .iter()
-                            .find(|tile| tile.chunk_id == Some(u16::from(chunk_id)));
-                        tile.into_iter().flat_map(move |tile| {
-                            group
-                                .chunks
-                                .iter()
-                                .map(move |&(cx, cy)| (u32::from(cx), u32::from(cy), tile.index))
-                        })
+                        tile_by_chunk
+                            .get(&u16::from(chunk_id))
+                            .copied()
+                            .into_iter()
+                            .flat_map(move |tile_index| {
+                                group.chunks.iter().map(move |&(cx, cy)| {
+                                    (u32::from(cx), u32::from(cy), tile_index)
+                                })
+                            })
                     });
                     // Most even frames repeat the last phase's blits: compare
                     // before building a new list.

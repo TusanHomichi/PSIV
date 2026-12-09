@@ -452,3 +452,6 @@ impl Runtime {
         )
     }
 }
+
+// Hot per-frame runtime event enum: measured 64-bit Linux size is 80 B.
+const _: () = assert!(std::mem::size_of::<RuntimeEvent>() <= 80);

@@ -21,9 +21,7 @@
               "code": "0xF4",
               "ctrl": "portrait",
               "id": 1,
-              "operands": [
-                1
-              ]
+              "operands": [1]
             },
             {
               "text": "Welcome to PSIV Sandbox!"
@@ -55,9 +53,7 @@
               "code": "0xF4",
               "ctrl": "portrait",
               "id": 2,
-              "operands": [
-                2
-              ]
+              "operands": [2]
             },
             {
               "text": "Arrows/WASD move, Enter talks."
@@ -89,9 +85,7 @@
               "code": "0xF4",
               "ctrl": "portrait",
               "id": 1,
-              "operands": [
-                1
-              ]
+              "operands": [1]
             },
             {
               "text": "Step north into Sandbox Hall"
@@ -123,9 +117,7 @@
               "code": "0xF4",
               "ctrl": "portrait",
               "id": 1,
-              "operands": [
-                1
-              ]
+              "operands": [1]
             },
             {
               "text": "There is a chest nearby"
@@ -157,9 +149,7 @@
               "code": "0xF4",
               "ctrl": "portrait",
               "id": 2,
-              "operands": [
-                2
-              ]
+              "operands": [2]
             },
             {
               "text": "Watch for Azure Jellies"

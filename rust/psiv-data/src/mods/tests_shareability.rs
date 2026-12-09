@@ -133,7 +133,10 @@ fn sparse_cell_grid_patch_and_diff_round_trip_for_maps_and_formations() {
         record.collision.grid.at(0, 3),
         Some(crate::CollisionType::Normal)
     );
-    assert_eq!(record.vehicle_battle.as_ref().unwrap().rows[0][1], 512);
+    assert_eq!(
+        record.vehicle_battle.as_ref().unwrap().cell(1, 0),
+        Some(512)
+    );
     assert_eq!(record.layout_variants[0].collision.rows[0][0], 9);
 
     // Explicit object form `{"row", "col", "value"}` and hex-nibble base rows also work.

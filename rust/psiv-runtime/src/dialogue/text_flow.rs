@@ -155,8 +155,8 @@ pub struct TextFlow {
     segments: Vec<Segment>,
     /// Next segment to run.
     index: usize,
-    /// Where in the current text run to resume, when a page filled mid-run.
-    char_offset: usize,
+    /// Byte offset in the current text run to resume, when a page filled mid-run.
+    byte_offset: usize,
     lines: Vec<String>,
     line: usize,
     column: usize,
@@ -243,7 +243,7 @@ impl TextFlow {
         let mut flow = TextFlow {
             segments: entry.segments[index..].to_vec(),
             index: 0,
-            char_offset: 0,
+            byte_offset: 0,
             lines: vec![String::new()],
             line: 0,
             column: 0,
@@ -442,7 +442,7 @@ impl TextFlow {
         self.entry_id = entry.id;
         self.segments.clone_from(&entry.segments);
         self.index = 0;
-        self.char_offset = 0;
+        self.byte_offset = 0;
         self.stop = None;
         self.done = false;
         self.closed = false;
@@ -607,10 +607,10 @@ impl TextFlow {
     /// run on; the window holds the typewriter and the page instead.
     fn pump(&mut self, game: &GameState) {
         while self.index < self.segments.len() {
-            let segment = self.segments[self.index].clone();
+            let segment_index = self.index;
             if !self.portrait_changes.is_empty()
                 && matches!(
-                    segment,
+                    self.segments[segment_index],
                     Segment::Control(
                         Ctrl::Action { .. }
                             | Ctrl::Event { .. }
@@ -623,9 +623,9 @@ impl TextFlow {
                 return;
             }
             self.index += 1;
-            let stop = match segment {
-                Segment::Text(run) => self.run_text(&run, game),
-                Segment::Control(ctrl) => self.run_control(&ctrl, game),
+            let stop = match self.segments[segment_index] {
+                Segment::Text(_) => self.run_text(segment_index, game),
+                Segment::Control(_) => self.run_control(segment_index, game),
             };
             if stop {
                 return;
@@ -639,11 +639,15 @@ impl TextFlow {
 
     /// Writes a text run into the window, breaking and paging as it goes.
     /// Returns whether pumping stops here.
-    fn run_text(&mut self, run: &str, game: &GameState) -> bool {
-        let chars: Vec<char> = run.chars().collect();
-        let start = std::mem::take(&mut self.char_offset);
-        for position in start..chars.len() {
-            self.lines[self.line].push(chars[position]);
+    fn run_text(&mut self, segment_index: usize, game: &GameState) -> bool {
+        let start = std::mem::take(&mut self.byte_offset);
+        let run = match &self.segments[segment_index] {
+            Segment::Text(run) => run.as_str(),
+            Segment::Control(_) => unreachable!(),
+        };
+        let run_len = run.len();
+        for (rel_byte, ch) in run[start..].char_indices() {
+            self.lines[self.line].push(ch);
             self.column += 1;
             if self.column < CHARS_PER_LINE {
                 continue;
@@ -651,13 +655,12 @@ impl TextFlow {
             self.column = 0;
             // The routine peeks at the next *byte*, which is the next segment
             // only when the run ends on this character.
-            let at_run_end = position + 1 == chars.len();
+            let next_byte = start + rel_byte + ch.len_utf8();
+            let at_run_end = next_byte == run_len;
             if at_run_end && self.peek(0) == Some(0xF5) {
-                let Segment::Control(ctrl) = self.segments[self.index].clone() else {
-                    unreachable!()
-                };
+                let ctrl_index = self.index;
                 self.index += 1;
-                return self.run_control(&ctrl, game);
+                return self.run_control(ctrl_index, game);
             }
             self.line += 1;
             if at_run_end && self.peek(0) == Some(0xFC) {
@@ -673,7 +676,7 @@ impl TextFlow {
                 // to swallow: the page just fills. Resume mid-run.
                 self.close(PageEnd::Full);
                 self.index -= 1;
-                self.char_offset = position + 1;
+                self.byte_offset = next_byte;
                 return true;
             }
         }
@@ -681,7 +684,10 @@ impl TextFlow {
     }
 
     /// Runs one control code. Returns whether pumping stops here.
-    fn run_control(&mut self, ctrl: &Ctrl, game: &GameState) -> bool {
+    fn run_control(&mut self, segment_index: usize, game: &GameState) -> bool {
+        let Segment::Control(ctrl) = &self.segments[segment_index] else {
+            unreachable!()
+        };
         match ctrl {
             Ctrl::Newline { .. } => {
                 self.column = 0;
@@ -702,24 +708,24 @@ impl TextFlow {
                 self.close(PageEnd::Close);
                 true
             }
-            Ctrl::YesNo {
+            &Ctrl::YesNo {
                 yes_entry,
                 no_entry,
                 ..
             } => {
-                self.choice = Some([*yes_entry, *no_entry]);
+                self.choice = Some([yes_entry, no_entry]);
                 self.close(PageEnd::Choice);
                 true
             }
-            Ctrl::Portrait { id, position, .. } => {
-                self.change_portrait(*id, *position);
+            &Ctrl::Portrait { id, position, .. } => {
+                self.change_portrait(id, position);
                 false
             }
-            Ctrl::Delay { frames, .. } => {
-                self.hold = *frames;
+            &Ctrl::Delay { frames, .. } => {
+                self.hold = frames;
                 true
             }
-            Ctrl::Action {
+            &Ctrl::Action {
                 action: kind,
                 sound,
                 panel,
@@ -752,13 +758,13 @@ impl TextFlow {
                     false
                 }
             }
-            Ctrl::FlagCheck {
+            &Ctrl::FlagCheck {
                 flag, then_entry, ..
             } => {
                 // The live read: whatever the event flag bank holds at this
                 // instant decides the branch, whenever the pump reaches it.
-                if game.is_set(Flag::event(u16::from(*flag))) {
-                    self.jump = Some(self.entry_id + *then_entry);
+                if game.is_set(Flag::event(u16::from(flag))) {
+                    self.jump = Some(self.entry_id + then_entry);
                     self.done = true;
                     self.close(PageEnd::End);
                     return true;
@@ -768,8 +774,8 @@ impl TextFlow {
                 ));
                 false
             }
-            Ctrl::Event { id, .. } => {
-                self.event = Some(*id);
+            &Ctrl::Event { id, .. } => {
+                self.event = Some(id);
                 self.done = true;
                 self.close(PageEnd::End);
                 true

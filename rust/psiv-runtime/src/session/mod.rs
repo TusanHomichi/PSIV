@@ -340,6 +340,9 @@ pub struct Frame {
     pub game_over: Option<GameOverFrame>,
 }
 
+// Per-frame session output struct returned at 60 Hz: measured 64-bit Linux size is 696 B.
+const _: () = assert!(std::mem::size_of::<Frame>() <= 696);
+
 /// The cartridge's main loop: the runtime, the latches, the modes and one frame.
 pub struct Session {
     runtime: Runtime,

@@ -17,6 +17,8 @@
 //! `Field::debug_play_state`, which is why they are ordinary view fields and
 //! not a debug-only side channel.
 
+use std::sync::Arc;
+
 use psiv_core::battle::{FighterId, ItemSource, Outcome};
 
 pub use super::fusion::{Fusion, FusionPiece};
@@ -28,7 +30,7 @@ pub struct PartyStatus {
     /// Retail fighter slot, 1-5.
     pub fighter: u8,
     /// Display name.
-    pub name: String,
+    pub name: Arc<str>,
     /// Current HP.
     pub hp: u16,
     /// Maximum HP.
@@ -59,7 +61,7 @@ pub struct EnemyStatus {
     /// Retail fighter slot, 5-9.
     pub fighter: u8,
     /// Display name, the name the narration uses too.
-    pub name: String,
+    pub name: Arc<str>,
     /// Whether the story still shows this enemy's sprite.
     pub visible: bool,
     /// The enemy record this slot holds now. It changes when Fusion seats a

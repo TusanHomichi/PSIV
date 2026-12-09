@@ -118,7 +118,7 @@ fn assert_inventory(e: &Emission) {
         let value = &e.indexes[key];
         assert_eq!(value["format_version"], crate::PACK_FORMAT_VERSION);
         assert!(
-            *bytes == (serde_json::to_string_pretty(value).unwrap() + "\n").as_bytes(),
+            *bytes == crate::json::pack_bytes(&Json::from(value)),
             "index is not canonical newline-terminated JSON"
         );
         described.insert(path);
@@ -206,8 +206,7 @@ fn inventory_rejects_missing_extra_and_misreported_output() {
         // Re-serialize changed indexes and refresh the manifest digest so
         // broken PNG links/hashes reach their own relationship assertion.
         if ["png_hash", "reference"].contains(&corruption) {
-            let bytes = (serde_json::to_string_pretty(&bad.indexes["enemies"]).unwrap() + "\n")
-                .into_bytes();
+            let bytes = crate::json::pack_bytes(&Json::from(&bad.indexes["enemies"]));
             bad.fragment["files"]["enemies"]["sha256"] = crate::rom::sha256(&bytes).into();
             bad.blobs.insert("battle/art/enemies.json".into(), bytes);
         }

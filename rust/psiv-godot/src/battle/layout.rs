@@ -193,7 +193,7 @@ mod tests {
                 .rev()
                 .map(|fighter| PartyStatus {
                     fighter,
-                    name: format!("seat{fighter}"),
+                    name: format!("seat{fighter}").into(),
                     hp: 100 + u16::from(fighter),
                     max_hp: 100 + u16::from(fighter),
                     tp: 200 + u16::from(fighter),

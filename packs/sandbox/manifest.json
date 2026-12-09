@@ -1,17 +1,11 @@
 {
   "collision": {
-    "blocking_types": [
-      8,
-      9,
-      10,
-      11,
-      12
-    ],
+    "blocking_types": [8, 9, 10, 11, 12],
     "cell_pixels": 16
   },
   "fifth": {
     "path": "fifth/fifth.json",
-    "sha256": "b13512a1ea157725c7130f412bb61f181e81000abe8536b577095c156f44eb0b"
+    "sha256": "83fdc27f94e38809c8099c2c10bc892505e831a7e81ea7cb243d0972da723031"
   },
   "format_version": 4,
   "game_start": {
@@ -37,7 +31,7 @@
   "generator": "psiv_pack.sandbox",
   "guild": {
     "path": "guild/guild.json",
-    "sha256": "493c37a44d3dfba629a1c884ce45c94583674430dabaed153f8ff10117d6a0fc"
+    "sha256": "489f20ec48bab20642d6251e4661f7194bc593fdda2784c49c639f5b97596390"
   },
   "layout_blob_size_mismatches": [],
   "map_count": 2,
@@ -48,7 +42,7 @@
       "id": 16,
       "id_hex": "0x010",
       "json": "maps/010_SandboxTown.json",
-      "json_sha256": "9a2f06fd0eb1f2dc778727280577b906cf56dd13b650f8bbfc3f826774c775c3",
+      "json_sha256": "f0b7aa321a46a5f74882abcd90dbc4e7082bfbb3a7f9445d86b3863bee8dfb48",
       "png": "maps/010_SandboxTown.png",
       "png_sha256": "87b99ed7e3dbb269920b34d9f640a2c92e65301b03a978ac8768c4a16f20071d",
       "symbol": "SandboxTown",
@@ -61,7 +55,7 @@
       "id": 17,
       "id_hex": "0x011",
       "json": "maps/011_SandboxHall.json",
-      "json_sha256": "556925ae22fd97f445e52796223f00d5177b40e05af6f785f3ccb089cd4fbd79",
+      "json_sha256": "995d8b4755db22d88585ffd52a767982a30b4b2e00decad878ad29f364f71f6d",
       "png": "maps/011_SandboxHall.png",
       "png_sha256": "e087f56ae00053523bbc3479359e2de9d74bacb26d5242da3fc51e4f5b1a7a08",
       "symbol": "SandboxHall",

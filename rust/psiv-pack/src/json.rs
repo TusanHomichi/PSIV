@@ -1,15 +1,15 @@
-//! The pack's JSON text, byte for byte what the Python builder writes.
-//!
-//! Every pack JSON file is `json.dumps(payload, indent=2, sort_keys=True) +
-//! "\n"`, UTF-8 ([retired pack](https://github.com/TusanHomichi/PSIV/blob/902868b517fd6b8eb0aee15b5dd500623cc7954c/psiv_tools/pack.py), `_write_json`). One file,
-//! `presentation/panels.json`, keeps insertion order instead (no `sort_keys`),
-//! so [`Json::Object`] holds its pairs in order and the writer sorts them
-//! only when asked.
+//! The pack's JSON text, matching Python's `json.dumps(payload, indent=2,
+//! sort_keys=True) + "\n"` layout except that non-empty flat arrays of integers
+//! (e.g., map collision and tile grid rows) are written on a single line as
+//! `[a, b, c]`. One file, `presentation/panels.json`, keeps insertion order
+//! instead (no `sort_keys`), so [`Json::Object`] holds its pairs in order and
+//! the writer sorts them only when asked.
 //!
 //! What has to match Python's encoder:
 //!
-//! - Layout: two-space indent, `", "`-free separators (`","` at line ends and
-//!   `": "` after a key), `[]` and `{}` for empty containers.
+//! - Layout: two-space indent, `","` at line ends and `": "` after a key, `[]`
+//!   and `{}` for empty containers, and single-line `", "`-separated `[a, b]`
+//!   for non-empty arrays whose elements are all integers.
 //! - Sorting: Python sorts `str` keys by code point, which is the byte order
 //!   of their UTF-8, so `str::cmp` is the same order. A Python dict with `int`
 //!   keys sorts numerically before its keys become strings; no pack file has
@@ -29,6 +29,7 @@
 
 use std::fmt::Write as _;
 
+mod key_ser;
 mod ser;
 pub use ser::{dumps_serialize, pack_bytes_serialize, pack_bytes_unsorted};
 
@@ -348,6 +349,11 @@ pub fn pack_bytes(value: &Json) -> Vec<u8> {
     text.into_bytes()
 }
 
+/// Whether `items` is a non-empty flat integer array formatted on a single line.
+fn is_int_array(items: &[Json]) -> bool {
+    !items.is_empty() && items.iter().all(|item| matches!(item, Json::Int(_)))
+}
+
 /// About how many bytes [`write_value`] writes for `value` at `level`, so
 /// [`dumps`] grows its buffer once rather than doubling through it.
 fn written_len(value: &Json, level: usize) -> usize {
@@ -355,12 +361,16 @@ fn written_len(value: &Json, level: usize) -> usize {
     match value {
         Json::Str(s) => s.len() + 2,
         Json::Array(items) => {
-            2 * level
-                + 3
-                + items
-                    .iter()
-                    .map(|item| line + written_len(item, level + 1))
-                    .sum::<usize>()
+            if is_int_array(items) {
+                2 + items.len() * 5
+            } else {
+                2 * level
+                    + 3
+                    + items
+                        .iter()
+                        .map(|item| line + written_len(item, level + 1))
+                        .sum::<usize>()
+            }
         }
         Json::Object(pairs) => {
             2 * level
@@ -394,6 +404,19 @@ fn write_value(out: &mut String, value: &Json, sort_keys: bool, level: usize) {
         Json::Array(items) => {
             if items.is_empty() {
                 out.push_str("[]");
+                return;
+            }
+            if is_int_array(items) {
+                out.push('[');
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.push_str(", ");
+                    }
+                    if let Json::Int(n) = item {
+                        let _ = write!(out, "{n}");
+                    }
+                }
+                out.push(']');
                 return;
             }
             out.push('[');
@@ -587,19 +610,61 @@ mod tests {
     use super::*;
 
     #[test]
-    fn layout_matches_python_indent_two() {
+    fn layout_matches_indent_two_with_compact_int_arrays() {
         let value = Json::object()
             .with("b", vec![1, 2])
             .with("a", Json::object())
-            .with("c", Vec::<Json>::new());
+            .with("c", Vec::<Json>::new())
+            .with("d", vec!["x", "y"]);
         assert_eq!(
             dumps(&value, true),
-            "{\n  \"a\": {},\n  \"b\": [\n    1,\n    2\n  ],\n  \"c\": []\n}"
+            "{\n  \"a\": {},\n  \"b\": [1, 2],\n  \"c\": [],\n  \"d\": [\n    \"x\",\n    \"y\"\n  ]\n}"
         );
         assert_eq!(
             dumps(&value, false),
-            "{\n  \"b\": [\n    1,\n    2\n  ],\n  \"a\": {},\n  \"c\": []\n}"
+            "{\n  \"b\": [1, 2],\n  \"a\": {},\n  \"c\": [],\n  \"d\": [\n    \"x\",\n    \"y\"\n  ]\n}"
         );
+    }
+
+    #[test]
+    fn only_flat_integer_arrays_format_on_a_single_line() {
+        let grid = Json::object()
+            .with("rows", vec![vec![8, 8, 0], vec![-1, 42, 7]])
+            .with("single", vec![9])
+            .with("floats", vec![1.0, 2.0])
+            .with("mixed_int_float", vec![Json::from(1), Json::from(2.0)])
+            .with("mixed_int_null", vec![Json::from(1), Json::Null])
+            .with(
+                "mixed_int_nested",
+                vec![Json::from(1), Json::from(vec![2, 3])],
+            );
+        assert_eq!(
+            dumps(&grid, true),
+            "{\n\
+             \x20\x20\"floats\": [\n\
+             \x20\x20\x20\x201.0,\n\
+             \x20\x20\x20\x202.0\n\
+             \x20\x20],\n\
+             \x20\x20\"mixed_int_float\": [\n\
+             \x20\x20\x20\x201,\n\
+             \x20\x20\x20\x202.0\n\
+             \x20\x20],\n\
+             \x20\x20\"mixed_int_nested\": [\n\
+             \x20\x20\x20\x201,\n\
+             \x20\x20\x20\x20[2, 3]\n\
+             \x20\x20],\n\
+             \x20\x20\"mixed_int_null\": [\n\
+             \x20\x20\x20\x201,\n\
+             \x20\x20\x20\x20null\n\
+             \x20\x20],\n\
+             \x20\x20\"rows\": [\n\
+             \x20\x20\x20\x20[8, 8, 0],\n\
+             \x20\x20\x20\x20[-1, 42, 7]\n\
+             \x20\x20],\n\
+             \x20\x20\"single\": [9]\n\
+             }"
+        );
+        assert_eq!(dumps_serialize(&grid, true).unwrap(), dumps(&grid, true));
     }
 
     #[test]
