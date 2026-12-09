@@ -256,99 +256,125 @@ fn palette_layout(indices: &BTreeSet<u8>) -> Json {
         )
 }
 
+fn build_enemy(
+    rom: &[u8],
+    decodes: &crate::decode::Decodes,
+    root: &Path,
+    bounds: &BTreeMap<usize, usize>,
+    record: &Record,
+) -> Result<(Json, [bool; 256]), PackError> {
+    let (tiles, sources) = bank(rom, decodes, record, bounds)?;
+    let (words, format, columns) = mapping(rom, record)?;
+    if words.iter().any(|w| w & 0x6000 != 0) {
+        return refuse(format!(
+            "enemy 0x{:02X} ({}): its mapping sets palette bits, so the body cannot be \
+             emitted without a CRAM line",
+            record.id, record.symbol
+        ));
+    }
+    let (width, height, pixels) = compose(&words, columns, &tiles, 0)?;
+    let mut seen = [false; 256];
+    for &pixel in &pixels {
+        seen[usize::from(pixel)] = true;
+    }
+    let (image, image_sha256) = png::encode_indexed_with_sha256(
+        width as u32,
+        height as u32,
+        &pixels,
+        &enemy_palette(rom, record.id)?,
+        &[TRANSPARENT_INDEX as u8],
+    )?;
+    let holes = words
+        .iter()
+        .filter(|&&w| w & 0x07FF != 0 && tiles[usize::from(w & 0x07FF)] == [0; 64])
+        .count();
+    let used = words
+        .iter()
+        .map(|w| usize::from(w & 0x07FF))
+        .max()
+        .unwrap_or(0)
+        + 1;
+    let path = format!(
+        "{PNG_DIRECTORY}/{:03}_{}.png",
+        record.id,
+        safe_filename(record.symbol)
+    );
+    crate::write_file(root, &path, &image)?;
+    let rows = usize::from(record.height);
+    let entry = Json::object()
+        .with("id", record.id)
+        .with("symbol", record.symbol)
+        .with("png", path.as_str())
+        .with("png_sha256", image_sha256)
+        .with("record_offset", hex6(record.offset))
+        .with("half_width_cells", record.half_width)
+        .with("width_cells", columns)
+        .with("height_cells", rows)
+        .with("width_pixels", columns * 8)
+        .with("height_pixels", rows * 8)
+        .with("vram_patterns", record.vram_patterns)
+        .with("base_pattern", 0u8)
+        .with("bank_patterns", tiles.len())
+        .with("patterns_used", used)
+        .with("body_complete", holes == 0)
+        .with("body_holes", holes)
+        .with(
+            "mapping",
+            Json::object()
+                .with("rom_offset", hex6(record.mapping))
+                .with("format", format)
+                .with("cell_count", words.len()),
+        )
+        .with(
+            "art",
+            sources
+                .iter()
+                .map(|s| {
+                    Json::object()
+                        .with("field", format!("+0x{:02X}", 2 + 4 * s.field))
+                        .with("rom_offset", hex6(s.offset))
+                        .with("compression", "nemesis")
+                        .with("pattern_count", s.tile_count)
+                        .with("first_pattern", s.first_pattern)
+                })
+                .collect::<Vec<_>>(),
+        )
+        .with(
+            "palette_words",
+            enemy_palette_words(rom, record.id)?
+                .into_iter()
+                .map(hex4)
+                .collect::<Vec<_>>(),
+        )
+        .with(
+            "palette_rom_offset",
+            hex6(ENEMY_PALETTE_TABLE + record.id * ENEMY_PALETTE_STRIDE),
+        );
+    Ok((entry, seen))
+}
+
 /// `build_enemies`: write the body PNGs and return the index.
-pub fn write(rom: &[u8], decodes: &crate::decode::Decodes, root: &Path) -> Result<Json, PackError> {
+pub(super) fn write(
+    rom: &[u8],
+    decodes: &crate::decode::Decodes,
+    root: &Path,
+    workers: usize,
+) -> Result<Json, PackError> {
     let records = records(rom)?;
     let bounds = bounds(&records, rom.len());
-    let mut entries = Vec::new();
+    super::ensure_dir(root, PNG_DIRECTORY)?;
+    let built = super::par_map(&records, workers, |record| {
+        build_enemy(rom, decodes, root, &bounds, record)
+    })?;
+    let mut entries = Vec::with_capacity(built.len());
     let mut seen = BTreeSet::new();
-    for record in &records {
-        let (tiles, sources) = bank(rom, decodes, record, &bounds)?;
-        let (words, format, columns) = mapping(rom, record)?;
-        if words.iter().any(|w| w & 0x6000 != 0) {
-            return refuse(format!(
-                "enemy 0x{:02X} ({}): its mapping sets palette bits, so the body cannot be \
-                 emitted without a CRAM line",
-                record.id, record.symbol
-            ));
+    for (entry, colors) in built {
+        entries.push(entry);
+        for (idx, &used) in colors.iter().enumerate() {
+            if used {
+                seen.insert(idx as u8);
+            }
         }
-        let (width, height, pixels) = compose(&words, columns, &tiles, 0)?;
-        seen.extend(pixels.iter().copied());
-        let (image, image_sha256) = png::encode_indexed_with_sha256(
-            width as u32,
-            height as u32,
-            &pixels,
-            &enemy_palette(rom, record.id)?,
-            &[TRANSPARENT_INDEX as u8],
-        )?;
-        let holes = words
-            .iter()
-            .filter(|&&w| w & 0x07FF != 0 && tiles[usize::from(w & 0x07FF)] == [0; 64])
-            .count();
-        let used = words
-            .iter()
-            .map(|w| usize::from(w & 0x07FF))
-            .max()
-            .unwrap_or(0)
-            + 1;
-        let path = format!(
-            "{PNG_DIRECTORY}/{:03}_{}.png",
-            record.id,
-            safe_filename(record.symbol)
-        );
-        crate::write_file(root, &path, &image)?;
-        let rows = usize::from(record.height);
-        entries.push(
-            Json::object()
-                .with("id", record.id)
-                .with("symbol", record.symbol)
-                .with("png", path.as_str())
-                .with("png_sha256", image_sha256)
-                .with("record_offset", hex6(record.offset))
-                .with("half_width_cells", record.half_width)
-                .with("width_cells", columns)
-                .with("height_cells", rows)
-                .with("width_pixels", columns * 8)
-                .with("height_pixels", rows * 8)
-                .with("vram_patterns", record.vram_patterns)
-                .with("base_pattern", 0u8)
-                .with("bank_patterns", tiles.len())
-                .with("patterns_used", used)
-                .with("body_complete", holes == 0)
-                .with("body_holes", holes)
-                .with(
-                    "mapping",
-                    Json::object()
-                        .with("rom_offset", hex6(record.mapping))
-                        .with("format", format)
-                        .with("cell_count", words.len()),
-                )
-                .with(
-                    "art",
-                    sources
-                        .iter()
-                        .map(|s| {
-                            Json::object()
-                                .with("field", format!("+0x{:02X}", 2 + 4 * s.field))
-                                .with("rom_offset", hex6(s.offset))
-                                .with("compression", "nemesis")
-                                .with("pattern_count", s.tile_count)
-                                .with("first_pattern", s.first_pattern)
-                        })
-                        .collect::<Vec<_>>(),
-                )
-                .with(
-                    "palette_words",
-                    enemy_palette_words(rom, record.id)?
-                        .into_iter()
-                        .map(hex4)
-                        .collect::<Vec<_>>(),
-                )
-                .with(
-                    "palette_rom_offset",
-                    hex6(ENEMY_PALETTE_TABLE + record.id * ENEMY_PALETTE_STRIDE),
-                ),
-        );
     }
     Ok(Json::object()
         .with("kind", "battle_enemy_art")

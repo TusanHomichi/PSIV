@@ -14,6 +14,8 @@ mod tiles;
 mod vehicle_panels;
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 use crate::json::Json;
 use crate::{PackError, gfx};
@@ -75,20 +77,76 @@ pub fn enemy_palette(rom: &[u8], enemy_id: usize) -> Result<Vec<[u8; 3]>, PackEr
 
 pub use crate::gfx::compose;
 
-/// Write a file after reading it back as the type the game loads.
+/// Create `relative_dir` under `root` once before parallel workers write files into it.
+pub(super) fn ensure_dir(root: &Path, relative_dir: &str) -> Result<(), PackError> {
+    let path = root.join(relative_dir);
+    std::fs::create_dir_all(&path)
+        .map_err(|e| PackError(format!("cannot create {}: {e}", path.display())))
+}
+
+/// Map `work` over `items` across up to `workers` threads, returning outputs in
+/// exact input order. The first failure stops unclaimed items from starting.
+pub(super) fn par_map<T, R, F>(items: &[T], workers: usize, work: F) -> Result<Vec<R>, PackError>
+where
+    T: Sync,
+    R: Send,
+    F: Fn(&T) -> Result<R, PackError> + Sync,
+{
+    let workers = workers.clamp(1, items.len().max(1));
+    if workers <= 1 || items.len() <= 1 {
+        return items.iter().map(work).collect();
+    }
+    let next = AtomicUsize::new(0);
+    let stop = AtomicBool::new(false);
+    let failure: Mutex<Option<PackError>> = Mutex::new(None);
+    let results: Mutex<Vec<(usize, R)>> = Mutex::new(Vec::with_capacity(items.len()));
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                while !stop.load(Ordering::Relaxed) {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(item) = items.get(index) else {
+                        break;
+                    };
+                    match work(item) {
+                        Ok(out) => results
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .push((index, out)),
+                        Err(error) => {
+                            stop.store(true, Ordering::Relaxed);
+                            failure
+                                .lock()
+                                .unwrap_or_else(PoisonError::into_inner)
+                                .get_or_insert(error);
+                        }
+                    }
+                }
+            });
+        }
+    });
+    if let Some(error) = failure.into_inner().unwrap_or_else(PoisonError::into_inner) {
+        return Err(error);
+    }
+    let mut results = results.into_inner().unwrap_or_else(PoisonError::into_inner);
+    results.sort_by_key(|(index, _)| *index);
+    Ok(results.into_iter().map(|(_, value)| value).collect())
+}
+
+/// Serialize, validate against the runtime schema `T`, and write a JSON file.
 fn write_checked<T: serde::de::DeserializeOwned>(
     root: &Path,
     relative: &str,
-    value: &Json,
+    value: &mut Json,
 ) -> Result<String, PackError> {
-    let mut checked = value.clone();
-    if checked.get("format_version").is_none() {
-        checked.insert("format_version", crate::PACK_FORMAT_VERSION);
+    if value.get("format_version").is_none() {
+        value.insert("format_version", crate::PACK_FORMAT_VERSION);
     }
-    checked
-        .deserialize::<T>()
+    let bytes = crate::json::pack_bytes(value);
+    serde_json::from_slice::<T>(&bytes)
         .map_err(|error| PackError(format!("{relative} does not read back: {error}")))?;
-    crate::write_json(root, relative, &checked)
+    crate::write_file(root, relative, &bytes)?;
+    Ok(crate::rom::sha256(&bytes))
 }
 
 /// `ENEMY_CRAM_LINES` (from retired `psiv_tools.battle_art`): the lines an enemy body
@@ -132,42 +190,109 @@ pub fn build(
     root: &Path,
     enemy_animations: &Json,
 ) -> Result<Json, PackError> {
-    let command_ui = tiles::command_ui(rom, decodes)?;
-    let command_ui_sha =
-        write_checked::<psiv_data::CommandUiArt>(root, "battle/art/command_ui.json", &command_ui)?;
-    let digits = tiles::damage_digits(decodes)?;
-    let digits_sha =
-        write_checked::<psiv_data::DamageDigitArt>(root, "battle/art/damage_digits.json", &digits)?;
-    let fusion = fusion::write(rom, decodes, root)?;
-    let fusion_sha =
-        write_checked::<psiv_data::FusionArt>(root, "battle/art/fusion.json", &fusion)?;
-    let enemies = enemies::write(rom, decodes, root)?;
-    let enemies_sha =
-        write_checked::<psiv_data::EnemyArtFile>(root, "battle/art/enemies.json", &enemies)?;
-    let characters = characters::write(rom, root)?;
-    let characters_sha = write_checked::<psiv_data::CharacterArtFile>(
-        root,
-        "battle/art/characters.json",
-        &characters,
-    )?;
-    let backgrounds = backgrounds::write(rom, decodes, root)?;
-    let backgrounds_sha = write_checked::<psiv_data::BackgroundArtFile>(
-        root,
-        "battle/art/backgrounds.json",
-        &backgrounds,
-    )?;
-    let overlays = overlays::write(rom, decodes, rom_sha256, root)?;
-    let overlays_sha = write_checked::<psiv_data::EnemyOverlayFile>(
-        root,
-        "battle/art/enemy_overlays.json",
-        &overlays,
-    )?;
-    let attacks = attacks::write(rom, decodes, root, enemy_animations)?;
-    let attacks_sha = write_checked::<psiv_data::EnemyAttackArtFile>(
-        root,
-        "battle/art/enemy_attacks.json",
-        &attacks,
-    )?;
+    let workers = crate::default_workers();
+    let enemy_workers = (workers / 4).max(1);
+    let overlay_workers = (workers / 3).max(1);
+    let attack_workers = (workers / 2).max(1);
+    let (
+        (command_ui, command_ui_sha),
+        (digits, digits_sha),
+        (fusion, fusion_sha),
+        (enemies, enemies_sha),
+        (characters, characters_sha),
+        (backgrounds, backgrounds_sha),
+        (overlays, overlays_sha),
+        (attacks, attacks_sha),
+    ) = std::thread::scope(|scope| -> Result<_, PackError> {
+        let command_ui = scope.spawn(|| -> Result<_, PackError> {
+            let mut value = tiles::command_ui(rom, decodes)?;
+            let sha = write_checked::<psiv_data::CommandUiArt>(
+                root,
+                "battle/art/command_ui.json",
+                &mut value,
+            )?;
+            Ok((value, sha))
+        });
+        let digits = scope.spawn(|| -> Result<_, PackError> {
+            let mut value = tiles::damage_digits(decodes)?;
+            let sha = write_checked::<psiv_data::DamageDigitArt>(
+                root,
+                "battle/art/damage_digits.json",
+                &mut value,
+            )?;
+            Ok((value, sha))
+        });
+        let fusion = scope.spawn(|| -> Result<_, PackError> {
+            let mut value = fusion::write(rom, decodes, root)?;
+            let sha =
+                write_checked::<psiv_data::FusionArt>(root, "battle/art/fusion.json", &mut value)?;
+            Ok((value, sha))
+        });
+        let characters = scope.spawn(|| -> Result<_, PackError> {
+            let mut value = characters::write(rom, root)?;
+            let sha = write_checked::<psiv_data::CharacterArtFile>(
+                root,
+                "battle/art/characters.json",
+                &mut value,
+            )?;
+            Ok((value, sha))
+        });
+        let backgrounds = scope.spawn(|| -> Result<_, PackError> {
+            let mut value = backgrounds::write(rom, decodes, root)?;
+            let sha = write_checked::<psiv_data::BackgroundArtFile>(
+                root,
+                "battle/art/backgrounds.json",
+                &mut value,
+            )?;
+            Ok((value, sha))
+        });
+        let enemies = scope.spawn(|| -> Result<_, PackError> {
+            let mut value = enemies::write(rom, decodes, root, enemy_workers)?;
+            let sha = write_checked::<psiv_data::EnemyArtFile>(
+                root,
+                "battle/art/enemies.json",
+                &mut value,
+            )?;
+            Ok((value, sha))
+        });
+        let overlays = scope.spawn(|| -> Result<_, PackError> {
+            let mut value = overlays::write(rom, decodes, rom_sha256, root, overlay_workers)?;
+            let sha = write_checked::<psiv_data::EnemyOverlayFile>(
+                root,
+                "battle/art/enemy_overlays.json",
+                &mut value,
+            )?;
+            Ok((value, sha))
+        });
+        let attacks = (|| -> Result<_, PackError> {
+            let mut value = attacks::write(rom, decodes, root, enemy_animations, attack_workers)?;
+            let sha = write_checked::<psiv_data::EnemyAttackArtFile>(
+                root,
+                "battle/art/enemy_attacks.json",
+                &mut value,
+            )?;
+            Ok((value, sha))
+        })();
+
+        let join =
+            |name: &str,
+             handle: std::thread::ScopedJoinHandle<'_, Result<(Json, String), PackError>>|
+             -> Result<(Json, String), PackError> {
+                handle
+                    .join()
+                    .map_err(|_| PackError(format!("battle art emitter {name} panicked")))?
+            };
+        Ok((
+            join("command_ui", command_ui)?,
+            join("damage_digits", digits)?,
+            join("fusion", fusion)?,
+            join("enemies", enemies)?,
+            join("characters", characters)?,
+            join("backgrounds", backgrounds)?,
+            join("enemy_overlays", overlays)?,
+            attacks?,
+        ))
+    })?;
 
     let files = Json::object()
         .with(
@@ -399,6 +524,24 @@ mod tests {
         assert_eq!(colors[3], gfx::Color::decode(0x000E).rgb());
         assert_eq!(colors[14], gfx::Color::decode(0x0600).rgb());
         assert!(enemy_palette(&rom, 2).is_err());
+    }
+
+    #[test]
+    fn par_map_preserves_input_order_and_surfaces_errors() {
+        let items: Vec<usize> = (0..64).collect();
+        for workers in [1, 2, 8] {
+            let mapped = par_map(&items, workers, |&n| Ok(n * 3 + 1)).unwrap();
+            assert_eq!(mapped, items.iter().map(|&n| n * 3 + 1).collect::<Vec<_>>());
+            let err = par_map(&items, workers, |&n| {
+                if n == 27 {
+                    Err(PackError("boom".into()))
+                } else {
+                    Ok(n)
+                }
+            })
+            .unwrap_err();
+            assert_eq!(err.0, "boom");
+        }
     }
 }
 

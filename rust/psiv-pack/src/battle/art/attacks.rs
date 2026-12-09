@@ -6,11 +6,11 @@
 //! observed ships no frames (#214): those captures are shared across bodies,
 //! so they are not this routine's art.
 
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
-use super::enemies::{attack_bank, bounds, records};
+use super::enemies::{Record, attack_bank, bounds, records};
 use super::enemy_palette;
 use crate::battle::animations::objects::plc_art;
 use crate::gfx::{self, BlendMode, SpriteBlit};
@@ -256,176 +256,192 @@ fn zoran_state(rom: &[u8], entry: &mut Json) -> Result<(), PackError> {
     Ok(())
 }
 
+fn build_animation(
+    rom: &[u8],
+    decodes: &crate::decode::Decodes,
+    root: &Path,
+    records: &[Record],
+    bounds: &BTreeMap<usize, usize>,
+    animation: &Json,
+) -> Result<(Json, usize), PackError> {
+    let id = int(animation, "enemy_id")
+        .and_then(|id| usize::try_from(id).ok())
+        .ok_or_else(|| PackError("an enemy animation has no enemy id".into()))?;
+    let composition = field(animation, "composition");
+    let movement = field(animation, "movement");
+    let mut entry = Json::object()
+        .with("id", id)
+        .with("symbol", field(animation, "symbol"))
+        .with("status", field(&composition, "status"))
+        .with("reason", field(&composition, "reason"))
+        .with(
+            "movement",
+            Json::object()
+                .with("status", field(&movement, "status"))
+                .with("runtime", movement_pixels(&movement)),
+        )
+        .with("frames", Vec::<Json>::new())
+        .with(
+            "source",
+            Json::object()
+                .with("enemy_art_record", hex6(0x27F3AE + id * 20))
+                .with("mapping_consumer", "Battle_FillSpriteAttributes")
+                .with("grand_cross", 0u8),
+        );
+    if string(&composition, "status") != Some("exact") {
+        return Ok((entry, 0));
+    }
+    let sequence = field(animation, "frame_sequence");
+    if let Some(receipt @ Json::Object(_)) = animation.get("oracle_receipt")
+        && string(&sequence, "timing_model") == Some("observed")
+    {
+        let mut source = field(&entry, "source");
+        source.insert(
+            "oracle_receipt",
+            Json::object()
+                .with("routine_offset", field(receipt, "routine_offset"))
+                .with(
+                    "representative_enemy_id",
+                    field(receipt, "representative_enemy_id"),
+                )
+                .with("presentation", field(receipt, "presentation"))
+                .with("action_frame", field(receipt, "action_frame"))
+                .with("receipt", field(receipt, "receipt")),
+        );
+        entry.insert("source", source);
+        entry.insert("status", "deferred");
+        entry.insert("reason", RECEIPT_FRAMES_DEFERRED);
+        return Ok((entry, 0));
+    }
+    let record = &records[id];
+    let (mut tiles, sources) = attack_bank(rom, decodes, record, bounds)?;
+    if string(animation, "routine_offset") == Some("0x010D68") {
+        zoran_state(rom, &mut entry)?;
+    }
+    let plc = field(animation, "attack_plc");
+    let ranges = list(&plc, "ranges");
+    let plc_tiles = plc_art(rom, &list(&plc, "loads")).tiles();
+    if !plc_tiles.is_empty() {
+        if tiles.len() < plc_tiles.len() {
+            tiles.resize(plc_tiles.len(), [0; 64]);
+        }
+        for range in &ranges {
+            let (first, last) = (
+                int(range, "first_pattern").unwrap_or(0),
+                int(range, "last_pattern_exclusive").unwrap_or(0),
+            );
+            for pattern in first..last {
+                if let Ok(i) = usize::try_from(pattern)
+                    && i < plc_tiles.len()
+                {
+                    tiles[i] = plc_tiles[i];
+                }
+            }
+        }
+    }
+    let (words, _, columns) = super::enemies::mapping(rom, record)?;
+    let body_width = columns as i128 * 8;
+    let rows = (words.len() / columns) as i128;
+    let body_top = (15 - rows) * 8;
+    let pivot = (body_width / 2, BASE_OBJECT_Y - 0x80 - body_top);
+    let mapping_records = list(&sequence, "mapping_records");
+    let canvas = canvas(&mapping_records, body_width, rows * 8, pivot);
+    let palette = enemy_palette(rom, id)?;
+    let durations = list(&sequence, "frame_durations");
+    let symbol = string(animation, "symbol").unwrap_or_default().to_owned();
+    let mut frames = Vec::with_capacity(mapping_records.len());
+    // Frames and layers often draw the same pixels (an empty high layer,
+    // a low layer that is the whole frame): encode each picture once.
+    let mut encoded: HashMap<Vec<u8>, (Vec<u8>, String)> = HashMap::new();
+    for (index, mapping_record) in mapping_records.iter().enumerate() {
+        let stem = format!(
+            "{PNG_DIRECTORY}/{id:03}_{}_frame{index:02}",
+            safe_filename(&symbol)
+        );
+        let mut frame = Json::object()
+            .with("index", index)
+            .with("mapping_rom_offset", field(mapping_record, "rom_offset"))
+            .with(
+                "duration",
+                durations.get(index).cloned().unwrap_or(Json::Null),
+            );
+        let layers = render(&tiles, mapping_record, canvas, pivot)?;
+        for ((key, suffix), pixels) in LAYERS.into_iter().zip(layers) {
+            let (image, image_sha256) = match encoded.entry(pixels) {
+                Entry::Occupied(known) => known.into_mut(),
+                Entry::Vacant(new) => {
+                    let picture = png::encode_indexed_with_sha256(
+                        canvas.width as u32,
+                        canvas.height as u32,
+                        new.key(),
+                        &palette,
+                        &[0],
+                    )?;
+                    new.insert(picture)
+                }
+            };
+            let path = format!("{stem}{suffix}.png");
+            crate::write_file(root, &path, image)?;
+            frame.insert(key, path);
+            frame.insert(format!("{key}_sha256"), image_sha256.as_str());
+        }
+        frames.push(frame);
+    }
+    let frame_count = frames.len();
+    let mut art: Vec<Json> = sources
+        .iter()
+        .map(|s| {
+            Json::object()
+                .with("field", format!("+0x{:02X}", 2 + 4 * s.field))
+                .with("rom_offset", hex6(s.offset))
+                .with("first_pattern", s.first_pattern)
+                .with("pattern_count", s.tile_count)
+        })
+        .collect();
+    art.extend(ranges.iter().map(|range| {
+        Json::object()
+            .with("field", "attack_plc")
+            .with("plc_id", field(range, "plc_id"))
+            .with("call_rom_offset", field(range, "call_rom_offset"))
+            .with("record_rom_offset", field(range, "record_rom_offset"))
+            .with("stream_rom_offset", field(range, "stream_rom_offset"))
+            .with("first_pattern", field(range, "first_pattern"))
+            .with("pattern_count", field(range, "pattern_count"))
+    }));
+    entry.insert("frames", frames);
+    entry.insert(
+        "origin_pixels",
+        vec![Json::Int(canvas.min_x), Json::Int(canvas.min_y)],
+    );
+    entry.insert("width_pixels", Json::Int(canvas.width));
+    entry.insert("height_pixels", Json::Int(canvas.height));
+    entry.insert("frame_duration", field(&sequence, "frame_duration"));
+    entry.insert("total_frames", field(&sequence, "total_frames"));
+    entry.insert("art", art);
+    Ok((entry, frame_count))
+}
+
 /// `emit_enemy_attack_art`: write the frames and return the index, from the
 /// enemy-animation file this pack writes beside it.
-pub fn write(
+pub(super) fn write(
     rom: &[u8],
     decodes: &crate::decode::Decodes,
     root: &Path,
     animations: &Json,
+    workers: usize,
 ) -> Result<Json, PackError> {
     let records = records(rom)?;
     let bounds = bounds(&records, rom.len());
-    let mut entries = Vec::new();
+    let animation_list = list(animations, "animations");
+    super::ensure_dir(root, PNG_DIRECTORY)?;
+    let built = super::par_map(&animation_list, workers, |animation| {
+        build_animation(rom, decodes, root, &records, &bounds, animation)
+    })?;
+    let mut entries = Vec::with_capacity(built.len());
     let mut frame_total = 0;
-    for animation in list(animations, "animations") {
-        let id = int(&animation, "enemy_id")
-            .and_then(|id| usize::try_from(id).ok())
-            .ok_or_else(|| PackError("an enemy animation has no enemy id".into()))?;
-        let composition = field(&animation, "composition");
-        let movement = field(&animation, "movement");
-        let mut entry = Json::object()
-            .with("id", id)
-            .with("symbol", field(&animation, "symbol"))
-            .with("status", field(&composition, "status"))
-            .with("reason", field(&composition, "reason"))
-            .with(
-                "movement",
-                Json::object()
-                    .with("status", field(&movement, "status"))
-                    .with("runtime", movement_pixels(&movement)),
-            )
-            .with("frames", Vec::<Json>::new())
-            .with(
-                "source",
-                Json::object()
-                    .with("enemy_art_record", hex6(0x27F3AE + id * 20))
-                    .with("mapping_consumer", "Battle_FillSpriteAttributes")
-                    .with("grand_cross", 0u8),
-            );
-        if string(&composition, "status") != Some("exact") {
-            entries.push(entry);
-            continue;
-        }
-        let sequence = field(&animation, "frame_sequence");
-        if let Some(receipt @ Json::Object(_)) = animation.get("oracle_receipt")
-            && string(&sequence, "timing_model") == Some("observed")
-        {
-            let mut source = field(&entry, "source");
-            source.insert(
-                "oracle_receipt",
-                Json::object()
-                    .with("routine_offset", field(receipt, "routine_offset"))
-                    .with(
-                        "representative_enemy_id",
-                        field(receipt, "representative_enemy_id"),
-                    )
-                    .with("presentation", field(receipt, "presentation"))
-                    .with("action_frame", field(receipt, "action_frame"))
-                    .with("receipt", field(receipt, "receipt")),
-            );
-            entry.insert("source", source);
-            entry.insert("status", "deferred");
-            entry.insert("reason", RECEIPT_FRAMES_DEFERRED);
-            entries.push(entry);
-            continue;
-        }
-        let record = &records[id];
-        let (mut tiles, sources) = attack_bank(rom, decodes, record, &bounds)?;
-        if string(&animation, "routine_offset") == Some("0x010D68") {
-            zoran_state(rom, &mut entry)?;
-        }
-        let plc = field(&animation, "attack_plc");
-        let ranges = list(&plc, "ranges");
-        let plc_tiles = plc_art(rom, &list(&plc, "loads")).tiles();
-        if !plc_tiles.is_empty() {
-            if tiles.len() < plc_tiles.len() {
-                tiles.resize(plc_tiles.len(), [0; 64]);
-            }
-            for range in &ranges {
-                let (first, last) = (
-                    int(range, "first_pattern").unwrap_or(0),
-                    int(range, "last_pattern_exclusive").unwrap_or(0),
-                );
-                for pattern in first..last {
-                    if let Ok(i) = usize::try_from(pattern)
-                        && i < plc_tiles.len()
-                    {
-                        tiles[i] = plc_tiles[i];
-                    }
-                }
-            }
-        }
-        let (words, _, columns) = super::enemies::mapping(rom, record)?;
-        let body_width = columns as i128 * 8;
-        let rows = (words.len() / columns) as i128;
-        let body_top = (15 - rows) * 8;
-        let pivot = (body_width / 2, BASE_OBJECT_Y - 0x80 - body_top);
-        let mapping_records = list(&sequence, "mapping_records");
-        let canvas = canvas(&mapping_records, body_width, rows * 8, pivot);
-        let palette = enemy_palette(rom, id)?;
-        let durations = list(&sequence, "frame_durations");
-        let symbol = string(&animation, "symbol").unwrap_or_default().to_owned();
-        let mut frames = Vec::new();
-        // Frames and layers often draw the same pixels (an empty high layer,
-        // a low layer that is the whole frame): encode each picture once.
-        let mut encoded: HashMap<Vec<u8>, (Vec<u8>, String)> = HashMap::new();
-        for (index, mapping_record) in mapping_records.iter().enumerate() {
-            let stem = format!(
-                "{PNG_DIRECTORY}/{id:03}_{}_frame{index:02}",
-                safe_filename(&symbol)
-            );
-            let mut frame = Json::object()
-                .with("index", index)
-                .with("mapping_rom_offset", field(mapping_record, "rom_offset"))
-                .with(
-                    "duration",
-                    durations.get(index).cloned().unwrap_or(Json::Null),
-                );
-            let layers = render(&tiles, mapping_record, canvas, pivot)?;
-            for ((key, suffix), pixels) in LAYERS.into_iter().zip(layers) {
-                let (image, image_sha256) = match encoded.entry(pixels) {
-                    Entry::Occupied(known) => known.into_mut(),
-                    Entry::Vacant(new) => {
-                        let picture = png::encode_indexed_with_sha256(
-                            canvas.width as u32,
-                            canvas.height as u32,
-                            new.key(),
-                            &palette,
-                            &[0],
-                        )?;
-                        new.insert(picture)
-                    }
-                };
-                let path = format!("{stem}{suffix}.png");
-                crate::write_file(root, &path, image)?;
-                frame.insert(key, path);
-                frame.insert(format!("{key}_sha256"), image_sha256.as_str());
-            }
-            frame_total += 1;
-            frames.push(frame);
-        }
-        let mut art: Vec<Json> = sources
-            .iter()
-            .map(|s| {
-                Json::object()
-                    .with("field", format!("+0x{:02X}", 2 + 4 * s.field))
-                    .with("rom_offset", hex6(s.offset))
-                    .with("first_pattern", s.first_pattern)
-                    .with("pattern_count", s.tile_count)
-            })
-            .collect();
-        art.extend(ranges.iter().map(|range| {
-            Json::object()
-                .with("field", "attack_plc")
-                .with("plc_id", field(range, "plc_id"))
-                .with("call_rom_offset", field(range, "call_rom_offset"))
-                .with("record_rom_offset", field(range, "record_rom_offset"))
-                .with("stream_rom_offset", field(range, "stream_rom_offset"))
-                .with("first_pattern", field(range, "first_pattern"))
-                .with("pattern_count", field(range, "pattern_count"))
-        }));
-        entry.insert("frames", frames);
-        entry.insert(
-            "origin_pixels",
-            vec![Json::Int(canvas.min_x), Json::Int(canvas.min_y)],
-        );
-        entry.insert("width_pixels", Json::Int(canvas.width));
-        entry.insert("height_pixels", Json::Int(canvas.height));
-        entry.insert("frame_duration", field(&sequence, "frame_duration"));
-        entry.insert("total_frames", field(&sequence, "total_frames"));
-        entry.insert("art", art);
+    for (entry, count) in built {
         entries.push(entry);
+        frame_total += count;
     }
     let count = |status: &str| {
         entries

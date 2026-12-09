@@ -269,71 +269,80 @@ fn block(rom: &[u8], id: usize) -> Result<Vec<Descriptor>, PackError> {
     Ok(descriptors)
 }
 
+/// Decode one enemy's overlay record and tile placements.
+fn decode_enemy(
+    rom: &[u8],
+    decodes: &crate::decode::Decodes,
+    bounds: &BTreeMap<usize, usize>,
+    record: &Record,
+) -> Result<Enemy, PackError> {
+    let id = record.id;
+    let (tiles, sources) = bank(rom, decodes, record, bounds)?;
+    let (words, _, columns) = mapping(rom, record)?;
+    let source = &sources[1];
+    let art2 = (source.first_pattern, usize::from(source.tile_count));
+    let holes = words
+        .iter()
+        .enumerate()
+        .filter_map(|(index, &w)| {
+            let tile = usize::from(w & 0x07FF);
+            (tile != 0 && tiles.get(tile) == Some(&[0; 64])).then_some(index)
+        })
+        .collect();
+    let descriptors = block(rom, id)?;
+    let mut pieces = Vec::new();
+    for (index, (destination, count, raw)) in descriptors.into_iter().enumerate() {
+        let label = format!("enemy 0x{id:02X} piece {index}");
+        let sequence = sequence(rom, raw, &label)?;
+        let (destination, count) = (usize::from(destination), usize::from(count));
+        let valid = sequence
+            .sources
+            .iter()
+            .all(|&s| usize::from(s) + count <= art2.1);
+        if raw & DISABLED == 0 && !valid {
+            return refuse(format!(
+                "{label}: active Art #2 source range exceeds its {}-tile blob",
+                art2.1
+            ));
+        }
+        if destination + count > tiles.len() {
+            return refuse(format!(
+                "{label}: destination {destination}+{count} exceeds its {}-tile bank",
+                tiles.len()
+            ));
+        }
+        pieces.push(Piece {
+            index,
+            destination,
+            count,
+            raw,
+            placements: placements(&words, columns, words.len() / columns, destination, count),
+            sequence,
+        });
+    }
+    Ok(Enemy {
+        id,
+        symbol: record.symbol,
+        columns,
+        words,
+        tiles,
+        art2,
+        holes,
+        pieces,
+    })
+}
+
 /// `decode_enemy_overlay_records`: every enemy.
 fn decode(
     rom: &[u8],
     decodes: &crate::decode::Decodes,
     records: &[Record],
+    workers: usize,
 ) -> Result<Vec<Enemy>, PackError> {
     let bounds = bounds(records, rom.len());
-    let mut out = Vec::new();
-    for record in records {
-        let id = record.id;
-        let (tiles, sources) = bank(rom, decodes, record, &bounds)?;
-        let (words, _, columns) = mapping(rom, record)?;
-        let source = &sources[1];
-        let art2 = (source.first_pattern, usize::from(source.tile_count));
-        let holes = words
-            .iter()
-            .enumerate()
-            .filter_map(|(index, &w)| {
-                let tile = usize::from(w & 0x07FF);
-                (tile != 0 && tiles.get(tile) == Some(&[0; 64])).then_some(index)
-            })
-            .collect();
-        let descriptors = block(rom, id)?;
-        let mut pieces = Vec::new();
-        for (index, (destination, count, raw)) in descriptors.into_iter().enumerate() {
-            let label = format!("enemy 0x{id:02X} piece {index}");
-            let sequence = sequence(rom, raw, &label)?;
-            let (destination, count) = (usize::from(destination), usize::from(count));
-            let valid = sequence
-                .sources
-                .iter()
-                .all(|&s| usize::from(s) + count <= art2.1);
-            if raw & DISABLED == 0 && !valid {
-                return refuse(format!(
-                    "{label}: active Art #2 source range exceeds its {}-tile blob",
-                    art2.1
-                ));
-            }
-            if destination + count > tiles.len() {
-                return refuse(format!(
-                    "{label}: destination {destination}+{count} exceeds its {}-tile bank",
-                    tiles.len()
-                ));
-            }
-            pieces.push(Piece {
-                index,
-                destination,
-                count,
-                raw,
-                placements: placements(&words, columns, words.len() / columns, destination, count),
-                sequence,
-            });
-        }
-        out.push(Enemy {
-            id,
-            symbol: record.symbol,
-            columns,
-            words,
-            tiles,
-            art2,
-            holes,
-            pieces,
-        });
-    }
-    Ok(out)
+    super::par_map(records, workers, |record| {
+        decode_enemy(rom, decodes, &bounds, record)
+    })
 }
 
 /// The enabled pieces whose destination run holds `tile`.
@@ -438,67 +447,73 @@ fn frame(
     )?)
 }
 
+fn write_enemy(rom: &[u8], root: &Path, enemy: &Enemy) -> Result<Json, PackError> {
+    let palette = if enemy.pieces.iter().any(Piece::enabled) {
+        Some(enemy_palette(rom, enemy.id)?)
+    } else {
+        None
+    };
+    let mut pieces = Vec::with_capacity(enemy.pieces.len());
+    for piece in &enemy.pieces {
+        let mut meta = piece.pack_metadata();
+        if !piece.enabled() {
+            meta.insert("initial_png", Json::Null);
+            meta.insert("frames", Vec::<Json>::new());
+            pieces.push(meta);
+            continue;
+        }
+        let palette = palette.as_deref().expect("enabled piece has palette");
+        let prefix = format!(
+            "{PNG_DIRECTORY}/{:03}_{}_piece{:02}",
+            enemy.id,
+            safe_filename(enemy.symbol),
+            piece.index
+        );
+        let (initial, initial_sha256) = frame(enemy, palette, piece, piece.initial())?;
+        let initial_path = format!("{prefix}_initial.png");
+        crate::write_file(root, &initial_path, &initial)?;
+        meta.insert("initial_png", initial_path);
+        meta.insert("initial_png_sha256", initial_sha256.as_str());
+        // A frame is its source state: the initial one is frame 0's, and
+        // a sequence may come back to a state.
+        let mut drawn = BTreeMap::from([(piece.initial(), (initial, initial_sha256))]);
+        let mut frames = Vec::with_capacity(piece.sequence.sources.len());
+        for (number, &source) in piece.sequence.sources.iter().enumerate() {
+            let (image, image_sha256) = match drawn.entry(source) {
+                Entry::Occupied(known) => known.into_mut(),
+                Entry::Vacant(new) => new.insert(frame(enemy, palette, piece, source)?),
+            };
+            let path = format!("{prefix}_frame{number:02}.png");
+            crate::write_file(root, &path, image)?;
+            frames.push(
+                Json::object()
+                    .with("png", path)
+                    .with("png_sha256", image_sha256.as_str()),
+            );
+        }
+        meta.insert("frames", frames);
+        pieces.push(meta);
+    }
+    Ok(Json::object()
+        .with("id", enemy.id)
+        .with("symbol", enemy.symbol)
+        .with("pieces", pieces))
+}
+
 /// `emit_enemy_overlays`: write every enabled piece's frames and return the
 /// index.
-pub fn write(
+pub(super) fn write(
     rom: &[u8],
     decodes: &crate::decode::Decodes,
     _rom_sha256: &str,
     root: &Path,
+    workers: usize,
 ) -> Result<Json, PackError> {
     verify_retail_pins(rom)?;
     let records = records(rom)?;
-    let enemies = decode(rom, decodes, &records)?;
-    let mut entries = Vec::new();
-    for enemy in &enemies {
-        let mut pieces = Vec::new();
-        for piece in &enemy.pieces {
-            let mut meta = piece.pack_metadata();
-            if !piece.enabled() {
-                meta.insert("initial_png", Json::Null);
-                meta.insert("frames", Vec::<Json>::new());
-                pieces.push(meta);
-                continue;
-            }
-            let prefix = format!(
-                "{PNG_DIRECTORY}/{:03}_{}_piece{:02}",
-                enemy.id,
-                safe_filename(enemy.symbol),
-                piece.index
-            );
-            let palette = enemy_palette(rom, enemy.id)?;
-            let (initial, initial_sha256) = frame(enemy, &palette, piece, piece.initial())?;
-            let initial_path = format!("{prefix}_initial.png");
-            crate::write_file(root, &initial_path, &initial)?;
-            meta.insert("initial_png", initial_path);
-            meta.insert("initial_png_sha256", initial_sha256.as_str());
-            // A frame is its source state: the initial one is frame 0's, and
-            // a sequence may come back to a state.
-            let mut drawn = BTreeMap::from([(piece.initial(), (initial, initial_sha256))]);
-            let mut frames = Vec::new();
-            for (number, &source) in piece.sequence.sources.iter().enumerate() {
-                let (image, image_sha256) = match drawn.entry(source) {
-                    Entry::Occupied(known) => known.into_mut(),
-                    Entry::Vacant(new) => new.insert(frame(enemy, &palette, piece, source)?),
-                };
-                let path = format!("{prefix}_frame{number:02}.png");
-                crate::write_file(root, &path, image)?;
-                frames.push(
-                    Json::object()
-                        .with("png", path)
-                        .with("png_sha256", image_sha256.as_str()),
-                );
-            }
-            meta.insert("frames", frames);
-            pieces.push(meta);
-        }
-        entries.push(
-            Json::object()
-                .with("id", enemy.id)
-                .with("symbol", enemy.symbol)
-                .with("pieces", pieces),
-        );
-    }
+    let enemies = decode(rom, decodes, &records, workers)?;
+    super::ensure_dir(root, PNG_DIRECTORY)?;
+    let entries = super::par_map(&enemies, workers, |enemy| write_enemy(rom, root, enemy))?;
     Ok(Json::object()
         .with("format_version", crate::PACK_FORMAT_VERSION)
         .with("kind", "battle_enemy_overlay_art")
