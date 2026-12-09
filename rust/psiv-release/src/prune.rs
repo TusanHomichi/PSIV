@@ -531,10 +531,7 @@ mod tests {
         let nested = old_dir.join("logs");
         fs::create_dir_all(&nested).expect("create nested");
         fs::write(nested.join("step.log"), vec![b'x'; 250]).expect("write nested log");
-        fs::File::open(&old_dir)
-            .expect("open old dir")
-            .set_modified(old)
-            .expect("restore old mtime");
+        set_dir_modified(&old_dir, old).expect("restore old mtime");
 
         let dry = prune_receipts_at(
             &PruneOptions {
