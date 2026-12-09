@@ -353,3 +353,69 @@ fn v1_0_save_header_and_payload_remain_loadable_with_zeroed_future_header() {
     );
     assert_eq!(reloaded.decode().unwrap(), save);
 }
+
+#[test]
+fn random_cartridge_header_garbage_does_not_falsely_trigger_legacy_standing_y() {
+    let mut header = [0_u8; RETAIL_HEADER_LOGICAL_BYTES];
+
+    // All-zero header (clean retail InitSRAM): not native metadata.
+    assert!(!legacy_standing_y(&header));
+
+    // Random garbage across $F020..$F02D must NOT trigger legacy_standing_y.
+    header[RUST_ROSTER_MASK_OFFSET..RUST_STANDING_Y_OFFSET].copy_from_slice(&[
+        0xFF, 0xFF, 0xAA, 0x55, 0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xDE, 0xF0, 0x01, 0x02,
+    ]);
+    assert!(!legacy_standing_y(&header));
+
+    // Valid-looking 11-bit mask paired with stray garbage in $F022..$F02D must NOT trigger.
+    header = [0_u8; RETAIL_HEADER_LOGICAL_BYTES];
+    write_u16(&mut header, RUST_ROSTER_MASK_OFFSET, 0b0000_0000_0011);
+    header[RUST_DUNGEON_EXIT_OFFSET + 3] = 0x42;
+    assert!(!legacy_standing_y(&header));
+
+    // Out-of-range roster mask bits (bit 11..15 set) must NOT trigger.
+    header = [0_u8; RETAIL_HEADER_LOGICAL_BYTES];
+    write_u16(&mut header, RUST_ROSTER_MASK_OFFSET, 1 << 11);
+    assert!(!legacy_standing_y(&header));
+
+    // Damaged TR marker (wrong complement) must NOT trigger.
+    header = [0_u8; RETAIL_HEADER_LOGICAL_BYTES];
+    header[RUST_DUNGEON_EXIT_OFFSET..RUST_DUNGEON_EXIT_OFFSET + 4]
+        .copy_from_slice(&[b'T', b'R', 3, 3]);
+    assert!(!legacy_standing_y(&header));
+
+    // Damaged PS marker (bad checksum) must NOT trigger.
+    header = [0_u8; RETAIL_HEADER_LOGICAL_BYTES];
+    header[RUST_SAVED_PARTY_OFFSET..RUST_SAVED_PARTY_OFFSET + 8]
+        .copy_from_slice(&[b'P', b'S', 0, 1, 0xFF, 0xFF, 0xFF, 0x00]);
+    assert!(!legacy_standing_y(&header));
+
+    // Genuine pre-SY native save with only an 11-bit roster mask DOES trigger.
+    header = [0_u8; RETAIL_HEADER_LOGICAL_BYTES];
+    write_u16(
+        &mut header,
+        RUST_ROSTER_MASK_OFFSET,
+        0b000_0111_1111_1111 & 0x0013,
+    );
+    assert!(legacy_standing_y(&header));
+
+    // Genuine pre-SY native save with valid TR exit DOES trigger (even with 0 mask).
+    header = [0_u8; RETAIL_HEADER_LOGICAL_BYTES];
+    header[RUST_DUNGEON_EXIT_OFFSET..RUST_DUNGEON_EXIT_OFFSET + 4]
+        .copy_from_slice(&[b'T', b'R', 5, !5_u8]);
+    assert!(legacy_standing_y(&header));
+
+    // Genuine pre-SY native save with valid PS bridge DOES trigger (even with 0 mask).
+    header = [0_u8; RETAIL_HEADER_LOGICAL_BYTES];
+    let slots = [0_u8, 1, 0xFF, 0xFF, 0xFF];
+    let sum = slots.iter().fold(0_u8, |acc, &b| acc.wrapping_add(b));
+    header[RUST_SAVED_PARTY_OFFSET] = b'P';
+    header[RUST_SAVED_PARTY_OFFSET + 1] = b'S';
+    header[RUST_SAVED_PARTY_OFFSET + 2..RUST_SAVED_PARTY_OFFSET + 7].copy_from_slice(&slots);
+    header[RUST_SAVED_PARTY_OFFSET + 7] = !sum;
+    assert!(legacy_standing_y(&header));
+
+    // With SY marker present, never legacy.
+    header[RUST_STANDING_Y_OFFSET..RUST_STANDING_Y_OFFSET + 2].copy_from_slice(STANDING_Y_MARKER);
+    assert!(!legacy_standing_y(&header));
+}
