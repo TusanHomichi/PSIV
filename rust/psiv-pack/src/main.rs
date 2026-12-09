@@ -2,6 +2,7 @@
 //! interface the setup screen reads.
 
 mod mods_cli;
+mod verify_cli;
 
 use std::io::Write as _;
 use std::path::Path;
@@ -11,7 +12,7 @@ use psiv_pack::{
     PackError, Rom, SECTIONS, build_pack, claims, default_workers, diff, event_inputs, install,
 };
 
-const USAGE: &str = "usage: psiv-pack <rom> <pack> | psiv-pack sandbox <out-dir> | psiv-pack --claims | psiv-pack event-inputs <rom> | psiv-pack diff [-q|--quiet] [--max-diffs N] <pack-a> <pack-b> | psiv-pack mod <init|diff|check|schema> ...";
+const USAGE: &str = "usage: psiv-pack <rom> <pack> | psiv-pack sandbox <out-dir> | psiv-pack verify <pack-dir> | psiv-pack --claims | psiv-pack event-inputs <rom> | psiv-pack diff [-q|--quiet] [--max-diffs N] <pack-a> <pack-b> | psiv-pack mod <init|diff|check|map-export|map-import|schema> ...";
 
 fn run_diff(args: &[String]) -> Result<ExitCode, PackError> {
     let mut quiet = false;
@@ -59,6 +60,9 @@ fn run(args: &[String]) -> Result<ExitCode, PackError> {
     if let Some((first, rest)) = args.split_first() {
         if first == "mod" {
             return mods_cli::run_mod(rest).map(|()| ExitCode::SUCCESS);
+        }
+        if first == "verify" {
+            return verify_cli::run_verify(rest);
         }
         if first == "diff" {
             return run_diff(rest);

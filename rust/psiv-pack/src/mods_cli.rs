@@ -1,18 +1,25 @@
-//! `psiv-pack mod <init|diff|check|schema>` subcommands (#118, #789, #790).
+//! `psiv-pack mod <init|diff|check|map-export|map-import|schema>` subcommands (#118, #789, #790).
 
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use psiv_data::mods::{
     DiffOptions, ModError, ModManifest, PackOverlay, audit_mod_shareability, check_mod_schemas,
-    diff_packs_with_options, init_mod_dir, load_mod, write_mod_schemas,
+    diff_packs_with_options, load_mod, write_mod_schemas,
+};
+use psiv_data::scaffold::{ModScaffoldOptions, scaffold_mod_dir};
+use psiv_data::tiled::{
+    TiledMap, export_pack_map_to_tmj, import_tmj_to_patch, write_imported_map_patch,
 };
 use psiv_pack::PackError;
 
 pub const MOD_USAGE: &str = "\
 usage:
-  psiv-pack mod init <out-dir> --id <id> [--name <name>] [--version <ver>]
+  psiv-pack mod init <out-dir> --id <id> [--name <name>] [--version <ver>] [--author <author>] [--description <desc>] [--order <i32>] [--dependency <id>]... [--total-conversion] [--entry-map <u16>] [--entry-spawn <u16>] [--example] [--schemas-dir <path>]
   psiv-pack mod diff <base-pack> <edited-pack> <out-dir> [--id <id>] [--name <name>] [--version <ver>] [--allow-derived]
-  psiv-pack mod check <base-pack> <mod-dir>...
+  psiv-pack mod check <base-pack> <mod-dir>... [--strict]
+  psiv-pack mod map-export <base-pack> <map-id-or-stem> <out.tmj>
+  psiv-pack mod map-import <base-pack> <in.tmj> <mod-dir>
   psiv-pack mod schema <out-dir> [--check]";
 
 pub fn run_mod(args: &[String]) -> Result<(), PackError> {
@@ -23,6 +30,8 @@ pub fn run_mod(args: &[String]) -> Result<(), PackError> {
         "init" => run_init(rest),
         "diff" => run_diff(rest),
         "check" => run_check(rest),
+        "map-export" => run_map_export(rest),
+        "map-import" => run_map_import(rest),
         "schema" => run_schema(rest),
         _ => Err(PackError(MOD_USAGE.into())),
     }
@@ -35,12 +44,37 @@ struct ManifestFlags {
     author: Option<String>,
     description: Option<String>,
     order: i32,
+    dependencies: Vec<String>,
+    total_conversion: bool,
+    entry_map: Option<u16>,
+    entry_spawn: Option<u16>,
+    example: bool,
+    schemas_dir: Option<PathBuf>,
     allow_derived: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FlagMode {
+    Init,
+    Diff,
+}
+
+fn parse_u16_flag(flag: &str, raw: &str) -> Result<u16, PackError> {
+    let trimmed = raw.trim();
+    let parsed = if let Some(hex) = trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+    {
+        u16::from_str_radix(hex, 16)
+    } else {
+        trimmed.parse::<u16>()
+    };
+    parsed.map_err(|e| PackError(format!("invalid --{flag} {raw:?}: {e}")))
 }
 
 fn parse_manifest_flags(
     args: &[String],
-    accept_allow_derived: bool,
+    mode: FlagMode,
 ) -> Result<(Vec<String>, ManifestFlags), PackError> {
     let mut positional = Vec::new();
     let mut flags = ManifestFlags {
@@ -50,25 +84,59 @@ fn parse_manifest_flags(
         author: None,
         description: None,
         order: 100,
+        dependencies: Vec::new(),
+        total_conversion: false,
+        entry_map: None,
+        entry_spawn: None,
+        example: false,
+        schemas_dir: None,
         allow_derived: false,
     };
     let mut i = 0;
+    let mut flags_end = false;
     while i < args.len() {
         let arg = args[i].as_str();
-        if let Some(flag) = arg.strip_prefix("--") {
-            if flag == "allow-derived" {
-                if !accept_allow_derived {
+        if !flags_end && arg == "--" {
+            flags_end = true;
+            i += 1;
+            continue;
+        }
+        if !flags_end && let Some(flag) = arg.strip_prefix("--") {
+            match flag {
+                "allow-derived" => {
+                    if mode != FlagMode::Diff {
+                        return Err(PackError(format!("unknown flag --{flag}\n{MOD_USAGE}")));
+                    }
+                    flags.allow_derived = true;
+                    i += 1;
+                    continue;
+                }
+                "total-conversion" => {
+                    if mode != FlagMode::Init {
+                        return Err(PackError(format!("unknown flag --{flag}\n{MOD_USAGE}")));
+                    }
+                    flags.total_conversion = true;
+                    i += 1;
+                    continue;
+                }
+                "example" => {
+                    if mode != FlagMode::Init {
+                        return Err(PackError(format!("unknown flag --{flag}\n{MOD_USAGE}")));
+                    }
+                    flags.example = true;
+                    i += 1;
+                    continue;
+                }
+                "dependency" | "entry-map" | "entry-spawn" | "schemas-dir"
+                    if mode != FlagMode::Init =>
+                {
                     return Err(PackError(format!("unknown flag --{flag}\n{MOD_USAGE}")));
                 }
-                flags.allow_derived = true;
-                i += 1;
-                continue;
-            }
-            if !matches!(
-                flag,
-                "id" | "name" | "version" | "author" | "description" | "order"
-            ) {
-                return Err(PackError(format!("unknown flag --{flag}\n{MOD_USAGE}")));
+                "id" | "name" | "version" | "author" | "description" | "order" | "dependency"
+                | "entry-map" | "entry-spawn" | "schemas-dir" => {}
+                _ => {
+                    return Err(PackError(format!("unknown flag --{flag}\n{MOD_USAGE}")));
+                }
             }
             // A value is never the next flag; a negative number (`-10`)
             // starts with one dash and is a value.
@@ -86,6 +154,10 @@ fn parse_manifest_flags(
                         .parse::<i32>()
                         .map_err(|e| PackError(format!("invalid --order {val:?}: {e}")))?;
                 }
+                "dependency" => flags.dependencies.push(val.clone()),
+                "entry-map" => flags.entry_map = Some(parse_u16_flag(flag, val)?),
+                "entry-spawn" => flags.entry_spawn = Some(parse_u16_flag(flag, val)?),
+                "schemas-dir" => flags.schemas_dir = Some(PathBuf::from(val)),
                 _ => unreachable!(),
             }
             i += 2;
@@ -97,43 +169,59 @@ fn parse_manifest_flags(
     Ok((positional, flags))
 }
 
-fn build_manifest(flags: ManifestFlags, default_id: &Path) -> Result<ModManifest, PackError> {
-    let id = match flags.id {
-        Some(id) => id,
+fn build_manifest(flags: &ManifestFlags, default_id: &Path) -> Result<ModManifest, PackError> {
+    let id = match &flags.id {
+        Some(id) => id.clone(),
         None => default_id
             .file_name()
             .and_then(|n| n.to_str())
             .map(str::to_ascii_lowercase)
             .ok_or_else(|| PackError("pass --id <mod-id>".into()))?,
     };
-    let name = flags.name.unwrap_or_else(|| id.clone());
-    let mut manifest = ModManifest::new(id, name, flags.version);
-    manifest.author = flags.author;
-    manifest.description = flags.description;
+    let name = flags.name.clone().unwrap_or_else(|| id.clone());
+    let mut manifest = ModManifest::new(id, name, flags.version.clone());
+    manifest.author = flags.author.clone();
+    manifest.description = flags.description.clone();
     manifest.order = flags.order;
+    manifest.dependencies = flags.dependencies.clone();
+    manifest.replaces_base = flags.total_conversion;
+    manifest.entry_map = flags.entry_map;
+    manifest.entry_spawn = flags.entry_spawn;
     Ok(manifest)
 }
 
 fn run_init(args: &[String]) -> Result<(), PackError> {
-    let (pos, flags) = parse_manifest_flags(args, false)?;
+    let (pos, flags) = parse_manifest_flags(args, FlagMode::Init)?;
     let [out_dir] = pos.as_slice() else {
         return Err(PackError(MOD_USAGE.into()));
     };
     let out_path = Path::new(out_dir);
-    let manifest = build_manifest(flags, out_path)?;
-    init_mod_dir(out_path, &manifest).map_err(|e| PackError(e.to_string()))?;
-    println!("initialized mod `{}` in {out_dir}", manifest.id);
+    let manifest = build_manifest(&flags, out_path)?;
+    let mod_id = manifest.id.clone();
+    let outcome = scaffold_mod_dir(
+        out_path,
+        &ModScaffoldOptions {
+            manifest,
+            example: flags.example,
+            schemas_dir: flags.schemas_dir,
+        },
+    )
+    .map_err(|e| PackError(e.to_string()))?;
+    println!(
+        "initialized mod `{mod_id}` in {out_dir} ({} file(s))",
+        outcome.files.len()
+    );
     Ok(())
 }
 
 fn run_diff(args: &[String]) -> Result<(), PackError> {
-    let (pos, flags) = parse_manifest_flags(args, true)?;
+    let (pos, flags) = parse_manifest_flags(args, FlagMode::Diff)?;
     let [base, edited, out_dir] = pos.as_slice() else {
         return Err(PackError(MOD_USAGE.into()));
     };
     let allow_derived = flags.allow_derived;
     let out_path = Path::new(out_dir);
-    let manifest = build_manifest(flags, out_path)?;
+    let manifest = build_manifest(&flags, out_path)?;
     let summary = diff_packs_with_options(
         Path::new(base),
         Path::new(edited),
@@ -161,12 +249,14 @@ fn run_diff(args: &[String]) -> Result<(), PackError> {
 }
 
 fn run_check(args: &[String]) -> Result<(), PackError> {
-    // `check` takes no flags; after `--` every argument is a path.
     let mut paths = Vec::with_capacity(args.len());
+    let mut strict = false;
     let mut flags_end = false;
     for arg in args {
         if !flags_end && arg == "--" {
             flags_end = true;
+        } else if !flags_end && arg == "--strict" {
+            strict = true;
         } else if !flags_end && arg.starts_with("--") {
             return Err(PackError(format!("unknown flag {arg}\n{MOD_USAGE}")));
         } else {
@@ -202,16 +292,23 @@ fn run_check(args: &[String]) -> Result<(), PackError> {
             )
         })?;
     }
+    let mut warning_count = 0_usize;
     for m in &mods {
         let notices = audit_mod_shareability(base, m).map_err(|e| PackError(e.to_string()))?;
         for notice in notices {
             let level = if notice.is_warning() {
+                warning_count += 1;
                 "warning"
             } else {
                 "note"
             };
             eprintln!("{level}: mod `{}`: {notice}", m.manifest.id);
         }
+    }
+    if strict && warning_count > 0 {
+        return Err(PackError(format!(
+            "strict check failed: {warning_count} shareability warning(s) found"
+        )));
     }
     println!(
         "ok: {} mod(s), {} patched file(s), {} replaced asset(s), {} mod scene(s)",
@@ -220,6 +317,79 @@ fn run_check(args: &[String]) -> Result<(), PackError> {
         overlay.replaced_assets().len(),
         overlay.mod_scenes().len(),
     );
+    Ok(())
+}
+
+fn collect_positional_no_flags(args: &[String]) -> Result<Vec<&String>, PackError> {
+    let mut out = Vec::with_capacity(args.len());
+    let mut flags_end = false;
+    for arg in args {
+        if !flags_end && arg == "--" {
+            flags_end = true;
+        } else if !flags_end && arg.starts_with("--") {
+            return Err(PackError(format!("unknown flag {arg}\n{MOD_USAGE}")));
+        } else {
+            out.push(arg);
+        }
+    }
+    Ok(out)
+}
+
+fn run_map_export(args: &[String]) -> Result<(), PackError> {
+    let pos = collect_positional_no_flags(args)?;
+    let [base_pack, map_selector, out_tmj] = pos.as_slice() else {
+        return Err(PackError(MOD_USAGE.into()));
+    };
+    let (tiled, stem) = export_pack_map_to_tmj(Path::new(base_pack), map_selector)
+        .map_err(|e| PackError(e.to_string()))?;
+    let out_path = Path::new(out_tmj);
+    if let Some(parent) = out_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)
+            .map_err(|e| PackError(format!("could not create {}: {e}", parent.display())))?;
+    }
+    let mut text = serde_json::to_string_pretty(&tiled)
+        .map_err(|e| PackError(format!("could not serialize .tmj: {e}")))?;
+    text.push('\n');
+    fs::write(out_path, text).map_err(|e| PackError(format!("could not write {out_tmj}: {e}")))?;
+    println!("exported map `{stem}` to {out_tmj}");
+    Ok(())
+}
+
+fn run_map_import(args: &[String]) -> Result<(), PackError> {
+    let pos = collect_positional_no_flags(args)?;
+    let [base_pack, in_tmj, mod_dir] = pos.as_slice() else {
+        return Err(PackError(MOD_USAGE.into()));
+    };
+    let text = fs::read_to_string(in_tmj)
+        .map_err(|e| PackError(format!("could not read {in_tmj}: {e}")))?;
+    let tiled: TiledMap = serde_json::from_str(&text)
+        .map_err(|e| PackError(format!("invalid Tiled JSON in {in_tmj}: {e}")))?;
+    let imported =
+        import_tmj_to_patch(Path::new(base_pack), &tiled).map_err(|e| PackError(e.to_string()))?;
+    match write_imported_map_patch(Path::new(mod_dir), &imported)
+        .map_err(|e| PackError(e.to_string()))?
+    {
+        Some(written) => {
+            println!(
+                "wrote sparse patch `{}` for map `{}` (collision={}, npcs={}, warps={}, chests={}, interactions={})",
+                written.display(),
+                imported.pack_stem,
+                imported.collision_edits,
+                imported.npc_edits,
+                imported.warp_edits,
+                imported.treasure_edits,
+                imported.interaction_edits,
+            );
+        }
+        None => {
+            println!(
+                "no changes for map `{}` (no patch written)",
+                imported.pack_stem
+            );
+        }
+    }
     Ok(())
 }
 
