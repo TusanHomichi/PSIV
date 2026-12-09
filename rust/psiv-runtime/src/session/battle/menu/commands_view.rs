@@ -262,7 +262,7 @@ impl CommandsMenu {
             .side(Side::Party)
             .map(|f| PartyStatus {
                 fighter: f.id.get(),
-                name: f.name.clone(),
+                name: std::sync::Arc::from(f.name.as_str()),
                 hp: f.stats.curr_hp,
                 max_hp: f.stats.max_hp,
                 tp: f.stats.curr_tp,

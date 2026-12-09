@@ -3,6 +3,8 @@
 //! Split out of `mod.rs` with the S3 node so the loop's own file stays about
 //! the loop. Everything here reads state the mode already decided.
 
+use std::sync::Arc;
+
 use psiv_core::battle::{BattleEvent, FighterId, Side};
 
 use crate::Runtime;
@@ -16,17 +18,20 @@ impl BattleMode {
     /// Seats the narration names, the party strip and the enemy list from the
     /// battle the runtime started.
     pub(super) fn seat(&mut self, runtime: &Runtime) {
-        for (index, member) in runtime.battle_party().into_iter().enumerate() {
+        let party = runtime.battle_party();
+        self.party.reserve(party.len());
+        for (index, member) in party.into_iter().enumerate() {
             let fighter = index as u8 + 1;
-            self.names.insert(fighter, member.name.clone());
+            let shared_name: Arc<str> = Arc::from(member.name.as_str());
             self.character_names
                 .insert(member.character, member.name.clone());
+            self.names.insert(fighter, member.name);
             if member.stats.is_android() {
                 self.party_androids.insert(fighter);
             }
             self.party.push(PartyStatus {
                 fighter,
-                name: member.name.clone(),
+                name: shared_name,
                 hp: member.stats.curr_hp,
                 max_hp: member.stats.max_hp,
                 tp: member.stats.curr_tp,
@@ -37,27 +42,22 @@ impl BattleMode {
             return;
         };
         for fighter in roster.side(Side::Enemy) {
-            let name = self
-                .enemy_name(runtime, fighter.stats.enemy_id)
-                .unwrap_or_else(|| fighter.name.clone());
-            self.names.insert(fighter.id.get(), name.clone());
+            let name_str = runtime
+                .battle_enemy_name(fighter.stats.enemy_id)
+                .unwrap_or(fighter.name.as_str());
+            let shared_name: Arc<str> = Arc::from(name_str);
+            self.names.insert(fighter.id.get(), name_str.to_owned());
             // Enemy fighter ids are not character ids: `LearnedAbility` and
             // `LevelUp` name a character, and a name inserted here would
             // shadow that character's own name for those pages.
             self.enemies.push(EnemyStatus {
                 fighter: fighter.id.get(),
-                name,
+                name: shared_name,
                 visible: true,
                 enemy_id: fighter.stats.enemy_id,
                 position: None,
             });
         }
-    }
-
-    fn enemy_name(&self, runtime: &Runtime, enemy_id: u16) -> Option<String> {
-        runtime
-            .battle_enemy_name(enemy_id)
-            .map(std::string::ToString::to_string)
     }
 
     /// Runs the pane routine over the party strip and keeps what it decided.

@@ -93,7 +93,7 @@ impl Field {
             .iter()
             .map(|member| PartyStatus {
                 fighter: member.fighter_id,
-                name: member.name.clone(),
+                name: member.name.as_str().into(),
                 hp: member.hp,
                 max_hp: member.hp,
                 tp: member.tp,
@@ -105,7 +105,7 @@ impl Field {
             .iter()
             .map(|enemy| EnemyStatus {
                 fighter: enemy.fighter_id,
-                name: enemy.name.clone(),
+                name: enemy.name.as_str().into(),
                 visible: true,
                 enemy_id: enemy.enemy_id,
                 position: None,

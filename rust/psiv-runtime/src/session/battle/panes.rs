@@ -87,7 +87,7 @@ mod tests {
     fn member(fighter: u8, status: u8) -> PartyStatus {
         PartyStatus {
             fighter,
-            name: format!("m{fighter}"),
+            name: format!("m{fighter}").into(),
             hp: 10,
             max_hp: 10,
             tp: 0,

@@ -249,7 +249,7 @@ fn a_fusion_round_leaves_a_metaslug_in_slot_one() {
         (36, Some(0x14), true)
     );
     assert!(view.enemies.iter().filter(|e| e.visible).count() == 1);
-    assert_eq!(slot_one.name, "META SLUG");
+    assert_eq!(slot_one.name.as_ref(), "META SLUG");
     assert!(
         view.panes
             .iter()

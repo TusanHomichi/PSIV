@@ -590,7 +590,7 @@ fn part_json(party: &[PartyStatus]) -> Vec<serde_json::Value> {
         .iter()
         .map(|member| {
             serde_json::json!({
-                "id": member.fighter, "name": member.name, "hp": member.hp,
+                "id": member.fighter, "name": member.name.as_ref(), "hp": member.hp,
                 "max_hp": member.max_hp, "tp": member.tp, "status": member.status,
             })
         })

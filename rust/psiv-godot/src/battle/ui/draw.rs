@@ -68,7 +68,7 @@ pub(super) fn compose(screen: &mut BattleScreen) {
             && let Some(frame) = chrome.frame(ENEMY_NAME_RECT)
         {
             quads.extend(frame);
-            let name = first_visible_enemy(view).map_or("", String::as_str);
+            let name = first_visible_enemy(view).unwrap_or("");
             quads.extend(chrome.text(name, ENEMY_NAME_TEXT_RECT));
         }
         // The main options whole, first: OPTIN goes from
@@ -273,11 +273,11 @@ pub(super) fn compose(screen: &mut BattleScreen) {
 
 /// The name window shows the first enemy the story still shows, in the order
 /// the sprite nodes were built.
-fn first_visible_enemy(view: &BattleView) -> Option<&String> {
+fn first_visible_enemy(view: &BattleView) -> Option<&str> {
     view.enemies
         .iter()
         .find(|enemy| enemy.visible)
-        .map(|enemy| &enemy.name)
+        .map(|enemy| enemy.name.as_ref())
 }
 
 /// The transient line's column: the default unless the beat named a fighter —
