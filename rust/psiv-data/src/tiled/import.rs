@@ -734,6 +734,9 @@ fn update_npc_json(dst: &mut Value, base: &Npc, edited: &Npc) -> Result<(), Tile
     if edited.camera_bypass != base.camera_bypass {
         obj.insert("camera_bypass".to_owned(), json!(edited.camera_bypass));
     }
+    if edited.on_talk_event != base.on_talk_event {
+        set_opt_field(obj, "on_talk_event", &edited.on_talk_event)?;
+    }
     Ok(())
 }
 

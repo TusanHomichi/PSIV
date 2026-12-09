@@ -208,6 +208,9 @@ pub(super) fn parse_npcs_layer(
         let sprite = parse_sprite_props(&obj.properties, "npcs", &label)?;
         let sprite_reason = get_str_prop(&obj.properties, "sprite_reason", &label)
             .map_err(|d| TiledError::object("npcs", &label, d))?;
+        let on_talk_event = get_u16_prop(&obj.properties, "on_talk_event", &label)
+            .map_err(|d| TiledError::object("npcs", &label, d))?
+            .or_else(|| base_npc.and_then(|n| n.on_talk_event));
 
         out.push(Npc {
             index,
@@ -220,6 +223,7 @@ pub(super) fn parse_npcs_layer(
             y_cell,
             facing,
             dialogue_id,
+            on_talk_event,
             sprite,
             sprite_reason,
             art_tile,

@@ -416,6 +416,9 @@ fn export_npc(npc: &Npc, next_object_id: &mut u32) -> TiledObject {
     if let Some(reason) = &npc.sprite_reason {
         props.push(prop_str("sprite_reason", reason));
     }
+    if let Some(event) = npc.on_talk_event {
+        props.push(prop_int("on_talk_event", i64::from(event)));
+    }
 
     let label = npc.symbol.as_deref().map_or_else(
         || format!("npc_{}", npc.index),

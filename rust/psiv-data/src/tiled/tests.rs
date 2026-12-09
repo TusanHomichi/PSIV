@@ -401,3 +401,34 @@ fn export_emits_overlay_imagelayer_when_png_over_is_present() {
     assert_eq!(overlay.layer_type, "imagelayer");
     assert_eq!(overlay.image.as_deref(), Some("010_SandboxTown_over.png"));
 }
+
+#[test]
+fn npc_on_talk_event_round_trips_through_tmj_and_patch() {
+    let pack = sandbox_pack();
+    let game = GameData::load(&pack).unwrap();
+    let mut record = game.map(MapId(0x010)).unwrap().clone();
+    record.npcs[0].on_talk_event = Some(42);
+
+    let mut exported =
+        export_map_to_tmj(&record, "010_SandboxTown").expect("export with talk event");
+    let npcs = find_layer_mut(&mut exported, "npcs");
+    let prop_val = npcs.objects[0]
+        .properties
+        .iter()
+        .find(|p| p.name == "on_talk_event")
+        .and_then(|p| p.value.as_i64());
+    assert_eq!(prop_val, Some(42));
+
+    set_prop(
+        &mut npcs.objects[0].properties,
+        "on_talk_event",
+        prop_int("on_talk_event", 77),
+    );
+    let imported = import_tmj_to_patch(&pack, &exported).expect("import on_talk_event edit");
+    let patch = imported.patch.expect("expected sparse patch");
+    assert_eq!(
+        patch["npcs"]["0"]["on_talk_event"],
+        json!(77),
+        "sparse patch must encode edited on_talk_event: {patch}"
+    );
+}
