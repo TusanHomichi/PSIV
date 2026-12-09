@@ -117,6 +117,18 @@ pub(crate) fn compute_viewport(input: ViewportInput) -> ViewportPlan {
     }
 }
 
+/// Clamps the presentation camera's horizontal center inside `[0, map_w]` so a
+/// wider-than-320 widescreen field view never exposes void past map edges.
+/// Maps narrower than `mask_world_w` are centered horizontally at `map_w / 2.0`.
+pub(crate) fn clamp_widescreen_camera_x(center_x: f32, mask_world_w: f32, map_w: f32) -> f32 {
+    if map_w < mask_world_w {
+        map_w * 0.5
+    } else {
+        let half = mask_world_w * 0.5;
+        center_x.clamp(half, map_w - half)
+    }
+}
+
 /// Computes windowed pixel dimensions `(width, height)` for an integer
 /// `window_scale` (`1..=8`) over the native `320x224` raster, clamped to
 /// `usable_screen` when positive screen bounds are known.
@@ -209,7 +221,9 @@ impl Field {
     pub(crate) fn sync_viewport(&mut self) {
         if self.settings_store.is_verification_neutral() {
             for bar in &mut self.viewport_mask {
-                bar.set_visible(false);
+                if bar.is_visible() {
+                    bar.set_visible(false);
+                }
             }
             if let Some(pillarbox) = self.pillarbox.as_mut() {
                 pillarbox.bind_mut().sync(
@@ -232,6 +246,12 @@ impl Field {
                 r.dimensions.height_pixels as f32,
             )
         });
+        let runtime_center_x = is_full_field
+            .then(|| {
+                self.runtime()
+                    .map(|rt| rt.camera().position().0 as f32 + BASE_WIDTH * 0.5)
+            })
+            .flatten();
         let gfx = self.settings_store.settings().graphics.clone();
         let plan = compute_viewport(ViewportInput {
             window_w: viewport_size.x,
@@ -249,6 +269,25 @@ impl Field {
         };
         if (camera.get_zoom() - target_zoom).length_squared() > 1e-6 {
             camera.set_zoom(target_zoom);
+        }
+
+        let cur_pos = camera.get_position();
+        let mut center = cur_pos;
+        if gfx.aspect_mode == AspectMode::WidescreenField
+            && plan.mask_world_w > BASE_WIDTH
+            && let Some((mw, _)) = map_pixel_size
+        {
+            let unclamped_x = runtime_center_x.unwrap_or(cur_pos.x);
+            let clamped_x = clamp_widescreen_camera_x(unclamped_x, plan.mask_world_w, mw);
+            center.x = clamped_x;
+            if (cur_pos.x - clamped_x).abs() > 1e-4 {
+                camera.set_position(center);
+            }
+        } else if let Some(base_x) = runtime_center_x
+            && (cur_pos.x - base_x).abs() > 1e-4
+        {
+            center.x = base_x;
+            camera.set_position(center);
         }
 
         let letterbox_on = !self.letterbox.is_empty() && self.letterbox[0].is_visible();
@@ -281,7 +320,9 @@ impl Field {
         }
         if !plan.mask_enabled || letterbox_on {
             for bar in &mut self.viewport_mask {
-                bar.set_visible(false);
+                if bar.is_visible() {
+                    bar.set_visible(false);
+                }
             }
             return;
         }
@@ -296,10 +337,6 @@ impl Field {
             }
         }
 
-        let center = self
-            .camera
-            .as_ref()
-            .map_or(Vector2::ZERO, |cam| cam.get_position());
         let view = Vector2::new(
             viewport_size.x / plan.zoom_x.max(MIN_ZOOM),
             viewport_size.y / plan.zoom_y.max(MIN_ZOOM),
@@ -340,9 +377,20 @@ impl Field {
             ),
         ];
         for (bar, (pos, size)) in self.viewport_mask.iter_mut().zip(rects) {
-            bar.set_position(pos);
-            bar.set_size(size);
-            bar.set_visible(size.x > BLEED || size.y > BLEED);
+            let visible = size.x > BLEED || size.y > BLEED;
+            if bar.is_visible() != visible {
+                bar.set_visible(visible);
+            }
+            if visible {
+                let cur_p = bar.get_position();
+                if (cur_p.x - pos.x).abs() > 1e-4 || (cur_p.y - pos.y).abs() > 1e-4 {
+                    bar.set_position(pos);
+                }
+                let cur_s = bar.get_size();
+                if (cur_s.x - size.x).abs() > 1e-4 || (cur_s.y - size.y).abs() > 1e-4 {
+                    bar.set_size(size);
+                }
+            }
         }
     }
 
@@ -492,5 +540,26 @@ mod tests {
             centered_window_position((0, 0), (1280, 800), (1280, 800)),
             (0, 0)
         );
+    }
+
+    #[test]
+    fn clamp_widescreen_camera_x_clamps_edges_passes_interior_and_centers_narrow_maps() {
+        // Left edge clamps to half of mask_world_w.
+        assert!((clamp_widescreen_camera_x(160.0, 398.0, 1024.0) - 199.0).abs() < 1e-4);
+        assert!((clamp_widescreen_camera_x(0.0, 398.0, 1024.0) - 199.0).abs() < 1e-4);
+
+        // Right edge clamps to map_w - half of mask_world_w.
+        assert!((clamp_widescreen_camera_x(900.0, 398.0, 1024.0) - 825.0).abs() < 1e-4);
+        assert!((clamp_widescreen_camera_x(1024.0, 398.0, 1024.0) - 825.0).abs() < 1e-4);
+
+        // Interior passes through untouched.
+        assert!((clamp_widescreen_camera_x(512.0, 398.0, 1024.0) - 512.0).abs() < 1e-4);
+        assert!((clamp_widescreen_camera_x(199.0, 398.0, 1024.0) - 199.0).abs() < 1e-4);
+        assert!((clamp_widescreen_camera_x(825.0, 398.0, 1024.0) - 825.0).abs() < 1e-4);
+
+        // Maps narrower than mask_world_w center horizontally at map_w / 2.
+        assert!((clamp_widescreen_camera_x(160.0, 398.0, 320.0) - 160.0).abs() < 1e-4);
+        assert!((clamp_widescreen_camera_x(50.0, 398.0, 360.0) - 180.0).abs() < 1e-4);
+        assert!((clamp_widescreen_camera_x(398.0, 398.0, 398.0) - 199.0).abs() < 1e-4);
     }
 }
