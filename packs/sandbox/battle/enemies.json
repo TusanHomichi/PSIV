@@ -3,28 +3,9 @@
   "enemies": [
     {
       "ai": {
-        "condition_ids": [
-          0,
-          0,
-          0,
-          0
-        ],
-        "conditional_ability_ids": [
-          0,
-          0,
-          0,
-          0
-        ],
-        "regular_ability_ids": [
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0
-        ]
+        "condition_ids": [0, 0, 0, 0],
+        "conditional_ability_ids": [0, 0, 0, 0],
+        "regular_ability_ids": [0, 0, 0, 0, 0, 0, 0, 0]
       },
       "attack": {
         "element": {
@@ -100,28 +81,9 @@
     },
     {
       "ai": {
-        "condition_ids": [
-          0,
-          0,
-          0,
-          0
-        ],
-        "conditional_ability_ids": [
-          0,
-          0,
-          0,
-          0
-        ],
-        "regular_ability_ids": [
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0
-        ]
+        "condition_ids": [0, 0, 0, 0],
+        "conditional_ability_ids": [0, 0, 0, 0],
+        "regular_ability_ids": [0, 0, 0, 0, 0, 0, 0, 0]
       },
       "attack": {
         "element": {

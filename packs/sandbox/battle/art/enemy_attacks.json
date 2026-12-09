@@ -5,15 +5,9 @@
       "id": 10,
       "movement": {
         "runtime": {
-          "initial_offset_pixels": [
-            0,
-            0
-          ],
+          "initial_offset_pixels": [0, 0],
           "kind": "static",
-          "step_pixels": [
-            0,
-            0
-          ]
+          "step_pixels": [0, 0]
         },
         "status": "none"
       },
@@ -24,15 +18,9 @@
       "id": 11,
       "movement": {
         "runtime": {
-          "initial_offset_pixels": [
-            0,
-            0
-          ],
+          "initial_offset_pixels": [0, 0],
           "kind": "static",
-          "step_pixels": [
-            0,
-            0
-          ]
+          "step_pixels": [0, 0]
         },
         "status": "none"
       },
