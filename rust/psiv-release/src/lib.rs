@@ -6,6 +6,7 @@ pub mod build;
 pub mod godot;
 pub mod linux_runtime;
 pub mod notices;
+pub mod prune;
 pub mod smoke;
 pub mod symbols;
 

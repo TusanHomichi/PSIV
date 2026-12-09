@@ -6,6 +6,7 @@ use std::process::ExitCode;
 
 use psiv_release::{
     ReleaseError, assemble, build, godot, linux_runtime, notices, platform_by_name,
+    prune::{self, PruneOptions},
     smoke::{self, SmokeOptions},
     system_run,
 };
@@ -13,7 +14,7 @@ use psiv_release::{
 fn usage(program: &str) -> String {
     format!(
         "usage: {program} <command> [options]\n\
-         commands: build, install-godot, export, notices, assemble, check, smoke, linux-runtime"
+         commands: build, install-godot, export, notices, assemble, check, smoke, linux-runtime, prune-receipts"
     )
 }
 
@@ -383,6 +384,63 @@ fn dispatch(sub: &str, args: &[String]) -> Result<i32, ReleaseError> {
             Ok(0)
         }
         "linux-runtime" => Ok(linux_runtime::run_exec(args)),
+        "prune-receipts" => {
+            let mut opts = PruneOptions::default();
+            let mut i = 0;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--build-dir" => {
+                        opts.build_dir = PathBuf::from(
+                            require_value(args, &mut i, "--build-dir")
+                                .map_err(|_| ReleaseError("missing --build-dir".to_owned()))?,
+                        );
+                    }
+                    "--keep-last" => {
+                        let raw = require_value(args, &mut i, "--keep-last")
+                            .map_err(|_| ReleaseError("missing --keep-last".to_owned()))?;
+                        opts.keep_last = raw.parse::<usize>().map_err(|_| {
+                            ReleaseError(format!("invalid --keep-last value: {raw}"))
+                        })?;
+                    }
+                    "--max-age-days" => {
+                        let raw = require_value(args, &mut i, "--max-age-days")
+                            .map_err(|_| ReleaseError("missing --max-age-days".to_owned()))?;
+                        opts.max_age_days = raw.parse::<u64>().map_err(|_| {
+                            ReleaseError(format!("invalid --max-age-days value: {raw}"))
+                        })?;
+                    }
+                    "--dry-run" => opts.dry_run = true,
+                    other => {
+                        return Err(ReleaseError(format!(
+                            "unknown argument for prune-receipts: {other}"
+                        )));
+                    }
+                }
+                i += 1;
+            }
+            let report = prune::prune_receipts(&opts)?;
+            for item in &report.candidates {
+                if report.dry_run {
+                    println!("would prune {} ({} bytes)", item.path.display(), item.bytes);
+                } else {
+                    println!("pruned {} ({} bytes)", item.path.display(), item.bytes);
+                }
+            }
+            if report.dry_run {
+                println!(
+                    "dry-run: {} receipt(s), {} bytes would be freed",
+                    report.candidates.len(),
+                    report.total_bytes
+                );
+            } else {
+                println!(
+                    "pruned {} receipt(s), {} bytes freed",
+                    report.candidates.len(),
+                    report.total_bytes
+                );
+            }
+            Ok(0)
+        }
         other => {
             eprintln!("release: unknown subcommand {other}");
             Ok(2)
