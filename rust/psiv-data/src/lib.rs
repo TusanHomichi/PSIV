@@ -141,8 +141,8 @@ pub use settings::{
     KNOWN_INPUT_ACTIONS, MIN_SUPPORTED_SETTINGS_FORMAT_VERSION, MONITOR_INDEX_RANGE,
     ModUserSettings, PERCENT_RANGE, PillarboxStyle, PlayerSettings, SETTINGS_FILE,
     SETTINGS_FORMAT_VERSION, SETTINGS_SCHEMA_FILE, ScalingMode, SettingsError, SettingsPreset,
-    ShaderPreset, TURBO_MULTIPLIER_RANGE, UI_SCALE_PCT_VALUES, WINDOW_SCALE_RANGE, WindowMode,
-    action_bindings_for_preset, default_action_bindings,
+    ShaderPreset, TURBO_MULTIPLIER_RANGE, TextSpeed, UI_SCALE_PCT_VALUES, WINDOW_SCALE_RANGE,
+    WindowMode, action_bindings_for_preset, default_action_bindings,
 };
 pub use ship_menu::{
     BackgroundRecord, COVER_AIR_CASTLE, COVER_KURAN, COVER_RYKROS, Colors, FlightCaption,

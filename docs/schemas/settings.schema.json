@@ -257,10 +257,20 @@
           "description": "Display a compact minimal frame-rate overlay in the corner.",
           "type": "boolean"
         },
+        "show_save_slot_details": {
+          "default": false,
+          "description": "Show a compact slot summary card (leader, level, location, meseta) on title slot screens.",
+          "type": "boolean"
+        },
         "show_turbo_badge": {
           "default": true,
           "description": "Display a compact HUD badge while Turbo fast-forward is engaged.",
           "type": "boolean"
+        },
+        "text_speed": {
+          "$ref": "#/$defs/TextSpeed",
+          "default": "retail",
+          "description": "Dialogue typewriter reveal speed (`Retail`, `Fast`, or `Instant`)."
         },
         "turbo_multiplier": {
           "default": 2,
@@ -337,6 +347,11 @@
         "smart_room_pillarbox": {
           "default": true,
           "description": "Pillar-box small interior rooms nicely when using widescreen field mode.",
+          "type": "boolean"
+        },
+        "smooth_camera": {
+          "default": false,
+          "description": "Interpolate field camera presentation smoothly between 60 Hz physics ticks.",
           "type": "boolean"
         },
         "ui_scale_pct": {
@@ -660,6 +675,26 @@
         }
       ]
     },
+    "TextSpeed": {
+      "description": "Dialogue typewriter reveal speed preference.",
+      "oneOf": [
+        {
+          "const": "retail",
+          "description": "Exact cartridge retail character cadence.",
+          "type": "string"
+        },
+        {
+          "const": "fast",
+          "description": "Reveal two characters per retail character tick.",
+          "type": "string"
+        },
+        {
+          "const": "instant",
+          "description": "Reveal each dialogue page immediately while still waiting for confirm to advance.",
+          "type": "string"
+        }
+      ]
+    },
     "WindowMode": {
       "description": "Native OS window presentation mode.",
       "oneOf": [
@@ -712,7 +747,9 @@
         "battle_rng_seed": 711800411,
         "pause_on_unfocus": false,
         "show_fps_hud": false,
+        "show_save_slot_details": false,
         "show_turbo_badge": true,
+        "text_speed": "retail",
         "turbo_multiplier": 2
       },
       "description": "Battle RNG and turbo simulation settings."
@@ -730,6 +767,7 @@
         "scanline_strength_pct": 35,
         "shader": "sharp_bilinear",
         "smart_room_pillarbox": true,
+        "smooth_camera": false,
         "ui_scale_pct": 100,
         "vignette_pct": 12,
         "window_mode": "windowed",

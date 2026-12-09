@@ -98,7 +98,7 @@ pub use encounters::{
 };
 pub use events::{BattleAnimationEvent, BattleSoundEvent, BattleTimeline, RuntimeEvent};
 pub use pad::{Button, Pad};
-pub use save::{RuntimeSaveError, SaveStore, SessionSaveError};
+pub use save::{RuntimeSaveError, SaveSlotSummary, SaveStore, SessionSaveError};
 pub use session::{
     Activity, AttackView, BATTLE_DWELL_FRAMES, BattleBeat, BattleFrame, BattleStart, BattleView,
     BeatView, CampPage, CampSaveFailure, CampView, CommandMenuView, CursorMemory, DamageView,

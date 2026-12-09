@@ -253,6 +253,29 @@ impl From<RuntimeSaveError> for SessionSaveError {
     }
 }
 
+/// Read-only summary of one validated retail save slot, derived directly from
+/// its existing `.sram` bytes and file metadata without changing the binary
+/// format or validation rules.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SaveSlotSummary {
+    /// Whether this slot holds a valid retail save (`true` when present).
+    pub occupied: bool,
+    /// Leader character id (`Current_Party_Slot_1`), if seated.
+    pub leader_char: Option<u8>,
+    /// Leader display name decoded from the saved character record (or fallback).
+    pub leader_name: String,
+    /// Leader level from `Character_Stats` (`0` if unseated).
+    pub leader_level: u16,
+    /// Saved field map id (`$F404`).
+    pub map_id: u16,
+    /// Saved map symbol/label from the loaded pack.
+    pub map_symbol: String,
+    /// Saved meseta (`Current_Money`).
+    pub meseta: u32,
+    /// File modification timestamp in Unix epoch seconds, when readable.
+    pub modified_secs: Option<u64>,
+}
+
 /// The one save store a session owns: the run directory the shell resolved.
 ///
 /// Every slot read, write and erase a session performs goes through this
@@ -302,37 +325,64 @@ impl SaveStore {
     /// and vehicle-selector checks CONTINUE relies on; no save bytes are
     /// written, repaired, or reserialized by the probe.
     pub(crate) fn slots_of(&self, data: &Arc<GameData>) -> [bool; 3] {
-        std::array::from_fn(|slot| self.probe_slot(data, slot))
+        self.slot_summaries(data).map(|slot| slot.is_some())
     }
 
-    fn probe_slot(&self, data: &GameData, slot: usize) -> bool {
-        if data.dialogue().is_none() {
-            return false;
-        }
-        let Ok(path) = Runtime::slot_path(&self.directory, slot) else {
-            return false;
-        };
-        let Ok(bytes) = std::fs::read(&path) else {
-            return false;
-        };
-        let Ok(encoded) = RetailSlot::from_bytes(&bytes, slot) else {
-            return false;
-        };
-        let Ok(save) = encoded.decode() else {
-            return false;
-        };
-        let Ok(cell) = saved_cell(save.location) else {
-            return false;
-        };
-        let Some(record) = data.map(psiv_data::MapId(save.location.map_index)) else {
-            return false;
-        };
+    /// Probes the three visible slots and returns read-only summaries for every
+    /// valid occupied slot without altering `.sram` bytes or validation rules.
+    #[must_use]
+    pub fn slot_summaries(&self, data: &GameData) -> [Option<SaveSlotSummary>; 3] {
+        std::array::from_fn(|slot| self.probe_slot_summary(data, slot))
+    }
+
+    fn probe_slot_summary(&self, data: &GameData, slot: usize) -> Option<SaveSlotSummary> {
+        data.dialogue()?;
+        let path = Runtime::slot_path(&self.directory, slot).ok()?;
+        let bytes = std::fs::read(&path).ok()?;
+        let encoded = RetailSlot::from_bytes(&bytes, slot).ok()?;
+        let save = encoded.decode().ok()?;
+        let cell = saved_cell(save.location).ok()?;
+        let record = data.map(psiv_data::MapId(save.location.map_index))?;
         if u32::from(cell.x) >= record.dimensions.width_cells
             || u32::from(cell.y) >= record.dimensions.height_cells
         {
-            return false;
+            return None;
         }
-        save.snapshot.vehicle_index <= psiv_core::VEHICLE_INDEX_MAX
+        if save.snapshot.vehicle_index > psiv_core::VEHICLE_INDEX_MAX {
+            return None;
+        }
+        let leader_raw = save.snapshot.party[0];
+        let leader_char = (leader_raw != psiv_core::CharId::EMPTY).then_some(leader_raw);
+        let leader_stats = leader_char
+            .and_then(|id| save.snapshot.characters.get(usize::from(id)))
+            .and_then(Option::as_ref);
+        let leader_level = leader_stats.map_or(0, |stats| stats.level);
+        let decoded_name = leader_stats
+            .map(psiv_core::battle::Stats::display_name)
+            .unwrap_or_default();
+        let trimmed = decoded_name.trim();
+        let leader_name = if !trimmed.is_empty() {
+            trimmed.to_owned()
+        } else if let Some(id) = leader_char {
+            format!("Char #{id}")
+        } else {
+            "Party".to_owned()
+        };
+        let modified_secs = std::fs::metadata(&path)
+            .ok()
+            .and_then(|meta| meta.modified().ok())
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|dur| dur.as_secs());
+        Some(SaveSlotSummary {
+            occupied: true,
+            leader_char,
+            leader_name,
+            leader_level,
+            map_id: save.location.map_index,
+            map_symbol: record.label(),
+            meseta: save.snapshot.money,
+            modified_secs,
+        })
     }
 
     /// Loads one visible slot: the title's CONTINUE.
@@ -713,5 +763,45 @@ mod atomic_write_tests {
         let ok_slot2 = psiv_core::RetailSlot::encode(&base_save, 2).unwrap();
         write_save_atomic(&dir.join("slot_3.sram"), ok_slot2.as_bytes()).unwrap();
         assert_eq!(store.slots_of(&data), [true, false, true]);
+    }
+
+    #[test]
+    fn save_slot_summaries_decode_existing_sram_and_expose_on_title_session() {
+        let sandbox = psiv_testkit::sandbox_pack();
+        let data = psiv_data::GameData::load(&sandbox).expect("sandbox pack loads");
+        let dir = psiv_testkit::scratch_dir("slot-summaries-sandbox");
+        let store = super::SaveStore::new(&dir);
+
+        let mut session = crate::Session::start(data.clone())
+            .with_saves(store.clone())
+            .field()
+            .expect("field boot");
+        session.set_text_speed(psiv_data::TextSpeed::Fast);
+        assert_eq!(session.text_speed(), psiv_data::TextSpeed::Fast);
+
+        // Save slot 0 via existing retail writer; zero format changes.
+        session.save_slot(0).expect("save slot 0");
+        let raw_bytes = std::fs::read(dir.join("slot_1.sram")).unwrap();
+        assert_eq!(raw_bytes.len(), psiv_core::RETAIL_SLOT_FILE_BYTES);
+
+        let summaries = store.slot_summaries(&data);
+        let first = summaries[0].as_ref().expect("slot 0 summary");
+        assert!(first.occupied);
+        assert_eq!(first.map_id, session.runtime().map_id().0);
+        assert!(!first.map_symbol.is_empty());
+        assert_eq!(first.meseta, session.runtime().game().money());
+        assert!(first.modified_secs.is_some());
+        assert!(summaries[1].is_none());
+        assert!(summaries[2].is_none());
+
+        // Power on into title: title_slot_summaries exposes cached summaries cleanly.
+        let title_session = crate::Session::start(data)
+            .with_saves(store)
+            .power_on()
+            .expect("power on");
+        let title_summaries = title_session.title_slot_summaries();
+        assert_eq!(title_summaries[0].as_ref(), Some(first));
+        assert!(title_summaries[1].is_none());
+        assert!(title_summaries[2].is_none());
     }
 }

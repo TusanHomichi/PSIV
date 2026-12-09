@@ -219,6 +219,19 @@ cycle_enum! {
 }
 
 cycle_enum! {
+    /// Dialogue typewriter reveal speed preference.
+    pub enum TextSpeed {
+        /// Exact cartridge retail character cadence.
+        #[default]
+        Retail => "Retail",
+        /// Reveal two characters per retail character tick.
+        Fast => "Fast (2x)",
+        /// Reveal each dialogue page immediately while still waiting for confirm to advance.
+        Instant => "Instant",
+    }
+}
+
+cycle_enum! {
     /// Button prompt / badge family displayed in Godot UI hints.
     pub enum ControllerGlyphs {
         /// Detect from the most recently active device or connected joypad name.
@@ -292,6 +305,9 @@ pub struct GraphicsSettings {
     pub reduce_flashes: bool,
     /// Shell overlay UI scale percentage (`100`, `125`, or `150`).
     pub ui_scale_pct: u8,
+    /// Interpolate field camera presentation smoothly between 60 Hz physics ticks.
+    #[serde(default)]
+    pub smooth_camera: bool,
 }
 
 impl Default for GraphicsSettings {
@@ -311,6 +327,7 @@ impl Default for GraphicsSettings {
             monitor_index: None,
             reduce_flashes: false,
             ui_scale_pct: 100,
+            smooth_camera: false,
         }
     }
 }
@@ -450,6 +467,12 @@ pub struct GameplaySettings {
     pub show_turbo_badge: bool,
     /// Display a compact minimal frame-rate overlay in the corner.
     pub show_fps_hud: bool,
+    /// Dialogue typewriter reveal speed (`Retail`, `Fast`, or `Instant`).
+    #[serde(default)]
+    pub text_speed: TextSpeed,
+    /// Show a compact slot summary card (leader, level, location, meseta) on title slot screens.
+    #[serde(default)]
+    pub show_save_slot_details: bool,
 }
 
 impl Default for GameplaySettings {
@@ -462,6 +485,8 @@ impl Default for GameplaySettings {
             pause_on_unfocus: false,
             show_turbo_badge: true,
             show_fps_hud: false,
+            text_speed: TextSpeed::default(),
+            show_save_slot_details: false,
         }
     }
 }

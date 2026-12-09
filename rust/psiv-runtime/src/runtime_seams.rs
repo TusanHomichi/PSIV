@@ -82,6 +82,11 @@ impl Runtime {
         self.rng = Lcg41::new(seed);
     }
 
+    /// Selects the opt-in dialogue reveal speed (`Retail`, `Fast`, or `Instant`).
+    pub(crate) fn set_text_speed(&mut self, speed: psiv_data::TextSpeed) {
+        self.dialogue.set_text_speed(speed);
+    }
+
     /// Applies a retail dialogue `$F2` event-flag write immediately. The
     /// renderer uses this narrow mutator instead of reaching into save state.
     ///

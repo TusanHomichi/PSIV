@@ -355,6 +355,8 @@ pub struct Session {
     battle_files: Option<BattleFiles>,
     /// Selectable battle PRNG strategy preserved across front-door rebuilds.
     battle_rng_mode: psiv_core::BattleRngMode,
+    /// Opt-in dialogue text reveal speed preserved across front-door rebuilds.
+    text_speed: psiv_data::TextSpeed,
     /// Mod-defined scene programs registered on every runtime built or loaded.
     mod_scenes: std::collections::BTreeMap<u16, psiv_data::DataSceneProgram>,
     /// Optional mod `(entry_map, entry_spawn)` override replacing retail START.
@@ -437,6 +439,7 @@ impl Session {
             save_store,
             battle_files: None,
             battle_rng_mode: psiv_core::BattleRngMode::RetailFeel,
+            text_speed: psiv_data::TextSpeed::Retail,
             mod_scenes: std::collections::BTreeMap::new(),
             entry_override: None,
             accept_blocked: false,
@@ -481,6 +484,20 @@ impl Session {
     pub fn set_battle_rng(&mut self, mode: psiv_core::BattleRngMode) {
         self.battle_rng_mode = mode;
         self.runtime.set_battle_rng(mode);
+    }
+
+    /// The active dialogue text reveal speed (`Retail`, `Fast`, or `Instant`).
+    #[must_use]
+    pub fn text_speed(&self) -> psiv_data::TextSpeed {
+        self.text_speed
+    }
+
+    /// Selects the opt-in dialogue text reveal speed (`Retail`, `Fast`, or
+    /// `Instant`), applying it immediately and preserving it across front-door
+    /// rebuilds.
+    pub fn set_text_speed(&mut self, speed: psiv_data::TextSpeed) {
+        self.text_speed = speed;
+        self.runtime.set_text_speed(speed);
     }
 
     /// Advances one frame with this frame's joypad byte.

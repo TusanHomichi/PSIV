@@ -55,6 +55,16 @@ impl Session {
         })
     }
 
+    /// Read-only summaries for the three visible save slots.
+    #[must_use]
+    pub(crate) fn save_slot_summaries(&self) -> [Option<crate::save::SaveSlotSummary>; 3] {
+        self.save_store
+            .as_ref()
+            .map_or([None, None, None], |store| {
+                store.slot_summaries(self.runtime.data())
+            })
+    }
+
     /// Whether the game-cleared flag is set in the live runtime or save store
     /// (unlocks `Title_SoundTest` on Cancel at the Title menu, `ps4.asm:87520`).
     #[must_use]
@@ -163,6 +173,7 @@ impl Session {
     /// confirm was never held across the title, and reads at once.
     fn install_runtime(&mut self, mut runtime: Runtime) -> Result<(), String> {
         runtime.set_battle_rng(self.battle_rng_mode);
+        runtime.set_text_speed(self.text_speed);
         for program in self.mod_scenes.values() {
             runtime
                 .register_data_scene(program)

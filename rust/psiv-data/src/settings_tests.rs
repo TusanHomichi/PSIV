@@ -27,11 +27,14 @@ fn partial_json_backfills_defaults() {
     assert_eq!(parsed.graphics.monitor_index, None);
     assert!(!parsed.graphics.reduce_flashes);
     assert_eq!(parsed.graphics.ui_scale_pct, 100);
+    assert!(!parsed.graphics.smooth_camera);
     assert!(parsed.audio.ui_sfx_enabled);
     assert!(!parsed.audio.mute_on_unfocus);
     assert!(!parsed.gameplay.pause_on_unfocus);
     assert!(parsed.gameplay.show_turbo_badge);
     assert!(!parsed.gameplay.show_fps_hud);
+    assert_eq!(parsed.gameplay.text_speed, TextSpeed::Retail);
+    assert!(!parsed.gameplay.show_save_slot_details);
     assert_eq!(parsed.input.layout_preset, ControlLayoutPreset::Modern);
 }
 
@@ -159,6 +162,12 @@ fn enum_cycling_covers_every_variant() {
         SettingsPreset::label,
         SettingsPreset::next,
         SettingsPreset::prev,
+    );
+    assert_cycle(
+        TextSpeed::ALL,
+        TextSpeed::label,
+        TextSpeed::next,
+        TextSpeed::prev,
     );
 }
 
