@@ -85,8 +85,9 @@ SLOW_PYTHON_MODULES = {
 #: moved to their own target: 1,938 tests in 52 s, none skipped.
 #: Every name must be a module under tests/ (tests/test_py_suite.py checks).
 SCHEDULE_SECONDS = {
-    "test_pr_gate": 47.1,
     "test_heavy_lock_budget": 20.8,
+    "test_pr_gate_verdict": 15.9,
+    "test_pr_gate_steps": 15.1,
     "test_gate_heavy_lock": 9.0,
     "test_heavy_lock": 8.7,
     "test_gate_lanes": 8.4,
@@ -95,6 +96,7 @@ SCHEDULE_SECONDS = {
     "test_oracle_battle_fixture_reload": 7.7,
     "test_gate": 7.3,
     "test_run_root": 6.0,
+    "test_pr_gate_scope": 5.9,
     "test_tree_rss": 4.4,
     "test_local_inputs": 4.4,
     "test_gate_lock_reads": 3.4,

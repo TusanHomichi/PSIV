@@ -175,17 +175,14 @@ pub const EXEMPT: &[Exempt] = &[
         Some(&["oracle/patches/probe.patch"]),
     ),
     (
-        "tests/test_pr_gate.py",
-        Some(&[
-            "fake_gate.py",
-            "summary.md",
-            "second.md",
-            "leave.py",
-            "pr_gate-main.py",
-            "argv.py",
-            "caller.py",
-        ]),
+        "tests/pr_gate_support.py",
+        Some(&["fake_gate.py", "summary.md", "pr_gate-main.py"]),
     ),
+    (
+        "tests/test_pr_gate_steps.py",
+        Some(&["second.md", "leave.py", "argv.py"]),
+    ),
+    ("tests/test_pr_gate_scope.py", Some(&["caller.py"])),
     // Capture-runner negative controls name a rejected path, a throwaway
     // duplicate driver, and the removed drivers whose absence they enforce.
     (

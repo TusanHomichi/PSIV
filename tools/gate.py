@@ -6,11 +6,13 @@ docs/DEVELOPMENT.md, so check and documentation cannot drift (tests/test_gate.py
 fails when they do). `python3 tools/gate.py`, run from the root, executes each
 string with `bash -c <string>`, so the documented env prefix (`PYTHONPATH=.`)
 applies exactly as written. The full gate runs its commands in `GATE_LANES`:
-two lanes side by side, each running its own commands one at a time in the
-block's order. One lane holds every command that builds the debug target
-(cargo fmt, test and clippy, then certify's `psiv-godot` build); the other
-the Python checks. No lane waits on the other's cargo lock,
-and the gate takes its longest lane, not the sum of its commands. The fast tier
+three lanes side by side, each running its own commands one at a time in the
+block's order. cargo test and clippy share one lane, the Python checks and the
+repository checks another, and cargo fmt leads the third so certify's
+`psiv-godot` build starts early beside them. The only cargo wait between lanes
+is certify queuing behind the test lane's target lock, a one-way wait: the
+test lane never waits on certify, so the lanes cannot deadlock, and the gate takes
+its longest lane, not the sum of its commands. The fast tier
 is one lane. Every command runs with
 `CARGO_BUILD_JOBS` and `RUST_TEST_THREADS` set to the cores available, capped
 at `GATE_MEASURED_PARALLELISM`, the configuration measured to fit the gate's
@@ -115,7 +117,8 @@ EXIT_UNEQUIPPED = 126
 #: Certify takes the heavy lock by class, a nested no-op under the gate's
 #: exclusive hold, and a failing pair exits 1 (#269: camp-root sat at 5.071417
 #: for three days because no merge ran it).
-CERTIFY_COMMAND = "nix develop --command python3 tools/certify.py"
+CERTIFY_COMMAND = ("PSIV_GODOT_SLOTS=4 nix develop --command python3 tools/certify.py"
+                   " --jobs 4")
 
 #: The repository's own checks (`psiv-check all`): documentation, code paths,
 #: citations, cartridge tables, the file-size rule and the float guard. It builds
@@ -135,15 +138,18 @@ GATE_COMMANDS = [
 
 #: The full gate's lanes, run side by side, each in `GATE_COMMANDS` order
 #: (module docstring). Together they hold every command exactly once
-#: (`lanes_for`). A command that builds the debug target goes in the cargo lane:
-#: two debug builds side by side would only queue on cargo's lock. The checks
-#: build in their own target directory, so they hold no lock the cargo lane needs.
+#: (`lanes_for`). cargo test and clippy keep the debug target's build lock in
+#: one lane, so they never queue behind each other. The checks build in their
+#: own target directory, so they hold no lock the cargo lanes need. certify's
+#: `psiv-godot` build shares the debug target, but only waits on the test lane
+#: (which never waits back), and cargo fmt runs first in its lane so that wait
+#: starts early; under the gate's exclusive hold it captures with four workers.
 GATE_LANES = (
+    ("cargo test --manifest-path rust/Cargo.toml --workspace --no-fail-fast",
+     "cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings"),
     (CHECKS_COMMAND,
      "PYTHONPATH=. python3 tools/py_suite.py"),
     ("cargo fmt --manifest-path rust/Cargo.toml --all --check",
-     "cargo test --manifest-path rust/Cargo.toml --workspace --no-fail-fast",
-     "cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings",
      CERTIFY_COMMAND),
 )
 

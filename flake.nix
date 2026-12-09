@@ -114,12 +114,9 @@
       # has: they panic without it instead of skipping (#15). The rest of the
       # workspace runs. Names are exact, so a renamed test runs again and fails
       # until it is listed, and a new test that needs the pack fails CI until
-      # it skips on its own or is listed here.
+      # it skips on its own or is listed here. psiv-check fails an entry that
+      # no Rust source defines.
       packTests = [
-        # rust/psiv-core/src/battle/replay/data.rs: these skip on their own
-        # without a pack (#149) and are listed so the check skips them by name.
-        "battle::engine::tests::replay::replay::data::barrier_capture_rejects_a_wrong_mdef_or_party_command"
-        "battle::engine::tests::replay::replay::data::every_fixture_replays_as_recorded"
         # rust/psiv-godot/src/audio.rs
         "audio::tests::debug_track_bank_contains_the_pack_path"
         "audio::tests::every_extracted_record_can_start_three_driver_ticks"
@@ -163,7 +160,6 @@
         "camera_damping_runs_between_driver_latch_and_camera_commit"
         "canceller_chest_input_defers_the_story_write_until_its_window_closes"
         "menu_and_dialogue_frames_park_updates_but_not_the_absolute_clock"
-        "missing_dma_and_conveyor_buffers_are_reported_without_invented_effects"
         "positional_encounter_override_preserves_the_unsigned_inclusive_boundary"
         "rykros_countdown_and_single_rng2_reload_share_the_field_seed"
         "tower_chest_conjunctions_set_story_flags_only_when_all_bits_hold"

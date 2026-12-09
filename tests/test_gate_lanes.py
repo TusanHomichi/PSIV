@@ -1,4 +1,4 @@
-"""Cases for the full gate's lanes in tools/gate.py: two lanes side by side.
+"""Cases for the full gate's lanes in tools/gate.py: three lanes side by side.
 
     PYTHONPATH=. python3 -m unittest tests.test_gate_lanes -v
 
@@ -27,6 +27,11 @@ from tools.gate import (CERTIFY_COMMAND, CHECKS_COMMAND, FAST_COMMANDS, GATE_COM
 #: Seconds a rendezvous command waits for its partner before it gives up.
 RENDEZVOUS_S = 20
 
+FMT_COMMAND = next(c for c in GATE_COMMANDS if c.startswith("cargo fmt "))
+CARGO_TEST_COMMAND = next(c for c in GATE_COMMANDS if c.startswith("cargo test "))
+CLIPPY_COMMAND = next(c for c in GATE_COMMANDS if c.startswith("cargo clippy "))
+UNITTEST_COMMAND = next(c for c in GATE_COMMANDS if "py_suite.py" in c)
+
 
 def rendezvous(root, mine, theirs, exit_code=0):
     """A command that writes `mine`, waits for `theirs`, then exits `exit_code`
@@ -46,27 +51,37 @@ def rendezvous(root, mine, theirs, exit_code=0):
 
 
 class TheGatesLanesCase(unittest.TestCase):
-    """GATE_LANES is the documented gate, split so no lane waits on another's cargo."""
+    """GATE_LANES is the documented gate, split so cargo waits only one way."""
 
     def test_the_lanes_hold_every_command_once_in_order(self):
         lanes = lanes_for(GATE_COMMANDS, GATE_LANES)
-        self.assertEqual(len(lanes), 2)
+        self.assertEqual(len(lanes), 3)
         self.assertEqual(sorted(i for lane in lanes for i in lane), list(range(len(GATE_COMMANDS))))
 
-    def test_every_debug_target_build_is_in_one_lane(self):
-        """cargo fmt, test, clippy and certify's psiv-godot build share the debug
-        target, so a second lane of them would only wait on cargo's lock. The
-        repository checks are the one cargo command with a target directory of
-        its own, under the debug target's, so they hold no lock the others need."""
+    def test_the_debug_builds_queue_one_way_and_cannot_deadlock(self):
+        """cargo test and clippy share the debug target's lock in one lane;
+        certify's psiv-godot build shares it from fmt's lane. certify may wait
+        on the test lane, but that lane holds nothing certify waits on, so the
+        wait is one-way and the lanes cannot deadlock. The repository checks
+        build in their own target directory, under the debug target's, so they
+        hold no lock the cargo lanes need."""
         own_target = [command for command in GATE_COMMANDS if " --target-dir " in command]
         self.assertEqual(own_target, [CHECKS_COMMAND])
         self.assertIn(" --target-dir ${CARGO_TARGET_DIR:-rust/target}/psiv-check ", CHECKS_COMMAND)
-        debug = [command for command in GATE_COMMANDS
-                 if command.startswith("cargo ") and command not in own_target
-                 or command == CERTIFY_COMMAND]
-        self.assertEqual(len(debug), 4)
-        self.assertEqual([lane for lane in GATE_LANES if set(debug) & set(lane)],
-                         [tuple(debug)])
+
+        def lane_of(command):
+            return next(number for number, lane in enumerate(GATE_LANES) if command in lane)
+
+        self.assertEqual(lane_of(CARGO_TEST_COMMAND), lane_of(CLIPPY_COMMAND))
+        self.assertEqual(lane_of(FMT_COMMAND), lane_of(CERTIFY_COMMAND))
+        self.assertEqual(lane_of(CHECKS_COMMAND), lane_of(UNITTEST_COMMAND))
+        self.assertEqual(len({lane_of(command) for command in GATE_COMMANDS}), 3)
+        # fmt leads certify's lane, so certify's one-way wait starts early.
+        self.assertEqual(GATE_LANES[lane_of(CERTIFY_COMMAND)][0], FMT_COMMAND)
+        # The wait is one-way: the test lane holds only commands certify never
+        # waits on, and certify's lane holds only fmt before certify.
+        self.assertEqual(GATE_LANES[lane_of(CARGO_TEST_COMMAND)],
+                         (CARGO_TEST_COMMAND, CLIPPY_COMMAND))
 
     def test_a_lane_that_reorders_drops_or_adds_a_command_is_refused(self):
         a, b, c = "a", "b", "c"
