@@ -62,7 +62,13 @@ impl GameData {
             records.push(record);
         }
 
-        let mut data = GameData::from_parts(manifest, records)?;
+        let max_dialogue_tree = if overlay.is_file("dialogue/trees.json") {
+            u8::MAX
+        } else {
+            crate::map::DIALOGUE_TREE_COUNT
+        };
+        let mut data =
+            GameData::from_parts_with_dialogue_limit(manifest, records, max_dialogue_tree)?;
         if data.manifest.game_start.is_some() {
             data.new_game = Some(crate::NewGame::load_overlay(overlay)?);
         }

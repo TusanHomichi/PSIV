@@ -182,6 +182,7 @@ impl Runtime {
                     interaction_started = true;
                     if !self.start_map_interaction(&mut events)
                         && !self.start_chest_interaction(npc_index)
+                        && !self.start_npc_talk_event(npc_index, &mut events)
                     {
                         events.push(RuntimeEvent::Interact {
                             npc_index,

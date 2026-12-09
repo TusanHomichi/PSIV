@@ -370,14 +370,14 @@ fn additive_negative_controls_fail_closed_naming_mod_file_and_record_id() {
     assert!(err.file.contains("battle/formations.json"), "{err}");
     assert!(err.detail.contains("999"), "{err}");
 
-    // 2. `$add` in a non-additive table (`battle/enemies.json`) fails closed.
+    // 2. `$add` in a non-additive table (`battle/characters.json`) fails closed.
     let err = run_single_mod(
         "non-additive-table",
-        "patches/battle/enemies.json",
-        json!({"enemies": {"$add": [{"id": 99, "hp": 10}]}}),
+        "patches/battle/characters.json",
+        json!({"characters": {"$add": [{"character_id": 99, "hp": 10}]}}),
     );
     assert_eq!(err.mod_id, "non-additive-table");
-    assert!(err.file.contains("battle/enemies.json"), "{err}");
+    assert!(err.file.contains("battle/characters.json"), "{err}");
     assert!(err.detail.contains("$add"), "{err}");
 
     // 3. Incomplete required fields on added formation fails closed naming record id.
@@ -656,7 +656,7 @@ fn published_schemas_validate_additive_records_and_reject_incomplete_ones() {
     let trees_schema = load_published_schema("patches/dialogue/trees.schema.json");
     let map_schema = load_published_schema("patches/map.schema.json");
     let formations_schema = load_published_schema("patches/battle/formations.schema.json");
-    let enemies_schema = load_published_schema("patches/battle/enemies.schema.json");
+    let characters_schema = load_published_schema("patches/battle/characters.schema.json");
 
     // Positive controls: valid `$add` records for all 5 tables pass published JSON Schemas.
     validate_against_schema(
@@ -698,9 +698,9 @@ fn published_schemas_validate_additive_records_and_reject_incomplete_ones() {
     // Negative controls: incomplete `$add` records, empty `$add`, and `$add` on non-additive tables fail.
     for (label, schema, doc) in [
         (
-            "non-additive enemies $add",
-            &enemies_schema,
-            json!({"enemies": {"$add": [{"id": 999}]}}),
+            "non-additive characters $add",
+            &characters_schema,
+            json!({"characters": {"$add": [{"character_id": 99}]}}),
         ),
         (
             "empty $add array",

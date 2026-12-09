@@ -20,6 +20,7 @@ godot = { version = "0.5", features = ["api-4-7"] }
 serde.workspace = true
 serde_json.workspace = true
 memory-stats = "1.2"
+notify.workspace = true
 
 [dev-dependencies]
 psiv-testkit.workspace = true

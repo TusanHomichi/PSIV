@@ -66,3 +66,28 @@ pub struct InteractionFlagType {
     #[serde(default)]
     pub name: Option<String>,
 }
+
+/// Data-driven mod field trigger evaluated on landing after retail `TRIGGERS`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DataMapTrigger {
+    /// Stable trigger identifier within the map (keyed for sparse/additive patching).
+    pub id: u16,
+    /// Optional collision-cell trigger rectangle; `None` matches any cell on the map.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rect: Option<CellRect>,
+    /// Optional persistent event flag that must be set for this trigger to fire.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub require_flag: Option<u16>,
+    /// Optional persistent event flag that must be clear for this trigger to fire.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forbid_flag: Option<u16>,
+    /// `Event_Index` launched when this trigger fires.
+    pub event_index: u16,
+    /// If `true`, prevents re-firing once triggered (persisted via `set_flag` when set).
+    #[serde(default)]
+    pub once: bool,
+    /// Optional persistent event flag set when this trigger fires.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set_flag: Option<u16>,
+}

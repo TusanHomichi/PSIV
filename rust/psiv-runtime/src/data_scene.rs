@@ -1,12 +1,13 @@
 //! Bridge between `psiv-data`'s serialized scene DTOs and `psiv-core`'s
 //! [`SceneOp`] runner, with load-time structural and pack cross-reference
-//! validation (#793).
+//! validation (#793, `F-03`).
 //!
-//! This module is the runtime half of the bounded data-driven scenes spike. It
-//! compiles a [`DataSceneProgram`] into an owned `Arc<[SceneOp]>`, runs
+//! Compiles a [`DataSceneProgram`] into an owned `Arc<[SceneOp]>`, runs
 //! `psiv-core`'s structural validator, and cross-checks map IDs, dialogue
-//! trees/entries, map NPC bounds, and live chunk patch references against the
-//! loaded [`GameData`] pack so malformed scene data fails closed at load time.
+//! trees/entries, map NPC bounds, live chunk patch references, items, sounds,
+//! panels, and battle formations against the loaded pack so malformed scene
+//! data fails closed at load time (with spanned diagnostics when source spans
+//! are available).
 
 mod lower;
 
@@ -18,7 +19,10 @@ use psiv_core::{
     ActorRef, CameraSubject, DialogueSource, EventIndex, SceneOp, SceneValidationError,
     validate_scene_ops,
 };
-use psiv_data::{DataSceneError, DataSceneProgram, GameData, MapId, MapRecord};
+use psiv_data::{
+    BattleFiles, DataSceneError, DataSceneProgram, Diagnostic, GameData, MapId, MapRecord,
+    SourceSpan, ValidationReport, suggest_closest,
+};
 
 use lower::convert_op;
 
@@ -29,8 +33,9 @@ pub enum DataSceneLoadError {
     Envelope(DataSceneError),
     /// Core structural or operand validation failed in `psiv-core`.
     Validation(SceneValidationError),
-    /// A reference to pack metadata (map, dialogue tree/entry, NPC, or chunk)
-    /// could not be resolved against the loaded [`GameData`].
+    /// A reference to pack metadata (map, dialogue tree/entry, NPC, chunk,
+    /// item, sound, panel, or formation) could not be resolved against the
+    /// loaded pack.
     PackCrossRef {
         /// Offending instruction index, or `None` for program-header metadata.
         op_index: Option<usize>,
@@ -120,11 +125,22 @@ pub fn compile_data_scene_json(
 /// 1. `psiv_core::validate_scene_ops` checks jump/skip bounds, flag banks,
 ///    party/character ranges, animation durations, and non-empty slices.
 /// 2. Pack cross-reference validation checks `target_map`, `LoadMap`,
-///    `SkipUnlessMap`, `SetDialogueTree`, `RunDialogue`, map-scoped NPC
-///    indices, and map chunk patch coordinates/atlas IDs against `data`.
+///    `SkipUnlessMap`, `SetDialogueTree`, `SetDialogueTreeById`, `RunDialogue`,
+///    `PlaySound`, `SetSavedMusic`, `PanelCreate`, map-scoped NPC indices, and
+///    map chunk patch coordinates/atlas IDs against `data`.
 pub fn compile_data_scene(
     program: &DataSceneProgram,
     data: &GameData,
+) -> Result<CompiledDataScene, DataSceneLoadError> {
+    compile_data_scene_with_battle(program, data, None)
+}
+
+/// Like [`compile_data_scene`], additionally cross-checking `StartBattle`,
+/// `AddItem`, and `RemoveItem` against `battle` when supplied.
+pub fn compile_data_scene_with_battle(
+    program: &DataSceneProgram,
+    data: &GameData,
+    battle: Option<&BattleFiles>,
 ) -> Result<CompiledDataScene, DataSceneLoadError> {
     if program.format_version != psiv_data::DATA_SCENE_FORMAT_VERSION {
         return Err(DataSceneLoadError::Envelope(
@@ -140,7 +156,7 @@ pub fn compile_data_scene(
 
     let ops: Vec<SceneOp> = program.ops.iter().map(convert_op).collect();
     validate_scene_ops(&ops)?;
-    validate_pack_cross_refs(program, &ops, data)?;
+    validate_pack_cross_refs(program, &ops, data, battle)?;
 
     Ok(CompiledDataScene {
         name: program.name.clone(),
@@ -149,42 +165,162 @@ pub fn compile_data_scene(
     })
 }
 
+/// Runs multi-error structural and pack cross-reference validation on `program`,
+/// attaching `<file>:<line>:<col>` spans from `op_spans` (when supplied) and
+/// closest-match hints for unresolved references.
+#[must_use]
+pub fn validate_data_scene_with_spans(
+    program: &DataSceneProgram,
+    op_spans: Option<&[Option<SourceSpan>]>,
+    data: &GameData,
+    battle: Option<&BattleFiles>,
+) -> ValidationReport {
+    let mut report = ValidationReport::new();
+    let span_for = |op_idx: Option<usize>| -> Option<SourceSpan> {
+        let idx = op_idx?;
+        op_spans.and_then(|spans| spans.get(idx)).cloned().flatten()
+    };
+
+    if program.format_version != psiv_data::DATA_SCENE_FORMAT_VERSION {
+        report.push(Diagnostic::error(
+            "scene.bad_version",
+            format!(
+                "unsupported data scene format_version {} (expected {})",
+                program.format_version,
+                psiv_data::DATA_SCENE_FORMAT_VERSION
+            ),
+        ));
+    }
+    if program.name.trim().is_empty() {
+        report.push(Diagnostic::error(
+            "scene.empty_name",
+            "data scene name must not be empty",
+        ));
+    }
+
+    let ops: Vec<SceneOp> = program.ops.iter().map(convert_op).collect();
+    if let Err(err) = validate_scene_ops(&ops) {
+        report.push(
+            Diagnostic::error("scene.core_validation", err.to_string())
+                .with_optional_span(span_for(Some(err.op_index))),
+        );
+    }
+
+    let issues = collect_pack_cross_ref_issues(program, &ops, data, battle);
+    for issue in issues {
+        report.push(
+            Diagnostic::error(issue.code, issue.reason)
+                .with_optional_span(span_for(issue.op_index))
+                .with_optional_hint(issue.hint),
+        );
+    }
+
+    report
+}
+
+struct CrossRefIssue {
+    op_index: Option<usize>,
+    code: &'static str,
+    reason: String,
+    hint: Option<String>,
+}
+
+impl CrossRefIssue {
+    fn header(code: &'static str, reason: impl Into<String>, hint: Option<String>) -> Self {
+        Self {
+            op_index: None,
+            code,
+            reason: reason.into(),
+            hint,
+        }
+    }
+
+    fn op(
+        op_index: usize,
+        code: &'static str,
+        reason: impl Into<String>,
+        hint: Option<String>,
+    ) -> Self {
+        Self {
+            op_index: Some(op_index),
+            code,
+            reason: reason.into(),
+            hint,
+        }
+    }
+
+    fn into_load_error(self) -> DataSceneLoadError {
+        match self.op_index {
+            Some(idx) => DataSceneLoadError::pack_op(idx, self.reason),
+            None => DataSceneLoadError::pack_header(self.reason),
+        }
+    }
+}
+
 fn validate_pack_cross_refs(
     program: &DataSceneProgram,
     ops: &[SceneOp],
     data: &GameData,
+    battle: Option<&BattleFiles>,
 ) -> Result<(), DataSceneLoadError> {
+    let issues = collect_pack_cross_ref_issues(program, ops, data, battle);
+    if let Some(first) = issues.into_iter().next() {
+        return Err(first.into_load_error());
+    }
+    Ok(())
+}
+
+fn collect_pack_cross_ref_issues(
+    program: &DataSceneProgram,
+    ops: &[SceneOp],
+    data: &GameData,
+    battle: Option<&BattleFiles>,
+) -> Vec<CrossRefIssue> {
+    let mut issues = Vec::new();
     let (init_map, init_tree) = if let Some(map_id) = program.target_map {
-        let Some(record) = data.map(MapId(map_id)) else {
-            return Err(DataSceneLoadError::pack_header(format!(
-                "target_map 0x{map_id:03X} is not packed in GameData"
-            )));
-        };
-        (Some(map_id), Some(record.dialogue_tree))
+        if let Some(record) = data.map(MapId(map_id)) {
+            (Some(map_id), Some(record.dialogue_tree))
+        } else {
+            issues.push(CrossRefIssue::header(
+                "scene.unknown_map",
+                format!("target_map 0x{map_id:03X} is not packed in GameData"),
+                suggest_map_hint(map_id, data),
+            ));
+            (None, None)
+        }
     } else {
         (None, None)
     };
 
     let dialogue = data.dialogue();
+    let sound = data.sound();
+    let has_sound = !sound.is_empty();
+    let has_music = sound.music_records().next().is_some();
+    let has_panels = data.scene_palettes().has_panels();
 
     // First verify context-independent pack references across every op (including
-    // dead/unreachable code) so malformed map or tree addresses always fail closed.
+    // dead/unreachable code) so malformed map, tree, item, sound, panel, or
+    // formation IDs always fail closed.
     for (index, op) in ops.iter().enumerate() {
         match op {
             SceneOp::LoadMap { map, .. } => {
                 if data.map(MapId(*map)).is_none() {
-                    return Err(DataSceneLoadError::pack_op(
+                    issues.push(CrossRefIssue::op(
                         index,
+                        "scene.unknown_map",
                         format!("LoadMap target 0x{map:03X} is not packed in GameData"),
+                        suggest_map_hint(*map, data),
                     ));
                 }
             }
             SceneOp::SkipUnlessMap { maps, .. } => {
                 for &map_id in maps.as_ref() {
                     if !data.knows(MapId(map_id)) {
-                        return Err(DataSceneLoadError::pack_op(
+                        issues.push(CrossRefIssue::op(
                             index,
+                            "scene.unknown_map",
                             format!("SkipUnlessMap map 0x{map_id:03X} is unknown to GameData"),
+                            suggest_map_hint(map_id, data),
                         ));
                     }
                 }
@@ -197,11 +333,112 @@ fn validate_pack_cross_refs(
                         .iter()
                         .any(|tree| tree.rom_address() == Some(*rom_addr))
                 {
-                    return Err(DataSceneLoadError::pack_op(
+                    issues.push(CrossRefIssue::op(
                         index,
+                        "scene.unknown_dialogue_tree",
                         format!(
                             "SetDialogueTree ROM address 0x{rom_addr:06X} matches no dialogue tree in pack"
                         ),
+                        None,
+                    ));
+                }
+            }
+            SceneOp::SetDialogueTreeById(tree_id) => {
+                if let Some(pack) = dialogue.as_deref()
+                    && pack.tree(*tree_id).is_none()
+                {
+                    issues.push(CrossRefIssue::op(
+                        index,
+                        "scene.unknown_dialogue_tree",
+                        format!(
+                            "SetDialogueTreeById tree {tree_id} does not exist in dialogue/trees.json"
+                        ),
+                        suggest_tree_hint(*tree_id, pack),
+                    ));
+                }
+            }
+            SceneOp::PlaySound(id) if has_sound => {
+                let is_driver_cmd = (0xFB..=0xFE).contains(id);
+                if !is_driver_cmd && sound.music(*id).is_none() && sound.sfx(*id).is_none() {
+                    issues.push(CrossRefIssue::op(
+                        index,
+                        "scene.unknown_sound",
+                        format!(
+                            "PlaySound id 0x{id:02X} ({id}) does not exist in sound/music.json or sound/sfx.json"
+                        ),
+                        suggest_sound_hint(*id, sound),
+                    ));
+                }
+            }
+            SceneOp::SetSavedMusic(id) if has_music => {
+                if *id != 0 && sound.music(*id).is_none() {
+                    issues.push(CrossRefIssue::op(
+                        index,
+                        "scene.unknown_sound",
+                        format!(
+                            "SetSavedMusic id 0x{id:02X} ({id}) does not exist in sound/music.json"
+                        ),
+                        suggest_music_hint(*id, sound),
+                    ));
+                }
+            }
+            SceneOp::PanelCreate(id) if has_panels => {
+                if data.scene_palettes().panel(*id).is_none() {
+                    issues.push(CrossRefIssue::op(
+                        index,
+                        "scene.unknown_panel",
+                        format!(
+                            "PanelCreate id 0x{id:03X} ({id}) does not exist in presentation/panels.json"
+                        ),
+                        suggest_panel_hint(*id, data),
+                    ));
+                }
+            }
+            SceneOp::StartBattle(battle_idx) => {
+                if let Some(bf) = battle {
+                    let exists = bf
+                        .formations
+                        .boss_formations
+                        .iter()
+                        .any(|f| f.event_battle_index == Some(*battle_idx))
+                        || bf
+                            .formations
+                            .formations
+                            .iter()
+                            .any(|f| f.id == Some(*battle_idx));
+                    if !exists {
+                        issues.push(CrossRefIssue::op(
+                            index,
+                            "scene.unknown_battle",
+                            format!(
+                                "StartBattle index {battle_idx} matches no formation or boss formation in battle/formations.json"
+                            ),
+                            suggest_battle_hint(*battle_idx, bf),
+                        ));
+                    }
+                }
+            }
+            SceneOp::AddItem { item } => {
+                if let Some(bf) = battle
+                    && bf.equipment.item(*item).is_none()
+                {
+                    issues.push(CrossRefIssue::op(
+                        index,
+                        "scene.unknown_item",
+                        format!("AddItem id {item} does not exist in battle/equipment.json"),
+                        suggest_item_hint(*item, bf),
+                    ));
+                }
+            }
+            SceneOp::RemoveItem { item } => {
+                if let Some(bf) = battle
+                    && bf.equipment.item(*item).is_none()
+                {
+                    issues.push(CrossRefIssue::op(
+                        index,
+                        "scene.unknown_item",
+                        format!("RemoveItem id {item} does not exist in battle/equipment.json"),
+                        suggest_item_hint(*item, bf),
                     ));
                 }
             }
@@ -217,20 +454,29 @@ fn validate_pack_cross_refs(
     let start = (0, init_map, init_tree);
     visited.insert(start);
     queue.push_back(start);
+    let mut seen_context_errors: BTreeSet<(usize, String)> = BTreeSet::new();
 
     while let Some((index, current_map, active_tree)) = queue.pop_front() {
         if index >= ops.len() {
             continue;
         }
         let op = &ops[index];
-        let (next_map, next_tree) = validate_op_in_context(
+        let (next_map, next_tree) = match validate_op_in_context(
             index,
             op,
             current_map,
             active_tree,
             data,
             dialogue.as_deref(),
-        )?;
+        ) {
+            Ok(next) => next,
+            Err(issue) => {
+                if seen_context_errors.insert((index, issue.reason.clone())) {
+                    issues.push(issue);
+                }
+                (current_map, active_tree)
+            }
+        };
 
         let mut push = |target: usize, map: Option<u16>, tree: Option<u8>| {
             if target < ops.len() && visited.insert((target, map, tree)) {
@@ -336,7 +582,7 @@ fn validate_pack_cross_refs(
         }
     }
 
-    Ok(())
+    issues
 }
 
 fn validate_op_in_context(
@@ -346,18 +592,20 @@ fn validate_op_in_context(
     active_tree: Option<u8>,
     data: &GameData,
     dialogue: Option<&psiv_data::DialogueSet>,
-) -> Result<(Option<u16>, Option<u8>), DataSceneLoadError> {
+) -> Result<(Option<u16>, Option<u8>), CrossRefIssue> {
     let mut next_map = current_map;
     let mut next_tree = active_tree;
     let map_record = current_map.and_then(|id| data.map(MapId(id)));
 
     match op {
         SceneOp::LoadMap { map, .. } => {
-            let record = data
-                .map(MapId(*map))
-                .expect("LoadMap target verified in pre-pass");
-            next_map = Some(*map);
-            next_tree = Some(record.dialogue_tree);
+            if let Some(record) = data.map(MapId(*map)) {
+                next_map = Some(*map);
+                next_tree = Some(record.dialogue_tree);
+            } else {
+                next_map = None;
+                next_tree = None;
+            }
         }
         SceneOp::CommitDestination => {
             next_map = None;
@@ -365,13 +613,19 @@ fn validate_op_in_context(
         }
         SceneOp::SetDialogueTree(rom_addr) => {
             if let Some(pack) = dialogue {
-                let tree = pack
+                next_tree = pack
                     .trees
                     .trees
                     .iter()
                     .find(|tree| tree.rom_address() == Some(*rom_addr))
-                    .expect("SetDialogueTree address verified in pre-pass");
-                next_tree = Some(tree.tree);
+                    .map(|tree| tree.tree);
+            }
+        }
+        SceneOp::SetDialogueTreeById(tree_id) => {
+            if let Some(pack) = dialogue {
+                next_tree = pack.tree(*tree_id).map(|tree| tree.tree);
+            } else {
+                next_tree = Some(*tree_id);
             }
         }
         SceneOp::RunDialogue { source, .. } => match source {
@@ -387,8 +641,9 @@ fn validate_op_in_context(
             let record = require_map_record(index, "DespawnNpc", map_record)?;
             let end = npc_index.checked_add(*count);
             if !end.is_some_and(|e| e <= record.npcs.len()) {
-                return Err(DataSceneLoadError::pack_op(
+                return Err(CrossRefIssue::op(
                     index,
+                    "scene.npc_out_of_bounds",
                     format!(
                         "DespawnNpc range {}..+{} exceeds map 0x{:03X} NPC count {}",
                         npc_index,
@@ -396,6 +651,7 @@ fn validate_op_in_context(
                         record.id.0,
                         record.npcs.len()
                     ),
+                    None,
                 ));
             }
         }
@@ -418,14 +674,16 @@ fn validate_op_in_context(
             let record = require_map_record(index, "WriteMapChunks", map_record)?;
             for &(x, y, chunk_id) in chunks.as_ref() {
                 if x >= record.dimensions.width_chunks || y >= record.dimensions.height_chunks {
-                    return Err(DataSceneLoadError::pack_op(
+                    return Err(CrossRefIssue::op(
                         index,
+                        "scene.chunk_out_of_bounds",
                         format!(
                             "WriteMapChunks coordinate ({x},{y}) is outside map 0x{:03X} ({}x{} chunks)",
                             record.id.0,
                             record.dimensions.width_chunks,
                             record.dimensions.height_chunks
                         ),
+                        None,
                     ));
                 }
                 check_patch_chunk(index, record, Some((x, y)), chunk_id)?;
@@ -442,14 +700,16 @@ fn validate_op_in_context(
             let record = require_map_record(index, "RestoreMapChunks", map_record)?;
             for &(x, y, _) in chunks.as_ref() {
                 if x >= record.dimensions.width_chunks || y >= record.dimensions.height_chunks {
-                    return Err(DataSceneLoadError::pack_op(
+                    return Err(CrossRefIssue::op(
                         index,
+                        "scene.chunk_out_of_bounds",
                         format!(
                             "RestoreMapChunks coordinate ({x},{y}) is outside map 0x{:03X} ({}x{} chunks)",
                             record.id.0,
                             record.dimensions.width_chunks,
                             record.dimensions.height_chunks
                         ),
+                        None,
                     ));
                 }
             }
@@ -498,7 +758,7 @@ fn check_npc_actor(
     op_index: usize,
     actor: ActorRef,
     map_record: Option<&MapRecord>,
-) -> Result<(), DataSceneLoadError> {
+) -> Result<(), CrossRefIssue> {
     if let ActorRef::Npc(npc_index) = actor {
         check_npc_index(op_index, npc_index, map_record)?;
     }
@@ -509,13 +769,15 @@ fn require_map_record<'a>(
     op_index: usize,
     op_name: &str,
     map_record: Option<&'a MapRecord>,
-) -> Result<&'a MapRecord, DataSceneLoadError> {
+) -> Result<&'a MapRecord, CrossRefIssue> {
     map_record.ok_or_else(|| {
-        DataSceneLoadError::pack_op(
+        CrossRefIssue::op(
             op_index,
+            "scene.missing_map_context",
             format!(
                 "{op_name} requires a resolved map context (target_map, LoadMap, or SkipUnlessMap)"
             ),
+            None,
         )
     })
 }
@@ -526,20 +788,24 @@ fn check_dialogue_entry(
     entry_id: u16,
     dialogue: Option<&psiv_data::DialogueSet>,
     active_tree: Option<u8>,
-) -> Result<(), DataSceneLoadError> {
+) -> Result<(), CrossRefIssue> {
     let Some(pack) = dialogue else {
         return Ok(());
     };
     let Some(tree_num) = active_tree else {
-        return Err(DataSceneLoadError::pack_op(
+        return Err(CrossRefIssue::op(
             op_index,
+            "scene.missing_dialogue_tree",
             format!("{op_name} entry 0x{entry_id:02X} requires a resolved dialogue tree"),
+            None,
         ));
     };
     if pack.entry(tree_num, entry_id).is_none() {
-        return Err(DataSceneLoadError::pack_op(
+        return Err(CrossRefIssue::op(
             op_index,
+            "scene.unknown_dialogue_entry",
             format!("{op_name} entry 0x{entry_id:02X} does not exist in dialogue tree {tree_num}"),
+            None,
         ));
     }
     Ok(())
@@ -549,16 +815,18 @@ fn check_npc_index(
     op_index: usize,
     npc_index: usize,
     map_record: Option<&MapRecord>,
-) -> Result<(), DataSceneLoadError> {
+) -> Result<(), CrossRefIssue> {
     let record = require_map_record(op_index, &format!("NPC index {npc_index}"), map_record)?;
     if npc_index >= record.npcs.len() {
-        return Err(DataSceneLoadError::pack_op(
+        return Err(CrossRefIssue::op(
             op_index,
+            "scene.npc_out_of_bounds",
             format!(
                 "NPC index {npc_index} exceeds map 0x{:03X} NPC count {}",
                 record.id.0,
                 record.npcs.len()
             ),
+            None,
         ));
     }
     Ok(())
@@ -569,14 +837,16 @@ fn check_patch_chunk(
     record: &MapRecord,
     at: Option<(u32, u32)>,
     chunk_id: u16,
-) -> Result<(), DataSceneLoadError> {
+) -> Result<(), CrossRefIssue> {
     let Some(atlas) = record.patch_tiles.as_ref() else {
-        return Err(DataSceneLoadError::pack_op(
+        return Err(CrossRefIssue::op(
             op_index,
+            "scene.missing_patch_atlas",
             format!(
                 "chunk write 0x{chunk_id:02X} requires a patch_tiles atlas on map 0x{:03X}",
                 record.id.0
             ),
+            None,
         ));
     };
     let in_atlas = atlas
@@ -590,13 +860,93 @@ fn check_patch_chunk(
         })
     });
     if !in_atlas && !in_overworld {
-        return Err(DataSceneLoadError::pack_op(
+        return Err(CrossRefIssue::op(
             op_index,
+            "scene.unknown_chunk_id",
             format!(
                 "chunk id 0x{chunk_id:02X} is absent from map 0x{:03X}'s patch atlas",
                 record.id.0
             ),
+            None,
         ));
     }
     Ok(())
+}
+
+fn suggest_closest_id(needle: &str, candidates: &[String]) -> Option<String> {
+    suggest_closest(needle, candidates.iter().map(String::as_str))
+        .map(|s| format!("did you mean `{s}`?"))
+}
+
+fn suggest_map_hint(map_id: u16, data: &GameData) -> Option<String> {
+    let needle = format!("0x{map_id:03X}");
+    let candidates: Vec<String> = data
+        .maps()
+        .map(|(id, _)| format!("0x{:03X}", id.0))
+        .collect();
+    suggest_closest_id(&needle, &candidates)
+}
+
+fn suggest_tree_hint(tree_id: u8, pack: &psiv_data::DialogueSet) -> Option<String> {
+    let needle = tree_id.to_string();
+    let candidates: Vec<String> = pack
+        .trees
+        .trees
+        .iter()
+        .map(|t| t.tree.to_string())
+        .collect();
+    suggest_closest_id(&needle, &candidates)
+}
+
+fn suggest_sound_hint(id: u8, sound: &psiv_data::SoundFiles) -> Option<String> {
+    let needle = format!("0x{id:02X}");
+    let candidates: Vec<String> = sound
+        .music_records()
+        .chain(sound.sfx_records())
+        .map(|r| format!("0x{:02X}", r.id))
+        .collect();
+    suggest_closest_id(&needle, &candidates)
+}
+
+fn suggest_music_hint(id: u8, sound: &psiv_data::SoundFiles) -> Option<String> {
+    let needle = format!("0x{id:02X}");
+    let candidates: Vec<String> = sound
+        .music_records()
+        .map(|r| format!("0x{:02X}", r.id))
+        .collect();
+    suggest_closest_id(&needle, &candidates)
+}
+
+fn suggest_panel_hint(id: u16, data: &GameData) -> Option<String> {
+    let needle = id.to_string();
+    let candidates: Vec<String> = data
+        .scene_palettes()
+        .panel_ids()
+        .map(|pid| pid.to_string())
+        .collect();
+    suggest_closest_id(&needle, &candidates)
+}
+
+fn suggest_battle_hint(index: u16, battle: &BattleFiles) -> Option<String> {
+    let needle = index.to_string();
+    let candidates: Vec<String> = battle
+        .formations
+        .boss_formations
+        .iter()
+        .filter_map(|f| f.event_battle_index)
+        .chain(battle.formations.formations.iter().filter_map(|f| f.id))
+        .map(|id| id.to_string())
+        .collect();
+    suggest_closest_id(&needle, &candidates)
+}
+
+fn suggest_item_hint(item: u8, battle: &BattleFiles) -> Option<String> {
+    let needle = item.to_string();
+    let candidates: Vec<String> = battle
+        .equipment
+        .items
+        .iter()
+        .map(|i| i.id.to_string())
+        .collect();
+    suggest_closest_id(&needle, &candidates)
 }

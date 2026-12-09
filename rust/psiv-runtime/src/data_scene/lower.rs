@@ -222,6 +222,10 @@ mod tests {
                 r#"{"op":"set_dialogue_tree","rom_addr":1966080}"#,
                 SceneOp::SetDialogueTree(0x1E0000),
             ),
+            (
+                r#"{"op":"set_dialogue_tree_by_id","tree":2}"#,
+                SceneOp::SetDialogueTreeById(2),
+            ),
             (r#"{"op":"jump","to":7}"#, SceneOp::Jump(7)),
             (r#"{"op":"wait","ticks":4}"#, SceneOp::Wait(4)),
             (

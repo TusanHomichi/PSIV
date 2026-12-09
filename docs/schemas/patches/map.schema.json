@@ -187,6 +187,170 @@
       ],
       "type": "object"
     },
+    "DataMapTriggerNew": {
+      "additionalProperties": false,
+      "description": "Data-driven mod field trigger evaluated on landing after retail `TRIGGERS`.",
+      "properties": {
+        "event_index": {
+          "description": "`Event_Index` launched when this trigger fires.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "forbid_flag": {
+          "description": "Optional persistent event flag that must be clear for this trigger to fire.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Stable trigger identifier within the map (keyed for sparse/additive patching).",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "once": {
+          "default": false,
+          "description": "If `true`, prevents re-firing once triggered (persisted via `set_flag` when set).",
+          "type": "boolean"
+        },
+        "rect": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CellRect"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Optional collision-cell trigger rectangle; `None` matches any cell on the map."
+        },
+        "require_flag": {
+          "description": "Optional persistent event flag that must be set for this trigger to fire.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "set_flag": {
+          "description": "Optional persistent event flag set when this trigger fires.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "event_index"
+      ],
+      "type": "object"
+    },
+    "DataMapTriggerPatch": {
+      "additionalProperties": false,
+      "description": "Data-driven mod field trigger evaluated on landing after retail `TRIGGERS`.",
+      "properties": {
+        "event_index": {
+          "description": "`Event_Index` launched when this trigger fires.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "forbid_flag": {
+          "description": "Optional persistent event flag that must be clear for this trigger to fire.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Stable trigger identifier within the map (keyed for sparse/additive patching).",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "once": {
+          "default": false,
+          "description": "If `true`, prevents re-firing once triggered (persisted via `set_flag` when set).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "rect": {
+          "additionalProperties": false,
+          "description": "A half-open rectangle of collision cells: `x..x + width`.",
+          "properties": {
+            "height": {
+              "description": "Height in cells.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "width": {
+              "description": "Width in cells. The packer never emits zero; it emits no rectangle.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "x": {
+              "description": "Leftmost column, in cells.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "y": {
+              "description": "Topmost row, in cells.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "require_flag": {
+          "description": "Optional persistent event flag that must be set for this trigger to fire.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "set_flag": {
+          "description": "Optional persistent event flag set when this trigger fires.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "Direction": {
       "description": "One of the four facings.",
       "oneOf": [
@@ -482,6 +646,88 @@
       ],
       "type": "object"
     },
+    "InteractionAreaNew": {
+      "additionalProperties": false,
+      "description": "One map interaction area.\n\nThe ROM stores an 8-pixel source coordinate and an `XYRangeJmpTbl` index.\nThe pack resolves both into the same 16-pixel collision-cell rectangle the\nruntime uses for landing checks, while retaining the raw bytes for audit.",
+      "properties": {
+        "event_index": {
+          "default": null,
+          "description": "`Interaction_GetEvent`'s resolved Event_Index, when this is type 2.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "flag": {
+          "description": "Handler-specific flag id.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "flag_type": {
+          "$ref": "#/$defs/InteractionFlagType",
+          "description": "Which flag bank the interaction handler uses for its record flag."
+        },
+        "index": {
+          "description": "Position in this map's interaction-area list.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "interaction_type": {
+          "description": "Index into the retail interaction-handler table.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "parameter": {
+          "description": "Handler-specific byte 9.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "range": {
+          "$ref": "#/$defs/RangeRef",
+          "description": "The `XYRangeJmpTbl` entry that produced [`InteractionArea::rect`]."
+        },
+        "record_offset": {
+          "description": "ROM record offset.",
+          "type": "string"
+        },
+        "rect": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CellRect"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The area in collision cells, clipped to the map."
+        },
+        "source": {
+          "$ref": "#/$defs/InteractionSource",
+          "description": "The raw coordinate and its standing-cell resolution."
+        }
+      },
+      "required": [
+        "index",
+        "record_offset",
+        "range",
+        "source",
+        "flag_type",
+        "flag",
+        "interaction_type",
+        "parameter"
+      ],
+      "type": "object"
+    },
     "InteractionAreaPatch": {
       "additionalProperties": false,
       "description": "One map interaction area.\n\nThe ROM stores an 8-pixel source coordinate and an `XYRangeJmpTbl` index.\nThe pack resolves both into the same 16-pixel collision-cell rectangle the\nruntime uses for landing checks, while retaining the raw bytes for audit.",
@@ -634,6 +880,68 @@
           "type": "object"
         }
       },
+      "type": "object"
+    },
+    "InteractionFlagType": {
+      "additionalProperties": false,
+      "description": "The flag-bank selector stored in an interaction record.",
+      "properties": {
+        "id": {
+          "description": "Raw byte 6.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "default": null,
+          "description": "Extractor's name, when the byte is one of the retail selectors.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "InteractionSource": {
+      "additionalProperties": false,
+      "description": "An interaction area's raw 8-pixel source coordinate.",
+      "properties": {
+        "x_byte": {
+          "description": "Raw X word from the record, in 8-pixel units.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "x_cell": {
+          "description": "Collision-grid column after dividing the raw X by two.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "y_byte": {
+          "description": "Raw Y word from the record, in 8-pixel units and one row above the\noccupied collision cell after resolution.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "y_cell": {
+          "description": "Collision-grid row after dividing raw Y by two and applying the\nstanding-cell shift.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "x_byte",
+        "y_byte",
+        "x_cell",
+        "y_cell"
+      ],
       "type": "object"
     },
     "LayoutVariantPatch": {
@@ -1427,6 +1735,16 @@
           "minimum": 0,
           "type": "integer"
         },
+        "on_talk_event": {
+          "description": "Optional mod event index launched when talking to this NPC instead of\nplain dialogue. Absent (`None`) on all unmodified retail NPCs.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "record_offset": {
           "description": "Where the record sits in the ROM.",
           "type": "string"
@@ -1585,6 +1903,16 @@
           "maximum": 65535,
           "minimum": 0,
           "type": "integer"
+        },
+        "on_talk_event": {
+          "description": "Optional mod event index launched when talking to this NPC instead of\nplain dialogue. Absent (`None`) on all unmodified retail NPCs.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "record_offset": {
           "description": "Where the record sits in the ROM.",
@@ -3154,6 +3482,63 @@
       },
       "type": "object"
     },
+    "custom_triggers": {
+      "description": "Data-driven mod triggers evaluated on landing after retail `events`.",
+      "oneOf": [
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/DataMapTriggerPatch"
+          },
+          "description": "Sparse ID-keyed patch map keyed by `id`, plus optional `$add` / `$delete` lists.",
+          "properties": {
+            "$add": {
+              "description": "Explicit list of complete new records to append (each must carry a unique `id`).",
+              "items": {
+                "$ref": "#/$defs/DataMapTriggerNew"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            "$delete": {
+              "description": "Explicit list of existing `id` keys to delete from this table.",
+              "items": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "minItems": 1,
+              "type": "array"
+            }
+          },
+          "propertyNames": {
+            "anyOf": [
+              {
+                "const": "$add"
+              },
+              {
+                "const": "$delete"
+              },
+              {
+                "pattern": "^(0|[1-9][0-9]*)$"
+              }
+            ]
+          },
+          "type": "object"
+        },
+        {
+          "description": "Array of partial record patches, each carrying `id`.",
+          "items": {
+            "$ref": "#/$defs/DataMapTriggerPatch",
+            "required": [
+              "id"
+            ]
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "dialogue_tree": {
       "description": "Which of the 43 dialogue trees this map's objects speak from, `1..=43`.",
       "format": "uint8",
@@ -3284,9 +3669,38 @@
           "additionalProperties": {
             "$ref": "#/$defs/InteractionAreaPatch"
           },
-          "description": "Sparse ID-keyed patch map keyed by `index`.",
+          "description": "Sparse ID-keyed patch map keyed by `index`, plus optional `$add` / `$delete` lists.",
+          "properties": {
+            "$add": {
+              "description": "Explicit list of complete new records to append (each must carry a unique `index`).",
+              "items": {
+                "$ref": "#/$defs/InteractionAreaNew"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            "$delete": {
+              "description": "Explicit list of existing `index` keys to delete from this table.",
+              "items": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "minItems": 1,
+              "type": "array"
+            }
+          },
           "propertyNames": {
-            "pattern": "^(0|[1-9][0-9]*)$"
+            "anyOf": [
+              {
+                "const": "$add"
+              },
+              {
+                "const": "$delete"
+              },
+              {
+                "pattern": "^(0|[1-9][0-9]*)$"
+              }
+            ]
           },
           "type": "object"
         },

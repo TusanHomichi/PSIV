@@ -21,6 +21,19 @@ use std::collections::BTreeSet;
 
 use super::tables::{MAPS_JSON, SPRITES_JSON};
 
+/// Validates a brand-new additive map JSON (`patches/maps/<id>_<symbol>.json`)
+/// against `MapRecord`, rejecting missing required fields and unknown fields.
+pub(crate) fn validate_new_map_record(rel_file: &str, record: &Value) -> Result<(), String> {
+    let ignored = ignored_paths::<crate::map::MapRecord>(record)
+        .map_err(|err| format!("invalid additive map `{rel_file}`: {err}"))?;
+    if let Some(unknown) = ignored.into_iter().next() {
+        return Err(format!(
+            "additive map `{rel_file}`: unknown field `{unknown}` (not in schema for `{rel_file}`)"
+        ));
+    }
+    Ok(())
+}
+
 /// Verifies that one newly added record in an additive-capable ID-keyed table
 /// satisfies its full `psiv-data` Rust `Deserialize` schema (all required fields
 /// present, valid types/ranges, and zero unknown fields).
@@ -46,8 +59,23 @@ pub(crate) fn validate_added_record(
     };
 
     match (rel_file, table_schema_path) {
+        ("battle/enemies.json", ["enemies"]) => {
+            check_typed(ignored_paths::<crate::battle::Enemy>(record))
+        }
+        ("battle/enemy_animations.json", ["animations"]) => {
+            check_typed(ignored_paths::<crate::battle::EnemyAnimation>(record))
+        }
+        ("battle/equipment.json", ["items"]) => {
+            check_typed(ignored_paths::<crate::battle::Equipment>(record))
+        }
+        ("dialogue/trees.json", ["trees"]) => {
+            check_typed(ignored_paths::<crate::dialogue::DialogueTree>(record))
+        }
         ("dialogue/trees.json", ["trees", "*", "entries"]) => {
             check_typed(ignored_paths::<crate::dialogue::DialogueEntry>(record))
+        }
+        ("dialogue/portraits.json", ["portraits"]) => {
+            check_typed(ignored_paths::<crate::dialogue::Portrait>(record))
         }
         ("battle/formations.json", ["formations"]) => {
             check_typed(ignored_paths::<crate::battle::Formation>(record))?;
@@ -61,6 +89,36 @@ pub(crate) fn validate_added_record(
             }
             Ok(())
         }
+        ("battle/formations.json", ["boss_formations"]) => {
+            check_typed(ignored_paths::<crate::battle::Formation>(record))?;
+            if record.get("id").is_some_and(|v| !v.is_null()) {
+                return Err(format!(
+                    "{table_label}: added record {key_field}={id_key}: boss formations must not set `id`"
+                ));
+            }
+            Ok(())
+        }
+        ("shops.json", ["inventories"]) => {
+            check_typed(ignored_paths::<crate::shops::ShopInventory>(record))
+        }
+        ("shops.json", ["inns"]) => check_typed(ignored_paths::<crate::shops::InnRecord>(record)),
+        ("shops.json", ["counters"]) => {
+            check_typed(ignored_paths::<crate::shops::ShopCounter>(record))
+        }
+        ("presentation/panels.json", ["panels"]) => {
+            check_typed(ignored_paths::<crate::presentation::PanelRecord>(record))
+        }
+        (file, ["sheets"]) if SPRITES_JSON.matches(file) => {
+            check_typed(ignored_paths::<crate::sprites::Sheet>(record))?;
+            if let Ok(sheet) = crate::sprites::Sheet::deserialize(record)
+                && let Some(unknown) = sheet.research.keys().next()
+            {
+                return Err(format!(
+                    "{table_label}: added record {key_field}={id_key}: unknown field `{unknown}` (not in schema for `{rel_file}`)"
+                ));
+            }
+            Ok(())
+        }
         (file, ["npcs"]) if MAPS_JSON.matches(file) => {
             check_typed(ignored_paths::<crate::map::Npc>(record))
         }
@@ -69,6 +127,12 @@ pub(crate) fn validate_added_record(
         }
         (file, ["treasure_chests"]) if MAPS_JSON.matches(file) => {
             check_typed(ignored_paths::<crate::map::Treasure>(record))
+        }
+        (file, ["interaction_areas"]) if MAPS_JSON.matches(file) => {
+            check_typed(ignored_paths::<crate::map::InteractionArea>(record))
+        }
+        (file, ["custom_triggers"]) if MAPS_JSON.matches(file) => {
+            check_typed(ignored_paths::<crate::map::DataMapTrigger>(record))
         }
         _ => Ok(()),
     }

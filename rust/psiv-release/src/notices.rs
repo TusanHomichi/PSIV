@@ -443,7 +443,108 @@ fn is_license_filename(name: &str) -> bool {
     .any(|prefix| upper.starts_with(prefix))
 }
 
-/// Collect a crate's shipped license files, or fall back to `kept/<spdx>.txt`.
+fn is_simple_spdx_id(token: &str) -> bool {
+    !token.is_empty()
+        && !token.starts_with('.')
+        && !matches!(token, "AND" | "OR" | "WITH")
+        && token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'+'))
+}
+
+fn strip_matching_outer_parens(mut expr: &str) -> Option<&str> {
+    loop {
+        expr = expr.trim();
+        if !expr.starts_with('(') {
+            return Some(expr);
+        }
+        let mut depth = 0usize;
+        let mut closes_at_end = false;
+        let last = expr.len() - 1;
+        for (idx, b) in expr.bytes().enumerate() {
+            match b {
+                b'(' => depth += 1,
+                b')' => {
+                    depth = depth.checked_sub(1)?;
+                    if depth == 0 {
+                        if idx == last {
+                            closes_at_end = true;
+                        } else {
+                            return Some(expr);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if depth != 0 || !closes_at_end {
+            return None;
+        }
+        expr = &expr[1..last];
+    }
+}
+
+fn collect_spdx_or_alternatives<'a>(expr: &'a str, out: &mut Vec<&'a str>) -> Option<()> {
+    let expr = strip_matching_outer_parens(expr)?;
+    if expr.is_empty() {
+        return None;
+    }
+    let bytes = expr.as_bytes();
+    let mut parts = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    for (i, &b) in bytes.iter().enumerate() {
+        match b {
+            b'(' => depth += 1,
+            b')' => depth = depth.checked_sub(1)?,
+            b'O' if depth == 0
+                && i > 0
+                && i + 2 < bytes.len()
+                && bytes[i + 1] == b'R'
+                && bytes[i - 1].is_ascii_whitespace()
+                && bytes[i + 2].is_ascii_whitespace() =>
+            {
+                let segment = expr[start..i].trim();
+                if segment.is_empty() {
+                    return None;
+                }
+                parts.push(segment);
+                start = i + 2;
+            }
+            _ => {}
+        }
+    }
+    if depth != 0 {
+        return None;
+    }
+    if !parts.is_empty() {
+        let tail = expr[start..].trim();
+        if tail.is_empty() {
+            return None;
+        }
+        parts.push(tail);
+        for part in parts {
+            collect_spdx_or_alternatives(part, out)?;
+        }
+        return Some(());
+    }
+    if is_simple_spdx_id(expr) {
+        out.push(expr);
+    }
+    Some(())
+}
+
+fn spdx_or_alternatives(expr: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    if collect_spdx_or_alternatives(expr, &mut out).is_some() {
+        out
+    } else {
+        Vec::new()
+    }
+}
+
+/// Collect a crate's shipped license files, or fall back to `kept/<spdx>.txt`
+/// for a single SPDX identifier or any branch of a top-level SPDX `OR` expression.
 pub fn crate_licenses(
     package: &MetadataPackage,
     kept: &Path,
@@ -480,11 +581,11 @@ pub fn crate_licenses(
         return Ok(out);
     }
     let license_id = package.license.as_deref().unwrap_or("");
-    if !license_id.is_empty() && !license_id.contains('/') && !license_id.contains('\\') {
-        let candidate = kept.join(format!("{license_id}.txt"));
+    for alternative in spdx_or_alternatives(license_id) {
+        let candidate = kept.join(format!("{alternative}.txt"));
         if candidate.is_file() {
             let text = fs::read_to_string(&candidate)?;
-            return Ok(vec![(license_id.to_owned(), text)]);
+            return Ok(vec![(alternative.to_owned(), text)]);
         }
     }
     let label = if license_id.is_empty() {

@@ -383,6 +383,11 @@ macro_rules! for_each_data_scene_op {
                     /// Dialogue tree ROM address.
                     rom_addr: u32,
                 },
+                /// Select a dialogue tree directly by 1-based pack tree ID.
+                SetDialogueTreeById {
+                    /// 1-based dialogue tree ID.
+                    tree: u8,
+                },
                 /// Unconditional jump to op index `to`.
                 Jump {
                     /// Target op index.

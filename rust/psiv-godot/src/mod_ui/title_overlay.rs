@@ -15,28 +15,31 @@ use godot::classes::{
 };
 use godot::global::{HorizontalAlignment, JoyAxis, JoyButton, Key};
 use godot::prelude::*;
+use psiv_data::ModUserSettings;
 use psiv_data::settings::ControllerGlyphs;
 use psiv_runtime::TitlePhase;
 
 use crate::input_remap::{active_controller_glyphs, record_joypad_input, record_keyboard_input};
-use crate::install::{Install, set_session_ignore_mods};
+use crate::install::{self, Install, PackPaths, set_session_ignore_mods};
+use crate::mod_ui::manager_state::{auto_sort_draft_settings, prevalidate_and_persist_draft};
 use crate::mod_ui::title_overlay_layout::{
     ModModalLayout, ModRowEntry, OverlayNodes, build_mod_row_card, left_label, make_hbox,
     make_row_btn, make_vbox, set_margins, set_vis,
 };
 use crate::mod_ui::{
     ModRowStatus, ModTitleState, apply_mod_move_to_user_settings,
-    apply_mod_toggle_to_user_settings, build_mod_list_with_settings, format_active_mods_banner,
-    format_mods_button_label, format_save_profile_notice, title_hud_visibility,
-    toggle_mod_in_source,
+    apply_mod_toggle_to_user_settings, build_mod_list_with_profile, count_discovered_mods,
+    format_active_mods_banner, format_mods_button_label, format_save_profile_notice,
+    title_hud_visibility, toggle_mod_in_source,
 };
 use crate::options_ui::StickAxisState;
+use crate::settings_store::SettingsStore;
 use crate::shell_ui::{
     BORDER_FOCUS, BORDER_GLASS, BlurBackdrop, LAYER_TITLE_MODS, OverlayBounds, PanelTransition,
-    PromptAction, TEXT_BODY, TEXT_CYAN, TEXT_ERROR, TEXT_GOLD, TEXT_MUTED, apply_row_card_style,
-    apply_window_style, build_prompt_footer, clear_children, compact_card, divider,
-    joy_button_prompt_action, scaled_font, style_compact_button, style_primary_button_scaled,
-    styled_label, styled_label_aligned,
+    PromptAction, TEXT_BODY, TEXT_CYAN, TEXT_ERROR, TEXT_GOLD, TEXT_MUTED, ToastTone,
+    apply_row_card_style, apply_window_style, build_prompt_footer, clear_children, compact_card,
+    divider, joy_button_prompt_action, scaled_font, style_compact_button,
+    style_primary_button_scaled, styled_label, styled_label_aligned,
 };
 
 pub(crate) use crate::mod_ui::title_overlay_layout::RowFocusKind;
@@ -143,6 +146,8 @@ struct ModalState {
     on_demand_open: bool,
     pending_reload: bool,
     can_reload: bool,
+    draft_user_mods: ModUserSettings,
+    pending_toast: Option<(ToastTone, String, String)>,
     pending_action: Option<PendingAction>,
     nav: ModListNav,
     stick: StickAxisState,
@@ -186,6 +191,7 @@ pub(crate) struct TitleModsOverlay {
 
 impl TitleModsOverlay {
     pub(crate) fn create(state: ModTitleState) -> Gd<Self> {
+        let draft_user_mods = state.user_mods.clone();
         Gd::from_init_fn(|base| Self {
             base,
             state,
@@ -194,9 +200,16 @@ impl TitleModsOverlay {
             last_glyphs: ControllerGlyphs::Keyboard,
             ui_scale_pct: 100,
             last_viewport: Vector2::new(1280.0, 800.0),
-            modal: ModalState::default(),
+            modal: ModalState {
+                draft_user_mods,
+                ..ModalState::default()
+            },
             ui: OverlayNodes::default(),
         })
+    }
+
+    pub(crate) fn take_pending_toast(&mut self) -> Option<(ToastTone, String, String)> {
+        self.modal.pending_toast.take()
     }
 
     pub(crate) fn set_ui_scale_pct(&mut self, ui_scale_pct: u8) {
@@ -248,7 +261,10 @@ impl TitleModsOverlay {
 
     fn show_modal(&mut self) {
         self.modal.modal_open = true;
+        self.modal.draft_user_mods = self.state.user_mods.clone();
+        self.modal.pending_reload = false;
         self.modal.stick.clear();
+        self.set_modal_status("", TEXT_CYAN);
         self.sync_modal_geometry();
         self.sync_prompt_footer(true);
         self.rebuild_modal_rows();
@@ -428,10 +444,71 @@ impl TitleModsOverlay {
         self.refresh_visibility();
     }
 
+    fn on_rescan(&mut self) {
+        self.state.discovered_count = count_discovered_mods(&self.state.source);
+        self.rebuild_modal_rows();
+        let count = self.state.discovered_count;
+        self.set_modal_status(
+            &format!("Rescanned mods folder ({count} mod(s))."),
+            TEXT_CYAN,
+        );
+    }
+
+    fn on_auto_sort(&mut self) {
+        match auto_sort_draft_settings(&self.state.source, &mut self.modal.draft_user_mods) {
+            Ok(_) => {
+                self.set_modal_status(
+                    "Auto-sorted load order by dependencies. Choose Apply & Reload to apply.",
+                    TEXT_CYAN,
+                );
+                self.rebuild_modal_rows();
+            }
+            Err(err) => {
+                self.set_modal_status(&err, TEXT_ERROR);
+                self.modal.pending_toast =
+                    Some((ToastTone::Warning, "Auto-Sort Failed".to_owned(), err));
+            }
+        }
+    }
+
     fn on_apply_and_reload(&mut self) {
-        godot_print!("title mods: applying mod changes and reloading");
-        set_session_ignore_mods(false);
-        self.base_mut().get_tree().reload_current_scene();
+        let install = Install::current();
+        let (selected, _) = install::pack_directory(&install);
+        let base_pack = PackPaths::of(selected).read;
+        let settings_store = SettingsStore::load(&install);
+        let draft = self.modal.draft_user_mods.sanitized();
+
+        match prevalidate_and_persist_draft(
+            &base_pack,
+            &self.state.source,
+            &draft,
+            settings_store.path(),
+        ) {
+            Ok(saved_in_settings) => {
+                if !saved_in_settings {
+                    for entry in &self.modal.row_entries {
+                        if let Some((dir, next_enabled)) = entry.toggle_target.as_ref() {
+                            let desired = !*next_enabled;
+                            if let Err(err) = toggle_mod_in_source(&self.state.source, dir, desired)
+                            {
+                                self.set_modal_status(&err, TEXT_ERROR);
+                                return;
+                            }
+                        }
+                    }
+                }
+                self.state.user_mods = draft;
+                godot_print!("title mods: pre-validated mod changes; reloading");
+                set_session_ignore_mods(false);
+                self.base_mut().get_tree().reload_current_scene();
+            }
+            Err(err) => {
+                godot_error!("title mods: pre-validation failed (settings kept intact): {err}");
+                self.set_modal_status(&err, TEXT_ERROR);
+                self.modal.pending_toast =
+                    Some((ToastTone::Warning, "Mod Validation Failed".to_owned(), err));
+            }
+        }
     }
 
     fn queue_toggle(&mut self, mod_dir: PathBuf, mod_id: String, enabled: bool) {
@@ -449,65 +526,40 @@ impl TitleModsOverlay {
         self.modal.pending_action = Some(PendingAction::MoveOrder(ordered_ids, mod_id, delta));
     }
 
-    fn commit_mod_change(&mut self, msg: &str) {
-        self.modal.pending_reload = true;
-        self.set_modal_status(msg, TEXT_CYAN);
-        self.rebuild_modal_rows();
-    }
-
     fn apply_pending_action(&mut self) {
         let Some(action) = self.modal.pending_action.take() else {
             return;
         };
-        let install = Install::current();
         match action {
-            PendingAction::Toggle(mod_dir, mod_id, enabled) => {
+            PendingAction::Toggle(_mod_dir, mod_id, enabled) => {
                 let verb = if enabled { "Enabled" } else { "Disabled" };
-                let saved =
-                    match crate::settings_store::SettingsStore::update_mods(&install, |mods| {
-                        apply_mod_toggle_to_user_settings(mods, &mod_id, enabled);
-                    }) {
-                        Ok(saved) => saved,
-                        Err(err) => return self.set_modal_status(&err, TEXT_ERROR),
-                    };
-                let outcome = if saved {
-                    apply_mod_toggle_to_user_settings(&mut self.state.user_mods, &mod_id, enabled);
-                    Ok(format!(
-                        "{verb} `{mod_id}` in settings.json. Choose Apply & Reload to load the new mod setup."
-                    ))
-                } else {
-                    toggle_mod_in_source(&self.state.source, &mod_dir, enabled).map(|m| {
-                        format!(
-                            "{verb} `{}`. Choose Apply & Reload to load the new mod setup.",
-                            m.id
-                        )
-                    })
-                };
-                match outcome {
-                    Ok(msg) => self.commit_mod_change(&msg),
-                    Err(err) => self.set_modal_status(&err, TEXT_ERROR),
-                }
+                apply_mod_toggle_to_user_settings(
+                    &mut self.modal.draft_user_mods,
+                    &mod_id,
+                    enabled,
+                );
+                self.set_modal_status(
+                    &format!(
+                        "{verb} `{mod_id}` in draft. Choose Apply & Reload to validate and apply."
+                    ),
+                    TEXT_CYAN,
+                );
+                self.rebuild_modal_rows();
             }
             PendingAction::MoveOrder(ordered_ids, mod_id, delta) => {
-                let mut preview = self.state.user_mods.clone();
-                if !apply_mod_move_to_user_settings(&mut preview, &ordered_ids, &mod_id, delta) {
+                if !apply_mod_move_to_user_settings(
+                    &mut self.modal.draft_user_mods,
+                    &ordered_ids,
+                    &mod_id,
+                    delta,
+                ) {
                     return;
                 }
-                match crate::settings_store::SettingsStore::update_mods(&install, |mods| {
-                    apply_mod_move_to_user_settings(mods, &ordered_ids, &mod_id, delta);
-                }) {
-                    Ok(true) => {
-                        self.state.user_mods = preview;
-                        self.commit_mod_change(&format!(
-                            "Updated load order for `{mod_id}`. Choose Apply & Reload to apply."
-                        ));
-                    }
-                    Ok(false) => self.set_modal_status(
-                        "Load-order reordering requires writable settings.json (unavailable during scripted verification).",
-                        TEXT_ERROR,
-                    ),
-                    Err(err) => self.set_modal_status(&err, TEXT_ERROR),
-                }
+                self.set_modal_status(
+                    &format!("Staged load order for `{mod_id}`. Choose Apply & Reload to validate and apply."),
+                    TEXT_CYAN,
+                );
+                self.rebuild_modal_rows();
             }
         }
     }
@@ -522,11 +574,12 @@ impl TitleModsOverlay {
 
     fn rebuild_modal_rows(&mut self) {
         let scale = self.current_layout().scale;
-        let list_view = build_mod_list_with_settings(
+        let list_view = build_mod_list_with_profile(
             &self.state.source,
             &self.state.active_mods,
-            &self.state.user_mods,
+            &self.modal.draft_user_mods,
             self.modal.pending_reload,
+            self.state.save_dir.as_deref(),
         );
         let ordered_ids: Vec<String> = list_view
             .rows
@@ -547,6 +600,19 @@ impl TitleModsOverlay {
                 scaled_font(14, scale),
                 TEXT_CYAN,
             ));
+            rows_box.add_child(&left_label(
+                &list_view.save_profile_label,
+                scaled_font(13, scale),
+                TEXT_GOLD,
+            ));
+            if let Some(summary) = &list_view.advisory_summary {
+                let col = if list_view.has_blocking_advisories {
+                    TEXT_ERROR
+                } else {
+                    TEXT_GOLD
+                };
+                rows_box.add_child(&left_label(summary, scaled_font(13, scale), col));
+            }
             if let Some(note) = &list_view.read_only_note {
                 rows_box.add_child(&left_label(note, scaled_font(14, scale), TEXT_MUTED));
             }
@@ -583,6 +649,12 @@ impl TitleModsOverlay {
                 rows_box.add_child(&entry.panel);
                 self.modal.row_entries.push(entry);
             }
+        }
+        if let Some(rescan) = self.ui.rescan_button.as_mut() {
+            rescan.set_visible(list_view.can_rescan);
+        }
+        if let Some(auto_sort) = self.ui.auto_sort_button.as_mut() {
+            auto_sort.set_visible(list_view.can_auto_sort);
         }
         if let Some(reload) = self.ui.reload_button.as_mut() {
             reload.set_visible(list_view.can_reload);
@@ -708,12 +780,17 @@ impl TitleModsOverlay {
         status.set_visible(false);
         col.add_child(&status);
 
-        let mut footer = make_hbox((16.0 * s).round() as i32, true);
+        let mut footer = make_hbox((12.0 * s).round() as i32, true);
         let owner = self.to_gd();
+        let rescan = make_bound_btn("Rescan", false, s, &owner, Self::on_rescan);
+        let mut auto_sort = make_bound_btn("Auto-Sort", false, s, &owner, Self::on_auto_sort);
+        auto_sort.set_visible(false);
         let mut reload =
             make_bound_btn("Apply & Reload", true, s, &owner, Self::on_apply_and_reload);
         reload.set_visible(false);
         let close = make_bound_btn("Close", true, s, &owner, Self::close_modal);
+        footer.add_child(&rescan);
+        footer.add_child(&auto_sort);
         footer.add_child(&reload);
         footer.add_child(&close);
         col.add_child(&footer);
@@ -743,6 +820,8 @@ impl TitleModsOverlay {
         self.ui.modal_rows = Some(rows_box);
         self.ui.modal_status = Some(status);
         self.ui.modal_footer = Some(footer);
+        self.ui.rescan_button = Some(rescan);
+        self.ui.auto_sort_button = Some(auto_sort);
         self.ui.reload_button = Some(reload);
         self.ui.close_button = Some(close);
         self.ui.footer_prompts = Some(footer_prompts);

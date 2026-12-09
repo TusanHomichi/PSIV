@@ -12,6 +12,7 @@ publish = false
 
 [workspace.dependencies]
 flate2 = "1"
+notify = "9"
 psiv-core = { path = "psiv-core" }
 psiv-data = { path = "psiv-data" }
 psiv-pack = { path = "psiv-pack" }

@@ -748,6 +748,28 @@
         },
         {
           "additionalProperties": false,
+          "description": "Select a dialogue tree directly by 1-based pack tree ID.",
+          "properties": {
+            "op": {
+              "const": "set_dialogue_tree_by_id",
+              "type": "string"
+            },
+            "tree": {
+              "description": "1-based dialogue tree ID.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "op",
+            "tree"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "Unconditional jump to op index `to`.",
           "properties": {
             "op": {

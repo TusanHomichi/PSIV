@@ -471,6 +471,7 @@ impl SceneRunner {
             | SceneOp::PlayMusicIfSavedDifferent { .. }
             | SceneOp::SetSavedMusic(_)
             | SceneOp::SetDialogueTree(_)
+            | SceneOp::SetDialogueTreeById(_)
             | SceneOp::SetRenderSpritesInCutscene(_) => {
                 effects.push(SceneEffect::Presentation { op: op.clone() });
                 self.pc += 1;

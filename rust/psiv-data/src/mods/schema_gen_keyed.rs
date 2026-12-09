@@ -163,7 +163,11 @@ fn build_new_record_schema(
         if rel_file == "battle/formations.json"
             && let Some(props) = obj.get_mut("properties").and_then(Value::as_object_mut)
         {
-            props.remove("event_battle_index");
+            if key_field == "id" {
+                props.remove("event_battle_index");
+            } else if key_field == "event_battle_index" {
+                props.remove("id");
+            }
             if let Some(enemies) = props.get_mut("enemies").and_then(Value::as_object_mut) {
                 enemies.insert("minItems".to_owned(), json!(1));
             }

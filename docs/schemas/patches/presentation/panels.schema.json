@@ -22,6 +22,47 @@
       ],
       "type": "object"
     },
+    "PanelRecordNew": {
+      "additionalProperties": false,
+      "properties": {
+        "art_tile_a": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "art_tile_b": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "palette_a": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "palette_b": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "art_tile_a",
+        "art_tile_b"
+      ],
+      "type": "object"
+    },
     "PanelRecordPatch": {
       "additionalProperties": false,
       "properties": {
@@ -78,9 +119,38 @@
           "additionalProperties": {
             "$ref": "#/$defs/PanelRecordPatch"
           },
-          "description": "Sparse ID-keyed patch map keyed by `id`.",
+          "description": "Sparse ID-keyed patch map keyed by `id`, plus optional `$add` / `$delete` lists.",
+          "properties": {
+            "$add": {
+              "description": "Explicit list of complete new records to append (each must carry a unique `id`).",
+              "items": {
+                "$ref": "#/$defs/PanelRecordNew"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            "$delete": {
+              "description": "Explicit list of existing `id` keys to delete from this table.",
+              "items": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "minItems": 1,
+              "type": "array"
+            }
+          },
           "propertyNames": {
-            "pattern": "^(0|[1-9][0-9]*)$"
+            "anyOf": [
+              {
+                "const": "$add"
+              },
+              {
+                "const": "$delete"
+              },
+              {
+                "pattern": "^(0|[1-9][0-9]*)$"
+              }
+            ]
           },
           "type": "object"
         },

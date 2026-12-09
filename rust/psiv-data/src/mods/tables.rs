@@ -40,6 +40,8 @@ pub(crate) struct KeyedArraySpec {
     /// Whether appended records must carry a dense 0-based positional key
     /// matching their resulting array index (`base_arr.len() + offset`).
     pub dense_key: bool,
+    /// Whether this table is mod-only (empty in unmodified retail packs).
+    pub mod_only: bool,
 }
 
 impl KeyedArraySpec {
@@ -54,6 +56,7 @@ impl KeyedArraySpec {
             key_field,
             allow_add: false,
             dense_key: false,
+            mod_only: false,
         }
     }
 
@@ -68,6 +71,7 @@ impl KeyedArraySpec {
             key_field,
             allow_add: true,
             dense_key: false,
+            mod_only: false,
         }
     }
 
@@ -82,6 +86,22 @@ impl KeyedArraySpec {
             key_field,
             allow_add: true,
             dense_key: true,
+            mod_only: false,
+        }
+    }
+
+    const fn additive_mod_only(
+        file: FilePattern,
+        path: &'static [&'static str],
+        key_field: &'static str,
+    ) -> Self {
+        Self {
+            file,
+            path,
+            key_field,
+            allow_add: true,
+            dense_key: false,
+            mod_only: true,
         }
     }
 }
@@ -99,12 +119,12 @@ pub(crate) const SPRITES_JSON: FilePattern = FilePattern::Prefix {
 /// Every pack table array that supports sparse ID-keyed patching and diffing.
 pub(crate) const KEYED_ARRAYS: &[KeyedArraySpec] = &[
     // Battle tables
-    KeyedArraySpec::edit_only(
+    KeyedArraySpec::additive(
         FilePattern::Exact("battle/enemies.json"),
         &["enemies"],
         "id",
     ),
-    KeyedArraySpec::edit_only(
+    KeyedArraySpec::additive(
         FilePattern::Exact("battle/equipment.json"),
         &["items"],
         "id",
@@ -154,7 +174,7 @@ pub(crate) const KEYED_ARRAYS: &[KeyedArraySpec] = &[
         &["formations", "*", "enemies"],
         "slot",
     ),
-    KeyedArraySpec::edit_only(
+    KeyedArraySpec::additive(
         FilePattern::Exact("battle/formations.json"),
         &["boss_formations"],
         "event_battle_index",
@@ -199,7 +219,7 @@ pub(crate) const KEYED_ARRAYS: &[KeyedArraySpec] = &[
         &["characters", "*", "levels"],
         "level",
     ),
-    KeyedArraySpec::edit_only(
+    KeyedArraySpec::additive(
         FilePattern::Exact("battle/enemy_animations.json"),
         &["animations"],
         "enemy_id",
@@ -225,12 +245,12 @@ pub(crate) const KEYED_ARRAYS: &[KeyedArraySpec] = &[
         "index",
     ),
     // Shops & inns
-    KeyedArraySpec::edit_only(FilePattern::Exact("shops.json"), &["inventories"], "index"),
-    KeyedArraySpec::edit_only(FilePattern::Exact("shops.json"), &["inns"], "index"),
-    KeyedArraySpec::edit_only(FilePattern::Exact("shops.json"), &["counters"], "id"),
+    KeyedArraySpec::additive(FilePattern::Exact("shops.json"), &["inventories"], "index"),
+    KeyedArraySpec::additive(FilePattern::Exact("shops.json"), &["inns"], "index"),
+    KeyedArraySpec::additive(FilePattern::Exact("shops.json"), &["counters"], "id"),
     KeyedArraySpec::edit_only(FilePattern::Exact("shops.json"), &["portraits"], "png"),
     // Dialogue & windows
-    KeyedArraySpec::edit_only(
+    KeyedArraySpec::additive(
         FilePattern::Exact("dialogue/trees.json"),
         &["trees"],
         "tree",
@@ -250,7 +270,7 @@ pub(crate) const KEYED_ARRAYS: &[KeyedArraySpec] = &[
         &["system_messages", "messages"],
         "id",
     ),
-    KeyedArraySpec::edit_only(
+    KeyedArraySpec::additive(
         FilePattern::Exact("dialogue/portraits.json"),
         &["portraits"],
         "id",
@@ -269,7 +289,8 @@ pub(crate) const KEYED_ARRAYS: &[KeyedArraySpec] = &[
     KeyedArraySpec::additive_dense(MAPS_JSON, &["npcs"], "index"),
     KeyedArraySpec::additive_dense(MAPS_JSON, &["warps"], "index"),
     KeyedArraySpec::additive_dense(MAPS_JSON, &["treasure_chests"], "index"),
-    KeyedArraySpec::edit_only(MAPS_JSON, &["interaction_areas"], "index"),
+    KeyedArraySpec::additive(MAPS_JSON, &["interaction_areas"], "index"),
+    KeyedArraySpec::additive_mod_only(MAPS_JSON, &["custom_triggers"], "id"),
     KeyedArraySpec::edit_only(MAPS_JSON, &["map_updates"], "index"),
     KeyedArraySpec::edit_only(MAPS_JSON, &["layout_variants"], "png"),
     KeyedArraySpec::edit_only(MAPS_JSON, &["patch_tiles", "tiles"], "index"),
@@ -293,7 +314,7 @@ pub(crate) const KEYED_ARRAYS: &[KeyedArraySpec] = &[
         &["place_windows"],
         "id",
     ),
-    KeyedArraySpec::edit_only(
+    KeyedArraySpec::additive(
         FilePattern::Exact("presentation/panels.json"),
         &["panels"],
         "id",
@@ -345,7 +366,7 @@ pub(crate) const KEYED_ARRAYS: &[KeyedArraySpec] = &[
         "index",
     ),
     // Sprite sheets
-    KeyedArraySpec::edit_only(SPRITES_JSON, &["sheets"], "id"),
+    KeyedArraySpec::additive(SPRITES_JSON, &["sheets"], "id"),
 ];
 
 /// Returns the specification when `path` inside `rel_file` addresses a known

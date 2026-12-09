@@ -26,8 +26,10 @@ mod inventory;
 mod keyed;
 mod map_art;
 mod overlay;
+mod overlay_tc;
 #[cfg(test)]
 mod overlay_tests;
+mod overlay_validate;
 mod patch;
 mod profile;
 mod schema_check;
@@ -49,6 +51,8 @@ mod tests_hardening;
 #[cfg(test)]
 mod tests_shareability;
 #[cfg(test)]
+mod tests_story_tables;
+#[cfg(test)]
 mod tests_strict;
 
 pub use compat::{
@@ -62,8 +66,9 @@ pub use diff::{
     diff_packs_with_options,
 };
 pub use inventory::{
-    ModInventoryEntry, discover_enabled_mods_with_settings, find_mod_dir_by_id,
-    find_mod_dir_by_id_with_settings, inspect_mods_dir, set_mod_enabled, validate_mod_dependencies,
+    ModAdvisory, ModAdvisoryKind, ModInventoryEntry, auto_sort_mod_order,
+    discover_enabled_mods_with_settings, find_mod_dir_by_id, find_mod_dir_by_id_with_settings,
+    inspect_mods_dir, preview_mod_advisories, set_mod_enabled, validate_mod_dependencies,
 };
 pub use overlay::{PackOverlay, ValidatedPack};
 pub use patch::{apply_json_patch, diff_json, diff_json_with_options};

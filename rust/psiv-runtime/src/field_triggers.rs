@@ -75,9 +75,103 @@ impl Runtime {
                     events.push(RuntimeEvent::SceneMissing { event: event.0 });
                 }
             }
-            Some((_, TriggerResult::FireWithoutIndex | TriggerResult::NoEvent)) | None => {}
+            Some((_, TriggerResult::FireWithoutIndex | TriggerResult::NoEvent)) | None => {
+                self.evaluate_custom_triggers(cell, &mut events);
+            }
         }
         events
+    }
+
+    /// Evaluates data-driven mod [`psiv_data::DataMapTrigger`] entries in order
+    /// after retail `TRIGGERS` returns no active event. Never touches retail
+    /// `TRIGGERS` or the field RNG stream.
+    fn evaluate_custom_triggers(&mut self, cell: Cell, events: &mut Vec<RuntimeEvent>) {
+        let map_id = self.map.id().0;
+        let Some(record) = self.data.map(psiv_data::MapId(map_id)) else {
+            return;
+        };
+        if record.custom_triggers.is_empty() {
+            return;
+        }
+        let cell_pos = psiv_data::CellPos::new(u32::from(cell.x), u32::from(cell.y));
+        let matched = record
+            .custom_triggers
+            .iter()
+            .find(|trigger| {
+                if let Some(rect) = trigger.rect
+                    && !rect.contains(cell_pos)
+                {
+                    return false;
+                }
+                if let Some(flag) = trigger.require_flag
+                    && !self.game.is_set(Flag::event(flag))
+                {
+                    return false;
+                }
+                if let Some(flag) = trigger.forbid_flag
+                    && !self.game.is_clear(Flag::event(flag))
+                {
+                    return false;
+                }
+                if trigger.once {
+                    if let Some(flag) = trigger.set_flag
+                        && !self.game.is_clear(Flag::event(flag))
+                    {
+                        return false;
+                    }
+                    if self.fired_custom_triggers.contains(&(map_id, trigger.id)) {
+                        return false;
+                    }
+                }
+                true
+            })
+            .cloned();
+
+        let Some(trigger) = matched else {
+            return;
+        };
+        if let Some(flag) = trigger.set_flag {
+            let _ = self.game.set(Flag::event(flag));
+        }
+        if trigger.once {
+            self.fired_custom_triggers.insert((map_id, trigger.id));
+        }
+        if self.install_scene(EventIndex(trigger.event_index)) {
+            events.push(RuntimeEvent::SceneStartedFromInteraction {
+                area: u32::from(trigger.id),
+                event: trigger.event_index,
+            });
+        } else {
+            events.push(RuntimeEvent::SceneMissing {
+                event: trigger.event_index,
+            });
+        }
+    }
+
+    /// Launches a mod NPC's `on_talk_event` scene when present on `npc_index`,
+    /// returning `false` for all ordinary retail NPCs (`on_talk_event: None`).
+    pub(crate) fn start_npc_talk_event(
+        &mut self,
+        npc_index: usize,
+        events: &mut Vec<RuntimeEvent>,
+    ) -> bool {
+        let Some((npc_id, event)) = self
+            .data
+            .map(psiv_data::MapId(self.map.id().0))
+            .and_then(|record| record.npcs.get(npc_index))
+            .and_then(|npc| npc.on_talk_event.map(|event| (npc.index, event)))
+        else {
+            return false;
+        };
+        if self.install_scene(EventIndex(event)) {
+            events.push(RuntimeEvent::SceneStartedFromInteraction {
+                area: npc_id,
+                event,
+            });
+        } else {
+            events.push(RuntimeEvent::SceneMissing { event });
+        }
+        true
     }
 
     /// Runs the type-0/type-2 map interaction probe on a consumed confirm.

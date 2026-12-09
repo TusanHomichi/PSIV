@@ -43,6 +43,7 @@ mod camera;
 mod collision;
 pub mod color;
 mod data_scene;
+pub mod diagnostics;
 mod dialogue;
 mod error;
 mod field_objects;
@@ -56,6 +57,7 @@ mod map;
 pub mod mods;
 mod new_game;
 mod presentation;
+pub mod scaffold;
 pub mod scene_script;
 pub mod settings;
 mod ship_menu;
@@ -63,6 +65,7 @@ mod shops;
 pub mod sound;
 mod sound_test;
 mod sprites;
+pub mod tiled;
 mod title;
 mod travel;
 
@@ -97,6 +100,9 @@ pub use data_scene::{
     DataDialogueWindow, DataDirection, DataFlag, DataFlagBank, DataMoneyTest, DataNpcDrift,
     DataSceneError, DataSceneOp, DataSceneProgram,
 };
+pub use diagnostics::{
+    Diagnostic, DiagnosticSeverity, SourceSpan, ValidationReport, levenshtein, suggest_closest,
+};
 pub use dialogue::*;
 pub use error::DataError;
 pub use field_objects::{FIELD_OBJECT_SYMBOLS, field_object_symbol};
@@ -110,13 +116,13 @@ pub use manifest::{
 };
 pub use map::{
     COLLISION_CELL_PIXELS, Cell, CellPos, CellRect, ChunkDefCopy, ContentsType,
-    DIALOGUE_TREE_COUNT, Dimensions, Direction, EffectGate, EffectPath, EffectWrite, Facing, Flags,
-    InteractionArea, InteractionFlagType, InteractionSource, LayoutVariant, MapEffect, MapRecord,
-    MapRef, Music, Npc, OverworldLayoutPatch, OverworldLayoutWrite, OverworldPatch,
-    OverworldPatchFlag, OverworldPatchTile, PaletteAffectedSprites, PaletteEffect,
-    PaletteSpriteReplacement, PatchTiles, RangeRef, ResolvedCell, SpriteFacing, SpriteRef,
-    TransitionTable, Treasure, VariantCollision, VariantPlane, VehicleBattleLayout, Warp,
-    WarpSource,
+    DIALOGUE_TREE_COUNT, DataMapTrigger, Dimensions, Direction, EffectGate, EffectPath,
+    EffectWrite, Facing, Flags, InteractionArea, InteractionFlagType, InteractionSource,
+    LayoutVariant, MapEffect, MapRecord, MapRef, Music, Npc, OverworldLayoutPatch,
+    OverworldLayoutWrite, OverworldPatch, OverworldPatchFlag, OverworldPatchTile,
+    PaletteAffectedSprites, PaletteEffect, PaletteSpriteReplacement, PatchTiles, RangeRef,
+    ResolvedCell, SpriteFacing, SpriteRef, TransitionTable, Treasure, VariantCollision,
+    VariantPlane, VehicleBattleLayout, Warp, WarpSource,
 };
 pub use map::{
     ConveyorGroup, MapUpdate, PaletteCycle, PalettePhase, PaletteWrite, ScrollMode, UpdateBank,
@@ -133,7 +139,11 @@ pub use presentation::credits::{
     CreditsPalette, CreditsText, EndingCreditsAssets,
 };
 pub use presentation::{PRESENTATION_FILE, PanelPalette, ScenePalettes};
-pub use scene_script::{SceneScriptError, parse_scene_script};
+pub use scene_script::{
+    SceneScriptError, SceneSymbolTable, SpannedSceneProgram, parse_scene_script,
+    parse_scene_script_spanned, parse_scene_script_spanned_with_symbols,
+    parse_scene_script_with_symbols,
+};
 pub use settings::{
     ActionBinding, AspectMode, AudioSettings, AudioSourceMode, BattleRngMode, BindingSlot,
     ControlLayoutPreset, ControllerGlyphs, DEADZONE_PCT_RANGE, DEFAULT_BATTLE_RNG_SEED,

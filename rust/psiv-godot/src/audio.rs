@@ -193,6 +193,27 @@ impl AudioOutput {
         self.refresh_mix();
     }
 
+    /// Swaps the loaded sound bank, symbol map, and external audio overlay in
+    /// place during `--dev` hot-reload without tearing down Godot audio nodes.
+    pub(crate) fn reload(&mut self, bank: SoundBank, assets: PackAssets, files: &SoundFiles) {
+        self.stop_external_bgm();
+        self.stop_external_sfx();
+        self.external_streams.clear();
+        self.sound_symbols.clear();
+        for rec in files.music_records() {
+            self.sound_symbols
+                .insert(rec.id, (SoundKind::Bgm, rec.symbol.clone()));
+        }
+        for rec in files.sfx_records() {
+            self.sound_symbols
+                .insert(rec.id, (SoundKind::Sfx, rec.symbol.clone()));
+        }
+        self.assets = assets;
+        self.machine.stop_all();
+        self.machine.load_bank(bank);
+        self.refresh_mix();
+    }
+
     pub(crate) fn set_unfocus_muted(&mut self, muted: bool) {
         if self.unfocus_muted != muted {
             self.unfocus_muted = muted;

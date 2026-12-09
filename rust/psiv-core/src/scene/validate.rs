@@ -565,6 +565,7 @@ pub fn validate_scene_ops(ops: &[SceneOp]) -> Result<(), SceneValidationError> {
             | SceneOp::RunDialogueResume
             | SceneOp::RunDialogueResumeWithWindow(_)
             | SceneOp::SetDialogueTree(_)
+            | SceneOp::SetDialogueTreeById(_)
             | SceneOp::SavePartySlots
             | SceneOp::RestorePartySlots
             | SceneOp::RestorePartyHp { .. }

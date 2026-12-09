@@ -824,6 +824,11 @@ impl Runtime {
                     // ids are only meaningful against the current tree.
                     &SceneOp::SetDialogueTree(rom_addr) => {
                         self.scene_scope.tree_address = Some(rom_addr);
+                        self.scene_scope.tree_id = None;
+                    }
+                    &SceneOp::SetDialogueTreeById(tree) => {
+                        self.scene_scope.tree_id = Some(tree);
+                        self.scene_scope.tree_address = None;
                     }
                     &SceneOp::SetRenderSpritesInCutscene(enabled) => {
                         self.scene_panel_sprites = enabled;

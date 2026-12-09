@@ -1,5 +1,205 @@
 {
   "$defs": {
+    "ElementRef": {
+      "additionalProperties": false,
+      "description": "An item's element byte and what it does with it.",
+      "properties": {
+        "id": {
+          "description": "The element id, `0` for none.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "default": null,
+          "description": "The element's name, when it has one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "default": null,
+          "description": "`attack_element` on a weapon, `resistance_granted` on armour, absent on\nanything unequippable.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "EquipmentBonuses": {
+      "additionalProperties": false,
+      "description": "The seven stat bonuses at record offsets `$B`..`$11`.\n\nSigned. `AddItemBonusToCharStats2` sign-extends them for the three derived\nwords; `AddItemBonusToCharStats` does not for the four small stats, and\nretail really does carry negative bonuses (agility down to `-5`, mental and\ndexterity to `-10`), so the difference between the two adders is live rather\nthan theoretical.",
+      "properties": {
+        "agility": {
+          "format": "int8",
+          "maximum": 127,
+          "minimum": -128,
+          "type": "integer"
+        },
+        "attack": {
+          "format": "int8",
+          "maximum": 127,
+          "minimum": -128,
+          "type": "integer"
+        },
+        "defense": {
+          "format": "int8",
+          "maximum": 127,
+          "minimum": -128,
+          "type": "integer"
+        },
+        "dexterity": {
+          "format": "int8",
+          "maximum": 127,
+          "minimum": -128,
+          "type": "integer"
+        },
+        "magic_defense": {
+          "format": "int8",
+          "maximum": 127,
+          "minimum": -128,
+          "type": "integer"
+        },
+        "mental": {
+          "format": "int8",
+          "maximum": 127,
+          "minimum": -128,
+          "type": "integer"
+        },
+        "strength": {
+          "format": "int8",
+          "maximum": 127,
+          "minimum": -128,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "strength",
+        "mental",
+        "agility",
+        "dexterity",
+        "attack",
+        "defense",
+        "magic_defense"
+      ],
+      "type": "object"
+    },
+    "EquipmentKindRef": {
+      "additionalProperties": false,
+      "description": "An item's type, by byte and name.",
+      "properties": {
+        "id": {
+          "description": "The type byte.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "The extractor's name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "EquipmentNew": {
+      "additionalProperties": false,
+      "description": "One 22-byte `InventoryData` record, in the parts battle reads.",
+      "properties": {
+        "bonuses": {
+          "$ref": "#/$defs/EquipmentBonuses",
+          "description": "Record bytes `$B`..`$11`. Signed: retail bonuses run from `-10` to\n`+127`."
+        },
+        "display_name": {
+          "default": null,
+          "description": "The cartridge's own name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "element": {
+          "$ref": "#/$defs/ElementRef",
+          "description": "Record byte `$12`, with the role its type gives it."
+        },
+        "equippable_by_mask": {
+          "default": "",
+          "description": "Record bytes `$08..$09`, decoded as the character usability bitmask.\n\nThis stays as the pack's hexadecimal spelling at the schema boundary;\nthe runtime parses it fail-closed when it builds the camp command seam.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Index into `InventoryData`, one-based.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "is_weapon": {
+          "description": "Whether it can swing.",
+          "type": "boolean"
+        },
+        "meseta_cost": {
+          "default": null,
+          "description": "Record word `$14`, also controls the necessary-item discard guard.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "multi_target": {
+          "description": "Whether a swing reaches every enemy.",
+          "type": "boolean"
+        },
+        "post_attack_effect_id": {
+          "default": null,
+          "description": "Record byte `$13`: what a hit with it inflicts. Tier 2.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "symbol": {
+          "description": "The disassembly's identifier.",
+          "type": "string"
+        },
+        "two_handed": {
+          "description": "Whether equipping it clears the other hand.",
+          "type": "boolean"
+        },
+        "type": {
+          "$ref": "#/$defs/EquipmentKindRef",
+          "description": "Record byte `$A`."
+        }
+      },
+      "required": [
+        "id",
+        "symbol",
+        "type",
+        "bonuses",
+        "element",
+        "is_weapon",
+        "multi_target",
+        "two_handed"
+      ],
+      "type": "object"
+    },
     "EquipmentPatch": {
       "additionalProperties": false,
       "description": "One 22-byte `InventoryData` record, in the parts battle reads.",
@@ -240,9 +440,38 @@
           "additionalProperties": {
             "$ref": "#/$defs/EquipmentPatch"
           },
-          "description": "Sparse ID-keyed patch map keyed by `id`.",
+          "description": "Sparse ID-keyed patch map keyed by `id`, plus optional `$add` / `$delete` lists.",
+          "properties": {
+            "$add": {
+              "description": "Explicit list of complete new records to append (each must carry a unique `id`).",
+              "items": {
+                "$ref": "#/$defs/EquipmentNew"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            "$delete": {
+              "description": "Explicit list of existing `id` keys to delete from this table.",
+              "items": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "minItems": 1,
+              "type": "array"
+            }
+          },
           "propertyNames": {
-            "pattern": "^(0|[1-9][0-9]*)$"
+            "anyOf": [
+              {
+                "const": "$add"
+              },
+              {
+                "const": "$delete"
+              },
+              {
+                "pattern": "^(0|[1-9][0-9]*)$"
+              }
+            ]
           },
           "type": "object"
         },

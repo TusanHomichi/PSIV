@@ -26,6 +26,7 @@ mod battle_entry;
 mod data_scene;
 pub use data_scene::{
     CompiledDataScene, DataSceneLoadError, compile_data_scene, compile_data_scene_json,
+    compile_data_scene_with_battle, validate_data_scene_with_spans,
 };
 mod dialogue;
 mod effects;
@@ -289,6 +290,9 @@ pub struct Runtime {
     /// Internal data-driven scene overrides and custom event registrations
     /// (#793). Checked before the compiled retail registry on event dispatch.
     scene_overrides: std::collections::BTreeMap<EventIndex, std::sync::Arc<[psiv_core::SceneOp]>>,
+    /// Runtime-scoped `(map_id, trigger_id)` set for `DataMapTrigger` entries
+    /// with `once: true` (when `set_flag` is omitted or in addition to it).
+    fired_custom_triggers: std::collections::BTreeSet<(u16, u16)>,
 }
 
 /// Scene-scoped state cleared both when a new scene installs
@@ -306,6 +310,9 @@ struct SceneScope {
     /// The tree a running scene's dialogue entries index into, from its
     /// `SetDialogueTree` (`$53F00`) op. `None` means the map's own binding.
     tree_address: Option<u32>,
+    /// Direct 1-based dialogue tree override from `SetDialogueTreeById` for
+    /// data-driven/total-conversion scenes without Genesis ROM addresses.
+    tree_id: Option<u8>,
     choice_pending: bool,
     /// `Cutscene_Ending`'s credits planes, scroll state and command runner.
     credits: Option<credits::EndingCredits>,

@@ -44,7 +44,7 @@ pub use effects::{
     PaletteSpriteReplacement, ResolvedCell,
 };
 pub use facing::{Direction, Facing, SpriteFacing};
-pub use interaction::{InteractionArea, InteractionFlagType, InteractionSource};
+pub use interaction::{DataMapTrigger, InteractionArea, InteractionFlagType, InteractionSource};
 pub use layout::{LayoutVariant, VariantCollision, VariantPlane, VehicleBattleLayout};
 pub use object::{Npc, SpriteRef};
 pub use overworld::{
@@ -113,6 +113,9 @@ pub struct MapRecord {
     /// emitted before interaction extraction may omit this field.
     #[serde(default)]
     pub interaction_areas: Vec<InteractionArea>,
+    /// Data-driven mod triggers evaluated on landing after retail `events`.
+    #[serde(default)]
+    pub custom_triggers: Vec<DataMapTrigger>,
     /// `LoadMapObjects` entries.
     pub npcs: Vec<Npc>,
     /// `LoadTreasureChests` entries.

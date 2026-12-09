@@ -5,8 +5,11 @@
 
 use crate::mods::fs_util::{atomic_write_json, read_dir_entries};
 use crate::mods::{
-    DiscoveredMod, MOD_MANIFEST_FILE, ModError, ModManifest, reject_duplicate_mod_ids,
+    DiscoveredMod, MOD_ASSETS_DIR, MOD_MANIFEST_FILE, MOD_PATCHES_DIR, MOD_SCENES_DIR, ModError,
+    ModManifest, collect_relative_files, normalize_rel, reject_duplicate_mod_ids,
 };
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -435,5 +438,392 @@ pub fn find_mod_dir_by_id_with_settings(
         matches.into_iter().next()
     } else {
         None
+    }
+}
+
+/// Classification of a live mod-manager advisory computed before applying a load order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ModAdvisoryKind {
+    /// An enabled mod declares a dependency that is missing or currently disabled.
+    MissingDependency,
+    /// An enabled mod declares a dependency that currently loads after it.
+    OutOfOrderDependency,
+    /// Two or more enabled mods touch the same patch, asset, or scene relative path.
+    FileOverwrite,
+    /// Two or more enabled mods share the same manifest `id`.
+    DuplicateId,
+    /// A mod folder failed manifest parsing/validation or content inspection.
+    LoadError,
+}
+
+impl ModAdvisoryKind {
+    /// Returns `true` for blocking issues that will fail overlay validation.
+    #[must_use]
+    pub const fn is_blocking(self) -> bool {
+        !matches!(self, Self::FileOverwrite)
+    }
+}
+
+/// Actionable load-order or content-overlap advisory surfaced before applying mod changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModAdvisory {
+    /// Advisory category.
+    pub kind: ModAdvisoryKind,
+    /// Affected mod ID (or folder identifier for invalid manifests).
+    pub mod_id: String,
+    /// Concise detail naming the dependency, overlapping path, or error.
+    pub detail: String,
+}
+
+/// Previews blocking dependency/duplicate/load errors and non-blocking file
+/// overwrite warnings for a candidate mod list in draft load order.
+///
+/// Each [`ModInventoryEntry::Valid`] entry's `manifest.enabled` controls
+/// whether it is treated as enabled in the draft preview.
+#[must_use]
+pub fn preview_mod_advisories(entries: &[ModInventoryEntry]) -> Vec<ModAdvisory> {
+    let mut advisories = Vec::new();
+    let mut enabled: Vec<&DiscoveredMod> = Vec::new();
+    let mut disabled_ids: BTreeSet<&str> = BTreeSet::new();
+
+    for entry in entries {
+        match entry {
+            ModInventoryEntry::Valid(discovered) => {
+                if discovered.manifest.enabled {
+                    enabled.push(discovered);
+                } else {
+                    disabled_ids.insert(discovered.manifest.id.as_str());
+                }
+            }
+            ModInventoryEntry::Invalid { error, .. } => {
+                advisories.push(ModAdvisory {
+                    kind: ModAdvisoryKind::LoadError,
+                    mod_id: error.mod_id.clone(),
+                    detail: format!("{}: {}", error.file, error.detail),
+                });
+            }
+        }
+    }
+
+    let mut first_pos: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut first_root: BTreeMap<&str, &Path> = BTreeMap::new();
+    for (idx, discovered) in enabled.iter().enumerate() {
+        let id = discovered.manifest.id.as_str();
+        if let Some(prev_root) = first_root.get(id) {
+            advisories.push(ModAdvisory {
+                kind: ModAdvisoryKind::DuplicateId,
+                mod_id: id.to_owned(),
+                detail: format!(
+                    "duplicate enabled mod id `{id}` (also in `{}`)",
+                    prev_root.display()
+                ),
+            });
+        } else {
+            first_pos.insert(id, idx);
+            first_root.insert(id, discovered.root.as_path());
+        }
+    }
+
+    for (idx, discovered) in enabled.iter().enumerate() {
+        let id = &discovered.manifest.id;
+        for dep in &discovered.manifest.dependencies {
+            match first_pos.get(dep.as_str()).copied() {
+                None => {
+                    let detail = if disabled_ids.contains(dep.as_str()) {
+                        format!("requires `{dep}` (currently disabled)")
+                    } else {
+                        format!("missing required dependency `{dep}`")
+                    };
+                    advisories.push(ModAdvisory {
+                        kind: ModAdvisoryKind::MissingDependency,
+                        mod_id: id.clone(),
+                        detail,
+                    });
+                }
+                Some(dep_idx) if dep_idx >= idx => {
+                    advisories.push(ModAdvisory {
+                        kind: ModAdvisoryKind::OutOfOrderDependency,
+                        mod_id: id.clone(),
+                        detail: format!("dependency `{dep}` must load before `{id}`"),
+                    });
+                }
+                Some(_) => {}
+            }
+        }
+    }
+
+    let mut file_owners: BTreeMap<String, String> = BTreeMap::new();
+    for discovered in &enabled {
+        let mod_id = &discovered.manifest.id;
+        for subdir in [MOD_PATCHES_DIR, MOD_ASSETS_DIR, MOD_SCENES_DIR] {
+            let root = discovered.root.join(subdir);
+            if !root.is_dir() {
+                continue;
+            }
+            match collect_relative_files(&root, mod_id, subdir) {
+                Ok(files) => {
+                    for rel in files {
+                        match normalize_rel(&rel, mod_id, subdir) {
+                            Ok(norm) => {
+                                let key = format!("{subdir}/{norm}");
+                                if let Some(prev_mod) =
+                                    file_owners.insert(key.clone(), mod_id.clone())
+                                    && prev_mod != *mod_id
+                                {
+                                    advisories.push(ModAdvisory {
+                                        kind: ModAdvisoryKind::FileOverwrite,
+                                        mod_id: mod_id.clone(),
+                                        detail: format!("overwrites `{key}` from `{prev_mod}`"),
+                                    });
+                                }
+                            }
+                            Err(err) => {
+                                advisories.push(ModAdvisory {
+                                    kind: ModAdvisoryKind::LoadError,
+                                    mod_id: mod_id.clone(),
+                                    detail: format!("{}: {}", err.file, err.detail),
+                                });
+                            }
+                        }
+                    }
+                }
+                Err(err) => {
+                    advisories.push(ModAdvisory {
+                        kind: ModAdvisoryKind::LoadError,
+                        mod_id: mod_id.clone(),
+                        detail: format!("{}: {}", err.file, err.detail),
+                    });
+                }
+            }
+        }
+    }
+
+    advisories
+}
+
+/// Computes a stable topological load order for valid entries in `entries` so
+/// every declared dependency loads before its dependents while preserving the
+/// existing relative order among unrelated mods.
+///
+/// # Errors
+///
+/// Returns a descriptive error naming involved mod IDs if duplicate valid IDs
+/// or cyclic dependencies prevent topological sorting.
+pub fn auto_sort_mod_order(entries: &[ModInventoryEntry]) -> Result<Vec<String>, String> {
+    let mut valid: Vec<&DiscoveredMod> = Vec::new();
+    let mut id_to_idx: BTreeMap<&str, usize> = BTreeMap::new();
+    for entry in entries {
+        if let ModInventoryEntry::Valid(discovered) = entry {
+            let id = discovered.manifest.id.as_str();
+            if id_to_idx.contains_key(id) {
+                return Err(format!("cannot auto-sort: duplicate mod id `{id}`"));
+            }
+            id_to_idx.insert(id, valid.len());
+            valid.push(discovered);
+        }
+    }
+
+    let n = valid.len();
+    let mut dependents: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut dep_edges: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut in_degree: Vec<usize> = vec![0; n];
+
+    for (idx, discovered) in valid.iter().enumerate() {
+        let mut seen = BTreeSet::new();
+        for dep in &discovered.manifest.dependencies {
+            if dep == &discovered.manifest.id {
+                return Err(format!("cyclic mod dependencies: `{dep}` -> `{dep}`"));
+            }
+            if let Some(&dep_idx) = id_to_idx.get(dep.as_str())
+                && seen.insert(dep_idx)
+            {
+                dependents[dep_idx].push(idx);
+                dep_edges[idx].push(dep_idx);
+                in_degree[idx] += 1;
+            }
+        }
+    }
+
+    let mut ready: BinaryHeap<Reverse<usize>> = BinaryHeap::new();
+    for (idx, &deg) in in_degree.iter().enumerate() {
+        if deg == 0 {
+            ready.push(Reverse(idx));
+        }
+    }
+
+    let mut sorted = Vec::with_capacity(n);
+    while let Some(Reverse(u)) = ready.pop() {
+        sorted.push(valid[u].manifest.id.clone());
+        for &v in &dependents[u] {
+            in_degree[v] -= 1;
+            if in_degree[v] == 0 {
+                ready.push(Reverse(v));
+            }
+        }
+    }
+
+    if sorted.len() == n {
+        return Ok(sorted);
+    }
+
+    // Every remaining node with `in_degree > 0` has at least one dependency
+    // that also has `in_degree > 0`, so walking dependency links finds a cycle.
+    let start = in_degree.iter().position(|&deg| deg > 0).unwrap_or(0);
+    let mut visited_pos: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut path: Vec<usize> = Vec::new();
+    let mut curr = start;
+    loop {
+        if let Some(&cycle_start) = visited_pos.get(&curr) {
+            let mut cycle: Vec<&str> = path[cycle_start..]
+                .iter()
+                .map(|&i| valid[i].manifest.id.as_str())
+                .collect();
+            cycle.push(valid[curr].manifest.id.as_str());
+            return Err(format!("cyclic mod dependencies: {}", cycle.join(" -> ")));
+        }
+        visited_pos.insert(curr, path.len());
+        path.push(curr);
+        if let Some(&next) = dep_edges[curr].iter().find(|&&d| in_degree[d] > 0) {
+            curr = next;
+        } else {
+            let remaining: Vec<&str> = in_degree
+                .iter()
+                .enumerate()
+                .filter(|(_, deg)| **deg > 0)
+                .map(|(i, _)| valid[i].manifest.id.as_str())
+                .collect();
+            return Err(format!(
+                "cyclic mod dependencies involving: {}",
+                remaining.join(", ")
+            ));
+        }
+    }
+}
+
+#[cfg(test)]
+mod advisory_tests {
+    use super::*;
+    use crate::mods::init_mod_dir;
+
+    fn make_entry(root: &Path, manifest: ModManifest) -> ModInventoryEntry {
+        init_mod_dir(root, &manifest).expect("init mod dir");
+        ModInventoryEntry::Valid(DiscoveredMod {
+            root: root.to_path_buf(),
+            manifest,
+        })
+    }
+
+    #[test]
+    fn preview_mod_advisories_detects_missing_out_of_order_overwrite_duplicate_and_invalid() {
+        let dir = psiv_testkit::scratch_dir("mod-advisories");
+
+        let mut mod_a = ModManifest::new("mod-a", "Mod A", "1.0.0");
+        mod_a.dependencies = vec!["mod-b".to_owned(), "ghost-lib".to_owned()];
+        let entry_a = make_entry(&dir.join("mod-a"), mod_a);
+
+        let mod_b = ModManifest::new("mod-b", "Mod B", "1.0.0");
+        let entry_b = make_entry(&dir.join("mod-b"), mod_b);
+
+        // Overlapping patch and asset files between mod-a and mod-b.
+        fs::write(dir.join("mod-a/patches/battle_enemies.json"), b"{}\n").unwrap();
+        fs::write(dir.join("mod-b/patches/battle_enemies.json"), b"{}\n").unwrap();
+        fs::write(dir.join("mod-a/assets/sprite.png"), b"a").unwrap();
+        fs::write(dir.join("mod-b/assets/sprite.png"), b"b").unwrap();
+
+        let dup_b = make_entry(
+            &dir.join("mod-b-copy"),
+            ModManifest::new("mod-b", "Mod B Copy", "1.0.1"),
+        );
+
+        let invalid = ModInventoryEntry::Invalid {
+            root: dir.join("broken"),
+            error: ModError::new("broken", MOD_MANIFEST_FILE, "invalid JSON"),
+        };
+
+        let advisories = preview_mod_advisories(&[entry_a, entry_b, dup_b, invalid]);
+
+        assert!(
+            advisories.iter().any(|a| {
+                a.kind == ModAdvisoryKind::MissingDependency
+                    && a.mod_id == "mod-a"
+                    && a.detail.contains("ghost-lib")
+            }),
+            "{advisories:?}"
+        );
+        assert!(
+            advisories.iter().any(|a| {
+                a.kind == ModAdvisoryKind::OutOfOrderDependency
+                    && a.mod_id == "mod-a"
+                    && a.detail.contains("mod-b")
+            }),
+            "{advisories:?}"
+        );
+        assert!(
+            advisories.iter().any(|a| {
+                a.kind == ModAdvisoryKind::FileOverwrite
+                    && a.mod_id == "mod-b"
+                    && a.detail.contains("patches/battle_enemies.json")
+                    && a.detail.contains("mod-a")
+            }),
+            "{advisories:?}"
+        );
+        assert!(
+            advisories.iter().any(|a| {
+                a.kind == ModAdvisoryKind::FileOverwrite
+                    && a.mod_id == "mod-b"
+                    && a.detail.contains("assets/sprite.png")
+            }),
+            "{advisories:?}"
+        );
+        assert!(
+            advisories
+                .iter()
+                .any(|a| { a.kind == ModAdvisoryKind::DuplicateId && a.mod_id == "mod-b" }),
+            "{advisories:?}"
+        );
+        assert!(
+            advisories
+                .iter()
+                .any(|a| { a.kind == ModAdvisoryKind::LoadError && a.mod_id == "broken" }),
+            "{advisories:?}"
+        );
+    }
+
+    #[test]
+    fn auto_sort_mod_order_performs_stable_topological_sort_and_rejects_cycles() {
+        let dir = psiv_testkit::scratch_dir("mod-autosort");
+
+        let mut app = ModManifest::new("app", "App", "1.0.0");
+        app.dependencies = vec!["core".to_owned(), "mid".to_owned()];
+        let entry_app = make_entry(&dir.join("app"), app);
+
+        let unrelated = make_entry(
+            &dir.join("unrelated"),
+            ModManifest::new("unrelated", "Unrelated", "1.0.0"),
+        );
+
+        let mut mid = ModManifest::new("mid", "Mid", "1.0.0");
+        mid.dependencies = vec!["core".to_owned()];
+        let entry_mid = make_entry(&dir.join("mid"), mid);
+
+        let core = make_entry(&dir.join("core"), ModManifest::new("core", "Core", "1.0.0"));
+
+        // Input order: [app, unrelated, mid, core]
+        // `unrelated` has no deps and appeared before `core`, so stability keeps
+        // `unrelated` first, then `core` -> `mid` -> `app`.
+        let sorted =
+            auto_sort_mod_order(&[entry_app, unrelated, entry_mid, core]).expect("acyclic sort");
+        assert_eq!(sorted, vec!["unrelated", "core", "mid", "app"]);
+
+        // Cycle detection names the involved mod IDs explicitly.
+        let mut cyc_a = ModManifest::new("cyc-a", "Cycle A", "1.0.0");
+        cyc_a.dependencies = vec!["cyc-b".to_owned()];
+        let mut cyc_b = ModManifest::new("cyc-b", "Cycle B", "1.0.0");
+        cyc_b.dependencies = vec!["cyc-a".to_owned()];
+        let ea = make_entry(&dir.join("cyc-a"), cyc_a);
+        let eb = make_entry(&dir.join("cyc-b"), cyc_b);
+
+        let err = auto_sort_mod_order(&[ea, eb]).expect_err("cycle must fail");
+        assert!(err.contains("cyc-a") && err.contains("cyc-b"), "{err}");
     }
 }
