@@ -86,6 +86,20 @@ impl Session {
         Ok(self.store()?.write(&self.runtime, slot)?)
     }
 
+    /// Serializes live runtime state into retail SRAM slot bytes in memory
+    /// without touching disk (used by `--dev` hot-reload to preserve live
+    /// gameplay state across a pack/mod swap).
+    ///
+    /// # Errors
+    ///
+    /// Returns the retail slot encoder error if the active position cannot be
+    /// represented on the 16-pixel retail grid.
+    pub fn snapshot_sram_bytes(&self) -> Result<Vec<u8>, String> {
+        self.runtime
+            .slot_bytes(0)
+            .map_err(|error| error.to_string())
+    }
+
     /// Performs the title's destructive ERASE DATA for `slot`: the file's
     /// common header survives and its physical payload is zeroed.
     ///
@@ -571,5 +585,41 @@ mod tests {
             psiv_data::mods::ModProfile::read_from_dir(&modded_dir).unwrap(),
             Some(profile)
         );
+    }
+
+    #[test]
+    fn snapshot_sram_bytes_round_trips_live_field_state_without_touching_disk() {
+        let sandbox = psiv_testkit::sandbox_pack();
+        let data = psiv_data::GameData::load(&sandbox).expect("sandbox pack loads");
+
+        // No SaveStore attached: proves snapshot_sram_bytes is purely in-memory.
+        let mut live = Session::start(data.clone()).field().expect("field boot");
+        live.runtime.game.set_money(777);
+        live.runtime
+            .game
+            .set(psiv_core::Flag::event(0x2A))
+            .expect("set event flag");
+        let expected_map = live.runtime().map_id();
+        let expected_cell = live.runtime().state().cell();
+        let expected_party = live.runtime().game().party();
+
+        let bytes = live
+            .snapshot_sram_bytes()
+            .expect("live field state serializes to retail SRAM bytes");
+        assert_eq!(bytes.len(), psiv_core::RETAIL_SLOT_FILE_BYTES);
+
+        let restored = Session::start(data)
+            .from_slot_bytes(&bytes, 0)
+            .expect("snapshot bytes restore cleanly into a fresh Session");
+        assert_eq!(restored.runtime().map_id(), expected_map);
+        assert_eq!(restored.runtime().state().cell(), expected_cell);
+        assert_eq!(restored.runtime().game().money(), 777);
+        assert!(
+            restored
+                .runtime()
+                .game()
+                .is_set(psiv_core::Flag::event(0x2A))
+        );
+        assert_eq!(restored.runtime().game().party(), expected_party);
     }
 }

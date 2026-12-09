@@ -13,6 +13,7 @@ use godot::classes::{
 use godot::global::HorizontalAlignment;
 use godot::prelude::*;
 
+use crate::mod_ui::manager_state::format_advisory_badge;
 use crate::mod_ui::{ModListRow, ModRowStatus};
 use crate::shell_ui::{
     BORDER_FOCUS, BORDER_GLASS, BlurBackdrop, GLASS_SURFACE, OverlayBounds, TEXT_CYAN, TEXT_ERROR,
@@ -116,6 +117,8 @@ pub(super) struct OverlayNodes {
     pub(super) modal_rows: Option<Gd<VBoxContainer>>,
     pub(super) modal_status: Option<Gd<Label>>,
     pub(super) modal_footer: Option<Gd<HBoxContainer>>,
+    pub(super) rescan_button: Option<Gd<Button>>,
+    pub(super) auto_sort_button: Option<Gd<Button>>,
     pub(super) reload_button: Option<Gd<Button>>,
     pub(super) close_button: Option<Gd<Button>>,
     pub(super) footer_prompts: Option<Gd<HBoxContainer>>,
@@ -197,7 +200,13 @@ impl OverlayNodes {
             status.add_theme_font_size_override("font_size", scaled_font(14, s));
         }
         if let Some(footer) = self.modal_footer.as_mut() {
-            footer.add_theme_constant_override("separation", (16.0 * s).round() as i32);
+            footer.add_theme_constant_override("separation", (12.0 * s).round() as i32);
+        }
+        if let Some(rescan) = self.rescan_button.as_mut() {
+            style_compact_button(rescan, s);
+        }
+        if let Some(auto_sort) = self.auto_sort_button.as_mut() {
+            style_compact_button(auto_sort, s);
         }
         if let Some(reload) = self.reload_button.as_mut() {
             style_primary_button_scaled(reload, s);
@@ -315,11 +324,31 @@ pub(super) fn build_mod_row_card(
         };
         info.add_child(&left_label(desc, scaled_font(13, scale), c));
     }
+    const MAX_ROW_ADVISORIES: usize = 3;
+    for advisory in row.advisories.iter().take(MAX_ROW_ADVISORIES) {
+        let badge = format_advisory_badge(advisory.kind);
+        let color = if advisory.kind.is_blocking() {
+            TEXT_ERROR
+        } else {
+            TEXT_GOLD
+        };
+        let text = format!("{badge} {}", advisory.detail);
+        info.add_child(&left_label(&text, scaled_font(12, scale), color));
+    }
+    if row.advisories.len() > MAX_ROW_ADVISORIES {
+        let extra = row.advisories.len() - MAX_ROW_ADVISORIES;
+        info.add_child(&left_label(
+            &format!("(+{extra} more advisory note(s))"),
+            scaled_font(12, scale),
+            TEXT_GOLD,
+        ));
+    }
     hbox.add_child(&info);
 
     let status_col = match row.status {
         ModRowStatus::Active => TEXT_GREEN,
         ModRowStatus::EnabledPendingReload => TEXT_CYAN,
+        ModRowStatus::ReorderedPendingReload => TEXT_GOLD,
         ModRowStatus::Disabled | ModRowStatus::DisabledPendingReload => TEXT_MUTED,
         ModRowStatus::Bypassed => TEXT_GOLD,
         ModRowStatus::Invalid => TEXT_ERROR,

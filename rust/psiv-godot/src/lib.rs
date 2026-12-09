@@ -32,6 +32,7 @@ mod field_map;
 mod field_overlay;
 mod field_status;
 mod field_visuals;
+mod hot_reload;
 mod input;
 mod input_remap;
 mod install;
@@ -363,6 +364,7 @@ struct Field {
     shell_hud: Option<Gd<shell_hud::ShellHud>>,
     shell_state: shell_hud::ShellRuntimeState,
     toast_layer: Option<Gd<shell_ui::ToastLayer>>,
+    hot_reload: hot_reload::DevHotReload,
 }
 
 #[godot_api]
@@ -495,6 +497,7 @@ impl INode2D for Field {
             shell_hud: None,
             shell_state: shell_hud::ShellRuntimeState::default(),
             toast_layer: None,
+            hot_reload: hot_reload::DevHotReload::default(),
         }
     }
 
@@ -579,12 +582,15 @@ impl INode2D for Field {
         // the store the policy answered with.
         let resolved_save = session_store(&active_mods);
         let store = resolved_save.store;
-        self.mod_title_state = Some(mod_ui::ModTitleState::with_user_mods(
-            mod_boot.source,
-            active_mods,
-            resolved_save.notice,
-            self.settings_store.settings().mods.clone(),
-        ));
+        self.mod_title_state = Some(
+            mod_ui::ModTitleState::with_user_mods(
+                mod_boot.source,
+                active_mods,
+                resolved_save.notice,
+                self.settings_store.settings().mods.clone(),
+            )
+            .with_save_dir(store.as_ref().map(|s| s.directory().to_path_buf())),
+        );
         let battle_rng = self.core_battle_rng();
         let starts_at_title = !title_bypassed();
         let boot_config = boot::BootSessionConfig {
@@ -774,6 +780,7 @@ impl INode2D for Field {
         self.snap_smooth_camera();
         self.sync_viewport();
         self.start_transition(TransitionKind::GameStart);
+        self.init_dev_hot_reload();
         godot_print!(
             "PSIV field ready: map {:#05x}, party at ({}, {})",
             ready_map,
@@ -793,6 +800,7 @@ impl INode2D for Field {
         let options_open = self.poll_options_and_apply();
         self.sync_qol_settings();
         let shell_paused = self.poll_pause_and_shell();
+        self.poll_dev_hot_reload(options_open || shell_paused);
         if options_open || shell_paused {
             self.sync_viewport();
             return;
