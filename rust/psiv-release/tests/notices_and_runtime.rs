@@ -252,14 +252,52 @@ fn a_crate_with_no_file_gets_the_kept_text_for_its_license() {
 #[test]
 fn a_crate_with_no_file_and_no_kept_text_fails() {
     let dir = scratch_dir("lic-missing");
-    for (idx, license) in ["MIT OR Apache-2.0", "", "BSD-3-Clause"]
-        .into_iter()
-        .enumerate()
+    let parent_traversal = ["..", "Apache-2.0"].join("/");
+    let existing_sibling_traversal = ["..", "licenses", "Apache-2.0"].join("/");
+    for (idx, license) in [
+        "MIT OR BSD-3-Clause",
+        "MIT AND Apache-2.0",
+        "MIT AND (BSD-3-Clause OR Apache-2.0)",
+        "(MIT OR Apache-2.0) AND BSD-3-Clause",
+        "Apache-2.0 WITH LLVM-exception",
+        "MIT OR Apache-2.0 WITH LLVM-exception",
+        "(Apache-2.0",
+        "Apache-2.0)",
+        "Apache-2.0 OR ",
+        parent_traversal.as_str(),
+        existing_sibling_traversal.as_str(),
+        "",
+        "BSD-3-Clause",
+    ]
+    .into_iter()
+    .enumerate()
     {
         let pkg = make_crate_dir(dir.path(), &format!("bare{idx}"), license, &[]);
         let err =
             notices::crate_licenses(&pkg, &notices::kept_licenses_dir()).expect_err("must fail");
-        assert!(err.0.contains("ships no"), "{}", err.0);
+        assert!(err.0.contains("ships no"), "{license}: {}", err.0);
+    }
+}
+
+#[test]
+fn a_crate_with_no_file_elects_a_kept_alternative_from_an_spdx_or_expression() {
+    let dir = scratch_dir("lic-or-kept");
+    for (idx, license) in [
+        "Zlib OR Apache-2.0 OR MIT",
+        "MIT OR Apache-2.0",
+        "(Zlib OR (Apache-2.0 OR MIT))",
+        "MIT AND BSD-3-Clause OR Apache-2.0",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let pkg = make_crate_dir(dir.path(), &format!("dual{idx}"), license, &[]);
+        let lics = notices::crate_licenses(&pkg, &notices::kept_licenses_dir())
+            .unwrap_or_else(|e| panic!("{license} should resolve: {e}"));
+        assert_eq!(lics.len(), 1, "{license}");
+        assert_eq!(lics[0].0, "Apache-2.0", "{license}");
+        assert!(lics[0].1.contains("Apache License"), "{license}");
+        assert!(lics[0].1.contains("Version 2.0, January 2004"), "{license}");
     }
 }
 
