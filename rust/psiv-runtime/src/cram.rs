@@ -49,7 +49,7 @@ pub struct CramView {
     /// map load continues the count.
     pub revision: u64,
     /// ROM palettes a scene asked for that the pack does not carry, by
-    /// address, in the order they were asked for.
+    /// address, deduplicated in first-requested order.
     pub missing: Vec<u32>,
     /// Whether `words` are the cartridge's: the map record carries the
     /// 64-word shadow a load fills them from. A legacy record has none, and
@@ -335,11 +335,17 @@ impl Cram {
         self.set_live(words);
     }
 
+    fn record_missing(&mut self, addr: u32) {
+        if !self.view.missing.contains(&addr) {
+            self.view.missing.push(addr);
+        }
+    }
+
     fn rom<'a>(&mut self, palettes: &'a ScenePalettes, at: u32, words: usize) -> Option<&'a [u16]> {
         match palettes.words(at) {
             Some(found) if found.len() >= words => Some(&found[..words]),
             _ => {
-                self.view.missing.push(at);
+                self.record_missing(at);
                 None
             }
         }
@@ -809,15 +815,11 @@ impl Cram {
                 steps,
                 frame_delay,
             } => {
-                let table = match palettes.words(source_rom_addr) {
-                    Some(table) => table,
-                    None => {
-                        self.view.missing.push(source_rom_addr);
-                        return None;
-                    }
-                };
-                let Some(pairs) = palette::palette_cycle_writes(table, second_skip, steps) else {
-                    self.view.missing.push(source_rom_addr);
+                let Some(pairs) = palettes
+                    .words(source_rom_addr)
+                    .and_then(|table| palette::palette_cycle_writes(table, second_skip, steps))
+                else {
+                    self.record_missing(source_rom_addr);
                     return None;
                 };
                 let writes = pairs
