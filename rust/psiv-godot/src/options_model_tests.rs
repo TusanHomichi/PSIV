@@ -4,9 +4,9 @@ use super::*;
 fn options_model_sections_descriptions_and_defaults_cover_all_tabs() {
     let s = PlayerSettings::default();
     let expected = [
-        (OptionsTab::Graphics, 16, 5),
+        (OptionsTab::Graphics, 17, 5),
         (OptionsTab::Audio, 10, 3),
-        (OptionsTab::Gameplay, 7, 3),
+        (OptionsTab::Gameplay, 9, 4),
         (OptionsTab::Controls, 3 + KNOWN_INPUT_ACTIONS.len() + 1, 3),
     ];
     for (tab, expected_rows, expected_sections) in expected {
@@ -48,7 +48,7 @@ fn graphics_tab_exercises_presets_monitors_scale_and_resets() {
     );
     assert_eq!(s.graphics, GraphicsSettings::default());
 
-    // Pillarbox style (row 4), Display Monitor (row 12), Menu UI Scale (row 14), Reduce Flashes (row 15).
+    // Pillarbox style (row 4), Smooth Camera (row 6), Display Monitor (row 13), Menu UI Scale (row 15), Reduce Flashes (row 16).
     assert_eq!(
         activate_row(&mut s, OptionsTab::Graphics, 4, 1, 2),
         Some(RowEffect::GraphicsChanged)
@@ -57,43 +57,50 @@ fn graphics_tab_exercises_presets_monitors_scale_and_resets() {
     assert!(!rows_for_tab(&s, OptionsTab::Graphics, 2)[4].is_default);
 
     assert_eq!(
-        activate_row(&mut s, OptionsTab::Graphics, 12, 1, 1),
+        activate_row(&mut s, OptionsTab::Graphics, 6, 0, 2),
+        Some(RowEffect::GraphicsChanged)
+    );
+    assert!(s.graphics.smooth_camera);
+    assert!(!rows_for_tab(&s, OptionsTab::Graphics, 2)[6].is_default);
+
+    assert_eq!(
+        activate_row(&mut s, OptionsTab::Graphics, 13, 1, 1),
         Some(RowEffect::WindowLayoutChanged)
     );
     assert_eq!(s.graphics.monitor_index, Some(0));
     assert_eq!(
-        rows_for_tab(&s, OptionsTab::Graphics, 1)[12].value,
+        rows_for_tab(&s, OptionsTab::Graphics, 1)[13].value,
         "Display 1"
     );
     assert_eq!(
-        activate_row(&mut s, OptionsTab::Graphics, 12, 1, 1),
+        activate_row(&mut s, OptionsTab::Graphics, 13, 1, 1),
         Some(RowEffect::WindowLayoutChanged)
     );
     assert_eq!(s.graphics.monitor_index, None);
 
     assert_eq!(
-        activate_row(&mut s, OptionsTab::Graphics, 12, -1, 2),
+        activate_row(&mut s, OptionsTab::Graphics, 13, -1, 2),
         Some(RowEffect::WindowLayoutChanged)
     );
     assert_eq!(s.graphics.monitor_index, Some(1));
     assert_eq!(
-        rows_for_tab(&s, OptionsTab::Graphics, 2)[12].value,
+        rows_for_tab(&s, OptionsTab::Graphics, 2)[13].value,
         "Display 2"
     );
 
     assert_eq!(
-        activate_row(&mut s, OptionsTab::Graphics, 14, 1, 2),
+        activate_row(&mut s, OptionsTab::Graphics, 15, 1, 2),
         Some(RowEffect::GraphicsChanged)
     );
     assert_eq!(s.graphics.ui_scale_pct, 125);
     assert_eq!(
-        activate_row(&mut s, OptionsTab::Graphics, 14, 1, 2),
+        activate_row(&mut s, OptionsTab::Graphics, 15, 1, 2),
         Some(RowEffect::GraphicsChanged)
     );
     assert_eq!(s.graphics.ui_scale_pct, 150);
 
     assert_eq!(
-        activate_row(&mut s, OptionsTab::Graphics, 15, 0, 2),
+        activate_row(&mut s, OptionsTab::Graphics, 16, 0, 2),
         Some(RowEffect::GraphicsChanged)
     );
     assert!(s.graphics.reduce_flashes);
@@ -101,11 +108,11 @@ fn graphics_tab_exercises_presets_monitors_scale_and_resets() {
     // Preset rows have no per-row reset; non-preset rows reset individually.
     assert_eq!(reset_one(&mut s, OptionsTab::Graphics, 0), None);
     assert_eq!(
-        reset_one(&mut s, OptionsTab::Graphics, 14),
+        reset_one(&mut s, OptionsTab::Graphics, 15),
         Some(RowEffect::GraphicsChanged)
     );
     assert_eq!(s.graphics.ui_scale_pct, 100);
-    assert!(!rows_for_tab(&s, OptionsTab::Graphics, 2)[15].is_default);
+    assert!(!rows_for_tab(&s, OptionsTab::Graphics, 2)[16].is_default);
     assert_eq!(
         reset_tab(&mut s, OptionsTab::Graphics),
         RowEffect::WindowLayoutChanged
@@ -145,7 +152,7 @@ fn audio_and_gameplay_tabs_step_new_fields_and_reset() {
     );
     assert_eq!(s.audio, AudioSettings::default());
 
-    // Gameplay: Battle RNG (row 0), Turbo Badge (row 4), FPS HUD (row 5), Pause Unfocused (row 6).
+    // Gameplay: Battle RNG (row 0), Turbo Badge (row 4), FPS HUD (row 5), Text Speed (row 6), Save Slot Details (row 7), Pause Unfocused (row 8).
     assert_eq!(
         activate_row(&mut s, OptionsTab::Gameplay, 0, 1, 1),
         Some(RowEffect::GameplayChanged)
@@ -162,7 +169,22 @@ fn audio_and_gameplay_tabs_step_new_fields_and_reset() {
     );
     assert!(s.gameplay.show_fps_hud);
     assert_eq!(
-        activate_row(&mut s, OptionsTab::Gameplay, 6, 0, 1),
+        activate_row(&mut s, OptionsTab::Gameplay, 6, 1, 1),
+        Some(RowEffect::GameplayChanged)
+    );
+    assert_eq!(s.gameplay.text_speed, TextSpeed::Fast);
+    assert_eq!(
+        activate_row(&mut s, OptionsTab::Gameplay, 6, 1, 1),
+        Some(RowEffect::GameplayChanged)
+    );
+    assert_eq!(s.gameplay.text_speed, TextSpeed::Instant);
+    assert_eq!(
+        activate_row(&mut s, OptionsTab::Gameplay, 7, 0, 1),
+        Some(RowEffect::GameplayChanged)
+    );
+    assert!(s.gameplay.show_save_slot_details);
+    assert_eq!(
+        activate_row(&mut s, OptionsTab::Gameplay, 8, 0, 1),
         Some(RowEffect::GameplayChanged)
     );
     assert!(s.gameplay.pause_on_unfocus);

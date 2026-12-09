@@ -6,7 +6,7 @@ use psiv_data::settings::{
     AspectMode, AudioSettings, AudioSourceMode, BattleRngMode, BindingSlot, ControlLayoutPreset,
     ControllerGlyphs, DEFAULT_BATTLE_RNG_SEED, FramePacing, GameplaySettings, GraphicsSettings,
     InputSettings, KNOWN_INPUT_ACTIONS, MONITOR_INDEX_RANGE, PillarboxStyle, PlayerSettings,
-    ScalingMode, SettingsPreset, ShaderPreset, UI_SCALE_PCT_VALUES, WindowMode,
+    ScalingMode, SettingsPreset, ShaderPreset, TextSpeed, UI_SCALE_PCT_VALUES, WindowMode,
     action_bindings_for_preset,
 };
 
@@ -257,6 +257,7 @@ impl_cycle!(
     FramePacing,
     AudioSourceMode,
     BattleRngMode,
+    TextSpeed,
     ControllerGlyphs,
     ControlLayoutPreset,
 );
@@ -448,6 +449,12 @@ const GRAPHICS_ROWS: &[RowSpec] = &[
         "Smart Room Pillarbox",
         "Automatically frame small 320px interior maps when 16:9 Field mode is active.",
         graphics.smart_room_pillarbox: GraphicsSettings => RowEffect::GraphicsChanged
+    ),
+    toggle_row!(
+        "Display",
+        "Smooth Camera",
+        "Interpolate field camera motion between 60 Hz ticks for high-refresh displays.",
+        graphics.smooth_camera: GraphicsSettings => RowEffect::GraphicsChanged
     ),
     cycle_row!(
         "CRT & Shaders",
@@ -677,6 +684,18 @@ const GAMEPLAY_ROWS: &[RowSpec] = &[
         "Show FPS Overlay",
         "Display a minimal frame-rate counter in the corner of the window.",
         gameplay.show_fps_hud: GameplaySettings => RowEffect::GameplayChanged
+    ),
+    cycle_row!(
+        "Dialogue & Saves",
+        "Text Speed",
+        "Dialogue reveal cadence: Retail (cartridge 1x), Fast (2x), or Instant full-page reveal.",
+        gameplay.text_speed: TextSpeed => RowEffect::GameplayChanged
+    ),
+    toggle_row!(
+        "Dialogue & Saves",
+        "Save Slot Details",
+        "Display leader, level, location, and meseta for the highlighted title save slot.",
+        gameplay.show_save_slot_details: GameplaySettings => RowEffect::GameplayChanged
     ),
     toggle_row!(
         "Window Behavior",

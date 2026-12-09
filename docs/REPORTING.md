@@ -46,7 +46,24 @@ what is missing.
 - **Input device:** Keyboard, or controller model (Xbox, DualSense, Steam Deck, etc.).
 - **ROM / pack check:** Did you launch with your US retail ROM (`511f35cc11f88316f8b8940e28ab298bd75a4da193672a80172884d6eb913b6a`), **Play Sandbox (No ROM)**, or mods in `mods/`? Include the exact setup error text if setup failed, plus relevant `settings.json` options (aspect, shader, Turbo, Battle RNG, audio source).
 
-### 2. Game log (`logs/godot.log`)
+### 2. Built-in self-check (`--self-check`)
+
+Run PSIV's built-in smoke self-check to verify pack loading, deterministic
+simulation digest, `settings.json` round-trip, save-directory writability
+(without touching any `.sram` saves), and audio initialization:
+
+```bash
+# Release archive (Linux / macOS / Windows — substitute your binary name):
+./psiv --headless --audio-driver Dummy -- --self-check
+
+# Source checkout:
+godot --headless --audio-driver Dummy --path godot -- --self-check
+```
+
+Include the `PSIV self-check: PASS` / `FAIL` block (with per-check lines) in
+your bug report.
+
+### 3. Game log (`logs/godot.log`)
 
 PSIV writes its runtime log inside the user data folder:
 
@@ -61,7 +78,7 @@ Include:
 - Any `ERROR:`, `WARNING:`, `pack setup:`, `pack builder:`, or panic/backtrace lines.
 - The last ~40 lines if the game crashed or hung.
 
-### 3. Save file (`saves/`)
+### 4. Save file (`saves/`)
 
 A save file taken right before the bug happens is the fastest way to reproduce
 gameplay, battle, cutscene, and menu issues.
@@ -72,7 +89,7 @@ gameplay, battle, cutscene, and menu issues.
   if they are okay attaching it to the GitHub issue (save files contain only
   small game-state slots, no ROM or personal data).
 
-### 4. Where in the game and what happened
+### 5. Where in the game and what happened
 
 Be specific enough that someone can jump straight to the scene or battle:
 
