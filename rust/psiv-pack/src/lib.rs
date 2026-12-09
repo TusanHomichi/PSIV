@@ -234,8 +234,31 @@ pub fn build_sections(
     root: &Path,
     sections: &[Section],
     workers: usize,
+    progress: impl FnMut(usize, usize, &str),
+) -> Result<json::Json, PackError> {
+    build_sections_cancelable(
+        rom,
+        root,
+        sections,
+        workers,
+        &AtomicBool::new(false),
+        progress,
+    )
+}
+
+/// Like [`build_sections`], stopping early and returning an error without
+/// committing when `cancel` becomes `true`.
+pub fn build_sections_cancelable(
+    rom: &Rom,
+    root: &Path,
+    sections: &[Section],
+    workers: usize,
+    cancel: &AtomicBool,
     mut progress: impl FnMut(usize, usize, &str),
 ) -> Result<json::Json, PackError> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(PackError("build cancelled".into()));
+    }
     let total = sections.len();
     let next = AtomicUsize::new(0);
     let stop = AtomicBool::new(false);
@@ -245,11 +268,14 @@ pub fn build_sections(
             let sender = sender.clone();
             let (next, stop) = (&next, &stop);
             scope.spawn(move || {
-                while !stop.load(Ordering::Relaxed) {
+                while !stop.load(Ordering::Relaxed) && !cancel.load(Ordering::Relaxed) {
                     let index = next.fetch_add(1, Ordering::Relaxed);
                     let Some(section) = sections.get(index) else {
                         break;
                     };
+                    if cancel.load(Ordering::Relaxed) {
+                        break;
+                    }
                     let result = std::panic::catch_unwind(|| (section.build)(rom, root))
                         .unwrap_or_else(|_| {
                             Err(PackError(format!("section {} panicked", section.name)))
@@ -278,6 +304,9 @@ pub fn build_sections(
                     failure.get_or_insert(error);
                 }
             }
+        }
+        if cancel.load(Ordering::Relaxed) {
+            return Err(PackError("build cancelled".into()));
         }
         if let Some(error) = failure {
             return Err(error);
@@ -323,12 +352,36 @@ pub fn build_pack(
     root: &Path,
     sections: &[Section],
     workers: usize,
+    progress: impl FnMut(usize, usize, &str),
+) -> Result<(), PackError> {
+    build_pack_cancelable(
+        rom,
+        root,
+        sections,
+        workers,
+        &AtomicBool::new(false),
+        progress,
+    )
+}
+
+/// Like [`build_pack`], checking `cancel` between sections and before writing
+/// the manifest so a cancelled build aborts cleanly.
+pub fn build_pack_cancelable(
+    rom: &Rom,
+    root: &Path,
+    sections: &[Section],
+    workers: usize,
+    cancel: &AtomicBool,
     mut progress: impl FnMut(usize, usize, &str),
 ) -> Result<(), PackError> {
     let total = sections.len() + 1;
-    let parts = build_sections(rom, root, sections, workers, |done, _, name| {
-        progress(done, total, name)
-    })?;
+    let parts =
+        build_sections_cancelable(rom, root, sections, workers, cancel, |done, _, name| {
+            progress(done, total, name)
+        })?;
+    if cancel.load(Ordering::Relaxed) {
+        return Err(PackError("build cancelled".into()));
+    }
     write_manifest(rom, root, parts)?;
     progress(total, total, MANIFEST_STEP);
     Ok(())
@@ -635,6 +688,29 @@ mod tests {
         let root = scratch.join("pack");
         build_sections(&rom(), &root, &[], 4, |_, _, _| panic!("no section")).unwrap();
         assert!(!root.exists());
+    }
+
+    #[test]
+    fn build_pack_cancelable_aborts_before_committing_when_cancelled() {
+        let scratch = scratch_dir("cancelable-pack");
+        let output = scratch.join("runtime-pack");
+        let cancel = AtomicBool::new(true);
+        let sections = [Section {
+            name: "a",
+            claims: &["a"],
+            build: ok_a,
+        }];
+        let err = install::install_atomically(&output, |root| {
+            build_pack_cancelable(&rom(), root, &sections, 1, &cancel, |_, _, _| {
+                panic!("cancelled build must not complete sections")
+            })
+        })
+        .unwrap_err();
+        assert!(err.0.contains("cancelled"), "{err}");
+        assert!(
+            !output.exists(),
+            "cancelled build must leave no partial pack"
+        );
     }
 }
 

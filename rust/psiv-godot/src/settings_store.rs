@@ -49,10 +49,7 @@ pub(crate) fn resolve_settings_location<A: AsRef<OsStr>>(
             verification_neutral: true,
         };
     }
-    let path = match install {
-        Install::Installed { user_data, .. } => user_data.join(SETTINGS_FILE),
-        Install::Checkout { root } => root.join(SETTINGS_FILE),
-    };
+    let path = install.data_root().join(SETTINGS_FILE);
     SettingsLocation {
         path: Some(path),
         verification_neutral: false,
@@ -273,5 +270,44 @@ mod tests {
             inst_loc.path.as_deref(),
             Some(scratch.join(SETTINGS_FILE).as_path())
         );
+    }
+
+    #[test]
+    fn portable_mode_resolves_settings_and_honours_psiv_settings_override() {
+        let scratch = psiv_testkit::scratch_dir("settings-portable");
+        let portable = scratch.join("portable");
+        let user_data = scratch.join("os-user");
+        let exe = portable.join("psiv.x86_64");
+        let install = Install::resolve(
+            true,
+            user_data,
+            exe,
+            PathBuf::new(),
+            Some(portable.as_os_str()),
+        );
+
+        let loc = resolve_settings_location::<&str>(&[], None, false, &install);
+        assert_eq!(
+            loc.path.as_deref(),
+            Some(portable.join(SETTINGS_FILE).as_path())
+        );
+        assert!(!loc.verification_neutral);
+
+        // Explicit `PSIV_SETTINGS` overrides portable mode.
+        let explicit = scratch.join("override.json");
+        let overridden =
+            resolve_settings_location::<&str>(&[], Some(explicit.as_os_str()), false, &install);
+        assert_eq!(overridden.path.as_deref(), Some(explicit.as_path()));
+        assert!(!overridden.verification_neutral);
+
+        // Scripted / verification isolation still wins over portable mode when `PSIV_SETTINGS` is unset.
+        let scripted = resolve_settings_location(
+            &["--script", "tools/native/native_continue.gd"],
+            None,
+            false,
+            &install,
+        );
+        assert_eq!(scripted.path, None);
+        assert!(scripted.verification_neutral);
     }
 }
