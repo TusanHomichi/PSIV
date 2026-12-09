@@ -56,6 +56,7 @@ mod map;
 pub mod mods;
 mod new_game;
 mod presentation;
+pub mod scaffold;
 pub mod scene_script;
 pub mod settings;
 mod ship_menu;
@@ -63,6 +64,7 @@ mod shops;
 pub mod sound;
 mod sound_test;
 mod sprites;
+pub mod tiled;
 mod title;
 mod travel;
 
