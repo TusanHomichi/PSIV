@@ -124,7 +124,28 @@ pub fn diff_packs_with_options(
     manifest: &ModManifest,
     options: DiffOptions,
 ) -> Result<DiffSummary, ModError> {
-    manifest.validate(&out_mod.join(MOD_MANIFEST_FILE))?;
+    let mut merged_manifest = manifest.clone();
+    if out_mod.join(MOD_MANIFEST_FILE).is_file()
+        && let Ok(existing) = super::inventory::read_manifest_unchecked(out_mod)
+    {
+        if merged_manifest.dependencies.is_empty() {
+            merged_manifest.dependencies = existing.dependencies;
+        }
+        if !merged_manifest.replaces_base {
+            merged_manifest.replaces_base = existing.replaces_base;
+        }
+        if merged_manifest.entry_map.is_none() {
+            merged_manifest.entry_map = existing.entry_map;
+            if merged_manifest.entry_spawn.is_none() {
+                merged_manifest.entry_spawn = existing.entry_spawn;
+            }
+        } else if merged_manifest.entry_map == existing.entry_map
+            && merged_manifest.entry_spawn.is_none()
+        {
+            merged_manifest.entry_spawn = existing.entry_spawn;
+        }
+    }
+    merged_manifest.validate(&out_mod.join(MOD_MANIFEST_FILE))?;
     if !base_pack.join("manifest.json").is_file() {
         return Err(ModError::new(
             &manifest.id,
@@ -322,9 +343,9 @@ pub fn diff_packs_with_options(
         assets.push(rel_str);
     }
 
-    let mut manifest_text = serde_json::to_string_pretty(manifest).map_err(|error| {
+    let mut manifest_text = serde_json::to_string_pretty(&merged_manifest).map_err(|error| {
         ModError::new(
-            &manifest.id,
+            &merged_manifest.id,
             MOD_MANIFEST_FILE,
             format!("encode failed: {error}"),
         )
@@ -332,7 +353,7 @@ pub fn diff_packs_with_options(
     manifest_text.push('\n');
     fs::write(out_mod.join(MOD_MANIFEST_FILE), manifest_text).map_err(|error| {
         ModError::new(
-            &manifest.id,
+            &merged_manifest.id,
             MOD_MANIFEST_FILE,
             format!("write failed: {error}"),
         )

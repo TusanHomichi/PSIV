@@ -1,0 +1,136 @@
+{
+  "$defs": {
+    "EnemyOverlayEntry": {
+      "additionalProperties": false,
+      "description": "One enemy's animated tile replacement pieces.",
+      "properties": {
+        "id": {
+          "description": "Enemy id owning these pieces.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pieces": {
+          "description": "Replacement descriptors in overlay order.",
+          "items": {
+            "$ref": "#/$defs/EnemyOverlayPiece"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "pieces"
+      ],
+      "type": "object"
+    },
+    "EnemyOverlayFrame": {
+      "additionalProperties": false,
+      "description": "One frame image for an [`EnemyOverlayPiece`].",
+      "properties": {
+        "png": {
+          "description": "Pack-relative path to the rendered frame PNG.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "png"
+      ],
+      "type": "object"
+    },
+    "EnemyOverlayPiece": {
+      "additionalProperties": false,
+      "description": "One animated region of an enemy body backed by VDP pattern replacement.",
+      "properties": {
+        "durations": {
+          "description": "Duration byte (`n` keeps the frame for `n + 1` updates) per frame.",
+          "items": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "enabled": {
+          "description": "Whether the piece animates at runtime.",
+          "type": "boolean"
+        },
+        "frames": {
+          "description": "Frame PNGs indexed by the animation sequence.",
+          "items": {
+            "$ref": "#/$defs/EnemyOverlayFrame"
+          },
+          "type": "array"
+        },
+        "initial_png": {
+          "description": "Pack-relative path to the initial body-sized frame PNG, if proven.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "placements": {
+          "description": "Body-relative rectangles overwritten when this piece advances.",
+          "items": {
+            "$ref": "#/$defs/EnemyOverlayPlacement"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "enabled",
+        "frames",
+        "durations",
+        "placements"
+      ],
+      "type": "object"
+    },
+    "EnemyOverlayPlacement": {
+      "additionalProperties": false,
+      "description": "One destination rectangle inside the enemy body for an overlay piece.",
+      "properties": {
+        "offset_pixels": {
+          "description": "Top-left offset in pixels relative to the body image.",
+          "items": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "size_pixels": {
+          "description": "Rectangle size in pixels.",
+          "items": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        }
+      },
+      "required": [
+        "offset_pixels",
+        "size_pixels"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Sparse JSON patch schema for `patches/battle/art/enemy_overlays.json`, generated from `psiv-data` Rust types with strict unknown-field rejection (`additionalProperties: false`).",
+  "properties": {
+    "enemies": {
+      "description": "Overlay descriptors grouped by enemy id.",
+      "items": {
+        "$ref": "#/$defs/EnemyOverlayEntry"
+      },
+      "type": "array"
+    }
+  },
+  "title": "PSIV Mod Patch Schema (battle/art/enemy_overlays.json)",
+  "type": "object"
+}

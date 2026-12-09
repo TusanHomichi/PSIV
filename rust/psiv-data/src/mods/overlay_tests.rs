@@ -263,6 +263,31 @@ fn pack_overlay_rejects_symlinks_in_mod_assets() {
     assert!(err.detail.contains("symlinks"), "{err}");
 }
 
+#[cfg(unix)]
+#[test]
+fn pack_overlay_rejects_symlinks_in_mod_scenes() {
+    let scratch = scratch_dir("scene-symlink");
+    let base = scratch.join("runtime-pack");
+    write_synthetic_pack(&base);
+
+    let mod_dir = scratch.join("mods/sym-scene");
+    init_mod_dir(
+        &mod_dir,
+        &ModManifest::new("sym-scene", "SymScene", "1.0.0"),
+    )
+    .unwrap();
+    let external = scratch.join("outside.script");
+    fs::write(&external, "scene ExternalScene 0x0040\n  end\n").unwrap();
+    fs::create_dir_all(mod_dir.join("scenes")).unwrap();
+    std::os::unix::fs::symlink(&external, mod_dir.join("scenes/link.script")).unwrap();
+
+    let err = PackOverlay::load(&base, &[load_mod(&mod_dir).unwrap()])
+        .expect_err("symlink inside mod scenes/ must be rejected");
+    assert_eq!(err.mod_id, "sym-scene");
+    assert_eq!(err.file, "scenes/link.script");
+    assert!(err.detail.contains("symlinks"), "{err}");
+}
+
 #[test]
 fn overlay_loads_mod_scenes_dependencies_entry_override_and_priority_assets() {
     let scratch = scratch_dir("scenes-deps-prio");

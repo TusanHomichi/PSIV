@@ -15,7 +15,7 @@
 use super::{
     DiscoveredMod, MOD_ASSETS_DIR, MOD_MANIFEST_FILE, MOD_PATCHES_DIR, MOD_SCENES_DIR, ModError,
     ModManifest, collect_relative_files, map_art, normalize_rel,
-    patch::{self, AddedRecordOwners, TouchedRecords},
+    patch::{self, AddedRecordOwners, DeletedRecords, TouchedRecords},
     tables::MAPS_JSON,
     validate_mod_dependencies,
 };
@@ -78,6 +78,7 @@ pub struct PackOverlay {
     asset_layers: BTreeMap<String, usize>,
     added_record_owners: AddedRecordOwners,
     touched_records: TouchedRecords,
+    deleted_records: DeletedRecords,
     mod_scenes: BTreeMap<u16, DataSceneProgram>,
     mod_scene_sources: BTreeMap<u16, (String, String)>,
 }
@@ -97,6 +98,7 @@ impl PackOverlay {
             asset_layers: BTreeMap::new(),
             added_record_owners: AddedRecordOwners::new(),
             touched_records: TouchedRecords::new(),
+            deleted_records: DeletedRecords::new(),
             mod_scenes: BTreeMap::new(),
             mod_scene_sources: BTreeMap::new(),
         }
@@ -148,6 +150,7 @@ impl PackOverlay {
             asset_layers: BTreeMap::new(),
             added_record_owners: AddedRecordOwners::new(),
             touched_records: TouchedRecords::new(),
+            deleted_records: DeletedRecords::new(),
             mod_scenes: BTreeMap::new(),
             mod_scene_sources: BTreeMap::new(),
         };
@@ -239,6 +242,7 @@ impl PackOverlay {
                         mod_id,
                         &mut overlay.added_record_owners,
                         &mut overlay.touched_records,
+                        &mut overlay.deleted_records,
                     )
                     .map_err(|detail| ModError::new(mod_id, &patch_label, detail))?;
                     overlay.provenance.insert(rel_str, mod_id.clone());
@@ -398,7 +402,11 @@ impl PackOverlay {
         battle_files: Option<&BattleFiles>,
     ) -> Result<(), DataError> {
         let feeds_a_reference = |rel: &str| {
-            MAPS_JSON.matches(rel) || rel == "battle/equipment.json" || rel == "shops.json"
+            MAPS_JSON.matches(rel)
+                || rel == "battle/equipment.json"
+                || rel == "shops.json"
+                || rel == "dialogue/trees.json"
+                || rel == "battle/formations.json"
         };
         if !self.patched_files.iter().any(|rel| feeds_a_reference(rel)) {
             return Ok(());
@@ -446,7 +454,10 @@ impl PackOverlay {
                     }
                 }
             }
+            self.validate_deleted_formation_refs(battle)?;
         }
+
+        self.validate_deleted_dialogue_refs(game_data)?;
 
         // Strict check for any mod-added or mod-edited NPC dialogue reference
         // (even on retail MileHouse maps). Only the NPCs a patch touched can
@@ -497,6 +508,103 @@ impl PackOverlay {
                         npc.index, npc.dialogue_id, record.dialogue_tree
                     ),
                 ));
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_deleted_formation_refs(&self, battle: &BattleFiles) -> Result<(), DataError> {
+        let deleted: BTreeSet<u16> = self
+            .deleted_records
+            .keys()
+            .filter(|(f, t, _)| f == "battle/formations.json" && t == "formations")
+            .filter_map(|(_, _, k)| k.parse::<u16>().ok())
+            .collect();
+        if deleted.is_empty() {
+            return Ok(());
+        }
+        let valid: BTreeSet<u16> = battle
+            .formations
+            .formations
+            .iter()
+            .filter_map(|f| f.id)
+            .collect();
+        for group in battle
+            .formations
+            .encounter_groups
+            .iter()
+            .flat_map(|g| &g.groups)
+        {
+            for (pos, &fid) in group.formation_ids.iter().enumerate() {
+                if deleted.contains(&fid) && !valid.contains(&fid) {
+                    return Err(DataError::invalid_table(
+                        self.logical_path("battle/formations.json"),
+                        format!(
+                            "encounter group {} formation_ids[{pos}] references deleted formation_id {fid}",
+                            group.group
+                        ),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_deleted_dialogue_refs(&self, game_data: &GameData) -> Result<(), DataError> {
+        let mut deleted_by_tree: BTreeMap<u8, BTreeSet<u16>> = BTreeMap::new();
+        for (file, table, key) in self.deleted_records.keys() {
+            if file == "dialogue/trees.json"
+                && let Some(tree_str) = table
+                    .strip_prefix("trees.")
+                    .and_then(|r| r.strip_suffix(".entries"))
+                && let (Ok(tree_id), Ok(entry_id)) = (tree_str.parse::<u8>(), key.parse::<u16>())
+            {
+                deleted_by_tree.entry(tree_id).or_default().insert(entry_id);
+            }
+        }
+        let Some(dialogue) = (!deleted_by_tree.is_empty())
+            .then(|| game_data.dialogue())
+            .flatten()
+        else {
+            return Ok(());
+        };
+        for (_, record) in game_data.maps() {
+            let Some(deleted_ids) = deleted_by_tree.get(&record.dialogue_tree) else {
+                continue;
+            };
+            for (pos, npc) in record.npcs.iter().enumerate() {
+                if deleted_ids.contains(&npc.dialogue_id)
+                    && dialogue
+                        .entry(record.dialogue_tree, npc.dialogue_id)
+                        .is_none()
+                {
+                    return Err(DataError::validation(
+                        record.id,
+                        format!("npcs[{pos}].dialogue_id"),
+                        format!(
+                            "npc index {} references deleted dialogue_id {} in tree {} (dialogue/trees.json)",
+                            npc.index, npc.dialogue_id, record.dialogue_tree
+                        ),
+                    ));
+                }
+            }
+            for effect in &record.map_effects {
+                for write in effect.paths.iter().flat_map(|p| &p.writes) {
+                    if write.kind == "object_dialogue"
+                        && let Some(id) = write.dialogue_id
+                        && deleted_ids.contains(&id)
+                        && dialogue.entry(record.dialogue_tree, id).is_none()
+                    {
+                        return Err(DataError::validation(
+                            record.id,
+                            format!("map_effects[{}].dialogue_id", effect.entry),
+                            format!(
+                                "map effect entry {} references deleted dialogue_id {} in tree {} (dialogue/trees.json)",
+                                effect.entry, id, record.dialogue_tree
+                            ),
+                        ));
+                    }
+                }
             }
         }
         Ok(())
@@ -772,6 +880,14 @@ impl PackOverlay {
             .provenance
             .get(&rel_file)
             .cloned()
+            .or_else(|| {
+                if let DataError::Validation { field, .. } = error
+                    && field.contains("dialogue")
+                {
+                    return self.provenance.get("dialogue/trees.json").cloned();
+                }
+                None
+            })
             .or_else(|| {
                 self.provenance
                     .iter()

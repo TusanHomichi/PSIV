@@ -1,0 +1,191 @@
+{
+  "$defs": {
+    "EnemyAttackArtEntry": {
+      "additionalProperties": false,
+      "description": "One enemy's attack sheet and motion contract.",
+      "properties": {
+        "frames": {
+          "default": [],
+          "description": "Exact low/high priority attack animation frames.",
+          "items": {
+            "$ref": "#/$defs/EnemyAttackFrame"
+          },
+          "type": "array"
+        },
+        "id": {
+          "description": "Enemy id owning this attack entry.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "movement": {
+          "$ref": "#/$defs/EnemyAttackMovement",
+          "description": "Attack sprite movement contract."
+        },
+        "origin_pixels": {
+          "description": "Attack canvas origin relative to the enemy body top-left, in pixels.",
+          "items": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "palette_line": {
+          "description": "Fixed CRAM line override when the attack does not inherit the slot line.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "palette_overrides": {
+          "additionalProperties": false,
+          "description": "Per-index CRAM word overrides during the attack.",
+          "patternProperties": {
+            "^\\d+$": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "status": {
+          "description": "Extraction proof status (`\"exact\"`, `\"partial\"`, or `\"deferred\"`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "status",
+        "movement"
+      ],
+      "type": "object"
+    },
+    "EnemyAttackFrame": {
+      "additionalProperties": false,
+      "description": "One rendered frame of an exact enemy attack animation.",
+      "properties": {
+        "duration": {
+          "description": "Frame duration in ticks.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "high_priority_png": {
+          "description": "Pack-relative path to the high-priority sprite layer PNG.",
+          "type": "string"
+        },
+        "index": {
+          "description": "Zero-based frame index.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "low_priority_png": {
+          "description": "Pack-relative path to the low-priority sprite layer PNG.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "index",
+        "low_priority_png",
+        "high_priority_png",
+        "duration"
+      ],
+      "type": "object"
+    },
+    "EnemyAttackMovement": {
+      "additionalProperties": false,
+      "description": "Attack sprite motion track paired with its proof status.",
+      "properties": {
+        "runtime": {
+          "$ref": "#/$defs/EnemyAttackRuntimeMotion",
+          "description": "Normalized pixel offsets and step deltas."
+        },
+        "status": {
+          "description": "Proof status (`\"exact\"` or `\"none\"`/`\"deferred\"`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "runtime"
+      ],
+      "type": "object"
+    },
+    "EnemyAttackRuntimeMotion": {
+      "additionalProperties": false,
+      "description": "Normalized runtime parameters for an attack sprite's movement.",
+      "properties": {
+        "initial_offset_pixels": {
+          "description": "Initial pixel offset from resting position.",
+          "items": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "kind": {
+          "description": "Motion kind (`\"static\"`, `\"linear\"`, `\"static_offset\"`, ...).",
+          "type": "string"
+        },
+        "limit_offset_pixels": {
+          "description": "Optional stop offset in pixels relative to the body baseline.",
+          "items": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "step_pixels": {
+          "description": "Per-step pixel velocity.",
+          "items": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "initial_offset_pixels",
+        "step_pixels"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Sparse JSON patch schema for `patches/battle/art/enemy_attacks.json`, generated from `psiv-data` Rust types with strict unknown-field rejection (`additionalProperties: false`).",
+  "properties": {
+    "enemies": {
+      "description": "Attack art entries ordered by enemy id.",
+      "items": {
+        "$ref": "#/$defs/EnemyAttackArtEntry"
+      },
+      "type": "array"
+    }
+  },
+  "title": "PSIV Mod Patch Schema (battle/art/enemy_attacks.json)",
+  "type": "object"
+}

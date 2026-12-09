@@ -149,12 +149,24 @@ fn validate_node(root: &Value, schema: &Value, instance: &Value, path: &str) -> 
             }
         }
         let props = obj.get("properties").and_then(Value::as_object);
+        let pattern_props = obj.get("patternProperties").and_then(Value::as_object);
         let add_props = obj.get("additionalProperties");
         for (k, v) in map {
             let child_path = format!("{path}.{k}");
+            let mut matched = false;
             if let Some(prop_schema) = props.and_then(|p| p.get(k)) {
                 validate_node(root, prop_schema, v, &child_path)?;
-            } else if let Some(ap) = add_props {
+                matched = true;
+            }
+            if let Some(patterns) = pattern_props {
+                for (pat, pat_schema) in patterns {
+                    if matches_schema_pattern(pat, k) {
+                        validate_node(root, pat_schema, v, &child_path)?;
+                        matched = true;
+                    }
+                }
+            }
+            if !matched && let Some(ap) = add_props {
                 match ap {
                     Value::Bool(false) => {
                         return Err(format!("{child_path}: unknown field `{k}` disallowed"));
@@ -269,7 +281,7 @@ fn matches_schema_pattern(pattern: &str, text: &str) -> bool {
                     .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
         }
         "\\S" => text.chars().any(|c| !c.is_whitespace()),
-        "^[0-9]+$" => !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()),
+        "^[0-9]+$" | "^\\d+$" => !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()),
         "^(0|[1-9][0-9]*)$" => {
             text == "0"
                 || (!text.is_empty()
@@ -507,7 +519,16 @@ fn patch_schemas_validate_id_keyed_dialogue_shorthands_and_reject_bad_inputs() {
             json!({"lines": ["Hi"], "keep_portrait": "nope"}),
         ),
         ("empty lines array", json!({"lines": []})),
+        ("empty nested page", json!({"lines": [["Page 1"], []]})),
         ("malformed replace pair", json!({"replace": [["only-one"]]})),
+        (
+            "empty replace search string",
+            json!({"replace": [["", "new"]]}),
+        ),
+        (
+            "replace combined with lines",
+            json!({"replace": [["old", "new"]], "lines": ["Override"]}),
+        ),
         (
             "unknown field alongside lines",
             json!({"lines": ["Hi"], "typo": 1}),
@@ -869,4 +890,93 @@ fn settings_and_new_mod_manifest_and_delete_schemas_validate() {
         &json!({ "formations": { "$delete": [1] } }),
     )
     .expect("formations patch with $delete must validate against schema");
+
+    // Published scene.schema.json matches DataSceneProgram::from_json.
+    let scene_schema = load_published_schema(SCENE_SCHEMA_FILE);
+    let valid_scene = json!({
+        "format_version": crate::DATA_SCENE_FORMAT_VERSION,
+        "name": "SchemaTestScene",
+        "event_id": 8,
+        "target_map": 16,
+        "ops": [
+            {"op": "play_sound", "id": 226},
+            {"op": "wait", "ticks": 4},
+            {"op": "end"}
+        ]
+    });
+    validate_against_schema(&scene_schema, &valid_scene)
+        .expect("valid DataSceneProgram must satisfy scene.schema.json");
+    crate::DataSceneProgram::from_json(&valid_scene.to_string()).unwrap();
+
+    for (label, bad_scene) in [
+        (
+            "bad format_version",
+            json!({"format_version": 99, "name": "Bad", "event_id": 1, "ops": [{"op": "end"}]}),
+        ),
+        (
+            "blank name",
+            json!({"format_version": 1, "name": "   ", "event_id": 1, "ops": [{"op": "end"}]}),
+        ),
+        (
+            "unknown top-level field",
+            json!({"format_version": 1, "name": "Bad", "event_id": 1, "extra": true, "ops": [{"op": "end"}]}),
+        ),
+        (
+            "unknown op",
+            json!({"format_version": 1, "name": "Bad", "event_id": 1, "ops": [{"op": "bogus_op"}]}),
+        ),
+        (
+            "unknown op field",
+            json!({"format_version": 1, "name": "Bad", "event_id": 1, "ops": [{"op": "wait", "ticks": 4, "bogus": 1}]}),
+        ),
+    ] {
+        validate_against_schema(&scene_schema, &bad_scene).expect_err(&format!(
+            "scene.schema.json must reject {label}: {bad_scene}"
+        ));
+        crate::DataSceneProgram::from_json(&bad_scene.to_string())
+            .expect_err(&format!("DataSceneProgram::from_json must reject {label}"));
+    }
+
+    // All 4 battle/art schemas are published and reject unknown fields.
+    for (schema_rel, valid_doc, invalid_doc) in [
+        (
+            "patches/battle/art/enemies.schema.json",
+            json!({"palette_layout": {"ui_color_14": "0x0600"}}),
+            json!({"palette_layout": {"ui_color_99": "0x0600"}}),
+        ),
+        (
+            "patches/battle/art/characters.schema.json",
+            json!({"palette": {"variants": [{"vehicle_index": 0, "words": ["0x0EEE"]}]}}),
+            json!({"palette": {"unknown_key": 1}}),
+        ),
+        (
+            "patches/battle/art/enemy_overlays.schema.json",
+            json!({"enemies": [{"id": 10, "pieces": []}]}),
+            json!({"enemies": [{"id": 10, "pieces": [], "bogus": 1}]}),
+        ),
+        (
+            "patches/battle/art/enemy_attacks.schema.json",
+            json!({"enemies": [{
+                "id": 10,
+                "status": "exact",
+                "movement": {
+                    "status": "exact",
+                    "runtime": {
+                        "kind": "static",
+                        "initial_offset_pixels": [0, 0],
+                        "step_pixels": [0, 0]
+                    }
+                },
+                "palette_overrides": {"15": 3822}
+            }]}),
+            json!({"enemies": [{"id": 10, "status": "exact", "typo": 1}]}),
+        ),
+    ] {
+        let schema = load_published_schema(schema_rel);
+        validate_against_schema(&schema, &valid_doc)
+            .unwrap_or_else(|e| panic!("{schema_rel} rejected valid doc: {e}"));
+        validate_against_schema(&schema, &invalid_doc).expect_err(&format!(
+            "{schema_rel} must reject invalid doc: {invalid_doc}"
+        ));
+    }
 }

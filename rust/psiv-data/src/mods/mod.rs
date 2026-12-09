@@ -43,6 +43,8 @@ mod tests;
 #[cfg(test)]
 mod tests_additive;
 #[cfg(test)]
+mod tests_delete;
+#[cfg(test)]
 mod tests_hardening;
 #[cfg(test)]
 mod tests_shareability;
@@ -60,8 +62,8 @@ pub use diff::{
     diff_packs_with_options,
 };
 pub use inventory::{
-    ModInventoryEntry, discover_enabled_mods_with_settings, find_mod_dir_by_id, inspect_mods_dir,
-    set_mod_enabled, validate_mod_dependencies,
+    ModInventoryEntry, discover_enabled_mods_with_settings, find_mod_dir_by_id,
+    find_mod_dir_by_id_with_settings, inspect_mods_dir, set_mod_enabled, validate_mod_dependencies,
 };
 pub use overlay::{PackOverlay, ValidatedPack};
 pub use patch::{apply_json_patch, diff_json, diff_json_with_options};
@@ -70,8 +72,8 @@ pub use profile::{
     mod_save_profile_slug,
 };
 pub use schema_gen::{
-    MOD_PROFILE_SCHEMA_FILE, MOD_SCHEMA_FILE, check_mod_schemas, generate_mod_schemas,
-    write_mod_schemas,
+    MOD_PROFILE_SCHEMA_FILE, MOD_SCHEMA_FILE, SCENE_SCHEMA_FILE, check_mod_schemas,
+    generate_mod_schemas, write_mod_schemas,
 };
 
 use crate::manifest::PACK_FORMAT_VERSION;
@@ -484,7 +486,7 @@ pub(crate) fn collect_relative_files(
     let mut out = Vec::new();
     let mut visited_dirs = std::collections::BTreeSet::new();
     visited_dirs.insert(root.canonicalize().unwrap_or_else(|_| root.to_path_buf()));
-    let reject_symlinks = label == MOD_PATCHES_DIR || label == MOD_ASSETS_DIR;
+    let reject_symlinks = matches!(label, MOD_PATCHES_DIR | MOD_ASSETS_DIR | MOD_SCENES_DIR);
     collect_recursive(
         root,
         root,

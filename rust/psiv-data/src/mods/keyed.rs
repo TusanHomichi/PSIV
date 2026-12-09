@@ -315,9 +315,11 @@ pub(crate) fn apply_keyed_array(
 /// Diffs two ID-keyed pack arrays.
 ///
 /// Existing records produce sparse ID-keyed field diffs. For additive-capable
-/// tables (`spec.allow_add`), records appended after the unmodified base order
-/// are exported into `"$add": [...]`. Deletions, reorders, mid-list insertions,
-/// duplicates, and additions in non-additive tables fail closed.
+/// tables (`spec.allow_add`), records appended after the surviving base order
+/// are exported into `"$add": [...]`, and missing base records are exported
+/// into `"$delete": [...]` (requiring a contiguous tail deletion when
+/// `spec.dense_key` is true). Reorders, mid-list insertions, duplicates, and
+/// additions or deletions in non-additive tables fail closed.
 pub(crate) fn diff_keyed_array(
     base_arr: &[Value],
     edited_arr: &[Value],
@@ -350,6 +352,7 @@ pub(crate) fn diff_keyed_array(
     let mut seen = BTreeSet::new();
     let mut edited_order = Vec::with_capacity(edited_arr.len());
     let mut out = Map::new();
+    let mut added_keys = Vec::new();
     let mut added_items = Vec::new();
 
     for (idx, edited_item) in edited_arr.iter().enumerate() {
@@ -385,14 +388,6 @@ pub(crate) fn diff_keyed_array(
                         "{label}: adding new record {key_field}={key} is not supported in sparse ID-keyed patches"
                     ));
                 }
-                if spec.dense_key {
-                    let expected_key = base_arr.len() + added_items.len();
-                    if key != expected_key.to_string() {
-                        return Err(format!(
-                            "{label}: newly added records must keep dense/positional `{key_field}`={expected_key}, got {key_field}={key}"
-                        ));
-                    }
-                }
                 let exported = if is_tree_dialogue_entry(rel_file, &child_schema)
                     && let Value::Object(obj) = edited_item
                 {
@@ -400,36 +395,85 @@ pub(crate) fn diff_keyed_array(
                 } else {
                     edited_item.clone()
                 };
+                added_keys.push(key);
                 added_items.push(exported);
             }
         }
     }
 
-    for key in base_by_id.keys() {
+    let mut deleted_keys = Vec::new();
+    let mut deleted_positions = Vec::new();
+    for (pos, key) in base_order.iter().enumerate() {
         if !seen.contains(key) {
+            if !spec.allow_add {
+                return Err(format!(
+                    "{label}: removing record {key_field}={key} is not supported in sparse ID-keyed patches"
+                ));
+            }
+            deleted_keys.push(key.clone());
+            deleted_positions.push(pos);
+        }
+    }
+
+    if spec.dense_key && !deleted_positions.is_empty() {
+        let tail_start = base_arr.len() - deleted_positions.len();
+        if !deleted_positions
+            .iter()
+            .copied()
+            .eq(tail_start..base_arr.len())
+        {
             return Err(format!(
-                "{label}: removing record {key_field}={key} is not supported in sparse ID-keyed patches"
+                "{label}: `{key_field}` is dense/positional; removing records must remove a contiguous tail ending at index {} so surviving records keep their indices",
+                base_arr.len() - 1
             ));
         }
     }
 
+    if spec.dense_key && !added_keys.is_empty() {
+        let base_after_delete = base_arr.len() - deleted_keys.len();
+        for (offset, key) in added_keys.iter().enumerate() {
+            let expected_key = base_after_delete + offset;
+            if *key != expected_key.to_string() {
+                return Err(format!(
+                    "{label}: newly added records must keep dense/positional `{key_field}`={expected_key}, got {key_field}={key}"
+                ));
+            }
+        }
+    }
+
+    let surviving_base_order: Vec<&String> =
+        base_order.iter().filter(|k| seen.contains(*k)).collect();
     let edited_base_order: Vec<&String> = edited_order
         .iter()
         .filter(|k| base_by_id.contains_key(*k))
         .collect();
-    if edited_base_order.len() != base_order.len()
-        || edited_base_order
-            .iter()
-            .zip(base_order.iter())
-            .any(|(a, b)| *a != b)
-    {
+    if edited_base_order != surviving_base_order {
         return Err(format!(
             "{label}: reordering records is not supported in sparse ID-keyed patches"
         ));
     }
 
+    if !deleted_keys.is_empty() {
+        let delete_vals: Vec<Value> = deleted_keys
+            .iter()
+            .map(|key| {
+                base_by_id
+                    .get(key)
+                    .and_then(|item| item.as_object())
+                    .and_then(|obj| obj.get(key_field))
+                    .cloned()
+                    .unwrap_or_else(|| Value::String(key.clone()))
+            })
+            .collect();
+        out.insert(DELETE_RECORDS_KEY.to_owned(), Value::Array(delete_vals));
+    }
+
     if !added_items.is_empty() {
-        if edited_order[..base_order.len()] != base_order[..] {
+        if edited_order[..surviving_base_order.len()]
+            .iter()
+            .zip(surviving_base_order.iter())
+            .any(|(a, b)| a != *b)
+        {
             return Err(format!(
                 "{label}: newly added records must be appended after existing base records"
             ));
@@ -437,11 +481,11 @@ pub(crate) fn diff_keyed_array(
         out.insert(ADD_RECORDS_KEY.to_owned(), Value::Array(added_items));
     }
 
-    let added_any = out.contains_key(ADD_RECORDS_KEY);
+    let resized = out.contains_key(ADD_RECORDS_KEY) || out.contains_key(DELETE_RECORDS_KEY);
     if out.is_empty() {
         Ok((None, false))
     } else {
-        Ok((Some(Value::Object(out)), added_any))
+        Ok((Some(Value::Object(out)), resized))
     }
 }
 
