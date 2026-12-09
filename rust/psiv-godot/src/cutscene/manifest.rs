@@ -375,7 +375,7 @@ mod tests {
         words[33] = 0x0EEE;
         words[34] = 0x0EEE;
         cram.update(true, &words, 3);
-        if pixels.recolor(&cram) != Some(changed) {
+        if pixels.recolor(&cram).is_some() {
             failures.push("another line changed the object");
         }
         failures

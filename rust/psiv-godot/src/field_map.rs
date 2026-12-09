@@ -600,13 +600,13 @@ fn load_map_image(
 /// The one material every indexed map picture draws through: the base map,
 /// its priority overlay and the conveyor-belt tiles all read lines 0 and 1
 /// of the CRAM, so one shader serves them all and compiles once. The palette
-/// is uploaded only when the field's CRAM generation moves
-/// (`CramState::generation`).
+/// is uploaded only when the field's CRAM line 0 or 1 generation moves
+/// (`CramState::line_generation`).
 #[derive(Default)]
 pub(crate) struct MapPaletteMaterial {
     material: Option<Gd<ShaderMaterial>>,
-    /// The CRAM generation the material holds, if it holds one.
-    uploaded: Option<u64>,
+    /// The CRAM line 0 and 1 generations the material holds, if any.
+    uploaded: Option<(u64, u64)>,
 }
 
 impl MapPaletteMaterial {
@@ -643,16 +643,17 @@ impl MapPaletteMaterial {
     }
 
     /// Points the material at `cram`'s lines 0 and 1 unless it already
-    /// holds that generation. Nothing to do before any picture drew indexed.
+    /// holds their generations. Nothing to do before any picture drew indexed.
     pub(crate) fn upload(&mut self, cram: &crate::cram_art::CramState) {
-        if self.uploaded == Some(cram.generation()) {
+        let key = (cram.line_generation(0), cram.line_generation(1));
+        if self.uploaded == Some(key) {
             return;
         }
         let Some(material) = self.material.as_mut() else {
             return;
         };
         material.set_shader_parameter("palette", &map_palette_colors(cram.words()).to_variant());
-        self.uploaded = Some(cram.generation());
+        self.uploaded = Some(key);
     }
 }
 

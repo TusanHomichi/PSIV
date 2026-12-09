@@ -22,7 +22,7 @@ use godot::classes::image::Format;
 use godot::classes::{Image, ImageTexture};
 use godot::prelude::*;
 
-use psiv_data::color::{IndexLayout, index_png, is_baked_png, recolor};
+use psiv_data::color::{IndexLayout, cram_rgb, index_png, is_baked_png};
 
 use crate::pack_assets::PackAssets;
 
@@ -46,6 +46,9 @@ pub(crate) struct CramState {
     live: bool,
     /// Strictly increases with every change this state takes.
     generation: u64,
+    /// Strictly increases for line `i` (`0..4`) whenever `live` or any word
+    /// on CRAM line `i` (`words[i * 16..i * 16 + 16]`) changes.
+    line_generations: [u64; 4],
 }
 
 impl Default for CramState {
@@ -55,6 +58,7 @@ impl Default for CramState {
             revision: 0,
             live: false,
             generation: 0,
+            line_generations: [0; 4],
         }
     }
 }
@@ -80,11 +84,25 @@ impl CramState {
         self.generation
     }
 
+    /// The shell's count of changes affecting CRAM `line` (`0..4`), or `live`.
+    /// Modifying line 0 (e.g. water/lava cycling) leaves lines 2 and 3
+    /// unchanged so sprites on those lines skip recolouring and upload.
+    pub(crate) fn line_generation(&self, line: usize) -> u64 {
+        self.line_generations[line & 3]
+    }
+
     /// Takes the runtime's palette. True, with a new generation, when the
     /// words, the revision or the live bit differ from what this state held.
     pub(crate) fn update(&mut self, live: bool, words: &[u16; 64], revision: u64) -> bool {
         if self.live == live && self.revision == revision && self.words == *words {
             return false;
+        }
+        let live_changed = self.live != live;
+        for (line, line_gen) in self.line_generations.iter_mut().enumerate() {
+            let start = line * 16;
+            if live_changed || self.words[start..start + 16] != words[start..start + 16] {
+                *line_gen += 1;
+            }
         }
         self.live = live;
         self.words = *words;
@@ -130,6 +148,27 @@ pub(crate) fn load_index_image(assets: &PackAssets, rel_path: &str) -> Option<Gd
     Some(image)
 }
 
+/// The CRAM generation slice an [`IndexedPixels`] depends on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DrawnKey {
+    Line(u64),
+    Panel(u64, u64),
+    Plane(u64),
+}
+
+impl DrawnKey {
+    fn for_layout(layout: IndexLayout, cram: &CramState) -> Self {
+        match layout {
+            IndexLayout::Line(line) => Self::Line(cram.line_generation(usize::from(line & 3))),
+            IndexLayout::Panel { a, b } => Self::Panel(
+                cram.line_generation(usize::from(a & 3)),
+                cram.line_generation(usize::from(b & 3)),
+            ),
+            IndexLayout::Plane => Self::Plane(cram.generation()),
+        }
+    }
+}
+
 /// An indexed image's palette indices, transparency and layout, and the
 /// CRAM generation it was last recoloured for. Pure data, so the recolour rule
 /// is testable without Godot; [`IndexedArt`] holds one with its texture.
@@ -138,8 +177,8 @@ pub(crate) struct IndexedPixels {
     layout: IndexLayout,
     /// Shared by every layout the same file is drawn through.
     planes: Rc<IndexPlanes>,
-    /// The generation the last [`IndexedPixels::recolor`] drew, if any.
-    drawn: Option<u64>,
+    /// The generation key the last [`IndexedPixels::recolor_into`] drew, if any.
+    drawn: Option<DrawnKey>,
 }
 
 /// One index and one alpha byte per pixel.
@@ -168,22 +207,57 @@ impl IndexedPixels {
         }
     }
 
-    /// The pixels in `cram`'s colours when `cram` is live and its generation
-    /// is not the one last drawn; `None` otherwise (not live: draw the baked
-    /// file; unchanged: the texture already holds these colours).
-    pub(crate) fn recolor(&mut self, cram: &CramState) -> Option<Vec<u8>> {
-        if !cram.live || self.drawn == Some(cram.generation) {
-            return None;
+    /// Number of RGBA8 bytes required to hold the recoloured pixels.
+    fn byte_len(&self) -> usize {
+        self.planes.indices.len().min(self.planes.alpha.len()) * 4
+    }
+
+    /// Writes the pixels in `cram`'s colours into `out` when `cram` is live
+    /// and the CRAM line(s) this layout reads changed since the last draw.
+    /// Returns `true` when `out` was updated, `false` otherwise (not live:
+    /// draw the baked file; unchanged: the texture already holds these
+    /// colours).
+    pub(crate) fn recolor_into(&mut self, cram: &CramState, out: &mut [u8]) -> bool {
+        if !cram.live {
+            return false;
+        }
+        let key = DrawnKey::for_layout(self.layout, cram);
+        if self.drawn == Some(key) {
+            return false;
         }
         let layout = self.layout;
-        let rgba = recolor(
-            &self.planes.indices,
-            &self.planes.alpha,
-            |index| layout.slot(index),
-            &cram.words,
-        );
-        self.drawn = Some(cram.generation);
-        Some(rgba)
+        let lut: [Option<[u8; 3]>; 64] = std::array::from_fn(|index| {
+            layout
+                .slot(index as u8)
+                .and_then(|slot| cram.words.get(slot).copied())
+                .map(cram_rgb)
+        });
+        let (dst_pixels, _) = out.as_chunks_mut::<4>();
+        for ((&index, &alpha), dst) in self
+            .planes
+            .indices
+            .iter()
+            .zip(&self.planes.alpha)
+            .zip(dst_pixels)
+        {
+            if alpha != 0
+                && let Some(Some([r, g, b])) = lut.get(usize::from(index))
+            {
+                *dst = [*r, *g, *b, alpha];
+            } else {
+                *dst = [0, 0, 0, 0];
+            }
+        }
+        self.drawn = Some(key);
+        true
+    }
+
+    /// The pixels in `cram`'s colours when `cram` is live and its tracked
+    /// generation is not the one last drawn; `None` otherwise.
+    #[cfg(test)]
+    pub(crate) fn recolor(&mut self, cram: &CramState) -> Option<Vec<u8>> {
+        let mut out = vec![0u8; self.byte_len()];
+        self.recolor_into(cram, &mut out).then_some(out)
     }
 }
 
@@ -192,6 +266,9 @@ pub(crate) struct IndexedArt {
     pixels: IndexedPixels,
     width: i32,
     height: i32,
+    /// Staging RGBA8 buffer reused across recolours (zero per-recolour heap
+    /// allocations).
+    rgba: PackedByteArray,
     /// The image a recolour uploads through, reused across recolours.
     image: Gd<Image>,
     texture: Gd<ImageTexture>,
@@ -221,14 +298,18 @@ impl IndexedArt {
         let first = layouts.first()?;
         let pixels = IndexedPixels::new(*first, indices, alpha);
         let (width, height) = (image.get_width(), image.get_height());
+        let byte_len = pixels.byte_len();
         layouts
             .iter()
             .map(|&layout| {
                 let texture = ImageTexture::create_from_image(&image)?;
+                let mut staging = PackedByteArray::new();
+                staging.resize(byte_len);
                 Some(Self {
                     pixels: pixels.with_layout(layout),
                     width,
                     height,
+                    rgba: staging,
                     image: Image::new_gd(),
                     texture,
                 })
@@ -236,20 +317,15 @@ impl IndexedArt {
             .collect()
     }
 
-    /// The texture in `cram`'s colours, recoloured first when the words
-    /// changed since it was last drawn; `None` while `cram` is not live.
+    /// The texture in `cram`'s colours, recoloured first when the tracked CRAM
+    /// line(s) changed since it was last drawn; `None` while `cram` is not live.
     pub(crate) fn texture(&mut self, cram: &CramState) -> Option<Gd<ImageTexture>> {
         if !cram.live {
             return None;
         }
-        if let Some(rgba) = self.pixels.recolor(cram) {
-            self.image.set_data(
-                self.width,
-                self.height,
-                false,
-                Format::RGBA8,
-                &PackedByteArray::from(rgba.as_slice()),
-            );
+        if self.pixels.recolor_into(cram, self.rgba.as_mut_slice()) {
+            self.image
+                .set_data(self.width, self.height, false, Format::RGBA8, &self.rgba);
             self.texture.update(&self.image);
         }
         Some(self.texture.clone())
