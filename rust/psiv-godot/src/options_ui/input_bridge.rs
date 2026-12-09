@@ -358,8 +358,27 @@ impl Field {
     pub(crate) fn apply_live_settings(&mut self, window_changed: bool, window_size_changed: bool) {
         let neutral = self.settings_store.is_verification_neutral();
         let settings = self.settings_store.settings().clone();
+        let ui_scale_pct = if neutral {
+            100
+        } else {
+            settings.graphics.ui_scale_pct
+        };
         if let Some(toast) = self.toast_layer.as_mut() {
-            toast.bind_mut().set_suppressed(neutral);
+            let mut layer = toast.bind_mut();
+            layer.set_suppressed(neutral);
+            layer.set_ui_scale_pct(ui_scale_pct);
+        }
+        if let Some(hud) = self.shell_hud.as_mut() {
+            hud.bind_mut().set_ui_scale_pct(ui_scale_pct);
+        }
+        if let Some(pause) = self.pause_ui.as_mut() {
+            pause.bind_mut().set_ui_scale_pct(ui_scale_pct);
+        }
+        if let Some(opts) = self.options_ui.as_mut() {
+            opts.bind_mut().sync_ui_scale(ui_scale_pct);
+        }
+        if let Some(mods) = self.title_mods.as_mut() {
+            mods.bind_mut().set_ui_scale_pct(ui_scale_pct);
         }
         if window_changed && !neutral {
             viewport::apply_window_and_vsync(&settings.graphics, window_size_changed);

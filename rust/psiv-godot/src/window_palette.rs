@@ -47,6 +47,9 @@ pub(crate) enum WindowFamily {
     /// (`destination.rs`), but not the planetary map under them, which the
     /// screen draws from its own palette state on lines 0 and 1.
     Destination,
+    /// The overworld planet map's label box (`world_map.rs`), but not the
+    /// overview map under it.
+    WorldMap,
 }
 
 /// A node that draws window art, and so carries its line's material.
@@ -68,17 +71,20 @@ pub(crate) enum WindowNode {
     JobClosed,
     /// `DestinationScreen`'s `Windows` layer.
     Destination,
+    /// `WorldMapScreen`'s `Windows` layer.
+    WorldMap,
 }
 
 impl WindowFamily {
     /// Every family drawn from the live CRAM.
-    pub(crate) const ALL: [Self; 6] = [
+    pub(crate) const ALL: [Self; 7] = [
         Self::Dialogue,
         Self::Choice,
         Self::Camp,
         Self::Shop,
         Self::JobBoard,
         Self::Destination,
+        Self::WorldMap,
     ];
 
     /// The nodes that draw this family. The choice's quads are part of the
@@ -94,6 +100,7 @@ impl WindowFamily {
                 WindowNode::JobClosed,
             ],
             Self::Destination => &[WindowNode::Destination],
+            Self::WorldMap => &[WindowNode::WorldMap],
         }
     }
 }
@@ -105,9 +112,12 @@ impl WindowNode {
         match self {
             Self::JobDone => 1,
             Self::JobClosed => 3,
-            Self::Dialogue | Self::Camp | Self::Shop | Self::JobBoard | Self::Destination => {
-                WINDOW_LINE
-            }
+            Self::Dialogue
+            | Self::Camp
+            | Self::Shop
+            | Self::JobBoard
+            | Self::Destination
+            | Self::WorldMap => WINDOW_LINE,
         }
     }
 }

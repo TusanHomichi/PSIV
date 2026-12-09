@@ -33,15 +33,15 @@ pub(crate) use anim::PanelTransition;
 pub(crate) use backdrop::{BlurBackdrop, SetupBackdrop, build_algo_starfield_texture};
 pub(crate) use sfx::{UiChime, build_wav_stream, chime_gain_pct};
 pub(crate) use theme::{
-    BORDER_FOCUS, BORDER_GLASS, GLASS_SURFACE, GLASS_SURFACE_DEEP, GLASS_SURFACE_FOCUS,
-    OverlayBounds, PILL_OFF_BG, TEXT_BODY, TEXT_CYAN, TEXT_ERROR, TEXT_GOLD, TEXT_GREEN,
-    TEXT_MUTED, TEXT_WHITE, TRACK_BG, apply_row_card_style, apply_window_style, clear_children,
-    compact_card, divider, glass_box, glass_window, progress_bar, scaled_font,
-    style_compact_button, style_primary_button, style_tab_button, styled_label,
-    styled_label_aligned, ui_scale_factor,
+    BORDER_FOCUS, BORDER_GLASS, GLASS_SURFACE, OverlayBounds, PILL_OFF_BG, TEXT_BODY, TEXT_CYAN,
+    TEXT_ERROR, TEXT_GOLD, TEXT_GREEN, TEXT_MUTED, TEXT_WHITE, TRACK_BG, apply_row_card_style,
+    apply_window_style, clear_children, compact_card, divider, glass_box, glass_window,
+    progress_bar, scaled_border_width, scaled_font, scaled_radius, style_compact_button,
+    style_menu_button, style_primary_button, style_primary_button_scaled, style_tab_button,
+    styled_label, styled_label_aligned, ui_scale_factor,
 };
 pub(crate) use toast::{ToastLayer, ToastTone};
 pub(crate) use widgets::{
     ChoicePill, DescriptionPane, PromptAction, SliderWidget, TogglePill, build_prompt_footer,
-    joy_button_prompt_action, keycap_badge, section_header,
+    joy_button_prompt_action, section_header,
 };

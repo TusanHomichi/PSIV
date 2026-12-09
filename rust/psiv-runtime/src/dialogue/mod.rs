@@ -62,7 +62,7 @@ use crate::pad::{Button, Pad};
 use crate::session::cursor::{SFX_MOVING_CURSOR, SFX_SELECTION};
 use choice::ChoiceState;
 use psiv_core::GameState;
-use psiv_data::{DialogueSet, PageEnd};
+use psiv_data::{DialogueSet, PageEnd, TextSpeed};
 use std::sync::Arc;
 
 /// Something the dialogue did that the shell has to present.
@@ -181,6 +181,8 @@ pub struct DialogueRunner {
     loading_panel: Option<DialogueAction>,
     /// The `Sound_Index` write this frame's input made: the yes/no window's.
     sound: Option<u8>,
+    /// Opt-in dialogue typewriter speed (`Retail`, `Fast`, or `Instant`).
+    text_speed: TextSpeed,
 }
 
 impl Default for DialogueRunner {
@@ -226,7 +228,13 @@ impl DialogueRunner {
             panels: 0,
             loading_panel: None,
             sound: None,
+            text_speed: TextSpeed::Retail,
         }
+    }
+
+    /// Sets the opt-in dialogue reveal speed (`Retail`, `Fast`, or `Instant`).
+    pub(crate) fn set_text_speed(&mut self, speed: TextSpeed) {
+        self.text_speed = speed;
     }
 
     /// A runner whose window resolves entries through `set`.
@@ -702,6 +710,7 @@ impl DialogueRunner {
                 self.text3_wait = None;
                 self.clear_portrait_change();
                 self.choice.reset();
+                self.apply_instant_reveal();
                 self.drain_flow_log();
                 true
             }
@@ -754,6 +763,8 @@ impl DialogueRunner {
                 // $F7 destroys the window; the next page opens a new one, so
                 // the animation runs again.
                 self.open_cells = 0;
+            } else {
+                self.apply_instant_reveal();
             }
             return;
         }
@@ -785,6 +796,7 @@ impl DialogueRunner {
         self.portrait_plane = None;
         self.choice.reset();
         self.service_flow(game);
+        self.apply_instant_reveal();
         self.drain_flow_log();
     }
 
@@ -854,11 +866,24 @@ impl DialogueRunner {
             return;
         }
         let limit = flow.pending_portrait().map_or(total, |change| change.at);
+        if !self.text3 && self.text_speed == TextSpeed::Instant {
+            if self.revealed < limit {
+                self.revealed = limit;
+                self.reveal_tick = 0;
+                self.step_due = false;
+            }
+            return;
+        }
+        let step = if !self.text3 && self.text_speed == TextSpeed::Fast {
+            2
+        } else {
+            1
+        };
         if self.step_due {
             if self.revealed < limit {
                 self.step_due = false;
                 self.reveal_tick = 0;
-                self.revealed += 1;
+                self.revealed = (self.revealed + step).min(limit);
             }
             return;
         }
@@ -878,7 +903,22 @@ impl DialogueRunner {
                 self.step_due = true;
                 return;
             }
-            self.revealed += 1;
+            self.revealed = (self.revealed + step).min(limit);
+        }
+    }
+
+    fn apply_instant_reveal(&mut self) {
+        if self.text3 || self.text_speed != TextSpeed::Instant || self.is_opening() {
+            return;
+        }
+        if let Some(flow) = self.flow.as_ref() {
+            let total = flow.visible_chars();
+            let limit = flow.pending_portrait().map_or(total, |change| change.at);
+            if self.revealed < limit {
+                self.revealed = limit;
+                self.reveal_tick = 0;
+                self.step_due = false;
+            }
         }
     }
 

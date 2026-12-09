@@ -11,6 +11,7 @@ mod error_screen;
 #[cfg(test)]
 mod tests;
 mod title_overlay;
+mod title_overlay_layout;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -715,8 +716,17 @@ impl Field {
             }
             Err((source, error)) => {
                 godot_error!("mod load failed: {error}");
-                let screen =
-                    ModErrorScreen::create(source, error, &self.settings_store.settings().mods);
+                let ui_scale_pct = if self.settings_store.is_verification_neutral() {
+                    100
+                } else {
+                    self.settings_store.settings().graphics.ui_scale_pct
+                };
+                let screen = ModErrorScreen::create(
+                    source,
+                    error,
+                    &self.settings_store.settings().mods,
+                    ui_scale_pct,
+                );
                 self.base_mut().add_child(&screen);
                 None
             }
@@ -733,7 +743,13 @@ impl Field {
             return;
         }
         if self.title_mods.is_none() {
-            let overlay = TitleModsOverlay::create(state.clone());
+            let ui_scale_pct = if self.settings_store.is_verification_neutral() {
+                100
+            } else {
+                self.settings_store.settings().graphics.ui_scale_pct
+            };
+            let mut overlay = TitleModsOverlay::create(state.clone());
+            overlay.bind_mut().set_ui_scale_pct(ui_scale_pct);
             self.base_mut().add_child(&overlay);
             self.title_mods = Some(overlay);
         }
@@ -754,7 +770,13 @@ impl Field {
                 );
                 return;
             };
+            let ui_scale_pct = if self.settings_store.is_verification_neutral() {
+                100
+            } else {
+                self.settings_store.settings().graphics.ui_scale_pct
+            };
             let mut overlay = TitleModsOverlay::create(state.clone());
+            overlay.bind_mut().set_ui_scale_pct(ui_scale_pct);
             overlay.bind_mut().sync_phase(TitlePhase::Sega);
             self.base_mut().add_child(&overlay);
             self.title_mods = Some(overlay);

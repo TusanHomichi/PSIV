@@ -117,6 +117,18 @@ pub(crate) fn compute_viewport(input: ViewportInput) -> ViewportPlan {
     }
 }
 
+/// Clamps the presentation camera's horizontal center inside `[0, map_w]` so a
+/// wider-than-320 widescreen field view never exposes void past map edges.
+/// Maps narrower than `mask_world_w` are centered horizontally at `map_w / 2.0`.
+pub(crate) fn clamp_widescreen_camera_x(center_x: f32, mask_world_w: f32, map_w: f32) -> f32 {
+    if map_w < mask_world_w {
+        map_w * 0.5
+    } else {
+        let half = mask_world_w * 0.5;
+        center_x.clamp(half, map_w - half)
+    }
+}
+
 /// Computes windowed pixel dimensions `(width, height)` for an integer
 /// `window_scale` (`1..=8`) over the native `320x224` raster, clamped to
 /// `usable_screen` when positive screen bounds are known.
@@ -202,28 +214,17 @@ pub(crate) fn apply_window_and_vsync(graphics: &GraphicsSettings, apply_size: bo
     }
 }
 
+struct PresentationViewport {
+    viewport_size: Vector2,
+    is_full_field: bool,
+    map_pixel_size: Option<(f32, f32)>,
+    gfx: GraphicsSettings,
+    plan: ViewportPlan,
+    letterbox_on: bool,
+}
+
 impl Field {
-    /// Applies current graphics settings to Camera2D zoom, world-space framing
-    /// mask, and outer pillarbox artwork. Bypassed completely when
-    /// `verification_neutral` is true so oracle captures remain exact.
-    pub(crate) fn sync_viewport(&mut self) {
-        if self.settings_store.is_verification_neutral() {
-            for bar in &mut self.viewport_mask {
-                bar.set_visible(false);
-            }
-            if let Some(pillarbox) = self.pillarbox.as_mut() {
-                pillarbox.bind_mut().sync(
-                    PillarboxStyle::Black,
-                    Vector2::ZERO,
-                    Vector2::ZERO,
-                    true,
-                );
-            }
-            if let Some(post_process) = self.post_process.as_mut() {
-                post_process.bind_mut().disable();
-            }
-            return;
-        }
+    fn resolve_presentation_viewport(&self) -> PresentationViewport {
         let viewport_size = self.base().get_viewport_rect().size;
         let is_full_field = self.is_full_field_presentation();
         let map_pixel_size = self.runtime().and_then(|rt| rt.map_record()).map(|r| {
@@ -242,50 +243,35 @@ impl Field {
             is_full_field,
             map_pixel_size,
         });
-
-        let target_zoom = Vector2::new(plan.zoom_x, plan.zoom_y);
-        let Some(camera) = self.camera.as_mut() else {
-            return;
-        };
-        if (camera.get_zoom() - target_zoom).length_squared() > 1e-6 {
-            camera.set_zoom(target_zoom);
-        }
-
         let letterbox_on = !self.letterbox.is_empty() && self.letterbox[0].is_visible();
-        let playfield_size = if letterbox_on {
-            Vector2::new(BASE_WIDTH * plan.zoom_x, BASE_HEIGHT * plan.zoom_y)
-        } else if plan.mask_enabled {
-            Vector2::new(
-                plan.mask_world_w * plan.zoom_x,
-                plan.mask_world_h * plan.zoom_y,
-            )
-        } else {
-            viewport_size
-        };
-        let logical_size = if letterbox_on {
-            Vector2::new(BASE_WIDTH, BASE_HEIGHT)
-        } else if plan.mask_enabled {
-            Vector2::new(plan.mask_world_w, plan.mask_world_h)
-        } else {
-            Vector2::new(BASE_WIDTH, BASE_HEIGHT)
-        };
-        if let Some(post_process) = self.post_process.as_mut() {
-            post_process
-                .bind_mut()
-                .sync_playfield(viewport_size, playfield_size, logical_size);
+        PresentationViewport {
+            viewport_size,
+            is_full_field,
+            map_pixel_size,
+            gfx,
+            plan,
+            letterbox_on,
         }
-        if let Some(pillarbox) = self.pillarbox.as_mut() {
-            pillarbox
-                .bind_mut()
-                .sync(gfx.pillarbox_style, viewport_size, playfield_size, false);
-        }
-        if !plan.mask_enabled || letterbox_on {
-            for bar in &mut self.viewport_mask {
+    }
+
+    fn hide_viewport_mask(&mut self) {
+        for bar in &mut self.viewport_mask {
+            if bar.is_visible() {
                 bar.set_visible(false);
             }
+        }
+    }
+
+    fn sync_viewport_mask_at(
+        &mut self,
+        center: Vector2,
+        viewport_size: Vector2,
+        plan: ViewportPlan,
+    ) {
+        if !plan.mask_enabled {
+            self.hide_viewport_mask();
             return;
         }
-
         if self.viewport_mask.is_empty() {
             for _ in 0..crate::LETTERBOX_BARS {
                 let mut bar = ColorRect::new_alloc();
@@ -296,10 +282,6 @@ impl Field {
             }
         }
 
-        let center = self
-            .camera
-            .as_ref()
-            .map_or(Vector2::ZERO, |cam| cam.get_position());
         let view = Vector2::new(
             viewport_size.x / plan.zoom_x.max(MIN_ZOOM),
             viewport_size.y / plan.zoom_y.max(MIN_ZOOM),
@@ -340,10 +322,141 @@ impl Field {
             ),
         ];
         for (bar, (pos, size)) in self.viewport_mask.iter_mut().zip(rects) {
-            bar.set_position(pos);
-            bar.set_size(size);
-            bar.set_visible(size.x > BLEED || size.y > BLEED);
+            let visible = size.x > BLEED || size.y > BLEED;
+            if bar.is_visible() != visible {
+                bar.set_visible(visible);
+            }
+            if visible {
+                let cur_p = bar.get_position();
+                if (cur_p.x - pos.x).abs() > 1e-4 || (cur_p.y - pos.y).abs() > 1e-4 {
+                    bar.set_position(pos);
+                }
+                let cur_s = bar.get_size();
+                if (cur_s.x - size.x).abs() > 1e-4 || (cur_s.y - size.y).abs() > 1e-4 {
+                    bar.set_size(size);
+                }
+            }
         }
+    }
+
+    /// Updates presentation camera position (preserving widescreen horizontal
+    /// clamping) and keeps viewport framing bars aligned during sub-frame
+    /// smooth camera updates.
+    pub(crate) fn apply_presentation_camera(&mut self, mut center: Vector2) {
+        if self.settings_store.is_verification_neutral() {
+            if let Some(camera) = self.camera.as_mut() {
+                camera.set_position(center);
+            }
+            return;
+        }
+        let ctx = self.resolve_presentation_viewport();
+        if ctx.gfx.aspect_mode == AspectMode::WidescreenField
+            && ctx.plan.mask_world_w > BASE_WIDTH
+            && let Some((mw, _)) = ctx.map_pixel_size
+        {
+            center.x = clamp_widescreen_camera_x(center.x, ctx.plan.mask_world_w, mw);
+        }
+        if let Some(camera) = self.camera.as_mut() {
+            let cur_pos = camera.get_position();
+            if (cur_pos.x - center.x).abs() > 1e-4 || (cur_pos.y - center.y).abs() > 1e-4 {
+                camera.set_position(center);
+            }
+        }
+        if ctx.plan.mask_enabled && !ctx.letterbox_on {
+            self.sync_viewport_mask_at(center, ctx.viewport_size, ctx.plan);
+        }
+    }
+
+    /// Applies current graphics settings to Camera2D zoom, world-space framing
+    /// mask, and outer pillarbox artwork. Bypassed completely when
+    /// `verification_neutral` is true so oracle captures remain exact.
+    pub(crate) fn sync_viewport(&mut self) {
+        if self.settings_store.is_verification_neutral() {
+            self.hide_viewport_mask();
+            if let Some(pillarbox) = self.pillarbox.as_mut() {
+                pillarbox.bind_mut().sync(
+                    PillarboxStyle::Black,
+                    Vector2::ZERO,
+                    Vector2::ZERO,
+                    true,
+                );
+            }
+            if let Some(post_process) = self.post_process.as_mut() {
+                post_process.bind_mut().disable();
+            }
+            return;
+        }
+        let ctx = self.resolve_presentation_viewport();
+        let runtime_center_x = ctx
+            .is_full_field
+            .then(|| {
+                self.runtime()
+                    .map(|rt| rt.camera().position().0 as f32 + BASE_WIDTH * 0.5)
+            })
+            .flatten();
+
+        let target_zoom = Vector2::new(ctx.plan.zoom_x, ctx.plan.zoom_y);
+        let Some(camera) = self.camera.as_mut() else {
+            return;
+        };
+        if (camera.get_zoom() - target_zoom).length_squared() > 1e-6 {
+            camera.set_zoom(target_zoom);
+        }
+
+        let cur_pos = camera.get_position();
+        let mut center = cur_pos;
+        if ctx.gfx.aspect_mode == AspectMode::WidescreenField
+            && ctx.plan.mask_world_w > BASE_WIDTH
+            && let Some((mw, _)) = ctx.map_pixel_size
+        {
+            let unclamped_x = runtime_center_x.unwrap_or(cur_pos.x);
+            let clamped_x = clamp_widescreen_camera_x(unclamped_x, ctx.plan.mask_world_w, mw);
+            center.x = clamped_x;
+            if (cur_pos.x - clamped_x).abs() > 1e-4 {
+                camera.set_position(center);
+            }
+        } else if let Some(base_x) = runtime_center_x
+            && (cur_pos.x - base_x).abs() > 1e-4
+        {
+            center.x = base_x;
+            camera.set_position(center);
+        }
+
+        let playfield_size = if ctx.letterbox_on {
+            Vector2::new(BASE_WIDTH * ctx.plan.zoom_x, BASE_HEIGHT * ctx.plan.zoom_y)
+        } else if ctx.plan.mask_enabled {
+            Vector2::new(
+                ctx.plan.mask_world_w * ctx.plan.zoom_x,
+                ctx.plan.mask_world_h * ctx.plan.zoom_y,
+            )
+        } else {
+            ctx.viewport_size
+        };
+        let logical_size = if ctx.letterbox_on {
+            Vector2::new(BASE_WIDTH, BASE_HEIGHT)
+        } else if ctx.plan.mask_enabled {
+            Vector2::new(ctx.plan.mask_world_w, ctx.plan.mask_world_h)
+        } else {
+            Vector2::new(BASE_WIDTH, BASE_HEIGHT)
+        };
+        if let Some(post_process) = self.post_process.as_mut() {
+            post_process
+                .bind_mut()
+                .sync_playfield(ctx.viewport_size, playfield_size, logical_size);
+        }
+        if let Some(pillarbox) = self.pillarbox.as_mut() {
+            pillarbox.bind_mut().sync(
+                ctx.gfx.pillarbox_style,
+                ctx.viewport_size,
+                playfield_size,
+                false,
+            );
+        }
+        if !ctx.plan.mask_enabled || ctx.letterbox_on {
+            self.hide_viewport_mask();
+            return;
+        }
+        self.sync_viewport_mask_at(center, ctx.viewport_size, ctx.plan);
     }
 
     fn is_full_field_presentation(&self) -> bool {
@@ -492,5 +605,26 @@ mod tests {
             centered_window_position((0, 0), (1280, 800), (1280, 800)),
             (0, 0)
         );
+    }
+
+    #[test]
+    fn clamp_widescreen_camera_x_clamps_edges_passes_interior_and_centers_narrow_maps() {
+        // Left edge clamps to half of mask_world_w.
+        assert!((clamp_widescreen_camera_x(160.0, 398.0, 1024.0) - 199.0).abs() < 1e-4);
+        assert!((clamp_widescreen_camera_x(0.0, 398.0, 1024.0) - 199.0).abs() < 1e-4);
+
+        // Right edge clamps to map_w - half of mask_world_w.
+        assert!((clamp_widescreen_camera_x(900.0, 398.0, 1024.0) - 825.0).abs() < 1e-4);
+        assert!((clamp_widescreen_camera_x(1024.0, 398.0, 1024.0) - 825.0).abs() < 1e-4);
+
+        // Interior passes through untouched.
+        assert!((clamp_widescreen_camera_x(512.0, 398.0, 1024.0) - 512.0).abs() < 1e-4);
+        assert!((clamp_widescreen_camera_x(199.0, 398.0, 1024.0) - 199.0).abs() < 1e-4);
+        assert!((clamp_widescreen_camera_x(825.0, 398.0, 1024.0) - 825.0).abs() < 1e-4);
+
+        // Maps narrower than mask_world_w center horizontally at map_w / 2.
+        assert!((clamp_widescreen_camera_x(160.0, 398.0, 320.0) - 160.0).abs() < 1e-4);
+        assert!((clamp_widescreen_camera_x(50.0, 398.0, 360.0) - 180.0).abs() < 1e-4);
+        assert!((clamp_widescreen_camera_x(398.0, 398.0, 398.0) - 199.0).abs() < 1e-4);
     }
 }

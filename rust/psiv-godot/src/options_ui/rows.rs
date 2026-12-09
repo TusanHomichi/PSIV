@@ -3,7 +3,7 @@
 
 use godot::classes::control::{FocusMode, MouseFilter, SizeFlags};
 use godot::classes::{
-    Button, ColorRect, Control, HBoxContainer, Label, PanelContainer, StyleBoxFlat, VBoxContainer,
+    Button, ColorRect, Control, HBoxContainer, Label, PanelContainer, VBoxContainer,
 };
 use godot::global::HorizontalAlignment;
 use godot::prelude::*;
@@ -13,198 +13,15 @@ use crate::options_model::{
     OptionRow, OptionsTab, RowControl, format_binding_slot, sections_for_tab,
 };
 use crate::options_ui::rebind::{RebindListenState, deadzone_threshold, stick_exceeds_deadzone};
-use crate::shell_ui::theme::{
-    BORDER_SUBTLE, GLASS_SURFACE, GLASS_SURFACE_DEEP, GLASS_SURFACE_DISABLED, GLASS_SURFACE_FOCUS,
-    glass_box,
-};
 use crate::shell_ui::{
     BORDER_FOCUS, BORDER_GLASS, ChoicePill, PILL_OFF_BG, SliderWidget, TEXT_CYAN, TEXT_GOLD,
     TEXT_MUTED, TEXT_WHITE, TRACK_BG, TogglePill, clear_children, compact_card, scaled_font,
     section_header, styled_label_aligned,
 };
 
-/// Quantized layout key controlling invalidation of [`OptionsStyleCache`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct StyleCacheKey {
-    scale_milli: u32,
-    is_drawer: bool,
-}
-
-impl StyleCacheKey {
-    pub(crate) fn from_layout(eff_scale: f32, is_drawer: bool) -> Self {
-        Self {
-            scale_milli: (eff_scale.max(0.0) * 1000.0).round() as u32,
-            is_drawer,
-        }
-    }
-
-    pub(crate) fn row_padding(self) -> (f32, f32) {
-        let eff_scale = self.scale_milli as f32 / 1000.0;
-        let pad_x = (if self.is_drawer { 9.0 } else { 12.0 }) * eff_scale;
-        let pad_y = (if self.is_drawer { 5.0 } else { 6.0 }) * eff_scale;
-        (pad_x, pad_y)
-    }
-}
-
-/// Visual state of a compact/binding button inside Options rows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum BindingButtonState {
-    Normal,
-    Focused,
-    Listening,
-    Modified,
-}
-
-impl BindingButtonState {
-    pub(crate) const fn resolve(
-        is_listening: bool,
-        is_slot_focused: bool,
-        is_modified: bool,
-    ) -> Self {
-        if is_listening {
-            Self::Listening
-        } else if is_slot_focused {
-            Self::Focused
-        } else if is_modified {
-            Self::Modified
-        } else {
-            Self::Normal
-        }
-    }
-}
-
-struct CachedStyleBoxes {
-    row_normal: Gd<StyleBoxFlat>,
-    row_focused: Gd<StyleBoxFlat>,
-    tab_active: Gd<StyleBoxFlat>,
-    tab_inactive: Gd<StyleBoxFlat>,
-    btn_normal: Gd<StyleBoxFlat>,
-    btn_focused: Gd<StyleBoxFlat>,
-    btn_listening: Gd<StyleBoxFlat>,
-    btn_modified: Gd<StyleBoxFlat>,
-    btn_pressed: Gd<StyleBoxFlat>,
-    btn_disabled: Gd<StyleBoxFlat>,
-}
-
-/// Reusable `StyleBoxFlat` cache for `OptionsOverlay`, invalidated only when
-/// `ui_scale` or drawer/modal padding changes, and cleared on shutdown/exit.
-#[derive(Default)]
-pub(crate) struct OptionsStyleCache {
-    key: Option<StyleCacheKey>,
-    generation: u64,
-    boxes: Option<CachedStyleBoxes>,
-}
-
-impl OptionsStyleCache {
-    pub(crate) const fn new() -> Self {
-        Self {
-            key: None,
-            generation: 0,
-            boxes: None,
-        }
-    }
-
-    pub(crate) const fn generation(&self) -> u64 {
-        self.generation
-    }
-
-    /// Ensures cached styleboxes match `(eff_scale, is_drawer)`, rebuilding only
-    /// when invalidated. Returns `true` if rebuilt.
-    pub(crate) fn ensure_for(&mut self, eff_scale: f32, is_drawer: bool) -> bool {
-        let next_key = StyleCacheKey::from_layout(eff_scale, is_drawer);
-        if self.key == Some(next_key) && self.boxes.is_some() {
-            return false;
-        }
-        let (pad_x, pad_y) = next_key.row_padding();
-        self.boxes = Some(CachedStyleBoxes {
-            row_normal: glass_box(GLASS_SURFACE, BORDER_GLASS, 1, 6, pad_x, pad_y),
-            row_focused: glass_box(GLASS_SURFACE_FOCUS, BORDER_FOCUS, 2, 6, pad_x, pad_y),
-            tab_active: glass_box(GLASS_SURFACE_FOCUS, BORDER_FOCUS, 1, 6, 12.0, 6.0),
-            tab_inactive: glass_box(GLASS_SURFACE, BORDER_GLASS, 1, 6, 12.0, 6.0),
-            btn_normal: glass_box(GLASS_SURFACE_DEEP, BORDER_GLASS, 1, 6, 12.0, 5.0),
-            btn_focused: glass_box(GLASS_SURFACE_FOCUS, BORDER_FOCUS, 1, 6, 12.0, 5.0),
-            btn_listening: glass_box(GLASS_SURFACE_FOCUS, BORDER_FOCUS, 2, 6, 12.0, 5.0),
-            btn_modified: glass_box(GLASS_SURFACE_DEEP, TEXT_GOLD, 1, 6, 12.0, 5.0),
-            btn_pressed: glass_box(GLASS_SURFACE_DEEP, TEXT_CYAN, 1, 6, 12.0, 5.0),
-            btn_disabled: glass_box(GLASS_SURFACE_DISABLED, BORDER_SUBTLE, 1, 6, 12.0, 5.0),
-        });
-        self.key = Some(next_key);
-        self.generation = self.generation.wrapping_add(1);
-        true
-    }
-
-    /// Releases all cached Godot `StyleBoxFlat` resources cleanly on exit.
-    pub(crate) fn clear(&mut self) {
-        self.boxes = None;
-        self.key = None;
-        self.generation = self.generation.wrapping_add(1);
-    }
-
-    pub(crate) fn apply_row_card(&self, panel: &mut Gd<PanelContainer>, focused: bool) {
-        let Some(boxes) = self.boxes.as_ref() else {
-            return;
-        };
-        let style = if focused {
-            &boxes.row_focused
-        } else {
-            &boxes.row_normal
-        };
-        panel.add_theme_stylebox_override("panel", style);
-    }
-
-    pub(crate) fn apply_tab_button(&self, button: &mut Gd<Button>, active: bool) {
-        let Some(boxes) = self.boxes.as_ref() else {
-            crate::shell_ui::style_tab_button(button, active);
-            return;
-        };
-        button.set_h_size_flags(SizeFlags::EXPAND_FILL);
-        button.add_theme_font_size_override("font_size", 15);
-        let normal = if active {
-            &boxes.tab_active
-        } else {
-            &boxes.tab_inactive
-        };
-        button.add_theme_stylebox_override("normal", normal);
-        button.add_theme_stylebox_override("hover", &boxes.tab_active);
-        button.add_theme_stylebox_override("focus", &boxes.tab_active);
-        button.add_theme_stylebox_override("pressed", &boxes.tab_active);
-        button.add_theme_color_override("font_color", if active { TEXT_GOLD } else { TEXT_MUTED });
-        button.add_theme_color_override("font_hover_color", TEXT_GOLD);
-        button.add_theme_color_override("font_focus_color", TEXT_GOLD);
-        button.add_theme_color_override("font_pressed_color", TEXT_CYAN);
-    }
-
-    pub(crate) fn apply_compact_button(
-        &self,
-        button: &mut Gd<Button>,
-        state: BindingButtonState,
-        font_px: Option<i32>,
-    ) {
-        let Some(boxes) = self.boxes.as_ref() else {
-            return;
-        };
-        button.set_h_size_flags(SizeFlags::SHRINK_CENTER);
-        if let Some(px) = font_px {
-            button.add_theme_font_size_override("font_size", px);
-        }
-        let (normal, font_color) = match state {
-            BindingButtonState::Normal => (&boxes.btn_normal, TEXT_WHITE),
-            BindingButtonState::Focused => (&boxes.btn_focused, TEXT_CYAN),
-            BindingButtonState::Listening => (&boxes.btn_listening, TEXT_GOLD),
-            BindingButtonState::Modified => (&boxes.btn_modified, TEXT_GOLD),
-        };
-        button.add_theme_stylebox_override("normal", normal);
-        button.add_theme_stylebox_override("hover", &boxes.btn_focused);
-        button.add_theme_stylebox_override("focus", &boxes.btn_focused);
-        button.add_theme_stylebox_override("pressed", &boxes.btn_pressed);
-        button.add_theme_stylebox_override("disabled", &boxes.btn_disabled);
-        button.add_theme_color_override("font_color", font_color);
-        button.add_theme_color_override("font_hover_color", TEXT_GOLD);
-        button.add_theme_color_override("font_focus_color", TEXT_GOLD);
-        button.add_theme_color_override("font_pressed_color", TEXT_CYAN);
-        button.add_theme_color_override("font_disabled_color", TEXT_MUTED);
-    }
-}
+pub(crate) use super::style_cache::{
+    BindingButtonState, OptionsChrome, OptionsStyleCache, StyleCacheKey, effective_row_scale,
+};
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum RowUiAction {
@@ -495,11 +312,7 @@ pub(crate) fn build_tab_rows<T: ActionSink + GodotClass>(
         is_drawer,
         panel_w,
     } = *layout;
-    let eff_scale = if is_drawer {
-        scale.min((panel_w / 490.0).max(0.85))
-    } else {
-        scale
-    };
+    let eff_scale = effective_row_scale(scale, is_drawer, panel_w);
     let font_row = scaled_font(if is_drawer { 13 } else { 14 }, eff_scale);
     let font_btn = scaled_font(if is_drawer { 12 } else { 13 }, eff_scale);
     let sep = ((if is_drawer { 5.0 } else { 8.0 }) * eff_scale).round() as i32;

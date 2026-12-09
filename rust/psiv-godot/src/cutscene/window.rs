@@ -69,11 +69,9 @@ impl CutsceneLayer {
                     rect.position + Vector2::new(x as f32 * 8.0, y as f32 * 8.0),
                     Vector2::new(8.0, 8.0),
                 );
-                (tiles.get(role).clone(), dest)
+                tiles.quad(role, dest)
             })
             .collect();
-        for (texture, dest) in cells {
-            self.base_mut().draw_texture_rect(&texture, dest, false);
-        }
+        crate::window_chrome::draw_quads(&mut self.base_mut(), &cells);
     }
 }

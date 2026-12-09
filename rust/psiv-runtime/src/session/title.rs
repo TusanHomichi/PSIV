@@ -64,6 +64,7 @@
 use psiv_core::{Direction, Input, RETAIL_SLOT_COUNT};
 
 use crate::pad::{Button, Pad};
+use crate::save::SaveSlotSummary;
 
 use super::cursor::{SFX_MOVING_CURSOR, SFX_SELECTION, wrap_index};
 use super::{Frame, FrameMode, Mode, Session};
@@ -169,6 +170,7 @@ pub(crate) struct TitleMode {
     elapsed: u32,
     cursor: usize,
     slots: [bool; RETAIL_SLOT_COUNT],
+    slot_summaries: [Option<SaveSlotSummary>; RETAIL_SLOT_COUNT],
     /// Retail `Game_Cleared_Flag`: unlocks Sound Test via Cancel on `Menu`.
     game_cleared: bool,
     /// Number of tracks in `title/sound_test.json` (48 in US retail).
@@ -205,6 +207,7 @@ impl TitleMode {
             elapsed: 0,
             cursor: 0,
             slots,
+            slot_summaries: [None, None, None],
             game_cleared,
             sound_test_tracks,
             sound_test_last_played: None,
@@ -218,6 +221,14 @@ impl TitleMode {
             autostart,
             sound: None,
         }
+    }
+
+    pub(crate) fn with_slot_summaries(
+        mut self,
+        slot_summaries: [Option<SaveSlotSummary>; RETAIL_SLOT_COUNT],
+    ) -> Self {
+        self.slot_summaries = slot_summaries;
+        self
     }
 
     /// The step's or pick's sound this frame, once.
@@ -501,6 +512,9 @@ impl TitleMode {
             if let Some(row) = self.slots.get_mut(slot) {
                 *row = false;
             }
+            if let Some(summary) = self.slot_summaries.get_mut(slot) {
+                *summary = None;
+            }
             self.phase = TitlePhase::Menu;
             self.cursor = 0;
             self.ticks = 0;
@@ -594,7 +608,8 @@ impl Session {
     /// and a defeat's one way in. Every window closes, and the press that
     /// brought the title up is blocked until it is released.
     pub(crate) fn enter_title(&mut self) -> TitleView {
-        let slots = self.save_slots();
+        let slot_summaries = self.save_slot_summaries();
+        let slots = std::array::from_fn(|i| slot_summaries[i].is_some());
         let game_cleared = self.game_cleared();
         let sound_test_tracks = self
             .runtime
@@ -603,16 +618,24 @@ impl Session {
             .map_or(0, |st| st.tracks.len());
         let autostart = self.title_autostart;
         self.clear_modals();
-        self.mode = Mode::Title(Box::new(TitleMode::new(
-            slots,
-            game_cleared,
-            sound_test_tracks,
-            autostart,
-        )));
+        self.mode = Mode::Title(Box::new(
+            TitleMode::new(slots, game_cleared, sound_test_tracks, autostart)
+                .with_slot_summaries(slot_summaries),
+        ));
         self.accept_blocked = true;
         match &self.mode {
             Mode::Title(mode) => mode.view(),
             _ => unreachable!("the title was just installed"),
+        }
+    }
+
+    /// Cached read-only save slot summaries for the active title screen
+    /// (`[None, None, None]` outside title mode or when no save store is bound).
+    #[must_use]
+    pub fn title_slot_summaries(&self) -> [Option<SaveSlotSummary>; RETAIL_SLOT_COUNT] {
+        match &self.mode {
+            Mode::Title(mode) => mode.slot_summaries.clone(),
+            _ => [None, None, None],
         }
     }
 

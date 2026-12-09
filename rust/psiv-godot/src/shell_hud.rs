@@ -19,8 +19,9 @@ use godot::prelude::*;
 
 use crate::Field;
 use crate::shell_ui::{
-    BORDER_FOCUS, BORDER_GLASS, LAYER_HUD, TEXT_CYAN, TEXT_GOLD, TEXT_WHITE, ToastTone, UiChime,
-    compact_card, scaled_font, styled_label_aligned, ui_scale_factor,
+    BORDER_FOCUS, BORDER_GLASS, GLASS_SURFACE, LAYER_HUD, TEXT_CYAN, TEXT_GOLD, TEXT_WHITE,
+    ToastTone, UiChime, compact_card, glass_box, scaled_border_width, scaled_font, scaled_radius,
+    styled_label_aligned, ui_scale_factor,
 };
 
 const SCREENSHOT_DIR_ENV: &str = "PSIV_SCREENSHOT_DIR";
@@ -166,15 +167,19 @@ pub(crate) struct ShellRuntimeState {
 pub(crate) struct ShellHud {
     base: Base<CanvasLayer>,
     root_margin: Option<Gd<MarginContainer>>,
+    row: Option<Gd<HBoxContainer>>,
     turbo_card: Option<Gd<PanelContainer>>,
     turbo_label: Option<Gd<Label>>,
     fps_card: Option<Gd<PanelContainer>>,
     fps_label: Option<Gd<Label>>,
     paused_card: Option<Gd<PanelContainer>>,
+    paused_label: Option<Gd<Label>>,
     fps_tracker: FpsTracker,
     fps_enabled: bool,
     last_turbo: usize,
     last_fps_text: String,
+    ui_scale_pct: u8,
+    last_applied_scale: f32,
 }
 
 impl ShellHud {
@@ -182,16 +187,73 @@ impl ShellHud {
         Gd::from_init_fn(|base| Self {
             base,
             root_margin: None,
+            row: None,
             turbo_card: None,
             turbo_label: None,
             fps_card: None,
             fps_label: None,
             paused_card: None,
+            paused_label: None,
             fps_tracker: FpsTracker::default(),
             fps_enabled: false,
             last_turbo: 0,
             last_fps_text: String::new(),
+            ui_scale_pct: 100,
+            last_applied_scale: 0.0,
         })
+    }
+
+    pub(crate) fn set_ui_scale_pct(&mut self, ui_scale_pct: u8) {
+        if self.ui_scale_pct != ui_scale_pct {
+            self.ui_scale_pct = ui_scale_pct;
+            self.apply_scale_if_needed();
+        }
+    }
+
+    fn apply_scale_if_needed(&mut self) {
+        let vp_h = self
+            .base()
+            .get_viewport()
+            .map_or(800.0, |vp| vp.get_visible_rect().size.y);
+        let scale = ui_scale_factor(vp_h, self.ui_scale_pct);
+        if (scale - self.last_applied_scale).abs() <= 1e-3 {
+            return;
+        }
+        self.last_applied_scale = scale;
+        let font_sz = scaled_font(12, scale);
+        let pad_x = 10.0 * scale;
+        let pad_y = 4.0 * scale;
+        let bw = scaled_border_width(1, scale);
+        let radius = scaled_radius(6.0, scale);
+        if let Some(margin) = self.root_margin.as_mut() {
+            margin.add_theme_constant_override("margin_left", (18.0 * scale).round() as i32);
+            margin.add_theme_constant_override("margin_top", (14.0 * scale).round() as i32);
+        }
+        if let Some(row) = self.row.as_mut() {
+            row.add_theme_constant_override("separation", (8.0 * scale).round() as i32);
+        }
+        for label in [
+            self.turbo_label.as_mut(),
+            self.fps_label.as_mut(),
+            self.paused_label.as_mut(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            label.add_theme_font_size_override("font_size", font_sz);
+        }
+        for (card, border) in [
+            (self.turbo_card.as_mut(), TEXT_CYAN),
+            (self.fps_card.as_mut(), BORDER_GLASS),
+            (self.paused_card.as_mut(), BORDER_FOCUS),
+        ] {
+            if let Some(card) = card {
+                card.add_theme_stylebox_override(
+                    "panel",
+                    &glass_box(GLASS_SURFACE, border, bw, radius, pad_x, pad_y),
+                );
+            }
+        }
     }
 
     fn refresh_fps_label(&mut self) {
@@ -211,7 +273,9 @@ impl ShellHud {
         turbo_steps: usize,
         show_fps_hud: bool,
         unfocused_paused: bool,
+        ui_scale_pct: u8,
     ) {
+        self.ui_scale_pct = ui_scale_pct;
         let show_turbo = visible && turbo_steps > 1;
         let show_fps = visible && show_fps_hud;
         let show_paused = visible && unfocused_paused;
@@ -226,6 +290,7 @@ impl ShellHud {
         if !any {
             return;
         }
+        self.apply_scale_if_needed();
         if let Some(card) = self.turbo_card.as_mut() {
             card.set_visible(show_turbo);
         }
@@ -312,11 +377,14 @@ impl ICanvasLayer for ShellHud {
         self.base_mut().add_child(&margin);
 
         self.root_margin = Some(margin);
+        self.row = Some(row);
         self.turbo_card = Some(turbo_card);
         self.turbo_label = Some(turbo_label);
         self.fps_card = Some(fps_card);
         self.fps_label = Some(fps_label);
         self.paused_card = Some(paused_card);
+        self.paused_label = Some(paused_label);
+        self.apply_scale_if_needed();
     }
 
     fn process(&mut self, delta: f64) {
@@ -415,10 +483,11 @@ impl Field {
         let neutral = self.settings_store.is_verification_neutral();
         if neutral {
             if let Some(hud) = self.shell_hud.as_mut() {
-                hud.bind_mut().sync(false, 1, false, false);
+                hud.bind_mut().sync(false, 1, false, false, 100);
             }
             return;
         }
+        let ui_scale_pct = self.settings_store.settings().graphics.ui_scale_pct;
         let gp = &self.settings_store.settings().gameplay;
         let show_fps = gp.show_fps_hud;
         let show_turbo = gp.show_turbo_badge;
@@ -430,8 +499,13 @@ impl Field {
         let turbo_steps = if show_turbo { self.turbo_steps() } else { 1 };
         let visible = !overlay_blocking;
         if let Some(hud) = self.shell_hud.as_mut() {
-            hud.bind_mut()
-                .sync(visible, turbo_steps, show_fps, pause_unfocused);
+            hud.bind_mut().sync(
+                visible,
+                turbo_steps,
+                show_fps,
+                pause_unfocused,
+                ui_scale_pct,
+            );
         }
     }
 }

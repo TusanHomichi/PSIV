@@ -181,6 +181,13 @@ fn latest_prior_mod_profile(
     best.map(|(_, _, profile)| profile)
 }
 
+/// Resolves the default `saves` directory before `PSIV_SAVE_DIR` or mod
+/// profile isolation: `<portable_root>/saves` when portable mode is active,
+/// otherwise `<user_data>/saves`.
+pub(crate) fn resolve_default_saves_dir(user_data: &Path, portable_root: Option<&Path>) -> PathBuf {
+    portable_root.unwrap_or(user_data).join("saves")
+}
+
 /// The run's save directory as a store, plus any `mod_profile.json` mismatch
 /// notice to surface in-game.
 ///
@@ -193,8 +200,13 @@ fn latest_prior_mod_profile(
 /// and attach the active [`ModProfile`] so the sidecar stays current on save.
 pub(crate) fn session_store(active_mods: &[ModManifest]) -> ResolvedSaveStore {
     let override_dir = std::env::var_os(SAVE_DIR_ENV).filter(|value| !value.is_empty());
-    let default_saves =
-        PathBuf::from(Os::singleton().get_user_data_dir().to_string()).join("saves");
+    let os = Os::singleton();
+    let user_data = PathBuf::from(os.get_user_data_dir().to_string());
+    let executable = PathBuf::from(os.get_executable_path().to_string());
+    let data_dir_env = std::env::var_os(crate::install::DATA_DIR_ENV);
+    let portable_root =
+        crate::install::resolve_portable_data_root(data_dir_env.as_deref(), Some(&executable));
+    let default_saves = resolve_default_saves_dir(&user_data, portable_root.as_deref());
     let arguments: Vec<OsString> = std::env::args_os().collect();
     match resolve_save_directory_for_mods(
         &arguments,
@@ -508,6 +520,39 @@ mod tests {
         assert_eq!(
             inspect_save_profile_with_fallback(&reordered_dir, None, &reordered),
             None
+        );
+    }
+
+    #[test]
+    fn portable_mode_resolves_saves_under_portable_root_while_preserving_overrides_and_script_guard()
+     {
+        let user_data = Path::new("/home/player/.local/share/PSIV");
+        let portable = Path::new("/usb/psiv-portable");
+        let portable_saves = resolve_default_saves_dir(user_data, Some(portable));
+        assert_eq!(portable_saves, portable.join("saves"));
+        assert_eq!(
+            resolve_default_saves_dir(user_data, None),
+            user_data.join("saves")
+        );
+
+        // Interactive portable run saves under `<portable>/saves`.
+        assert_eq!(
+            resolve_save_directory(&["--main-pack", "psiv.pck"], None, &portable_saves),
+            Ok(portable.join("saves"))
+        );
+        // `PSIV_SAVE_DIR` always takes precedence over portable mode.
+        assert_eq!(
+            resolve_save_directory(
+                &["--main-pack", "psiv.pck"],
+                Some(OsStr::new(RUN_DIR)),
+                &portable_saves,
+            ),
+            Ok(PathBuf::from(RUN_DIR))
+        );
+        // Scripted runs without `PSIV_SAVE_DIR` are still refused in portable mode.
+        assert_eq!(
+            resolve_save_directory(&scripted(), None, &portable_saves),
+            Err(SaveDirError)
         );
     }
 }

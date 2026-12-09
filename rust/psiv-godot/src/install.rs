@@ -23,6 +23,13 @@ use psiv_data::ModUserSettings;
 /// The environment variable that names a runtime pack directory.
 const PACK_ENV: &str = "PSIV_RUNTIME_PACK";
 
+/// The environment variable that opts into a portable data root for
+/// `runtime-pack`, `saves`, `mods`, and `settings.json`.
+pub(crate) const DATA_DIR_ENV: &str = "PSIV_DATA_DIR";
+
+/// Sentinel file placed beside the executable to opt into portable mode.
+pub(crate) const PORTABLE_SENTINEL: &str = "portable.txt";
+
 /// The environment variable that names explicit mod directories (OS path list
 /// separator: `:` on Linux/macOS, `;` on Windows) or `"none"` / `"0"` to
 /// disable automatic mod discovery.
@@ -47,22 +54,88 @@ pub(crate) enum Install {
     Checkout { root: PathBuf },
 }
 
+/// Resolves an opt-in portable data root:
+/// 1. `PSIV_DATA_DIR` when set and non-empty.
+/// 2. The directory containing `executable` when a `portable.txt` sentinel file
+///    exists beside it.
+///
+/// Returns `None` when neither is active.
+pub(crate) fn resolve_portable_data_root(
+    data_dir_env: Option<&OsStr>,
+    executable: Option<&Path>,
+) -> Option<PathBuf> {
+    if let Some(dir) = data_dir_env.filter(|value| !value.is_empty()) {
+        return Some(PathBuf::from(dir));
+    }
+    let exe_dir = executable?.parent()?;
+    exe_dir
+        .join(PORTABLE_SENTINEL)
+        .is_file()
+        .then(|| exe_dir.to_path_buf())
+}
+
 impl Install {
+    /// Pure resolver backing [`Install::current`]: applies opt-in portable data
+    /// root resolution (`PSIV_DATA_DIR` or `portable.txt` beside `executable`).
+    pub(crate) fn resolve(
+        is_template: bool,
+        user_data: PathBuf,
+        executable: PathBuf,
+        checkout_root: PathBuf,
+        data_dir_env: Option<&OsStr>,
+    ) -> Self {
+        let portable_root = resolve_portable_data_root(data_dir_env, Some(&executable));
+        if is_template {
+            Install::Installed {
+                user_data: portable_root.unwrap_or(user_data),
+                executable,
+            }
+        } else {
+            Install::Checkout {
+                root: portable_root.unwrap_or(checkout_root),
+            }
+        }
+    }
+
     /// This run's kind, from Godot.
     pub(crate) fn current() -> Self {
         let os = Os::singleton();
-        if os.has_feature("template") {
-            Install::Installed {
-                user_data: PathBuf::from(os.get_user_data_dir().to_string()),
-                executable: PathBuf::from(os.get_executable_path().to_string()),
-            }
+        let is_template = os.has_feature("template");
+        let user_data = PathBuf::from(os.get_user_data_dir().to_string());
+        let executable = PathBuf::from(os.get_executable_path().to_string());
+        let checkout_root = if is_template {
+            PathBuf::new()
         } else {
-            let root = ProjectSettings::singleton()
-                .globalize_path("res://..")
-                .to_string();
-            Install::Checkout {
-                root: PathBuf::from(root),
-            }
+            PathBuf::from(
+                ProjectSettings::singleton()
+                    .globalize_path("res://..")
+                    .to_string(),
+            )
+        };
+        let data_dir_env = std::env::var_os(DATA_DIR_ENV);
+        Self::resolve(
+            is_template,
+            user_data,
+            executable,
+            checkout_root,
+            data_dir_env.as_deref(),
+        )
+    }
+
+    /// The active data root (`user_data` for installed builds, `root` for
+    /// checkouts, or the portable root when opted in).
+    pub(crate) fn data_root(&self) -> &Path {
+        match self {
+            Install::Installed { user_data, .. } => user_data,
+            Install::Checkout { root } => root,
+        }
+    }
+
+    /// The exported build's executable path; `None` for a checkout.
+    pub(crate) fn executable(&self) -> Option<&Path> {
+        match self {
+            Install::Installed { executable, .. } => Some(executable),
+            Install::Checkout { .. } => None,
         }
     }
 
@@ -778,5 +851,63 @@ mod tests {
         assert_eq!(err.mod_id, "bad-scene");
         assert_eq!(err.file, "scenes/bad.script");
         assert!(err.detail.contains("99"), "{err}");
+    }
+
+    #[test]
+    fn portable_mode_resolves_from_env_or_sentinel_and_respects_pack_override() {
+        let scratch = psiv_testkit::scratch_dir("install-portable");
+        let exe_dir = scratch.join("bundle");
+        std::fs::create_dir_all(&exe_dir).unwrap();
+        let exe = exe_dir.join("psiv.x86_64");
+        let user_data = scratch.join("os-user-data");
+        let env_root = scratch.join("env-portable");
+
+        // Neither env nor sentinel -> standard OS user_data.
+        assert_eq!(resolve_portable_data_root(None, Some(&exe)), None);
+        assert_eq!(
+            resolve_portable_data_root(Some(OsStr::new("")), Some(&exe)),
+            None
+        );
+
+        // Sentinel file beside executable activates portable root.
+        std::fs::write(exe_dir.join(PORTABLE_SENTINEL), b"").unwrap();
+        assert_eq!(
+            resolve_portable_data_root(None, Some(&exe)),
+            Some(exe_dir.clone())
+        );
+        let sentinel_install =
+            Install::resolve(true, user_data.clone(), exe.clone(), PathBuf::new(), None);
+        assert_eq!(sentinel_install.data_root(), exe_dir.as_path());
+        assert_eq!(
+            resolve_pack_directory(None, &sentinel_install),
+            exe_dir.join(PACK_NAME)
+        );
+        assert_eq!(sentinel_install.mods_dir(), exe_dir.join(MODS_NAME));
+
+        // PSIV_DATA_DIR takes priority over portable.txt.
+        assert_eq!(
+            resolve_portable_data_root(Some(env_root.as_os_str()), Some(&exe)),
+            Some(env_root.clone())
+        );
+        let env_install = Install::resolve(
+            true,
+            user_data,
+            exe,
+            PathBuf::new(),
+            Some(env_root.as_os_str()),
+        );
+        assert_eq!(env_install.data_root(), env_root.as_path());
+        assert_eq!(
+            resolve_pack_directory(None, &env_install),
+            env_root.join(PACK_NAME)
+        );
+        assert_eq!(env_install.mods_dir(), env_root.join(MODS_NAME));
+
+        // PSIV_RUNTIME_PACK always beats portable mode.
+        let explicit_pack = scratch.join("explicit-pack");
+        assert_eq!(
+            resolve_pack_directory(Some(explicit_pack.as_os_str()), &env_install),
+            explicit_pack
+        );
     }
 }

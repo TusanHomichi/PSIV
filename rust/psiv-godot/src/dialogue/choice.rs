@@ -39,14 +39,11 @@ impl ChoiceView {
         let mut out = Vec::new();
         let cell = Vector2::new(8.0, 8.0);
         for (role, x, y) in nine_slice(self.cells.0, self.cells.1) {
-            out.push(Quad {
-                texture: view.tiles.get(role).clone(),
-                dest: Rect2::new(
-                    self.origin + Vector2::new(x as f32 * 8.0, y as f32 * 8.0),
-                    cell,
-                ),
-                src: Rect2::new(Vector2::ZERO, cell),
-            });
+            let dest = Rect2::new(
+                self.origin + Vector2::new(x as f32 * 8.0, y as f32 * 8.0),
+                cell,
+            );
+            out.push(view.tiles.quad(role, dest));
         }
         for (row, label) in ["YES", "NO"].iter().enumerate() {
             for (column, ch) in label.bytes().enumerate() {

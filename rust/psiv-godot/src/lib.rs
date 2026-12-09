@@ -52,10 +52,12 @@ mod rewritten_npcs;
 mod runtime_events;
 mod rust_heap;
 mod save_dir;
+mod self_check;
 mod settings_store;
 mod shell_hud;
 mod shell_ui;
 mod shop;
+mod smooth_camera;
 #[path = "sound_hooks.rs"]
 mod sound_hooks;
 mod tape_feed;
@@ -308,6 +310,8 @@ struct Field {
     title_build_failed: bool,
     mod_title_state: Option<mod_ui::ModTitleState>,
     title_mods: Option<Gd<mod_ui::TitleModsOverlay>>,
+    title_slot_details: Option<title_bridge::TitleSlotDetailPanel>,
+    smooth_camera: smooth_camera::SmoothCamera,
     battle_screen: Option<Gd<BattleScreen>>,
     battle_files: Option<psiv_data::BattleFiles>,
     battle_field_visibility: Option<battle::FieldVisibility>,
@@ -459,6 +463,8 @@ impl INode2D for Field {
             title_build_failed: false,
             mod_title_state: None,
             title_mods: None,
+            title_slot_details: None,
+            smooth_camera: smooth_camera::SmoothCamera::default(),
             battle_screen: None,
             battle_files: None,
             battle_field_visibility: None,
@@ -495,6 +501,7 @@ impl INode2D for Field {
     fn on_notification(&mut self, what: CanvasItemNotification) {
         self.handle_window_notification(what);
         if what == CanvasItemNotification::EXIT_TREE {
+            self.dispose_title_slot_details();
             if let Some(post_process) = self.post_process.as_mut() {
                 post_process.bind_mut().shutdown();
             }
@@ -511,6 +518,11 @@ impl INode2D for Field {
     }
 
     fn ready(&mut self) {
+        if self_check::is_requested_from_os() {
+            let code = self_check::run_and_report();
+            self.base().get_tree().quit_ex().exit_code(code).done();
+            return;
+        }
         // Characters sort by their feet line, like the hardware's sprite
         // ordering: standing north of an NPC puts you behind them.
         self.base_mut().set_y_sort_enabled(true);
@@ -755,9 +767,11 @@ impl INode2D for Field {
         }
         let apply_window = !self.settings_store.is_verification_neutral();
         self.apply_live_settings(apply_window, apply_window);
+        self.sync_qol_settings();
         self.load_map_visuals();
         self.play_map_music();
         self.sync_visuals(false);
+        self.snap_smooth_camera();
         self.sync_viewport();
         self.start_transition(TransitionKind::GameStart);
         godot_print!(
@@ -768,11 +782,16 @@ impl INode2D for Field {
         );
     }
 
+    fn process(&mut self, _delta: f64) {
+        self.apply_smooth_camera_presentation();
+    }
+
     fn physics_process(&mut self, _delta: f64) {
         if let Some(audio) = self.audio.as_mut() {
             audio.fill();
         }
         let options_open = self.poll_options_and_apply();
+        self.sync_qol_settings();
         let shell_paused = self.poll_pause_and_shell();
         if options_open || shell_paused {
             self.sync_viewport();
@@ -822,6 +841,7 @@ impl INode2D for Field {
                 self.sync_display(true);
             }
         }
+        self.record_smooth_camera_tick();
         self.sync_viewport();
     }
 }

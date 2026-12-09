@@ -10,8 +10,8 @@ use godot::classes::box_container::AlignmentMode;
 use godot::classes::control::{LayoutPreset, MouseFilter, SizeFlags};
 use godot::classes::{
     Button, CanvasLayer, CenterContainer, Control, HBoxContainer, ICanvasLayer, Input, InputEvent,
-    InputEventJoypadButton, InputEventJoypadMotion, InputEventKey, Label, MarginContainer,
-    PanelContainer, ScrollContainer, VBoxContainer,
+    InputEventJoypadButton, InputEventJoypadMotion, InputEventKey, MarginContainer, PanelContainer,
+    ScrollContainer,
 };
 use godot::global::{HorizontalAlignment, JoyAxis, JoyButton, Key};
 use godot::prelude::*;
@@ -20,6 +20,10 @@ use psiv_runtime::TitlePhase;
 
 use crate::input_remap::{active_controller_glyphs, record_joypad_input, record_keyboard_input};
 use crate::install::{Install, set_session_ignore_mods};
+use crate::mod_ui::title_overlay_layout::{
+    ModModalLayout, ModRowEntry, OverlayNodes, build_mod_row_card, left_label, make_hbox,
+    make_row_btn, make_vbox, set_margins, set_vis,
+};
 use crate::mod_ui::{
     ModRowStatus, ModTitleState, apply_mod_move_to_user_settings,
     apply_mod_toggle_to_user_settings, build_mod_list_with_settings, format_active_mods_banner,
@@ -29,19 +33,13 @@ use crate::mod_ui::{
 use crate::options_ui::StickAxisState;
 use crate::shell_ui::{
     BORDER_FOCUS, BORDER_GLASS, BlurBackdrop, LAYER_TITLE_MODS, OverlayBounds, PanelTransition,
-    PromptAction, TEXT_BODY, TEXT_CYAN, TEXT_ERROR, TEXT_GOLD, TEXT_GREEN, TEXT_MUTED, TEXT_WHITE,
-    apply_row_card_style, build_prompt_footer, clear_children, compact_card, divider, glass_window,
-    joy_button_prompt_action, scaled_font, style_compact_button, style_primary_button,
-    styled_label, styled_label_aligned, ui_scale_factor,
+    PromptAction, TEXT_BODY, TEXT_CYAN, TEXT_ERROR, TEXT_GOLD, TEXT_MUTED, apply_row_card_style,
+    apply_window_style, build_prompt_footer, clear_children, compact_card, divider,
+    joy_button_prompt_action, scaled_font, style_compact_button, style_primary_button_scaled,
+    styled_label, styled_label_aligned,
 };
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum RowFocusKind {
-    #[default]
-    Toggle,
-    MoveUp,
-    MoveDown,
-}
+pub(crate) use crate::mod_ui::title_overlay_layout::RowFocusKind;
 
 /// Pure focus and selection tracker for `TitleModsOverlay` so rebuilding rows
 /// on enable/disable or load-order moves restores focus onto the same mod row.
@@ -133,26 +131,6 @@ pub(crate) fn mod_modal_joy_command(
     }
 }
 
-struct ModRowEntry {
-    id: String,
-    panel: Gd<PanelContainer>,
-    up_btn: Option<Gd<Button>>,
-    dn_btn: Option<Gd<Button>>,
-    toggle_btn: Option<Gd<Button>>,
-    toggle_target: Option<(PathBuf, bool)>,
-}
-
-impl ModRowEntry {
-    fn focus_button(&mut self, kind: RowFocusKind) -> Option<&mut Gd<Button>> {
-        let (first, second, third) = match kind {
-            RowFocusKind::MoveUp => (&mut self.up_btn, &mut self.dn_btn, &mut self.toggle_btn),
-            RowFocusKind::MoveDown => (&mut self.dn_btn, &mut self.up_btn, &mut self.toggle_btn),
-            RowFocusKind::Toggle => (&mut self.toggle_btn, &mut self.up_btn, &mut self.dn_btn),
-        };
-        first.as_mut().or(second.as_mut()).or(third.as_mut())
-    }
-}
-
 enum PendingAction {
     Toggle(PathBuf, String, bool),
     MoveOrder(Vec<String>, String, isize),
@@ -174,100 +152,22 @@ struct ModalState {
     esc_key_down: bool,
 }
 
-#[derive(Default)]
-struct OverlayNodes {
-    hud_bar: Option<Gd<MarginContainer>>,
-    active_banner: Option<Gd<PanelContainer>>,
-    mods_button: Option<Gd<Button>>,
-    notice_container: Option<Gd<MarginContainer>>,
-    modal_blur: Option<BlurBackdrop>,
-    modal_host: Option<Gd<Control>>,
-    modal_col: Option<Gd<VBoxContainer>>,
-    modal_scroll: Option<Gd<ScrollContainer>>,
-    modal_rows: Option<Gd<VBoxContainer>>,
-    modal_status: Option<Gd<Label>>,
-    reload_button: Option<Gd<Button>>,
-    close_button: Option<Gd<Button>>,
-    footer_prompts: Option<Gd<HBoxContainer>>,
-}
-
-fn make_vbox(sep: i32, expand: bool) -> Gd<VBoxContainer> {
-    let mut b = VBoxContainer::new_alloc();
-    b.add_theme_constant_override("separation", sep);
-    if expand {
-        b.set_h_size_flags(SizeFlags::EXPAND_FILL);
-    }
-    b
-}
-
-fn make_hbox(sep: i32, center: bool) -> Gd<HBoxContainer> {
-    let mut b = HBoxContainer::new_alloc();
-    b.add_theme_constant_override("separation", sep);
-    if center {
-        b.set_alignment(AlignmentMode::CENTER);
-    }
-    b
-}
-
-fn left_label(text: &str, size: i32, color: Color) -> Gd<Label> {
-    styled_label_aligned(text, size, color, true, HorizontalAlignment::LEFT)
-}
-
-fn set_margins(margin: &mut Gd<MarginContainer>, margins: [i32; 4]) {
-    let sides = ["margin_left", "margin_right", "margin_top", "margin_bottom"];
-    for (side, px) in sides.into_iter().zip(margins) {
-        margin.add_theme_constant_override(side, px);
-    }
-}
-
-fn set_vis<T: Inherits<godot::classes::CanvasItem>>(node: &mut Option<Gd<T>>, vis: bool) {
-    if let Some(n) = node.as_mut() {
-        n.upcast_mut::<godot::classes::CanvasItem>()
-            .set_visible(vis);
-    }
-}
-
 fn make_bound_btn(
     label: &str,
     primary: bool,
+    scale: f32,
     owner: &Gd<TitleModsOverlay>,
     handler: fn(&mut TitleModsOverlay),
 ) -> Gd<Button> {
     let mut btn = Button::new_alloc();
     btn.set_text(label);
     if primary {
-        style_primary_button(&mut btn);
+        style_primary_button_scaled(&mut btn, scale);
     } else {
-        style_compact_button(&mut btn);
+        style_compact_button(&mut btn, scale);
     }
     btn.signals().pressed().connect_other(owner, handler);
     btn
-}
-
-fn make_row_btn(label: &str, on_press: impl FnMut() + 'static) -> Gd<Button> {
-    let mut btn = Button::new_alloc();
-    btn.set_text(label);
-    style_compact_button(&mut btn);
-    btn.signals().pressed().connect(on_press);
-    btn
-}
-
-fn format_row_title(row: &crate::mod_ui::ModListRow) -> String {
-    let prefix = row.load_slot.map_or("--".to_owned(), |s| format!("#{s}"));
-    let ver = if row.version.is_empty() {
-        String::new()
-    } else {
-        format!(" v{}", row.version)
-    };
-    let ord = row
-        .order
-        .map_or(String::new(), |o| format!("  (order {o})"));
-    let tc = if row.replaces_base {
-        "  [TOTAL CONVERSION]"
-    } else {
-        ""
-    };
-    format!("{prefix}  {}{ver}  [{}]{ord}{tc}", row.name, row.id)
 }
 
 #[derive(GodotClass)]
@@ -278,6 +178,8 @@ pub(crate) struct TitleModsOverlay {
     phase: TitlePhase,
     transition: PanelTransition,
     last_glyphs: ControllerGlyphs,
+    ui_scale_pct: u8,
+    last_viewport: Vector2,
     modal: ModalState,
     ui: OverlayNodes,
 }
@@ -290,9 +192,23 @@ impl TitleModsOverlay {
             phase: TitlePhase::Sega,
             transition: PanelTransition::new_closed(),
             last_glyphs: ControllerGlyphs::Keyboard,
+            ui_scale_pct: 100,
+            last_viewport: Vector2::new(1280.0, 800.0),
             modal: ModalState::default(),
             ui: OverlayNodes::default(),
         })
+    }
+
+    pub(crate) fn set_ui_scale_pct(&mut self, ui_scale_pct: u8) {
+        if self.ui_scale_pct == ui_scale_pct {
+            return;
+        }
+        self.ui_scale_pct = ui_scale_pct;
+        self.sync_modal_geometry();
+        self.sync_prompt_footer(true);
+        if self.modal.modal_open {
+            self.rebuild_modal_rows();
+        }
     }
 
     pub(crate) fn open_modal(&mut self) {
@@ -320,6 +236,16 @@ impl TitleModsOverlay {
         )
     }
 
+    fn viewport_size(&self) -> Vector2 {
+        self.base()
+            .get_viewport()
+            .map_or(Vector2::new(1280.0, 800.0), |vp| vp.get_visible_rect().size)
+    }
+
+    fn current_layout(&self) -> ModModalLayout {
+        ModModalLayout::for_viewport(self.viewport_size(), self.ui_scale_pct)
+    }
+
     fn show_modal(&mut self) {
         self.modal.modal_open = true;
         self.modal.stick.clear();
@@ -330,27 +256,11 @@ impl TitleModsOverlay {
         self.restore_modal_focus();
     }
 
-    fn viewport_size(&self) -> Vector2 {
-        self.base()
-            .get_viewport()
-            .map_or(Vector2::new(1280.0, 800.0), |vp| vp.get_visible_rect().size)
-    }
-
     fn sync_modal_geometry(&mut self) {
         let vp = self.viewport_size();
-        let bounds = OverlayBounds::for_viewport(vp, false);
-        let scale = ui_scale_factor(vp.y, 100);
-        let size = bounds.panel_rect.size;
-        if let Some(col) = self.ui.modal_col.as_mut() {
-            col.set_custom_minimum_size(Vector2::new((size.x - 56.0).max(560.0), 0.0));
-        }
-        if let Some(scroll) = self.ui.modal_scroll.as_mut() {
-            let h = (size.y - 230.0 * scale).max(260.0);
-            scroll.set_custom_minimum_size(Vector2::new((size.x - 72.0).max(520.0), h));
-        }
-        if let Some(blur) = self.ui.modal_blur.as_mut() {
-            blur.set_region(bounds.blur_rect, vp.x, bounds.scrim_tint);
-        }
+        self.last_viewport = vp;
+        let layout = ModModalLayout::for_viewport(vp, self.ui_scale_pct);
+        self.ui.apply_layout(layout, vp.x);
     }
 
     fn sync_transition_visuals(&mut self) {
@@ -414,7 +324,7 @@ impl TitleModsOverlay {
             return;
         }
         self.last_glyphs = family;
-        let scale = ui_scale_factor(self.viewport_size().y, 100);
+        let scale = self.current_layout().scale;
         let hints: &[(PromptAction, &str)] = match family {
             ControllerGlyphs::Auto | ControllerGlyphs::Keyboard => &[
                 (PromptAction::Mods, "Toggle Mods"),
@@ -465,8 +375,15 @@ impl TitleModsOverlay {
 
     fn sync_row_selection_visuals(&mut self) {
         let selected = self.modal.nav.selected_index();
+        let scale = self.current_layout().scale;
         for (idx, entry) in self.modal.row_entries.iter_mut().enumerate() {
-            apply_row_card_style(&mut entry.panel, idx == selected, 12.0, 8.0);
+            apply_row_card_style(
+                &mut entry.panel,
+                idx == selected,
+                12.0 * scale,
+                8.0 * scale,
+                scale,
+            );
         }
         self.restore_modal_focus();
     }
@@ -604,6 +521,7 @@ impl TitleModsOverlay {
     }
 
     fn rebuild_modal_rows(&mut self) {
+        let scale = self.current_layout().scale;
         let list_view = build_mod_list_with_settings(
             &self.state.source,
             &self.state.active_mods,
@@ -624,92 +542,46 @@ impl TitleModsOverlay {
         let owner = self.to_gd();
         if let Some(rows_box) = self.ui.modal_rows.as_mut() {
             clear_children(rows_box.upcast_mut::<godot::classes::Node>());
-            rows_box.add_child(&left_label(&list_view.source_summary, 14, TEXT_CYAN));
+            rows_box.add_child(&left_label(
+                &list_view.source_summary,
+                scaled_font(14, scale),
+                TEXT_CYAN,
+            ));
             if let Some(note) = &list_view.read_only_note {
-                rows_box.add_child(&left_label(note, 14, TEXT_MUTED));
+                rows_box.add_child(&left_label(note, scaled_font(14, scale), TEXT_MUTED));
             }
             if list_view.rows.is_empty() {
                 rows_box.add_child(&styled_label(
                     "No mods found in this folder.",
-                    15,
+                    scaled_font(15, scale),
                     TEXT_MUTED,
                     true,
                 ));
             }
             for (row_idx, row) in list_view.rows.into_iter().enumerate() {
-                let mut hbox = make_hbox(10, false);
-                hbox.set_h_size_flags(SizeFlags::EXPAND_FILL);
-                let mut info = make_vbox(2, true);
-
-                let title = format_row_title(&row);
-                let title_col = if row.replaces_base {
-                    TEXT_GOLD
-                } else {
-                    TEXT_WHITE
-                };
-                info.add_child(&left_label(&title, 15, title_col));
-                if !row.dependencies.is_empty() {
-                    let req = format!("Requires: {}", row.dependencies.join(", "));
-                    info.add_child(&left_label(&req, 12, TEXT_CYAN));
-                }
-                if let Some(desc) = &row.description {
-                    let c = if row.status == ModRowStatus::Invalid {
-                        TEXT_ERROR
-                    } else {
-                        TEXT_MUTED
-                    };
-                    info.add_child(&left_label(desc, 13, c));
-                }
-                hbox.add_child(&info);
-
-                let status_col = match row.status {
-                    ModRowStatus::Active => TEXT_GREEN,
-                    ModRowStatus::EnabledPendingReload => TEXT_CYAN,
-                    ModRowStatus::Disabled | ModRowStatus::DisabledPendingReload => TEXT_MUTED,
-                    ModRowStatus::Bypassed => TEXT_GOLD,
-                    ModRowStatus::Invalid => TEXT_ERROR,
-                };
-                hbox.add_child(&styled_label(
-                    row.status.badge_text(),
-                    13,
-                    status_col,
-                    false,
-                ));
-
-                let mut move_btn = |enabled: bool, lbl: &str, delta: isize| {
-                    enabled.then(|| {
-                        let (mut o, ids, id) = (owner.clone(), ordered_ids.clone(), row.id.clone());
-                        let btn = make_row_btn(lbl, move || {
-                            o.bind_mut().queue_move(ids.clone(), id.clone(), delta);
-                        });
-                        hbox.add_child(&btn);
-                        btn
-                    })
-                };
-                let up_btn = move_btn(row.can_move_up, "Up", -1);
-                let dn_btn = move_btn(row.can_move_down, "Dn", 1);
-                let toggle_target = row.toggle_dir.zip(row.next_enabled);
-                let toggle_btn = toggle_target.clone().map(|(dir, next)| {
-                    let (mut o, id) = (owner.clone(), row.id.clone());
-                    let lbl = if next { "Enable" } else { "Disable" };
-                    let btn = make_row_btn(lbl, move || {
-                        o.bind_mut().queue_toggle(dir.clone(), id.clone(), next);
-                    });
-                    hbox.add_child(&btn);
-                    btn
-                });
-
-                let mut row_panel = compact_card(&hbox, 12.0, 8.0, BORDER_GLASS);
-                apply_row_card_style(&mut row_panel, selected_idx == Some(row_idx), 12.0, 8.0);
-                rows_box.add_child(&row_panel);
-                self.modal.row_entries.push(ModRowEntry {
-                    id: row.id,
-                    panel: row_panel,
-                    up_btn,
-                    dn_btn,
-                    toggle_btn,
-                    toggle_target,
-                });
+                let entry = build_mod_row_card(
+                    row,
+                    selected_idx == Some(row_idx),
+                    scale,
+                    |enabled, lbl, id, delta| {
+                        enabled.then(|| {
+                            let (mut o, ids, id_own) =
+                                (owner.clone(), ordered_ids.clone(), id.to_owned());
+                            make_row_btn(lbl, scale, move || {
+                                o.bind_mut().queue_move(ids.clone(), id_own.clone(), delta);
+                            })
+                        })
+                    },
+                    |dir, id, next| {
+                        let mut o = owner.clone();
+                        let lbl = if next { "Enable" } else { "Disable" };
+                        make_row_btn(lbl, scale, move || {
+                            o.bind_mut().queue_toggle(dir.clone(), id.clone(), next);
+                        })
+                    },
+                );
+                rows_box.add_child(&entry.panel);
+                self.modal.row_entries.push(entry);
             }
         }
         if let Some(reload) = self.ui.reload_button.as_mut() {
@@ -720,40 +592,50 @@ impl TitleModsOverlay {
         }
     }
 
-    fn build_hud_bar(&mut self) {
+    fn build_hud_bar(&mut self, layout: ModModalLayout) {
+        let s = layout.scale;
         let mut margin = MarginContainer::new_alloc();
         margin.set_anchors_preset(LayoutPreset::TOP_WIDE);
         margin.set_mouse_filter(MouseFilter::PASS);
-        set_margins(&mut margin, [14, 14, 12, 0]);
+        let m = layout.hud_margin;
+        set_margins(&mut margin, [m, m, m, 0]);
 
         let mut row = HBoxContainer::new_alloc();
         row.set_mouse_filter(MouseFilter::PASS);
-        row.add_theme_constant_override("separation", 10);
+        row.add_theme_constant_override("separation", (10.0 * s).round() as i32);
 
         let label = format_mods_button_label(
             &self.state.active_mods,
             self.state.discovered_count,
             &self.state.source,
         );
-        let mods_btn = make_bound_btn(&label, false, &self.to_gd(), Self::on_open_mods);
+        let mods_btn = make_bound_btn(&label, false, s, &self.to_gd(), Self::on_open_mods);
         row.add_child(&mods_btn);
 
         if let Some(text) = format_active_mods_banner(&self.state.active_mods) {
-            let lbl = styled_label_aligned(&text, 14, TEXT_GOLD, false, HorizontalAlignment::LEFT);
-            let mut badge = compact_card(&lbl, 12.0, 6.0, BORDER_GLASS);
+            let lbl = styled_label_aligned(
+                &text,
+                scaled_font(14, s),
+                TEXT_GOLD,
+                false,
+                HorizontalAlignment::LEFT,
+            );
+            let mut badge = compact_card(&lbl, 12.0 * s, 6.0 * s, BORDER_GLASS);
             badge.set_mouse_filter(MouseFilter::IGNORE);
             row.add_child(&badge);
             self.ui.active_banner = Some(badge);
+            self.ui.active_banner_label = Some(lbl);
         }
 
         margin.add_child(&row);
         margin.set_visible(false);
         self.base_mut().add_child(&margin);
         self.ui.hud_bar = Some(margin);
+        self.ui.hud_row = Some(row);
         self.ui.mods_button = Some(mods_btn);
     }
 
-    fn build_save_notice_banner(&mut self) {
+    fn build_save_notice_banner(&mut self, layout: ModModalLayout) {
         let Some(view) = self
             .state
             .save_notice
@@ -762,10 +644,13 @@ impl TitleModsOverlay {
         else {
             return;
         };
+        let s = layout.scale;
         let mut margin = MarginContainer::new_alloc();
         margin.set_anchors_preset(LayoutPreset::FULL_RECT);
         margin.set_mouse_filter(MouseFilter::IGNORE);
-        set_margins(&mut margin, [24, 24, 12, 12]);
+        let mx = (24.0 * s).round().clamp(12.0, 48.0) as i32;
+        let my = (12.0 * s).round().clamp(8.0, 28.0) as i32;
+        set_margins(&mut margin, [mx, mx, my, my]);
 
         let mut bottom = make_vbox(0, true);
         bottom.set_alignment(AlignmentMode::END);
@@ -775,60 +660,60 @@ impl TitleModsOverlay {
         let mut center = CenterContainer::new_alloc();
         center.set_mouse_filter(MouseFilter::IGNORE);
 
-        let mut hbox = make_hbox(16, true);
-        let mut text_col = make_vbox(3, false);
-        text_col.set_custom_minimum_size(Vector2::new(560.0, 0.0));
-        text_col.add_child(&left_label(&view.title, 15, TEXT_GOLD));
-        text_col.add_child(&left_label(&view.details.join("  ·  "), 13, TEXT_BODY));
+        let mut hbox = make_hbox((14.0 * s).round() as i32, true);
+        let mut text_col = make_vbox((3.0 * s).round().max(1.0) as i32, false);
+        text_col.set_custom_minimum_size(Vector2::new(layout.notice_text_width, 0.0));
+        let title_lbl = left_label(&view.title, scaled_font(15, s), TEXT_GOLD);
+        let detail_lbl = left_label(&view.details.join("  ·  "), scaled_font(13, s), TEXT_BODY);
+        text_col.add_child(&title_lbl);
+        text_col.add_child(&detail_lbl);
         hbox.add_child(&text_col);
-        hbox.add_child(&make_bound_btn(
-            "OK",
-            false,
-            &self.to_gd(),
-            Self::on_dismiss_notice,
-        ));
+        let ok_btn = make_bound_btn("OK", false, s, &self.to_gd(), Self::on_dismiss_notice);
+        hbox.add_child(&ok_btn);
 
-        center.add_child(&compact_card(&hbox, 16.0, 8.0, BORDER_FOCUS));
+        let card = compact_card(&hbox, 16.0 * s, 8.0 * s, BORDER_FOCUS);
+        center.add_child(&card);
         bottom.add_child(&center);
         margin.add_child(&bottom);
         margin.set_visible(false);
         self.base_mut().add_child(&margin);
         self.ui.notice_container = Some(margin);
+        self.ui.notice_card = Some(card);
+        self.ui.notice_hbox = Some(hbox);
+        self.ui.notice_text_col = Some(text_col);
+        self.ui.notice_title = Some(title_lbl);
+        self.ui.notice_detail = Some(detail_lbl);
+        self.ui.notice_ok_btn = Some(ok_btn);
     }
 
-    fn build_modal_panel(&mut self) {
-        let vp = self.viewport_size();
-        let bounds = OverlayBounds::for_viewport(vp, false);
-        let scale = ui_scale_factor(vp.y, 100);
-        let mut blur = BlurBackdrop::attach_to(&mut self.base_mut(), bounds.scrim_tint);
-        blur.set_region(bounds.blur_rect, vp.x, bounds.scrim_tint);
+    fn build_modal_panel(&mut self, layout: ModModalLayout, vp_x: f32) {
+        let s = layout.scale;
+        let mut blur = BlurBackdrop::attach_to(&mut self.base_mut(), layout.bounds.scrim_tint);
+        blur.set_region(layout.bounds.blur_rect, vp_x, layout.bounds.scrim_tint);
 
-        let mut col = make_vbox(12, false);
-        col.set_custom_minimum_size(Vector2::new(720.0, 0.0));
-        col.add_child(&styled_label(
-            "INSTALLED MODS",
-            scaled_font(21, scale),
-            TEXT_GOLD,
-            false,
-        ));
+        let mut col = make_vbox((12.0 * s).round() as i32, false);
+        col.set_custom_minimum_size(Vector2::new(layout.col_width, 0.0));
+        let title = styled_label("INSTALLED MODS", scaled_font(21, s), TEXT_GOLD, false);
+        col.add_child(&title);
         col.add_child(&divider());
 
         let mut scroll = ScrollContainer::new_alloc();
-        scroll.set_custom_minimum_size(Vector2::new(700.0, 280.0));
+        scroll.set_custom_minimum_size(Vector2::new(layout.scroll_width, layout.scroll_height));
         scroll.set_h_size_flags(SizeFlags::EXPAND_FILL);
-        let rows_box = make_vbox(8, true);
+        let rows_box = make_vbox((8.0 * s).round() as i32, true);
         scroll.add_child(&rows_box);
         col.add_child(&scroll);
 
-        let mut status = styled_label("", scaled_font(14, scale), TEXT_CYAN, true);
+        let mut status = styled_label("", scaled_font(14, s), TEXT_CYAN, true);
         status.set_visible(false);
         col.add_child(&status);
 
-        let mut footer = make_hbox(16, true);
+        let mut footer = make_hbox((16.0 * s).round() as i32, true);
         let owner = self.to_gd();
-        let mut reload = make_bound_btn("Apply & Reload", true, &owner, Self::on_apply_and_reload);
+        let mut reload =
+            make_bound_btn("Apply & Reload", true, s, &owner, Self::on_apply_and_reload);
         reload.set_visible(false);
-        let close = make_bound_btn("Close", true, &owner, Self::close_modal);
+        let close = make_bound_btn("Close", true, s, &owner, Self::close_modal);
         footer.add_child(&reload);
         footer.add_child(&close);
         col.add_child(&footer);
@@ -836,9 +721,13 @@ impl TitleModsOverlay {
         let footer_prompts = HBoxContainer::new_alloc();
         col.add_child(&footer_prompts);
 
+        let mut modal_panel = PanelContainer::new_alloc();
+        modal_panel.add_child(&col);
+        apply_window_style(&mut modal_panel, false, layout.pad_x, layout.pad_y, s);
+
         let mut center = CenterContainer::new_alloc();
         center.set_anchors_preset(LayoutPreset::FULL_RECT);
-        center.add_child(&glass_window(&col, 26.0, 20.0));
+        center.add_child(&modal_panel);
         let mut holder = Control::new_alloc();
         holder.set_anchors_preset(LayoutPreset::FULL_RECT);
         holder.set_visible(false);
@@ -847,10 +736,13 @@ impl TitleModsOverlay {
 
         self.ui.modal_blur = Some(blur);
         self.ui.modal_host = Some(holder);
+        self.ui.modal_panel = Some(modal_panel);
         self.ui.modal_col = Some(col);
+        self.ui.modal_title = Some(title);
         self.ui.modal_scroll = Some(scroll);
         self.ui.modal_rows = Some(rows_box);
         self.ui.modal_status = Some(status);
+        self.ui.modal_footer = Some(footer);
         self.ui.reload_button = Some(reload);
         self.ui.close_button = Some(close);
         self.ui.footer_prompts = Some(footer_prompts);
@@ -862,13 +754,25 @@ impl TitleModsOverlay {
 impl ICanvasLayer for TitleModsOverlay {
     fn ready(&mut self) {
         self.base_mut().set_layer(LAYER_TITLE_MODS);
-        self.build_hud_bar();
-        self.build_save_notice_banner();
-        self.build_modal_panel();
+        let vp = self.viewport_size();
+        self.last_viewport = vp;
+        let layout = ModModalLayout::for_viewport(vp, self.ui_scale_pct);
+        self.build_hud_bar(layout);
+        self.build_save_notice_banner(layout);
+        self.build_modal_panel(layout, vp.x);
         self.refresh_visibility();
     }
 
     fn process(&mut self, delta: f64) {
+        let vp = self.viewport_size();
+        if (vp - self.last_viewport).length_squared() > 0.5 {
+            self.sync_modal_geometry();
+            self.sync_prompt_footer(true);
+            if self.modal.modal_open {
+                self.rebuild_modal_rows();
+                self.sync_transition_visuals();
+            }
+        }
         if self.transition.tick(delta as f32) {
             self.sync_transition_visuals();
         }

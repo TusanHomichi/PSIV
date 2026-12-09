@@ -18,8 +18,8 @@ new side-quests, remixes, and standalone stories in the Algo universe.
 - **Platforms for 1.0:** Linux, the Steam Deck, Windows and macOS (owner,
   2026-10-15, replacing "Linux and the Steam Deck"), on the latest stable
   Godot with one pinned engine version. The project has no Windows or Mac
-  hardware, so those platforms are verified by testers through a built-in
-  self-check.
+  hardware, so testers on those platforms can run the built-in `--self-check`
+  CLI smoke check (`-- --self-check`) and report its verdict.
 - **Active work is GitHub issues**, under the record policy the
   [workflow](AGENT_WORKFLOW.md#where-work-and-its-record-live) owns.
 
@@ -60,9 +60,12 @@ The open items are the
 
 ## After 1.0
 
-- A self-check that compares a player's build against the reference results,
-  so testers on Windows and macOS can report a verdict
-  ([#134](https://github.com/TusanHomichi/PSIV/issues/134)).
+- **Built-in `--self-check` CLI smoke mode** (shipped) & reference comparison
+  follow-up ([#134](https://github.com/TusanHomichi/PSIV/issues/134)):
+  `-- --self-check` verifies pack load (with `packs/sandbox` fallback), a
+  deterministic 60-frame simulation digest, settings round-trip, save-directory
+  writability, and audio init (`0`/`1` exit code); comparing player builds
+  against full reference checkpoints remains tracked under `#134`.
 - **Mod support (shipped through [`v1.1.0`](https://github.com/TusanHomichi/PSIV/releases/tag/v1.1.0), [#118](https://github.com/TusanHomichi/PSIV/issues/118), plus engine upgrades):**
   shareable mod overlay folders resolved in memory (`PackOverlay`), automatic
   modded save isolation, settings-backed in-game Mods manager (`settings.json`

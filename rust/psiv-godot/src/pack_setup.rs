@@ -22,25 +22,34 @@ use std::time::Instant;
 
 use godot::classes::box_container::AlignmentMode;
 use godot::classes::control::{LayoutPreset, SizeFlags};
+use godot::classes::display_server::Feature as DisplayFeature;
 use godot::classes::file_dialog::{Access, FileMode};
+use godot::classes::flow_container::AlignmentMode as FlowAlignment;
 use godot::classes::{
-    Button, CanvasLayer, CenterContainer, FileDialog, HBoxContainer, ICanvasLayer, InputEvent,
-    InputEventJoypadButton, InputEventJoypadMotion, InputEventKey, Label, MarginContainer, Os,
-    ProgressBar, VBoxContainer,
+    Button, CanvasLayer, CenterContainer, DisplayServer, FileDialog, HBoxContainer, HFlowContainer,
+    ICanvasLayer, InputEvent, InputEventJoypadButton, InputEventJoypadMotion, InputEventKey, Label,
+    MarginContainer, Os, ProgressBar, VBoxContainer,
 };
 use godot::obj::Singleton;
 use godot::prelude::*;
 use godot::signal::ConnectHandle;
 use psiv_data::settings::ControllerGlyphs;
-use psiv_pack::{Rom, SECTIONS, build_pack, default_workers, install as pack_install};
+use psiv_pack::{Rom, SECTIONS, build_pack_cancelable, default_workers, install as pack_install};
+
+#[path = "pack_setup_scan.rs"]
+mod scan;
 
 use crate::input_remap::{active_controller_glyphs, record_joypad_input, record_keyboard_input};
 use crate::install::checkout_instructions;
 use crate::install::{Install, prepare_sandbox_pack, set_session_pack_override};
 use crate::shell_ui::{
     PromptAction, SetupBackdrop, TEXT_BODY, TEXT_CYAN, TEXT_GOLD, TEXT_MUTED, TEXT_WHITE,
-    build_prompt_footer, clear_children, divider, glass_window, progress_bar, style_primary_button,
-    styled_label,
+    build_prompt_footer, clear_children, divider, glass_window, progress_bar, style_compact_button,
+    style_primary_button, styled_label,
+};
+use scan::{
+    RomCandidate, SetupLayoutMetrics, rom_search_dirs, scan_rom_candidates,
+    should_use_native_dialog,
 };
 
 /// The builder's last lines a failed build shows when it named no error.
@@ -115,11 +124,13 @@ static COMMAND_LINE_TAKEN: AtomicBool = AtomicBool::new(false);
 struct InProcessBuildState {
     done: bool,
     succeeded: bool,
+    cancelled: bool,
     lines: Vec<String>,
 }
 
 struct InProcessBuild {
     state: Arc<Mutex<InProcessBuildState>>,
+    cancel: Arc<AtomicBool>,
     started: Instant,
     rom: PathBuf,
     worker: Option<JoinHandle<()>>,
@@ -127,38 +138,59 @@ struct InProcessBuild {
 
 impl InProcessBuild {
     fn start(rom: PathBuf, pack: PathBuf) -> Self {
+        Self::start_with_cancel(rom, pack, Arc::new(AtomicBool::new(false)))
+    }
+
+    fn start_with_cancel(rom: PathBuf, pack: PathBuf, cancel: Arc<AtomicBool>) -> Self {
         let state = Arc::new(Mutex::new(InProcessBuildState {
             done: false,
             succeeded: false,
+            cancelled: false,
             lines: Vec::new(),
         }));
         let state_bg = Arc::clone(&state);
+        let cancel_bg = Arc::clone(&cancel);
         let rom_bg = rom.clone();
         let worker = std::thread::spawn(move || {
-            let outcome = Rom::read(&rom_bg).and_then(|rom_img| {
-                let state_prog = Arc::clone(&state_bg);
-                pack_install::install_atomically(&pack, |root| {
-                    build_pack(
-                        &rom_img,
-                        root,
-                        SECTIONS,
-                        default_workers(),
-                        |done, total, part| {
-                            if let Ok(mut s) = state_prog.lock() {
-                                s.lines.push(format!("progress {done}/{total} {part}"));
-                            }
-                        },
-                    )
+            let outcome = if cancel_bg.load(Ordering::Relaxed) {
+                Err(psiv_pack::PackError("build cancelled".into()))
+            } else {
+                Rom::read(&rom_bg).and_then(|rom_img| {
+                    if cancel_bg.load(Ordering::Relaxed) {
+                        return Err(psiv_pack::PackError("build cancelled".into()));
+                    }
+                    let state_prog = Arc::clone(&state_bg);
+                    let cancel_inner = Arc::clone(&cancel_bg);
+                    pack_install::install_atomically(&pack, |root| {
+                        build_pack_cancelable(
+                            &rom_img,
+                            root,
+                            SECTIONS,
+                            default_workers(),
+                            &cancel_inner,
+                            |done, total, part| {
+                                if let Ok(mut s) = state_prog.lock() {
+                                    s.lines.push(format!("progress {done}/{total} {part}"));
+                                }
+                            },
+                        )
+                    })
                 })
-            });
+            };
+            let was_cancelled = cancel_bg.load(Ordering::Relaxed);
             if let Ok(mut s) = state_bg.lock() {
                 match outcome {
                     Ok(installed) => {
                         s.lines.extend(installed.warnings);
                         s.succeeded = true;
+                        s.cancelled = false;
                     }
                     Err(error) => {
-                        s.lines.push(format!("psiv-pack: error: {error}"));
+                        if was_cancelled {
+                            s.cancelled = true;
+                        } else {
+                            s.lines.push(format!("psiv-pack: error: {error}"));
+                        }
                         s.succeeded = false;
                     }
                 }
@@ -167,25 +199,40 @@ impl InProcessBuild {
         });
         Self {
             state,
+            cancel,
             started: Instant::now(),
             rom,
             worker: Some(worker),
         }
     }
 
-    fn snapshot(&self) -> (bool, bool, Vec<String>) {
-        self.state
-            .lock()
-            .map(|s| (s.done, s.succeeded, s.lines.clone()))
-            .unwrap_or((true, false, Vec::new()))
+    fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
     }
 
-    fn finish(mut self) -> (bool, Vec<String>) {
+    fn is_cancelling(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+
+    fn snapshot(&self) -> (bool, bool, bool, Vec<String>) {
+        self.state
+            .lock()
+            .map(|s| (s.done, s.succeeded, s.cancelled, s.lines.clone()))
+            .unwrap_or((true, false, false, Vec::new()))
+    }
+
+    fn finish(mut self) -> (bool, bool, Vec<String>) {
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
-        let (_, succeeded, lines) = self.snapshot();
-        (succeeded, lines)
+        let (_, succeeded, cancelled, lines) = self.snapshot();
+        (succeeded, cancelled, lines)
+    }
+}
+
+impl Drop for InProcessBuild {
+    fn drop(&mut self) {
+        self.cancel();
     }
 }
 
@@ -230,9 +277,14 @@ pub(crate) struct PackSetup {
     problem: Option<String>,
     status: Option<Gd<Label>>,
     progress: Option<Gd<ProgressBar>>,
+    auto_rom: Option<Gd<Button>>,
     choose: Option<Gd<Button>>,
+    rescan: Option<Gd<Button>>,
     sandbox: Option<Gd<Button>>,
+    cancel_btn: Option<Gd<Button>>,
     dialog: Option<Gd<FileDialog>>,
+    use_native_dialog: bool,
+    discovered: Option<RomCandidate>,
     footer_prompts: Option<Gd<HBoxContainer>>,
     last_glyphs: ControllerGlyphs,
     dropped: Option<ConnectHandle>,
@@ -257,9 +309,14 @@ impl PackSetup {
             problem,
             status: None,
             progress: None,
+            auto_rom: None,
             choose: None,
+            rescan: None,
             sandbox: None,
+            cancel_btn: None,
             dialog: None,
+            use_native_dialog: true,
+            discovered: None,
             footer_prompts: None,
             last_glyphs: ControllerGlyphs::Keyboard,
             dropped: None,
@@ -288,7 +345,95 @@ impl PackSetup {
 
     fn on_choose(&mut self) {
         if let Some(dialog) = self.dialog.as_mut() {
-            dialog.popup_file_dialog();
+            if self.use_native_dialog {
+                dialog.popup_file_dialog();
+            } else {
+                dialog.set_use_native_dialog(false);
+                dialog.popup_centered_ratio_ex().ratio(0.88).done();
+            }
+        }
+    }
+
+    fn on_use_discovered(&mut self) {
+        if let Some(candidate) = self.discovered.clone() {
+            self.start(candidate.path);
+        }
+    }
+
+    fn on_rescan(&mut self) {
+        if self.build.is_some() {
+            return;
+        }
+        self.refresh_rom_scan(true);
+    }
+
+    fn on_cancel_build(&mut self) {
+        if let Some(build) = self.build.as_ref() {
+            build.cancel();
+            if let Some(btn) = self.cancel_btn.as_mut() {
+                btn.set_disabled(true);
+            }
+            self.show("Cancelling build...");
+        }
+    }
+
+    fn scan_dirs(&self) -> Vec<PathBuf> {
+        let exe_path = self
+            .install
+            .executable()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from(Os::singleton().get_executable_path().to_string()));
+        rom_search_dirs(exe_path.parent(), self.install.data_root())
+    }
+
+    fn refresh_rom_scan(&mut self, report_when_empty: bool) {
+        let dirs = self.scan_dirs();
+        let candidates = scan_rom_candidates(&dirs);
+        self.discovered = candidates.into_iter().next();
+        if let Some(btn) = self.auto_rom.as_mut() {
+            if let Some(candidate) = self.discovered.as_ref() {
+                btn.set_text(&format!("Build from {}", candidate.file_name));
+                btn.set_visible(true);
+            } else {
+                btn.set_visible(false);
+            }
+        }
+        if let Some(candidate) = self.discovered.as_ref() {
+            let msg = format!("Verified US retail ROM found: {}", candidate.file_name);
+            godot_print!(
+                "pack setup: discovered verified ROM at {}",
+                candidate.path.display()
+            );
+            self.show(&msg);
+        } else if report_when_empty {
+            self.show("No verified US retail ROM found in roms/ folders.");
+        }
+    }
+
+    fn focus_primary_action(&mut self) {
+        if self.discovered.is_some()
+            && let Some(btn) = self.auto_rom.as_mut()
+        {
+            btn.grab_focus();
+            return;
+        }
+        if let Some(choose) = self.choose.as_mut() {
+            choose.grab_focus();
+        }
+    }
+
+    fn set_idle_buttons_disabled(&mut self, disabled: bool) {
+        if let Some(btn) = self.auto_rom.as_mut() {
+            btn.set_disabled(disabled);
+        }
+        if let Some(choose) = self.choose.as_mut() {
+            choose.set_disabled(disabled);
+        }
+        if let Some(rescan) = self.rescan.as_mut() {
+            rescan.set_disabled(disabled);
+        }
+        if let Some(sandbox) = self.sandbox.as_mut() {
+            sandbox.set_disabled(disabled);
         }
     }
 
@@ -330,11 +475,11 @@ impl PackSetup {
             rom.display()
         );
         self.build = Some(InProcessBuild::start(rom, self.pack.clone()));
-        if let Some(choose) = self.choose.as_mut() {
-            choose.set_disabled(true);
-        }
-        if let Some(sandbox) = self.sandbox.as_mut() {
-            sandbox.set_disabled(true);
+        self.set_idle_buttons_disabled(true);
+        if let Some(btn) = self.cancel_btn.as_mut() {
+            btn.set_visible(true);
+            btn.set_disabled(false);
+            btn.grab_focus();
         }
     }
 
@@ -353,10 +498,17 @@ impl ICanvasLayer for PackSetup {
         backdrop.set_anchors_preset(LayoutPreset::FULL_RECT);
         self.base_mut().add_child(&backdrop);
 
+        let viewport_size = self
+            .base()
+            .get_viewport()
+            .map(|vp| vp.get_visible_rect().size)
+            .unwrap_or(Vector2::new(640.0, 448.0));
+        let layout = SetupLayoutMetrics::for_viewport(viewport_size.x, viewport_size.y);
+
         let mut margin = MarginContainer::new_alloc();
         margin.set_anchors_preset(LayoutPreset::FULL_RECT);
         for side in ["margin_left", "margin_right", "margin_top", "margin_bottom"] {
-            margin.add_theme_constant_override(side, 24);
+            margin.add_theme_constant_override(side, layout.outer_margin);
         }
 
         let mut center = CenterContainer::new_alloc();
@@ -365,33 +517,42 @@ impl ICanvasLayer for PackSetup {
 
         let mut stack = VBoxContainer::new_alloc();
         stack.set_alignment(AlignmentMode::CENTER);
-        stack.add_theme_constant_override("separation", 22);
+        stack.add_theme_constant_override("separation", if layout.compact { 10 } else { 20 });
 
         // Classic PSIV top nameplate box.
         let mut header_box = VBoxContainer::new_alloc();
         header_box.set_alignment(AlignmentMode::CENTER);
-        header_box.add_theme_constant_override("separation", 4);
-        header_box.add_child(&styled_label("PHANTASY STAR IV", 30, TEXT_GOLD, false));
+        header_box.add_theme_constant_override("separation", if layout.compact { 2 } else { 4 });
+        header_box.add_child(&styled_label(
+            "PHANTASY STAR IV",
+            if layout.compact { 22 } else { 30 },
+            TEXT_GOLD,
+            false,
+        ));
         header_box.add_child(&styled_label(
             "NATIVE ENGINE  ·  FIRST-RUN SETUP",
-            14,
+            if layout.compact { 12 } else { 14 },
             TEXT_CYAN,
             false,
         ));
-        let mut header_panel = glass_window(&header_box, 38.0, 14.0);
+        let mut header_panel = glass_window(
+            &header_box,
+            if layout.compact { 22.0 } else { 38.0 },
+            if layout.compact { 8.0 } else { 14.0 },
+        );
         header_panel.set_h_size_flags(SizeFlags::SHRINK_CENTER);
         stack.add_child(&header_panel);
 
         // Main Slate-Indigo Glass setup dialog window.
         let mut column = VBoxContainer::new_alloc();
         column.set_alignment(AlignmentMode::CENTER);
-        column.set_custom_minimum_size(Vector2::new(712.0, 0.0));
-        column.add_theme_constant_override("separation", 18);
+        column.set_custom_minimum_size(Vector2::new(layout.column_width, 0.0));
+        column.add_theme_constant_override("separation", if layout.compact { 10 } else { 16 });
         column.add_child(&styled_label(
             "PSIV needs your copy of the game",
-            24,
+            if layout.compact { 18 } else { 24 },
             TEXT_WHITE,
-            false,
+            true,
         ));
         column.add_child(&divider());
         let installed = self.install.user_data().is_some();
@@ -402,21 +563,21 @@ impl ICanvasLayer for PackSetup {
                 installed,
                 self.overridden,
             ),
-            17,
+            if layout.compact { 13 } else { 16 },
             TEXT_BODY,
             true,
         ));
-        self.add_picker(&mut column);
+        self.add_picker(&mut column, layout);
         column.add_child(&styled_label(
-            "Accepts the unheadered US Genesis / Mega Drive ROM (.md / .bin / .gen), \
+            "Accepts the unheadered US Genesis / Mega Drive ROM (.md / .bin / .gen / .rom / .smd), \
              or launch the MIT zero-ROM Sandbox pack.",
-            14,
+            if layout.compact { 12 } else { 14 },
             TEXT_MUTED,
             true,
         ));
         let footer_prompts = HBoxContainer::new_alloc();
         column.add_child(&footer_prompts);
-        let main_panel = glass_window(&column, 42.0, 28.0);
+        let main_panel = glass_window(&column, layout.panel_pad_x, layout.panel_pad_y);
         stack.add_child(&main_panel);
 
         center.add_child(&stack);
@@ -424,10 +585,9 @@ impl ICanvasLayer for PackSetup {
         self.base_mut().add_child(&margin);
         self.footer_prompts = Some(footer_prompts);
         self.rebuild_prompt_footer(active_controller_glyphs(ControllerGlyphs::Auto));
+        self.refresh_rom_scan(false);
         // Focus once the button is in the tree, so a controller starts on it.
-        if let Some(choose) = self.choose.as_mut() {
-            choose.grab_focus();
-        }
+        self.focus_primary_action();
         godot_print!(
             "pack setup: no usable runtime pack at {}; asking for the ROM",
             self.pack.display()
@@ -483,48 +643,97 @@ impl ICanvasLayer for PackSetup {
 }
 
 impl PackSetup {
-    /// The ROM picker: a button that opens the file browser (the system's
-    /// where there is one, Godot's own otherwise, which a controller can
-    /// drive), the browser, a status line, and dropping a file on the window.
-    fn add_picker(&mut self, column: &mut Gd<VBoxContainer>) {
-        let mut btn_row = HBoxContainer::new_alloc();
-        btn_row.set_alignment(AlignmentMode::CENTER);
-        btn_row.add_theme_constant_override("separation", 16);
+    /// The ROM picker: an optional 1-press button for a discovered ROM, a
+    /// browse button (system dialog where supported, Godot's controller-friendly
+    /// `FileDialog` on Steam Deck / Game Mode), Rescan, Sandbox, Cancel,
+    /// progress bar, status line, and window drag-and-drop.
+    fn add_picker(&mut self, column: &mut Gd<VBoxContainer>, layout: SetupLayoutMetrics) {
+        let mut btn_row = HFlowContainer::new_alloc();
+        btn_row.set_alignment(FlowAlignment::CENTER);
+        btn_row.set_h_size_flags(SizeFlags::EXPAND_FILL);
+        btn_row.add_theme_constant_override("h_separation", if layout.compact { 8 } else { 12 });
+        btn_row.add_theme_constant_override("v_separation", 8);
+
+        let style_btn = |btn: &mut Gd<Button>| {
+            if layout.compact {
+                style_compact_button(btn, 1.0);
+            } else {
+                style_primary_button(btn);
+            }
+        };
+
+        let mut auto_rom = Button::new_alloc();
+        auto_rom.set_text("Build from discovered ROM");
+        style_btn(&mut auto_rom);
+        auto_rom.set_visible(false);
+        auto_rom
+            .signals()
+            .pressed()
+            .connect_other(&self.to_gd(), Self::on_use_discovered);
+        btn_row.add_child(&auto_rom);
 
         let mut choose = Button::new_alloc();
-        choose.set_text("Choose your ROM file");
-        style_primary_button(&mut choose);
+        choose.set_text("Choose ROM file");
+        style_btn(&mut choose);
         choose
             .signals()
             .pressed()
             .connect_other(&self.to_gd(), Self::on_choose);
         btn_row.add_child(&choose);
 
+        let mut rescan = Button::new_alloc();
+        rescan.set_text("Rescan");
+        style_btn(&mut rescan);
+        rescan
+            .signals()
+            .pressed()
+            .connect_other(&self.to_gd(), Self::on_rescan);
+        btn_row.add_child(&rescan);
+
         let mut sandbox = Button::new_alloc();
         sandbox.set_text("Play Sandbox (No ROM)");
-        style_primary_button(&mut sandbox);
+        style_btn(&mut sandbox);
         sandbox
             .signals()
             .pressed()
             .connect_other(&self.to_gd(), Self::on_play_sandbox);
         btn_row.add_child(&sandbox);
 
+        let mut cancel_btn = Button::new_alloc();
+        cancel_btn.set_text("Cancel");
+        style_btn(&mut cancel_btn);
+        cancel_btn.set_visible(false);
+        cancel_btn
+            .signals()
+            .pressed()
+            .connect_other(&self.to_gd(), Self::on_cancel_build);
+        btn_row.add_child(&cancel_btn);
+
         column.add_child(&btn_row);
 
-        let bar = progress_bar();
+        let mut bar = progress_bar();
+        bar.set_custom_minimum_size(Vector2::new(layout.progress_width, 12.0));
         column.add_child(&bar);
 
-        let mut status = styled_label("", 17, TEXT_CYAN, true);
+        let mut status = styled_label("", if layout.compact { 13 } else { 16 }, TEXT_CYAN, true);
         status.set_visible(false);
         column.add_child(&status);
+
+        let platform_native =
+            DisplayServer::singleton().has_feature(DisplayFeature::NATIVE_DIALOG_FILE);
+        self.use_native_dialog = should_use_native_dialog(
+            std::env::var_os("SteamDeck").as_deref(),
+            std::env::var_os("SteamGamepadUI").as_deref(),
+            platform_native,
+        );
 
         let mut dialog = FileDialog::new_alloc();
         dialog.set_title("Choose your Phantasy Star IV ROM");
         dialog.set_file_mode(FileMode::OPEN_FILE);
         dialog.set_access(Access::FILESYSTEM);
-        dialog.set_use_native_dialog(true);
+        dialog.set_use_native_dialog(self.use_native_dialog);
         dialog
-            .add_filter_ex("*.md, *.bin, *.gen, *.smd")
+            .add_filter_ex("*.md, *.bin, *.gen, *.rom, *.smd")
             .description("Genesis ROM image")
             .done();
         dialog
@@ -541,8 +750,11 @@ impl PackSetup {
                     .connect_other(&self.to_gd(), Self::on_files_dropped),
             );
         }
+        self.auto_rom = Some(auto_rom);
         self.choose = Some(choose);
+        self.rescan = Some(rescan);
         self.sandbox = Some(sandbox);
+        self.cancel_btn = Some(cancel_btn);
         self.progress = Some(bar);
         self.status = Some(status);
         self.dialog = Some(dialog);
@@ -554,15 +766,19 @@ impl PackSetup {
         let Some(build) = self.build.as_ref() else {
             return;
         };
-        let (done, _, lines) = build.snapshot();
+        let (done, _, _, lines) = build.snapshot();
         if !done {
             let seconds = build.started.elapsed().as_secs();
             let progress_state = progress(&lines);
-            let text = match progress_state {
-                Some((done, total, part)) => {
-                    format!("Building {part} ({done} of {total})... {seconds} s")
+            let text = if build.is_cancelling() {
+                format!("Cancelling build... {seconds} s")
+            } else {
+                match progress_state {
+                    Some((done, total, part)) => {
+                        format!("Building {part} ({done} of {total})... {seconds} s")
+                    }
+                    None => format!("Building from {}... {seconds} s", build.rom.display()),
                 }
-                None => format!("Building from {}... {seconds} s", build.rom.display()),
             };
             if let Some(bar) = self.progress.as_mut() {
                 bar.set_visible(true);
@@ -577,9 +793,13 @@ impl PackSetup {
         let Some(build) = self.build.take() else {
             return;
         };
-        let (succeeded, lines) = build.finish();
+        let (succeeded, cancelled, lines) = build.finish();
         for line in &lines {
             godot_print!("pack builder: {line}");
+        }
+        if let Some(btn) = self.cancel_btn.as_mut() {
+            btn.set_visible(false);
+            btn.set_disabled(false);
         }
         if succeeded {
             if let Some(bar) = self.progress.as_mut() {
@@ -593,14 +813,13 @@ impl PackSetup {
             if let Some(bar) = self.progress.as_mut() {
                 bar.set_visible(false);
             }
-            self.show(&format!("The build failed:\n{}", failure(&lines)));
-            if let Some(choose) = self.choose.as_mut() {
-                choose.set_disabled(false);
-                choose.grab_focus();
+            if cancelled {
+                self.show("Build cancelled.");
+            } else {
+                self.show(&format!("The build failed:\n{}", failure(&lines)));
             }
-            if let Some(sandbox) = self.sandbox.as_mut() {
-                sandbox.set_disabled(false);
-            }
+            self.set_idle_buttons_disabled(false);
+            self.focus_primary_action();
         }
     }
 }
@@ -686,10 +905,23 @@ mod tests {
     fn in_process_build_reports_missing_rom_without_panicking() {
         let scratch = psiv_testkit::scratch_dir("pack-setup-missing-rom");
         let build = InProcessBuild::start(scratch.join("missing.bin"), scratch.join("out"));
-        let (succeeded, lines) = build.finish();
+        let (succeeded, cancelled, lines) = build.finish();
         assert!(!succeeded);
+        assert!(!cancelled);
         let message = failure(&lines);
         assert!(!message.is_empty(), "{lines:?}");
+    }
+
+    #[test]
+    fn in_process_build_cancellation_aborts_cleanly_without_partial_pack() {
+        let scratch = psiv_testkit::scratch_dir("pack-setup-cancel");
+        let out = scratch.join("runtime-pack");
+        let cancel = Arc::new(AtomicBool::new(true));
+        let build = InProcessBuild::start_with_cancel(scratch.join("any.bin"), out.clone(), cancel);
+        let (succeeded, cancelled, _lines) = build.finish();
+        assert!(!succeeded);
+        assert!(cancelled);
+        assert!(!out.exists(), "cancelled build must leave no partial pack");
     }
 
     #[test]

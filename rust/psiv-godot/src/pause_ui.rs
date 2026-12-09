@@ -24,11 +24,11 @@ use crate::input_remap::active_controller_glyphs;
 use crate::options_ui::StickAxisState;
 use crate::shell_hud::{should_pause_for_unfocus, take_trigger_down};
 use crate::shell_ui::{
-    BORDER_FOCUS, BORDER_GLASS, BlurBackdrop, DescriptionPane, GLASS_SURFACE, GLASS_SURFACE_DEEP,
-    GLASS_SURFACE_FOCUS, LAYER_PAUSE, OverlayBounds, PanelTransition, PromptAction, TEXT_CYAN,
-    TEXT_ERROR, TEXT_GOLD, TEXT_WHITE, ToastTone, UiChime, apply_window_style, build_prompt_footer,
-    clear_children, compact_card, divider, glass_box, joy_button_prompt_action, scaled_font,
-    style_compact_button, style_primary_button, styled_label_aligned, ui_scale_factor,
+    BORDER_FOCUS, BORDER_GLASS, BlurBackdrop, DescriptionPane, LAYER_PAUSE, OverlayBounds,
+    PanelTransition, PromptAction, TEXT_CYAN, TEXT_ERROR, TEXT_GOLD, TEXT_WHITE, ToastTone,
+    UiChime, apply_window_style, build_prompt_footer, clear_children, compact_card, divider,
+    joy_button_prompt_action, scaled_font, style_compact_button, style_menu_button,
+    styled_label_aligned, ui_scale_factor,
 };
 
 use model::{
@@ -60,31 +60,12 @@ enum DrawerAction {
     BackToMenu,
 }
 
-fn pause_drawer_width(viewport_w: f32) -> f32 {
-    (viewport_w * 0.32).round().clamp(360.0, 460.0)
-}
-
-fn style_menu_button(btn: &mut Gd<Button>, selected: bool, font_px: i32, pad_y: f32) {
-    style_primary_button(btn);
-    btn.set_h_size_flags(SizeFlags::EXPAND_FILL);
-    btn.add_theme_font_size_override("font_size", font_px);
-    let bg = if selected {
-        GLASS_SURFACE_FOCUS
-    } else {
-        GLASS_SURFACE
-    };
-    let border = if selected { BORDER_FOCUS } else { BORDER_GLASS };
-    let bw = if selected { 2 } else { 1 };
-    let normal = glass_box(bg, border, bw, 8, 16.0, pad_y);
-    let hover = glass_box(GLASS_SURFACE_FOCUS, BORDER_FOCUS, 2, 8, 16.0, pad_y);
-    let pressed = glass_box(GLASS_SURFACE_DEEP, TEXT_CYAN, bw, 8, 16.0, pad_y);
-    btn.add_theme_stylebox_override("normal", &normal);
-    btn.add_theme_stylebox_override("hover", &hover);
-    btn.add_theme_stylebox_override("focus", &hover);
-    btn.add_theme_stylebox_override("pressed", &pressed);
-    btn.add_theme_color_override("font_color", if selected { TEXT_GOLD } else { TEXT_WHITE });
-    btn.add_theme_color_override("font_hover_color", TEXT_GOLD);
-    btn.add_theme_color_override("font_pressed_color", TEXT_CYAN);
+/// Computes responsive scale for the Pause drawer so 4K scales cleanly while
+/// small `640x448` viewports stay compact inside the 38% drawer width.
+pub(crate) fn pause_drawer_scale(viewport: Vector2, ui_scale_pct: u8) -> f32 {
+    let bounds = OverlayBounds::for_viewport(viewport, true);
+    let scale = ui_scale_factor(viewport.y, ui_scale_pct);
+    scale.min((bounds.panel_rect.size.x / 460.0).max(0.85))
 }
 
 #[derive(GodotClass)]
@@ -104,6 +85,7 @@ pub(crate) struct PauseDrawer {
     blur: Option<BlurBackdrop>,
     holder: Option<Gd<Control>>,
     panel: Option<Gd<PanelContainer>>,
+    root_col: Option<Gd<VBoxContainer>>,
     title_label: Option<Gd<Label>>,
     subtitle_label: Option<Gd<Label>>,
     menu_box: Option<Gd<VBoxContainer>>,
@@ -132,6 +114,7 @@ impl PauseDrawer {
             blur: None,
             holder: None,
             panel: None,
+            root_col: None,
             title_label: None,
             subtitle_label: None,
             menu_box: None,
@@ -143,6 +126,18 @@ impl PauseDrawer {
             desc_pane: None,
             footer_prompts: None,
         })
+    }
+
+    pub(crate) fn set_ui_scale_pct(&mut self, ui_scale_pct: u8) {
+        if self.settings.graphics.ui_scale_pct == ui_scale_pct {
+            return;
+        }
+        self.settings.graphics.ui_scale_pct = ui_scale_pct;
+        self.apply_geometry();
+        if self.open || self.transition.is_visible() {
+            self.rebuild_body();
+            self.sync_transition_visuals();
+        }
     }
 
     pub(crate) fn is_open(&self) -> bool {
@@ -193,20 +188,41 @@ impl PauseDrawer {
     }
 
     fn ui_scale(&self) -> f32 {
-        ui_scale_factor(self.viewport_size().y, self.settings.graphics.ui_scale_pct)
+        pause_drawer_scale(self.viewport_size(), self.settings.graphics.ui_scale_pct)
     }
 
     fn apply_geometry(&mut self) {
         let vp = self.viewport_size();
         self.last_viewport = vp;
-        let drawer_w = pause_drawer_width(vp.x);
+        let bounds = OverlayBounds::for_viewport(vp, true);
         let scale = self.ui_scale();
-        let pad_x = 18.0 * scale.min(1.2);
-        let pad_y = 16.0 * scale.min(1.2);
+        let pad_x = 18.0 * scale;
+        let pad_y = 16.0 * scale;
         if let Some(panel) = self.panel.as_mut() {
-            panel.set_position(Vector2::ZERO);
-            panel.set_size(Vector2::new(drawer_w, vp.y.max(240.0)));
-            apply_window_style(panel, true, pad_x, pad_y);
+            panel.set_position(bounds.panel_rect.position);
+            panel.set_size(bounds.panel_rect.size);
+            apply_window_style(panel, true, pad_x, pad_y, scale);
+        }
+        if let Some(col) = self.root_col.as_mut() {
+            col.add_theme_constant_override("separation", (10.0 * scale).round() as i32);
+        }
+        if let Some(sub) = self.subtitle_label.as_mut() {
+            sub.add_theme_font_size_override("font_size", scaled_font(11, scale));
+        }
+        if let Some(title) = self.title_label.as_mut() {
+            title.add_theme_font_size_override("font_size", scaled_font(22, scale));
+        }
+        if let Some(mb) = self.menu_box.as_mut() {
+            mb.add_theme_constant_override("separation", (8.0 * scale).round() as i32);
+        }
+        if let Some(lr) = self.legend_rows.as_mut() {
+            lr.add_theme_constant_override("separation", (6.0 * scale).round() as i32);
+        }
+        if let Some(cb) = self.confirm_box.as_mut() {
+            cb.add_theme_constant_override("separation", (10.0 * scale).round() as i32);
+        }
+        if let Some(desc) = self.desc_pane.as_mut() {
+            desc.apply_scale(scale);
         }
     }
 
@@ -214,7 +230,11 @@ impl PauseDrawer {
         let visible = self.transition.is_visible();
         let alpha = self.transition.eased_alpha();
         let vp = self.viewport_size();
-        let bounds = OverlayBounds::for_viewport(vp, false);
+        if visible && (vp - self.last_viewport).length_squared() > 0.5 {
+            self.apply_geometry();
+            self.rebuild_body();
+        }
+        let bounds = OverlayBounds::for_viewport(vp, true);
         if let Some(blur) = self.blur.as_mut() {
             blur.set_active(visible);
             if visible {
@@ -231,14 +251,12 @@ impl PauseDrawer {
     }
 
     fn sync_focus_styles(&mut self) {
-        let scale = self.ui_scale().min(1.15);
-        let btn_font = scaled_font(15, scale);
-        let pad_y = 9.0 * scale;
+        let scale = self.ui_scale();
         for (idx, btn) in self.menu_buttons.iter_mut().enumerate() {
-            style_menu_button(btn, idx == self.state.selected, btn_font, pad_y);
+            style_menu_button(btn, idx == self.state.selected, scale);
         }
         for (idx, btn) in self.confirm_buttons.iter_mut().enumerate() {
-            style_menu_button(btn, idx == self.state.confirm_selected, btn_font, pad_y);
+            style_menu_button(btn, idx == self.state.confirm_selected, scale);
         }
         if let Some(desc) = self.desc_pane.as_mut() {
             let text = match self.state.view {
@@ -255,7 +273,7 @@ impl PauseDrawer {
     }
 
     fn rebuild_body(&mut self) {
-        let scale = self.ui_scale().min(1.15);
+        let scale = self.ui_scale();
         let owner = self.to_gd();
         if let Some(title) = self.title_label.as_mut() {
             let heading = match self.state.view {
@@ -322,7 +340,7 @@ impl PauseDrawer {
             for (action, binding) in format_controls_legend(&self.settings, glyphs) {
                 let mut hbox = HBoxContainer::new_alloc();
                 hbox.set_h_size_flags(SizeFlags::EXPAND_FILL);
-                hbox.add_theme_constant_override("separation", 6);
+                hbox.add_theme_constant_override("separation", (6.0 * scale).round() as i32);
                 let mut left = styled_label_aligned(
                     &action,
                     font_sz,
@@ -345,7 +363,7 @@ impl PauseDrawer {
             let mut back_btn = Button::new_alloc();
             back_btn.set_text("Back to Pause Menu");
             back_btn.set_focus_mode(FocusMode::NONE);
-            style_compact_button(&mut back_btn);
+            style_compact_button(&mut back_btn, scale);
             back_btn.set_h_size_flags(SizeFlags::EXPAND_FILL);
             let mut own_b = owner.clone();
             back_btn.signals().pressed().connect(move || {
@@ -403,7 +421,7 @@ impl PauseDrawer {
                     (PromptAction::Cancel, "Back"),
                 ],
             };
-            prompts.add_child(&build_prompt_footer(family, &hints, scale.min(1.0)));
+            prompts.add_child(&build_prompt_footer(family, &hints, scale * 0.92));
         }
 
         self.sync_focus_styles();
@@ -498,8 +516,8 @@ impl ICanvasLayer for PauseDrawer {
         self.base_mut().set_layer(LAYER_PAUSE);
         let vp = self.viewport_size();
         self.last_viewport = vp;
-        let bounds = OverlayBounds::for_viewport(vp, false);
-        let scale = self.ui_scale().min(1.15);
+        let bounds = OverlayBounds::for_viewport(vp, true);
+        let scale = self.ui_scale();
 
         let mut blur = BlurBackdrop::attach_to(&mut self.base_mut(), bounds.scrim_tint);
         blur.set_region(bounds.blur_rect, vp.x, bounds.scrim_tint);
@@ -570,6 +588,7 @@ impl ICanvasLayer for PauseDrawer {
         self.blur = Some(blur);
         self.holder = Some(holder);
         self.panel = Some(panel);
+        self.root_col = Some(col);
         self.title_label = Some(title);
         self.subtitle_label = Some(sub);
         self.menu_box = Some(menu_box);
@@ -585,8 +604,11 @@ impl ICanvasLayer for PauseDrawer {
 
     fn process(&mut self, delta: f64) {
         let vp = self.viewport_size();
-        if self.open && (vp - self.last_viewport).length_squared() > 0.5 {
+        let resized = (vp - self.last_viewport).length_squared() > 0.5;
+        if self.transition.is_visible() && resized {
             self.apply_geometry();
+            self.rebuild_body();
+            self.sync_transition_visuals();
         }
         if self.transition.tick(delta as f32) {
             self.sync_transition_visuals();
@@ -873,5 +895,38 @@ impl Field {
             false,
         );
         overlay_blocking || unfocused_paused
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pause_drawer_scale_and_drawer_blur_bounds_scale_from_640x448_to_4k() {
+        let small = Vector2::new(640.0, 448.0);
+        let deck = Vector2::new(1280.0, 800.0);
+        let fhd = Vector2::new(1920.0, 1080.0);
+        let uhd = Vector2::new(3840.0, 2160.0);
+
+        for vp in [small, deck, fhd, uhd] {
+            let bounds = OverlayBounds::for_viewport(vp, true);
+            assert_eq!(bounds.blur_rect, bounds.panel_rect);
+            assert!(
+                vp.x - bounds.blur_rect.size.x >= 160.0,
+                "unblurred playfield width < 160 px on {}x{}",
+                vp.x,
+                vp.y
+            );
+        }
+
+        let s_small = pause_drawer_scale(small, 100);
+        let s_deck = pause_drawer_scale(deck, 100);
+        let s_fhd = pause_drawer_scale(fhd, 100);
+        let s_uhd_100 = pause_drawer_scale(uhd, 100);
+        let s_uhd_150 = pause_drawer_scale(uhd, 150);
+        assert!(s_small < s_deck && s_deck < s_fhd && s_fhd < s_uhd_100);
+        assert!(s_uhd_150 > s_uhd_100);
+        assert!((s_uhd_100 - 2.0).abs() < 1e-4);
     }
 }

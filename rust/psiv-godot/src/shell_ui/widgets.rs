@@ -9,8 +9,8 @@ use psiv_data::settings::ControllerGlyphs;
 
 use super::theme::{
     BADGE_BG, BORDER_FOCUS, BORDER_GLASS, PILL_OFF_BG, PILL_ON_BG, TEXT_CYAN, TEXT_GOLD,
-    TEXT_MUTED, TEXT_SECTION, TEXT_WHITE, TRACK_BG, glass_box, scaled_font, styled_label,
-    styled_label_aligned,
+    TEXT_MUTED, TEXT_SECTION, TEXT_WHITE, TRACK_BG, glass_box, scaled_border_width, scaled_font,
+    scaled_radius, styled_label, styled_label_aligned,
 };
 
 /// Semantic UI prompt actions displayed in bottom controller/keyboard footers.
@@ -117,7 +117,14 @@ pub(crate) fn keycap_badge(text: &str, accent: Color, scale: f32) -> Gd<PanelCon
     cap.set_mouse_filter(MouseFilter::IGNORE);
     cap.add_theme_stylebox_override(
         "panel",
-        &glass_box(BADGE_BG, BORDER_GLASS, 1, 4, 6.0 * scale, 2.0 * scale),
+        &glass_box(
+            BADGE_BG,
+            BORDER_GLASS,
+            scaled_border_width(1, scale),
+            scaled_radius(4.0, scale),
+            6.0 * scale,
+            2.0 * scale,
+        ),
     );
     cap.add_child(&styled_label(text, scaled_font(11, scale), accent, false));
     cap
@@ -165,7 +172,7 @@ pub(crate) fn section_header(title: &str, scale: f32) -> Gd<HBoxContainer> {
     ));
     let mut line = ColorRect::new_alloc();
     line.set_color(BORDER_GLASS);
-    line.set_custom_minimum_size(Vector2::new(0.0, 1.0));
+    line.set_custom_minimum_size(Vector2::new(0.0, (1.0 * scale).round().clamp(1.0, 2.0)));
     line.set_h_size_flags(SizeFlags::EXPAND_FILL);
     line.set_v_size_flags(SizeFlags::SHRINK_CENTER);
     row.add_child(&line);
@@ -371,11 +378,6 @@ impl DescriptionPane {
     pub(crate) fn create(initial_text: &str, scale: f32) -> Self {
         let mut panel = PanelContainer::new_alloc();
         panel.set_h_size_flags(SizeFlags::EXPAND_FILL);
-        panel.set_custom_minimum_size(Vector2::new(260.0 * scale, 46.0 * scale));
-        panel.add_theme_stylebox_override(
-            "panel",
-            &glass_box(BADGE_BG, BORDER_GLASS, 1, 6, 12.0 * scale, 7.0 * scale),
-        );
         let mut label = styled_label_aligned(
             "",
             scaled_font(12, scale),
@@ -384,11 +386,32 @@ impl DescriptionPane {
             HorizontalAlignment::LEFT,
         );
         label.set_h_size_flags(SizeFlags::EXPAND_FILL);
-        label.set_custom_minimum_size(Vector2::new(220.0 * scale, 32.0 * scale));
         panel.add_child(&label);
         let mut pane = Self { panel, label };
+        pane.apply_scale(scale);
         pane.set_text(initial_text);
         pane
+    }
+
+    /// Rescales padding, corner radius, minimum height, and font size in place.
+    pub(crate) fn apply_scale(&mut self, scale: f32) {
+        self.panel
+            .set_custom_minimum_size(Vector2::new(0.0, 42.0 * scale));
+        self.panel.add_theme_stylebox_override(
+            "panel",
+            &glass_box(
+                BADGE_BG,
+                BORDER_GLASS,
+                scaled_border_width(1, scale),
+                scaled_radius(6.0, scale),
+                12.0 * scale,
+                7.0 * scale,
+            ),
+        );
+        self.label
+            .add_theme_font_size_override("font_size", scaled_font(12, scale));
+        self.label
+            .set_custom_minimum_size(Vector2::new(0.0, 28.0 * scale));
     }
 
     /// Updates the displayed description text in place.

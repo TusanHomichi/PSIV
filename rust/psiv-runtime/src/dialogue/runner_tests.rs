@@ -632,3 +632,59 @@ fn the_yes_no_window_sounds_its_steps_and_its_pick_and_nothing_else() {
     assert_eq!(runner.view().expect("a window").lines, ["two"]);
     assert_eq!(runner.take_sound(), None, "RunText turns a page silently");
 }
+
+#[test]
+fn text_speed_retail_fast_and_instant_control_reveal_cadence_and_keep_confirm_paging() {
+    use psiv_data::TextSpeed;
+
+    let two_pages = entry(vec![text("ABCDEF"), wait(), text("GHIJ")]);
+
+    // Retail: default message_speed=2 -> 3 frames per character (1 char per tick).
+    let mut game = GameState::new();
+    let mut retail = DialogueRunner::new();
+    retail.set_text_speed(TextSpeed::Retail);
+    assert!(retail.open_resolved(&two_pages, &game));
+    assert_eq!(retail.view().unwrap().revealed, 0);
+    idle(&mut retail, &mut game, 3);
+    assert_eq!(retail.view().unwrap().revealed, 1);
+    idle(&mut retail, &mut game, 3);
+    assert_eq!(retail.view().unwrap().revealed, 2);
+
+    // Fast: 2 characters per character tick.
+    let mut fast = DialogueRunner::new();
+    fast.set_text_speed(TextSpeed::Fast);
+    assert!(fast.open_resolved(&two_pages, &game));
+    assert_eq!(fast.view().unwrap().revealed, 0);
+    idle(&mut fast, &mut game, 3);
+    assert_eq!(fast.view().unwrap().revealed, 2);
+    idle(&mut fast, &mut game, 3);
+    assert_eq!(fast.view().unwrap().revealed, 4);
+    idle(&mut fast, &mut game, 3);
+    assert_eq!(fast.view().unwrap().revealed, 6);
+    assert!(fast.view().unwrap().dismissable);
+
+    // Instant: full page revealed immediately on open and after confirm, still waiting for confirm.
+    let mut instant = DialogueRunner::new();
+    instant.set_text_speed(TextSpeed::Instant);
+    assert!(instant.open_resolved(&two_pages, &game));
+    let page1 = instant.view().unwrap();
+    assert_eq!(page1.lines, ["ABCDEF"]);
+    assert_eq!(page1.revealed, 6);
+    assert!(page1.dismissable);
+
+    // Idle frames never auto-advance the page.
+    idle(&mut instant, &mut game, 10);
+    assert_eq!(instant.view().unwrap().lines, ["ABCDEF"]);
+
+    // Confirm advances to page 2 and reveals page 2 immediately.
+    frame(&mut instant, &mut game, Pad::new(Button::Speak));
+    let page2 = instant.view().unwrap();
+    assert_eq!(page2.lines, ["GHIJ"]);
+    assert_eq!(page2.revealed, 4);
+    assert!(page2.dismissable);
+
+    // Release and confirm again closes the dialogue cleanly.
+    frame(&mut instant, &mut game, Pad::NEUTRAL);
+    frame(&mut instant, &mut game, Pad::new(Button::Speak));
+    assert!(!instant.is_open());
+}
