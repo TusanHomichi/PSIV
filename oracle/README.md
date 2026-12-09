@@ -7,6 +7,20 @@ replaying the same inputs.
 Built 2026-08-15. Every number in the reference ledgers is re-derived by
 `./oracle/verify.sh`, which fails loudly rather than drifting.
 
+## Python surface status
+
+`oracle/**/*.py` is an offline Genesis emulator research and forensic
+verification harness — tape authoring, RAM-log analysis, forced-battle sweeps,
+and replay-fixture extraction against the pinned Genesis Plus GX libretro core.
+None of `oracle/` is part of the shipped Rust/Godot runtime, player setup, or
+release pack.
+
+Durable player, pack-building, repository-check, and release-packaging tooling
+lives in Rust under `rust/` (`psiv-pack`, `psiv-check`, `psiv-compare`,
+`psiv-exit-leaks`, `psiv-native-verify`, `psiv-release`). Python remains in
+`oracle/` specifically for emulator-side research scripts and offline cartridge
+verification.
+
 ## What this runs on, and why it is not BizHawk
 
 **It runs the Genesis Plus GX libretro core inside a purpose-built headless
