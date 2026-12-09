@@ -7,7 +7,7 @@
 //! and link targets are the documentation check's), and fails on:
 //!
 //! - a repository path (`docs/...`, `godot/...`, `oracle/...`,
-//!   `psiv_tools/...`, `rust/...`, `tests/...`, `tools/...`, `.github/...`)
+//!   `rust/...`, `tests/...`, `tools/...`, `.github/...`)
 //!   that names neither a file nor a directory of the change. A path resolves
 //!   beside the file that names it first (a Markdown link's way), then from
 //!   the repository root, then, inside a Rust crate, from that crate
@@ -73,15 +73,8 @@ const SOURCE_PATTERNS: [&str; 8] = [
     "rust/psiv-campaign/routes/*.json",
 ];
 /// The top-level directories a repository path starts with.
-const PATH_PREFIXES: [&str; 8] = [
-    ".github",
-    "docs",
-    "godot",
-    "oracle",
-    "psiv_tools",
-    "rust",
-    "tests",
-    "tools",
+const PATH_PREFIXES: [&str; 7] = [
+    ".github", "docs", "godot", "oracle", "rust", "tests", "tools",
 ];
 
 /// One source's exemption: every path in it (None), or these exact tokens.

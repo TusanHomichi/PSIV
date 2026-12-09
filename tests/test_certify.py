@@ -337,6 +337,19 @@ class PairTableCase(unittest.TestCase):
                     self.assertIn(number, recipe["frames"])
                     self.assertTrue(recipe["tape"].startswith("oracle/tapes/"))
 
+    def test_xvfb_args_and_godot_flags_come_from_certify_flags_json(self):
+        flags_path = ROOT / "tools" / "certify_flags.json"
+        self.assertEqual(certify.CERTIFY_FLAGS_PATH.resolve(), flags_path.resolve())
+        data = json.loads(flags_path.read_text(encoding="utf-8"))
+        self.assertEqual(set(data), {"xvfb_args", "godot_flags"})
+        self.assertEqual(certify.XVFB_ARGS, data["xvfb_args"])
+        self.assertEqual(certify.GODOT_FLAGS, data["godot_flags"])
+        self.assertEqual(certify.XVFB_ARGS, ["-screen", "0", "640x480x24", "-nolisten", "tcp"])
+        self.assertEqual(certify.GODOT_FLAGS, [
+            "--display-driver", "x11", "--rendering-method", "gl_compatibility",
+            "--rendering-driver", "opengl3", "--audio-driver", "Dummy", "--fixed-fps", "60",
+        ])
+
 
 class OracleFrameHashCase(unittest.TestCase):
     def setUp(self):

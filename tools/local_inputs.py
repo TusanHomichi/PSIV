@@ -25,8 +25,8 @@ The builder reads nothing else that Git does not track
 (`rust/psiv-pack/tests/inputs.rs` audits it; `psiv-pack` reads only the ROM it
 is given, and `tests/test_local_inputs.py` fails if it embeds a file outside
 its key): the other linked inputs (the oracle's captures and evidence frames,
-the disassembly, saves) are for the tests. The Python research extract
-(`python3 -m psiv_tools extract`) is not a local input: no runtime, oracle or
+the disassembly, saves) are for the tests. The retired Python research extract
+(`generated/`) is not a local input: no runtime, oracle or
 test reader takes it, so a worktree neither links nor builds it.
 
 A missing entry is built by the first worktree that needs it, under the

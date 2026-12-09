@@ -71,8 +71,9 @@ from oracle import host_binary  # noqa: E402
 from godot import (RUN_ROOT_PACK, GodotError, create_run_root, exit_leaks_binary,  # noqa: E402
                    godot_command, logged_exit_leaks, require as require_godot)
 ROM = "Phantasy Star IV (USA).md"
-GODOT_FLAGS = ["--display-driver", "x11", "--rendering-method", "gl_compatibility",
-               "--rendering-driver", "opengl3", "--audio-driver", "Dummy", "--fixed-fps", "60"]
+CERTIFY_FLAGS_PATH = Path(__file__).with_name("certify_flags.json")
+_CERTIFY_FLAGS = json.loads(CERTIFY_FLAGS_PATH.read_text(encoding="utf-8"))
+GODOT_FLAGS = list(_CERTIFY_FLAGS["godot_flags"])
 SCENE = {"PSIV_DEBUG_AUTOCLOSE_SCENE": "1", "PSIV_DEBUG_RETAIL_PACE": "1"}
 # `Cutscene_Ending`'s windows run `RunText3` (#645): they page and close on
 # their own clock and read no press, so its pairs run with no dialogue harness.
@@ -709,7 +710,7 @@ def capture_timeout(tick):
 
 #: The Xvfb screen `xvfb-run` gives a server by default, which every certified
 #: capture was taken on; Godot's own window is the 1280x800 viewport regardless.
-XVFB_ARGS = ["-screen", "0", "640x480x24", "-nolisten", "tcp"]
+XVFB_ARGS = list(_CERTIFY_FLAGS["xvfb_args"])
 XVFB_START_S = 30
 #: The X server program (a stand-in for the cases).
 XVFB_COMMAND = ["Xvfb"]

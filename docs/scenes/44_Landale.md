@@ -39,7 +39,7 @@ as a stuck walk at (12,73) in the first full run.
 
 - The write resolves through the pack's `overworld_patches` entry for flag `$82`
   (chunk (6,36), `collision_chunk_id $2C`, four map-change cells), so no atlas
-  rebuild was needed. `psiv_tools.map_patches.SCENE_CHUNK_WRITES` has the row
+  rebuild was needed. `SCENE_CHUNK_WRITES` in `rust/psiv-pack/src/maps/patches/scene_writes.rs` has the row
   (`via="overworld_patches"`, bytes pinned at `$06C15C`).
 - Tests: `rust/psiv-runtime/src/scene_landale_tests.rs`. The four door cells read
   map-change the moment the scene ends and the scene wrote exactly one chunk;

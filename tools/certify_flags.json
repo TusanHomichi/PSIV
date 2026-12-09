@@ -1,0 +1,21 @@
+{
+  "xvfb_args": [
+    "-screen",
+    "0",
+    "640x480x24",
+    "-nolisten",
+    "tcp"
+  ],
+  "godot_flags": [
+    "--display-driver",
+    "x11",
+    "--rendering-method",
+    "gl_compatibility",
+    "--rendering-driver",
+    "opengl3",
+    "--audio-driver",
+    "Dummy",
+    "--fixed-fps",
+    "60"
+  ]
+}

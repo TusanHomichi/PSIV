@@ -42,7 +42,7 @@ row 19) then starts `Cutscene_InsideSpaceship` and the destination menu. That
 is how the party leaves Rykros once Le Roof's flight
 ([52](52_LeRoofAgain.md)) is over.
 
-The chunk ids are the pack's: `psiv_tools.map_patches.SCENE_CHUNK_WRITES` has
+The chunk ids are the pack's: `SCENE_CHUNK_WRITES` in `rust/psiv-pack/src/maps/patches/scene_writes.rs` has
 the row for map `$0F0` with `$54..$67` and pins the writes at `$06FC34` and
 the table at `$06FC5C`, so a moved table fails the pack build
 ([live-layout census](LIVE_LAYOUT_WRITES.md)).

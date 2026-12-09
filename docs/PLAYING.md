@@ -25,7 +25,7 @@ If a player asks you (an AI assistant or coding agent) to get PSIV set up for th
    same release:
    - Linux (x86-64): `PSIV-*-linux-x86_64.tar.gz` → extract with `tar xzf`, run `./psiv.x86_64`.
    - Windows (64-bit): `PSIV-*-windows-x86_64.zip` → extract with `Expand-Archive`, run `PSIV.exe`.
-   - macOS (Apple silicon & Intel): `PSIV-*-macos-universal.zip` → extract `PSIV.app` (on first run, the player may need **System Settings → Privacy & Security → Open Anyway**).
+   - macOS (Apple silicon & Intel): `PSIV-*-macos-universal.zip` → extract `PSIV.app` (ad-hoc signed, not notarized; on first run, the player needs to allow it once in **System Settings → Privacy & Security → Open Anyway**).
 3. **Ask the player for the path to their own US Genesis/Mega Drive ROM.**
    Never search for or download a ROM from the internet. Check its SHA-256
    matches [the hash below](#the-rom); if it differs (headered `.smd`, another
@@ -38,7 +38,9 @@ If a player asks you (an AI assistant or coding agent) to get PSIV set up for th
    user data folder and boot straight to the title screen.
 5. **Hand back a short summary:** where you extracted PSIV, where their saves
    and `settings.json` live ([below](#where-your-pack-and-saves-live)), the basic
-   controls ([below](#controls)), and that `F1` opens the [Options menu](#options-menu-f1).
+   controls ([below](#controls)), that `Esc` / `F10` / controller `Guide` opens
+   the [Pause Drawer](#pause-drawer), and that `F1` opens the
+   [Options menu](#options-menu-f1).
 
 ## The ROM
 
@@ -109,8 +111,8 @@ will not run from inside a compressed folder. PSIV is not signed with a paid
 certificate, so Windows SmartScreen may show "Windows protected your PC":
 choose **More info**, then **Run anyway**.
 
-**macOS.** Unzip the archive and move `PSIV.app` where you like. PSIV is signed
-but not notarized by Apple, so macOS blocks the first open. Open **System
+**macOS.** Unzip the archive and move `PSIV.app` where you like. PSIV is ad-hoc
+signed and not notarized by Apple, so macOS blocks the first open. Open **System
 Settings → Privacy & Security**, click **Open Anyway** beside the message about
 PSIV, and confirm. It opens normally after that.
 
@@ -128,9 +130,10 @@ separate from the game folder, so upgrading to a new version keeps your saves:
 On Linux, setting `XDG_DATA_HOME` moves this folder to `$XDG_DATA_HOME/PSIV`.
 
 Inside that folder, `runtime-pack` holds the built game pack, `saves` holds your
-save slots, `mods` holds optional shareable mod folders, `settings.json` stores
-your options and mod load order (override its path with `PSIV_SETTINGS`), and
-`logs` holds the game's log. Save in-game from **Camp → STATE → SAVE**, and load from the
+save slots, `mods` holds optional shareable mod folders, `screenshots` holds PNG
+captures saved with `F12` or the Pause Drawer, `settings.json` stores your
+options and mod load order (override its path with `PSIV_SETTINGS`), and `logs`
+holds the game's log. Save in-game from **Camp → STATE → SAVE**, and load from the
 title screen's **CONTINUE**, just like on the cartridge. To update PSIV later,
 simply replace the game folder with the new release's folder.
 
@@ -143,29 +146,59 @@ simply replace the game folder with the new release's folder.
 | Cancel (Genesis B) | Escape or X | B (right face button) |
 | Camp menu (Genesis A) | C | X (left face button) |
 | Start | Tab | Start |
+| Pause / System Drawer | Esc (field/title) or F10 | Guide |
 | Options menu | F1 | Select / Back |
 | Turbo speed | `` ` `` or F2 | RB |
+| Save screenshot | F12 | *(via Pause Drawer)* |
 
-In menus, the Camp button (`C` / controller `X`) also confirms selections, just
-like Genesis button A. On the Motavia and Dezolis overworlds, open **Camp →
-ITEM → MAP** to scroll the planet map.
+In menus and dialogue, `Esc` acts as Cancel and the Camp button (`C` /
+controller `X`) also confirms selections, just like Genesis button A. On the
+Motavia and Dezolis overworlds, open **Camp → ITEM → MAP** to scroll the planet
+map. Open **Pause Drawer → Controls Legend** anytime to see your active
+bindings, or switch **Control Layout Preset** between **Modern** (`Z` Confirm,
+`X` Cancel, `C` Camp) and **Genesis A/B/C** (`Z` Camp, `X` Cancel, `C` Confirm)
+under **Options → Controls**.
+
+### Pause Drawer
+
+Press **Esc** (on the field or title screen), **F10**, or controller **Guide**
+to open the Pause / System Drawer:
+
+- **Resume Game** — return immediately to gameplay.
+- **Options...** — jump straight to the four-tab [Options menu](#options-menu-f1).
+- **Mods...** — inspect, enable/disable, or reorder installed community mods.
+- **Controls Legend** — view your active keyboard and controller bindings.
+- **Save Screenshot** (`F12`) — write a PNG capture to `screenshots/` inside
+  your [user data folder](#where-your-pack-and-saves-live).
+- **Return to Title** *(in-game)* / **Quit to Desktop**.
 
 ## Options menu (`F1`)
 
 Press **F1** (or controller Select/Back) at any point to open the four-tab
-**Options** menu, saved automatically to `settings.json`:
+**Options** drawer with a live game preview, saved automatically to
+`settings.json`:
 
-- **Graphics:** Aspect (`4:3 CRT PAR`, `1:1 Square`, `16:9 Field`, `Stretch`),
-  scaling mode, post-process shader (`Crisp Raw`, `Sharp Bilinear`, `CRT Subtle`,
-  `CRT Classic`, `Composite`), window mode (`Windowed`, `Borderless Fullscreen`),
-  window scale (`1x–8x` when windowed), and frame pacing (`VSync`, `Uncapped`).
-- **Audio:** Master, FM, PSG, BGM, and SFX volume percentages (`0–100%`), mute,
-  mono fold-down, and audio source priority (`Mod Then Chip` or `Chip Only`).
-- **Gameplay:** Hold-to-Turbo or **Always Turbo** (`2x–4x` step rate) and
-  Battle RNG (`Retail Feel`, `Fair`, `Seeded`).
-- **Controls:** Interactive key and controller button/axis rebinding, analog
-  stick deadzone (`5–60%`), and controller glyph prompts (`Auto`, `Keyboard`,
-  `Xbox`, `PlayStation`, `Nintendo`).
+- **Graphics:** Quick presets (`Retail Purist Preset`, `Modern Crisp Preset`),
+  Aspect Mode (`4:3 CRT PAR`, `1:1 Square`, `16:9 Field`, `Stretch`), Pixel
+  Scaling (`Fit Window`, `Integer Scale`), Pillarbox Border (`Pure Black`,
+  `Algo Starfield`, `Ambient Glow`), Smart Room Pillarbox, Shader Preset
+  (`Crisp Raw`, `Sharp Bilinear`, `CRT Subtle`, `CRT Classic`, `Composite`) with
+  Scanlines, CRT Curvature, and Corner Vignette sliders, Window Mode
+  (`Windowed`, `Borderless Full`), Window Scale (`1x–8x` when windowed),
+  **Display Monitor** (`Auto` or `Display 1..N`), Frame Pacing (`VSync`,
+  `Uncapped`), **Menu UI Scale** (`100%`, `125%`, `150%`), and **Reduce Screen
+  Flashes**.
+- **Audio:** Master Volume, FM Synth Balance, PSG Chiptune Balance, Mod BGM
+  Volume, and Mod SFX Volume (`0–100%`, with FM/PSG preview chimes), Mute All
+  Audio, Mono Downmix, Audio Source (`Mod + Chip` or `Chip Only`), **Menu UI
+  Sounds**, and **Mute When Unfocused**.
+- **Gameplay:** Battle RNG (`Retail LCG`, `Fair`, `Seeded` with customizable
+  Deterministic Seed), Turbo Speed (`2x–4x`), Always Turbo, **Show Turbo
+  Badge**, **Show FPS Overlay**, and **Pause When Unfocused**.
+- **Controls:** Button Glyphs (`Auto`, `Keyboard`, `Xbox`, `PlayStation`,
+  `Nintendo`), **Control Layout Preset** (`Modern` vs `Genesis A/B/C`), Analog
+  Deadzone (`5–60%`), interactive two-slot keyboard and controller button/axis
+  rebinding with conflict swap, and Reset Controls to Defaults.
 
 ## Mods
 

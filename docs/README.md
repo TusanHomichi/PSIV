@@ -26,7 +26,9 @@ issues, not documents.
 - [Contributing](../CONTRIBUTING.md): issues, labels, pull requests and
   where questions go.
 - [Build, run and verify](DEVELOPMENT.md): developer setup, the checks and
-  the gate.
+  the gate; deep dives: [toolchains and release builds](development/toolchains.md),
+  [verification and gate coverage](development/verification.md), and
+  [heavy-run lock mechanics](development/heavy-lock.md).
 - [Feature map](FEATURE_MAP.md): a feature's owning paths and focused test.
 - [Runtime design](RUNTIME_DESIGN.md): the layers and the public runtime API.
 - [ROM extraction](EXTRACTION.md): what the extractor reads and writes.

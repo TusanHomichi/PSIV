@@ -1,0 +1,376 @@
+# Verification, gate coverage, and checks
+
+[Build, run and verify](../DEVELOPMENT.md) · [Documentation index](../README.md)
+
+Deep-dive documentation for the check helpers, pack input audit, hosted CI vs
+steward gate coverage, float guard, candidate verification, flaky-test handling,
+and native comparison rules referenced from
+[DEVELOPMENT.md](../DEVELOPMENT.md#run-checks).
+
+## Rust helper provisioning
+
+Both gate tiers start the Python suite by provisioning its four Rust helpers
+together (`psiv-native-verify`, `psiv-check`, `psiv-exit-leaks`, and
+`psiv-compare`'s `psiv-scene-loads`, through `tools/rust_helper.py`) under a
+build-class reservation (nested under the gate's exclusive hold), before any
+worker starts, and handing every worker the same four binaries. Cold or stale
+Cargo targets need no manual warm-up. A helper with an identity handshake reuses
+a build that answers with its current inputs; the rest go to one Cargo run,
+which is their freshness check. If only stale handshake executables exist,
+preparation cleans them before rebuilding, since cached Cargo timestamps can
+otherwise retain the stale file. Preparation builds and cleans only in
+`rust-helpers/` under the Cargo target directory, so it never waits on the
+workspace target's lock and keeps workspace test executables safe while the
+gate's Rust lane runs. A prebuilt helper named by its `PSIV_*_BINARY` variable
+(`PSIV_NATIVE_VERIFY_BINARY`, `PSIV_CHECK_BINARY`, `PSIV_EXIT_LEAKS_BINARY`,
+`PSIV_SCENE_LOADS_BINARY`) is used as given and skips its build; direct native
+verification still requires a current artifact
+([native replay](../campaign/CAMPAIGN_RUNNER.md#native-tape-replay)).
+
+## Python suite inputs and Linux pack input audit
+
+The complete Python suite reads the ROM from a fixed place: put the supported
+image at the repository root as `Phantasy Star IV (USA).md` (a copy or a
+symbolic link; Git ignores it), and prepare the disassembly and the full pack.
+The ignored indexed PNGs under `oracle/fixtures/battle_animation_art/` (184,
+rendered from the captures `oracle/fixtures/battle_animation_remainder.json`
+names) are oracle evidence only: no pack input reads them, and the one test that
+compares them skips without them. Do not commit the ROM-derived PNGs.
+
+The Rust integration test `rust/psiv-pack/tests/inputs.rs` builds the actual CLI
+in release from a copy of the tracked tree (including unignored candidate files)
+plus the verified ROM. On Linux it requires `strace` and `rustc`, traces all
+builder threads, and rejects undeclared file reads and metadata probes,
+including missing paths and symlinks escaping the output. Output symlink targets
+are dependencies: the audit records existing links before execution and new
+links at their creation, so deletion or directory renaming cannot hide one.
+External targets are rejected even if unused or dangling. Output accesses and
+link targets containing parent traversal (`..`) are rejected, even when they
+happen to stay inside output; the guard never cancels `..` before following a
+symlink. Exact loader and std runtime paths come from a separate std-only probe,
+not from the builder; the two additional thread/allocator metadata files are
+`/sys/devices/system/cpu/online` and `/proc/sys/vm/overcommit_memory`. It
+recompiles the CLI with injected reads to prove rejection. Other hosts
+explicitly skip this Linux audit; a missing tracer on Linux fails. Only an
+absent ROM skips: an unreadable, wrong, or truncated image fails. Evidence stays
+under `build/pack-inputs-<pid>/`. Both builds share the release target
+`build/pack-inputs-target/` with every other run, so crates.io dependencies build
+once while the copied tree's own crates, newer than any earlier build, always
+rebuild. A run holds `build/pack-inputs-target.lock` from its copy until its
+second build is copied into its own directory, and it traces, and allows, only
+those copies, never the shared target. Run it with the `build` heavy-lock class:
+
+```bash
+python3 tools/heavy_lock.py run --class build -- cargo test --manifest-path rust/Cargo.toml -p psiv-pack --test inputs -- --nocapture
+```
+
+## Repository checks and test runtime
+
+The repository checks need no local inputs. `psiv-check all` (the
+`rust/psiv-check` crate) runs the documentation check — links, anchors, command
+paths, `yaml` blocks, the code paths each source file names, and `flake.nix`'s
+`packTests` entries against the Rust functions that exist — the
+[file-size rule](../DEVELOPMENT.md#file-size), and the float guard. With the
+disassembly present the documentation check also reads every `ps4.asm:N`
+citation against it (`rust/psiv-check/src/citations.rs`) and prints
+`citations: skipped` without it. With the runtime pack present it fails a file
+that copies the pack's battle tables (`rust/psiv-check/src/rom_tables.rs`,
+[#149](https://github.com/TusanHomichi/PSIV/issues/149)), and says its record
+scan was skipped without one. Each part also runs alone, as
+`cargo run --manifest-path rust/Cargo.toml -p psiv-check -- docs` (or `paths`,
+`citations`, `rom-tables`, `size`, `float`); `--disasm` and `--pack` (or
+`PSIV_RUNTIME_PACK`) point at inputs kept elsewhere. The gate builds it in a
+target directory of its own, so it never waits on the workspace build. The
+battle replay tests read their records from the same pack and skip without it.
+
+`tools/py_suite.py` runs the Python suite: the modules
+`python3 -m unittest discover -s tests` finds, one module per task, on
+min(cores, 4) fresh worker processes (`PYTHON_MEASURED_WORKERS`), slowest first,
+and it prints unittest's own report summed over every module: each failure's
+block, `Ran N tests`, and `OK` or `FAILED (...)`. A failure, a module that
+cannot be imported, and a worker that dies each fail the step; a dead worker's
+unfinished modules are named. A worker reuses one-time research fixtures within
+its process. The worker cap is the measured configuration in
+[the table](../DEVELOPMENT.md#heavy-run-lock); the full suite runs all remaining
+research and repository-tool modules. A test that fails only beside another
+module is a defect to fix, as in the Rust suites.
+
+The gate runs every command with `CARGO_BUILD_JOBS` and `RUST_TEST_THREADS` set
+to the cores available, capped at 8 (`GATE_MEASURED_PARALLELISM` in
+`tools/gate.py`), and its receipt records both. Eight is the configuration
+measured to fit the 13.5 GB host's budget of 16 units (8,192 MB): its largest
+peak, a cold `cargo test --workspace --no-run` at 8 jobs (4,979 MB tree RSS on
+the 8-core host, [the table](../DEVELOPMENT.md#heavy-run-lock)), leaves 39% of
+it free, above the sizing rule's 15%, and the built suite peaks at 364 MB on 8
+threads. Cargo's own defaults grow with the core count and that budget does not,
+so raising the cap takes a new measurement at the higher count. To repeat the
+gate's cargo steps by hand, set the same two variables.
+
+Tests in one binary run on parallel threads, and test processes share the system
+temp directory, so a test's scratch directory comes from
+`psiv_testkit::scratch_dir` ([`rust/psiv-testkit/`](../../rust/psiv-testkit/)):
+a fresh directory keyed by label, process, and call, removed when its guard
+drops. `rust/clippy.toml` bans `std::env::temp_dir` everywhere else
+(`disallowed-methods`), so a hand-named path fails Clippy.
+
+`rust/Cargo.toml`'s `[profile.test]` builds tests at `opt-level = 1` with
+overflow checks and debug assertions kept on (`psiv-core/tests/build_profile.rs`
+fails if either is turned off; `tests/test_build_profiles.py` holds the dev
+profile to the same). The dev profile, which builds the extension certify and
+the native drivers load, is set the same, `godot-core` and `godot-ffi` at
+`opt-level = 0` in both, so the two profiles share dependency builds rather than
+compiling every crate at two optimization levels. The built workspace suite took
+47 s on 8 threads against 133 s on one (2026-10-18, mean clock 2.7 and 2.5 GHz);
+cargo runs its 57 test binaries one after another, and the `psiv-runtime` unit
+tests (16 s) and `psiv-campaign`'s `validator` (11 s) are most of what is left.
+After touching `psiv-core`, the two cargo steps took 76 s together against 182 s
+at one job and one thread. Tests requiring local assets may fail or explicitly
+skip when their fixtures are absent; report that distinction with the result.
+
+`py_suite.py --fast` is the full gate's Python suite minus the modules in
+`SLOW_PYTHON_MODULES` (`tools/py_suite.py`), which lists each one with its
+measured seconds. A new test module joins the fast tier unless it is added
+there. The fast tier is a commit check, not a gate result: integration still
+needs the full gate. It took 160 s on a warm target and 189 s after touching
+`psiv-core`, against 254 s and 291 s at one job and one thread (2026-10-18,
+receipts `20261018T090024Z` and `20261018T085042Z`). Its Python step then took
+154 s in one process and takes 56 s on 4 workers, with the same tests (the
+gate's own step on 2026-10-20 ran 1,593 in 80.954 s at 2,420 MHz and load 7.67;
+the merged head after #175/#176 ran 1,645 in 72.1 s at 2,649 MHz; 56 s is the
+isolated warm measurement).
+
+## Hosted CI, steward gate, and candidate verification
+
+Hosted CI (`.github/workflows/flake.yml`) runs `nix flake check` on every pull
+request and push to `main`: the part of the gate that needs no local input, in
+the Nix sandbox from the tracked tree alone. That is `psiv-check docs`
+(citations and the table comparison skipped), `psiv-check size`,
+`psiv-check float`, `cargo fmt --check`, strict Clippy, and the Rust workspace
+tests except those that load `runtime-pack` (listed by name in `packTests` in
+`flake.nix`), the gate's own tests (every `tests/test_gate*.py`: fake commands
+in throwaway repositories), the battle fixture extractor's tests (every
+`tests/test_oracle_battle_fixture*.py`: fake logs and the tracked fixtures), the
+certify pair table's tests (every `tests/test_certify*.py`: the tracked recipes
+and tapes), `godot-gl` (the shell's Godot opening both a software OpenGL/GLX
+context and a software OpenGL ES/EGL context under the shell's Xvfb, so a
+nixpkgs bump that breaks either display path fails at its PR:
+[#538](https://github.com/TusanHomichi/PSIV/issues/538),
+[#770](https://github.com/TusanHomichi/PSIV/issues/770)), plus ruff's syntax and
+undefined-name rules over the Python; the Rust build fetches the Genesis Plus GX
+sound core at the commit `oracle/build_core.sh` pins. The rest of the Python
+suite, much of which reads the ROM, the disassembly, and the pack, does not run
+there, so a test in it cannot show it fails on a PR's base (the negative check);
+no ROM or derived asset reaches the runner. When the pack builder changes,
+hosted CI also runs its portability tests (the atomic swap and the text-file
+census) on Windows and macOS (`.github/workflows/platforms.yml`), since players
+build the pack there, and `.github/workflows/release.yml` builds and first-run
+smoke-tests release archives on Linux, Windows, and macOS
+([#117](https://github.com/TusanHomichi/PSIV/issues/117)). Hosted CI also holds
+each pull request to the house rules a machine can read, its title and body
+included (`.github/workflows/house.yml`).
+
+On a pull request, the `gate` commit status adds the rest: once the review bots
+are clean on a head, the steward runs main's `tools/pr_gate.py` on the machine
+that holds the local inputs, which runs the full gate,
+`python3 tools/gate.py --wait`, on that commit, and judges the receipt it wrote.
+A head that doesn't have main yet is first merged with main there, in a merge
+commit the gate's worktree keeps and nobody pushes, so the gate proves the pull
+request as it would land and main's tools never meet an older tree; one that
+doesn't merge cleanly fails before anything runs; the steward posts the summary
+it gives (each command's exit, time, and test counts) and merges only once it is
+green. It runs in the one worktree the steward keeps for gates, under that
+worktree's lock: main's `tools/gate_worktree.py` moves it to that commit with
+every untracked and ignored file gone but `rust/target`, so the gate's Rust
+build starts warm, and the inputs are linked in by main's
+`tools/local_inputs.py` ([worktree local-input cache](toolchains.md#worktree-local-input-cache)).
+Each of those steps runs in a systemd scope of the user's manager named for the
+worktree, so nothing it starts outlives the lock, and running it by hand needs a
+user manager too (a desktop session has one). Moving one worktree keeps cargo's
+file-time freshness sound, which a target dir shared between worktrees does not
+(the tool's docstring says why). A gate missing an input is partial, and a
+partial gate is recorded as a failure: green takes the full tier, on a clean
+tree, with every command exiting 0 and no input missing.
+
+The full gate (`python3 tools/gate.py`) runs its six commands in three lanes
+side by side (`GATE_LANES`), each running its commands one at a time in order:
+cargo test and clippy in one, the Python checks and the repository checks in
+another, and cargo fmt followed by certify in the third. Certify's `psiv-godot`
+build shares the debug target with the test lane, but only waits on it, and the
+test lane never waits back, so the lanes cannot deadlock; the run takes its
+longest lane rather than the sum of all six. The fast tier is one lane.
+
+It writes one log per command plus `receipt.json` under
+`build/gate/<UTC stamp>-<short sha>/` (or the directory `PSIV_GATE_RECEIPT`
+names, which is how `tools/pr_gate.py` reads its own run's receipt and no
+other): the candidate SHA, whether the tree was dirty and its
+`git status --porcelain` paths, which inputs were missing (`missing_inputs`, of
+the ROM, the disassembly, and the pack: `GATE_INPUTS` in `tools/gate.py`), the
+cores it could use (`cpu_count`), the `cargo_build_jobs` and
+`rust_test_threads` it set, its lanes (`lanes`, each a list of command indices),
+its length from start to end (`duration_s`), and each command's string, lane,
+UTC start and end, duration, exit code, CPU clock and highest 1-minute load
+average while it ran (`cpu_mhz` and `load_1m_max`, sampled every second; the
+heavy lock does not exclude unlocked headless runs, so a slow step is read
+beside its load), log path, and parsed counts. Report a gate result from that
+receipt, not from a retyped summary. To reclaim disk space from old timestamped
+receipt directories under `build/gate/` and `build/certify/` without touching
+`latest`, `accepted-*`, symlink targets, or cached oracle frames, run:
+
+```bash
+cargo run --manifest-path rust/Cargo.toml -p psiv-release -- prune-receipts --dry-run
+```
+
+A shell without the toolchain the commands need
+([current environment](../DEVELOPMENT.md#current-environment)) gets exit 126,
+nothing run, naming what is missing: the machine failing, not the commit, which
+`tools/pr_gate.py` passes through for its runner to try again. The gate refuses
+to start (exit 2, nothing run) while another gate holds the gate lock; `--wait`
+waits for the running gate instead of refusing, naming its holder once, and
+`--list` prints the commands without running them. The gate takes the gate lock
+and then the [heavy-run lock](../DEVELOPMENT.md#heavy-run-lock) itself, in the
+exclusive class for the whole run (its receipt names the class); both are one
+file each for the whole repository, under the main checkout's `build/`
+(`build/gate/.lock` and `build/continuation-heavy.lock`).
+
+The gate's last step is presentation certification,
+`tools/certify.py [--jobs N]` (Godot, Xvfb, and the local oracle frames
+required, the first two from the dev shell, which is why the step enters it;
+pairs and doctrine in [scene presentation](../scenes/SCENE_PRESENTATION.md)).
+The gate runs it with four capture workers (`--jobs 4`, `PSIV_GODOT_SLOTS=4`)
+because it holds the machine exclusively. Every pull request's gate runs every
+pair, so a pair that drifts fails that merge rather than the next person to run
+certify ([#269](https://github.com/TusanHomichi/PSIV/issues/269)). Run it alone
+for any change to Godot-visible paths while iterating, and report that apart
+from the gate.
+
+An integration candidate is verified as a whole by
+`python3 tools/verify_candidate.py --expect-digest <hex> --expect-chapters <n>`
+on a clean tree:
+1. the release campaign route against the expected digest and chapter count;
+2. the resume check, `python3 tools/resume_check.py --run <that run>`, which
+   resumes the route from every chapter save and fails on any halt
+   `rust/psiv-campaign/routes/resume_manifest.json` does not list (each entry an
+   issue link and a date) and on a listed halt that no longer occurs
+   ([the rule](../campaign/CAMPAIGN_RUNNER.md#the-runner); its headless resumes
+   run in parallel and take no lock);
+3. the closed-issue deferral check,
+   `cargo run --manifest-path rust/Cargo.toml -p psiv-check -- issues --cache <receipt dir>/issue-states.json`,
+   which asks `gh` for the issue states in one cached call and fails on a
+   statement that still defers to a closed issue (an `until #N` or
+   `tracked in #N` sentence); a history mention (`fixed in #N`, `PR #N merged`)
+   carries no deferral phrase and is not reported, and without `gh` it reports
+   skipped rather than passed;
+4. the flash-only enemy attack driven natively,
+   `python3 tools/verify_native_flash_attack.py` (#92, #214), which takes the
+   heavy lock itself (`PSIV_HEAVY_LOCK` overrides it);
+5. `gate.py --wait`, certify included, with one receipt under `build/candidate/`.
+
+A route change that moves a halt changes the manifest in the same commit:
+`python3 tools/resume_check.py --evaluate <check dir>` re-judges a finished
+check against an edited manifest without running it again. Reporting a gate
+result means those commands, at the gate's jobs and threads; a subset, another
+`CARGO_BUILD_JOBS` or test-thread count, or a per-crate run is a focused check
+and is reported as one.
+
+## Float source guard
+
+The Python suite and the flake's `gate-tests` discovery include
+`tests/test_gate_float_guard.py`: a source guard rejects float types and
+literals throughout `psiv-core`, `psiv-data`, and `psiv-runtime`, including test
+bodies and Rustdoc examples that Clippy does not lint. Documentation comments
+and literal doc attributes use the same Rust token boundaries as code;
+CommonMark fenced and indented examples are scanned independently. Literal docs
+in `cfg_attr` are checked as alternatives, including their absence, so a
+conditional fence cannot hide another branch. Equal predicates select their
+fragments together; an item exceeding 256 alternatives fails the check rather
+than silently skipping configurations. Within macro token trees, write chained
+tuple fields as `(pair.0).1`: the token `0.1` could instead match a floating
+literal in a macro matcher. There are no allowed float sites. The guard ignores
+strings and non-code comments; it does not infer types or inspect external macro
+expansions or examples included from other files.
+
+Run it and its regression controls with:
+
+```bash
+PYTHONPATH=. python3 -m unittest discover -s tests -p 'test_gate_float_guard*.py'
+```
+
+The Python suite provisions `psiv-check` with the other helpers before its
+workers start; a focused run builds it once per process into `rust-helpers/`
+under the build reservation. Nix injects its immutable binary through
+`PSIV_CHECK_BINARY`, which can also select a prebuilt binary for a focused run
+inside a narrower reservation. The crate's Rust tests compare the info-string
+fixture with the pinned Rustdoc; run
+`cargo test --manifest-path rust/Cargo.toml -p psiv-check` under the build
+reservation for this independent grammar check.
+
+## What the gate does not cover and promotion rule
+
+The gate does not cover:
+
+- tests skipped for a missing ROM, disassembly, or full pack: a checkout without
+  them yields a partial gate, and the receipt's `missing_inputs` says which;
+- native Godot drivers (`tools/native/native_*.gd`,
+  `tools/native/verify_native_*.py`, `tools/verify_native_tape.py`,
+  `tools/verify_native_route.py`) and anything visual: their ledgers own those
+  runs;
+- cartridge comparisons: `./oracle/verify.sh` (fast) and `--full` are separate
+  lanes, described in the [oracle guide](../../oracle/README.md).
+
+Verify through repository entry points: these commands, the oracle lanes, the
+native drivers, and their verifiers. A check needed a second time is promoted
+into the repository (a script under `tools/` or `oracle/`, or a test in `tests/`
+or a crate's `tests/`), with a negative control that proves it can fail and a
+line in this guide or the owning ledger. A script under `build/` or a session's
+scratch space is not a repeatable check, and its result is not gate evidence.
+
+## Verification tiers
+
+A lane iterates on `python3 tools/gate.py --fast` and the focused checks for its
+change; it does not run the full gate or `verify_candidate.py` on its branch.
+The full gate runs on its PR's head before the steward merges it
+([gate and coverage](../DEVELOPMENT.md#gate-and-coverage)).
+`verify_candidate.py` runs once per integration candidate, after every reviewed
+lane has merged, on the fastest merged process: speedup lanes merge first, so
+the others verify on the faster tools. A failing candidate is bisected by its
+merge commits, each verified on the same process.
+
+## Flaky tests
+
+A pull request's full gate runs under
+[burrow's flaky step](https://github.com/FieldmouseWorks/burrow/blob/main/docs/flaky-tests.md):
+the steward's agent runs
+`flaky run TusanHomichi/PSIV -- python3 tools/gate.py --wait`. That reads the
+quarantine (the open issues titled `flaky: TEST`, labelled `flaky`), writes the
+tests whose quarantine has run out to the file `FLAKY_EXPIRED` names, and files
+what the gate appended to `FLAKY_REPORT`. Under it the Python suite
+(`tools/py_suite.py`) settles each failed test:
+
+- It runs once more, on a fresh pool. If it passes, it's flaky: its failure
+  fails nothing, and it's noted on its issue, or opens one, which quarantines
+  it. An automated job looks for the cause, and the fix's pull request says
+  `Closes #N`, which lifts the quarantine when it merges.
+- A test that fails both times fails the step, quarantined or not.
+- Two days after its issue opened, a quarantine runs out: until the issue
+  closes, the test gets no second try, and its failure fails the step.
+
+The report names each test and nothing else: a test's output can quote the
+cartridge. The Rust tests aren't covered: a `cargo test` failure fails the step,
+as before. Without the step's two variables (a lane's own runs, `--fast`), every
+failure fails.
+
+## Native and original-game comparisons
+
+`tools/native/native_*.gd` drives ordinary Godot input and reads runtime
+observations. The campaign itself is replayed by the generic tape driver; the
+bespoke drivers that remain use isolated fixtures and debug selectors for
+branches and captures the tape does not carry
+([native drivers](../campaign/NATIVE_DRIVERS.md) says which and why). A driver
+runs under Godot's `--script`, so it must name its run directory with
+`PSIV_SAVE_DIR`
+([repository instructions](../../AGENTS.md#protect-local-inputs-and-evidence)).
+Cartridge comparisons are described in the [oracle guide](../../oracle/README.md).
+
+Output under `build/` holds local logs, captures, and saves; it is not part of
+the repository. Use the default desktop viewport for visual checks: a reduced
+window can clip camp windows.

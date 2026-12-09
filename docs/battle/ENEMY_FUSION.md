@@ -4,7 +4,7 @@ Two arms replace the whole enemy side with a formation their object keeps
 inline: Fusion (two Zol slugs become a MetaSlug) and COMBINE (BladeRight and
 HakenLeft become TwinArms, section "COMBINE" below). Both records are
 the pack's (`battle/formations.json`'s `inline_formations`, decoded by
-`psiv_tools.formations`), looked up by label in `enemy_fusion.rs`; the engine
+`rust/psiv-pack/src/battle/formations.rs`), looked up by label in `enemy_fusion.rs`; the engine
 holds no formation bytes.
 
 ## Fusion
@@ -145,7 +145,7 @@ fire on that stretch, and a BladeRight with no partner does not fire
 ## The endgame reloads
 
 Three more arms reload the side through `loc_14D46`, each from a record the pack's
-`inline_formations` carries (`psiv_tools.formations.INLINE_FORMATIONS`):
+`inline_formations` carries (`INLINE` in `rust/psiv-pack/src/battle/formations.rs`):
 
 | arm | object | record | seats | `$24(a4)` |
 |---|---|---|---|---|

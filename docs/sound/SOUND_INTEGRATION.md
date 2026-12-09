@@ -35,8 +35,8 @@ Audio**).
 
 ## Binding provenance
 
-No sound binding was invented and no `psiv_tools` change was needed. The map
-pack already emits `music.id`, `music.symbol`, and `music.changes_music` from
+No sound binding was invented and no extractor change was needed. The map
+pack (`rust/psiv-pack/src/maps/mod.rs`) already emits `music.id`, `music.symbol`, and `music.changes_music` from
 the ROM-derived map record. Piata is map `$013`; its pack binding is music
 `$84`, `MotabiaTown`.
 

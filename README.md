@@ -23,46 +23,34 @@ Play in three steps — **no Godot, Rust or Python install required** (or point
 your AI assistant at this repo and ask it to follow
 [Setting up with an AI assistant](docs/PLAYING.md#setting-up-with-an-ai-assistant)):
 
-1. **Download** the archive for your system from the
+1. **Download** the archive for **Linux & Steam Deck**, **Windows**, or
+   **macOS** from the
    [Releases page](https://github.com/TusanHomichi/PSIV/releases) and extract
    it anywhere.
-2. **Start the game** (`psiv.x86_64`, `PSIV.exe`, or `PSIV.app`).
+2. **Start the game** (`psiv.x86_64`, `PSIV.exe`, or `PSIV.app`). On Windows
+   SmartScreen, choose **More info → Run anyway**; on macOS, PSIV is ad-hoc
+   signed and not notarized, so allow it once in **System Settings → Privacy &
+   Security → Open Anyway**.
 3. **Supply your US Phantasy Star IV ROM once — or try the MIT Sandbox:**
    click **Choose your ROM file** (or drag and drop the ROM onto the setup
    window) to extract its data pack in a few seconds into your user data
    folder, or click **Play Sandbox (No ROM)** to explore an original,
    MIT-licensed starter pack with zero ROM files.
 
-| Platform | Download archive | Launch | Notes |
-| --- | --- | --- | --- |
-| **Linux & Steam Deck** (x86-64) | `PSIV-<version>-linux-x86_64.tar.gz` | `./psiv.x86_64` | On Steam Deck, run once in Desktop Mode to pick your ROM, then add as a Non-Steam Game for Game Mode. |
-| **Windows** (64-bit) | `PSIV-<version>-windows-x86_64.zip` | `PSIV.exe` | Extract the zip first. On SmartScreen, choose **More info → Run anyway**. |
-| **macOS** (Apple silicon & Intel) | `PSIV-<version>-macos-universal.zip` | `PSIV.app` | Unsigned/unnotarized: on first open, allow it in **System Settings → Privacy & Security → Open Anyway**. |
-
-> **Bring your own ROM:** PSIV ships none of Sega's game assets. It accepts
-> only the unheadered US retail ROM (`.md` / `.bin` / `.gen`) with SHA-256:
-> ```text
-> 511f35cc11f88316f8b8940e28ab298bd75a4da193672a80172884d6eb913b6a
-> ```
-> See the [player's guide](docs/PLAYING.md) for OS-specific first-run steps,
-> how to check your ROM hash, and where your pack and saves are stored.
-
-### Controls
-
-| Action | Keyboard | Controller |
-| --- | --- | --- |
-| Move / menu cursor | Arrow keys or WASD | D-pad or left stick |
-| Confirm / talk (Genesis C) | Enter, Space or Z | A (bottom face button) |
-| Cancel (Genesis B) | Escape or X | B (right face button) |
-| Camp menu (Genesis A) | C | X (left face button) |
-| Start | Tab | Start |
-| Options menu | F1 | Select / Back |
-| Turbo speed | `` ` `` or F2 | RB |
+> **Bring your own ROM:** PSIV ships none of Sega's game assets and accepts
+> only the unheadered US retail ROM (`.md` / `.bin` / `.gen`). See the
+> [player's guide](docs/PLAYING.md) for the exact
+> [ROM SHA-256 and hash check](docs/PLAYING.md#the-rom),
+> [platform archives and OS first-run steps](docs/PLAYING.md#download-and-start),
+> [where your pack and saves live](docs/PLAYING.md#where-your-pack-and-saves-live),
+> and the full [controls](docs/PLAYING.md#controls) and
+> [options](docs/PLAYING.md#options-menu-f1) reference.
 
 Save anytime on the field or overworld from **Camp (`C`) → STATE → SAVE**, and
-load from the title screen's **CONTINUE**. Press **F1** anytime to adjust
-aspect/widescreen/CRT shaders, audio mix, Turbo (`2x–4x`), Battle RNG, or
-remap keyboard/controller bindings.
+load from the title screen's **CONTINUE**. Press **Esc** / **F10** (or
+controller **Guide**) for the Pause Drawer, **F1** (or Select/Back) for the
+[Options menu](docs/PLAYING.md#options-menu-f1), and **F12** to save a
+screenshot.
 
 ## How far it plays & platforms
 
@@ -154,9 +142,11 @@ issue (or help fix it via [CONTRIBUTING.md](CONTRIBUTING.md)). Questions go to
 
 **PSIV 1.x is out** ([latest release](https://github.com/TusanHomichi/PSIV/releases/latest)):
 the unmodified US game is completable natively from New Game to the Ending with
-ready-to-play archives for Linux/Steam Deck, Windows, and macOS, an `F1` Options
-overlay (aspect/widescreen/CRT shaders, FM/PSG/BGM/SFX audio mixer, Turbo speed,
-selectable Battle RNG, and live key/controller remapping), an MIT zero-ROM
+ready-to-play archives for Linux/Steam Deck, Windows, and macOS, a Pause
+Drawer (`Esc`/`F10`/`Guide` with `F12` screenshots and Controls Legend), an
+`F1` Options drawer (aspect/widescreen/CRT shaders, pillarbox styles, FM/PSG/BGM/SFX
+audio mixer, Turbo speed, HUD badges, selectable Battle RNG, and live
+key/controller remapping), an MIT zero-ROM
 Sandbox pack (**Play Sandbox (No ROM)** / `psiv-pack sandbox`), shareable mod
 folders with an in-game Mods manager (`M`), `.script`/`.json` mod scenes,
 `.ogg`/`.wav` mod audio, mod dependencies, total-conversion entry overrides

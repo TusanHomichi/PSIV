@@ -3,7 +3,7 @@
 The image is read-only evidence, not an input to the emulator. Techniques and
 skills live at character offsets $52/$62 (ps4.constants.asm:55-59); inventory
 and party slots are $F410/$F40A (constants:2373-2381). Definition bytes come
-from the ignored runtime pack, decoded by psiv_tools, never from this module.
+from the ignored runtime pack, decoded by psiv-pack, never from this module.
 """
 from __future__ import annotations
 
