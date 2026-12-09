@@ -155,10 +155,8 @@ impl Runtime {
             }
         }
         layout
-            .rows
-            .get(y as usize)
-            .and_then(|row| row.get(x as usize))
-            .map(|chunk| (*chunk & 0xFF) as u8)
+            .cell(x as usize, y as usize)
+            .map(|chunk| (chunk & 0xFF) as u8)
     }
 
     /// `Mota_Battle_BG_Index` as `FieldRoutine_Battle` stores it: the

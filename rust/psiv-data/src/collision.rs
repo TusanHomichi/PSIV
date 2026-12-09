@@ -20,35 +20,51 @@ use crate::map::CellPos;
 /// the rest are [`CollisionType::Unnamed`], which is not an error and not a
 /// fallback. Retail data uses code `$7` in 172 cells across `KadaryInn_F1` and
 /// the `ZioFort` maps, and never uses `$A` or `$B` at all.
+#[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CollisionType {
     /// Plain walkable ground. Code `$0`.
-    Normal,
+    Normal = 0x0,
     /// Walkable. Stepping onto it fires a map transition; see [`Self::blocks`].
     /// Code `$1`.
-    MapChange,
+    MapChange = 0x1,
     /// Walkable. The disassembly's name for it; its effect is not decoded.
     /// Code `$2`.
-    Recovery,
+    Recovery = 0x2,
+    /// Unnamed code `$3`; routes to `TileColl_Empty` (walkable).
+    Unnamed3 = 0x3,
+    /// Unnamed code `$4`; routes to `TileColl_Empty` (walkable).
+    Unnamed4 = 0x4,
+    /// Unnamed code `$5`; routes to `TileColl_Empty` (walkable).
+    Unnamed5 = 0x5,
+    /// Unnamed code `$6`; routes to `TileColl_Empty` (walkable).
+    Unnamed6 = 0x6,
+    /// Unnamed code `$7`; routes to `TileColl_Empty` (walkable).
+    /// Used by retail `KadaryInn_F1` and the `ZioFort` maps.
+    Unnamed7 = 0x7,
     /// Walls, scenery, anything the walker cannot enter. Code `$8`.
-    Solid,
+    Solid = 0x8,
     /// Blocks on foot. Vehicles are a later increment. Code `$9`.
-    Water,
+    Water = 0x9,
     /// Blocks on foot. Code `$A`; unused by retail data.
-    Sand,
+    Sand = 0xA,
     /// Blocks on foot. Code `$B`; unused by retail data.
-    Ice,
+    Ice = 0xB,
     /// A shop counter: blocks, and the shop opens from the adjacent cell.
     /// Code `$C`.
-    Shop,
-    /// A code the disassembly does not name: `$3`-`$7`, `$D`-`$F`.
-    ///
-    /// These route to `TileColl_Empty` like every code outside the blocking
-    /// set, so they are walkable. Kept as data rather than collapsed into
-    /// [`CollisionType::Normal`] so the pack round-trips and so a map that
-    /// leans on one stays visible.
-    Unnamed(u8),
+    Shop = 0xC,
+    /// Unnamed code `$D`; routes to `TileColl_Empty` (walkable).
+    UnnamedD = 0xD,
+    /// Unnamed code `$E`; routes to `TileColl_Empty` (walkable).
+    UnnamedE = 0xE,
+    /// Unnamed code `$F`; routes to `TileColl_Empty` (walkable).
+    UnnamedF = 0xF,
 }
+
+// Keep every resident collision cell (1.85M+ cells across the retail pack) at 1 byte,
+// and preserve enum niche optimization so Option<CollisionType> stays 1 byte too.
+const _: () = assert!(std::mem::size_of::<CollisionType>() == 1);
+const _: () = assert!(std::mem::size_of::<Option<CollisionType>>() == 1);
 
 impl CollisionType {
     /// The eight types the disassembly names, in code order.
@@ -87,24 +103,53 @@ impl CollisionType {
         )
     }
 
+    /// Constructs an unnamed 4-bit collision type (`$3`-`$7`, `$D`-`$F`).
+    ///
+    /// These route to `TileColl_Empty` like every code outside the blocking
+    /// set, so they are walkable. Kept distinct from [`CollisionType::Normal`]
+    /// so the pack round-trips and so a map that leans on one stays visible.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `code` is not one of the eight unnamed 4-bit codes
+    /// (`0x3..=0x7` or `0xD..=0xF`).
+    #[expect(
+        non_snake_case,
+        reason = "preserves the CollisionType::Unnamed(code) constructor spelling for the 1-byte repr(u8) enum"
+    )]
+    #[must_use]
+    pub const fn Unnamed(code: u8) -> Self {
+        match code {
+            0x3 => Self::Unnamed3,
+            0x4 => Self::Unnamed4,
+            0x5 => Self::Unnamed5,
+            0x6 => Self::Unnamed6,
+            0x7 => Self::Unnamed7,
+            0xD => Self::UnnamedD,
+            0xE => Self::UnnamedE,
+            0xF => Self::UnnamedF,
+            _ => panic!("not an unnamed 4-bit collision code"),
+        }
+    }
+
     /// The ROM's 4-bit code.
     pub const fn code(self) -> u8 {
-        match self {
-            CollisionType::Normal => 0x0,
-            CollisionType::MapChange => 0x1,
-            CollisionType::Recovery => 0x2,
-            CollisionType::Solid => 0x8,
-            CollisionType::Water => 0x9,
-            CollisionType::Sand => 0xA,
-            CollisionType::Ice => 0xB,
-            CollisionType::Shop => 0xC,
-            CollisionType::Unnamed(code) => code,
-        }
+        self as u8
     }
 
     /// Does the disassembly have a name for this code?
     pub const fn is_named(self) -> bool {
-        !matches!(self, CollisionType::Unnamed(_))
+        matches!(
+            self,
+            CollisionType::Normal
+                | CollisionType::MapChange
+                | CollisionType::Recovery
+                | CollisionType::Solid
+                | CollisionType::Water
+                | CollisionType::Sand
+                | CollisionType::Ice
+                | CollisionType::Shop
+        )
     }
 
     /// The name the disassembly annotates this code with. Matches the
@@ -121,7 +166,14 @@ impl CollisionType {
             CollisionType::Sand => Some("sand"),
             CollisionType::Ice => Some("ice_block"),
             CollisionType::Shop => Some("shop"),
-            CollisionType::Unnamed(_) => None,
+            CollisionType::Unnamed3
+            | CollisionType::Unnamed4
+            | CollisionType::Unnamed5
+            | CollisionType::Unnamed6
+            | CollisionType::Unnamed7
+            | CollisionType::UnnamedD
+            | CollisionType::UnnamedE
+            | CollisionType::UnnamedF => None,
         }
     }
 }
@@ -165,12 +217,19 @@ impl TryFrom<u8> for CollisionType {
             0x0 => Ok(CollisionType::Normal),
             0x1 => Ok(CollisionType::MapChange),
             0x2 => Ok(CollisionType::Recovery),
+            0x3 => Ok(CollisionType::Unnamed3),
+            0x4 => Ok(CollisionType::Unnamed4),
+            0x5 => Ok(CollisionType::Unnamed5),
+            0x6 => Ok(CollisionType::Unnamed6),
+            0x7 => Ok(CollisionType::Unnamed7),
             0x8 => Ok(CollisionType::Solid),
             0x9 => Ok(CollisionType::Water),
             0xA => Ok(CollisionType::Sand),
             0xB => Ok(CollisionType::Ice),
             0xC => Ok(CollisionType::Shop),
-            other if other <= 0xF => Ok(CollisionType::Unnamed(other)),
+            0xD => Ok(CollisionType::UnnamedD),
+            0xE => Ok(CollisionType::UnnamedE),
+            0xF => Ok(CollisionType::UnnamedF),
             other => Err(UndefinedCollisionType(other)),
         }
     }

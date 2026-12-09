@@ -211,13 +211,29 @@ fn validate_chunk_grid(
             ),
         ));
     }
-    check_grid_shape(
-        id,
-        field,
-        &chunks.rows,
-        chunks.width_chunks,
-        chunks.height_chunks,
-    )
+    if chunks.row_count() != chunks.height_chunks as usize {
+        return Err(DataError::validation(
+            id,
+            field,
+            format!(
+                "rows hold {} rows, but the grid declares {}",
+                chunks.row_count(),
+                chunks.height_chunks
+            ),
+        ));
+    }
+    if chunks.row_count() > 0 && chunks.row_width() != chunks.width_chunks as usize {
+        return Err(DataError::validation(
+            id,
+            field,
+            format!(
+                "rows[0] holds {} cells, but the grid declares {}",
+                chunks.row_width(),
+                chunks.width_chunks
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// A row-major grid's rows against the size it declares.

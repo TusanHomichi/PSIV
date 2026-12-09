@@ -18,14 +18,14 @@ pub(crate) fn live_chunk(
         .or(record.vehicle_battle.as_ref())?;
     let x = u32::try_from(at.x).ok()? / 32;
     let y = u32::try_from(at.y).ok()? / 32;
-    let base = layout.rows.get(y as usize)?.get(x as usize)?;
+    let base = layout.cell(x as usize, y as usize)?;
     Some(
         effects
             .chunk_patches
             .iter()
             .rev()
             .find_map(|&(cx, cy, id)| ((cx, cy) == (x, y)).then_some(id))
-            .unwrap_or(*base),
+            .unwrap_or(base),
     )
 }
 
@@ -270,12 +270,9 @@ impl Runtime {
             crate::BridgeError::Rejected("scene needs the base chunk grid".into())
         })?;
         if self.effects.variant.is_some()
-            || chunks.iter().any(|&(x, y, id)| {
-                base.rows
-                    .get(y as usize)
-                    .and_then(|row| row.get(x as usize))
-                    != Some(&id)
-            })
+            || chunks
+                .iter()
+                .any(|&(x, y, id)| base.cell(x as usize, y as usize) != Some(id))
         {
             return Err(crate::BridgeError::Rejected(
                 "scene base chunks disagree with the pack".into(),

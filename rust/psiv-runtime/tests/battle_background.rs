@@ -153,7 +153,7 @@ fn every_motavia_chunk_has_a_background() {
         .and_then(|record| record.vehicle_battle.as_ref())
         .expect("Motavia has a chunk grid");
     let mut past_the_label = 0;
-    for row in &grid.rows {
+    for row in grid.rows() {
         for &chunk in row {
             let chunk = (chunk & 0xFF) as u8;
             assert!(

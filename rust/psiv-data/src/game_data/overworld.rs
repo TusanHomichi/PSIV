@@ -178,9 +178,8 @@ pub(super) fn validate_overworld_patches(record: &MapRecord) -> Result<(), DataE
                 let base = record
                     .vehicle_battle
                     .as_ref()
-                    .and_then(|grid| grid.rows.get(tile.chunk_y as usize))
-                    .and_then(|row| row.get(tile.chunk_x as usize));
-                if base != Some(&authoritative) {
+                    .and_then(|grid| grid.cell(tile.chunk_x as usize, tile.chunk_y as usize));
+                if base != Some(authoritative) {
                     return Err(fail(
                         place.clone(),
                         "unchanged collision plane disagrees with base chunk grid".into(),
