@@ -302,6 +302,7 @@ fn overlay_loads_mod_scenes_dependencies_entry_override_and_priority_assets() {
     man_a.entry_map = Some(0x010);
     man_a.entry_spawn = Some(0);
     init_mod_dir(&mod_a, &man_a).unwrap();
+    write_synthetic_pack(&mod_a.join("assets"));
     write_file(
         &mod_a,
         "scenes/01_intro.script",
@@ -430,4 +431,221 @@ fn entry_override_rejects_missing_map_and_out_of_range_spawn() {
     let ok_mod = load_mod(&ok_dir).unwrap();
     let overlay = PackOverlay::load(&base, &[ok_mod]).expect("valid entry override loads");
     assert_eq!(overlay.entry_override(), Some((0x010, 0)));
+}
+
+#[test]
+fn total_conversion_isolates_from_base_pack_layers_addons_and_rejects_conflicts() {
+    let scratch = scratch_dir("tc-isolation");
+    // Deliberately point `base_pack` at a non-existent directory AND also test
+    // against a populated base pack containing a sentinel asset the TC lacks.
+    let absent_base = scratch.join("no-such-base-pack");
+    let populated_base = scratch.join("retail-base");
+    write_synthetic_pack(&populated_base);
+    write_file(&populated_base, "maps/retail_only.png", b"retail-secret");
+
+    let mods_dir = scratch.join("mods");
+    let tc_dir = mods_dir.join("my-tc");
+    let mut tc_man = ModManifest::new("my-tc", "My TC", "1.0.0");
+    tc_man.order = 10;
+    tc_man.replaces_base = true;
+    tc_man.entry_map = Some(0x010);
+    init_mod_dir(&tc_dir, &tc_man).unwrap();
+    write_synthetic_pack(&tc_dir.join("assets"));
+    write_file(&tc_dir, "assets/maps/010_Piata.png", b"tc-custom-town");
+
+    let addon_dir = mods_dir.join("tc-addon");
+    let mut addon_man = ModManifest::new("tc-addon", "TC Addon", "1.0.0");
+    addon_man.order = 20;
+    addon_man.dependencies = vec!["my-tc".to_owned()];
+    init_mod_dir(&addon_dir, &addon_man).unwrap();
+    write_file(
+        &addon_dir,
+        "patches/battle/enemies.json",
+        br#"{"enemies":{"10":{"hp":77}}}"#,
+    );
+
+    let mods = vec![load_mod(&tc_dir).unwrap(), load_mod(&addon_dir).unwrap()];
+
+    // 1. Loads cleanly even when `base_pack` does not exist on disk!
+    let (overlay, validated) = PackOverlay::load_validated(&absent_base, &mods)
+        .expect("TC must load without any base_pack");
+    assert!(overlay.has_total_conversion());
+    assert!(overlay.is_isolated_from_base());
+    assert_eq!(validated.battle_files.unwrap().enemies.enemies[0].hp, 77);
+    assert_eq!(
+        overlay.read_asset_bytes("maps/010_Piata.png").unwrap(),
+        b"tc-custom-town"
+    );
+
+    // 2. Against a populated base pack, retail-only files are completely invisible.
+    let overlay_vs_retail = PackOverlay::load(&populated_base, &mods).unwrap();
+    assert!(!overlay_vs_retail.is_file("maps/retail_only.png"));
+    assert_eq!(
+        overlay_vs_retail.resolve_asset("maps/retail_only.png"),
+        None
+    );
+    assert_eq!(
+        overlay_vs_retail.resolve_first_by_mod_priority(&["maps/retail_only.png".to_owned()]),
+        None
+    );
+
+    // 3. Conflicting second TC without dependency fails closed with a crisp error.
+    let tc2_dir = mods_dir.join("other-tc");
+    let mut tc2_man = ModManifest::new("other-tc", "Other TC", "1.0.0");
+    tc2_man.order = 30;
+    tc2_man.replaces_base = true;
+    init_mod_dir(&tc2_dir, &tc2_man).unwrap();
+    write_synthetic_pack(&tc2_dir.join("assets"));
+    let conflict = PackOverlay::load(
+        &absent_base,
+        &[load_mod(&tc_dir).unwrap(), load_mod(&tc2_dir).unwrap()],
+    )
+    .expect_err("two independent TCs must conflict");
+    assert_eq!(conflict.mod_id, "other-tc");
+    assert!(
+        conflict.detail.contains("conflicting total conversion"),
+        "{conflict}"
+    );
+
+    // 4. Layered TC that explicitly depends on the base TC succeeds.
+    tc2_man.dependencies = vec!["my-tc".to_owned()];
+    init_mod_dir(&tc2_dir, &tc2_man).unwrap();
+    write_file(&tc2_dir, "assets/maps/010_Piata.png", b"tc2-override");
+    let layered = PackOverlay::load(
+        &absent_base,
+        &[load_mod(&tc_dir).unwrap(), load_mod(&tc2_dir).unwrap()],
+    )
+    .expect("explicitly layered TC must succeed");
+    assert_eq!(
+        layered.read_asset_bytes("maps/010_Piata.png").unwrap(),
+        b"tc2-override"
+    );
+
+    // 5. Incomplete TC missing required core files gives an actionable error.
+    let broken_tc = mods_dir.join("broken-tc");
+    let mut broken_man = ModManifest::new("broken-tc", "Broken TC", "1.0.0");
+    broken_man.replaces_base = true;
+    init_mod_dir(&broken_tc, &broken_man).unwrap();
+    let err = PackOverlay::load(&populated_base, &[load_mod(&broken_tc).unwrap()])
+        .expect_err("TC missing manifest.json must fail even when base_pack has one");
+    assert_eq!(err.mod_id, "broken-tc");
+    assert_eq!(err.file, "manifest.json");
+    assert!(err.detail.contains("isolated from the base pack"), "{err}");
+}
+
+#[test]
+fn additive_new_mod_map_registers_in_manifest_validates_and_rejects_duplicates() {
+    let scratch = scratch_dir("additive-map");
+    let base = scratch.join("base");
+    write_synthetic_pack(&base);
+
+    let parsed_base: crate::MapRecord =
+        serde_json::from_str(&fs::read_to_string(base.join("maps/011_PiataAcademy.json")).unwrap())
+            .unwrap();
+    let mut new_map: serde_json::Value = serde_json::to_value(&parsed_base).unwrap();
+    new_map["id"] = serde_json::json!(0x0200);
+    new_map["symbol"] = serde_json::json!("CustomSanctum");
+    new_map["png"] = serde_json::json!("maps/200_CustomSanctum.png");
+    new_map["warps"] = serde_json::json!([]);
+    new_map["npcs"] = serde_json::json!([]);
+    new_map["treasure_chests"] = serde_json::json!([]);
+    new_map["interaction_areas"] = serde_json::json!([]);
+    new_map["custom_triggers"] = serde_json::json!([
+        {
+            "id": 1,
+            "rect": {"x": 1, "y": 1, "width": 2, "height": 2},
+            "event_index": 0x0200,
+            "once": true,
+            "set_flag": 0x40
+        }
+    ]);
+
+    let mod_a = scratch.join("mods/add-map");
+    init_mod_dir(&mod_a, &ModManifest::new("add-map", "Add Map", "1.0.0")).unwrap();
+    write_file(
+        &mod_a,
+        "patches/maps/200_CustomSanctum.json",
+        serde_json::to_string_pretty(&new_map).unwrap().as_bytes(),
+    );
+
+    // 1. Missing PNG asset fails closed naming the additive map.
+    let missing_png = PackOverlay::load(&base, &[load_mod(&mod_a).unwrap()])
+        .expect_err("additive map without PNG asset must fail");
+    assert_eq!(missing_png.mod_id, "add-map");
+    assert!(
+        missing_png.detail.contains("200_CustomSanctum.png"),
+        "{missing_png}"
+    );
+
+    // 2. Supplying PNG makes it register cleanly in overlaid manifest and GameData.
+    write_file(&mod_a, "assets/maps/200_CustomSanctum.png", b"sanctum-png");
+    let (_, validated) = PackOverlay::load_validated(&base, &[load_mod(&mod_a).unwrap()]).unwrap();
+    assert!(validated.game_data.manifest().packs(MapId(0x0200)));
+    let sanctum = validated
+        .game_data
+        .map(MapId(0x0200))
+        .expect("new map loaded");
+    assert_eq!(sanctum.symbol.as_deref(), Some("CustomSanctum"));
+    assert_eq!(sanctum.custom_triggers.len(), 1);
+    assert_eq!(sanctum.custom_triggers[0].event_index, 0x0200);
+
+    // 3. A second mod claiming a duplicate map ID (0x010) under a new filename is rejected.
+    let mut dup_map = new_map.clone();
+    dup_map["id"] = serde_json::json!(0x010);
+    let mod_dup = scratch.join("mods/dup-map");
+    init_mod_dir(&mod_dup, &ModManifest::new("dup-map", "Dup Map", "1.0.0")).unwrap();
+    write_file(
+        &mod_dup,
+        "patches/maps/010_DuplicatePiata.json",
+        serde_json::to_string_pretty(&dup_map).unwrap().as_bytes(),
+    );
+    write_file(
+        &mod_dup,
+        "assets/maps/200_CustomSanctum.png",
+        b"sanctum-png",
+    );
+    let dup_err = PackOverlay::load(&base, &[load_mod(&mod_dup).unwrap()])
+        .expect_err("duplicate map id in additive map must fail");
+    assert_eq!(dup_err.mod_id, "dup-map");
+    assert!(dup_err.detail.contains("duplicate map id"), "{dup_err}");
+}
+
+#[test]
+fn overlay_compiles_symbolic_scenes_and_reports_spanned_cross_ref_errors() {
+    let scratch = scratch_dir("overlay-symbolic-scenes");
+    let base = scratch.join("base");
+    write_synthetic_pack(&base);
+
+    // 1. Valid symbolic scene lowers map/item/tree names against the loaded pack.
+    let mod_ok = scratch.join("mods/sym-ok");
+    init_mod_dir(&mod_ok, &ModManifest::new("sym-ok", "Sym OK", "1.0.0")).unwrap();
+    write_file(
+        &mod_ok,
+        "scenes/01_welcome.script",
+        b"scene 0x0250\ntarget_map Piata\nset_dialogue_tree tree:TestTree\nadd_item Monomate\ndialogue 0\nend\n",
+    );
+    let (overlay, _) = PackOverlay::load_validated(&base, &[load_mod(&mod_ok).unwrap()])
+        .expect("symbolic scene must compile against loaded pack");
+    let prog = overlay.mod_scenes().get(&0x0250).expect("scene registered");
+    assert_eq!(prog.target_map, Some(0x010));
+    assert_eq!(
+        prog.ops[0],
+        crate::DataSceneOp::SetDialogueTreeById { tree: 1 }
+    );
+    assert_eq!(prog.ops[1], crate::DataSceneOp::AddItem { item: 125 });
+
+    // 2. Bad pack cross-reference in a mod scene fails overlay validation with `<file>:<line>:<col>`.
+    let mod_bad = scratch.join("mods/sym-bad");
+    init_mod_dir(&mod_bad, &ModManifest::new("sym-bad", "Sym Bad", "1.0.0")).unwrap();
+    write_file(
+        &mod_bad,
+        "scenes/02_broken.script",
+        b"scene 0x0251\ntarget_map 0x010\nset_dialogue_tree tree:99\nadd_item 250\nend\n",
+    );
+    let err = PackOverlay::load(&base, &[load_mod(&mod_bad).unwrap()])
+        .expect_err("bad scene refs must fail overlay validation");
+    assert_eq!(err.mod_id, "sym-bad");
+    assert_eq!(err.file, "scenes/02_broken.script");
+    assert!(err.detail.contains("scenes/02_broken.script:3:1"), "{err}");
+    assert!(err.detail.contains("scenes/02_broken.script:4:1"), "{err}");
 }

@@ -13,7 +13,6 @@ mod overworld;
 mod pack;
 mod sprites;
 
-use self::maps::validate_map;
 use self::pack::{validate_cross_references, validate_manifest};
 use crate::error::DataError;
 use crate::ids::MapId;
@@ -76,12 +75,20 @@ impl GameData {
     /// [`GameData::load`] is this plus the file reading. Useful for tests and
     /// for anything that gets a pack from somewhere other than a directory.
     pub fn from_parts(manifest: Manifest, records: Vec<MapRecord>) -> Result<GameData, DataError> {
+        Self::from_parts_with_dialogue_limit(manifest, records, crate::map::DIALOGUE_TREE_COUNT)
+    }
+
+    pub(super) fn from_parts_with_dialogue_limit(
+        manifest: Manifest,
+        records: Vec<MapRecord>,
+        max_dialogue_tree: u8,
+    ) -> Result<GameData, DataError> {
         check_version(manifest.format_version)?;
 
         let mut maps: BTreeMap<MapId, MapRecord> = BTreeMap::new();
         for record in records {
             check_version(record.format_version)?;
-            validate_map(&record)?;
+            maps::validate_map_with_dialogue_limit(&record, max_dialogue_tree)?;
             if let Some(previous) = maps.insert(record.id, record) {
                 return Err(DataError::DuplicateMapId {
                     id: previous.id,

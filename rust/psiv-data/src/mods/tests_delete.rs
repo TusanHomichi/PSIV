@@ -49,12 +49,12 @@ fn delete_removes_records_reconciles_counts_and_rejects_conflicts() {
     assert_eq!(trees["trees"][0]["entry_count"], json!(1));
     assert_eq!(trees["trees"][0]["entries"].as_array().unwrap().len(), 1);
 
-    // Edit-only table rejects $delete.
-    let mut enemies = json!({ "enemies": [{"id": 10, "hp": 12}] });
+    // Edit-only table (`battle/characters.json`) rejects $delete.
+    let mut chars = json!({ "characters": [{"character_id": 0, "hp": 12}] });
     let err = apply_json_patch(
-        &mut enemies,
-        &json!({ "enemies": { "$delete": [10] } }),
-        "battle/enemies.json",
+        &mut chars,
+        &json!({ "characters": { "$delete": [0] } }),
+        "battle/characters.json",
     )
     .expect_err("edit-only table must reject $delete");
     assert!(err.contains("$delete"), "{err}");
@@ -316,10 +316,11 @@ fn diff_emits_delete_for_additive_tables_round_trips_and_preserves_manifest_fiel
         .expect_err("non-tail delete on dense dialogue entries must fail");
     assert!(non_tail_err.contains("contiguous tail"), "{non_tail_err}");
 
-    // 3. Edit-only table (`battle/enemies.json`) still rejects deletion in diff_json.
-    let base_enemies = json!({"enemies": [{"id": 10, "hp": 25}, {"id": 11, "hp": 30}]});
-    let edited_enemies = json!({"enemies": [{"id": 10, "hp": 25}]});
-    let edit_only_err = diff_json(&base_enemies, &edited_enemies, "battle/enemies.json")
+    // 3. Edit-only table (`battle/characters.json`) still rejects deletion in diff_json.
+    let base_chars =
+        json!({"characters": [{"character_id": 0, "hp": 25}, {"character_id": 1, "hp": 30}]});
+    let edited_chars = json!({"characters": [{"character_id": 0, "hp": 25}]});
+    let edit_only_err = diff_json(&base_chars, &edited_chars, "battle/characters.json")
         .expect_err("edit-only table must reject deletion");
     assert!(edit_only_err.contains("removing record"), "{edit_only_err}");
 

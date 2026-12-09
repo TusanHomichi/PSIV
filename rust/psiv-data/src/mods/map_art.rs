@@ -70,17 +70,22 @@ pub(super) fn reconcile_replaced_map_update_images(
     }
 
     let mut map_rels = BTreeSet::new();
-    let maps_dir = overlay.base_pack().join("maps");
-    if maps_dir.is_dir() {
-        for entry in
-            super::fs_util::read_dir_entries(&maps_dir, "overlay", "maps", "base maps directory")?
-        {
-            let path = entry.path();
-            if path.extension().and_then(|ext| ext.to_str()) == Some("json")
-                && path.is_file()
-                && let Some(name) = path.file_name().and_then(|n| n.to_str())
-            {
-                map_rels.insert(format!("maps/{name}"));
+    if !overlay.is_isolated_from_base() {
+        let maps_dir = overlay.base_pack().join("maps");
+        if maps_dir.is_dir() {
+            for entry in super::fs_util::read_dir_entries(
+                &maps_dir,
+                "overlay",
+                "maps",
+                "base maps directory",
+            )? {
+                let path = entry.path();
+                if path.extension().and_then(|ext| ext.to_str()) == Some("json")
+                    && path.is_file()
+                    && let Some(name) = path.file_name().and_then(|n| n.to_str())
+                {
+                    map_rels.insert(format!("maps/{name}"));
+                }
             }
         }
     }

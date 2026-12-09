@@ -285,6 +285,7 @@ fn npcs(record: &MapRecord, metadata: &[NpcMetadata]) -> Result<Vec<Npc>, PackEr
             art_tile: u32::from(object.art_tile),
             interactable: meta.interactable,
             camera_bypass: meta.camera_bypass,
+            on_talk_event: None,
         });
     }
     Ok(out)
@@ -666,6 +667,7 @@ pub fn map_file(
         events: record.events.ids.clone(),
         warps,
         interaction_areas: interaction_areas(rom, record, &doc, grid)?,
+        custom_triggers: Vec::new(),
         npcs: npcs(record, &sprites.npcs)?,
         treasure_chests: treasure_chests(record, &sprites.chests)?,
         map_effects: typed(&map_effects_json, "the map effects")?,

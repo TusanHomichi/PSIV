@@ -332,6 +332,9 @@ pub enum SceneOp {
     /// Point the dialogue system at a different tree (`DialogueTreesToRAM`,
     /// `$53F00`). Entry indices after this are relative to the new tree.
     SetDialogueTree(u32),
+    /// Point the dialogue system at a different tree by 1-based pack tree ID
+    /// (for data-driven/mod/total-conversion scenes without Genesis ROM addresses).
+    SetDialogueTreeById(u8),
     /// Set or clear an event flag.
     SetFlag {
         /// Which flag.

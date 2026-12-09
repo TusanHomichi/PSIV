@@ -430,7 +430,7 @@ struct VersionHeader {
 
 /// Whether the pack has anything under `sound/`, in the base pack or a mod.
 fn overlay_has_sound(overlay: &crate::mods::PackOverlay) -> bool {
-    overlay.logical_path("sound").is_dir()
+    overlay.has_base_dir("sound")
         || overlay
             .override_keys()
             .any(|rel_path| rel_path.starts_with("sound/"))

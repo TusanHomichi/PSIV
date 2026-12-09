@@ -21,7 +21,15 @@ use crate::map::{
     Treasure, VariantCollision, VehicleBattleLayout, Warp,
 };
 
+#[cfg(test)]
 pub(super) fn validate_map(record: &MapRecord) -> Result<(), DataError> {
+    validate_map_with_dialogue_limit(record, DIALOGUE_TREE_COUNT)
+}
+
+pub(super) fn validate_map_with_dialogue_limit(
+    record: &MapRecord,
+    max_dialogue_tree: u8,
+) -> Result<(), DataError> {
     let id = record.id;
     let dims = &record.dimensions;
 
@@ -43,8 +51,10 @@ pub(super) fn validate_map(record: &MapRecord) -> Result<(), DataError> {
         ));
     }
 
-    // The trees are numbered from one, so zero is as wrong as forty-four.
-    if record.dialogue_tree == 0 || record.dialogue_tree > DIALOGUE_TREE_COUNT {
+    // The trees are numbered from one; retail packs hold 43 Kosinski trees,
+    // while packs with `dialogue/trees.json` validate exact existence against
+    // the loaded tree table (allowing mod-added trees beyond 43).
+    if record.dialogue_tree == 0 || record.dialogue_tree > max_dialogue_tree {
         return Err(DataError::validation(
             id,
             "dialogue_tree",
@@ -137,6 +147,18 @@ pub(super) fn validate_map(record: &MapRecord) -> Result<(), DataError> {
             ));
         }
         validate_interaction_geometry(id, dims, index, area)?;
+    }
+
+    let mut seen_triggers = std::collections::BTreeSet::new();
+    for (index, trigger) in record.custom_triggers.iter().enumerate() {
+        if !seen_triggers.insert(trigger.id) {
+            return Err(DataError::validation(
+                id,
+                format!("custom_triggers[{index}].id"),
+                format!("duplicate custom trigger id {}", trigger.id),
+            ));
+        }
+        validate_custom_trigger_geometry(id, dims, index, trigger)?;
     }
 
     // A layout variant swaps in over the whole map, so its collision and its
@@ -451,6 +473,36 @@ pub(super) fn validate_interaction_geometry(
         return Err(DataError::validation(
             id,
             format!("interaction_areas[{index}].rect"),
+            format!(
+                "cells {}..{} x {}..{} run outside the {}x{} map",
+                rect.x, end.x, rect.y, end.y, dims.width_cells, dims.height_cells
+            ),
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn validate_custom_trigger_geometry(
+    id: MapId,
+    dims: &Dimensions,
+    index: usize,
+    trigger: &crate::map::DataMapTrigger,
+) -> Result<(), DataError> {
+    let Some(rect) = trigger.rect else {
+        return Ok(());
+    };
+    if rect.width == 0 || rect.height == 0 {
+        return Err(DataError::validation(
+            id,
+            format!("custom_triggers[{index}].rect"),
+            "a custom trigger rectangle cannot have zero width or height",
+        ));
+    }
+    let end = rect.end();
+    if end.x > dims.width_cells || end.y > dims.height_cells {
+        return Err(DataError::validation(
+            id,
+            format!("custom_triggers[{index}].rect"),
             format!(
                 "cells {}..{} x {}..{} run outside the {}x{} map",
                 rect.x, end.x, rect.y, end.y, dims.width_cells, dims.height_cells

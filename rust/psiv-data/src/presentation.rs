@@ -64,7 +64,7 @@ struct PaletteRecord {
 }
 
 #[derive(Deserialize, JsonSchema)]
-struct PanelRecord {
+pub(crate) struct PanelRecord {
     id: u16,
     art_tile_a: u16,
     palette_a: Option<String>,
@@ -177,6 +177,17 @@ impl ScenePalettes {
     #[must_use]
     pub fn panel(&self, id: u16) -> Option<&[PanelPalette]> {
         self.panels.get(&id).map(Vec::as_slice)
+    }
+
+    /// Whether any presentation panels were loaded from `presentation/panels.json`.
+    #[must_use]
+    pub fn has_panels(&self) -> bool {
+        !self.panels.is_empty()
+    }
+
+    /// Every loaded presentation panel ID in ascending order.
+    pub fn panel_ids(&self) -> impl Iterator<Item = u16> + '_ {
+        self.panels.keys().copied()
     }
 }
 

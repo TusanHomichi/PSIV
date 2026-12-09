@@ -27,6 +27,10 @@ impl Runtime {
                     tree
                 })
             }
+            DialogueSource::Scene if self.scene_scope.tree_id.is_some() => {
+                let id = self.scene_scope.tree_id?;
+                self.dialogue_pack().tree(id).map(|tree| tree.tree)
+            }
             DialogueSource::Scene if self.scene_scope.tree_address.is_some() => {
                 let address = self.scene_scope.tree_address?;
                 self.dialogue_pack()

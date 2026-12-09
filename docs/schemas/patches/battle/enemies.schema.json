@@ -1,5 +1,132 @@
 {
   "$defs": {
+    "EnemyAi": {
+      "additionalProperties": false,
+      "description": "`$50`..`$5F` of the in-battle stats struct.",
+      "properties": {
+        "condition_ids": {
+          "description": "Four condition ids, `0` terminating.",
+          "items": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "conditional_ability_ids": {
+          "description": "The ability each condition substitutes when it fires.",
+          "items": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "regular_ability_ids": {
+          "description": "The eight the per-turn roll picks between.",
+          "items": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "condition_ids",
+        "conditional_ability_ids",
+        "regular_ability_ids"
+      ],
+      "type": "object"
+    },
+    "EnemyAttack": {
+      "additionalProperties": false,
+      "description": "The two bytes `Battle_SetupEnemyData` reuses the TP slots for.",
+      "properties": {
+        "element": {
+          "$ref": "#/$defs/NamedId",
+          "description": "What element a plain attack carries."
+        },
+        "status_effect": {
+          "$ref": "#/$defs/NamedId",
+          "description": "What status it inflicts, `0` for none."
+        }
+      },
+      "required": [
+        "element",
+        "status_effect"
+      ],
+      "type": "object"
+    },
+    "EnemyNew": {
+      "additionalProperties": false,
+      "description": "One 48-byte `EnemyData` record.",
+      "properties": {
+        "ai": {
+          "$ref": "#/$defs/EnemyAi",
+          "description": "The AI's ability lists."
+        },
+        "attack": {
+          "$ref": "#/$defs/EnemyAttack",
+          "description": "What a plain attack from this enemy carries and inflicts."
+        },
+        "display_name": {
+          "default": null,
+          "description": "The cartridge's own name, when it has one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hp": {
+          "description": "Starting and maximum HP.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "description": "Index into `EnemyData`.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "properties": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Property"
+          },
+          "description": "Resistance to each element, keyed by slot name. Values are 0 (immune)\nthrough 4 (very weak); the damage pipeline multiplies by this and\ndivides by four.",
+          "type": "object"
+        },
+        "rewards": {
+          "$ref": "#/$defs/Rewards",
+          "description": "What it leaves behind."
+        },
+        "stats": {
+          "$ref": "#/$defs/EnemyStats",
+          "description": "The seven combat stats."
+        },
+        "symbol": {
+          "description": "The disassembly's identifier, which disambiguates duplicate display\nnames.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "symbol",
+        "hp",
+        "stats",
+        "attack",
+        "properties",
+        "ai",
+        "rewards"
+      ],
+      "type": "object"
+    },
     "EnemyPatch": {
       "additionalProperties": false,
       "description": "One 48-byte `EnemyData` record.",
@@ -208,6 +335,131 @@
         }
       },
       "type": "object"
+    },
+    "EnemyStats": {
+      "additionalProperties": false,
+      "description": "An enemy's combat stats. `defense` and `magic_defense` keep the pack's\nspelling.",
+      "properties": {
+        "agility": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "attack": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "defense": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "dexterity": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "magic_defense": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mental": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "strength": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "strength",
+        "mental",
+        "agility",
+        "dexterity",
+        "attack",
+        "defense",
+        "magic_defense"
+      ],
+      "type": "object"
+    },
+    "NamedId": {
+      "additionalProperties": false,
+      "description": "An id with the extractor's name beside it.",
+      "properties": {
+        "id": {
+          "description": "The raw id.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "default": null,
+          "description": "What it is called, when it is called anything.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "Property": {
+      "additionalProperties": false,
+      "description": "One element resistance.",
+      "properties": {
+        "value": {
+          "description": "The raw byte, 0..=4.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "type": "object"
+    },
+    "Rewards": {
+      "additionalProperties": false,
+      "description": "What an enemy contributes to the victory pools.",
+      "properties": {
+        "experience": {
+          "description": "Added to `$FFFF41CE`.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "meseta": {
+          "description": "Added to `$FFFF41D0`.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "experience",
+        "meseta"
+      ],
+      "type": "object"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -227,9 +479,38 @@
           "additionalProperties": {
             "$ref": "#/$defs/EnemyPatch"
           },
-          "description": "Sparse ID-keyed patch map keyed by `id`.",
+          "description": "Sparse ID-keyed patch map keyed by `id`, plus optional `$add` / `$delete` lists.",
+          "properties": {
+            "$add": {
+              "description": "Explicit list of complete new records to append (each must carry a unique `id`).",
+              "items": {
+                "$ref": "#/$defs/EnemyNew"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            "$delete": {
+              "description": "Explicit list of existing `id` keys to delete from this table.",
+              "items": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "minItems": 1,
+              "type": "array"
+            }
+          },
           "propertyNames": {
-            "pattern": "^(0|[1-9][0-9]*)$"
+            "anyOf": [
+              {
+                "const": "$add"
+              },
+              {
+                "const": "$delete"
+              },
+              {
+                "pattern": "^(0|[1-9][0-9]*)$"
+              }
+            ]
           },
           "type": "object"
         },

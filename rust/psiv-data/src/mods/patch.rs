@@ -21,7 +21,7 @@ use super::diff::DiffOptions;
 use super::grid::{apply_cell_grid_patch, cell_grid_spec, diff_cell_grid};
 use super::keyed::{apply_keyed_array, diff_keyed_array, walk_keyed_array_whole_base_arrays};
 use super::schema_check;
-use super::tables::{array_key_field, is_dynamic_map, keyed_array_spec};
+use super::tables::{SPRITES_JSON, array_key_field, is_dynamic_map, keyed_array_spec};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -248,8 +248,9 @@ pub(crate) fn apply_at_slice(
     }
 }
 
-/// Keeps table-level count fields (`formation_count`, tree `entry_count`, root
-/// `entry_count`) consistent when `"$add"` appended records, unless the patch
+/// Keeps table-level count fields (`count`, `formation_count`,
+/// `boss_formation_count`, `tree_count`, `entry_count`, `sheet_count`)
+/// consistent when `"$add"` / `"$delete"` resized a table, unless the patch
 /// explicitly overwrote the count field itself.
 fn reconcile_table_counts_after_add(
     base_map: &mut Map<String, Value>,
@@ -259,19 +260,40 @@ fn reconcile_table_counts_after_add(
     display_path: &[&str],
     added_tables: &BTreeSet<String>,
 ) {
-    match (rel_file, schema_path) {
-        ("battle/formations.json", [])
-            if added_tables.contains("formations")
-                && !patch_map.contains_key("formation_count")
-                && base_map.contains_key("formation_count") =>
-        {
-            if let Some(len) = base_map
-                .get("formations")
+    let sync_len = |base_map: &mut Map<String, Value>,
+                    patch_map: &Map<String, Value>,
+                    table_key: &str,
+                    count_key: &str| {
+        if added_tables.contains(table_key)
+            && !patch_map.contains_key(count_key)
+            && base_map.contains_key(count_key)
+            && let Some(len) = base_map
+                .get(table_key)
                 .and_then(Value::as_array)
                 .map(Vec::len)
-            {
-                base_map.insert("formation_count".to_owned(), json!(len));
-            }
+        {
+            base_map.insert(count_key.to_owned(), json!(len));
+        }
+    };
+
+    match (rel_file, schema_path) {
+        ("battle/enemies.json", []) => sync_len(base_map, patch_map, "enemies", "count"),
+        ("battle/enemy_animations.json", []) => {
+            sync_len(base_map, patch_map, "animations", "count")
+        }
+        ("battle/equipment.json", []) => sync_len(base_map, patch_map, "items", "count"),
+        ("battle/formations.json", []) => {
+            sync_len(base_map, patch_map, "formations", "formation_count");
+            sync_len(
+                base_map,
+                patch_map,
+                "boss_formations",
+                "boss_formation_count",
+            );
+        }
+        ("dialogue/portraits.json", []) => sync_len(base_map, patch_map, "portraits", "count"),
+        (file, []) if SPRITES_JSON.matches(file) => {
+            sync_len(base_map, patch_map, "sheets", "sheet_count")
         }
         ("dialogue/trees.json", ["trees", "*"])
             if !patch_map.contains_key("entry_count") && base_map.contains_key("entry_count") =>
@@ -286,14 +308,17 @@ fn reconcile_table_counts_after_add(
                 base_map.insert("entry_count".to_owned(), json!(len));
             }
         }
-        ("dialogue/trees.json", [])
-            if !patch_map.contains_key("entry_count")
-                && base_map.contains_key("entry_count")
-                && added_tables
+        ("dialogue/trees.json", []) => {
+            sync_len(base_map, patch_map, "trees", "tree_count");
+            let trees_or_entries_changed = added_tables.contains("trees")
+                || added_tables
                     .iter()
-                    .any(|p| p.starts_with("trees.") && p.ends_with(".entries")) =>
-        {
-            if let Some(trees) = base_map.get("trees").and_then(Value::as_array) {
+                    .any(|p| p.starts_with("trees.") && p.ends_with(".entries"));
+            if trees_or_entries_changed
+                && !patch_map.contains_key("entry_count")
+                && base_map.contains_key("entry_count")
+                && let Some(trees) = base_map.get("trees").and_then(Value::as_array)
+            {
                 let total: usize = trees
                     .iter()
                     .filter_map(|tree| tree.get("entries")?.as_array())
@@ -446,11 +471,17 @@ fn apply_object_entry(
         }
         return Ok(());
     }
+    let mut next_schema: Vec<&str> = schema_path.to_vec();
+    next_schema.push(k);
+    let mut next_display: Vec<&str> = display_path.to_vec();
+    next_display.push(k);
+    if !base_map.contains_key(k)
+        && v.is_object()
+        && keyed_array_spec(rel_file, &next_schema).is_some_and(|spec| spec.allow_add)
+    {
+        base_map.insert(k.to_owned(), Value::Array(Vec::new()));
+    }
     if let Some(existing) = base_map.get_mut(k) {
-        let mut next_schema: Vec<&str> = schema_path.to_vec();
-        next_schema.push(k);
-        let mut next_display: Vec<&str> = display_path.to_vec();
-        next_display.push(k);
         apply_at_slice(existing, v, rel_file, &next_schema, &next_display, ctx)?;
     } else {
         base_map.insert(k.to_owned(), v.clone());
@@ -590,7 +621,28 @@ pub(crate) fn diff_at_slice(
                         }
                     }
                     None => {
-                        out.insert(k.clone(), ev.clone());
+                        let mut next_schema: Vec<&str> = schema_path.to_vec();
+                        next_schema.push(k.as_str());
+                        if ev.is_array()
+                            && keyed_array_spec(rel_file, &next_schema)
+                                .is_some_and(|spec| spec.allow_add)
+                        {
+                            let mut next_display: Vec<&str> = display_path.to_vec();
+                            next_display.push(k.as_str());
+                            let empty = Value::Array(Vec::new());
+                            if let Some(d) = diff_at_slice(
+                                &empty,
+                                ev,
+                                rel_file,
+                                &next_schema,
+                                &next_display,
+                                ctx,
+                            )? {
+                                out.insert(k.clone(), d);
+                            }
+                        } else {
+                            out.insert(k.clone(), ev.clone());
+                        }
                     }
                 }
             }
@@ -632,8 +684,8 @@ pub(crate) fn diff_at_slice(
 }
 
 /// Drops derived table-level count diffs when they match the auto-reconciled
-/// length produced by `"$add"`, keeping exported mods composable across
-/// multiple mods while still round-tripping identically.
+/// length produced by `"$add"` / `"$delete"`, keeping exported mods composable
+/// across multiple mods while still round-tripping identically.
 fn strip_derived_counts_from_diff(
     out: &mut Map<String, Value>,
     edited_map: &Map<String, Value>,
@@ -642,19 +694,31 @@ fn strip_derived_counts_from_diff(
     display_path: &[&str],
     added_tables: &BTreeSet<String>,
 ) {
-    match (rel_file, schema_path) {
-        ("battle/formations.json", []) if added_tables.contains("formations") => {
-            if let (Some(count), Some(len)) = (
-                edited_map.get("formation_count").and_then(Value::as_u64),
+    let strip_if_len = |out: &mut Map<String, Value>, table_key: &str, count_key: &str| {
+        if added_tables.contains(table_key)
+            && let (Some(count), Some(len)) = (
+                edited_map.get(count_key).and_then(Value::as_u64),
                 edited_map
-                    .get("formations")
+                    .get(table_key)
                     .and_then(Value::as_array)
                     .map(|arr| arr.len() as u64),
-            ) && count == len
-            {
-                out.remove("formation_count");
-            }
+            )
+            && count == len
+        {
+            out.remove(count_key);
         }
+    };
+
+    match (rel_file, schema_path) {
+        ("battle/enemies.json", []) => strip_if_len(out, "enemies", "count"),
+        ("battle/enemy_animations.json", []) => strip_if_len(out, "animations", "count"),
+        ("battle/equipment.json", []) => strip_if_len(out, "items", "count"),
+        ("battle/formations.json", []) => {
+            strip_if_len(out, "formations", "formation_count");
+            strip_if_len(out, "boss_formations", "boss_formation_count");
+        }
+        ("dialogue/portraits.json", []) => strip_if_len(out, "portraits", "count"),
+        (file, []) if SPRITES_JSON.matches(file) => strip_if_len(out, "sheets", "sheet_count"),
         ("dialogue/trees.json", ["trees", "*"]) => {
             let entries_label = format_path(display_path, "entries");
             if added_tables.contains(&entries_label)
@@ -670,15 +734,18 @@ fn strip_derived_counts_from_diff(
                 out.remove("entry_count");
             }
         }
-        ("dialogue/trees.json", [])
-            if added_tables
-                .iter()
-                .any(|p| p.starts_with("trees.") && p.ends_with(".entries")) =>
-        {
-            if let (Some(count), Some(trees)) = (
-                edited_map.get("entry_count").and_then(Value::as_u64),
-                edited_map.get("trees").and_then(Value::as_array),
-            ) {
+        ("dialogue/trees.json", []) => {
+            strip_if_len(out, "trees", "tree_count");
+            let trees_or_entries_changed = added_tables.contains("trees")
+                || added_tables
+                    .iter()
+                    .any(|p| p.starts_with("trees.") && p.ends_with(".entries"));
+            if trees_or_entries_changed
+                && let (Some(count), Some(trees)) = (
+                    edited_map.get("entry_count").and_then(Value::as_u64),
+                    edited_map.get("trees").and_then(Value::as_array),
+                )
+            {
                 let total: u64 = trees
                     .iter()
                     .filter_map(|t| t.get("entries")?.as_array())

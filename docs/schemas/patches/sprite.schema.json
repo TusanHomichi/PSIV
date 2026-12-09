@@ -123,6 +123,77 @@
       ],
       "type": "object"
     },
+    "SheetNew": {
+      "additionalProperties": false,
+      "description": "One frame-strip sheet.",
+      "properties": {
+        "frame_count": {
+          "description": "Number of frames in the strip.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "frame_height": {
+          "description": "Frame height in pixels.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "frame_width": {
+          "description": "Frame width in pixels.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "description": "Sheet id: a party member's name, or an NPC art id like\n`NPCType2_a2bfdc9c` (symbol + content hash).",
+          "type": "string"
+        },
+        "origin_x": {
+          "description": "X of the cell anchor inside a frame, in pixels.",
+          "format": "int32",
+          "type": "integer"
+        },
+        "origin_y": {
+          "description": "Y of the cell anchor inside a frame, in pixels.",
+          "format": "int32",
+          "type": "integer"
+        },
+        "palette": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SheetPalette"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Palette metadata (`cram_line` feeds the runtime palette choice)."
+        },
+        "png": {
+          "description": "The frame strip, pack-root-relative. Frames left to right.",
+          "type": "string"
+        },
+        "sequences": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Sequence"
+          },
+          "description": "Named animation sequences (`idle_down`, `walk_left`, ...).",
+          "type": "object"
+        }
+      },
+      "required": [
+        "id",
+        "png",
+        "frame_width",
+        "frame_height",
+        "frame_count",
+        "origin_x",
+        "origin_y",
+        "sequences"
+      ],
+      "type": "object"
+    },
     "SheetPalette": {
       "additionalProperties": false,
       "description": "Palette metadata for one frame-strip sheet.",
@@ -385,9 +456,38 @@
           "additionalProperties": {
             "$ref": "#/$defs/SheetPatch"
           },
-          "description": "Sparse ID-keyed patch map keyed by `id`.",
+          "description": "Sparse ID-keyed patch map keyed by `id`, plus optional `$add` / `$delete` lists.",
+          "properties": {
+            "$add": {
+              "description": "Explicit list of complete new records to append (each must carry a unique `id`).",
+              "items": {
+                "$ref": "#/$defs/SheetNew"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            "$delete": {
+              "description": "Explicit list of existing `id` keys to delete from this table.",
+              "items": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array"
+            }
+          },
           "propertyNames": {
-            "minLength": 1
+            "anyOf": [
+              {
+                "const": "$add"
+              },
+              {
+                "const": "$delete"
+              },
+              {
+                "minLength": 1
+              }
+            ]
           },
           "type": "object"
         },

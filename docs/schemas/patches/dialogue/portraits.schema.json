@@ -1,5 +1,43 @@
 {
   "$defs": {
+    "PortraitNew": {
+      "additionalProperties": false,
+      "description": "One portrait.",
+      "properties": {
+        "duplicate_of": {
+          "default": null,
+          "description": "The portrait this one duplicates, when the ROM stores the art twice.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "`$F4` id.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "png": {
+          "description": "The PNG, pack-root-relative.",
+          "type": "string"
+        },
+        "symbol": {
+          "description": "Who it is, from the art label: `Chaz`, `Alys`, ...",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "symbol",
+        "png"
+      ],
+      "type": "object"
+    },
     "PortraitPatch": {
       "additionalProperties": false,
       "description": "One portrait.",
@@ -93,9 +131,38 @@
           "additionalProperties": {
             "$ref": "#/$defs/PortraitPatch"
           },
-          "description": "Sparse ID-keyed patch map keyed by `id`.",
+          "description": "Sparse ID-keyed patch map keyed by `id`, plus optional `$add` / `$delete` lists.",
+          "properties": {
+            "$add": {
+              "description": "Explicit list of complete new records to append (each must carry a unique `id`).",
+              "items": {
+                "$ref": "#/$defs/PortraitNew"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            "$delete": {
+              "description": "Explicit list of existing `id` keys to delete from this table.",
+              "items": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "minItems": 1,
+              "type": "array"
+            }
+          },
           "propertyNames": {
-            "pattern": "^(0|[1-9][0-9]*)$"
+            "anyOf": [
+              {
+                "const": "$add"
+              },
+              {
+                "const": "$delete"
+              },
+              {
+                "pattern": "^(0|[1-9][0-9]*)$"
+              }
+            ]
           },
           "type": "object"
         },

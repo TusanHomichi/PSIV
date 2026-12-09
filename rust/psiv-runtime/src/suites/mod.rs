@@ -33,6 +33,7 @@ mod combat_route_damage;
 mod combat_skills;
 mod combat_techniques;
 mod data_scenes;
+mod data_scenes_modding;
 mod dezo_dismounts;
 mod dialogue_choice;
 mod dialogue_resume;

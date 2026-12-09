@@ -31,21 +31,27 @@ fn id_keyed_patch_and_diff_round_trip() {
     apply_json_patch(&mut applied, &patch, "battle/enemies.json").unwrap();
     assert_eq!(applied, edited);
 
-    // Negative controls: adding or removing records in an ID-keyed table is rejected.
-    let mut with_added = base.clone();
-    with_added["enemies"]
+    // Negative controls: adding or removing records in an edit-only ID-keyed table is rejected.
+    let edit_only_base = json!({
+        "techniques": [
+            {"id": 1, "name": "FOI"},
+            {"id": 2, "name": "WAT"}
+        ]
+    });
+    let mut with_added = edit_only_base.clone();
+    with_added["techniques"]
         .as_array_mut()
         .unwrap()
-        .push(json!({"id": 99, "symbol": "NewMob", "hp": 50}));
-    let add_err = diff_json(&base, &with_added, "battle/enemies.json")
-        .expect_err("adding a keyed record must fail diff");
+        .push(json!({"id": 99, "name": "NEW"}));
+    let add_err = diff_json(&edit_only_base, &with_added, "battle/abilities.json")
+        .expect_err("adding a keyed record to edit-only table must fail diff");
     assert!(add_err.contains("99"), "{add_err}");
 
-    let mut with_removed = base.clone();
-    with_removed["enemies"].as_array_mut().unwrap().pop();
-    let rm_err = diff_json(&base, &with_removed, "battle/enemies.json")
-        .expect_err("removing a keyed record must fail diff");
-    assert!(rm_err.contains("11"), "{rm_err}");
+    let mut with_removed = edit_only_base.clone();
+    with_removed["techniques"].as_array_mut().unwrap().pop();
+    let rm_err = diff_json(&edit_only_base, &with_removed, "battle/abilities.json")
+        .expect_err("removing a keyed record from edit-only table must fail diff");
+    assert!(rm_err.contains('2'), "{rm_err}");
 
     let mut reordered = base.clone();
     reordered["enemies"].as_array_mut().unwrap().reverse();
@@ -500,6 +506,13 @@ pub(super) fn materialize_overlay_for_diff_test(overlay: &PackOverlay, out_dir: 
             std::os::unix::fs::symlink(src.canonicalize().unwrap_or(src), &dst).unwrap();
             #[cfg(not(unix))]
             fs::copy(&src, &dst).unwrap();
+        }
+    }
+    for rel_str in overlay.replaced_assets() {
+        let dst = out_dir.join(rel_str);
+        if !dst.exists() {
+            fs::create_dir_all(dst.parent().unwrap()).unwrap();
+            fs::write(&dst, overlay.read_asset_bytes(rel_str).unwrap()).unwrap();
         }
     }
 }

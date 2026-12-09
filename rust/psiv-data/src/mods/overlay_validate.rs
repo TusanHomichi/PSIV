@@ -1,0 +1,668 @@
+//! Validation, cross-table reference checking, scene cross-ref validation, and
+//! defect attribution for [`super::PackOverlay`].
+
+use super::overlay::ValidatedPack;
+use super::overlay_tc::validate_tc_required_roots;
+use super::tables::MAPS_JSON;
+use super::{MOD_MANIFEST_FILE, ModError, PackOverlay};
+use crate::data_scene::{DataDialogueSource, DataSceneOp, DataSceneProgram};
+use crate::diagnostics::{Diagnostic, SourceSpan, ValidationReport, suggest_closest};
+use crate::error::DataError;
+use crate::{BattleFiles, ContentsType, GameData, MapId};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+impl PackOverlay {
+    /// Runs the full fail-closed schema loaders and cross-table reference
+    /// checks against this overlay and attributes any defect to the offending
+    /// mod, file, and location.
+    pub fn validate(&self) -> Result<ValidatedPack, ModError> {
+        validate_tc_required_roots(self)?;
+        let game_data =
+            GameData::load_overlay(self).map_err(|error| self.attribute_data_error(&error))?;
+        let battle_files = if self.is_file("battle/enemies.json") {
+            Some(
+                BattleFiles::load_overlay(self)
+                    .map_err(|error| self.attribute_data_error(&error))?,
+            )
+        } else {
+            None
+        };
+        self.validate_added_map_assets(&game_data)?;
+        self.validate_cross_pack_refs(&game_data, battle_files.as_ref())
+            .map_err(|error| self.attribute_data_error_with_maps(&error, Some(&game_data)))?;
+        self.validate_entry_overrides(&game_data)?;
+        self.validate_mod_scenes(&game_data, battle_files.as_ref())?;
+        let command_ui_art = if self.is_file(crate::battle::COMMAND_UI_ART_PATH) {
+            Some(
+                crate::battle::CommandUiArt::load_overlay(self)
+                    .map_err(|error| self.attribute_data_error(&error))?,
+            )
+        } else {
+            None
+        };
+        let damage_digit_art = if self.is_file(crate::battle::DAMAGE_DIGIT_ART_PATH) {
+            Some(
+                crate::battle::DamageDigitArt::load_overlay(self)
+                    .map_err(|error| self.attribute_data_error(&error))?,
+            )
+        } else {
+            None
+        };
+        Ok(ValidatedPack {
+            game_data,
+            battle_files,
+            command_ui_art,
+            damage_digit_art,
+        })
+    }
+
+    fn validate_added_map_assets(&self, game_data: &GameData) -> Result<(), ModError> {
+        for (rel_str, mod_id) in &self.added_maps {
+            let Some(entry) = game_data
+                .manifest()
+                .maps
+                .iter()
+                .find(|entry| entry.json == *rel_str)
+            else {
+                continue;
+            };
+            if let Some(record) = game_data.map(entry.id) {
+                if !self.is_file(&record.png) {
+                    return Err(ModError::new(
+                        mod_id,
+                        rel_str,
+                        format!(
+                            "additive map {} references missing image `{}` (supply it under `assets/{}`)",
+                            record.id, record.png, record.png
+                        ),
+                    ));
+                }
+                if let Some(over) = &record.png_over
+                    && !self.is_file(over)
+                {
+                    return Err(ModError::new(
+                        mod_id,
+                        rel_str,
+                        format!(
+                            "additive map {} references missing priority overlay image `{over}`",
+                            record.id
+                        ),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Validates the references between tables that no single loader sees:
+    /// treasure chests and shop stock naming `battle/equipment.json` items,
+    /// and mod-added or mod-edited NPCs naming `dialogue/trees.json` entries.
+    fn validate_cross_pack_refs(
+        &self,
+        game_data: &GameData,
+        battle_files: Option<&BattleFiles>,
+    ) -> Result<(), DataError> {
+        let feeds_a_reference = |rel: &str| {
+            MAPS_JSON.matches(rel)
+                || rel == "battle/equipment.json"
+                || rel == "shops.json"
+                || rel == "dialogue/trees.json"
+                || rel == "battle/formations.json"
+        };
+        if !self.isolated_from_base && !self.patched_files.iter().any(|rel| feeds_a_reference(rel))
+        {
+            return Ok(());
+        }
+
+        if let Some(battle) = battle_files {
+            let valid_items: BTreeSet<u16> = battle
+                .equipment
+                .items
+                .iter()
+                .map(|item| u16::from(item.id))
+                .collect();
+            for (map_id, record) in game_data.maps() {
+                for (pos, chest) in record.treasure_chests.iter().enumerate() {
+                    if chest.contents_type == ContentsType::Item
+                        && let Some(item_id) = chest.item_id
+                        && !valid_items.contains(&item_id)
+                    {
+                        return Err(DataError::validation(
+                            map_id,
+                            format!("treasure_chests[{pos}].item_id"),
+                            format!(
+                                "treasure chest index {} references unknown item_id {item_id} (not in battle/equipment.json)",
+                                chest.index
+                            ),
+                        ));
+                    }
+                }
+            }
+            if let Some(shops) = game_data.shops() {
+                for inventory in &shops.inventories {
+                    for (pos, item) in inventory.items.iter().enumerate() {
+                        if !valid_items.contains(&u16::from(item.item_id)) {
+                            return Err(DataError::invalid_table(
+                                self.logical_path("shops.json"),
+                                format!(
+                                    "inventory {} items[{pos}] sells item_id {}, which \
+                                     battle/equipment.json does not define",
+                                    inventory.index, item.item_id
+                                ),
+                            ));
+                        }
+                    }
+                }
+            }
+            self.validate_deleted_formation_refs(battle)?;
+        }
+
+        self.validate_deleted_dialogue_refs(game_data)?;
+
+        let touched_npcs: Vec<(&str, &str)> = self
+            .touched_records
+            .iter()
+            .filter(|(_, table, _)| table == "npcs")
+            .map(|(file, _, key)| (file.as_str(), key.as_str()))
+            .collect();
+        if touched_npcs.is_empty() {
+            return Ok(());
+        }
+        let Some(dialogue) = game_data.dialogue() else {
+            return Ok(());
+        };
+        let map_by_file: BTreeMap<&str, MapId> = game_data
+            .manifest()
+            .maps
+            .iter()
+            .map(|entry| (entry.json.as_str(), entry.id))
+            .collect();
+        for (file, key) in touched_npcs {
+            let Some(record) = map_by_file.get(file).and_then(|&id| game_data.map(id)) else {
+                continue;
+            };
+            let Some((pos, npc)) = record
+                .npcs
+                .iter()
+                .enumerate()
+                .find(|(_, npc)| npc.index.to_string() == key)
+            else {
+                continue;
+            };
+            if dialogue
+                .entry(record.dialogue_tree, npc.dialogue_id)
+                .is_none()
+            {
+                let count = dialogue
+                    .tree(record.dialogue_tree)
+                    .map_or(0, |t| t.entries.len());
+                return Err(DataError::validation(
+                    record.id,
+                    format!("npcs[{pos}].dialogue_id"),
+                    format!(
+                        "npc index {} references dialogue_id {} in tree {}, which has {count} entries",
+                        npc.index, npc.dialogue_id, record.dialogue_tree
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_deleted_formation_refs(&self, battle: &BattleFiles) -> Result<(), DataError> {
+        let deleted: BTreeSet<u16> = self
+            .deleted_records
+            .keys()
+            .filter(|(f, t, _)| f == "battle/formations.json" && t == "formations")
+            .filter_map(|(_, _, k)| k.parse::<u16>().ok())
+            .collect();
+        if deleted.is_empty() {
+            return Ok(());
+        }
+        let valid: BTreeSet<u16> = battle
+            .formations
+            .formations
+            .iter()
+            .filter_map(|f| f.id)
+            .collect();
+        for group in battle
+            .formations
+            .encounter_groups
+            .iter()
+            .flat_map(|g| &g.groups)
+        {
+            for (pos, &fid) in group.formation_ids.iter().enumerate() {
+                if deleted.contains(&fid) && !valid.contains(&fid) {
+                    return Err(DataError::invalid_table(
+                        self.logical_path("battle/formations.json"),
+                        format!(
+                            "encounter group {} formation_ids[{pos}] references deleted formation_id {fid}",
+                            group.group
+                        ),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_deleted_dialogue_refs(&self, game_data: &GameData) -> Result<(), DataError> {
+        let mut deleted_by_tree: BTreeMap<u8, BTreeSet<u16>> = BTreeMap::new();
+        for (file, table, key) in self.deleted_records.keys() {
+            if file == "dialogue/trees.json"
+                && let Some(tree_str) = table
+                    .strip_prefix("trees.")
+                    .and_then(|r| r.strip_suffix(".entries"))
+                && let (Ok(tree_id), Ok(entry_id)) = (tree_str.parse::<u8>(), key.parse::<u16>())
+            {
+                deleted_by_tree.entry(tree_id).or_default().insert(entry_id);
+            }
+        }
+        let Some(dialogue) = (!deleted_by_tree.is_empty())
+            .then(|| game_data.dialogue())
+            .flatten()
+        else {
+            return Ok(());
+        };
+        for (_, record) in game_data.maps() {
+            let Some(deleted_ids) = deleted_by_tree.get(&record.dialogue_tree) else {
+                continue;
+            };
+            for (pos, npc) in record.npcs.iter().enumerate() {
+                if deleted_ids.contains(&npc.dialogue_id)
+                    && dialogue
+                        .entry(record.dialogue_tree, npc.dialogue_id)
+                        .is_none()
+                {
+                    return Err(DataError::validation(
+                        record.id,
+                        format!("npcs[{pos}].dialogue_id"),
+                        format!(
+                            "npc index {} references deleted dialogue_id {} in tree {} (dialogue/trees.json)",
+                            npc.index, npc.dialogue_id, record.dialogue_tree
+                        ),
+                    ));
+                }
+            }
+            for effect in &record.map_effects {
+                for write in effect.paths.iter().flat_map(|p| &p.writes) {
+                    if write.kind == "object_dialogue"
+                        && let Some(id) = write.dialogue_id
+                        && deleted_ids.contains(&id)
+                        && dialogue.entry(record.dialogue_tree, id).is_none()
+                    {
+                        return Err(DataError::validation(
+                            record.id,
+                            format!("map_effects[{}].dialogue_id", effect.entry),
+                            format!(
+                                "map effect entry {} references deleted dialogue_id {} in tree {} (dialogue/trees.json)",
+                                effect.entry, id, record.dialogue_tree
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_entry_overrides(&self, game_data: &GameData) -> Result<(), ModError> {
+        for m in &self.active {
+            let Some(map_id) = m.entry_map else {
+                continue;
+            };
+            if game_data.map(MapId(map_id)).is_none() {
+                return Err(ModError::new(
+                    &m.id,
+                    MOD_MANIFEST_FILE,
+                    format!("entry_map 0x{map_id:04X} does not exist in pack"),
+                ));
+            }
+            let spawn_idx = m.entry_spawn.unwrap_or(0);
+            let incoming_warps = game_data
+                .maps()
+                .flat_map(|(_, r)| r.warps.iter())
+                .filter(|w| w.target.id == MapId(map_id))
+                .count();
+            if incoming_warps == 0 {
+                if spawn_idx > 0 {
+                    return Err(ModError::new(
+                        &m.id,
+                        MOD_MANIFEST_FILE,
+                        format!(
+                            "entry_spawn {spawn_idx} is out of range for entry_map 0x{map_id:04X} (no incoming warps; omit entry_spawn or use 0)"
+                        ),
+                    ));
+                }
+            } else if usize::from(spawn_idx) >= incoming_warps {
+                return Err(ModError::new(
+                    &m.id,
+                    MOD_MANIFEST_FILE,
+                    format!(
+                        "entry_spawn {spawn_idx} is out of range for entry_map 0x{map_id:04X} (pack has {incoming_warps} incoming warp(s), valid indices 0..{incoming_warps})"
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Validates pack cross-references in every loaded mod scene (`scenes/*.script`
+    /// and `scenes/*.json`), surfacing spanned diagnostics with closest-match
+    /// suggestions when references are missing or invalid.
+    pub(super) fn validate_mod_scenes(
+        &self,
+        game_data: &GameData,
+        battle_files: Option<&BattleFiles>,
+    ) -> Result<(), ModError> {
+        for (&event_id, program) in &self.mod_scenes {
+            let spans = self.mod_scene_spans.get(&event_id).map(Vec::as_slice);
+            let report = validate_scene_program_refs(program, spans, game_data, battle_files);
+            if report.has_errors() {
+                let (mod_id, file) = self
+                    .mod_scene_sources
+                    .get(&event_id)
+                    .map_or(("overlay", "scenes"), |(m, f)| (m.as_str(), f.as_str()));
+                let raw = self.mod_scene_raw.get(&event_id).map(String::as_str);
+                return Err(ModError::new(mod_id, file, report.format_with_source(raw)));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn attribute_data_error(&self, error: &DataError) -> ModError {
+        self.attribute_data_error_with_maps(error, None)
+    }
+
+    pub(super) fn attribute_data_error_with_maps(
+        &self,
+        error: &DataError,
+        game_data: Option<&GameData>,
+    ) -> ModError {
+        let message = error.to_string();
+        let rel_file = extract_error_file(error, &self.base_pack)
+            .or_else(|| self.resolve_map_or_sprite_error_file(error, game_data))
+            .unwrap_or_else(|| {
+                self.provenance
+                    .keys()
+                    .find(|rel| message.contains(rel.as_str()))
+                    .cloned()
+                    .unwrap_or_else(|| "pack".to_owned())
+            });
+        let mod_id = self
+            .provenance
+            .get(&rel_file)
+            .cloned()
+            .or_else(|| {
+                if let DataError::Validation { field, .. } = error
+                    && field.contains("dialogue")
+                {
+                    return self.provenance.get("dialogue/trees.json").cloned();
+                }
+                None
+            })
+            .or_else(|| {
+                self.provenance
+                    .iter()
+                    .find(|(rel, _)| message.contains(rel.as_str()))
+                    .map(|(_, id)| id.clone())
+            })
+            .unwrap_or_else(|| {
+                self.active
+                    .last()
+                    .map(|m| m.id.clone())
+                    .unwrap_or_else(|| "unknown".to_owned())
+            });
+        ModError::new(mod_id, rel_file, message)
+    }
+
+    fn resolve_map_or_sprite_error_file(
+        &self,
+        error: &DataError,
+        game_data: Option<&GameData>,
+    ) -> Option<String> {
+        let map_id = match error {
+            DataError::Validation { map, .. } => Some(*map),
+            DataError::Sprite { who, .. } => parse_map_id_from_who(who),
+            _ => None,
+        };
+        if let Some(map_id) = map_id {
+            if let Some(gd) = game_data
+                && let Some(entry) = gd.manifest().entry(map_id)
+            {
+                return Some(entry.json.clone());
+            }
+            if let Ok(manifest) = self.read_json_data::<crate::Manifest>("manifest.json")
+                && let Some(entry) = manifest.entry(map_id)
+            {
+                return Some(entry.json.clone());
+            }
+        }
+        None
+    }
+}
+
+/// Validates pack references inside a [`DataSceneProgram`] directly in `psiv-data`
+/// during overlay validation, returning a spanned [`ValidationReport`].
+pub(crate) fn validate_scene_program_refs(
+    program: &DataSceneProgram,
+    op_spans: Option<&[Option<SourceSpan>]>,
+    game_data: &GameData,
+    battle_files: Option<&BattleFiles>,
+) -> ValidationReport {
+    let mut report = ValidationReport::new();
+    let span_for =
+        |idx: usize| -> Option<SourceSpan> { op_spans.and_then(|s| s.get(idx)).cloned().flatten() };
+
+    let dialogue = game_data.dialogue();
+    let sound = game_data.sound();
+    let has_sound = !sound.is_empty();
+    let has_music = sound.music_records().next().is_some();
+    let has_panels = game_data.scene_palettes().has_panels();
+
+    let mut active_tree = None;
+    if let Some(map_id) = program.target_map {
+        if let Some(record) = game_data.map(MapId(map_id)) {
+            active_tree = Some(record.dialogue_tree);
+        } else {
+            let needle = format!("0x{map_id:03X}");
+            let cands: Vec<String> = game_data
+                .maps()
+                .map(|(id, _)| format!("0x{:03X}", id.0))
+                .collect();
+            let hint = suggest_closest(&needle, cands.iter().map(String::as_str))
+                .map(|s| format!("did you mean `{s}`?"));
+            report.push(
+                Diagnostic::error(
+                    "scene.unknown_map",
+                    format!("target_map 0x{map_id:03X} is not packed in GameData"),
+                )
+                .with_optional_hint(hint),
+            );
+        }
+    }
+
+    for (idx, op) in program.ops.iter().enumerate() {
+        let span = span_for(idx);
+        match op {
+            DataSceneOp::LoadMap { map, .. } => {
+                if let Some(record) = game_data.map(MapId(*map)) {
+                    active_tree = Some(record.dialogue_tree);
+                } else {
+                    report.push(
+                        Diagnostic::error(
+                            "scene.unknown_map",
+                            format!("LoadMap target 0x{map:03X} is not packed in GameData"),
+                        )
+                        .with_optional_span(span),
+                    );
+                }
+            }
+            DataSceneOp::SetDialogueTree { rom_addr } => {
+                if let Some(pack) = dialogue.as_deref() {
+                    if let Some(tree) = pack
+                        .trees
+                        .trees
+                        .iter()
+                        .find(|t| t.rom_address() == Some(*rom_addr))
+                    {
+                        active_tree = Some(tree.tree);
+                    } else {
+                        report.push(
+                            Diagnostic::error(
+                                "scene.unknown_dialogue_tree",
+                                format!(
+                                    "SetDialogueTree ROM address 0x{rom_addr:06X} matches no dialogue tree in pack"
+                                ),
+                            )
+                            .with_optional_span(span),
+                        );
+                    }
+                }
+            }
+            DataSceneOp::SetDialogueTreeById { tree } => {
+                if let Some(pack) = dialogue.as_deref() {
+                    if pack.tree(*tree).is_some() {
+                        active_tree = Some(*tree);
+                    } else {
+                        let needle = tree.to_string();
+                        let cands: Vec<String> = pack
+                            .trees
+                            .trees
+                            .iter()
+                            .map(|t| t.tree.to_string())
+                            .collect();
+                        let hint = suggest_closest(&needle, cands.iter().map(String::as_str))
+                            .map(|s| format!("did you mean `{s}`?"));
+                        report.push(
+                            Diagnostic::error(
+                                "scene.unknown_dialogue_tree",
+                                format!(
+                                    "SetDialogueTreeById tree {tree} does not exist in dialogue/trees.json"
+                                ),
+                            )
+                            .with_optional_span(span)
+                            .with_optional_hint(hint),
+                        );
+                    }
+                }
+            }
+            DataSceneOp::RunDialogue {
+                source: DataDialogueSource::Entry { id },
+                ..
+            } => {
+                if let (Some(pack), Some(tree)) = (dialogue.as_deref(), active_tree)
+                    && pack.entry(tree, *id).is_none()
+                {
+                    report.push(
+                        Diagnostic::error(
+                            "scene.unknown_dialogue_entry",
+                            format!(
+                                "RunDialogue entry 0x{id:02X} does not exist in dialogue tree {tree}"
+                            ),
+                        )
+                        .with_optional_span(span),
+                    );
+                }
+            }
+            DataSceneOp::PlaySound { id } if has_sound => {
+                let is_driver_cmd = (0xFB..=0xFE).contains(id);
+                if !is_driver_cmd && sound.music(*id).is_none() && sound.sfx(*id).is_none() {
+                    report.push(
+                        Diagnostic::error(
+                            "scene.unknown_sound",
+                            format!(
+                                "PlaySound id 0x{id:02X} ({id}) does not exist in sound/music.json or sound/sfx.json"
+                            ),
+                        )
+                        .with_optional_span(span),
+                    );
+                }
+            }
+            DataSceneOp::SetSavedMusic { id } if has_music => {
+                if *id != 0 && sound.music(*id).is_none() {
+                    report.push(
+                        Diagnostic::error(
+                            "scene.unknown_sound",
+                            format!(
+                                "SetSavedMusic id 0x{id:02X} ({id}) does not exist in sound/music.json"
+                            ),
+                        )
+                        .with_optional_span(span),
+                    );
+                }
+            }
+            DataSceneOp::PanelCreate { id } if has_panels => {
+                if game_data.scene_palettes().panel(*id).is_none() {
+                    report.push(
+                        Diagnostic::error(
+                            "scene.unknown_panel",
+                            format!(
+                                "PanelCreate id 0x{id:03X} ({id}) does not exist in presentation/panels.json"
+                            ),
+                        )
+                        .with_optional_span(span),
+                    );
+                }
+            }
+            DataSceneOp::StartBattle { index } => {
+                if let Some(bf) = battle_files {
+                    let exists = bf
+                        .formations
+                        .boss_formations
+                        .iter()
+                        .any(|f| f.event_battle_index == Some(*index))
+                        || bf
+                            .formations
+                            .formations
+                            .iter()
+                            .any(|f| f.id == Some(*index));
+                    if !exists {
+                        report.push(
+                            Diagnostic::error(
+                                "scene.unknown_battle",
+                                format!(
+                                    "StartBattle index {index} matches no formation or boss formation in battle/formations.json"
+                                ),
+                            )
+                            .with_optional_span(span),
+                        );
+                    }
+                }
+            }
+            DataSceneOp::AddItem { item } | DataSceneOp::RemoveItem { item } => {
+                if let Some(bf) = battle_files
+                    && bf.equipment.item(*item).is_none()
+                {
+                    report.push(
+                        Diagnostic::error(
+                            "scene.unknown_item",
+                            format!("item id {item} does not exist in battle/equipment.json"),
+                        )
+                        .with_optional_span(span),
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+
+    report
+}
+
+fn parse_map_id_from_who(who: &str) -> Option<MapId> {
+    let rest = who.strip_prefix("map ")?;
+    let token = rest.split_whitespace().next()?;
+    crate::hex::parse_prefixed_u16(token).map(MapId)
+}
+
+fn extract_error_file(error: &DataError, base_pack: &Path) -> Option<String> {
+    let path = error.path()?;
+    Some(
+        path.strip_prefix(base_pack)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace('\\', "/"),
+    )
+}

@@ -97,6 +97,7 @@ pub(crate) fn write_synthetic_pack(base: &Path) {
         "maps/010_Piata_over_indices.png",
         b"base-piata-over-idx",
     );
+    write_file(base, "maps/011_PiataAcademy.png", b"base-academy-png");
     write_file(base, "maps/011_PiataAcademy_F1.png", b"base-academy-png");
 
     // Guild & fifth tables (required by GameData::load).

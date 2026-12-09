@@ -26,8 +26,10 @@ mod inventory;
 mod keyed;
 mod map_art;
 mod overlay;
+mod overlay_tc;
 #[cfg(test)]
 mod overlay_tests;
+mod overlay_validate;
 mod patch;
 mod profile;
 mod schema_check;
@@ -48,6 +50,8 @@ mod tests_delete;
 mod tests_hardening;
 #[cfg(test)]
 mod tests_shareability;
+#[cfg(test)]
+mod tests_story_tables;
 #[cfg(test)]
 mod tests_strict;
 

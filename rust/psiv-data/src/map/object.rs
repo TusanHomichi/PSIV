@@ -62,6 +62,10 @@ pub struct Npc {
     /// camera-plane subtractions in `FieldObj_CalcSpritePos`.
     #[serde(default)]
     pub camera_bypass: bool,
+    /// Optional mod event index launched when talking to this NPC instead of
+    /// plain dialogue. Absent (`None`) on all unmodified retail NPCs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_talk_event: Option<u16>,
 }
 
 const fn interactable_default() -> bool {

@@ -167,6 +167,7 @@ impl SceneRefs {
             | SceneOp::GetOff(_)
             | SceneOp::Wreckage(_)
             | SceneOp::Object(_)
+            | SceneOp::SetDialogueTreeById(_)
             | SceneOp::Jump(_)
             | SceneOp::End => {}
         }
