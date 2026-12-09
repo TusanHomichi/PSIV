@@ -380,7 +380,6 @@ impl BattleArt {
         } else {
             [0, 0]
         };
-        let _motion_kind = runtime.kind.as_str();
         Some(Some(AttackAnimation {
             frames: textures,
             high_frames: high_textures,
@@ -424,21 +423,10 @@ impl BattleArt {
         let mut image = assets.load_image(relative_path)?;
         image.convert(Format::RGBA8);
 
-        let mut unresolved = false;
-        for y in 0..image.get_height() {
-            for x in 0..image.get_width() {
-                let pixel = image.get_pixel(x, y);
-                if pixel.a8() == 0 {
-                    continue;
-                }
-                let Some(index) = palette_index(pixel, &source_palette) else {
-                    unresolved = true;
-                    continue;
-                };
-                let color = cram_color(palette[index]);
-                image.set_pixel(x, y, color.with_alpha(f32::from(pixel.a8()) / 255.0));
-            }
-        }
+        let (width, height) = (image.get_width(), image.get_height());
+        let mut data = image.get_data();
+        let unresolved = recolor_enemy_rgba(data.as_mut_slice(), &source_palette, &palette);
+        image.set_data(width, height, false, Format::RGBA8, &data);
         if unresolved {
             godot_error!(
                 "battle art: {relative_path} contains a pixel outside its declared CRAM palette"
@@ -487,12 +475,35 @@ pub(crate) fn assemble_enemy_palette(
     Some(colors)
 }
 
-fn palette_index(pixel: Color, palette: &[u16; 16]) -> Option<usize> {
-    let rgb = (pixel.r8(), pixel.g8(), pixel.b8());
-    (1..16).find(|&index| {
-        let color = cram_color(palette[index]);
-        (color.r8(), color.g8(), color.b8()) == rgb
-    })
+/// Remaps non-transparent RGBA8 pixels from `source_palette` indices 1..16 to
+/// `target_palette`, preserving each pixel's alpha channel. Returns `true` if
+/// any non-transparent pixel did not match any colour in `source_palette[1..16]`.
+fn recolor_enemy_rgba(
+    rgba: &mut [u8],
+    source_palette: &[u16; 16],
+    target_palette: &[u16; 16],
+) -> bool {
+    let source_rgb: [[u8; 3]; 16] =
+        std::array::from_fn(|index| psiv_data::color::cram_rgb(source_palette[index]));
+    let target_rgb: [[u8; 3]; 16] =
+        std::array::from_fn(|index| psiv_data::color::cram_rgb(target_palette[index]));
+    let mut unresolved = false;
+    let (pixels, _) = rgba.as_chunks_mut::<4>();
+    for pixel in pixels {
+        if pixel[3] == 0 {
+            continue;
+        }
+        let rgb = [pixel[0], pixel[1], pixel[2]];
+        let Some(index) = (1..16).find(|&i| source_rgb[i] == rgb) else {
+            unresolved = true;
+            continue;
+        };
+        let [r, g, b] = target_rgb[index];
+        pixel[0] = r;
+        pixel[1] = g;
+        pixel[2] = b;
+    }
+    unresolved
 }
 
 pub(crate) fn cram_color(word: u16) -> Color {
@@ -527,6 +538,43 @@ mod tests {
     fn enemy_position_bit_selects_the_two_retail_cram_lines() {
         assert_eq!(enemy_cram_line(14), 1);
         assert_eq!(enemy_cram_line(0x80 | 14), 2);
+    }
+
+    #[test]
+    fn recolor_enemy_rgba_remaps_palette_preserves_alpha_and_reports_unresolved() {
+        let mut source = [0u16; 16];
+        source[1] = 0x0EEE;
+        source[2] = 0x0000;
+        source[15] = 0x0CC4;
+        let mut target = source;
+        target[15] = 0x062E;
+
+        let c1 = psiv_data::color::cram_rgb(source[1]);
+        let c15_src = psiv_data::color::cram_rgb(source[15]);
+        let c15_dst = psiv_data::color::cram_rgb(target[15]);
+
+        let mut rgba = vec![
+            0, 0, 0, 0, // transparent: untouched
+            c1[0], c1[1], c1[2], 255, // unchanged slot 1
+            c15_src[0], c15_src[1], c15_src[2], 128, // remapped slot 15, alpha preserved
+        ];
+        assert!(!recolor_enemy_rgba(&mut rgba, &source, &target));
+        assert_eq!(
+            rgba,
+            vec![
+                0, 0, 0, 0, //
+                c1[0], c1[1], c1[2], 255, //
+                c15_dst[0], c15_dst[1], c15_dst[2], 128,
+            ]
+        );
+
+        // An opaque off-palette pixel is preserved and flagged unresolved.
+        let mut with_unknown = vec![12, 34, 56, 255, c15_src[0], c15_src[1], c15_src[2], 255];
+        assert!(recolor_enemy_rgba(&mut with_unknown, &source, &target));
+        assert_eq!(
+            with_unknown,
+            vec![12, 34, 56, 255, c15_dst[0], c15_dst[1], c15_dst[2], 255]
+        );
     }
 
     #[test]
