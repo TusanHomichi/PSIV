@@ -70,8 +70,8 @@ fn mod_init_templates_vscode_schemas_and_example_pass_strict_check() {
     assert!(base_mod.join("scenes").is_dir());
     assert!(base_mod.join(".vscode/settings.json").is_file());
 
-    // 2. Full-featured mod init with `--dependency`, `--total-conversion`, `--entry-map`,
-    //    `--entry-spawn`, `--example`, and `--schemas-dir`.
+    // 2. Full-featured mod init with `--dependency`, `--entry-map`, `--entry-spawn`,
+    //    `--example`, and `--schemas-dir`.
     let schemas_dir = scratch.join("schemas");
     fs::create_dir_all(&schemas_dir).unwrap();
     fs::write(schemas_dir.join("mod.schema.json"), "{}\n").unwrap();
@@ -91,7 +91,6 @@ fn mod_init_templates_vscode_schemas_and_example_pass_strict_check() {
         "Fieldmouse",
         "--dependency",
         "core-lib",
-        "--total-conversion",
         "--entry-map",
         "0x010",
         "--entry-spawn",
@@ -110,7 +109,7 @@ fn mod_init_templates_vscode_schemas_and_example_pass_strict_check() {
         serde_json::from_str(&fs::read_to_string(campaign_mod.join("mod.json")).unwrap()).unwrap();
     assert_eq!(manifest["id"], "starlight");
     assert_eq!(manifest["dependencies"], json!(["core-lib"]));
-    assert_eq!(manifest["replaces_base"], true);
+    assert!(manifest.get("replaces_base").is_none_or(|v| v == false));
     assert_eq!(manifest["entry_map"], 16);
     assert_eq!(manifest["entry_spawn"], 0);
 
@@ -153,6 +152,42 @@ fn mod_init_templates_vscode_schemas_and_example_pass_strict_check() {
     let stdout = String::from_utf8_lossy(&check.stdout);
     assert!(stdout.contains("ok: 2 mod(s)"), "{stdout}");
     assert!(stdout.contains("1 mod scene(s)"), "{stdout}");
+
+    // 4. `--total-conversion` writes `replaces_base: true` and enforces standalone pack isolation.
+    let tc_mod = scratch.join("mods/standalone-tc");
+    let tc_init = run_psiv_pack([
+        "mod",
+        "init",
+        tc_mod.to_str().unwrap(),
+        "--id",
+        "standalone-tc",
+        "--total-conversion",
+        "--entry-map",
+        "0x010",
+        "--entry-spawn",
+        "0",
+    ]);
+    assert!(
+        tc_init.status.success(),
+        "init standalone-tc failed: {}",
+        String::from_utf8_lossy(&tc_init.stderr)
+    );
+    let tc_manifest: Value =
+        serde_json::from_str(&fs::read_to_string(tc_mod.join("mod.json")).unwrap()).unwrap();
+    assert_eq!(tc_manifest["replaces_base"], true);
+    assert_eq!(tc_manifest["entry_map"], 16);
+    assert_eq!(tc_manifest["entry_spawn"], 0);
+
+    let tc_check = run_psiv_pack([
+        "mod",
+        "check",
+        "--strict",
+        pack.to_str().unwrap(),
+        tc_mod.to_str().unwrap(),
+    ]);
+    assert!(!tc_check.status.success(), "incomplete TC must be rejected");
+    let tc_err = String::from_utf8_lossy(&tc_check.stderr);
+    assert!(tc_err.contains("manifest.json"), "{tc_err}");
 }
 
 #[test]

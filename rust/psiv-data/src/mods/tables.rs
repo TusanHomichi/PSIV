@@ -40,6 +40,8 @@ pub(crate) struct KeyedArraySpec {
     /// Whether appended records must carry a dense 0-based positional key
     /// matching their resulting array index (`base_arr.len() + offset`).
     pub dense_key: bool,
+    /// Whether this table is mod-only (empty in unmodified retail packs).
+    pub mod_only: bool,
 }
 
 impl KeyedArraySpec {
@@ -54,6 +56,7 @@ impl KeyedArraySpec {
             key_field,
             allow_add: false,
             dense_key: false,
+            mod_only: false,
         }
     }
 
@@ -68,6 +71,7 @@ impl KeyedArraySpec {
             key_field,
             allow_add: true,
             dense_key: false,
+            mod_only: false,
         }
     }
 
@@ -82,6 +86,22 @@ impl KeyedArraySpec {
             key_field,
             allow_add: true,
             dense_key: true,
+            mod_only: false,
+        }
+    }
+
+    const fn additive_mod_only(
+        file: FilePattern,
+        path: &'static [&'static str],
+        key_field: &'static str,
+    ) -> Self {
+        Self {
+            file,
+            path,
+            key_field,
+            allow_add: true,
+            dense_key: false,
+            mod_only: true,
         }
     }
 }
@@ -270,7 +290,7 @@ pub(crate) const KEYED_ARRAYS: &[KeyedArraySpec] = &[
     KeyedArraySpec::additive_dense(MAPS_JSON, &["warps"], "index"),
     KeyedArraySpec::additive_dense(MAPS_JSON, &["treasure_chests"], "index"),
     KeyedArraySpec::additive(MAPS_JSON, &["interaction_areas"], "index"),
-    KeyedArraySpec::additive(MAPS_JSON, &["custom_triggers"], "id"),
+    KeyedArraySpec::additive_mod_only(MAPS_JSON, &["custom_triggers"], "id"),
     KeyedArraySpec::edit_only(MAPS_JSON, &["map_updates"], "index"),
     KeyedArraySpec::edit_only(MAPS_JSON, &["layout_variants"], "png"),
     KeyedArraySpec::edit_only(MAPS_JSON, &["patch_tiles", "tiles"], "index"),

@@ -351,11 +351,19 @@ fn keyed_arrays_match_real_runtime_pack() {
                 }
             }
         }
-        assert!(
-            total_items > 0,
-            "KEYED_ARRAYS spec {:?} matched zero records in runtime-pack",
-            spec
-        );
+        if spec.mod_only {
+            assert_eq!(
+                total_items, 0,
+                "mod-only KEYED_ARRAYS spec {:?} must stay empty in unmodified runtime-pack",
+                spec
+            );
+        } else {
+            assert!(
+                total_items > 0,
+                "KEYED_ARRAYS spec {:?} matched zero records in runtime-pack",
+                spec
+            );
+        }
     }
 }
 

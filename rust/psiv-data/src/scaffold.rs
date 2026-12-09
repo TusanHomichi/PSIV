@@ -59,12 +59,28 @@ pub const VSCODE_SCHEMA_MAPPINGS: &[(&str, &str)] = &[
         "/patches/battle/art/backgrounds.json",
     ),
     (
+        "patches/battle/art/characters.schema.json",
+        "/patches/battle/art/characters.json",
+    ),
+    (
         "patches/battle/art/command_ui.schema.json",
         "/patches/battle/art/command_ui.json",
     ),
     (
         "patches/battle/art/damage_digits.schema.json",
         "/patches/battle/art/damage_digits.json",
+    ),
+    (
+        "patches/battle/art/enemies.schema.json",
+        "/patches/battle/art/enemies.json",
+    ),
+    (
+        "patches/battle/art/enemy_attacks.schema.json",
+        "/patches/battle/art/enemy_attacks.json",
+    ),
+    (
+        "patches/battle/art/enemy_overlays.schema.json",
+        "/patches/battle/art/enemy_overlays.json",
     ),
     (
         "patches/battle/art/fusion.schema.json",
@@ -402,7 +418,6 @@ mod tests {
         let mod_dir = scratch.join("my-campaign");
 
         let mut manifest = ModManifest::new("my-campaign", "My Campaign", "0.1.0");
-        manifest.replaces_base = true;
         manifest.entry_map = Some(0x0010);
         manifest.entry_spawn = Some(0);
 
@@ -434,7 +449,7 @@ mod tests {
         // Full overlay validation + zero shareability warnings on sandbox pack.
         let sandbox = psiv_testkit::sandbox_pack();
         let loaded = load_mod(&mod_dir).expect("load scaffolded mod");
-        assert!(loaded.manifest.replaces_base);
+        assert!(!loaded.manifest.replaces_base);
         assert_eq!(loaded.manifest.entry_map, Some(0x0010));
         assert_eq!(loaded.manifest.entry_spawn, Some(0));
 
@@ -453,6 +468,37 @@ mod tests {
 
         let notices = audit_mod_shareability(&sandbox, &loaded).expect("audit shareability");
         assert!(notices.is_empty(), "expected zero notices, got {notices:?}");
+    }
+
+    #[test]
+    fn scaffold_total_conversion_sets_replaces_base_and_enforces_isolation() {
+        let scratch = psiv_testkit::scratch_dir("scaffold-tc");
+        let mod_dir = scratch.join("standalone-tc");
+
+        let mut manifest = ModManifest::new("standalone-tc", "Standalone TC", "0.1.0");
+        manifest.replaces_base = true;
+        manifest.entry_map = Some(0x0010);
+        manifest.entry_spawn = Some(0);
+
+        scaffold_mod_dir(
+            &mod_dir,
+            &ModScaffoldOptions {
+                manifest,
+                example: false,
+                schemas_dir: None,
+            },
+        )
+        .expect("scaffold TC mod dir");
+
+        let sandbox = psiv_testkit::sandbox_pack();
+        let loaded = load_mod(&mod_dir).expect("load scaffolded TC mod");
+        assert!(loaded.manifest.replaces_base);
+        assert_eq!(loaded.manifest.entry_map, Some(0x0010));
+        assert_eq!(loaded.manifest.entry_spawn, Some(0));
+
+        let err = PackOverlay::load_validated(&sandbox, std::slice::from_ref(&loaded))
+            .expect_err("isolated TC without standalone manifest.json must be rejected");
+        assert!(err.detail.contains("manifest.json"), "{err:?}");
     }
 
     #[test]
