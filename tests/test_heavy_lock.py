@@ -279,6 +279,28 @@ class AcquireCase(unittest.TestCase):
                     self.assertEqual(environ[HELD_ENV], str(self.lock))
             self.assertNotIn(HELD_ENV, environ)
 
+    def test_nested_godot_under_exclusive_honors_raised_slot_cap(self):
+        environ = {}
+        with contextlib.redirect_stderr(io.StringIO()):
+            with hold_heavy_lock(self.lock, lock_class="exclusive", environ=environ) as outer:
+                self.assertEqual(outer.slots, 3)
+                child_env = {**environ, GODOT_SLOTS_ENV: "4"}
+                with hold_heavy_lock(self.lock, lock_class="godot", slots=4,
+                                     environ=child_env) as inner:
+                    self.assertTrue(inner.nested)
+                    self.assertEqual(inner.lock_class, "exclusive")
+                    self.assertEqual(inner.slots, 4)
+            # Negative control: a nested godot hold under a shared godot holder
+            # stays bounded by the parent's granted slots.
+            godot_env = {}
+            with hold_heavy_lock(self.lock, lock_class="godot", slots=2, environ=godot_env):
+                child_env = {**godot_env, GODOT_SLOTS_ENV: "4"}
+                with hold_heavy_lock(self.lock, lock_class="godot", slots=2,
+                                     environ=child_env) as inner:
+                    self.assertTrue(inner.nested)
+                    self.assertEqual(inner.lock_class, "godot")
+                    self.assertEqual(inner.slots, 2)
+
 #: Under the lock: says `held`, then keeps it until its stdin closes.
 HOLD_UNTIL_STDIN = 'import sys; print("held", flush=True); sys.stdin.readline()'
 

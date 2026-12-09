@@ -854,7 +854,9 @@ def hold_heavy_lock(path=None, environ=None, report=None, lock_class=EXCLUSIVE, 
     `gate` (a full gate) queues ahead of every other waiter; otherwise
     `priority`, default `PSIV_LOCK_PRIORITY=1`, ahead of the rest. A no-op when this process
     already runs under a holder of the same file (`PSIV_HEAVY_LOCK_HELD`) whose
-    class is exclusive or the same, yielding that holder's class and slots; a
+    class is exclusive or the same, yielding that holder's class and slots
+    (under an exclusive holder, every slot is already excluded, so the child's
+    `PSIV_GODOT_SLOTS` cap applies); a
     request under a shared holder of another class exits 2. Otherwise it queues, takes
     the lock and exports the markers for the block's subprocesses. If an
     ancestor holds the lock without the marker (a raw `flock(1)` wrapper), it
@@ -878,7 +880,7 @@ def hold_heavy_lock(path=None, environ=None, report=None, lock_class=EXCLUSIVE, 
                   "for it; run it under an exclusive holder or on its own",
                   file=report, flush=True)
             raise SystemExit(EXIT_HELD_BY_PARENT)
-        held_slots = int(environ.get(HELD_SLOTS_ENV) or cap)
+        held_slots = cap if held_class == EXCLUSIVE else int(environ.get(HELD_SLOTS_ENV) or cap)
         yield Hold(path, held_class, held_slots, nested=True)
         return
     if lock_class == GODOT and not 1 <= slots <= cap:
