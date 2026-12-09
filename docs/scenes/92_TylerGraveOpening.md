@@ -164,7 +164,7 @@ count).
 - **The stair chunk needs an atlas.** `WriteMapChunks` resolves against the current map's
   patch atlas, and Tyler's carried no `$47`: the first run halted with
   `MapRefreshFailed("scene chunk atlas is absent")` (the #67 class).
-  `psiv_tools.map_patches.SCENE_CHUNK_WRITES` is now the one cited table of scene chunk writes
+  `SCENE_CHUNK_WRITES` in `rust/psiv-pack/src/maps/patches/scene_writes.rs` is now the one cited table of scene chunk writes
   (this scene: `move.b #$47, (a1)` at `$06FCF4`, pinned by its bytes), and
   `rust/psiv-pack/tests/scene_chunk_atlas.rs` fails any registry write the pack's atlas cannot resolve. A pack
   built before the row existed must be rebuilt.

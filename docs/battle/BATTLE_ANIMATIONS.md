@@ -38,7 +38,7 @@ semantic cross-checks. It is never used to read retail bytes.
 
 ## What the decoder now proves
 
-`psiv_tools.battle_animations` follows each enemy routine into its direct
+`rust/psiv-pack/src/battle/animations/mod.rs` follows each enemy routine into its direct
 object references and recursively reachable objects. Each `object_records`
 entry retains the object ID, ROM span, helper calls, immediate `$08/$28`
 pointer assignments, frame candidates, PLC loads, classification, and reason.
@@ -202,12 +202,15 @@ durations are the resulting observed dwells. The fixture uses the one-enemy
 keeps HP at `$7FFF`, and records the unchanged first-slot `Enemy_Positions`
 byte `$0E`; it does not patch ROM or runtime state. Each receipt records the
 sampled `sprite_table`/`vdp_vram` frame offsets, observed clock durations, and
-the formation-relative `origin_pixels` needed by the Godot local attack layer,
-`psiv_tools.battle_animation_oracle` verifies those hashes and follows the
-hardware SAT link chain when regenerating the evidence PNGs. Compared by pixel
-index, eight bodies' captures are one identical sequence and three more share
-a second; [retired test_battle_art_pack](https://github.com/TusanHomichi/PSIV/blob/902868b517fd6b8eb0aee15b5dd500623cc7954c/tests/test_battle_art_pack.py) checks that when the PNGs are
-present. The captured sprite table is therefore the shared hit presentation
+the formation-relative `origin_pixels` needed by the Godot local attack layer.
+`rust/psiv-pack/src/battle/animations/receipts.rs` and
+`rust/psiv-pack/src/battle/animations/retail_tests.rs` verify those receipts
+directly against `oracle/fixtures/battle_animation_remainder.json` (superseding
+the retired Python `battle_animation_oracle` SAT-link renderer, commit
+`6f67c3f7`). Compared by pixel index, eight bodies' captures are one identical
+sequence and three more share a second;
+`rust/psiv-pack/src/battle/art/emission_tests/attacks.rs` checks the receipt
+metadata and PNG evidence when present. The captured sprite table is therefore the shared hit presentation
 (most likely the targeted party member), not each routine's attack art.
 
 ## Remaining genuine limits

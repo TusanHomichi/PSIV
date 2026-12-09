@@ -110,7 +110,7 @@ bytes from `loc_23D00` over `Enemy_Formation_Data`, call `loc_14D46`, set
 The copy takes the header, so `Enemy_Run_Chance` (`Enemy_Formation_Data + 1`)
 becomes the record's.
 
-The records are decoded by `psiv_tools.formations.extract_inline_formations` (each
+The records are decoded by `rust/psiv-pack/src/battle/formations.rs` (`inline`, each
 accepted only when exactly one `lea (<offset>).l, a0` loads it), carried in
 `battle/formations.json` as `inline_formations` (`psiv-data`'s `InlineFormation`),
 installed by `encounters::battle_data` and looked up by label in

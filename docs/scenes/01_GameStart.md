@@ -114,7 +114,7 @@ edits)"* on the data side — 66 entries in retail against the clone's 80.
 
 So the intro is doubly fork-damaged: its code is deleted from `ps4.asm` *and*
 its text is rewritten in `script/dialogue 17.asm`. Every line quoted below was
-decoded from the cartridge through `psiv_tools.text`, never from the clone.
+decoded from the cartridge through `psiv-pack` (`rust/psiv-pack/src/dialogue/trees.rs`), never from the clone.
 
 The clone calls the constant `Map_ShayHouse_Dialog`, which is a decent hint that
 tree 17 is the Chaz-house/intro script rather than a map-bound talk tree. Map

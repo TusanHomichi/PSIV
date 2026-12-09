@@ -21,12 +21,13 @@ linear widening (`level * 255 / 7`) nor bit replication. In particular,
 CRAM levels `(0, 1, 3)` render as `(0, 32, 98)`, and level 5 is `172` on red
 and `170` on green, not `255`.
 
-The single implementation choke point is `psiv_tools.gfx.palette_rgb`.
-`decode_color` records the logical levels and calls that function; all pack
-emitters that turn decoded CRAM into pixels must call `palette_rgb` as well.
-The receipt-backed constants are `GPGX_RGB565_RAMP` in `rust/psiv-pack/src/gfx.rs`;
-the Rust side reads the same ramps from `psiv_data::color` (`cram_rgb`), which
-the pack builder, the field shell's live palette and the battle shell share.
+The single implementation choke point in the pack builder is `palette_rgb` in
+`rust/psiv-pack/src/gfx.rs` (`decode_color` records the logical levels and all
+pack emitters that turn decoded CRAM into pixels call `palette_rgb`). The
+receipt-backed constants are `GPGX_RGB565_RAMP` in `rust/psiv-pack/src/gfx.rs`,
+and the runtime reads the same ramps from `psiv_data::color` (`cram_rgb`),
+shared by the pack builder, the field shell's live palette, and the battle
+shell.
 
 ## Receipt derivation
 

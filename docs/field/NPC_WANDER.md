@@ -432,8 +432,9 @@ The extraction and core now carry all three records:
 | 1 | `$04A266..$04A2BE` | `$100` | 16 | no packed random placement; `loc_4B4B4` uses it |
 | 2 | `$04A2BE..$04A316` | `$200` | 8 | extracted and executable, no random caller in the pack |
 
-The third record is no longer an open extraction gap. `psiv_tools` already
-emitted it in `runtime-pack/npc_commands.json`; `WanderSpeed::Selector2` and
+The third record is no longer an open extraction gap. `psiv-pack`
+(`rust/psiv-pack/src/npc_commands.rs`) emits it in
+`runtime-pack/npc_commands.json`; `WanderSpeed::Selector2` and
 the speed-table test pin its `$200`/8-frame contents. The random callers in
 this slice all pass `d7=0`, except the uninstantiated `loc_4B4B4` probe at
 `ps4.asm:99059`, which passes `d7=1`.

@@ -64,7 +64,7 @@ formation, carrier, scene and input hash; it is not committed.
 
 Zelan sabotage formation 8 seats **138 ChaosSorcr2 in enemy slot 1**, fighter
 **6**. Retail `EnemyAttackOffs[138]` and `[111]` both point to `$00E762`;
-`psiv_tools.battle_animations`' retail guard and pointer tables verify this.
+`rust/psiv-pack/src/battle/animations/mod.rs`' retail guard and pointer tables verify this.
 All six FLAELI carriers have core coverage, and pack-backed tests load their
 stats and skill through `psiv-data` and the existing runtime bridge. See
 [`ENEMY_DAMAGE_ROUTES.md`](ENEMY_DAMAGE_ROUTES.md) §3 for the cited chains.

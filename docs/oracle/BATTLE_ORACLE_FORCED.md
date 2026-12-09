@@ -784,7 +784,7 @@ status exclusion (`loc_576A`, 8033-8043). List scratch aliases the actor/command
 words and must not create phantom turns. Inventory, party TP, enemy forms,
 HP, status and battle MDEF are also checked at round end.
 
-The replay reads party definitions from the ignored, psiv_tools-decoded runtime
+The replay reads party definitions from the ignored, `psiv-pack`-decoded runtime
 pack (`replay/pack.rs`), as the native runtime loads it through `psiv-data`; no
 retail ability record is transcribed into new Rust/Python source. Party ability ids are kept
 separate from enemy ability ids when selecting mirror records.
