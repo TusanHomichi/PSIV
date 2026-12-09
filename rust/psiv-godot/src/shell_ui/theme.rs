@@ -37,18 +37,21 @@ pub(crate) const PILL_ON_BG: Color = Color::from_rgb(0.15, 0.66, 0.60);
 pub(crate) const PILL_OFF_BG: Color = Color::from_rgb(0.15, 0.19, 0.28);
 pub(crate) const BADGE_BG: Color = Color::from_rgba(0.09, 0.13, 0.23, 0.92);
 
-/// Responsive scale factor from viewport height (`<= 900` -> `1.0`, `>= 1040` -> `1.20`)
-/// multiplied by the user's `ui_scale_pct` preference (`100` / `125` / `150`).
+/// Responsive scale factor from viewport height (`448` -> `0.85`, `640..=900` -> `1.0`,
+/// `1080` -> `1.20`, `2160` -> `2.00`, capped at `2.25` base) multiplied by the user's
+/// `ui_scale_pct` preference (`100` / `125` / `150`), clamped cleanly to `0.85..=2.75`.
 pub(crate) fn ui_scale_factor(viewport_h: f32, ui_scale_pct: u8) -> f32 {
-    let base = if viewport_h <= 900.0 {
+    let base = if viewport_h < 640.0 {
+        (0.85 + ((viewport_h - 448.0).max(0.0) / 192.0) * 0.15).clamp(0.85, 1.0)
+    } else if viewport_h <= 900.0 {
         1.0
-    } else if viewport_h >= 1040.0 {
-        1.20
+    } else if viewport_h <= 1080.0 {
+        1.0 + ((viewport_h - 900.0) / 180.0) * 0.20
     } else {
-        1.0 + ((viewport_h - 900.0) / 140.0) * 0.20
+        (1.20 + ((viewport_h - 1080.0) / 1080.0) * 0.80).min(2.25)
     };
     let user_mul = f32::from(ui_scale_pct.clamp(100, 150)) / 100.0;
-    (base * user_mul).clamp(0.85, 1.80)
+    (base * user_mul).clamp(0.85, 2.75)
 }
 
 /// Scales a base pixel font size smoothly with `scale`, keeping at least `10 px`.
@@ -56,10 +59,27 @@ pub(crate) fn scaled_font(base_px: i32, scale: f32) -> i32 {
     ((base_px as f32) * scale).round().max(10.0) as i32
 }
 
-/// Computes the Experiment C–validated **38%** Graphics live-preview side drawer width,
-/// clamped to `460..=720 px` while keeping at least `160 px` of unblurred playfield.
+/// Scales a corner radius smoothly with `scale`.
+pub(crate) fn scaled_radius(base_px: f32, scale: f32) -> i32 {
+    (base_px * scale).round().clamp(2.0, base_px * 2.5) as i32
+}
+
+/// Scales a border thickness smoothly for HiDPI viewports (2x at 4K scale).
+pub(crate) fn scaled_border_width(base_px: i32, scale: f32) -> i32 {
+    if base_px <= 0 {
+        0
+    } else if scale >= 1.75 {
+        base_px.saturating_mul(2)
+    } else {
+        base_px
+    }
+}
+
+/// Computes the Experiment C–validated **38%** side drawer width across small
+/// windows through 4K (`460..=1520 px`), always preserving at least `160 px`
+/// of unblurred playfield.
 pub(crate) fn drawer_width_px(viewport_w: f32) -> f32 {
-    let target = (viewport_w * 0.38).round().clamp(460.0, 720.0);
+    let target = (viewport_w * 0.38).round().clamp(460.0, 1520.0);
     let max_fit = (viewport_w - 160.0).max(320.0);
     target.min(max_fit)
 }
@@ -88,10 +108,11 @@ impl OverlayBounds {
                 panel_bg: GLASS_DRAWER_BG,
             };
         }
-        let max_w = (vw - 48.0).max(320.0);
-        let max_h = (vh - 48.0).max(320.0);
-        let w = (vw * 0.68).clamp(640.0, 1020.0).min(max_w);
-        let h = (vh * 0.80).clamp(500.0, 840.0).min(max_h);
+        let margin = (vw.min(vh) * 0.04).clamp(16.0, 48.0);
+        let max_w = (vw - margin * 2.0).max(280.0);
+        let max_h = (vh - margin * 2.0).max(220.0);
+        let w = (vw * 0.68).round().clamp(640.0, 2200.0).min(max_w);
+        let h = (vh * 0.80).round().clamp(500.0, 1680.0).min(max_h);
         Self {
             blur_rect: Rect2::new(Vector2::ZERO, Vector2::new(vw, vh)),
             panel_rect: Rect2::new(
@@ -149,17 +170,20 @@ pub(crate) fn apply_window_style(
     is_drawer: bool,
     pad_x: f32,
     pad_y: f32,
+    scale: f32,
 ) {
+    let bw = scaled_border_width(1, scale);
     let mut style = if is_drawer {
         let mut s = glass_box(GLASS_DRAWER_BG, BORDER_GLASS, 0, 0, pad_x, pad_y);
-        s.set_border_width(Side::RIGHT, 1);
-        s.set_shadow_size(14);
-        s.set_shadow_offset(Vector2::new(6.0, 0.0));
+        s.set_border_width(Side::RIGHT, bw);
+        s.set_shadow_size((14.0 * scale).round().clamp(8.0, 28.0) as i32);
+        s.set_shadow_offset(Vector2::new((6.0 * scale).round(), 0.0));
         s
     } else {
-        let mut s = glass_box(GLASS_PANEL_BG, BORDER_GLASS, 1, 10, pad_x, pad_y);
-        s.set_shadow_size(12);
-        s.set_shadow_offset(Vector2::new(0.0, 4.0));
+        let radius = scaled_radius(10.0, scale);
+        let mut s = glass_box(GLASS_PANEL_BG, BORDER_GLASS, bw, radius, pad_x, pad_y);
+        s.set_shadow_size((12.0 * scale).round().clamp(6.0, 24.0) as i32);
+        s.set_shadow_offset(Vector2::new(0.0, (4.0 * scale).round()));
         s
     };
     style.set_shadow_color(Color::from_rgba(0.0, 0.01, 0.05, 0.45));
@@ -172,11 +196,27 @@ pub(crate) fn apply_row_card_style(
     focused: bool,
     pad_x: f32,
     pad_y: f32,
+    scale: f32,
 ) {
+    let radius = scaled_radius(6.0, scale);
     let style = if focused {
-        glass_box(GLASS_SURFACE_FOCUS, BORDER_FOCUS, 2, 6, pad_x, pad_y)
+        glass_box(
+            GLASS_SURFACE_FOCUS,
+            BORDER_FOCUS,
+            scaled_border_width(2, scale),
+            radius,
+            pad_x,
+            pad_y,
+        )
     } else {
-        glass_box(GLASS_SURFACE, BORDER_GLASS, 1, 6, pad_x, pad_y)
+        glass_box(
+            GLASS_SURFACE,
+            BORDER_GLASS,
+            scaled_border_width(1, scale),
+            radius,
+            pad_x,
+            pad_y,
+        )
     };
     panel.add_theme_stylebox_override("panel", &style);
 }
@@ -290,20 +330,78 @@ fn apply_button_styles(
     button.add_theme_color_override("font_disabled_color", TEXT_MUTED);
 }
 
-/// Primary glass button (Setup ROM actions, Mod reload, Overlay close/reset).
+/// Primary glass button at base `1.0` scale (Setup ROM actions).
 pub(crate) fn style_primary_button(button: &mut Gd<Button>) {
-    button.set_h_size_flags(SizeFlags::SHRINK_CENTER);
-    apply_button_styles(button, 18, 1, 8, 24.0, 10.0);
+    style_primary_button_scaled(button, 1.0);
 }
 
-/// Compact row button for steppers, bindings, and inline actions.
-pub(crate) fn style_compact_button(button: &mut Gd<Button>) {
+/// Primary glass button scaled cleanly for HiDPI viewports.
+pub(crate) fn style_primary_button_scaled(button: &mut Gd<Button>, scale: f32) {
     button.set_h_size_flags(SizeFlags::SHRINK_CENTER);
-    apply_button_styles(button, 14, 1, 6, 12.0, 5.0);
+    apply_button_styles(
+        button,
+        scaled_font(18, scale),
+        scaled_border_width(1, scale),
+        scaled_radius(8.0, scale),
+        24.0 * scale,
+        10.0 * scale,
+    );
+}
+
+/// Compact row button for steppers, bindings, and inline actions, scaled cleanly.
+pub(crate) fn style_compact_button(button: &mut Gd<Button>, scale: f32) {
+    button.set_h_size_flags(SizeFlags::SHRINK_CENTER);
+    apply_button_styles(
+        button,
+        scaled_font(14, scale),
+        scaled_border_width(1, scale),
+        scaled_radius(6.0, scale),
+        12.0 * scale,
+        5.0 * scale,
+    );
+}
+
+/// Full-width pause/system drawer menu button scaled cleanly with `scale`.
+pub(crate) fn style_menu_button(button: &mut Gd<Button>, selected: bool, scale: f32) {
+    style_primary_button_scaled(button, scale);
+    button.set_h_size_flags(SizeFlags::EXPAND_FILL);
+    button.add_theme_font_size_override("font_size", scaled_font(15, scale));
+    let bg = if selected {
+        GLASS_SURFACE_FOCUS
+    } else {
+        GLASS_SURFACE
+    };
+    let border = if selected { BORDER_FOCUS } else { BORDER_GLASS };
+    let bw = if selected {
+        scaled_border_width(2, scale)
+    } else {
+        scaled_border_width(1, scale)
+    };
+    let hover_bw = scaled_border_width(2, scale);
+    let radius = scaled_radius(8.0, scale);
+    let pad_x = 16.0 * scale;
+    let pad_y = 9.0 * scale;
+    let normal = glass_box(bg, border, bw, radius, pad_x, pad_y);
+    let hover = glass_box(
+        GLASS_SURFACE_FOCUS,
+        BORDER_FOCUS,
+        hover_bw,
+        radius,
+        pad_x,
+        pad_y,
+    );
+    let pressed = glass_box(GLASS_SURFACE_DEEP, TEXT_CYAN, bw, radius, pad_x, pad_y);
+    button.add_theme_stylebox_override("normal", &normal);
+    button.add_theme_stylebox_override("hover", &hover);
+    button.add_theme_stylebox_override("focus", &hover);
+    button.add_theme_stylebox_override("pressed", &pressed);
+    button.add_theme_color_override("font_color", if selected { TEXT_GOLD } else { TEXT_WHITE });
+    button.add_theme_color_override("font_hover_color", TEXT_GOLD);
+    button.add_theme_color_override("font_pressed_color", TEXT_CYAN);
 }
 
 /// Tab pill button highlighted with active Slate-Indigo tint and gold outline.
-pub(crate) fn style_tab_button(button: &mut Gd<Button>, active: bool) {
+pub(crate) fn style_tab_button(button: &mut Gd<Button>, active: bool, scale: f32) {
     button.set_h_size_flags(SizeFlags::EXPAND_FILL);
     let bg = if active {
         GLASS_SURFACE_FOCUS
@@ -311,9 +409,13 @@ pub(crate) fn style_tab_button(button: &mut Gd<Button>, active: bool) {
         GLASS_SURFACE
     };
     let border = if active { BORDER_FOCUS } else { BORDER_GLASS };
-    let normal = glass_box(bg, border, 1, 6, 12.0, 6.0);
-    let focus = glass_box(GLASS_SURFACE_FOCUS, BORDER_FOCUS, 1, 6, 12.0, 6.0);
-    button.add_theme_font_size_override("font_size", 15);
+    let bw = scaled_border_width(1, scale);
+    let radius = scaled_radius(6.0, scale);
+    let pad_x = 12.0 * scale;
+    let pad_y = 6.0 * scale;
+    let normal = glass_box(bg, border, bw, radius, pad_x, pad_y);
+    let focus = glass_box(GLASS_SURFACE_FOCUS, BORDER_FOCUS, bw, radius, pad_x, pad_y);
+    button.add_theme_font_size_override("font_size", scaled_font(15, scale));
     button.add_theme_stylebox_override("normal", &normal);
     button.add_theme_stylebox_override("hover", &focus);
     button.add_theme_stylebox_override("focus", &focus);

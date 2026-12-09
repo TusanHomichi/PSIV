@@ -10,6 +10,8 @@ mod nav;
 mod rebind;
 #[path = "options_ui/rows.rs"]
 mod rows;
+#[path = "options_ui/style_cache.rs"]
+mod style_cache;
 #[cfg(test)]
 #[path = "options_ui/tests.rs"]
 mod tests;
@@ -34,16 +36,16 @@ use crate::options_model::{
 use crate::shell_ui::{
     BlurBackdrop, DescriptionPane, LAYER_OPTIONS, OverlayBounds, PanelTransition, PromptAction,
     TEXT_CYAN, TEXT_GOLD, TEXT_MUTED, ToastTone, UiChime, apply_window_style, build_prompt_footer,
-    clear_children, divider, keycap_badge, scaled_font, style_primary_button, styled_label_aligned,
-    ui_scale_factor,
+    clear_children, divider, scaled_font, style_primary_button_scaled, styled_label,
+    styled_label_aligned, ui_scale_factor,
 };
 
 pub(crate) use nav::StickAxisState;
 use nav::{HoldRepeater, OptionsNavState, RectLerp};
 use rebind::RebindListenState;
 use rows::{
-    ActionSink, DeadzoneMeter, OptionsStyleCache, RowBuildLayout, RowSyncCtx, RowUiAction,
-    RowVisual, StyleCacheKey, build_tab_rows, sync_rows_in_place,
+    ActionSink, DeadzoneMeter, OptionsChrome, OptionsStyleCache, RowBuildLayout, RowSyncCtx,
+    RowUiAction, RowVisual, StyleCacheKey, build_tab_rows, effective_row_scale, sync_rows_in_place,
 };
 
 /// Returns the device-aware Close button label for the active glyph family.
@@ -102,7 +104,7 @@ pub(crate) struct OptionsOverlay {
     blur: Option<BlurBackdrop>,
     panel_holder: Option<Gd<Control>>,
     panel: Option<Gd<PanelContainer>>,
-    live_preview_badge: Option<Gd<PanelContainer>>,
+    chrome: OptionsChrome,
     tabs_box: Option<Gd<HBoxContainer>>,
     tab_buttons: Vec<Gd<Button>>,
     scroll: Option<Gd<ScrollContainer>>,
@@ -169,7 +171,7 @@ impl OptionsOverlay {
             blur: None,
             panel_holder: None,
             panel: None,
-            live_preview_badge: None,
+            chrome: OptionsChrome::default(),
             tabs_box: None,
             tab_buttons: Vec::new(),
             scroll: None,
@@ -214,11 +216,20 @@ impl OptionsOverlay {
     }
 
     fn effective_row_scale(&self, panel_w: f32) -> f32 {
-        let scale = self.ui_scale();
-        if self.is_drawer() {
-            scale.min((panel_w / 490.0).max(0.85))
-        } else {
-            scale
+        effective_row_scale(self.ui_scale(), self.is_drawer(), panel_w)
+    }
+
+    pub(crate) fn sync_ui_scale(&mut self, ui_scale_pct: u8) {
+        self.settings.graphics.ui_scale_pct = ui_scale_pct;
+        if self.last_ui_scale_pct != ui_scale_pct {
+            self.last_ui_scale_pct = ui_scale_pct;
+            if self.is_open() {
+                self.rebuild_tab();
+            }
+            self.apply_panel_geometry();
+            if self.is_open() {
+                self.sync_transition_visuals();
+            }
         }
     }
 
@@ -323,20 +334,28 @@ impl OptionsOverlay {
 
     fn apply_panel_geometry(&mut self) {
         let rect = self.rect_lerp.current();
-        let scale = self.ui_scale();
         let is_drawer = self.is_drawer();
-        let pad_x = if is_drawer { 18.0 } else { 24.0 } * scale.min(1.25);
-        let pad_y = if is_drawer { 14.0 } else { 18.0 } * scale.min(1.25);
-        let win_key = StyleCacheKey::from_layout(scale.min(1.25), is_drawer);
+        let eff = self.effective_row_scale(rect.size.x);
+        let pad_x = if is_drawer { 18.0 } else { 24.0 } * eff;
+        let pad_y = if is_drawer { 14.0 } else { 18.0 } * eff;
+        let win_key = StyleCacheKey::from_layout(eff, is_drawer);
         if let Some(panel) = self.panel.as_mut() {
             panel.set_position(rect.position);
             panel.set_size(rect.size);
             if self.last_window_style != Some(win_key) {
-                apply_window_style(panel, is_drawer, pad_x, pad_y);
+                apply_window_style(panel, is_drawer, pad_x, pad_y, eff);
                 self.last_window_style = Some(win_key);
             }
         }
-        if let Some(badge) = self.live_preview_badge.as_mut() {
+        self.chrome.apply_scale(
+            eff,
+            self.tabs_box.as_mut(),
+            self.rows_box.as_mut(),
+            self.desc_pane.as_mut(),
+            self.status_label.as_mut(),
+            self.close_button.as_mut(),
+        );
+        if let Some(badge) = self.chrome.live_preview_badge.as_mut() {
             badge.set_visible(is_drawer);
         }
     }
@@ -381,7 +400,7 @@ impl OptionsOverlay {
         if let Some(close) = self.close_button.as_mut() {
             close.set_text(close_button_label(family));
         }
-        let scale = self.ui_scale();
+        let eff = self.effective_row_scale(self.rect_lerp.current().size.x);
         let is_drawer = self.is_drawer();
         let active_tab = self.nav.tab();
         if let Some(prompts_host) = self.footer_prompts.as_mut() {
@@ -410,11 +429,11 @@ impl OptionsOverlay {
                 (PromptAction::Options, "Close"),
             ];
             let strip = if is_drawer {
-                build_prompt_footer(family, &drawer_hints, scale.min(1.05))
+                build_prompt_footer(family, &drawer_hints, eff * 0.92)
             } else if active_tab == OptionsTab::Controls {
-                build_prompt_footer(family, &controls_hints, scale)
+                build_prompt_footer(family, &controls_hints, eff)
             } else {
-                build_prompt_footer(family, &modal_hints, scale)
+                build_prompt_footer(family, &modal_hints, eff)
             };
             prompts_host.add_child(&strip);
         }
@@ -512,6 +531,7 @@ impl OptionsOverlay {
         if self.last_ui_scale_pct != self.settings.graphics.ui_scale_pct {
             self.last_ui_scale_pct = self.settings.graphics.ui_scale_pct;
             self.rebuild_tab();
+            self.apply_panel_geometry();
         } else {
             self.sync_active_glyphs();
         }
@@ -750,7 +770,10 @@ impl ICanvasLayer for OptionsOverlay {
         title.set_h_size_flags(SizeFlags::EXPAND_FILL);
         header_row.add_child(&title);
 
-        let badge = keycap_badge("LIVE PREVIEW ▸", TEXT_CYAN, scale);
+        let mut badge = PanelContainer::new_alloc();
+        badge.set_mouse_filter(godot::classes::control::MouseFilter::IGNORE);
+        let badge_label = styled_label("LIVE PREVIEW ▸", scaled_font(11, scale), TEXT_CYAN, false);
+        badge.add_child(&badge_label);
         header_row.add_child(&badge);
         col.add_child(&header_row);
         col.add_child(&divider());
@@ -782,17 +805,16 @@ impl ICanvasLayer for OptionsOverlay {
             HorizontalAlignment::LEFT,
         );
         status_label.set_h_size_flags(SizeFlags::EXPAND_FILL);
-        status_label.set_custom_minimum_size(Vector2::new(240.0 * scale, 0.0));
         status_label.set_visible(false);
         col.add_child(&status_label);
 
         let mut footer = HBoxContainer::new_alloc();
-        footer.add_theme_constant_override("separation", 8);
+        footer.add_theme_constant_override("separation", (8.0 * scale).round() as i32);
 
         let mut reset_tab_btn = Button::new_alloc();
         reset_tab_btn.set_text("Reset Tab");
         reset_tab_btn.set_focus_mode(FocusMode::NONE);
-        style_primary_button(&mut reset_tab_btn);
+        style_primary_button_scaled(&mut reset_tab_btn, scale);
         reset_tab_btn
             .signals()
             .pressed()
@@ -803,7 +825,7 @@ impl ICanvasLayer for OptionsOverlay {
         let init_family = active_controller_glyphs(self.settings.input.controller_glyphs);
         close.set_text(close_button_label(init_family));
         close.set_focus_mode(FocusMode::NONE);
-        style_primary_button(&mut close);
+        style_primary_button_scaled(&mut close, scale);
         close.set_h_size_flags(SizeFlags::EXPAND_FILL);
         close
             .signals()
@@ -817,7 +839,13 @@ impl ICanvasLayer for OptionsOverlay {
 
         let mut panel = PanelContainer::new_alloc();
         panel.add_child(&col);
-        apply_window_style(&mut panel, self.is_drawer(), 18.0, 14.0);
+        apply_window_style(
+            &mut panel,
+            self.is_drawer(),
+            18.0 * scale,
+            14.0 * scale,
+            scale,
+        );
 
         let mut holder = Control::new_alloc();
         holder.set_anchors_preset(LayoutPreset::FULL_RECT);
@@ -828,7 +856,16 @@ impl ICanvasLayer for OptionsOverlay {
         self.blur = Some(blur);
         self.panel_holder = Some(holder);
         self.panel = Some(panel);
-        self.live_preview_badge = Some(badge);
+        self.chrome = OptionsChrome {
+            root_col: Some(col),
+            header_row: Some(header_row),
+            title_label: Some(title),
+            live_preview_badge: Some(badge),
+            live_preview_label: Some(badge_label),
+            footer_box: Some(footer),
+            reset_tab_button: Some(reset_tab_btn),
+            ..OptionsChrome::default()
+        };
         self.tabs_box = Some(tabs_box);
         self.scroll = Some(scroll);
         self.rows_box = Some(rows_box);

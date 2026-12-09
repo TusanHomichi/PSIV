@@ -11,35 +11,72 @@ use super::widgets::{
 };
 
 #[test]
-fn responsive_scale_and_drawer_bounds_match_1280x800_and_1920x1080() {
+fn responsive_scale_and_bounds_cover_640x448_deck_1080p_and_4k() {
+    // 640x448 (2x compact window)
+    assert!((ui_scale_factor(448.0, 100) - 0.85).abs() < 1e-4);
+    assert!((ui_scale_factor(448.0, 125) - 1.0625).abs() < 1e-4);
+    assert!((ui_scale_factor(448.0, 150) - 1.275).abs() < 1e-4);
+
+    // 1280x800 (Steam Deck)
     assert!((ui_scale_factor(800.0, 100) - 1.0).abs() < 1e-4);
     assert!((ui_scale_factor(800.0, 125) - 1.25).abs() < 1e-4);
+    assert!((ui_scale_factor(800.0, 150) - 1.50).abs() < 1e-4);
+
+    // 1920x1080 (Full HD)
     assert!((ui_scale_factor(1080.0, 100) - 1.20).abs() < 1e-4);
     assert!((ui_scale_factor(1080.0, 150) - 1.80).abs() < 1e-4);
+
+    // 3840x2160 (4K HiDPI) scales proportionally above 1080p with distinct 100/125/150 steps.
+    let s4k_100 = ui_scale_factor(2160.0, 100);
+    let s4k_125 = ui_scale_factor(2160.0, 125);
+    let s4k_150 = ui_scale_factor(2160.0, 150);
+    assert!((s4k_100 - 2.00).abs() < 1e-4);
+    assert!((s4k_125 - 2.50).abs() < 1e-4);
+    assert!((s4k_150 - 2.75).abs() < 1e-4);
+    assert!(s4k_100 > ui_scale_factor(1080.0, 100));
+    assert!(s4k_125 > s4k_100 && s4k_150 > s4k_125);
+
     assert_eq!(scaled_font(12, 1.0), 12);
     assert_eq!(scaled_font(12, 1.25), 15);
+    assert_eq!(scaled_font(12, 2.0), 24);
     assert_eq!(scaled_font(8, 1.0), 10);
 
-    // 38% width clamped to 460..=720 px while leaving >= 160 px playfield.
-    assert_eq!(drawer_width_px(1280.0), 486.0);
-    assert_eq!(drawer_width_px(1920.0), 720.0);
-    assert_eq!(drawer_width_px(900.0), 460.0);
+    // 38% drawer width scales cleanly from 640x448 through 4K while preserving >= 160 px playfield.
     assert_eq!(drawer_width_px(500.0), 340.0);
+    assert_eq!(drawer_width_px(640.0), 460.0);
+    assert!(640.0 - drawer_width_px(640.0) >= 160.0);
+    assert_eq!(drawer_width_px(900.0), 460.0);
+    assert_eq!(drawer_width_px(1280.0), 486.0);
+    assert_eq!(drawer_width_px(1920.0), 730.0);
+    assert_eq!(drawer_width_px(3840.0), 1459.0);
+    assert!(3840.0 - drawer_width_px(3840.0) >= 160.0);
 
-    let drawer = OverlayBounds::for_viewport(Vector2::new(1280.0, 800.0), true);
-    assert_eq!(
-        drawer.blur_rect,
-        Rect2::new(Vector2::ZERO, Vector2::new(486.0, 800.0))
-    );
-    assert_eq!(drawer.panel_rect, drawer.blur_rect);
+    for (vw, vh) in [
+        (640.0, 448.0),
+        (1280.0, 800.0),
+        (1920.0, 1080.0),
+        (3840.0, 2160.0),
+    ] {
+        let vp = Vector2::new(vw, vh);
+        let drawer = OverlayBounds::for_viewport(vp, true);
+        assert_eq!(drawer.panel_rect, drawer.blur_rect);
+        assert_eq!(drawer.panel_rect.size.y, vh);
+        assert!(vw - drawer.panel_rect.size.x >= 160.0);
 
-    let modal = OverlayBounds::for_viewport(Vector2::new(1920.0, 1080.0), false);
-    assert_eq!(
-        modal.blur_rect,
-        Rect2::new(Vector2::ZERO, Vector2::new(1920.0, 1080.0))
-    );
-    assert_eq!(modal.panel_rect.size.x, 1020.0);
-    assert_eq!(modal.panel_rect.size.y, 840.0);
+        let modal = OverlayBounds::for_viewport(vp, false);
+        assert_eq!(modal.blur_rect, Rect2::new(Vector2::ZERO, vp));
+        assert!(modal.panel_rect.position.x >= 15.0);
+        assert!(modal.panel_rect.position.y >= 15.0);
+        assert!(modal.panel_rect.position.x + modal.panel_rect.size.x <= vw - 15.0);
+        assert!(modal.panel_rect.position.y + modal.panel_rect.size.y <= vh - 15.0);
+    }
+
+    let modal_1080 = OverlayBounds::for_viewport(Vector2::new(1920.0, 1080.0), false);
+    let modal_4k = OverlayBounds::for_viewport(Vector2::new(3840.0, 2160.0), false);
+    assert!(modal_4k.panel_rect.size.x > modal_1080.panel_rect.size.x);
+    assert!(modal_4k.panel_rect.size.y > modal_1080.panel_rect.size.y);
+    assert_eq!(modal_4k.panel_rect.size.x, 2200.0);
+    assert_eq!(modal_4k.panel_rect.size.y, 1680.0);
 }
 
 #[test]
