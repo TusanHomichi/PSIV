@@ -72,7 +72,7 @@ impl CampChrome {
     pub(super) fn push_frame(&self, out: &mut Vec<Quad>, rect: CellRect) {
         out.extend(
             nine_slice(rect.w, rect.h)
-                .map(|(role, x, y)| cell_quad(self.tiles.get(role), (rect.x + x, rect.y + y))),
+                .map(|(role, x, y)| self.tiles.quad(role, cell_rect((rect.x + x, rect.y + y)))),
         );
     }
 

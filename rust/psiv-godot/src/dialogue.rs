@@ -19,11 +19,13 @@ use std::collections::{BTreeMap, HashMap};
 use godot::classes::{INode2D, ImageTexture, Node2D};
 use godot::prelude::*;
 
-use psiv_data::{CHARS_PER_LINE, DialogueSet, LINES_PER_WINDOW, Role};
+use psiv_data::{CHARS_PER_LINE, DialogueSet, LINES_PER_WINDOW};
 use psiv_runtime::DialogueView;
 
 use crate::pack_assets::PackAssets;
-use crate::window_chrome::{OVERLAY_Z_INDEX, Quad, WindowTiles, draw_quads, init_overlay_node};
+use crate::window_chrome::{
+    OVERLAY_Z_INDEX, Quad, WindowTiles, draw_quads, init_overlay_node, nine_slice,
+};
 
 /// The Genesis's visible frame. The pack states window positions in it, so a
 /// wider viewport keeps the box's margins rather than its coordinates.
@@ -138,10 +140,7 @@ impl WindowView {
 /// top-left corner. Built before anything touches the base node, because gdext
 /// will not lend out the base while `self` is borrowed.
 struct DrawList {
-    /// The interior, tiled with the fill cell. Drawn first: the glyph strip is
-    /// transparent where the cartridge fills colour index $E.
-    fill: (Gd<ImageTexture>, Rect2),
-    /// Frame cells, then glyphs, then the portrait.
+    /// Fill and frame cells from the packed window atlas, then glyphs, then the portrait.
     quads: Vec<Quad>,
     /// The retail scroll-arrow sprite, when the page is waiting.
     arrow: Option<Quad>,
@@ -194,8 +193,6 @@ impl INode2D for DialogueWindow {
         let Some(list) = self.draw_list() else {
             return;
         };
-        let (texture, rect) = list.fill;
-        self.base_mut().draw_texture_rect(&texture, rect, true);
         draw_quads(&mut self.base_mut(), list.quads.iter().chain(&list.arrow));
     }
 }
@@ -273,41 +270,14 @@ impl DialogueWindow {
         let left = ((full_cells - width_cells) as f32 / 2.0).floor() * cell;
 
         let mut quads = Vec::new();
-        let mut blit = |texture: &Gd<ImageTexture>, x: f32, y: f32| {
-            quads.push(Quad {
-                texture: texture.clone(),
-                dest: Rect2::new(Vector2::new(x, y), Vector2::new(cell, cell)),
-                src: Rect2::new(Vector2::ZERO, Vector2::new(cell, cell)),
-            });
-        };
-
-        // corner, W-2 edge, corner; H-2 rows of edge, fill, edge; and again.
-        let bottom = (height_cells - 1) as f32 * cell;
-        let right = (width_cells - 1) as f32 * cell + left;
-        let tiles = &view.tiles;
-        blit(tiles.get(Role::CornerTopLeft), left, 0.0);
-        blit(tiles.get(Role::CornerTopRight), right, 0.0);
-        blit(tiles.get(Role::CornerBottomLeft), left, bottom);
-        blit(tiles.get(Role::CornerBottomRight), right, bottom);
-        for column in 1..width_cells - 1 {
-            let x = left + column as f32 * cell;
-            blit(tiles.get(Role::EdgeTop), x, 0.0);
-            blit(tiles.get(Role::EdgeBottom), x, bottom);
+        // Fill first, then edges and corners — all from the single packed atlas.
+        for (role, column, row) in nine_slice(width_cells, height_cells) {
+            let dest = Rect2::new(
+                Vector2::new(left + column as f32 * cell, row as f32 * cell),
+                Vector2::new(cell, cell),
+            );
+            quads.push(view.tiles.quad(role, dest));
         }
-        for row in 1..height_cells - 1 {
-            let y = row as f32 * cell;
-            blit(tiles.get(Role::EdgeLeft), left, y);
-            blit(tiles.get(Role::EdgeRight), right, y);
-        }
-
-        let interior = Rect2::new(
-            Vector2::new(left + cell, cell),
-            Vector2::new(
-                (width_cells - 2) as f32 * cell,
-                (height_cells - 2) as f32 * cell,
-            ),
-        );
-        let fill = (tiles.get(Role::Fill).clone(), interior);
 
         let mut arrow = None;
         if width_cells == full_cells {
@@ -381,7 +351,7 @@ impl DialogueWindow {
         {
             quads.extend(choice.quads(view, cursor));
         }
-        Some(DrawList { fill, quads, arrow })
+        Some(DrawList { quads, arrow })
     }
 
     /// The portraits shown so far (#92), at most every portrait in the pack.

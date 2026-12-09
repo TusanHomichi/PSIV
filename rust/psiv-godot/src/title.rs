@@ -13,6 +13,7 @@ use crate::debug_config::{self, DebugVar};
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use godot::classes::image::Format;
 use godot::classes::{ColorRect, INode2D, Image, ImageTexture, Node2D, Sprite2D};
 use godot::obj::BaseMut;
 use godot::prelude::*;
@@ -25,9 +26,11 @@ use crate::window_chrome::{WindowTiles, nine_slice};
 
 const SCREEN_WIDTH: f32 = 320.0;
 const SCREEN_HEIGHT: f32 = 224.0;
-const CAMERA_ZOOM: f32 = 3.0;
-const VIEW_WIDTH: f32 = 1280.0 / CAMERA_ZOOM;
-const VIEW_HEIGHT: f32 = 800.0 / CAMERA_ZOOM;
+/// Solid backdrop cover dimensions in world pixels: wide enough for 16:9,
+/// 21:9, and 32:9 ultrawide viewports at any zoom without exposing the field
+/// behind the centred 320×224 title composition.
+const BACKDROP_WIDTH: f32 = 4096.0;
+const BACKDROP_HEIGHT: f32 = 2048.0;
 const CELL: f32 = 8.0;
 
 /// The menus' canvas draws over the title art (`z` 90 and 91).
@@ -280,12 +283,12 @@ impl TitleScreen {
     fn add_black(&mut self, parent: &mut BaseMut<'_, Field>) {
         let mut node = ColorRect::new_alloc();
         node.set_color(Color::from_rgb(0.0, 0.0, 0.0));
-        node.set_size(Vector2::new(VIEW_WIDTH + 2.0, VIEW_HEIGHT + 2.0));
+        node.set_size(Vector2::new(BACKDROP_WIDTH, BACKDROP_HEIGHT));
         node.set_z_index(89);
         parent.add_child(&node);
         self.visuals.push(Visual {
             node: VisualNode::Rect(node),
-            offset: Vector2::new(-VIEW_WIDTH / 2.0 - 1.0, -VIEW_HEIGHT / 2.0 - 1.0),
+            offset: Vector2::new(-BACKDROP_WIDTH / 2.0, -BACKDROP_HEIGHT / 2.0),
             surface: Surface::Black,
             replay: BTreeMap::new(),
             press_cycle: Vec::new(),
@@ -561,11 +564,9 @@ impl TitleMenus {
     fn add_frame(&mut self, roles: &WindowTiles, kind: MenuKind, rect: (i32, i32, i32, i32)) {
         let (x, y, width, height) = rect;
         for (role, column, row) in nine_slice(width, height) {
-            let texture = roles.get(role).clone();
-            let size = texture.get_size();
             self.frames.push(MenuCell {
-                texture,
-                source: Rect2::new(Vector2::ZERO, size),
+                texture: roles.atlas().clone(),
+                source: roles.region(role),
                 offset: Vector2::new(
                     ((x + column) as f32 * CELL) - SCREEN_WIDTH / 2.0,
                     ((y + row) as f32 * CELL) - SCREEN_HEIGHT / 2.0,
@@ -625,31 +626,49 @@ fn menu_kind(view: &TitleView) -> Option<MenuKind> {
 }
 
 fn press_start_cycle(image: &Gd<Image>, cram_words: &[u16]) -> Option<Vec<Gd<ImageTexture>>> {
-    const BASE_PROMPT: (u8, u8, u8) = (238, 238, 65);
+    let mut base = image.duplicate_resource();
+    base.convert(Format::RGBA8);
+    let (width, height) = (base.get_width(), base.get_height());
+    let base_data = base.get_data();
+    let base_slice = base_data.as_slice();
+    let mut frame_data = base_data.clone();
+    let mut frame_image = Image::new_gd();
     let mut textures = Vec::with_capacity(cram_words.len());
     for &word in cram_words {
-        let mut frame = image.duplicate_resource();
-        let color = title_cram_color(word);
-        for y in 0..frame.get_height() {
-            for x in 0..frame.get_width() {
-                let pixel = frame.get_pixel(x, y);
-                if pixel.a8() != 0 && (pixel.r8(), pixel.g8(), pixel.b8()) == BASE_PROMPT {
-                    frame.set_pixel(x, y, color.with_alpha(f32::from(pixel.a8()) / 255.0));
-                }
-            }
-        }
-        textures.push(ImageTexture::create_from_image(&frame)?);
+        recolor_press_start_rgba(base_slice, frame_data.as_mut_slice(), title_cram_rgb(word));
+        frame_image.set_data(width, height, false, Format::RGBA8, &frame_data);
+        textures.push(ImageTexture::create_from_image(&frame_image)?);
     }
     Some(textures)
 }
 
-fn title_cram_color(word: u16) -> Color {
-    Color::from_rgba8(
+/// Replaces opaque `BASE_PROMPT` (`(238, 238, 65)`) pixels from `base` into
+/// `out` with `rgb`, leaving every other pixel and alpha channel untouched.
+fn recolor_press_start_rgba(base: &[u8], out: &mut [u8], rgb: [u8; 3]) {
+    const BASE_PROMPT: [u8; 3] = [238, 238, 65];
+    out.copy_from_slice(base);
+    let (pixels, _) = out.as_chunks_mut::<4>();
+    for pixel in pixels {
+        if pixel[3] != 0 && [pixel[0], pixel[1], pixel[2]] == BASE_PROMPT {
+            pixel[0] = rgb[0];
+            pixel[1] = rgb[1];
+            pixel[2] = rgb[2];
+        }
+    }
+}
+
+fn title_cram_rgb(word: u16) -> [u8; 3] {
+    [
         expand_channel((word >> 1) & 7),
         expand_channel((word >> 5) & 7),
         expand_channel((word >> 9) & 7),
-        255,
-    )
+    ]
+}
+
+#[cfg(test)]
+fn title_cram_color(word: u16) -> Color {
+    let [r, g, b] = title_cram_rgb(word);
+    Color::from_rgba8(r, g, b, 255)
 }
 
 fn expand_channel(level: u16) -> u8 {
@@ -685,7 +704,44 @@ pub(crate) fn title_debug_shot(field: &Field, anim_tick: u64, title_ticks: u32) 
 
 #[cfg(test)]
 mod tests {
-    use super::{PressStartCycle, title_cram_color};
+    use super::{
+        BACKDROP_HEIGHT, BACKDROP_WIDTH, PressStartCycle, recolor_press_start_rgba, screen_cell,
+        title_cram_color, title_cram_rgb,
+    };
+
+    #[test]
+    fn backdrop_covers_wide_viewports_while_title_cells_stay_centered() {
+        // Covers 16:9 4x (480px), 21:9 ultrawide (531+px), and 32:9 super-ultrawide.
+        const {
+            assert!(BACKDROP_WIDTH >= 1024.0);
+            assert!(BACKDROP_HEIGHT >= 512.0);
+        }
+        assert_eq!(
+            screen_cell(0, 0),
+            godot::prelude::Vector2::new(-160.0, -112.0)
+        );
+    }
+
+    #[test]
+    fn recolor_press_start_rgba_replaces_only_opaque_prompt_pixels() {
+        let base = vec![
+            238, 238, 65, 255, // opaque prompt pixel -> recoloured
+            238, 238, 65, 128, // semi-transparent prompt pixel -> alpha kept
+            238, 238, 65, 0, // transparent prompt pixel -> untouched
+            10, 20, 30, 255, // non-prompt pixel -> untouched
+        ];
+        let mut out = vec![0u8; base.len()];
+        recolor_press_start_rgba(&base, &mut out, title_cram_rgb(0x04CE));
+        assert_eq!(
+            out,
+            vec![
+                255, 219, 73, 255, //
+                255, 219, 73, 128, //
+                238, 238, 65, 0, //
+                10, 20, 30, 255,
+            ]
+        );
+    }
 
     #[test]
     fn press_start_cycle_uses_manifest_phase_and_table_length() {

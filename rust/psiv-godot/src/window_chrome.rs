@@ -7,6 +7,7 @@
 //! frame: [`WindowTiles`] cuts its nine roles with each plane word's flips
 //! baked in, and [`nine_slice`] is the one order its cells are laid in.
 
+use godot::classes::image::Format;
 use godot::classes::{Image, ImageTexture, Node2D};
 use godot::prelude::*;
 
@@ -61,40 +62,168 @@ const ROLES: [Role; 9] = [
     Role::Fill,
 ];
 
-/// The nine frame roles, each cut from the window strip with its plane
-/// word's H/V flips baked in, so a frame draws one blit per cell with no
-/// flip flags to get wrong.
+/// Pure-Rust specification of one window role's crop and flip flags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TileSpec {
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+    flip_h: bool,
+    flip_v: bool,
+}
+
+/// Pure-Rust packed RGBA8 atlas (`72×8` for retail's nine `8×8` roles) and
+/// each role's `(x, y, width, height)` source rectangle inside it.
+#[derive(Debug, PartialEq)]
+struct PackedAtlas {
+    width: u32,
+    height: u32,
+    rgba: Vec<u8>,
+    regions: [(f32, f32, f32, f32); 9],
+}
+
+/// Packs the nine pre-flipped role tiles side-by-side into a single RGBA8
+/// atlas buffer. Independent of Godot so pixel coordinates and H/V flips are
+/// verified in unit tests.
+fn pack_window_atlas(
+    strip_rgba: &[u8],
+    strip_width: u32,
+    strip_height: u32,
+    specs: &[TileSpec; 9],
+) -> Option<PackedAtlas> {
+    let strip_bytes = usize::try_from(strip_width)
+        .ok()?
+        .checked_mul(usize::try_from(strip_height).ok()?)?
+        .checked_mul(4)?;
+    if strip_rgba.len() < strip_bytes {
+        return None;
+    }
+    let mut atlas_width = 0u32;
+    let mut atlas_height = 0u32;
+    for spec in specs {
+        if spec.x < 0 || spec.y < 0 || spec.width == 0 || spec.height == 0 {
+            return None;
+        }
+        let x = u32::try_from(spec.x).ok()?;
+        let y = u32::try_from(spec.y).ok()?;
+        if x.checked_add(spec.width)? > strip_width || y.checked_add(spec.height)? > strip_height {
+            return None;
+        }
+        atlas_width = atlas_width.checked_add(spec.width)?;
+        atlas_height = atlas_height.max(spec.height);
+    }
+    let total_bytes = usize::try_from(atlas_width)
+        .ok()?
+        .checked_mul(usize::try_from(atlas_height).ok()?)?
+        .checked_mul(4)?;
+    let mut rgba = vec![0u8; total_bytes];
+    let mut regions = [(0.0, 0.0, 0.0, 0.0); 9];
+    let mut dst_x = 0u32;
+    for (index, spec) in specs.iter().enumerate() {
+        regions[index] = (dst_x as f32, 0.0, spec.width as f32, spec.height as f32);
+        let base_x = spec.x as u32;
+        let base_y = spec.y as u32;
+        for row in 0..spec.height {
+            let src_row = if spec.flip_v {
+                spec.height - 1 - row
+            } else {
+                row
+            };
+            let sy = base_y + src_row;
+            for col in 0..spec.width {
+                let src_col = if spec.flip_h {
+                    spec.width - 1 - col
+                } else {
+                    col
+                };
+                let sx = base_x + src_col;
+                let src_idx = ((sy * strip_width + sx) * 4) as usize;
+                let dst_idx = ((row * atlas_width + dst_x + col) * 4) as usize;
+                rgba[dst_idx..dst_idx + 4].copy_from_slice(&strip_rgba[src_idx..src_idx + 4]);
+            }
+        }
+        dst_x += spec.width;
+    }
+    Some(PackedAtlas {
+        width: atlas_width,
+        height: atlas_height,
+        rgba,
+        regions,
+    })
+}
+
+/// The nine frame roles packed side-by-side into a single atlas texture
+/// (`72×8` for retail's nine `8×8` tiles) with each plane word's H/V flips
+/// baked in, so an entire window draws from one texture bind via
+/// `draw_texture_rect_region`.
 pub(crate) struct WindowTiles {
-    tiles: [Gd<ImageTexture>; 9],
+    atlas: Gd<ImageTexture>,
+    regions: [Rect2; 9],
 }
 
 impl WindowTiles {
     /// Cuts `set`'s window roles from `strip`, its window PNG as loaded (the
-    /// battle plane hands its remapped copy).
+    /// battle plane hands its remapped copy), and packs all nine pre-flipped
+    /// variants into a single atlas texture.
     pub(crate) fn cut(strip: &Gd<Image>, set: &DialogueSet) -> Option<WindowTiles> {
-        let mut tiles = Vec::with_capacity(ROLES.len());
-        for role in ROLES {
-            let tile = set.window.role(role)?;
-            let region = Rect2i::new(
-                Vector2i::new(tile.x, tile.y),
-                Vector2i::new(tile.width as i32, tile.height as i32),
-            );
-            let mut cell = strip.get_region(region)?;
-            if tile.flip_h {
-                cell.flip_x();
-            }
-            if tile.flip_v {
-                cell.flip_y();
-            }
-            tiles.push(ImageTexture::create_from_image(&cell)?);
-        }
-        Some(WindowTiles {
-            tiles: tiles.try_into().ok()?,
-        })
+        let specs: [TileSpec; 9] = ROLES
+            .into_iter()
+            .map(|role| {
+                let tile = set.window.role(role)?;
+                Some(TileSpec {
+                    x: tile.x,
+                    y: tile.y,
+                    width: tile.width,
+                    height: tile.height,
+                    flip_h: tile.flip_h,
+                    flip_v: tile.flip_v,
+                })
+            })
+            .collect::<Option<Vec<_>>>()?
+            .try_into()
+            .ok()?;
+        let strip_width = u32::try_from(strip.get_width()).ok()?;
+        let strip_height = u32::try_from(strip.get_height()).ok()?;
+        let data = if strip.get_format() == Format::RGBA8 {
+            strip.get_data()
+        } else {
+            let mut converted = strip.duplicate_resource();
+            converted.convert(Format::RGBA8);
+            converted.get_data()
+        };
+        let packed = pack_window_atlas(data.as_slice(), strip_width, strip_height, &specs)?;
+        let atlas_image = Image::create_from_data(
+            packed.width as i32,
+            packed.height as i32,
+            false,
+            Format::RGBA8,
+            &PackedByteArray::from(packed.rgba.as_slice()),
+        )?;
+        let atlas = ImageTexture::create_from_image(&atlas_image)?;
+        let regions = packed
+            .regions
+            .map(|(x, y, w, h)| Rect2::new(Vector2::new(x, y), Vector2::new(w, h)));
+        Some(WindowTiles { atlas, regions })
     }
 
-    pub(crate) fn get(&self, role: Role) -> &Gd<ImageTexture> {
-        &self.tiles[role as usize]
+    /// The single packed atlas texture containing all nine pre-flipped roles.
+    pub(crate) fn atlas(&self) -> &Gd<ImageTexture> {
+        &self.atlas
+    }
+
+    /// The source rectangle of `role` within [`Self::atlas`].
+    pub(crate) fn region(&self, role: Role) -> Rect2 {
+        self.regions[role as usize]
+    }
+
+    /// Builds a [`Quad`] drawing `role` from the packed atlas onto `dest`.
+    pub(crate) fn quad(&self, role: Role, dest: Rect2) -> Quad {
+        Quad {
+            texture: self.atlas.clone(),
+            dest,
+            src: self.region(role),
+        }
     }
 }
 
@@ -143,7 +272,135 @@ mod tests {
 
     use psiv_data::Role;
 
-    use super::{ROLES, nine_slice};
+    use super::{ROLES, TileSpec, nine_slice, pack_window_atlas};
+
+    #[test]
+    fn packed_atlas_places_every_role_at_expected_region_with_flips() {
+        // 32x8 strip with 4 distinct 8x8 source tiles; every pixel uniquely
+        // encodes (tile_index, local_x, local_y, 255).
+        let (strip_w, strip_h) = (32u32, 8u32);
+        let mut strip = vec![0u8; (strip_w * strip_h * 4) as usize];
+        for y in 0..strip_h {
+            for x in 0..strip_w {
+                let idx = ((y * strip_w + x) * 4) as usize;
+                strip[idx] = (x / 8) as u8;
+                strip[idx + 1] = (x % 8) as u8;
+                strip[idx + 2] = y as u8;
+                strip[idx + 3] = 255;
+            }
+        }
+        let specs = [
+            // CornerTopLeft: tile 1, unflipped
+            TileSpec {
+                x: 8,
+                y: 0,
+                width: 8,
+                height: 8,
+                flip_h: false,
+                flip_v: false,
+            },
+            // CornerTopRight: tile 1, H-flipped
+            TileSpec {
+                x: 8,
+                y: 0,
+                width: 8,
+                height: 8,
+                flip_h: true,
+                flip_v: false,
+            },
+            // CornerBottomLeft: tile 1, V-flipped
+            TileSpec {
+                x: 8,
+                y: 0,
+                width: 8,
+                height: 8,
+                flip_h: false,
+                flip_v: true,
+            },
+            // CornerBottomRight: tile 1, H+V-flipped
+            TileSpec {
+                x: 8,
+                y: 0,
+                width: 8,
+                height: 8,
+                flip_h: true,
+                flip_v: true,
+            },
+            // EdgeTop: tile 2, unflipped
+            TileSpec {
+                x: 16,
+                y: 0,
+                width: 8,
+                height: 8,
+                flip_h: false,
+                flip_v: false,
+            },
+            // EdgeBottom: tile 2, V-flipped
+            TileSpec {
+                x: 16,
+                y: 0,
+                width: 8,
+                height: 8,
+                flip_h: false,
+                flip_v: true,
+            },
+            // EdgeLeft: tile 3, unflipped
+            TileSpec {
+                x: 24,
+                y: 0,
+                width: 8,
+                height: 8,
+                flip_h: false,
+                flip_v: false,
+            },
+            // EdgeRight: tile 3, H-flipped
+            TileSpec {
+                x: 24,
+                y: 0,
+                width: 8,
+                height: 8,
+                flip_h: true,
+                flip_v: false,
+            },
+            // Fill: tile 0, unflipped
+            TileSpec {
+                x: 0,
+                y: 0,
+                width: 8,
+                height: 8,
+                flip_h: false,
+                flip_v: false,
+            },
+        ];
+        let packed = pack_window_atlas(&strip, strip_w, strip_h, &specs).expect("packs cleanly");
+        assert_eq!((packed.width, packed.height), (72, 8));
+        for (i, role) in ROLES.into_iter().enumerate() {
+            assert_eq!(
+                packed.regions[role as usize],
+                ((i * 8) as f32, 0.0, 8.0, 8.0),
+                "{role:?} region"
+            );
+            let spec = specs[i];
+            let expected_tile = (spec.x / 8) as u8;
+            for row in 0..8u32 {
+                for col in 0..8u32 {
+                    let ax = (i as u32) * 8 + col;
+                    let idx = ((row * packed.width + ax) * 4) as usize;
+                    let expected_x = if spec.flip_h { 7 - col } else { col } as u8;
+                    let expected_y = if spec.flip_v { 7 - row } else { row } as u8;
+                    assert_eq!(
+                        &packed.rgba[idx..idx + 4],
+                        &[expected_tile, expected_x, expected_y, 255],
+                        "{role:?} at ({col}, {row})"
+                    );
+                }
+            }
+        }
+        // Out-of-bounds crop is rejected.
+        let mut bad = specs;
+        bad[0].x = 28;
+        assert_eq!(pack_window_atlas(&strip, strip_w, strip_h, &bad), None);
+    }
 
     #[test]
     fn every_role_sits_at_its_own_index() {
