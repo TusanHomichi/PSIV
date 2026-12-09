@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use godot::classes::{INode2D, Image, ImageTexture, Node2D};
+use godot::classes::{INode2D, ImageTexture, Node2D};
 use godot::prelude::*;
 
 use psiv_data::{SCREEN_HEIGHT, SCREEN_WIDTH};
@@ -45,6 +45,7 @@ impl INode2D for WorldMapScreen {
 
     fn ready(&mut self) {
         init_overlay_node(&mut self.base_mut());
+        self.windows();
     }
 
     fn draw(&mut self) {
@@ -145,14 +146,7 @@ impl WorldMapScreen {
         if let Some(cached) = self.textures.get(rel) {
             return Some(cached.clone());
         }
-        let bytes = self.pack_assets.read_bytes(rel).ok()?;
-        let mut image = Image::new_gd();
-        if image.load_png_from_buffer(&PackedByteArray::from(bytes.as_slice()))
-            != godot::global::Error::OK
-        {
-            return None;
-        }
-        let texture = ImageTexture::create_from_image(&image)?;
+        let texture = self.pack_assets.load_texture(rel)?;
         self.textures.insert(rel.to_owned(), texture.clone());
         Some(texture)
     }
@@ -171,15 +165,17 @@ impl WorldMapScreen {
             }
             None => Vec::new(),
         };
-        let mut layer = self.ensure_windows();
+        let mut layer = self.windows();
         layer.bind_mut().show(quads);
     }
 
-    fn ensure_windows(&mut self) -> Gd<WindowLayer> {
+    /// The layer the planet label box is drawn on, for the shell to give
+    /// line 2's window material (`window_palette::WindowNode::WorldMap`).
+    pub(crate) fn windows(&mut self) -> Gd<WindowLayer> {
         if let Some(layer) = self.windows.as_ref() {
             return layer.clone();
         }
-        let mut layer = WindowLayer::new_alloc();
+        let mut layer = WindowLayer::named("Windows");
         layer.set_z_index(10);
         self.base_mut().add_child(&layer);
         self.windows = Some(layer.clone());

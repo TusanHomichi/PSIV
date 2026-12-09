@@ -548,6 +548,11 @@ impl Field {
                             screen.bind_mut().windows().set_material(&material);
                         }
                     }
+                    WindowNode::WorldMap => {
+                        if let Some(screen) = self.world_map.as_mut() {
+                            screen.bind_mut().windows().set_material(&material);
+                        }
+                    }
                 }
             }
         }

@@ -303,6 +303,7 @@ fn each_window_family_is_drawn_by_nodes_carrying_their_lines() {
                 WindowFamily::Destination,
                 vec![(WindowNode::Destination, 2)]
             ),
+            (WindowFamily::WorldMap, vec![(WindowNode::WorldMap, 2)]),
         ]
     );
 }
@@ -374,10 +375,13 @@ fn family_art(pack: &Path, family: WindowFamily) -> Vec<(String, usize, bool)> {
                 ));
             }
         }
-        // The guild board and the destination windows draw the strip's
-        // words and the menu font; the board's rows on lines 1 and 3 are the
-        // same font's tiles.
-        WindowFamily::Choice | WindowFamily::JobBoard | WindowFamily::Destination => {
+        // The guild board, the destination windows, and the world map's label
+        // box draw the strip's words and the menu font; the board's rows on
+        // lines 1 and 3 are the same font's tiles.
+        WindowFamily::Choice
+        | WindowFamily::JobBoard
+        | WindowFamily::Destination
+        | WindowFamily::WorldMap => {
             art.push(("dialogue/menu_font.png".to_owned(), window_line, false));
         }
         WindowFamily::Camp => {
