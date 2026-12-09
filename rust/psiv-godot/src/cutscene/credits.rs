@@ -160,7 +160,10 @@ impl CreditsCompositor {
 /// Godot-side texture buffer holding the latest composited credits frame.
 pub(super) struct CreditsSurface {
     compositor: CreditsCompositor,
-    rgba: Vec<u8>,
+    /// Staging RGBA8 byte buffer reused across every credits frame.
+    rgba: PackedByteArray,
+    /// Staging Godot image reused across every credits frame.
+    image: Gd<Image>,
     texture: Gd<ImageTexture>,
     last_view_rev: Option<u64>,
     /// The CRAM generation (`CramState::generation`) last composited.
@@ -180,18 +183,15 @@ impl CreditsSurface {
         let font_h = usize::try_from(font_img.get_height()).ok()?;
         let font_data = font_img.get_data();
         let compositor = CreditsCompositor::new(assets, font, font_data.as_slice(), font_w, font_h);
-        let rgba = vec![0u8; PIXEL_BYTES];
-        let image = Image::create_from_data(
-            WIDTH as i32,
-            HEIGHT as i32,
-            false,
-            Format::RGBA8,
-            &PackedByteArray::from(rgba.as_slice()),
-        )?;
+        let mut rgba = PackedByteArray::new();
+        rgba.resize(PIXEL_BYTES);
+        let image =
+            Image::create_from_data(WIDTH as i32, HEIGHT as i32, false, Format::RGBA8, &rgba)?;
         let texture = ImageTexture::create_from_image(&image)?;
         Some(Self {
             compositor,
             rgba,
+            image,
             texture,
             last_view_rev: None,
             last_cram_generation: None,
@@ -206,16 +206,16 @@ impl CreditsSurface {
         if !dirty {
             return false;
         }
-        self.compositor.compose(view, cram.words(), &mut self.rgba);
-        if let Some(image) = Image::create_from_data(
+        self.compositor
+            .compose(view, cram.words(), self.rgba.as_mut_slice());
+        self.image.set_data(
             WIDTH as i32,
             HEIGHT as i32,
             false,
             Format::RGBA8,
-            &PackedByteArray::from(self.rgba.as_slice()),
-        ) {
-            self.texture.update(&image);
-        }
+            &self.rgba,
+        );
+        self.texture.update(&self.image);
         self.last_view_rev = Some(view.revision);
         self.last_cram_generation = Some(cram.generation());
         self.visible = true;

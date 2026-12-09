@@ -54,7 +54,9 @@ pub(crate) struct DestinationScreen {
     /// The session's menu, as of the last frame; `None` while closed.
     view: Option<DestinationView>,
     arrival: Option<String>,
-    picture: Option<Gd<ImageTexture>>,
+    /// Reusable staging image + texture for the 320×224 planetary map across
+    /// palette cycles and fade steps.
+    picture_surface: Option<(Gd<Image>, Gd<ImageTexture>)>,
     picture_key: Option<(usize, ShipPalette, Option<[u16; 32]>)>,
     fading_palette: Option<[u16; 32]>,
     /// The windows, their text and the cursor boxes; made on first use.
@@ -72,7 +74,7 @@ impl INode2D for DestinationScreen {
             menu: None,
             view: None,
             arrival: None,
-            picture: None,
+            picture_surface: None,
             picture_key: None,
             fading_palette: None,
             windows: None,
@@ -86,7 +88,11 @@ impl INode2D for DestinationScreen {
     }
 
     fn draw(&mut self) {
-        if let Some(picture) = self.picture.clone() {
+        if self.view.is_some()
+            && self.picture_key.is_some()
+            && let Some((_, picture)) = self.picture_surface.as_ref()
+        {
+            let picture = picture.clone();
             self.base_mut().draw_texture(&picture, Vector2::ZERO);
         }
     }
@@ -154,7 +160,6 @@ impl DestinationScreen {
             }
             None => {
                 if self.view.take().is_some() {
-                    self.picture = None;
                     self.picture_key = None;
                     self.base_mut().set_visible(false);
                     self.base_mut().queue_redraw();
@@ -186,14 +191,25 @@ impl DestinationScreen {
             return false;
         };
         let bytes = PackedByteArray::from(pixels);
-        let image = Image::create_from_data(
-            psiv_data::SCREEN_WIDTH as i32,
-            psiv_data::SCREEN_HEIGHT as i32,
-            false,
-            Format::RGBA8,
-            &bytes,
-        );
-        self.picture = image.and_then(|image| ImageTexture::create_from_image(&image));
+        let width = psiv_data::SCREEN_WIDTH as i32;
+        let height = psiv_data::SCREEN_HEIGHT as i32;
+        match self.picture_surface.as_mut() {
+            Some((image, texture)) => {
+                image.set_data(width, height, false, Format::RGBA8, &bytes);
+                texture.update(&*image);
+            }
+            None => {
+                let Some(image) =
+                    Image::create_from_data(width, height, false, Format::RGBA8, &bytes)
+                else {
+                    return false;
+                };
+                let Some(texture) = ImageTexture::create_from_image(&image) else {
+                    return false;
+                };
+                self.picture_surface = Some((image, texture));
+            }
+        }
         self.picture_key = Some(key);
         true
     }
