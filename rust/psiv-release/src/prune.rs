@@ -268,19 +268,36 @@ mod tests {
             .expect("timestamp underflow")
     }
 
+    #[cfg(windows)]
+    fn set_dir_modified(dir: &Path, mtime: SystemTime) -> std::io::Result<()> {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        const FILE_WRITE_ATTRIBUTES: u32 = 0x0100;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        fs::OpenOptions::new()
+            .access_mode(FILE_WRITE_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(dir)?
+            .set_modified(mtime)
+    }
+
+    #[cfg(not(windows))]
+    fn set_dir_modified(dir: &Path, mtime: SystemTime) -> std::io::Result<()> {
+        fs::File::open(dir)?.set_modified(mtime)
+    }
+
     fn make_receipt(parent: &Path, name: &str, payload: &[u8], mtime: SystemTime) -> PathBuf {
         let dir = parent.join(name);
         fs::create_dir_all(&dir).expect("create receipt dir");
         let file = dir.join("receipt.json");
         fs::write(&file, payload).expect("write payload");
-        fs::File::open(&file)
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&file)
             .expect("open payload")
             .set_modified(mtime)
             .expect("set payload mtime");
-        fs::File::open(&dir)
-            .expect("open receipt dir")
-            .set_modified(mtime)
-            .expect("set receipt dir mtime");
+        set_dir_modified(&dir, mtime).expect("set receipt dir mtime");
         dir
     }
 
