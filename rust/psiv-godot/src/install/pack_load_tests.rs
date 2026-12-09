@@ -273,4 +273,58 @@ mod stale {
         assert_eq!(error.mod_id, "broken-art", "{error}");
         assert!(error.to_string().contains("mounted_window"), "{error}");
     }
+
+    #[test]
+    fn current_version_mod_over_stale_base_pack_goes_to_setup_not_mod_error() {
+        let Some(real) = real_pack() else {
+            return;
+        };
+        // A valid current-version mod passes manifest discovery and fails inside
+        // PackOverlay::load_validated when the base pack is stale; the fallback
+        // base-pack probe must still attribute the failure to the base pack.
+        let scratch = psiv_testkit::scratch_dir("pack-load-current-mod-stale-base");
+        let install = Install::Checkout {
+            root: scratch.to_path_buf(),
+        };
+        install_mod(
+            &install,
+            &ModManifest::new("current-mod", "Current Mod", "1.0.0"),
+            &[("battle/enemies.json", r#"{"enemies": {"10": {"hp": 99}}}"#)],
+        );
+        let partial = scratch.join("partial");
+        edited_copy(&real, &partial, &NO_MOUNTED_ART);
+        let boot = apply_active_mods(&install, &partial)
+            .unwrap_or_else(|(_, error)| panic!("stale base must not blame current mod: {error}"));
+        assert!(boot.validated.is_none());
+        assert!(boot.overlay.active_mods().is_empty());
+
+        // Same valid mod over the healthy base pack succeeds in a single pass.
+        let ok_boot = apply_active_mods(&install, &real)
+            .unwrap_or_else(|(_, error)| panic!("valid mod over healthy base must load: {error}"));
+        assert!(ok_boot.validated.is_some());
+        assert_eq!(ok_boot.overlay.active_mods().len(), 1);
+        assert_eq!(ok_boot.overlay.active_mods()[0].id, "current-mod");
+    }
+}
+
+#[test]
+fn broken_base_pack_attribution_works_without_real_pack() {
+    let scratch = psiv_testkit::scratch_dir("pack-load-broken-base-synthetic");
+    let install = crate::install::Install::Checkout {
+        root: scratch.to_path_buf(),
+    };
+    let mod_dir = install.mods_dir().join("valid-mod");
+    psiv_data::mods::init_mod_dir(
+        &mod_dir,
+        &psiv_data::mods::ModManifest::new("valid-mod", "Valid Mod", "1.0.0"),
+    )
+    .unwrap();
+    let broken_base = scratch.join("broken-base");
+    std::fs::create_dir_all(&broken_base).unwrap();
+    std::fs::write(broken_base.join("manifest.json"), "{broken").unwrap();
+
+    let boot = crate::install::apply_active_mods(&install, &broken_base)
+        .unwrap_or_else(|(_, err)| panic!("broken base pack must not blame valid mod: {err}"));
+    assert!(boot.validated.is_none());
+    assert!(boot.overlay.active_mods().is_empty());
 }
