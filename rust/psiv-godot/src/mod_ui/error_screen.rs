@@ -7,21 +7,24 @@
 use godot::classes::box_container::AlignmentMode;
 use godot::classes::control::{LayoutPreset, SizeFlags};
 use godot::classes::{
-    Button, CanvasLayer, CenterContainer, HBoxContainer, ICanvasLayer, Label, MarginContainer,
+    Button, CanvasLayer, CenterContainer, HBoxContainer, ICanvasLayer, InputEvent,
+    InputEventJoypadButton, InputEventJoypadMotion, InputEventKey, Label, MarginContainer,
     VBoxContainer,
 };
 use godot::global::HorizontalAlignment;
 use godot::prelude::*;
+use psiv_data::ModUserSettings;
 use psiv_data::mods::{ModError, set_mod_enabled};
 use psiv_data::settings::ControllerGlyphs;
 
+use crate::input_remap::{active_controller_glyphs, record_joypad_input, record_keyboard_input};
 use crate::install::{Install, ModSourceMode, set_session_ignore_mods};
 use crate::mod_ui::{ModErrorView, apply_mod_toggle_to_user_settings};
 use crate::settings_store::SettingsStore;
 use crate::shell_ui::{
     BORDER_GLASS, PromptAction, SetupBackdrop, TEXT_BODY, TEXT_CYAN, TEXT_ERROR, TEXT_GOLD,
-    TEXT_MUTED, TEXT_WHITE, build_prompt_footer, compact_card, divider, glass_window,
-    style_primary_button, styled_label, styled_label_aligned,
+    TEXT_MUTED, TEXT_WHITE, build_prompt_footer, clear_children, compact_card, divider,
+    glass_window, style_primary_button, styled_label, styled_label_aligned,
 };
 
 #[derive(GodotClass)]
@@ -31,21 +34,51 @@ pub(crate) struct ModErrorScreen {
     view: ModErrorView,
     status: Option<Gd<Label>>,
     primary_button: Option<Gd<Button>>,
+    footer_prompts: Option<Gd<HBoxContainer>>,
+    last_glyphs: ControllerGlyphs,
     frames: u32,
     shot_taken: bool,
 }
 
 impl ModErrorScreen {
-    pub(crate) fn create(source: ModSourceMode, error: ModError) -> Gd<Self> {
-        let view = ModErrorView::from_error(&source, &error);
+    pub(crate) fn create(
+        source: ModSourceMode,
+        error: ModError,
+        user_mods: &ModUserSettings,
+    ) -> Gd<Self> {
+        let view = ModErrorView::from_error_with_settings(&source, &error, user_mods);
         Gd::from_init_fn(|base| Self {
             base,
             view,
             status: None,
             primary_button: None,
+            footer_prompts: None,
+            last_glyphs: ControllerGlyphs::Keyboard,
             frames: 0,
             shot_taken: false,
         })
+    }
+
+    fn rebuild_prompt_footer(&mut self, family: ControllerGlyphs) {
+        self.last_glyphs = family;
+        if let Some(host) = self.footer_prompts.as_mut() {
+            clear_children(host.upcast_mut::<godot::classes::Node>());
+            host.add_child(&build_prompt_footer(
+                family,
+                &[
+                    (PromptAction::Navigate, "Move"),
+                    (PromptAction::Confirm, "Select Action"),
+                ],
+                1.0,
+            ));
+        }
+    }
+
+    fn sync_prompt_footer(&mut self) {
+        let family = active_controller_glyphs(ControllerGlyphs::Auto);
+        if family != self.last_glyphs {
+            self.rebuild_prompt_footer(family);
+        }
     }
 
     fn on_disable_and_retry(&mut self) {
@@ -235,14 +268,8 @@ impl ICanvasLayer for ModErrorScreen {
         status.set_visible(false);
         column.add_child(&status);
 
-        column.add_child(&build_prompt_footer(
-            ControllerGlyphs::Auto,
-            &[
-                (PromptAction::Navigate, "Move"),
-                (PromptAction::Confirm, "Select Action"),
-            ],
-            1.0,
-        ));
+        let footer_prompts = HBoxContainer::new_alloc();
+        column.add_child(&footer_prompts);
 
         let main_panel = glass_window(&column, 36.0, 24.0);
         stack.add_child(&main_panel);
@@ -256,6 +283,8 @@ impl ICanvasLayer for ModErrorScreen {
             self.primary_button = Some(button);
         }
         self.status = Some(status);
+        self.footer_prompts = Some(footer_prompts);
+        self.rebuild_prompt_footer(active_controller_glyphs(ControllerGlyphs::Auto));
 
         godot_print!(
             "mod error screen: mod=`{}` file=`{}` detail={}",
@@ -268,5 +297,24 @@ impl ICanvasLayer for ModErrorScreen {
     fn process(&mut self, _delta: f64) {
         self.frames = self.frames.saturating_add(1);
         self.maybe_capture_debug_shot();
+    }
+
+    fn input(&mut self, event: Gd<InputEvent>) {
+        if let Ok(key_ev) = event.clone().try_cast::<InputEventKey>() {
+            if key_ev.is_pressed() && !key_ev.is_echo() {
+                record_keyboard_input();
+                self.sync_prompt_footer();
+            }
+        } else if let Ok(btn_ev) = event.clone().try_cast::<InputEventJoypadButton>() {
+            if btn_ev.is_pressed() {
+                record_joypad_input();
+                self.sync_prompt_footer();
+            }
+        } else if let Ok(axis_ev) = event.try_cast::<InputEventJoypadMotion>()
+            && axis_ev.get_axis_value().abs() >= 0.55
+        {
+            record_joypad_input();
+            self.sync_prompt_footer();
+        }
     }
 }

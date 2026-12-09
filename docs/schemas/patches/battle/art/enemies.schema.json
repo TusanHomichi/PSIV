@@ -1,0 +1,109 @@
+{
+  "$defs": {
+    "EnemyArtEntry": {
+      "additionalProperties": false,
+      "description": "One enemy entry in `battle/art/enemies.json`.",
+      "properties": {
+        "half_width_cells": {
+          "description": "Cartridge half-width cell anchor stored in the enemy art record.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "height_cells": {
+          "description": "Body height in 8px cells.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "description": "Retail enemy record id (`0..153`).",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "palette_words": {
+          "description": "Eleven hex-encoded CRAM colour words (`\"0x....\"`) loaded from ROM.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "png": {
+          "description": "Pack-relative path to the enemy body PNG.",
+          "type": "string"
+        },
+        "width_cells": {
+          "description": "Full body width in 8px cells (`2 * half_width_cells`).",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "half_width_cells",
+        "width_cells",
+        "height_cells",
+        "png",
+        "palette_words"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Sparse JSON patch schema for `patches/battle/art/enemies.json`, generated from `psiv-data` Rust types with strict unknown-field rejection (`additionalProperties: false`).",
+  "properties": {
+    "enemies": {
+      "description": "One record per enemy body.",
+      "items": {
+        "$ref": "#/$defs/EnemyArtEntry"
+      },
+      "type": "array"
+    },
+    "palette_layout": {
+      "additionalProperties": false,
+      "description": "Fixed, table, UI, and line-dependent CRAM slots for enemies.",
+      "properties": {
+        "first_table_index": {
+          "description": "First CRAM index filled by the enemy's 11-word table (`3`).",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "fixed_colors": {
+          "additionalProperties": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": "Fixed CRAM entries keyed by stringified palette index (`\"0\"`, `\"1\"`, ...).",
+          "type": "object"
+        },
+        "index_15_by_cram_line": {
+          "additionalProperties": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": "Hex-encoded CRAM word at index 15 keyed by CRAM line (`\"1\"`, `\"2\"`).",
+          "type": "object"
+        },
+        "ui_color_14": {
+          "description": "Hex-encoded CRAM word placed at index 14 on enemy lines.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "title": "PSIV Mod Patch Schema (battle/art/enemies.json)",
+  "type": "object"
+}

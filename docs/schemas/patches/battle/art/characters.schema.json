@@ -1,0 +1,104 @@
+{
+  "$defs": {
+    "CharacterArtEntry": {
+      "additionalProperties": false,
+      "description": "One character's pose sheet list in `battle/art/characters.json`.",
+      "properties": {
+        "id": {
+          "description": "Art extractor character id (1-based fighter block index in retail, or 0 in sandbox).",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "poses": {
+          "description": "Individual battle pose images for this fighter.",
+          "items": {
+            "$ref": "#/$defs/CharacterPoseEntry"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "poses"
+      ],
+      "type": "object"
+    },
+    "CharacterPaletteVariant": {
+      "additionalProperties": false,
+      "description": "One `Vehicle_Index` palette entry for character/status art.",
+      "properties": {
+        "vehicle_index": {
+          "description": "`Vehicle_Index` value selecting this variant.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "words": {
+          "description": "Fifteen hex-encoded CRAM words for indices `1..=15`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "vehicle_index",
+        "words"
+      ],
+      "type": "object"
+    },
+    "CharacterPoseEntry": {
+      "additionalProperties": false,
+      "description": "One pose PNG entry for a battle character.",
+      "properties": {
+        "png": {
+          "description": "Pack-relative path to the pose PNG.",
+          "type": "string"
+        },
+        "pose": {
+          "description": "Zero-based pose index.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "pose",
+        "png"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Sparse JSON patch schema for `patches/battle/art/characters.json`, generated from `psiv-data` Rust types with strict unknown-field rejection (`additionalProperties: false`).",
+  "properties": {
+    "characters": {
+      "description": "Back-pose sprite records per fighter id.",
+      "items": {
+        "$ref": "#/$defs/CharacterArtEntry"
+      },
+      "type": "array"
+    },
+    "palette": {
+      "additionalProperties": false,
+      "description": "Line-3 CRAM palette tables across on-foot and vehicle states.",
+      "properties": {
+        "variants": {
+          "description": "One 15-word variant per `Vehicle_Index` (`0` = on foot).",
+          "items": {
+            "$ref": "#/$defs/CharacterPaletteVariant"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "title": "PSIV Mod Patch Schema (battle/art/characters.json)",
+  "type": "object"
+}

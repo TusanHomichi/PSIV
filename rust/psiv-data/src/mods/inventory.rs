@@ -384,6 +384,28 @@ fn reject_enabled_id_collision(
 /// avoid guessing which duplicate copy to disable).
 #[must_use]
 pub fn find_mod_dir_by_id(mods_dir: &Path, mod_id: &str) -> Option<PathBuf> {
+    find_mod_dir_by_id_with_settings(
+        mods_dir,
+        mod_id,
+        &crate::settings::ModUserSettings::default(),
+    )
+}
+
+/// Like [`find_mod_dir_by_id`], honoring user `settings.mods` enable/disable
+/// overrides so a mod with `"enabled": false` in `mod.json` that was enabled
+/// via `settings.json` can still be located for error recovery.
+#[must_use]
+pub fn find_mod_dir_by_id_with_settings(
+    mods_dir: &Path,
+    mod_id: &str,
+    user_mods: &crate::settings::ModUserSettings,
+) -> Option<PathBuf> {
+    let sanitized = user_mods.sanitized();
+    let disabled_ids: std::collections::BTreeSet<&str> =
+        sanitized.disabled.iter().map(String::as_str).collect();
+    let enabled_ids: std::collections::BTreeSet<&str> =
+        sanitized.enabled.iter().map(String::as_str).collect();
+
     let dirs = candidate_mod_dirs(mods_dir).ok()?;
     let target_path = Path::new(mod_id);
     let mut matches = Vec::new();
@@ -394,7 +416,14 @@ pub fn find_mod_dir_by_id(mods_dir: &Path, mod_id: &str) -> Option<PathBuf> {
         let Ok(manifest) = parse_manifest_lenient(&dir, &raw) else {
             continue;
         };
-        if !manifest.enabled {
+        let effective_enabled = if disabled_ids.contains(manifest.id.as_str()) {
+            false
+        } else if enabled_ids.contains(manifest.id.as_str()) {
+            true
+        } else {
+            manifest.enabled
+        };
+        if !effective_enabled {
             continue;
         }
         if manifest.id == mod_id || dir == target_path || dir.join(MOD_MANIFEST_FILE) == target_path

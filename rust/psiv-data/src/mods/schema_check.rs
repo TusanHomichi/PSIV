@@ -121,7 +121,12 @@ pub(crate) fn verify_patched(
             if error.contains("unknown field")
                 || matches!(
                     rel_file,
-                    crate::battle::COMMAND_UI_ART_PATH | crate::battle::DAMAGE_DIGIT_ART_PATH
+                    crate::battle::COMMAND_UI_ART_PATH
+                        | crate::battle::DAMAGE_DIGIT_ART_PATH
+                        | "battle/art/enemies.json"
+                        | "battle/art/characters.json"
+                        | "battle/art/enemy_overlays.json"
+                        | "battle/art/enemy_attacks.json"
                 )
             {
                 return Err(error);
@@ -154,8 +159,12 @@ macro_rules! for_each_patchable_table {
                 ("battle/levels.json", "patches/battle/levels.schema.json", crate::battle::LevelsFile),
                 ("battle/enemy_animations.json", "patches/battle/enemy_animations.schema.json", crate::battle::EnemyAnimationsFile),
                 ("battle/art/backgrounds.json", "patches/battle/art/backgrounds.schema.json", crate::battle::backgrounds::File),
+                ("battle/art/characters.json", "patches/battle/art/characters.schema.json", crate::battle::CharacterArtFile),
                 ("battle/art/command_ui.json", "patches/battle/art/command_ui.schema.json", crate::battle::CommandUiArt),
                 ("battle/art/damage_digits.json", "patches/battle/art/damage_digits.schema.json", crate::battle::DamageDigitArt),
+                ("battle/art/enemies.json", "patches/battle/art/enemies.schema.json", crate::battle::EnemyArtFile),
+                ("battle/art/enemy_attacks.json", "patches/battle/art/enemy_attacks.schema.json", crate::battle::EnemyAttackArtFile),
+                ("battle/art/enemy_overlays.json", "patches/battle/art/enemy_overlays.schema.json", crate::battle::EnemyOverlayFile),
                 ("battle/art/fusion.json", "patches/battle/art/fusion.schema.json", crate::battle::FusionArt),
                 ("dialogue/trees.json", "patches/dialogue/trees.schema.json", crate::dialogue::TreeFile),
                 ("dialogue/font.json", "patches/dialogue/font.schema.json", crate::dialogue::FontFile),

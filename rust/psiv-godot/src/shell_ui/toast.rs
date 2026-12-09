@@ -2,14 +2,14 @@
 
 use godot::classes::box_container::AlignmentMode;
 use godot::classes::control::{LayoutPreset, MouseFilter, SizeFlags};
-use godot::classes::{CanvasLayer, ICanvasLayer, MarginContainer, VBoxContainer};
+use godot::classes::{CanvasLayer, ICanvasLayer, MarginContainer, PanelContainer, VBoxContainer};
 use godot::global::HorizontalAlignment;
 use godot::prelude::*;
 
 use super::LAYER_TOAST;
 use super::theme::{
-    GLASS_PANEL_BG, TEXT_CYAN, TEXT_GOLD, TEXT_GREEN, TEXT_MUTED, TEXT_WHITE, clear_children,
-    glass_box, styled_label_aligned,
+    GLASS_PANEL_BG, TEXT_CYAN, TEXT_GOLD, TEXT_GREEN, TEXT_MUTED, clear_children, glass_box,
+    styled_label_aligned,
 };
 
 const MAX_STACKED_TOASTS: usize = 3;
@@ -50,6 +50,15 @@ impl ToastEntry {
     }
 }
 
+/// Outcome of advancing [`ToastQueue`] by one frame, distinguishing in-place
+/// fade-out updates from structural membership changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ToastTick {
+    Idle,
+    FadeOnly,
+    MembershipChanged,
+}
+
 /// Pure timed FIFO notification stack bounded to [`MAX_STACKED_TOASTS`].
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ToastQueue {
@@ -70,22 +79,35 @@ impl ToastQueue {
         });
     }
 
-    /// Advances active toast timers by `delta_secs` and returns true when redraw is needed.
-    pub(crate) fn tick(&mut self, delta_secs: f32) -> bool {
+    /// Advances active toast timers by `delta_secs` and classifies whether
+    /// membership changed (requiring child rebuild) or only fade alpha changed.
+    pub(crate) fn tick_detailed(&mut self, delta_secs: f32) -> ToastTick {
         if self.entries.is_empty() {
-            return false;
+            return ToastTick::Idle;
         }
         let dt = delta_secs.max(0.0);
-        let mut fading_or_expired = false;
+        let mut fading = false;
         for entry in &mut self.entries {
             entry.remaining_secs -= dt;
             if entry.remaining_secs <= FADE_SECS {
-                fading_or_expired = true;
+                fading = true;
             }
         }
         let before = self.entries.len();
         self.entries.retain(|entry| entry.remaining_secs > 0.0);
-        fading_or_expired || self.entries.len() != before
+        if self.entries.len() != before {
+            ToastTick::MembershipChanged
+        } else if fading {
+            ToastTick::FadeOnly
+        } else {
+            ToastTick::Idle
+        }
+    }
+
+    /// Advances active toast timers by `delta_secs` and returns true when redraw is needed.
+    #[cfg(test)]
+    pub(crate) fn tick(&mut self, delta_secs: f32) -> bool {
+        self.tick_detailed(delta_secs) != ToastTick::Idle
     }
 
     /// Clears all queued toasts (used when verification neutrality is enabled).
@@ -108,6 +130,7 @@ pub(crate) struct ToastLayer {
     suppressed: bool,
     dirty: bool,
     stack: Option<Gd<VBoxContainer>>,
+    cards: Vec<Gd<PanelContainer>>,
 }
 
 impl ToastLayer {
@@ -118,13 +141,14 @@ impl ToastLayer {
             suppressed: false,
             dirty: false,
             stack: None,
+            cards: Vec::new(),
         })
     }
 
     /// Suppresses all toast rendering when `verification_neutral` is true.
     pub(crate) fn set_suppressed(&mut self, suppressed: bool) {
         self.suppressed = suppressed;
-        if suppressed && !self.queue.entries().is_empty() {
+        if suppressed && (!self.queue.entries().is_empty() || !self.cards.is_empty()) {
             self.queue.clear();
             self.dirty = true;
         }
@@ -141,6 +165,7 @@ impl ToastLayer {
 
     fn rebuild(&mut self) {
         self.dirty = false;
+        self.cards.clear();
         let Some(stack) = self.stack.as_mut() else {
             return;
         };
@@ -150,25 +175,20 @@ impl ToastLayer {
         }
         for entry in self.queue.entries() {
             let alpha = entry.alpha();
-            let mut card = godot::classes::PanelContainer::new_alloc();
+            let mut card = PanelContainer::new_alloc();
             card.set_mouse_filter(MouseFilter::IGNORE);
             card.set_custom_minimum_size(Vector2::new(280.0, 0.0));
             let border = entry.tone.accent();
             let mut style = glass_box(
-                Color::from_rgba(
-                    GLASS_PANEL_BG.r,
-                    GLASS_PANEL_BG.g,
-                    GLASS_PANEL_BG.b,
-                    GLASS_PANEL_BG.a * alpha,
-                ),
-                Color::from_rgba(border.r, border.g, border.b, 0.85 * alpha),
+                GLASS_PANEL_BG,
+                Color::from_rgba(border.r, border.g, border.b, 0.85),
                 1,
                 8,
                 14.0,
                 9.0,
             );
             style.set_shadow_size(8);
-            style.set_shadow_color(Color::from_rgba(0.0, 0.01, 0.05, 0.35 * alpha));
+            style.set_shadow_color(Color::from_rgba(0.0, 0.01, 0.05, 0.35));
             card.add_theme_stylebox_override("panel", &style);
 
             let mut col = VBoxContainer::new_alloc();
@@ -178,7 +198,7 @@ impl ToastLayer {
             col.add_child(&styled_label_aligned(
                 &entry.title,
                 14,
-                Color::from_rgba(title_col.r, title_col.g, title_col.b, alpha),
+                title_col,
                 false,
                 HorizontalAlignment::LEFT,
             ));
@@ -186,14 +206,25 @@ impl ToastLayer {
                 col.add_child(&styled_label_aligned(
                     &entry.detail,
                     12,
-                    Color::from_rgba(TEXT_MUTED.r, TEXT_MUTED.g, TEXT_MUTED.b, alpha),
+                    TEXT_MUTED,
                     true,
                     HorizontalAlignment::LEFT,
                 ));
             }
-            let _ = TEXT_WHITE;
             card.add_child(&col);
+            card.set_modulate(Color::from_rgba(1.0, 1.0, 1.0, alpha));
             stack.add_child(&card);
+            self.cards.push(card);
+        }
+    }
+
+    fn update_fade_alphas(&mut self) {
+        if self.cards.len() != self.queue.entries().len() {
+            self.rebuild();
+            return;
+        }
+        for (card, entry) in self.cards.iter_mut().zip(self.queue.entries()) {
+            card.set_modulate(Color::from_rgba(1.0, 1.0, 1.0, entry.alpha()));
         }
     }
 }
@@ -229,8 +260,42 @@ impl ICanvasLayer for ToastLayer {
     }
 
     fn process(&mut self, delta: f64) {
-        if self.queue.tick(delta as f32) || self.dirty {
+        let tick = self.queue.tick_detailed(delta as f32);
+        if self.dirty || tick == ToastTick::MembershipChanged {
             self.rebuild();
+        } else if tick == ToastTick::FadeOnly {
+            self.update_fade_alphas();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn toast_tick_separates_hold_fade_in_place_and_expiry_membership_changes() {
+        let mut q = ToastQueue::default();
+        assert_eq!(q.tick_detailed(0.1), ToastTick::Idle);
+
+        q.push(ToastTone::Success, "Saved", "Slot 1");
+        // Still well inside the hold window: no visual change.
+        assert_eq!(q.tick_detailed(2.0), ToastTick::Idle);
+        assert_eq!(q.entries()[0].alpha(), 1.0);
+
+        // Enter fade window without expiring: in-place modulate update only.
+        assert_eq!(q.tick_detailed(0.65), ToastTick::FadeOnly);
+        assert_eq!(q.entries().len(), 1);
+        assert!(q.entries()[0].alpha() > 0.0 && q.entries()[0].alpha() < 1.0);
+
+        // Subsequent fade frames keep returning FadeOnly (never rebuilding nodes).
+        let prev_alpha = q.entries()[0].alpha();
+        assert_eq!(q.tick_detailed(0.05), ToastTick::FadeOnly);
+        assert!(q.entries()[0].alpha() < prev_alpha);
+
+        // Final step expires the toast -> membership change triggers rebuild.
+        assert_eq!(q.tick_detailed(0.3), ToastTick::MembershipChanged);
+        assert!(q.entries().is_empty());
+        assert_eq!(q.tick_detailed(0.1), ToastTick::Idle);
     }
 }

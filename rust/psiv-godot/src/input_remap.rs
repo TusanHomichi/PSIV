@@ -1,5 +1,7 @@
 //! InputMap synchronization, live rebinding, and controller glyph detection.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use godot::classes::{
     Input, InputEvent, InputEventJoypadButton, InputEventJoypadMotion, InputEventKey, InputMap, Os,
 };
@@ -169,7 +171,38 @@ fn resolve_key(name: &str) -> Option<Key> {
     (key != Key::NONE && key != Key::UNKNOWN).then_some(key)
 }
 
+static LAST_INPUT_WAS_JOYPAD: AtomicBool = AtomicBool::new(false);
+
+/// Records that the player's most recent UI/game input came from a keyboard.
+pub(crate) fn record_keyboard_input() {
+    LAST_INPUT_WAS_JOYPAD.store(false, Ordering::Relaxed);
+}
+
+/// Records that the player's most recent UI/game input came from a joypad.
+pub(crate) fn record_joypad_input() {
+    LAST_INPUT_WAS_JOYPAD.store(true, Ordering::Relaxed);
+}
+
+/// Returns whether the most recently recorded input came from a joypad.
+pub(crate) fn last_input_was_joypad() -> bool {
+    LAST_INPUT_WAS_JOYPAD.load(Ordering::Relaxed)
+}
+
+/// Returns true when `joy_name` matches a known PC handheld with physical Xbox
+/// ABXY face buttons (Steam Deck, Valve Steam Virtual Gamepad, ROG Ally, Legion Go).
+pub(crate) fn is_handheld_abxy_controller(joy_name: &str) -> bool {
+    let lower = joy_name.to_ascii_lowercase();
+    lower.contains("steam deck")
+        || lower.contains("steam virtual gamepad")
+        || lower.contains("valve")
+        || lower.contains("rog ally")
+        || lower.contains("legion go")
+}
+
 pub(crate) fn detect_controller_family(joy_name: &str) -> ControllerGlyphs {
+    if is_handheld_abxy_controller(joy_name) {
+        return ControllerGlyphs::Xbox;
+    }
     let lower = joy_name.to_ascii_lowercase();
     if lower.contains("playstation")
         || lower.contains("dualsense")
@@ -190,18 +223,37 @@ pub(crate) fn detect_controller_family(joy_name: &str) -> ControllerGlyphs {
     }
 }
 
+/// Pure resolver for active button/key prompt glyphs from user configuration,
+/// connected joypad name, and most-recent input device.
+pub(crate) fn resolve_auto_glyphs(
+    configured: ControllerGlyphs,
+    connected_pad_name: Option<&str>,
+    last_input_was_joypad: bool,
+) -> ControllerGlyphs {
+    if configured != ControllerGlyphs::Auto {
+        return configured;
+    }
+    match connected_pad_name {
+        Some(name) if last_input_was_joypad => detect_controller_family(name),
+        _ => ControllerGlyphs::Keyboard,
+    }
+}
+
 pub(crate) fn active_controller_glyphs(configured: ControllerGlyphs) -> ControllerGlyphs {
     if configured != ControllerGlyphs::Auto {
         return configured;
     }
     let input = Input::singleton();
     let pads = input.get_connected_joypads();
-    if !pads.is_empty() {
+    let connected_name = (!pads.is_empty()).then(|| {
         let device = pads.at(0) as i32;
-        let name = input.get_joy_name(device).to_string();
-        return detect_controller_family(&name);
-    }
-    ControllerGlyphs::Xbox
+        input.get_joy_name(device).to_string()
+    });
+    resolve_auto_glyphs(
+        configured,
+        connected_name.as_deref(),
+        last_input_was_joypad(),
+    )
 }
 
 #[cfg(test)]
@@ -231,9 +283,13 @@ mod tests {
     }
 
     #[test]
-    fn controller_family_detection_matches_hardware_names() {
+    fn controller_family_detection_matches_hardware_and_handheld_names() {
         assert_eq!(
             detect_controller_family("DualSense Wireless Controller"),
+            ControllerGlyphs::PlayStation
+        );
+        assert_eq!(
+            detect_controller_family("Sony Interactive Entertainment DualShock 4"),
             ControllerGlyphs::PlayStation
         );
         assert_eq!(
@@ -241,10 +297,106 @@ mod tests {
             ControllerGlyphs::Nintendo
         );
         assert_eq!(
+            detect_controller_family("Joy-Con (L/R)"),
+            ControllerGlyphs::Nintendo
+        );
+        assert_eq!(
             detect_controller_family("Xbox Series X Controller"),
             ControllerGlyphs::Xbox
         );
+        for handheld in [
+            "Steam Deck",
+            "Valve Software Steam Deck Controller",
+            "Steam Virtual Gamepad",
+            "ASUS ROG Ally Controller",
+            "Lenovo Legion Go",
+        ] {
+            assert!(
+                is_handheld_abxy_controller(handheld),
+                "expected handheld recognition for `{handheld}`"
+            );
+            assert_eq!(
+                detect_controller_family(handheld),
+                ControllerGlyphs::Xbox,
+                "{handheld}"
+            );
+        }
+        assert!(!is_handheld_abxy_controller(
+            "DualSense Wireless Controller"
+        ));
+        assert!(!is_handheld_abxy_controller(
+            "Nintendo Switch Pro Controller"
+        ));
         let _ = active_controller_glyphs;
+    }
+
+    #[test]
+    fn resolve_auto_glyphs_handles_zero_pads_last_device_handhelds_and_overrides() {
+        // Zero connected pads always fall back to Keyboard.
+        assert_eq!(
+            resolve_auto_glyphs(ControllerGlyphs::Auto, None, false),
+            ControllerGlyphs::Keyboard
+        );
+        assert_eq!(
+            resolve_auto_glyphs(ControllerGlyphs::Auto, None, true),
+            ControllerGlyphs::Keyboard
+        );
+
+        // Connected pad with keyboard as last input stays on Keyboard.
+        assert_eq!(
+            resolve_auto_glyphs(
+                ControllerGlyphs::Auto,
+                Some("DualSense Wireless Controller"),
+                false
+            ),
+            ControllerGlyphs::Keyboard
+        );
+        assert_eq!(
+            resolve_auto_glyphs(ControllerGlyphs::Auto, Some("Steam Deck"), false),
+            ControllerGlyphs::Keyboard
+        );
+
+        // Connected pad with joypad as last input switches to detected family.
+        assert_eq!(
+            resolve_auto_glyphs(
+                ControllerGlyphs::Auto,
+                Some("DualSense Wireless Controller"),
+                true
+            ),
+            ControllerGlyphs::PlayStation
+        );
+        assert_eq!(
+            resolve_auto_glyphs(
+                ControllerGlyphs::Auto,
+                Some("Nintendo Switch Pro Controller"),
+                true
+            ),
+            ControllerGlyphs::Nintendo
+        );
+        assert_eq!(
+            resolve_auto_glyphs(ControllerGlyphs::Auto, Some("Steam Deck"), true),
+            ControllerGlyphs::Xbox
+        );
+
+        // Explicit user overrides always win over Auto detection.
+        for explicit in [
+            ControllerGlyphs::Keyboard,
+            ControllerGlyphs::Xbox,
+            ControllerGlyphs::PlayStation,
+            ControllerGlyphs::Nintendo,
+        ] {
+            assert_eq!(resolve_auto_glyphs(explicit, None, false), explicit);
+            assert_eq!(
+                resolve_auto_glyphs(explicit, Some("DualSense Wireless Controller"), true),
+                explicit
+            );
+        }
+
+        // Atomic last-device tracker round-trips cleanly.
+        record_joypad_input();
+        assert!(last_input_was_joypad());
+        record_keyboard_input();
+        assert!(!last_input_was_joypad());
     }
 
     #[test]

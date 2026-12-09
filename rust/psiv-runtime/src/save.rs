@@ -295,23 +295,44 @@ impl SaveStore {
         &self.directory
     }
 
-    /// The three visible slots, presence only.
+    /// Probes the three visible slots over a shared pack without building full
+    /// runtimes.
     ///
-    /// Loading is the same checksum and slot validation CONTINUE runs; no
-    /// save bytes are written, repaired or reserialized by the probe.
-    #[must_use]
-    pub fn slots(&self, data: &GameData) -> [bool; 3] {
-        self.slots_of(&Arc::new(data.clone()))
+    /// Runs the same file, checksum, decode, alignment, map-existence, bounds,
+    /// and vehicle-selector checks CONTINUE relies on; no save bytes are
+    /// written, repaired, or reserialized by the probe.
+    pub(crate) fn slots_of(&self, data: &Arc<GameData>) -> [bool; 3] {
+        std::array::from_fn(|slot| self.probe_slot(data, slot))
     }
 
-    /// [`SaveStore::slots`] over a pack the caller already shares. Each probe
-    /// runs CONTINUE's whole constructor, so a slot listed here is one CONTINUE
-    /// accepts; only the pack is shared rather than copied per slot.
-    pub(crate) fn slots_of(&self, data: &Arc<GameData>) -> [bool; 3] {
-        std::array::from_fn(|slot| {
-            self.load(Arc::clone(data), slot, StepFrames::default())
-                .is_ok()
-        })
+    fn probe_slot(&self, data: &GameData, slot: usize) -> bool {
+        if data.dialogue().is_none() {
+            return false;
+        }
+        let Ok(path) = Runtime::slot_path(&self.directory, slot) else {
+            return false;
+        };
+        let Ok(bytes) = std::fs::read(&path) else {
+            return false;
+        };
+        let Ok(encoded) = RetailSlot::from_bytes(&bytes, slot) else {
+            return false;
+        };
+        let Ok(save) = encoded.decode() else {
+            return false;
+        };
+        let Ok(cell) = saved_cell(save.location) else {
+            return false;
+        };
+        let Some(record) = data.map(psiv_data::MapId(save.location.map_index)) else {
+            return false;
+        };
+        if u32::from(cell.x) >= record.dimensions.width_cells
+            || u32::from(cell.y) >= record.dimensions.height_cells
+        {
+            return false;
+        }
+        save.snapshot.vehicle_index <= psiv_core::VEHICLE_INDEX_MAX
     }
 
     /// Loads one visible slot: the title's CONTINUE.
@@ -632,5 +653,65 @@ mod atomic_write_tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(entries, vec![std::ffi::OsString::from("slot_1.sram")]);
+    }
+
+    #[test]
+    fn slots_of_probes_valid_and_invalid_slots_without_building_runtimes() {
+        let pack_dir = psiv_testkit::runtime_pack_dir();
+        if !pack_dir.join("manifest.json").is_file() {
+            return;
+        }
+        let data = std::sync::Arc::new(psiv_data::GameData::load(&pack_dir).unwrap());
+        let piata = data.map(psiv_data::MapId(0x010)).unwrap();
+        let dir = psiv_testkit::scratch_dir("slots-of-probe");
+        let store = super::SaveStore::new(&dir);
+
+        assert_eq!(store.slots_of(&data), [false, false, false]);
+
+        let mut base_save = psiv_core::RetailSave {
+            snapshot: psiv_core::GameState::new().snapshot(),
+            location: psiv_core::RetailLocation {
+                world_index: 0,
+                map_index_2: 0x010,
+                map_index: 0x010,
+                char_x: 16,
+                char_y: 16,
+            },
+        };
+        // Slot 0: valid save.
+        let valid = psiv_core::RetailSlot::encode(&base_save, 0).unwrap();
+        write_save_atomic(&dir.join("slot_1.sram"), valid.as_bytes()).unwrap();
+        assert_eq!(store.slots_of(&data), [true, false, false]);
+
+        // Slot 1: unknown map id -> rejected.
+        base_save.location.map_index = 0xFFFF;
+        let bad_map = psiv_core::RetailSlot::encode(&base_save, 1).unwrap();
+        write_save_atomic(&dir.join("slot_2.sram"), bad_map.as_bytes()).unwrap();
+
+        // Slot 2: out-of-bounds cell -> rejected.
+        base_save.location.map_index = 0x010;
+        base_save.location.char_x = (piata.dimensions.width_cells as u16) * 16;
+        let oob = psiv_core::RetailSlot::encode(&base_save, 2).unwrap();
+        write_save_atomic(&dir.join("slot_3.sram"), oob.as_bytes()).unwrap();
+        assert_eq!(store.slots_of(&data), [true, false, false]);
+
+        // Slot 2: unaligned pixel -> rejected.
+        base_save.location.char_x = 17;
+        let unaligned = psiv_core::RetailSlot::encode(&base_save, 2).unwrap();
+        write_save_atomic(&dir.join("slot_3.sram"), unaligned.as_bytes()).unwrap();
+        assert_eq!(store.slots_of(&data), [true, false, false]);
+
+        // Slot 2: invalid vehicle_index -> rejected.
+        base_save.location.char_x = 16;
+        base_save.snapshot.vehicle_index = psiv_core::VEHICLE_INDEX_MAX + 1;
+        let bad_vehicle = psiv_core::RetailSlot::encode(&base_save, 2).unwrap();
+        write_save_atomic(&dir.join("slot_3.sram"), bad_vehicle.as_bytes()).unwrap();
+        assert_eq!(store.slots_of(&data), [true, false, false]);
+
+        // Slot 2: valid vehicle_index -> accepted.
+        base_save.snapshot.vehicle_index = 0;
+        let ok_slot2 = psiv_core::RetailSlot::encode(&base_save, 2).unwrap();
+        write_save_atomic(&dir.join("slot_3.sram"), ok_slot2.as_bytes()).unwrap();
+        assert_eq!(store.slots_of(&data), [true, false, true]);
     }
 }

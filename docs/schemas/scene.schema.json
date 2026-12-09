@@ -1,0 +1,2471 @@
+{
+  "$defs": {
+    "DataActorAnimation": {
+      "additionalProperties": false,
+      "description": "Explicit sequence animation state for `set_actor_animation`.",
+      "properties": {
+        "duration": {
+          "description": "Initial frame countdown.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "durations": {
+          "description": "Per-frame duration table.",
+          "items": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "index": {
+          "description": "Starting frame index.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "word": {
+          "description": "Mapping selector word.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "word",
+        "index",
+        "duration",
+        "durations"
+      ],
+      "type": "object"
+    },
+    "DataActorChunkWrite": {
+      "additionalProperties": false,
+      "description": "Actor-relative map chunk write entry `(dx_px, dy_px, chunk_id)`.",
+      "properties": {
+        "chunk_id": {
+          "description": "Chunk id.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "dx": {
+          "description": "Pixel X offset from actor.",
+          "format": "int32",
+          "type": "integer"
+        },
+        "dy": {
+          "description": "Pixel Y offset from actor.",
+          "format": "int32",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "dx",
+        "dy",
+        "chunk_id"
+      ],
+      "type": "object"
+    },
+    "DataActorRef": {
+      "description": "Actor reference operand.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Party member by slot (`0..=4`).",
+          "properties": {
+            "kind": {
+              "const": "party_member",
+              "type": "string"
+            },
+            "slot": {
+              "description": "Zero-based party slot.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "slot"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Map field object by index in the map's NPC list.",
+          "properties": {
+            "index": {
+              "description": "Zero-based NPC index.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "npc",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "index"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Party character resolved dynamically by character id.",
+          "properties": {
+            "id": {
+              "description": "Character roster id (`0..=10`).",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "character",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "DataAxis": {
+      "description": "Coordinate axis for alignment and comparisons.",
+      "oneOf": [
+        {
+          "const": "x",
+          "description": "Horizontal coordinate.",
+          "type": "string"
+        },
+        {
+          "const": "y",
+          "description": "Vertical coordinate.",
+          "type": "string"
+        }
+      ]
+    },
+    "DataCameraSubject": {
+      "description": "Camera pan target.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Literal pixel coordinates.",
+          "properties": {
+            "kind": {
+              "const": "at",
+              "type": "string"
+            },
+            "x": {
+              "description": "Pixel X.",
+              "format": "int32",
+              "type": "integer"
+            },
+            "y": {
+              "description": "Pixel Y.",
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "x",
+            "y"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Track an actor's live position.",
+          "properties": {
+            "actor": {
+              "$ref": "#/$defs/DataActorRef",
+              "description": "Target actor."
+            },
+            "kind": {
+              "const": "actor",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "actor"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Actor's X with literal Y.",
+          "properties": {
+            "actor": {
+              "$ref": "#/$defs/DataActorRef",
+              "description": "Target actor."
+            },
+            "kind": {
+              "const": "actor_x",
+              "type": "string"
+            },
+            "y": {
+              "description": "Pixel Y.",
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "actor",
+            "y"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Actor's position shifted along X.",
+          "properties": {
+            "actor": {
+              "$ref": "#/$defs/DataActorRef",
+              "description": "Target actor."
+            },
+            "dx": {
+              "description": "Pixel X delta.",
+              "format": "int32",
+              "type": "integer"
+            },
+            "kind": {
+              "const": "actor_shifted",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "actor",
+            "dx"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "DataCell": {
+      "additionalProperties": false,
+      "description": "Grid cell coordinates.",
+      "properties": {
+        "x": {
+          "description": "Column in 16-pixel cells.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "y": {
+          "description": "Row in 16-pixel cells.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ],
+      "type": "object"
+    },
+    "DataChunkWrite": {
+      "additionalProperties": false,
+      "description": "Absolute map chunk write entry `(chunk_x, chunk_y, chunk_id)`.",
+      "properties": {
+        "chunk_id": {
+          "description": "Chunk id.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "x": {
+          "description": "Chunk column.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "y": {
+          "description": "Chunk row.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "chunk_id"
+      ],
+      "type": "object"
+    },
+    "DataCoordCmp": {
+      "description": "Unsigned word comparison predicate for coordinate branches.",
+      "oneOf": [
+        {
+          "const": "equal",
+          "description": "`==`.",
+          "type": "string"
+        },
+        {
+          "const": "not_equal",
+          "description": "`!=`.",
+          "type": "string"
+        },
+        {
+          "const": "below",
+          "description": "`<`.",
+          "type": "string"
+        },
+        {
+          "const": "at_most",
+          "description": "`<=`.",
+          "type": "string"
+        },
+        {
+          "const": "above",
+          "description": "`>`.",
+          "type": "string"
+        },
+        {
+          "const": "at_least",
+          "description": "`>=`.",
+          "type": "string"
+        }
+      ]
+    },
+    "DataDialogueSource": {
+      "description": "Dialogue entry source.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Literal entry index in the active dialogue tree.",
+          "properties": {
+            "id": {
+              "description": "Entry index.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "entry",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Entry index read off a map NPC's `dialogue_id`.",
+          "properties": {
+            "actor": {
+              "$ref": "#/$defs/DataActorRef",
+              "description": "Target NPC actor."
+            },
+            "kind": {
+              "const": "npc_dialogue_id",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "actor"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Standalone system line outside dialogue trees.",
+          "properties": {
+            "kind": {
+              "const": "cannot_get_off",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "DataDialogueWindow": {
+      "description": "Dialogue window routine style.",
+      "oneOf": [
+        {
+          "const": "standard",
+          "description": "Standard field dialogue window.",
+          "type": "string"
+        },
+        {
+          "const": "retained",
+          "description": "Retained window (for battle/map-change handoffs).",
+          "type": "string"
+        },
+        {
+          "const": "cutscene",
+          "description": "Cutscene window that fades out on close.",
+          "type": "string"
+        },
+        {
+          "const": "cutscene3",
+          "description": "Cutscene window that leaves panels up on close.",
+          "type": "string"
+        },
+        {
+          "const": "ending_intro",
+          "description": "Ending intro window.",
+          "type": "string"
+        },
+        {
+          "const": "ending",
+          "description": "Ending auto-paced window.",
+          "type": "string"
+        },
+        {
+          "const": "cutscene5",
+          "description": "Resume cutscene-5 window.",
+          "type": "string"
+        },
+        {
+          "const": "inline",
+          "description": "Inline dialogue window.",
+          "type": "string"
+        }
+      ]
+    },
+    "DataDirection": {
+      "description": "Cardinal facing direction.",
+      "oneOf": [
+        {
+          "const": "up",
+          "description": "Toward lower Y.",
+          "type": "string"
+        },
+        {
+          "const": "down",
+          "description": "Toward higher Y.",
+          "type": "string"
+        },
+        {
+          "const": "left",
+          "description": "Toward lower X.",
+          "type": "string"
+        },
+        {
+          "const": "right",
+          "description": "Toward higher X.",
+          "type": "string"
+        }
+      ]
+    },
+    "DataFlag": {
+      "additionalProperties": false,
+      "description": "Flag operand.",
+      "properties": {
+        "bank": {
+          "$ref": "#/$defs/DataFlagBank",
+          "description": "Flag bank."
+        },
+        "id": {
+          "description": "Flag bit index within the bank.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "bank",
+        "id"
+      ],
+      "type": "object"
+    },
+    "DataFlagBank": {
+      "description": "Flag bank selector.",
+      "oneOf": [
+        {
+          "const": "event",
+          "description": "Persistent event flags (`$000..=$1FF`, chests at `$100..`).",
+          "type": "string"
+        },
+        {
+          "const": "temp",
+          "description": "Temporary event flags (`$000..=$FF`).",
+          "type": "string"
+        },
+        {
+          "const": "town",
+          "description": "Town discovery flags (`$000..=$7F`).",
+          "type": "string"
+        }
+      ]
+    },
+    "DataMoneyTest": {
+      "description": "Purse comparison mode for `branch_if_money_below`.",
+      "oneOf": [
+        {
+          "const": "sign_of_difference",
+          "description": "Wrapping difference sign bit.",
+          "type": "string"
+        },
+        {
+          "const": "unsigned",
+          "description": "Unsigned longword compare.",
+          "type": "string"
+        }
+      ]
+    },
+    "DataNpcDrift": {
+      "additionalProperties": false,
+      "description": "One drifting NPC record for `drift_npcs`.",
+      "properties": {
+        "npc": {
+          "description": "Map NPC index.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "step_x": {
+          "description": "Signed 16.16 X increment per frame.",
+          "format": "int32",
+          "type": "integer"
+        },
+        "step_y": {
+          "description": "Signed 16.16 Y increment per frame.",
+          "format": "int32",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "npc",
+        "step_x",
+        "step_y"
+      ],
+      "type": "object"
+    },
+    "DataSceneOp": {
+      "description": "One serialized instruction in a [`DataSceneProgram`].",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Resume the suspended dialogue cursor.",
+          "properties": {
+            "op": {
+              "const": "run_dialogue_resume",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Fade palette in.",
+          "properties": {
+            "op": {
+              "const": "fade_in",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Fade palette out.",
+          "properties": {
+            "op": {
+              "const": "fade_out",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Clear VRAM/CRAM (preceded by fade out).",
+          "properties": {
+            "op": {
+              "const": "init_vram_and_cram",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Recover full party HP/TP/status/skill uses.",
+          "properties": {
+            "op": {
+              "const": "recover_stats",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Overlap party followers onto leader.",
+          "properties": {
+            "op": {
+              "const": "overlap_characters",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Destroy the most recently created panel.",
+          "properties": {
+            "op": {
+              "const": "panel_destroy_last",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Destroy all staged panels.",
+          "properties": {
+            "op": {
+              "const": "panel_destroy_all",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Flush staged planes (1 frame).",
+          "properties": {
+            "op": {
+              "const": "dma_planes",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "End the scene.",
+          "properties": {
+            "op": {
+              "const": "end",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Resume the suspended dialogue cursor with a named window routine.",
+          "properties": {
+            "op": {
+              "const": "run_dialogue_resume_with_window",
+              "type": "string"
+            },
+            "window": {
+              "$ref": "#/$defs/DataDialogueWindow",
+              "description": "Window setup style."
+            }
+          },
+          "required": [
+            "op",
+            "window"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Select a dialogue tree by ROM address.",
+          "properties": {
+            "op": {
+              "const": "set_dialogue_tree",
+              "type": "string"
+            },
+            "rom_addr": {
+              "description": "Dialogue tree ROM address.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "op",
+            "rom_addr"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Unconditional jump to op index `to`.",
+          "properties": {
+            "op": {
+              "const": "jump",
+              "type": "string"
+            },
+            "to": {
+              "description": "Target op index.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "op",
+            "to"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Block for `ticks` map-update frames.",
+          "properties": {
+            "op": {
+              "const": "wait",
+              "type": "string"
+            },
+            "ticks": {
+              "description": "Tick count.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "op",
+            "ticks"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Block for `frames` VBlank frames without map updates.",
+          "properties": {
+            "frames": {
+              "description": "Frame count.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "wait_frames",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "frames"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Play a sound or music track.",
+          "properties": {
+            "id": {
+              "description": "Retail sound id.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "play_sound",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Update saved music index.",
+          "properties": {
+            "id": {
+              "description": "Retail sound id.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "set_saved_music",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Start an event battle by index.",
+          "properties": {
+            "index": {
+              "description": "Event battle index.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "start_battle",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "index"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Set `Char_Move_Flags` bits.",
+          "properties": {
+            "bits": {
+              "description": "Raw flag bits.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "set_follow_mode",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "bits"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Set `FieldObj_Step_Offset` (`0..=2`).",
+          "properties": {
+            "op": {
+              "const": "set_step_offset",
+              "type": "string"
+            },
+            "value": {
+              "description": "Step speed offset.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Set cutscene sprite suppression mode.",
+          "properties": {
+            "enabled": {
+              "description": "Literal flag value.",
+              "type": "boolean"
+            },
+            "op": {
+              "const": "set_render_sprites_in_cutscene",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "enabled"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Create a presentation panel by id.",
+          "properties": {
+            "id": {
+              "description": "Panel id.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "panel_create",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Return from the scene with explicit `d0` value.",
+          "properties": {
+            "op": {
+              "const": "return",
+              "type": "string"
+            },
+            "value": {
+              "description": "Return value.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Open a dialogue line and block until it closes.",
+          "properties": {
+            "op": {
+              "const": "run_dialogue",
+              "type": "string"
+            },
+            "source": {
+              "$ref": "#/$defs/DataDialogueSource",
+              "description": "Where the dialogue index comes from."
+            },
+            "window": {
+              "$ref": "#/$defs/DataDialogueWindow",
+              "default": "standard",
+              "description": "Window setup style."
+            }
+          },
+          "required": [
+            "op",
+            "source"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Write a flag.",
+          "properties": {
+            "flag": {
+              "$ref": "#/$defs/DataFlag",
+              "description": "Target flag."
+            },
+            "op": {
+              "const": "set_flag",
+              "type": "string"
+            },
+            "value": {
+              "description": "New value.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "op",
+            "flag",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Flip a flag in place.",
+          "properties": {
+            "flag": {
+              "$ref": "#/$defs/DataFlag",
+              "description": "Target flag."
+            },
+            "op": {
+              "const": "toggle_flag",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "flag"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Skip `count` following ops.",
+          "properties": {
+            "count": {
+              "description": "Ops to skip.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "skip_ops",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "count"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Skip `skip` ops unless the current map is listed in `maps`.",
+          "properties": {
+            "maps": {
+              "description": "Map ids that do not skip.",
+              "items": {
+                "format": "uint16",
+                "maximum": 65535,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "op": {
+              "const": "skip_unless_map",
+              "type": "string"
+            },
+            "skip": {
+              "description": "Ops skipped otherwise.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "op",
+            "maps",
+            "skip"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Branch on a flag value.",
+          "properties": {
+            "flag": {
+              "$ref": "#/$defs/DataFlag",
+              "description": "Flag tested."
+            },
+            "if_clear": {
+              "description": "Target op index when clear.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "if_set": {
+              "description": "Target op index when set.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "branch_flag",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "flag",
+            "if_set",
+            "if_clear"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Ask a yes/no choice and branch.",
+          "properties": {
+            "if_no": {
+              "description": "Target op index on no.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "if_yes": {
+              "description": "Target op index on yes.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "branch_choice",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "if_yes",
+            "if_no"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Branch when the last dialogue ended at `$FF`.",
+          "properties": {
+            "if_ended": {
+              "description": "Target op index when ended.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "branch_dialogue_end",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "if_ended"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Branch on whether two actors share a cell coordinate.",
+          "properties": {
+            "a": {
+              "$ref": "#/$defs/DataActorRef",
+              "description": "First actor."
+            },
+            "axis": {
+              "$ref": "#/$defs/DataAxis",
+              "description": "Compared axis."
+            },
+            "b": {
+              "$ref": "#/$defs/DataActorRef",
+              "description": "Second actor."
+            },
+            "if_aligned": {
+              "description": "Target op index when aligned.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "if_not": {
+              "description": "Target op index otherwise.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "branch_if_aligned",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "a",
+            "b",
+            "axis",
+            "if_aligned",
+            "if_not"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Branch on whether `a`'s coordinate is greater than `b`'s.",
+          "properties": {
+            "a": {
+              "$ref": "#/$defs/DataActorRef",
+              "description": "Left-hand actor."
+            },
+            "axis": {
+              "$ref": "#/$defs/DataAxis",
+              "description": "Compared axis."
+            },
+            "b": {
+              "$ref": "#/$defs/DataActorRef",
+              "description": "Right-hand actor."
+            },
+            "if_greater": {
+              "description": "Target op index when greater.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "if_not": {
+              "description": "Target op index otherwise.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "branch_if_actor_greater",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "a",
+            "b",
+            "axis",
+            "if_greater",
+            "if_not"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Branch on an actor's pixel coordinate against a literal word.",
+          "properties": {
+            "actor": {
+              "$ref": "#/$defs/DataActorRef",
+              "description": "Inspected actor."
+            },
+            "axis": {
+              "$ref": "#/$defs/DataAxis",
+              "description": "Axis read."
+            },
+            "cmp": {
+              "$ref": "#/$defs/DataCoordCmp",
+              "description": "Unsigned comparison predicate."
+            },
+            "if_false": {
+              "description": "Target op index when false.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "if_true": {
+              "description": "Target op index when true.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "branch_if_actor_coord",
+              "type": "string"
+            },
+            "value": {
+              "description": "Literal pixel coordinate.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "op",
+            "actor",
+            "axis",
+            "cmp",
+            "value",
+            "if_true",
+            "if_false"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Branch on whether a character is in the active party.",
+          "properties": {
+            "if_absent": {
+              "description": "Target op index when absent.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "if_present": {
+              "description": "Target op index when present.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "branch_if_party_member",
+              "type": "string"
+            },
+            "who": {
+              "description": "Character id.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "op",
+            "who",
+            "if_present",
+            "if_absent"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Branch on whether current meseta is below `amount`.",
+          "properties": {
+            "amount": {
+              "description": "Threshold amount.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "if_below": {
+              "description": "Target op index when below.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "if_not": {
+              "description": "Target op index otherwise.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "branch_if_money_below",
+              "type": "string"
+            },
+            "test": {
+              "$ref": "#/$defs/DataMoneyTest",
+              "default": "unsigned",
+              "description": "Comparison mode."
+            }
+          },
+          "required": [
+            "op",
+            "amount",
+            "if_below",
+            "if_not"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Branch on whether all 40 inventory slots are full.",
+          "properties": {
+            "if_full": {
+              "description": "Target op index when full.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "if_not": {
+              "description": "Target op index otherwise.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "branch_if_inventory_full",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "if_full",
+            "if_not"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Branch on whether a vehicle is mounted.",
+          "properties": {
+            "if_mounted": {
+              "description": "Target op index when mounted.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "if_on_foot": {
+              "description": "Target op index on foot.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "branch_if_vehicle",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "if_mounted",
+            "if_on_foot"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Start an actor walking to a cell (non-blocking).",
+          "properties": {
+            "actor": {
+              "$ref": "#/$defs/DataActorRef",
+              "description": "Actor that walks."
+            },
+            "op": {
+              "const": "move_actor",
+              "type": "string"
+            },
+            "to": {
+              "$ref": "#/$defs/DataCell",
+              "description": "Destination cell."
+            }
+          },
+          "required": [
+            "op",
+            "actor",
+            "to"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Walk an actor to a pixel position.",
+          "properties": {
+            "actor": {
+              "$ref": "#/$defs/DataActorRef",
+              "description": "Actor that walks."
+            },
+            "op": {
+              "const": "move_actor_to",
+              "type": "string"
+            },
+            "wait": {
+              "description": "Block until arrival.",
+              "type": "boolean"
+            },
+            "x": {
+              "description": "Target pixel X.",
+              "format": "int32",
+              "type": "integer"
+            },
+            "y": {
+              "description": "Target pixel Y.",
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "op",
+            "actor",
+            "x",
+            "y",
+            "wait"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Walk an actor to another actor's current cell.",
+          "properties": {
+            "actor": {
+              "$ref": "#/$defs/DataActorRef",
+              "description": "Actor that walks."
+            },
+            "op": {
+              "const": "move_actor_to_actor",
+              "type": "string"
+            },
+            "target": {
+              "$ref": "#/$defs/DataActorRef",
+              "description": "Actor whose cell is targeted."
+            },
+            "wait": {
+              "description": "Block until arrival.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "op",
+            "actor",
+            "target",
+            "wait"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Align an actor to another actor on one axis.",
+          "properties": {
+            "actor": {
+              "$ref": "#/$defs/DataActorRef",
+              "description": "Actor that walks."
+            },
+            "axis": {
+              "$ref": "#/$defs/DataAxis",
+              "description": "Axis copied."
+            },
+            "op": {
+              "const": "move_actor_to_actor_axis",
+              "type": "string"
+            },
+            "target": {
+              "$ref": "#/$defs/DataActorRef",
+              "description": "Actor supplying the axis coordinate."
+            },
+            "wait": {
+              "description": "Block until arrival.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "op",
+            "actor",
+            "target",
+            "axis",
+            "wait"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Walk an actor by a pixel offset from its current cell.",
+          "properties": {
+            "actor": {
+              "$ref": "#/$defs/DataActorRef",
+              "description": "Actor that walks."
+            },
+            "dx": {
+              "description": "Pixel X delta.",
+              "format": "int32",
+              "type": "integer"
+            },
+            "dy": {
+              "description": "Pixel Y delta.",
+              "format": "int32",
+              "type": "integer"
+            },
+            "op": {
+              "const": "move_actor_offset",
+              "type": "string"
+            },
+            "wait": {
+              "description": "Block until arrival.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "op",
+            "actor",
+            "dx",
+            "dy",
+            "wait"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Issue a retail NPC movement command byte.",
+          "properties": {
+            "actor": {
+              "$ref": "#/$defs/DataActorRef",
+              "description": "Target actor."
+            },
+            "command": {
+              "description": "Retail command byte.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "move_actor_command",
+              "type": "string"
+            },
+            "wait": {
+              "description": "Block until step completes.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "op",
+            "actor",
+            "command",
+            "wait"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Place an actor directly at pixel coordinates.",
+          "properties": {
+            "actor": {
+              "$ref": "#/$defs/DataActorRef",
+              "description": "Target actor."
+            },
+            "op": {
+              "const": "place_actor",
+              "type": "string"
+            },
+            "x": {
+              "description": "Pixel X.",
+              "format": "int32",
+              "type": "integer"
+            },
+            "y": {
+              "description": "Pixel Y.",
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "op",
+            "actor",
+            "x",
+            "y"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Set an actor's destination without starting a scripted walk.",
+          "properties": {
+            "actor": {
+              "$ref": "#/$defs/DataActorRef",
+              "description": "Target actor."
+            },
+            "op": {
+              "const": "set_actor_dest",
+              "type": "string"
+            },
+            "x": {
+              "description": "Pixel X.",
+              "format": "int32",
+              "type": "integer"
+            },
+            "y": {
+              "description": "Pixel Y.",
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "op",
+            "actor",
+            "x",
+            "y"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Turn an actor to face a cardinal direction.",
+          "properties": {
+            "actor": {
+              "$ref": "#/$defs/DataActorRef",
+              "description": "Target actor."
+            },
+            "facing": {
+              "$ref": "#/$defs/DataDirection",
+              "description": "New facing."
+            },
+            "op": {
+              "const": "face",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "actor",
+            "facing"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Turn `actor` to face the opposite of `of`.",
+          "properties": {
+            "actor": {
+              "$ref": "#/$defs/DataActorRef",
+              "description": "Actor that turns."
+            },
+            "of": {
+              "$ref": "#/$defs/DataActorRef",
+              "description": "Actor whose facing is flipped."
+            },
+            "op": {
+              "const": "face_opposite_of",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "actor",
+            "of"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Turn all occupied party members to a shared facing.",
+          "properties": {
+            "facing": {
+              "$ref": "#/$defs/DataDirection",
+              "description": "Shared facing."
+            },
+            "op": {
+              "const": "face_party",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "facing"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Select an explicit animation sequence on an actor.",
+          "properties": {
+            "actor": {
+              "$ref": "#/$defs/DataActorRef",
+              "description": "Target actor."
+            },
+            "animation": {
+              "$ref": "#/$defs/DataActorAnimation",
+              "description": "Sequence state."
+            },
+            "op": {
+              "const": "set_actor_animation",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "actor",
+            "animation"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Drift map NPCs by fixed 16.16 pixel increments for `frames` ticks.",
+          "properties": {
+            "drifts": {
+              "description": "Per-NPC drift entries.",
+              "items": {
+                "$ref": "#/$defs/DataNpcDrift"
+              },
+              "type": "array"
+            },
+            "frames": {
+              "description": "Frame count.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "drift_npcs",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "drifts",
+            "frames"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Block until an actor finishes walking.",
+          "properties": {
+            "actor": {
+              "$ref": "#/$defs/DataActorRef",
+              "description": "Actor waited on."
+            },
+            "op": {
+              "const": "wait_for_actor",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "actor"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Pan camera to a target and wait for arrival.",
+          "properties": {
+            "op": {
+              "const": "pan_camera",
+              "type": "string"
+            },
+            "speed": {
+              "description": "Pan speed in pixels per frame.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "subject": {
+              "$ref": "#/$defs/DataCameraSubject",
+              "description": "Target subject."
+            }
+          },
+          "required": [
+            "op",
+            "subject",
+            "speed"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Load a map and place the party.",
+          "properties": {
+            "align": {
+              "description": "Follower alignment byte.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "clear_load_flags": {
+              "description": "`Map_Load_Flags` bits to clear.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "facing": {
+              "$ref": "#/$defs/DataDirection",
+              "description": "Arrival facing."
+            },
+            "map": {
+              "description": "Target map id.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "load_map",
+              "type": "string"
+            },
+            "prev_map": {
+              "description": "Previous map id.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "start_x": {
+              "description": "Start X in 8-pixel units.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "start_y": {
+              "description": "Start Y in 8-pixel units.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "op",
+            "map",
+            "prev_map",
+            "start_x",
+            "start_y",
+            "facing",
+            "align",
+            "clear_load_flags"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Restore selected map chunks to the base layout.",
+          "properties": {
+            "chunks": {
+              "description": "Base chunk records.",
+              "items": {
+                "$ref": "#/$defs/DataChunkWrite"
+              },
+              "type": "array"
+            },
+            "op": {
+              "const": "restore_map_chunks",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "chunks"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Write map chunks relative to an actor's position.",
+          "properties": {
+            "actor": {
+              "$ref": "#/$defs/DataActorRef",
+              "description": "Reference actor."
+            },
+            "chunks": {
+              "description": "Actor-relative chunk writes.",
+              "items": {
+                "$ref": "#/$defs/DataActorChunkWrite"
+              },
+              "type": "array"
+            },
+            "op": {
+              "const": "write_actor_map_chunks",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "actor",
+            "chunks"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Write map chunks at absolute chunk coordinates.",
+          "properties": {
+            "chunks": {
+              "description": "Absolute chunk writes.",
+              "items": {
+                "$ref": "#/$defs/DataChunkWrite"
+              },
+              "type": "array"
+            },
+            "op": {
+              "const": "write_map_chunks",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "chunks"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Put a character in a party slot.",
+          "properties": {
+            "op": {
+              "const": "join_party",
+              "type": "string"
+            },
+            "slot": {
+              "description": "Zero-based party slot.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "who": {
+              "description": "Character id.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "op",
+            "slot",
+            "who"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Remove a character from the party.",
+          "properties": {
+            "op": {
+              "const": "remove_party_member",
+              "type": "string"
+            },
+            "who": {
+              "description": "Character id.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "op",
+            "who"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Replace all five party slots at once.",
+          "properties": {
+            "op": {
+              "const": "set_party",
+              "type": "string"
+            },
+            "slots": {
+              "description": "Five optional character ids.",
+              "items": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "maxItems": 5,
+              "minItems": 5,
+              "type": "array"
+            }
+          },
+          "required": [
+            "op",
+            "slots"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Copy one character field-object struct over another.",
+          "properties": {
+            "from": {
+              "description": "Source slot.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "copy_char_slot",
+              "type": "string"
+            },
+            "to": {
+              "description": "Destination slot.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "op",
+            "from",
+            "to"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Exchange two character field-object structs.",
+          "properties": {
+            "a": {
+              "description": "First slot.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "b": {
+              "description": "Second slot.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "swap_char_slots",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "a",
+            "b"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Promote an NPC field object into a party slot.",
+          "properties": {
+            "art_tile": {
+              "description": "Art tile.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "char_id": {
+              "description": "Character id.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "facing": {
+              "$ref": "#/$defs/DataDirection",
+              "description": "Arrival facing."
+            },
+            "npc": {
+              "description": "Map NPC index.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "promote_npc_to_char",
+              "type": "string"
+            },
+            "slot": {
+              "description": "Party slot.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "op",
+            "npc",
+            "char_id",
+            "slot",
+            "art_tile",
+            "facing"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Despawn consecutive map NPCs.",
+          "properties": {
+            "count": {
+              "description": "Count of consecutive objects.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "npc_index": {
+              "description": "First NPC index.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "despawn_npc",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "npc_index",
+            "count"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Override a map NPC's dialogue entry id.",
+          "properties": {
+            "dialogue_id": {
+              "description": "New dialogue entry id.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "npc_index": {
+              "description": "Map NPC index.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "set_npc_dialogue",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "npc_index",
+            "dialogue_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Set an actor's art tile.",
+          "properties": {
+            "actor": {
+              "$ref": "#/$defs/DataActorRef",
+              "description": "Target actor."
+            },
+            "op": {
+              "const": "set_art_tile",
+              "type": "string"
+            },
+            "tile": {
+              "description": "VRAM tile number.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "op",
+            "actor",
+            "tile"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Add meseta to the party purse.",
+          "properties": {
+            "amount": {
+              "description": "Amount added.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "add_money",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "amount"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Subtract meseta from the party purse.",
+          "properties": {
+            "amount": {
+              "description": "Amount subtracted.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "subtract_money",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "amount"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Add an item to inventory.",
+          "properties": {
+            "item": {
+              "description": "Item id.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "add_item",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "item"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Remove an item from inventory.",
+          "properties": {
+            "item": {
+              "description": "Item id.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "remove_item",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "item"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Heal every party member by `amount` HP and clear status.",
+          "properties": {
+            "amount": {
+              "description": "Healing amount.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "restore_party_hp",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "amount"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Set `World_Index` (`0..=5`).",
+          "properties": {
+            "op": {
+              "const": "set_world_index",
+              "type": "string"
+            },
+            "world": {
+              "description": "World index.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "op",
+            "world"
+          ],
+          "type": "object"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Schema for `<mod-dir>/scenes/*.json`, generated directly from `psiv_data::DataSceneProgram`.",
+  "properties": {
+    "event_id": {
+      "description": "`Event_Index` value this scene handles (may override an existing event\nor register a new custom id).",
+      "format": "uint16",
+      "maximum": 65535,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "format_version": {
+      "const": 1,
+      "description": "Wire format version; must equal [`DATA_SCENE_FORMAT_VERSION`].",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "name": {
+      "description": "Human-readable scene identifier for diagnostics.",
+      "minLength": 1,
+      "pattern": "\\S",
+      "type": "string"
+    },
+    "ops": {
+      "description": "Flat instruction list executed by `psiv-core`'s `SceneRunner`.",
+      "items": {
+        "$ref": "#/$defs/DataSceneOp"
+      },
+      "type": "array"
+    },
+    "target_map": {
+      "description": "Optional map id scoping load-time NPC and map-bound dialogue checks.",
+      "format": "uint16",
+      "maximum": 65535,
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "format_version",
+    "name",
+    "event_id",
+    "ops"
+  ],
+  "title": "PSIV Mod Scene Program (scenes/*.json)",
+  "type": "object"
+}

@@ -67,6 +67,37 @@ fn broken_mod_error_view_formats_fields_and_resolves_disable_target() {
     );
     let syntax_view = ModErrorView::from_error(&source, &syntax_err);
     assert_eq!(syntax_view.disable_target, None);
+
+    // Mod with `"enabled": false` in mod.json enabled via settings.json still gets Disable & Retry.
+    let settings_dir = mods_dir.join("settings-enabled");
+    let mut settings_manifest = ModManifest::new("settings-enabled", "Settings Enabled", "1.0.0");
+    settings_manifest.enabled = false;
+    init_mod_dir(&settings_dir, &settings_manifest).unwrap();
+    let settings_err = ModError::new(
+        "settings-enabled",
+        "battle/enemies.json",
+        "invalid value: integer `70000`, expected u16",
+    );
+    let without_settings = ModErrorView::from_error(&source, &settings_err);
+    assert_eq!(without_settings.disable_target, None);
+
+    let user_mods = ModUserSettings {
+        enabled: vec!["settings-enabled".to_owned()],
+        disabled: Vec::new(),
+        load_order: Vec::new(),
+    };
+    let with_settings = ModErrorView::from_error_with_settings(&source, &settings_err, &user_mods);
+    assert_eq!(
+        with_settings.disable_target,
+        Some(DisableTarget {
+            mod_id: "settings-enabled".to_owned(),
+            mod_dir: settings_dir,
+        })
+    );
+    assert_eq!(
+        with_settings.disable_button_label.as_deref(),
+        Some("Disable `settings-enabled` & Retry")
+    );
 }
 
 #[test]

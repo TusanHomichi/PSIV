@@ -219,6 +219,9 @@ impl Field {
                     true,
                 );
             }
+            if let Some(post_process) = self.post_process.as_mut() {
+                post_process.bind_mut().disable();
+            }
             return;
         }
         let viewport_size = self.base().get_viewport_rect().size;
@@ -259,6 +262,18 @@ impl Field {
         } else {
             viewport_size
         };
+        let logical_size = if letterbox_on {
+            Vector2::new(BASE_WIDTH, BASE_HEIGHT)
+        } else if plan.mask_enabled {
+            Vector2::new(plan.mask_world_w, plan.mask_world_h)
+        } else {
+            Vector2::new(BASE_WIDTH, BASE_HEIGHT)
+        };
+        if let Some(post_process) = self.post_process.as_mut() {
+            post_process
+                .bind_mut()
+                .sync_playfield(viewport_size, playfield_size, logical_size);
+        }
         if let Some(pillarbox) = self.pillarbox.as_mut() {
             pillarbox
                 .bind_mut()

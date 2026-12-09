@@ -39,12 +39,17 @@ pub(crate) type AddedRecordOwners = BTreeMap<(String, String, String), String>;
 /// Set of `(rel_file, table_path, record_id)` records added or edited by active mods.
 pub(crate) type TouchedRecords = BTreeSet<(String, String, String)>;
 
+/// Map recording which mod deleted each `(rel_file, table_path, record_id)`
+/// (cleared if a later mod re-adds the same key).
+pub(crate) type DeletedRecords = BTreeMap<(String, String, String), String>;
+
 /// Per-patch state threaded through [`apply_at_slice`] and [`apply_keyed_array`].
 pub(crate) struct ApplyContext<'a> {
     pub(crate) strict_base_keys: bool,
     pub(crate) mod_id: Option<&'a str>,
     pub(crate) added_owners: Option<&'a mut AddedRecordOwners>,
     pub(crate) touched: Option<&'a mut TouchedRecords>,
+    pub(crate) deleted: Option<&'a mut DeletedRecords>,
     pub(crate) added_tables: BTreeSet<String>,
 }
 
@@ -55,6 +60,7 @@ impl<'a> ApplyContext<'a> {
             mod_id: None,
             added_owners: None,
             touched: None,
+            deleted: None,
             added_tables: BTreeSet::new(),
         }
     }
@@ -77,26 +83,31 @@ impl<'a> ApplyContext<'a> {
 
     pub(crate) fn record_added(&mut self, rel_file: &str, table_label: &str, id_key: &str) {
         self.added_tables.insert(table_label.to_owned());
+        let key = (
+            rel_file.to_owned(),
+            table_label.to_owned(),
+            id_key.to_owned(),
+        );
+        if let Some(deleted) = self.deleted.as_deref_mut() {
+            deleted.remove(&key);
+        }
         if let (Some(mod_id), Some(owners)) = (self.mod_id, self.added_owners.as_deref_mut()) {
-            owners.insert(
-                (
-                    rel_file.to_owned(),
-                    table_label.to_owned(),
-                    id_key.to_owned(),
-                ),
-                mod_id.to_owned(),
-            );
+            owners.insert(key, mod_id.to_owned());
         }
     }
 
     pub(crate) fn record_deleted(&mut self, rel_file: &str, table_label: &str, id_key: &str) {
         self.added_tables.insert(table_label.to_owned());
+        let key = (
+            rel_file.to_owned(),
+            table_label.to_owned(),
+            id_key.to_owned(),
+        );
         if let Some(owners) = self.added_owners.as_deref_mut() {
-            owners.remove(&(
-                rel_file.to_owned(),
-                table_label.to_owned(),
-                id_key.to_owned(),
-            ));
+            owners.remove(&key);
+        }
+        if let (Some(mod_id), Some(deleted)) = (self.mod_id, self.deleted.as_deref_mut()) {
+            deleted.insert(key, mod_id.to_owned());
         }
         self.record_touched(rel_file, table_label, id_key);
     }
@@ -133,8 +144,8 @@ pub fn apply_json_patch(base: &mut Value, patch: &Value, rel_file: &str) -> Resu
     Ok(())
 }
 
-/// Like [`apply_json_patch`], tracking multi-mod added-record ownership and
-/// touched records for [`super::PackOverlay`].
+/// Like [`apply_json_patch`], tracking multi-mod added-record ownership,
+/// touched records, and deleted records for [`super::PackOverlay`].
 pub(crate) fn apply_json_patch_tracked(
     base: &mut Value,
     patch: &Value,
@@ -142,6 +153,7 @@ pub(crate) fn apply_json_patch_tracked(
     mod_id: &str,
     added_owners: &mut AddedRecordOwners,
     touched: &mut TouchedRecords,
+    deleted: &mut DeletedRecords,
 ) -> Result<(), String> {
     let baseline = schema_check::prepare_baseline(rel_file, base);
     let mut ctx = ApplyContext {
@@ -149,6 +161,7 @@ pub(crate) fn apply_json_patch_tracked(
         mod_id: Some(mod_id),
         added_owners: Some(added_owners),
         touched: Some(touched),
+        deleted: Some(deleted),
         added_tables: BTreeSet::new(),
     };
     apply_at_slice(base, patch, rel_file, &[], &[], &mut ctx)?;

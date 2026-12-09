@@ -679,10 +679,35 @@ fn has_standing_y_marker(header: &[u8; RETAIL_HEADER_LOGICAL_BYTES]) -> bool {
     &header[RUST_STANDING_Y_OFFSET..RUST_STANDING_Y_OFFSET + 2] == STANDING_Y_MARKER
 }
 
+fn has_valid_dungeon_exit(header: &[u8; RETAIL_HEADER_LOGICAL_BYTES]) -> bool {
+    let index = header[RUST_DUNGEON_EXIT_OFFSET + 2];
+    header[RUST_DUNGEON_EXIT_OFFSET] == b'T'
+        && header[RUST_DUNGEON_EXIT_OFFSET + 1] == b'R'
+        && header[RUST_DUNGEON_EXIT_OFFSET + 3] == !index
+        && index < 0x80
+}
+
+fn has_valid_saved_party(header: &[u8; RETAIL_HEADER_LOGICAL_BYTES]) -> bool {
+    if header[RUST_SAVED_PARTY_OFFSET] != b'P' || header[RUST_SAVED_PARTY_OFFSET + 1] != b'S' {
+        return false;
+    }
+    let slots = &header[RUST_SAVED_PARTY_OFFSET + 2..RUST_SAVED_PARTY_OFFSET + 2 + PARTY_SLOTS];
+    let sum = slots.iter().fold(0_u8, |acc, &byte| acc.wrapping_add(byte));
+    header[RUST_SAVED_PARTY_OFFSET + 2 + PARTY_SLOTS] == !sum
+        && slots.iter().any(|&byte| byte != CharId::EMPTY)
+}
+
 fn has_native_metadata(header: &[u8; RETAIL_HEADER_LOGICAL_BYTES]) -> bool {
-    header[RUST_ROSTER_MASK_OFFSET..RUST_STANDING_Y_OFFSET]
-        .iter()
-        .any(|&byte| byte != 0)
+    if has_valid_dungeon_exit(header) || has_valid_saved_party(header) {
+        return true;
+    }
+    let mask = read_u16(header, RUST_ROSTER_MASK_OFFSET);
+    let valid_roster_bits = (1_u16 << crate::CHARACTER_COUNT) - 1;
+    mask != 0
+        && (mask & !valid_roster_bits) == 0
+        && header[RUST_DUNGEON_EXIT_OFFSET..RUST_STANDING_Y_OFFSET]
+            .iter()
+            .all(|&byte| byte == 0)
 }
 
 fn validate_slot(slot: usize) -> Result<(), SaveError> {

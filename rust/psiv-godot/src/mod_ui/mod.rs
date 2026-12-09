@@ -18,8 +18,8 @@ use std::path::{Path, PathBuf};
 use godot::prelude::*;
 use psiv_data::ModUserSettings;
 use psiv_data::mods::{
-    ModError, ModInventoryEntry, ModManifest, find_mod_dir_by_id, inspect_mods_dir, load_mod,
-    set_mod_enabled,
+    ModError, ModInventoryEntry, ModManifest, find_mod_dir_by_id_with_settings, inspect_mods_dir,
+    load_mod, set_mod_enabled,
 };
 use psiv_runtime::{TitlePhase, TitleView};
 
@@ -55,14 +55,29 @@ pub(crate) struct ModErrorView {
 }
 
 impl ModErrorView {
-    /// Builds the structured error view from a failed mod boot.
+    /// Builds the structured error view from a failed mod boot using default
+    /// `ModUserSettings`.
+    #[cfg(test)]
     pub(crate) fn from_error(source: &ModSourceMode, error: &ModError) -> Self {
+        Self::from_error_with_settings(source, error, &ModUserSettings::default())
+    }
+
+    /// Builds the structured error view from a failed mod boot, honoring
+    /// persisted `settings.mods` overrides when resolving a disable target.
+    pub(crate) fn from_error_with_settings(
+        source: &ModSourceMode,
+        error: &ModError,
+        user_mods: &ModUserSettings,
+    ) -> Self {
         let disable_target = match source {
-            ModSourceMode::Directory { mods_dir } => find_mod_dir_by_id(mods_dir, &error.mod_id)
-                .map(|mod_dir| DisableTarget {
-                    mod_id: error.mod_id.clone(),
-                    mod_dir,
-                }),
+            ModSourceMode::Directory { mods_dir } => {
+                find_mod_dir_by_id_with_settings(mods_dir, &error.mod_id, user_mods).map(
+                    |mod_dir| DisableTarget {
+                        mod_id: error.mod_id.clone(),
+                        mod_dir,
+                    },
+                )
+            }
             ModSourceMode::ExplicitPaths { .. }
             | ModSourceMode::DisabledByEnv { .. }
             | ModSourceMode::IgnoredForSession { .. } => None,
@@ -700,7 +715,8 @@ impl Field {
             }
             Err((source, error)) => {
                 godot_error!("mod load failed: {error}");
-                let screen = ModErrorScreen::create(source, error);
+                let screen =
+                    ModErrorScreen::create(source, error, &self.settings_store.settings().mods);
                 self.base_mut().add_child(&screen);
                 None
             }

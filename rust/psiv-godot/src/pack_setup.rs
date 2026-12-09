@@ -24,8 +24,9 @@ use godot::classes::box_container::AlignmentMode;
 use godot::classes::control::{LayoutPreset, SizeFlags};
 use godot::classes::file_dialog::{Access, FileMode};
 use godot::classes::{
-    Button, CanvasLayer, CenterContainer, FileDialog, HBoxContainer, ICanvasLayer, Label,
-    MarginContainer, Os, ProgressBar, VBoxContainer,
+    Button, CanvasLayer, CenterContainer, FileDialog, HBoxContainer, ICanvasLayer, InputEvent,
+    InputEventJoypadButton, InputEventJoypadMotion, InputEventKey, Label, MarginContainer, Os,
+    ProgressBar, VBoxContainer,
 };
 use godot::obj::Singleton;
 use godot::prelude::*;
@@ -33,11 +34,13 @@ use godot::signal::ConnectHandle;
 use psiv_data::settings::ControllerGlyphs;
 use psiv_pack::{Rom, SECTIONS, build_pack, default_workers, install as pack_install};
 
+use crate::input_remap::{active_controller_glyphs, record_joypad_input, record_keyboard_input};
 use crate::install::checkout_instructions;
 use crate::install::{Install, prepare_sandbox_pack, set_session_pack_override};
 use crate::shell_ui::{
     PromptAction, SetupBackdrop, TEXT_BODY, TEXT_CYAN, TEXT_GOLD, TEXT_MUTED, TEXT_WHITE,
-    build_prompt_footer, divider, glass_window, progress_bar, style_primary_button, styled_label,
+    build_prompt_footer, clear_children, divider, glass_window, progress_bar, style_primary_button,
+    styled_label,
 };
 
 /// The builder's last lines a failed build shows when it named no error.
@@ -230,6 +233,8 @@ pub(crate) struct PackSetup {
     choose: Option<Gd<Button>>,
     sandbox: Option<Gd<Button>>,
     dialog: Option<Gd<FileDialog>>,
+    footer_prompts: Option<Gd<HBoxContainer>>,
+    last_glyphs: ControllerGlyphs,
     dropped: Option<ConnectHandle>,
     build: Option<InProcessBuild>,
 }
@@ -255,9 +260,30 @@ impl PackSetup {
             choose: None,
             sandbox: None,
             dialog: None,
+            footer_prompts: None,
+            last_glyphs: ControllerGlyphs::Keyboard,
             dropped: None,
             build: None,
         })
+    }
+
+    fn rebuild_prompt_footer(&mut self, family: ControllerGlyphs) {
+        self.last_glyphs = family;
+        if let Some(host) = self.footer_prompts.as_mut() {
+            clear_children(host.upcast_mut::<godot::classes::Node>());
+            host.add_child(&build_prompt_footer(
+                family,
+                &[(PromptAction::Confirm, "Select")],
+                1.0,
+            ));
+        }
+    }
+
+    fn sync_prompt_footer(&mut self) {
+        let family = active_controller_glyphs(ControllerGlyphs::Auto);
+        if family != self.last_glyphs {
+            self.rebuild_prompt_footer(family);
+        }
     }
 
     fn on_choose(&mut self) {
@@ -388,17 +414,16 @@ impl ICanvasLayer for PackSetup {
             TEXT_MUTED,
             true,
         ));
-        column.add_child(&build_prompt_footer(
-            ControllerGlyphs::Auto,
-            &[(PromptAction::Confirm, "Select")],
-            1.0,
-        ));
+        let footer_prompts = HBoxContainer::new_alloc();
+        column.add_child(&footer_prompts);
         let main_panel = glass_window(&column, 42.0, 28.0);
         stack.add_child(&main_panel);
 
         center.add_child(&stack);
         margin.add_child(&center);
         self.base_mut().add_child(&margin);
+        self.footer_prompts = Some(footer_prompts);
+        self.rebuild_prompt_footer(active_controller_glyphs(ControllerGlyphs::Auto));
         // Focus once the button is in the tree, so a controller starts on it.
         if let Some(choose) = self.choose.as_mut() {
             choose.grab_focus();
@@ -428,6 +453,25 @@ impl ICanvasLayer for PackSetup {
 
     fn process(&mut self, _delta: f64) {
         self.poll();
+    }
+
+    fn input(&mut self, event: Gd<InputEvent>) {
+        if let Ok(key_ev) = event.clone().try_cast::<InputEventKey>() {
+            if key_ev.is_pressed() && !key_ev.is_echo() {
+                record_keyboard_input();
+                self.sync_prompt_footer();
+            }
+        } else if let Ok(btn_ev) = event.clone().try_cast::<InputEventJoypadButton>() {
+            if btn_ev.is_pressed() {
+                record_joypad_input();
+                self.sync_prompt_footer();
+            }
+        } else if let Ok(axis_ev) = event.try_cast::<InputEventJoypadMotion>()
+            && axis_ev.get_axis_value().abs() >= 0.55
+        {
+            record_joypad_input();
+            self.sync_prompt_footer();
+        }
     }
 
     fn exit_tree(&mut self) {

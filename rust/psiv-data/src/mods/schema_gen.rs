@@ -40,6 +40,9 @@ pub const MOD_SCHEMA_FILE: &str = "mod.schema.json";
 /// Relative filename of the published `mod_profile.json` JSON Schema.
 pub const MOD_PROFILE_SCHEMA_FILE: &str = "mod_profile.schema.json";
 
+/// Relative filename of the published `scenes/*.json` JSON Schema.
+pub const SCENE_SCHEMA_FILE: &str = "scene.schema.json";
+
 const DRAFT_2020_12: &str = "https://json-schema.org/draft/2020-12/schema";
 
 /// Generates every deterministic JSON Schema document (relative path -> pretty
@@ -58,6 +61,10 @@ pub fn generate_mod_schemas() -> BTreeMap<String, String> {
     out.insert(
         SETTINGS_SCHEMA_FILE.to_owned(),
         format_schema(&build_settings_schema()),
+    );
+    out.insert(
+        SCENE_SCHEMA_FILE.to_owned(),
+        format_schema(&build_scene_schema()),
     );
 
     macro_rules! emit_tables {
@@ -263,95 +270,95 @@ fn build_mod_manifest_schema() -> Value {
     canonicalize_json(root)
 }
 
-fn build_settings_schema() -> Value {
-    let mut root = raw_schema_value::<PlayerSettings>();
+fn build_complete_schema<T: JsonSchema>(
+    title: &str,
+    description: &str,
+    customize: impl FnOnce(&mut Map<String, Value>, &mut BTreeMap<String, Value>),
+) -> Value {
+    let mut root = raw_schema_value::<T>();
     let raw_defs = extract_defs(&mut root);
     let mut out_defs = BTreeMap::new();
     let mut visited = BTreeSet::new();
     let mut transformed = transform_complete(&root, &raw_defs, &mut out_defs, &mut visited);
-
-    if let Some(props) = transformed
-        .as_object_mut()
-        .and_then(|obj| obj.get_mut("properties"))
-        .and_then(Value::as_object_mut)
-        && let Some(fv) = props
-            .get_mut("format_version")
-            .and_then(Value::as_object_mut)
-    {
-        fv.insert(
-            "minimum".to_owned(),
-            json!(MIN_SUPPORTED_SETTINGS_FORMAT_VERSION),
-        );
-        fv.insert("maximum".to_owned(), json!(SETTINGS_FORMAT_VERSION));
-        fv.insert("default".to_owned(), json!(SETTINGS_FORMAT_VERSION));
-    }
-
-    if let Some(graphics) = out_defs
-        .get_mut("GraphicsSettings")
-        .and_then(Value::as_object_mut)
-        && let Some(props) = graphics
-            .get_mut("properties")
-            .and_then(Value::as_object_mut)
-    {
-        for pct in ["scanline_strength_pct", "curvature_pct", "vignette_pct"] {
-            set_u8_range(props, pct, PERCENT_RANGE);
-        }
-        set_u8_range(props, "window_scale", WINDOW_SCALE_RANGE);
-        set_optional_u8_range(props, "monitor_index", MONITOR_INDEX_RANGE);
-        set_u8_range(props, "ui_scale_pct", 100..=150);
-        if let Some(obj) = props.get_mut("ui_scale_pct").and_then(Value::as_object_mut) {
-            obj.insert("enum".to_owned(), json!(UI_SCALE_PCT_VALUES));
-        }
-    }
-
-    if let Some(audio) = out_defs
-        .get_mut("AudioSettings")
-        .and_then(Value::as_object_mut)
-        && let Some(props) = audio.get_mut("properties").and_then(Value::as_object_mut)
-    {
-        for pct in ["master_pct", "fm_pct", "psg_pct", "bgm_pct", "sfx_pct"] {
-            set_u8_range(props, pct, PERCENT_RANGE);
-        }
-    }
-
-    if let Some(gameplay) = out_defs
-        .get_mut("GameplaySettings")
-        .and_then(Value::as_object_mut)
-        && let Some(props) = gameplay
-            .get_mut("properties")
-            .and_then(Value::as_object_mut)
-    {
-        set_u8_range(props, "turbo_multiplier", TURBO_MULTIPLIER_RANGE);
-    }
-
-    if let Some(input) = out_defs
-        .get_mut("InputSettings")
-        .and_then(Value::as_object_mut)
-        && let Some(props) = input.get_mut("properties").and_then(Value::as_object_mut)
-    {
-        set_u8_range(props, "deadzone_pct", DEADZONE_PCT_RANGE);
-        if let Some(bindings) = props.get_mut("bindings").and_then(Value::as_object_mut) {
-            bindings.insert(
-                "propertyNames".to_owned(),
-                json!({ "enum": KNOWN_INPUT_ACTIONS }),
-            );
-        }
-    }
-
     let obj = transformed
         .as_object_mut()
-        .expect("PlayerSettings schema must be an object");
+        .expect("root schema must be an object");
+    customize(obj, &mut out_defs);
     obj.insert("$schema".to_owned(), json!(DRAFT_2020_12));
-    obj.insert(
-        "title".to_owned(),
-        json!("PSIV Player Settings (settings.json)"),
-    );
-    obj.insert(
-        "description".to_owned(),
-        json!("Schema for `settings.json`, generated directly from `psiv_data::PlayerSettings`."),
-    );
+    obj.insert("title".to_owned(), json!(title));
+    obj.insert("description".to_owned(), json!(description));
     attach_defs(obj, out_defs);
     canonicalize_json(transformed)
+}
+
+fn build_settings_schema() -> Value {
+    build_complete_schema::<PlayerSettings>(
+        "PSIV Player Settings (settings.json)",
+        "Schema for `settings.json`, generated directly from `psiv_data::PlayerSettings`.",
+        |obj, out_defs| {
+            if let Some(fv) = obj
+                .get_mut("properties")
+                .and_then(Value::as_object_mut)
+                .and_then(|props| props.get_mut("format_version"))
+                .and_then(Value::as_object_mut)
+            {
+                fv.insert(
+                    "minimum".to_owned(),
+                    json!(MIN_SUPPORTED_SETTINGS_FORMAT_VERSION),
+                );
+                fv.insert("maximum".to_owned(), json!(SETTINGS_FORMAT_VERSION));
+                fv.insert("default".to_owned(), json!(SETTINGS_FORMAT_VERSION));
+            }
+            if let Some(props) = out_defs
+                .get_mut("GraphicsSettings")
+                .and_then(Value::as_object_mut)
+                .and_then(|g| g.get_mut("properties"))
+                .and_then(Value::as_object_mut)
+            {
+                for pct in ["scanline_strength_pct", "curvature_pct", "vignette_pct"] {
+                    set_u8_range(props, pct, PERCENT_RANGE);
+                }
+                set_u8_range(props, "window_scale", WINDOW_SCALE_RANGE);
+                set_optional_u8_range(props, "monitor_index", MONITOR_INDEX_RANGE);
+                set_u8_range(props, "ui_scale_pct", 100..=150);
+                if let Some(u) = props.get_mut("ui_scale_pct").and_then(Value::as_object_mut) {
+                    u.insert("enum".to_owned(), json!(UI_SCALE_PCT_VALUES));
+                }
+            }
+            if let Some(props) = out_defs
+                .get_mut("AudioSettings")
+                .and_then(Value::as_object_mut)
+                .and_then(|a| a.get_mut("properties"))
+                .and_then(Value::as_object_mut)
+            {
+                for pct in ["master_pct", "fm_pct", "psg_pct", "bgm_pct", "sfx_pct"] {
+                    set_u8_range(props, pct, PERCENT_RANGE);
+                }
+            }
+            if let Some(props) = out_defs
+                .get_mut("GameplaySettings")
+                .and_then(Value::as_object_mut)
+                .and_then(|g| g.get_mut("properties"))
+                .and_then(Value::as_object_mut)
+            {
+                set_u8_range(props, "turbo_multiplier", TURBO_MULTIPLIER_RANGE);
+            }
+            if let Some(props) = out_defs
+                .get_mut("InputSettings")
+                .and_then(Value::as_object_mut)
+                .and_then(|i| i.get_mut("properties"))
+                .and_then(Value::as_object_mut)
+            {
+                set_u8_range(props, "deadzone_pct", DEADZONE_PCT_RANGE);
+                if let Some(bindings) = props.get_mut("bindings").and_then(Value::as_object_mut) {
+                    bindings.insert(
+                        "propertyNames".to_owned(),
+                        json!({ "enum": KNOWN_INPUT_ACTIONS }),
+                    );
+                }
+            }
+        },
+    )
 }
 
 fn set_u8_range(props: &mut Map<String, Value>, field: &str, range: RangeInclusive<u8>) {
@@ -383,35 +390,41 @@ fn set_optional_u8_range(props: &mut Map<String, Value>, field: &str, range: Ran
 }
 
 fn build_mod_profile_schema() -> Value {
-    let mut root = raw_schema_value::<ModProfile>();
-    let raw_defs = extract_defs(&mut root);
-    let mut out_defs = BTreeMap::new();
-    let mut visited = BTreeSet::new();
-    let mut transformed = transform_complete(&root, &raw_defs, &mut out_defs, &mut visited);
+    build_complete_schema::<ModProfile>(
+        "PSIV Save Mod Profile (mod_profile.json)",
+        "Schema for `saves/mods/<profile>/mod_profile.json`, generated directly from `psiv_data::mods::ModProfile`.",
+        |obj, _| {
+            if let Some(fv) = obj
+                .get_mut("properties")
+                .and_then(Value::as_object_mut)
+                .and_then(|props| props.get_mut("format_version"))
+                .and_then(Value::as_object_mut)
+            {
+                fv.insert("const".to_owned(), json!(MOD_PROFILE_FORMAT_VERSION));
+            }
+        },
+    )
+}
 
-    let obj = transformed
-        .as_object_mut()
-        .expect("ModProfile schema must be an object");
-    obj.insert("$schema".to_owned(), json!(DRAFT_2020_12));
-    obj.insert(
-        "title".to_owned(),
-        json!("PSIV Save Mod Profile (mod_profile.json)"),
-    );
-    obj.insert(
-        "description".to_owned(),
-        json!(
-            "Schema for `saves/mods/<profile>/mod_profile.json`, generated directly from `psiv_data::mods::ModProfile`."
-        ),
-    );
-    if let Some(props) = obj.get_mut("properties").and_then(Value::as_object_mut)
-        && let Some(fv) = props
-            .get_mut("format_version")
-            .and_then(Value::as_object_mut)
-    {
-        fv.insert("const".to_owned(), json!(MOD_PROFILE_FORMAT_VERSION));
-    }
-    attach_defs(obj, out_defs);
-    canonicalize_json(transformed)
+fn build_scene_schema() -> Value {
+    build_complete_schema::<crate::DataSceneProgram>(
+        "PSIV Mod Scene Program (scenes/*.json)",
+        "Schema for `<mod-dir>/scenes/*.json`, generated directly from `psiv_data::DataSceneProgram`.",
+        |obj, _| {
+            if let Some(props) = obj.get_mut("properties").and_then(Value::as_object_mut) {
+                if let Some(fv) = props
+                    .get_mut("format_version")
+                    .and_then(Value::as_object_mut)
+                {
+                    fv.insert("const".to_owned(), json!(crate::DATA_SCENE_FORMAT_VERSION));
+                }
+                if let Some(name) = props.get_mut("name").and_then(Value::as_object_mut) {
+                    name.insert("minLength".to_owned(), json!(1));
+                    name.insert("pattern".to_owned(), json!("\\S"));
+                }
+            }
+        },
+    )
 }
 
 fn build_patch_schema<T: JsonSchema>(sample_rel_file: &str, display_target: &str) -> Value {
@@ -867,6 +880,7 @@ pub(super) fn dialogue_lines_schema() -> Value {
                 "minItems": 1,
                 "items": {
                     "type": "array",
+                    "minItems": 1,
                     "items": { "type": "string" }
                 }
             }
@@ -883,7 +897,7 @@ fn inject_dialogue_shorthands(props: &mut Map<String, Value>, entry_obj: &mut Ma
             "items": {
                 "type": "array",
                 "prefixItems": [
-                    { "type": "string" },
+                    { "type": "string", "minLength": 1 },
                     { "type": "string" }
                 ],
                 "minItems": 2,
@@ -906,6 +920,10 @@ fn inject_dialogue_shorthands(props: &mut Map<String, Value>, entry_obj: &mut Ma
         json!({
             "keep_portrait": ["lines"]
         }),
+    );
+    entry_obj.insert(
+        "not".to_owned(),
+        json!({ "required": ["replace", "lines"] }),
     );
 }
 

@@ -881,3 +881,34 @@ fn the_text_colour_is_a_buffer_word_the_fades_step() {
     assert_eq!(trace[1][slot], 0x0CCC);
     assert_eq!(trace[13][slot], 0);
 }
+
+#[test]
+fn repeated_unresolved_palettes_are_deduplicated_in_missing() {
+    let empty = ScenePalettes::default();
+    let mut cram = cram(filled(0), filled(0));
+    let copy_a = SceneOp::Presentation(PresentationOp::PaletteCopy {
+        source: PaletteSource::Rom(0x0012_3456),
+        destination: PaletteBuffer::Live,
+        start: 0,
+        words: 16,
+    });
+    let copy_b = SceneOp::Presentation(PresentationOp::PaletteCopy {
+        source: PaletteSource::Rom(0x0065_4321),
+        destination: PaletteBuffer::Live,
+        start: 0,
+        words: 16,
+    });
+    let cycle_a = SceneOp::Presentation(PresentationOp::PaletteCycleFromTable {
+        source_rom_addr: 0x0012_3456,
+        offset: 0,
+        second_skip: 1,
+        steps: 2,
+        frame_delay: 1,
+    });
+    for frame in 0..10 {
+        let _ = cram.apply(&copy_a, frame, &empty, None, &mut 0);
+        let _ = cram.apply(&copy_b, frame, &empty, None, &mut 0);
+        let _ = cram.apply(&cycle_a, frame, &empty, None, &mut 0);
+    }
+    assert_eq!(cram.view().missing, vec![0x0012_3456, 0x0065_4321]);
+}

@@ -4,6 +4,7 @@
 //! 1.x public mod contract: every struct and enum denies unknown fields so
 //! malformed JSON fails closed at load time.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -44,7 +45,7 @@ impl fmt::Display for DataSceneError {
 impl std::error::Error for DataSceneError {}
 
 /// A serialized scene program loaded from JSON.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DataSceneProgram {
     /// Wire format version; must equal [`DATA_SCENE_FORMAT_VERSION`].
@@ -178,6 +179,7 @@ macro_rules! define_data_scene_enums {
     )*) => {
         $(
             $(#[$emeta])*
+            #[derive(JsonSchema)]
             pub enum $data {
                 $(
                     $(#[$vmeta])*
@@ -191,7 +193,7 @@ macro_rules! define_data_scene_enums {
 for_each_data_scene_enum!(define_data_scene_enums);
 
 /// Flag bank selector.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum DataFlagBank {
     /// Persistent event flags (`$000..=$1FF`, chests at `$100..`).
@@ -203,7 +205,7 @@ pub enum DataFlagBank {
 }
 
 /// Flag operand.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DataFlag {
     /// Flag bank.
@@ -213,7 +215,7 @@ pub struct DataFlag {
 }
 
 /// Actor reference operand.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DataActorRef {
     /// Party member by slot (`0..=4`).
@@ -234,7 +236,7 @@ pub enum DataActorRef {
 }
 
 /// Grid cell coordinates.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DataCell {
     /// Column in 16-pixel cells.
@@ -244,7 +246,7 @@ pub struct DataCell {
 }
 
 /// Dialogue entry source.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DataDialogueSource {
     /// Literal entry index in the active dialogue tree.
@@ -262,7 +264,7 @@ pub enum DataDialogueSource {
 }
 
 /// Camera pan target.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DataCameraSubject {
     /// Literal pixel coordinates.
@@ -294,7 +296,7 @@ pub enum DataCameraSubject {
 }
 
 /// Absolute map chunk write entry `(chunk_x, chunk_y, chunk_id)`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DataChunkWrite {
     /// Chunk column.
@@ -306,7 +308,7 @@ pub struct DataChunkWrite {
 }
 
 /// Actor-relative map chunk write entry `(dx_px, dy_px, chunk_id)`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DataActorChunkWrite {
     /// Pixel X offset from actor.
@@ -318,7 +320,7 @@ pub struct DataActorChunkWrite {
 }
 
 /// One drifting NPC record for `drift_npcs`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DataNpcDrift {
     /// Map NPC index.
@@ -330,7 +332,7 @@ pub struct DataNpcDrift {
 }
 
 /// Explicit sequence animation state for `set_actor_animation`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DataActorAnimation {
     /// Mapping selector word.
@@ -835,7 +837,7 @@ macro_rules! define_data_scene_op {
         }
     ) => {
         /// One serialized instruction in a [`DataSceneProgram`].
-        #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+        #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
         #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
         pub enum DataSceneOp {
             $(

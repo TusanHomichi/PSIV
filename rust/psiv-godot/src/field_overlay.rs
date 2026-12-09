@@ -13,6 +13,13 @@ use super::{Field, LETTERBOX_BARS};
 /// The transition overlay: four rects, made on the first transition.
 pub(crate) const TRANSITION_RECTS: usize = 4;
 
+/// Converts a viewport pixel size into world-space dimensions by dividing
+/// component-wise by camera zoom (preserving anisotropic aspect modes like
+/// `Retail4x3` and `Stretch`).
+pub(crate) fn world_view_size(viewport: Vector2, zoom: Vector2) -> Vector2 {
+    Vector2::new(viewport.x / zoom.x.max(0.01), viewport.y / zoom.y.max(0.01))
+}
+
 impl Field {
     /// Starts one retail-timed transition. The caller owns the semantic
     /// trigger; this layer only owns the cover and its frame cadence.
@@ -152,8 +159,7 @@ impl Field {
             return;
         };
         let viewport = self.base().get_viewport_rect().size;
-        let zoom = camera.get_zoom().x.max(0.01);
-        let view = viewport / zoom;
+        let view = world_view_size(viewport, camera.get_zoom());
         let center = camera.get_position();
         let top_left = center - view / 2.0;
         let frame_top_left =
@@ -294,8 +300,7 @@ impl Field {
     fn transition_view(&self) -> Option<(Vector2, Vector2)> {
         let camera = self.camera.as_ref()?;
         let viewport = self.base().get_viewport_rect().size;
-        let zoom = camera.get_zoom().x.max(0.01);
-        let view = viewport / zoom;
+        let view = world_view_size(viewport, camera.get_zoom());
         Some((camera.get_position() - view / 2.0, view))
     }
 
@@ -339,5 +344,29 @@ impl Field {
             node.set_size(size);
             node.set_visible(true);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn world_view_size_divides_anisotropic_zoom_component_wise() {
+        // Stretch on 1920x1080: zoom = (6.0, 4.8214283). Scalar x-zoom division
+        // erroneously returned 1080 / 6 = 180.0 instead of 224.0.
+        let stretch = world_view_size(Vector2::new(1920.0, 1080.0), Vector2::new(6.0, 4.821_428_3));
+        assert!((stretch.x - 320.0).abs() < 1e-3, "got {}", stretch.x);
+        assert!((stretch.y - 224.0).abs() < 1e-3, "got {}", stretch.y);
+
+        // Retail 4:3 at 3x vertical integer scale: zoom = (2.8, 3.0).
+        let retail = world_view_size(Vector2::new(1280.0, 800.0), Vector2::new(2.8, 3.0));
+        assert!((retail.x - (1280.0 / 2.8)).abs() < 1e-3);
+        assert!((retail.y - (800.0 / 3.0)).abs() < 1e-3);
+
+        // Zero or negative zoom clamps safely to 0.01 per axis.
+        let clamped = world_view_size(Vector2::new(320.0, 224.0), Vector2::new(0.0, -2.0));
+        assert!((clamped.x - 32_000.0).abs() < 1e-2);
+        assert!((clamped.y - 22_400.0).abs() < 1e-2);
     }
 }

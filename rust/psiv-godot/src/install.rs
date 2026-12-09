@@ -302,22 +302,33 @@ pub(crate) fn apply_active_mods_with_inputs(
         overlay: psiv_data::PackOverlay::base(base_pack),
         validated: None,
     };
-    let resolved =
+    let base_pack_broken =
+        || StartupPack::load(&psiv_data::PackOverlay::base(base_pack), None).is_err();
+    let (source, mods) =
         match resolve_mods_with_settings(override_mods, session_ignored, install, user_mods) {
             Ok((source, mods)) if mods.is_empty() => return Ok(unmodified(source)),
-            resolved => resolved,
+            Ok((source, mods)) => (source, mods),
+            Err((source, err)) => {
+                if base_pack_broken() {
+                    return Ok(unmodified(source));
+                }
+                return Err((source, err));
+            }
         };
-    // Checked before any mod is validated or blamed, even one that failed to
-    // load: the unmodified boot's own load, so the two cannot disagree.
-    if StartupPack::load(&psiv_data::PackOverlay::base(base_pack), None).is_err() {
-        let (Ok((source, _)) | Err((source, _))) = resolved;
-        return Ok(unmodified(source));
-    }
-    let (source, mods) = resolved?;
+    // Validate the overlay first so normal modded boots parse the pack once
+    // instead of twice; probe the unmodified base pack only on failure (or when
+    // command UI art was absent) so PackSetup handles a broken/stale base pack
+    // instead of blaming a mod.
     match psiv_data::PackOverlay::load_validated(base_pack, &mods) {
         Ok((overlay, validated)) => {
+            if validated.command_ui_art.is_none() && base_pack_broken() {
+                return Ok(unmodified(source));
+            }
             for (&event_id, program) in overlay.mod_scenes() {
                 if let Err(err) = psiv_runtime::compile_data_scene(program, &validated.game_data) {
+                    if base_pack_broken() {
+                        return Ok(unmodified(source));
+                    }
                     let (mod_id, file) = overlay
                         .mod_scene_source(event_id)
                         .unwrap_or(("unknown", "scenes"));
@@ -337,7 +348,12 @@ pub(crate) fn apply_active_mods_with_inputs(
                 validated: Some(validated),
             })
         }
-        Err(err) => Err((source, err)),
+        Err(err) => {
+            if base_pack_broken() {
+                return Ok(unmodified(source));
+            }
+            Err((source, err))
+        }
     }
 }
 
