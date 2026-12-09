@@ -656,7 +656,7 @@ impl PackSetup {
 
         let style_btn = |btn: &mut Gd<Button>| {
             if layout.compact {
-                style_compact_button(btn);
+                style_compact_button(btn, 1.0);
             } else {
                 style_primary_button(btn);
             }

@@ -185,19 +185,15 @@ impl Field {
             return;
         }
         let fraction = Engine::singleton().get_physics_interpolation_fraction() as f32;
-        if let Some(center) = self.smooth_camera.interpolated_center(true, fraction)
-            && let Some(camera) = self.camera.as_mut()
-        {
-            camera.set_position(center);
+        if let Some(center) = self.smooth_camera.interpolated_center(true, fraction) {
+            self.apply_presentation_camera(center);
             self.smooth_camera.set_applied_fractional(true);
         }
     }
 
     fn restore_snapped_camera(&mut self) {
-        if let Some(center) = self.smooth_camera.snapped_center()
-            && let Some(camera) = self.camera.as_mut()
-        {
-            camera.set_position(center);
+        if let Some(center) = self.smooth_camera.snapped_center() {
+            self.apply_presentation_camera(center);
         }
         self.smooth_camera.set_applied_fractional(false);
     }
