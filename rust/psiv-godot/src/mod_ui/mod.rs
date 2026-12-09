@@ -57,6 +57,7 @@ pub(crate) struct ModErrorView {
 impl ModErrorView {
     /// Builds the structured error view from a failed mod boot using default
     /// `ModUserSettings`.
+    #[cfg(test)]
     pub(crate) fn from_error(source: &ModSourceMode, error: &ModError) -> Self {
         Self::from_error_with_settings(source, error, &ModUserSettings::default())
     }
@@ -714,7 +715,8 @@ impl Field {
             }
             Err((source, error)) => {
                 godot_error!("mod load failed: {error}");
-                let screen = ModErrorScreen::create(source, error);
+                let screen =
+                    ModErrorScreen::create(source, error, &self.settings_store.settings().mods);
                 self.base_mut().add_child(&screen);
                 None
             }

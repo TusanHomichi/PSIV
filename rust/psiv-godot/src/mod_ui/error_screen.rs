@@ -13,6 +13,7 @@ use godot::classes::{
 };
 use godot::global::HorizontalAlignment;
 use godot::prelude::*;
+use psiv_data::ModUserSettings;
 use psiv_data::mods::{ModError, set_mod_enabled};
 use psiv_data::settings::ControllerGlyphs;
 
@@ -40,8 +41,12 @@ pub(crate) struct ModErrorScreen {
 }
 
 impl ModErrorScreen {
-    pub(crate) fn create(source: ModSourceMode, error: ModError) -> Gd<Self> {
-        let view = ModErrorView::from_error(&source, &error);
+    pub(crate) fn create(
+        source: ModSourceMode,
+        error: ModError,
+        user_mods: &ModUserSettings,
+    ) -> Gd<Self> {
+        let view = ModErrorView::from_error_with_settings(&source, &error, user_mods);
         Gd::from_init_fn(|base| Self {
             base,
             view,
