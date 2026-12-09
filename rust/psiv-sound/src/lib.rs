@@ -117,6 +117,7 @@ pub struct SoundMachine {
     psg: Sn76489,
     log: RegisterLog,
     mix: AudioMix,
+    mix_is_unity: bool,
 }
 
 impl SoundMachine {
@@ -134,18 +135,21 @@ impl SoundMachine {
     }
 
     fn with_log(log: RegisterLog) -> Self {
+        let mix = AudioMix::UNITY;
         Self {
             driver: driver::Driver::new(),
             ym: Ym2612::new(SAMPLE_RATE),
             psg: Sn76489::new(SAMPLE_RATE),
             log,
-            mix: AudioMix::UNITY,
+            mix,
+            mix_is_unity: mix.is_unity(),
         }
     }
 
     /// Sets the active mixer balance (`master`, `fm`, `psg`, `muted`, `mono`).
     pub fn set_mix(&mut self, mix: AudioMix) {
         self.mix = mix;
+        self.mix_is_unity = mix.is_unity();
     }
 
     /// Returns the active mixer configuration.
@@ -258,7 +262,7 @@ impl SoundMachine {
         self.driver.render_dac(&mut self.ym, &mut self.log);
         let fm = self.ym.render_sample();
         let psg = self.psg.render_sample();
-        if self.mix.is_unity() {
+        if self.mix_is_unity {
             return StereoFrame {
                 left: (fm[0] + psg[0]).clamp(-1.0, 1.0),
                 right: (fm[1] + psg[1]).clamp(-1.0, 1.0),
@@ -310,8 +314,11 @@ mod tests {
         let base_frames = baseline.render_frames(1_500);
 
         let mut unity = SoundMachine::new();
+        unity.set_mix(AudioMix::from_percentages(50, 50, 50, false, true));
+        assert!(!unity.mix_is_unity);
         unity.set_mix(AudioMix::UNITY);
         assert!(unity.mix().is_unity());
+        assert!(unity.mix_is_unity);
         unity.load(SoundSequence::fixture_tone());
         unity.start();
         let unity_frames = unity.render_frames(1_500);
