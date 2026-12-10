@@ -1,14 +1,15 @@
 //! Validation, cross-table reference checking, scene cross-ref validation, and
 //! defect attribution for [`super::PackOverlay`].
 
+use super::additive_maps::validate_tc_required_roots;
 use super::overlay::ValidatedPack;
-use super::overlay_tc::validate_tc_required_roots;
 use super::tables::MAPS_JSON;
-use super::{MOD_MANIFEST_FILE, ModError, PackOverlay};
+use super::{ModError, PackOverlay};
 use crate::data_scene::{DataDialogueSource, DataSceneOp, DataSceneProgram};
 use crate::diagnostics::{Diagnostic, SourceSpan, ValidationReport, suggest_closest};
 use crate::error::DataError;
 use crate::{BattleFiles, ContentsType, GameData, MapId};
+use kit_pack::MOD_MANIFEST_FILE;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -58,7 +59,7 @@ impl PackOverlay {
     }
 
     fn validate_added_map_assets(&self, game_data: &GameData) -> Result<(), ModError> {
-        for (rel_str, mod_id) in &self.added_maps {
+        for (rel_str, mod_id) in self.added_files() {
             let Some(entry) = game_data
                 .manifest()
                 .maps
@@ -110,7 +111,11 @@ impl PackOverlay {
                 || rel == "dialogue/trees.json"
                 || rel == "battle/formations.json"
         };
-        if !self.isolated_from_base && !self.patched_files.iter().any(|rel| feeds_a_reference(rel))
+        if !self.is_isolated_from_base()
+            && !self
+                .patched_files()
+                .iter()
+                .any(|rel| feeds_a_reference(rel))
         {
             return Ok(());
         }
@@ -161,7 +166,8 @@ impl PackOverlay {
         self.validate_deleted_dialogue_refs(game_data)?;
 
         let touched_npcs: Vec<(&str, &str)> = self
-            .touched_records
+            .records()
+            .touched
             .iter()
             .filter(|(_, table, _)| table == "npcs")
             .map(|(file, _, key)| (file.as_str(), key.as_str()))
@@ -212,7 +218,8 @@ impl PackOverlay {
 
     fn validate_deleted_formation_refs(&self, battle: &BattleFiles) -> Result<(), DataError> {
         let deleted: BTreeSet<u16> = self
-            .deleted_records
+            .records()
+            .deleted
             .keys()
             .filter(|(f, t, _)| f == "battle/formations.json" && t == "formations")
             .filter_map(|(_, _, k)| k.parse::<u16>().ok())
@@ -249,7 +256,7 @@ impl PackOverlay {
 
     fn validate_deleted_dialogue_refs(&self, game_data: &GameData) -> Result<(), DataError> {
         let mut deleted_by_tree: BTreeMap<u8, BTreeSet<u16>> = BTreeMap::new();
-        for (file, table, key) in self.deleted_records.keys() {
+        for (file, table, key) in self.records().deleted.keys() {
             if file == "dialogue/trees.json"
                 && let Some(tree_str) = table
                     .strip_prefix("trees.")
@@ -308,7 +315,7 @@ impl PackOverlay {
     }
 
     fn validate_entry_overrides(&self, game_data: &GameData) -> Result<(), ModError> {
-        for m in &self.active {
+        for m in self.active_mods() {
             let Some(map_id) = m.entry_map else {
                 continue;
             };
@@ -381,35 +388,35 @@ impl PackOverlay {
         game_data: Option<&GameData>,
     ) -> ModError {
         let message = error.to_string();
-        let rel_file = extract_error_file(error, &self.base_pack)
+        let rel_file = extract_error_file(error, self.base_pack())
             .or_else(|| self.resolve_map_or_sprite_error_file(error, game_data))
             .unwrap_or_else(|| {
-                self.provenance
+                self.provenance()
                     .keys()
                     .find(|rel| message.contains(rel.as_str()))
                     .cloned()
                     .unwrap_or_else(|| "pack".to_owned())
             });
         let mod_id = self
-            .provenance
+            .provenance()
             .get(&rel_file)
             .cloned()
             .or_else(|| {
                 if let DataError::Validation { field, .. } = error
                     && field.contains("dialogue")
                 {
-                    return self.provenance.get("dialogue/trees.json").cloned();
+                    return self.provenance().get("dialogue/trees.json").cloned();
                 }
                 None
             })
             .or_else(|| {
-                self.provenance
+                self.provenance()
                     .iter()
                     .find(|(rel, _)| message.contains(rel.as_str()))
                     .map(|(_, id)| id.clone())
             })
             .unwrap_or_else(|| {
-                self.active
+                self.active_mods()
                     .last()
                     .map(|m| m.id.clone())
                     .unwrap_or_else(|| "unknown".to_owned())

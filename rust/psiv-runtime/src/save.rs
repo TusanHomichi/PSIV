@@ -286,7 +286,7 @@ pub struct SaveSlotSummary {
 #[derive(Debug, Clone)]
 pub struct SaveStore {
     directory: PathBuf,
-    mod_profile: Option<psiv_data::mods::ModProfile>,
+    mod_profile: Option<kit_pack::ModProfile>,
 }
 
 impl SaveStore {
@@ -302,14 +302,14 @@ impl SaveStore {
     /// Attaches the active mod profile so saves write a `mod_profile.json`
     /// sidecar alongside `slot_N.sram` without altering `.sram` bytes.
     #[must_use]
-    pub fn with_mod_profile(mut self, profile: psiv_data::mods::ModProfile) -> SaveStore {
+    pub fn with_mod_profile(mut self, profile: kit_pack::ModProfile) -> SaveStore {
         self.mod_profile = Some(profile);
         self
     }
 
     /// The active mod profile attached to this store, if any.
     #[must_use]
-    pub fn mod_profile(&self) -> Option<&psiv_data::mods::ModProfile> {
+    pub fn mod_profile(&self) -> Option<&kit_pack::ModProfile> {
         self.mod_profile.as_ref()
     }
 
@@ -398,7 +398,7 @@ impl SaveStore {
 
     /// Writes one visible slot: the camp's SAVE.
     ///
-    /// When the store carries a [`psiv_data::mods::ModProfile`], also updates
+    /// When the store carries a [`kit_pack::ModProfile`], also updates
     /// the directory's `mod_profile.json` sidecar atomically; `.sram` bytes
     /// remain untouched retail format.
     pub(crate) fn write(

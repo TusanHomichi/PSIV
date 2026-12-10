@@ -106,7 +106,7 @@ pub(crate) fn is_ignored_editor_path(path: &Path) -> bool {
         || (name.starts_with('#') && name.ends_with('#'))
         || name == "Thumbs.db"
         || name == "desktop.ini"
-        || name == psiv_data::mods::MOD_PROFILE_FILE
+        || name == kit_pack::MOD_PROFILE_FILE
     {
         return true;
     }

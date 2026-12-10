@@ -69,7 +69,7 @@ fn retail_crates_and_cli_pass_float_guard() {
     let run = common::run_own(&checkout, &["float"]);
     assert_eq!(run.code, 0, "{}", run.out);
     assert!(
-        run.has("float guard: 3 crate(s), 0 problem(s)"),
+        run.has("float guard: 4 crate(s), 0 problem(s)"),
         "{}",
         run.out
     );

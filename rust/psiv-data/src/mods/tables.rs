@@ -1,110 +1,23 @@
-//! Declarative registry of ID-keyed pack arrays and dynamic JSON maps.
+//! PSIV's pack spec: every ID-keyed table array, 2D cell grid, free-form map
+//! and derived count in the runtime pack, as data the `kit_pack` engine reads.
 //!
-//! Shared between [`super::patch`], [`super::grid`], and the schema/pack guard
+//! Shared between the overlay, schema generation, and the schema/pack guard
 //! tests so a field rename cannot silently drift away from the actual pack
 //! schema.
 
-/// Pattern matching one or more pack-relative JSON paths.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FilePattern {
-    /// Exact pack-relative path (for example `"battle/enemies.json"`).
-    Exact(&'static str),
-    /// Directory prefix and filename suffix (for example `"maps/"` + `".json"`).
-    Prefix {
-        /// Leading directory prefix including trailing `/`.
-        prefix: &'static str,
-        /// Required filename suffix.
-        suffix: &'static str,
-    },
-}
+use kit_pack::{
+    CellGridSpec, CellValueKind, CountRule, DerivedCountSpec, DynamicMapSpec, FilePattern,
+    KeyedArraySpec, PackSpec,
+};
 
-impl FilePattern {
-    pub(crate) fn matches(self, rel_file: &str) -> bool {
-        match self {
-            Self::Exact(exact) => rel_file == exact,
-            Self::Prefix { prefix, suffix } => {
-                rel_file.starts_with(prefix) && rel_file.ends_with(suffix)
-            }
-        }
-    }
-}
-
-/// Declarative specification of one ID-keyed pack table array.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct KeyedArraySpec {
-    pub file: FilePattern,
-    pub path: &'static [&'static str],
-    pub key_field: &'static str,
-    /// Whether this table supports explicit additive record creation via `"$add"`.
-    pub allow_add: bool,
-    /// Whether appended records must carry a dense 0-based positional key
-    /// matching their resulting array index (`base_arr.len() + offset`).
-    pub dense_key: bool,
-    /// Whether this table is mod-only (empty in unmodified retail packs).
-    pub mod_only: bool,
-}
-
-impl KeyedArraySpec {
-    const fn edit_only(
-        file: FilePattern,
-        path: &'static [&'static str],
-        key_field: &'static str,
-    ) -> Self {
-        Self {
-            file,
-            path,
-            key_field,
-            allow_add: false,
-            dense_key: false,
-            mod_only: false,
-        }
-    }
-
-    const fn additive(
-        file: FilePattern,
-        path: &'static [&'static str],
-        key_field: &'static str,
-    ) -> Self {
-        Self {
-            file,
-            path,
-            key_field,
-            allow_add: true,
-            dense_key: false,
-            mod_only: false,
-        }
-    }
-
-    const fn additive_dense(
-        file: FilePattern,
-        path: &'static [&'static str],
-        key_field: &'static str,
-    ) -> Self {
-        Self {
-            file,
-            path,
-            key_field,
-            allow_add: true,
-            dense_key: true,
-            mod_only: false,
-        }
-    }
-
-    const fn additive_mod_only(
-        file: FilePattern,
-        path: &'static [&'static str],
-        key_field: &'static str,
-    ) -> Self {
-        Self {
-            file,
-            path,
-            key_field,
-            allow_add: true,
-            dense_key: false,
-            mod_only: true,
-        }
-    }
-}
+/// PSIV's pack: its tables, grids, maps and counts.
+pub(crate) static PACK_SPEC: PackSpec = PackSpec {
+    keyed_arrays: KEYED_ARRAYS,
+    cell_grids: CELL_GRIDS,
+    dynamic_maps: DYNAMIC_MAPS,
+    derived_counts: DERIVED_COUNTS,
+    pack_manifest: "manifest.json",
+};
 
 pub(crate) const MAPS_JSON: FilePattern = FilePattern::Prefix {
     prefix: "maps/",
@@ -369,33 +282,185 @@ pub(crate) const KEYED_ARRAYS: &[KeyedArraySpec] = &[
     KeyedArraySpec::additive(SPRITES_JSON, &["sheets"], "id"),
 ];
 
-/// Returns the specification when `path` inside `rel_file` addresses a known
-/// ID-keyed record array.
-pub(crate) fn keyed_array_spec(rel_file: &str, path: &[&str]) -> Option<&'static KeyedArraySpec> {
-    KEYED_ARRAYS
-        .iter()
-        .find(|spec| spec.file.matches(rel_file) && spec.path == path)
-}
+/// Every free-form object map: JSON objects that map arbitrary user/asset
+/// keys rather than fixed struct fields.
+const DYNAMIC_MAPS: &[DynamicMapSpec] = &[
+    DynamicMapSpec {
+        file: MAPS_JSON,
+        path: &["map_update_images"],
+    },
+    DynamicMapSpec {
+        file: MAPS_JSON,
+        path: &["art_cycle_images"],
+    },
+    DynamicMapSpec {
+        file: FilePattern::Exact("dialogue/font.json"),
+        path: &["by_char"],
+    },
+    DynamicMapSpec {
+        file: FilePattern::Exact("dialogue/window.json"),
+        path: &["roles"],
+    },
+    DynamicMapSpec {
+        file: FilePattern::Exact("title/palette_cycle.json"),
+        path: &["frames"],
+    },
+    DynamicMapSpec {
+        file: FilePattern::Exact("battle/art/enemy_attacks.json"),
+        path: &["enemies", "*", "palette_overrides"],
+    },
+    DynamicMapSpec {
+        file: FilePattern::Exact("battle/art/enemies.json"),
+        path: &["palette_layout", "fixed_colors"],
+    },
+    DynamicMapSpec {
+        file: FilePattern::Exact("battle/art/enemies.json"),
+        path: &["palette_layout", "index_15_by_cram_line"],
+    },
+];
 
-/// Returns the stable ID field name when `path` inside `rel_file` addresses a
-/// known ID-keyed record array.
-pub(crate) fn array_key_field(rel_file: &str, path: &[&str]) -> Option<&'static str> {
-    keyed_array_spec(rel_file, path).map(|spec| spec.key_field)
-}
+/// Table-level count fields (`count`, `formation_count`,
+/// `boss_formation_count`, `tree_count`, `entry_count`, `sheet_count`) kept
+/// consistent when `"$add"` / `"$delete"` resizes a table.
+const DERIVED_COUNTS: &[DerivedCountSpec] = &[
+    DerivedCountSpec {
+        file: FilePattern::Exact("battle/enemies.json"),
+        path: &[],
+        rules: &[CountRule::Length {
+            table: "enemies",
+            count: "count",
+        }],
+    },
+    DerivedCountSpec {
+        file: FilePattern::Exact("battle/enemy_animations.json"),
+        path: &[],
+        rules: &[CountRule::Length {
+            table: "animations",
+            count: "count",
+        }],
+    },
+    DerivedCountSpec {
+        file: FilePattern::Exact("battle/equipment.json"),
+        path: &[],
+        rules: &[CountRule::Length {
+            table: "items",
+            count: "count",
+        }],
+    },
+    DerivedCountSpec {
+        file: FilePattern::Exact("battle/formations.json"),
+        path: &[],
+        rules: &[
+            CountRule::Length {
+                table: "formations",
+                count: "formation_count",
+            },
+            CountRule::Length {
+                table: "boss_formations",
+                count: "boss_formation_count",
+            },
+        ],
+    },
+    DerivedCountSpec {
+        file: FilePattern::Exact("dialogue/portraits.json"),
+        path: &[],
+        rules: &[CountRule::Length {
+            table: "portraits",
+            count: "count",
+        }],
+    },
+    DerivedCountSpec {
+        file: SPRITES_JSON,
+        path: &[],
+        rules: &[CountRule::Length {
+            table: "sheets",
+            count: "sheet_count",
+        }],
+    },
+    DerivedCountSpec {
+        file: FilePattern::Exact("dialogue/trees.json"),
+        path: &["trees", "*"],
+        rules: &[CountRule::Length {
+            table: "entries",
+            count: "entry_count",
+        }],
+    },
+    DerivedCountSpec {
+        file: FilePattern::Exact("dialogue/trees.json"),
+        path: &[],
+        rules: &[
+            CountRule::Length {
+                table: "trees",
+                count: "tree_count",
+            },
+            CountRule::NestedLength {
+                table: "trees",
+                nested: "entries",
+                count: "entry_count",
+            },
+        ],
+    },
+];
 
-/// Returns `true` when `(rel_file, schema_path)` addresses a JSON object that
-/// maps arbitrary user/asset keys rather than fixed struct fields.
-pub(crate) fn is_dynamic_map(rel_file: &str, schema_path: &[&str]) -> bool {
-    match (rel_file, schema_path) {
-        (file, ["map_update_images" | "art_cycle_images"]) if MAPS_JSON.matches(file) => true,
-        ("dialogue/font.json", ["by_char"]) => true,
-        ("dialogue/window.json", ["roles"]) => true,
-        ("title/palette_cycle.json", ["frames"]) => true,
-        ("battle/art/enemy_attacks.json", ["enemies", "*", "palette_overrides"]) => true,
-        (
-            "battle/art/enemies.json",
-            ["palette_layout", "fixed_colors" | "index_15_by_cram_line"],
-        ) => true,
-        _ => false,
-    }
-}
+/// 4-bit retail collision nibble (`0..=15`); base rows may be numeric arrays
+/// or hex-nibble strings (`Collision` serialization format).
+const COLLISION_NIBBLE: CellValueKind = CellValueKind {
+    max: 0xF,
+    label: "4-bit collision code (0..=15)",
+    hex_rows: true,
+};
+
+/// 4-bit collision nibble in numeric rows only: a layout variant's
+/// `VariantCollision.rows` is `Vec<Vec<u8>>`, which reads no hex strings.
+const NUMERIC_NIBBLE: CellValueKind = CellValueKind {
+    max: 0xF,
+    label: "4-bit collision code (0..=15)",
+    hex_rows: false,
+};
+
+/// Unsigned 8-bit cell code (`0..=255`).
+const U8_CELL: CellValueKind = CellValueKind {
+    max: 0xFF,
+    label: "u8 cell code (0..=255)",
+    hex_rows: false,
+};
+
+/// Unsigned 16-bit chunk/tile code (`0..=65535`).
+const U16_CHUNK: CellValueKind = CellValueKind {
+    max: 0xFFFF,
+    label: "u16 chunk id (0..=65535)",
+    hex_rows: false,
+};
+
+/// Every 2D tile/cell grid in the runtime pack that supports sparse cell-level
+/// patching and diffing: map collision grids (`collision.rows`,
+/// `layout_variants.*.collision.rows`), raw chunk grids (`vehicle_battle.rows`,
+/// `layout_variants.*.vehicle_battle.rows`), and overworld encounter grids
+/// (`position_grids.*.cells`).
+pub(crate) const CELL_GRIDS: &[CellGridSpec] = &[
+    CellGridSpec {
+        file: MAPS_JSON,
+        path: &["collision", "rows"],
+        kind: COLLISION_NIBBLE,
+    },
+    CellGridSpec {
+        file: MAPS_JSON,
+        path: &["vehicle_battle", "rows"],
+        kind: U16_CHUNK,
+    },
+    CellGridSpec {
+        file: MAPS_JSON,
+        path: &["layout_variants", "*", "collision", "rows"],
+        kind: NUMERIC_NIBBLE,
+    },
+    CellGridSpec {
+        file: MAPS_JSON,
+        path: &["layout_variants", "*", "vehicle_battle", "rows"],
+        kind: U16_CHUNK,
+    },
+    CellGridSpec {
+        file: FilePattern::Exact("battle/formations.json"),
+        path: &["position_grids", "*", "cells"],
+        kind: U8_CELL,
+    },
+];

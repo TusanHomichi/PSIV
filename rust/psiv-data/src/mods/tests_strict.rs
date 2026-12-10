@@ -1,9 +1,11 @@
 use super::test_fixtures::real_pack;
+use super::test_prelude::*;
 use super::*;
 use crate::GameData;
+use kit_pack::FilePattern;
 use psiv_testkit::scratch_dir;
 use serde_json::json;
-use tables::{FilePattern, KEYED_ARRAYS, array_key_field};
+use tables::{KEYED_ARRAYS, PACK_SPEC};
 
 #[test]
 fn mod_manifest_and_profile_reject_unknown_fields() {
@@ -174,7 +176,8 @@ fn wrap_keyed_fixture(
     while idx > 0 {
         idx -= 1;
         if path[idx] == "*" {
-            let parent_key = array_key_field(sample_file, &path[..idx])
+            let parent_key = PACK_SPEC
+                .array_key_field(sample_file, &path[..idx])
                 .expect("wildcard parent must itself be a keyed array");
             base = match base {
                 serde_json::Value::Object(mut map) => {
@@ -200,7 +203,7 @@ fn keyed_arrays_match_fixture_schemas_and_round_trip() {
             FilePattern::Prefix { prefix, suffix } => format!("{prefix}010_Sample{suffix}"),
         };
         assert_eq!(
-            array_key_field(&sample_file, spec.path),
+            PACK_SPEC.array_key_field(&sample_file, spec.path),
             Some(spec.key_field),
             "array_key_field mismatch for {sample_file} {:?}",
             spec.path
@@ -263,7 +266,7 @@ fn keyed_arrays_match_real_runtime_pack() {
         return;
     };
 
-    let all_files = collect_relative_files(&base, "guard", "base-pack").unwrap();
+    let all_files = collect_pack_files(&base, "guard", "base-pack").unwrap();
     let rel_files: Vec<String> = all_files
         .iter()
         .map(|rel| normalize_rel(rel, "guard", "base-pack").unwrap())
@@ -930,7 +933,7 @@ fn real_pack_strict_fields_and_treasure_chests_round_trip() {
         let raw: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(base.join(rel)).unwrap()).unwrap();
         assert!(
-            schema_check::prepare_baseline(rel, &raw).is_some(),
+            schema_check::collect_ignored_for_file(rel, &raw).is_some_and(|fields| fields.is_ok()),
             "expected schema_check baseline for real pack file `{rel}`"
         );
     }

@@ -6,6 +6,7 @@
 use super::test_fixtures::{
     init_mod, write_file as write, write_mod_asset, write_mod_patch, write_synthetic_pack,
 };
+use super::test_prelude::*;
 use super::*;
 use psiv_testkit::scratch_dir;
 use serde_json::{Value, json};

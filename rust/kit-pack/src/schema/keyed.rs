@@ -1,17 +1,17 @@
 //! Keyed-array JSON Schema builders (sparse edit patches + explicit `"$add"`
-//! complete-record creation) for [`super::schema_gen`].
+//! complete-record creation) for [`super::transform_sparse`].
 
-use super::dialogue_patch::is_tree_dialogue_entry;
-use super::keyed::{ADD_RECORDS_KEY, DELETE_RECORDS_KEY};
-use super::schema_gen::{
-    dialogue_lines_schema, is_null_schema, key_field_is_integer, register_named_def, resolve_ref,
-    transform_complete, transform_sparse,
+use super::{
+    is_null_schema, key_field_is_integer, register_named_def, resolve_ref, transform_complete,
+    transform_sparse,
 };
-use super::tables::KeyedArraySpec;
+use crate::engine::ModEngine;
+use crate::keyed::{ADD_RECORDS_KEY, DELETE_RECORDS_KEY};
+use crate::spec::KeyedArraySpec;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Builds the Draft 2020-12 schema for an ID-keyed pack array (`KEYED_ARRAYS`).
+/// Builds the Draft 2020-12 schema for an ID-keyed pack array.
 ///
 /// - Edit-only tables accept either an ID-keyed object of sparse `<Item>Patch`
 ///   values or an array of sparse `<Item>Patch` values carrying `key_field`.
@@ -20,9 +20,10 @@ use std::collections::{BTreeMap, BTreeSet};
 ///   complete-record `<Item>New` schema (all required fields, `additionalProperties: false`).
 #[expect(
     clippy::too_many_arguments,
-    reason = "carries schema node, path, keyed spec, raw defs, output defs, and visited set"
+    reason = "carries the engine, schema node, path, keyed spec, raw defs, output defs, and visited set"
 )]
 pub(super) fn build_keyed_array_schema(
+    engine: ModEngine<'_>,
     obj: &Map<String, Value>,
     arr_nullable: bool,
     rel_file: &str,
@@ -41,11 +42,16 @@ pub(super) fn build_keyed_array_schema(
         .and_then(|r| r.strip_prefix("#/$defs/"));
 
     path.push("*".to_owned());
-    let sparse_item = transform_sparse(item_schema, rel_file, path, raw_defs, out_defs, visited);
-    let is_tree_dialogue = is_tree_dialogue_entry(
+    let sparse_item = transform_sparse(
+        engine,
+        item_schema,
         rel_file,
-        &path.iter().map(String::as_str).collect::<Vec<_>>(),
+        path,
+        raw_defs,
+        out_defs,
+        visited,
     );
+    let record_path: Vec<String> = path.clone();
     path.pop();
 
     let key_is_int = key_field_is_integer(&sparse_item, key_field);
@@ -64,10 +70,11 @@ pub(super) fn build_keyed_array_schema(
 
     let object_form = if spec.allow_add {
         let complete_item = build_new_record_schema(
+            engine,
             item_schema,
             rel_file,
+            &record_path,
             key_field,
-            is_tree_dialogue,
             raw_defs,
             out_defs,
             visited,
@@ -146,11 +153,16 @@ pub(super) fn build_keyed_array_schema(
     Value::Object(out)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "carries the engine, item schema, file, record path, key field, raw defs, output defs, and visited set"
+)]
 fn build_new_record_schema(
+    engine: ModEngine<'_>,
     item_schema: &Value,
     rel_file: &str,
+    record_path: &[String],
     key_field: &str,
-    is_tree_dialogue: bool,
     raw_defs: &Map<String, Value>,
     out_defs: &mut BTreeMap<String, Value>,
     visited: &mut BTreeSet<String>,
@@ -160,45 +172,11 @@ fn build_new_record_schema(
 
     if let Some(obj) = complete.as_object_mut() {
         ensure_non_null_required_key(obj, key_field);
-        if rel_file == "battle/formations.json"
-            && let Some(props) = obj.get_mut("properties").and_then(Value::as_object_mut)
-        {
-            if key_field == "id" {
-                props.remove("event_battle_index");
-            } else if key_field == "event_battle_index" {
-                props.remove("id");
-            }
-            if let Some(enemies) = props.get_mut("enemies").and_then(Value::as_object_mut) {
-                enemies.insert("minItems".to_owned(), json!(1));
-            }
-        }
     }
-
-    if is_tree_dialogue {
-        let id_schema = complete
-            .as_object()
-            .and_then(|o| o.get("properties"))
-            .and_then(Value::as_object)
-            .and_then(|p| p.get("id"))
-            .cloned()
-            .unwrap_or_else(|| json!({"type": "integer", "minimum": 0, "maximum": 65535}));
-        let shorthand = json!({
-            "type": "object",
-            "description": "Concise new dialogue entry using `lines` shorthand (automatically expanded into `segments`, `pages`, and `text`).",
-            "required": ["id", "lines"],
-            "additionalProperties": false,
-            "properties": {
-                "id": id_schema,
-                "lines": dialogue_lines_schema()
-            }
-        });
-        return json!({
-            "description": "Complete new dialogue entry (either full `text`/`segments`/`pages` record or concise `lines` shorthand).",
-            "oneOf": [complete, shorthand]
-        });
-    }
-
-    complete
+    let record_path: Vec<&str> = record_path.iter().map(String::as_str).collect();
+    engine
+        .hooks()
+        .adjust_new_record_schema(rel_file, &record_path, key_field, complete)
 }
 
 fn ensure_non_null_required_key(obj: &mut Map<String, Value>, key_field: &str) {

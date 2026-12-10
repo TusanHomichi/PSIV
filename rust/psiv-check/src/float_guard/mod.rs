@@ -8,7 +8,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 
-pub const CRATES: [&str; 3] = ["psiv-core", "psiv-data", "psiv-runtime"];
+pub const CRATES: [&str; 4] = ["psiv-core", "psiv-data", "psiv-runtime", "kit-pack"];
 pub type Site = (usize, String);
 
 #[derive(Clone, Copy)]

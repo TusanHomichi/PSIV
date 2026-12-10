@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["psiv-data", "psiv-core", "psiv-runtime", "psiv-sound", "psiv-godot", "psiv-campaign", "psiv-pack", "psiv-compare", "psiv-exit-leaks", "psiv-native-verify", "psiv-check", "psiv-testkit", "psiv-release"]
+members = ["kit-pack", "psiv-data", "psiv-core", "psiv-runtime", "psiv-sound", "psiv-godot", "psiv-campaign", "psiv-pack", "psiv-compare", "psiv-exit-leaks", "psiv-native-verify", "psiv-check", "psiv-testkit", "psiv-release"]
 
 [workspace.package]
 version = "0.1.0"
@@ -12,6 +12,7 @@ publish = false
 
 [workspace.dependencies]
 flate2 = "1"
+kit-pack = { path = "kit-pack" }
 notify = "9"
 psiv-core = { path = "psiv-core" }
 psiv-data = { path = "psiv-data" }

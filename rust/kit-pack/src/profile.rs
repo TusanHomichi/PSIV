@@ -1,4 +1,4 @@
-//! Save-directory isolation and sidecar metadata for modded runs (#118).
+//! Save-directory isolation and sidecar metadata for modded runs.
 //!
 //! Modded runs never share the vanilla `saves/` folder by default: each active
 //! mod combination gets its own deterministic subdirectory under
@@ -6,8 +6,9 @@
 //! updating a mod keeps the player's progress). A small `mod_profile.json`
 //! sidecar lives next to `slot_1..3.sram` without touching any `.sram` bytes.
 
-use crate::mods::fs_util::atomic_write_json;
-use crate::mods::{ModError, ModManifest};
+use crate::error::ModError;
+use crate::fs_util::atomic_write_json;
+use crate::manifest::{Manifest, is_windows_reserved_name};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -74,15 +75,15 @@ impl ModProfileDiff {
 impl ModProfile {
     /// Builds a profile snapshot from the active manifests in load order.
     #[must_use]
-    pub fn from_manifests(active: &[ModManifest]) -> Self {
+    pub fn from_manifests<M: Manifest>(active: &[M]) -> Self {
         Self {
             format_version: MOD_PROFILE_FORMAT_VERSION,
             mods: active
                 .iter()
                 .map(|m| ModProfileEntry {
-                    id: m.id.clone(),
-                    name: m.name.clone(),
-                    version: m.version.clone(),
+                    id: m.id().to_owned(),
+                    name: m.name().to_owned(),
+                    version: m.version().to_owned(),
                 })
                 .collect(),
         }
@@ -202,28 +203,24 @@ impl ModProfile {
 ///   multi-mod (contains `~`, does not start with `~`) live in four
 ///   mathematically disjoint namespaces and cannot collide.
 #[must_use]
-pub fn mod_save_profile_slug(active: &[ModManifest]) -> Option<String> {
+pub fn mod_save_profile_slug<M: Manifest>(active: &[M]) -> Option<String> {
     match active {
         [] => None,
         [single] => {
-            if crate::mods::is_windows_reserved_name(&single.id) {
-                Some(format!("~{}", single.id))
+            if is_windows_reserved_name(single.id()) {
+                Some(format!("~{}", single.id()))
             } else {
-                Some(single.id.clone())
+                Some(single.id().to_owned())
             }
         }
         many => {
-            let joined = many
-                .iter()
-                .map(|m| m.id.as_str())
-                .collect::<Vec<_>>()
-                .join("+");
+            let joined = many.iter().map(Manifest::id).collect::<Vec<_>>().join("+");
             if joined.len() <= MAX_PLAIN_PROFILE_SLUG_LEN {
                 return Some(joined);
             }
             // At most 16 bytes, cut on a character boundary: ids are validated
             // `[a-z0-9_-]`, but the slug must not panic on one that is not.
-            let first = &many[0].id;
+            let first = many[0].id();
             let prefix = &first[..first.floor_char_boundary(16)];
             let hash = fnv1a_64_ordered_ids(many);
             Some(format!("{prefix}~{}mods~{hash:016x}", many.len()))
@@ -231,12 +228,12 @@ pub fn mod_save_profile_slug(active: &[ModManifest]) -> Option<String> {
     }
 }
 
-fn fnv1a_64_ordered_ids(active: &[ModManifest]) -> u64 {
+fn fnv1a_64_ordered_ids<M: Manifest>(active: &[M]) -> u64 {
     const OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
     const PRIME: u64 = 0x0000_0100_0000_01b3;
     let mut hash = OFFSET_BASIS;
     for manifest in active {
-        for &byte in manifest.id.as_bytes() {
+        for &byte in manifest.id().as_bytes() {
             hash ^= u64::from(byte);
             hash = hash.wrapping_mul(PRIME);
         }

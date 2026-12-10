@@ -10,7 +10,7 @@ except ModuleNotFoundError:
     import rust_helper
 
 ROOT = Path(__file__).resolve().parents[1]
-CRATES = ("psiv-core", "psiv-data", "psiv-runtime")
+CRATES = ("psiv-core", "psiv-data", "psiv-runtime", "kit-pack")
 HELPER = rust_helper.Helper("psiv-check", "PSIV_CHECK_BINARY", "Rust float guard")
 
 

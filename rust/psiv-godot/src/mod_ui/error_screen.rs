@@ -14,8 +14,8 @@ use godot::classes::{
 };
 use godot::global::HorizontalAlignment;
 use godot::prelude::*;
+use kit_pack::{ModError, set_mod_enabled};
 use psiv_data::ModUserSettings;
-use psiv_data::mods::{ModError, set_mod_enabled};
 use psiv_data::settings::ControllerGlyphs;
 
 use crate::input_remap::{active_controller_glyphs, record_joypad_input, record_keyboard_input};
@@ -250,7 +250,7 @@ impl ModErrorScreen {
             self.reload_scene();
             return;
         }
-        match set_mod_enabled(&target.mod_dir, false) {
+        match set_mod_enabled::<psiv_data::mods::ModManifest>(&target.mod_dir, false) {
             Ok(_) => {
                 godot_print!(
                     "mod error screen: disabled `{}` at {}; reloading",

@@ -1,6 +1,7 @@
-//! Writing a small JSON file so that a crash never leaves it half-written.
+//! Writing a small JSON file so that a crash never leaves it half-written,
+//! and listing directories with errors that name their owner.
 
-use super::ModError;
+use crate::error::ModError;
 use serde::Serialize;
 use std::fs;
 use std::io::Write as _;
@@ -11,7 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// through a uniquely named sibling temp file that is synced and then renamed
 /// over the target, so a reader sees the old file or the new one and never a
 /// mix. Failures name `owner` and `file_name`.
-pub(super) fn atomic_write_json<T: Serialize + ?Sized>(
+pub fn atomic_write_json<T: Serialize + ?Sized>(
     dir: &Path,
     file_name: &str,
     value: &T,
@@ -41,7 +42,8 @@ pub(super) fn atomic_write_json<T: Serialize + ?Sized>(
     Ok(())
 }
 
-pub(super) fn read_dir_entries(
+/// Lists `dir`'s entries; failures name `owner`, `file` and `context`.
+pub fn read_dir_entries(
     dir: &Path,
     owner: &str,
     file: &str,
@@ -63,7 +65,10 @@ pub(super) fn read_dir_entries(
         .collect()
 }
 
-pub(super) fn walk_files_rel(
+/// Every file under `root` (following directories) whose `/`-separated
+/// relative path satisfies `predicate`, sorted; empty when `root` is no
+/// directory.
+pub fn walk_files_rel(
     root: &Path,
     owner: &str,
     context: &str,

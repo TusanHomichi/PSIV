@@ -4,7 +4,8 @@ use serde_json::{Value, json};
 
 use crate::collision::CollisionType;
 use crate::map::{CellPos, ContentsType, Direction};
-use crate::mods::{ModManifest, PackOverlay, audit_mod_shareability, init_mod_dir, load_mod};
+use crate::mods::test_prelude::{audit_mod_shareability, init_mod_dir, load_mod};
+use crate::mods::{ModManifest, PackOverlay};
 use crate::{GameData, MapId};
 
 use super::{

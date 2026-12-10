@@ -3,10 +3,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use psiv_data::mods::{
-    DiffOptions, ModError, ModManifest, PackOverlay, audit_mod_shareability, check_mod_schemas,
-    diff_packs_with_options, load_mod, write_mod_schemas,
-};
+use kit_pack::{DiffOptions, ModError, audit_mod_shareability, diff_packs_with_options, load_mod};
+use psiv_data::mods::{ModManifest, PackOverlay, check_mod_schemas, mod_engine, write_mod_schemas};
 use psiv_data::scaffold::{ModScaffoldOptions, scaffold_mod_dir};
 use psiv_data::tiled::{
     TiledMap, export_pack_map_to_tmj, import_tmj_to_patch, write_imported_map_patch,
@@ -223,6 +221,7 @@ fn run_diff(args: &[String]) -> Result<(), PackError> {
     let out_path = Path::new(out_dir);
     let manifest = build_manifest(&flags, out_path)?;
     let summary = diff_packs_with_options(
+        mod_engine(),
         Path::new(base),
         Path::new(edited),
         out_path,
@@ -272,7 +271,8 @@ fn run_check(args: &[String]) -> Result<(), PackError> {
     let base = Path::new(base);
     let mut mods = Vec::with_capacity(mod_args.len());
     for mod_arg in mod_args {
-        let loaded = load_mod(Path::new(mod_arg)).map_err(|e| PackError(e.to_string()))?;
+        let loaded =
+            load_mod::<ModManifest>(Path::new(mod_arg)).map_err(|e| PackError(e.to_string()))?;
         mods.push(loaded);
     }
     let (overlay, validated) =
@@ -294,7 +294,8 @@ fn run_check(args: &[String]) -> Result<(), PackError> {
     }
     let mut warning_count = 0_usize;
     for m in &mods {
-        let notices = audit_mod_shareability(base, m).map_err(|e| PackError(e.to_string()))?;
+        let notices =
+            audit_mod_shareability(mod_engine(), base, m).map_err(|e| PackError(e.to_string()))?;
         for notice in notices {
             let level = if notice.is_warning() {
                 warning_count += 1;

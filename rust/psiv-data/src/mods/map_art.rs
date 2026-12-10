@@ -7,13 +7,13 @@
 //! earlier mod's `_indices.png`), keeping the base redirect would hide the
 //! mod's art behind the unmodded `_indices.png`.
 //!
-//! Removing that stale redirect in memory inside [`PackOverlay`] lets
+//! Removing that stale redirect in memory inside [`super::PackOverlay`] lets
 //! `field_map.rs`'s existing `MapImageSource::Rewrite` path inspect the mod's
 //! PNG: indexed PNGs use live CRAM colours, and ordinary RGB/RGBA PNGs fall
 //! back cleanly to baked colours.
 
-use super::overlay::normalize_pack_rel_path;
-use super::{ModError, PackOverlay};
+use super::{ModError, ModManifest};
+use kit_pack::{Overlay, normalize_pack_rel_path, read_dir_entries};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -54,7 +54,7 @@ fn is_replaced(asset_layers: &BTreeMap<String, usize>, image_rel: &str) -> bool 
 /// newer layer than its mapped index image (or without replacing the index
 /// image at all). Never writes to disk.
 pub(super) fn reconcile_replaced_map_update_images(
-    overlay: &mut PackOverlay,
+    overlay: &mut Overlay<ModManifest>,
 ) -> Result<(), ModError> {
     // Every map image lives under `maps/`; with none replaced there is no
     // redirect to drop, and no map file needs reading.
@@ -73,12 +73,7 @@ pub(super) fn reconcile_replaced_map_update_images(
     if !overlay.is_isolated_from_base() {
         let maps_dir = overlay.base_pack().join("maps");
         if maps_dir.is_dir() {
-            for entry in super::fs_util::read_dir_entries(
-                &maps_dir,
-                "overlay",
-                "maps",
-                "base maps directory",
-            )? {
+            for entry in read_dir_entries(&maps_dir, "overlay", "maps", "base maps directory")? {
                 let path = entry.path();
                 if path.extension().and_then(|ext| ext.to_str()) == Some("json")
                     && path.is_file()

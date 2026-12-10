@@ -18,11 +18,12 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use godot::prelude::*;
-use psiv_data::ModUserSettings;
-use psiv_data::mods::{
-    ModAdvisory, ModError, ModInventoryEntry, ModManifest, find_mod_dir_by_id_with_settings,
-    inspect_mods_dir, load_mod, preview_mod_advisories, set_mod_enabled,
+use kit_pack::{
+    ModAdvisory, ModError, find_mod_dir_by_id_with_overrides, inspect_mods_dir, load_mod,
+    preview_mod_advisories, set_mod_enabled,
 };
+use psiv_data::ModUserSettings;
+use psiv_data::mods::{ModInventoryEntry, ModManifest};
 use psiv_runtime::{TitlePhase, TitleView};
 
 use crate::Field;
@@ -77,12 +78,15 @@ impl ModErrorView {
     ) -> Self {
         let disable_target = match source {
             ModSourceMode::Directory { mods_dir } => {
-                find_mod_dir_by_id_with_settings(mods_dir, &error.mod_id, user_mods).map(
-                    |mod_dir| DisableTarget {
-                        mod_id: error.mod_id.clone(),
-                        mod_dir,
-                    },
+                find_mod_dir_by_id_with_overrides::<ModManifest>(
+                    mods_dir,
+                    &error.mod_id,
+                    &user_mods.load_order_overrides(),
                 )
+                .map(|mod_dir| DisableTarget {
+                    mod_id: error.mod_id.clone(),
+                    mod_dir,
+                })
             }
             ModSourceMode::ExplicitPaths { .. }
             | ModSourceMode::DisabledByEnv { .. }
@@ -533,7 +537,7 @@ pub(crate) fn build_mod_list_with_profile(
         ModSourceMode::ExplicitPaths { paths } => {
             let draft_entries = paths
                 .iter()
-                .map(|path| match load_mod(path) {
+                .map(|path| match load_mod::<ModManifest>(path) {
                     Ok(mut discovered) => {
                         discovered.manifest.enabled = true;
                         ModInventoryEntry::Valid(discovered)
@@ -595,7 +599,7 @@ pub(crate) fn build_mod_list_with_profile(
             let mut draft_manifests = Vec::new();
             let mut rows = Vec::with_capacity(paths.len());
             for (idx, path) in paths.iter().enumerate() {
-                match load_mod(path) {
+                match load_mod::<ModManifest>(path) {
                     Ok(mut discovered) => {
                         discovered.manifest.enabled = true;
                         let m = discovered.manifest.clone();
@@ -763,7 +767,7 @@ pub(crate) fn count_discovered_mods(source: &ModSourceMode) -> usize {
         ModSourceMode::Directory { mods_dir }
         | ModSourceMode::IgnoredForSession {
             underlying: IgnoredModSource::Directory { mods_dir },
-        } => inspect_mods_dir(mods_dir).map_or(0, |entries| entries.len()),
+        } => inspect_mods_dir::<ModManifest>(mods_dir).map_or(0, |entries| entries.len()),
         ModSourceMode::ExplicitPaths { paths }
         | ModSourceMode::IgnoredForSession {
             underlying: IgnoredModSource::ExplicitPaths { paths },

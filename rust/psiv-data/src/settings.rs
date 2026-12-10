@@ -636,6 +636,21 @@ impl ModUserSettings {
         }
     }
 
+    /// The sanitized lists as the mod engine's load-order overrides.
+    #[must_use]
+    pub fn load_order_overrides(&self) -> kit_pack::LoadOrderOverrides {
+        let Self {
+            enabled,
+            disabled,
+            load_order,
+        } = self.sanitized();
+        kit_pack::LoadOrderOverrides {
+            enabled,
+            disabled,
+            load_order,
+        }
+    }
+
     fn validate(&self) -> Result<(), SettingsError> {
         let enabled: BTreeSet<&str> = self.enabled.iter().map(String::as_str).collect();
         for id in &self.disabled {

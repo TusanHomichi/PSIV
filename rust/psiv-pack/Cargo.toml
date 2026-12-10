@@ -18,6 +18,7 @@ path = "src/main.rs"
 [dependencies]
 flate2.workspace = true
 psiv-core.workspace = true
+kit-pack.workspace = true
 psiv-data.workspace = true
 psiv-runtime.workspace = true
 serde.workspace = true

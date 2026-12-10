@@ -3,6 +3,7 @@
 //! (#789).
 
 use super::test_fixtures::real_pack;
+use super::test_prelude::*;
 use super::*;
 use crate::GameData;
 use psiv_testkit::scratch_dir;

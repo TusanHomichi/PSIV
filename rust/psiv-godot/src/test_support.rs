@@ -4,8 +4,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use kit_pack::init_mod_dir;
 use psiv_data::GameData;
-use psiv_data::mods::{ModManifest, init_mod_dir};
+use psiv_data::mods::ModManifest;
 
 use crate::install::Install;
 

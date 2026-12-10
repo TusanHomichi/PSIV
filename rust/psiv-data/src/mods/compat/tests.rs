@@ -4,7 +4,9 @@
 
 use super::*;
 use crate::mods::test_fixtures::{docs_modding_md, write_synthetic_pack};
-use crate::mods::{MOD_MANIFEST_FILE, ModManifest, PackOverlay, load_mod};
+use crate::mods::test_prelude::{MOD_MANIFEST_FILE, load_mod};
+use crate::mods::{ModManifest, PackOverlay};
+use kit_pack::VersionCompatibilityPolicy;
 use std::path::Path;
 
 #[test]

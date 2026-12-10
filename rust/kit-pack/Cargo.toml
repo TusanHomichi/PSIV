@@ -1,0 +1,17 @@
+[package]
+name = "kit-pack"
+description = "Game-independent mod engine: mod folders, patch algebra, overlays, diffs, and patch schemas."
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

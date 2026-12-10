@@ -127,7 +127,7 @@ pub(crate) fn pct_to_db(pct: u8, muted: bool) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psiv_data::mods::discover_mods;
+    use kit_pack::discover_mods;
 
     #[test]
     fn external_audio_prefers_higher_priority_mod_over_filename_extension() {

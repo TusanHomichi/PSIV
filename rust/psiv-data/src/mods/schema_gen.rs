@@ -1,7 +1,7 @@
 //! Single-owner JSON Schema (Draft 2020-12) generation from `psiv-data` types (#790).
 //!
 //! Every schema published under `docs/schemas/` is derived directly from
-//! `psiv-data`'s Rust types via `schemars`, paired with [`super::patch::KEYED_ARRAYS`]
+//! `psiv-data`'s Rust types via `schemars`, paired with [`super::tables::KEYED_ARRAYS`]
 //! and [`super::schema_check::for_each_patchable_table`] so adding or renaming a
 //! field in Rust automatically updates the published schema and fails the CI
 //! sync guard until regenerated with `psiv-pack mod schema docs/schemas`.
@@ -10,13 +10,8 @@ use super::compat::{
     MAX_SUPPORTED_MOD_FORMAT_VERSION, MAX_SUPPORTED_PACK_FORMAT_VERSION,
     MIN_SUPPORTED_MOD_FORMAT_VERSION, MIN_SUPPORTED_PACK_FORMAT_VERSION, MOD_FORMAT_VERSION,
 };
-use super::dialogue_patch::is_dialogue_entry;
-use super::grid::cell_grid_spec;
-use super::profile::{MOD_PROFILE_FORMAT_VERSION, ModProfile};
 use super::schema_check::for_each_patchable_table;
-use super::schema_gen_keyed::build_keyed_array_schema;
-use super::tables::{is_dynamic_map, keyed_array_spec};
-use super::{ModError, ModManifest, WINDOWS_RESERVED_NAMES};
+use super::{ModError, ModManifest, mod_engine};
 use crate::dialogue::DIALOGUE_FORMAT_VERSION;
 use crate::manifest::PACK_FORMAT_VERSION;
 use crate::settings::{
@@ -26,6 +21,11 @@ use crate::settings::{
 };
 use crate::sound::SOUND_FORMAT_VERSION;
 use crate::sound_test::SOUND_TEST_VERSION;
+use kit_pack::schema::{
+    DRAFT_2020_12, attach_defs, canonicalize_json, extract_defs, format_schema, is_null_schema,
+    transform_complete, transform_sparse,
+};
+use kit_pack::{MOD_PROFILE_FORMAT_VERSION, ModProfile, WINDOWS_RESERVED_NAMES, walk_files_rel};
 use schemars::JsonSchema;
 use schemars::generate::SchemaSettings;
 use serde_json::{Map, Value, json};
@@ -42,8 +42,6 @@ pub const MOD_PROFILE_SCHEMA_FILE: &str = "mod_profile.schema.json";
 
 /// Relative filename of the published `scenes/*.json` JSON Schema.
 pub const SCENE_SCHEMA_FILE: &str = "scene.schema.json";
-
-const DRAFT_2020_12: &str = "https://json-schema.org/draft/2020-12/schema";
 
 /// Generates every deterministic JSON Schema document (relative path -> pretty
 /// JSON string ending with `\n`) directly from `psiv-data`'s Rust types.
@@ -112,7 +110,7 @@ pub fn write_mod_schemas(out_dir: &Path) -> Result<Vec<String>, ModError> {
         )
     })?;
 
-    let existing = super::fs_util::walk_files_rel(out_dir, "schema", "schema directory", |rel| {
+    let existing = walk_files_rel(out_dir, "schema", "schema directory", |rel| {
         rel.ends_with(".schema.json")
     })?;
     for rel in existing {
@@ -174,7 +172,7 @@ pub fn check_mod_schemas(dir: &Path) -> Result<(), Vec<String>> {
         }
     }
 
-    match super::fs_util::walk_files_rel(dir, "schema", "schema directory", |rel| {
+    match walk_files_rel(dir, "schema", "schema directory", |rel| {
         rel.ends_with(".schema.json")
     }) {
         Ok(existing) => {
@@ -435,6 +433,7 @@ fn build_patch_schema<T: JsonSchema>(sample_rel_file: &str, display_target: &str
 
     let mut path = Vec::new();
     let mut transformed = transform_sparse(
+        mod_engine(),
         &root,
         sample_rel_file,
         &mut path,
@@ -505,367 +504,6 @@ fn expected_table_format_version(sample_rel_file: &str) -> Option<u32> {
     }
 }
 
-pub(super) fn key_field_is_integer(item_schema: &Value, key_field: &str) -> bool {
-    let Some(prop) = item_schema
-        .as_object()
-        .and_then(|o| o.get("properties"))
-        .and_then(Value::as_object)
-        .and_then(|p| p.get(key_field))
-        .and_then(Value::as_object)
-    else {
-        return true;
-    };
-    match prop.get("type") {
-        Some(Value::String(s)) => s == "integer",
-        Some(Value::Array(arr)) => arr.iter().any(|v| v.as_str() == Some("integer")),
-        _ => false,
-    }
-}
-
-fn extract_defs(root: &mut Value) -> Map<String, Value> {
-    root.as_object_mut()
-        .and_then(|obj| obj.remove("$defs"))
-        .and_then(|val| match val {
-            Value::Object(map) => Some(map),
-            _ => None,
-        })
-        .unwrap_or_default()
-}
-
-fn attach_defs(obj: &mut Map<String, Value>, out_defs: BTreeMap<String, Value>) {
-    if !out_defs.is_empty() {
-        let mut defs_map = Map::new();
-        for (k, v) in out_defs {
-            defs_map.insert(k, v);
-        }
-        obj.insert("$defs".to_owned(), Value::Object(defs_map));
-    }
-}
-
-pub(super) fn resolve_ref<'a>(node: &'a Value, raw_defs: &'a Map<String, Value>) -> Option<Value> {
-    let obj = node.as_object()?;
-    let ref_str = obj.get("$ref")?.as_str()?;
-    let def_name = ref_str.strip_prefix("#/$defs/")?;
-    let target = raw_defs.get(def_name)?;
-    let mut merged = target.clone();
-    if let Some(merged_obj) = merged.as_object_mut() {
-        for (k, v) in obj {
-            if k != "$ref" {
-                merged_obj.insert(k.clone(), v.clone());
-            }
-        }
-    }
-    Some(merged)
-}
-
-pub(super) fn is_null_schema(v: &Value) -> bool {
-    v.as_object()
-        .and_then(|obj| obj.get("type"))
-        .and_then(Value::as_str)
-        == Some("null")
-}
-
-fn is_array_schema(obj: &Map<String, Value>) -> (bool, bool) {
-    match obj.get("type") {
-        Some(Value::String(s)) if s == "array" => (true, false),
-        Some(Value::Array(arr)) => {
-            let has_array = arr.iter().any(|v| v.as_str() == Some("array"));
-            let has_null = arr.iter().any(|v| v.as_str() == Some("null"));
-            (has_array, has_null)
-        }
-        _ => (false, false),
-    }
-}
-
-fn make_nullable(schema: Value) -> Value {
-    match schema {
-        Value::Object(mut obj) => {
-            if let Some(ty) = obj.get("type").cloned() {
-                match ty {
-                    Value::String(s) if s == "null" => return Value::Object(obj),
-                    Value::String(s)
-                        if obj.len() <= 6
-                            && !obj.contains_key("oneOf")
-                            && !obj.contains_key("anyOf") =>
-                    {
-                        obj.insert("type".to_owned(), json!([s, "null"]));
-                        return Value::Object(obj);
-                    }
-                    Value::Array(mut arr) => {
-                        if !arr.iter().any(|v| v.as_str() == Some("null")) {
-                            arr.push(json!("null"));
-                            obj.insert("type".to_owned(), Value::Array(arr));
-                        }
-                        return Value::Object(obj);
-                    }
-                    _ => {}
-                }
-            }
-            if let Some(any_of) = obj.get_mut("anyOf").and_then(Value::as_array_mut) {
-                if !any_of.iter().any(is_null_schema) {
-                    any_of.push(json!({"type": "null"}));
-                }
-                return Value::Object(obj);
-            }
-            if let Some(one_of) = obj.get_mut("oneOf").and_then(Value::as_array_mut) {
-                if !one_of.iter().any(is_null_schema) {
-                    one_of.push(json!({"type": "null"}));
-                }
-                return Value::Object(obj);
-            }
-            let desc = obj.remove("description");
-            let mut wrap = Map::new();
-            if let Some(d) = desc {
-                wrap.insert("description".to_owned(), d);
-            }
-            wrap.insert(
-                "anyOf".to_owned(),
-                json!([Value::Object(obj), {"type": "null"}]),
-            );
-            Value::Object(wrap)
-        }
-        other => other,
-    }
-}
-
-/// Transforms a schema node in **complete-record** mode (used for `mod_profile.json`,
-/// additive `"$add"` records, and elements of unkeyed arrays that `apply_json_patch`
-/// replaces wholesale). Preserves `required` fields and enforces
-/// `additionalProperties: false` on every modeled struct.
-pub(super) fn transform_complete(
-    node: &Value,
-    raw_defs: &Map<String, Value>,
-    out_defs: &mut BTreeMap<String, Value>,
-    visited: &mut BTreeSet<String>,
-) -> Value {
-    let Some(obj) = node.as_object() else {
-        return node.clone();
-    };
-
-    if let Some(ref_str) = obj.get("$ref").and_then(Value::as_str)
-        && let Some(def_name) = ref_str.strip_prefix("#/$defs/")
-    {
-        if !visited.contains(def_name)
-            && let Some(def_val) = raw_defs.get(def_name)
-        {
-            visited.insert(def_name.to_owned());
-            let transformed_def = transform_complete(def_val, raw_defs, out_defs, visited);
-            out_defs.insert(def_name.to_owned(), transformed_def);
-        }
-        return node.clone();
-    }
-
-    let mut out = obj.clone();
-    out.remove("$schema");
-
-    let has_properties = out.get("properties").is_some_and(Value::is_object);
-    if let Some(props) = out.get_mut("properties").and_then(Value::as_object_mut) {
-        for val in props.values_mut() {
-            *val = transform_complete(val, raw_defs, out_defs, visited);
-        }
-    }
-    if has_properties && !out.contains_key("additionalProperties") {
-        out.insert("additionalProperties".to_owned(), Value::Bool(false));
-    } else if let Some(ap) = out.get_mut("additionalProperties")
-        && ap.is_object()
-    {
-        *ap = transform_complete(ap, raw_defs, out_defs, visited);
-    }
-
-    if let Some(items) = out.get_mut("items")
-        && items.is_object()
-    {
-        *items = transform_complete(items, raw_defs, out_defs, visited);
-    }
-    for kw in ["prefixItems", "anyOf", "oneOf", "allOf"] {
-        if let Some(arr) = out.get_mut(kw).and_then(Value::as_array_mut) {
-            for item in arr.iter_mut() {
-                *item = transform_complete(item, raw_defs, out_defs, visited);
-            }
-        }
-    }
-    Value::Object(out)
-}
-
-/// Transforms a schema node in **sparse-patch** mode for `patches/<rel_file>`.
-pub(super) fn transform_sparse(
-    node: &Value,
-    rel_file: &str,
-    path: &mut Vec<String>,
-    raw_defs: &Map<String, Value>,
-    out_defs: &mut BTreeMap<String, Value>,
-    visited: &mut BTreeSet<String>,
-) -> Value {
-    if let Some(resolved) = resolve_ref(node, raw_defs) {
-        return transform_sparse(&resolved, rel_file, path, raw_defs, out_defs, visited);
-    }
-
-    let Some(obj) = node.as_object() else {
-        return node.clone();
-    };
-
-    // Unpack `anyOf: [inner, {"type": "null"}]` (schemars' representation for Option<Struct>).
-    if let Some(any_of) = obj.get("anyOf").and_then(Value::as_array)
-        && any_of.len() == 2
-        && any_of.iter().any(is_null_schema)
-    {
-        let inner = any_of
-            .iter()
-            .find(|v| !is_null_schema(v))
-            .expect("non-null branch");
-        let transformed_inner =
-            transform_sparse(inner, rel_file, path, raw_defs, out_defs, visited);
-        let mut nullable = make_nullable(transformed_inner);
-        if let (Some(desc), Some(m)) = (obj.get("description"), nullable.as_object_mut()) {
-            m.entry("description".to_owned())
-                .or_insert_with(|| desc.clone());
-        }
-        return nullable;
-    }
-
-    let (keyed_spec, grid_spec, dialogue_entry, dynamic_map) = {
-        let path_refs: Vec<&str> = path.iter().map(String::as_str).collect();
-        (
-            keyed_array_spec(rel_file, &path_refs),
-            cell_grid_spec(rel_file, &path_refs),
-            is_dialogue_entry(rel_file, &path_refs),
-            is_dynamic_map(rel_file, &path_refs),
-        )
-    };
-
-    // 1. Keyed array (`KEYED_ARRAYS`): accepts either ID-keyed object (with optional
-    // `"$add"` on additive-capable tables) or edit-only array of keyed partial objects.
-    let (is_arr, arr_nullable) = is_array_schema(obj);
-    if is_arr {
-        if let Some(spec) = keyed_spec {
-            return build_keyed_array_schema(
-                obj,
-                arr_nullable,
-                rel_file,
-                path,
-                spec,
-                raw_defs,
-                out_defs,
-                visited,
-            );
-        }
-
-        if let Some(grid_spec) = grid_spec {
-            let max_val = grid_spec.kind.max_value();
-            let cell_tuple = json!({
-                "type": "array",
-                "prefixItems": [
-                    { "type": "integer", "minimum": 0 },
-                    { "type": "integer", "minimum": 0 },
-                    { "type": "integer", "minimum": 0, "maximum": max_val }
-                ],
-                "minItems": 3,
-                "maxItems": 3,
-                "items": false
-            });
-            let cell_object = json!({
-                "type": "object",
-                "required": ["row", "col", "value"],
-                "additionalProperties": false,
-                "properties": {
-                    "row": { "type": "integer", "minimum": 0 },
-                    "col": { "type": "integer", "minimum": 0 },
-                    "value": { "type": "integer", "minimum": 0, "maximum": max_val }
-                }
-            });
-            let sparse_grid = json!({
-                "type": "object",
-                "description": "Sparse cell-level 2D grid patch (`[row, col, value]` tuples or `{\"row\", \"col\", \"value\"}` objects).",
-                "required": ["cells"],
-                "additionalProperties": false,
-                "properties": {
-                    "cells": {
-                        "type": "array",
-                        "items": { "oneOf": [cell_tuple, cell_object] }
-                    }
-                }
-            });
-            let wholesale = transform_complete(node, raw_defs, out_defs, visited);
-            let mut out = Map::new();
-            if let Some(desc) = obj.get("description") {
-                out.insert("description".to_owned(), desc.clone());
-            }
-            out.insert("oneOf".to_owned(), json!([sparse_grid, wholesale]));
-            return Value::Object(out);
-        }
-
-        // Unkeyed array: replaced wholesale in `apply_json_patch`, so items stay complete.
-        return transform_complete(node, raw_defs, out_defs, visited);
-    }
-
-    // 2. Internally-tagged enum (`oneOf` of objects with a `const` discriminator):
-    // keep each variant's required fields (complete replacement of tagged enum values)
-    // with `additionalProperties: false` so `oneOf` stays unambiguous.
-    if obj.get("oneOf").is_some_and(Value::is_array) && !obj.contains_key("properties") {
-        return transform_complete(node, raw_defs, out_defs, visited);
-    }
-
-    let mut out = obj.clone();
-    out.remove("$schema");
-
-    // 3. Modeled Rust struct object (`properties` present).
-    if let Some(orig_props) = obj.get("properties").and_then(Value::as_object) {
-        let orig_required: BTreeSet<&str> = obj
-            .get("required")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .collect();
-
-        out.remove("required");
-        out.insert("additionalProperties".to_owned(), Value::Bool(false));
-
-        let mut new_props = Map::new();
-        for (prop_name, prop_schema) in orig_props {
-            path.push(prop_name.clone());
-            let mut transformed =
-                transform_sparse(prop_schema, rel_file, path, raw_defs, out_defs, visited);
-            path.pop();
-            if !orig_required.contains(prop_name.as_str()) {
-                // `#[serde(default)]` fields may be cleared with `null` in patches (matching `diff_json`).
-                transformed = make_nullable(transformed);
-            }
-            new_props.insert(prop_name.clone(), transformed);
-        }
-
-        if dialogue_entry {
-            inject_dialogue_shorthands(&mut new_props, &mut out);
-        }
-        out.insert("properties".to_owned(), Value::Object(new_props));
-        return Value::Object(out);
-    }
-
-    // 4. Dynamic `BTreeMap` object (`additionalProperties` is a schema, no `properties`).
-    if let Some(ap) = obj.get("additionalProperties")
-        && ap.is_object()
-    {
-        path.push("*".to_owned());
-        let mut value_schema = transform_sparse(ap, rel_file, path, raw_defs, out_defs, visited);
-        path.pop();
-        if dynamic_map {
-            value_schema = make_nullable(value_schema);
-        }
-        out.insert("additionalProperties".to_owned(), value_schema);
-        return Value::Object(out);
-    }
-
-    // 5. Composite or primitive schemas.
-    for kw in ["anyOf", "allOf"] {
-        if let Some(arr) = out.get_mut(kw).and_then(Value::as_array_mut) {
-            for item in arr.iter_mut() {
-                *item = transform_sparse(item, rel_file, path, raw_defs, out_defs, visited);
-            }
-        }
-    }
-    Value::Object(out)
-}
-
 pub(super) fn dialogue_lines_schema() -> Value {
     json!({
         "description": "Dialogue lines shorthand: a single page of lines (`[\"Line 1\", \"Line 2\"]`) or multiple pages (`[[\"P1 L1\", \"P1 L2\"], [\"P2\"]]`).",
@@ -888,7 +526,10 @@ pub(super) fn dialogue_lines_schema() -> Value {
     })
 }
 
-fn inject_dialogue_shorthands(props: &mut Map<String, Value>, entry_obj: &mut Map<String, Value>) {
+pub(super) fn inject_dialogue_shorthands(
+    props: &mut Map<String, Value>,
+    entry_obj: &mut Map<String, Value>,
+) {
     props.insert(
         "replace".to_owned(),
         json!({
@@ -925,56 +566,4 @@ fn inject_dialogue_shorthands(props: &mut Map<String, Value>, entry_obj: &mut Ma
         "not".to_owned(),
         json!({ "required": ["replace", "lines"] }),
     );
-}
-
-pub(super) fn register_named_def(
-    out_defs: &mut BTreeMap<String, Value>,
-    base_key: &str,
-    schema: &Value,
-) -> String {
-    match out_defs.get(base_key) {
-        None => {
-            out_defs.insert(base_key.to_owned(), schema.clone());
-            base_key.to_owned()
-        }
-        Some(existing) if existing == schema => base_key.to_owned(),
-        Some(_) => {
-            let mut idx = 2u32;
-            loop {
-                let candidate = format!("{base_key}{idx}");
-                match out_defs.get(&candidate) {
-                    None => {
-                        out_defs.insert(candidate.clone(), schema.clone());
-                        return candidate;
-                    }
-                    Some(existing) if existing == schema => return candidate,
-                    Some(_) => idx += 1,
-                }
-            }
-        }
-    }
-}
-
-fn canonicalize_json(value: Value) -> Value {
-    match value {
-        Value::Object(map) => {
-            let sorted: BTreeMap<String, Value> = map
-                .into_iter()
-                .map(|(k, v)| (k, canonicalize_json(v)))
-                .collect();
-            let mut out = Map::new();
-            for (k, v) in sorted {
-                out.insert(k, v);
-            }
-            Value::Object(out)
-        }
-        Value::Array(items) => Value::Array(items.into_iter().map(canonicalize_json).collect()),
-        other => other,
-    }
-}
-
-fn format_schema(value: &Value) -> String {
-    let mut text = serde_json::to_string_pretty(value).expect("schema JSON serialization");
-    text.push('\n');
-    text
 }

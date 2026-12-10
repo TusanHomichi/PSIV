@@ -2,6 +2,7 @@
 //! `diff_json` delete round-trips, and manifest field preservation on re-export.
 
 use super::test_fixtures::{init_mod, write_json, write_mod_patch, write_synthetic_pack};
+use super::test_prelude::*;
 use super::tests_additive::sample_formation;
 use super::*;
 use psiv_testkit::scratch_dir;
@@ -354,4 +355,80 @@ fn diff_emits_delete_for_additive_tables_round_trips_and_preserves_manifest_fiel
     assert!(loaded.replaces_base);
     assert_eq!(loaded.entry_map, Some(0x010));
     assert_eq!(loaded.entry_spawn, Some(1));
+}
+
+#[test]
+fn dense_tables_reject_non_tail_deletes_and_allow_contiguous_tail_deletes() {
+    let entry = |id: u16, label: &str| json!({"id": id, "text": label, "segments": [{"text": label}], "pages": [{"lines": [label]}]});
+    let mut trees = json!({
+        "trees": [{
+            "tree": 1,
+            "entry_count": 3,
+            "entries": [entry(0, "Zero"), entry(1, "One"), entry(2, "Two")]
+        }],
+        "entry_count": 3
+    });
+
+    // Deleting a non-tail entry from dense `trees.*.entries` must fail closed.
+    let err = apply_json_patch(
+        &mut trees,
+        &json!({ "trees": { "1": { "entries": { "$delete": [0] } } } }),
+        "dialogue/trees.json",
+    )
+    .expect_err("non-tail dialogue delete must fail");
+    assert!(err.contains("dense/positional"), "{err}");
+    assert!(err.contains("contiguous tail"), "{err}");
+    assert_eq!(trees["trees"][0]["entries"].as_array().unwrap().len(), 3);
+
+    // Non-contiguous gap `[0, 2]` must also fail closed.
+    let err = apply_json_patch(
+        &mut trees,
+        &json!({ "trees": { "1": { "entries": { "$delete": [0, 2] } } } }),
+        "dialogue/trees.json",
+    )
+    .expect_err("non-contiguous dialogue delete must fail");
+    assert!(err.contains("contiguous tail"), "{err}");
+
+    // Dense `maps/*.json` `npcs` also rejects non-tail delete.
+    let mut map = json!({
+        "npcs": [{"index": 0, "x_cell": 1}, {"index": 1, "x_cell": 2}],
+        "treasure_chests": [],
+        "warps": []
+    });
+    let err = apply_json_patch(
+        &mut map,
+        &json!({ "npcs": { "$delete": [0] } }),
+        "maps/010_Piata.json",
+    )
+    .expect_err("non-tail map NPC delete must fail");
+    assert!(err.contains("dense/positional"), "{err}");
+
+    // Unsorted multi-element contiguous tail delete `[2, 1]` succeeds on dense table.
+    apply_json_patch(
+        &mut trees,
+        &json!({ "trees": { "1": { "entries": { "$delete": [2, 1] } } } }),
+        "dialogue/trees.json",
+    )
+    .expect("contiguous tail delete must succeed");
+    assert_eq!(trees["entry_count"], json!(1));
+    assert_eq!(trees["trees"][0]["entry_count"], json!(1));
+    assert_eq!(trees["trees"][0]["entries"], json!([entry(0, "Zero")]));
+
+    // Non-dense `battle/formations.json` still allows deleting arbitrary keys.
+    let mut formations = json!({
+        "format_version": PACK_FORMAT_VERSION,
+        "formation_count": 2,
+        "boss_formation_count": 0,
+        "formations": [sample_formation(0, 10), sample_formation(1, 10)],
+        "boss_formations": []
+    });
+    apply_json_patch(
+        &mut formations,
+        &json!({ "formations": { "$delete": [0] } }),
+        "battle/formations.json",
+    )
+    .expect("non-dense formation delete of key 0 must succeed");
+    assert_eq!(formations["formation_count"], json!(1));
+    assert_eq!(formations["formations"].as_array().unwrap().len(), 1);
+    assert_eq!(formations["formations"][0]["id"], json!(1));
 }

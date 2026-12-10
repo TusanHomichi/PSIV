@@ -128,7 +128,7 @@ pub use map::{
     ConveyorGroup, MapUpdate, PaletteCycle, PalettePhase, PaletteWrite, ScrollMode, UpdateBank,
     UpdateGate, UpdateProgram,
 };
-pub use mods::{MOD_SCENES_DIR, PackOverlay, ValidatedPack, discover_enabled_mods_with_settings};
+pub use mods::{MOD_SCENES_DIR, PackOverlay, ValidatedPack};
 pub use new_game::{
     Event as HandoffEvent, File as GameStartFile, FlagList, Flags as NewGameFlags,
     Handoff as TitleHandoff, Init as NewGameInit, NewGame, Settings as NewGameSettings,

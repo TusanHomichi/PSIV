@@ -10,10 +10,8 @@ use std::path::{Component, Path, PathBuf};
 
 use serde_json::json;
 
-use crate::mods::{
-    MOD_ASSETS_DIR, MOD_MANIFEST_FILE, MOD_PATCHES_DIR, MOD_SCENES_DIR, MOD_SCHEMA_FILE, ModError,
-    ModManifest,
-};
+use crate::mods::{MOD_SCENES_DIR, MOD_SCHEMA_FILE, ModManifest};
+use kit_pack::{MOD_ASSETS_DIR, MOD_MANIFEST_FILE, MOD_PATCHES_DIR, ModError};
 
 /// Default fallback relative path to PSIV's generated schemas when no ancestor
 /// `docs/schemas/` or `schemas/` directory is found.
@@ -379,7 +377,8 @@ fn write_file(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mods::{PackOverlay, audit_mod_shareability, generate_mod_schemas, load_mod};
+    use crate::mods::test_prelude::{audit_mod_shareability, load_mod};
+    use crate::mods::{PackOverlay, generate_mod_schemas};
     use crate::scene_script::parse_scene_script;
 
     #[test]

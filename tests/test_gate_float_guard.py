@@ -46,7 +46,7 @@ class FloatGuardTests(unittest.TestCase):
                     path = root / 'rust' / crate / relative
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_text(source)
-            self.assertEqual(len(violations(root)), 9)
+            self.assertEqual(len(violations(root)), 3 * len(CRATES))
 
     def test_doc_fences_and_block_docs(self):
         with tempfile.TemporaryDirectory() as directory:

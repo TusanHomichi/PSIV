@@ -11,7 +11,8 @@ use crate::collision::CollisionType;
 use crate::ids::MapId;
 use crate::manifest::Manifest;
 use crate::map::{COLLISION_CELL_PIXELS, InteractionArea, MapRecord, Npc, Treasure, Warp};
-use crate::mods::{MOD_PATCHES_DIR, apply_json_patch, diff_json};
+use crate::mods::mod_engine;
+use kit_pack::MOD_PATCHES_DIR;
 
 use super::objects::{
     parse_interactions_layer, parse_npcs_layer, parse_treasures_layer, parse_warps_layer,
@@ -250,7 +251,9 @@ pub fn import_tmj_to_patch(
         // Self-check: verify the emitted sparse patch applies cleanly via `psiv_data::mods`
         // and deserializes back to a valid `MapRecord`.
         let mut verify_json = base_json;
-        apply_json_patch(&mut verify_json, &patch_value, &rel_path).map_err(TiledError::Patch)?;
+        mod_engine()
+            .apply_json_patch(&mut verify_json, &patch_value, &rel_path)
+            .map_err(TiledError::Patch)?;
         let _: MapRecord = serde_json::from_value(verify_json)
             .map_err(|e| TiledError::Patch(format!("patched map record invalid: {e}")))?;
         Some(patch_value)
@@ -583,9 +586,9 @@ where
                 })?;
                 let mut edited_entry_json = base_entry_json.clone();
                 update_existing(&mut edited_entry_json, base_rec, edited)?;
-                if let Some(entry_diff) =
-                    diff_json(base_entry_json, &edited_entry_json, target.rel_path)
-                        .map_err(TiledError::Patch)?
+                if let Some(entry_diff) = mod_engine()
+                    .diff_json(base_entry_json, &edited_entry_json, target.rel_path)
+                    .map_err(TiledError::Patch)?
                 {
                     patch_map.insert(key.to_string(), entry_diff);
                     edit_count += 1;

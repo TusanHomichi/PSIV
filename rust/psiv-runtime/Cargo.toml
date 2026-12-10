@@ -9,6 +9,7 @@ license.workspace = true
 
 [dependencies]
 psiv-core.workspace = true
+kit-pack.workspace = true
 psiv-data.workspace = true
 
 [dev-dependencies]

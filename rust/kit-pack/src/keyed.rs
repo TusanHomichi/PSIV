@@ -1,25 +1,23 @@
 //! ID-keyed array patching, explicit `"$add"` record creation, reverse diffing,
-//! and shareability traversal for [`super::patch`].
+//! and shareability traversal for [`crate::patch`].
 
-use super::dialogue_patch::{
-    expand_new_dialogue_entry, is_tree_dialogue_entry, synthesize_new_dialogue_entry,
-};
-use super::patch::{
+use crate::engine::ModEngine;
+use crate::hooks::AddedRecord;
+use crate::patch::{
     ApplyContext, DiffContext, apply_at_slice, diff_at_slice, walk_whole_base_arrays,
 };
-use super::schema_check;
-use super::tables::KeyedArraySpec;
+use crate::spec::KeyedArraySpec;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Reserved object key inside an additive-capable ID-keyed table patch that
 /// explicitly appends complete new records without weakening unknown-ID errors
 /// on ordinary edit keys.
-pub(crate) const ADD_RECORDS_KEY: &str = "$add";
+pub const ADD_RECORDS_KEY: &str = "$add";
 
 /// Reserved object key inside an additive-capable ID-keyed table patch that
 /// explicitly removes existing records by ID/index.
-pub(crate) const DELETE_RECORDS_KEY: &str = "$delete";
+pub const DELETE_RECORDS_KEY: &str = "$delete";
 
 /// Extracts the stringified key of a keyed-array record, or `None` when missing
 /// or of an unsupported JSON type.
@@ -77,7 +75,12 @@ fn delete_key_string(val: &Value, table_label: &str, idx: usize) -> Result<Strin
 /// or edit-only array form) onto `base_arr`.
 ///
 /// Returns `Ok(true)` when one or more records were added or deleted.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "threads the engine, the array, the patch, the file, both paths, its spec and the context"
+)]
 pub(crate) fn apply_keyed_array(
+    engine: ModEngine<'_>,
     base_arr: &mut Vec<Value>,
     patch: &Value,
     rel_file: &str,
@@ -124,6 +127,7 @@ pub(crate) fn apply_keyed_array(
                 let mut child_display: Vec<&str> = display_path.to_vec();
                 child_display.push(id_key.as_str());
                 apply_at_slice(
+                    engine,
                     record,
                     entry_patch,
                     rel_file,
@@ -253,19 +257,22 @@ pub(crate) fn apply_keyed_array(
                         ));
                     }
                 }
-                let materialized = if is_tree_dialogue_entry(rel_file, &child_schema) {
-                    expand_new_dialogue_entry(raw_item, &table_label, &id_key)?
-                } else {
-                    raw_item.clone()
-                };
-                schema_check::validate_added_record(
+                let added = AddedRecord {
                     rel_file,
-                    schema_path,
-                    &table_label,
+                    table_path: schema_path,
+                    table_label: &table_label,
                     key_field,
-                    &id_key,
-                    &materialized,
-                )?;
+                    id_key: &id_key,
+                    record: raw_item,
+                };
+                let materialized = engine
+                    .hooks()
+                    .expand_added_record(added)?
+                    .unwrap_or_else(|| raw_item.clone());
+                engine.hooks().validate_added_record(AddedRecord {
+                    record: &materialized,
+                    ..added
+                })?;
                 prepared.push(materialized);
                 prepared_keys.push(id_key);
             }
@@ -294,6 +301,7 @@ pub(crate) fn apply_keyed_array(
                 let mut child_display: Vec<&str> = display_path.to_vec();
                 child_display.push(id_key.as_str());
                 apply_at_slice(
+                    engine,
                     record,
                     entry_patch,
                     rel_file,
@@ -320,7 +328,12 @@ pub(crate) fn apply_keyed_array(
 /// into `"$delete": [...]` (requiring a contiguous tail deletion when
 /// `spec.dense_key` is true). Reorders, mid-list insertions, duplicates, and
 /// additions or deletions in non-additive tables fail closed.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "threads the engine, both arrays, the file, both paths, its spec and the context"
+)]
 pub(crate) fn diff_keyed_array(
+    engine: ModEngine<'_>,
     base_arr: &[Value],
     edited_arr: &[Value],
     rel_file: &str,
@@ -372,6 +385,7 @@ pub(crate) fn diff_keyed_array(
                 let mut child_display: Vec<&str> = display_path.to_vec();
                 child_display.push(key.as_str());
                 if let Some(d) = diff_at_slice(
+                    engine,
                     base_item,
                     edited_item,
                     rel_file,
@@ -388,10 +402,13 @@ pub(crate) fn diff_keyed_array(
                         "{label}: adding new record {key_field}={key} is not supported in sparse ID-keyed patches"
                     ));
                 }
-                let exported = if is_tree_dialogue_entry(rel_file, &child_schema)
-                    && let Value::Object(obj) = edited_item
+                let exported = if let Value::Object(obj) = edited_item
+                    && let Some(shorthand) =
+                        engine
+                            .hooks()
+                            .export_added_record(rel_file, schema_path, obj)
                 {
-                    synthesize_new_dialogue_entry(obj)
+                    shorthand
                 } else {
                     edited_item.clone()
                 };
@@ -489,9 +506,14 @@ pub(crate) fn diff_keyed_array(
     }
 }
 
-/// Walks a keyed array patch for [`super::patch::collect_whole_base_array_patches`],
+/// Walks a keyed array patch for [`crate::patch::collect_whole_base_array_patches`],
 /// ignoring `"$add"` (newly authored records are never whole-base-array copies).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "threads the engine, the array, the patch, the file, both paths, its key and the output"
+)]
 pub(crate) fn walk_keyed_array_whole_base_arrays(
+    engine: ModEngine<'_>,
     base_arr: &[Value],
     patch: &Value,
     rel_file: &str,
@@ -513,6 +535,7 @@ pub(crate) fn walk_keyed_array_whole_base_arrays(
                     let mut child_display: Vec<&str> = display_path.to_vec();
                     child_display.push(id_key.as_str());
                     walk_whole_base_arrays(
+                        engine,
                         record,
                         entry_patch,
                         rel_file,
@@ -531,6 +554,7 @@ pub(crate) fn walk_keyed_array_whole_base_arrays(
                     let mut child_display: Vec<&str> = display_path.to_vec();
                     child_display.push(id_key.as_str());
                     walk_whole_base_arrays(
+                        engine,
                         record,
                         entry_patch,
                         rel_file,
@@ -542,89 +566,5 @@ pub(crate) fn walk_keyed_array_whole_base_arrays(
             }
         }
         _ => {}
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::PACK_FORMAT_VERSION;
-    use super::super::patch::apply_json_patch;
-    use super::super::tests_additive::sample_formation;
-    use serde_json::json;
-
-    #[test]
-    fn dense_tables_reject_non_tail_deletes_and_allow_contiguous_tail_deletes() {
-        let entry = |id: u16, label: &str| json!({"id": id, "text": label, "segments": [{"text": label}], "pages": [{"lines": [label]}]});
-        let mut trees = json!({
-            "trees": [{
-                "tree": 1,
-                "entry_count": 3,
-                "entries": [entry(0, "Zero"), entry(1, "One"), entry(2, "Two")]
-            }],
-            "entry_count": 3
-        });
-
-        // Deleting a non-tail entry from dense `trees.*.entries` must fail closed.
-        let err = apply_json_patch(
-            &mut trees,
-            &json!({ "trees": { "1": { "entries": { "$delete": [0] } } } }),
-            "dialogue/trees.json",
-        )
-        .expect_err("non-tail dialogue delete must fail");
-        assert!(err.contains("dense/positional"), "{err}");
-        assert!(err.contains("contiguous tail"), "{err}");
-        assert_eq!(trees["trees"][0]["entries"].as_array().unwrap().len(), 3);
-
-        // Non-contiguous gap `[0, 2]` must also fail closed.
-        let err = apply_json_patch(
-            &mut trees,
-            &json!({ "trees": { "1": { "entries": { "$delete": [0, 2] } } } }),
-            "dialogue/trees.json",
-        )
-        .expect_err("non-contiguous dialogue delete must fail");
-        assert!(err.contains("contiguous tail"), "{err}");
-
-        // Dense `maps/*.json` `npcs` also rejects non-tail delete.
-        let mut map = json!({
-            "npcs": [{"index": 0, "x_cell": 1}, {"index": 1, "x_cell": 2}],
-            "treasure_chests": [],
-            "warps": []
-        });
-        let err = apply_json_patch(
-            &mut map,
-            &json!({ "npcs": { "$delete": [0] } }),
-            "maps/010_Piata.json",
-        )
-        .expect_err("non-tail map NPC delete must fail");
-        assert!(err.contains("dense/positional"), "{err}");
-
-        // Unsorted multi-element contiguous tail delete `[2, 1]` succeeds on dense table.
-        apply_json_patch(
-            &mut trees,
-            &json!({ "trees": { "1": { "entries": { "$delete": [2, 1] } } } }),
-            "dialogue/trees.json",
-        )
-        .expect("contiguous tail delete must succeed");
-        assert_eq!(trees["entry_count"], json!(1));
-        assert_eq!(trees["trees"][0]["entry_count"], json!(1));
-        assert_eq!(trees["trees"][0]["entries"], json!([entry(0, "Zero")]));
-
-        // Non-dense `battle/formations.json` still allows deleting arbitrary keys.
-        let mut formations = json!({
-            "format_version": PACK_FORMAT_VERSION,
-            "formation_count": 2,
-            "boss_formation_count": 0,
-            "formations": [sample_formation(0, 10), sample_formation(1, 10)],
-            "boss_formations": []
-        });
-        apply_json_patch(
-            &mut formations,
-            &json!({ "formations": { "$delete": [0] } }),
-            "battle/formations.json",
-        )
-        .expect("non-dense formation delete of key 0 must succeed");
-        assert_eq!(formations["formation_count"], json!(1));
-        assert_eq!(formations["formations"].as_array().unwrap().len(), 1);
-        assert_eq!(formations["formations"][0]["id"], json!(1));
     }
 }

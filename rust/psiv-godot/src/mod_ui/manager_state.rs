@@ -4,11 +4,12 @@
 
 use std::path::Path;
 
-use psiv_data::mods::{
-    DiscoveredMod, ModAdvisory, ModAdvisoryKind, ModError, ModInventoryEntry, ModManifest,
-    auto_sort_mod_order, discover_enabled_mods_with_settings, inspect_mods_dir, load_mod,
-    mod_save_profile_slug, validate_mod_dependencies,
+use kit_pack::{
+    ModAdvisory, ModAdvisoryKind, ModError, auto_sort_mod_order,
+    discover_enabled_mods_with_overrides, inspect_mods_dir, load_mod, mod_save_profile_slug,
+    validate_mod_dependencies,
 };
+use psiv_data::mods::{DiscoveredMod, ModInventoryEntry, ModManifest};
 use psiv_data::{ModUserSettings, PackOverlay, PlayerSettings};
 
 use crate::install::{IgnoredModSource, ModSourceMode};
@@ -89,7 +90,7 @@ pub(crate) fn build_draft_inventory_entries(
         } => {
             let mut out = Vec::with_capacity(paths.len());
             for path in paths {
-                match load_mod(path) {
+                match load_mod::<ModManifest>(path) {
                     Ok(mut discovered) => {
                         discovered.manifest.enabled = true;
                         out.push(ModInventoryEntry::Valid(discovered));
@@ -185,7 +186,7 @@ pub(crate) fn prevalidate_mod_draft(
         ModSourceMode::Directory { mods_dir }
         | ModSourceMode::IgnoredForSession {
             underlying: IgnoredModSource::Directory { mods_dir },
-        } => discover_enabled_mods_with_settings(mods_dir, &sanitized)?,
+        } => discover_enabled_mods_with_overrides(mods_dir, &sanitized.load_order_overrides())?,
         ModSourceMode::ExplicitPaths { paths }
         | ModSourceMode::IgnoredForSession {
             underlying: IgnoredModSource::ExplicitPaths { paths },

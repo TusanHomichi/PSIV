@@ -1,5 +1,6 @@
 use super::*;
-use psiv_data::mods::{ModManifest, ModProfileDiff, init_mod_dir};
+use kit_pack::{ModProfileDiff, init_mod_dir};
+use psiv_data::mods::ModManifest;
 use std::fs;
 
 #[test]

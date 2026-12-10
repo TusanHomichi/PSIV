@@ -15,7 +15,8 @@ use std::fs;
 use std::path::{Component, Path};
 use std::process::ExitCode;
 
-use psiv_data::mods::{PACK_FORMAT_COMPATIBILITY, VersionKind, check_version_compatibility};
+use kit_pack::{VersionKind, check_version_compatibility};
+use psiv_data::mods::{PACK_FORMAT_COMPATIBILITY, PRODUCT};
 use psiv_data::{
     BattleFiles, COMMAND_UI_ART_PATH, CommandUiArt, DAMAGE_DIGIT_ART_PATH, DamageDigitArt,
     FUSION_ART_PATH, FusionArt, GameData, Manifest,
@@ -90,6 +91,7 @@ pub fn run_verify(args: &[String]) -> Result<ExitCode, PackError> {
         VersionKind::PackFormat,
         manifest.format_version,
         PACK_FORMAT_COMPATIBILITY,
+        PRODUCT,
     )
     .map_err(PackError)?;
 

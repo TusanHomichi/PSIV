@@ -106,7 +106,7 @@ impl PackAssets {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psiv_data::mods::discover_mods;
+    use kit_pack::discover_mods;
     use std::fs;
 
     #[test]
@@ -140,7 +140,7 @@ mod tests {
         crate::test_support::install_mod(&mods_dir, "one", 10, &[("assets/maps/a.png", b"one-a")]);
         crate::test_support::install_mod(&mods_dir, "two", 20, &[("assets/maps/a.png", b"two-a")]);
 
-        let discovered = discover_mods(&mods_dir).unwrap();
+        let discovered = discover_mods::<psiv_data::mods::ModManifest>(&mods_dir).unwrap();
         assert_eq!(discovered.len(), 2);
 
         // Verify install::apply_active_mods does not create `_active_pack` even

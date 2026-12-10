@@ -1,12 +1,9 @@
 //! Sparse cell-level patching and reverse diffing for 2D pack grids (#789).
 //!
-//! Retail maps store collision grids (`collision.rows`,
-//! `layout_variants.*.collision.rows`) and raw chunk grids
-//! (`vehicle_battle.rows`, `layout_variants.*.vehicle_battle.rows`) as dense 2D
-//! row arrays, and `battle/formations.json` stores overworld encounter grids
-//! (`position_grids.*.cells`) the same way.
+//! Packs often store 2D grids (collision maps, chunk layouts, encounter
+//! grids) as dense row arrays; a game lists them as [`crate::CellGridSpec`]s.
 //!
-//! Instead of embedding an entire retail grid when a mod changes a few tiles,
+//! Instead of embedding an entire base grid when a mod changes a few tiles,
 //! sparse cell patches use:
 //!
 //! ```json
@@ -18,92 +15,9 @@
 //! types, value domains, duplicate `(row, col)` targets, and unknown fields
 //! fail-closed before mutating the grid.
 
-use super::tables::{FilePattern, MAPS_JSON};
+use crate::spec::CellValueKind;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
-
-/// Allowed value domain for one 2D grid.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CellValueKind {
-    /// 4-bit retail collision nibble (`0..=15`); base rows may be numeric
-    /// arrays or hex-nibble strings (`Collision` serialization format).
-    CollisionNibble,
-    /// 4-bit collision nibble in numeric rows only: a layout variant's
-    /// `VariantCollision.rows` is `Vec<Vec<u8>>`, which reads no hex strings.
-    NumericNibble,
-    /// Unsigned 8-bit cell code (`0..=255`).
-    U8,
-    /// Unsigned 16-bit chunk/tile code (`0..=65535`).
-    U16,
-}
-
-impl CellValueKind {
-    pub(crate) fn max_value(self) -> u64 {
-        match self {
-            Self::CollisionNibble | Self::NumericNibble => 0xF,
-            Self::U8 => u64::from(u8::MAX),
-            Self::U16 => u64::from(u16::MAX),
-        }
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::CollisionNibble | Self::NumericNibble => "4-bit collision code (0..=15)",
-            Self::U8 => "u8 cell code (0..=255)",
-            Self::U16 => "u16 chunk id (0..=65535)",
-        }
-    }
-
-    fn allows_hex_rows(self) -> bool {
-        matches!(self, Self::CollisionNibble)
-    }
-}
-
-/// Declarative specification of one 2D grid that supports sparse cell patches.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CellGridSpec {
-    pub file: FilePattern,
-    pub path: &'static [&'static str],
-    pub kind: CellValueKind,
-}
-
-/// Every 2D tile/cell grid in the runtime pack that supports sparse cell-level
-/// patching and diffing.
-pub(crate) const CELL_GRIDS: &[CellGridSpec] = &[
-    CellGridSpec {
-        file: MAPS_JSON,
-        path: &["collision", "rows"],
-        kind: CellValueKind::CollisionNibble,
-    },
-    CellGridSpec {
-        file: MAPS_JSON,
-        path: &["vehicle_battle", "rows"],
-        kind: CellValueKind::U16,
-    },
-    CellGridSpec {
-        file: MAPS_JSON,
-        path: &["layout_variants", "*", "collision", "rows"],
-        kind: CellValueKind::NumericNibble,
-    },
-    CellGridSpec {
-        file: MAPS_JSON,
-        path: &["layout_variants", "*", "vehicle_battle", "rows"],
-        kind: CellValueKind::U16,
-    },
-    CellGridSpec {
-        file: FilePattern::Exact("battle/formations.json"),
-        path: &["position_grids", "*", "cells"],
-        kind: CellValueKind::U8,
-    },
-];
-
-/// Returns the grid spec when `path` inside `rel_file` addresses a known 2D
-/// cell/tile grid.
-pub(crate) fn cell_grid_spec(rel_file: &str, path: &[&str]) -> Option<&'static CellGridSpec> {
-    CELL_GRIDS
-        .iter()
-        .find(|spec| spec.file.matches(rel_file) && spec.path == path)
-}
 
 /// Applies either a sparse cell patch (`{"cells": [...]}`) or a full 2D row
 /// replacement array onto `base_rows` in place.
@@ -248,7 +162,7 @@ fn measure_base_rows(
     for (row_idx, row) in base_rows.iter().enumerate() {
         match row {
             Value::Array(cols) => widths.push(cols.len()),
-            Value::String(hex) if kind.allows_hex_rows() => {
+            Value::String(hex) if kind.hex_rows => {
                 if !hex.is_ascii() {
                     return Err(format!("{label}[{row_idx}]: base hex row must be ASCII"));
                 }
@@ -323,13 +237,13 @@ fn parse_cell_value(value: &Value, field_path: &str, kind: CellValueKind) -> Res
     let Some(n) = value.as_u64() else {
         return Err(format!(
             "{field_path}: expected {}, got {value}",
-            kind.label()
+            kind.label
         ));
     };
     if n > kind.max_value() {
         return Err(format!(
             "{field_path}: value {n} out of range for {}",
-            kind.label()
+            kind.label
         ));
     }
     Ok(n as u16)
@@ -346,7 +260,7 @@ fn write_grid_cell(
             cols[col] = Value::from(value);
             Ok(())
         }
-        Value::String(hex) if kind.allows_hex_rows() => {
+        Value::String(hex) if kind.hex_rows => {
             let nibble = char::from_digit(u32::from(value), 16)
                 .ok_or_else(|| format!("value {value} is not a hex nibble"))?;
             let mut bytes = hex.as_bytes().to_vec();
@@ -375,7 +289,7 @@ fn decode_grid_rows(
                 }
                 out.push(decoded);
             }
-            Value::String(hex) if kind.allows_hex_rows() => {
+            Value::String(hex) if kind.hex_rows => {
                 let mut decoded = Vec::with_capacity(hex.len());
                 for (col_idx, ch) in hex.chars().enumerate() {
                     let digit = ch.to_digit(16).ok_or_else(|| {
@@ -388,7 +302,7 @@ fn decode_grid_rows(
             _ => {
                 return Err(format!(
                     "{label}[{row_idx}]: expected a row of {}",
-                    kind.label()
+                    kind.label
                 ));
             }
         }

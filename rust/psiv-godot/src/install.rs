@@ -295,10 +295,8 @@ pub(crate) fn resolve_mods_with_settings(
     session_ignored: bool,
     install: &Install,
     user_mods: &ModUserSettings,
-) -> Result<
-    (ModSourceMode, Vec<psiv_data::mods::DiscoveredMod>),
-    (ModSourceMode, psiv_data::mods::ModError),
-> {
+) -> Result<(ModSourceMode, Vec<psiv_data::mods::DiscoveredMod>), (ModSourceMode, kit_pack::ModError)>
+{
     let source = resolve_mod_source(override_mods, session_ignored, install);
     match &source {
         ModSourceMode::DisabledByEnv { .. } | ModSourceMode::IgnoredForSession { .. } => {
@@ -307,18 +305,21 @@ pub(crate) fn resolve_mods_with_settings(
         ModSourceMode::ExplicitPaths { paths } => {
             let mut loaded = Vec::new();
             for dir in paths {
-                match psiv_data::mods::load_mod(dir) {
+                match kit_pack::load_mod(dir) {
                     Ok(m) => loaded.push(m),
                     Err(err) => return Err((source, err)),
                 }
             }
-            if let Err(err) = psiv_data::mods::validate_mod_dependencies(&loaded) {
+            if let Err(err) = kit_pack::validate_mod_dependencies(&loaded) {
                 return Err((source, err));
             }
             Ok((source, loaded))
         }
         ModSourceMode::Directory { mods_dir } => {
-            match psiv_data::mods::discover_enabled_mods_with_settings(mods_dir, user_mods) {
+            match kit_pack::discover_enabled_mods_with_overrides(
+                mods_dir,
+                &user_mods.load_order_overrides(),
+            ) {
                 Ok(discovered) => Ok((source, discovered)),
                 Err(err) => Err((source, err)),
             }
@@ -333,10 +334,8 @@ pub(crate) fn resolve_mods(
     override_mods: Option<&OsStr>,
     session_ignored: bool,
     install: &Install,
-) -> Result<
-    (ModSourceMode, Vec<psiv_data::mods::DiscoveredMod>),
-    (ModSourceMode, psiv_data::mods::ModError),
-> {
+) -> Result<(ModSourceMode, Vec<psiv_data::mods::DiscoveredMod>), (ModSourceMode, kit_pack::ModError)>
+{
     resolve_mods_with_settings(
         override_mods,
         session_ignored,
@@ -351,7 +350,7 @@ pub(crate) fn apply_active_mods_with_settings(
     install: &Install,
     base_pack: &Path,
     user_mods: &ModUserSettings,
-) -> Result<ModBootResult, (ModSourceMode, psiv_data::mods::ModError)> {
+) -> Result<ModBootResult, (ModSourceMode, kit_pack::ModError)> {
     let override_mods = std::env::var_os(MODS_ENV);
     let session_ignored = session_ignore_mods();
     apply_active_mods_with_inputs(
@@ -369,7 +368,7 @@ pub(crate) fn apply_active_mods_with_inputs(
     install: &Install,
     base_pack: &Path,
     user_mods: &ModUserSettings,
-) -> Result<ModBootResult, (ModSourceMode, psiv_data::mods::ModError)> {
+) -> Result<ModBootResult, (ModSourceMode, kit_pack::ModError)> {
     let unmodified = |source| ModBootResult {
         source,
         overlay: psiv_data::PackOverlay::base(base_pack),
@@ -407,7 +406,7 @@ pub(crate) fn apply_active_mods_with_inputs(
                         .unwrap_or(("unknown", "scenes"));
                     return Err((
                         source,
-                        psiv_data::mods::ModError::new(
+                        kit_pack::ModError::new(
                             mod_id,
                             file,
                             format!("scene 0x{event_id:04X} ({}): {err}", program.name),
@@ -435,7 +434,7 @@ pub(crate) fn apply_active_mods_with_inputs(
 pub(crate) fn apply_active_mods(
     install: &Install,
     base_pack: &Path,
-) -> Result<ModBootResult, (ModSourceMode, psiv_data::mods::ModError)> {
+) -> Result<ModBootResult, (ModSourceMode, kit_pack::ModError)> {
     apply_active_mods_with_settings(install, base_pack, &ModUserSettings::default())
 }
 
@@ -696,7 +695,7 @@ mod tests {
         assert!(none.is_empty());
 
         let mod_a = install.mods_dir().join("explicit-a");
-        psiv_data::mods::init_mod_dir(
+        kit_pack::init_mod_dir(
             &mod_a,
             &psiv_data::mods::ModManifest::new("explicit-a", "Explicit A", "1.0.0"),
         )
@@ -746,7 +745,7 @@ mod tests {
         let mut mb = psiv_data::mods::ModManifest::new("explicit-b", "Explicit B", "1.0.0");
         mb.enabled = false;
         mb.order = 5;
-        psiv_data::mods::init_mod_dir(&mod_b, &mb).unwrap();
+        kit_pack::init_mod_dir(&mod_b, &mb).unwrap();
         let user_mods = ModUserSettings {
             enabled: vec!["explicit-b".to_owned()],
             disabled: Vec::new(),
@@ -795,7 +794,7 @@ mod tests {
             root: scratch.to_path_buf(),
         };
         let mod_a = scratch.join("base-a");
-        psiv_data::mods::init_mod_dir(
+        kit_pack::init_mod_dir(
             &mod_a,
             &psiv_data::mods::ModManifest::new("base-a", "Base A", "1.0.0"),
         )
@@ -804,7 +803,7 @@ mod tests {
         let mod_b = scratch.join("dep-b");
         let mut mb = psiv_data::mods::ModManifest::new("dep-b", "Dep B", "1.0.0");
         mb.dependencies = vec!["base-a".to_owned()];
-        psiv_data::mods::init_mod_dir(&mod_b, &mb).unwrap();
+        kit_pack::init_mod_dir(&mod_b, &mb).unwrap();
 
         let (_, missing_err) = resolve_mods(Some(mod_b.as_os_str()), false, &install)
             .expect_err("explicit PSIV_MODS missing dependency must fail");

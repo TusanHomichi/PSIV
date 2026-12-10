@@ -7,13 +7,14 @@
 //! attribution — runs deterministically even without a ROM-built `runtime-pack`.
 
 use super::test_fixtures::{write_file, write_synthetic_pack};
+use super::test_prelude::*;
 use super::*;
 use crate::MapId;
 use psiv_testkit::scratch_dir;
 use std::collections::BTreeMap;
 
 fn snapshot_tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
-    super::fs_util::walk_files_rel(root, "test", "tree", |_| true)
+    kit_pack::walk_files_rel(root, "test", "tree", |_| true)
         .unwrap()
         .into_iter()
         .map(|rel| {

@@ -7,6 +7,7 @@
 //! whenever the local pack is present.
 
 use super::test_fixtures::{docs_modding_md as modding_md_path, real_pack};
+use super::test_prelude::*;
 use super::*;
 use crate::battle::EnemiesFile;
 use crate::dialogue::TreeFile;

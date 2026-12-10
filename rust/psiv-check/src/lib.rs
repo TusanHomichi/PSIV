@@ -1,7 +1,8 @@
 //! The repository's own checks: documentation (links, anchors, command
 //! paths, YAML blocks, run records, lane names, home paths and pinned
 //! versions), the paths tracked code names, retail citations against the
-//! local disassembly, cartridge tables and tiles, and the file-size rule.
+//! local disassembly, cartridge tables and tiles, the kit dependency rule, and
+//! the file-size rule.
 //!
 //! Each check reads the files of the change (`repo_files`) and reports one
 //! problem per line, `path:line: message`, in a deterministic order however
@@ -10,6 +11,7 @@
 use std::path::Path;
 
 pub mod citations;
+pub mod deps;
 pub mod docs;
 pub mod float_guard;
 pub mod issues;
@@ -57,8 +59,9 @@ impl Report {
 
 /// The documentation check at `root` over `files`: the Markdown and lane-name
 /// rules, the code paths, the citations (against `disasm`, default the local
-/// disassembly) and the cartridge tables (against `pack`, default the local
-/// runtime pack). Err when the pack's enemy table cannot be read.
+/// disassembly), the cartridge tables (against `pack`, default the local
+/// runtime pack) and the kit dependency rule ([`deps`]). Err when the pack's
+/// enemy table cannot be read.
 pub fn docs_report(
     root: &Path,
     files: &[String],
@@ -75,6 +78,9 @@ pub fn docs_report(
     problems.extend(table_problems);
     let pack_report = pack_tests::check(root, files);
     problems.extend(pack_report.problems);
+    let (dep_problems, kit_manifests) = deps::check(root, files);
+    let deps_summary = deps::summary(kit_manifests, dep_problems.len());
+    problems.extend(dep_problems);
     let checked = format!(
         "checked {} files, {} links, {} anchors, {} command paths, {} yaml blocks, {code_paths} code paths; {} problem(s)",
         counts.files,
@@ -86,6 +92,7 @@ pub fn docs_report(
     );
     let mut summary = vec![citations, tables];
     summary.extend(pack_report.summary);
+    summary.push(deps_summary);
     summary.push(checked);
     Ok(Report { problems, summary })
 }
@@ -97,8 +104,8 @@ pub fn size_report(root: &Path, files: &[String]) -> Report {
     Report { problems, summary }
 }
 
-/// The source-level float guard at `root`. Fails closed if any retail crate
-/// is present without all three, and skips only in docs-only test trees.
+/// The source-level float guard at `root`. Fails closed if any guarded crate
+/// is present without all the others, and skips only in docs-only test trees.
 pub fn float_report(root: &Path) -> Result<Report, String> {
     let has_retail_crates = is_own_tree(root)
         || float_guard::CRATES

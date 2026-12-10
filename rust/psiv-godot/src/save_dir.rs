@@ -9,7 +9,8 @@
 //! `PSIV_SAVE_DIR` also overrides both vanilla and modded interactive paths.
 
 use godot::prelude::{godot_error, godot_print, godot_warn};
-use psiv_data::mods::{ModManifest, ModProfile, ModProfileDiff, mod_save_profile_slug};
+use kit_pack::{ModProfile, ModProfileDiff, mod_save_profile_slug};
+use psiv_data::mods::ModManifest;
 use psiv_runtime::SaveStore;
 
 use std::ffi::{OsStr, OsString};
@@ -160,7 +161,7 @@ fn latest_prior_mod_profile(
         if !path.is_dir() || exclude_dir.is_some_and(|excluded| excluded == path) {
             continue;
         }
-        let sidecar = path.join(psiv_data::mods::MOD_PROFILE_FILE);
+        let sidecar = path.join(kit_pack::MOD_PROFILE_FILE);
         let Ok(meta) = std::fs::metadata(&sidecar) else {
             continue;
         };
@@ -442,7 +443,7 @@ mod tests {
         assert!(matches!(reorder, SaveProfileNotice::Diff(diff) if diff.order_changed));
 
         // Corrupt JSON sidecar surfaces Unreadable notice.
-        std::fs::write(dir.join(psiv_data::mods::MOD_PROFILE_FILE), "{bad-json").unwrap();
+        std::fs::write(dir.join(kit_pack::MOD_PROFILE_FILE), "{bad-json").unwrap();
         let corrupt = inspect_save_profile(&dir, &[]).expect("corrupt notice");
         assert!(
             matches!(corrupt, SaveProfileNotice::Unreadable(msg) if msg.contains("invalid JSON"))

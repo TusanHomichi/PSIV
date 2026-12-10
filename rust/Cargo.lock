@@ -299,6 +299,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
+name = "kit-pack"
+version = "0.1.0"
+dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "kqueue"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -491,6 +500,7 @@ dependencies = [
 name = "psiv-data"
 version = "0.1.0"
 dependencies = [
+ "kit-pack",
  "psiv-testkit",
  "schemars",
  "serde",
@@ -509,6 +519,7 @@ name = "psiv-godot"
 version = "0.1.0"
 dependencies = [
  "godot",
+ "kit-pack",
  "memory-stats",
  "notify",
  "psiv-core",
@@ -535,6 +546,7 @@ name = "psiv-pack"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "kit-pack",
  "libc",
  "psiv-core",
  "psiv-data",
@@ -561,6 +573,7 @@ dependencies = [
 name = "psiv-runtime"
 version = "0.1.0"
 dependencies = [
+ "kit-pack",
  "psiv-core",
  "psiv-data",
  "psiv-testkit",

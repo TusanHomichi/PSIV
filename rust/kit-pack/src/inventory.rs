@@ -1,13 +1,15 @@
-//! Mod directory inventory inspection and `mod.json` enable/disable toggling (#785).
+//! Mod directory inventory inspection and `mod.json` enable/disable toggling.
 //!
-//! Shares candidate directory scanning and manifest reading with [`super::discover_mods`]
+//! Shares candidate directory scanning and manifest reading with [`crate::discover_mods`]
 //! so runtime discovery and in-game UI always agree on which folders exist under `mods/`.
 
-use crate::mods::fs_util::{atomic_write_json, read_dir_entries};
-use crate::mods::{
-    DiscoveredMod, MOD_ASSETS_DIR, MOD_MANIFEST_FILE, MOD_PATCHES_DIR, MOD_SCENES_DIR, ModError,
-    ModManifest, collect_relative_files, normalize_rel, reject_duplicate_mod_ids,
+use crate::error::ModError;
+use crate::fs_util::{atomic_write_json, read_dir_entries};
+use crate::layout::{
+    DiscoveredMod, MOD_ASSETS_DIR, MOD_MANIFEST_FILE, MOD_PATCHES_DIR, collect_mod_files,
+    normalize_rel, reject_duplicate_mod_ids,
 };
+use crate::manifest::{Manifest, validate_manifest};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::fs;
@@ -15,9 +17,9 @@ use std::path::{Path, PathBuf};
 
 /// One candidate mod directory discovered under `mods/`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ModInventoryEntry {
+pub enum ModInventoryEntry<M> {
     /// A mod whose `mod.json` parsed and passed validation (enabled or disabled).
-    Valid(DiscoveredMod),
+    Valid(DiscoveredMod<M>),
     /// A folder carrying a `mod.json` that failed to read, parse, or validate.
     Invalid {
         /// Folder path under `mods/`.
@@ -51,24 +53,6 @@ pub(crate) fn candidate_mod_dirs(mods_dir: &Path) -> Result<Vec<PathBuf>, ModErr
     Ok(dirs)
 }
 
-/// Modeled keys of [`ModManifest`], used when leniently parsing an invalid
-/// `mod.json` strictly for disabling it during in-game error recovery.
-const KNOWN_MANIFEST_KEYS: &[&str] = &[
-    "format_version",
-    "id",
-    "name",
-    "version",
-    "author",
-    "description",
-    "pack_format_version",
-    "order",
-    "enabled",
-    "dependencies",
-    "replaces_base",
-    "entry_map",
-    "entry_spawn",
-];
-
 fn read_manifest_json(mod_dir: &Path) -> Result<serde_json::Value, ModError> {
     let manifest_path = mod_dir.join(MOD_MANIFEST_FILE);
     let text = fs::read_to_string(&manifest_path).map_err(|error| {
@@ -87,10 +71,12 @@ fn read_manifest_json(mod_dir: &Path) -> Result<serde_json::Value, ModError> {
     })
 }
 
-fn parse_manifest_lenient(
+/// Parses a possibly invalid `mod.json` keeping only the keys `M` models, so
+/// in-game error recovery can still disable it.
+fn parse_manifest_lenient<M: Manifest>(
     mod_dir: &Path,
     raw: &serde_json::Value,
-) -> Result<ModManifest, ModError> {
+) -> Result<M, ModError> {
     let Some(obj) = raw.as_object() else {
         return Err(ModError::new(
             mod_dir.display().to_string(),
@@ -100,7 +86,7 @@ fn parse_manifest_lenient(
     };
     let filtered: serde_json::Map<String, serde_json::Value> = obj
         .iter()
-        .filter(|(k, _)| KNOWN_MANIFEST_KEYS.contains(&k.as_str()))
+        .filter(|(k, _)| M::KEYS.contains(&k.as_str()))
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
     serde_json::from_value(serde_json::Value::Object(filtered)).map_err(|error| {
@@ -115,7 +101,7 @@ fn parse_manifest_lenient(
 /// Reads and strictly parses `<mod_dir>/mod.json` (enforcing
 /// `#[serde(deny_unknown_fields)]`) without running version-compatibility
 /// validation.
-pub(crate) fn read_manifest_unchecked(mod_dir: &Path) -> Result<ModManifest, ModError> {
+pub(crate) fn read_manifest_unchecked<M: Manifest>(mod_dir: &Path) -> Result<M, ModError> {
     let raw = read_manifest_json(mod_dir)?;
     serde_json::from_value(raw).map_err(|error| {
         ModError::new(
@@ -131,15 +117,17 @@ pub(crate) fn read_manifest_unchecked(mod_dir: &Path) -> Result<ModManifest, Mod
 ///
 /// Valid entries come first in deterministic `(order, id, root)` order, followed
 /// by invalid entries sorted by `root`.
-pub fn inspect_mods_dir(mods_dir: &Path) -> Result<Vec<ModInventoryEntry>, ModError> {
+pub fn inspect_mods_dir<M: Manifest>(
+    mods_dir: &Path,
+) -> Result<Vec<ModInventoryEntry<M>>, ModError> {
     let dirs = candidate_mod_dirs(mods_dir)?;
     let mut valid = Vec::new();
     let mut invalid = Vec::new();
     for path in dirs {
-        match read_manifest_unchecked(&path) {
+        match read_manifest_unchecked::<M>(&path) {
             Ok(manifest) => {
                 let manifest_path = path.join(MOD_MANIFEST_FILE);
-                match manifest.validate(&manifest_path) {
+                match validate_strict(&manifest, &manifest_path) {
                     Ok(()) => valid.push(DiscoveredMod {
                         root: path,
                         manifest,
@@ -154,12 +142,13 @@ pub fn inspect_mods_dir(mods_dir: &Path) -> Result<Vec<ModInventoryEntry>, ModEr
     }
     valid.sort_by(|a, b| {
         a.manifest
-            .order
-            .cmp(&b.manifest.order)
-            .then_with(|| a.manifest.id.cmp(&b.manifest.id))
+            .order()
+            .cmp(&b.manifest.order())
+            .then_with(|| a.manifest.id().cmp(b.manifest.id()))
             .then_with(|| a.root.cmp(&b.root))
     });
-    let mut out: Vec<ModInventoryEntry> = valid.into_iter().map(ModInventoryEntry::Valid).collect();
+    let mut out: Vec<ModInventoryEntry<M>> =
+        valid.into_iter().map(ModInventoryEntry::Valid).collect();
     out.extend(invalid);
     Ok(out)
 }
@@ -169,23 +158,40 @@ pub fn inspect_mods_dir(mods_dir: &Path) -> Result<Vec<ModInventoryEntry>, ModEr
 /// A mod folder whose `mod.json` parses as a JSON object with `"enabled": false`
 /// is skipped before strict schema and compatibility checks, so disabling an
 /// outdated or unknown-key mod unblocks startup cleanly.
-pub(crate) fn discover_enabled_mods(mods_dir: &Path) -> Result<Vec<DiscoveredMod>, ModError> {
-    discover_enabled_mods_with_settings(mods_dir, &crate::settings::ModUserSettings::default())
+pub(crate) fn discover_enabled_mods<M: Manifest>(
+    mods_dir: &Path,
+) -> Result<Vec<DiscoveredMod<M>>, ModError> {
+    discover_enabled_mods_with_overrides(mods_dir, &LoadOrderOverrides::default())
 }
 
-/// Discovers enabled mod directories under `mods_dir` applying user
-/// `settings.mods` overrides (`enabled`, `disabled`, and `load_order`), and
-/// validates duplicate IDs and declared mod dependencies.
-pub fn discover_enabled_mods_with_settings(
+/// A player's load-order choices layered over each `mod.json`'s `enabled` and
+/// `order`: ids forced on, ids forced off, and ids that load first, in order.
+///
+/// Callers pass deduplicated lists with `enabled` and `disabled` disjoint;
+/// `disabled` wins over `enabled` and over `mod.json`, `enabled` over
+/// `mod.json`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LoadOrderOverrides {
+    /// Mod IDs explicitly enabled (overrides `mod.json` `enabled: false`).
+    pub enabled: Vec<String>,
+    /// Mod IDs explicitly disabled (overrides `mod.json` `enabled: true`).
+    pub disabled: Vec<String>,
+    /// Mod IDs that load first, in this order; the rest follow by `(order, id)`.
+    pub load_order: Vec<String>,
+}
+
+/// Discovers enabled mod directories under `mods_dir` applying `overrides`
+/// (`enabled`, `disabled`, and `load_order`), and validates duplicate IDs and
+/// declared mod dependencies.
+pub fn discover_enabled_mods_with_overrides<M: Manifest>(
     mods_dir: &Path,
-    user_mods: &crate::settings::ModUserSettings,
-) -> Result<Vec<DiscoveredMod>, ModError> {
-    let sanitized = user_mods.sanitized();
+    overrides: &LoadOrderOverrides,
+) -> Result<Vec<DiscoveredMod<M>>, ModError> {
     let disabled_ids: std::collections::BTreeSet<&str> =
-        sanitized.disabled.iter().map(String::as_str).collect();
+        overrides.disabled.iter().map(String::as_str).collect();
     let enabled_ids: std::collections::BTreeSet<&str> =
-        sanitized.enabled.iter().map(String::as_str).collect();
-    let order_pos: std::collections::BTreeMap<&str, usize> = sanitized
+        overrides.enabled.iter().map(String::as_str).collect();
+    let order_pos: std::collections::BTreeMap<&str, usize> = overrides
         .load_order
         .iter()
         .enumerate()
@@ -220,24 +226,24 @@ pub fn discover_enabled_mods_with_settings(
             continue;
         }
 
-        let manifest: ModManifest = serde_json::from_value(raw).map_err(|error| {
+        let manifest: M = serde_json::from_value(raw).map_err(|error| {
             ModError::new(
                 path.display().to_string(),
                 MOD_MANIFEST_FILE,
                 format!("invalid JSON: {error}"),
             )
         })?;
-        let active = if disabled_ids.contains(manifest.id.as_str()) {
+        let active = if disabled_ids.contains(manifest.id()) {
             false
-        } else if enabled_ids.contains(manifest.id.as_str()) {
+        } else if enabled_ids.contains(manifest.id()) {
             true
         } else {
-            manifest.enabled
+            manifest.enabled()
         };
         if !active {
             continue;
         }
-        manifest.validate(&path.join(MOD_MANIFEST_FILE))?;
+        validate_strict(&manifest, &path.join(MOD_MANIFEST_FILE))?;
         found.push(DiscoveredMod {
             root: path,
             manifest,
@@ -245,17 +251,17 @@ pub fn discover_enabled_mods_with_settings(
     }
 
     found.sort_by(|a, b| {
-        let pos_a = order_pos.get(a.manifest.id.as_str()).copied();
-        let pos_b = order_pos.get(b.manifest.id.as_str()).copied();
+        let pos_a = order_pos.get(a.manifest.id()).copied();
+        let pos_b = order_pos.get(b.manifest.id()).copied();
         match (pos_a, pos_b) {
             (Some(ia), Some(ib)) => ia.cmp(&ib),
             (Some(_), None) => std::cmp::Ordering::Less,
             (None, Some(_)) => std::cmp::Ordering::Greater,
             (None, None) => a
                 .manifest
-                .order
-                .cmp(&b.manifest.order)
-                .then_with(|| a.manifest.id.cmp(&b.manifest.id))
+                .order()
+                .cmp(&b.manifest.order())
+                .then_with(|| a.manifest.id().cmp(b.manifest.id()))
                 .then_with(|| a.root.cmp(&b.root)),
         }
     });
@@ -265,19 +271,19 @@ pub fn discover_enabled_mods_with_settings(
 
 /// Verifies that `mods` has no duplicate mod IDs and that every mod's listed
 /// `dependencies` exist earlier in load order.
-pub fn validate_mod_dependencies(mods: &[DiscoveredMod]) -> Result<(), ModError> {
+pub fn validate_mod_dependencies<M: Manifest>(mods: &[DiscoveredMod<M>]) -> Result<(), ModError> {
     reject_duplicate_mod_ids(mods)?;
     let positions: std::collections::BTreeMap<&str, usize> = mods
         .iter()
         .enumerate()
-        .map(|(idx, m)| (m.manifest.id.as_str(), idx))
+        .map(|(idx, m)| (m.manifest.id(), idx))
         .collect();
     for (idx, m) in mods.iter().enumerate() {
-        for dep in &m.manifest.dependencies {
+        for dep in m.manifest.dependencies() {
             match positions.get(dep.as_str()).copied() {
                 None => {
                     return Err(ModError::new(
-                        &m.manifest.id,
+                        m.manifest.id(),
                         MOD_MANIFEST_FILE,
                         format!(
                             "missing required dependency `{dep}` (must be installed and enabled)"
@@ -286,11 +292,11 @@ pub fn validate_mod_dependencies(mods: &[DiscoveredMod]) -> Result<(), ModError>
                 }
                 Some(dep_idx) if dep_idx >= idx => {
                     return Err(ModError::new(
-                        &m.manifest.id,
+                        m.manifest.id(),
                         MOD_MANIFEST_FILE,
                         format!(
                             "dependency `{dep}` must load before `{}` in mod load order",
-                            m.manifest.id
+                            m.manifest.id()
                         ),
                     ));
                 }
@@ -310,30 +316,30 @@ pub fn validate_mod_dependencies(mods: &[DiscoveredMod]) -> Result<(), ModError>
 /// one targeting an older `pack_format_version` or carrying unknown keys) while
 /// preserving its existing fields so players can recover in-game without losing
 /// metadata.
-pub fn set_mod_enabled(mod_dir: &Path, enabled: bool) -> Result<ModManifest, ModError> {
+pub fn set_mod_enabled<M: Manifest>(mod_dir: &Path, enabled: bool) -> Result<M, ModError> {
     let manifest_path = mod_dir.join(MOD_MANIFEST_FILE);
     let mut raw = read_manifest_json(mod_dir)?;
     let mut manifest = if enabled {
-        let strict: ModManifest = serde_json::from_value(raw.clone()).map_err(|error| {
+        let strict: M = serde_json::from_value(raw.clone()).map_err(|error| {
             ModError::new(
                 mod_dir.display().to_string(),
                 MOD_MANIFEST_FILE,
                 format!("invalid JSON: {error}"),
             )
         })?;
-        strict.validate(&manifest_path)?;
+        validate_strict(&strict, &manifest_path)?;
         if let Some(parent) = mod_dir.parent() {
-            reject_enabled_id_collision(parent, mod_dir, &strict.id)?;
+            reject_enabled_id_collision::<M>(parent, mod_dir, strict.id())?;
         }
         strict
     } else {
         parse_manifest_lenient(mod_dir, &raw)?
     };
-    manifest.enabled = enabled;
-    let owner = if manifest.id.is_empty() {
+    manifest.set_enabled(enabled);
+    let owner = if manifest.id().is_empty() {
         mod_dir.display().to_string()
     } else {
-        manifest.id.clone()
+        manifest.id().to_owned()
     };
     let Some(obj) = raw.as_object_mut() else {
         return Err(ModError::new(
@@ -349,7 +355,7 @@ pub fn set_mod_enabled(mod_dir: &Path, enabled: bool) -> Result<ModManifest, Mod
 
 /// Rejects enabling `target_dir` when a sibling folder under `mods_dir` already
 /// carries an enabled manifest with the same `id`.
-fn reject_enabled_id_collision(
+fn reject_enabled_id_collision<M: Manifest>(
     mods_dir: &Path,
     target_dir: &Path,
     id: &str,
@@ -362,10 +368,10 @@ fn reject_enabled_id_collision(
         if dir_key == target_key {
             continue;
         }
-        let Ok(other) = read_manifest_unchecked(&dir) else {
+        let Ok(other) = read_manifest_unchecked::<M>(&dir) else {
             continue;
         };
-        if other.enabled && other.id == id {
+        if other.enabled() && other.id() == id {
             return Err(ModError::new(
                 id,
                 MOD_MANIFEST_FILE,
@@ -386,28 +392,23 @@ fn reject_enabled_id_collision(
 /// unparseable JSON, or when multiple enabled folders share the same `id` (to
 /// avoid guessing which duplicate copy to disable).
 #[must_use]
-pub fn find_mod_dir_by_id(mods_dir: &Path, mod_id: &str) -> Option<PathBuf> {
-    find_mod_dir_by_id_with_settings(
-        mods_dir,
-        mod_id,
-        &crate::settings::ModUserSettings::default(),
-    )
+pub fn find_mod_dir_by_id<M: Manifest>(mods_dir: &Path, mod_id: &str) -> Option<PathBuf> {
+    find_mod_dir_by_id_with_overrides::<M>(mods_dir, mod_id, &LoadOrderOverrides::default())
 }
 
-/// Like [`find_mod_dir_by_id`], honoring user `settings.mods` enable/disable
-/// overrides so a mod with `"enabled": false` in `mod.json` that was enabled
-/// via `settings.json` can still be located for error recovery.
+/// Like [`find_mod_dir_by_id`], honoring `overrides` so a mod with
+/// `"enabled": false` in `mod.json` that the player enabled can still be
+/// located for error recovery.
 #[must_use]
-pub fn find_mod_dir_by_id_with_settings(
+pub fn find_mod_dir_by_id_with_overrides<M: Manifest>(
     mods_dir: &Path,
     mod_id: &str,
-    user_mods: &crate::settings::ModUserSettings,
+    overrides: &LoadOrderOverrides,
 ) -> Option<PathBuf> {
-    let sanitized = user_mods.sanitized();
     let disabled_ids: std::collections::BTreeSet<&str> =
-        sanitized.disabled.iter().map(String::as_str).collect();
+        overrides.disabled.iter().map(String::as_str).collect();
     let enabled_ids: std::collections::BTreeSet<&str> =
-        sanitized.enabled.iter().map(String::as_str).collect();
+        overrides.enabled.iter().map(String::as_str).collect();
 
     let dirs = candidate_mod_dirs(mods_dir).ok()?;
     let target_path = Path::new(mod_id);
@@ -416,20 +417,22 @@ pub fn find_mod_dir_by_id_with_settings(
         let Ok(raw) = read_manifest_json(&dir) else {
             continue;
         };
-        let Ok(manifest) = parse_manifest_lenient(&dir, &raw) else {
+        let Ok(manifest) = parse_manifest_lenient::<M>(&dir, &raw) else {
             continue;
         };
-        let effective_enabled = if disabled_ids.contains(manifest.id.as_str()) {
+        let effective_enabled = if disabled_ids.contains(manifest.id()) {
             false
-        } else if enabled_ids.contains(manifest.id.as_str()) {
+        } else if enabled_ids.contains(manifest.id()) {
             true
         } else {
-            manifest.enabled
+            manifest.enabled()
         };
         if !effective_enabled {
             continue;
         }
-        if manifest.id == mod_id || dir == target_path || dir.join(MOD_MANIFEST_FILE) == target_path
+        if manifest.id() == mod_id
+            || dir == target_path
+            || dir.join(MOD_MANIFEST_FILE) == target_path
         {
             matches.push(dir);
         }
@@ -481,18 +484,18 @@ pub struct ModAdvisory {
 /// Each [`ModInventoryEntry::Valid`] entry's `manifest.enabled` controls
 /// whether it is treated as enabled in the draft preview.
 #[must_use]
-pub fn preview_mod_advisories(entries: &[ModInventoryEntry]) -> Vec<ModAdvisory> {
+pub fn preview_mod_advisories<M: Manifest>(entries: &[ModInventoryEntry<M>]) -> Vec<ModAdvisory> {
     let mut advisories = Vec::new();
-    let mut enabled: Vec<&DiscoveredMod> = Vec::new();
+    let mut enabled: Vec<&DiscoveredMod<M>> = Vec::new();
     let mut disabled_ids: BTreeSet<&str> = BTreeSet::new();
 
     for entry in entries {
         match entry {
             ModInventoryEntry::Valid(discovered) => {
-                if discovered.manifest.enabled {
+                if discovered.manifest.enabled() {
                     enabled.push(discovered);
                 } else {
-                    disabled_ids.insert(discovered.manifest.id.as_str());
+                    disabled_ids.insert(discovered.manifest.id());
                 }
             }
             ModInventoryEntry::Invalid { error, .. } => {
@@ -508,7 +511,7 @@ pub fn preview_mod_advisories(entries: &[ModInventoryEntry]) -> Vec<ModAdvisory>
     let mut first_pos: BTreeMap<&str, usize> = BTreeMap::new();
     let mut first_root: BTreeMap<&str, &Path> = BTreeMap::new();
     for (idx, discovered) in enabled.iter().enumerate() {
-        let id = discovered.manifest.id.as_str();
+        let id = discovered.manifest.id();
         if let Some(prev_root) = first_root.get(id) {
             advisories.push(ModAdvisory {
                 kind: ModAdvisoryKind::DuplicateId,
@@ -525,8 +528,8 @@ pub fn preview_mod_advisories(entries: &[ModInventoryEntry]) -> Vec<ModAdvisory>
     }
 
     for (idx, discovered) in enabled.iter().enumerate() {
-        let id = &discovered.manifest.id;
-        for dep in &discovered.manifest.dependencies {
+        let id = discovered.manifest.id();
+        for dep in discovered.manifest.dependencies() {
             match first_pos.get(dep.as_str()).copied() {
                 None => {
                     let detail = if disabled_ids.contains(dep.as_str()) {
@@ -536,14 +539,14 @@ pub fn preview_mod_advisories(entries: &[ModInventoryEntry]) -> Vec<ModAdvisory>
                     };
                     advisories.push(ModAdvisory {
                         kind: ModAdvisoryKind::MissingDependency,
-                        mod_id: id.clone(),
+                        mod_id: id.to_owned(),
                         detail,
                     });
                 }
                 Some(dep_idx) if dep_idx >= idx => {
                     advisories.push(ModAdvisory {
                         kind: ModAdvisoryKind::OutOfOrderDependency,
-                        mod_id: id.clone(),
+                        mod_id: id.to_owned(),
                         detail: format!("dependency `{dep}` must load before `{id}`"),
                     });
                 }
@@ -554,25 +557,28 @@ pub fn preview_mod_advisories(entries: &[ModInventoryEntry]) -> Vec<ModAdvisory>
 
     let mut file_owners: BTreeMap<String, String> = BTreeMap::new();
     for discovered in &enabled {
-        let mod_id = &discovered.manifest.id;
-        for subdir in [MOD_PATCHES_DIR, MOD_ASSETS_DIR, MOD_SCENES_DIR] {
+        let mod_id = discovered.manifest.id();
+        let subdirs = [MOD_PATCHES_DIR, MOD_ASSETS_DIR]
+            .into_iter()
+            .chain(M::EXTRA_MOD_DIRS.iter().copied());
+        for subdir in subdirs {
             let root = discovered.root.join(subdir);
             if !root.is_dir() {
                 continue;
             }
-            match collect_relative_files(&root, mod_id, subdir) {
+            match collect_mod_files(&root, mod_id, subdir) {
                 Ok(files) => {
                     for rel in files {
                         match normalize_rel(&rel, mod_id, subdir) {
                             Ok(norm) => {
                                 let key = format!("{subdir}/{norm}");
                                 if let Some(prev_mod) =
-                                    file_owners.insert(key.clone(), mod_id.clone())
-                                    && prev_mod != *mod_id
+                                    file_owners.insert(key.clone(), mod_id.to_owned())
+                                    && prev_mod != mod_id
                                 {
                                     advisories.push(ModAdvisory {
                                         kind: ModAdvisoryKind::FileOverwrite,
-                                        mod_id: mod_id.clone(),
+                                        mod_id: mod_id.to_owned(),
                                         detail: format!("overwrites `{key}` from `{prev_mod}`"),
                                     });
                                 }
@@ -580,7 +586,7 @@ pub fn preview_mod_advisories(entries: &[ModInventoryEntry]) -> Vec<ModAdvisory>
                             Err(err) => {
                                 advisories.push(ModAdvisory {
                                     kind: ModAdvisoryKind::LoadError,
-                                    mod_id: mod_id.clone(),
+                                    mod_id: mod_id.to_owned(),
                                     detail: format!("{}: {}", err.file, err.detail),
                                 });
                             }
@@ -590,7 +596,7 @@ pub fn preview_mod_advisories(entries: &[ModInventoryEntry]) -> Vec<ModAdvisory>
                 Err(err) => {
                     advisories.push(ModAdvisory {
                         kind: ModAdvisoryKind::LoadError,
-                        mod_id: mod_id.clone(),
+                        mod_id: mod_id.to_owned(),
                         detail: format!("{}: {}", err.file, err.detail),
                     });
                 }
@@ -609,12 +615,14 @@ pub fn preview_mod_advisories(entries: &[ModInventoryEntry]) -> Vec<ModAdvisory>
 ///
 /// Returns a descriptive error naming involved mod IDs if duplicate valid IDs
 /// or cyclic dependencies prevent topological sorting.
-pub fn auto_sort_mod_order(entries: &[ModInventoryEntry]) -> Result<Vec<String>, String> {
-    let mut valid: Vec<&DiscoveredMod> = Vec::new();
+pub fn auto_sort_mod_order<M: Manifest>(
+    entries: &[ModInventoryEntry<M>],
+) -> Result<Vec<String>, String> {
+    let mut valid: Vec<&DiscoveredMod<M>> = Vec::new();
     let mut id_to_idx: BTreeMap<&str, usize> = BTreeMap::new();
     for entry in entries {
         if let ModInventoryEntry::Valid(discovered) = entry {
-            let id = discovered.manifest.id.as_str();
+            let id = discovered.manifest.id();
             if id_to_idx.contains_key(id) {
                 return Err(format!("cannot auto-sort: duplicate mod id `{id}`"));
             }
@@ -630,8 +638,8 @@ pub fn auto_sort_mod_order(entries: &[ModInventoryEntry]) -> Result<Vec<String>,
 
     for (idx, discovered) in valid.iter().enumerate() {
         let mut seen = BTreeSet::new();
-        for dep in &discovered.manifest.dependencies {
-            if dep == &discovered.manifest.id {
+        for dep in discovered.manifest.dependencies() {
+            if dep == discovered.manifest.id() {
                 return Err(format!("cyclic mod dependencies: `{dep}` -> `{dep}`"));
             }
             if let Some(&dep_idx) = id_to_idx.get(dep.as_str())
@@ -653,7 +661,7 @@ pub fn auto_sort_mod_order(entries: &[ModInventoryEntry]) -> Result<Vec<String>,
 
     let mut sorted = Vec::with_capacity(n);
     while let Some(Reverse(u)) = ready.pop() {
-        sorted.push(valid[u].manifest.id.clone());
+        sorted.push(valid[u].manifest.id().to_owned());
         for &v in &dependents[u] {
             in_degree[v] -= 1;
             if in_degree[v] == 0 {
@@ -676,9 +684,9 @@ pub fn auto_sort_mod_order(entries: &[ModInventoryEntry]) -> Result<Vec<String>,
         if let Some(&cycle_start) = visited_pos.get(&curr) {
             let mut cycle: Vec<&str> = path[cycle_start..]
                 .iter()
-                .map(|&i| valid[i].manifest.id.as_str())
+                .map(|&i| valid[i].manifest.id())
                 .collect();
-            cycle.push(valid[curr].manifest.id.as_str());
+            cycle.push(valid[curr].manifest.id());
             return Err(format!("cyclic mod dependencies: {}", cycle.join(" -> ")));
         }
         visited_pos.insert(curr, path.len());
@@ -690,7 +698,7 @@ pub fn auto_sort_mod_order(entries: &[ModInventoryEntry]) -> Result<Vec<String>,
                 .iter()
                 .enumerate()
                 .filter(|(_, deg)| **deg > 0)
-                .map(|(i, _)| valid[i].manifest.id.as_str())
+                .map(|(i, _)| valid[i].manifest.id())
                 .collect();
             return Err(format!(
                 "cyclic mod dependencies involving: {}",
@@ -700,130 +708,12 @@ pub fn auto_sort_mod_order(entries: &[ModInventoryEntry]) -> Result<Vec<String>,
     }
 }
 
-#[cfg(test)]
-mod advisory_tests {
-    use super::*;
-    use crate::mods::init_mod_dir;
-
-    fn make_entry(root: &Path, manifest: ModManifest) -> ModInventoryEntry {
-        init_mod_dir(root, &manifest).expect("init mod dir");
-        ModInventoryEntry::Valid(DiscoveredMod {
-            root: root.to_path_buf(),
-            manifest,
-        })
-    }
-
-    #[test]
-    fn preview_mod_advisories_detects_missing_out_of_order_overwrite_duplicate_and_invalid() {
-        let dir = psiv_testkit::scratch_dir("mod-advisories");
-
-        let mut mod_a = ModManifest::new("mod-a", "Mod A", "1.0.0");
-        mod_a.dependencies = vec!["mod-b".to_owned(), "ghost-lib".to_owned()];
-        let entry_a = make_entry(&dir.join("mod-a"), mod_a);
-
-        let mod_b = ModManifest::new("mod-b", "Mod B", "1.0.0");
-        let entry_b = make_entry(&dir.join("mod-b"), mod_b);
-
-        // Overlapping patch and asset files between mod-a and mod-b.
-        fs::write(dir.join("mod-a/patches/battle_enemies.json"), b"{}\n").unwrap();
-        fs::write(dir.join("mod-b/patches/battle_enemies.json"), b"{}\n").unwrap();
-        fs::write(dir.join("mod-a/assets/sprite.png"), b"a").unwrap();
-        fs::write(dir.join("mod-b/assets/sprite.png"), b"b").unwrap();
-
-        let dup_b = make_entry(
-            &dir.join("mod-b-copy"),
-            ModManifest::new("mod-b", "Mod B Copy", "1.0.1"),
-        );
-
-        let invalid = ModInventoryEntry::Invalid {
-            root: dir.join("broken"),
-            error: ModError::new("broken", MOD_MANIFEST_FILE, "invalid JSON"),
-        };
-
-        let advisories = preview_mod_advisories(&[entry_a, entry_b, dup_b, invalid]);
-
-        assert!(
-            advisories.iter().any(|a| {
-                a.kind == ModAdvisoryKind::MissingDependency
-                    && a.mod_id == "mod-a"
-                    && a.detail.contains("ghost-lib")
-            }),
-            "{advisories:?}"
-        );
-        assert!(
-            advisories.iter().any(|a| {
-                a.kind == ModAdvisoryKind::OutOfOrderDependency
-                    && a.mod_id == "mod-a"
-                    && a.detail.contains("mod-b")
-            }),
-            "{advisories:?}"
-        );
-        assert!(
-            advisories.iter().any(|a| {
-                a.kind == ModAdvisoryKind::FileOverwrite
-                    && a.mod_id == "mod-b"
-                    && a.detail.contains("patches/battle_enemies.json")
-                    && a.detail.contains("mod-a")
-            }),
-            "{advisories:?}"
-        );
-        assert!(
-            advisories.iter().any(|a| {
-                a.kind == ModAdvisoryKind::FileOverwrite
-                    && a.mod_id == "mod-b"
-                    && a.detail.contains("assets/sprite.png")
-            }),
-            "{advisories:?}"
-        );
-        assert!(
-            advisories
-                .iter()
-                .any(|a| { a.kind == ModAdvisoryKind::DuplicateId && a.mod_id == "mod-b" }),
-            "{advisories:?}"
-        );
-        assert!(
-            advisories
-                .iter()
-                .any(|a| { a.kind == ModAdvisoryKind::LoadError && a.mod_id == "broken" }),
-            "{advisories:?}"
-        );
-    }
-
-    #[test]
-    fn auto_sort_mod_order_performs_stable_topological_sort_and_rejects_cycles() {
-        let dir = psiv_testkit::scratch_dir("mod-autosort");
-
-        let mut app = ModManifest::new("app", "App", "1.0.0");
-        app.dependencies = vec!["core".to_owned(), "mid".to_owned()];
-        let entry_app = make_entry(&dir.join("app"), app);
-
-        let unrelated = make_entry(
-            &dir.join("unrelated"),
-            ModManifest::new("unrelated", "Unrelated", "1.0.0"),
-        );
-
-        let mut mid = ModManifest::new("mid", "Mid", "1.0.0");
-        mid.dependencies = vec!["core".to_owned()];
-        let entry_mid = make_entry(&dir.join("mid"), mid);
-
-        let core = make_entry(&dir.join("core"), ModManifest::new("core", "Core", "1.0.0"));
-
-        // Input order: [app, unrelated, mid, core]
-        // `unrelated` has no deps and appeared before `core`, so stability keeps
-        // `unrelated` first, then `core` -> `mid` -> `app`.
-        let sorted =
-            auto_sort_mod_order(&[entry_app, unrelated, entry_mid, core]).expect("acyclic sort");
-        assert_eq!(sorted, vec!["unrelated", "core", "mid", "app"]);
-
-        // Cycle detection names the involved mod IDs explicitly.
-        let mut cyc_a = ModManifest::new("cyc-a", "Cycle A", "1.0.0");
-        cyc_a.dependencies = vec!["cyc-b".to_owned()];
-        let mut cyc_b = ModManifest::new("cyc-b", "Cycle B", "1.0.0");
-        cyc_b.dependencies = vec!["cyc-a".to_owned()];
-        let ea = make_entry(&dir.join("cyc-a"), cyc_a);
-        let eb = make_entry(&dir.join("cyc-b"), cyc_b);
-
-        let err = auto_sort_mod_order(&[ea, eb]).expect_err("cycle must fail");
-        assert!(err.contains("cyc-a") && err.contains("cyc-b"), "{err}");
-    }
+/// Validates `manifest` against its own type's compatibility windows.
+fn validate_strict<M: Manifest>(manifest: &M, manifest_path: &Path) -> Result<(), ModError> {
+    validate_manifest(
+        manifest,
+        manifest_path,
+        M::MOD_FORMAT_COMPATIBILITY,
+        M::PACK_FORMAT_COMPATIBILITY,
+    )
 }

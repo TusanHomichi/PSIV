@@ -1,4 +1,5 @@
 use super::test_fixtures::real_pack;
+use super::test_prelude::*;
 use super::*;
 use crate::{BattleFiles, GameData};
 use psiv_testkit::scratch_dir;
@@ -324,7 +325,7 @@ fn apply_mods_layers_table_patch_dialogue_and_asset_and_rejects_bad_schema() {
 
 #[test]
 fn mod_save_profile_slug_is_stable_across_versions_and_isolates_combos() {
-    assert_eq!(mod_save_profile_slug(&[]), None);
+    assert_eq!(mod_save_profile_slug::<ModManifest>(&[]), None);
 
     let v1 = ModManifest::new("hard-mode", "Hard Mode", "1.0.0");
     let v2 = ModManifest::new("hard-mode", "Hard Mode", "2.0.0");
@@ -490,7 +491,7 @@ fn diff_packs_clears_stale_patches_and_assets_on_reexport() {
 /// the edit-a-copy CLI workflow.
 pub(super) fn materialize_overlay_for_diff_test(overlay: &PackOverlay, out_dir: &Path) {
     let base = overlay.base_pack();
-    let files = collect_relative_files(base, "test", "base-pack").unwrap();
+    let files = collect_pack_files(base, "test", "base-pack").unwrap();
     for rel in files {
         let rel_str = normalize_rel(&rel, "test", "base-pack").unwrap();
         let dst = out_dir.join(&rel);

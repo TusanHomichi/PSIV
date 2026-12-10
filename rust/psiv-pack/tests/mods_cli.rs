@@ -82,7 +82,7 @@ fn mod_init_diff_and_check_round_trip_and_refuse_invalid_mod() {
 
     // 3. Build an edited copy carrying the overlay's patched files, then `psiv-pack mod diff` back to a new mod
     let edited_pack = scratch.join("edited-pack");
-    let loaded = psiv_data::mods::load_mod(&init_dir).unwrap();
+    let loaded = kit_pack::load_mod::<psiv_data::mods::ModManifest>(&init_dir).unwrap();
     let overlay = psiv_data::mods::PackOverlay::load(&pack, &[loaded]).unwrap();
     materialize_pack_copy(&pack, &overlay, &edited_pack);
 
@@ -611,7 +611,7 @@ fn mod_diff_and_check_round_trip_additive_records() {
         String::from_utf8_lossy(&check.stderr)
     );
 
-    let loaded = psiv_data::mods::load_mod(&mod_dir).unwrap();
+    let loaded = kit_pack::load_mod::<psiv_data::mods::ModManifest>(&mod_dir).unwrap();
     let overlay = psiv_data::mods::PackOverlay::load(&pack, &[loaded]).unwrap();
     let edited_copy = scratch.join("edited-pack");
     materialize_pack_copy(&pack, &overlay, &edited_copy);
@@ -677,18 +677,21 @@ fn additive_keyed_record_patch_and_diff_work_without_rom() {
     });
 
     let mut applied = base.clone();
-    psiv_data::mods::apply_json_patch(&mut applied, &patch, "battle/formations.json")
+    psiv_data::mods::mod_engine()
+        .apply_json_patch(&mut applied, &patch, "battle/formations.json")
         .expect("additive formation patch must apply");
     assert_eq!(applied["formation_count"], 2);
     assert_eq!(applied["formations"].as_array().unwrap().len(), 2);
 
-    let diff = psiv_data::mods::diff_json(&base, &applied, "battle/formations.json")
+    let diff = psiv_data::mods::mod_engine()
+        .diff_json(&base, &applied, "battle/formations.json")
         .expect("diffing appended formation must emit $add")
         .expect("diff must be non-empty");
     assert!(diff["formations"]["$add"].is_array(), "{diff}");
 
     let mut reapplied = base;
-    psiv_data::mods::apply_json_patch(&mut reapplied, &diff, "battle/formations.json")
+    psiv_data::mods::mod_engine()
+        .apply_json_patch(&mut reapplied, &diff, "battle/formations.json")
         .expect("diffed $add patch must reapply");
     assert_eq!(reapplied, applied);
 }
@@ -812,7 +815,7 @@ fn mod_check_compiles_scenes_and_validates_dependencies_against_sandbox_pack() {
     let dep_mod = scratch.join("needs-base");
     let mut dep_manifest = psiv_data::mods::ModManifest::new("needs-base", "Needs Base", "1.0.0");
     dep_manifest.dependencies = vec!["good-scene".to_owned()];
-    psiv_data::mods::init_mod_dir(&dep_mod, &dep_manifest).unwrap();
+    kit_pack::init_mod_dir(&dep_mod, &dep_manifest).unwrap();
 
     let (code, _, stderr) = run_mod(&[
         std::ffi::OsStr::new("check"),
@@ -849,7 +852,7 @@ fn mod_check_rejects_invalid_entry_override_against_sandbox_pack() {
     let bad_map = scratch.join("bad-map");
     let mut bad_map_manifest = psiv_data::mods::ModManifest::new("bad-map", "Bad Map", "1.0.0");
     bad_map_manifest.entry_map = Some(0x9999);
-    psiv_data::mods::init_mod_dir(&bad_map, &bad_map_manifest).unwrap();
+    kit_pack::init_mod_dir(&bad_map, &bad_map_manifest).unwrap();
     let (code, _, stderr) = run_mod(&[
         std::ffi::OsStr::new("check"),
         sandbox_pack.as_os_str(),
@@ -863,7 +866,7 @@ fn mod_check_rejects_invalid_entry_override_against_sandbox_pack() {
         psiv_data::mods::ModManifest::new("bad-spawn", "Bad Spawn", "1.0.0");
     bad_spawn_manifest.entry_map = Some(0x010);
     bad_spawn_manifest.entry_spawn = Some(5);
-    psiv_data::mods::init_mod_dir(&bad_spawn, &bad_spawn_manifest).unwrap();
+    kit_pack::init_mod_dir(&bad_spawn, &bad_spawn_manifest).unwrap();
     let (code, _, stderr) = run_mod(&[
         std::ffi::OsStr::new("check"),
         sandbox_pack.as_os_str(),
@@ -876,7 +879,7 @@ fn mod_check_rejects_invalid_entry_override_against_sandbox_pack() {
     let mut ok_manifest = psiv_data::mods::ModManifest::new("ok-entry", "OK Entry", "1.0.0");
     ok_manifest.entry_map = Some(0x010);
     ok_manifest.entry_spawn = Some(0);
-    psiv_data::mods::init_mod_dir(&ok_entry, &ok_manifest).unwrap();
+    kit_pack::init_mod_dir(&ok_entry, &ok_manifest).unwrap();
     let (code, _, stderr) = run_mod(&[
         std::ffi::OsStr::new("check"),
         sandbox_pack.as_os_str(),

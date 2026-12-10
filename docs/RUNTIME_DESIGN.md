@@ -12,7 +12,8 @@ these crates:
 
 | Component | Role |
 | --- | --- |
-| [psiv-data](../rust/psiv-data/) | Serde types, `PlayerSettings` & schema ([settings.rs](../rust/psiv-data/src/settings.rs)), pack loading and validation, in-memory mod overlays (`PackOverlay` with dependencies, total conversions, `$add`/`$delete`), `.script` scene DSL ([scene_script/](../rust/psiv-data/src/scene_script/)), JSON Schema generation (`docs/schemas/`), and internal data-driven scene DTOs ([modding](MODDING.md)) |
+| [psiv-data](../rust/psiv-data/) | Serde types, `PlayerSettings` & schema ([settings.rs](../rust/psiv-data/src/settings.rs)), pack loading and validation, PSIV's mod format over `kit-pack` ([mods/](../rust/psiv-data/src/mods/): its table spec and hooks, `ModManifest`, and `PackOverlay` with mod scenes and full validation), `.script` scene DSL ([scene_script/](../rust/psiv-data/src/scene_script/)), JSON Schema generation (`docs/schemas/`), and internal data-driven scene DTOs ([modding](MODDING.md)) |
+| [kit-pack](../rust/kit-pack/) | The game-independent mod engine: sparse keyed patches with `$add`/`$delete`, cell grids, derived counts, `diff`, mod discovery, load order, manifests, total conversions, save profiles and the in-memory `Overlay`. A game passes a `PackSpec` and `PackHooks`; it depends on no `psiv-*` crate (`psiv-check deps`) |
 | [psiv-pack](../rust/psiv-pack/) | The sole runtime pack builder (`psiv-pack <rom> <pack>`), MIT zero-ROM starter pack generator (`psiv-pack sandbox <out-dir>`, [sandbox/](../rust/psiv-pack/src/sandbox/)), and mod CLI (`psiv-pack mod init/check/diff/schema`): the setup screen, release packages, and repository tools all run it |
 | [psiv-core](../rust/psiv-core/) | Deterministic field, battle (`BattleRngMode`), event, party and save rules; no dependencies or engine types |
 | [psiv-runtime](../rust/psiv-runtime/) | Pack-to-core conversion, game orchestration, persistence integration and presentation snapshots |
@@ -21,9 +22,9 @@ these crates:
 | [psiv-campaign](../rust/psiv-campaign/) | The headless campaign runner: plays a route file through `Session::frame(pad)` with ordinary pad input and writes a replayable tape ([campaign runner](campaign/CAMPAIGN_RUNNER.md)) |
 | [psiv-compare](../rust/psiv-compare/) | Presentation comparison (`presentation-rmse`) and cartridge scene-load work/registry analysis (`psiv-scene-loads`) |
 | [psiv-exit-leaks](../rust/psiv-exit-leaks/) | Godot's leak reports at exit, read from a run's logs: the one check the native verifiers fail a run on ([#123](https://github.com/TusanHomichi/PSIV/issues/123)) |
-| [psiv-check](../rust/psiv-check/) | Repository checks (`docs`, `size`, and source-level `float` guard scanning Rust tokens and CommonMark Rustdoc examples across `psiv-core`, `psiv-data` and `psiv-runtime`) |
+| [psiv-check](../rust/psiv-check/) | Repository checks (`docs`, `size`, `deps` (no `kit-*` crate depends on a `psiv-*` crate), and source-level `float` guard scanning Rust tokens and CommonMark Rustdoc examples across `psiv-core`, `psiv-data`, `psiv-runtime` and `kit-pack`) |
 | [psiv-native-verify](../rust/psiv-native-verify/) | Native observation contracts, recorded state validation, file identity checks, and release memory-verdict policy (`memory` bridge) used by the native verifiers |
-| [psiv-testkit](../rust/psiv-testkit/) | Scratch directories for the workspace's tests and the campaign runner's replay save store: the one sanctioned `temp_dir()` call ([development](DEVELOPMENT.md#run-checks)) |
+| [psiv-testkit](../rust/psiv-testkit/) | Scratch directories for the workspace's tests and the campaign runner's replay save store: the one sanctioned `temp_dir()` call besides kit-pack's own test fixture ([development](DEVELOPMENT.md#run-checks)) |
 
 Game rules belong in the core; the runtime coordinates them, and Godot presents
 results and sends input, deciding nothing about game state. Runtime pack

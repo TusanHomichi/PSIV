@@ -358,7 +358,7 @@ Saves written by PSIV 1.0.0 and later are guaranteed to remain loadable:
 * **Automatic modded save isolation.** Vanilla runs save to `<user_data>/saves/`;
   runs with active mods automatically save to
   `<user_data>/saves/mods/<profile>/` (`rust/psiv-godot/src/save_dir.rs`,
-  `rust/psiv-data/src/mods/profile.rs`) unless `PSIV_SAVE_DIR` overrides the
+  `rust/kit-pack/src/profile.rs`) unless `PSIV_SAVE_DIR` overrides the
   directory. `<profile>` is derived from the active mod IDs in load order (never
   versions, so updating a mod preserves progress). A `mod_profile.json` sidecar
   is written atomically next to modded slots without touching `.sram` bytes.

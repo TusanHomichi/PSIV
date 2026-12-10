@@ -5,6 +5,7 @@ use super::schema_tests::{load_published_schema, validate_against_schema};
 use super::test_fixtures::{
     init_mod, write_file, write_json, write_mod_asset, write_mod_patch, write_synthetic_pack,
 };
+use super::test_prelude::*;
 use super::*;
 use crate::MapId;
 use psiv_testkit::scratch_dir;

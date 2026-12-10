@@ -12,6 +12,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 psiv-core.workspace = true
+kit-pack.workspace = true
 psiv-data.workspace = true
 psiv-pack.workspace = true
 psiv-runtime.workspace = true

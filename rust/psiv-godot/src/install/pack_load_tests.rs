@@ -109,7 +109,8 @@ mod stale {
     use super::{DataError, GameData, Path, pack_load_problem};
     use crate::install::{Install, ModSourceMode, StartupPack, apply_active_mods};
     use crate::test_support::runtime_pack as real_pack;
-    use psiv_data::mods::{ModManifest, init_mod_dir};
+    use kit_pack::init_mod_dir;
+    use psiv_data::mods::ModManifest;
 
     type Edit = fn(&mut serde_json::Value);
 
@@ -314,7 +315,7 @@ fn broken_base_pack_attribution_works_without_real_pack() {
         root: scratch.to_path_buf(),
     };
     let mod_dir = install.mods_dir().join("valid-mod");
-    psiv_data::mods::init_mod_dir(
+    kit_pack::init_mod_dir(
         &mod_dir,
         &psiv_data::mods::ModManifest::new("valid-mod", "Valid Mod", "1.0.0"),
     )

@@ -102,6 +102,10 @@ pub const EXEMPT: &[Exempt] = &[
             "tools/b.sh",
         ]),
     ),
+    (
+        "rust/psiv-check/src/deps.rs",
+        Some(&["rust/kit-pack/fuzz/Cargo.toml", "rust/kit-/Cargo.toml"]),
+    ),
     ("rust/psiv-check/src/lanes.rs", Some(&["a.rs"])),
     ("rust/psiv-check/src/markdown.rs", Some(&["b.md"])),
     (

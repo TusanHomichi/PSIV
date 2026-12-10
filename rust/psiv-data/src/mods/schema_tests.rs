@@ -2,6 +2,7 @@
 //! and mod/pack version compatibility policy (#790).
 
 use super::test_fixtures::{docs_modding_md, docs_schemas_dir};
+use super::test_prelude::*;
 use super::*;
 use psiv_testkit::scratch_dir;
 use serde_json::{Value, json};

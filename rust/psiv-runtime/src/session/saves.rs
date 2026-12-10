@@ -563,17 +563,16 @@ mod tests {
             .expect("vanilla save");
         assert!(vanilla_dir.join("slot_1.sram").is_file());
         assert!(
-            !vanilla_dir.join(psiv_data::mods::MOD_PROFILE_FILE).exists(),
+            !vanilla_dir.join(kit_pack::MOD_PROFILE_FILE).exists(),
             "vanilla save must not create mod_profile.json"
         );
 
         let modded_dir = psiv_testkit::scratch_dir("modded-sidecar");
-        let profile =
-            psiv_data::mods::ModProfile::from_manifests(&[psiv_data::mods::ModManifest::new(
-                "hard-mode",
-                "Hard Mode",
-                "1.0.0",
-            )]);
+        let profile = kit_pack::ModProfile::from_manifests(&[psiv_data::mods::ModManifest::new(
+            "hard-mode",
+            "Hard Mode",
+            "1.0.0",
+        )]);
         Session::start(data)
             .with_saves(SaveStore::new(&modded_dir).with_mod_profile(profile.clone()))
             .field()
@@ -582,7 +581,7 @@ mod tests {
             .expect("modded save");
         assert!(modded_dir.join("slot_1.sram").is_file());
         assert_eq!(
-            psiv_data::mods::ModProfile::read_from_dir(&modded_dir).unwrap(),
+            kit_pack::ModProfile::read_from_dir(&modded_dir).unwrap(),
             Some(profile)
         );
     }

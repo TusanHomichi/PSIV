@@ -1,5 +1,6 @@
 //! Shared test fixtures for `psiv_data::mods` tests (zero floats: `psiv-check float`).
 
+use super::test_prelude::*;
 use super::*;
 use crate::PACK_FORMAT_VERSION;
 use crate::game_data::tests::fixtures::{DIGEST, MapJson, SKIPPED_MOTAVIA, manifest_text};

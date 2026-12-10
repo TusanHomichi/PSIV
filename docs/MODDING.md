@@ -175,7 +175,10 @@ source checkout, replace `psiv-pack` with
 ## What each file holds and its patch key
 
 The game reads pack data through `psiv-data` (`rust/psiv-data/src/`), and the
-Rust types there are the single owning schema: a field's name, type and range
+Rust types there are the single owning schema (the patch rules below are applied by
+the game-independent engine in [`rust/kit-pack/`](../rust/kit-pack/), which PSIV
+configures with its table list in
+[`rust/psiv-data/src/mods/tables.rs`](../rust/psiv-data/src/mods/tables.rs)): a field's name, type and range
 are what the loader accepts, and the published Draft 2020-12 JSON Schemas under
 [`docs/schemas/`](schemas/) are generated directly from those types (enforced
 in sync by unit tests and `psiv-pack mod schema docs/schemas --check`). Under

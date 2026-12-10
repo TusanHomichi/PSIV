@@ -13,7 +13,7 @@ use std::thread;
 
 use psiv_check::repo_files::{repo_files, repository_root};
 use psiv_check::{
-    Report, citations, docs_report, float_guard, float_report, issues, paths, rom_tables,
+    Report, citations, deps, docs_report, float_guard, float_report, issues, paths, rom_tables,
     size_report,
 };
 
@@ -23,11 +23,12 @@ usage: psiv-check <command> [options]
 Run from the repository root.
 
 commands:
-  docs [--disasm PATH] [--pack DIR]               documentation, code paths, citations and cartridge tables
+  docs [--disasm PATH] [--pack DIR]               documentation, code paths, citations, cartridge tables and kit deps
   all [--disasm PATH] [--pack DIR]                docs, size, and the float guard
   paths                                           the paths tracked code names
   citations [--disasm PATH]                       retail citations against the disassembly
   rom-tables [--pack DIR]                         cartridge tables and tiles in the change
+  deps                                            no kit-* crate depends on a psiv-* crate
   size                                            the file-size rule (takes no options)
   float [--json]                                  source-level float guard (or JSON bridge with --json)
   issues [--repo R] [--cache F] [--states F]      stale deferrals to closed GitHub issues
@@ -49,6 +50,7 @@ enum Command {
     Paths,
     Citations,
     RomTables,
+    Deps,
     Size,
     Float,
     Issues,
@@ -62,6 +64,7 @@ impl Command {
             "paths" => Command::Paths,
             "citations" => Command::Citations,
             "rom-tables" => Command::RomTables,
+            "deps" => Command::Deps,
             "size" => Command::Size,
             "float" => Command::Float,
             "issues" => Command::Issues,
@@ -187,6 +190,11 @@ fn run(command: Command, options: &Options) -> Result<bool, String> {
                 problems,
                 summary: vec![summary],
             }]
+        }
+        Command::Deps => {
+            let (problems, manifests) = deps::check(&root, &files);
+            let summary = vec![deps::summary(manifests, problems.len())];
+            vec![Report { problems, summary }]
         }
         Command::Size => vec![size_report(&root, &files)],
         Command::Float => vec![float_guard::report(&root)?],
