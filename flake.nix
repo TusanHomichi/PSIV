@@ -8,7 +8,7 @@
 
   # Pinned by commit, so Renovate moves it with the workflows' pins on burrow
   # (burrow's templates/project/flake.nix).
-  inputs.burrow.url = "git+https://github.com/FieldmouseWorks/burrow?ref=main&rev=18976c2adc38f19315d91b9f0113b35eecd9c075";
+  inputs.burrow.url = "git+https://github.com/FieldmouseWorks/burrow?ref=main&rev=a873cce7b3800439304ad89612ac7eb2e3cbdca1";
   # PSIV's Rust pin needs a newer manifest than burrow's own lock provides.
   # Own the revision here so lock maintenance cannot restore that older input.
   inputs.burrow.inputs.rust-overlay.url = "git+https://github.com/oxalica/rust-overlay?rev=0e754f122e4ba67a11066ca5e6c469e421a083cc&shallow=1";
