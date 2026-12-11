@@ -7,7 +7,7 @@ mod audit;
 #[cfg(target_os = "linux")]
 #[test]
 fn actual_rust_builder_reads_only_declared_inputs_and_rejects_injected_reads() {
-    use audit::{checked, copy_tree, create_run_root, trace, trace_runtime_probe};
+    use audit::{checked, copy_tree, create_run_root, sync_tree, trace, trace_runtime_probe};
     use std::path::Path;
     use std::process::Command;
     use std::time::Instant;
@@ -17,17 +17,27 @@ fn actual_rust_builder_reads_only_declared_inputs_and_rejects_injected_reads() {
         return;
     };
     // Everything is kept under build/, including failed traces and the mutated
-    // candidate. No ignored input other than the verified ROM enters the tree.
+    // candidate. No ignored input other than the verified ROM enters the tree
+    // this run traces in, and none at all the tree it builds from.
     let scratch = create_run_root(&repo.join(format!("build/pack-inputs-{}", std::process::id())));
-    // One release target serves every run, so the crates.io dependencies build
-    // once; the tree's own crates are copied fresh, newer than any build in
-    // it, so they always rebuild. One run at a time, from before its copy
-    // (an older copy would look current against a newer run's build) until
-    // its last build is copied out: the builder runs, and is allowed, only
-    // from this run's scratch, never from the shared target.
+    // One release target and one build tree inside it serve every run. The
+    // build tree mirrors the repository by content (sync_tree): an unchanged
+    // file keeps the time of the build that last read it, so the crates.io
+    // dependencies and unchanged crates stay built, and a file that differs,
+    // the last run's injected main.rs included, is rewritten newer than any
+    // build, so its crate always rebuilds. One run at a time, from before its
+    // sync (another run's candidate would otherwise be built in) until its
+    // last build is copied out: the builder runs, and is allowed, only from
+    // this run's scratch, never from the shared target.
     let target = create_run_root(&repo.join("build/pack-inputs-target"));
     let target_lock = std::fs::File::create(target.with_extension("lock")).unwrap();
     target_lock.lock().unwrap();
+    let build_tree = target.join("tree");
+    sync_tree(&repo, &build_tree);
+    assert!(
+        build_tree.join(rom_name).symlink_metadata().is_err(),
+        "the ROM entered the shared build tree"
+    );
     let tree = scratch.join("tree");
     copy_tree(&repo, &tree);
     let rom = tree.join(rom_name);
@@ -35,7 +45,7 @@ fn actual_rust_builder_reads_only_declared_inputs_and_rejects_injected_reads() {
     let build = |copy: &Path| {
         checked(
             Command::new("cargo")
-                .current_dir(&tree)
+                .current_dir(&build_tree)
                 .args([
                     "build",
                     "--release",
@@ -141,8 +151,8 @@ fn actual_rust_builder_reads_only_declared_inputs_and_rejects_injected_reads() {
     let runtime_target = Path::new("/proc/self/maps");
     assert!(runtime.contains(runtime_target));
     std::os::unix::fs::symlink(runtime_target, output.join("runtime-alias")).unwrap();
-    let main = tree.join("rust/psiv-pack/src/main.rs");
-    let source = std::fs::read_to_string(&main).unwrap();
+    let main = Path::new("rust/psiv-pack/src/main.rs");
+    let source = std::fs::read_to_string(build_tree.join(main)).unwrap();
     let injection = format!(
         r#"
         for name in {:?} {{ let _ = std::fs::read(name); }}
@@ -174,14 +184,14 @@ fn actual_rust_builder_reads_only_declared_inputs_and_rejects_injected_reads() {
         staged
     );
     assert_eq!(source.matches("fn main() -> ExitCode {").count(), 1);
-    std::fs::write(
-        &main,
-        source.replace(
-            "fn main() -> ExitCode {",
-            &format!("fn main() -> ExitCode {{{injection}"),
-        ),
-    )
-    .unwrap();
+    let candidate = source.replace(
+        "fn main() -> ExitCode {",
+        &format!("fn main() -> ExitCode {{{injection}"),
+    );
+    // Built from the shared tree; kept at the same path in this run's own.
+    for root in [&build_tree, &tree] {
+        std::fs::write(root.join(main), &candidate).unwrap();
+    }
     let injected_binary = scratch.join("psiv-pack-injected");
     build(&injected_binary);
     drop(target_lock);

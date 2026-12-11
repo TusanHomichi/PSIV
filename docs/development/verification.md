@@ -38,27 +38,34 @@ names) are oracle evidence only: no pack input reads them, and the one test that
 compares them skips without them. Do not commit the ROM-derived PNGs.
 
 The Rust integration test `rust/psiv-pack/tests/inputs.rs` builds the actual CLI
-in release from a copy of the tracked tree (including unignored candidate files)
-plus the verified ROM. On Linux it requires `strace` and `rustc`, traces all
-builder threads, and rejects undeclared file reads and metadata probes,
-including missing paths and symlinks escaping the output. Output symlink targets
-are dependencies: the audit records existing links before execution and new
-links at their creation, so deletion or directory renaming cannot hide one.
-External targets are rejected even if unused or dangling. Output accesses and
-link targets containing parent traversal (`..`) are rejected, even when they
-happen to stay inside output; the guard never cancels `..` before following a
-symlink. Exact loader and std runtime paths come from a separate std-only probe,
-not from the builder; the two additional thread/allocator metadata files are
-`/sys/devices/system/cpu/online` and `/proc/sys/vm/overcommit_memory`. It
-recompiles the CLI with injected reads to prove rejection. Other hosts
-explicitly skip this Linux audit; a missing tracer on Linux fails. Only an
-absent ROM skips: an unreadable, wrong, or truncated image fails. Evidence stays
-under `build/pack-inputs-<pid>/`. Both builds share the release target
-`build/pack-inputs-target/` with every other run, so crates.io dependencies build
-once while the copied tree's own crates, newer than any earlier build, always
-rebuild. A run holds `build/pack-inputs-target.lock` from its copy until its
-second build is copied into its own directory, and it traces, and allows, only
-those copies, never the shared target. Run it with the `build` heavy-lock class:
+in release from the tracked tree (including unignored candidate files) and runs
+it in a copy of that tree plus the verified ROM. On Linux it requires `strace`
+and `rustc`, traces all builder threads, and rejects undeclared file reads and
+metadata probes, including missing paths and symlinks escaping the output.
+Output symlink targets are dependencies: the audit records existing links before
+execution and new links at their creation, so deletion or directory renaming
+cannot hide one. External targets are rejected even if unused or dangling.
+Output accesses and link targets containing parent traversal (`..`) are
+rejected, even when they happen to stay inside output; the guard never cancels
+`..` before following a symlink. Exact loader and std runtime paths come from a
+separate std-only probe, not from the builder; the two additional
+thread/allocator metadata files are `/sys/devices/system/cpu/online` and
+`/proc/sys/vm/overcommit_memory`. It recompiles the CLI with injected reads to
+prove rejection. Other hosts explicitly skip this Linux audit; a missing tracer
+on Linux fails. Only an absent ROM skips: an unreadable, wrong, or truncated
+image fails. Evidence stays under `build/pack-inputs-<pid>/`: the traces, both
+binaries (`psiv-pack` and `psiv-pack-injected`), and the traced tree, with the
+injected `rust/psiv-pack/src/main.rs` in place. Both builds run in one build
+tree, `build/pack-inputs-target/tree/`, inside the release target, both shared
+with every other run. `sync_tree` (in
+`rust/psiv-pack/tests/support/input_audit.rs`) mirrors the repository's files
+into it by content: an unchanged file keeps its modification time, so crates.io
+dependencies and unchanged crates stay built; a file that differs, the previous
+run's injected `main.rs` included, is rewritten newer than any build, so its
+crate rebuilds; anything else is removed, and the ignored ROM never enters it. A
+run holds `build/pack-inputs-target.lock` from its sync until its second build
+is copied into its own directory, and it traces, and allows, only those copies,
+never the shared target. Run it with the `build` heavy-lock class:
 
 ```bash
 python3 tools/heavy_lock.py run --class build -- cargo test --manifest-path rust/Cargo.toml -p psiv-pack --test inputs -- --nocapture

@@ -25,7 +25,10 @@ pub fn create_run_root(path: &Path) -> PathBuf {
     path.canonicalize().unwrap()
 }
 
-pub fn copy_tree(repo: &Path, tree: &Path) {
+/// The candidate tree: every file Git tracks or would track (unignored
+/// untracked files included), relative to `repo`. Ignored local inputs, the
+/// ROM among them, are never listed.
+fn repo_files(repo: &Path) -> Vec<PathBuf> {
     let files = checked(Command::new("git").current_dir(repo).args([
         "ls-files",
         "-z",
@@ -33,10 +36,19 @@ pub fn copy_tree(repo: &Path, tree: &Path) {
         "--others",
         "--exclude-standard",
     ]));
-    for name in files.stdout.split(|&b| b == 0).filter(|n| !n.is_empty()) {
-        let name = std::str::from_utf8(name).expect("UTF-8 repository path");
-        let source = repo.join(name);
-        let target = tree.join(name);
+    files
+        .stdout
+        .split(|&b| b == 0)
+        .filter(|n| !n.is_empty())
+        .map(|name| PathBuf::from(std::str::from_utf8(name).expect("UTF-8 repository path")))
+        .collect()
+}
+
+/// A fresh copy of the candidate tree for one run to trace in.
+pub fn copy_tree(repo: &Path, tree: &Path) {
+    for name in repo_files(repo) {
+        let source = repo.join(&name);
+        let target = tree.join(&name);
         let Ok(meta) = source.symlink_metadata() else {
             continue;
         };
@@ -47,6 +59,13 @@ pub fn copy_tree(repo: &Path, tree: &Path) {
             std::fs::copy(source, target).unwrap();
         }
     }
+}
+
+/// The build tree every run reuses: the same files as [`copy_tree`], mirrored
+/// by content, so Cargo rebuilds only the crates whose files differ from the
+/// last build in it (`psiv_testkit::mirror_files`).
+pub fn sync_tree(repo: &Path, tree: &Path) {
+    psiv_testkit::mirror_files(repo, &repo_files(repo), tree);
 }
 
 fn normalize(path: &Path) -> PathBuf {
@@ -640,4 +659,270 @@ fn incomplete_builder_or_named_file_records_still_fail_closed() {
     let line = r#"openat(AT_FDCWD, "???( <detached ...>", O_RDONLY) = -1 ENOENT"#;
     let (reads, _) = parse_trace(line, cwd, "12", TraceSource::Builder, true);
     assert_eq!(reads, [cwd.join("???( <detached ...>")].into());
+}
+
+/// A Git repository of untracked files only (`--others` lists them, so no
+/// commit or identity is needed) and the build tree mirrored from it.
+struct Mirror {
+    dir: psiv_testkit::TempDir,
+    repo: PathBuf,
+    tree: PathBuf,
+}
+
+/// The time [`Mirror::backdate`] gives an entry: older than any rewrite.
+const OLD: u64 = 1_000_000_000;
+
+impl Mirror {
+    fn new(label: &str) -> Self {
+        let dir = psiv_testkit::scratch_dir(label);
+        let repo = dir.join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        checked(Command::new("git").current_dir(&repo).args(["init", "-q"]));
+        let tree = dir.join("tree");
+        Self { dir, repo, tree }
+    }
+
+    fn write(&self, name: &str, bytes: &str) {
+        let path = self.repo.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    fn link(&self, name: &str, target: &str) {
+        std::os::unix::fs::symlink(target, self.repo.join(name)).unwrap();
+    }
+
+    fn sync(&self) {
+        sync_tree(&self.repo, &self.tree);
+    }
+
+    /// Sets each tree entry's own modification time (a link's, not its
+    /// target's) to [`OLD`], as an earlier build would have found it.
+    fn backdate(&self, names: &[&str]) {
+        for name in names {
+            checked(
+                Command::new("touch")
+                    .args(["-h", "-d", &format!("@{OLD}")])
+                    .arg(self.tree.join(name)),
+            );
+        }
+    }
+
+    fn untouched(&self, name: &str) -> bool {
+        let meta = self.tree.join(name).symlink_metadata().unwrap();
+        meta.modified().unwrap() == std::time::UNIX_EPOCH + std::time::Duration::from_secs(OLD)
+    }
+
+    fn read(&self, name: &str) -> String {
+        std::fs::read_to_string(self.tree.join(name)).unwrap()
+    }
+
+    /// Every entry under the tree, never following a link: `dir/`, `file`,
+    /// or `link -> target`.
+    fn listing(&self) -> BTreeSet<String> {
+        fn walk(root: &Path, dir: &Path, out: &mut BTreeSet<String>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                let name = path.strip_prefix(root).unwrap().to_str().unwrap();
+                let meta = path.symlink_metadata().unwrap();
+                if meta.is_symlink() {
+                    let target = std::fs::read_link(&path).unwrap();
+                    out.insert(format!("{name} -> {}", target.display()));
+                } else if meta.is_dir() {
+                    out.insert(format!("{name}/"));
+                    walk(root, &path, out);
+                } else {
+                    out.insert(name.to_owned());
+                }
+            }
+        }
+        let mut out = BTreeSet::new();
+        walk(&self.tree, &self.tree, &mut out);
+        out
+    }
+}
+
+fn set_mode(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+#[test]
+fn sync_tree_mirrors_unignored_files_and_leaves_unchanged_entries_untouched() {
+    let m = Mirror::new("sync-unchanged");
+    m.write("a.txt", "alpha");
+    m.write("dir/b.txt", "bravo");
+    m.link("to-a", "a.txt");
+    // An ignored local input, as the ROM is, never enters the build tree.
+    m.write(".gitignore", "*.rom\n");
+    m.write("local.rom", "cartridge");
+    m.sync();
+    let all = [".gitignore", "a.txt", "dir/b.txt", "to-a"];
+    assert_eq!(
+        m.listing(),
+        [".gitignore", "a.txt", "dir/", "dir/b.txt", "to-a -> a.txt"]
+            .map(String::from)
+            .into()
+    );
+    m.backdate(&all);
+    m.sync();
+    for name in all {
+        assert!(m.untouched(name), "{name} was rewritten unchanged");
+    }
+    assert_eq!(m.read("a.txt"), "alpha");
+    assert_eq!(m.read("dir/b.txt"), "bravo");
+}
+
+#[test]
+fn sync_tree_rewrites_changed_bytes_and_modes_with_a_new_mtime() {
+    let m = Mirror::new("sync-changed");
+    m.write("a.txt", "alpha");
+    m.write("b.txt", "bravo");
+    m.write("run.sh", "echo");
+    set_mode(&m.repo.join("run.sh"), 0o644);
+    m.sync();
+    m.backdate(&["a.txt", "b.txt", "run.sh"]);
+    // The same length, so only the bytes say the file changed.
+    m.write("a.txt", "ALPHA");
+    set_mode(&m.repo.join("run.sh"), 0o755);
+    m.sync();
+    assert_eq!(m.read("a.txt"), "ALPHA");
+    assert!(!m.untouched("a.txt"), "a.txt kept the old build's time");
+    assert!(m.untouched("b.txt"), "b.txt was rewritten unchanged");
+    use std::os::unix::fs::PermissionsExt;
+    let mode = m
+        .tree
+        .join("run.sh")
+        .metadata()
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o7777, 0o755);
+    assert!(!m.untouched("run.sh"), "run.sh kept the old build's time");
+}
+
+#[test]
+fn sync_tree_removes_deleted_stray_and_planted_entries_and_empty_directories() {
+    let m = Mirror::new("sync-stray");
+    m.write("keep.txt", "keep");
+    m.write("gone/only.txt", "gone");
+    m.write("deep/y.txt", "y");
+    m.write("deep/er/x.txt", "x");
+    m.sync();
+    std::fs::remove_dir_all(m.repo.join("gone")).unwrap();
+    std::fs::remove_dir_all(m.repo.join("deep/er")).unwrap();
+    let outside = m.dir.join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    std::fs::write(outside.join("precious.txt"), "precious").unwrap();
+    let plant = |name: &str| {
+        let path = m.tree.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "{}").unwrap();
+    };
+    plant("stray.txt");
+    plant("planted/nested/capture.json");
+    plant("deep/stray.json");
+    std::fs::create_dir_all(m.tree.join("empty/hollow")).unwrap();
+    std::fs::create_dir(m.tree.join("deep/hollow")).unwrap();
+    std::os::unix::fs::symlink(&outside, m.tree.join("escape")).unwrap();
+    std::os::unix::fs::symlink(&outside, m.tree.join("deep/escape")).unwrap();
+    m.sync();
+    assert_eq!(
+        m.listing(),
+        ["deep/", "deep/y.txt", "keep.txt"].map(String::from).into()
+    );
+    assert_eq!(
+        std::fs::read_to_string(outside.join("precious.txt")).unwrap(),
+        "precious"
+    );
+}
+
+#[test]
+fn sync_tree_adds_new_files_and_swaps_files_and_directories() {
+    let m = Mirror::new("sync-added");
+    m.write("a", "file");
+    m.write("b/inner.txt", "inner");
+    m.sync();
+    std::fs::remove_file(m.repo.join("a")).unwrap();
+    m.write("a/inner.txt", "now a directory");
+    std::fs::remove_dir_all(m.repo.join("b")).unwrap();
+    m.write("b", "now a file");
+    m.write("new/dir/c.txt", "charlie");
+    m.sync();
+    assert_eq!(
+        m.listing(),
+        [
+            "a/",
+            "a/inner.txt",
+            "b",
+            "new/",
+            "new/dir/",
+            "new/dir/c.txt"
+        ]
+        .map(String::from)
+        .into()
+    );
+    assert_eq!(m.read("a/inner.txt"), "now a directory");
+    assert_eq!(m.read("b"), "now a file");
+    assert_eq!(m.read("new/dir/c.txt"), "charlie");
+}
+
+#[test]
+fn sync_tree_mirrors_links_by_target_and_never_writes_through_them() {
+    let m = Mirror::new("sync-links");
+    m.write("a.txt", "alpha");
+    m.write("b.txt", "bravo");
+    m.link("to-a", "a.txt");
+    m.link("moves", "a.txt");
+    m.write("was-file", "plain");
+    m.link("was-link", "b.txt");
+    m.write("same", "alpha");
+    m.write("sub/y.txt", "y");
+    m.sync();
+    m.backdate(&["a.txt", "b.txt", "to-a", "moves", "was-file", "was-link"]);
+    std::fs::remove_file(m.repo.join("moves")).unwrap();
+    m.link("moves", "b.txt");
+    std::fs::remove_file(m.repo.join("was-file")).unwrap();
+    m.link("was-file", "a.txt");
+    std::fs::remove_file(m.repo.join("was-link")).unwrap();
+    // As long as b.txt, so a write through the old link would show there.
+    m.write("was-link", "fresh");
+    // The wrong kind with the right bytes: a link to a file equal to `same`.
+    std::fs::remove_file(m.tree.join("same")).unwrap();
+    std::os::unix::fs::symlink("a.txt", m.tree.join("same")).unwrap();
+    // A wanted directory replaced by a link to one outside the tree.
+    let outside = m.dir.join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    std::fs::write(outside.join("y.txt"), "y").unwrap();
+    std::fs::write(outside.join("precious.txt"), "precious").unwrap();
+    std::fs::remove_dir_all(m.tree.join("sub")).unwrap();
+    std::os::unix::fs::symlink(&outside, m.tree.join("sub")).unwrap();
+    m.sync();
+    assert_eq!(
+        m.listing(),
+        [
+            "a.txt",
+            "b.txt",
+            "moves -> b.txt",
+            "same",
+            "sub/",
+            "sub/y.txt",
+            "to-a -> a.txt",
+            "was-file -> a.txt",
+            "was-link",
+        ]
+        .map(String::from)
+        .into()
+    );
+    assert!(m.untouched("to-a"), "an unchanged link was replaced");
+    assert!(!m.untouched("moves"), "a retargeted link kept its time");
+    assert_eq!(m.read("was-link"), "fresh");
+    assert_eq!(m.read("same"), "alpha");
+    for name in ["a.txt", "b.txt"] {
+        assert!(m.untouched(name), "{name} was written through a link");
+    }
+    assert_eq!(m.read("b.txt"), "bravo");
+    for (name, bytes) in [("y.txt", "y"), ("precious.txt", "precious")] {
+        assert_eq!(std::fs::read_to_string(outside.join(name)).unwrap(), bytes);
+    }
 }
