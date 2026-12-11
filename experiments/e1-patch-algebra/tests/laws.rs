@@ -209,6 +209,47 @@ proptest! {
             }
         }
     }
+
+    /// Set operations commute or conflict: two unrelated mods touching
+    /// different elements of one set give the same outcome in either load
+    /// order with no hazard; otherwise any order dependence (a different
+    /// set, or one order failing) is reported as an order hazard.
+    #[test]
+    fn set_ops_commute_or_conflict(a in proptest::collection::vec(0u8..3, 3), b in proptest::collection::vec(0u8..3, 3)) {
+        const ELEMS: [&str; 3] = ["rare", "cursed", "quest"];
+        let ops = |choice: &[u8]| {
+            let pick = |op: u8| ELEMS.iter().zip(choice).filter(|(_, c)| **c == op).map(|(e, _)| *e).collect::<Vec<_>>();
+            let (add, remove) = (pick(1), pick(2));
+            let mut set = serde_json::Map::new();
+            if !add.is_empty() { set.insert("$add".into(), add.into()); }
+            if !remove.is_empty() { set.insert("$remove".into(), remove.into()); }
+            serde_json::json!({"7": {"tags": set}})
+        };
+        prop_assume!(a.iter().any(|c| *c != 0) && b.iter().any(|c| *c != 0));
+        let spec = spec(lenient());
+        let base = pack_of(&spec, vec![("items", items_base())]);
+        let (pa, pb) = (ops(&a), ops(&b));
+        let ab = run(&spec, &base, &[file_mod("a", &[], vec![("items", pa.clone())]), file_mod("b", &[], vec![("items", pb.clone())])]);
+        let ba = run(&spec, &base, &[file_mod("a", &[], vec![("items", pb)]), file_mod("b", &[], vec![("items", pa)])]);
+        let hazard = |r: &kit_patch_spike::compose::Composed| r.conflicts.iter().any(|k| k.kind == ConflictKind::UnorderedFieldConflict);
+        let disjoint = a.iter().zip(&b).all(|(x, y)| *x == 0 || *y == 0);
+        if disjoint {
+            match (&ab, &ba) {
+                (Ok(x), Ok(y)) => {
+                    prop_assert_eq!(&x.pack, &y.pack);
+                    prop_assert!(!hazard(x) && !hazard(y));
+                }
+                (Err(x), Err(y)) => prop_assert_eq!(kind_of(Err(x.clone())), kind_of(Err(y.clone()))),
+                _ => prop_assert!(false, "disjoint set edits succeed or fail alike in both orders"),
+            }
+        }
+        match (&ab, &ba) {
+            (Ok(x), Ok(y)) if x.pack != y.pack => prop_assert!(hazard(x) && hazard(y)),
+            (Ok(x), Err(_)) => prop_assert!(hazard(x)),
+            (Err(_), Ok(y)) => prop_assert!(hazard(y)),
+            _ => {}
+        }
+    }
 }
 
 /// A mod whose patches are the diff to an independent mutation of `base`.

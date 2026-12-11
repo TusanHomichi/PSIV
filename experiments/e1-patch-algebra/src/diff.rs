@@ -1,6 +1,7 @@
 //! Reverse diffing: the smallest patch that turns a base value into an
 //! edited one. `apply(base, diff(base, x)) == x` is the law the tests prove.
 
+use crate::apply::{carry, writable_part};
 use crate::error::{Error, ErrorKind, Result, Seg};
 use crate::key::Key;
 use crate::node::{Node, Table};
@@ -17,40 +18,52 @@ fn is_composite(ty: &Ty) -> bool {
     }
 }
 
-fn whole(ty: &Ty, x: &Node) -> Patch {
+/// A whole write of `x`. A composite becomes a `$replace` holding only what
+/// the patch may write; applying it onto `base` must restore the rest, or
+/// the change is not expressible.
+fn whole(ty: &Ty, base: Option<&Node>, x: &Node, caps: &BTreeSet<String>) -> Result<Patch> {
     if matches!(x, Node::Prim(Value::Null)) || !is_composite(ty) {
-        Patch::Set(x.clone())
-    } else {
-        Patch::Replace(x.clone())
+        return Ok(Patch::Set(x.clone()));
     }
+    Ok(Patch::Replace(payload(ty, base, x, caps)?))
+}
+
+/// The writable part of `x`, checked to reproduce `x` once applied on `base`.
+fn payload(ty: &Ty, base: Option<&Node>, x: &Node, caps: &BTreeSet<String>) -> Result<Node> {
+    let part = writable_part(ty, x, caps);
+    let mut applied = part.clone();
+    if carry(ty, base, &mut applied, caps).is_err() || applied != *x {
+        return Err(ErrorKind::UnwritableChanged("$replace".into()).into());
+    }
+    Ok(part)
 }
 
 /// The patch turning `base` into `x`, or `None` when they are equal.
 ///
 /// # Errors
 ///
-/// A change no patch can express: a changed unwritable field, a forbidden
-/// resize, or a moved merged-directory record. A stable table whose order
-/// a sparse patch cannot reproduce is replaced whole.
+/// A change no patch can express: a changed unwritable field (including one
+/// a whole replacement could not restore), a forbidden resize, or a moved
+/// merged-directory record. A stable table whose order a sparse patch
+/// cannot reproduce is replaced whole.
 pub fn diff(ty: &Ty, base: &Node, x: &Node, caps: &BTreeSet<String>) -> Result<Option<Patch>> {
     if base == x {
         return Ok(None);
     }
     match (ty, base, x) {
         (Ty::Nullable(_), _, Node::Prim(Value::Null)) => Ok(Some(Patch::Set(x.clone()))),
-        (Ty::Nullable(inner), Node::Prim(Value::Null), _) => Ok(Some(whole(inner, x))),
+        (Ty::Nullable(inner), Node::Prim(Value::Null), _) => whole(inner, None, x, caps).map(Some),
         (Ty::Nullable(inner), _, _) => diff(inner, base, x, caps),
         (Ty::Struct(st), Node::Struct(b), Node::Struct(e)) => diff_fields(st, b, e, caps).map(Some),
         (Ty::Union(u), Node::Struct(b), Node::Struct(e)) => {
-            if b.get(&u.tag) != e.get(&u.tag) {
-                return Ok(Some(Patch::Replace(x.clone())));
-            }
-            let tag = match e.get(&u.tag) {
-                Some(Node::Prim(Value::String(s))) => s,
-                _ => return Ok(Some(Patch::Replace(x.clone()))),
+            let variant = match e.get(&u.tag) {
+                Some(Node::Prim(Value::String(tag))) if b.get(&u.tag) == e.get(&u.tag) => {
+                    u.variants.get(tag)
+                }
+                _ => None,
             };
-            let Some(variant) = u.variants.get(tag) else {
-                return Ok(Some(Patch::Replace(x.clone())));
+            let Some(variant) = variant else {
+                return whole(ty, Some(base), x, caps).map(Some);
             };
             let strip = |m: &BTreeMap<String, Node>| {
                 let mut m = m.clone();
@@ -67,7 +80,7 @@ pub fn diff(ty: &Ty, base: &Node, x: &Node, caps: &BTreeSet<String>) -> Result<O
             let same_dims =
                 b.len() == e.len() && b.iter().zip(e).all(|(br, er)| br.len() == er.len());
             if !same_dims {
-                return Ok(Some(Patch::Replace(x.clone())));
+                return whole(ty, Some(base), x, caps).map(Some);
             }
             let mut cells = BTreeMap::new();
             for (r, (br, er)) in b.iter().zip(e).enumerate() {
@@ -84,12 +97,15 @@ pub fn diff(ty: &Ty, base: &Node, x: &Node, caps: &BTreeSet<String>) -> Result<O
             Ok(Some(Patch::Cells(cells)))
         }
         (Ty::Table(t), Node::Table(b), Node::Table(e)) => {
+            // The sparse diff runs first either way: its resize and
+            // writability checks hold for a whole replacement too.
+            let sparse = diff_table(t, b, e, caps)?;
             if t.ordered() && !order_kept(b, e) {
-                return Ok(Some(Patch::Replace(x.clone())));
+                return whole(ty, Some(base), x, caps).map(Some);
             }
-            Ok(diff_table(t, b, e, caps)?.map(Patch::Table))
+            Ok(sparse.map(Patch::Table))
         }
-        _ => Ok(Some(whole(ty, x))),
+        _ => whole(ty, Some(base), x, caps).map(Some),
     }
 }
 
@@ -114,7 +130,9 @@ fn diff_fields(
         }
         let p = match (bv, ev) {
             (Some(_), None) => Some(Patch::Unset),
-            (None, Some(ev)) => Some(whole(&f.ty, ev)),
+            (None, Some(ev)) => {
+                Some(whole(&f.ty, None, ev, caps).map_err(|err| err.at(Seg::Field(name.clone())))?)
+            }
             (Some(bv), Some(ev)) => {
                 diff(&f.ty, bv, ev, caps).map_err(|err| err.at(Seg::Field(name.clone())))?
             }
@@ -175,7 +193,10 @@ fn diff_table(
                 }
             }
             None => {
-                tp.add.insert(key.clone(), ev.clone());
+                let row_ty = t.row_ty(key).ok_or(ErrorKind::NoSuchSlot)?;
+                let row =
+                    payload(row_ty, None, ev, caps).map_err(|err| err.at(Seg::Key(key.clone())))?;
+                tp.add.insert(key.clone(), row);
             }
         }
     }

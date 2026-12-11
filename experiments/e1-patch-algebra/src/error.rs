@@ -249,8 +249,9 @@ impl ErrorKind {
             | K::FieldNotInVariant(_)
             | K::SparseOnAbsent
             | K::CellOutOfBounds
-            | K::UnknownSetElement => ErrorClass::Apply,
-            K::UnwritableChanged(_) | K::HomeMoved | K::ForbiddenResize => ErrorClass::Diff,
+            | K::UnknownSetElement
+            | K::ForbiddenResize => ErrorClass::Apply,
+            K::UnwritableChanged(_) | K::HomeMoved => ErrorClass::Diff,
             _ => ErrorClass::Shape,
         }
     }

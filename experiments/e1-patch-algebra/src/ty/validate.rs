@@ -97,7 +97,12 @@ impl V<'_> {
                 }
                 Ok(())
             }
-            Ty::List { item, .. } => self.check(item),
+            Ty::List { item, .. } => {
+                if has_unwritable(item) {
+                    return Err(self.fail(SpecProblem::UnwritableInList));
+                }
+                self.check(item)
+            }
             Ty::Set(item) => {
                 let ok = match &**item {
                     Ty::Int { .. } | Ty::Str { .. } | Ty::Enum(_) | Ty::Ladder(_) => true,
@@ -264,4 +269,24 @@ fn count_names(spec: &PackSpec, count: &mut usize) {
         }
     }
     spec.docs.values().for_each(|d| walk(&d.root, count));
+}
+
+/// Whether any field reachable inside `ty` is not plainly writable.
+fn has_unwritable(ty: &Ty) -> bool {
+    let fields = |st: &StructTy| {
+        st.fields
+            .values()
+            .any(|f| f.access != Access::Write || has_unwritable(&f.ty))
+    };
+    match ty {
+        Ty::Nullable(inner) => has_unwritable(inner),
+        Ty::Struct(st) => fields(st),
+        Ty::Union(u) => u.variants.values().any(fields),
+        Ty::List { item, .. } => has_unwritable(item),
+        Ty::Table(t) => match &t.rows {
+            Rows::Uniform(row) => has_unwritable(row),
+            Rows::BySlot(classes) => classes.iter().any(|c| has_unwritable(&c.row)),
+        },
+        _ => false,
+    }
 }

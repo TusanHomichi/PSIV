@@ -6,7 +6,7 @@ use crate::key::{Atom, Key};
 use crate::node::Node;
 use crate::patch::{Patch, TablePatch};
 use crate::provenance::{Conflict, ConflictKind, Op, Recorder};
-use crate::ty::{TableTy, Ty};
+use crate::ty::{StructTy, TableTy, Ty, UnionTy};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -86,21 +86,71 @@ fn strip(ty: &Ty) -> &Ty {
     }
 }
 
-/// Carries fields the patch may not write from `old` into `new`, then checks
-/// that required ones are present.
-fn carry(ty: &Ty, old: Option<&Node>, new: &mut Node, caps: &BTreeSet<String>) -> Result<()> {
-    let (Ty::Struct(st), Node::Struct(fields)) = (strip(ty), new) else {
-        return Ok(());
-    };
-    let old = match old {
+/// Restores into `new` every field a patch may not write, from its
+/// counterpart in `old` (same field, same union variant, same table key) at
+/// any depth, and checks that required ones are present. Patches never hold
+/// such fields ([`writable_part`]), so a whole replacement keeps them.
+pub(crate) fn carry(
+    ty: &Ty,
+    old: Option<&Node>,
+    new: &mut Node,
+    caps: &BTreeSet<String>,
+) -> Result<()> {
+    match (strip(ty), new) {
+        (Ty::Struct(st), Node::Struct(fields)) => carry_fields(st, struct_of(old), fields, caps),
+        (Ty::Union(u), Node::Struct(fields)) => {
+            let Some(variant) = variant_of(u, fields) else {
+                return Ok(());
+            };
+            let old = struct_of(old).filter(|m| m.get(&u.tag) == fields.get(&u.tag));
+            carry_fields(variant, old, fields, caps)
+        }
+        (Ty::Table(t), Node::Table(table)) => {
+            let old = match old {
+                Some(Node::Table(o)) => Some(o),
+                _ => None,
+            };
+            for (key, row) in &mut table.rows {
+                if let Some(row_ty) = t.row_ty(key) {
+                    let before = old.and_then(|o| o.rows.get(key));
+                    carry(row_ty, before, row, caps).map_err(|e| e.at(Seg::Key(key.clone())))?;
+                }
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+fn struct_of(n: Option<&Node>) -> Option<&BTreeMap<String, Node>> {
+    match n {
         Some(Node::Struct(m)) => Some(m),
         _ => None,
-    };
+    }
+}
+
+fn variant_of<'t>(u: &'t UnionTy, fields: &BTreeMap<String, Node>) -> Option<&'t StructTy> {
+    match fields.get(&u.tag) {
+        Some(Node::Prim(Value::String(tag))) => u.variants.get(tag),
+        _ => None,
+    }
+}
+
+fn carry_fields(
+    st: &StructTy,
+    old: Option<&BTreeMap<String, Node>>,
+    fields: &mut BTreeMap<String, Node>,
+    caps: &BTreeSet<String>,
+) -> Result<()> {
     for (name, f) in &st.fields {
+        let before = old.and_then(|m| m.get(name));
         if f.writable(caps) {
+            if let Some(child) = fields.get_mut(name) {
+                carry(&f.ty, before, child, caps).map_err(|e| e.at(Seg::Field(name.clone())))?;
+            }
             continue;
         }
-        match old.and_then(|m| m.get(name)) {
+        match before {
             Some(v) => {
                 fields.insert(name.clone(), v.clone());
             }
@@ -110,6 +160,106 @@ fn carry(ty: &Ty, old: Option<&Node>, new: &mut Node, caps: &BTreeSet<String>) -
         }
         if f.required && !fields.contains_key(name) {
             return Err(ErrorKind::MissingField(name.clone()).into());
+        }
+    }
+    Ok(())
+}
+
+/// `n` without the fields a patch holding `caps` may not write, at any
+/// depth: the inverse of [`carry`].
+pub(crate) fn writable_part(ty: &Ty, n: &Node, caps: &BTreeSet<String>) -> Node {
+    let fields = |st: &StructTy, m: &BTreeMap<String, Node>, tag: Option<&String>| {
+        let keep = |(k, v): (&String, &Node)| {
+            if Some(k) == tag {
+                return Some((k.clone(), v.clone()));
+            }
+            let f = st.fields.get(k)?;
+            f.writable(caps)
+                .then(|| (k.clone(), writable_part(&f.ty, v, caps)))
+        };
+        Node::Struct(m.iter().filter_map(keep).collect())
+    };
+    match (strip(ty), n) {
+        (Ty::Struct(st), Node::Struct(m)) => fields(st, m, None),
+        (Ty::Union(u), Node::Struct(m)) => match variant_of(u, m) {
+            Some(variant) => fields(variant, m, Some(&u.tag)),
+            None => n.clone(),
+        },
+        (Ty::Table(t), Node::Table(table)) => {
+            let mut out = table.clone();
+            for (key, row) in &mut out.rows {
+                if let Some(row_ty) = t.row_ty(key) {
+                    *row = writable_part(row_ty, row, caps);
+                }
+            }
+            Node::Table(out)
+        }
+        _ => n.clone(),
+    }
+}
+
+/// Table bookkeeping for a whole replacement of `old` by `new`: every table
+/// inside obeys its add/delete rules, and the keys it drops or adds enter
+/// the history as if deleted or added, so a later delete of a dropped key
+/// is a redundant delete rather than a typo.
+fn replaced<R: Recorder>(
+    ty: &Ty,
+    old: &Node,
+    new: &Node,
+    here: &mut Vec<Seg>,
+    cx: &mut ApplyCx<'_, '_, R>,
+) -> Result<()> {
+    match (strip(ty), old, new) {
+        (Ty::Struct(st), Node::Struct(o), Node::Struct(n)) => replaced_fields(st, o, n, here, cx),
+        (Ty::Union(u), Node::Struct(o), Node::Struct(n)) if o.get(&u.tag) == n.get(&u.tag) => {
+            match variant_of(u, n) {
+                Some(variant) => replaced_fields(variant, o, n, here, cx),
+                None => Ok(()),
+            }
+        }
+        (Ty::Table(t), Node::Table(o), Node::Table(n)) => {
+            let dropped: Vec<&Key> = o.rows.keys().filter(|k| !n.rows.contains_key(*k)).collect();
+            let added: Vec<&Key> = n.rows.keys().filter(|k| !o.rows.contains_key(*k)).collect();
+            if (!dropped.is_empty() && !t.delete) || (!added.is_empty() && !t.add) {
+                return Err(ErrorKind::ForbiddenResize.into());
+            }
+            for key in dropped {
+                let k = (here.clone(), key.clone());
+                cx.history.added.remove(&k);
+                cx.history.deleted.insert(k, cx.mod_ix);
+            }
+            for key in added {
+                let k = (here.clone(), key.clone());
+                cx.history.deleted.remove(&k);
+                cx.history.added.insert(k, cx.mod_ix);
+            }
+            for (key, row) in &n.rows {
+                if let (Some(before), Some(row_ty)) = (o.rows.get(key), t.row_ty(key)) {
+                    here.push(Seg::Key(key.clone()));
+                    let res = replaced(row_ty, before, row, here, cx);
+                    here.pop();
+                    res.map_err(|e| e.at(Seg::Key(key.clone())))?;
+                }
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+fn replaced_fields<R: Recorder>(
+    st: &StructTy,
+    o: &BTreeMap<String, Node>,
+    n: &BTreeMap<String, Node>,
+    here: &mut Vec<Seg>,
+    cx: &mut ApplyCx<'_, '_, R>,
+) -> Result<()> {
+    for (name, f) in &st.fields {
+        if let (Some(before), Some(after)) = (o.get(name), n.get(name)) {
+            here.push(Seg::Field(name.clone()));
+            let res = replaced(&f.ty, before, after, here, cx);
+            here.pop();
+            res.map_err(|e| e.at(Seg::Field(name.clone())))?;
         }
     }
     Ok(())
@@ -136,6 +286,7 @@ pub fn apply<'p, R: Recorder>(
         Patch::Replace(n) => {
             let mut new = n.clone();
             carry(ty, Some(node), &mut new, cx.caps)?;
+            replaced(ty, node, &new, &mut owned_path(&cx.path), cx)?;
             *node = new;
             if R::ENABLED {
                 cx.record(Op::Replace, Some(&*node));
@@ -252,6 +403,9 @@ fn apply_set<'p, R: Recorder>(
         } else {
             let by = cx.history.added_elems.get(&k).copied();
             cx.conflict(ConflictKind::RedundantIdenticalWrite, by);
+            // Still a write: a later unrelated removal makes the outcome
+            // depend on load order, and the ledger must see both.
+            cx.record(Op::ElemAdd, None);
         }
         cx.path.pop();
     }

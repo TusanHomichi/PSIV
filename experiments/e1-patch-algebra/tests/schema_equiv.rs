@@ -244,3 +244,82 @@ fn number_probes() {
     }
     println!("{}", rows.join("\n"));
 }
+
+/// Every `ShapeGap` kind, provoked directly: the generated schema accepts
+/// the input and the runtime rejects it with exactly that kind.
+#[test]
+fn every_gap_kind_is_a_real_gap() {
+    use kit_patch_spike::compose::decode_doc;
+    let spec = spec(NumberPolicy::IntegerStrict);
+    let none = BTreeSet::new();
+    let slime = |body: Value| json!({ "monsters": { "slime": body } });
+    let row = json!({"name": "X", "price": 1});
+    let patches = [
+        (
+            "monsters",
+            slime(json!({"stats": {"atk": 1.0}})),
+            ErrorKind::IntegralFloat,
+        ),
+        (
+            "items",
+            json!({"$replace": [{"id": 1, "name": "A", "price": 1}, {"id": 1, "name": "B", "price": 2}]}),
+            ErrorKind::DuplicateKey,
+        ),
+        (
+            "monsters",
+            slime(json!({"phases": {"$replace": [{"index": 1, "hp_pct": 5}]}})),
+            ErrorKind::DenseKeyMismatch,
+        ),
+        (
+            "monsters",
+            slime(json!({"tags": {"$add": ["x"], "$remove": ["x"]}})),
+            ErrorKind::AddRemoveOverlap,
+        ),
+        (
+            "monsters",
+            slime(json!({"arena": {"cells": [[0, 0, 1], [0, 0, 2]]}})),
+            ErrorKind::DuplicateCell,
+        ),
+        (
+            "items",
+            json!({"7": {"price": 1}, "$delete": [7]}),
+            ErrorKind::EditAndDelete,
+        ),
+        (
+            "items",
+            json!({"7": {"price": 1}, "$add": {"7": row}}),
+            ErrorKind::EditAndAdd,
+        ),
+        (
+            "items",
+            json!({"$add": {"7": row}, "$delete": [7]}),
+            ErrorKind::AddAndDelete,
+        ),
+    ];
+    for (name, patch, kind) in patches {
+        let doc = &spec.docs[name];
+        let validator = jsonschema::draft202012::new(&patch_schema(doc, &none)).expect("compiles");
+        assert!(
+            validator.is_valid(&patch),
+            "schema accepts {kind:?}: {patch}"
+        );
+        let err = parse_doc_patch(doc, &DocWire::File(patch), &none).unwrap_err();
+        assert_eq!(err.kind, kind);
+        assert_eq!(kind.class(), ErrorClass::ShapeGap);
+    }
+    // Cross-file duplicates exist only in base data: each file validates.
+    let doc = &spec.docs["dialogue"];
+    let line = json!({"speaker": "a", "lines": ["b"]});
+    let files = BTreeMap::from([
+        ("a.json".to_owned(), json!({ "hi": line })),
+        ("b.json".to_owned(), json!({ "hi": line })),
+    ]);
+    let validator = jsonschema::draft202012::new(&value_schema(doc)).expect("compiles");
+    assert!(files.values().all(|f| validator.is_valid(f)));
+    let err = decode_doc(doc, &DocWire::Dir(files)).unwrap_err();
+    assert!(
+        matches!(err.kind, ErrorKind::DuplicateKeyAcrossFiles(_)),
+        "{err:?}"
+    );
+    assert_eq!(err.kind.class(), ErrorClass::ShapeGap);
+}

@@ -1,5 +1,7 @@
 //! Synthetic fixture spec shared by the test crates. Every shape the kit
-//! supports appears here; all names and values are invented.
+//! supports appears here. The union variants follow the shape of Pendulum's
+//! area-of-effect geometry and phase triggers; every record, key, bound and
+//! value is invented, and none comes from a cartridge.
 #![allow(dead_code)]
 
 use kit_patch_spike::compose::{
@@ -215,6 +217,7 @@ pub fn spec(numbers: NumberPolicy) -> PackSpec {
             Rows::Uniform(strukt(vec![
                 ("name", FieldDef::req(s(24))),
                 ("price", FieldDef::req(int(0, 65535))),
+                ("sku", FieldDef::opt(int(0, 9999)).read_only()),
                 (
                     "tags",
                     FieldDef::opt(Ty::Set(Box::new(Ty::Enum(vec![
@@ -292,7 +295,7 @@ pub fn spec(numbers: NumberPolicy) -> PackSpec {
             Encoding::MapObject,
             Rows::Uniform(strukt(vec![
                 ("player_name", FieldDef::req(s(16))),
-                ("face", FieldDef::opt(int(0, 212))),
+                ("face", FieldDef::opt(int(0, 199))),
             ])),
             true,
             true,

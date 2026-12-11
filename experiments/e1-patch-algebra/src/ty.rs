@@ -404,6 +404,9 @@ pub enum SpecProblem {
     BadTableName,
     /// A merged directory document whose root is not a map-object table.
     BadLayout,
+    /// A read-only or capability field inside list items: lists are
+    /// written whole, so such a field could never be kept.
+    UnwritableInList,
 }
 
 mod validate;
