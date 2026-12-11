@@ -20,6 +20,13 @@
 //! - Key-on and key-off act on whatever sample they reach the envelope,
 //!   not only on updates. They arrive from `$28` through [`crate::key`].
 //!
+//! Black-box measurement fixes the order within a sample (see
+//! [Timing](crate#timing)): the update, then the turn from attack to decay or
+//! from decay to sustain, checked every sample, then the key edges. An edge
+//! arriving on an update sample therefore misses that update, and an AR 31
+//! key-on, which reaches 0 at once, turns to decay on the next sample, so
+//! its first decay step comes at the first update at least two samples on.
+//!
 //! SSG-EG (`$90` bit 3; bits 2-0 are ATT, ALT and HOLD) is in [`crate::ssg`].
 
 use crate::tables::{MAX_ATTENUATION, eg_increment};
@@ -126,8 +133,18 @@ impl Envelope {
         self.phase = Phase::Release;
     }
 
-    /// One envelope update, numbered `counter` by the global update counter.
-    pub(crate) fn update(&mut self, registers: &EnvelopeRegisters, key_code: u8, counter: u16) {
+    /// One sample's envelope work after SSG-EG: the update, when
+    /// `eg_counter` says this sample has one, then the phase change the
+    /// level calls for.
+    pub(crate) fn clock(
+        &mut self,
+        registers: &EnvelopeRegisters,
+        key_code: u8,
+        eg_counter: Option<u16>,
+    ) {
+        if let Some(counter) = eg_counter {
+            self.update(registers, key_code, counter);
+        }
         match self.phase {
             Phase::Attack if self.attenuation == 0 => self.phase = Phase::Decay,
             Phase::Decay if self.attenuation >= registers.sustain_attenuation() => {
@@ -135,6 +152,11 @@ impl Envelope {
             }
             _ => {}
         }
+    }
+
+    /// One envelope update, numbered `counter` by the global update counter:
+    /// the step the phase's rate takes.
+    fn update(&mut self, registers: &EnvelopeRegisters, key_code: u8, counter: u16) {
         let rate = registers.rate(self.phase, key_code);
         let step = eg_increment(rate, counter);
         if step == 0 {
@@ -197,7 +219,7 @@ mod tests {
         let mut counter = start;
         let mut count = 0;
         while !done(envelope) {
-            envelope.update(registers, 0, counter);
+            envelope.clock(registers, 0, Some(counter));
             counter = (counter + 1) & EG_COUNTER_MASK;
             count += 1;
             assert!(count < 1 << 24, "the envelope never finished");
@@ -258,7 +280,7 @@ mod tests {
         let mut levels = vec![envelope.attenuation];
         let mut counter = 0;
         while envelope.attenuation > 0 {
-            envelope.update(&registers, 0, counter);
+            envelope.clock(&registers, 0, Some(counter));
             counter = (counter + 1) & EG_COUNTER_MASK;
             if levels.last() != Some(&envelope.attenuation) {
                 levels.push(envelope.attenuation);
@@ -279,7 +301,7 @@ mod tests {
         envelope.key_on(&registers, 0);
         registers.attack_rate = 31;
         for counter in 0..4096 {
-            envelope.update(&registers, 0, counter);
+            envelope.clock(&registers, 0, Some(counter));
         }
         assert_eq!(
             envelope.attenuation, 0x3FF,
@@ -294,18 +316,18 @@ mod tests {
         registers.sustain_level = 1;
         let mut envelope = Envelope::default();
         envelope.key_on(&registers, 0);
-        envelope.update(&registers, 0, 0);
+        envelope.clock(&registers, 0, Some(0));
         envelope.attenuation = 30;
-        envelope.update(&registers, 0, 0);
+        envelope.clock(&registers, 0, Some(0));
         assert_eq!(envelope.attenuation, 38);
-        envelope.update(&registers, 0, 0);
+        envelope.clock(&registers, 0, Some(0));
         assert_eq!(envelope.phase, Phase::Sustain);
         assert_eq!(
             envelope.attenuation, 38,
             "sustain rate 0 holds where decay overshot"
         );
         registers.sustain_level = 4;
-        envelope.update(&registers, 0, 0);
+        envelope.clock(&registers, 0, Some(0));
         assert_eq!(
             envelope.phase,
             Phase::Sustain,
@@ -362,7 +384,7 @@ mod tests {
         updates_until(&mut envelope, &registers, 0, |e| {
             e.attenuation == MAX_ATTENUATION
         });
-        envelope.update(&registers, 0, 0);
+        envelope.clock(&registers, 0, Some(0));
         assert_eq!(envelope.attenuation, MAX_ATTENUATION);
     }
 

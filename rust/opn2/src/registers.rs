@@ -187,7 +187,7 @@ mod tests {
         let levels: Vec<u8> = chip.channels[5]
             .operators
             .iter()
-            .map(|operator| operator.envelope_registers.total_level)
+            .map(|operator| operator.written.envelope.total_level)
             .collect();
         assert_eq!(levels, [0x11, 0x13, 0x12, 0x14]);
         chip.write_register(0, 0x43, 0x7F);
@@ -195,7 +195,7 @@ mod tests {
         assert!(chip.channels.iter().all(|c| {
             c.operators
                 .iter()
-                .all(|o| o.envelope_registers.total_level != 0x7F)
+                .all(|o| o.written.envelope.total_level != 0x7F)
         }));
     }
 

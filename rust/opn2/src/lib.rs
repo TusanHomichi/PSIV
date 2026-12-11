@@ -22,8 +22,10 @@
 //! - Mega Drive hardware notes: the clock dividers, the DAC registers and the
 //!   port layout.
 //! - Black-box measurement of a chip's output against register stimuli: the
-//!   write latencies (see [Timing](#timing)), the discrete DAC ladder's step
-//!   sizes and the order carriers are clipped in.
+//!   write latencies on every channel (see [Timing](#timing)), the envelope
+//!   update's order within a sample and its step patterns' phase, the
+//!   discrete DAC ladder's step sizes, and the 9-bit cut and clipping order
+//!   of the carriers' sum.
 //!
 //! Where none of these settles a detail, the model's choice is named where
 //! it is made, such as the vibrato steps between zero and full depth. Each
@@ -56,31 +58,49 @@
 //!
 //! The model runs a native sample at a time, and every register write lands
 //! between two samples: on a sample boundary, position 0 of the 24 operator
-//! slots. Black-box measurement timed writes at that position to the first
-//! native sample they change, and the model keeps those latencies:
+//! slots. Black-box measurement timed writes at that position, on all six
+//! channels, to the first native sample they change, and the model keeps
+//! those latencies. On channel 1:
 //!
-//! | write | samples | path |
-//! |---|---|---|
-//! | DAC `$2A`, `$2B` | 0 | channel 6's level, past the FM latch |
-//! | pan `$B4` | 0 | the output stage, past the FM latch |
-//! | TL `$40` | 1 | the operator computation, then the FM output latch |
-//! | MUL `$30` | 2 | the phase step at the end of the sample, then the latch |
-//! | FB `$B0` | 2 | a one-sample feedback latch, then the FM latch |
-//! | F-number `$A4`, `$A0` | 3 | from `$A4` with `$A0` a sample later, then the MUL path |
-//! | key-on `$28`, S2-S4 | 4 | a 2-sample key path, phase 0, then the FM latch |
-//! | key-on `$28`, S1 | 5 | a 3-sample key path, phase 0, then the FM latch |
-//! | key-off `$28` | 5 | a 2-sample key path, the next envelope update, the latch |
+//! | write | S2-S4 | S1 | path |
+//! |---|---|---|---|
+//! | DAC `$2A`, `$2B` (channel 6) | 0 | 0 | channel 6's level, past the FM latch |
+//! | pan `$B4` | 0 | 0 | the output stage, past the FM latch |
+//! | TL `$40` | 1 | 2 | the operator computation, then the FM output latch |
+//! | MUL `$30`, or `$A4` and `$A0` together | 2 | 3 | the phase step at the end of the sample, then the latch |
+//! | `$A4`, then `$A0` a sample later | 3 | 4 | the MUL path from `$A0` |
+//! | FB `$B0` | - | 2 | S1's one-sample delay, then the latch |
+//! | key-on `$28` | 4 | 5 | the key path, phase 0, then the latch |
+//! | key-off `$28` at RR 15 | 5, 4, 6 | 5, 7, 6 | the key path, the next envelope update, the latch |
 //!
-//! See the `channel` and `key` modules for each path. A key-off is heard at
-//! the first envelope update after it reaches the envelope, so its latency
-//! also depends on where the write falls in the 3-sample update cycle: 3, 4
-//! or 5 samples here. Where that cycle sits after reset is a choice no
-//! source consulted fixes. The measured write fell one sample past a
-//! multiple of 3 from reset: the same stimulus, on a model with updates on
-//! samples 0, 3, 6 and on, read a key-off latency that model gives only
-//! there. This model puts its updates on samples 2, 5, 8 and on, so that
-//! write is heard after the measured 5. The other rows, a key-on at AR 31
-//! included, do not depend on the cycle.
+//! S1 takes up every input a sample after S2-S4 (see the `channel` module).
+//! Against channel 1, channel 2 hears every write a sample later. Channels 3
+//! and 5 hear a key-on a sample sooner and every other write the same.
+//! Channel 4 hears a key-on the same, pan the same, and TL, MUL, the
+//! F-number, FB and envelope steps a sample later. Channel 6 is channel 4
+//! with pan a sample later too, while its DAC stays at 0. The `timing`
+//! module gives the three numbers per channel that produce all of this.
+//!
+//! Envelope steps land on updates, every third sample: samples 2, 5, 8 and
+//! on, counted from reset. Within a sample the update comes before the key
+//! edges arriving that sample, and the envelope's turn from attack to decay
+//! or from decay to sustain comes between them. The key-off row was measured
+//! with writes before samples 4000, 4001 and 4002 from reset, one sample past
+//! a multiple of 3 and the two after, and its three latencies on S2-S4 fix
+//! both the cycle's place after reset and that order: no other place or
+//! order gives all three. The same cycle and order give every other key-off
+//! measured, on S1 and on the other channels' types, and the slow rates'
+//! first steps fall on the measured updates of the global counter: D1R 16
+//! heard 11, 10 and 9 samples after those three writes, D1R 13 83, 82 and 81,
+//! RR 7 11, 10 and 9, and RR 3 227, 226 and 225. After an AR 31 key-on, the
+//! envelope turns to decay on the next sample, so the first decay step comes
+//! with the first update at least two samples after the key-on reaches the
+//! envelope. At D1R 24 on key code 16 that step is heard 6, 7 and 7 samples
+//! after a key-on written before those three samples, which also fixes the
+//! phase of the fast rates' step patterns (see the `tables` module). An
+//! AR 20 key-on's attack likewise starts at the first update after the key
+//! edge, and is first heard 66, 66 and 67 samples after the same three
+//! writes at F-number 0x430.
 //!
 //! On the chip, a write can also land at any of the 24 slots within a
 //! sample, and the operators computed before that slot miss it until the
@@ -111,6 +131,7 @@ mod resample;
 mod ssg;
 mod tables;
 mod timer;
+mod timing;
 
 use channel::Channel;
 use lfo::Lfo;
@@ -118,6 +139,7 @@ use registers::SpecialPitches;
 use resample::Resampler;
 use tables::EG_COUNTER_MASK;
 use timer::Timers;
+use timing::CHANNEL_TIMING;
 
 /// The NTSC Mega Drive's FM clock: 53.693175 MHz divided by 7.
 pub const NTSC_MASTER_CLOCK_HZ: u32 = 7_670_454;
@@ -139,11 +161,11 @@ const MODE_CSM: u8 = 0b10;
 const EG_DIVIDER: u8 = 3;
 /// Native samples from reset to the first envelope update, so the updates
 /// fall on samples 2, 5, 8 and on, counted from 0. No source consulted fixes
-/// this phase. Black-box measurement does, through the key-off latency (see
-/// [Timing](crate#timing)).
+/// this phase. Black-box measurement does, through the key-off latencies
+/// (see [Timing](crate#timing)).
 const EG_RESET_DIVIDER: u8 = 2;
-/// The 9-bit channel output keeps the top bits of the 14-bit sum.
-const DAC_SHIFT: u32 = 5;
+/// The DAC's 8-bit sample fills the top 8 bits of channel 6's 9-bit level.
+const DAC_LEVEL_SHIFT: u32 = 1;
 /// The native-to-i16 scale: ±1554 to ±24864.
 const I16_SCALE: i32 = 16;
 /// The discrete ladder's step on the non-negative side of zero.
@@ -232,7 +254,7 @@ impl Opn2 {
         let mut chip = Opn2 {
             variant,
             master_clock_hz,
-            channels: [Channel::default(); CHANNELS],
+            channels: CHANNEL_TIMING.map(Channel::new),
             special: SpecialPitches::default(),
             channel3_mode: 0,
             lfo: Lfo::default(),
@@ -321,11 +343,13 @@ impl Opn2 {
     /// Within a sample: the timers count, and a timer A overflow in CSM mode
     /// keys channel 3 on for this sample alone. The LFO output is read and
     /// then the LFO counts. Every third sample, starting with the third, is
-    /// an envelope update. Each channel then takes the key edges arriving
-    /// from `$28`, runs SSG-EG and the envelope update, computes its
-    /// operators into its output latch, and advances their phase counters.
-    /// The output is each channel's previously latched sample, or the DAC
-    /// for channel 6, through the DAC ladder and the pan bits.
+    /// an envelope update. Each channel then runs SSG-EG and the envelope
+    /// update, turns each envelope's phase if its level calls for it, takes
+    /// the key edges arriving from `$28`, computes its operators into its
+    /// output latch, and advances their phase counters.
+    /// The output is each channel's latched level, or the DAC for channel 6,
+    /// through the DAC ladder and the pan bits, then any delay the channel
+    /// has after the pan stage.
     pub fn clock_native_sample(&mut self) -> [i32; 2] {
         let timer_a_overflow = self.timers.clock();
         let csm_key = timer_a_overflow && self.channel3_mode == MODE_CSM;
@@ -349,13 +373,12 @@ impl Opn2 {
             };
             let extra_key = csm_key && index == CHANNEL_3;
             let channel = &mut self.channels[index];
-            let mut sample = channel.clock(pitches, lfo, eg_counter, extra_key);
+            let mut panned = channel.clock(pitches, lfo, eg_counter, extra_key);
             if index == CHANNEL_6 && self.dac_enabled {
-                sample = (i32::from(self.dac_sample) - 0x80) << 6;
+                panned = channel.pan((i32::from(self.dac_sample) - 0x80) << DAC_LEVEL_SHIFT);
             }
-            let level = sample >> DAC_SHIFT;
-            output[0] += self.variant.dac_output(level, channel.left);
-            output[1] += self.variant.dac_output(level, channel.right);
+            output[0] += self.variant.dac_output(panned.level, panned.left);
+            output[1] += self.variant.dac_output(panned.level, panned.right);
         }
         output
     }
@@ -466,8 +489,9 @@ mod tests {
     fn envelopes_update_on_every_third_sample() {
         // S4 with AR 31 and D1R 31: rate 62 or more, 8 steps per update.
         // The updates fall on every third sample from the third: 2, 5, 8
-        // and on. The key-on reaches the envelope on sample 2, where AR 31
-        // attacks at once and that sample's update takes the first step.
+        // and on. The key-on reaches the envelope on sample 2, after that
+        // sample's update, where AR 31 attacks at once. The first decay step
+        // comes with the next update, on sample 5.
         let mut chip = Opn2::new(ChipVariant::Ym3438Cmos);
         chip.write_register(0, 0x5C, 0x1F);
         chip.write_register(0, 0x6C, 0x1F);
@@ -482,7 +506,7 @@ mod tests {
         let expected: Vec<u16> = (0..30)
             .map(|sample| match sample {
                 0..=1 => 0x3FF,
-                sample => 8 * ((sample + 1) / 3),
+                sample => 8 * ((sample + 1) / 3 - 1),
             })
             .collect();
         assert_eq!(levels, expected);

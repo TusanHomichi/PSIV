@@ -109,12 +109,21 @@ const EG_PATTERNS_SLOW: [[u8; 8]; 4] = [
 ];
 
 /// The patterns for rates 48..=59 at their base step of 1; rates 52 and 56
-/// double and quadruple them. Rates 60 and up add 8 on every update.
+/// double and quadruple them. Rates 60 and up add 8 on every update. Each
+/// pattern adds `8 + 2 * (rate & 3)` steps per 8 updates, and the extra
+/// steps of each pattern include those of the one before.
+///
+/// Black-box measurement fixes their phase against the global counter: a
+/// D1R 24 decay at key code 16 (rate 50) takes its larger step on the
+/// even-numbered updates. That is when its first step is heard 6, 7 and 7
+/// samples after a key-on written on three consecutive samples, on channel
+/// 1 (see [`crate::channel`]). The other fast rates keep the same phase,
+/// which no measurement covers.
 const EG_PATTERNS_FAST: [[u8; 8]; 4] = [
     [1, 1, 1, 1, 1, 1, 1, 1],
-    [1, 1, 1, 2, 1, 1, 1, 2],
-    [1, 2, 1, 2, 1, 2, 1, 2],
-    [1, 2, 2, 2, 1, 2, 2, 2],
+    [1, 1, 2, 1, 1, 1, 2, 1],
+    [2, 1, 2, 1, 2, 1, 2, 1],
+    [2, 2, 2, 1, 2, 2, 2, 1],
 ];
 
 /// The width of the envelope generator's global update counter. With 12 bits,
@@ -310,6 +319,20 @@ mod tests {
         assert_eq!(updates_per_cycle(0), 0);
         assert_eq!(updates_per_cycle(1), 0);
         assert_eq!(updates_per_cycle(60), 8 * 4096);
+    }
+
+    #[test]
+    fn fast_patterns_take_their_extra_steps_from_the_even_updates() {
+        let steps = |rate: u8| -> Vec<u8> { (0..8).map(|c| eg_increment(rate, c)).collect() };
+        assert_eq!(steps(50), [2, 1, 2, 1, 2, 1, 2, 1], "black-box measured");
+        for rate in 48..51u8 {
+            let (fewer, more) = (steps(rate), steps(rate + 1));
+            assert!(
+                fewer.iter().zip(&more).all(|(a, b)| a <= b),
+                "rate {rate}'s extra steps are among rate {}'s",
+                rate + 1
+            );
+        }
     }
 
     #[test]

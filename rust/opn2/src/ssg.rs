@@ -156,7 +156,7 @@ mod tests {
                 restarts += 1;
             }
             if sample % 3 == 0 {
-                envelope.update(&registers, 0, counter);
+                envelope.clock(&registers, 0, Some(counter));
                 counter = (counter + 1) & EG_COUNTER_MASK;
             }
             outputs.push(envelope.output(&registers));

@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{Operator, bin_amplitude, render_left, voice};
+use common::{Operator, bin_amplitude, key, render, render_left, voice};
 
 /// For each algorithm, the operators that modulate each operator (bit 0 is
 /// S1), transcribed from the manual's Figure 2-3.
@@ -235,6 +235,92 @@ fn four_loud_carriers_clip_at_the_9_bit_limits() {
     assert_eq!((peak, trough), (255.0, -256.0));
     let clipped = signal.iter().filter(|value| value.abs() >= 255.0).count();
     assert!(clipped > WINDOW / 4, "only {clipped} samples clipped");
+}
+
+/// Renders a window of channel 0 with `operators`, the carriers outside
+/// `soloed` silenced by TL 127. A silenced carrier modulates nothing, so the
+/// others sound as they do together.
+fn soloing(algorithm: u8, operators: [Operator; 4], soloed: u8) -> Vec<f64> {
+    let carriers = CARRIERS[usize::from(algorithm)];
+    let operators = std::array::from_fn(|index| {
+        let bit = 1 << index;
+        if carriers & bit != 0 && soloed & bit == 0 {
+            operators[index].with_total_level(0x7F)
+        } else {
+            operators[index]
+        }
+    });
+    let mut chip = voice(algorithm, 0, operators, BLOCK, FNUM);
+    render_left(&mut chip, SETTLE + WINDOW).split_off(SETTLE)
+}
+
+#[test]
+fn a_multi_carrier_channel_is_the_sum_of_its_soloed_carriers() {
+    // Each carrier is cut to its 9-bit level before the channel adds it, so
+    // an unclipped channel reads the exact sum of its carriers heard alone.
+    // Cutting the 14-bit sum instead reads up to one step per extra carrier
+    // higher.
+    let operators = [(1, 20), (2, 22), (3, 20), (5, 24)].map(|(multiple, level)| {
+        Operator::SINE
+            .with_multiple(multiple)
+            .with_total_level(level)
+    });
+    for algorithm in 4..8u8 {
+        let carriers = CARRIERS[usize::from(algorithm)];
+        let together = soloing(algorithm, operators, carriers);
+        let soloed: Vec<Vec<f64>> = (0..4)
+            .filter(|&index| carriers & (1 << index) != 0)
+            .map(|index| soloing(algorithm, operators, 1 << index))
+            .collect();
+        let sum: Vec<f64> = (0..WINDOW)
+            .map(|sample| soloed.iter().map(|signal| signal[sample]).sum())
+            .collect();
+        assert!(
+            together.iter().all(|value| value.abs() < 255.0),
+            "algorithm {algorithm} stays unclipped"
+        );
+        assert_eq!(together, sum, "algorithm {algorithm}");
+    }
+}
+
+/// Algorithm 7 with S1, S2 and S3 at full level, S2 keyed half a cycle after
+/// the other two, and the carriers outside `soloed` silenced.
+fn overloaded(soloed: u8) -> Vec<f64> {
+    let operators = std::array::from_fn(|index| {
+        if index < 3 && soloed & (1 << index) != 0 {
+            Operator::SINE
+        } else {
+            Operator::SILENT
+        }
+    });
+    let mut chip = common::chip();
+    common::program_voice(&mut chip, 7, 0, operators, BLOCK, FNUM);
+    key(&mut chip, 0, 0b0101);
+    render(&mut chip, 102);
+    key(&mut chip, 0, 0b0111);
+    render_left(&mut chip, SETTLE + WINDOW).split_off(SETTLE)
+}
+
+#[test]
+fn overloaded_carriers_clip_after_each_addition_in_compute_order() {
+    // S1 and S3 in phase overload together and clip before S2, opposite
+    // them, pulls the sum back toward 0. Clipping only the total would hold
+    // the sum at the rail instead.
+    let together = overloaded(0b0111);
+    let [s1, s2, s3] = [0b001, 0b010, 0b100].map(overloaded);
+    let clip = |level: f64| level.clamp(-256.0, 255.0);
+    let in_order: Vec<f64> = (0..WINDOW)
+        .map(|n| clip(clip(s1[n] + s3[n]) + s2[n]))
+        .collect();
+    let on_the_total: Vec<f64> = (0..WINDOW).map(|n| clip(s1[n] + s3[n] + s2[n])).collect();
+    assert_eq!(together, in_order);
+    let differing = (0..WINDOW)
+        .filter(|&n| in_order[n] != on_the_total[n])
+        .count();
+    assert!(
+        differing > WINDOW / 4,
+        "only {differing} samples clip early"
+    );
 }
 
 #[test]
