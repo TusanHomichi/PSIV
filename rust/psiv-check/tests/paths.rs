@@ -280,6 +280,26 @@ fn a_stale_exempt_entry() {
     );
 }
 
+/// A token still in its file is stale too once it suppresses no problem:
+/// the path it covered resolves, or the file no longer names it.
+#[test]
+fn an_exempt_token_that_suppresses_nothing() {
+    let repo = repo();
+    repo.write(
+        "tests/test_x.py",
+        "# writes scratch.md\n# reads docs/a.md\n",
+    );
+    repo.add();
+    let table: [Exempt; 1] = [("tests/test_x.py", Some(&["scratch.md", "docs/a.md"]))];
+    let (problems, _) = check(&repo.root, &repo.files(), Some(&table[..]), false);
+    assert_eq!(
+        problems,
+        [format!(
+            "{SOURCE}: EXEMPT token suppresses no problem in tests/test_x.py: docs/a.md"
+        )]
+    );
+}
+
 #[test]
 fn existing_files_directories_and_crate_relative_paths() {
     assert_passes(&[
@@ -294,6 +314,62 @@ fn existing_files_directories_and_crate_relative_paths() {
 #[test]
 fn templates_check_their_directory() {
     assert_passes(&[("tool.py", "OUT = 'docs/{name}.md'  # and docs/*.md\n")]);
+}
+
+/// Issue #888: the line scanner read a name-prefix glob as the missing path
+/// `rust/kit`, in a doc comment, in Markdown prose and in a code span alike,
+/// whether or not a crate the glob names exists yet.
+#[test]
+fn a_name_prefix_glob_checks_its_directory() {
+    assert_passes(&[
+        ("rust/kit-a/Cargo.toml", "[package]\n"),
+        (
+            "rust/kit-a/src/lib.rs",
+            "//! One of the rust/kit-* crates; see `rust/kit-*`.\n",
+        ),
+        (
+            "docs/kit.md",
+            "# Kit\n\nThe rust/kit-* crates and `rust/kit-*/src/` share one seam.\n",
+        ),
+    ]);
+    assert_passes(&[
+        ("rust/core/Cargo.toml", "[package]\n"),
+        (
+            "rust/core/src/lib.rs",
+            "//! Future rust/kit-* crates join here.\n",
+        ),
+    ]);
+}
+
+#[test]
+fn a_glob_under_a_missing_directory() {
+    assert_fails(
+        &[("src/lib.rs", "//! See rust/nokit/x-* for the crates.\n")],
+        &["src/lib.rs:1: path not found: rust/nokit"],
+    );
+}
+
+/// Issue #888: a field access in code and a file name with more after its
+/// suffix are not references; the line scanner flagged `self.md`, `foo.rs`
+/// and `x.rs`. A name that ends a sentence still is one.
+#[test]
+fn code_and_longer_names_are_not_file_names() {
+    let lib = "pub struct S { md: u8 }\n\
+               impl S { pub fn f(&self) -> u8 { self.md } }\n\
+               // a foo.rs-like name and the x.rs.bak copy\n";
+    assert_passes(&[("src/lib.rs", lib)]);
+    assert_fails(
+        &[("src/lib.rs", &format!("{lib}// see gone.rs.\n"))],
+        &["src/lib.rs:4: file name matches no file: gone.rs"],
+    );
+}
+
+#[test]
+fn a_source_that_does_not_lex_fails() {
+    assert_fails(
+        &[("src/lib.rs", "pub const P: &str = \"docs/a.md;\n")],
+        &["src/lib.rs: does not lex, so its paths are unread"],
+    );
 }
 
 #[test]

@@ -1,4 +1,7 @@
-//! The comments and docstrings of a Python module, read without Python.
+//! The comments, strings and docstrings of a Python module, read without
+//! Python. GDScript shares the lexical rules this reads (`#` comments,
+//! quoted and triple-quoted strings, brackets and indentation), so its
+//! sources are read here too.
 //!
 //! A small tokenizer follows Python's lexical rules (string prefixes, triple
 //! quotes, escapes, f-string replacement fields, bracket nesting, backslash
@@ -10,6 +13,8 @@
 //! then source order). A module the tokenizer cannot finish (an unterminated
 //! string or bracket) gives the comments read before the error and no
 //! docstrings.
+
+use super::{Class, Span, opens_line, split_lines};
 
 #[derive(Debug, Clone, PartialEq)]
 enum Kind {
@@ -42,7 +47,13 @@ struct Lexer {
     chars: Vec<char>,
     at: usize,
     line: usize,
-    comments: Vec<(usize, String)>,
+    /// `(line, first char, end char)` of each comment, `#` included.
+    comments: Vec<(usize, usize, usize)>,
+    /// `(line, first char, end char)` of each string's content, outside
+    /// f-string replacement fields.
+    strings: Vec<(usize, usize, usize)>,
+    /// How many f-string replacement fields the lexer is inside.
+    fields: usize,
 }
 
 const PREFIXES: [&str; 11] = ["r", "u", "b", "br", "rb", "f", "fr", "rf", "t", "tr", "rt"];
@@ -69,8 +80,7 @@ impl Lexer {
         while self.peek().is_some_and(|c| c != '\n') {
             self.at += 1;
         }
-        self.comments
-            .push((self.line, self.chars[start..self.at].iter().collect()));
+        self.comments.push((self.line, start, self.at));
     }
 
     fn ident(&mut self) -> String {
@@ -92,8 +102,13 @@ impl Lexer {
         let formatted = prefix.contains(['f', 't']);
         let quote = self.peek().ok_or(Broken)?;
         let triple = self.peek_at(1) == Some(quote) && self.peek_at(2) == Some(quote);
-        self.at += if triple { 3 } else { 1 };
+        let width = if triple { 3 } else { 1 };
+        self.at += width;
+        let start = self.at;
         self.string_body(quote, triple, formatted)?;
+        if self.fields == 0 {
+            self.strings.push((line, start, self.at - width));
+        }
         let plain = !formatted && !prefix.contains('b');
         Ok(Token {
             kind: Kind::Str { plain },
@@ -151,6 +166,13 @@ impl Lexer {
     /// An f-string's `{...}` after its `{`: an expression, then an optional
     /// format spec, up to the `}` that closes it.
     fn replacement_field(&mut self, quote: char, triple: bool) -> Result<(), Broken> {
+        self.fields += 1;
+        let field = self.field_body(quote, triple);
+        self.fields -= 1;
+        field
+    }
+
+    fn field_body(&mut self, quote: char, triple: bool) -> Result<(), Broken> {
         let mut depth = 0usize;
         loop {
             let c = self.peek().ok_or(Broken)?;
@@ -515,18 +537,28 @@ fn docstrings(lines: &[Logical]) -> Vec<(usize, usize, usize)> {
     found
 }
 
-/// `(line, text)` of every comment of the module `text`, then of every line
-/// of its docstrings; the comments read before a tokenizer error alone when
-/// the module does not tokenize.
-pub fn comments_and_docstrings(text: &str) -> Vec<(usize, String)> {
-    let mut lexer = Lexer {
+fn lexer(text: &str) -> Lexer {
+    Lexer {
         chars: text.chars().collect(),
         at: 0,
         line: 1,
         comments: Vec::new(),
-    };
+        strings: Vec::new(),
+        fields: 0,
+    }
+}
+
+/// `(line, text)` of every comment of the module `text`, then of every line
+/// of its docstrings; the comments read before a tokenizer error alone when
+/// the module does not tokenize.
+pub fn comments_and_docstrings(text: &str) -> Vec<(usize, String)> {
+    let mut lexer = lexer(text);
     let logical = lexer.logical_lines();
-    let mut out = std::mem::take(&mut lexer.comments);
+    let mut out: Vec<(usize, String)> = lexer
+        .comments
+        .iter()
+        .map(|(line, start, end)| (*line, lexer.chars[*start..*end].iter().collect()))
+        .collect();
     let Ok(logical) = logical else { return out };
     let mut owned = docstrings(&logical);
     owned.sort_by_key(|(depth, ..)| *depth);
@@ -541,9 +573,48 @@ pub fn comments_and_docstrings(text: &str) -> Vec<(usize, String)> {
     out
 }
 
+/// The comments and string contents of the source `text`, one span per
+/// line, in source order; an error when it does not tokenize.
+pub fn spans(text: &str) -> Result<Vec<Span<'_>>, String> {
+    let mut lexer = lexer(text);
+    if lexer.logical_lines().is_err() {
+        return Err(format!("line {}: does not tokenize", lexer.line));
+    }
+    let bytes: Vec<usize> = text
+        .char_indices()
+        .map(|(at, _)| at)
+        .chain([text.len()])
+        .collect();
+    let mut found = Vec::new();
+    for (line, start, end) in lexer.comments {
+        let (start, end) = (bytes[start], bytes[end]);
+        let marker = start + 1;
+        let comment = &text[marker..end];
+        found.push(Span {
+            offset: marker,
+            line,
+            class: Class::Comment,
+            text: comment.strip_suffix('\r').unwrap_or(comment),
+            own_line: opens_line(text, start),
+        });
+    }
+    for (line, start, end) in lexer.strings {
+        let (start, end) = (bytes[start], bytes[end]);
+        found.extend(split_lines(
+            text,
+            start,
+            line,
+            Class::Str,
+            &text[start..end],
+        ));
+    }
+    found.sort_by_key(|span| span.offset);
+    Ok(found)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::comments_and_docstrings;
+    use super::{Class, comments_and_docstrings, spans};
 
     fn lines_of(text: &str) -> Vec<usize> {
         comments_and_docstrings(text)
@@ -559,6 +630,26 @@ mod tests {
         assert_eq!(found[0], (3, "# one".to_owned()));
         assert_eq!(found[1], (8, "# two".to_owned()));
         assert_eq!(lines_of(text), [3, 8, 1, 2, 5, 7, 10]);
+    }
+
+    #[test]
+    fn strings_come_out_whole_and_fields_inside_them_once() {
+        let text = "x = f\"docs/{name['k']}.md\"  # see tools/certify.py\ny = '''one\ntwo'''\n";
+        let found: Vec<(usize, Class, &str)> = spans(text)
+            .unwrap_or_else(|error| panic!("{error}"))
+            .into_iter()
+            .map(|span| (span.line, span.class, span.text))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (1, Class::Str, "docs/{name['k']}.md"),
+                (1, Class::Comment, " see tools/certify.py"),
+                (2, Class::Str, "one"),
+                (3, Class::Str, "two"),
+            ]
+        );
+        assert!(spans("x = 'open\n").is_err());
     }
 
     #[test]

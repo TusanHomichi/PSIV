@@ -2,48 +2,15 @@
 //! No type inference, macro expansion, or generated/included documentation.
 
 mod docs;
+use crate::lex::rust::{Token, ident, tokens, trivia};
 pub use docs::{Example, examples};
-use ra_ap_rustc_lexer::{DocStyle, FrontmatterAllowed, LiteralKind, TokenKind};
+use ra_ap_rustc_lexer::{DocStyle, LiteralKind, TokenKind};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 
 pub const CRATES: [&str; 3] = ["psiv-core", "psiv-data", "psiv-runtime"];
 pub type Site = (usize, String);
-
-#[derive(Clone, Copy)]
-struct Token<'a> {
-    kind: TokenKind,
-    text: &'a str,
-    line: usize,
-}
-fn tokens(source: &str) -> Vec<Token<'_>> {
-    let mut offset = 0;
-    let mut line = 1;
-    ra_ap_rustc_lexer::tokenize(source, FrontmatterAllowed::No)
-        .map(|token| {
-            let end = offset + token.len as usize;
-            let text = &source[offset..end];
-            let result = Token {
-                kind: token.kind,
-                text,
-                line,
-            };
-            offset = end;
-            line += text.bytes().filter(|&b| b == b'\n').count();
-            result
-        })
-        .collect()
-}
-fn trivia(kind: TokenKind) -> bool {
-    matches!(
-        kind,
-        TokenKind::Whitespace | TokenKind::LineComment { .. } | TokenKind::BlockComment { .. }
-    )
-}
-fn ident<'a>(token: &Token<'a>) -> &'a str {
-    token.text.strip_prefix("r#").unwrap_or(token.text)
-}
 
 fn receiver_ident(token: &Token<'_>) -> bool {
     if token.kind == TokenKind::RawIdent || token.text == "self" {

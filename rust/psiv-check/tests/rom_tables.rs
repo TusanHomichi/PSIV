@@ -529,6 +529,25 @@ fn find_exactly_and_hex_literals_fail() {
     );
 }
 
+/// Issue #888: a call is read from code, so the name in a comment or a
+/// string is no call, and a source the lexer cannot read fails instead of
+/// passing unread.
+#[test]
+fn find_exactly_named_in_a_comment_or_string_is_no_call() {
+    let text =
+        "// never find_exactly(rom, ..) here\nconst NOTE: &str = \"no find_exactly( calls\";\n";
+    assert!(rom_signatures_in("rust/psiv-pack/src/rom.rs", text).is_empty());
+    let open = "let hits = find_exactly(rom, \"open, 1);\n";
+    let found = rom_signatures_in("rust/psiv-pack/src/rom.rs", open);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found
+            .iter()
+            .all(|(_, reason)| reason.starts_with("does not lex")),
+        "{found:?}"
+    );
+}
+
 #[test]
 fn digests_png_magic_and_short_opcodes_pass() {
     let pin = format!(

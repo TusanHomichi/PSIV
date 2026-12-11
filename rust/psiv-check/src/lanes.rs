@@ -5,10 +5,10 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use crate::lex::python::comments_and_docstrings;
+use crate::lex::{Class, spans};
 use crate::parallel;
-use crate::pycode::comments_and_docstrings;
-use crate::records::LANE_NAME_RE;
-use crate::regex::{find_all, search};
+use crate::prose::lane_names;
 use crate::repo_files::select;
 use crate::text::{is_space, read_text, splitlines};
 
@@ -22,93 +22,28 @@ pub const SOURCE: &str = "rust/psiv-check/src/lanes.rs";
 /// text: those lines name a lane on purpose.
 pub const LANE_NAME_EXEMPT: [(&str, &str); 2] = [
     (
-        "rust/psiv-check/src/records.rs",
+        "rust/psiv-check/src/prose.rs",
         "/// (issue #120): a hyphenated name ending in \"lane\" (`oracle-lane's`,",
     ),
     (
-        "rust/psiv-check/src/records.rs",
+        "rust/psiv-check/src/prose.rs",
         "/// `battle-scout-lane`) or a lane id (`lane A4`, `lanes P88b`). A document",
     ),
 ];
 
-/// The comment text of one code line, from `marker` (`//` or `#`) outside a
-/// string literal to the line's end; a Rust `/* */` block is followed across
-/// lines through `in_block`. A `#` counts only at the start of a word, so
-/// shell's `$#` and `${#x}` are not comments.
-fn quote_aware_comment(line: &str, marker: &str, in_block: &mut bool) -> Option<String> {
-    let bytes = line.as_bytes();
-    let slashes = marker == "//";
-    let mut found: Vec<&str> = Vec::new();
-    let mut quote: Option<u8> = None;
-    let mut index = 0;
-    while index < bytes.len() {
-        if *in_block {
-            match line[index..].find("*/") {
-                None => {
-                    found.push(&line[index..]);
-                    return Some(found.join(" "));
-                }
-                Some(end) => {
-                    found.push(&line[index..index + end]);
-                    *in_block = false;
-                    index += end + 2;
-                    continue;
-                }
-            }
-        }
-        let byte = bytes[index];
-        if let Some(open) = quote {
-            if byte == b'\\' {
-                index += 2;
-                continue;
-            }
-            if byte == open {
-                quote = None;
-            }
-        } else if slashes && line[index..].starts_with("'\"'") {
-            index += 3; // Rust's character literal for a double quote
-            continue;
-        } else if byte == b'"' || (byte == b'\'' && !slashes) {
-            quote = Some(byte);
-        } else if line[index..].starts_with(marker)
-            && (slashes || index == 0 || matches!(bytes[index - 1], b' ' | b'\t' | b';'))
-        {
-            found.push(&line[index..]);
-            return Some(found.join(" "));
-        } else if slashes && line[index..].starts_with("/*") {
-            *in_block = true;
-            index += 2;
-            continue;
-        }
-        index += 1;
-    }
-    let joined = found.join(" ");
-    (!joined.is_empty()).then_some(joined)
-}
-
-/// `(line, text)` of every comment and docstring line in the code file
-/// `name` that could hold one of `needles`: a line holding none is not read,
-/// beyond what a Rust `/* */` block needs to be followed across it.
-pub fn code_comments(name: &str, text: &str, needles: &[&str]) -> Vec<(usize, String)> {
+/// `(line, text)` of every comment line, and in Python every docstring
+/// line, of the code file `name`, read by its language's lexer; an error
+/// when the file does not lex.
+pub fn code_comments(name: &str, text: &str) -> Result<Vec<(usize, String)>, String> {
+    let spans = spans(name, text).unwrap_or_else(|| Ok(Vec::new()))?;
     if name.ends_with(".py") {
-        return comments_and_docstrings(text);
+        return Ok(comments_and_docstrings(text));
     }
-    let marker = if name.ends_with(".rs") { "//" } else { "#" };
-    let mut in_block = false;
-    let mut out = Vec::new();
-    for (index, line) in splitlines(text).into_iter().enumerate() {
-        let wanted = needles.is_empty() || needles.iter().any(|needle| line.contains(needle));
-        let block_edge = marker == "//" && line.contains(if in_block { "*/" } else { "/*" });
-        if !wanted && !block_edge {
-            continue;
-        }
-        if let Some(comment) = quote_aware_comment(line, marker, &mut in_block)
-            && !comment.is_empty()
-        {
-            out.push((index + 1, comment));
-        }
-    }
-    out
+    Ok(spans
+        .into_iter()
+        .filter(|span| span.class == Class::Comment)
+        .map(|span| (span.line, span.text.to_owned()))
+        .collect())
 }
 
 /// One code file's lane-name problems, and the exempt lines it holds.
@@ -126,8 +61,18 @@ fn file_problems(
         return (problems, matched);
     }
     let lines = splitlines(&text);
-    for (number, comment) in code_comments(name, &text, &["lane", "Lane"]) {
-        if search(&LANE_NAME_RE, &comment).is_none() {
+    let comments = match code_comments(name, &text) {
+        Ok(comments) => comments,
+        Err(error) => {
+            problems.push(format!(
+                "{name}: does not lex, so its comments are unread: {error}"
+            ));
+            return (problems, matched);
+        }
+    };
+    for (number, comment) in comments {
+        let names = lane_names(&comment);
+        if names.is_empty() {
             continue;
         }
         let stripped = lines
@@ -137,10 +82,9 @@ fn file_problems(
             matched.push((name.to_owned(), stripped.to_owned()));
             continue;
         }
-        for found in find_all(&LANE_NAME_RE, &comment) {
+        for (_, found) in names {
             problems.push(format!(
-                "{name}:{number}: lane name ({}): say what the code does or which document owns the finding",
-                found.as_str()
+                "{name}:{number}: lane name ({found}): say what the code does or which document owns the finding"
             ));
         }
     }
@@ -183,16 +127,20 @@ pub fn lane_name_problems(
 mod tests {
     use super::code_comments;
 
+    fn comments(name: &str, text: &str) -> Vec<(usize, String)> {
+        code_comments(name, text).unwrap_or_else(|error| panic!("{error}"))
+    }
+
     #[test]
     fn rust_comments_follow_blocks_and_skip_strings() {
         let text = "let x = 1; // lane A5\n/* the C8-lane's\n   block */ let y = '\"'; // and lane S7\nlet s = \"lane A6 // no\";\n";
-        let found = code_comments("a.rs", text, &["lane"]);
         assert_eq!(
-            found,
+            comments("a.rs", text),
             [
-                (1, "// lane A5".to_owned()),
+                (1, " lane A5".to_owned()),
                 (2, " the C8-lane's".to_owned()),
-                (3, "   block  // and lane S7".to_owned()),
+                (3, "   block ".to_owned()),
+                (3, " and lane S7".to_owned()),
             ]
         );
     }
@@ -200,8 +148,20 @@ mod tests {
     #[test]
     fn a_hash_starts_a_shell_comment_only_at_a_word() {
         assert_eq!(
-            code_comments("c.sh", "echo \"$# lane\" n=${#x} # lane B1\n", &["lane"]),
-            [(1, "# lane B1".to_owned())]
+            comments("c.sh", "echo \"$# lane\" n=${#x} # lane B1\n"),
+            [(1, " lane B1".to_owned())]
         );
+    }
+
+    #[test]
+    fn gdscript_comments_skip_strings() {
+        assert_eq!(
+            comments(
+                "tools/native/native_battle_load.gd",
+                "var s = \"# lane A6\" # lane B2\n## doc\n"
+            ),
+            [(1, " lane B2".to_owned()), (2, "# doc".to_owned())]
+        );
+        assert!(code_comments("tools/native/native_battle_load.gd", "var s = \"open\n").is_err());
     }
 }

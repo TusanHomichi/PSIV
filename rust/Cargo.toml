@@ -80,23 +80,17 @@ opt-level = 3
 [profile.test.package.psiv-sound]
 opt-level = 3
 
-# psiv-check runs in every gate through `cargo run`, a dev build: its regex
-# and YAML engines are optimized there too, which keeps the documentation
-# check a couple of seconds instead of several times that. These crates are
-# psiv-check's alone, so no other build changes.
+# psiv-check runs in every gate through `cargo run`, a dev build: its
+# Markdown, Rust and YAML parsers are optimized there too, which keeps the
+# documentation check a couple of seconds instead of several times that.
+# These crates are psiv-check's alone, so no other build changes.
 [profile.dev.package.psiv-check]
 opt-level = 3
 
-[profile.dev.package.fancy-regex]
+[profile.dev.package.pulldown-cmark]
 opt-level = 3
 
-[profile.dev.package.regex-automata]
-opt-level = 3
-
-[profile.dev.package.regex-syntax]
-opt-level = 3
-
-[profile.dev.package.aho-corasick]
+[profile.dev.package.ra-ap-rustc_lexer]
 opt-level = 3
 
 [profile.dev.package.yaml-rust2]

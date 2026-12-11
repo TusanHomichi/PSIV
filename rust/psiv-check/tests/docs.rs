@@ -141,6 +141,23 @@ fn a_missing_link_target() {
     assert!(run.has("; 1 problem(s)"), "{}", run.out);
 }
 
+/// Issue #888: the line scanner missed a link whose text wraps, so its
+/// target went unchecked as a link and was read as a bare file name instead.
+#[test]
+fn a_link_that_wraps_is_a_link() {
+    let run = docs(&[(
+        "docs/report.md",
+        &lines(&["# Report", "", "A [wrapped", "link](gone.md) here."]),
+    )]);
+    assert_eq!(run.code, 1, "{}", run.out);
+    assert!(
+        run.has("docs/report.md:3: broken link target: gone.md"),
+        "{}",
+        run.out
+    );
+    assert!(run.has("; 1 problem(s)"), "{}", run.out);
+}
+
 #[test]
 fn a_missing_anchor_in_another_file() {
     let run = docs(&[
@@ -365,8 +382,18 @@ fn a_link_inside_a_fence_or_inline_code_is_not_a_link() {
             "Inline: `[gone](missing.md)` stays text.",
         ]),
     )]);
-    assert_eq!(run.code, 0, "{}", run.out);
     assert_eq!(run.count("links"), 0, "{}", run.out);
+    assert!(!run.has("broken link"), "{}", run.out);
+    // Issue #888: a code span is read the way the code-path check reads
+    // every other code span, so the file name in it is checked; the line
+    // scanner skipped it only because it took the span for a link.
+    assert_eq!(run.code, 1, "{}", run.out);
+    assert!(
+        run.has("docs/report.md:9: file name matches no file: missing.md"),
+        "{}",
+        run.out
+    );
+    assert!(run.has("; 1 problem(s)"), "{}", run.out);
 }
 
 #[test]

@@ -239,6 +239,68 @@ pub fn fnmatch(name: &str, pattern: &str) -> bool {
     glob_matches(&name, &pattern)
 }
 
+/// One element of a path glob.
+#[derive(Clone, Copy)]
+enum PathGlob {
+    /// `**/`: no directory, or any run of whole directories.
+    Directories,
+    /// `**`: anything, across `/`.
+    Anything,
+    /// `*`: anything within one name.
+    Name,
+    /// `?`: one character other than `/`.
+    One,
+    Char(char),
+}
+
+fn path_glob_items(pattern: &str) -> Vec<PathGlob> {
+    let mut items = Vec::new();
+    let mut rest = pattern;
+    while let Some(c) = rest.chars().next() {
+        let (item, length) = if rest.starts_with("**/") {
+            (PathGlob::Directories, 3)
+        } else if rest.starts_with("**") {
+            (PathGlob::Anything, 2)
+        } else {
+            let item = match c {
+                '*' => PathGlob::Name,
+                '?' => PathGlob::One,
+                _ => PathGlob::Char(c),
+            };
+            (item, c.len_utf8())
+        };
+        items.push(item);
+        rest = &rest[length..];
+    }
+    items
+}
+
+fn path_glob_matches(name: &[char], items: &[PathGlob]) -> bool {
+    let Some((item, rest)) = items.split_first() else {
+        return name.is_empty();
+    };
+    let tail = |at: usize| path_glob_matches(&name[at..], rest);
+    match item {
+        PathGlob::Directories => {
+            (0..=name.len()).any(|at| (at == 0 || name[at - 1] == '/') && tail(at))
+        }
+        PathGlob::Anything => (0..=name.len()).any(tail),
+        PathGlob::Name => (0..=name.len())
+            .take_while(|at| *at == 0 || name[at - 1] != '/')
+            .any(tail),
+        PathGlob::One => name.first().is_some_and(|c| *c != '/') && tail(1),
+        PathGlob::Char(c) => name.first() == Some(c) && tail(1),
+    }
+}
+
+/// Whether the whole of `path` matches `pattern`, a path glob: `*` and `?`
+/// stay within one name, `**` crosses `/`, and `**/` also matches no
+/// directory at all (`**/x/**` holds `x/y`).
+pub fn path_glob(path: &str, pattern: &str) -> bool {
+    let name: Vec<char> = path.chars().collect();
+    path_glob_matches(&name, &path_glob_items(pattern))
+}
+
 enum GlobItem {
     Any,
     One,
@@ -393,6 +455,30 @@ mod tests {
         assert!(fnmatch("a[b", "a[b"));
         assert!(fnmatch("ab", "a?"));
         assert!(!fnmatch("abc", "a?"));
+    }
+
+    #[test]
+    fn path_globs_keep_one_star_within_a_name() {
+        for (path, pattern) in [
+            ("a/b.txt", "a/*.txt"),
+            ("a/b/c.txt", "a/**"),
+            ("x/y", "**/x/**"),
+            ("p/q/x/y", "**/x/**"),
+            ("x.txt", "**/x.txt"),
+            ("ab", "a?"),
+            ("é/b", "?/*"),
+        ] {
+            assert!(path_glob(path, pattern), "{path} {pattern}");
+        }
+        for (path, pattern) in [
+            ("a/b/c.txt", "a/*.txt"),
+            ("a/", "a?"),
+            ("xx/y", "**/x/**"),
+            ("a.txt.bak", "*.txt"),
+            ("b.txt", "a/**"),
+        ] {
+            assert!(!path_glob(path, pattern), "{path} {pattern}");
+        }
     }
 
     #[test]

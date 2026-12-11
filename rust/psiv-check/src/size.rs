@@ -17,13 +17,9 @@
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
-use std::sync::LazyLock;
-
-use fancy_regex::Regex;
 
 use crate::parallel;
-use crate::regex::{compile, search};
-use crate::text::{count_byte_lines, fnmatch};
+use crate::text::{count_byte_lines, fnmatch, path_glob};
 
 pub const MAX_LINES: usize = 1000;
 /// How much of a file is read for a NUL byte, which marks it binary.
@@ -40,42 +36,11 @@ pub const EXEMPT: [&str; 5] = [
     "**/replay_fixtures/**",
 ];
 
-/// `pattern` as `fnmatch` reads it, with `**` also matching across `/` and
-/// `**/` matching no directory at all.
-fn glob_re(pattern: &str) -> Regex {
-    let mut out = String::from("^");
-    let mut rest = pattern;
-    while let Some(c) = rest.chars().next() {
-        if let Some(after) = rest.strip_prefix("**/") {
-            out.push_str("(?:.*/)?");
-            rest = after;
-            continue;
-        }
-        if let Some(after) = rest.strip_prefix("**") {
-            out.push_str(".*");
-            rest = after;
-            continue;
-        }
-        match c {
-            '*' => out.push_str("[^/]*"),
-            '?' => out.push_str("[^/]"),
-            _ => out.push_str(&fancy_regex::escape(c.encode_utf8(&mut [0; 4]))),
-        }
-        rest = &rest[c.len_utf8()..];
-    }
-    out.push_str(r"\z");
-    compile(&out)
-}
-
-static EXEMPT_RE: LazyLock<Vec<Regex>> =
-    LazyLock::new(|| EXEMPT.iter().map(|pattern| glob_re(pattern)).collect());
-
 /// Whether `path` is a generated or data file the rule passes over.
 pub fn exempt(path: &str) -> bool {
     EXEMPT
         .iter()
-        .zip(EXEMPT_RE.iter())
-        .any(|(pattern, re)| fnmatch(path, pattern) || search(re, path).is_some())
+        .any(|pattern| fnmatch(path, pattern) || path_glob(path, pattern))
 }
 
 /// Lines in `path`, or None when it is absent or binary (a NUL in 8 KiB).
