@@ -7,16 +7,19 @@
 //!   counter is 0. Each channel's AMS shifts it down, and only operators with
 //!   their AM bit (`$60` bit 7) set receive it.
 //! - **PM**: the counter's top 5 bits as 32 steps of a mirrored triangle
-//!   (0..=7, 7..=0, then the same negated). The step scales an offset
-//!   proportional to the F-number's top bits. The offset is added to the
-//!   F-number before the block shift (see [`crate::phase`]).
+//!   (0..=7, 7..=0, then the same negated). Each step reads the PMS row of
+//!   [`crate::tables::PM_STEPS`], which scales the F-number's top 7 bits.
+//!   The offset is added, in half F-number steps, to the F-number before
+//!   the block shift (see [`crate::phase`]). The magnitude is computed
+//!   first and then negated, so the negative half mirrors the positive one,
+//!   and the peak reaches the manual's full PMS depth.
 //!
 //! Clearing `$22` bit 3 holds the counter at 0 instead of freezing the
 //! output. Nemesis's notes report that a disabled LFO still applies AM at a
 //! fixed, deep level. At counter 0 that level is the full depth, and the
 //! vibrato offset is zero.
 
-use crate::tables::{AM_SHIFT, LFO_PERIODS, PM_DEPTH};
+use crate::tables::{AM_SHIFT, LFO_PERIODS, PM_STEP_SHIFT, PM_STEPS};
 
 /// The LFO's state and its `$22` register.
 #[derive(Clone, Copy, Debug, Default)]
@@ -80,20 +83,19 @@ pub(crate) fn am_attenuation(lfo: LfoOutput, ams: u8) -> u16 {
     AM_SHIFT[usize::from(ams & 3)].map_or(0, |shift| u16::from(lfo.am >> shift))
 }
 
-/// The vibrato offset, in F-number units, for an F-number at a PM step and
-/// PMS. The magnitude is `(fnum >> 4) * depth * step / 256`, with F-number
-/// bit 9 contributing `depth * step / 8`. The negative half is negated before
-/// the shift, so it rounds toward minus infinity. Nemesis's notes observed this
-/// as sign extension reaching the result from any F-number bit.
+/// The vibrato offset, in half F-number steps, for an F-number at a PM step
+/// and PMS: the top 7 F-number bits times the PMS row's entry for the
+/// step's place on the quarter wave. The negative half negates that
+/// magnitude, so the offset is an odd function of the step.
 pub(crate) fn vibrato(fnum: u16, pms: u8, pm_step: u8) -> i32 {
-    let depth = i32::from(PM_DEPTH[usize::from(pms & 7)]);
     let index = pm_step & 7;
-    let magnitude = if pm_step & 8 == 0 { index } else { 7 - index };
-    let offset = i32::from(fnum >> 4) * depth * i32::from(magnitude);
+    let quarter = if pm_step & 8 == 0 { index } else { 7 - index };
+    let scale = PM_STEPS[usize::from(pms & 7)][usize::from(quarter)];
+    let magnitude = (i32::from(fnum >> 4) * i32::from(scale)) >> PM_STEP_SHIFT;
     if pm_step & 16 == 0 {
-        offset >> 8
+        magnitude
     } else {
-        (-offset) >> 8
+        -magnitude
     }
 }
 
@@ -177,17 +179,27 @@ mod tests {
 
     #[test]
     fn vibrato_is_an_odd_symmetric_triangle() {
-        let offsets: Vec<i32> = (0..32).map(|step| vibrato(0x7FF, 7, step)).collect();
-        let magnitudes = [0, 1, 2, 3, 4, 5, 6, 7, 7, 6, 5, 4, 3, 2, 1, 0];
-        for (step, magnitude) in magnitudes.into_iter().enumerate() {
-            let product = 127 * 24 * magnitude;
-            assert_eq!(offsets[step], product / 256, "step {step}");
-            assert_eq!(
-                offsets[step + 16],
-                -((product + 255) / 256),
-                "step {}",
-                step + 16
-            );
+        for pms in 0..8u8 {
+            let offsets: Vec<i32> = (0..32).map(|step| vibrato(0x7FF, pms, step)).collect();
+            let quarter = [0, 1, 2, 3, 4, 5, 6, 7, 7, 6, 5, 4, 3, 2, 1, 0];
+            for (step, place) in quarter.into_iter().enumerate() {
+                let scale = i32::from(PM_STEPS[usize::from(pms)][place]);
+                let magnitude = (127 * scale) >> PM_STEP_SHIFT;
+                assert_eq!(offsets[step], magnitude, "PMS {pms} step {step}");
+                assert_eq!(offsets[step + 16], -magnitude, "PMS {pms} step {step}");
+            }
+        }
+    }
+
+    #[test]
+    fn vibrato_peaks_at_the_full_depth() {
+        // PMS 7 at F-number 0x400: 24/512 of 2048 half steps is ±96, and
+        // PMS 4 at 0x100: 4/512 of 512 is ±4.
+        for step in [7, 8] {
+            assert_eq!(vibrato(0x400, 7, step), 96);
+            assert_eq!(vibrato(0x400, 7, step + 16), -96);
+            assert_eq!(vibrato(0x100, 4, step), 4);
+            assert_eq!(vibrato(0x100, 4, step + 16), -4);
         }
     }
 
@@ -199,12 +211,13 @@ mod tests {
             "the low four bits never contribute"
         );
         assert_eq!(vibrato(0x00F, 7, 23), 0);
-        assert_eq!(vibrato(0x010, 7, 23), -1, "the negative half rounds down");
         assert_eq!(
-            vibrato(0x200, 7, 7),
-            24 * 7 / 8,
-            "bit 9 alone: depth * step / 8"
+            vibrato(0x010, 7, 23),
+            -1,
+            "the negative half mirrors the positive"
         );
+        assert_eq!(vibrato(0x010, 7, 7), 1);
         assert_eq!(vibrato(0x7FF, 0, 7), 0, "PMS 0 disables vibrato");
+        assert_eq!(vibrato(0x7FF, 7, 0), 0, "step 0 adds nothing");
     }
 }

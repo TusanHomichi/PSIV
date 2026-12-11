@@ -136,12 +136,15 @@ fn csm(mode: u8, timer_a: u16) -> Opn2 {
 #[test]
 fn csm_keys_channel_3_on_at_each_timer_a_overflow() {
     // NA 24: an overflow every 1000 samples, the first at sample 999.
+    // Loading timer A with CSM on keys nothing by itself: Nemesis's tests
+    // found that the chip evaluates CSM only when timer A expires.
     let mut chip = csm(0x80, 24);
     let signal = render_left(&mut chip, 4000);
     assert!(
-        signal[..999].iter().all(|&value| value == 0.0),
-        "silent before the overflow"
+        signal[..=1000].iter().all(|&value| value == 0.0),
+        "silent until the overflow is heard"
     );
+    assert_ne!(signal[1001], 0.0, "heard two samples after it");
     for burst in [999, 1999, 2999] {
         let heard = signal[burst..burst + 200]
             .iter()

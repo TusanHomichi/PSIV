@@ -19,6 +19,7 @@
 //! feedback, halved: a full-scale modulator moves the phase ±4 cycles.
 
 use crate::envelope::{Envelope, EnvelopeRegisters, total_attenuation};
+use crate::key::KeyInput;
 use crate::phase::{self, Pitch};
 use crate::tables::ROMS;
 
@@ -58,7 +59,8 @@ pub(crate) struct Operator {
     pub(crate) envelope: Envelope,
     /// The 20-bit phase counter.
     phase: u32,
-    /// The key state the envelope last saw, for edge detection.
+    /// The key state the envelope last saw: `$28` or the CSM key. Edges
+    /// are taken against it.
     keyed: bool,
 }
 
@@ -91,24 +93,40 @@ impl Operator {
         }
     }
 
-    /// The per-sample envelope work, in hardware order: the key edge, the
+    /// The per-sample envelope work, in hardware order: the key edges, the
     /// SSG-EG step, then the envelope update when `eg_counter` says this
-    /// sample is an envelope tick. A key-on edge restarts the phase counter.
-    pub(crate) fn clock_envelope(&mut self, key: bool, key_code: u8, eg_counter: Option<u16>) {
-        let registers = self.envelope_registers;
-        if key && !self.keyed {
-            self.envelope.key_on(&registers, key_code);
-            self.phase = 0;
-        } else if !key && self.keyed {
-            self.envelope.key_off(&registers);
+    /// sample is an envelope tick. `extra_key` holds the key on for this
+    /// sample on top of `$28`; CSM uses it. A key-on edge restarts the phase
+    /// counter.
+    pub(crate) fn clock_envelope(
+        &mut self,
+        keys: KeyInput,
+        extra_key: bool,
+        key_code: u8,
+        eg_counter: Option<u16>,
+    ) {
+        for state in keys.edges.states() {
+            self.set_key(state || extra_key, key_code);
         }
-        self.keyed = key;
+        self.set_key(keys.level || extra_key, key_code);
+        let registers = self.envelope_registers;
         if crate::ssg::step(&mut self.envelope, &registers, key_code) {
             self.phase = 0;
         }
         if let Some(counter) = eg_counter {
             self.envelope.update(&registers, key_code, counter);
         }
+    }
+
+    /// Applies a key state, acting on an edge against the last one.
+    fn set_key(&mut self, key: bool, key_code: u8) {
+        if key && !self.keyed {
+            self.envelope.key_on(&self.envelope_registers, key_code);
+            self.phase = 0;
+        } else if !key && self.keyed {
+            self.envelope.key_off(&self.envelope_registers);
+        }
+        self.keyed = key;
     }
 
     /// This sample's output for a modulation input (in sine-unit phase
@@ -190,25 +208,85 @@ mod tests {
             fnum: 0x400,
             block: 4,
         };
-        operator.clock_envelope(true, pitch.key_code(), None);
+        let key_code = pitch.key_code();
+        operator.clock_envelope(KeyInput::held(true), false, key_code, None);
         for _ in 0..10 {
             operator.advance(pitch, 0);
         }
         assert_ne!(operator.phase(), 0);
-        operator.clock_envelope(true, pitch.key_code(), None);
+        operator.clock_envelope(KeyInput::held(true), false, key_code, None);
         assert_ne!(operator.phase(), 0, "a held key is not a new edge");
-        operator.clock_envelope(false, pitch.key_code(), None);
+        operator.clock_envelope(KeyInput::held(false), false, key_code, None);
         assert_eq!(operator.envelope.phase, crate::envelope::Phase::Release);
-        operator.clock_envelope(true, pitch.key_code(), None);
+        operator.clock_envelope(KeyInput::held(true), false, key_code, None);
         assert_eq!(operator.phase(), 0);
         assert_eq!(operator.envelope.attenuation, 0, "AR 31 attacks at once");
+    }
+
+    #[test]
+    fn an_off_on_pair_in_one_sample_retriggers() {
+        use crate::envelope::Phase;
+        use crate::key::Edges;
+        // AR 20 keeps the attack from jumping to 0, so the level the key-off
+        // leaves shows. SSG-EG with ATT starts the output inverted.
+        let mut operator = Operator::default();
+        operator.write(0x3, 0x01);
+        operator.write(0x5, 20);
+        operator.write(0x9, 0x0C);
+        operator.clock_envelope(KeyInput::held(true), false, 0, None);
+        operator.envelope.phase = Phase::Decay;
+        operator.envelope.attenuation = 0x80;
+        operator.advance(
+            Pitch {
+                fnum: 0x400,
+                block: 4,
+            },
+            0,
+        );
+        let heard = operator.envelope.output(&operator.envelope_registers);
+        assert_eq!(heard, 0x180);
+        let retrigger = KeyInput {
+            edges: Edges::Pair(false),
+            level: true,
+        };
+        operator.clock_envelope(retrigger, false, 0, None);
+        assert_eq!(operator.phase(), 0, "the key-on restarts the phase");
+        assert_eq!(operator.envelope.phase, Phase::Attack);
+        assert_eq!(
+            operator.envelope.attenuation, heard,
+            "the key-off first converted the inverted output"
+        );
+    }
+
+    #[test]
+    fn a_csm_key_holds_through_register_edges() {
+        let mut operator = Operator::default();
+        operator.write(0x5, 0x1F);
+        operator.clock_envelope(KeyInput::held(true), false, 0, None);
+        operator.advance(
+            Pitch {
+                fnum: 0x400,
+                block: 4,
+            },
+            0,
+        );
+        let pair = KeyInput {
+            edges: crate::key::Edges::Pair(false),
+            level: true,
+        };
+        operator.clock_envelope(pair, true, 0, None);
+        assert_ne!(operator.phase(), 0, "keyed throughout: no new edge");
+        operator.clock_envelope(KeyInput::held(false), true, 0, None);
+        assert_eq!(operator.envelope.phase, crate::envelope::Phase::Attack);
+        operator.clock_envelope(KeyInput::held(false), false, 0, None);
+        assert_eq!(operator.envelope.phase, crate::envelope::Phase::Release);
     }
 
     #[test]
     fn modulation_is_halved_into_phase_steps() {
         let mut operator = Operator::default();
         operator.write(0x5, 0x1F);
-        operator.clock_envelope(true, 0, None);
+        operator.clock_envelope(KeyInput::held(true), false, 0, None);
         assert_eq!(operator.output(0, 0), sine_unit(0, 0));
         assert_eq!(operator.output(0x200, 0), sine_unit(0x100, 0));
         assert_eq!(operator.output(-2, 0), sine_unit(0x3FF, 0));

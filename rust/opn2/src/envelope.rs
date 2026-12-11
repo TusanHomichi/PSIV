@@ -17,7 +17,8 @@
 //! - Decay, sustain and release add the increment, capped at 0x3FF. Decay
 //!   becomes sustain once the attenuation reaches SL (`SL << 5`; SL 15 is the
 //!   full 0x3FF). The transition is one-way and does not clamp.
-//! - Key-on and key-off are seen every sample, not only on updates.
+//! - Key-on and key-off act on whatever sample they reach the envelope,
+//!   not only on updates. They arrive from `$28` through [`crate::key`].
 //!
 //! SSG-EG (`$90` bit 3; bits 2-0 are ATT, ALT and HOLD) is in [`crate::ssg`].
 

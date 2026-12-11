@@ -8,6 +8,10 @@
 //! - **Nemesis's notes**: Nemesis's hardware-test write-ups in the SpritesMind
 //!   thread "New Documentation: An authoritative reference on the YM2612"
 //!   (2008-2012). Only the prose findings are used.
+//! - **the die-shot reading**: Sauraen's 2017 posts in the same thread, read
+//!   from a YM2612 die photograph. Only the prose findings are used.
+//! - **black-box measurement**: a chip's output timed and levelled against
+//!   register stimuli, with no view of how it computes them.
 //!
 //! The operator unit converts phase to amplitude through two 256-entry ROMs:
 //! a quarter-wave log-sine table (attenuation in 1/256 octave steps) and an
@@ -149,10 +153,52 @@ pub(crate) const LFO_PERIODS: [u8; 8] = [108, 77, 71, 67, 62, 44, 8, 5];
 /// 0.094 dB. AMS 0 applies no AM.
 pub(crate) const AM_SHIFT: [Option<u8>; 4] = [None, Some(3), Some(1), Some(0)];
 
-/// Vibrato depth by PMS, as F-number bit 9's share of the peak offset. The
-/// manual's PMS depths (3.4, 6.7, 10, 14, 20, 40 and 80 cents) are
-/// `depth / 512` of the F-number: 3.38 cents per unit.
-pub(crate) const PM_DEPTH: [u8; 8] = [0, 1, 2, 3, 4, 6, 12, 24];
+/// Vibrato depth by PMS at the LFO triangle's peak, in 1/512ths of the
+/// F-number. The manual's PMS depths (3.4, 6.7, 10, 14, 20, 40 and 80 cents)
+/// are `depth / 512` of the F-number to within 6%: 3.38 cents per unit.
+/// Black-box measurement confirms the peak reaches this full depth.
+const PM_PEAK: [u8; 8] = [0, 1, 2, 3, 4, 6, 12, 24];
+
+/// The fraction bits of [`PM_STEPS`].
+pub(crate) const PM_STEP_SHIFT: u32 = 7;
+
+/// The quarter-wave steps of the vibrato triangle.
+const PM_QUARTER_STEPS: usize = 8;
+
+const fn build_pm_steps() -> [[u8; PM_QUARTER_STEPS]; 8] {
+    let mut table = [[0u8; PM_QUARTER_STEPS]; 8];
+    let last = (PM_QUARTER_STEPS - 1) as u32;
+    let mut pms = 0;
+    while pms < 8 {
+        let peak = (PM_PEAK[pms] as u32) << (PM_STEP_SHIFT - 4);
+        let mut step = 0;
+        while step < PM_QUARTER_STEPS {
+            // peak * step / last, rounded to nearest.
+            table[pms][step] = ((2 * peak * step as u32 + last) / (2 * last)) as u8;
+            step += 1;
+        }
+        pms += 1;
+    }
+    table
+}
+
+/// The vibrato table, `[PMS][quarter-wave step]`. At a step, the offset is
+/// `(fnum >> 4) * PM_STEPS[pms][step] >> PM_STEP_SHIFT` half F-number steps:
+/// only the F-number's top 7 bits take part, and the phase generator adds
+/// the offset to the F-number shifted up one bit.
+///
+/// The die-shot reading gives the shape: F-number bits 4-10 feed the
+/// vibrato multiplier, which yields a 12-bit result, and the key code is
+/// taken from the F-number before vibrato. That supersedes Nemesis's 2009
+/// notes, which had the top 6 bits and an 11-bit result from a test he
+/// reopened and left unfinished.
+///
+/// Step 0 is no offset, which a disabled LFO, held at step 0, needs. Step 7
+/// is the full depth of [`PM_PEAK`]. The sources consulted give the chip's
+/// values for the steps between only as emulator code, which this crate
+/// does not use, so they are a straight line, rounded to the nearest 1/128:
+/// this model's choice.
+pub(crate) const PM_STEPS: [[u8; PM_QUARTER_STEPS]; 8] = build_pm_steps();
 
 #[cfg(test)]
 mod tests {
@@ -298,17 +344,34 @@ mod tests {
     }
 
     #[test]
+    fn pm_steps_rise_in_a_line_from_zero_to_the_full_depth() {
+        for (pms, steps) in PM_STEPS.iter().enumerate() {
+            let peak = u32::from(PM_PEAK[pms]) * 8;
+            assert_eq!(steps[0], 0, "PMS {pms}: a held LFO adds nothing");
+            assert_eq!(u32::from(steps[7]), peak, "PMS {pms} reaches its depth");
+            for (step, &value) in steps.iter().enumerate() {
+                let line = f64::from(peak) * step as f64 / 7.0;
+                assert!(
+                    (f64::from(value) - line).abs() <= 0.5,
+                    "PMS {pms} step {step}: {value} vs {line}"
+                );
+            }
+        }
+        assert_eq!(PM_STEPS[7], [0, 27, 55, 82, 110, 137, 165, 192]);
+    }
+
+    #[test]
     fn am_and_pm_depths_give_the_manuals_figures() {
         let step_db = 20.0 * 2f64.log10() * 4.0 / 256.0;
         for (shift, db) in AM_SHIFT[1..].iter().zip([1.4, 5.9, 11.8]) {
             let depth = f64::from(126u8 >> shift.expect("AMS 1..=3 apply AM")) * step_db;
             assert!((depth - db).abs() < 0.06, "{depth} dB vs {db} dB");
         }
-        for (depth, cents) in PM_DEPTH[1..]
-            .iter()
-            .zip([3.4, 6.7, 10.0, 14.0, 20.0, 40.0, 80.0])
-        {
-            let nominal = 1200.0 * (1.0 + f64::from(*depth) / 512.0).log2();
+        let manual_cents = [3.4, 6.7, 10.0, 14.0, 20.0, 40.0, 80.0];
+        for (steps, cents) in PM_STEPS[1..].iter().zip(manual_cents) {
+            // F-number 0x400 at its 12-bit precision is 2048 half steps.
+            let peak = (64 * u32::from(steps[7])) >> PM_STEP_SHIFT;
+            let nominal = 1200.0 * (1.0 + f64::from(peak) / 2048.0).log2();
             assert!(
                 (nominal / cents - 1.0).abs() < 0.06,
                 "{nominal} cents vs {cents}"

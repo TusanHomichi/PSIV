@@ -13,7 +13,8 @@
 //!     Mega Drive notes agree, so this model follows the tests.
 //!   - `$28`: key on/off. The manual's key-on table: D4-D7 key slots 1-4
 //!     (S1-S4). Bits 2-0 pick the channel: 0-2 are channels 1-3 and 4-6 are
-//!     channels 4-6. Codes 3 and 7 name no channel and are ignored.
+//!     channels 4-6. Codes 3 and 7 name no channel and are ignored. The
+//!     envelopes see the edges a few samples later, see [`crate::key`].
 //!   - `$2A`: DAC data.
 //!   - `$2B` bit 7: DAC enable.
 //!
@@ -96,10 +97,7 @@ impl Opn2 {
                     code @ 4..=6 => usize::from(code - 1),
                     _ => return,
                 };
-                let keys = &mut self.channels[channel].keys;
-                for (operator, key) in keys.iter_mut().enumerate() {
-                    *key = value & (0x10 << operator) != 0;
-                }
+                self.channels[channel].write_keys(value);
             }
             0x2A => self.dac_sample = value,
             0x2B => self.dac_enabled = value & 0x80 != 0,
@@ -159,20 +157,24 @@ mod tests {
     fn key_register_maps_channel_codes_and_slots() {
         let mut chip = chip();
         chip.write_register(0, 0x28, 0x10 | 0x80 | 5);
-        assert_eq!(chip.channels[4].keys, [true, false, false, true]);
+        assert_eq!(chip.channels[4].key_registers(), [true, false, false, true]);
         chip.write_register(0, 0x28, 0xF3);
         chip.write_register(0, 0x28, 0xF7);
         assert!(
             chip.channels
                 .iter()
                 .enumerate()
-                .all(|(index, channel)| index == 4 || channel.keys == [false; 4])
+                .all(|(index, channel)| index == 4 || channel.key_registers() == [false; 4])
         );
         for (bit, operator) in [(0x10, 0), (0x20, 1), (0x40, 2), (0x80, 3)] {
             chip.write_register(0, 0x28, bit);
             let mut expected = [false; 4];
             expected[operator] = true;
-            assert_eq!(chip.channels[0].keys, expected, "`$28` bit {bit:#04x}");
+            assert_eq!(
+                chip.channels[0].key_registers(),
+                expected,
+                "`$28` bit {bit:#04x}"
+            );
         }
     }
 
@@ -257,7 +259,7 @@ mod tests {
         chip.write_register(1, 0x2B, 0x80);
         chip.write_register(1, 0x28, 0xF0);
         assert!(!chip.dac_enabled);
-        assert_eq!(chip.channels[0].keys, [false; 4]);
+        assert_eq!(chip.channels[0].key_registers(), [false; 4]);
         chip.write_register(0, 0x2B, 0x80);
         chip.write_register(0, 0x2A, 0x12);
         assert!(chip.dac_enabled);

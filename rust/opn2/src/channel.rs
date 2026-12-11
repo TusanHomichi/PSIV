@@ -1,5 +1,5 @@
 //! A channel: four operators joined by one of eight algorithms, operator 1's
-//! self-feedback, and the channel's pan, AMS and PMS.
+//! self-feedback, the channel's pan, AMS and PMS, and its output latch.
 //!
 //! Operators are indexed 0..4 for the manual's slots S1..S4. Their registers
 //! sit at offsets +0 (S1), +4 (S3), +8 (S2) and +C (S4). That interleaving
@@ -30,10 +30,42 @@
 //! shifted right by `9 - FB`. The operator's own halving then gives the
 //! manual's Table 2-3: π/16 at FB 1 up to 4π at FB 7. FB 0 is off.
 //!
-//! **Sum.** The carriers' signed 14-bit outputs are summed and clipped to the
-//! 14-bit range, -8192..=8191. Nemesis's notes report that a loud
-//! multi-carrier channel clips rather than wraps.
+//! **Sum.** Each carrier's signed 14-bit output is added in compute order,
+//! S1, S3, S2, S4, and the running sum is clipped to the 14-bit range,
+//! -8192..=8191, after every addition. Nemesis's notes report that a loud
+//! multi-carrier channel clips rather than wraps. Black-box measurement
+//! places the clip after each carrier rather than once on the total, so two
+//! carriers that clip together can be pulled back by a third.
+//!
+//! **Write latency (black-box measurement).** Register writes landing on a
+//! sample boundary were timed to the first native sample they change: TL 1,
+//! MUL 2, FB 2, F-number 3, key-on 4 on S2-S4 and 5 on S1, key-off 3 to 5
+//! by where the write falls in the envelope's 3-sample update cycle. Three
+//! pieces of state give those numbers:
+//!
+//! - The channel's FM sample goes through a one-sample output latch: a
+//!   sample computed now is heard on the next. TL, read as the operators
+//!   compute, is therefore heard one sample after its write. MUL and the
+//!   F-number change the phase step taken at the end of a sample, so they
+//!   are heard two samples after theirs. The F-number takes effect with its
+//!   `$A0` low byte on the next sample, as Nemesis's notes found, so it too
+//!   is heard two samples after `$A0`. The measured 3 matches an `$A4` high
+//!   byte written a sample before its `$A0`; with both on one boundary this
+//!   model gives 2. A writer that waits out the busy flag cannot put both
+//!   on one boundary: the forum thread's die-shot reading and a hardware
+//!   test give the flag 32 internal ticks, 192 master clocks, after any data
+//!   write, more than a sample's 144.
+//! - The feedback depth reaches S1 one sample after `$B0` is written, so FB
+//!   is heard after two. The algorithm in the same register is not delayed.
+//!   No measurement covers it.
+//! - `$28` key edges reach the envelopes through [`crate::key`]. A key-on
+//!   restarts the phase at 0, where the sine unit's output is below one 9-bit
+//!   step. That is why the first audible sample after a key-on is one later
+//!   than the key edge.
+//!
+//! The DAC and pan bypass the latch, see [`crate::Opn2`].
 
+use crate::key::KeyLine;
 use crate::lfo::{LfoOutput, am_attenuation, vibrato};
 use crate::operator::Operator;
 use crate::phase::Pitch;
@@ -92,6 +124,16 @@ const CARRIERS: [u8; 8] = [
 const SAMPLE_MIN: i32 = -8192;
 const SAMPLE_MAX: i32 = 8191;
 
+/// The carriers' outputs summed in compute order, clipped after each.
+fn mix(outputs: [i32; OPERATORS], carriers: u8) -> i32 {
+    COMPUTE_ORDER
+        .into_iter()
+        .filter(|&index| carriers & (1 << index) != 0)
+        .fold(0, |sum, index| {
+            (sum + outputs[index]).clamp(SAMPLE_MIN, SAMPLE_MAX)
+        })
+}
+
 /// Whether a target operator hears its source's output from this sample
 /// rather than the previous one.
 fn same_sample(source: usize, target: usize) -> bool {
@@ -107,17 +149,22 @@ pub(crate) struct Channel {
     /// The `$A4` byte, held until the `$A0` write that commits it.
     pitch_latch: u8,
     algorithm: u8,
+    /// FB as `$B0` last set it.
+    feedback_register: u8,
+    /// The FB S1 uses this sample: `$B0`'s value a sample late.
     feedback: u8,
     pub(crate) left: bool,
     pub(crate) right: bool,
     ams: u8,
     pms: u8,
-    /// Each operator's key state from `$28`.
-    pub(crate) keys: [bool; OPERATORS],
+    /// Each operator's `$28` key bit and the edges on their way to it.
+    keys: [KeyLine; OPERATORS],
     /// S1's last two outputs, newest first.
     feedback_history: [i32; 2],
     /// Every operator's output from the previous sample.
     previous: [i32; OPERATORS],
+    /// The FM sample computed last sample, which this sample outputs.
+    output: i32,
 }
 
 impl Channel {
@@ -135,8 +182,21 @@ impl Channel {
 
     /// `$B0`: feedback (bits 5-3) and algorithm (bits 2-0).
     pub(crate) fn write_algorithm(&mut self, value: u8) {
-        self.feedback = (value >> 3) & 7;
+        self.feedback_register = (value >> 3) & 7;
         self.algorithm = value & 7;
+    }
+
+    /// `$28`'s slot bits for this channel: bits 4-7 key S1-S4.
+    pub(crate) fn write_keys(&mut self, value: u8) {
+        for (index, line) in self.keys.iter_mut().enumerate() {
+            line.write(value & (0x10 << index) != 0, index == 0);
+        }
+    }
+
+    /// Each operator's `$28` bit as last written.
+    #[cfg(test)]
+    pub(crate) fn key_registers(&self) -> [bool; OPERATORS] {
+        self.keys.map(|line| line.register())
     }
 
     /// `$B4`: left (bit 7), right (bit 6), AMS (bits 5-4), PMS (bits 2-0).
@@ -148,8 +208,9 @@ impl Channel {
     }
 
     /// Runs one native sample with each operator's pitch, and returns the
-    /// channel's signed 14-bit output. `extra_key` keys every operator on in
-    /// addition to `$28`; CSM mode uses it.
+    /// channel's signed 14-bit output: the sample computed on the previous
+    /// call, from the output latch. `extra_key` keys every operator on for
+    /// this sample in addition to `$28`; CSM mode uses it.
     pub(crate) fn clock(
         &mut self,
         pitches: [Pitch; OPERATORS],
@@ -158,8 +219,8 @@ impl Channel {
         extra_key: bool,
     ) -> i32 {
         for (index, operator) in self.operators.iter_mut().enumerate() {
-            let key = self.keys[index] || extra_key;
-            operator.clock_envelope(key, pitches[index].key_code(), eg_counter);
+            let keys = self.keys[index].clock();
+            operator.clock_envelope(keys, extra_key, pitches[index].key_code(), eg_counter);
         }
 
         let am = am_attenuation(lfo, self.ams);
@@ -190,12 +251,9 @@ impl Channel {
             operator.advance(pitch, vibrato(pitch.fnum, self.pms, lfo.pm_step));
         }
 
-        let carriers = CARRIERS[usize::from(self.algorithm)];
-        let sum: i32 = (0..OPERATORS)
-            .filter(|&index| carriers & (1 << index) != 0)
-            .map(|index| current[index])
-            .sum();
-        sum.clamp(SAMPLE_MIN, SAMPLE_MAX)
+        self.feedback = self.feedback_register;
+        let sample = mix(current, CARRIERS[usize::from(self.algorithm)]);
+        std::mem::replace(&mut self.output, sample)
     }
 
     /// S1's feedback modulation input for this sample.
@@ -293,6 +351,66 @@ mod tests {
     }
 
     #[test]
+    fn carriers_clip_after_each_addition_in_compute_order() {
+        // S1 and S3 overflow together and clip at 8191 before S2 pulls the
+        // sum back: 8191 - 8000. Clipping only the total would give 8000,
+        // and adding in slot-number order (S1, S2, S3) would never clip.
+        let outputs = [8000, -8000, 8000, 0];
+        let all = S1 | S2 | S3 | S4;
+        assert_eq!(mix(outputs, all), 191);
+        let total: i32 = outputs.iter().sum();
+        assert_eq!(total.clamp(SAMPLE_MIN, SAMPLE_MAX), 8000);
+        // The negative rail clips the same way.
+        assert_eq!(mix([-8000, 8000, -8000, 0], all), -192);
+        // Only carriers count, and one carrier never clips.
+        assert_eq!(mix(outputs, S2 | S4), -8000);
+        assert_eq!(mix([8168, 8168, 8168, 8168], all), SAMPLE_MAX);
+    }
+
+    #[test]
+    fn the_output_latch_delays_the_fm_sample_by_one() {
+        let mut channel = Channel::default();
+        channel.write_algorithm(7);
+        channel.operators[3].write(0x5, 0x1F);
+        channel.operators[3].write(0x3, 0x01);
+        channel.write_keys(0x80);
+        let pitch = Pitch {
+            fnum: 0x400,
+            block: 5,
+        };
+        let mut unlatched = Vec::new();
+        let outputs: Vec<i32> = (0..40)
+            .map(|_| {
+                let output = channel.clock([pitch; OPERATORS], LfoOutput::default(), None, false);
+                unlatched.push(channel.output);
+                output
+            })
+            .collect();
+        assert_eq!(outputs[0], 0);
+        assert_eq!(outputs[1..], unlatched[..39]);
+        assert!(outputs.iter().any(|&sample| sample > 1000));
+    }
+
+    #[test]
+    fn feedback_reaches_s1_a_sample_after_its_write() {
+        let mut channel = Channel {
+            feedback_history: [8000, 8000],
+            ..Channel::default()
+        };
+        channel.write_algorithm(7 << 3);
+        assert_eq!(channel.feedback_input(), 0, "not yet");
+        channel.clock(
+            [Pitch::default(); OPERATORS],
+            LfoOutput::default(),
+            None,
+            false,
+        );
+        assert_eq!(channel.feedback, 7);
+        channel.write_algorithm(0);
+        assert_eq!(channel.feedback, 7, "still the old depth");
+    }
+
+    #[test]
     fn four_full_carriers_clip_instead_of_wrapping() {
         let mut channel = Channel::default();
         channel.write_algorithm(7);
@@ -300,7 +418,7 @@ mod tests {
             operator.write(0x5, 0x1F);
             operator.write(0x3, 0x01);
         }
-        channel.keys = [true; OPERATORS];
+        channel.write_keys(0xF0);
         let pitch = Pitch {
             fnum: 0x400,
             block: 3,

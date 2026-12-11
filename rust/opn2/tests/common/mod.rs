@@ -186,6 +186,24 @@ pub fn render(chip: &mut Opn2, samples: usize) -> Vec<[i32; 2]> {
     (0..samples).map(|_| chip.clock_native_sample()).collect()
 }
 
+/// The first native sample, counted from 0, at which `write` changes the
+/// output: two copies of `chip` run side by side, and only one takes the
+/// write. `write` gets the copy and the sample number, and runs before every
+/// sample, so it can spread writes over several samples. `None` when nothing
+/// differs within `limit` samples.
+pub fn first_change(
+    chip: &Opn2,
+    limit: usize,
+    mut write: impl FnMut(&mut Opn2, usize),
+) -> Option<usize> {
+    let mut reference = chip.clone();
+    let mut written = chip.clone();
+    (0..limit).find(|&sample| {
+        write(&mut written, sample);
+        reference.clock_native_sample() != written.clock_native_sample()
+    })
+}
+
 /// Renders native samples and keeps the left side as floats.
 pub fn render_left(chip: &mut Opn2, samples: usize) -> Vec<f64> {
     render(chip, samples)

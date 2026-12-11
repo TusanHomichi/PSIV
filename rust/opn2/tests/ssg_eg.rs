@@ -1,5 +1,6 @@
 //! The eight SSG-EG shapes of the manual, heard at the output with AR 31 as
-//! the manual requires.
+//! the manual requires, and the two hold-to-silence shapes with a slower
+//! attack.
 
 mod common;
 
@@ -16,7 +17,13 @@ const WINDOWS: usize = 160;
 /// 22 is rate 44: steps of 4 under SSG-EG, which land exactly on 0x200,
 /// one decay pass in 768 samples (12 windows).
 fn shape(ssg: u8) -> Vec<f64> {
+    shape_with(ssg, 31, WINDOWS)
+}
+
+/// [`shape`] with an attack rate, over `windows` windows.
+fn shape_with(ssg: u8, attack_rate: u8, windows: usize) -> Vec<f64> {
     let s4 = Operator {
+        key_scale_attack: attack_rate,
         am_decay: 21,
         sustain_release: 0xFF,
         ssg,
@@ -29,7 +36,7 @@ fn shape(ssg: u8) -> Vec<f64> {
         BLOCK,
         FNUM,
     );
-    window_peaks(&render_left(&mut chip, WINDOW * WINDOWS), WINDOW)
+    window_peaks(&render_left(&mut chip, WINDOW * windows), WINDOW)
 }
 
 /// The number of window-to-window rises (or falls) of more than 12 dB.
@@ -134,4 +141,93 @@ fn mode_0f_rises_once_then_stays_silent() {
         peaks[top + 2..].iter().all(|&peak| peak == 0.0),
         "{peaks:?}"
     );
+}
+
+/// Milliseconds at the native rate for a window count.
+fn milliseconds(windows: usize) -> f64 {
+    (windows * WINDOW) as f64 * 1000.0 / common::native_rate()
+}
+
+#[test]
+fn hold_to_silence_shapes_attack_first_with_a_slow_attack() {
+    // A key-on from silence starts at 0x3FF, past the cycle end. With AR 20
+    // (rate 42 here) the attack is heard rising to the peak, then the decay
+    // falls to silence and stays there, for `$0F` as for `$09`. Holding
+    // during the attack froze both silent.
+    for ssg in [0x09, 0x0F] {
+        let peaks = shape_with(ssg, 20, 400);
+        let loudest = peaks.iter().copied().fold(0.0, f64::max);
+        assert!(loudest > 240.0, "${ssg:02X} attacks to the peak: {peaks:?}");
+        let top = peaks
+            .iter()
+            .position(|&peak| peak == loudest)
+            .expect("the loudest window");
+        assert!(
+            (5.0..20.0).contains(&milliseconds(top)),
+            "${ssg:02X} peaks after {:.1} ms",
+            milliseconds(top)
+        );
+        assert!(
+            peaks[..=top].windows(2).all(|pair| pair[1] >= pair[0]),
+            "${ssg:02X} rises smoothly: {peaks:?}"
+        );
+        let silent = peaks
+            .iter()
+            .position(|&peak| peak == 0.0)
+            .unwrap_or_else(|| panic!("${ssg:02X} falls silent: {peaks:?}"));
+        assert!(
+            milliseconds(silent) < 100.0,
+            "${ssg:02X} silent after {:.1} ms",
+            milliseconds(silent)
+        );
+        assert!(
+            peaks[top..silent].windows(2).all(|pair| pair[1] <= pair[0]),
+            "${ssg:02X} only falls after the peak: {peaks:?}"
+        );
+        assert!(peaks[silent..].iter().all(|&peak| peak == 0.0));
+    }
+}
+
+#[test]
+fn ar_31_shapes_are_unchanged_by_the_attack_rule() {
+    // AR 31 ends the attack on the sample it starts, so every shape is the
+    // same whichever phase the hold and loop rules wait for.
+    let (falling, rising) = (shape(0x09), shape(0x0F));
+    assert!(falling[0] >= 200.0 && rising[0] < 4.0);
+}
+
+/// The 16-sample windows whose peak stands more than 4 times above the
+/// windows 64 samples before and after it: a transient of up to about 64
+/// samples. The shapes themselves change by less than 2 times over 64
+/// samples.
+fn spikes(ssg: u8) -> usize {
+    let s4 = Operator {
+        am_decay: 21,
+        sustain_release: 0xFF,
+        ssg,
+        ..Operator::SINE
+    };
+    let mut chip = voice(
+        7,
+        0,
+        [Operator::SILENT, Operator::SILENT, Operator::SILENT, s4],
+        BLOCK,
+        FNUM,
+    );
+    let peaks = window_peaks(&render_left(&mut chip, WINDOW * WINDOWS), 16);
+    peaks
+        .windows(9)
+        .filter(|span| span[4] > 4.0 * (span[0] + 1.0) && span[4] > 4.0 * (span[8] + 1.0))
+        .count()
+}
+
+#[test]
+fn alternating_shapes_turn_around_without_a_transient_in_this_model() {
+    // A chip shows a transient of about 16 samples at each bottom
+    // turnaround of `$0A` and `$0E`, and none in `$0B` and `$0D`. No public
+    // source gives its mechanism at AR 31, so this model turns around in
+    // one sample with no spike (see the crate's `ssg` module).
+    for ssg in [0x0A, 0x0B, 0x0D, 0x0E] {
+        assert_eq!(spikes(ssg), 0, "${ssg:02X}");
+    }
 }

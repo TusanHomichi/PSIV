@@ -3,9 +3,11 @@
 //! Each native sample, every operator's counter advances by an increment
 //! built in the order Nemesis's notes establish on hardware:
 //!
-//! 1. the 11-bit F-number, plus the LFO's vibrato offset, wrapped to 11 bits;
+//! 1. the 11-bit F-number shifted up one bit, plus the LFO's vibrato offset
+//!    in half steps, wrapped to 12 bits;
 //! 2. shifted by the block: block 0 drops the F-number's LSB, block `b`
-//!    shifts it up by `b - 1` (a 17-bit result);
+//!    shifts it up by `b - 1` (a 17-bit result), so a half step of vibrato
+//!    counts from block 2;
 //! 3. plus or minus the detune step from the key code, wrapped to 17 bits, so
 //!    a negative detune on a near-zero frequency overflows to a very high
 //!    one (the "detune overflow" heard in several games);
@@ -20,7 +22,8 @@ use crate::tables::DETUNE;
 
 const PHASE_MASK: u32 = 0xF_FFFF;
 const FREQUENCY_MASK: u32 = 0x1_FFFF;
-const FNUM_MASK: i32 = 0x7FF;
+/// The F-number with its one fraction bit for vibrato: 12 bits.
+const FNUM_HALVES_MASK: i32 = 0xFFF;
 
 /// A frequency as written to the chip: an 11-bit F-number and a 3-bit block.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -51,10 +54,11 @@ impl Pitch {
 }
 
 /// One operator's phase-increment inputs: its pitch, the LFO's F-number
-/// offset, and its `$30` register (detune bits 6-4, MUL bits 3-0).
+/// offset in half steps, and its `$30` register (detune bits 6-4, MUL bits
+/// 3-0).
 pub(crate) fn increment(pitch: Pitch, vibrato: i32, detune: u8, multiple: u8) -> u32 {
-    let fnum = ((i32::from(pitch.fnum) + vibrato) & FNUM_MASK).unsigned_abs();
-    let shifted = (fnum << pitch.block) >> 1;
+    let halves = (((i32::from(pitch.fnum) << 1) + vibrato) & FNUM_HALVES_MASK).unsigned_abs();
+    let shifted = (halves << pitch.block) >> 2;
     let step = u32::from(DETUNE[usize::from(detune & 3)][usize::from(pitch.key_code())]);
     let detuned = if detune & 4 == 0 {
         shifted.wrapping_add(step)
@@ -156,9 +160,17 @@ mod tests {
     }
 
     #[test]
-    fn vibrato_wraps_the_fnum_at_eleven_bits() {
-        assert_eq!(increment(pitch(0x7FF, 1), 1, 0, 1), 0);
-        assert_eq!(increment(pitch(0x400, 1), -1, 0, 1), 0x3FF);
+    fn vibrato_wraps_the_fnum_at_twelve_bits() {
+        assert_eq!(increment(pitch(0x7FF, 1), 2, 0, 1), 0);
+        assert_eq!(increment(pitch(0x400, 1), -2, 0, 1), 0x3FF);
+        assert_eq!(increment(pitch(0x7FF, 2), 1, 0, 1), 0xFFF);
+    }
+
+    #[test]
+    fn a_half_step_of_vibrato_counts_from_block_2() {
+        assert_eq!(increment(pitch(0x400, 1), 1, 0, 1), 0x400);
+        assert_eq!(increment(pitch(0x400, 2), 1, 0, 1), 0x801);
+        assert_eq!(increment(pitch(0x400, 7), -1, 0, 1), 0x1_0000 - 0x20);
     }
 
     #[test]

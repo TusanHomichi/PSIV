@@ -96,19 +96,23 @@ fn frequency_at(block: u8, fnum: u16, pms: u8, lfo: u8, first_step: usize) -> f6
     crossing_frequency(&signal[start..end], native_rate())
 }
 
+/// The manual's PMS depths in 1/512ths of the F-number at the triangle's
+/// peak: 3.4, 6.7, 10, 14, 20, 40 and 80 cents.
+const PEAK_DEPTH: [i32; 8] = [0, 1, 2, 3, 4, 6, 12, 24];
+
 #[test]
 fn pms_gives_vibrato_proportional_to_the_fnum() {
+    // At the peak the offset is the top 7 F-number bits times the depth,
+    // in half F-number steps: the full depth, the same both ways.
     let plain = common::expected_frequency(PM_BLOCK, PM_FNUM, 1);
-    // The offset is (fnum >> 4) × depth × 7 / 256 at the peak, rounded
-    // toward minus infinity: depths 0, 1, 2, 3, 4, 6, 12, 24 for PMS 0-7.
-    for (pms, depth) in [0, 1, 2, 3, 4, 6, 12, 24].into_iter().enumerate() {
-        let product = i32::from(PM_FNUM >> 4) * depth * 7;
-        let (up, down) = (product >> 8, (-product) >> 8);
+    let halves = 2.0 * f64::from(PM_FNUM);
+    for (pms, depth) in PEAK_DEPTH.into_iter().enumerate() {
+        let offset = (i32::from(PM_FNUM >> 4) * depth) >> 4;
         let pms = u8::try_from(pms).expect("PMS");
         let high = frequency_during(pms, 0x08, 7);
         let low = frequency_during(pms, 0x08, 23);
-        for (measured, offset) in [(high, up), (low, down)] {
-            let expected = plain * f64::from(i32::from(PM_FNUM) + offset) / f64::from(PM_FNUM);
+        for (measured, offset) in [(high, offset), (low, -offset)] {
+            let expected = plain * (halves + f64::from(offset)) / halves;
             assert!(
                 (measured / expected - 1.0).abs() < 0.0002,
                 "PMS {pms} offset {offset}: {measured:.4} Hz vs {expected:.4} Hz"
@@ -117,19 +121,56 @@ fn pms_gives_vibrato_proportional_to_the_fnum() {
     }
 }
 
+/// The vibrato's peak excursions above and below the plain tone, in cents.
+fn peak_cents(block: u8, fnum: u16, pms: u8) -> (f64, f64) {
+    let plain = common::expected_frequency(block, fnum, 1);
+    let cents = |step| 1200.0 * (frequency_at(block, fnum, pms, 0x08, step) / plain).log2();
+    (cents(7), cents(23))
+}
+
 #[test]
-fn pms_7_peaks_at_seven_eighths_of_the_manuals_80_cents() {
-    let plain = common::expected_frequency(PM_BLOCK, PM_FNUM, 1);
-    let cents = 1200.0 * (frequency_during(7, 0x08, 7) / plain).log2();
-    assert!((cents - 70.0).abs() < 1.5, "{cents:.2} cents");
+fn pms_7_reaches_the_manuals_80_cents() {
+    // F-number 0x400 moves ±96 of its 2048 half steps: +79.3 and -83.1
+    // cents, the same offset each way.
+    let (up, down) = peak_cents(7, 0x400, 7);
+    assert!((79.2..79.9).contains(&up), "{up:.2} cents");
+    assert!((-83.2..-82.9).contains(&down), "{down:.2} cents");
+}
+
+#[test]
+fn pms_4_is_symmetric_at_a_low_fnum() {
+    // F-number 0x100 moves ±4 of its 512 half steps: ±13.5 cents.
+    let (up, down) = peak_cents(7, 0x100, 4);
+    assert!((13.4..13.7).contains(&up), "{up:.2} cents");
+    assert!((-13.7..-13.4).contains(&down), "{down:.2} cents");
+}
+
+#[test]
+fn every_pms_swings_equally_both_ways_at_its_manual_depth() {
+    let manual = [3.4, 6.7, 10.0, 14.0, 20.0, 40.0, 80.0];
+    for (pms, cents) in (1..8u8).zip(manual) {
+        let (up, down) = peak_cents(7, 0x400, pms);
+        // Equal F-number offsets: the up and down frequency ratios are
+        // 1 + r and 1 - r.
+        let ratio_up = 2f64.powf(up / 1200.0) - 1.0;
+        let ratio_down = 1.0 - 2f64.powf(down / 1200.0);
+        assert!(
+            (ratio_up - ratio_down).abs() < 2e-4,
+            "PMS {pms}: +{up:.2} / {down:.2} cents"
+        );
+        assert!(
+            (up / cents - 1.0).abs() < 0.06,
+            "PMS {pms}: {up:.2} cents vs the manual's {cents}"
+        );
+    }
 }
 
 #[test]
 fn vibrato_past_the_top_fnum_wraps_to_a_low_tone() {
-    // Nemesis's notes: the vibrato sum is an 11-bit result, so 0x7F0 plus
-    // the PMS 7 peak of 83 wraps to F-number 67.
+    // The vibrato sum wraps at 12 bits, half F-number steps: 0x7F0 plus the
+    // PMS 7 peak of 190 half steps wraps to 158, F-number 79.
     let measured = frequency_at(7, 0x7F0, 7, 0x08, 7);
-    let expected = common::expected_frequency(7, 67, 1);
+    let expected = common::expected_frequency(7, 79, 1);
     assert!(
         (measured / expected - 1.0).abs() < 0.001,
         "{measured:.3} Hz vs {expected:.3} Hz"

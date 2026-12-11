@@ -4,8 +4,7 @@
 mod common;
 
 use common::{
-    Operator, bin_amplitude, chip, key, render, render_left, rms, set_operator, set_pitch, sine,
-    voice_on,
+    Operator, chip, key, render, render_left, rms, set_operator, set_pitch, sine, voice_on,
 };
 use opn2::{ChipVariant, Opn2};
 
@@ -92,7 +91,7 @@ fn tone(variant: ChipVariant, total_level: u8) -> Vec<f64> {
 }
 
 #[test]
-fn the_ladders_differ_when_quiet_and_agree_at_full_scale() {
+fn the_ladders_differ_by_the_crossover_step_alone() {
     let quiet_cmos = rms(&tone(ChipVariant::Ym3438Cmos, 0x50));
     let quiet_discrete = rms(&tone(ChipVariant::Ym2612Discrete, 0x50));
     assert!(
@@ -100,18 +99,53 @@ fn the_ladders_differ_when_quiet_and_agree_at_full_scale() {
         "{quiet_discrete:.3} vs {quiet_cmos:.3}"
     );
 
+    // At full scale each discrete sample is the linear one stepped away
+    // from zero, +4 or -3, plus the five silent channels' +4 each.
     let loud_cmos = tone(ChipVariant::Ym3438Cmos, 0);
     let loud_discrete = tone(ChipVariant::Ym2612Discrete, 0);
-    let ratio = bin_amplitude(&loud_discrete, 40.0) / bin_amplitude(&loud_cmos, 40.0);
-    assert!((ratio - 1.0).abs() < 0.01, "{ratio:.4}");
+    for (&linear, &discrete) in loud_cmos.iter().zip(&loud_discrete) {
+        let step = if linear >= 0.0 { 4.0 } else { -3.0 };
+        assert_eq!(discrete, linear + step + 20.0, "linear level {linear}");
+    }
     let extremes = |signal: &[f64]| {
         let max = signal.iter().copied().fold(f64::MIN, f64::max);
         let min = signal.iter().copied().fold(f64::MAX, f64::min);
         (max, min)
     };
-    // The discrete ladder's five silent channels add their +1 offset too.
     assert_eq!(extremes(&loud_cmos), (255.0, -256.0));
-    assert_eq!(extremes(&loud_discrete), (256.0 + 5.0, -256.0 + 5.0));
+    assert_eq!(extremes(&loud_discrete), (259.0 + 20.0, -259.0 + 20.0));
+}
+
+#[test]
+fn a_muted_side_leaks_the_discrete_ladders_sign_rail() {
+    // A full-scale sine panned left: the right side still carries the
+    // ladder's ±4 rail, switching with the sine's sign (plus +4 from each
+    // of the five silent channels).
+    let s4 = [
+        Operator::SILENT,
+        Operator::SILENT,
+        Operator::SILENT,
+        Operator::SINE,
+    ];
+    for variant in [ChipVariant::Ym2612Discrete, ChipVariant::Ym3438Cmos] {
+        let mut panned = voice_on(variant, 7, 0, s4, 4, 640);
+        let mut linear = voice_on(ChipVariant::Ym3438Cmos, 7, 0, s4, 4, 640);
+        panned.write_register(0, 0xB4, 0x80);
+        linear.write_register(0, 0xB4, 0x80);
+        let signal = render(&mut panned, 4096);
+        let levels = render(&mut linear, 4096);
+        let mut rails = [0; 2];
+        for (&[_, right], &[level, _]) in signal.iter().zip(&levels) {
+            let expected = match variant {
+                ChipVariant::Ym2612Discrete if level >= 0 => 4 + 20,
+                ChipVariant::Ym2612Discrete => -4 + 20,
+                ChipVariant::Ym3438Cmos => 0,
+            };
+            assert_eq!(right, expected, "{variant:?} at level {level}");
+            rails[usize::from(level >= 0)] += 1;
+        }
+        assert!(rails[0] > 1000 && rails[1] > 1000, "both rails: {rails:?}");
+    }
 }
 
 #[test]
@@ -210,7 +244,7 @@ fn reset_returns_to_the_power_on_state() {
     assert!(
         render(&mut reused, 1000)
             .iter()
-            .all(|frame| *frame == [6, 6]),
+            .all(|frame| *frame == [24, 24]),
         "silent after reset"
     );
     assert_eq!(reused.read_status(), 0);

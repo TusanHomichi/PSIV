@@ -19,7 +19,10 @@
 //! reads 0.
 //!
 //! Timer A's overflow also drives CSM key-on (see [`crate::Opn2`]), whether
-//! or not its flag is enabled.
+//! or not its flag is enabled. Only the overflow does: loading timer A with
+//! CSM on keys nothing, so the first CSM key-on comes `1024 - NA` samples
+//! after the load. Nemesis's hardware tests found this ("the YM2612 does not
+//! evaluate the CSM mode when Timer A is loaded, only when it expires").
 
 const TIMER_A_LIMIT: u16 = 1024;
 const TIMER_B_LIMIT: u16 = 256;

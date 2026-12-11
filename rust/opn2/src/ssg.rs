@@ -12,16 +12,40 @@
 //! - Every native sample, before any envelope update, an attenuation at or
 //!   past 0x200 acts:
 //!   - in release, it jumps to 0x3FF;
-//!   - with ALT, the toggle flag flips; with HOLD as well, it flips only once;
-//!   - with HOLD, the level freezes, and a non-inverted output is forced to
-//!     0x3FF;
-//!   - without HOLD, the envelope re-enters attack, which AR 31 completes at
-//!     once; without ALT as well, the phase counter restarts.
+//!   - otherwise, with ALT, the toggle flag flips; with HOLD as well, it
+//!     flips only once;
+//!   - outside attack, with HOLD, the level freezes, and a non-inverted
+//!     output is forced to 0x3FF;
+//!   - outside attack, without HOLD, the envelope re-enters attack, which
+//!     AR 31 completes at once; without ALT as well, the phase counter
+//!     restarts.
 //! - At key-off, an inverted output is converted to the plain attenuation
 //!   it shows, so release starts from the level being heard.
 //!
-//! With AR below 31 the manual leaves SSG-EG undefined. These rules still
-//! apply there, but only the AR = 31 shapes are verified.
+//! **AR below 31.** The manual leaves SSG-EG undefined there. Nemesis's
+//! notes say the toggle flag flips on every sample while the attenuation is
+//! at or past 0x200 in attack, decay or sustain. A key-on from above 0x200
+//! toggles through the attack's lead-in, overriding the starting ATT state,
+//! and the "noise spike" between repetitions of `$0A` and `$0E` is that
+//! toggling while a slow attack holds the level above 0x200. The sample the
+//! level drops under 0x200 fixes the inversion for that repetition, so the
+//! outcome varies from run to run. The notes give the exact hold and loop
+//! conditions only as emulator code, which this crate does not use. This
+//! model's rule is the one above: with ALT, the flag toggles in any phase,
+//! while hold and the loop restart wait until the attack has brought the
+//! level under 0x200. That reproduces black-box measurements at AR 20: `$09`
+//! and `$0F` both attack smoothly to the peak and then decay to silence.
+//! Under the old reading, where hold also acted during attack, both stayed
+//! silent, because a key-on from silence starts at 0x3FF. With AR 31 the
+//! attack ends the sample it starts, and none of this applies.
+//!
+//! **Turnaround (open).** At AR 31 the alternating shapes `$0A` and `$0E`
+//! toggle and restart the attack in the same sample, so their output turns
+//! around without a step. Black-box measurement of a chip shows a transient
+//! of about 16 samples at each bottom turnaround of `$0A` and `$0E`, and
+//! none in the hold shapes `$0B` and `$0D`. The notes consulted do not
+//! account for it: their noise spike needs a slow attack, and they compare
+//! no AR 31 traces of these shapes. This model leaves the transient out.
 
 use crate::envelope::{Envelope, EnvelopeRegisters, Phase};
 use crate::tables::MAX_ATTENUATION;
@@ -62,6 +86,9 @@ pub(crate) fn step(envelope: &mut Envelope, registers: &EnvelopeRegisters, key_c
     if alternate && !(hold && envelope.ssg_toggled) {
         envelope.ssg_toggled = !envelope.ssg_toggled;
     }
+    if envelope.phase == Phase::Attack {
+        return false;
+    }
     if hold {
         if !output_inverted(envelope, registers) {
             envelope.attenuation = MAX_ATTENUATION;
@@ -91,8 +118,12 @@ mod tests {
     use crate::tables::EG_COUNTER_MASK;
 
     fn registers(ssg: u8) -> EnvelopeRegisters {
+        with_attack(ssg, 31)
+    }
+
+    fn with_attack(ssg: u8, attack_rate: u8) -> EnvelopeRegisters {
         EnvelopeRegisters {
-            attack_rate: 31,
+            attack_rate,
             decay_rate: 24,
             sustain_level: 15,
             release_rate: 15,
@@ -104,7 +135,11 @@ mod tests {
     /// Plays `samples` native samples of a keyed-on operator, envelope
     /// updates on every third, and returns each sample's output.
     fn run(ssg: u8, samples: usize) -> (Vec<u16>, usize) {
-        let registers = registers(ssg);
+        run_with(registers(ssg), samples)
+    }
+
+    /// [`run`] with any registers.
+    fn run_with(registers: EnvelopeRegisters, samples: usize) -> (Vec<u16>, usize) {
         let mut envelope = Envelope::default();
         envelope.key_on(&registers, 0);
         let mut counter = 0;
@@ -269,6 +304,59 @@ mod tests {
         };
         assert!(!step(&mut envelope, &registers, 0));
         assert_eq!(envelope.attenuation, MAX_ATTENUATION);
+    }
+
+    #[test]
+    fn a_slow_attack_runs_before_hold_shapes_act() {
+        // From silence a key-on starts at 0x3FF, past the cycle end. Hold
+        // must wait for the attack, or the shape freezes silent at once.
+        for ssg in [0x09, 0x0F] {
+            let (outputs, restarts) = run_with(with_attack(ssg, 20), 12_000);
+            assert_eq!(restarts, 0);
+            let peak = outputs
+                .iter()
+                .position(|&level| level == 0)
+                .unwrap_or_else(|| panic!("${ssg:02X} reaches full level"));
+            assert!(peak > 300, "${ssg:02X} attacks slowly: {peak}");
+            assert!(
+                outputs[..=peak].windows(2).all(|pair| pair[1] <= pair[0]),
+                "${ssg:02X} only rises during the attack"
+            );
+            let silent = peak
+                + outputs[peak..]
+                    .iter()
+                    .position(|&level| level == MAX_ATTENUATION)
+                    .unwrap_or_else(|| panic!("${ssg:02X} falls silent"));
+            assert!(
+                outputs[peak..silent]
+                    .windows(2)
+                    .all(|pair| pair[1] >= pair[0]),
+                "${ssg:02X} only falls after the peak"
+            );
+            assert!(
+                outputs[silent..]
+                    .iter()
+                    .all(|&level| level == MAX_ATTENUATION)
+            );
+        }
+    }
+
+    #[test]
+    fn hold_waits_for_the_attack_but_the_toggle_does_not() {
+        let registers = with_attack(0x0F, 20);
+        let mut envelope = Envelope::default();
+        envelope.key_on(&registers, 0);
+        assert!(
+            output_inverted(&envelope, &registers),
+            "ATT starts inverted"
+        );
+        assert!(!step(&mut envelope, &registers, 0));
+        assert_eq!(envelope.phase, Phase::Attack);
+        assert_eq!(envelope.attenuation, MAX_ATTENUATION, "not frozen yet");
+        assert!(envelope.ssg_toggled, "the attack starts past the cycle end");
+        assert!(!output_inverted(&envelope, &registers));
+        step(&mut envelope, &registers, 0);
+        assert!(envelope.ssg_toggled, "HOLD lets it flip once");
     }
 
     #[test]
