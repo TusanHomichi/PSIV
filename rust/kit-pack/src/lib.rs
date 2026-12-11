@@ -45,9 +45,6 @@ pub mod schema;
 mod spec;
 mod tracked;
 
-#[cfg(test)]
-mod tests;
-
 pub use compat::{
     Product, VersionCompatibilityPolicy, VersionKind, VersionMismatchKind,
     check_version_compatibility,

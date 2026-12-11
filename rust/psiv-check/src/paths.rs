@@ -85,6 +85,10 @@ pub type Exempt<'a> = (&'a str, Option<&'a [&'a str]>);
 pub const EXEMPT: &[Exempt] = &[
     // This checker's own documentation and this table name examples.
     (SOURCE, None),
+    // The kit dependency rule names the glob `rust/kit-*`, which the scanner
+    // reads as the path `rust/kit` (it matches no glob ending in `-*`).
+    ("rust/psiv-check/src/deps.rs", Some(&["rust/kit"])),
+    ("rust/psiv-check/src/main.rs", Some(&["rust/kit"])),
     // The other checks' unit tests name the files of the trees they build.
     ("rust/psiv-check/src/citations.rs", Some(&["n.md"])),
     (
@@ -101,10 +105,6 @@ pub const EXEMPT: &[Exempt] = &[
             "tools/run.sh",
             "tools/b.sh",
         ]),
-    ),
-    (
-        "rust/psiv-check/src/deps.rs",
-        Some(&["rust/kit-pack/fuzz/Cargo.toml", "rust/kit-/Cargo.toml"]),
     ),
     ("rust/psiv-check/src/lanes.rs", Some(&["a.rs"])),
     ("rust/psiv-check/src/markdown.rs", Some(&["b.md"])),
@@ -136,6 +136,7 @@ pub const EXEMPT: &[Exempt] = &[
         ]),
     ),
     // These build throwaway repositories and name the files they write there.
+    ("rust/psiv-check/tests/deps.rs", None),
     ("rust/psiv-check/tests/docs.rs", None),
     ("rust/psiv-check/tests/docs_records.rs", None),
     ("rust/psiv-check/tests/paths.rs", None),

@@ -1,17 +1,18 @@
-//! Shared imports for PSIV's mod tests: the [`kit_pack`] engine API bound to
-//! [`ModManifest`] and [`mod_engine`], so test bodies call it unqualified.
+//! Shared imports for PSIV's mod tests: the [`kit_pack`] calls the tests make
+//! most, bound once to PSIV's [`ModManifest`] and [`mod_engine`] so a test body
+//! names neither (no generic parameter to infer, no engine to pass).
 
 pub(crate) use crate::PACK_FORMAT_VERSION;
 pub(crate) use kit_pack::{
     DiffOptions, DiffSummary, MOD_ASSETS_DIR, MOD_MANIFEST_FILE, MOD_PATCHES_DIR, MOD_PROFILE_FILE,
-    MOD_PROFILE_FORMAT_VERSION, ModProfile, ShareabilityNotice, VersionCompatibilityPolicy,
-    collect_pack_files, init_mod_dir, is_valid_mod_id, mod_save_profile_slug, normalize_rel,
+    MOD_PROFILE_FORMAT_VERSION, ModError, ModProfile, ShareabilityNotice,
+    VersionCompatibilityPolicy, collect_pack_files, init_mod_dir, is_valid_mod_id,
+    mod_save_profile_slug, normalize_rel,
 };
 pub(crate) use std::fs;
 pub(crate) use std::path::{Path, PathBuf};
 
-use super::{DiscoveredMod, ModError, ModInventoryEntry, ModManifest, mod_engine};
-use crate::settings::ModUserSettings;
+use super::{DiscoveredMod, ModInventoryEntry, ModManifest, mod_engine};
 use serde_json::Value;
 
 pub(crate) fn load_mod(mod_dir: &Path) -> Result<DiscoveredMod, ModError> {
@@ -20,13 +21,6 @@ pub(crate) fn load_mod(mod_dir: &Path) -> Result<DiscoveredMod, ModError> {
 
 pub(crate) fn discover_mods(mods_dir: &Path) -> Result<Vec<DiscoveredMod>, ModError> {
     kit_pack::discover_mods(mods_dir)
-}
-
-pub(crate) fn discover_enabled_mods_with_settings(
-    mods_dir: &Path,
-    user_mods: &ModUserSettings,
-) -> Result<Vec<DiscoveredMod>, ModError> {
-    kit_pack::discover_enabled_mods_with_overrides(mods_dir, &user_mods.load_order_overrides())
 }
 
 pub(crate) fn inspect_mods_dir(mods_dir: &Path) -> Result<Vec<ModInventoryEntry>, ModError> {
@@ -39,18 +33,6 @@ pub(crate) fn set_mod_enabled(mod_dir: &Path, enabled: bool) -> Result<ModManife
 
 pub(crate) fn find_mod_dir_by_id(mods_dir: &Path, mod_id: &str) -> Option<PathBuf> {
     kit_pack::find_mod_dir_by_id::<ModManifest>(mods_dir, mod_id)
-}
-
-pub(crate) fn find_mod_dir_by_id_with_settings(
-    mods_dir: &Path,
-    mod_id: &str,
-    user_mods: &ModUserSettings,
-) -> Option<PathBuf> {
-    kit_pack::find_mod_dir_by_id_with_overrides::<ModManifest>(
-        mods_dir,
-        mod_id,
-        &user_mods.load_order_overrides(),
-    )
 }
 
 pub(crate) fn apply_json_patch(base: &mut Value, patch: &Value, rel: &str) -> Result<(), String> {

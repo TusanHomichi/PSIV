@@ -18,14 +18,14 @@
 //! The engine's overlay methods (`is_file`, `read_text`, `resolve_asset`,
 //! `active_mods`, ...) are reached through `Deref`.
 
-use super::{DiscoveredMod, MOD_SCENES_DIR, ModError, ModManifest, map_art, mod_engine};
+use super::{DiscoveredMod, MOD_SCENES_DIR, ModManifest, map_art, mod_engine};
 use crate::diagnostics::SourceSpan;
 use crate::error::DataError;
 use crate::scene_script::{
     SceneSymbolTable, parse_scene_script_spanned, parse_scene_script_spanned_with_symbols,
 };
 use crate::{BattleFiles, DataSceneProgram, GameData};
-use kit_pack::{Overlay, OverlayBuilder, collect_mod_files, normalize_rel};
+use kit_pack::{ModError, Overlay, OverlayBuilder, collect_mod_files, normalize_rel};
 use std::collections::BTreeMap;
 use std::fs;
 use std::ops::Deref;

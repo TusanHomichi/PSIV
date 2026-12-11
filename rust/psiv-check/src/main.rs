@@ -28,7 +28,7 @@ commands:
   paths                                           the paths tracked code names
   citations [--disasm PATH]                       retail citations against the disassembly
   rom-tables [--pack DIR]                         cartridge tables and tiles in the change
-  deps                                            no kit-* crate depends on a psiv-* crate
+  deps                                            no rust/kit-* crate depends on a psiv-* crate
   size                                            the file-size rule (takes no options)
   float [--json]                                  source-level float guard (or JSON bridge with --json)
   issues [--repo R] [--cache F] [--states F]      stale deferrals to closed GitHub issues
@@ -192,7 +192,7 @@ fn run(command: Command, options: &Options) -> Result<bool, String> {
             }]
         }
         Command::Deps => {
-            let (problems, manifests) = deps::check(&root, &files);
+            let (problems, manifests) = deps::check(&root);
             let summary = vec![deps::summary(manifests, problems.len())];
             vec![Report { problems, summary }]
         }

@@ -11,7 +11,7 @@ use super::compat::{
     MIN_SUPPORTED_MOD_FORMAT_VERSION, MIN_SUPPORTED_PACK_FORMAT_VERSION, MOD_FORMAT_VERSION,
 };
 use super::schema_check::for_each_patchable_table;
-use super::{ModError, ModManifest, mod_engine};
+use super::{ModManifest, mod_engine};
 use crate::dialogue::DIALOGUE_FORMAT_VERSION;
 use crate::manifest::PACK_FORMAT_VERSION;
 use crate::settings::{
@@ -25,7 +25,9 @@ use kit_pack::schema::{
     DRAFT_2020_12, attach_defs, canonicalize_json, extract_defs, format_schema, is_null_schema,
     transform_complete, transform_sparse,
 };
-use kit_pack::{MOD_PROFILE_FORMAT_VERSION, ModProfile, WINDOWS_RESERVED_NAMES, walk_files_rel};
+use kit_pack::{
+    MOD_PROFILE_FORMAT_VERSION, ModError, ModProfile, WINDOWS_RESERVED_NAMES, walk_files_rel,
+};
 use schemars::JsonSchema;
 use schemars::generate::SchemaSettings;
 use serde_json::{Map, Value, json};

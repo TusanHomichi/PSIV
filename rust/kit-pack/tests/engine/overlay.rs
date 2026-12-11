@@ -2,7 +2,7 @@
 //! game.
 
 use super::{Scratch, TestManifest, engine, write};
-use crate::{
+use kit_pack::{
     LoadOrderOverrides, Manifest, Overlay, discover_enabled_mods_with_overrides, init_mod_dir,
     load_mod,
 };

@@ -1,7 +1,7 @@
 //! Mod manager advisories and dependency auto-sort.
 
 use super::{Scratch, TestManifest};
-use crate::{
+use kit_pack::{
     DiscoveredMod, MOD_MANIFEST_FILE, ModAdvisoryKind, ModError, ModInventoryEntry,
     auto_sort_mod_order, init_mod_dir, preview_mod_advisories,
 };

@@ -5,8 +5,7 @@
 
 # Tests on parallel threads and concurrent `cargo test` processes share the
 # system temp directory; `psiv_testkit::scratch_dir` is the one way in, and its
-# single `temp_dir()` call carries the `expect` for this lint (kit-pack's test
-# fixture, which may depend on no `psiv-*` crate, carries the only other).
+# single `temp_dir()` call carries the only `expect` for this lint.
 disallowed-methods = [
     { path = "std::env::temp_dir", reason = "use psiv_testkit::scratch_dir so parallel Rust tests never collide" },
 ]

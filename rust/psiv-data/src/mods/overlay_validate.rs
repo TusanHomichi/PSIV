@@ -1,15 +1,15 @@
 //! Validation, cross-table reference checking, scene cross-ref validation, and
 //! defect attribution for [`super::PackOverlay`].
 
+use super::PackOverlay;
 use super::additive_maps::validate_tc_required_roots;
 use super::overlay::ValidatedPack;
 use super::tables::MAPS_JSON;
-use super::{ModError, PackOverlay};
 use crate::data_scene::{DataDialogueSource, DataSceneOp, DataSceneProgram};
 use crate::diagnostics::{Diagnostic, SourceSpan, ValidationReport, suggest_closest};
 use crate::error::DataError;
 use crate::{BattleFiles, ContentsType, GameData, MapId};
-use kit_pack::MOD_MANIFEST_FILE;
+use kit_pack::{MOD_MANIFEST_FILE, ModError};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 

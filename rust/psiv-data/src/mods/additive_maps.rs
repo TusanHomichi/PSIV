@@ -4,10 +4,10 @@
 //! every core pack file.
 
 use super::tables::MAPS_JSON;
-use super::{ModError, PackOverlay, schema_check};
+use super::{PackOverlay, schema_check};
 use crate::manifest::{Manifest, MapEntry};
 use crate::map::MapRecord;
-use kit_pack::{NewFile, NewFileLayer};
+use kit_pack::{ModError, NewFile, NewFileLayer};
 use serde::Deserialize as _;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;

@@ -78,7 +78,7 @@ pub fn docs_report(
     problems.extend(table_problems);
     let pack_report = pack_tests::check(root, files);
     problems.extend(pack_report.problems);
-    let (dep_problems, kit_manifests) = deps::check(root, files);
+    let (dep_problems, kit_manifests) = deps::check(root);
     let deps_summary = deps::summary(kit_manifests, dep_problems.len());
     problems.extend(dep_problems);
     let checked = format!(

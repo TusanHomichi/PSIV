@@ -1,12 +1,13 @@
-//! Engine tests against a small test spec: one game-neutral pack with a keyed
-//! table, a dense table, a cell grid and derived counts, and a manifest with
-//! one extra field.
+//! Engine tests through the public API, against a small test spec: one
+//! game-neutral pack with a keyed table, a dense table, a cell grid and
+//! derived counts, and a manifest with one extra field. A second game plugs
+//! in exactly this way.
 
 mod inventory;
 mod overlay;
 mod patch;
 
-use crate::{
+use kit_pack::{
     CellGridSpec, CellValueKind, CountRule, DerivedCountSpec, FilePattern, KeyedArraySpec,
     ManifestFormat, ModEngine, NoHooks, PackSpec, Product, VersionCompatibilityPolicy,
 };
@@ -66,7 +67,7 @@ pub(crate) fn engine() -> ModEngine<'static> {
     ModEngine::new(&TEST_SPEC, &NoHooks)
 }
 
-crate::mod_manifest! {
+kit_pack::mod_manifest! {
     /// The test game's `mod.json`.
     pub struct TestManifest {
         /// Optional starting room.
@@ -105,21 +106,17 @@ impl ManifestFormat for TestManifest {
     }
 }
 
-/// A fresh scratch directory removed when the guard drops.
-///
-/// kit-pack depends on no `psiv-*` crate, so it cannot use `psiv_testkit`;
-/// this mirrors its `scratch_dir`: a `kit-pack-{label}-{pid}-{n}` name created
-/// exclusively, skipping (never removing) one that already exists.
+/// A fresh scratch directory under Cargo's per-target test scratch root
+/// (`CARGO_TARGET_TMPDIR`), removed when the guard drops. The name holds the
+/// label, the process id and a counter, and is created exclusively, so
+/// parallel tests and concurrent `cargo test` runs never share one.
 pub(crate) struct Scratch(PathBuf);
 
 impl Scratch {
     pub(crate) fn new(label: &str) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "kit-pack's own scratch root: it may not depend on psiv_testkit"
-        )]
-        let root = std::env::temp_dir();
+        let root = Path::new(env!("CARGO_TARGET_TMPDIR"));
+        std::fs::create_dir_all(root).expect("create the scratch root");
         let pid = std::process::id();
         loop {
             let n = NEXT.fetch_add(1, Ordering::Relaxed);

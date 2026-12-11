@@ -6,8 +6,7 @@
 //! directory there is never named by hand: [`scratch_dir`] creates a fresh,
 //! empty one, named by a label, the process id and a process-wide counter, and
 //! its [`TempDir`] guard removes it on drop. `rust/clippy.toml` bans
-//! `std::env::temp_dir` everywhere else (bar kit-pack's own test fixture,
-//! which may depend on no `psiv-*` crate), so a hand-named path fails Clippy
+//! `std::env::temp_dir` everywhere else, so a hand-named path fails Clippy
 //! instead of colliding at run time.
 
 #![forbid(unsafe_code)]

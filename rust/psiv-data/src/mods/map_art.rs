@@ -12,8 +12,8 @@
 //! PNG: indexed PNGs use live CRAM colours, and ordinary RGB/RGBA PNGs fall
 //! back cleanly to baked colours.
 
-use super::{ModError, ModManifest};
-use kit_pack::{Overlay, normalize_pack_rel_path, read_dir_entries};
+use super::ModManifest;
+use kit_pack::{ModError, Overlay, normalize_pack_rel_path, read_dir_entries};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -328,15 +328,22 @@ fn overlay_loads_mod_scenes_dependencies_entry_override_and_priority_assets() {
         load_order: vec!["addon".to_owned(), "base-tc".to_owned()],
         ..Default::default()
     };
-    let dep_err = discover_enabled_mods_with_settings(&mods_dir, &bad_settings)
-        .expect_err("loading dependent before dependency must fail");
+    let dep_err = kit_pack::discover_enabled_mods_with_overrides::<ModManifest>(
+        &mods_dir,
+        &bad_settings.load_order_overrides(),
+    )
+    .expect_err("loading dependent before dependency must fail");
     assert!(dep_err.detail.contains("must load before"), "{dep_err}");
 
     let good_settings = crate::ModUserSettings {
         load_order: vec!["base-tc".to_owned(), "addon".to_owned()],
         ..Default::default()
     };
-    let discovered = discover_enabled_mods_with_settings(&mods_dir, &good_settings).unwrap();
+    let discovered = kit_pack::discover_enabled_mods_with_overrides::<ModManifest>(
+        &mods_dir,
+        &good_settings.load_order_overrides(),
+    )
+    .unwrap();
     let overlay = PackOverlay::load(&base, &discovered).unwrap();
     assert!(overlay.has_total_conversion());
     assert_eq!(overlay.entry_override(), Some((0x010, 0)));

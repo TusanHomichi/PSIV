@@ -15,7 +15,8 @@
 //! extra fields; [`mod_engine`] pairs them. [`PackOverlay`] layers active mods
 //! over `base_pack` in memory, then validates the result with
 //! [`crate::GameData::load_overlay`] and [`crate::BattleFiles::load_overlay`].
-//! Any failure returns a [`ModError`] naming the offending mod, file, and place.
+//! Any failure returns a [`kit_pack::ModError`] naming the offending mod, file,
+//! and place.
 
 mod additive_maps;
 mod compat;
@@ -64,10 +65,6 @@ pub use schema_gen::{
 };
 
 use kit_pack::{ManifestFormat, ModEngine, Product, VersionCompatibilityPolicy};
-
-/// Error type of every mod operation (re-exported from [`kit_pack`] for
-/// `psiv-data`'s own modules).
-pub(crate) use kit_pack::ModError;
 
 /// A validated PSIV mod directory discovered on disk.
 pub type DiscoveredMod = kit_pack::DiscoveredMod<ModManifest>;

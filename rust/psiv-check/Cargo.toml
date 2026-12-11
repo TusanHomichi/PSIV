@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+cargo_toml = "1.0.1"
 fancy-regex = "0.20"
 pulldown-cmark = { version = "0.13", default-features = false }
 ra-ap-rustc_lexer = "0.185"

@@ -913,7 +913,7 @@ fn inspect_mods_dir_lists_enabled_disabled_and_invalid_and_set_enabled_persists(
     );
 
     // Mod disabled in mod.json (`alpha`) but enabled via settings.json must still
-    // resolve via find_mod_dir_by_id_with_settings, while settings-disabled (`beta`) returns None.
+    // resolve via find_mod_dir_by_id_with_overrides, while settings-disabled (`beta`) returns None.
     assert_eq!(find_mod_dir_by_id(&dir, "alpha"), None);
     let user_mods = crate::ModUserSettings {
         enabled: vec!["alpha".to_owned()],
@@ -921,11 +921,19 @@ fn inspect_mods_dir_lists_enabled_disabled_and_invalid_and_set_enabled_persists(
         load_order: Vec::new(),
     };
     assert_eq!(
-        find_mod_dir_by_id_with_settings(&dir, "alpha", &user_mods),
+        kit_pack::find_mod_dir_by_id_with_overrides::<ModManifest>(
+            &dir,
+            "alpha",
+            &user_mods.load_order_overrides(),
+        ),
         Some(dir.join("alpha"))
     );
     assert_eq!(
-        find_mod_dir_by_id_with_settings(&dir, "beta", &user_mods),
+        kit_pack::find_mod_dir_by_id_with_overrides::<ModManifest>(
+            &dir,
+            "beta",
+            &user_mods.load_order_overrides(),
+        ),
         None
     );
 }
