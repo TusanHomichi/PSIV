@@ -209,28 +209,37 @@ fn attack_rate_zero_never_starts() {
     assert!(attack(0).iter().all(|&peak| peak == 0.0));
 }
 
-/// A note held at full level on one operator of `channel`, alone: AR 31,
-/// D1R 0, RR 15, KS 0, block 4, F-number 1083, keyed on before sample 64
-/// and run to sample 7990.
-fn held_at_full_level(channel: usize, operator: usize) -> Opn2 {
+/// `patch` on one operator of `channel`, alone, at block 4, F-number 1083
+/// (key code 18), not yet keyed on.
+fn lone(channel: usize, operator: usize, patch: Operator) -> Opn2 {
     let mut chip = chip();
     set_algorithm(&mut chip, channel, 7, 0);
     for index in 0..4 {
         let patch = if index == operator {
-            Operator {
-                sustain_release: 0x0F,
-                ..Operator::SINE
-            }
+            patch
         } else {
             Operator::SILENT
         };
         set_operator(&mut chip, channel, index, patch);
     }
     set_pitch(&mut chip, channel, 4, 1083);
+    chip
+}
+
+/// A note held at full level on one operator of `channel`, alone: AR 31,
+/// D1R 0, SL 0, RR 15, KS 0, keyed on before sample 64 and run to sample
+/// `until`.
+fn held(channel: usize, operator: usize, until: usize) -> Opn2 {
+    let mut chip = lone(channel, operator, Operator::SINE);
     render(&mut chip, 64);
     key(&mut chip, channel, 0xF);
-    render(&mut chip, 7990 - 64);
+    render(&mut chip, until - 64);
     chip
+}
+
+/// [`held`] to sample 7990.
+fn held_at_full_level(channel: usize, operator: usize) -> Opn2 {
+    held(channel, operator, 7990)
 }
 
 /// The loudest output over a window, on the left side.
@@ -282,18 +291,11 @@ fn re_keying_a_full_level_note_never_undershoots_full_level() {
 /// Channel 1 playing S4 alone at an attack rate with KS 3, at block 4,
 /// F-number 1083, run to sample 8000.
 fn key_scaled(attack_rate: u8) -> Opn2 {
-    let mut chip = chip();
-    set_algorithm(&mut chip, 0, 7, 0);
-    for index in 0..3 {
-        set_operator(&mut chip, 0, index, Operator::SILENT);
-    }
     let s4 = Operator {
         key_scale_attack: 0xC0 | attack_rate,
-        sustain_release: 0x0F,
         ..Operator::SINE
     };
-    set_operator(&mut chip, 0, 3, s4);
-    set_pitch(&mut chip, 0, 4, 1083);
+    let mut chip = lone(0, 3, s4);
     render(&mut chip, 8000);
     chip
 }
@@ -339,6 +341,128 @@ fn an_attack_slowed_at_full_level_stays_there() {
                 "{slowdown:?} after a key-on at {}",
                 8000 + place
             );
+        }
+    }
+}
+
+#[test]
+fn an_instant_attack_at_sustain_level_0_never_takes_a_decay_step() {
+    // An AR 30 or 31 key-on reaches 0 at once, and at SL 0 the attack turns
+    // to decay and on to sustain in the same sample, before any update can
+    // step the decay. Measured on channel 1's S4: every D1R sounds as D1R 0
+    // does, keyed on before samples 1024, 1025 and 1026.
+    for attack_rate in [30, 31] {
+        for place in 0..3 {
+            let note = |decay_rate| {
+                let s4 = Operator {
+                    key_scale_attack: attack_rate,
+                    am_decay: decay_rate,
+                    ..Operator::SINE
+                };
+                let mut chip = lone(0, 3, s4);
+                render(&mut chip, 1024 + place);
+                key(&mut chip, 0, 0xF);
+                render(&mut chip, 400)
+            };
+            let full_level = note(0);
+            for decay_rate in 1..32 {
+                assert!(
+                    note(decay_rate) == full_level,
+                    "AR {attack_rate}, D1R {decay_rate}, key-on at {}",
+                    1024 + place
+                );
+            }
+        }
+    }
+}
+
+/// The samples between a key-off and the key-on that follows it in
+/// [`a_re_key_keeps_only_the_release_steps_strictly_between_its_edges`].
+const RE_KEY_GAPS: [usize; 6] = [2, 3, 4, 5, 8, 12];
+
+#[test]
+fn a_re_key_keeps_only_the_release_steps_strictly_between_its_edges() {
+    // A note held at full level is keyed off before sample 2048, 2049 or
+    // 2050 and on again each of the gaps later, at AR 0, so the re-keyed
+    // attack stands still at whatever level release left. Release at RR 15
+    // takes 8 steps an update, one TL step, so the note must sound as an
+    // AR 31 re-key does with TL raised by the measured count of release
+    // updates. The counts are the updates strictly between the two edges'
+    // arrival, at each gap and write place.
+    let measured: [(usize, usize, [[u8; 3]; 6]); 4] = [
+        (
+            0,
+            0,
+            [
+                [0, 0, 1],
+                [0, 1, 1],
+                [1, 1, 1],
+                [1, 1, 2],
+                [2, 2, 3],
+                [3, 4, 4],
+            ],
+        ),
+        (
+            0,
+            3,
+            [
+                [1, 0, 0],
+                [1, 0, 1],
+                [1, 1, 1],
+                [2, 1, 1],
+                [3, 2, 2],
+                [4, 3, 4],
+            ],
+        ),
+        (
+            3,
+            1,
+            [
+                [0, 1, 0],
+                [1, 1, 0],
+                [1, 1, 1],
+                [1, 2, 1],
+                [2, 3, 2],
+                [4, 4, 3],
+            ],
+        ),
+        (
+            5,
+            2,
+            [
+                [0, 1, 0],
+                [1, 1, 0],
+                [1, 1, 1],
+                [1, 2, 1],
+                [2, 3, 2],
+                [4, 4, 3],
+            ],
+        ),
+    ];
+    for (channel, operator, updates) in measured {
+        let instant = held(channel, operator, 2048);
+        let mut standing = held(channel, operator, 2008);
+        write_operator_register(&mut standing, channel, operator, 0x50, 0);
+        render(&mut standing, 40);
+        for (gap, updates) in RE_KEY_GAPS.into_iter().zip(updates) {
+            for (place, released) in updates.into_iter().enumerate() {
+                let re_key = |chip: &Opn2, total_level| {
+                    let mut chip = chip.clone();
+                    render(&mut chip, place);
+                    key(&mut chip, channel, 0);
+                    write_operator_register(&mut chip, channel, operator, 0x40, total_level);
+                    render(&mut chip, gap);
+                    key(&mut chip, channel, 0xF);
+                    render(&mut chip, 400).split_off(100)
+                };
+                assert!(
+                    re_key(&standing, 0) == re_key(&instant, released),
+                    "channel {} S{}: key-off before {}, key-on {gap} later, {released} updates",
+                    channel + 1,
+                    operator + 1,
+                    2048 + place
+                );
+            }
         }
     }
 }

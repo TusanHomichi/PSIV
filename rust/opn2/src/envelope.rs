@@ -28,11 +28,19 @@
 //!   not only on updates. They arrive from `$28` through [`crate::key`].
 //!
 //! Black-box measurement fixes the order within a sample (see
-//! [Timing](crate#timing)): the update, then the turn from attack to decay or
-//! from decay to sustain, checked every sample, then the key edges. An edge
-//! arriving on an update sample therefore misses that update, and an AR 31
-//! key-on, which reaches 0 at once, turns to decay on the next sample, so
-//! its first decay step comes at the first update at least two samples on.
+//! [Timing](crate#timing)):
+//!
+//! 1. The update, unless a key-on edge arrives that sample: a key-on keeps
+//!    the attenuation the sample found, so a release cut short by a re-key
+//!    steps only on the updates strictly between the two edges.
+//! 2. The turns, checked every sample and chained: an attack at 0 turns to
+//!    decay, and a decay at or past SL turns to sustain, in the same sample.
+//!    An instant attack at SL 0 therefore never takes a decay step.
+//! 3. The key edges.
+//!
+//! A key-off on an update sample therefore misses that update, and an AR 31
+//! key-on, which reaches 0 at once, turns on the next sample, so its first
+//! decay step comes at the first update at least two samples on.
 //!
 //! SSG-EG (`$90` bit 3; bits 2-0 are ATT, ALT and HOLD) is in [`crate::ssg`].
 
@@ -140,8 +148,9 @@ impl Envelope {
     }
 
     /// One sample's envelope work after SSG-EG: the update, when
-    /// `eg_counter` says this sample has one, then the phase change the
-    /// level calls for.
+    /// `eg_counter` says this sample has one, then the phase changes the
+    /// level calls for, chained, so an attack that ends at 0 goes on to
+    /// sustain at once when SL is 0.
     pub(crate) fn clock(
         &mut self,
         registers: &EnvelopeRegisters,
@@ -151,12 +160,11 @@ impl Envelope {
         if let Some(counter) = eg_counter {
             self.update(registers, key_code, counter);
         }
-        match self.phase {
-            Phase::Attack if self.attenuation == 0 => self.phase = Phase::Decay,
-            Phase::Decay if self.attenuation >= registers.sustain_attenuation() => {
-                self.phase = Phase::Sustain;
-            }
-            _ => {}
+        if self.phase == Phase::Attack && self.attenuation == 0 {
+            self.phase = Phase::Decay;
+        }
+        if self.phase == Phase::Decay && self.attenuation >= registers.sustain_attenuation() {
+            self.phase = Phase::Sustain;
         }
     }
 
@@ -327,7 +335,7 @@ mod tests {
     fn attack_never_undershoots_full_level_at_any_rate_or_update() {
         // Every rate, every update of the global counter, from every
         // attenuation: an attack moves toward 0, never past it, and one at 0
-        // stays there and turns to decay.
+        // stays there and turns to decay, and at SL 0 on to sustain.
         for rate in 0..64u8 {
             let registers = EnvelopeRegisters {
                 attack_rate: rate / 2,
@@ -348,7 +356,7 @@ mod tests {
                         "rate {rate}, update {counter}, from {attenuation}"
                     );
                     if attenuation == 0 {
-                        assert_eq!(envelope.phase, Phase::Decay, "rate {rate}");
+                        assert_eq!(envelope.phase, Phase::Sustain, "rate {rate}");
                     }
                 }
             }

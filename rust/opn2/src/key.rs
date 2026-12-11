@@ -44,7 +44,7 @@ impl Edges {
     }
 
     /// The key states the edges lead through, in order.
-    pub(crate) fn states(self) -> impl Iterator<Item = bool> {
+    pub(crate) fn states(self) -> impl Iterator<Item = bool> + Clone {
         let (states, count) = match self {
             Edges::None => ([false; 2], 0),
             Edges::One(on) => ([on, on], 1),

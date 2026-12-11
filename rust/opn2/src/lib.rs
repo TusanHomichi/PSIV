@@ -88,8 +88,8 @@
 //!
 //! Envelope steps land on updates, every third sample: samples 2, 5, 8 and
 //! on, counted from reset. Within a sample the update comes before the key
-//! edges arriving that sample, and the envelope's turn from attack to decay
-//! or from decay to sustain comes between them. The key-off row was measured
+//! edges arriving that sample, and the envelope's turns from attack to decay
+//! and from decay to sustain come between them. The key-off row was measured
 //! with writes before samples 4000, 4001 and 4002 from reset, one sample past
 //! a multiple of 3 and the two after, and its three latencies on S2-S4 fix
 //! both the cycle's place after reset and that order: no other place or
@@ -106,6 +106,16 @@
 //! AR 20 key-on's attack likewise starts at the first update after the key
 //! edge, and is first heard 66, 66 and 67 samples after the same three
 //! writes at F-number 0x430.
+//!
+//! Two more measurements settle the rest of that order. The turns chain: an
+//! AR 30 or 31 key-on at SL 0 holds full level at every D1R, written at
+//! each of the three places, so the attack turns to decay and on to sustain
+//! in one sample, before any decay step. And a key-on edge takes the place
+//! of its sample's update: an RR 15 note keyed off, then on again at AR 0
+//! 2, 3, 4, 5, 8 or 12 samples later, so that the new attack stands still,
+//! keeps exactly the release steps of the updates strictly between the two
+//! edges. That holds on S1 and S4 of channel 1, S2 of channel 4 and S3 of
+//! channel 6, at all three places.
 //!
 //! The slot rule is the skew of a write landing on a sample boundary. On the
 //! chip a write can also land mid-sample, at any of the 24 slots, and the

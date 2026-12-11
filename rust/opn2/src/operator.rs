@@ -149,11 +149,13 @@ impl Operator {
 
     /// The per-sample envelope work, in hardware order: the SSG-EG step, the
     /// envelope update when `eg_counter` says this sample is an envelope
-    /// tick, then the key edges arriving this sample. An edge that arrives on
-    /// an update sample therefore waits for the next update, as black-box
-    /// measurement of key-off finds (see [Timing](crate#timing)).
-    /// `extra_key` holds the key on for this sample on top of `$28`; CSM uses
-    /// it. A key-on edge restarts the phase counter.
+    /// tick, then the key edges arriving this sample. A key-off that arrives
+    /// on an update sample therefore waits for the next update, as
+    /// black-box measurement of key-off finds, and a key-on edge drops its
+    /// sample's update, as measurement of short re-keys finds (see
+    /// [Timing](crate#timing)). `extra_key` holds the key on for this sample
+    /// on top of `$28`; CSM uses it. A key-on edge restarts the phase
+    /// counter.
     pub(crate) fn clock_envelope(
         &mut self,
         keys: KeyInput,
@@ -165,11 +167,24 @@ impl Operator {
         if crate::ssg::step(&mut self.envelope, &registers, key_code) {
             self.phase = 0;
         }
+        let states = keys.edges.states().chain([keys.level]);
+        let states = states.map(|state| state || extra_key);
+        let eg_counter = eg_counter.filter(|_| !self.keys_on(states.clone()));
         self.envelope.clock(&registers, key_code, eg_counter);
-        for state in keys.edges.states() {
-            self.set_key(state || extra_key, key_code);
+        for state in states {
+            self.set_key(state, key_code);
         }
-        self.set_key(keys.level || extra_key, key_code);
+    }
+
+    /// Whether the key states, applied in order, key the operator on.
+    fn keys_on(&self, states: impl Iterator<Item = bool>) -> bool {
+        states
+            .scan(self.keyed, |keyed, state| {
+                let on = state && !*keyed;
+                *keyed = state;
+                Some(on)
+            })
+            .any(|on| on)
     }
 
     /// Applies a key state, acting on an edge against the last one.
@@ -388,9 +403,9 @@ mod tests {
 
     #[test]
     fn an_ar_31_note_turns_to_decay_on_the_sample_after_its_key_on() {
-        // D1R 31 decays 8 steps an update. The update on the key-on's own
-        // sample comes first, and the one on the next sample still finds
-        // the attack: the turn to decay follows it.
+        // D1R 31 decays 8 steps an update. The key-on drops its own
+        // sample's update, and the one on the next sample still finds the
+        // attack: the turn to decay follows it.
         use crate::envelope::Phase;
         let mut operator = Operator::default();
         operator.write(0x5, 0x1F);
