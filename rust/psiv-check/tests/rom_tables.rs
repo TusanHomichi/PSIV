@@ -621,6 +621,11 @@ x = {'k v': find_exactly(rom, sig)}
         "const B_SIGNATURE /* c */ = [1];\n",
         "FOO_SIGNATURE =\n    [0x4E, 0x75]\n",
         "\x0cFOO_SIGNATURE = [0x4E, 0x75]\n",
+        "const\nX_SIGNATURE: &[u8] = &[1];\n",
+        "pub const\nX_SIGNATURE: &[u8] = &[0x4E, 0x75];\n",
+        "pub(crate) const\n    X_SIGNATURE: &[u8] =\n    &[0x4E, 0x75];\n",
+        "pub\nconst\n\nX_SIGNATURE: &[u8] = &[1];\n",
+        "const\nX_SIGNATURE = [0x4E, 0x75];\n",
     ] {
         for path in ["rust/psiv-pack/src/notes.md", "rust/psiv-pack/src/notes.py"] {
             let caught = rom_signatures_in(path, sig_line);

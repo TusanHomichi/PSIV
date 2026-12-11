@@ -557,8 +557,8 @@ fn text_raw_bytes_rhs(rhs: &str, python: bool) -> bool {
     })
 }
 
-fn strip_rust_const_prefix(trimmed: &str) -> Option<&str> {
-    let mut rest = trimmed;
+fn strip_rust_const_prefix(slice: &str) -> Option<&str> {
+    let mut rest = slice;
     if let Some(after_pub) = rest.strip_prefix("pub") {
         let after_vis = if let Some(after_paren) = after_pub.strip_prefix('(') {
             let close = after_paren.find(')')?;
@@ -566,28 +566,34 @@ fn strip_rust_const_prefix(trimmed: &str) -> Option<&str> {
         } else {
             after_pub
         };
-        if !after_vis.starts_with(is_line_space) {
+        if !after_vis.starts_with(char::is_whitespace) {
             return None;
         }
-        rest = after_vis.trim_start_matches(is_line_space);
+        rest = after_vis.trim_start();
     }
     let after_const = rest.strip_prefix("const")?;
     after_const
-        .starts_with(is_line_space)
-        .then(|| after_const.trim_start_matches(is_line_space))
+        .starts_with(char::is_whitespace)
+        .then(|| after_const.trim_start())
 }
 
 /// Whole-text scanner for `SIGNATURE` constants in guarded non-`.rs` files.
 fn text_signature_constants(text: &str) -> Vec<usize> {
     let mut found = Vec::new();
     let mut line_offset = 0;
+    let mut claimed_until = 0;
     for raw_line in text.split_inclusive('\n') {
         let line = raw_line.trim_end_matches(['\r', '\n']);
         let trimmed = line.trim_start_matches(is_line_space);
         let leading = line.len() - trimmed.len();
         let line_abs = line_offset + leading;
-        let matched = if let Some(after_const) = strip_rust_const_prefix(trimmed) {
-            let after_const_abs = line_abs + (trimmed.len() - after_const.len());
+        if line_abs < claimed_until {
+            line_offset += raw_line.len();
+            continue;
+        }
+        let tail = &text[line_abs..];
+        let matched = if let Some(after_const) = strip_rust_const_prefix(tail) {
+            let after_const_abs = line_abs + (tail.len() - after_const.len());
             let ident_len = after_const
                 .bytes()
                 .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
@@ -597,13 +603,18 @@ fn text_signature_constants(text: &str) -> Vec<usize> {
                 .chars()
                 .next()
                 .is_none_or(|c| !c.is_alphanumeric() && c != '_');
-            is_signature_name(ident)
+            let ident_line_tail = after_const[ident_len..].split('\n').next().unwrap_or("");
+            let is_const = is_signature_name(ident)
                 && boundary
-                && after_const[ident_len..].find('=').is_some_and(|eq| {
+                && ident_line_tail.find('=').is_some_and(|eq| {
                     let eq_abs = after_const_abs + ident_len + eq;
                     let rhs = &text[eq_abs + 1..];
                     !rhs.starts_with('=') && text_raw_bytes_rhs(rhs.trim_start(), false)
-                })
+                });
+            if is_const {
+                claimed_until = after_const_abs + ident_len;
+            }
+            is_const
         } else {
             let ident_len = trimmed
                 .bytes()
