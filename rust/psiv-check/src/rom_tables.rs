@@ -526,6 +526,10 @@ fn is_raw_byte_string_prefix(rhs: &str, python: bool) -> bool {
             || rhs.starts_with("rb'"))
 }
 
+fn is_line_space(c: char) -> bool {
+    c.is_whitespace() && c != '\n'
+}
+
 fn text_raw_bytes_rhs(rhs: &str, python: bool) -> bool {
     if is_quoted_hex_bytes(rhs, '"') || (python && is_quoted_hex_bytes(rhs, '\'')) {
         return true;
@@ -549,7 +553,7 @@ fn text_raw_bytes_rhs(rhs: &str, python: bool) -> bool {
     }
     ["bytes", "bytearray"].into_iter().any(|prefix| {
         rhs.strip_prefix(prefix)
-            .is_some_and(|after| after.trim_start_matches([' ', '\t']).starts_with('('))
+            .is_some_and(|after| after.trim_start().starts_with('('))
     })
 }
 
@@ -562,15 +566,15 @@ fn strip_rust_const_prefix(trimmed: &str) -> Option<&str> {
         } else {
             after_pub
         };
-        if !after_vis.starts_with([' ', '\t']) {
+        if !after_vis.starts_with(is_line_space) {
             return None;
         }
-        rest = after_vis.trim_start_matches([' ', '\t']);
+        rest = after_vis.trim_start_matches(is_line_space);
     }
     let after_const = rest.strip_prefix("const")?;
     after_const
-        .starts_with([' ', '\t'])
-        .then(|| after_const.trim_start_matches([' ', '\t']))
+        .starts_with(is_line_space)
+        .then(|| after_const.trim_start_matches(is_line_space))
 }
 
 /// Whole-text scanner for `SIGNATURE` constants in guarded non-`.rs` files.
@@ -579,21 +583,26 @@ fn text_signature_constants(text: &str) -> Vec<usize> {
     let mut line_offset = 0;
     for raw_line in text.split_inclusive('\n') {
         let line = raw_line.trim_end_matches(['\r', '\n']);
-        let leading = line.len() - line.trim_start_matches([' ', '\t']).len();
-        let trimmed = &line[leading..];
+        let trimmed = line.trim_start_matches(is_line_space);
+        let leading = line.len() - trimmed.len();
+        let line_abs = line_offset + leading;
         let matched = if let Some(after_const) = strip_rust_const_prefix(trimmed) {
+            let after_const_abs = line_abs + (trimmed.len() - after_const.len());
             let ident_len = after_const
                 .bytes()
                 .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
                 .count();
             let ident = &after_const[..ident_len];
-            let rest = after_const[ident_len..].trim_start_matches([' ', '\t']);
+            let boundary = after_const[ident_len..]
+                .chars()
+                .next()
+                .is_none_or(|c| !c.is_alphanumeric() && c != '_');
             is_signature_name(ident)
-                && rest.starts_with([':', '='])
-                && rest.find('=').is_some_and(|eq| {
-                    let after_eq = &rest[eq + 1..];
-                    !after_eq.starts_with('=')
-                        && text_raw_bytes_rhs(after_eq.trim_start_matches([' ', '\t']), false)
+                && boundary
+                && after_const[ident_len..].find('=').is_some_and(|eq| {
+                    let eq_abs = after_const_abs + ident_len + eq;
+                    let rhs = &text[eq_abs + 1..];
+                    !rhs.starts_with('=') && text_raw_bytes_rhs(rhs.trim_start(), false)
                 })
         } else {
             let ident_len = trimmed
@@ -601,25 +610,31 @@ fn text_signature_constants(text: &str) -> Vec<usize> {
                 .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
                 .count();
             let ident = &trimmed[..ident_len];
-            let rest = trimmed[ident_len..].trim_start_matches([' ', '\t']);
-            let after_eq = if let Some(rhs) = rest.strip_prefix('=') {
-                Some(rhs)
+            let boundary = trimmed[ident_len..]
+                .chars()
+                .next()
+                .is_none_or(|c| !c.is_alphanumeric() && c != '_');
+            let rest = trimmed[ident_len..].trim_start_matches(is_line_space);
+            let rest_abs = line_abs + (trimmed.len() - rest.len());
+            let eq_abs = if rest.starts_with('=') {
+                Some(rest_abs)
             } else if let Some(after_colon) = rest.strip_prefix(':') {
                 after_colon.find('=').and_then(|eq| {
-                    let annotation = after_colon[..eq].trim_matches([' ', '\t']);
-                    (!annotation.is_empty()).then_some(&after_colon[eq + 1..])
+                    let annotation = after_colon[..eq].trim_matches(is_line_space);
+                    (!annotation.is_empty()).then_some(rest_abs + 1 + eq)
                 })
             } else {
                 None
             };
             is_signature_name(ident)
-                && after_eq.is_some_and(|rhs| {
-                    !rhs.starts_with('=')
-                        && text_raw_bytes_rhs(rhs.trim_start_matches([' ', '\t']), true)
+                && boundary
+                && eq_abs.is_some_and(|at| {
+                    let rhs = &text[at + 1..];
+                    !rhs.starts_with('=') && text_raw_bytes_rhs(rhs.trim_start(), true)
                 })
         };
         if matched {
-            found.push(line_offset + leading);
+            found.push(line_abs);
         }
         line_offset += raw_line.len();
     }

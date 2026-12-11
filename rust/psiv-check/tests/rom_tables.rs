@@ -616,15 +616,22 @@ x = {'k v': find_exactly(rom, sig)}
         "FOO_SIGNATURE = bytearray([1, 2])\n",
         "FOO_SIGNATURE = 'DE AD'\n",
         "const B_SIGNATURE: &[u8] = br#\"NuNq\"#;\n",
+        "const B_SIGNATURE: &[u8] =\n    &[0x4E, 0x75];\n",
+        "const B_SIGNATURE: [u8; 2] =\n    [0x4E, 0x75];\n",
+        "const B_SIGNATURE /* c */ = [1];\n",
+        "FOO_SIGNATURE =\n    [0x4E, 0x75]\n",
+        "\x0cFOO_SIGNATURE = [0x4E, 0x75]\n",
     ] {
-        let caught = rom_signatures_in("rust/psiv-pack/src/notes.py", sig_line);
-        assert_eq!(caught.len(), 1, "{sig_line}: {caught:?}");
-        assert!(
-            caught
-                .iter()
-                .any(|(line, reason)| *line == 1 && reason.contains("SIGNATURE")),
-            "{sig_line}: {caught:?}"
-        );
+        for path in ["rust/psiv-pack/src/notes.md", "rust/psiv-pack/src/notes.py"] {
+            let caught = rom_signatures_in(path, sig_line);
+            assert_eq!(caught.len(), 1, "{path} / {sig_line:?}: {caught:?}");
+            assert!(
+                caught
+                    .iter()
+                    .any(|(line, reason)| *line == 1 && reason.contains("SIGNATURE")),
+                "{path} / {sig_line:?}: {caught:?}"
+            );
+        }
     }
     let clean = "\
 my_find_exactly(rom, sig)
