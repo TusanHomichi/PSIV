@@ -1,0 +1,313 @@
+//! A channel: four operators joined by one of eight algorithms, operator 1's
+//! self-feedback, and the channel's pan, AMS and PMS.
+//!
+//! Operators are indexed 0..4 for the manual's slots S1..S4. Their registers
+//! sit at offsets +0 (S1), +4 (S3), +8 (S2) and +C (S4). That interleaving
+//! is also the order the chip computes them in. The chip runs 24 operator
+//! slots per sample: all six channels' S1, then S3, S2 and S4. A channel's
+//! operators therefore sit 0, 6, 12 and 18 slots apart, in the order
+//! S1, S3, S2, S4.
+//!
+//! **Algorithms** come from the manual's Figure 2-3. The connection table
+//! lists each operator's modulators. Carriers are the operators that
+//! modulate nothing, and their outputs are summed.
+//!
+//! **Pipeline (an assumption, not a documented fact).** This model assumes
+//! an operator's result reaches another operator's phase input only after
+//! 12 slots, half a sample. A link is then heard within the same sample only
+//! when the target comes at least 12 slots after the source. That makes
+//! S1→S2, S1→S4 and S3→S4 same-sample links. S1→S3, S2→S3 and S2→S4 use the
+//! source's output from the previous sample.
+//!
+//! No public source fixes this split or the 12-slot figure. Nemesis's notes
+//! doubted any cross-sample delay and never published a test of it. The
+//! alternative is no delay at all: every link heard in the same sample, with
+//! the operators computed S1, S2, S3, S4. Only a black-box comparison can
+//! choose between the two. The output tests here measure spectra, which
+//! cannot tell the two apart.
+//!
+//! **Feedback.** S1 modulates itself with the sum of its last two outputs,
+//! shifted right by `9 - FB`. The operator's own halving then gives the
+//! manual's Table 2-3: π/16 at FB 1 up to 4π at FB 7. FB 0 is off.
+//!
+//! **Sum.** The carriers' signed 14-bit outputs are summed and clipped to the
+//! 14-bit range, -8192..=8191. Nemesis's notes report that a loud
+//! multi-carrier channel clips rather than wraps.
+
+use crate::lfo::{LfoOutput, am_attenuation, vibrato};
+use crate::operator::Operator;
+use crate::phase::Pitch;
+
+/// The four operators, indexed S1..S4.
+pub(crate) const OPERATORS: usize = 4;
+
+/// The order the chip computes a channel's operators in: S1, S3, S2, S4.
+const COMPUTE_ORDER: [usize; OPERATORS] = [0, 2, 1, 3];
+
+/// Each operator's slot within the 24-slot sample, relative to S1.
+const SLOT: [u8; OPERATORS] = [0, 12, 6, 18];
+
+/// How many slots after its source an operator must come to hear that
+/// source's output from the same sample.
+const PIPELINE_SLOTS: u8 = 12;
+
+const S1: u8 = 1;
+const S2: u8 = 2;
+const S3: u8 = 4;
+const S4: u8 = 8;
+
+/// For each algorithm, each operator's modulators as a bit set (bit n is
+/// operator n), from the manual's Figure 2-3.
+const MODULATORS: [[u8; OPERATORS]; 8] = [
+    // 0: S1 → S2 → S3 → S4.
+    [0, S1, S2, S3],
+    // 1: (S1 + S2) → S3 → S4.
+    [0, 0, S1 | S2, S3],
+    // 2: (S1 + (S2 → S3)) → S4.
+    [0, 0, S2, S1 | S3],
+    // 3: ((S1 → S2) + S3) → S4.
+    [0, S1, 0, S2 | S3],
+    // 4: (S1 → S2) + (S3 → S4).
+    [0, S1, 0, S3],
+    // 5: S1 → each of S2, S3 and S4.
+    [0, S1, S1, S1],
+    // 6: (S1 → S2) + S3 + S4.
+    [0, S1, 0, 0],
+    // 7: S1 + S2 + S3 + S4.
+    [0, 0, 0, 0],
+];
+
+/// For each algorithm, the carriers as a bit set, from Figure 2-3.
+const CARRIERS: [u8; 8] = [
+    S4,
+    S4,
+    S4,
+    S4,
+    S2 | S4,
+    S2 | S3 | S4,
+    S2 | S3 | S4,
+    S1 | S2 | S3 | S4,
+];
+
+const SAMPLE_MIN: i32 = -8192;
+const SAMPLE_MAX: i32 = 8191;
+
+/// Whether a target operator hears its source's output from this sample
+/// rather than the previous one.
+fn same_sample(source: usize, target: usize) -> bool {
+    SLOT[target] >= SLOT[source] + PIPELINE_SLOTS
+}
+
+/// One channel's registers and running state.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Channel {
+    pub(crate) operators: [Operator; OPERATORS],
+    /// The pitch from `$A0`/`$A4`.
+    pub(crate) pitch: Pitch,
+    /// The `$A4` byte, held until the `$A0` write that commits it.
+    pitch_latch: u8,
+    algorithm: u8,
+    feedback: u8,
+    pub(crate) left: bool,
+    pub(crate) right: bool,
+    ams: u8,
+    pms: u8,
+    /// Each operator's key state from `$28`.
+    pub(crate) keys: [bool; OPERATORS],
+    /// S1's last two outputs, newest first.
+    feedback_history: [i32; 2],
+    /// Every operator's output from the previous sample.
+    previous: [i32; OPERATORS],
+}
+
+impl Channel {
+    /// A `$A4`-style write: the block and F-number high bits wait in the
+    /// latch.
+    pub(crate) fn write_pitch_high(&mut self, value: u8) {
+        self.pitch_latch = value;
+    }
+
+    /// A `$A0`-style write: the low F-number byte commits the latched high
+    /// byte with it.
+    pub(crate) fn write_pitch_low(&mut self, value: u8) {
+        self.pitch = Pitch::from_registers(self.pitch_latch, value);
+    }
+
+    /// `$B0`: feedback (bits 5-3) and algorithm (bits 2-0).
+    pub(crate) fn write_algorithm(&mut self, value: u8) {
+        self.feedback = (value >> 3) & 7;
+        self.algorithm = value & 7;
+    }
+
+    /// `$B4`: left (bit 7), right (bit 6), AMS (bits 5-4), PMS (bits 2-0).
+    pub(crate) fn write_output(&mut self, value: u8) {
+        self.left = value & 0x80 != 0;
+        self.right = value & 0x40 != 0;
+        self.ams = (value >> 4) & 3;
+        self.pms = value & 7;
+    }
+
+    /// Runs one native sample with each operator's pitch, and returns the
+    /// channel's signed 14-bit output. `extra_key` keys every operator on in
+    /// addition to `$28`; CSM mode uses it.
+    pub(crate) fn clock(
+        &mut self,
+        pitches: [Pitch; OPERATORS],
+        lfo: LfoOutput,
+        eg_counter: Option<u16>,
+        extra_key: bool,
+    ) -> i32 {
+        for (index, operator) in self.operators.iter_mut().enumerate() {
+            let key = self.keys[index] || extra_key;
+            operator.clock_envelope(key, pitches[index].key_code(), eg_counter);
+        }
+
+        let am = am_attenuation(lfo, self.ams);
+        let modulators = MODULATORS[usize::from(self.algorithm)];
+        let mut current = [0; OPERATORS];
+        for target in COMPUTE_ORDER {
+            let modulation = if target == 0 {
+                self.feedback_input()
+            } else {
+                (0..OPERATORS)
+                    .filter(|&source| modulators[target] & (1 << source) != 0)
+                    .map(|source| {
+                        if same_sample(source, target) {
+                            current[source]
+                        } else {
+                            self.previous[source]
+                        }
+                    })
+                    .sum()
+            };
+            current[target] = self.operators[target].output(modulation, am);
+        }
+        self.feedback_history = [current[0], self.feedback_history[0]];
+        self.previous = current;
+
+        for (index, operator) in self.operators.iter_mut().enumerate() {
+            let pitch = pitches[index];
+            operator.advance(pitch, vibrato(pitch.fnum, self.pms, lfo.pm_step));
+        }
+
+        let carriers = CARRIERS[usize::from(self.algorithm)];
+        let sum: i32 = (0..OPERATORS)
+            .filter(|&index| carriers & (1 << index) != 0)
+            .map(|index| current[index])
+            .sum();
+        sum.clamp(SAMPLE_MIN, SAMPLE_MAX)
+    }
+
+    /// S1's feedback modulation input for this sample.
+    fn feedback_input(&self) -> i32 {
+        match self.feedback {
+            0 => 0,
+            feedback => (self.feedback_history[0] + self.feedback_history[1]) >> (9 - feedback),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compute_order_follows_the_slots() {
+        let mut slots: Vec<u8> = COMPUTE_ORDER.iter().map(|&index| SLOT[index]).collect();
+        let sorted = {
+            let mut sorted = slots.clone();
+            sorted.sort_unstable();
+            sorted
+        };
+        assert_eq!(slots, sorted);
+        slots.dedup();
+        assert_eq!(slots.len(), OPERATORS);
+    }
+
+    #[test]
+    fn same_sample_sources_are_computed_before_their_targets() {
+        let position = |operator| COMPUTE_ORDER.iter().position(|&o| o == operator);
+        for (algorithm, modulators) in MODULATORS.iter().enumerate() {
+            for (target, sources) in modulators.iter().enumerate() {
+                for source in 0..OPERATORS {
+                    if sources & (1 << source) != 0 && same_sample(source, target) {
+                        assert!(
+                            position(source) < position(target),
+                            "algorithm {algorithm}: S{} → S{}",
+                            source + 1,
+                            target + 1
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn only_links_back_in_compute_order_are_delayed() {
+        let links = [
+            (0, 1, true),
+            (0, 3, true),
+            (2, 3, true),
+            (0, 2, false),
+            (1, 2, false),
+            (1, 3, false),
+        ];
+        for (source, target, expected) in links {
+            assert_eq!(
+                same_sample(source, target),
+                expected,
+                "S{} → S{}",
+                source + 1,
+                target + 1
+            );
+        }
+    }
+
+    #[test]
+    fn carriers_are_the_operators_that_modulate_nothing() {
+        for algorithm in 0..8 {
+            let sources = MODULATORS[algorithm].iter().fold(0, |all, &set| all | set);
+            assert_eq!(CARRIERS[algorithm], !sources & 0xF, "algorithm {algorithm}");
+            assert_ne!(CARRIERS[algorithm] & S4, 0, "S4 always sounds");
+        }
+        let counts: Vec<u32> = CARRIERS.iter().map(|set| set.count_ones()).collect();
+        assert_eq!(counts, [1, 1, 1, 1, 2, 3, 3, 4]);
+    }
+
+    #[test]
+    fn feedback_depth_doubles_per_step() {
+        let mut channel = Channel {
+            feedback_history: [8000, 8000],
+            ..Channel::default()
+        };
+        let inputs: Vec<i32> = (1..8)
+            .map(|feedback| {
+                channel.feedback = feedback;
+                channel.feedback_input()
+            })
+            .collect();
+        assert_eq!(inputs, [62, 125, 250, 500, 1000, 2000, 4000]);
+        channel.feedback = 0;
+        assert_eq!(channel.feedback_input(), 0);
+    }
+
+    #[test]
+    fn four_full_carriers_clip_instead_of_wrapping() {
+        let mut channel = Channel::default();
+        channel.write_algorithm(7);
+        for operator in &mut channel.operators {
+            operator.write(0x5, 0x1F);
+            operator.write(0x3, 0x01);
+        }
+        channel.keys = [true; OPERATORS];
+        let pitch = Pitch {
+            fnum: 0x400,
+            block: 3,
+        };
+        let peak = (0..2000)
+            .map(|_| channel.clock([pitch; OPERATORS], LfoOutput::default(), None, false))
+            .fold(0, |peak: i32, sample| peak.max(sample.abs()));
+        assert_eq!(peak, 8192);
+    }
+}

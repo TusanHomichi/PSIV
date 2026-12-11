@@ -1,0 +1,379 @@
+//! The envelope generator: one 10-bit attenuation per operator.
+//!
+//! The attenuation runs from 0 (full level) to 0x3FF. Each step is 4/256 of
+//! an octave in amplitude, 0.094 dB, so TL's ×8 weighting gives the manual's
+//! 0.75 dB per TL step. Behavior established by the manual and Nemesis's
+//! hardware notes:
+//!
+//! - The generator updates once every three native samples (see
+//!   [`crate::Opn2`]). A global counter picks which rates move on each update
+//!   ([`crate::tables::eg_increment`]).
+//! - The rate is `2R + Rks`, capped at 63, or 0 when R is 0. RR is widened to
+//!   `2 * RR + 1`. `Rks = key code >> (3 - KS)`. Rates are recomputed on every
+//!   update, so register changes apply at once.
+//! - Attack moves exponentially toward 0, `att += (!att * inc) >> 4`, and
+//!   ends at 0. An attack rate of 62 or 63 jumps straight to 0 when the attack
+//!   begins. Raised to 62 or 63 mid-attack, it stalls the attack instead.
+//! - Decay, sustain and release add the increment, capped at 0x3FF. Decay
+//!   becomes sustain once the attenuation reaches SL (`SL << 5`; SL 15 is the
+//!   full 0x3FF). The transition is one-way and does not clamp.
+//! - Key-on and key-off are seen every sample, not only on updates.
+//!
+//! SSG-EG (`$90` bit 3; bits 2-0 are ATT, ALT and HOLD) is in [`crate::ssg`].
+
+use crate::tables::{MAX_ATTENUATION, eg_increment};
+
+/// The four ADSR phases.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Phase {
+    Attack,
+    Decay,
+    Sustain,
+    Release,
+}
+
+/// One operator's envelope registers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct EnvelopeRegisters {
+    /// Total level, `$40` bits 6-0.
+    pub(crate) total_level: u8,
+    /// Key scale, `$50` bits 7-6.
+    pub(crate) key_scale: u8,
+    /// Attack rate, `$50` bits 4-0.
+    pub(crate) attack_rate: u8,
+    /// AM enable, `$60` bit 7.
+    pub(crate) am_enabled: bool,
+    /// Decay (first decay) rate, `$60` bits 4-0.
+    pub(crate) decay_rate: u8,
+    /// Sustain (second decay) rate, `$70` bits 4-0.
+    pub(crate) sustain_rate: u8,
+    /// Sustain level, `$80` bits 7-4.
+    pub(crate) sustain_level: u8,
+    /// Release rate, `$80` bits 3-0.
+    pub(crate) release_rate: u8,
+    /// SSG-EG mode, `$90` bits 3-0.
+    pub(crate) ssg: u8,
+}
+
+impl EnvelopeRegisters {
+    /// The attenuation at which decay hands over to sustain.
+    pub(crate) fn sustain_attenuation(&self) -> u16 {
+        match self.sustain_level & 15 {
+            15 => MAX_ATTENUATION,
+            level => u16::from(level) << 5,
+        }
+    }
+
+    /// The effective 6-bit rate for a phase at a key code.
+    pub(crate) fn rate(&self, phase: Phase, key_code: u8) -> u8 {
+        let base = match phase {
+            Phase::Attack => self.attack_rate & 31,
+            Phase::Decay => self.decay_rate & 31,
+            Phase::Sustain => self.sustain_rate & 31,
+            Phase::Release => (self.release_rate & 15) * 2 + 1,
+        };
+        if base == 0 {
+            return 0;
+        }
+        let key_scaling = (key_code & 31) >> (3 - (self.key_scale & 3));
+        (base * 2 + key_scaling).min(63)
+    }
+}
+
+/// One operator's envelope state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Envelope {
+    pub(crate) phase: Phase,
+    pub(crate) attenuation: u16,
+    /// Whether SSG-EG has toggled the output inversion away from ATT's
+    /// starting value; see [`crate::ssg`].
+    pub(crate) ssg_toggled: bool,
+}
+
+impl Default for Envelope {
+    /// The power-on state: released and silent.
+    fn default() -> Self {
+        Envelope {
+            phase: Phase::Release,
+            attenuation: MAX_ATTENUATION,
+            ssg_toggled: false,
+        }
+    }
+}
+
+impl Envelope {
+    /// Enters the attack phase. Rates of 62 and 63 skip it at once.
+    pub(crate) fn enter_attack(&mut self, registers: &EnvelopeRegisters, key_code: u8) {
+        self.phase = Phase::Attack;
+        if registers.rate(Phase::Attack, key_code) >= 62 {
+            self.attenuation = 0;
+        }
+    }
+
+    /// A key-on edge: attack begins from the current attenuation.
+    pub(crate) fn key_on(&mut self, registers: &EnvelopeRegisters, key_code: u8) {
+        self.ssg_toggled = false;
+        self.enter_attack(registers, key_code);
+    }
+
+    /// A key-off edge: release begins. An SSG-EG output that was inverted is
+    /// first converted, so release starts from the level being heard.
+    pub(crate) fn key_off(&mut self, registers: &EnvelopeRegisters) {
+        if crate::ssg::output_inverted(self, registers) {
+            self.attenuation = crate::ssg::invert(self.attenuation);
+        }
+        self.phase = Phase::Release;
+    }
+
+    /// One envelope update, numbered `counter` by the global update counter.
+    pub(crate) fn update(&mut self, registers: &EnvelopeRegisters, key_code: u8, counter: u16) {
+        match self.phase {
+            Phase::Attack if self.attenuation == 0 => self.phase = Phase::Decay,
+            Phase::Decay if self.attenuation >= registers.sustain_attenuation() => {
+                self.phase = Phase::Sustain;
+            }
+            _ => {}
+        }
+        let rate = registers.rate(self.phase, key_code);
+        let step = eg_increment(rate, counter);
+        if step == 0 {
+            return;
+        }
+        if self.phase == Phase::Attack {
+            if rate < 62 {
+                let current = i32::from(self.attenuation);
+                let next = current + ((!current * i32::from(step)) >> 4);
+                self.attenuation = u16::try_from(next).expect("attack never undershoots zero");
+            }
+            return;
+        }
+        let step = match crate::ssg::decay_step(self, registers, step) {
+            Some(step) => step,
+            None => return,
+        };
+        self.attenuation = (self.attenuation + step).min(MAX_ATTENUATION);
+    }
+
+    /// The attenuation this envelope feeds the operator, before TL and AM.
+    pub(crate) fn output(&self, registers: &EnvelopeRegisters) -> u16 {
+        if crate::ssg::output_inverted(self, registers) {
+            crate::ssg::invert(self.attenuation)
+        } else {
+            self.attenuation
+        }
+    }
+}
+
+/// The full attenuation an operator's output is scaled by: the envelope,
+/// then `TL << 3`, then the channel's AM if the operator takes it, capped at
+/// 0x3FF.
+pub(crate) fn total_attenuation(envelope: u16, registers: &EnvelopeRegisters, am: u16) -> u16 {
+    let total_level = u16::from(registers.total_level & 0x7F) << 3;
+    let am = if registers.am_enabled { am } else { 0 };
+    (envelope + total_level + am).min(MAX_ATTENUATION)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tables::EG_COUNTER_MASK;
+
+    fn registers() -> EnvelopeRegisters {
+        EnvelopeRegisters {
+            attack_rate: 31,
+            release_rate: 15,
+            ..EnvelopeRegisters::default()
+        }
+    }
+
+    /// Runs updates from `start` until `done`, returning how many it took.
+    fn updates_until(
+        envelope: &mut Envelope,
+        registers: &EnvelopeRegisters,
+        start: u16,
+        done: impl Fn(&Envelope) -> bool,
+    ) -> u32 {
+        let mut counter = start;
+        let mut count = 0;
+        while !done(envelope) {
+            envelope.update(registers, 0, counter);
+            counter = (counter + 1) & EG_COUNTER_MASK;
+            count += 1;
+            assert!(count < 1 << 24, "the envelope never finished");
+        }
+        count
+    }
+
+    #[test]
+    fn rates_follow_the_manual_formula() {
+        let mut registers = registers();
+        registers.key_scale = 3;
+        assert_eq!(registers.rate(Phase::Attack, 31), 63, "capped at 63");
+        assert_eq!(
+            registers.rate(Phase::Decay, 31),
+            0,
+            "R = 0 ignores key scaling"
+        );
+        assert_eq!(
+            registers.rate(Phase::Release, 0),
+            62,
+            "RR 15 widens to R = 31"
+        );
+        registers.release_rate = 0;
+        assert_eq!(
+            registers.rate(Phase::Release, 0),
+            2,
+            "release never has rate 0"
+        );
+        registers.decay_rate = 10;
+        for (key_scale, expected) in [(0, 20 + 2), (1, 20 + 4), (2, 20 + 9), (3, 20 + 19)] {
+            registers.key_scale = key_scale;
+            assert_eq!(registers.rate(Phase::Decay, 19), expected, "KS {key_scale}");
+        }
+    }
+
+    #[test]
+    fn sustain_level_steps_are_three_db_and_fifteen_is_the_floor() {
+        let mut registers = registers();
+        for level in 0..15u8 {
+            registers.sustain_level = level;
+            assert_eq!(registers.sustain_attenuation(), u16::from(level) * 32);
+        }
+        registers.sustain_level = 15;
+        assert_eq!(registers.sustain_attenuation(), 0x3FF);
+    }
+
+    #[test]
+    fn fastest_attack_is_instant_and_slow_attack_is_exponential() {
+        let mut registers = registers();
+        let mut envelope = Envelope::default();
+        envelope.key_on(&registers, 0);
+        assert_eq!(envelope.attenuation, 0);
+
+        registers.attack_rate = 15;
+        let mut envelope = Envelope::default();
+        envelope.key_on(&registers, 0);
+        assert_eq!(envelope.attenuation, 0x3FF);
+        let mut levels = vec![envelope.attenuation];
+        let mut counter = 0;
+        while envelope.attenuation > 0 {
+            envelope.update(&registers, 0, counter);
+            counter = (counter + 1) & EG_COUNTER_MASK;
+            if levels.last() != Some(&envelope.attenuation) {
+                levels.push(envelope.attenuation);
+            }
+        }
+        let falls: Vec<u16> = levels.windows(2).map(|pair| pair[0] - pair[1]).collect();
+        assert!(
+            falls.first() > falls.last(),
+            "attack slows as it nears full level"
+        );
+    }
+
+    #[test]
+    fn raising_the_attack_rate_mid_attack_stalls_it() {
+        let mut registers = registers();
+        registers.attack_rate = 10;
+        let mut envelope = Envelope::default();
+        envelope.key_on(&registers, 0);
+        registers.attack_rate = 31;
+        for counter in 0..4096 {
+            envelope.update(&registers, 0, counter);
+        }
+        assert_eq!(
+            envelope.attenuation, 0x3FF,
+            "Nemesis's notes: the attack stalls"
+        );
+    }
+
+    #[test]
+    fn decay_overshoots_sustain_level_without_clamping() {
+        let mut registers = registers();
+        registers.decay_rate = 31;
+        registers.sustain_level = 1;
+        let mut envelope = Envelope::default();
+        envelope.key_on(&registers, 0);
+        envelope.update(&registers, 0, 0);
+        envelope.attenuation = 30;
+        envelope.update(&registers, 0, 0);
+        assert_eq!(envelope.attenuation, 38);
+        envelope.update(&registers, 0, 0);
+        assert_eq!(envelope.phase, Phase::Sustain);
+        assert_eq!(
+            envelope.attenuation, 38,
+            "sustain rate 0 holds where decay overshot"
+        );
+        registers.sustain_level = 4;
+        envelope.update(&registers, 0, 0);
+        assert_eq!(
+            envelope.phase,
+            Phase::Sustain,
+            "decay to sustain is one-way"
+        );
+    }
+
+    #[test]
+    fn full_decay_at_the_top_rate_takes_128_updates() {
+        let mut registers = registers();
+        registers.decay_rate = 31;
+        registers.sustain_level = 15;
+        registers.key_scale = 3;
+        let mut envelope = Envelope {
+            phase: Phase::Decay,
+            attenuation: 0,
+            ssg_toggled: false,
+        };
+        let count = updates_until(&mut envelope, &registers, 0, |e| {
+            e.attenuation == MAX_ATTENUATION
+        });
+        assert_eq!(count, 128);
+    }
+
+    #[test]
+    fn four_rate_steps_halve_the_decay_time() {
+        let decay_time = |decay_rate: u8| {
+            let mut registers = registers();
+            registers.decay_rate = decay_rate;
+            registers.sustain_level = 15;
+            let mut envelope = Envelope {
+                phase: Phase::Decay,
+                attenuation: 0,
+                ssg_toggled: false,
+            };
+            updates_until(&mut envelope, &registers, 1, |e| e.attenuation >= 0x200)
+        };
+        for decay_rate in [6u8, 10, 14, 18, 22] {
+            let ratio = f64::from(decay_time(decay_rate)) / f64::from(decay_time(decay_rate + 2));
+            assert!(
+                (ratio - 2.0).abs() < 0.05,
+                "D1R {decay_rate}: ratio {ratio}"
+            );
+        }
+    }
+
+    #[test]
+    fn release_reaches_the_floor_and_stays() {
+        let registers = registers();
+        let mut envelope = Envelope::default();
+        envelope.key_on(&registers, 0);
+        envelope.key_off(&registers);
+        assert_eq!(envelope.phase, Phase::Release);
+        updates_until(&mut envelope, &registers, 0, |e| {
+            e.attenuation == MAX_ATTENUATION
+        });
+        envelope.update(&registers, 0, 0);
+        assert_eq!(envelope.attenuation, MAX_ATTENUATION);
+    }
+
+    #[test]
+    fn total_level_and_am_add_after_the_envelope() {
+        let mut registers = registers();
+        registers.total_level = 1;
+        assert_eq!(total_attenuation(0, &registers, 100), 8);
+        registers.am_enabled = true;
+        assert_eq!(total_attenuation(0, &registers, 100), 108);
+        registers.total_level = 127;
+        assert_eq!(total_attenuation(0, &registers, 0), 1016);
+        assert_eq!(total_attenuation(500, &registers, 126), MAX_ATTENUATION);
+    }
+}

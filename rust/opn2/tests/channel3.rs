@@ -1,0 +1,186 @@
+//! Channel 3's special mode (a pitch per operator) and CSM key-on from
+//! timer A.
+
+mod common;
+
+use common::{Operator, bin_amplitude, key, render_left, set_algorithm, set_operator, set_pitch};
+use opn2::Opn2;
+
+/// At block 4 an F-number `f` completes `f / 4` cycles in 32768 samples.
+const WINDOW: usize = 32_768;
+const BLOCK: u8 = 4;
+
+/// Each operator's total level: S1 -12 dB, S2 -18, S3 -24 and S4 -6, so
+/// every operator is told apart by its level and the four sum without
+/// clipping.
+const LEVELS: [u8; 4] = [16, 24, 32, 8];
+
+/// Each operator's amplitude in 9-bit output levels: the full-level peak,
+/// 8168 / 32, halved for every 8 TL steps.
+fn amplitude(operator: usize) -> f64 {
+    255.25 / f64::from(1u32 << (LEVELS[operator] / 8))
+}
+
+/// Channel 3 with four carriers at [`LEVELS`] and its own pitch at
+/// F-number 1000. The special registers give S1 400, S2 600 and S3 800,
+/// following the manual's Table 2-2.
+fn channel3(mode: u8) -> Opn2 {
+    let mut chip = common::chip();
+    set_algorithm(&mut chip, 2, 7, 0);
+    for (operator, &level) in LEVELS.iter().enumerate() {
+        set_operator(
+            &mut chip,
+            2,
+            operator,
+            Operator::SINE.with_total_level(level),
+        );
+    }
+    set_pitch(&mut chip, 2, BLOCK, 1000);
+    // `$AD`/`$A9` is S1, `$AE`/`$AA` S2 and `$AC`/`$A8` S3.
+    for (high, low, fnum) in [(0xAD, 0xA9, 400u16), (0xAE, 0xAA, 600), (0xAC, 0xA8, 800)] {
+        let [msb, lsb] = fnum.to_be_bytes();
+        chip.write_register(0, high, (BLOCK << 3) | msb);
+        chip.write_register(0, low, lsb);
+    }
+    chip.write_register(0, 0x27, mode);
+    chip
+}
+
+fn spectrum(chip: &mut Opn2) -> [f64; 4] {
+    let signal = render_left(chip, WINDOW);
+    [100.0, 150.0, 200.0, 250.0].map(|bin| bin_amplitude(&signal, bin))
+}
+
+/// Each operator's pitch carries that operator's level.
+fn assert_levels(chip: &mut Opn2) {
+    for (operator, measured) in spectrum(chip).into_iter().enumerate() {
+        let expected = amplitude(operator);
+        assert!(
+            (measured - expected).abs() < 1.0,
+            "S{} at {measured:.2}, not {expected:.2}",
+            operator + 1
+        );
+    }
+}
+
+#[test]
+fn special_mode_gives_each_operator_its_own_pitch() {
+    let mut chip = channel3(0x40);
+    key(&mut chip, 2, 0xF);
+    assert_levels(&mut chip);
+}
+
+#[test]
+fn mode_3_is_special_mode_without_csm() {
+    let mut chip = channel3(0xC0);
+    key(&mut chip, 2, 0xF);
+    assert_levels(&mut chip);
+}
+
+#[test]
+fn normal_mode_plays_every_operator_at_the_channel_pitch() {
+    let mut chip = channel3(0x00);
+    key(&mut chip, 2, 0xF);
+    let [s1, s2, s3, s4] = spectrum(&mut chip);
+    assert!(s1.max(s2).max(s3) < 1.0);
+    let sum: f64 = (0..4).map(amplitude).sum();
+    assert!((s4 - sum).abs() < 4.0, "four in phase: {s4:.2} vs {sum:.2}");
+}
+
+#[test]
+fn leaving_special_mode_restores_the_channel_pitch() {
+    let mut chip = channel3(0x40);
+    key(&mut chip, 2, 0xF);
+    spectrum(&mut chip);
+    chip.write_register(0, 0x27, 0x00);
+    let [s1, _, _, s4] = spectrum(&mut chip);
+    assert!(s1 < 1.0);
+    assert!(s4 > 200.0, "{s4:.2}");
+}
+
+#[test]
+fn only_channel_3_has_special_pitches() {
+    // Channel 6 sits at the same offset in bank 1, but bank 1 has no
+    // special registers and special mode leaves channel 6 alone.
+    let mut chip = common::chip();
+    chip.write_register(0, 0x27, 0x40);
+    set_algorithm(&mut chip, 5, 7, 0);
+    for operator in 0..4 {
+        set_operator(&mut chip, 5, operator, Operator::SINE.with_total_level(16));
+    }
+    set_pitch(&mut chip, 5, BLOCK, 1000);
+    chip.write_register(1, 0xAD, BLOCK << 3);
+    chip.write_register(1, 0xA9, 0x90);
+    key(&mut chip, 5, 0xF);
+    let [s1, s2, s3, s4] = spectrum(&mut chip);
+    assert!(s1.max(s2).max(s3) < 1.0);
+    assert!(s4 > 250.0);
+}
+
+/// Channel 3 keyed off, with timer A running at NA and `$27` mode bits.
+fn csm(mode: u8, timer_a: u16) -> Opn2 {
+    let mut chip = channel3(0);
+    for (operator, &level) in LEVELS.iter().enumerate() {
+        let fast_release = Operator {
+            sustain_release: 0x0F,
+            ..Operator::SINE.with_total_level(level)
+        };
+        set_operator(&mut chip, 2, operator, fast_release);
+    }
+    chip.write_register(0, 0x24, u8::try_from(timer_a >> 2).expect("NA"));
+    chip.write_register(0, 0x25, u8::try_from(timer_a & 3).expect("NA"));
+    chip.write_register(0, 0x27, mode | 0x01);
+    chip
+}
+
+#[test]
+fn csm_keys_channel_3_on_at_each_timer_a_overflow() {
+    // NA 24: an overflow every 1000 samples, the first at sample 999.
+    let mut chip = csm(0x80, 24);
+    let signal = render_left(&mut chip, 4000);
+    assert!(
+        signal[..999].iter().all(|&value| value == 0.0),
+        "silent before the overflow"
+    );
+    for burst in [999, 1999, 2999] {
+        let heard = signal[burst..burst + 200]
+            .iter()
+            .filter(|&&value| value != 0.0)
+            .count();
+        assert!(heard > 50, "a burst at {burst}");
+        let after = &signal[burst + 600..burst + 1000];
+        assert!(
+            after.iter().all(|&value| value == 0.0),
+            "the CSM key lasts one sample"
+        );
+    }
+}
+
+#[test]
+fn csm_restarts_the_tone_identically_each_time() {
+    // NA 25: a 999-sample period, a whole number of 3-sample envelope
+    // updates, so every burst starts from the same state.
+    let mut chip = csm(0x80, 25);
+    let signal = render_left(&mut chip, 4000);
+    assert_eq!(signal[998..1997], signal[1997..2996]);
+}
+
+#[test]
+fn only_mode_2_runs_csm() {
+    for mode in [0x00, 0x40, 0xC0] {
+        let mut chip = csm(mode, 24);
+        assert!(
+            render_left(&mut chip, 4000)
+                .iter()
+                .all(|&value| value == 0.0),
+            "mode {mode:#x}"
+        );
+    }
+}
+
+#[test]
+fn csm_uses_the_special_pitches() {
+    let mut chip = csm(0x80, 0x3FF);
+    // NA 1023 overflows every sample, so the CSM key stays held.
+    assert_levels(&mut chip);
+}
