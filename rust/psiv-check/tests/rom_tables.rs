@@ -558,10 +558,10 @@ fn find_exactly_named_in_a_comment_or_string_is_no_call() {
     );
 }
 
-/// Only a Rust source must lex as Rust: another file under the guarded tree
-/// is tokenized per line so an unbalanced quote cannot hide a later
-/// signature or `find_exactly(` call, and is never rejected as Rust that
-/// does not lex.
+/// Only a Rust source lexes as Rust: any other file under the guarded tree
+/// uses the whole-text typed scanner, so quotes or `//` cannot hide a
+/// `SIGNATURE` constant or `find_exactly(` call, and prose is never rejected
+/// as Rust that does not lex.
 #[test]
 fn a_file_that_is_not_rust_is_not_lexed_as_rust() {
     let notes = "An \"open quote and a 'tick.\n";
@@ -579,6 +579,11 @@ fn a_file_that_is_not_rust_is_not_lexed_as_rust() {
     );
     let sneaky =
         "# it's an \"open quote\nROM_SIGNATURE = [0x4E, 0x75]\nhit = find_exactly(rom, sig)\n";
+    let same_line_python = "\
+log('two words', find_exactly(rom, sig))
+print(n // 2, find_exactly(rom, sig))
+x = {'k v': find_exactly(rom, sig)}
+";
     for path in ["rust/psiv-pack/src/notes.md", "rust/psiv-pack/src/notes.py"] {
         let caught = rom_signatures_in(path, sneaky);
         assert_eq!(caught.len(), 2, "{path}: {caught:?}");
@@ -594,7 +599,44 @@ fn a_file_that_is_not_rust_is_not_lexed_as_rust() {
                 .any(|(line, reason)| *line == 3 && reason.contains("find_exactly")),
             "{path}: {caught:?}"
         );
+        let calls = rom_signatures_in(path, same_line_python);
+        assert_eq!(calls.len(), 3, "{path}: {calls:?}");
+        for expected_line in 1..=3 {
+            assert!(
+                calls
+                    .iter()
+                    .any(|(line, reason)| *line == expected_line && reason.contains("find_exactly")),
+                "{path} line {expected_line}: {calls:?}"
+            );
+        }
     }
+    for sig_line in [
+        "FOO_SIGNATURE = b'\\xde\\xad'\n",
+        "FOO_SIGNATURE: bytes = bytes.fromhex(\"deadbeef\")\n",
+        "FOO_SIGNATURE = bytearray([1, 2])\n",
+        "FOO_SIGNATURE = 'DE AD'\n",
+        "const B_SIGNATURE: &[u8] = br#\"NuNq\"#;\n",
+    ] {
+        let caught = rom_signatures_in("rust/psiv-pack/src/notes.py", sig_line);
+        assert_eq!(caught.len(), 1, "{sig_line}: {caught:?}");
+        assert!(
+            caught
+                .iter()
+                .any(|(line, reason)| *line == 1 && reason.contains("SIGNATURE")),
+            "{sig_line}: {caught:?}"
+        );
+    }
+    let clean = "\
+my_find_exactly(rom, sig)
+find_exactly_one(rom, sig)
+SIGNATURE_PIN = [1, 2]
+FOO_SIGNATURE = \"not hex\"
+FOO_SIGNATURE == [1, 2]
+";
+    assert!(
+        rom_signatures_in("rust/psiv-pack/src/notes.py", clean).is_empty(),
+        "non-matching forms must stay clean"
+    );
     assert!(!rom_signatures_in("rust/psiv-pack/src/rom.rs", notes).is_empty());
 }
 

@@ -33,10 +33,11 @@
 //!   (the PNG magic header's file excepted), raw byte/hex `SIGNATURE`
 //!   constants, `find_exactly(` opcode searches, and non-digest hex
 //!   byte-sequence literals of five or more bytes fail; pin retail regions by
-//!   `(offset, length, SHA-256)` instead. Constants and calls are read from
-//!   code tokens (a `.rs` source that does not lex fails unread; any other
-//!   file is tokenized one line at a time so an unmatched quote cannot hide
-//!   later lines). This needs no local input.
+//!   `(offset, length, SHA-256)` instead. In `.rs` sources, constants and calls
+//!   are read from Rust code tokens (a `.rs` source that does not lex fails
+//!   unread); in any other file under the guarded tree, they are read by a
+//!   whole-text typed scanner, the same way hex literals are. This needs no
+//!   local input.
 //!
 //! Only paths and counts are printed; the pack's names and values never leave
 //! the process.
@@ -498,30 +499,151 @@ pub fn tiles_in(text: &str, allowed: &[&str]) -> Vec<usize> {
     found
 }
 
-/// Code tokens of `text` under the signature guard. A `.rs` file lexes as
-/// one unit and fails unread if broken; any other file is tokenized one line
-/// at a time so an unclosed quote cannot swallow later lines.
-fn guarded_code_tokens<'a>(name: &str, text: &'a str) -> Result<Vec<rust::Token<'a>>, String> {
-    if name.ends_with(".rs") {
-        let tokens = rust::tokens(text);
-        if let Some(error) = tokens.iter().find_map(rust::error) {
-            return Err(format!(
-                "does not lex, so its signatures are unread: {error}"
-            ));
-        }
-        return Ok(rust::code_tokens(&tokens));
+fn is_quoted_hex_bytes(rhs: &str, quote: char) -> bool {
+    let Some(rest) = rhs.strip_prefix(quote) else {
+        return false;
+    };
+    let Some(end) = rest.find(quote) else {
+        return false;
+    };
+    let inner = &rest[..end];
+    !inner.is_empty()
+        && inner.bytes().any(|b| b.is_ascii_hexdigit())
+        && inner.bytes().all(|b| b.is_ascii_hexdigit() || b == b' ')
+}
+
+fn is_raw_byte_string_prefix(rhs: &str, python: bool) -> bool {
+    let br_hash_quote = rhs
+        .strip_prefix("br")
+        .is_some_and(|rest| rest.trim_start_matches('#').starts_with('"'));
+    if rhs.starts_with("b\"") || br_hash_quote {
+        return true;
     }
-    let mut code = Vec::new();
-    let mut offset = 0;
-    for (index, line_text) in text.split_inclusive('\n').enumerate() {
-        for mut token in rust::code_tokens(&rust::tokens(line_text)) {
-            token.offset += offset;
-            token.line = index + 1;
-            code.push(token);
-        }
-        offset += line_text.len();
+    python
+        && (rhs.starts_with("b'")
+            || rhs.starts_with("br'")
+            || rhs.starts_with("rb\"")
+            || rhs.starts_with("rb'"))
+}
+
+fn text_raw_bytes_rhs(rhs: &str, python: bool) -> bool {
+    if is_quoted_hex_bytes(rhs, '"') || (python && is_quoted_hex_bytes(rhs, '\'')) {
+        return true;
     }
-    Ok(code)
+    if rhs.starts_with('[') || is_raw_byte_string_prefix(rhs, python) {
+        return true;
+    }
+    if !python {
+        return rhs.starts_with("&[");
+    }
+    if rhs.starts_with('(') {
+        return true;
+    }
+    if let Some(after) = rhs.strip_prefix("bytes.fromhex")
+        && after
+            .chars()
+            .next()
+            .is_none_or(|c| !c.is_alphanumeric() && c != '_')
+    {
+        return true;
+    }
+    ["bytes", "bytearray"].into_iter().any(|prefix| {
+        rhs.strip_prefix(prefix)
+            .is_some_and(|after| after.trim_start_matches([' ', '\t']).starts_with('('))
+    })
+}
+
+fn strip_rust_const_prefix(trimmed: &str) -> Option<&str> {
+    let mut rest = trimmed;
+    if let Some(after_pub) = rest.strip_prefix("pub") {
+        let after_vis = if let Some(after_paren) = after_pub.strip_prefix('(') {
+            let close = after_paren.find(')')?;
+            &after_paren[close + 1..]
+        } else {
+            after_pub
+        };
+        if !after_vis.starts_with([' ', '\t']) {
+            return None;
+        }
+        rest = after_vis.trim_start_matches([' ', '\t']);
+    }
+    let after_const = rest.strip_prefix("const")?;
+    after_const
+        .starts_with([' ', '\t'])
+        .then(|| after_const.trim_start_matches([' ', '\t']))
+}
+
+/// Whole-text scanner for `SIGNATURE` constants in guarded non-`.rs` files.
+fn text_signature_constants(text: &str) -> Vec<usize> {
+    let mut found = Vec::new();
+    let mut line_offset = 0;
+    for raw_line in text.split_inclusive('\n') {
+        let line = raw_line.trim_end_matches(['\r', '\n']);
+        let leading = line.len() - line.trim_start_matches([' ', '\t']).len();
+        let trimmed = &line[leading..];
+        let matched = if let Some(after_const) = strip_rust_const_prefix(trimmed) {
+            let ident_len = after_const
+                .bytes()
+                .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                .count();
+            let ident = &after_const[..ident_len];
+            let rest = after_const[ident_len..].trim_start_matches([' ', '\t']);
+            is_signature_name(ident)
+                && rest.starts_with([':', '='])
+                && rest.find('=').is_some_and(|eq| {
+                    let after_eq = &rest[eq + 1..];
+                    !after_eq.starts_with('=')
+                        && text_raw_bytes_rhs(after_eq.trim_start_matches([' ', '\t']), false)
+                })
+        } else {
+            let ident_len = trimmed
+                .bytes()
+                .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                .count();
+            let ident = &trimmed[..ident_len];
+            let rest = trimmed[ident_len..].trim_start_matches([' ', '\t']);
+            let after_eq = if let Some(rhs) = rest.strip_prefix('=') {
+                Some(rhs)
+            } else if let Some(after_colon) = rest.strip_prefix(':') {
+                after_colon.find('=').and_then(|eq| {
+                    let annotation = after_colon[..eq].trim_matches([' ', '\t']);
+                    (!annotation.is_empty()).then_some(&after_colon[eq + 1..])
+                })
+            } else {
+                None
+            };
+            is_signature_name(ident)
+                && after_eq.is_some_and(|rhs| {
+                    !rhs.starts_with('=')
+                        && text_raw_bytes_rhs(rhs.trim_start_matches([' ', '\t']), true)
+                })
+        };
+        if matched {
+            found.push(line_offset + leading);
+        }
+        line_offset += raw_line.len();
+    }
+    found
+}
+
+/// Whole-text scanner for `find_exactly(` calls in guarded non-`.rs` files.
+fn text_find_exactly_calls(text: &str) -> Vec<usize> {
+    const NAME: &str = "find_exactly";
+    let mut found = Vec::new();
+    let mut at = 0;
+    while let Some(relative) = text[at..].find(NAME) {
+        let start = at + relative;
+        let after = start + NAME.len();
+        let word_start = text[..start]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !c.is_alphanumeric() && c != '_');
+        if word_start && text[after..].trim_start().starts_with('(') {
+            found.push(start);
+        }
+        at = after;
+    }
+    found
 }
 
 /// `(line, reason)` for committed ROM byte signatures in extractor source (#461).
@@ -535,18 +657,28 @@ pub fn rom_signatures_in(name: &str, text: &str) -> BTreeSet<(usize, String)> {
         return found;
     }
     let line = |at: usize| text[..at].matches('\n').count() + 1;
-    let code = match guarded_code_tokens(name, text) {
-        Ok(code) => code,
-        Err(reason) => {
-            found.insert((1, reason));
+    let (sig_offsets, call_offsets) = if name.ends_with(".rs") {
+        let tokens = rust::tokens(text);
+        if let Some(error) = tokens.iter().find_map(rust::error) {
+            found.insert((
+                1,
+                format!("does not lex, so its signatures are unread: {error}"),
+            ));
             return found;
         }
+        let code = rust::code_tokens(&tokens);
+        (signature_constants(text, &code), find_exactly_calls(&code))
+    } else {
+        (
+            text_signature_constants(text),
+            text_find_exactly_calls(text),
+        )
     };
-    for at in signature_constants(text, &code) {
+    for at in sig_offsets {
         let reason = "raw byte/hex SIGNATURE constant (pin by offset, length and SHA-256, #461)";
         found.insert((line(at), reason.to_owned()));
     }
-    for at in find_exactly_calls(&code) {
+    for at in call_offsets {
         let reason = "find_exactly opcode search (use a fixed-offset SHA-256 pin, #461)";
         found.insert((line(at), reason.to_owned()));
     }
