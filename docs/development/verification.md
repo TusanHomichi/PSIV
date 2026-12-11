@@ -53,12 +53,17 @@ thread/allocator metadata files are `/sys/devices/system/cpu/online` and
 `/proc/sys/vm/overcommit_memory`. It recompiles the CLI with injected reads to
 prove rejection. Other hosts explicitly skip this Linux audit; a missing tracer
 on Linux fails. Only an absent ROM skips: an unreadable, wrong, or truncated
-image fails. Evidence stays under `build/pack-inputs-<pid>/`: the traces, both
-binaries (`psiv-pack` and `psiv-pack-injected`), and the traced tree, with the
-injected `rust/psiv-pack/src/main.rs` in place. Both builds run in one build
-tree, `build/pack-inputs-target/tree/`, inside the release target, both shared
-with every other run. `sync_tree` (in
-`rust/psiv-pack/tests/support/input_audit.rs`) mirrors the repository's files
+image fails. Each run writes under its own `build/pack-inputs-<pid>/`: the
+traces, both binaries (`psiv-pack` and `psiv-pack-injected`), and the traced
+tree, with the injected `rust/psiv-pack/src/main.rs` in place. A failed run
+keeps that directory as evidence and prints where; a passing run removes it
+as its last step (`psiv_testkit::EvidenceDir`), unlinking its output symlinks
+without following them. A directory already at that path, an earlier run's
+under a reused process id, fails the run and is left alone. Both builds run
+in one build tree, `build/pack-inputs-target/tree/`, inside the release
+target, both shared with every other run and never removed by one.
+`sync_tree` (in `rust/psiv-pack/tests/support/input_audit.rs`) mirrors the
+repository's files
 into it by content: an unchanged file keeps its modification time, so crates.io
 dependencies and unchanged crates stay built; a file that differs, the previous
 run's injected `main.rs` included, is rewritten newer than any build, so its

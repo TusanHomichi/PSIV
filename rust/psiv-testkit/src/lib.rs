@@ -1,6 +1,7 @@
 //! Scratch directories for the workspace's tests, the campaign runner's
-//! replay save store, and (on Unix) `mirror_files`, which keeps a build
-//! tree equal to the repository's files by content.
+//! replay save store, [`EvidenceDir`] (a run's directory at a fixed path,
+//! kept as evidence unless the run passes), and (on Unix) `mirror_files`,
+//! which keeps a build tree equal to the repository's files by content.
 //!
 //! The tests in one binary run on parallel threads, and several `cargo test`
 //! processes (other checkouts' suites) share the system temp directory. So a
@@ -17,11 +18,13 @@ use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+mod evidence;
 #[cfg(unix)]
 mod mirror;
 #[cfg(test)]
 mod tests;
 
+pub use evidence::EvidenceDir;
 #[cfg(unix)]
 pub use mirror::mirror_files;
 

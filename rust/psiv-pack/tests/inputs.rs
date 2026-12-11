@@ -16,10 +16,14 @@ fn actual_rust_builder_reads_only_declared_inputs_and_rejects_injected_reads() {
     let Some(bytes) = audit::retail_bytes(&repo.join(rom_name)) else {
         return;
     };
-    // Everything is kept under build/, including failed traces and the mutated
-    // candidate. No ignored input other than the verified ROM enters the tree
-    // this run traces in, and none at all the tree it builds from.
-    let scratch = create_run_root(&repo.join(format!("build/pack-inputs-{}", std::process::id())));
+    // This run's directory under build/ holds its traces, both binaries and
+    // the traced tree with the injected candidate. A failed run keeps it as
+    // evidence; only the end of a passing run removes it. No ignored input
+    // other than the verified ROM enters the tree this run traces in, and
+    // none at all the tree it builds from.
+    let scratch = psiv_testkit::EvidenceDir::create(
+        &repo.join(format!("build/pack-inputs-{}", std::process::id())),
+    );
     // One release target and one build tree inside it serve every run. The
     // build tree mirrors the repository by content (sync_tree): an unchanged
     // file keeps the time of the build that last read it, so the crates.io
@@ -120,7 +124,7 @@ fn actual_rust_builder_reads_only_declared_inputs_and_rejects_injected_reads() {
     );
     assert!(pack.join("manifest.json").is_file());
     eprintln!(
-        "[pack-inputs] clean tracked tree + ROM, full Rust pack: {seconds:.2}s; evidence {}",
+        "[pack-inputs] clean tracked tree + ROM, full Rust pack: {seconds:.2}s; run directory {}",
         scratch.display()
     );
 
@@ -230,6 +234,9 @@ fn actual_rust_builder_reads_only_declared_inputs_and_rejects_injected_reads() {
         "[pack-inputs] rejected all {} injected Rust input/link dependencies",
         bad.len()
     );
+    let run = scratch.to_path_buf();
+    scratch.passed();
+    eprintln!("[pack-inputs] passed; removed {}", run.display());
 }
 
 #[cfg(not(target_os = "linux"))]
