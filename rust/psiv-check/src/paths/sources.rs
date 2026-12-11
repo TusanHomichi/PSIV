@@ -4,26 +4,24 @@
 //! alone on their lines are one piece, so a quoted section name may wrap
 //! across them.
 
-use crate::lex::rust::{Token, ident, string_content, tokens, trivia};
+use crate::lex::rust::{code_tokens, ident, string_content, tokens};
 use crate::lex::{Class, Span, spans};
 use crate::markdown::{Document, Piece};
-use ra_ap_rustc_lexer::{LiteralKind, TokenKind};
+use ra_ap_rustc_lexer::TokenKind;
 
 /// A path built on a Rust crate's directory: `(line, the string's offset,
 /// the path)`, from `concat!(env!("CARGO_MANIFEST_DIR"), "/x")` or
 /// `Path::new(env!("CARGO_MANIFEST_DIR")).join("x")`.
 pub fn manifest_paths(source: &str) -> Vec<(usize, usize, &str)> {
-    let code: Vec<Token> = tokens(source)
-        .into_iter()
-        .filter(|token| !trivia(token.kind))
-        .collect();
+    let code = code_tokens(&tokens(source));
     let is = |at: usize, text: &str| code.get(at).is_some_and(|token| token.text == text);
     let mut found = Vec::new();
     for (at, token) in code.iter().enumerate() {
         let opens = matches!(token.kind, TokenKind::Ident) && ident(token) == "env";
-        let named = code.get(at + 3).is_some_and(|name| {
-            string_content(name).is_some_and(|content| content == Ok("CARGO_MANIFEST_DIR"))
-        });
+        let named = code
+            .get(at + 3)
+            .and_then(string_content)
+            .is_some_and(|content| content == "CARGO_MANIFEST_DIR");
         if !(opens && is(at + 1, "!") && is(at + 2, "(") && named && is(at + 4, ")")) {
             continue;
         }
@@ -39,15 +37,11 @@ pub fn manifest_paths(source: &str) -> Vec<(usize, usize, &str)> {
             continue;
         }
         let Some(path) = code.get(next) else { continue };
-        if let TokenKind::Literal {
-            kind: LiteralKind::Str { terminated: true },
-            ..
-        } = path.kind
+        if let Some(content) = string_content(path)
+            && !content.contains('\n')
         {
-            let content = &path.text[1..path.text.len() - 1];
-            if !content.contains(['"', '\n']) {
-                found.push((path.line, path.offset + 1, content));
-            }
+            let offset = content.as_ptr() as usize - source.as_ptr() as usize;
+            found.push((path.line, offset, content));
         }
     }
     found

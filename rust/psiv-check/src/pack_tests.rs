@@ -34,10 +34,7 @@ pub fn names(flake: &str) -> Result<Vec<String>, String> {
 pub fn functions<'a>(sources: impl IntoIterator<Item = &'a str>) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
     for source in sources {
-        let code: Vec<rust::Token> = rust::tokens(source)
-            .into_iter()
-            .filter(|token| !rust::trivia(token.kind))
-            .collect();
+        let code = rust::code_tokens(&rust::tokens(source));
         for pair in code.windows(2) {
             let is_ident =
                 |token: &rust::Token| matches!(token.kind, TokenKind::Ident | TokenKind::RawIdent);

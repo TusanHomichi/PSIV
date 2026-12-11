@@ -55,13 +55,16 @@ pub struct Heading {
 #[derive(Debug, Default)]
 pub struct Document {
     pub headings: Vec<Heading>,
-    /// `(line, target)` of every inline link and image.
+    /// `(line, target)` of every link and image, and of every reference
+    /// definition no link uses (at the definition's line), in line order.
     pub links: Vec<(usize, String)>,
     pub fences: Vec<Fence>,
     /// The line of every table row and the text of its first cell.
     pub rows: Vec<(usize, String)>,
     /// The prose a reader sees, one piece per block: text, inline code (in
-    /// its backticks) and HTML, outside fenced blocks and link targets.
+    /// its backticks) and HTML, outside fenced blocks and link targets. An
+    /// inline HTML tag and a footnote reference part the text around them,
+    /// as a blank would.
     pub pieces: Vec<Piece>,
     /// Every line inside a fenced block, its fences included.
     pub fenced: HashSet<usize>,
@@ -107,13 +110,16 @@ impl Document {
         let mut fence: Option<(Fence, Range<usize>)> = None;
         let mut cell: Option<(usize, String)> = None;
         let mut first_cell = false;
+        // The labels reference links use, resolved once every event is read.
+        let mut used: Vec<String> = Vec::new();
         let flush = |piece: &mut Piece, pieces: &mut Vec<Piece>| {
             if !piece.text.trim().is_empty() {
                 pieces.push(std::mem::take(piece));
             }
             *piece = Piece::default();
         };
-        for (event, range) in Parser::new_ext(text, options()).into_offset_iter() {
+        let mut events = Parser::new_ext(text, options()).into_offset_iter();
+        for (event, range) in events.by_ref() {
             let line = line_of(range.start);
             match event {
                 Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => {
@@ -171,16 +177,21 @@ impl Document {
                     Tag::Link {
                         link_type,
                         dest_url,
+                        id,
                         ..
                     }
                     | Tag::Image {
                         link_type,
                         dest_url,
+                        id,
                         ..
                     },
                 ) => {
                     if !matches!(link_type, LinkType::Autolink | LinkType::Email) {
                         document.links.push((line, dest_url.into_string()));
+                    }
+                    if !id.is_empty() {
+                        used.push(id.into_string());
                     }
                 }
                 Event::Start(tag) => {
@@ -223,7 +234,7 @@ impl Document {
                     cell.iter_mut()
                         .for_each(|(_, open)| open.push_str(&content));
                 }
-                Event::Html(content) | Event::InlineHtml(content) => {
+                Event::Html(content) => {
                     // An HTML block's lines read as one run, like a paragraph's.
                     for (index, part) in content.split_inclusive('\n').enumerate() {
                         let part = part
@@ -232,11 +243,39 @@ impl Document {
                         piece.push(&part, line + index);
                     }
                 }
-                Event::SoftBreak | Event::HardBreak => piece.push(" ", line),
+                Event::InlineHtml(content) => {
+                    // A tag (`<br>`, `<span>`) parts the text on either side.
+                    piece.push(" ", line);
+                    for (index, part) in content.split_inclusive('\n').enumerate() {
+                        piece.push(part, line + index);
+                    }
+                    piece.push(" ", line + content.matches('\n').count());
+                }
+                Event::SoftBreak | Event::HardBreak | Event::FootnoteReference(_) => {
+                    piece.push(" ", line);
+                }
                 _ => {}
             }
         }
         flush(&mut piece, &mut document.pieces);
+        // A definition no link uses is still a target a reader may follow.
+        let definitions = events.reference_definitions();
+        let used: HashSet<usize> = used
+            .iter()
+            .filter_map(|label| definitions.get(label))
+            .map(|definition| definition.span.start)
+            .collect();
+        let mut unused: Vec<(usize, String)> = definitions
+            .iter()
+            .filter(|(_, definition)| !used.contains(&definition.span.start))
+            .map(|(_, definition)| {
+                let line = line_of(definition.span.start);
+                (line, definition.dest.to_string())
+            })
+            .collect();
+        unused.sort();
+        document.links.extend(unused);
+        document.links.sort_by_key(|(line, _)| *line);
         document
     }
 
@@ -347,7 +386,9 @@ mod tests {
 
     #[test]
     fn links_skip_code_and_autolinks() {
-        let text = "[a](b.md#c) and `[x](y)` and [d](<e f.md> \"t\")\n![i](p.png) <https://x.org> [r]\n\n[r]: ref.md\n";
+        // A label matches its definition whatever its case; a definition no
+        // link uses is read at its own line.
+        let text = "[a](b.md#c) and `[x](y)` and [d](<e f.md> \"t\")\n![i](p.png) <https://x.org> [R]\n\n[r]: ref.md\n[u]: x.md\n";
         let document = Document::parse(text);
         let links: Vec<(usize, &str)> = document
             .links
@@ -356,7 +397,27 @@ mod tests {
             .collect();
         assert_eq!(
             links,
-            [(1, "b.md#c"), (1, "e f.md"), (2, "p.png"), (2, "ref.md")]
+            [
+                (1, "b.md#c"),
+                (1, "e f.md"),
+                (2, "p.png"),
+                (2, "ref.md"),
+                (5, "x.md")
+            ]
+        );
+    }
+
+    #[test]
+    fn inline_html_and_footnote_references_part_the_text() {
+        let text = "| b.md<br>docs/a.md | <span>x.md</span>[^n] |\n| --- | --- |\n\n[^n]: t.md\n";
+        let pieces: Vec<String> = Document::parse(text)
+            .pieces
+            .iter()
+            .map(|piece| piece.text.split_whitespace().collect::<Vec<_>>().join(" "))
+            .collect();
+        assert_eq!(
+            pieces,
+            ["b.md <br> docs/a.md", "<span> x.md </span>", "t.md"]
         );
     }
 

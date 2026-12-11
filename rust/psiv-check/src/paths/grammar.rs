@@ -4,16 +4,21 @@
 //! `/` and `-`) that a template may continue: a glob (`*`, a `?` inside the
 //! token), a placeholder (`$NAME`, `%s`) or a bracketed one (`{name}`,
 //! `<tool>`, `[x]`, `$(cmd)`) closed before the next blank. A trailing `.`
-//! or `/` is punctuation, a trailing `-` a name prefix (a template). The
-//! token then reads as:
+//! or `/` is punctuation. The token then reads as:
 //!
 //! - a climbing path, `../x`;
-//! - a repository path, under one of `PATH_PREFIXES`; with a template it is
-//!   checked up to its last whole directory, and a range of siblings
-//!   (`a/03_A.md..11_B.md`) at both ends;
+//! - a repository path, under one of `PATH_PREFIXES`, and a range of
+//!   siblings (`a/03_A.md..11_B.md`) at both ends;
 //! - a Godot resource, `res://x`, under `godot/`;
 //! - a bare file name ending in a checked suffix, or a hyphenated dotfile
 //!   (`.godot-version`).
+//!
+//! A template or a trailing `-` reads back to the whole file name before
+//! it, when that is one (`x.rs*`, `docs/a.md?plain=1`, `docs/a.md-`): for a
+//! bare name its checked suffix or dotfile shape, for a path a letter-led
+//! extension on its last name. Otherwise a path's template is checked up to
+//! its last whole directory (`rust/kit-*` is `rust`), and a trailing `-` is
+//! part of the name as written (`rust/kit-`).
 //!
 //! Not a token: one led by `$` or `~` (a variable's or a home path), `/` (an
 //! absolute path or a URL's host) or `...` (an elided path). A `#anchor`
@@ -131,6 +136,27 @@ fn template_dir(token: &str) -> Option<&str> {
         .filter(|dir| !dir.is_empty())
 }
 
+/// What a token checks, `whole` telling a whole file name: with a template,
+/// the whole file name before it, else its last whole directory (None when
+/// there is none); without one, the whole file name before a trailing `-`,
+/// else the token as written.
+fn checked(token: &str, template: bool, whole: fn(&str) -> bool) -> Option<&str> {
+    if template {
+        let head = before_template(token);
+        return if whole(head) {
+            Some(head)
+        } else {
+            template_dir(token)
+        };
+    }
+    let head = token.trim_end_matches('-');
+    Some(if head.len() < token.len() && whole(head) {
+        head
+    } else {
+        token
+    })
+}
+
 /// The paths a range spells: `a/03_A.md..11_B.md` is `a/03_A.md` and
 /// `a/11_B.md`; a `..` before a `/` climbs and splits nothing.
 fn range_paths(path: &str) -> Vec<String> {
@@ -187,6 +213,23 @@ fn is_bare(token: &str) -> bool {
         .any(|suffix| name.len() > suffix.len() && name.ends_with(suffix))
 }
 
+/// Whether `token` reads as a bare file name or a dotfile.
+fn is_bare_or_dotfile(token: &str) -> bool {
+    is_bare(token) || is_dotfile(token)
+}
+
+/// Whether the path `token` ends in a whole file name: a name, then an
+/// extension that starts with a letter (`gone.tscn`, not `kit-` or
+/// `godot-4.7`).
+fn is_file(token: &str) -> bool {
+    let name = token.rsplit('/').next().unwrap_or(token);
+    name.rsplit_once('.').is_some_and(|(stem, extension)| {
+        !stem.trim_start_matches('.').is_empty()
+            && extension.starts_with(|c: char| c.is_ascii_alphabetic())
+            && extension.chars().all(|c| c.is_ascii_alphanumeric())
+    })
+}
+
 /// A `#anchor` opening `text`: `[\w-]+` after the `#`.
 fn anchor(text: &str) -> Option<&str> {
     let rest = text.strip_prefix('#')?;
@@ -207,16 +250,14 @@ fn classify<'t>(text: &'t str, at: usize, end: usize, template: bool) -> Option<
             .next_back()
             .is_some_and(is_word);
     let mut token = raw.trim_end_matches(['.', '/']);
-    let template = template || token.ends_with('-');
-    let anchor = if token.len() == raw.len() && !template {
+    let anchor = if token.len() == raw.len() && !template && !token.ends_with('-') {
         anchor(&text[end..])
     } else {
         None
     };
     if resource {
         let path = token.get(2..).unwrap_or_default();
-        let path = if template { template_dir(path)? } else { path };
-        let path = path.trim_end_matches('/');
+        let path = checked(path, template, is_file)?.trim_end_matches('/');
         return (!path.is_empty()).then(|| Found {
             at,
             kind: Kind::Root,
@@ -245,11 +286,7 @@ fn classify<'t>(text: &'t str, at: usize, end: usize, template: bool) -> Option<
         })
     };
     if token.starts_with("../") {
-        let path = if template {
-            template_dir(token)?
-        } else {
-            token
-        };
+        let path = checked(token, template, is_file)?;
         let climbed = path.trim_start_matches("../");
         return if climbed.is_empty() || climbed.chars().all(|c| c == '.' || c == '/') {
             None
@@ -258,17 +295,17 @@ fn classify<'t>(text: &'t str, at: usize, end: usize, template: bool) -> Option<
         };
     }
     if under_prefix(token) {
+        let path = checked(token, template, is_file)?;
         let paths = if template {
-            vec![template_dir(token)?.to_owned()]
+            vec![path.to_owned()]
         } else {
-            range_paths(token)
+            range_paths(path)
         };
         return found(Kind::Path, paths);
     }
-    if !template && (is_dotfile(token) || is_bare(token)) {
-        return found(Kind::Bare, vec![token.to_owned()]);
-    }
-    None
+    let name =
+        checked(token, template, is_bare_or_dotfile).filter(|name| is_bare_or_dotfile(name))?;
+    found(Kind::Bare, vec![name.to_owned()])
 }
 
 /// Every reference `text` makes, in order.
@@ -326,11 +363,11 @@ mod tests {
     #[test]
     fn a_glob_or_name_prefix_is_checked_to_its_directory() {
         assert_eq!(
-            read("The kit crates live in `rust/kit-*`; see rust/kit-* and rust/psiv-."),
+            read("The kit crates live in `rust/kit-*`; see rust/kit-* and rust/kit-."),
             [
                 one(Kind::Path, "rust"),
                 one(Kind::Path, "rust"),
-                one(Kind::Path, "rust")
+                one(Kind::Path, "rust/kit-")
             ]
         );
         assert_eq!(
@@ -342,6 +379,26 @@ mod tests {
                 one(Kind::Path, "docs"),
             ]
         );
+    }
+
+    #[test]
+    fn a_whole_file_name_before_a_template_or_dash_is_checked_as_written() {
+        assert_eq!(
+            read(
+                "x.gd[1] y.rs* .z-version[1] docs/a.md?plain=1 docs/a.md- res://f.tscn?x ../b.md{x}"
+            ),
+            [
+                one(Kind::Bare, "x.gd"),
+                one(Kind::Bare, "y.rs"),
+                one(Kind::Bare, ".z-version"),
+                one(Kind::Path, "docs/a.md"),
+                one(Kind::Path, "docs/a.md"),
+                one(Kind::Root, "godot/f.tscn"),
+                one(Kind::Parent, "../b.md"),
+            ]
+        );
+        // A version is no extension, so its glob still reads to the directory.
+        assert_eq!(read("tools/godot-4.7*"), [one(Kind::Path, "tools")]);
     }
 
     #[test]

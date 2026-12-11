@@ -1,6 +1,7 @@
 //! The Nix expression language, lexed far enough to read a list of strings
 //! out of a flake: comments, double-quoted and indented strings (with their
-//! `${...}` interpolations), identifiers and single-character punctuation.
+//! `${...}` interpolations, whose expressions are lexed the same way),
+//! identifiers and single-character punctuation.
 
 /// One token: an identifier, a string's content or a punctuation character.
 #[derive(Debug, Clone, PartialEq)]
@@ -28,28 +29,61 @@ impl<'t> Lexer<'t> {
         format!("line {}: {what}", self.line())
     }
 
-    /// Past a `${...}` interpolation whose `${` was just read.
+    /// Past a `${...}` interpolation whose `${` was just read: an expression,
+    /// lexed like any other code, up to the `}` that closes it.
     fn interpolation(&mut self) -> Result<(), String> {
         let mut depth = 1usize;
         while depth > 0 {
-            let c = self
-                .rest()
-                .chars()
-                .next()
-                .ok_or_else(|| self.error("unterminated ${"))?;
-            match c {
-                '{' => depth += 1,
-                '}' => depth -= 1,
-                '"' => {
-                    self.at += 1;
-                    self.string()?;
-                    continue;
-                }
-                _ => {}
+            match self.token()? {
+                None => return Err(self.error("unterminated ${")),
+                Some((_, Token::Punct('{'))) => depth += 1,
+                Some((_, Token::Punct('}'))) => depth -= 1,
+                Some(_) => {}
             }
-            self.at += c.len_utf8();
         }
         Ok(())
+    }
+
+    /// The next token and its line, whitespace and comments skipped; None
+    /// at the end of the text.
+    fn token(&mut self) -> Result<Option<(usize, Token<'t>)>, String> {
+        loop {
+            let rest = self.rest();
+            let Some(c) = rest.chars().next() else {
+                return Ok(None);
+            };
+            if c.is_whitespace() {
+                self.at += c.len_utf8();
+            } else if c == '#' {
+                self.at = rest.find('\n').map_or(self.text.len(), |end| self.at + end);
+            } else if let Some(comment) = rest.strip_prefix("/*") {
+                let end = comment
+                    .find("*/")
+                    .ok_or_else(|| self.error("unterminated comment"))?;
+                self.at += end + 4;
+            } else {
+                let line = self.line();
+                let token = if c == '"' {
+                    self.at += 1;
+                    Token::Str(self.string()?)
+                } else if rest.starts_with("''") {
+                    self.at += 2;
+                    Token::Str(self.indented()?)
+                } else if c.is_ascii_alphabetic() || c == '_' {
+                    let length = rest
+                        .find(|c: char| {
+                            !(c.is_ascii_alphanumeric() || matches!(c, '_' | '\'' | '-'))
+                        })
+                        .unwrap_or(rest.len());
+                    self.at += length;
+                    Token::Ident(&rest[..length])
+                } else {
+                    self.at += c.len_utf8();
+                    Token::Punct(c)
+                };
+                return Ok(Some((line, token)));
+            }
+        }
     }
 
     /// A double-quoted string's content, its opening quote read.
@@ -109,36 +143,8 @@ impl<'t> Lexer<'t> {
 pub fn tokens(text: &str) -> Result<Vec<(usize, Token<'_>)>, String> {
     let mut lexer = Lexer { text, at: 0 };
     let mut found = Vec::new();
-    while let Some(c) = lexer.rest().chars().next() {
-        let line = lexer.line();
-        if c.is_whitespace() {
-            lexer.at += c.len_utf8();
-        } else if c == '#' {
-            lexer.at = text[lexer.at..]
-                .find('\n')
-                .map_or(text.len(), |end| lexer.at + end);
-        } else if lexer.rest().starts_with("/*") {
-            let end = text[lexer.at + 2..]
-                .find("*/")
-                .ok_or_else(|| lexer.error("unterminated comment"))?;
-            lexer.at += end + 4;
-        } else if c == '"' {
-            lexer.at += 1;
-            found.push((line, Token::Str(lexer.string()?)));
-        } else if lexer.rest().starts_with("''") {
-            lexer.at += 2;
-            found.push((line, Token::Str(lexer.indented()?)));
-        } else if c.is_ascii_alphabetic() || c == '_' {
-            let length = lexer
-                .rest()
-                .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '\'' | '-')))
-                .unwrap_or(lexer.rest().len());
-            found.push((line, Token::Ident(&text[lexer.at..lexer.at + length])));
-            lexer.at += length;
-        } else {
-            found.push((line, Token::Punct(c)));
-            lexer.at += c.len_utf8();
-        }
+    while let Some(token) = lexer.token()? {
+        found.push(token);
     }
     Ok(found)
 }
@@ -173,5 +179,27 @@ mod tests {
         assert_eq!(string_list(&tokens, "packTests"), Some(vec!["one", "two"]));
         assert_eq!(string_list(&tokens, "absent"), None);
         assert!(super::tokens("x = \"open").is_err());
+    }
+
+    #[test]
+    fn an_interpolation_holds_comments_strings_and_primed_names() {
+        for text in [
+            "probeG = \"${ /* { */ \"x\" }\";",
+            "probeH = \"${ ''{'' }\";",
+            "probeI = ''a ${ # {\n b } c'';",
+            "probeJ = \"${ a'' }\";",
+            "probeK = \"${ { b = \"}\"; }.b }\";",
+        ] {
+            let tokens = tokens(text).unwrap_or_else(|error| panic!("{text}: {error}"));
+            assert_eq!(tokens.len(), 4, "{text}: {tokens:?}");
+        }
+        for text in [
+            "x = \"${ /* open }\";",
+            "x = \"${ ''open }\";",
+            "x = \"${ y \";",
+            "x = \"${ \"open }\";",
+        ] {
+            assert!(tokens(text).is_err(), "{text}");
+        }
     }
 }

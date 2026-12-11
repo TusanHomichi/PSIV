@@ -42,48 +42,75 @@ pub fn trivia(kind: TokenKind) -> bool {
     )
 }
 
+/// The tokens of the grammar among `tokens`: trivia left out.
+pub fn code_tokens<'a>(tokens: &[Token<'a>]) -> Vec<Token<'a>> {
+    tokens
+        .iter()
+        .filter(|token| !trivia(token.kind))
+        .copied()
+        .collect()
+}
+
+/// Why the lexer could not finish `token`, if it could not: a string
+/// literal or block comment left open, a raw string's malformed hashes, or
+/// a character outside the grammar.
+pub fn error(token: &Token) -> Option<String> {
+    let what = match token.kind {
+        TokenKind::BlockComment {
+            terminated: false, ..
+        } => "unterminated block comment".to_owned(),
+        TokenKind::Literal {
+            kind:
+                LiteralKind::Str { terminated: false }
+                | LiteralKind::ByteStr { terminated: false }
+                | LiteralKind::CStr { terminated: false },
+            ..
+        } => "unterminated string literal".to_owned(),
+        TokenKind::Literal {
+            kind:
+                LiteralKind::RawStr { n_hashes: None }
+                | LiteralKind::RawByteStr { n_hashes: None }
+                | LiteralKind::RawCStr { n_hashes: None },
+            ..
+        } => "malformed raw string".to_owned(),
+        TokenKind::Unknown | TokenKind::InvalidIdent => format!("{:?} is not Rust", token.text),
+        _ => return None,
+    };
+    Some(format!("line {}: {what}", token.line))
+}
+
 /// An identifier's name, `r#` left out.
 pub fn ident<'a>(token: &Token<'a>) -> &'a str {
     token.text.strip_prefix("r#").unwrap_or(token.text)
 }
 
 /// A string literal's content as written, between its delimiters; None for
-/// a token that is not a string literal, an error for one left open.
-pub fn string_content<'a>(token: &Token<'a>) -> Option<Result<&'a str, String>> {
+/// a token that is not a whole string literal (`error` says why one is not).
+pub fn string_content<'a>(token: &Token<'a>) -> Option<&'a str> {
     let TokenKind::Literal { kind, .. } = token.kind else {
         return None;
     };
-    let open = |terminated: bool| {
-        if !terminated {
-            return Err(format!("line {}: unterminated string literal", token.line));
-        }
-        let start = token.text.find('"').map_or(0, |at| at + 1);
-        Ok(&token.text[start..token.text.len() - 1])
-    };
-    let raw = |hashes: Option<u8>| {
-        let hashes = usize::from(
-            hashes.ok_or_else(|| format!("line {}: malformed raw string", token.line))?,
-        );
-        let start = token.text.find('"').map_or(0, |at| at + 1);
-        Ok(&token.text[start..token.text.len() - 1 - hashes])
-    };
-    Some(match kind {
-        LiteralKind::Str { terminated }
-        | LiteralKind::ByteStr { terminated }
-        | LiteralKind::CStr { terminated } => open(terminated),
+    let hashes = match kind {
+        LiteralKind::Str { terminated: true }
+        | LiteralKind::ByteStr { terminated: true }
+        | LiteralKind::CStr { terminated: true } => 0,
         LiteralKind::RawStr { n_hashes }
         | LiteralKind::RawByteStr { n_hashes }
-        | LiteralKind::RawCStr { n_hashes } => raw(n_hashes),
+        | LiteralKind::RawCStr { n_hashes } => usize::from(n_hashes?),
         _ => return None,
-    })
+    };
+    let start = token.text.find('"')? + 1;
+    token.text.get(start..token.text.len() - 1 - hashes)
 }
 
 /// The comments and string literals of `source`, one span per line. A
-/// source the lexer cannot finish (a literal or block comment left open, a
-/// character outside the grammar) is an error.
+/// source the lexer cannot finish (`error`) is an error.
 pub fn spans(source: &str) -> Result<Vec<Span<'_>>, String> {
     let mut found = Vec::new();
     for token in tokens(source) {
+        if let Some(error) = error(&token) {
+            return Err(error);
+        }
         match token.kind {
             TokenKind::LineComment { doc_style } => {
                 let marker = 2 + usize::from(doc_style.is_some());
@@ -96,13 +123,7 @@ pub fn spans(source: &str) -> Result<Vec<Span<'_>>, String> {
                     own_line: opens_line(source, token.offset),
                 });
             }
-            TokenKind::BlockComment {
-                doc_style,
-                terminated,
-            } => {
-                if !terminated {
-                    return Err(format!("line {}: unterminated block comment", token.line));
-                }
+            TokenKind::BlockComment { doc_style, .. } => {
                 let marker = match doc_style {
                     Some(DocStyle::Outer | DocStyle::Inner) => 3,
                     None => 2,
@@ -118,13 +139,9 @@ pub fn spans(source: &str) -> Result<Vec<Span<'_>>, String> {
             }
             TokenKind::Literal { .. } => {
                 if let Some(content) = string_content(&token) {
-                    let content = content?;
                     let offset = content.as_ptr() as usize - source.as_ptr() as usize;
                     found.extend(split_lines(source, offset, token.line, Class::Str, content));
                 }
-            }
-            TokenKind::Unknown | TokenKind::InvalidIdent => {
-                return Err(format!("line {}: {:?} is not Rust", token.line, token.text));
             }
             _ => {}
         }

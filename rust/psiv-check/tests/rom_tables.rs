@@ -548,6 +548,26 @@ fn find_exactly_named_in_a_comment_or_string_is_no_call() {
     );
 }
 
+/// Only a Rust source must lex as Rust: another file under the guarded tree
+/// is still read for hex literals, never reported as Rust that does not lex.
+#[test]
+fn a_file_that_is_not_rust_is_not_lexed_as_rust() {
+    let notes = "An \"open quote and a 'tick.\n";
+    assert!(rom_signatures_in("rust/psiv-pack/src/notes.md", notes).is_empty());
+    let found = rom_signatures_in(
+        "rust/psiv-pack/src/notes.md",
+        &format!("{notes}ANCHOR = \"DE AD BE EF CA FE\"\n"),
+    );
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found
+            .iter()
+            .all(|(line, reason)| *line == 2 && reason.contains("hex literal")),
+        "{found:?}"
+    );
+    assert!(!rom_signatures_in("rust/psiv-pack/src/rom.rs", notes).is_empty());
+}
+
 #[test]
 fn digests_png_magic_and_short_opcodes_pass() {
     let pin = format!(

@@ -141,6 +141,33 @@ fn a_missing_link_target() {
     assert!(run.has("; 1 problem(s)"), "{}", run.out);
 }
 
+/// A reference definition no link uses still names a target a reader may
+/// follow; the parser yields no event for it, so its target went unchecked.
+#[test]
+fn an_unused_reference_definition() {
+    let run = docs(&[
+        (
+            "docs/report.md",
+            &lines(&[
+                "# Report",
+                "",
+                "See [the other][o].",
+                "",
+                "[O]: other.md",
+                "[u]: gone-unused891.md",
+            ]),
+        ),
+        ("docs/other.md", &lines(&["# Other"])),
+    ]);
+    assert_eq!(run.code, 1, "{}", run.out);
+    assert!(
+        run.has("docs/report.md:6: broken link target: gone-unused891.md"),
+        "{}",
+        run.out
+    );
+    assert!(run.has("; 1 problem(s)"), "{}", run.out);
+}
+
 /// Issue #888: the line scanner missed a link whose text wraps, so its
 /// target went unchecked as a link and was read as a bare file name instead.
 #[test]

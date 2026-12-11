@@ -33,7 +33,9 @@
 //!   (the PNG magic header's file excepted), raw byte/hex `SIGNATURE`
 //!   constants, `find_exactly(` opcode searches, and non-digest hex
 //!   byte-sequence literals of five or more bytes fail; pin retail regions by
-//!   `(offset, length, SHA-256)` instead. This needs no local input.
+//!   `(offset, length, SHA-256)` instead. Constants and calls are read from
+//!   the code tokens of the Rust lexer, so a Rust source that does not lex
+//!   fails unread. This needs no local input.
 //!
 //! Only paths and counts are printed; the pack's names and values never leave
 //! the process.
@@ -43,7 +45,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use ra_ap_rustc_lexer::{LiteralKind, TokenKind};
+use ra_ap_rustc_lexer::TokenKind;
 use serde_json::Value;
 use sha1::{Digest, Sha1};
 use sha2::Sha256;
@@ -221,9 +223,12 @@ fn is_signature_name(name: &str) -> bool {
 /// `bytes.fromhex`, `bytes(` and `bytearray(`.
 fn raw_bytes_value(code: &[rust::Token], value: usize, python: bool) -> bool {
     let text = |at: usize| code.get(at).map_or("", |token| token.text);
-    let hex_string = string_content(code.get(value..).unwrap_or_default()).is_some_and(|content| {
-        !content.is_empty() && content.bytes().all(|b| b.is_ascii_hexdigit() || b == b' ')
-    });
+    let hex_string = code
+        .get(value)
+        .and_then(rust::string_content)
+        .is_some_and(|content| {
+            !content.is_empty() && content.bytes().all(|b| b.is_ascii_hexdigit() || b == b' ')
+        });
     let open = match text(value) {
         "[" => true,
         "&" => !python && text(value + 1) == "[",
@@ -237,28 +242,11 @@ fn raw_bytes_value(code: &[rust::Token], value: usize, python: bool) -> bool {
     open || hex_string
 }
 
-/// A plain string literal's content at the start of `code`.
-fn string_content<'a>(code: &[rust::Token<'a>]) -> Option<&'a str> {
-    let token = code.first()?;
-    matches!(
-        token.kind,
-        TokenKind::Literal {
-            kind: LiteralKind::Str { terminated: true },
-            ..
-        }
-    )
-    .then(|| &token.text[1..token.text.len() - 1])
-}
-
-/// `(line, offset)` of every raw-bytes signature constant in `source`,
-/// read by the Rust lexer: `const NAME ... = value` (after an optional
+/// `(offset)` of every raw-bytes signature constant among `code`, the
+/// code tokens of `source`: `const NAME ... = value` (after an optional
 /// `pub` or `pub(...)`) or `NAME (: type) = value` opening a line, the
 /// value raw bytes; the second form is Python's, so its values are too.
-fn signature_constants(source: &str) -> Vec<usize> {
-    let code: Vec<rust::Token> = rust::tokens(source)
-        .into_iter()
-        .filter(|token| !rust::trivia(token.kind))
-        .collect();
+fn signature_constants(source: &str, code: &[rust::Token]) -> Vec<usize> {
     let mut found = Vec::new();
     for (at, token) in code.iter().enumerate() {
         if !(token.kind == TokenKind::Ident && is_signature_name(token.text)) {
@@ -288,7 +276,7 @@ fn signature_constants(source: &str) -> Vec<usize> {
             .take_while(|next| next.line == token.line)
             .position(|next| next.text == "=");
         if let Some(equals) = equals
-            && raw_bytes_value(&code, at + 1 + equals + 1, bare)
+            && raw_bytes_value(code, at + 1 + equals + 1, bare)
         {
             found.push(if constant {
                 code[at - 1].offset
@@ -300,12 +288,8 @@ fn signature_constants(source: &str) -> Vec<usize> {
     found
 }
 
-/// `(offset)` of every `find_exactly(` call in `source`'s code.
-fn find_exactly_calls(source: &str) -> Vec<usize> {
-    let code: Vec<rust::Token> = rust::tokens(source)
-        .into_iter()
-        .filter(|token| !rust::trivia(token.kind))
-        .collect();
+/// `(offset)` of every `find_exactly(` call among `code`.
+fn find_exactly_calls(code: &[rust::Token]) -> Vec<usize> {
     code.windows(2)
         .filter(|pair| pair[0].text == "find_exactly" && pair[1].text == "(")
         .map(|pair| pair[0].offset)
@@ -517,18 +501,24 @@ pub fn rom_signatures_in(name: &str, text: &str) -> BTreeSet<(usize, String)> {
         return found;
     }
     let line = |at: usize| text[..at].matches('\n').count() + 1;
-    if let Err(error) = lex::rust::spans(text) {
+    // Read once by the Rust lexer, which reads any text; only a Rust source
+    // must lex as Rust.
+    let tokens = rust::tokens(text);
+    if name.ends_with(".rs")
+        && let Some(error) = tokens.iter().find_map(rust::error)
+    {
         found.insert((
             1,
             format!("does not lex, so its signatures are unread: {error}"),
         ));
         return found;
     }
-    for at in signature_constants(text) {
+    let code = rust::code_tokens(&tokens);
+    for at in signature_constants(text, &code) {
         let reason = "raw byte/hex SIGNATURE constant (pin by offset, length and SHA-256, #461)";
         found.insert((line(at), reason.to_owned()));
     }
-    for at in find_exactly_calls(text) {
+    for at in find_exactly_calls(&code) {
         let reason = "find_exactly opcode search (use a fixed-offset SHA-256 pin, #461)";
         found.insert((line(at), reason.to_owned()));
     }

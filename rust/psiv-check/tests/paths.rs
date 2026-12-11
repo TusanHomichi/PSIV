@@ -341,6 +341,76 @@ fn a_name_prefix_glob_checks_its_directory() {
     ]);
 }
 
+/// A whole file name before a template or a trailing `-` is checked as
+/// written: the template grammar read these as their directory, or dropped
+/// a bare name or dotfile, so each passed whatever it named.
+#[test]
+fn a_whole_file_name_before_a_template_or_dash() {
+    let lib = concat!(
+        "// gone891.gd[1]\n",
+        "// gone891.rs*\n",
+        "// gone891.rs?x\n",
+        "// gone891.rs{x}\n",
+        "// .gone-version[1]\n",
+        "// docs/gone891.md?plain=1\n",
+        "// docs/gone891.md?x\n",
+        "// docs/gone891.md-\n",
+        "// res://gone891.tscn?x\n",
+        "// rust/gone891-\n",
+        "// gone891.rs$x gone891.rs%s gone891.rs<x>\n",
+    );
+    let mut messages = vec![
+        "lib.rs:1: file name matches no file: gone891.gd",
+        "lib.rs:2: file name matches no file: gone891.rs",
+        "lib.rs:3: file name matches no file: gone891.rs",
+        "lib.rs:4: file name matches no file: gone891.rs",
+        "lib.rs:5: file name matches no file: .gone-version",
+        "lib.rs:6: path not found: docs/gone891.md",
+        "lib.rs:7: path not found: docs/gone891.md",
+        "lib.rs:8: path not found: docs/gone891.md",
+        "lib.rs:9: path not found: godot/gone891.tscn",
+        "lib.rs:10: path not found: rust/gone891-",
+    ];
+    let run = repo().check(&[("lib.rs", lib)], &["paths"]);
+    assert_eq!(run.code, 1, "{}", run.out);
+    for message in &messages {
+        assert!(run.has(message), "{message}: {}", run.out);
+    }
+    messages.extend(["lib.rs:11: file name matches no file: gone891.rs"; 3]);
+    assert!(
+        run.has(&format!("; {} problem(s)", messages.len())),
+        "{}",
+        run.out
+    );
+    // The globs and templates around them still read to their directory.
+    assert_passes(&[
+        ("rust/kit-a/Cargo.toml", "[package]\n"),
+        ("tools/native/a.gd", "extends Node\n"),
+        (
+            "lib.rs",
+            "// rust/kit-* and tools/native/*.gd and docs/{name}.md\n",
+        ),
+    ]);
+}
+
+/// An inline HTML tag parts the text around it, as a blank would: a table
+/// cell's `<br>` merged its neighbours into one dropped template token.
+#[test]
+fn inline_html_parts_the_paths_beside_it() {
+    assert_fails(
+        &[(
+            "docs/b.md",
+            "# B\n\n| What | Where |\n| --- | --- |\n| GONE_LOG891.md<br>tools/x | a |\n| <span>docs/gone891.md</span><br/>b | c |\n",
+        )],
+        &[
+            "docs/b.md:5: file name matches no file: GONE_LOG891.md",
+            "docs/b.md:5: path not found: tools/x",
+            "docs/b.md:6: path not found: docs/gone891.md",
+            "; 3 problem(s)",
+        ],
+    );
+}
+
 #[test]
 fn a_glob_under_a_missing_directory() {
     assert_fails(

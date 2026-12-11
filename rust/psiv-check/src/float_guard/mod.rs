@@ -2,7 +2,7 @@
 //! No type inference, macro expansion, or generated/included documentation.
 
 mod docs;
-use crate::lex::rust::{Token, ident, tokens, trivia};
+use crate::lex::rust::{Token, code_tokens, ident, tokens, trivia};
 pub use docs::{Example, examples};
 use ra_ap_rustc_lexer::{DocStyle, LiteralKind, TokenKind};
 use serde::Serialize;
@@ -78,7 +78,7 @@ pub fn float_sites(source: &str) -> Vec<Site> {
 
 /// [`float_sites`] over an already-lexed source.
 fn sites_in(stream: &[Token<'_>]) -> Vec<Site> {
-    let tokens: Vec<_> = stream.iter().filter(|t| !trivia(t.kind)).collect();
+    let tokens = code_tokens(stream);
     let mut sites = Vec::new();
     let mut macros = Vec::new();
     for (i, token) in tokens.iter().enumerate() {
@@ -112,7 +112,7 @@ fn sites_in(stream: &[Token<'_>]) -> Vec<Site> {
                 });
                 let receiver = i >= 2
                     && tokens[i - 1].text == "."
-                    && (receiver_ident(tokens[i - 2])
+                    && (receiver_ident(&tokens[i - 2])
                         || matches!(tokens[i - 2].kind, TokenKind::Literal { .. })
                         || matches!(tokens[i - 2].text, ")" | "]" | "}"));
                 !(integer_chain && receiver && !macros.last().copied().unwrap_or(false))

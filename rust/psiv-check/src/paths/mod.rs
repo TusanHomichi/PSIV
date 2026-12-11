@@ -12,8 +12,10 @@
 //!   beside the file that names it first (a Markdown link's way), then from
 //!   the repository root, then, inside a Rust crate, from that crate
 //!   (`tests/runner.rs`). A template (`oracle/states/{name}.json`,
-//!   `tools/native/*.gd`) is checked up to its last whole directory, and a
-//!   range of siblings (`docs/scenes/03_A.md..11_B.md`) at both ends;
+//!   `tools/native/*.gd`, `rust/kit-*`) is checked up to its last whole
+//!   directory, unless a whole file name comes before it
+//!   (`docs/a.md?plain=1`, read as `docs/a.md`); a range of siblings
+//!   (`docs/scenes/03_A.md..11_B.md`) is checked at both ends;
 //! - a climbing path (`../battle/BATTLE_RULES.md`), read beside its file and
 //!   from its crate; one that climbs out of the repository is not checked;
 //! - a path built on a crate's directory (`concat!(env!("CARGO_MANIFEST_DIR"),
@@ -22,7 +24,8 @@
 //! - a bare file name (`native_alshline.gd`, `RUNNER_LOG.md`,
 //!   `rust-toolchain.toml`) ending in `.md`, `.gd`, `.rs`, `.py` or `.toml`,
 //!   or a hyphenated dotfile name (`.godot-version`), that resolves nowhere
-//!   and that no file of the change ends with;
+//!   and that no file of the change ends with, a template after it read
+//!   back to the name (`x.gd[1]` is `x.gd`);
 //! - a section of a Markdown file the file does not have: `path.md#anchor`
 //!   must be a heading's slug, and a quoted name after the path
 //!   (`` `path.md` "Heading" ``, `` `path.md`'s "Heading" ``, `path.md,
@@ -43,8 +46,10 @@
 //!
 //! Not read, so a stale reference there passes: a section cited without
 //! quotes, JSON outside the campaign routes, configuration files as sources,
-//! a path assembled at run time from pieces, and a quoted section name
-//! wrapped across lines of a string literal. Sources that name paths outside
+//! a path assembled at run time from pieces, a quoted section name wrapped
+//! across lines of a string literal, and a path inside a Markdown HTML block
+//! that touches a tag (`<td>tools/x</td>` reads as the template `tools`; an
+//! inline tag in a paragraph or table cell parts the text like a blank). Sources that name paths outside
 //! the change on purpose are listed in `EXEMPT`, with the reason; an entry
 //! that no longer matches its file is itself a problem, so the list cannot
 //! rot.
@@ -86,11 +91,42 @@ pub type Exempt<'a> = (&'a str, Option<&'a [&'a str]>);
 /// Sources that name paths outside the change on purpose. Each token must
 /// still occur in its file, and each file must exist.
 pub const EXEMPT: &[Exempt] = &[
-    // This checker's own documentation, this table and its grammar's and
-    // reader's tests name examples.
+    // This checker's own documentation names examples, and this table names
+    // every token it lets fail.
     (SOURCE, None),
-    ("rust/psiv-check/src/paths/grammar.rs", None),
-    ("rust/psiv-check/src/paths/sources.rs", None),
+    // The grammar's and the reader's documentation and tests name examples.
+    (
+        "rust/psiv-check/src/paths/grammar.rs",
+        Some(&[
+            "../x",
+            "../b.md",
+            "../x/y.md",
+            "res://x",
+            "a/03_A.md..11_B.md",
+            "a/03_A.md",
+            "a/11_B.md",
+            "docs/a.md",
+            "docs/b.md",
+            "docs/scenes/03_A.md",
+            "docs/scenes/11_B.md",
+            "godot/f.tscn",
+            "godot/ui",
+            "rust/kit-",
+            "tools/run.py",
+            "b.md",
+            "c.md",
+            "x.gd",
+            "x.rs",
+            "y.rs",
+            "RUNNER_LOG.md",
+            ".godot-version-x",
+            ".z-version",
+        ]),
+    ),
+    (
+        "rust/psiv-check/src/paths/sources.rs",
+        Some(&["../x", "docs/a.md", "tools/godot", "a.py"]),
+    ),
     // The other checks' unit tests name the files of the trees they build.
     ("rust/psiv-check/src/citations/mod.rs", Some(&["n.md"])),
     (
@@ -108,6 +144,11 @@ pub const EXEMPT: &[Exempt] = &[
         ]),
     ),
     ("rust/psiv-check/src/lanes.rs", Some(&["a.rs"])),
+    // The signature guard reads a file it is only told the name of.
+    (
+        "rust/psiv-check/tests/rom_tables.rs",
+        Some(&["rust/psiv-pack/src/notes.md"]),
+    ),
     (
         "rust/psiv-check/src/markdown.rs",
         Some(&[

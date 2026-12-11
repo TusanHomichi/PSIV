@@ -1,11 +1,38 @@
 //! JSON through `serde_json`: the string values of a document, each at its
 //! place in the source.
 
-use std::collections::BTreeMap;
+use std::fmt;
 
+use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, Visitor};
 use serde_json::value::RawValue;
 
 use super::{Class, Span};
+
+/// An object's member values in source order, every value of a repeated key
+/// kept: a map would keep only the last, and hide the others unread.
+struct Members<'t>(Vec<&'t RawValue>);
+
+impl<'de> Deserialize<'de> for Members<'de> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Values;
+        impl<'de> Visitor<'de> for Values {
+            type Value = Members<'de>;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+                formatter.write_str("a JSON object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut values = Vec::new();
+                while let Some((IgnoredAny, value)) = map.next_entry::<IgnoredAny, &RawValue>()? {
+                    values.push(value);
+                }
+                Ok(Members(values))
+            }
+        }
+        deserializer.deserialize_map(Values)
+    }
+}
 
 /// Every string value under `value`, a slice of `source`.
 fn strings<'t>(
@@ -16,9 +43,8 @@ fn strings<'t>(
     let text = value.get();
     match text.as_bytes().first() {
         Some(b'{') => {
-            let members: BTreeMap<String, &RawValue> =
-                serde_json::from_str(text).map_err(|error| error.to_string())?;
-            for member in members.into_values() {
+            let Members(members) = serde_json::from_str(text).map_err(|error| error.to_string())?;
+            for member in members {
                 strings(source, member, found)?;
             }
         }
@@ -74,5 +100,16 @@ mod tests {
             ]
         );
         assert!(spans("{\"open\": ").is_err());
+    }
+
+    #[test]
+    fn every_value_of_a_repeated_key_is_read() {
+        let source = "{\"note\": \"first\", \"note\": [\"second\"]}";
+        let found: Vec<&str> = spans(source)
+            .unwrap_or_else(|error| panic!("{error}"))
+            .into_iter()
+            .map(|span| span.text)
+            .collect();
+        assert_eq!(found, ["first", "second"]);
     }
 }
