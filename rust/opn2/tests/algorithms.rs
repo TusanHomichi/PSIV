@@ -343,3 +343,56 @@ fn each_key_bit_keys_its_own_operator() {
         assert_eq!(heard, expected, "`$28` bit {}", operator + 4);
     }
 }
+
+/// The output from the sample computed when a write lands, for a TL write
+/// on S4 on channels 1..6, which S4 takes up at once: the FM output latch
+/// and the delay after the pan stage.
+const HEARD: [usize; 6] = [1, 2, 1, 2, 1, 2];
+
+/// A four-operator note on `channel` at `from`, all four at full level,
+/// with `to` written on a sounding note: the output from the sample the
+/// write lands before.
+fn changed_algorithm(channel: usize, from: u8, to: u8) -> Vec<[i32; 2]> {
+    let mut chip = common::chip();
+    common::set_algorithm(&mut chip, channel, from, 0);
+    for (operator, multiple) in [1, 2, 3, 4].into_iter().enumerate() {
+        common::set_operator(
+            &mut chip,
+            channel,
+            operator,
+            Operator::SINE.with_multiple(multiple),
+        );
+    }
+    common::set_pitch(&mut chip, channel, BLOCK, FNUM);
+    common::settle(&mut chip);
+    key(&mut chip, channel, 0xF);
+    render(&mut chip, 301);
+    common::set_algorithm(&mut chip, channel, to, 0);
+    render(&mut chip, 300)
+}
+
+#[test]
+fn an_algorithm_reaches_s3s_modulators_a_sample_late_and_the_carriers_at_once() {
+    // Algorithms 3 and 7 both leave S3 unmodulated, while S2's modulators
+    // and the carriers differ. Switched to algorithm 0 or 1, whose S3
+    // hears S2's output from the sample before, they sound the same from
+    // the sample the write lands before: S3 keeps the old algorithm's
+    // modulators for that sample, and the new carriers and the other
+    // modulators, at once on channels 3-6, are the same. Taking the whole
+    // algorithm at once would modulate S3 with the S2 the old algorithms
+    // left apart. Channels 1 and 2 take S2's modulators late too, so their
+    // S2 already differs. The measurements placed S3 of channels 4 and 5
+    // late and S2 of channel 5 at once; see the channel module.
+    for (channel, &heard) in HEARD.iter().enumerate().skip(2) {
+        for to in [0, 1] {
+            let from_3 = changed_algorithm(channel, 3, to);
+            let from_7 = changed_algorithm(channel, 7, to);
+            assert_ne!(from_3[..heard], from_7[..heard], "channel {}", channel + 1);
+            assert!(
+                from_3[heard..] == from_7[heard..],
+                "channel {}, algorithm {to}",
+                channel + 1
+            );
+        }
+    }
+}

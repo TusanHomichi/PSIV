@@ -392,51 +392,177 @@ fn a_key_on_finds_the_old_ar_when_ar_is_written_two_or_three_samples_after_it() 
     }
 }
 
+/// Where a slot stands when the boundary of [`keyed_with_ar`] comes.
+#[derive(Clone, Copy, Debug)]
+enum SlotState {
+    /// Never keyed since power-on.
+    Fresh,
+    /// Keyed off 1,800 samples before, at RR 15: fully released.
+    Released,
+    /// Keyed off 1,800 samples before, at RR 4: still releasing.
+    Releasing,
+}
+
+/// The order of AR and `$28` on one boundary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Order {
+    /// AR `new` written a number of samples before the key-on.
+    Before(usize),
+    /// AR, then `$28`, with no sample between them.
+    ArThenKey,
+    /// `$28`, then AR, with no sample between them.
+    KeyThenAr,
+}
+
+/// The sample the key-ons land before, give or take a place in the update
+/// cycle.
+const KEYED_AT: usize = 2200;
+
+/// Samples before the key-on that [`slot_in`] leaves the chip.
+const LEAD: usize = 20;
+
+/// A lone note (algorithm 7) at block 4, F-number 1083, SL 0 and D2R 0 on
+/// one slot, at AR `old` and KS `key_scale`, in `state`, `LEAD` samples
+/// before [`KEYED_AT`].
+fn slot_in(channel: usize, operator: usize, state: SlotState, key_scale: u8, old: u8) -> Opn2 {
+    let patch = |attack_rate: u8, release_rate: u8| Operator {
+        key_scale_attack: (key_scale << 6) | attack_rate,
+        sustain_release: release_rate,
+        ..Operator::SINE
+    };
+    let release_rate = match state {
+        SlotState::Fresh => {
+            let mut chip = lone(channel, operator, patch(old, 4), 4, 1083);
+            render(&mut chip, KEYED_AT - LEAD);
+            return chip;
+        }
+        SlotState::Released => 15,
+        SlotState::Releasing => 4,
+    };
+    let mut chip = lone(channel, operator, patch(31, release_rate), 4, 1083);
+    render(&mut chip, 100);
+    key(&mut chip, channel, 0xF);
+    render(&mut chip, KEYED_AT - 1800 - 100);
+    key(&mut chip, channel, 0);
+    write_operator_register(
+        &mut chip,
+        channel,
+        operator,
+        0x50,
+        patch(old, 4).key_scale_attack,
+    );
+    render(&mut chip, 1800 - LEAD);
+    chip
+}
+
+/// [`slot_in`]'s chip keyed on `LEAD + place` samples on, with `ar`
+/// written to its slot in `order`: the 400 samples from the key-on.
+fn keyed_with_ar(
+    chip: &Opn2,
+    channel: usize,
+    operator: usize,
+    (ar, place): (u8, usize),
+    order: Order,
+) -> Vec<[i32; 2]> {
+    let mut chip = chip.clone();
+    render(&mut chip, place);
+    let write_ar = |chip: &mut Opn2| write_operator_register(chip, channel, operator, 0x50, ar);
+    match order {
+        Order::Before(samples) => {
+            render(&mut chip, LEAD - samples);
+            write_ar(&mut chip);
+            render(&mut chip, samples);
+            key(&mut chip, channel, 0xF);
+        }
+        Order::ArThenKey => {
+            render(&mut chip, LEAD);
+            write_ar(&mut chip);
+            key(&mut chip, channel, 0xF);
+        }
+        Order::KeyThenAr => {
+            render(&mut chip, LEAD);
+            key(&mut chip, channel, 0xF);
+            write_ar(&mut chip);
+        }
+    }
+    render(&mut chip, 400)
+}
+
+/// Whether AR attacks at once, at rate 62 or 63, at key code 18 (block 4,
+/// F-number 1083): the manual's `2R + Rks`.
+fn instant(key_scale: u8, attack_rate: u8) -> bool {
+    attack_rate > 0 && 2 * attack_rate + (18 >> (3 - key_scale)) >= 62
+}
+
+/// Patches whose key-on AR the order of AR and `$28` decides: `(KS, old
+/// AR, new AR)`. AR 30 and 31, and AR 22 at KS 3, attack at once; AR 0
+/// never starts, AR 10 crawls and AR 20 rises over about 200 samples.
+const AR_CHANGES: [(u8, u8, u8); 7] = [
+    (0, 0, 31),
+    (0, 0, 30),
+    (0, 10, 31),
+    (0, 10, 30),
+    (3, 0, 22),
+    (0, 31, 20),
+    (0, 0, 20),
+];
+
 #[test]
-fn an_instant_attack_written_on_its_key_ons_boundary_stalls_s3_of_channels_3_to_6() {
-    // Not measured: the AR slot rule's consequence for a writer that does
-    // not wait out the busy flag. AR 31 written on the key-on's own boundary
-    // reaches S3 of channels 3-6 (slots 8-11) a sample after their key edge,
-    // so their attack starts at the old AR 0 and, raised to rate 62, stalls
-    // at full attenuation. Every other slot, and every slot with AR written
-    // a sample before the key-on, plays the note as if AR were long written.
+fn an_ar_written_right_before_its_key_on_reaches_every_slots_key_on() {
+    // Measured with AR and `$28` on one boundary, no sample between them,
+    // with the slot fresh from power-on, fully released, or still
+    // releasing: written first, the new AR starts every slot's attack, S3
+    // of channels 3-6 (slots 8-11) included, whose key edge comes a sample
+    // before their AR does, so the note plays as if AR were long written.
+    // Written after the `$28`, the AR misses those four slots' key-ons:
+    // from 0 or 10 to 30 or 31, they stay silent from rest and start low
+    // from a release under way. The measured changes are the instant
+    // attacks from AR 0 and 10; the KS-scaled AR 22, the instant attack
+    // slowed to AR 20, and AR 0 to 20 follow from the same rule. Every
+    // other slot, and every slot with AR written a sample or two before
+    // its key-on, finds the new AR whichever the order.
     for channel in 0..6 {
         for operator in 0..4 {
-            let name = format!("channel {} S{}", channel + 1, operator + 1);
-            for keyed_at in 200..203 {
-                let note = |ar_before: usize| {
-                    let patch = Operator {
-                        key_scale_attack: 0,
-                        sustain_release: 0x0F,
-                        ..Operator::SINE
-                    };
-                    let mut chip = lone(channel, operator, patch, 4, 1083);
-                    render(&mut chip, keyed_at - ar_before);
-                    write_operator_register(&mut chip, channel, operator, 0x50, 31);
-                    render(&mut chip, ar_before);
-                    key(&mut chip, channel, 0xF);
-                    render(&mut chip, 400)
-                };
-                let settled = note(9);
-                assert!(
-                    settled.iter().any(|sample| *sample != settled[0]),
-                    "{name}: the note with AR written 9 samples before sounds"
-                );
-                assert!(
-                    note(1) == settled,
-                    "{name} keyed at {keyed_at}: AR written a sample before the key-on"
-                );
-                let same = note(0);
-                if (8..12).contains(&slot(channel, operator)) {
-                    assert!(
-                        same.iter().all(|sample| *sample == same[0]),
-                        "{name} keyed at {keyed_at}: AR on the key-on's boundary stalls"
-                    );
-                } else {
-                    assert!(
-                        same == settled,
-                        "{name} keyed at {keyed_at}: AR on the key-on's boundary"
-                    );
+            let late_attack = (8..12).contains(&slot(channel, operator));
+            for state in [SlotState::Fresh, SlotState::Released, SlotState::Releasing] {
+                for (key_scale, old, new) in AR_CHANGES {
+                    let chip = slot_in(channel, operator, state, key_scale, old);
+                    for place in 0..3 {
+                        let name = format!(
+                            "channel {} S{}, {state:?}, KS {key_scale}, AR {old} to {new}, key-on at {}",
+                            channel + 1,
+                            operator + 1,
+                            KEYED_AT + place
+                        );
+                        let ar = (key_scale << 6) | new;
+                        let run =
+                            |order| keyed_with_ar(&chip, channel, operator, (ar, place), order);
+                        let settled = run(Order::Before(9));
+                        assert!(
+                            settled.iter().any(|sample| *sample != settled[0]),
+                            "{name}: the note sounds"
+                        );
+                        for samples in [1, 2] {
+                            assert!(
+                                run(Order::Before(samples)) == settled,
+                                "{name}: AR {samples} samples before the key-on"
+                            );
+                        }
+                        assert!(run(Order::ArThenKey) == settled, "{name}: AR, then `$28`");
+                        let key_then_ar = run(Order::KeyThenAr);
+                        if !late_attack {
+                            assert!(key_then_ar == settled, "{name}: `$28`, then AR");
+                        } else if instant(key_scale, old) != instant(key_scale, new) {
+                            assert!(key_then_ar != settled, "{name}: `$28`, then AR");
+                        }
+                        let from_rest = !matches!(state, SlotState::Releasing);
+                        if late_attack && from_rest && old == 0 && instant(key_scale, new) {
+                            assert!(
+                                key_then_ar.iter().all(|sample| *sample == key_then_ar[0]),
+                                "{name}: `$28`, then AR, stalls"
+                            );
+                        }
+                    }
                 }
             }
         }

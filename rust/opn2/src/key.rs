@@ -18,6 +18,10 @@
 //! edges in one sample: the first, and its reversal. A third edge written
 //! between the same two samples cancels the second, which keeps the line
 //! short and leaves the envelope in the register's final state.
+//!
+//! **AR riding a key-on.** A `$28` written right after an AR on one
+//! boundary carries that AR with its key-on edge, for the slots whose key
+//! edge would otherwise arrive before the AR does (see [`crate::timing`]).
 
 use crate::timing::{Delay, MAX_KEY_DELAY};
 
@@ -54,6 +58,14 @@ impl Edges {
     }
 }
 
+/// What one boundary's `$28` writes send one operator.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Written {
+    edges: Edges,
+    /// The AR a key-on edge among them carries.
+    attack_rate: Option<u8>,
+}
+
 /// What the envelope sees of `$28` in one sample.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct KeyInput {
@@ -61,6 +73,9 @@ pub(crate) struct KeyInput {
     pub(crate) edges: Edges,
     /// The key state they leave, held until the next edge.
     pub(crate) level: bool,
+    /// The AR written right before the `$28` that made a key-on edge among
+    /// them, on that write's boundary, for the key-on to start with.
+    pub(crate) attack_rate: Option<u8>,
 }
 
 impl KeyInput {
@@ -70,6 +85,17 @@ impl KeyInput {
         KeyInput {
             edges: Edges::None,
             level,
+            attack_rate: None,
+        }
+    }
+
+    /// Edges arriving this sample, carrying no AR.
+    #[cfg(test)]
+    pub(crate) fn edges(edges: Edges, level: bool) -> Self {
+        KeyInput {
+            edges,
+            level,
+            attack_rate: None,
         }
     }
 }
@@ -81,10 +107,10 @@ pub(crate) struct KeyLine {
     register: bool,
     /// The bit as the envelope has it.
     delivered: bool,
-    /// The edges written since the last sample.
-    written: Edges,
-    /// The edges on their way to the envelope.
-    line: Delay<Edges, MAX_KEY_DELAY>,
+    /// What `$28` wrote since the last sample.
+    written: Written,
+    /// What earlier boundaries wrote, on its way to the envelope.
+    line: Delay<Written, MAX_KEY_DELAY>,
 }
 
 impl KeyLine {
@@ -93,7 +119,7 @@ impl KeyLine {
         KeyLine {
             register: false,
             delivered: false,
-            written: Edges::None,
+            written: Written::default(),
             line: Delay::new(delay),
         }
     }
@@ -104,23 +130,28 @@ impl KeyLine {
         self.register
     }
 
-    /// A `$28` write of this operator's bit.
-    pub(crate) fn write(&mut self, on: bool) {
+    /// A `$28` write of this operator's bit. `attack_rate` is an AR written
+    /// before it on this boundary, which a key-on edge it makes carries.
+    pub(crate) fn write(&mut self, on: bool, attack_rate: Option<u8>) {
         if on != self.register {
             self.register = on;
-            self.written = self.written.then(on);
+            self.written.edges = self.written.edges.then(on);
+            if on && attack_rate.is_some() {
+                self.written.attack_rate = attack_rate;
+            }
         }
     }
 
     /// Advances one sample and returns what reaches the envelope.
     pub(crate) fn clock(&mut self) -> KeyInput {
-        let edges = self.line.push(std::mem::take(&mut self.written));
+        let Written { edges, attack_rate } = self.line.push(std::mem::take(&mut self.written));
         if let Some(last) = edges.states().last() {
             self.delivered = last;
         }
         KeyInput {
             edges,
             level: self.delivered,
+            attack_rate,
         }
     }
 }
@@ -148,12 +179,12 @@ mod tests {
     fn both_edges_take_the_lines_delay() {
         for delay in 1..=MAX_KEY_DELAY {
             let mut line = KeyLine::new(delay);
-            line.write(true);
+            line.write(true, None);
             let inputs = run(&mut line, 6);
             assert_eq!(arrivals(&inputs), [(delay, Edges::One(true))]);
             assert!(inputs[..delay].iter().all(|input| !input.level));
             assert!(inputs[delay..].iter().all(|input| input.level));
-            line.write(false);
+            line.write(false, None);
             assert_eq!(arrivals(&run(&mut line, 6)), [(delay, Edges::One(false))]);
         }
     }
@@ -161,19 +192,19 @@ mod tests {
     #[test]
     fn rewriting_the_same_state_is_no_edge() {
         let mut line = KeyLine::new(2);
-        line.write(false);
-        line.write(true);
-        line.write(true);
+        line.write(false, None);
+        line.write(true, None);
+        line.write(true, None);
         assert_eq!(arrivals(&run(&mut line, 6)), [(2, Edges::One(true))]);
     }
 
     #[test]
     fn off_then_on_between_samples_retriggers() {
         let mut line = KeyLine::new(3);
-        line.write(true);
+        line.write(true, None);
         run(&mut line, 4);
-        line.write(false);
-        line.write(true);
+        line.write(false, None);
+        line.write(true, None);
         let inputs = run(&mut line, 6);
         assert_eq!(arrivals(&inputs), [(3, Edges::Pair(false))]);
         assert!(inputs.last().expect("ran").level);
@@ -182,8 +213,8 @@ mod tests {
     #[test]
     fn on_then_off_between_samples_never_sticks() {
         let mut line = KeyLine::new(3);
-        line.write(true);
-        line.write(false);
+        line.write(true, None);
+        line.write(false, None);
         let inputs = run(&mut line, 6);
         assert_eq!(arrivals(&inputs), [(3, Edges::Pair(true))]);
         assert!(inputs.iter().all(|input| !input.level));
@@ -192,9 +223,9 @@ mod tests {
     #[test]
     fn edges_a_sample_apart_arrive_a_sample_apart() {
         let mut line = KeyLine::new(3);
-        line.write(true);
+        line.write(true, None);
         line.clock();
-        line.write(false);
+        line.write(false, None);
         let inputs = run(&mut line, 6);
         assert_eq!(
             arrivals(&inputs),
@@ -207,13 +238,43 @@ mod tests {
     fn a_third_edge_in_one_sample_cancels_the_second() {
         let mut line = KeyLine::new(2);
         for on in [true, false, true] {
-            line.write(on);
+            line.write(on, None);
         }
         assert_eq!(arrivals(&run(&mut line, 4)), [(2, Edges::One(true))]);
         for on in [false, true, false, true] {
-            line.write(on);
+            line.write(on, None);
         }
         assert_eq!(arrivals(&run(&mut line, 4)), [(2, Edges::Pair(false))]);
+    }
+
+    #[test]
+    fn only_a_key_on_edge_carries_the_ar_written_before_it() {
+        let mut line = KeyLine::new(1);
+        line.write(true, Some(31));
+        let carried: Vec<_> = run(&mut line, 3)
+            .iter()
+            .map(|input| input.attack_rate)
+            .collect();
+        assert_eq!(carried, [None, Some(31), None]);
+        line.write(true, Some(20));
+        line.write(false, Some(20));
+        line.write(false, Some(20));
+        let carried: Vec<_> = run(&mut line, 3)
+            .iter()
+            .map(|input| input.attack_rate)
+            .collect();
+        assert_eq!(carried, [None; 3], "a rewrite and a key-off carry nothing");
+        line.write(true, None);
+        assert!(
+            run(&mut line, 3)
+                .iter()
+                .all(|input| input.attack_rate.is_none())
+        );
+        line.write(false, None);
+        line.write(true, Some(7));
+        let inputs = run(&mut line, 3);
+        assert_eq!(inputs[1].edges, Edges::Pair(false));
+        assert_eq!(inputs[1].attack_rate, Some(7), "a re-key carries it");
     }
 
     #[test]
@@ -234,7 +295,7 @@ mod tests {
                 if roll & 3 == 0 {
                     line.clock();
                 } else {
-                    line.write(roll & 4 != 0);
+                    line.write(roll & 4 != 0, None);
                 }
                 if roll & 0xF00 == 0 {
                     let drained = run(&mut line, delay + 1);

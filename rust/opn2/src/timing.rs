@@ -28,7 +28,8 @@
 //! first slot: a write landing on a sample boundary reaches the slots from
 //! there on within the sample, and the ones before it a sample later. The
 //! first slots ([`Input`]) are 6 for the key edges and most registers, so S1
-//! alone is late; 14 for TL and MUL; and 8 for the F-number from a lone
+//! alone is late; 14 for TL, MUL and which operators the algorithm has
+//! modulate each one (see [`crate::channel`]); and 8 for the F-number from a lone
 //! `$A0`, 16 from an `$A0` written right after its `$A4`. That an `$A0`
 //! lands later behind its `$A4` reads as the chip taking the two writes in
 //! turn, but only that pair was measured. This model gives every other
@@ -49,13 +50,26 @@
 //! with the key-on written two samples before the AR on channels 1 and 2,
 //! whose key path takes those two samples.
 //!
-//! Nothing measured an AR written on its key-on's own boundary, which a
-//! writer waiting out the busy flag never does. There the rule has S3 of
-//! channels 3-6 (slots 8-11), whose key edge comes a sample before their
-//! AR, find the old AR: a patch with an instant attack written with its
-//! key-on leaves them at full attenuation until the next key-on, as an
-//! attack raised to rate 62 or 63 stalls. Written a sample earlier, every
-//! slot finds the new AR.
+//! On S3 of channels 3-6 (slots 8-11) a key edge comes a sample before an
+//! AR written on its own boundary, so the slot rule alone has their key-on
+//! find the old AR. Black-box measurement of AR and `$28` on one boundary,
+//! with no sample between them, shows that write order decides it. Written
+//! after the `$28`, the AR misses those key-ons, as the rule says: with an
+//! old AR of 0 or 10 and a new one of 30 or 31, they stay silent from rest
+//! and from a finished release, and start low from a release under way.
+//! Written before the `$28`, the AR reaches every slot's key-on, those
+//! four included, with the slot fresh from power-on, fully released or
+//! still releasing. So a `$28` right after an AR on one boundary carries
+//! the AR it finds to each key-on edge it makes ([`crate::key`]), and the
+//! slots whose key path is shorter than their AR path
+//! ([`Input::delay`]) start their attack with it. The other slots have
+//! taken that AR up by their key edge anyway, and a later AR from the
+//! boundaries since stands. That a `$28` lands behind an earlier write
+//! reads, as with `$A0` behind `$A4`, as the chip taking the writes in turn;
+//! no measurement covers AR written between two `$28` writes on one
+//! boundary, and this model gives the key-on the AR the `$28` found.
+//! Written a sample or more before the `$28`, AR reaches every slot by its
+//! key edge.
 
 /// The inputs an operator takes up, by the first slot that hears a write
 /// within the sample it lands before (see the module notes).
@@ -65,9 +79,12 @@ pub(crate) enum Input {
     /// but AR and TL: slot 6.
     Control,
     /// AR: slot 14, as written a sample before the boundary, so a write
-    /// reaches each slot a sample after TL's would.
+    /// reaches each slot a sample after TL's would. A key-on whose `$28`
+    /// lands right behind the write carries it sooner (see the module
+    /// notes).
     Attack,
-    /// TL and MUL: slot 14.
+    /// TL, MUL and the algorithm's choice of each operator's modulators:
+    /// slot 14.
     Scale,
     /// The F-number and block from an `$A0` written without its `$A4`:
     /// slot 8.
@@ -93,6 +110,14 @@ impl Input {
     /// it lands before, rather than a sample later.
     pub(crate) const fn reaches_at_once(self, slot: usize) -> bool {
         slot >= self.first_slot()
+    }
+
+    /// Samples from the boundary a write lands on to the first sample the
+    /// operator in `slot` computes with it: none or one by the slot rule,
+    /// and for AR one more, for the sample it waits before the rule.
+    pub(crate) const fn delay(self, slot: usize) -> usize {
+        let behind = matches!(self, Input::Attack) as usize;
+        behind + !self.reaches_at_once(slot) as usize
     }
 }
 
@@ -222,6 +247,16 @@ mod tests {
         let mut delay = Delay::<u32, 2>::filled(2, 7);
         let out: Vec<u32> = (1..=4).map(|value| delay.push(value)).collect();
         assert_eq!(out, [7, 7, 1, 2]);
+    }
+
+    #[test]
+    fn ar_waits_a_sample_more_than_tls_slot_rule() {
+        for slot in 0..24 {
+            let late = usize::from(slot < 14);
+            assert_eq!(Input::Scale.delay(slot), late, "slot {slot}");
+            assert_eq!(Input::Attack.delay(slot), 1 + late, "slot {slot}");
+            assert_eq!(Input::Control.delay(slot), usize::from(slot < 6));
+        }
     }
 
     #[test]

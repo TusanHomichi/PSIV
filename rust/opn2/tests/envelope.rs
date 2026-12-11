@@ -466,3 +466,195 @@ fn a_re_key_keeps_only_the_release_steps_strictly_between_its_edges() {
         }
     }
 }
+
+/// The slots the lowered-SL measurement used: channel 1's S4, channel 4's
+/// S2, and channel 6's S3 and S1.
+const SL_SLOTS: [(usize, usize); 4] = [(0, 3), (3, 1), (5, 2), (5, 0)];
+
+/// One measured regime of a decay with SL lowered mid-decay.
+struct LoweredSl {
+    name: &'static str,
+    key_scale: u8,
+    /// Block 7, F-number 1024 (key code 30), or block 4, F-number 1083
+    /// with the phase stopped near the crest.
+    high: bool,
+    decay_rate: u8,
+    sustain_rate: u8,
+    /// The first of the 12 samples SL 1 lands before.
+    first_write: usize,
+    /// Whether the note still sounds 300 samples after the write.
+    sounding: bool,
+}
+
+const LOWERED_SL: [LoweredSl; 3] = [
+    LoweredSl {
+        name: "A",
+        key_scale: 0,
+        high: false,
+        decay_rate: 28,
+        sustain_rate: 8,
+        first_write: 500,
+        sounding: false,
+    },
+    LoweredSl {
+        name: "AK",
+        key_scale: 3,
+        high: true,
+        decay_rate: 28,
+        sustain_rate: 8,
+        first_write: 290,
+        sounding: false,
+    },
+    LoweredSl {
+        name: "BK",
+        key_scale: 3,
+        high: true,
+        decay_rate: 8,
+        sustain_rate: 28,
+        first_write: 800,
+        sounding: true,
+    },
+];
+
+#[test]
+fn a_sustain_level_lowered_past_the_decay_leaves_it_decaying_at_d1r() {
+    // Measured: an AR 31 note at SL 15 and RR 15, keyed on before sample
+    // 200, with SL 1 written at each of 12 consecutive samples once the
+    // decay is past attenuation 64, SL's band 1. SL is an equality with the
+    // attenuation's top five bits, which the decay has passed, so it decays
+    // on at D1R exactly as if SL were never written: silent 300 samples
+    // later at D1R 28, still sounding at D1R 8. Taking SL as a threshold
+    // would hand it to D2R at once, holding the D1R 28 notes at D2R 8 and
+    // silencing the D1R 8 note at D2R 28.
+    for regime in LOWERED_SL {
+        for (channel, operator) in SL_SLOTS {
+            let name = format!(
+                "regime {}, channel {} S{}",
+                regime.name,
+                channel + 1,
+                operator + 1
+            );
+            let patch = Operator {
+                key_scale_attack: (regime.key_scale << 6) | 31,
+                am_decay: regime.decay_rate,
+                sustain_rate: regime.sustain_rate,
+                sustain_release: 0xFF,
+                ..Operator::SINE
+            };
+            let mut keyed = lone(channel, operator, patch);
+            if regime.high {
+                set_pitch(&mut keyed, channel, 7, 1024);
+            }
+            render(&mut keyed, 200);
+            key(&mut keyed, channel, 0xF);
+            if !regime.high {
+                // A quarter cycle at F-number 1083 is about 30 samples.
+                render(&mut keyed, 34);
+                set_pitch(&mut keyed, channel, 0, 0);
+            }
+            let now = if regime.high { 200 } else { 234 };
+            render(&mut keyed, regime.first_write - now);
+            for j in 0..12 {
+                let mut lowered = keyed.clone();
+                render(&mut lowered, j);
+                let mut control = lowered.clone();
+                write_operator_register(&mut lowered, channel, operator, 0x80, 0x1F);
+                write_operator_register(&mut control, channel, operator, 0x80, 0xFF);
+                let heard = render(&mut lowered, 600);
+                assert!(
+                    heard[..20].iter().any(|frame| *frame != [0, 0]),
+                    "{name}: the note sounds when SL lands before {}",
+                    regime.first_write + j
+                );
+                assert!(
+                    heard == render(&mut control, 600),
+                    "{name}: SL 1 before {} decays on at D1R",
+                    regime.first_write + j
+                );
+                assert_eq!(
+                    heard[300..].iter().any(|frame| *frame != [0, 0]),
+                    regime.sounding,
+                    "{name}: sounding 300 samples after SL 1 before {}",
+                    regime.first_write + j
+                );
+            }
+        }
+    }
+}
+
+/// A note on one operator of `channel` keyed on before sample 200 at block
+/// 4, F-number 1083, with RR 0, whose release holds the level a key-off
+/// leaves through the window: the output from sample 200 to 800 with the
+/// key-off landing before `landing`.
+fn keyed_off(keyed: &Opn2, channel: usize, landing: usize) -> Vec<[i32; 2]> {
+    let mut chip = keyed.clone();
+    let mut output = render(&mut chip, landing - 200);
+    key(&mut chip, channel, 0);
+    output.extend(render(&mut chip, 800 - landing));
+    output
+}
+
+#[test]
+fn a_key_off_reaching_an_attack_on_an_update_sample_takes_no_step() {
+    // Key-offs landing at each of 12 consecutive samples, during an AR 24
+    // attack (rate 50, a step every update) and during a D1R 24 decay
+    // after an AR 31 key-on: at RR 0 the level each leaves holds. A key-off
+    // reaching a decay on an update sample keeps that update's D1R step,
+    // as measured, so it leaves the level of the two key-offs after it. A
+    // key-off reaching an attack on an update sample takes no step there,
+    // so it leaves the level of the two key-offs before it. Measured on
+    // channel 5's S1, whose key path is 2 samples: a key-off landing on a
+    // multiple of 3 reaches it on an update sample, and only those changed
+    // the output against an attack step before the release.
+    let attacking = Operator {
+        key_scale_attack: 24,
+        sustain_release: 0x00,
+        ..Operator::SINE
+    };
+    let decaying = Operator {
+        am_decay: 24,
+        sustain_release: 0xF0,
+        ..Operator::SINE
+    };
+    let landings = 260..273;
+    for channel in 0..6 {
+        for operator in 0..4 {
+            let name = format!("channel {} S{}", channel + 1, operator + 1);
+            let outputs = |patch| {
+                let mut keyed = lone(channel, operator, patch);
+                render(&mut keyed, 200);
+                key(&mut keyed, channel, 0xF);
+                landings
+                    .clone()
+                    .map(|landing| keyed_off(&keyed, channel, landing))
+                    .collect::<Vec<_>>()
+            };
+            let (attack, decay) = (outputs(attacking), outputs(decaying));
+            let same_as_next = |outputs: &[Vec<[i32; 2]>]| {
+                outputs
+                    .windows(2)
+                    .map(|pair| pair[0] == pair[1])
+                    .collect::<Vec<_>>()
+            };
+            let (attack, decay) = (same_as_next(&attack), same_as_next(&decay));
+            // The levels come in groups of three landings, one per update.
+            let groups = decay[..3].iter().filter(|same| !**same).count();
+            assert_eq!(groups, 1, "{name}: decay levels {decay:?}");
+            assert_eq!(decay[3..], decay[..decay.len() - 3], "{name}: decay levels");
+            assert_eq!(
+                attack[1..],
+                decay[..decay.len() - 1],
+                "{name}: attack levels, a landing ahead of the decay's"
+            );
+            if (channel, operator) == (4, 0) {
+                for (index, landing) in landings.clone().enumerate().take(attack.len()) {
+                    assert_eq!(
+                        attack[index],
+                        landing % 3 != 0,
+                        "{name}: key-off before {landing} closes its group"
+                    );
+                }
+            }
+        }
+    }
+}

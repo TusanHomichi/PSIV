@@ -24,8 +24,9 @@
 //! - Black-box measurement of a chip's output against register stimuli: the
 //!   write latencies on every channel (see [Timing](#timing)), the envelope
 //!   update's order within a sample, its step patterns' phase and its
-//!   counter's overflow, the discrete DAC ladder's step sizes, and the 9-bit
-//!   cut and clipping order of the carriers' sum.
+//!   counter's overflow, the sustain level's equality test, the discrete
+//!   DAC ladder's step sizes, and the 9-bit cut and clipping order of the
+//!   carriers' sum.
 //!
 //! Where none of these settles a detail, the model's choice is named where
 //! it is made, such as the vibrato steps between zero and full depth. Each
@@ -77,11 +78,14 @@
 //!
 //! The slot each operator computes in decides which inputs it takes up a
 //! sample late (see the `timing` module): S1 every one, S4 none, and S2 and
-//! S3 TL, MUL and the F-number on some channels, the F-number on more of
+//! S3 TL, MUL, the algorithm's choice of their modulators and the F-number
+//! on some channels, the F-number on more of
 //! them when its `$A0` lands right behind its `$A4`. AR comes a sample later
 //! still, on every slot: its slot rule is TL's, from the value written a
 //! sample before. So a key-on reaching the envelope on the sample AR is
-//! written still finds the old AR, on every channel and slot. On S1 and S4, against
+//! written still finds the old AR, on every channel and slot, unless the AR
+//! was written right before the key-on's own `$28`, on its boundary: that
+//! `$28` carries it to every slot's key-on. On S1 and S4, against
 //! channel 1, channel 2 hears every write a sample later. Channels 3 and 5
 //! hear a key-on a sample sooner and every other write the same. Channel 4
 //! hears a key-on the same, pan the same, and TL, MUL, the F-number, FB and
@@ -127,14 +131,16 @@
 //! 2, 3, 4, 5, 8 or 12 samples later, so that the new attack stands still,
 //! keeps exactly the release steps of the updates strictly between the two
 //! edges. That holds on S1 and S4 of channel 1, S2 of channel 4 and S3 of
-//! channel 6, at all three places.
+//! channel 6, at all three places. A key-off edge reaching an attack drops
+//! its sample's update too, while one reaching a decay or sustain keeps it
+//! (see the `envelope` module).
 //!
 //! The slot rule is the skew of a write landing on a sample boundary. On the
 //! chip a write can also land mid-sample, at any of the 24 slots, and the
 //! operators computed before that slot miss it until the next sample. The
 //! model takes every write on a boundary, so that skew is not modeled. Nor
 //! is a second write on one boundary landing behind the first, except the
-//! measured `$A0` behind its `$A4`.
+//! measured `$A0` behind its `$A4` and `$28` behind an AR.
 //!
 //! # Not modeled
 //!

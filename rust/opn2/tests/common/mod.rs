@@ -188,7 +188,8 @@ pub fn render(chip: &mut Opn2, samples: usize) -> Vec<[i32; 2]> {
 
 /// The samples an AR write takes to reach every operator: channel 3-6's
 /// S3 takes it up two samples after its write, a sample after a key-on
-/// written with it reaches that slot.
+/// written on the same boundary reaches that slot, so a key-on written
+/// there before the AR finds the old one.
 pub const SETTLE: usize = 2;
 
 /// Lets the registers written so far reach every operator before the next

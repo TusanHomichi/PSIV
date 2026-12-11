@@ -18,7 +18,7 @@
 //! input. The input is another operator's output, or the operator's own
 //! feedback, halved: a full-scale modulator moves the phase ±4 cycles.
 
-use crate::envelope::{Envelope, EnvelopeRegisters, total_attenuation};
+use crate::envelope::{Envelope, EnvelopeRegisters, KeyEdges, total_attenuation};
 use crate::key::KeyInput;
 use crate::phase::{self, Pitch};
 use crate::tables::ROMS;
@@ -150,6 +150,13 @@ impl Operator {
         }
     }
 
+    /// AR as written on the boundary now open, when a write there changed
+    /// it: what a `$28` written now carries to its key-ons.
+    pub(crate) fn attack_rate_written_on_boundary(&self) -> Option<u8> {
+        let written = self.written.control.envelope.attack_rate;
+        (written != self.attack_rate_line).then_some(written)
+    }
+
     /// Ends a sample: every input takes up its registers, and AR as written
     /// now starts on its way to the next sample's [`Input::Attack`].
     pub(crate) fn end_sample(&mut self) {
@@ -170,10 +177,12 @@ impl Operator {
     /// tick, then the key edges arriving this sample. A key-off that arrives
     /// on an update sample therefore waits for the next update, as
     /// black-box measurement of key-off finds, and a key-on edge drops its
-    /// sample's update, as measurement of short re-keys finds (see
-    /// [Timing](crate#timing)). `extra_key` holds the key on for this sample
-    /// on top of `$28`; CSM uses it. A key-on edge restarts the phase
-    /// counter.
+    /// sample's update, as measurement of short re-keys finds, as does a
+    /// key-off reaching an attack (see [`crate::envelope`] and
+    /// [Timing](crate#timing)). A key-on starts with the AR its `$28`
+    /// carries, if any (see [`crate::timing`]). `extra_key` holds the key
+    /// on for this sample on top of `$28`; CSM uses it. A key-on edge
+    /// restarts the phase counter.
     pub(crate) fn clock_envelope(
         &mut self,
         keys: KeyInput,
@@ -187,24 +196,28 @@ impl Operator {
         }
         let states = keys.edges.states().chain([keys.level]);
         let states = states.map(|state| state || extra_key);
-        let key_on = self.keys_on(states.clone());
+        let edges = self.key_edges(states.clone());
         self.envelope
-            .before_keys(&registers, key_code, eg_counter, key_on);
+            .before_keys(&registers, key_code, eg_counter, edges);
+        if let Some(attack_rate) = keys.attack_rate.filter(|_| edges.on) {
+            self.registers.control.envelope.attack_rate = attack_rate;
+        }
         for state in states {
             self.set_key(state, key_code);
         }
         self.envelope.after_keys(&registers, eg_counter.is_some());
     }
 
-    /// Whether the key states, applied in order, key the operator on.
-    fn keys_on(&self, states: impl Iterator<Item = bool>) -> bool {
-        states
-            .scan(self.keyed, |keyed, state| {
-                let on = state && !*keyed;
-                *keyed = state;
-                Some(on)
-            })
-            .any(|on| on)
+    /// The edges the key states, applied in order, make.
+    fn key_edges(&self, states: impl Iterator<Item = bool>) -> KeyEdges {
+        let mut keyed = self.keyed;
+        let mut edges = KeyEdges::default();
+        for state in states {
+            edges.on |= state && !keyed;
+            edges.off |= !state && keyed;
+            keyed = state;
+        }
+        edges
     }
 
     /// Applies a key state, acting on an edge against the last one.
@@ -343,10 +356,7 @@ mod tests {
             .envelope
             .output(&operator.registers.control.envelope);
         assert_eq!(heard, 0x180);
-        let retrigger = KeyInput {
-            edges: Edges::Pair(false),
-            level: true,
-        };
+        let retrigger = KeyInput::edges(Edges::Pair(false), true);
         operator.clock_envelope(retrigger, false, 0, None);
         assert_eq!(operator.phase(), 0, "the key-on restarts the phase");
         assert_eq!(operator.envelope.phase, Phase::Attack);
@@ -369,10 +379,7 @@ mod tests {
             },
             0,
         );
-        let pair = KeyInput {
-            edges: crate::key::Edges::Pair(false),
-            level: true,
-        };
+        let pair = KeyInput::edges(crate::key::Edges::Pair(false), true);
         operator.clock_envelope(pair, true, 0, None);
         assert_ne!(operator.phase(), 0, "keyed throughout: no new edge");
         operator.clock_envelope(KeyInput::held(false), true, 0, None);
@@ -410,15 +417,49 @@ mod tests {
         operator.take_up_all();
         operator.clock_envelope(KeyInput::held(true), false, 0, None);
         assert_eq!(operator.envelope.attenuation, 0);
-        let key_off = KeyInput {
-            edges: crate::key::Edges::One(false),
-            level: false,
-        };
+        let key_off = KeyInput::edges(crate::key::Edges::One(false), false);
         operator.clock_envelope(key_off, false, 0, Some(0));
         assert_eq!(operator.envelope.phase, crate::envelope::Phase::Release);
         assert_eq!(operator.envelope.attenuation, 0, "the update came first");
         operator.clock_envelope(KeyInput::held(false), false, 0, Some(1));
         assert_eq!(operator.envelope.attenuation, 8);
+    }
+
+    #[test]
+    fn a_key_off_on_an_update_sample_drops_an_attacks_step_but_not_a_decays() {
+        // AR 24 and D1R 24 at key code 0, rates 48: a step every update.
+        // RR 0 releases too slowly to step here.
+        use crate::envelope::Phase;
+        let key_off = KeyInput::edges(crate::key::Edges::One(false), false);
+        let run = |phase, keys, counter| {
+            let mut operator = Operator::default();
+            operator.write(0x5, 24);
+            operator.write(0x6, 24);
+            operator.write(0x8, 0xF0);
+            operator.take_up_all();
+            operator.clock_envelope(KeyInput::held(true), false, 0, None);
+            operator.envelope.phase = phase;
+            operator.envelope.attenuation = 0x200;
+            operator.clock_envelope(keys, false, 0, counter);
+            (operator.envelope.phase, operator.envelope.attenuation)
+        };
+        let held = KeyInput::held(true);
+        assert_eq!(
+            run(Phase::Attack, held, Some(1)),
+            (Phase::Attack, 0x200 - 33)
+        );
+        assert_eq!(
+            run(Phase::Attack, key_off, Some(1)),
+            (Phase::Release, 0x200)
+        );
+        assert_eq!(run(Phase::Attack, key_off, None), (Phase::Release, 0x200));
+        assert_eq!(run(Phase::Decay, held, Some(1)), (Phase::Decay, 0x201));
+        assert_eq!(run(Phase::Decay, key_off, Some(1)), (Phase::Release, 0x201));
+        assert_eq!(
+            run(Phase::Sustain, key_off, Some(1)),
+            (Phase::Release, 0x200)
+        );
+        assert_eq!(run(Phase::Decay, key_off, None), (Phase::Release, 0x200));
     }
 
     #[test]
@@ -428,10 +469,7 @@ mod tests {
         // to decay on the next sample. A key-on on an update sample drops
         // that update but turns at once, after its edge.
         use crate::envelope::Phase;
-        let key_on = KeyInput {
-            edges: crate::key::Edges::One(true),
-            level: true,
-        };
+        let key_on = KeyInput::edges(crate::key::Edges::One(true), true);
         let held = KeyInput::held(true);
         let run = |samples: [(KeyInput, Option<u16>); 4]| {
             let mut operator = Operator::default();
