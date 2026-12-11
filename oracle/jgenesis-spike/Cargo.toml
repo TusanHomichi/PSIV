@@ -1,0 +1,43 @@
+# E7 spike (PSIV#885): can jgenesis serve as the emulator oracle?
+#
+# A standalone workspace. It is not a member of the shipped `rust/` workspace,
+# and nothing under `rust/` may depend on it: `backend-jgenesis` links
+# jgenesis, which is GPL-3.0 (`rust/deny.toml` keeps the shipped graph free of
+# it). jgenesis is used by git revision, never vendored.
+[workspace]
+resolver = "3"
+members = ["oracle-kit", "backend-jgenesis", "backend-libretro", "lockstep"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[workspace.dependencies]
+oracle-kit = { path = "oracle-kit" }
+backend-jgenesis = { path = "backend-jgenesis" }
+backend-libretro = { path = "backend-libretro" }
+psiv-core = { path = "../../rust/psiv-core" }
+
+# jgenesis at one pinned revision (2026-12-08). Every file:line in README.md
+# is quoted from this revision. The upstream-proposal prototype swaps these for
+# a patched checkout of the same revision (README.md, "Prototype patches").
+genesis-core = { git = "https://github.com/jsgroth/jgenesis", rev = "f4558c40f1852fe497c90472011acc60acf64fc5" }
+genesis-config = { git = "https://github.com/jsgroth/jgenesis", rev = "f4558c40f1852fe497c90472011acc60acf64fc5" }
+jgenesis-common = { git = "https://github.com/jsgroth/jgenesis", rev = "f4558c40f1852fe497c90472011acc60acf64fc5" }
+snes-core = { git = "https://github.com/jsgroth/jgenesis", rev = "f4558c40f1852fe497c90472011acc60acf64fc5" }
+snes-config = { git = "https://github.com/jsgroth/jgenesis", rev = "f4558c40f1852fe497c90472011acc60acf64fc5" }
+nes-core = { git = "https://github.com/jsgroth/jgenesis", rev = "f4558c40f1852fe497c90472011acc60acf64fc5" }
+nes-config = { git = "https://github.com/jsgroth/jgenesis", rev = "f4558c40f1852fe497c90472011acc60acf64fc5" }
+
+bincode = "2"
+libloading = "0.8"
+object = { version = "0.36", default-features = false, features = ["read_core", "elf", "std"] }
+libc = "0.2"
+sha2 = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+debug = 1

@@ -1,0 +1,29 @@
+[package]
+name = "backend-jgenesis"
+description = "jgenesis (Genesis, SNES, NES) behind the oracle-kit seam (E7 spike)"
+# This crate's own source could be MIT, but every build of it links jgenesis,
+# so what it produces is GPL-3.0. Declaring that here keeps `cargo deny` honest
+# if anything shipped ever reaches for it.
+license = "GPL-3.0-only"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+# Code that needs the upstream changes README.md proposes. Off by default, so
+# the default build is the pristine pinned revision; on, it builds against a
+# checkout of that revision with `upstream/*.patch` applied (README.md,
+# "Prototype patches").
+upstream-proposals = []
+
+[dependencies]
+oracle-kit.workspace = true
+genesis-core.workspace = true
+genesis-config.workspace = true
+jgenesis-common.workspace = true
+snes-core.workspace = true
+snes-config.workspace = true
+nes-core.workspace = true
+nes-config.workspace = true
+bincode.workspace = true

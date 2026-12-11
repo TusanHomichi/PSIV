@@ -86,6 +86,13 @@ impl Buttons {
         out
     }
 
+    /// The held set as one byte in the tape's letter order `UDLRABCS`, lowest
+    /// bit first: what an emulator backend's pad takes without re-spelling.
+    #[must_use]
+    pub const fn bits(self) -> u8 {
+        self.0
+    }
+
     /// The direction held, if any.
     ///
     /// A tape may in principle hold two; the engine takes one per tick, so the
@@ -302,6 +309,14 @@ mod tests {
     use super::*;
     use crate::field::Input;
     use crate::geom::Direction;
+
+    #[test]
+    fn buttons_bits_follow_the_tape_letter_order() {
+        for (i, letter) in "UDLRABCS".chars().enumerate() {
+            assert_eq!(Buttons::parse(&letter.to_string()).unwrap().bits(), 1 << i);
+        }
+        assert_eq!(Buttons::NONE.bits(), 0);
+    }
 
     #[test]
     fn buttons_parse_and_round_trip() {

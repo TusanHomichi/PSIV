@@ -1,0 +1,21 @@
+[package]
+name = "lockstep"
+description = "Runs PSIV oracle tapes through jgenesis and Genesis Plus GX in lockstep (E7 spike)"
+# Links backend-jgenesis, so every build of it is GPL-3.0 (see that crate).
+license = "GPL-3.0-only"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+upstream-proposals = ["backend-jgenesis/upstream-proposals"]
+
+[dependencies]
+oracle-kit.workspace = true
+backend-jgenesis.workspace = true
+backend-libretro.workspace = true
+psiv-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true

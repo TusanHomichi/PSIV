@@ -1,0 +1,12 @@
+[package]
+name = "oracle-kit"
+description = "Sketch of the MIT, backend-agnostic emulator-oracle trait (E7 spike)"
+license = "MIT"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Deliberately no dependencies: the trait crate must stay MIT and free of any
+# emulator, so a GPL backend can be swapped for another without touching it.
+[dependencies]

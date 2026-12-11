@@ -1,0 +1,15 @@
+[package]
+name = "backend-libretro"
+description = "A Genesis libretro core (Genesis Plus GX) behind the oracle-kit seam (E7 spike)"
+# Loads the core at run time with dlopen; nothing of the core is linked.
+license = "MIT"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+oracle-kit.workspace = true
+libloading.workspace = true
+libc.workspace = true
+object.workspace = true
