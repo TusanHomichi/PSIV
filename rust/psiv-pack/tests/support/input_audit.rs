@@ -16,10 +16,13 @@ pub fn checked(command: &mut Command) -> Output {
     output
 }
 
-/// A gate worktree can link build/ to shared storage. Resolve our own root
-/// once, before deriving any ROM, executable, or output allowance; descriptor
-/// annotations name physical paths even if the caller used a linked parent.
-/// This never resolves or broadens a dependency supplied by the builder.
+/// A gate worktree can link build/ to shared storage, and descriptor
+/// annotations name physical paths even if the caller used a linked parent, so
+/// every root is resolved once, before any ROM, executable, or output
+/// allowance derives from it: a shared root (the release target) here,
+/// created if missing, and a run's own directory by
+/// `psiv_testkit::EvidenceDir::create`. This never resolves or broadens a
+/// dependency supplied by the builder.
 pub fn create_run_root(path: &Path) -> PathBuf {
     std::fs::create_dir_all(path).unwrap();
     path.canonicalize().unwrap()

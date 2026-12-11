@@ -3,7 +3,8 @@ use std::path::Path;
 use std::sync::atomic::AtomicU64;
 
 use super::{
-    LABEL_LIMIT, create_unique, repo_root, runtime_pack, sandbox_pack, sanitize, scratch_dir,
+    EvidenceDir, LABEL_LIMIT, create_unique, repo_root, runtime_pack, sandbox_pack, sanitize,
+    scratch_dir,
 };
 
 #[test]
@@ -138,6 +139,134 @@ fn a_reference_converts_to_its_path_as_a_path_reference_does() {
     assert!(
         dir.is_dir(),
         "converting borrows; the guard still owns the directory"
+    );
+}
+
+/// A run's evidence: a nested trace and a top-level binary, as the input
+/// audit leaves them. Paths are joined one component at a time, so they stay
+/// plain on Windows, where the resolved directory is a verbatim path.
+fn write_evidence(dir: &Path) {
+    let nested = dir.join("tree").join("nested");
+    std::fs::create_dir_all(&nested).unwrap();
+    std::fs::write(nested.join("clean.trace"), b"evidence").unwrap();
+    std::fs::write(dir.join("psiv-pack"), b"binary").unwrap();
+}
+
+fn assert_evidence(path: &Path) {
+    let trace = path.join("tree").join("nested").join("clean.trace");
+    assert_eq!(std::fs::read(trace).unwrap(), b"evidence");
+    assert_eq!(std::fs::read(path.join("psiv-pack")).unwrap(), b"binary");
+}
+
+#[test]
+fn a_passing_run_removes_its_evidence_directory() {
+    let root = scratch_dir("evidence-pass");
+    let build = root.join("build");
+    let path = build.join("run-1");
+    let dir = EvidenceDir::create(&path);
+    assert!(dir.is_dir(), "{} is created", dir.display());
+    write_evidence(&dir);
+    dir.passed();
+    assert!(
+        path.symlink_metadata().is_err(),
+        "{} is removed",
+        path.display()
+    );
+    assert!(build.is_dir(), "only the run's own directory goes");
+}
+
+#[test]
+fn a_run_dropped_without_passing_keeps_its_evidence() {
+    let root = scratch_dir("evidence-drop");
+    let path = root.join("run");
+    let dir = EvidenceDir::create(&path);
+    write_evidence(&dir);
+    drop(dir);
+    assert_evidence(&path);
+}
+
+#[test]
+fn a_run_that_panics_keeps_its_evidence() {
+    let root = scratch_dir("evidence-panic");
+    let path = root.join("run");
+    let failed = std::panic::catch_unwind(|| {
+        let dir = EvidenceDir::create(&path);
+        write_evidence(&dir);
+        // The run's own check fails, so it never reaches `passed`.
+        assert_eq!(std::fs::read(dir.join("psiv-pack")).unwrap(), b"other");
+        dir.passed();
+    });
+    assert!(failed.is_err(), "the run's assertion failed");
+    assert_evidence(&path);
+}
+
+#[test]
+fn an_existing_directory_is_refused_not_reused_or_removed() {
+    let root = scratch_dir("evidence-taken");
+    let path = root.join("run");
+    std::fs::create_dir(&path).unwrap();
+    write_evidence(&path);
+    assert!(
+        std::panic::catch_unwind(|| EvidenceDir::create(&path)).is_err(),
+        "an earlier run's directory is not taken over"
+    );
+    assert_evidence(&path);
+}
+
+#[cfg(unix)]
+#[test]
+fn passing_removes_links_inside_never_what_they_point_to() {
+    use std::os::unix::fs::symlink;
+    let root = scratch_dir("evidence-links");
+    let sentinel = root.join("sentinel");
+    std::fs::write(&sentinel, b"outside").unwrap();
+    let outside = root.join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    std::fs::write(outside.join("table"), b"outside").unwrap();
+    let path = root.join("run");
+    let dir = EvidenceDir::create(&path);
+    write_evidence(&dir);
+    // The input audit's output links: to an outside file and directory, to
+    // nothing, and back to their own directory.
+    let output = dir.join("output");
+    std::fs::create_dir(&output).unwrap();
+    symlink(&sentinel, output.join("alias")).unwrap();
+    symlink(&outside, output.join("directory")).unwrap();
+    symlink(root.join("absent"), output.join("dangling")).unwrap();
+    symlink(&output, output.join("branch")).unwrap();
+    symlink(&outside, dir.join("runtime-alias")).unwrap();
+    dir.passed();
+    assert!(
+        path.symlink_metadata().is_err(),
+        "{} is removed",
+        path.display()
+    );
+    assert_eq!(std::fs::read(&sentinel).unwrap(), b"outside");
+    let left: Vec<_> = std::fs::read_dir(&outside)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(left, ["table"], "the linked directory keeps its contents");
+    assert_eq!(std::fs::read(outside.join("table")).unwrap(), b"outside");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_parent_resolves_to_the_physical_directory() {
+    let root = scratch_dir("evidence-linked");
+    let physical = root.join("physical");
+    std::fs::create_dir(&physical).unwrap();
+    let alias = root.join("linked-build");
+    std::os::unix::fs::symlink(&physical, &alias).unwrap();
+    let dir = EvidenceDir::create(&alias.join("run"));
+    let expected = physical.canonicalize().unwrap().join("run");
+    assert_eq!(dir.path(), expected);
+    dir.passed();
+    assert!(expected.symlink_metadata().is_err(), "the run is removed");
+    assert!(physical.is_dir(), "its parent stays");
+    assert!(
+        alias.symlink_metadata().unwrap().is_symlink(),
+        "and the link"
     );
 }
 

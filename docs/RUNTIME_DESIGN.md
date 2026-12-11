@@ -23,7 +23,7 @@ these crates:
 | [psiv-exit-leaks](../rust/psiv-exit-leaks/) | Godot's leak reports at exit, read from a run's logs: the one check the native verifiers fail a run on ([#123](https://github.com/TusanHomichi/PSIV/issues/123)) |
 | [psiv-check](../rust/psiv-check/) | Repository checks (`docs`, `size`, and source-level `float` guard scanning Rust tokens and CommonMark Rustdoc examples across `psiv-core`, `psiv-data` and `psiv-runtime`) |
 | [psiv-native-verify](../rust/psiv-native-verify/) | Native observation contracts, recorded state validation, file identity checks, and release memory-verdict policy (`memory` bridge) used by the native verifiers |
-| [psiv-testkit](../rust/psiv-testkit/) | Scratch directories for the workspace's tests and the campaign runner's replay save store: the one sanctioned `temp_dir()` call ([development](DEVELOPMENT.md#run-checks)); `mirror_files`, the content mirror the pack input audit builds in ([verification](development/verification.md)) |
+| [psiv-testkit](../rust/psiv-testkit/) | Scratch directories for the workspace's tests and the campaign runner's replay save store: the one sanctioned `temp_dir()` call ([development](DEVELOPMENT.md#run-checks)); `EvidenceDir`, the pack input audit's run directory, kept when the run fails and removed when it passes, and `mirror_files`, the content mirror that audit builds in ([verification](development/verification.md)) |
 
 Game rules belong in the core; the runtime coordinates them, and Godot presents
 results and sends input, deciding nothing about game state. Runtime pack
