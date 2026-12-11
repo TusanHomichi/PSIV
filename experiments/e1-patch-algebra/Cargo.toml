@@ -1,0 +1,27 @@
+[package]
+name = "kit-patch-spike"
+description = "Design spike: patch algebra, conflict provenance and Draft 2020-12 patch schemas for a game-independent modding kit."
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+# Standalone on purpose: this spike is not part of the PSIV workspace.
+[workspace]
+
+[dependencies]
+serde_json = "1"
+
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }
+jsonschema = { version = "0.61", default-features = false }
+pulldown-cmark = { version = "0.13", default-features = false }
+
+[profile.release]
+debug = false
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
