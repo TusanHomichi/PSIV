@@ -3,7 +3,10 @@
 
 mod common;
 
-use common::{Operator, bin_amplitude, key, render_left, set_algorithm, set_operator, set_pitch};
+use common::{
+    Operator, bin_amplitude, key, latencies_of, render, render_left, set_algorithm, set_operator,
+    set_pitch,
+};
 use opn2::Opn2;
 
 /// At block 4 an F-number `f` completes `f / 4` cycles in 32768 samples.
@@ -186,4 +189,51 @@ fn csm_uses_the_special_pitches() {
     let mut chip = csm(0x80, 0x3FF);
     // NA 1023 overflows every sample, so the CSM key stays held.
     assert_levels(&mut chip);
+}
+
+/// Channel 3 in normal mode playing one operator alone at block 4, with the
+/// special registers holding block 5, each `$A9`-style low byte written
+/// `paired` right behind its high byte or a sample later. Keyed on before
+/// sample 64 and run to sample 4000.
+fn special_pitches_waiting(operator: usize, paired: bool) -> Opn2 {
+    let mut chip = common::chip();
+    set_algorithm(&mut chip, 2, 7, 0);
+    for index in 0..4 {
+        let patch = if index == operator {
+            Operator::SINE
+        } else {
+            Operator::SILENT
+        };
+        set_operator(&mut chip, 2, index, patch);
+    }
+    let [msb, lsb] = 1083u16.to_be_bytes();
+    set_pitch(&mut chip, 2, BLOCK, 1083);
+    let mut elapsed = 0;
+    for (high, low) in [(0xAD, 0xA9), (0xAE, 0xAA), (0xAC, 0xA8)] {
+        chip.write_register(0, high, ((BLOCK + 1) << 3) | msb);
+        if !paired {
+            render(&mut chip, 1);
+            elapsed += 1;
+        }
+        chip.write_register(0, low, lsb);
+    }
+    render(&mut chip, 64 - elapsed);
+    key(&mut chip, 2, 0xF);
+    render(&mut chip, 4000 - 64);
+    chip
+}
+
+#[test]
+fn a_mode_switch_is_heard_alike_however_the_special_pitches_were_written() {
+    // The switch changes S1-S3's pitch with no pitch write of its own, so
+    // how the special registers were written long before cannot time it.
+    for operator in 0..3 {
+        let [paired, split] = [true, false].map(|paired| {
+            latencies_of(special_pitches_waiting(operator, paired), |chip| {
+                chip.write_register(0, 0x27, 0x40);
+            })
+        });
+        assert_eq!(paired, split, "S{}", operator + 1);
+        assert!(paired[0].is_some(), "S{} hears the switch", operator + 1);
+    }
 }

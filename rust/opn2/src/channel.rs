@@ -6,7 +6,9 @@
 //! is also the order the chip computes them in. The chip runs 24 operator
 //! slots per sample: all six channels' S1, then S3, S2 and S4. A channel's
 //! operators therefore sit 0, 6, 12 and 18 slots apart, in the order
-//! S1, S3, S2, S4.
+//! S1, S3, S2, S4. Within each group the channels run in order, channel 1
+//! first: the write latencies measured on every slot fix that (see
+//! [`crate::timing`]).
 //!
 //! **Algorithms** come from the manual's Figure 2-3. The connection table
 //! lists each operator's modulators. Carriers are the operators that
@@ -57,12 +59,15 @@
 //!   busy flag cannot put both on one boundary: the forum thread's die-shot
 //!   reading and a hardware test give the flag 32 internal ticks, 192 master
 //!   clocks, after any data write, more than a sample's 144.
-//! - S1 takes up every input a sample after S2-S4: its registers, its pitch,
-//!   the feedback depth from `$B0`, its `$28` key edges, key-on and key-off
-//!   alike, and the CSM key. As measured, TL, MUL, the F-number and both key
-//!   edges are heard on S1 a sample later than on S4, and FB, which only S1
-//!   takes, a sample later than TL. No measurement covers the CSM key: this
-//!   model delays it with the rest, so a CSM key-on never meets registers S1
+//! - Each operator takes up each input within the sample its write lands
+//!   before or a sample later, by its slot (see [`crate::timing`]), and a
+//!   late one computes with the value from the sample before. S1 takes
+//!   every input late: its registers, its pitch, the feedback depth from
+//!   `$B0`, which only S1 takes, its `$28` key edges, key-on and key-off
+//!   alike, and the CSM key. S4 takes every input at once. S2 and S3 take
+//!   the key edges and most registers at once, and TL, MUL and the F-number
+//!   late on some channels. No measurement covers the CSM key: this model
+//!   takes it with the key edges, so a CSM key-on never meets registers S1
 //!   has not taken up yet. The algorithm in `$B0` is not delayed; no
 //!   measurement covers it either.
 //! - `$28` key edges reach the envelopes through [`crate::key`]. A key-on
@@ -73,11 +78,13 @@
 //! The DAC and pan bypass the latch (see [`crate::Opn2`]). Channels 2 and 6
 //! then hold the panned level a sample more (see [`crate::timing`]).
 
+use crate::CHANNELS;
 use crate::key::KeyLine;
 use crate::lfo::{LfoOutput, am_attenuation, vibrato};
 use crate::operator::Operator;
 use crate::phase::Pitch;
-use crate::timing::{CHANNEL_TIMING, ChannelTiming, Delay, MAX_FM_LATCH, MAX_OUTPUT_DELAY};
+use crate::registers::PitchRegisters;
+use crate::timing::{CHANNEL_TIMING, Delay, Input, MAX_FM_LATCH, MAX_OUTPUT_DELAY};
 
 /// The four operators, indexed S1..S4.
 pub(crate) const OPERATORS: usize = 4;
@@ -85,12 +92,13 @@ pub(crate) const OPERATORS: usize = 4;
 /// The order the chip computes a channel's operators in: S1, S3, S2, S4.
 const COMPUTE_ORDER: [usize; OPERATORS] = [0, 2, 1, 3];
 
-/// Each operator's slot within the 24-slot sample, relative to S1.
-const SLOT: [u8; OPERATORS] = [0, 12, 6, 18];
+/// Each operator's group of six slots, S1..S4: its place in
+/// [`COMPUTE_ORDER`].
+const GROUP: [usize; OPERATORS] = [0, 2, 1, 3];
 
 /// How many slots after its source an operator must come to hear that
 /// source's output from the same sample.
-const PIPELINE_SLOTS: u8 = 12;
+const PIPELINE_SLOTS: usize = 12;
 
 const S1: u8 = 1;
 const S2: u8 = 2;
@@ -147,10 +155,15 @@ fn mix(outputs: [i32; OPERATORS], carriers: u8) -> i32 {
         })
 }
 
+/// The slot (0..24) the chip computes `operator` of `channel` in.
+fn slot(channel: usize, operator: usize) -> usize {
+    GROUP[operator] * CHANNELS + channel
+}
+
 /// Whether a target operator hears its source's output from this sample
 /// rather than the previous one.
 fn same_sample(source: usize, target: usize) -> bool {
-    SLOT[target] >= SLOT[source] + PIPELINE_SLOTS
+    slot(0, target) >= slot(0, source) + PIPELINE_SLOTS
 }
 
 /// A channel's 9-bit level and pan bits, as they reach the DAC.
@@ -164,11 +177,11 @@ pub(crate) struct Panned {
 /// One channel's registers and running state.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Channel {
+    /// Which channel this is, 0..6, which fixes its operators' slots.
+    index: usize,
     pub(crate) operators: [Operator; OPERATORS],
     /// The pitch from `$A0`/`$A4`.
-    pub(crate) pitch: Pitch,
-    /// The `$A4` byte, held until the `$A0` write that commits it.
-    pitch_latch: u8,
+    pub(crate) pitch: PitchRegisters,
     algorithm: u8,
     /// FB as `$B0` last set it.
     feedback: u8,
@@ -178,68 +191,64 @@ pub(crate) struct Channel {
     pms: u8,
     /// Each operator's `$28` key bit and the edges on their way to it.
     keys: [KeyLine; OPERATORS],
-    /// S1's pitch: the one S1 had a sample ago.
-    s1_pitch: Pitch,
-    /// S1's feedback depth: `$B0`'s FB a sample ago.
-    s1_feedback: u8,
-    /// S1's CSM key: the one a sample ago.
-    s1_extra_key: bool,
+    /// Each operator's pitch a sample ago, for the slots that take it late.
+    previous_pitches: [Pitch; OPERATORS],
+    /// `$B0`'s FB a sample ago.
+    previous_feedback: u8,
+    /// The CSM key a sample ago.
+    previous_extra_key: bool,
     /// S1's last two outputs, newest first.
     feedback_history: [i32; 2],
     /// Every operator's output from the previous sample.
     previous: [i32; OPERATORS],
     /// The FM output latch: 9-bit levels on their way to the pan stage.
     latch: Delay<i32, MAX_FM_LATCH>,
-    /// The panned level on its way to the DAC. Its power-on contents are a
-    /// silent level with both pan bits clear, which every DAC outputs the
-    /// same as a silent panned level.
+    /// The panned level on its way to the DAC, holding a silent level with
+    /// the power-on pan bits from power-on.
     panned: Delay<Panned, MAX_OUTPUT_DELAY>,
 }
 
+/// `$B4` as reset leaves it: every register clears except the pan bits,
+/// which come up set, so a channel sounds on both sides until `$B4` is
+/// written.
+const RESET_OUTPUT: u8 = 0xC0;
+
 impl Default for Channel {
-    /// Channel 1's timing.
+    /// Channel 1.
     fn default() -> Self {
-        Channel::new(CHANNEL_TIMING[0])
+        Channel::new(0)
     }
 }
 
 impl Channel {
-    /// A channel in its power-on state with the given timing.
-    pub(crate) fn new(timing: ChannelTiming) -> Self {
-        Channel {
+    /// Channel `index` (0..6) in its power-on state.
+    pub(crate) fn new(index: usize) -> Self {
+        let timing = CHANNEL_TIMING[index];
+        let mut channel = Channel {
+            index,
             operators: [Operator::default(); OPERATORS],
-            pitch: Pitch::default(),
-            pitch_latch: 0,
+            pitch: PitchRegisters::default(),
             algorithm: 0,
             feedback: 0,
             left: false,
             right: false,
             ams: 0,
             pms: 0,
-            keys: std::array::from_fn(|index| {
-                let s1_extra = usize::from(index == 0);
-                KeyLine::new(timing.key_delay + s1_extra)
+            keys: std::array::from_fn(|operator| {
+                let late = !Input::Control.reaches_at_once(slot(index, operator));
+                KeyLine::new(timing.key_delay + usize::from(late))
             }),
-            s1_pitch: Pitch::default(),
-            s1_feedback: 0,
-            s1_extra_key: false,
+            previous_pitches: [Pitch::default(); OPERATORS],
+            previous_feedback: 0,
+            previous_extra_key: false,
             feedback_history: [0; 2],
             previous: [0; OPERATORS],
             latch: Delay::new(timing.fm_latch),
             panned: Delay::new(timing.output_delay),
-        }
-    }
-
-    /// A `$A4`-style write: the block and F-number high bits wait in the
-    /// latch.
-    pub(crate) fn write_pitch_high(&mut self, value: u8) {
-        self.pitch_latch = value;
-    }
-
-    /// A `$A0`-style write: the low F-number byte commits the latched high
-    /// byte with it.
-    pub(crate) fn write_pitch_low(&mut self, value: u8) {
-        self.pitch = Pitch::from_registers(self.pitch_latch, value);
+        };
+        channel.write_output(RESET_OUTPUT);
+        channel.panned = Delay::filled(timing.output_delay, channel.pan(0));
+        channel
     }
 
     /// `$B0`: feedback (bits 5-3) and algorithm (bits 2-0).
@@ -269,39 +278,55 @@ impl Channel {
         self.pms = value & 7;
     }
 
-    /// Runs one native sample with each operator's pitch, and returns the
-    /// channel's signed 9-bit level with its pan bits as they reach the DAC:
-    /// the level computed one sample ago (two on channel 4), panned, and held
-    /// a sample more on channels 2 and 6. `extra_key` keys every operator on
-    /// for this sample in addition to `$28`; CSM mode uses it.
+    /// Runs one native sample with each operator's pitch registers, and
+    /// returns the channel's signed 9-bit level with its pan bits as they
+    /// reach the DAC: the level computed one sample ago (two on channel 4),
+    /// panned, and held a sample more on channels 2 and 6. `extra_key` keys
+    /// every operator on for this sample in addition to `$28`; CSM mode uses
+    /// it.
     pub(crate) fn clock(
         &mut self,
-        pitches: [Pitch; OPERATORS],
+        pitches: [PitchRegisters; OPERATORS],
         lfo: LfoOutput,
         eg_counter: Option<u16>,
         extra_key: bool,
     ) -> Panned {
-        // S2-S4 compute with this sample's inputs, S1 with last sample's.
-        for operator in &mut self.operators[1..] {
-            operator.take_up_registers();
+        // Each operator computes with the inputs that reach it this sample,
+        // and with the rest as they stood a sample ago.
+        let channel = self.index;
+        let at_once = |operator, input: Input| input.reaches_at_once(slot(channel, operator));
+        for (index, operator) in self.operators.iter_mut().enumerate() {
+            operator.take_up(|input| at_once(index, input));
         }
-        let heard = [self.s1_pitch, pitches[1], pitches[2], pitches[3]];
+        let heard: [Pitch; OPERATORS] = std::array::from_fn(|index| {
+            let registers = pitches[index];
+            if at_once(index, registers.input()) {
+                registers.pitch()
+            } else {
+                self.previous_pitches[index]
+            }
+        });
         for (index, operator) in self.operators.iter_mut().enumerate() {
             let keys = self.keys[index].clock();
-            let extra_key = if index == 0 {
-                self.s1_extra_key
-            } else {
+            let extra_key = if at_once(index, Input::Control) {
                 extra_key
+            } else {
+                self.previous_extra_key
             };
             operator.clock_envelope(keys, extra_key, heard[index].key_code(), eg_counter);
         }
 
         let am = am_attenuation(lfo, self.ams);
         let modulators = MODULATORS[usize::from(self.algorithm)];
+        let feedback = if at_once(0, Input::Control) {
+            self.feedback
+        } else {
+            self.previous_feedback
+        };
         let mut current = [0; OPERATORS];
         for target in COMPUTE_ORDER {
             let modulation = if target == 0 {
-                self.feedback_input()
+                self.feedback_input(feedback)
             } else {
                 (0..OPERATORS)
                     .filter(|&source| modulators[target] & (1 << source) != 0)
@@ -324,17 +349,20 @@ impl Channel {
             operator.advance(pitch, vibrato(pitch.fnum, self.pms, lfo.pm_step));
         }
 
-        self.operators[0].take_up_registers();
-        self.s1_pitch = pitches[0];
-        self.s1_feedback = self.feedback;
-        self.s1_extra_key = extra_key;
+        for operator in &mut self.operators {
+            operator.take_up_all();
+        }
+        self.previous_pitches = pitches.map(|registers| registers.pitch());
+        self.previous_feedback = self.feedback;
+        self.previous_extra_key = extra_key;
+        self.pitch.end_boundary();
         let computed = mix(current, CARRIERS[usize::from(self.algorithm)]);
         let level = self.latch.push(computed);
         self.panned.push(self.pan(level))
     }
 
     /// A level with this channel's pan bits as they stand.
-    pub(crate) fn pan(&self, level: i32) -> Panned {
+    fn pan(&self, level: i32) -> Panned {
         Panned {
             level,
             left: self.left,
@@ -342,9 +370,9 @@ impl Channel {
         }
     }
 
-    /// S1's feedback modulation input for this sample.
-    fn feedback_input(&self) -> i32 {
-        match self.s1_feedback {
+    /// S1's feedback modulation input at a feedback depth.
+    fn feedback_input(&self, feedback: u8) -> i32 {
+        match feedback {
             0 => 0,
             feedback => (self.feedback_history[0] + self.feedback_history[1]) >> (9 - feedback),
         }
@@ -357,7 +385,7 @@ mod tests {
 
     #[test]
     fn compute_order_follows_the_slots() {
-        let mut slots: Vec<u8> = COMPUTE_ORDER.iter().map(|&index| SLOT[index]).collect();
+        let mut slots: Vec<usize> = COMPUTE_ORDER.iter().map(|&index| slot(0, index)).collect();
         let sorted = {
             let mut sorted = slots.clone();
             sorted.sort_unstable();
@@ -421,19 +449,15 @@ mod tests {
 
     #[test]
     fn feedback_depth_doubles_per_step() {
-        let mut channel = Channel {
+        let channel = Channel {
             feedback_history: [8000, 8000],
             ..Channel::default()
         };
         let inputs: Vec<i32> = (1..8)
-            .map(|feedback| {
-                channel.s1_feedback = feedback;
-                channel.feedback_input()
-            })
+            .map(|feedback| channel.feedback_input(feedback))
             .collect();
         assert_eq!(inputs, [62, 125, 250, 500, 1000, 2000, 4000]);
-        channel.s1_feedback = 0;
-        assert_eq!(channel.feedback_input(), 0);
+        assert_eq!(channel.feedback_input(0), 0);
     }
 
     #[test]
@@ -480,10 +504,10 @@ mod tests {
         channel.operators[3].write(0x5, 0x1F);
         channel.operators[3].write(0x3, 0x01);
         channel.write_keys(0x80);
-        let pitch = Pitch {
+        let pitch = PitchRegisters::holding(Pitch {
             fnum: 0x400,
             block: 5,
-        };
+        });
         (0..40)
             .map(|_| {
                 let output = channel.clock([pitch; OPERATORS], LfoOutput::default(), None, false);
@@ -502,29 +526,42 @@ mod tests {
 
     #[test]
     fn channel_4_latches_its_fm_level_for_two_samples() {
-        let (latched, computed) = latched_and_computed(Channel::new(CHANNEL_TIMING[3]));
+        let (latched, computed) = latched_and_computed(Channel::new(3));
         assert_eq!(latched[..2], [0, 0]);
         assert_eq!(latched[2..], computed[..38]);
         assert!(latched.iter().any(|&level| level > 30));
     }
 
     #[test]
+    fn s1_takes_every_input_a_sample_late_and_s4_none() {
+        let inputs = [
+            Input::Control,
+            Input::Scale,
+            Input::Pitch,
+            Input::PairedPitch,
+        ];
+        for channel in 0..CHANNELS {
+            for input in inputs {
+                assert!(!input.reaches_at_once(slot(channel, 0)), "{input:?}");
+                assert!(input.reaches_at_once(slot(channel, 3)), "{input:?}");
+            }
+        }
+    }
+
+    #[test]
     fn feedback_reaches_s1_a_sample_after_its_write() {
-        let mut channel = Channel {
-            feedback_history: [8000, 8000],
-            ..Channel::default()
-        };
+        let mut channel = Channel::default();
         channel.write_algorithm(7 << 3);
-        assert_eq!(channel.feedback_input(), 0, "not yet");
+        assert_eq!(channel.previous_feedback, 0, "not yet");
         channel.clock(
-            [Pitch::default(); OPERATORS],
+            [PitchRegisters::default(); OPERATORS],
             LfoOutput::default(),
             None,
             false,
         );
-        assert_eq!(channel.s1_feedback, 7);
+        assert_eq!(channel.previous_feedback, 7);
         channel.write_algorithm(0);
-        assert_eq!(channel.s1_feedback, 7, "still the old depth");
+        assert_eq!(channel.previous_feedback, 7, "still the old depth");
     }
 
     #[test]
@@ -536,10 +573,10 @@ mod tests {
             operator.write(0x3, 0x01);
         }
         channel.write_keys(0xF0);
-        let pitch = Pitch {
+        let pitch = PitchRegisters::holding(Pitch {
             fnum: 0x400,
             block: 3,
-        };
+        });
         let peak = (0..2000)
             .map(|_| channel.clock([pitch; OPERATORS], LfoOutput::default(), None, false))
             .fold(0, |peak: i32, output| peak.max(output.level.abs()));

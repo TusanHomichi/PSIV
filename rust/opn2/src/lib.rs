@@ -59,27 +59,32 @@
 //! The model runs a native sample at a time, and every register write lands
 //! between two samples: on a sample boundary, position 0 of the 24 operator
 //! slots. Black-box measurement timed writes at that position, on all six
-//! channels, to the first native sample they change, and the model keeps
-//! those latencies. On channel 1:
+//! channels and every operator, to the first native sample they change, and
+//! the model keeps those latencies. On channel 1:
 //!
-//! | write | S2-S4 | S1 | path |
-//! |---|---|---|---|
-//! | DAC `$2A`, `$2B` (channel 6) | 0 | 0 | channel 6's level, past the FM latch |
-//! | pan `$B4` | 0 | 0 | the output stage, past the FM latch |
-//! | TL `$40` | 1 | 2 | the operator computation, then the FM output latch |
-//! | MUL `$30`, or `$A4` and `$A0` together | 2 | 3 | the phase step at the end of the sample, then the latch |
-//! | `$A4`, then `$A0` a sample later | 3 | 4 | the MUL path from `$A0` |
-//! | FB `$B0` | - | 2 | S1's one-sample delay, then the latch |
-//! | key-on `$28` | 4 | 5 | the key path, phase 0, then the latch |
-//! | key-off `$28` at RR 15 | 5, 4, 6 | 5, 7, 6 | the key path, the next envelope update, the latch |
+//! | write | S1 | S2 | S3 | S4 | path |
+//! |---|---|---|---|---|---|
+//! | pan `$B4` | 0 | 0 | 0 | 0 | the output stage, past the FM latch |
+//! | TL `$40` | 2 | 2 | 2 | 1 | the operator computation, then the FM output latch |
+//! | MUL `$30`, or `$A4` and `$A0` together | 3 | 3 | 3 | 2 | the phase step at the end of the sample, then the latch |
+//! | `$A4`, then `$A0` a sample later | 4 | 3 | 4 | 3 | the same from `$A4`, for a lone `$A0` |
+//! | FB `$B0` | 2 | - | - | - | S1's one-sample delay, then the latch |
+//! | key-on `$28` | 5 | 4 | 4 | 4 | the key path, phase 0, then the latch |
+//! | key-off `$28` at RR 15 | 5, 7, 6 | 5, 4, 6 | 5, 4, 6 | 5, 4, 6 | the key path, the next envelope update, the latch |
 //!
-//! S1 takes up every input a sample after S2-S4 (see the `channel` module).
-//! Against channel 1, channel 2 hears every write a sample later. Channels 3
-//! and 5 hear a key-on a sample sooner and every other write the same.
-//! Channel 4 hears a key-on the same, pan the same, and TL, MUL, the
-//! F-number, FB and envelope steps a sample later. Channel 6 is channel 4
-//! with pan a sample later too, while its DAC stays at 0. The `timing`
-//! module gives the three numbers per channel that produce all of this.
+//! Channel 6's DAC level, `$2A` and `$2B`, is heard at once, and its pan bits
+//! as channel 6's FM pan bits are, a sample later.
+//!
+//! The slot each operator computes in decides which inputs it takes up a
+//! sample late (see the `timing` module): S1 every one, S4 none, and S2 and
+//! S3 TL, MUL and the F-number on some channels, the F-number on more of
+//! them when its `$A0` lands right behind its `$A4`. On S1 and S4, against
+//! channel 1, channel 2 hears every write a sample later. Channels 3 and 5
+//! hear a key-on a sample sooner and every other write the same. Channel 4
+//! hears a key-on the same, pan the same, and TL, MUL, the F-number, FB and
+//! envelope steps a sample later. Channel 6 is channel 4 with pan a sample
+//! later too. The `timing` module gives the three numbers per channel and
+//! the slot rule that produce all of this.
 //!
 //! Envelope steps land on updates, every third sample: samples 2, 5, 8 and
 //! on, counted from reset. Within a sample the update comes before the key
@@ -102,15 +107,18 @@
 //! edge, and is first heard 66, 66 and 67 samples after the same three
 //! writes at F-number 0x430.
 //!
-//! On the chip, a write can also land at any of the 24 slots within a
-//! sample, and the operators computed before that slot miss it until the
-//! next sample. That sub-sample skew is not modeled.
+//! The slot rule is the skew of a write landing on a sample boundary. On the
+//! chip a write can also land mid-sample, at any of the 24 slots, and the
+//! operators computed before that slot miss it until the next sample. The
+//! model takes every write on a boundary, so that skew is not modeled. Nor
+//! is a second write on one boundary landing behind the first, except the
+//! measured `$A0` behind its `$A4`.
 //!
 //! # Not modeled
 //!
 //! - The status busy flag (bit 7), which reads 0.
-//! - Sub-sample write timing (above) and the LSI test registers (`$21`,
-//!   `$2C`).
+//! - Writes landing within a sample rather than on its boundary (above),
+//!   and the LSI test registers (`$21`, `$2C`).
 //! - The analog output filter of any particular console.
 //!
 //! The model choices public documentation leaves open are listed where they
@@ -139,7 +147,6 @@ use registers::SpecialPitches;
 use resample::Resampler;
 use tables::EG_COUNTER_MASK;
 use timer::Timers;
-use timing::CHANNEL_TIMING;
 
 /// The NTSC Mega Drive's FM clock: 53.693175 MHz divided by 7.
 pub const NTSC_MASTER_CLOCK_HZ: u32 = 7_670_454;
@@ -166,6 +173,10 @@ const EG_DIVIDER: u8 = 3;
 const EG_RESET_DIVIDER: u8 = 2;
 /// The DAC's 8-bit sample fills the top 8 bits of channel 6's 9-bit level.
 const DAC_LEVEL_SHIFT: u32 = 1;
+/// The `$2A` value at the DAC's level 0: the sample is offset binary. It is
+/// also `$2A`'s power-on value: measured, enabling the DAC before any `$2A`
+/// write adds nothing, as `$2A = 0x80` does.
+const DAC_MIDPOINT: u8 = 0x80;
 /// The native-to-i16 scale: ±1554 to ±24864.
 const I16_SCALE: i32 = 16;
 /// The discrete ladder's step on the non-negative side of zero.
@@ -251,27 +262,21 @@ impl Opn2 {
     }
 
     fn power_on(variant: ChipVariant, master_clock_hz: u32) -> Self {
-        let mut chip = Opn2 {
+        Opn2 {
             variant,
             master_clock_hz,
-            channels: CHANNEL_TIMING.map(Channel::new),
+            channels: std::array::from_fn(Channel::new),
             special: SpecialPitches::default(),
             channel3_mode: 0,
             lfo: Lfo::default(),
             timers: Timers::default(),
             dac_enabled: false,
-            dac_sample: 0,
+            dac_sample: DAC_MIDPOINT,
             address: Address::default(),
             eg_divider: EG_RESET_DIVIDER,
             eg_counter: 0,
             resampler: Resampler::default(),
-        };
-        // Reset clears every register except the pan bits, which come up
-        // set, so a channel sounds on both sides until `$B4` is written.
-        for channel in &mut chip.channels {
-            channel.write_output(0xC0);
         }
-        chip
     }
 
     /// Returns the chip to its power-on state: every register, envelope,
@@ -347,9 +352,10 @@ impl Opn2 {
     /// update, turns each envelope's phase if its level calls for it, takes
     /// the key edges arriving from `$28`, computes its operators into its
     /// output latch, and advances their phase counters.
-    /// The output is each channel's latched level, or the DAC for channel 6,
-    /// through the DAC ladder and the pan bits, then any delay the channel
-    /// has after the pan stage.
+    /// The output is each channel's latched level through the pan bits and
+    /// any delay the channel has after the pan stage, then the DAC ladder.
+    /// The DAC's level replaces channel 6's past that delay, so its pan bits
+    /// still take it.
     pub fn clock_native_sample(&mut self) -> [i32; 2] {
         let timer_a_overflow = self.timers.clock();
         let csm_key = timer_a_overflow && self.channel3_mode == MODE_CSM;
@@ -375,11 +381,13 @@ impl Opn2 {
             let channel = &mut self.channels[index];
             let mut panned = channel.clock(pitches, lfo, eg_counter, extra_key);
             if index == CHANNEL_6 && self.dac_enabled {
-                panned = channel.pan((i32::from(self.dac_sample) - 0x80) << DAC_LEVEL_SHIFT);
+                let offset = i32::from(self.dac_sample) - i32::from(DAC_MIDPOINT);
+                panned.level = offset << DAC_LEVEL_SHIFT;
             }
             output[0] += self.variant.dac_output(panned.level, panned.left);
             output[1] += self.variant.dac_output(panned.level, panned.right);
         }
+        self.special.end_boundary();
         output
     }
 

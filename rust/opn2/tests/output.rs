@@ -50,13 +50,43 @@ fn the_dac_replaces_channel_6_with_8_bit_pcm() {
     }
     chip.write_register(1, 0xB6, 0x80);
     chip.write_register(0, 0x2A, 0xFF);
-    assert_eq!(chip.clock_native_sample(), [254, 0], "`$B6` pans the DAC");
+    assert_eq!(
+        render(&mut chip, 2),
+        [[254, 254], [254, 0]],
+        "`$B6` pans the DAC a sample after the level"
+    );
     chip.write_register(0, 0x2B, 0x00);
     assert_eq!(
         chip.clock_native_sample(),
         [0, 0],
         "disabled: channel 6 is FM again"
     );
+}
+
+#[test]
+fn the_dac_rests_at_its_midpoint_until_written() {
+    // Enabling the DAC before any `$2A` write adds nothing, as `$2A = 0x80`
+    // does: 0 on the linear DAC and the silent ladder's +24 on the discrete
+    // one. A reset returns it there.
+    for (variant, silent) in [
+        (ChipVariant::Ym3438Cmos, [0, 0]),
+        (ChipVariant::Ym2612Discrete, [24, 24]),
+    ] {
+        let enabled = |chip: &mut Opn2| {
+            chip.write_register(0, 0x2B, 0x80);
+            chip.write_register(1, 0xB6, 0xC0);
+            render(chip, 100)
+        };
+        let mut midpoint = Opn2::new(variant);
+        midpoint.write_register(0, 0x2A, 0x80);
+        assert_eq!(enabled(&mut midpoint), [silent; 100], "{variant:?}: 0x80");
+        let mut fresh = Opn2::new(variant);
+        assert_eq!(enabled(&mut fresh), [silent; 100], "{variant:?}: fresh");
+        fresh.write_register(0, 0x2A, 0x00);
+        assert_ne!(render(&mut fresh, 1), [silent], "{variant:?}: 0x00");
+        fresh.reset();
+        assert_eq!(enabled(&mut fresh), [silent; 100], "{variant:?}: reset");
+    }
 }
 
 #[test]

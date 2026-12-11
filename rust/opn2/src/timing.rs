@@ -1,26 +1,83 @@
-//! Each channel's write timing, and the fixed delay lines that carry it.
+//! Each channel's write timing, each operator slot's, and the fixed delay
+//! lines that carry them.
 //!
 //! **Channel types (black-box measurement).** Writes timed on all six
 //! channels (see [Timing](crate#timing) for the table) differ by whole
 //! samples, and three numbers per channel account for every difference:
 //!
-//! - the `$28` key path: 2 samples to S2-S4's envelopes on channels 1 and 2,
-//!   1 on channels 3-6, and a sample more to S1's (see [`crate::channel`]);
+//! - the `$28` key path: 2 samples to the envelopes on channels 1 and 2, 1
+//!   on channels 3-6, and a sample more for the slots that take it up late
+//!   (below);
 //! - the FM output latch before the pan stage: 1 sample, 2 on channel 4;
 //! - a delay after the pan stage: 1 sample on channels 2 and 6, none
 //!   elsewhere.
 //!
-//! Channel 6's DAC (`$2A`, `$2B`) takes neither the latch nor the delay after
-//! the pan stage: measured on channel 6, its level changes the very next
-//! sample. No measurement covers its pan bits, which this model also applies
-//! at once. Which of the chip's 24 slots make these types is not known; the
-//! measurement fixes only the samples.
+//! Channel 6's DAC level (`$2A`, `$2B`) takes neither the latch nor the delay
+//! after the pan stage: measured on channel 6, it changes the very next
+//! sample. Its pan bits do take the delay after the pan stage, as FM's do:
+//! measured, a `$B6` write with the DAC on is heard a sample later, the DAC
+//! alone or over FM. Which of the chip's circuits make these types is not
+//! known; the measurement fixes only the samples.
+//!
+//! **Slots (black-box measurement).** On top of its channel's type, each
+//! operator takes up some inputs a sample late. Timed on every channel and
+//! slot, with the setup long drained, the late ones fit one rule. Number the
+//! 24 slots in the order the chip computes them, all six channels' S1, then
+//! their S3, S2 and S4 (see [`crate::channel`]), with the channels in order
+//! within each group, so channel `c`'s S3 is slot `6 + c`. Each input has a
+//! first slot: a write landing on a sample boundary reaches the slots from
+//! there on within the sample, and the ones before it a sample later. The
+//! first slots ([`Input`]) are 6 for the key edges and most registers, so S1
+//! alone is late; 14 for TL and MUL; and 8 for the F-number from a lone
+//! `$A0`, 16 from an `$A0` written right after its `$A4`. That an `$A0`
+//! lands later behind its `$A4` reads as the chip taking the two writes in
+//! turn, but only that pair was measured. This model gives every other
+//! write the first slot of its input whatever else was written with it.
+//! DT is on slot 6 though MUL, in the same register, is on 14: the
+//! black-box comparison found DT's latencies unchanged where MUL's moved.
+//! The envelope's rates are on slot 6 for the same reason.
+
+/// The inputs an operator takes up, by the first slot that hears a write
+/// within the sample it lands before (see the module notes).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Input {
+    /// `$28` key edges, the CSM key, FB, DT and the envelope's registers
+    /// but TL: slot 6.
+    Control,
+    /// TL and MUL: slot 14.
+    Scale,
+    /// The F-number and block from an `$A0` written without its `$A4`:
+    /// slot 8.
+    Pitch,
+    /// The F-number and block from an `$A0` written right after its `$A4`
+    /// on the same boundary: slot 16.
+    PairedPitch,
+}
+
+impl Input {
+    /// The first slot that takes up a write within the sample it lands
+    /// before.
+    const fn first_slot(self) -> usize {
+        match self {
+            Input::Control => 6,
+            Input::Pitch => 8,
+            Input::Scale => 14,
+            Input::PairedPitch => 16,
+        }
+    }
+
+    /// Whether the operator in `slot` takes this input up within the sample
+    /// it lands before, rather than a sample later.
+    pub(crate) const fn reaches_at_once(self, slot: usize) -> bool {
+        slot >= self.first_slot()
+    }
+}
 
 /// How a channel's writes reach the output, in native samples.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ChannelTiming {
-    /// Samples from a `$28` write to S2-S4's envelopes. S1 takes one more
-    /// (see [`crate::channel`]).
+    /// Samples from a `$28` write to the envelopes of the slots that take
+    /// control inputs at once. The others take one more.
     pub(crate) key_delay: usize,
     /// Samples the FM output latch holds a computed sample before the pan
     /// stage.
@@ -86,10 +143,19 @@ impl<T: Copy + Default, const N: usize> Delay<T, N> {
     ///
     /// Panics when `samples` exceeds `N`.
     pub(crate) fn new(samples: usize) -> Self {
+        Self::filled(samples, T::default())
+    }
+
+    /// A delay of `samples`, holding `value` until real values arrive.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `samples` exceeds `N`.
+    pub(crate) fn filled(samples: usize, value: T) -> Self {
         assert!(samples <= N, "a delay of {samples} exceeds its {N} slots");
         Delay {
             samples,
-            held: [T::default(); N],
+            held: [value; N],
         }
     }
 
@@ -126,6 +192,13 @@ mod tests {
     #[should_panic(expected = "exceeds")]
     fn a_delay_longer_than_its_slots_is_rejected() {
         Delay::<u32, 1>::new(2);
+    }
+
+    #[test]
+    fn a_filled_delay_holds_its_fill_until_real_values_arrive() {
+        let mut delay = Delay::<u32, 2>::filled(2, 7);
+        let out: Vec<u32> = (1..=4).map(|value| delay.push(value)).collect();
+        assert_eq!(out, [7, 7, 1, 2]);
     }
 
     #[test]

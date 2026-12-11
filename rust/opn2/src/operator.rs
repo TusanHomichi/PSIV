@@ -22,6 +22,7 @@ use crate::envelope::{Envelope, EnvelopeRegisters, total_attenuation};
 use crate::key::KeyInput;
 use crate::phase::{self, Pitch};
 use crate::tables::ROMS;
+use crate::timing::Input;
 
 const PHASE_BITS_MASK: u32 = 0x3FF;
 const SIGN_BIT: u32 = 0x200;
@@ -48,27 +49,44 @@ pub(crate) fn sine_unit(phase: u32, attenuation: u16) -> i32 {
     }
 }
 
-/// One operator's registers, `$30`..=`$90`.
+/// The registers an operator takes up as [`Input::Control`]: DT and the
+/// envelope's.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct OperatorRegisters {
+pub(crate) struct ControlRegisters {
     /// Detune, `$30` bits 6-4.
     detune: u8,
+    pub(crate) envelope: EnvelopeRegisters,
+}
+
+/// The registers an operator takes up as [`Input::Scale`]: TL and MUL.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ScaleRegisters {
+    /// Total level, `$40` bits 6-0.
+    pub(crate) total_level: u8,
     /// Multiple, `$30` bits 3-0.
     multiple: u8,
-    pub(crate) envelope: EnvelopeRegisters,
+}
+
+/// One operator's registers, `$30`..=`$90`, grouped by when the chip takes
+/// them up (see [`crate::timing`]). `$30` splits: DT is a control input,
+/// MUL a scale input.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct OperatorRegisters {
+    pub(crate) control: ControlRegisters,
+    pub(crate) scale: ScaleRegisters,
 }
 
 impl OperatorRegisters {
     /// Applies a write to one of the per-operator register groups (`group`
     /// is the register's top nibble).
     fn write(&mut self, group: u8, value: u8) {
-        let envelope = &mut self.envelope;
+        let envelope = &mut self.control.envelope;
         match group {
             0x3 => {
-                self.detune = (value >> 4) & 7;
-                self.multiple = value & 15;
+                self.control.detune = (value >> 4) & 7;
+                self.scale.multiple = value & 15;
             }
-            0x4 => envelope.total_level = value & 0x7F,
+            0x4 => self.scale.total_level = value & 0x7F,
             0x5 => {
                 envelope.key_scale = value >> 6;
                 envelope.attack_rate = value & 31;
@@ -93,8 +111,8 @@ impl OperatorRegisters {
 pub(crate) struct Operator {
     /// The registers as last written.
     pub(crate) written: OperatorRegisters,
-    /// The registers the operator computes with: `written` as of its last
-    /// [`Operator::take_up_registers`]. The channel decides when that is
+    /// The registers the operator computes with: each group of `written` as
+    /// of its last [`Operator::take_up`]. The channel decides when that is
     /// (see [`crate::channel`]).
     registers: OperatorRegisters,
     pub(crate) envelope: Envelope,
@@ -108,13 +126,24 @@ pub(crate) struct Operator {
 impl Operator {
     /// Applies a write to one of the per-operator register groups,
     /// `$30`..=`$90` (`group` is the register's top nibble). The operator
-    /// computes with it from its next [`Operator::take_up_registers`].
+    /// computes with it from its next [`Operator::take_up`] of that group.
     pub(crate) fn write(&mut self, group: u8, value: u8) {
         self.written.write(group, value);
     }
 
-    /// Starts computing with the registers as last written.
-    pub(crate) fn take_up_registers(&mut self) {
+    /// Starts computing with the register groups, as last written, of the
+    /// inputs `taken` picks.
+    pub(crate) fn take_up(&mut self, taken: impl Fn(Input) -> bool) {
+        if taken(Input::Control) {
+            self.registers.control = self.written.control;
+        }
+        if taken(Input::Scale) {
+            self.registers.scale = self.written.scale;
+        }
+    }
+
+    /// Starts computing with every register as last written.
+    pub(crate) fn take_up_all(&mut self) {
         self.registers = self.written;
     }
 
@@ -132,7 +161,7 @@ impl Operator {
         key_code: u8,
         eg_counter: Option<u16>,
     ) {
-        let registers = self.registers.envelope;
+        let registers = self.registers.control.envelope;
         if crate::ssg::step(&mut self.envelope, &registers, key_code) {
             self.phase = 0;
         }
@@ -145,11 +174,12 @@ impl Operator {
 
     /// Applies a key state, acting on an edge against the last one.
     fn set_key(&mut self, key: bool, key_code: u8) {
+        let registers = &self.registers.control.envelope;
         if key && !self.keyed {
-            self.envelope.key_on(&self.registers.envelope, key_code);
+            self.envelope.key_on(registers, key_code);
             self.phase = 0;
         } else if !key && self.keyed {
-            self.envelope.key_off(&self.registers.envelope);
+            self.envelope.key_off(registers);
         }
         self.keyed = key;
     }
@@ -157,9 +187,10 @@ impl Operator {
     /// This sample's output for a modulation input (in sine-unit phase
     /// steps, before halving) and the channel's AM attenuation.
     pub(crate) fn output(&self, modulation: i32, am: u16) -> i32 {
-        let registers = &self.registers.envelope;
+        let registers = &self.registers.control.envelope;
         let envelope = self.envelope.output(registers);
-        let attenuation = total_attenuation(envelope, registers, am);
+        let total_level = self.registers.scale.total_level;
+        let attenuation = total_attenuation(envelope, total_level, registers, am);
         let phase = phase::phase_output(self.phase).wrapping_add_signed(modulation >> 1);
         sine_unit(phase, attenuation)
     }
@@ -167,7 +198,8 @@ impl Operator {
     /// Advances the phase counter by one native sample.
     pub(crate) fn advance(&mut self, pitch: Pitch, vibrato: i32) {
         let registers = &self.registers;
-        let increment = phase::increment(pitch, vibrato, registers.detune, registers.multiple);
+        let (detune, multiple) = (registers.control.detune, registers.scale.multiple);
+        let increment = phase::increment(pitch, vibrato, detune, multiple);
         self.phase = phase::advance(self.phase, increment);
     }
 
@@ -231,7 +263,7 @@ mod tests {
         let mut operator = Operator::default();
         operator.write(0x3, 0x01);
         operator.write(0x5, 0x1F);
-        operator.take_up_registers();
+        operator.take_up_all();
         let pitch = Pitch {
             fnum: 0x400,
             block: 4,
@@ -261,7 +293,7 @@ mod tests {
         operator.write(0x3, 0x01);
         operator.write(0x5, 20);
         operator.write(0x9, 0x0C);
-        operator.take_up_registers();
+        operator.take_up_all();
         operator.clock_envelope(KeyInput::held(true), false, 0, None);
         operator.envelope.phase = Phase::Decay;
         operator.envelope.attenuation = 0x80;
@@ -272,7 +304,9 @@ mod tests {
             },
             0,
         );
-        let heard = operator.envelope.output(&operator.registers.envelope);
+        let heard = operator
+            .envelope
+            .output(&operator.registers.control.envelope);
         assert_eq!(heard, 0x180);
         let retrigger = KeyInput {
             edges: Edges::Pair(false),
@@ -291,7 +325,7 @@ mod tests {
     fn a_csm_key_holds_through_register_edges() {
         let mut operator = Operator::default();
         operator.write(0x5, 0x1F);
-        operator.take_up_registers();
+        operator.take_up_all();
         operator.clock_envelope(KeyInput::held(true), false, 0, None);
         operator.advance(
             Pitch {
@@ -324,7 +358,7 @@ mod tests {
         operator.clock_envelope(KeyInput::held(true), false, 0, None);
         assert_eq!(operator.envelope.attenuation, 0x3FF, "AR 0 until taken up");
         assert_eq!(operator.output(0x200, 0), 0);
-        operator.take_up_registers();
+        operator.take_up_all();
         operator.clock_envelope(KeyInput::held(false), false, 0, None);
         operator.clock_envelope(KeyInput::held(true), false, 0, None);
         assert_eq!(operator.envelope.attenuation, 0, "AR 31 attacks at once");
@@ -338,7 +372,7 @@ mod tests {
         let mut operator = Operator::default();
         operator.write(0x5, 0x1F);
         operator.write(0x8, 0x0F);
-        operator.take_up_registers();
+        operator.take_up_all();
         operator.clock_envelope(KeyInput::held(true), false, 0, None);
         assert_eq!(operator.envelope.attenuation, 0);
         let key_off = KeyInput {
@@ -362,7 +396,7 @@ mod tests {
         operator.write(0x5, 0x1F);
         operator.write(0x6, 0x1F);
         operator.write(0x8, 0xF0);
-        operator.take_up_registers();
+        operator.take_up_all();
         let key_on = KeyInput {
             edges: crate::key::Edges::One(true),
             level: true,
@@ -386,7 +420,7 @@ mod tests {
     fn modulation_is_halved_into_phase_steps() {
         let mut operator = Operator::default();
         operator.write(0x5, 0x1F);
-        operator.take_up_registers();
+        operator.take_up_all();
         operator.clock_envelope(KeyInput::held(true), false, 0, None);
         assert_eq!(operator.output(0, 0), sine_unit(0, 0));
         assert_eq!(operator.output(0x200, 0), sine_unit(0x100, 0));

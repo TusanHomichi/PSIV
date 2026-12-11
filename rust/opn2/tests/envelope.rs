@@ -3,7 +3,10 @@
 
 mod common;
 
-use common::{Operator, bin_amplitude, decibels, key, render_left, sine, voice, window_peaks};
+use common::{
+    Operator, bin_amplitude, chip, decibels, key, render, render_left, set_algorithm, set_operator,
+    set_pitch, sine, voice, window_peaks, write_operator_register,
+};
 use opn2::Opn2;
 
 /// Block 4, F-number 640: 40 whole cycles per 8192 samples, key code 16.
@@ -204,4 +207,138 @@ fn attack_rises_to_full_level_and_each_two_rate_steps_halve_it() {
 #[test]
 fn attack_rate_zero_never_starts() {
     assert!(attack(0).iter().all(|&peak| peak == 0.0));
+}
+
+/// A note held at full level on one operator of `channel`, alone: AR 31,
+/// D1R 0, RR 15, KS 0, block 4, F-number 1083, keyed on before sample 64
+/// and run to sample 7990.
+fn held_at_full_level(channel: usize, operator: usize) -> Opn2 {
+    let mut chip = chip();
+    set_algorithm(&mut chip, channel, 7, 0);
+    for index in 0..4 {
+        let patch = if index == operator {
+            Operator {
+                sustain_release: 0x0F,
+                ..Operator::SINE
+            }
+        } else {
+            Operator::SILENT
+        };
+        set_operator(&mut chip, channel, index, patch);
+    }
+    set_pitch(&mut chip, channel, 4, 1083);
+    render(&mut chip, 64);
+    key(&mut chip, channel, 0xF);
+    render(&mut chip, 7990 - 64);
+    chip
+}
+
+/// The loudest output over a window, on the left side.
+fn peak(samples: &[[i32; 2]]) -> i32 {
+    samples
+        .iter()
+        .map(|frame| frame[0].abs())
+        .max()
+        .expect("samples")
+}
+
+#[test]
+fn re_keying_a_full_level_note_never_undershoots_full_level() {
+    // A key-off and a key-on that both reach the envelope before release's
+    // first step leave an attack at attenuation 0, which has nothing left
+    // to attack. Every AR, 0 to 5 samples between the key-off and the
+    // key-on, the key-off before samples 8000, 8001 and 8002, on every
+    // channel and slot. Release takes at most two 8-step updates first, so
+    // the re-keyed note keeps sounding within 1.5 dB of full level.
+    for channel in 0..6 {
+        for operator in 0..4 {
+            let held = held_at_full_level(channel, operator);
+            for attack_rate in 0..32 {
+                let mut chip = held.clone();
+                write_operator_register(&mut chip, channel, operator, 0x50, attack_rate);
+                render(&mut chip, 10);
+                for place in 0..3 {
+                    for gap in 0..=5 {
+                        let mut chip = chip.clone();
+                        render(&mut chip, place);
+                        key(&mut chip, channel, 0);
+                        render(&mut chip, gap);
+                        key(&mut chip, channel, 0xF);
+                        let after = render(&mut chip, 300);
+                        assert!(
+                            peak(&after[60..]) >= 210,
+                            "channel {} S{} AR {attack_rate}, key-off at {}, key-on {gap} later",
+                            channel + 1,
+                            operator + 1,
+                            8000 + place,
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Channel 1 playing S4 alone at an attack rate with KS 3, at block 4,
+/// F-number 1083, run to sample 8000.
+fn key_scaled(attack_rate: u8) -> Opn2 {
+    let mut chip = chip();
+    set_algorithm(&mut chip, 0, 7, 0);
+    for index in 0..3 {
+        set_operator(&mut chip, 0, index, Operator::SILENT);
+    }
+    let s4 = Operator {
+        key_scale_attack: 0xC0 | attack_rate,
+        sustain_release: 0x0F,
+        ..Operator::SINE
+    };
+    set_operator(&mut chip, 0, 3, s4);
+    set_pitch(&mut chip, 0, 4, 1083);
+    render(&mut chip, 8000);
+    chip
+}
+
+/// How [`an_attack_slowed_at_full_level_stays_there`] lowers the rate.
+#[derive(Clone, Copy, Debug)]
+enum Slowdown {
+    /// AR 20, on the slowed note only.
+    AttackRate,
+    /// Block 0, on both notes.
+    Block,
+}
+
+#[test]
+fn an_attack_slowed_at_full_level_stays_there() {
+    // An instant attack leaves the envelope at 0, still in attack until the
+    // next sample. Lowering its rate on that sample, by AR or by key code,
+    // leaves a slow attack at 0, which must hold there like the instant
+    // one. The key-on reaches channel 1's S4 2 samples after its write, so
+    // the slowdown lands 3 samples after it. With KS 3, AR 29 is rate 63 at
+    // block 4 and 60 at block 0, while AR 31 stays instant at both.
+    let (slowed, instant) = (key_scaled(29), key_scaled(31));
+    for slowdown in [Slowdown::AttackRate, Slowdown::Block] {
+        for place in 0..3 {
+            let [mut slowed, mut instant] =
+                [(&slowed, true), (&instant, false)].map(|(chip, is_slowed)| {
+                    let mut chip = chip.clone();
+                    render(&mut chip, place);
+                    key(&mut chip, 0, 0xF);
+                    render(&mut chip, 3);
+                    match slowdown {
+                        Slowdown::AttackRate if is_slowed => {
+                            write_operator_register(&mut chip, 0, 3, 0x50, 0xC0 | 20);
+                        }
+                        Slowdown::AttackRate => {}
+                        Slowdown::Block => set_pitch(&mut chip, 0, 0, 1083),
+                    }
+                    chip
+                });
+            assert_eq!(
+                render(&mut slowed, 400),
+                render(&mut instant, 400),
+                "{slowdown:?} after a key-on at {}",
+                8000 + place
+            );
+        }
+    }
 }

@@ -9,16 +9,14 @@
 mod common;
 
 use common::{
-    Operator, chip, first_change, key, render, set_algorithm, set_operator, set_pitch,
+    LATENCY_LIMIT, Operator, at_writes, chip, every_write, first_change, first_difference, key,
+    latencies, latencies_of, render, set_algorithm, set_operator, set_pitch,
     write_channel_register, write_operator_register,
 };
 use opn2::Opn2;
 
 /// The samples the measured writes landed before.
 const WRITES: [usize; 3] = [4000, 4001, 4002];
-
-/// Samples a write can take at most.
-const LIMIT: usize = 300;
 
 /// Block 4, F-number 640, key code 16: about 205 samples a cycle, so the
 /// tone rises through its first quarter cycle in about 51 samples.
@@ -198,43 +196,6 @@ fn crest(channel: usize, operator: usize, patch: Operator) -> Opn2 {
     voice(channel, operator, patch, CREST_FNUM, Some(3080))
 }
 
-/// The chip at each write sample, from a chip at the first.
-fn at_writes(chip: Opn2) -> [Opn2; 3] {
-    let mut later = chip.clone();
-    let second = {
-        later.clock_native_sample();
-        later.clone()
-    };
-    later.clock_native_sample();
-    [chip, second, later]
-}
-
-/// The latency of a write at each write sample. `write` gets the chip and
-/// the sample counted from the first write, as [`first_change`] gives it.
-fn latencies(chip: Opn2, write: impl Fn(&mut Opn2, usize)) -> [Option<usize>; 3] {
-    at_writes(chip).map(|chip| first_change(&chip, LIMIT, &write))
-}
-
-/// The same write landing just before each write sample.
-fn latencies_of(chip: Opn2, write: impl Fn(&mut Opn2)) -> [Option<usize>; 3] {
-    latencies(chip, |chip, sample| {
-        if sample == 0 {
-            write(chip);
-        }
-    })
-}
-
-/// The first output sample at which two chips differ.
-fn first_difference(a: &Opn2, b: &Opn2) -> Option<usize> {
-    let (mut a, mut b) = (a.clone(), b.clone());
-    (0..LIMIT).find(|_| a.clock_native_sample() != b.clock_native_sample())
-}
-
-/// `expected` at each write sample.
-fn every_write(expected: usize) -> [Option<usize>; 3] {
-    [Some(expected); 3]
-}
-
 /// Runs `check` for S4 and S1 on every channel, with the operator, its
 /// column in [`Expected`]'s `[S4, S1]` pairs and a name for messages.
 fn each_operator(mut check: impl FnMut(usize, usize, usize, &str)) {
@@ -354,20 +315,26 @@ fn pan_is_heard_after_the_channels_output_delay() {
 }
 
 #[test]
-fn the_dac_skips_channel_6s_output_delay() {
-    // Channel 6's FM output waits a sample past the pan stage; its DAC does
-    // not.
-    let mut dac = tone(5, S4);
-    dac.write_register(0, 0x2B, 0x80);
-    dac.write_register(0, 0x2A, 0xC0);
-    for (register, value) in [(0x2A, 0x40), (0x2B, 0x00)] {
-        let heard = latencies_of(dac.clone(), |chip| chip.write_register(0, register, value));
-        assert_eq!(heard, every_write(0), "`${register:02X}`");
+fn the_dac_level_skips_channel_6s_output_delay_and_its_pan_bits_do_not() {
+    // Channel 6's FM output waits a sample past the pan stage. Its DAC level
+    // does not, but the pan bits still do, as they do for FM: a `$B6` write
+    // is heard a sample later, the DAC alone or over a sounding FM note.
+    let silent = voice(5, S4, HELD, FNUM, None);
+    for (name, fm) in [("alone", silent), ("over FM", tone(5, S4))] {
+        let mut dac = fm;
+        dac.write_register(0, 0x2B, 0x80);
+        dac.write_register(0, 0x2A, 0xC0);
+        for (register, value) in [(0x2A, 0x40), (0x2B, 0x00)] {
+            let heard = latencies_of(dac.clone(), |chip| chip.write_register(0, register, value));
+            assert_eq!(heard, every_write(0), "{name}: `${register:02X}`");
+        }
+        for pan in [0x80, 0x40, 0x00] {
+            let heard = latencies_of(dac.clone(), |chip| {
+                write_channel_register(chip, 5, 0xB4, pan);
+            });
+            assert_eq!(heard, every_write(1), "{name}: `$B6` = {pan:#04x}");
+        }
     }
-    // No measurement covers the DAC's pan bits. The model applies them at
-    // once, with the level.
-    let heard = latencies_of(dac, |chip| write_channel_register(chip, 5, 0xB4, 0x80));
-    assert_eq!(heard, every_write(0), "the DAC's pan bits");
 }
 
 #[test]
@@ -541,7 +508,7 @@ fn csm_keys_channel_3_through_the_same_output_latch() {
     set_pitch(&mut csm, 2, BLOCK, FNUM);
     csm.write_register(0, 0x24, 0xFF);
     csm.write_register(0, 0x25, 0x03);
-    let heard = first_change(&csm, LIMIT, |chip, sample| {
+    let heard = first_change(&csm, LATENCY_LIMIT, |chip, sample| {
         if sample == 0 {
             chip.write_register(0, 0x27, 0x81);
         }

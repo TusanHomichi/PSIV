@@ -14,6 +14,13 @@
 //! - Attack moves exponentially toward 0, `att += (!att * inc) >> 4`, and
 //!   ends at 0. An attack rate of 62 or 63 jumps straight to 0 when the attack
 //!   begins. Raised to 62 or 63 mid-attack, it stalls the attack instead.
+//!   In that signed arithmetic the step takes `ceil((att + 1) * inc / 16)`
+//!   off, at least 1 even at 0. An attack can sit at 0 for an update: a
+//!   key-on that reaches a note still at full level, or a rate lowered on
+//!   the sample after an instant attack, both before the turn to decay. The
+//!   formula would carry it past 0, which no 10-bit attenuation holds, and
+//!   no source consulted says what the chip does there. This model's
+//!   choice: an attack at 0 has finished, and stays at 0 until it turns.
 //! - Decay, sustain and release add the increment, capped at 0x3FF. Decay
 //!   becomes sustain once the attenuation reaches SL (`SL << 5`; SL 15 is the
 //!   full 0x3FF). The transition is one-way and does not clamp.
@@ -40,11 +47,10 @@ pub(crate) enum Phase {
     Release,
 }
 
-/// One operator's envelope registers.
+/// One operator's envelope registers. TL, which the chip reads later in a
+/// sample, is with MUL (see [`crate::timing`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct EnvelopeRegisters {
-    /// Total level, `$40` bits 6-0.
-    pub(crate) total_level: u8,
     /// Key scale, `$50` bits 7-6.
     pub(crate) key_scale: u8,
     /// Attack rate, `$50` bits 4-0.
@@ -164,9 +170,7 @@ impl Envelope {
         }
         if self.phase == Phase::Attack {
             if rate < 62 {
-                let current = i32::from(self.attenuation);
-                let next = current + ((!current * i32::from(step)) >> 4);
-                self.attenuation = u16::try_from(next).expect("attack never undershoots zero");
+                self.attenuation = attack_step(self.attenuation, step);
             }
             return;
         }
@@ -187,11 +191,24 @@ impl Envelope {
     }
 }
 
+/// One attack update's attenuation from `attenuation` with the rate's
+/// `step`: `att += (!att * inc) >> 4`, which takes
+/// `ceil((att + 1) * inc / 16)` off and ends at 0, full level.
+fn attack_step(attenuation: u16, step: u8) -> u16 {
+    let fall = ((attenuation + 1) * u16::from(step)).div_ceil(16);
+    attenuation.saturating_sub(fall)
+}
+
 /// The full attenuation an operator's output is scaled by: the envelope,
 /// then `TL << 3`, then the channel's AM if the operator takes it, capped at
 /// 0x3FF.
-pub(crate) fn total_attenuation(envelope: u16, registers: &EnvelopeRegisters, am: u16) -> u16 {
-    let total_level = u16::from(registers.total_level & 0x7F) << 3;
+pub(crate) fn total_attenuation(
+    envelope: u16,
+    total_level: u8,
+    registers: &EnvelopeRegisters,
+    am: u16,
+) -> u16 {
+    let total_level = u16::from(total_level & 0x7F) << 3;
     let am = if registers.am_enabled { am } else { 0 };
     (envelope + total_level + am).min(MAX_ATTENUATION)
 }
@@ -294,6 +311,51 @@ mod tests {
     }
 
     #[test]
+    fn the_attack_step_is_the_notes_formula_until_it_ends_at_zero() {
+        for attenuation in 0..=MAX_ATTENUATION {
+            for step in [1u8, 2, 4, 8] {
+                let current = i32::from(attenuation);
+                let formula = current + ((!current * i32::from(step)) >> 4);
+                let expected = u16::try_from(formula).unwrap_or(0);
+                assert_eq!(attack_step(attenuation, step), expected, "{attenuation}");
+                assert_eq!(formula < 0, attenuation == 0, "{attenuation}, {step}");
+            }
+        }
+    }
+
+    #[test]
+    fn attack_never_undershoots_full_level_at_any_rate_or_update() {
+        // Every rate, every update of the global counter, from every
+        // attenuation: an attack moves toward 0, never past it, and one at 0
+        // stays there and turns to decay.
+        for rate in 0..64u8 {
+            let registers = EnvelopeRegisters {
+                attack_rate: rate / 2,
+                key_scale: 3,
+                ..registers()
+            };
+            let key_code = rate % 2;
+            for counter in 0..=EG_COUNTER_MASK {
+                for attenuation in [0, 1, 2, 15, 16, 17, 0x200, MAX_ATTENUATION] {
+                    let mut envelope = Envelope {
+                        phase: Phase::Attack,
+                        attenuation,
+                        ssg_toggled: false,
+                    };
+                    envelope.clock(&registers, key_code, Some(counter));
+                    assert!(
+                        envelope.attenuation <= attenuation,
+                        "rate {rate}, update {counter}, from {attenuation}"
+                    );
+                    if attenuation == 0 {
+                        assert_eq!(envelope.phase, Phase::Decay, "rate {rate}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn raising_the_attack_rate_mid_attack_stalls_it() {
         let mut registers = registers();
         registers.attack_rate = 10;
@@ -391,12 +453,13 @@ mod tests {
     #[test]
     fn total_level_and_am_add_after_the_envelope() {
         let mut registers = registers();
-        registers.total_level = 1;
-        assert_eq!(total_attenuation(0, &registers, 100), 8);
+        assert_eq!(total_attenuation(0, 1, &registers, 100), 8);
         registers.am_enabled = true;
-        assert_eq!(total_attenuation(0, &registers, 100), 108);
-        registers.total_level = 127;
-        assert_eq!(total_attenuation(0, &registers, 0), 1016);
-        assert_eq!(total_attenuation(500, &registers, 126), MAX_ATTENUATION);
+        assert_eq!(total_attenuation(0, 1, &registers, 100), 108);
+        assert_eq!(total_attenuation(0, 127, &registers, 0), 1016);
+        assert_eq!(
+            total_attenuation(500, 127, &registers, 126),
+            MAX_ATTENUATION
+        );
     }
 }

@@ -204,6 +204,48 @@ pub fn first_change(
     })
 }
 
+/// Samples a write can take at most to reach the output.
+pub const LATENCY_LIMIT: usize = 300;
+
+/// The chip at three consecutive samples, from a chip at the first: the
+/// three places a write can land in the envelope's 3-sample update cycle.
+pub fn at_writes(chip: Opn2) -> [Opn2; 3] {
+    let mut later = chip.clone();
+    let second = {
+        later.clock_native_sample();
+        later.clone()
+    };
+    later.clock_native_sample();
+    [chip, second, later]
+}
+
+/// The latency of a write at each of [`at_writes`]' samples. `write` gets
+/// the chip and the sample counted from the first write, as
+/// [`first_change`] gives it.
+pub fn latencies(chip: Opn2, write: impl Fn(&mut Opn2, usize)) -> [Option<usize>; 3] {
+    at_writes(chip).map(|chip| first_change(&chip, LATENCY_LIMIT, &write))
+}
+
+/// The same write landing just before each of [`at_writes`]' samples.
+pub fn latencies_of(chip: Opn2, write: impl Fn(&mut Opn2)) -> [Option<usize>; 3] {
+    latencies(chip, |chip, sample| {
+        if sample == 0 {
+            write(chip);
+        }
+    })
+}
+
+/// `expected` at each write sample.
+pub fn every_write(expected: usize) -> [Option<usize>; 3] {
+    [Some(expected); 3]
+}
+
+/// The first output sample at which two chips differ.
+pub fn first_difference(a: &Opn2, b: &Opn2) -> Option<usize> {
+    let (mut a, mut b) = (a.clone(), b.clone());
+    (0..LATENCY_LIMIT).find(|_| a.clock_native_sample() != b.clock_native_sample())
+}
+
 /// Renders native samples and keeps the left side as floats.
 pub fn render_left(chip: &mut Opn2, samples: usize) -> Vec<f64> {
     render(chip, samples)
