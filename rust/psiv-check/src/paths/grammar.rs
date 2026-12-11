@@ -303,8 +303,14 @@ fn classify<'t>(text: &'t str, at: usize, end: usize, template: bool) -> Option<
         };
         return found(Kind::Path, paths);
     }
-    let name =
-        checked(token, template, is_bare_or_dotfile).filter(|name| is_bare_or_dotfile(name))?;
+    // A bare name reads only to the whole name before its template: it has
+    // no directory to fall back to.
+    let name = if template {
+        Some(before_template(token))
+    } else {
+        checked(token, false, is_bare_or_dotfile)
+    };
+    let name = name.filter(|name| is_bare_or_dotfile(name))?;
     found(Kind::Bare, vec![name.to_owned()])
 }
 
@@ -409,6 +415,8 @@ mod tests {
                 .is_empty()
         );
         assert!(read(".../capture/gate_sample_fail.py https://host/docs/a.md").is_empty());
+        // A bare name's template has no directory to fall back to.
+        assert!(read(".x-y/* n.md/{a} src/*.rs").is_empty());
         assert_eq!(
             read("(docs/a.md#the-runner), ./tools/run.py. ../x/y.md --docs/b.md"),
             [
