@@ -72,11 +72,12 @@ assumptions.
 
 The ROM and everything derived from it (retail `runtime-pack/`, extracted tables, graphics, text,
 audio, oracle frames, raw visual/audio captures, fixture PNGs), `reference/`,
-saves, and third-party sources like `oracle/gpgx-src/`. Sanitized battle replay
-fixtures under `rust/psiv-core/src/battle/replay_fixtures/` (observed work-RAM
-state, party snapshots, roll traces, hashes; no ROM tables, script text, or art)
-and the pure MIT zero-ROM starter pack under `packs/sandbox/` (`psiv-pack sandbox`)
-are allowed in Git.
+saves, and non-free third-party sources like `oracle/gpgx-src/`. Allowed in
+Git: sanitized battle replay fixtures under `rust/psiv-core/src/battle/replay_fixtures/`
+(observed work-RAM state, party snapshots, roll traces, hashes; no ROM tables, script
+text, or art), the pure MIT zero-ROM starter pack under `packs/sandbox/` (`psiv-pack sandbox`),
+and verbatim, hash-pinned upstream Nuked OPN2 sources (`ym3438.c`, `ym3438.h`, `LICENSE`,
+`LGPL-2.1-or-later`) in the `nuked-opn2-sys` crate.
 
 <!-- house:prs v1 begin. Copied from FieldmouseWorks/burrow house/prs.md, verbatim. Change it there, not here: burrow's house sync rewrites everything between these markers. -->
 ## Pull requests
@@ -100,9 +101,11 @@ For reviewers, the review bot included. Flag as P1:
 - tests or checks weakened, skipped or deleted to get green
 - secrets, tokens or personal data in the diff or the logs it adds
 - behavior changed beyond what the PR says it does
-- cartridge content committed: ROM bytes, extracted art, sound, text or tables,
-  saves or raw visual/audio captures, or a `.gitignore` entry for a local input
-  loosened (sanitized battle replay fixtures under `rust/psiv-core/src/battle/replay_fixtures/` are allowed; see [Private](#private))
+- cartridge content or private third-party source committed: ROM bytes, extracted
+  art, sound, text or tables, saves or raw visual/audio captures, or a `.gitignore`
+  entry for a local input loosened (sanitized battle replay fixtures under
+  `rust/psiv-core/src/battle/replay_fixtures/` and verbatim, hash-pinned Nuked OPN2
+  in `nuked-opn2-sys` are allowed; see [Private](#private))
 - a game rule without its retail basis (a disassembly symbol or ROM offset), or
   a deliberate difference from the cartridge not recorded in
   [the source notes](docs/source-notes/README.md)
