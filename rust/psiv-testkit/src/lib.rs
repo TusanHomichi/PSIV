@@ -1,5 +1,6 @@
-//! Scratch directories for the workspace's tests, and the campaign runner's
-//! replay save store.
+//! Scratch directories for the workspace's tests, the campaign runner's
+//! replay save store, and (on Unix) `mirror_files`, which keeps a build
+//! tree equal to the repository's files by content.
 //!
 //! The tests in one binary run on parallel threads, and several `cargo test`
 //! processes (other checkouts' suites) share the system temp directory. So a
@@ -16,8 +17,13 @@ use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[cfg(unix)]
+mod mirror;
 #[cfg(test)]
 mod tests;
+
+#[cfg(unix)]
+pub use mirror::mirror_files;
 
 /// The longest label a directory name keeps, in bytes (all ASCII).
 const LABEL_LIMIT: usize = 48;
