@@ -14,13 +14,13 @@ pub mod docs;
 pub mod float_guard;
 pub mod issues;
 mod lanes;
+mod lex;
 mod markdown;
 mod pack_tests;
 mod parallel;
 pub mod paths;
-mod pycode;
+mod prose;
 mod records;
-mod regex;
 pub mod repo_files;
 pub mod rom_tables;
 mod shell;
@@ -134,7 +134,7 @@ mod tests {
     fn exemption_owners_name_their_own_files() {
         assert_eq!(
             std::fs::read(repository().join(paths::SOURCE)).unwrap_or_default(),
-            include_bytes!("paths.rs")
+            include_bytes!("paths/mod.rs")
         );
         assert_eq!(
             std::fs::read(repository().join(lanes::SOURCE)).unwrap_or_default(),

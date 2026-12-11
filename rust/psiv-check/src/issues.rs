@@ -11,13 +11,11 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
-use std::sync::LazyLock;
 
-use fancy_regex::Regex;
 use serde_json::Value;
 
 use crate::Report;
-use crate::regex::{captures_all, compile, search};
+use crate::prose::{has_deferral, issue_refs};
 use crate::text::splitlines;
 
 /// Window radius (in Unicode characters on either side of `#N`) on the same line.
@@ -39,11 +37,6 @@ const TEXT_SUFFIXES: &[&str] = &[
     "gdextension",
 ];
 const SKIP_PREFIXES: &[&str] = &["reference/ps4disasm/", "build/", ".git/"];
-
-static DEFERRAL: LazyLock<Regex> = LazyLock::new(|| {
-    compile(r"(?i)\b(?:until|deferred|pending|tracked\s+in|follow-up|stopgap|not\s+yet)\b")
-});
-static REFERENCE: LazyLock<Regex> = LazyLock::new(|| compile(r"#(\d+)\b"));
 
 /// A single stale deferral hit on a closed issue.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,21 +71,15 @@ pub fn scan_text(path: &str, text: &str, states: &BTreeMap<String, String>) -> V
     let mut hits = Vec::new();
     for (index, line) in splitlines(text).into_iter().enumerate() {
         let line_no = index + 1;
-        for caps in captures_all(&REFERENCE, line) {
-            let Some(whole) = caps.get(0) else {
-                continue;
-            };
-            let Some(num_match) = caps.get(1) else {
-                continue;
-            };
-            let window = char_window(line, whole.start(), whole.end(), NEAR);
-            if search(&DEFERRAL, window).is_none() {
+        for (start, end, number) in issue_refs(line) {
+            let window = char_window(line, start, end, NEAR);
+            if !has_deferral(window) {
                 continue;
             }
-            if states.get(num_match.as_str()).map(String::as_str) != Some("CLOSED") {
+            if states.get(number).map(String::as_str) != Some("CLOSED") {
                 continue;
             }
-            let Ok(issue) = num_match.as_str().parse::<u64>() else {
+            let Ok(issue) = number.parse::<u64>() else {
                 continue;
             };
             hits.push(IssueHit {

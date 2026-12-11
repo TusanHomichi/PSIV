@@ -5,12 +5,9 @@
 
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::sync::LazyLock;
 
-use fancy_regex::Regex;
-
-use crate::markdown::{fenced_lines, heading};
-use crate::regex::{compile, find_all, search};
+use crate::markdown::Document;
+use crate::prose::{first_date, home_directories, urls, version_in};
 use crate::text::read_text;
 
 /// Words of a file name or title (split on anything but letters and digits,
@@ -36,44 +33,36 @@ const WORK_WORDS: [&str; 7] = [
     "INTEGRATION",
 ];
 
-/// A date in a document's title marks it a dated record.
-static DATE_RE: LazyLock<Regex> = LazyLock::new(|| compile(r"\b\d{4}-\d{2}-\d{2}\b"));
 /// Rows opening with a date make a table a dated receipt ledger at this many.
 pub const DATED_ROWS_LIMIT: usize = 3;
-pub static DATED_ROW_RE: LazyLock<Regex> =
-    LazyLock::new(|| compile(r"^ {0,3}\|\s*\d{4}-\d{2}-\d{2}\b"));
-/// A pointer to a run's evidence directory, which no reader of the document
-/// can open: a lane's evidence or archived build, or a tool's timestamped
-/// receipt. A template naming where receipts go (`build/gate/<UTC stamp>-<sha>/`)
-/// passes.
-pub static EVIDENCE_PATH_RE: LazyLock<Regex> = LazyLock::new(|| {
-    compile(r"\bbuild/(?:[\w.-]*evidence\b|lanes\b|(?:[\w.-]+/)*\d{8}T\d{6}Z-[0-9a-f]{7,40}\b)")
-});
-/// A delivery lane's name, the attribution of a finding to whoever ran it
-/// (issue #120): a hyphenated name ending in "lane" (`oracle-lane's`,
-/// `battle-scout-lane`) or a lane id (`lane A4`, `lanes P88b`). A document
-/// says what the cartridge does and how to reproduce it; who found it is in
-/// the Git log.
-pub static LANE_NAME_RE: LazyLock<Regex> =
-    LazyLock::new(|| compile(r"\b[\w-]+-lanes?(?:'s)?(?![\w-])|\b[Ll]anes? [A-Z]{1,4}\d+[a-z]?\b"));
-/// A home directory spelled out for one machine, ending in `/`, whitespace,
-/// punctuation or the line's end. A path inside a longer one is not one;
-/// neither is the path of a network URL, which is blanked out first.
-static HOST_HOME_RE: LazyLock<Regex> = LazyLock::new(|| {
-    compile(r#"(?<![\w.~/$-])/(?:home|Users)/[A-Za-z0-9._-]+?(?=[/\s.,;:)\]}>"'`]|\z)"#)
-});
-/// A URL with a scheme; a `file:` URL names a local path and stays checked.
-static URL_RE: LazyLock<Regex> =
-    LazyLock::new(|| compile(r"\b(?P<scheme>[A-Za-z][A-Za-z0-9+.\-]*)://\S*"));
+
+/// Reads a pinned version from its file's text, or says why it cannot.
+type PinReader = fn(&str) -> Result<String, String>;
 
 /// The files that own a toolchain version, and how to read it from each.
-const PIN_FILES: [(&str, &str); 2] = [
-    (".godot-version", r"^\s*(?P<version>\S+)\s*$"),
-    (
-        "rust-toolchain.toml",
-        r#"(?m)^channel\s*=\s*"(?P<version>[^"]+)""#,
-    ),
+const PIN_FILES: [(&str, PinReader); 2] = [
+    (".godot-version", godot_version),
+    ("rust-toolchain.toml", rust_channel),
 ];
+
+/// `.godot-version`: one word, the version.
+fn godot_version(text: &str) -> Result<String, String> {
+    match text.split_whitespace().collect::<Vec<_>>()[..] {
+        [version] => Ok(version.to_owned()),
+        _ => Err("not one version word".to_owned()),
+    }
+}
+
+/// `rust-toolchain.toml`: the `[toolchain]` table's `channel`.
+fn rust_channel(text: &str) -> Result<String, String> {
+    let table: toml::Table = toml::from_str(text).map_err(|error| error.message().to_owned())?;
+    table
+        .get("toolchain")
+        .and_then(|toolchain| toolchain.get("channel"))
+        .and_then(toml::Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| "no [toolchain] channel string".to_owned())
+}
 
 /// The words of `text` that name a run record, sorted; empty when none do.
 pub fn record_words(text: &str) -> Vec<String> {
@@ -105,35 +94,32 @@ pub fn record_name_problem(name: &str) -> Option<String> {
     })
 }
 
-/// `(line, text)` of the document's title: its first `#` heading, or, in a
-/// document without one, its first non-blank line outside a fenced block.
-fn document_title<'a>(lines: &[&'a str]) -> Option<(usize, &'a str)> {
-    let mut first = None;
-    for line in fenced_lines(lines) {
-        if line.info.is_some() || line.text.trim().is_empty() {
-            continue;
-        }
-        if let Some((1, text)) = heading(line.text) {
-            return Some((line.index + 1, text));
-        }
-        first.get_or_insert((line.index + 1, line.text));
+/// `(line, text)` of the document's title: its first level-one heading,
+/// or, in a document without one, its first non-blank line outside a fenced
+/// block.
+fn document_title<'a>(text: &'a str, document: &'a Document) -> Option<(usize, &'a str)> {
+    if let Some(heading) = document.headings.iter().find(|heading| heading.level == 1) {
+        return Some((heading.line, heading.text.as_str()));
     }
-    first
+    crate::text::splitlines(text)
+        .into_iter()
+        .enumerate()
+        .map(|(index, line)| (index + 1, line))
+        .find(|(number, line)| !document.fenced.contains(number) && !line.trim().is_empty())
 }
 
 /// A message when the document's title names it a run record or dates it.
-pub fn record_title_problem(name: &str, lines: &[&str]) -> Option<String> {
-    let (line, text) = document_title(lines)?;
+pub fn record_title_problem(name: &str, text: &str, document: &Document) -> Option<String> {
+    let (line, text) = document_title(text, document)?;
     if let Some(word) = record_words(text).first() {
         let word = word.to_lowercase();
         return Some(format!(
             "{name}:{line}: run record title ({word}): runs and receipts belong in commits, issues and pull requests"
         ));
     }
-    search(&DATE_RE, text).map(|date| {
+    first_date(text).map(|date| {
         format!(
-            "{name}:{line}: dated title ({}): a dated record belongs in commits, issues and pull requests",
-            date.as_str()
+            "{name}:{line}: dated title ({date}): a dated record belongs in commits, issues and pull requests"
         )
     })
 }
@@ -146,73 +132,53 @@ pub fn host_home_paths(text: &str) -> Vec<String> {
     }
     let mut blanked = String::with_capacity(text.len());
     let mut copied = 0;
-    for url in crate::regex::captures_all(&URL_RE, text) {
-        let whole = url.get(0).expect("a match has group 0");
-        blanked.push_str(&text[copied..whole.start()]);
-        let scheme = url.name("scheme").map_or("", |scheme| scheme.as_str());
+    for (start, end, scheme) in urls(text) {
+        blanked.push_str(&text[copied..start]);
+        let url = &text[start..end];
         if scheme.eq_ignore_ascii_case("file") {
             blanked.push_str(&" ".repeat("file://".len()));
-            blanked.push_str(&whole.as_str()["file://".len()..]);
+            blanked.push_str(&url["file://".len()..]);
         } else {
-            blanked.push_str(&crate::text::blank(whole.as_str()));
+            blanked.push_str(&crate::text::blank(url));
         }
-        copied = whole.end();
+        copied = end;
     }
     blanked.push_str(&text[copied..]);
-    find_all(&HOST_HOME_RE, &blanked)
-        .iter()
-        .map(|found| found.as_str().to_owned())
+    home_directories(&blanked)
+        .into_iter()
+        .map(str::to_owned)
         .collect()
 }
 
-/// `text` with every ASCII punctuation character escaped for a pattern.
-fn escape(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() * 2);
-    for c in text.chars() {
-        if c.is_ascii_punctuation() {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out
-}
-
-/// One version a pin file owns: the file, the version, and the pattern that
-/// finds it written out (not inside a longer number, but behind a `v`).
+/// One version a pin file owns: the file and the version, found written
+/// out when not inside a longer number (`prose::version_in`).
 pub struct Pin {
     pub file: &'static str,
     version: String,
-    pattern: Regex,
 }
 
 impl Pin {
     /// The pinned version as `text` writes it out, if it does.
     pub fn written_in<'t>(&self, text: &'t str) -> Option<&'t str> {
-        if !text.contains(&self.version) {
-            return None;
-        }
-        search(&self.pattern, text).map(|found| found.as_str())
+        version_in(text, &self.version)
     }
 }
 
-/// The version each `PIN_FILES` file pins at `root`.
-pub fn pinned_versions(root: &Path) -> Vec<Pin> {
-    PIN_FILES
-        .iter()
-        .filter_map(|(file, reader)| {
-            let text = read_text(&root.join(file))?;
-            let found = crate::regex::captures_all(&compile(reader), &text)
-                .into_iter()
-                .next()?;
-            let version = found.name("version")?.as_str().to_owned();
-            let pattern = compile(&format!(r"(?<![\d.]){}(?!\d|\.\d)", escape(&version)));
-            Some(Pin {
-                file,
-                version,
-                pattern,
-            })
-        })
-        .collect()
+/// The version each `PIN_FILES` file at `root` pins, and a problem for
+/// each one present that does not read as its format says.
+pub fn pinned_versions(root: &Path) -> (Vec<Pin>, Vec<String>) {
+    let mut pins = Vec::new();
+    let mut problems = Vec::new();
+    for (file, reader) in PIN_FILES {
+        let Some(text) = read_text(&root.join(file)) else {
+            continue;
+        };
+        match reader(&text) {
+            Ok(version) => pins.push(Pin { file, version }),
+            Err(error) => problems.push(format!("{file}:1: pinned version unreadable: {error}")),
+        }
+    }
+    (pins, problems)
 }
 
 #[cfg(test)]
@@ -236,5 +202,22 @@ mod tests {
         );
         assert!(host_home_paths("https://example.com/home/x ~/home/a/b $HOME/x").is_empty());
         assert_eq!(host_home_paths("`/Users/erin`"), ["/Users/erin"]);
+    }
+
+    #[test]
+    fn pins_are_read_by_their_file_format() {
+        assert_eq!(godot_version("4.7.2\n").as_deref(), Ok("4.7.2"));
+        assert!(godot_version("4.7.2 stable\n").is_err());
+        let toolchain = "# pin\n[toolchain]\nchannel = \"1.2.3\"\nprofile = \"minimal\"\n";
+        assert_eq!(rust_channel(toolchain).as_deref(), Ok("1.2.3"));
+        // A `channel` outside the `[toolchain]` table is not the pin.
+        assert!(rust_channel("[other]\nchannel = \"1.2.3\"\n").is_err());
+        assert!(rust_channel("[toolchain\nchannel = 1").is_err());
+        let pin = Pin {
+            file: ".godot-version",
+            version: "4.7.2".to_owned(),
+        };
+        assert_eq!(pin.written_in("Godot v4.7.2."), Some("4.7.2"));
+        assert_eq!(pin.written_in("14.7.2 and 4.7.21 and 4.7.2.1"), None);
     }
 }

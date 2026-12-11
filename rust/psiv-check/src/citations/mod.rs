@@ -33,89 +33,18 @@
 //! Only label names and line numbers are printed; the disassembly's content
 //! never leaves the process.
 
+mod grammar;
+
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
-use std::sync::LazyLock;
-
-use fancy_regex::{Captures, Regex};
 
 use crate::parallel;
-use crate::regex::{captures_all, compile, match_at, search};
 use crate::text::{decode_lossy, is_space, is_word, read_text_lossy, splitlines};
+use grammar::{Citation, citations, continuation, malformed_continuation, paired_label, tokens};
 
 /// The disassembly, relative to the repository root.
 pub const DISASM: &str = "reference/ps4disasm/ps4.asm";
-
-/// The range forms in use: `N-M`, `N–M` (an en dash) and `N..M`.
-const RANGE: &str = r"(?:-|\x{2013}|\.\.)";
-
-/// A citation: `ps4.asm:N` or a range, or the compact follow-on `:N` / `:N-M`
-/// after a space, a backtick, a bracket, a comma or a semicolon. A number
-/// runs to a non-word character, so a hex address after `ps4.asm:` is never
-/// read as its leading digits; a full citation may end in grep's colon. What
-/// may not follow a number: a word character, or a range whose end is
-/// malformed (`N-Mx`).
-static CITATION: LazyLock<Regex> = LazyLock::new(|| {
-    compile(&format!(
-        r"(?:(?P<full>ps4\.asm)|(?<=[\s`(,;])|^):(\d+)(?:{RANGE}(\d+))?(?!\w|{RANGE}\d)(?(<full>)|(?!:))"
-    ))
-});
-/// A bare offset continuing a citation's list. It must end the list item.
-/// Written tight against the separator (`N,M`, `N/M`) it is any line; after a
-/// space or a backtick it has three digits or more, so a count or a value
-/// after a citation is not read as one.
-static CONTINUATION: LazyLock<Regex> = LazyLock::new(|| {
-    compile(&format!(
-        r#"(?:[,/]|`?\s*[,/]\s*`?(?=\d{{3}}))(\d+)(?:{RANGE}(\d+))?(?!\w|{RANGE}\d)(?!:)(?=[`"']|\s*[,/;)\]}}]|\.?\s*$|\.\s)"#
-    ))
-});
-/// A list item where a continuation would be, but with a tail the grammar
-/// does not read (`N,999oops`, `N,99-`, `N / 999x`): it fails like a
-/// malformed token.
-static BAD_CONTINUATION: LazyLock<Regex> = LazyLock::new(|| {
-    compile(r#"(?:,|(?:`?\s*,|`\s*/|\s+/|/(?=[\s`]))\s*`?(?=\d{3}))(\d+(?!\d)[^\s`),;"'\]}]+)"#)
-});
-/// The token a citation is read from: `ps4.asm:` (or the compact `:`) then
-/// everything up to a space, a backtick, a bracket, a comma or a semicolon.
-static TOKEN: LazyLock<Regex> =
-    LazyLock::new(|| compile(r#"(?:(?P<full>ps4\.asm)|(?<=[\s`(,;])|^):(\d[^\s`),;"'\]}]*)"#));
-/// The whole of a token the check reads: a line or a range, a slash list, an
-/// open end (`N+`) and a sentence's full stop, or grep's colon after a full
-/// citation. Any other token fails.
-static WELL_FORMED: LazyLock<[Regex; 2]> = LazyLock::new(|| {
-    let item = format!(r"\d+(?:{RANGE}\d+)?(?:/\d+(?:{RANGE}\d+)?)*");
-    [
-        compile(&format!(r"^(?:{item}\+?\.?)\z")),
-        compile(&format!(r"^(?:{item}\+?[.:]?)\z")),
-    ]
-});
-
-/// The label-beside-citation forms, tried in order on the citation's line,
-/// with the groups of their line number and label. A citation may carry the
-/// disassembly's path; a label is a whole word.
-static PAIRS: LazyLock<[(Regex, usize, usize); 3]> = LazyLock::new(|| {
-    let head = r"(?:(?:\b[\w.-]+/)*ps4\.asm)?";
-    let name = r"(?<![\w./])([A-Za-z_][A-Za-z0-9_]*)";
-    [
-        // `loc_5366`, ps4.asm:7596  /  `Label`; `ps4.asm:N`  /  `Label`, `:N`
-        (
-            compile(&format!(r"`?{name}`?\s*[,;]?\s*`?{head}:(\d+)")),
-            2,
-            1,
-        ),
-        // Label (ps4.asm:N) / `Label` (`reference/ps4disasm/ps4.asm:N`)
-        (compile(&format!(r"`?{name}`?\s*\(\s*`?{head}:(\d+)")), 2, 1),
-        // ps4.asm:N (Label)
-        (
-            compile(&format!(
-                r"ps4\.asm:(\d+)(?:{RANGE}\d+)?`?\s*\(\s*`?([A-Za-z_][A-Za-z0-9_]*)`?\s*\)"
-            )),
-            1,
-            2,
-        ),
-    ]
-});
 
 /// A global label at the start of a disassembly line: its name.
 fn label_name(line: &str) -> Option<&str> {
@@ -186,32 +115,11 @@ pub fn labels(rows: &[&str]) -> HashMap<String, (usize, usize)> {
     ends
 }
 
-/// The label named beside the citation on `line`, when a form names one.
-fn paired_label<'t>(line: &'t str, citation: &Captures<str>) -> Option<&'t str> {
-    let start = citation.get(2)?.start();
-    for (pattern, number, name) in PAIRS.iter() {
-        for found in captures_all(pattern, line) {
-            if found
-                .get(*number)
-                .is_some_and(|group| group.start() == start)
-            {
-                return found.get(*name).map(|group| group.as_str());
-            }
-        }
-    }
-    None
-}
-
-/// A line number as written; one too long to be a line reads past every file.
-fn number(digits: &str) -> u128 {
-    digits.parse().unwrap_or(u128::MAX)
-}
-
 /// One citation read from a line.
 enum Cited<'t> {
-    /// A line or range; the match a label pairs with, None for a bare
+    /// A line or range; the citation a label pairs with, None for a bare
     /// continuation, which has no label beside it.
-    Lines(u128, u128, Option<Captures<'t, str>>),
+    Lines(u128, u128, Option<Citation>),
     /// A malformed continuation's text.
     Malformed(&'t str),
 }
@@ -219,22 +127,15 @@ enum Cited<'t> {
 /// Each citation on `line`, in order.
 fn cited(line: &str) -> Vec<Cited<'_>> {
     let mut found = Vec::new();
-    for cite in captures_all(&CITATION, line) {
-        let (Some(whole), Some(first)) = (cite.get(0), cite.get(2)) else {
-            continue;
-        };
-        let start = number(first.as_str());
-        let end = cite.get(3).map_or(start, |last| number(last.as_str()));
-        let mut position = whole.end();
-        found.push(Cited::Lines(start, end, Some(cite)));
-        while let Some(more) = match_at(&CONTINUATION, line, position) {
-            let start = more.get(1).map_or(0, |first| number(first.as_str()));
-            let end = more.get(2).map_or(start, |last| number(last.as_str()));
-            position = more.get(0).map_or(position, |whole| whole.end());
-            found.push(Cited::Lines(start, end, None));
+    for citation in citations(line) {
+        let mut position = citation.end;
+        found.push(Cited::Lines(citation.first, citation.last, Some(citation)));
+        while let Some((first, last, end)) = continuation(line, position) {
+            position = end;
+            found.push(Cited::Lines(first, last, None));
         }
-        if let Some(bad) = match_at(&BAD_CONTINUATION, line, position).and_then(|bad| bad.get(1)) {
-            found.push(Cited::Malformed(bad.as_str()));
+        if let Some(text) = malformed_continuation(line, position) {
+            found.push(Cited::Malformed(text));
         }
     }
     found
@@ -279,11 +180,9 @@ fn check_file(
     let total = disasm.len() as u128;
     for (index, line) in splitlines(text).into_iter().enumerate() {
         let number = index + 1;
-        for token in captures_all(&TOKEN, line) {
-            let full = token.name("full").is_some();
-            let body = token.get(2).map_or("", |body| body.as_str());
-            if search(&WELL_FORMED[usize::from(full)], body).is_none() {
-                let whole = token.get(0).map_or("", |whole| whole.as_str());
+        for token in tokens(line) {
+            if !token.well_formed() {
+                let whole = token.whole;
                 tally
                     .mismatches
                     .push(format!("{name}:{number}: {whole} is not a line citation"));
@@ -419,12 +318,12 @@ mod tests {
     #[test]
     fn labels_pair_with_their_own_citation() {
         let line = cite("`Start` (A@2); A@6 (Helper)");
-        let cites = captures_all(&CITATION, &line);
+        let cites = citations(&line);
         assert_eq!(paired_label(&line, &cites[0]), Some("Start"));
         assert_eq!(paired_label(&line, &cites[1]), Some("Helper"));
         // The word right before a citation is its label, a form tried first.
         let line = cite("`Start` (A@2) and A@6 (Helper)");
-        let cites = captures_all(&CITATION, &line);
+        let cites = citations(&line);
         assert_eq!(paired_label(&line, &cites[1]), Some("and"));
     }
 
@@ -446,5 +345,109 @@ mod tests {
             (tally.citations, tally.verified, tally.unverified),
             (3, 1, 1)
         );
+    }
+
+    /// One line read as the check reads it: malformed tokens, then each
+    /// citation with its label, continuation or malformed item.
+    fn reading(line: &str) -> Vec<String> {
+        let line = cite(line);
+        let mut found: Vec<String> = tokens(&line)
+            .into_iter()
+            .filter(|token| !token.well_formed())
+            .map(|token| format!("bad {}", token.whole.replace(&cite("A@"), "A@")))
+            .collect();
+        for citation in cited(&line) {
+            found.push(match citation {
+                Cited::Lines(first, last, Some(cite)) => {
+                    format!("cite {first}-{last} {:?}", paired_label(&line, &cite))
+                }
+                Cited::Lines(first, last, None) => format!("more {first}-{last}"),
+                Cited::Malformed(text) => format!("malformed {text}"),
+            });
+        }
+        found
+    }
+
+    /// Edge cases the grammar was compared on against the patterns it
+    /// replaced, frozen with the answers both gave.
+    #[test]
+    fn edge_cases_read_as_the_replaced_patterns_did() {
+        let max = u128::MAX;
+        for (line, expected) in [
+            ("`B`  ,  A@5", vec!["cite 5-5 Some(\"B\")".to_owned()]),
+            ("A@5 ( Label )", vec!["cite 5-5 Some(\"Label\")".to_owned()]),
+            (
+                "A@5` (`Label` )",
+                vec!["cite 5-5 Some(\"Label\")".to_owned()],
+            ),
+            ("A@5-7 (Lab)", vec!["cite 5-7 Some(\"Lab\")".to_owned()]),
+            (
+                "x A@5 , 123 and @7@ and (@8)",
+                vec![
+                    "bad @7@".to_owned(),
+                    "cite 5-5 Some(\"x\")".to_owned(),
+                    "cite 8-8 Some(\"and\")".to_owned(),
+                ],
+            ),
+            (
+                "A@1 /  `200`, 3",
+                vec!["cite 1-1 None".to_owned(), "more 200-200".to_owned()],
+            ),
+            (
+                "A@1 , 200x",
+                vec!["cite 1-1 None".to_owned(), "malformed 200x".to_owned()],
+            ),
+            (
+                "A@1`/ 300y",
+                vec!["cite 1-1 None".to_owned(), "malformed 300y".to_owned()],
+            ),
+            (
+                "A@1/ 300y",
+                vec![
+                    "bad A@1/".to_owned(),
+                    "cite 1-1 None".to_owned(),
+                    "malformed 300y".to_owned(),
+                ],
+            ),
+            (
+                "A@1 /300y",
+                vec!["cite 1-1 None".to_owned(), "malformed 300y".to_owned()],
+            ),
+            ("A@12..13/14+.", vec!["cite 12-13 None".to_owned()]),
+            ("`Foo`;`A@9`", vec!["cite 9-9 Some(\"Foo\")".to_owned()]),
+            ("Label , @4", vec!["cite 4-4 Some(\"Label\")".to_owned()]),
+            (
+                "@4@5 and A@4@",
+                vec!["bad @4@5".to_owned(), "cite 4-4 Some(\"and\")".to_owned()],
+            ),
+            ("A@5\u{2013}6", vec!["cite 5-6 None".to_owned()]),
+            (
+                "A@5\u{2013}x",
+                vec!["bad A@5\u{2013}x".to_owned(), "cite 5-5 None".to_owned()],
+            ),
+            (
+                "A@5..",
+                vec!["bad A@5..".to_owned(), "cite 5-5 None".to_owned()],
+            ),
+            (
+                "A@99999999999999999999999999999999999999999",
+                vec![format!("cite {max}-{max} None")],
+            ),
+            (
+                "A@1,2.",
+                vec!["cite 1-1 None".to_owned(), "more 2-2".to_owned()],
+            ),
+            (
+                "A@1,2.x",
+                vec!["cite 1-1 None".to_owned(), "malformed 2.x".to_owned()],
+            ),
+            ("A@1,2 .", vec!["cite 1-1 None".to_owned()]),
+        ] {
+            let expected: Vec<String> = expected
+                .iter()
+                .map(|item| cite(item).replace(&cite("A@"), "A@"))
+                .collect();
+            assert_eq!(reading(line), expected, "{line}");
+        }
     }
 }

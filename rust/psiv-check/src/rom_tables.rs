@@ -33,7 +33,11 @@
 //!   (the PNG magic header's file excepted), raw byte/hex `SIGNATURE`
 //!   constants, `find_exactly(` opcode searches, and non-digest hex
 //!   byte-sequence literals of five or more bytes fail; pin retail regions by
-//!   `(offset, length, SHA-256)` instead. This needs no local input.
+//!   `(offset, length, SHA-256)` instead. In `.rs` sources, constants and calls
+//!   are read from Rust code tokens (a `.rs` source that does not lex fails
+//!   unread); in any other file under the guarded tree, they are read by a
+//!   whole-text typed scanner, the same way hex literals are. This needs no
+//!   local input.
 //!
 //! Only paths and counts are printed; the pack's names and values never leave
 //! the process.
@@ -42,15 +46,14 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
 
-use fancy_regex::Regex;
+use ra_ap_rustc_lexer::{LiteralKind, TokenKind};
 use serde_json::Value;
 use sha1::{Digest, Sha1};
 use sha2::Sha256;
 
+use crate::lex::{self, rust};
 use crate::parallel;
-use crate::regex::{captures_all, compile, find_all, search};
 use crate::text::{decode_lossy, is_space, pathlib};
 
 /// The runtime pack, relative to the repository root.
@@ -106,33 +109,201 @@ pub const SYNTHETIC_TILES: [&str; 6] = [
     "89119b217462a2ecd6e2d0a7118062968da6f7b3fffe212938dd6f600396cbc8", // packs/sandbox/battle/art/damage_digits.json (all-e synthetic blank)
 ];
 
-/// A tile's rows: string literals of exactly eight characters.
-static TILE_LITERAL: LazyLock<Regex> =
-    LazyLock::new(|| compile(r#""([^"\\\n]{8})"|'([^'\\\n]{8})'"#));
-/// A row that reads as a numbered name: letters, then its number.
-static NUMBERED_NAME: LazyLock<Regex> = LazyLock::new(|| compile(r"^([A-Za-z]+)\d+\z"));
-/// A row that reads as a hexadecimal number: an offset or an address.
-static HEX_NUMBER: LazyLock<Regex> = LazyLock::new(|| compile(r"^0x[0-9A-Fa-f]{6}\z"));
-static NUMBER: LazyLock<Regex> = LazyLock::new(|| compile(r"\d+"));
-
 /// Extractor trees guarded against committed ROM byte signatures (#461).
 const SIGNATURE_GUARD_PREFIXES: [&str; 1] = ["rust/psiv-pack/src/"];
 /// Format-magic files exempt from the ROM-signature guard (PNG header).
 const SIGNATURE_GUARD_EXEMPT: [&str; 1] = ["rust/psiv-pack/src/png.rs"];
-/// Raw-byte SIGNATURE constants in Rust or Python.
-static RAW_SIGNATURE_CONST: LazyLock<Regex> = LazyLock::new(|| {
-    compile(concat!(
-        r#"(?m)(?:^\s*(?:pub(?:\([^)]*\))?\s+)?const\s+[A-Z0-9_]*SIGNATURE\b[^=\n]*=\s*"#,
-        r#"(?:\[|&\[|b"|"[0-9A-Fa-f ]+")"#,
-        r#"|^\s*[A-Z0-9_]*SIGNATURE\b\s*(?::[^=\n]+)?=\s*"#,
-        r#"(?:bytes\.fromhex|bytes\s*\(|bytearray\s*\(|\[|\(|b["']|"[0-9A-Fa-f ]+"))"#,
-    ))
-});
-/// Opcode-search calls replaced by fixed-offset digest pins (#461).
-static FIND_EXACTLY_CALL: LazyLock<Regex> = LazyLock::new(|| compile(r"\bfind_exactly\s*\("));
-/// Quoted hex byte runs of five or more bytes (optional spaces between bytes).
-static HEX_BYTE_LITERAL: LazyLock<Regex> =
-    LazyLock::new(|| compile(r#"["']([0-9A-Fa-f]{2}(?: ?[0-9A-Fa-f]{2}){4,})["']"#));
+
+/// A tile's row, `"xxxxxxxx"` or `'xxxxxxxx'`: exactly eight characters
+/// other than its quote, a backslash or a line break, in matching quotes.
+/// Every such literal in `text`, left to right, as `(start, end, row)`.
+fn quoted_rows(text: &str) -> Vec<(usize, usize, &str)> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    while let Some(quote) = text[at..].chars().next() {
+        if matches!(quote, '"' | '\'') {
+            let body = at + 1;
+            let mut end = body;
+            let mut count = 0;
+            for c in text[body..].chars() {
+                if count == 8 || c == quote || c == '\\' || c == '\n' {
+                    break;
+                }
+                count += 1;
+                end += c.len_utf8();
+            }
+            if count == 8 && text[end..].starts_with(quote) {
+                found.push((at, end + 1, &text[body..end]));
+                at = end + 1;
+                continue;
+            }
+        }
+        at += quote.len_utf8();
+    }
+    found
+}
+
+/// Whether `row` is a hexadecimal number of six digits, `0x` first.
+fn is_hex_number(row: &str) -> bool {
+    row.strip_prefix("0x")
+        .is_some_and(|digits| digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// The letters of a numbered name, `Frame` of `Frame001`: ASCII letters,
+/// then ASCII digits to the end.
+fn numbered_name(row: &str) -> Option<&str> {
+    let letters = row.bytes().take_while(u8::is_ascii_alphabetic).count();
+    let digits = &row[letters..];
+    (letters > 0 && !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| &row[..letters])
+}
+
+/// Every run of ASCII digits in `text`.
+fn numbers(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_ascii_digit())
+        .filter(|run| !run.is_empty())
+}
+
+/// A quoted run of five or more hex bytes, optionally one space apart,
+/// starting at a quote at byte `at`: the run.
+fn hex_bytes_at(text: &str, at: usize) -> Option<&str> {
+    let body = text.get(at + 1..)?;
+    let bytes = body.as_bytes();
+    let mut end = 0;
+    let mut count = 0;
+    loop {
+        let pair = bytes.get(end..end + 2)?;
+        if !pair.iter().all(u8::is_ascii_hexdigit) {
+            return None;
+        }
+        end += 2;
+        count += 1;
+        let spaced = bytes.get(end) == Some(&b' ')
+            && bytes
+                .get(end + 1..end + 3)
+                .is_some_and(|next| next.iter().all(u8::is_ascii_hexdigit));
+        if spaced {
+            end += 1;
+        } else if !bytes
+            .get(end..end + 2)
+            .is_some_and(|next| next.iter().all(u8::is_ascii_hexdigit))
+        {
+            break;
+        }
+    }
+    (count >= 5 && matches!(bytes.get(end), Some(b'"' | b'\''))).then(|| &body[..end])
+}
+
+/// `(offset, run)` of every quoted hex byte run in `text`, comments and
+/// strings alike: a quote, the bytes, a quote.
+fn hex_byte_literals(text: &str) -> Vec<(usize, &str)> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at < text.len() {
+        if matches!(text.as_bytes()[at], b'"' | b'\'')
+            && let Some(run) = hex_bytes_at(text, at)
+        {
+            found.push((at, run));
+            at += run.len() + 2;
+            continue;
+        }
+        at += text[at..].chars().next().map_or(1, char::len_utf8);
+    }
+    found
+}
+
+/// Whether `name` names a signature constant: `[A-Z0-9_]*SIGNATURE`.
+fn is_signature_name(name: &str) -> bool {
+    name.strip_suffix("SIGNATURE").is_some_and(|head| {
+        head.bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+    })
+}
+
+/// Whether the code tokens from `value` open a raw-bytes value: a list or
+/// tuple, a slice, a byte string, a quoted hex string, or Python's
+/// `bytes.fromhex`, `bytes(` and `bytearray(`.
+fn raw_bytes_value(code: &[rust::Token], value: usize, python: bool) -> bool {
+    let text = |at: usize| code.get(at).map_or("", |token| token.text);
+    let hex_string = code
+        .get(value)
+        .and_then(rust::string_content)
+        .is_some_and(|content| {
+            !content.is_empty() && content.bytes().all(|b| b.is_ascii_hexdigit() || b == b' ')
+        });
+    let open = match (code.get(value).map(|token| token.kind), text(value)) {
+        (_, "[") => true,
+        (_, "&") => !python && text(value + 1) == "[",
+        (_, "(") => python,
+        (_, "bytes") if python => {
+            text(value + 1) == "(" || (text(value + 1) == "." && text(value + 2) == "fromhex")
+        }
+        (_, "bytearray") if python => text(value + 1) == "(",
+        (
+            Some(TokenKind::Literal {
+                kind: LiteralKind::ByteStr { .. } | LiteralKind::RawByteStr { .. },
+                ..
+            }),
+            _,
+        ) => true,
+        (_, literal) => python && literal.starts_with("b'"),
+    };
+    open || hex_string
+}
+
+/// `(offset)` of every raw-bytes signature constant among `code`, the
+/// code tokens of `source`: `const NAME ... = value` (after an optional
+/// `pub` or `pub(...)`) or `NAME (: type) = value` opening a line, the
+/// value raw bytes; the second form is Python's, so its values are too.
+fn signature_constants(source: &str, code: &[rust::Token]) -> Vec<usize> {
+    let mut found = Vec::new();
+    for (at, token) in code.iter().enumerate() {
+        if !(token.kind == TokenKind::Ident && is_signature_name(token.text)) {
+            continue;
+        }
+        let constant = at > 0 && code[at - 1].text == "const" && {
+            let mut first = at - 1;
+            if first > 0 && code[first - 1].text == ")" {
+                while first > 0 && code[first - 1].text != "(" {
+                    first -= 1;
+                }
+                first = first.saturating_sub(1);
+            }
+            if first > 0 && code[first - 1].text == "pub" {
+                first -= 1;
+            }
+            lex::opens_line(source, code[first].offset)
+        };
+        let bare = !constant
+            && lex::opens_line(source, token.offset)
+            && matches!(code.get(at + 1).map(|next| next.text), Some("=" | ":"));
+        if !constant && !bare {
+            continue;
+        }
+        let equals = code[at + 1..]
+            .iter()
+            .take_while(|next| next.line == token.line)
+            .position(|next| next.text == "=");
+        if let Some(equals) = equals
+            && raw_bytes_value(code, at + 1 + equals + 1, bare)
+        {
+            found.push(if constant {
+                code[at - 1].offset
+            } else {
+                token.offset
+            });
+        }
+    }
+    found
+}
+
+/// `(offset)` of every `find_exactly(` call among `code`.
+fn find_exactly_calls(code: &[rust::Token]) -> Vec<usize> {
+    code.windows(2)
+        .filter(|pair| pair[0].text == "find_exactly" && pair[1].text == "(")
+        .map(|pair| pair[0].offset)
+        .collect()
+}
 
 /// A name with case and separators dropped: `Desrt Leach` is `DESRTLEACH`.
 fn normal(name: &str) -> String {
@@ -199,14 +370,12 @@ impl Records {
     /// Whether `after`, the text following the name, holds the record.
     fn matches(&self, enemy: i64, after: &str) -> bool {
         let (hp, stats) = self.values[&enemy];
-        let mut numbers: HashMap<i64, usize> = HashMap::new();
-        for found in find_all(&NUMBER, after) {
+        let mut counts: HashMap<i64, usize> = HashMap::new();
+        for found in numbers(after) {
             // A number too long for a stat matches none.
-            *numbers
-                .entry(found.as_str().parse().unwrap_or(-1))
-                .or_default() += 1;
+            *counts.entry(found.parse().unwrap_or(-1)).or_default() += 1;
         }
-        let mut take = |value: i64| match numbers.get_mut(&value) {
+        let mut take = |value: i64| match counts.get_mut(&value) {
             Some(count) if *count > 0 => {
                 *count -= 1;
                 true
@@ -267,15 +436,15 @@ impl Records {
 /// Whether `rows` count through one name (`Name1`, `Name2`, ...) or are all
 /// hexadecimal numbers: a list the width of a tile's rows, not a picture.
 fn numbered_names(rows: &[&str]) -> bool {
-    if rows.iter().all(|row| search(&HEX_NUMBER, row).is_some()) {
+    if rows.iter().all(|row| is_hex_number(row)) {
         return true;
     }
     let mut names = HashSet::new();
     for row in rows {
-        let Some(found) = captures_all(&NUMBERED_NAME, row).into_iter().next() else {
+        let Some(name) = numbered_name(row) else {
             return false;
         };
-        names.insert(found.get(1).map_or("", |name| name.as_str()));
+        names.insert(name);
     }
     names.len() == 1 && rows.iter().collect::<HashSet<_>>().len() == rows.len()
 }
@@ -305,27 +474,20 @@ pub fn tiles_in(text: &str, allowed: &[&str]) -> Vec<usize> {
     let mut start = 0;
     let mut previous: Option<usize> = None;
     let mut rows: Vec<&str> = Vec::new();
-    for literal in captures_all(&TILE_LITERAL, text) {
-        let Some(whole) = literal.get(0) else {
-            continue;
-        };
-        let row = literal
-            .get(1)
-            .or_else(|| literal.get(2))
-            .map_or("", |row| row.as_str());
+    for (whole_start, whole_end, row) in quoted_rows(text) {
         if row.contains(' ') || row.chars().collect::<HashSet<_>>().len() > 16 {
             rows.clear();
             previous = None;
             continue;
         }
-        if previous.is_none_or(|end| !tile_separator(&text[end..whole.start()])) {
+        if previous.is_none_or(|end| !tile_separator(&text[end..whole_start])) {
             rows.clear();
         }
         if rows.is_empty() {
-            start = whole.start();
+            start = whole_start;
         }
         rows.push(row);
-        previous = Some(whole.end());
+        previous = Some(whole_end);
         if rows.len() < 8 {
             continue;
         }
@@ -333,6 +495,179 @@ pub fn tiles_in(text: &str, allowed: &[&str]) -> Vec<usize> {
             found.push(text[..start].matches('\n').count() + 1);
         }
         rows.clear();
+    }
+    found
+}
+
+fn is_quoted_hex_bytes(rhs: &str, quote: char) -> bool {
+    let Some(rest) = rhs.strip_prefix(quote) else {
+        return false;
+    };
+    let Some(end) = rest.find(quote) else {
+        return false;
+    };
+    let inner = &rest[..end];
+    !inner.is_empty()
+        && inner.bytes().any(|b| b.is_ascii_hexdigit())
+        && inner.bytes().all(|b| b.is_ascii_hexdigit() || b == b' ')
+}
+
+fn is_raw_byte_string_prefix(rhs: &str, python: bool) -> bool {
+    let br_hash_quote = rhs
+        .strip_prefix("br")
+        .is_some_and(|rest| rest.trim_start_matches('#').starts_with('"'));
+    if rhs.starts_with("b\"") || br_hash_quote {
+        return true;
+    }
+    python
+        && (rhs.starts_with("b'")
+            || rhs.starts_with("br'")
+            || rhs.starts_with("rb\"")
+            || rhs.starts_with("rb'"))
+}
+
+fn is_line_space(c: char) -> bool {
+    c.is_whitespace() && c != '\n'
+}
+
+fn text_raw_bytes_rhs(rhs: &str, python: bool) -> bool {
+    if is_quoted_hex_bytes(rhs, '"') || (python && is_quoted_hex_bytes(rhs, '\'')) {
+        return true;
+    }
+    if rhs.starts_with('[') || is_raw_byte_string_prefix(rhs, python) {
+        return true;
+    }
+    if !python {
+        return rhs.starts_with("&[");
+    }
+    if rhs.starts_with('(') {
+        return true;
+    }
+    if let Some(after) = rhs.strip_prefix("bytes.fromhex")
+        && after
+            .chars()
+            .next()
+            .is_none_or(|c| !c.is_alphanumeric() && c != '_')
+    {
+        return true;
+    }
+    ["bytes", "bytearray"].into_iter().any(|prefix| {
+        rhs.strip_prefix(prefix)
+            .is_some_and(|after| after.trim_start().starts_with('('))
+    })
+}
+
+fn strip_rust_const_prefix(slice: &str) -> Option<&str> {
+    let mut rest = slice;
+    if let Some(after_pub) = rest.strip_prefix("pub") {
+        let after_vis = if let Some(after_paren) = after_pub.strip_prefix('(') {
+            let close = after_paren.find(')')?;
+            &after_paren[close + 1..]
+        } else {
+            after_pub
+        };
+        if !after_vis.starts_with(char::is_whitespace) {
+            return None;
+        }
+        rest = after_vis.trim_start();
+    }
+    let after_const = rest.strip_prefix("const")?;
+    after_const
+        .starts_with(char::is_whitespace)
+        .then(|| after_const.trim_start())
+}
+
+/// Whole-text scanner for `SIGNATURE` constants in guarded non-`.rs` files.
+fn text_signature_constants(text: &str) -> Vec<usize> {
+    let mut found = Vec::new();
+    let mut line_offset = 0;
+    let mut claimed_until = 0;
+    for raw_line in text.split_inclusive('\n') {
+        let line = raw_line.trim_end_matches(['\r', '\n']);
+        let trimmed = line.trim_start_matches(is_line_space);
+        let leading = line.len() - trimmed.len();
+        let line_abs = line_offset + leading;
+        if line_abs < claimed_until {
+            line_offset += raw_line.len();
+            continue;
+        }
+        let tail = &text[line_abs..];
+        let matched = if let Some(after_const) = strip_rust_const_prefix(tail) {
+            let after_const_abs = line_abs + (tail.len() - after_const.len());
+            let ident_len = after_const
+                .bytes()
+                .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                .count();
+            let ident = &after_const[..ident_len];
+            let boundary = after_const[ident_len..]
+                .chars()
+                .next()
+                .is_none_or(|c| !c.is_alphanumeric() && c != '_');
+            let ident_line_tail = after_const[ident_len..].split('\n').next().unwrap_or("");
+            let is_const = is_signature_name(ident)
+                && boundary
+                && ident_line_tail.find('=').is_some_and(|eq| {
+                    let eq_abs = after_const_abs + ident_len + eq;
+                    let rhs = &text[eq_abs + 1..];
+                    !rhs.starts_with('=') && text_raw_bytes_rhs(rhs.trim_start(), false)
+                });
+            if is_const {
+                claimed_until = after_const_abs + ident_len;
+            }
+            is_const
+        } else {
+            let ident_len = trimmed
+                .bytes()
+                .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                .count();
+            let ident = &trimmed[..ident_len];
+            let boundary = trimmed[ident_len..]
+                .chars()
+                .next()
+                .is_none_or(|c| !c.is_alphanumeric() && c != '_');
+            let rest = trimmed[ident_len..].trim_start_matches(is_line_space);
+            let rest_abs = line_abs + (trimmed.len() - rest.len());
+            let eq_abs = if rest.starts_with('=') {
+                Some(rest_abs)
+            } else if let Some(after_colon) = rest.strip_prefix(':') {
+                after_colon.find('=').and_then(|eq| {
+                    let annotation = after_colon[..eq].trim_matches(is_line_space);
+                    (!annotation.is_empty()).then_some(rest_abs + 1 + eq)
+                })
+            } else {
+                None
+            };
+            is_signature_name(ident)
+                && boundary
+                && eq_abs.is_some_and(|at| {
+                    let rhs = &text[at + 1..];
+                    !rhs.starts_with('=') && text_raw_bytes_rhs(rhs.trim_start(), true)
+                })
+        };
+        if matched {
+            found.push(line_abs);
+        }
+        line_offset += raw_line.len();
+    }
+    found
+}
+
+/// Whole-text scanner for `find_exactly(` calls in guarded non-`.rs` files.
+fn text_find_exactly_calls(text: &str) -> Vec<usize> {
+    const NAME: &str = "find_exactly";
+    let mut found = Vec::new();
+    let mut at = 0;
+    while let Some(relative) = text[at..].find(NAME) {
+        let start = at + relative;
+        let after = start + NAME.len();
+        let word_start = text[..start]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !c.is_alphanumeric() && c != '_');
+        if word_start && text[after..].trim_start().starts_with('(') {
+            found.push(start);
+        }
+        at = after;
     }
     found
 }
@@ -348,19 +683,32 @@ pub fn rom_signatures_in(name: &str, text: &str) -> BTreeSet<(usize, String)> {
         return found;
     }
     let line = |at: usize| text[..at].matches('\n').count() + 1;
-    for constant in find_all(&RAW_SIGNATURE_CONST, text) {
+    let (sig_offsets, call_offsets) = if name.ends_with(".rs") {
+        let tokens = rust::tokens(text);
+        if let Some(error) = tokens.iter().find_map(rust::error) {
+            found.insert((
+                1,
+                format!("does not lex, so its signatures are unread: {error}"),
+            ));
+            return found;
+        }
+        let code = rust::code_tokens(&tokens);
+        (signature_constants(text, &code), find_exactly_calls(&code))
+    } else {
+        (
+            text_signature_constants(text),
+            text_find_exactly_calls(text),
+        )
+    };
+    for at in sig_offsets {
         let reason = "raw byte/hex SIGNATURE constant (pin by offset, length and SHA-256, #461)";
-        found.insert((line(constant.start()), reason.to_owned()));
+        found.insert((line(at), reason.to_owned()));
     }
-    for call in find_all(&FIND_EXACTLY_CALL, text) {
+    for at in call_offsets {
         let reason = "find_exactly opcode search (use a fixed-offset SHA-256 pin, #461)";
-        found.insert((line(call.start()), reason.to_owned()));
+        found.insert((line(at), reason.to_owned()));
     }
-    for literal in captures_all(&HEX_BYTE_LITERAL, text) {
-        let (Some(whole), Some(raw)) = (literal.get(0), literal.get(1)) else {
-            continue;
-        };
-        let raw = raw.as_str();
+    for (at, raw) in hex_byte_literals(text) {
         let digits = raw.replace(' ', "");
         if !raw.contains(' ') && matches!(digits.len(), 40 | 64) {
             continue; // Git SHA-1 or SHA-256 digest, not ROM bytes
@@ -372,7 +720,7 @@ pub fn rom_signatures_in(name: &str, text: &str) -> BTreeSet<(usize, String)> {
             "committed {}-byte hex literal (pin by offset, length and SHA-256, #461)",
             digits.len() / 2
         );
-        found.insert((line(whole.start()), reason));
+        found.insert((line(at), reason));
     }
     found
 }

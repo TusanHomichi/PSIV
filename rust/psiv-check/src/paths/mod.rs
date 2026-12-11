@@ -12,8 +12,10 @@
 //!   beside the file that names it first (a Markdown link's way), then from
 //!   the repository root, then, inside a Rust crate, from that crate
 //!   (`tests/runner.rs`). A template (`oracle/states/{name}.json`,
-//!   `tools/native/*.gd`) is checked up to its last whole directory, and a
-//!   range of siblings (`docs/scenes/03_A.md..11_B.md`) at both ends;
+//!   `tools/native/*.gd`, `rust/kit-*`) is checked up to its last whole
+//!   directory, unless a whole file name comes before it
+//!   (`docs/a.md?plain=1`, read as `docs/a.md`); a range of siblings
+//!   (`docs/scenes/03_A.md..11_B.md`) is checked at both ends;
 //! - a climbing path (`../battle/BATTLE_RULES.md`), read beside its file and
 //!   from its crate; one that climbs out of the repository is not checked;
 //! - a path built on a crate's directory (`concat!(env!("CARGO_MANIFEST_DIR"),
@@ -22,7 +24,8 @@
 //! - a bare file name (`native_alshline.gd`, `RUNNER_LOG.md`,
 //!   `rust-toolchain.toml`) ending in `.md`, `.gd`, `.rs`, `.py` or `.toml`,
 //!   or a hyphenated dotfile name (`.godot-version`), that resolves nowhere
-//!   and that no file of the change ends with;
+//!   and that no file of the change ends with, a template after it read
+//!   back to the name (`x.gd[1]` is `x.gd`);
 //! - a section of a Markdown file the file does not have: `path.md#anchor`
 //!   must be a heading's slug, and a quoted name after the path
 //!   (`` `path.md` "Heading" ``, `` `path.md`'s "Heading" ``, `path.md,
@@ -32,34 +35,39 @@
 //!   consecutive comment lines (`//`, `///`, `//!`, `#`, `#:`) and
 //!   consecutive prose lines of Markdown.
 //!
-//! In Python, a regular expression's escaped dot is read as a dot, so
-//! `r"tools/godot\.py"` names `tools/godot.py`. A file that no longer exists
+//! Each source is read by its grammar (`sources`): Markdown's prose, the
+//! comments and string literals of code, and a shell script's code, so an
+//! identifier, a field or a lookalike in code is never read as a path; the
+//! token grammar is `grammar`'s. In Python, a regular expression's escaped
+//! dot is read as a dot, so `r"tools/godot\.py"` names `tools/godot.py`. A file that no longer exists
 //! is cited by its commit instead: `RUNNER_LOG (commit 0faa91b^)`. A path Git
 //! ignores is a local input and passes; so does a crate-relative spelling of
 //! an ignored root path (`rust/psiv-core/build/x`).
 //!
 //! Not read, so a stale reference there passes: a section cited without
 //! quotes, JSON outside the campaign routes, configuration files as sources,
-//! a path assembled at run time from pieces, and a quoted section name
-//! wrapped across lines of a string literal. Sources that name paths outside
+//! a path assembled at run time from pieces, a quoted section name wrapped
+//! across lines of a string literal, and a path inside a Markdown HTML block
+//! that touches a tag (`<td>tools/x</td>` reads as the template `tools`; an
+//! inline tag in a paragraph or table cell parts the text like a blank). Sources that name paths outside
 //! the change on purpose are listed in `EXEMPT`, with the reason; an entry
 //! that no longer matches its file is itself a problem, so the list cannot
 //! rot.
 
+mod grammar;
+mod sources;
+
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
-use std::sync::LazyLock;
 
-use fancy_regex::Regex;
-
-use crate::markdown::{fenced_lines, heading_slugs, slugify, without_link_targets};
+use crate::markdown::{heading_slugs, slugify};
 use crate::parallel;
-use crate::regex::{captures_all, compile, find_all};
 use crate::repo_files::{ignored_paths, select};
-use crate::text::{blank, dirname, join, normpath, read_text, read_text_lossy, splitlines};
+use crate::text::{dirname, join, normpath, read_text, read_text_lossy};
+use grammar::{quoted_heading, references};
 
 /// This file, which owns `EXEMPT`: the name its own problems are reported under.
-pub const SOURCE: &str = "rust/psiv-check/src/paths.rs";
+pub const SOURCE: &str = "rust/psiv-check/src/paths/mod.rs";
 
 /// The sources scanned: code, and the routes whose note strings cite docs.
 const SOURCE_PATTERNS: [&str; 8] = [
@@ -83,16 +91,49 @@ pub type Exempt<'a> = (&'a str, Option<&'a [&'a str]>);
 /// Sources that name paths outside the change on purpose. Each token must
 /// still occur in its file, and each file must exist.
 pub const EXEMPT: &[Exempt] = &[
-    // This checker's own documentation and this table name examples.
+    // This checker's own documentation names examples, and this table names
+    // every token it lets fail.
     (SOURCE, None),
+    // The grammar's and the reader's documentation and tests name examples.
+    (
+        "rust/psiv-check/src/paths/grammar.rs",
+        Some(&[
+            "../x",
+            "../b.md",
+            "../x/y.md",
+            "res://x",
+            "a/03_A.md..11_B.md",
+            "a/03_A.md",
+            "a/11_B.md",
+            "docs/a.md",
+            "docs/b.md",
+            "docs/scenes/03_A.md",
+            "docs/scenes/11_B.md",
+            "godot/f.tscn",
+            "godot/ui",
+            "rust/kit-",
+            "tools/run.py",
+            "b.md",
+            "c.md",
+            "x.gd",
+            "x.rs",
+            "y.rs",
+            "RUNNER_LOG.md",
+            ".godot-version-x",
+            ".z-version",
+        ]),
+    ),
+    (
+        "rust/psiv-check/src/paths/sources.rs",
+        Some(&["../x", "docs/a.md", "tools/godot", "a.py"]),
+    ),
     // The other checks' unit tests name the files of the trees they build.
-    ("rust/psiv-check/src/citations.rs", Some(&["n.md"])),
+    ("rust/psiv-check/src/citations/mod.rs", Some(&["n.md"])),
     (
         "rust/psiv-check/src/docs.rs",
         Some(&[
             "a.md",
             "b.md",
-            "20b.md",
             "g.md",
             "p.md",
             "tests/a.py",
@@ -103,7 +144,23 @@ pub const EXEMPT: &[Exempt] = &[
         ]),
     ),
     ("rust/psiv-check/src/lanes.rs", Some(&["a.rs"])),
-    ("rust/psiv-check/src/markdown.rs", Some(&["b.md"])),
+    // The signature guard reads files it is only told the names of.
+    (
+        "rust/psiv-check/tests/rom_tables.rs",
+        Some(&["rust/psiv-pack/src/notes.md", "rust/psiv-pack/src/notes.py"]),
+    ),
+    (
+        "rust/psiv-check/src/markdown.rs",
+        Some(&[
+            "b.md",
+            "x.md",
+            "f.md",
+            "ref.md",
+            "docs/a.md",
+            "t.md",
+            "house/x.md",
+        ]),
+    ),
     (
         "rust/psiv-check/src/rom_tables.rs",
         Some(&["rust/psiv-pack/src/x.rs", "rust/psiv-core/src/x.rs"]),
@@ -219,68 +276,16 @@ pub const EXEMPT: &[Exempt] = &[
     ),
     // Scripts and test modules the test writes and names in captured output.
     ("tests/test_certify.py", Some(&["fake_xvfb.py"])),
-    (
-        "tests/test_gate.py",
-        Some(&[".../capture/gate_sample_fail.py", "sample_tests.py"]),
-    ),
+    ("tests/test_gate.py", Some(&["sample_tests.py"])),
     // Scratch files a test or tool writes into its own output directory.
     ("tests/test_player_abilities.py", Some(&["ledger.md"])),
     ("tools/verify_native_route.py", Some(&["summary.md"])),
     ("docs/campaign/CAMPAIGN_RUNNER.md", Some(&["summary.md"])),
     // The house blocks' source files, in FieldmouseWorks/burrow.
     ("AGENTS.md", Some(&["house/prs.md", "house/rules.md"])),
-    (
-        "rust/psiv-core/src/battle/replay/stream.rs",
-        Some(&["state.md"]),
-    ),
 ];
 
-const START: &str = r"(?<![\w./$~-])";
-static PREFIXED_RE: LazyLock<Regex> = LazyLock::new(|| {
-    let prefixes: Vec<String> = PATH_PREFIXES
-        .iter()
-        .map(|prefix| prefix.replace('.', r"\."))
-        .collect();
-    compile(&format!(
-        r"{START}(?P<path>(?:{})/[\w./-]*[\w])(?P<after>[{{*<%\[$]?)(?:#(?P<anchor>[\w-]+))?",
-        prefixes.join("|")
-    ))
-});
-static BARE_RE: LazyLock<Regex> = LazyLock::new(|| {
-    compile(&format!(
-        r"{START}(?P<path>[\w.-]+(?:/[\w.-]+)*\.(?:md|gd|rs|py|toml))(?![\w])(?:#(?P<anchor>[\w-]+))?"
-    ))
-});
-/// A hyphenated dotfile name, `.godot-version`: the root's pin files.
-static DOTFILE_RE: LazyLock<Regex> =
-    LazyLock::new(|| compile(&format!(r"{START}(?P<path>\.[a-z]\w*(?:-\w+)+)(?![\w.-])")));
-/// A path that climbs first, `../battle/BATTLE_RULES.md`, `../../runtime-pack`.
-static PARENT_RE: LazyLock<Regex> = LazyLock::new(|| {
-    compile(&format!(
-        r"{START}(?P<path>(?:\.\./)+[\w.-]+(?:/[\w.-]+)*)(?P<after>[{{*<%\[$]?)(?:#(?P<anchor>[\w-]+))?"
-    ))
-});
-/// A Godot resource path, `res://field.tscn`; `res://` is the `godot/` directory.
-static RES_RE: LazyLock<Regex> =
-    LazyLock::new(|| compile(r"\bres://(?P<path>[\w./-]*[\w])(?P<after>[{*<%\[$]?)"));
-/// A Rust path built on the crate's directory, on one line or several.
-static MANIFEST_RE: LazyLock<Regex> = LazyLock::new(|| {
-    compile(r#"env!\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*\)?\s*(?:,|\.join\()\s*"(?P<path>[^"\n]*)""#)
-});
-/// A range of sibling files, `docs/scenes/03_A.md..11_B.md`; `../` is a parent.
-static RANGE_RE: LazyLock<Regex> = LazyLock::new(|| compile(r"\.\.(?!/)"));
-static QUOTED_HEADING_RE: LazyLock<Regex> = LazyLock::new(|| {
-    compile(&format!(
-        r#"{START}`?(?P<path>[\w./-]+\.md)`?(?:'s)?,? (?:§ ?)?\\?"(?P<heading>[^"\\]{{2,80}})\\?""#
-    ))
-});
-/// The comment markers a wrapped citation continues behind, longest first.
-static COMMENT_RE: LazyLock<Regex> = LazyLock::new(|| compile(r"^\s*(?://[/!]?|#:?)\s?"));
-/// A heading slug's section number and leading "the", which a quoted name may leave out.
-static SECTION_NUMBER_RE: LazyLock<Regex> = LazyLock::new(|| compile(r"^(?:\d+[a-z]?-)?(?:the-)?"));
-static ESCAPED_DOT_RE: LazyLock<Regex> = LazyLock::new(|| compile(r"\\+\."));
-
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind {
     /// A repository path.
     Path,
@@ -300,6 +305,8 @@ struct Reference {
     path: String,
     anchor: Option<String>,
     kind: Kind,
+    /// The `EXEMPT` token that lets this reference fail, if one does.
+    exempt: Option<String>,
 }
 
 /// The change's files and directories, and the anchors of its Markdown.
@@ -310,10 +317,6 @@ struct Tree<'a> {
     crates: HashSet<String>,
     texts: HashMap<String, String>,
     slugs: HashMap<String, HashSet<String>>,
-}
-
-fn parent(path: &str) -> &str {
-    path.rsplit_once('/').map_or(path, |(head, _)| head)
 }
 
 impl<'a> Tree<'a> {
@@ -386,7 +389,7 @@ impl<'a> Tree<'a> {
     /// paragraph label.
     fn names_section(&mut self, path: &str, anchor: &str, quoted: bool) -> bool {
         if !self.slugs.contains_key(path) {
-            let slugs = heading_slugs(&splitlines(self.text(path)));
+            let slugs = heading_slugs(self.text(path));
             self.slugs.insert(path.to_owned(), slugs);
         }
         let slugs = &self.slugs[path];
@@ -396,8 +399,8 @@ impl<'a> Tree<'a> {
         let slug = slugify(anchor);
         let prefix = format!("{slug}-");
         let named = slugs.iter().any(|found| {
-            let bare = SECTION_NUMBER_RE.replace(found, "");
-            [found.as_str(), &bare]
+            let bare = without_section_number(found);
+            [found.as_str(), bare]
                 .iter()
                 .any(|found| *found == slug || found.starts_with(&prefix))
         });
@@ -446,246 +449,104 @@ impl<'a> Tree<'a> {
     }
 }
 
-/// `(number, line)` to scan. In Markdown, fenced blocks and link targets are
-/// the documentation check's, so they are left out here.
-fn scan_lines(source: &str, text: &str) -> Vec<(usize, String)> {
-    let lines = splitlines(text);
-    if !source.ends_with(".md") {
-        return lines
-            .into_iter()
-            .enumerate()
-            .map(|(index, line)| (index + 1, line.to_owned()))
-            .collect();
-    }
-    fenced_lines(&lines)
-        .into_iter()
-        .filter(|line| line.info.is_none())
-        .map(|line| (line.index + 1, without_link_targets(line.text)))
-        .collect()
-}
-
-/// `(line starts, text)` of each run a quoted section name can wrap across;
-/// the starts are `(offset in text, line number)`. Consecutive comment lines
-/// of code with their markers stripped, and consecutive non-blank prose lines
-/// of Markdown, are one run; any other line is its own.
-fn wrapped(source: &str, lines: &[(usize, String)]) -> Vec<(Vec<(usize, usize)>, String)> {
-    let mut out = Vec::new();
-    let mut run: Vec<(usize, String)> = Vec::new();
-    let flush = |run: &mut Vec<(usize, String)>, out: &mut Vec<(Vec<(usize, usize)>, String)>| {
-        if run.is_empty() {
-            return;
+/// A heading slug without its section number and leading "the", which a
+/// quoted name may leave out: `3a-the-runner` is `runner`.
+fn without_section_number(slug: &str) -> &str {
+    let digits = slug.bytes().take_while(u8::is_ascii_digit).count();
+    let mut rest = slug;
+    if digits > 0 {
+        let after = &slug[digits..];
+        let after = after
+            .strip_prefix(|c: char| c.is_ascii_lowercase())
+            .filter(|after| after.starts_with('-'))
+            .unwrap_or(after);
+        if let Some(after) = after.strip_prefix('-') {
+            rest = after;
         }
-        let mut starts = Vec::new();
-        let mut offset = 0;
-        for (number, text) in run.iter() {
-            starts.push((offset, *number));
-            offset += text.len() + 1;
-        }
-        let joined = run
-            .iter()
-            .map(|(_, text)| text.as_str())
-            .collect::<Vec<_>>()
-            .join(" ");
-        out.push((starts, joined));
-        run.clear();
-    };
-    for (number, line) in lines {
-        if source.ends_with(".md") {
-            let stripped = line.trim();
-            if !stripped.is_empty() {
-                run.push((*number, stripped.to_owned()));
-                continue;
-            }
-        } else if let Some(marker) = crate::regex::search(&COMMENT_RE, line) {
-            run.push((*number, line[marker.end()..].trim().to_owned()));
-            continue;
-        }
-        flush(&mut run, &mut out);
-        out.push((vec![(0, *number)], line.clone()));
     }
-    flush(&mut run, &mut out);
-    out
+    rest.strip_prefix("the-").unwrap_or(rest)
 }
 
-/// The paths a range spells: `a/03_A.md..11_B.md` is `a/03_A.md` and `a/11_B.md`.
-fn range_paths(path: &str) -> Vec<String> {
-    let path = path.trim_end_matches('.');
-    let mut pieces = Vec::new();
-    let mut start = 0;
-    for found in find_all(&RANGE_RE, path) {
-        pieces.push(&path[start..found.start()]);
-        start = found.end();
-    }
-    pieces.push(&path[start..]);
-    let first = pieces[0];
-    let mut paths = vec![first.to_owned()];
-    paths.extend(
-        pieces[1..]
-            .iter()
-            .map(|last| format!("{}/{last}", parent(first))),
-    );
-    paths
-}
-
-fn group<'t>(found: &fancy_regex::Captures<'t, str>, name: &str) -> Option<&'t str> {
-    found.name(name).map(|matched| matched.as_str())
-}
-
-/// Every reference one source makes, and how many paths and file names it read.
-fn scan_source(tree: &Tree, source: &str, exempt: &[&str]) -> (Vec<Reference>, usize) {
+/// Every reference one source makes, and how many paths and file names it
+/// read; an error when the source does not lex.
+fn scan_source(
+    tree: &Tree,
+    source: &str,
+    exempt: &[&str],
+) -> Result<(Vec<Reference>, usize), String> {
     let mut found = Vec::new();
     let mut count = 0;
-    let Some(mut text) = read_text(&tree.root.join(source)) else {
-        return (found, count);
+    let Some(text) = read_text(&tree.root.join(source)) else {
+        return Ok((found, count));
     };
-    let mut push = |line: usize, path: String, anchor: Option<&str>, kind: Kind| {
-        found.push(Reference {
-            source: source.to_owned(),
-            line,
-            path,
-            anchor: anchor.map(str::to_owned),
-            kind,
-        });
-    };
-    if source.ends_with(".rs") && text.contains("CARGO_MANIFEST_DIR") {
-        let krate = tree.crate_root(source);
-        let original = std::mem::take(&mut text);
-        let mut copied = 0;
-        for manifest in captures_all(&MANIFEST_RE, &original) {
-            let Some(matched) = manifest.name("path") else {
-                continue;
-            };
-            // Read here, and blanked so the line scan does not read it again.
-            let (start, end) = (matched.start(), matched.end());
-            text.push_str(&original[copied..start]);
-            text.push_str(&blank(matched.as_str()));
-            copied = end;
-            let path = matched.as_str();
-            if let Some(krate) = krate
-                && !path.trim_matches('/').is_empty()
-                && !exempt.contains(&path)
-            {
-                count += 1;
-                let line = original[..start].matches('\n').count() + 1;
-                push(
-                    line,
-                    format!("{krate}/{}", path.trim_start_matches('/')),
-                    None,
-                    Kind::Root,
-                );
-            }
-        }
-        text.push_str(&original[copied..]);
-    }
-    let lines = scan_lines(source, &text);
-    for (number, line) in &lines {
-        let number = *number;
-        let unescaped;
-        let line = if source.ends_with(".py") && line.contains('\\') {
-            unescaped = ESCAPED_DOT_RE.replace_all(line, ".").into_owned();
-            unescaped.as_str()
-        } else {
-            line.as_str()
+    let mut push =
+        |line: usize, path: String, anchor: Option<&str>, kind: Kind, token: Option<&str>| {
+            found.push(Reference {
+                source: source.to_owned(),
+                line,
+                path,
+                anchor: anchor.map(str::to_owned),
+                kind,
+                exempt: token.map(str::to_owned),
+            });
         };
-        if line.contains("../") {
-            for climb in captures_all(&PARENT_RE, line) {
-                let path = group(&climb, "path").unwrap_or_default();
-                if exempt.contains(&path) {
-                    continue;
-                }
-                let path = if group(&climb, "after").is_some_and(|after| !after.is_empty()) {
-                    parent(path)
-                } else {
-                    path
-                };
-                count += 1;
-                push(
-                    number,
-                    path.to_owned(),
-                    group(&climb, "anchor"),
-                    Kind::Parent,
-                );
-            }
+    let exempted = |token: &str| exempt.iter().copied().find(|exempt| *exempt == token);
+    let manifest = if source.ends_with(".rs") && text.contains("CARGO_MANIFEST_DIR") {
+        sources::manifest_paths(&text)
+    } else {
+        Vec::new()
+    };
+    let krate = tree.crate_root(source);
+    for (line, _, path) in &manifest {
+        if let Some(krate) = krate
+            && !path.trim_matches('/').is_empty()
+        {
+            let token = exempted(path);
+            count += usize::from(token.is_none());
+            push(
+                *line,
+                format!("{krate}/{}", path.trim_start_matches('/')),
+                None,
+                Kind::Root,
+                token,
+            );
         }
-        if line.contains("res://") {
-            for resource in captures_all(&RES_RE, line) {
-                let path = format!("godot/{}", group(&resource, "path").unwrap_or_default());
-                let path = if group(&resource, "after").is_some_and(|after| !after.is_empty()) {
-                    parent(&path).to_owned()
-                } else {
-                    path
-                };
-                if exempt.contains(&resource.get(0).map_or("", |whole| whole.as_str())) {
-                    continue;
-                }
-                count += 1;
-                push(number, path, None, Kind::Root);
-            }
-        }
-        for dotfile in captures_all(&DOTFILE_RE, line) {
-            let path = group(&dotfile, "path").unwrap_or_default();
-            if exempt.contains(&path) {
-                continue;
-            }
-            count += 1;
-            push(number, path.to_owned(), None, Kind::Bare);
-        }
-        for prefixed in captures_all(&PREFIXED_RE, line) {
-            let mut paths = range_paths(group(&prefixed, "path").unwrap_or_default());
-            if group(&prefixed, "after").is_some_and(|after| !after.is_empty())
-                && let Some(last) = paths.last_mut()
+    }
+    let skip: Vec<usize> = manifest.iter().map(|(_, offset, _)| *offset).collect();
+    for piece in sources::pieces(source, &text, &skip)? {
+        for reference in references(&piece.text) {
+            let line = piece.line_at(reference.at);
+            if reference.kind != Kind::Root
+                && let Some(heading) = quoted_heading(&piece.text, reference.end)
+                && reference.token.ends_with(".md")
             {
-                *last = parent(last).to_owned();
+                let path = reference.token.to_owned();
+                push(line, path, Some(heading), Kind::Heading, None);
             }
-            let last = paths.len() - 1;
-            for (index, path) in paths.into_iter().enumerate() {
-                if exempt.contains(&path.as_str()) {
-                    continue;
-                }
-                count += 1;
+            let last = reference.paths.len() - 1;
+            for (index, path) in reference.paths.into_iter().enumerate() {
+                let token = exempted(reference.token).or_else(|| exempted(&path));
+                count += usize::from(token.is_none());
                 let anchor = if index == last {
-                    group(&prefixed, "anchor")
+                    reference.anchor
                 } else {
                     None
                 };
-                push(number, path, anchor, Kind::Path);
+                push(line, path, anchor, reference.kind, token);
             }
         }
-        for bare in captures_all(&BARE_RE, line) {
-            let path = group(&bare, "path").unwrap_or_default();
-            let prefixed = PATH_PREFIXES.iter().any(|prefix| {
-                path.strip_prefix(prefix)
-                    .is_some_and(|rest| rest.starts_with('/'))
-            });
-            if prefixed || path.starts_with("../") || exempt.contains(&path) {
-                continue;
-            }
-            count += 1;
-            push(number, path.to_owned(), group(&bare, "anchor"), Kind::Bare);
-        }
     }
-    for (starts, block) in wrapped(source, &lines) {
-        if !block.contains(".md") {
-            continue;
-        }
-        for quoted in captures_all(&QUOTED_HEADING_RE, &block) {
-            let at = quoted.get(0).map_or(0, |whole| whole.start());
-            let number = starts
-                .iter()
-                .filter(|(offset, _)| *offset <= at)
-                .map(|(_, line)| *line)
-                .max()
-                .unwrap_or(0);
-            let path = group(&quoted, "path").unwrap_or_default().to_owned();
-            push(number, path, group(&quoted, "heading"), Kind::Heading);
-        }
-    }
-    (found, count)
+    Ok((found, count))
 }
 
-/// The problems `EXEMPT` itself has in the tree: a missing file, or a token
-/// its file no longer holds.
-fn stale_exemptions(tree: &mut Tree, table: &[Exempt]) -> Vec<String> {
+/// The problems `EXEMPT` itself has in the tree: a missing file, a token its
+/// file no longer holds, or one that lets no reference of its file fail
+/// (`used` holds those that do).
+fn stale_exemptions(
+    tree: &mut Tree,
+    table: &[Exempt],
+    used: &HashSet<(String, String)>,
+) -> Vec<String> {
     let mut problems = Vec::new();
     let mut entries: Vec<&Exempt> = table.iter().collect();
     entries.sort_by_key(|(source, _)| *source);
@@ -698,6 +559,10 @@ fn stale_exemptions(tree: &mut Tree, table: &[Exempt]) -> Vec<String> {
         for token in tokens {
             if !tree.text(source).contains(token) {
                 problems.push(format!("{SOURCE}: EXEMPT token not in {source}: {token}"));
+            } else if !used.contains(&((*source).to_owned(), token.to_owned())) {
+                problems.push(format!(
+                    "{SOURCE}: EXEMPT token suppresses no problem in {source}: {token}"
+                ));
             }
         }
     }
@@ -722,22 +587,26 @@ pub fn check(
         .into_iter()
         .filter(|source| !matches!(exempt.get(source.as_str()), Some(None)))
         .collect();
-    let scanned = parallel::map(&sources, |source| {
+    let results = parallel::map(&sources, |source| {
         let tokens = exempt
             .get(source.as_str())
             .copied()
             .flatten()
             .unwrap_or_default();
         scan_source(&tree, source, tokens)
+            .map_err(|error| format!("{source}: does not lex, so its paths are unread: {error}"))
     });
+    let mut problems = Vec::new();
+    let mut scanned = Vec::new();
+    for result in results {
+        match result {
+            Ok(found) => scanned.push(found),
+            Err(problem) => problems.push(problem),
+        }
+    }
     let count = scanned.iter().map(|(_, count)| count).sum();
-
-    let mut problems = if verify {
-        stale_exemptions(&mut tree, table)
-    } else {
-        Vec::new()
-    };
     let mut unresolved = Vec::new();
+    let mut found = Vec::new(); // (reference, problem), unresolved paths aside
     for reference in scanned.into_iter().flat_map(|(references, _)| references) {
         let candidates = tree.candidates(&reference.source, &reference.path, reference.kind);
         if candidates.is_empty() {
@@ -767,10 +636,11 @@ pub fn check(
                 } else {
                     format!("#{anchor}")
                 };
-                problems.push(format!(
+                let problem = format!(
                     "{}:{}: missing heading anchor: {target} {shown}",
                     reference.source, reference.line
-                ));
+                );
+                found.push((reference, problem));
             }
         }
     }
@@ -789,11 +659,26 @@ pub fn check(
         } else {
             "path not found"
         };
-        problems.push(format!(
+        let problem = format!(
             "{}:{}: {what}: {}",
             reference.source, reference.line, reference.path
-        ));
+        );
+        found.push((reference, problem));
     }
+    let mut used = HashSet::new();
+    let mut failed = Vec::new();
+    for (reference, problem) in found {
+        match reference.exempt {
+            Some(token) => {
+                used.insert((reference.source, token));
+            }
+            None => failed.push(problem),
+        }
+    }
+    if verify {
+        problems.splice(0..0, stale_exemptions(&mut tree, table, &used));
+    }
+    problems.extend(failed);
     (problems, count)
 }
 
@@ -802,28 +687,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ranges_spell_both_ends() {
-        assert_eq!(
-            range_paths("docs/scenes/03_A.md..11_B.md"),
-            ["docs/scenes/03_A.md", "docs/scenes/11_B.md"]
-        );
-        assert_eq!(range_paths("docs/a.md"), ["docs/a.md"]);
-    }
-
-    #[test]
-    fn quoted_sections_wrap_across_comment_lines() {
-        let lines = vec![
-            (
-                1,
-                "/// The rule is `docs/a.md` \"Post-Rika northern".to_owned(),
-            ),
-            (2, "/// crossing\".".to_owned()),
-        ];
-        let runs = wrapped("lib.rs", &lines);
-        assert_eq!(runs.len(), 1);
-        assert_eq!(
-            runs[0].1,
-            "The rule is `docs/a.md` \"Post-Rika northern crossing\"."
-        );
+    fn section_numbers_and_a_leading_the_may_be_left_out() {
+        assert_eq!(without_section_number("3a-the-runner"), "runner");
+        assert_eq!(without_section_number("12-moves"), "moves");
+        assert_eq!(without_section_number("the-end"), "end");
+        assert_eq!(without_section_number("2026-plan"), "plan");
+        assert_eq!(without_section_number("x-1"), "x-1");
     }
 }

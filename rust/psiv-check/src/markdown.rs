@@ -1,119 +1,313 @@
-//! Markdown as the checks read it: fenced blocks, headings and their GitHub
-//! anchors, inline code and inline links.
+//! Markdown as the checks read it, parsed by `pulldown-cmark` (CommonMark
+//! with GitHub's tables, footnotes, strikethrough and task lists): headings
+//! and their GitHub anchors, links, fenced blocks, table rows, and the prose
+//! a reader sees.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::LazyLock;
+use std::ops::Range;
 
-use fancy_regex::Regex;
+use pulldown_cmark::{CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
 
-use crate::regex::{compile, find_all};
-use crate::text::blank;
-
-/// An inline `[text](target)` link; the target may hold one level of
-/// balanced parentheses.
-static LINK_RE: LazyLock<Regex> =
-    LazyLock::new(|| compile(r"\[[^\]]*\]\((?P<target>[^()]*(?:\([^()]*\)[^()]*)*)\)"));
-
-/// One line of a Markdown file, read with its fenced block.
-#[derive(Debug, Clone)]
-pub struct Fenced<'a> {
-    /// The line's 0-based index.
-    pub index: usize,
-    pub text: &'a str,
-    /// The info string of the fenced block the line belongs to, trimmed;
-    /// None outside a fenced block.
-    pub info: Option<&'a str>,
-    /// Whether the line opens or closes its block, so no content is read
-    /// off a delimiter.
-    pub delimiter: bool,
+/// Free text with the source line each part of it came from.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Piece {
+    pub text: String,
+    /// `(offset in text, line)` where each part starts, in order.
+    pub starts: Vec<(usize, usize)>,
 }
 
-/// Up to three leading spaces stripped: the indent a fence or heading may have.
-fn after_indent(text: &str) -> Option<&str> {
-    let spaces = text.len() - text.trim_start_matches(' ').len();
-    (spaces <= 3).then(|| &text[spaces..])
-}
-
-/// The fence a line opens, as `(character, length, info string)`; a backtick
-/// fence's info string may not hold a backtick.
-fn fence_open(text: &str) -> Option<(char, usize, &str)> {
-    let body = after_indent(text)?;
-    let mark = body.chars().next().filter(|c| *c == '`' || *c == '~')?;
-    let length = body.len() - body.trim_start_matches(mark).len();
-    let info = &body[length..];
-    (length >= 3 && !(mark == '`' && info.contains('`'))).then_some((mark, length, info))
-}
-
-/// Whether `text` closes a fence of `length` or more `mark` characters.
-fn fence_close(text: &str, mark: char, length: usize) -> bool {
-    after_indent(text).is_some_and(|body| {
-        let run = body.len() - body.trim_start_matches(mark).len();
-        run / mark.len_utf8() >= length && body[run..].trim_matches([' ', '\t']).is_empty()
-    })
-}
-
-/// Every line with the fenced block it belongs to.
-pub fn fenced_lines<'a>(lines: &[&'a str]) -> Vec<Fenced<'a>> {
-    let mut fence: Option<(char, usize, &'a str)> = None;
-    let mut out = Vec::with_capacity(lines.len());
-    for (index, text) in lines.iter().copied().enumerate() {
-        let (info, delimiter) = match fence {
-            None => match fence_open(text) {
-                Some((mark, length, info)) => {
-                    let info = info.trim();
-                    fence = Some((mark, length, info));
-                    (Some(info), true)
-                }
-                None => (None, false),
-            },
-            Some((mark, length, info)) => {
-                if fence_close(text, mark, length) {
-                    fence = None;
-                    (Some(info), true)
-                } else {
-                    (Some(info), false)
-                }
-            }
-        };
-        out.push(Fenced {
-            index,
-            text,
-            info,
-            delimiter,
-        });
+impl Piece {
+    /// `text` appended, read from `line`.
+    pub fn push(&mut self, text: &str, line: usize) {
+        if self.starts.last().is_none_or(|(_, last)| *last != line) {
+            self.starts.push((self.text.len(), line));
+        }
+        self.text.push_str(text);
     }
-    out
+
+    /// The line the text at byte `offset` came from.
+    pub fn line_at(&self, offset: usize) -> usize {
+        let index = self.starts.partition_point(|(start, _)| *start <= offset);
+        self.starts
+            .get(index.saturating_sub(1))
+            .map_or(0, |(_, line)| *line)
+    }
+}
+
+/// A fenced code block: its info string, the line of its opening fence and
+/// its content lines.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fence {
+    pub info: String,
+    pub line: usize,
+    pub body: Vec<(usize, String)>,
+}
+
+/// A heading: its level, its rendered text and its line.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Heading {
+    pub level: usize,
+    pub text: String,
+    pub line: usize,
+}
+
+/// What a Markdown file holds, in document order.
+#[derive(Debug, Default)]
+pub struct Document {
+    pub headings: Vec<Heading>,
+    /// `(line, target)` of every link and image, and of every reference
+    /// definition no link uses (at the definition's line), in line order.
+    pub links: Vec<(usize, String)>,
+    pub fences: Vec<Fence>,
+    /// The line of every table row and the text of its first cell.
+    pub rows: Vec<(usize, String)>,
+    /// The prose a reader sees, one piece per block: text, inline code (in
+    /// its backticks) and HTML, outside fenced blocks and link targets. An
+    /// inline HTML tag and a footnote reference part the text around them,
+    /// as a blank would.
+    pub pieces: Vec<Piece>,
+    /// Every line inside a fenced block, its fences included.
+    pub fenced: HashSet<usize>,
+}
+
+/// The parser's options: GitHub's extensions.
+fn options() -> Options {
+    Options::ENABLE_TABLES
+        | Options::ENABLE_FOOTNOTES
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_TASKLISTS
+}
+
+/// Whether a tag is a block, whose start or end closes a piece of prose.
+fn is_block(tag: &TagEnd) -> bool {
+    !matches!(
+        tag,
+        TagEnd::Emphasis
+            | TagEnd::Strong
+            | TagEnd::Strikethrough
+            | TagEnd::Superscript
+            | TagEnd::Subscript
+            | TagEnd::Link
+            | TagEnd::Image
+    )
+}
+
+/// The block's end tag for a start tag.
+fn end_of(tag: &Tag) -> TagEnd {
+    tag.to_end()
+}
+
+impl Document {
+    /// `text` parsed.
+    pub fn parse(text: &str) -> Self {
+        let starts: Vec<usize> = std::iter::once(0)
+            .chain(text.match_indices('\n').map(|(at, _)| at + 1))
+            .collect();
+        let line_of = |at: usize| starts.partition_point(|start| *start <= at);
+        let mut document = Document::default();
+        let mut piece = Piece::default();
+        let mut heading: Option<Heading> = None;
+        let mut fence: Option<(Fence, Range<usize>)> = None;
+        let mut cell: Option<(usize, String)> = None;
+        let mut first_cell = false;
+        // The labels reference links use, resolved once every event is read.
+        let mut used: Vec<String> = Vec::new();
+        let flush = |piece: &mut Piece, pieces: &mut Vec<Piece>| {
+            if !piece.text.trim().is_empty() {
+                pieces.push(std::mem::take(piece));
+            }
+            *piece = Piece::default();
+        };
+        let mut events = Parser::new_ext(text, options()).into_offset_iter();
+        for (event, range) in events.by_ref() {
+            let line = line_of(range.start);
+            match event {
+                Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => {
+                    flush(&mut piece, &mut document.pieces);
+                    let opened = Fence {
+                        info: info.trim().to_owned(),
+                        line,
+                        body: Vec::new(),
+                    };
+                    fence = Some((opened, range));
+                }
+                Event::End(TagEnd::CodeBlock) if fence.is_some() => {
+                    if let Some((done, range)) = fence.take() {
+                        let last = line_of(range.end.saturating_sub(1).max(range.start));
+                        document.fenced.extend(done.line..=last);
+                        document.fences.push(done);
+                    }
+                }
+                Event::Text(content) if fence.is_some() => {
+                    if let Some((open, _)) = fence.as_mut() {
+                        let first = open.line + 1 + open.body.len();
+                        let content = content.strip_suffix('\n').unwrap_or(&content);
+                        for (index, body) in content.split('\n').enumerate() {
+                            open.body.push((first + index, body.to_owned()));
+                        }
+                    }
+                }
+                Event::Start(Tag::Heading { level, .. }) => {
+                    flush(&mut piece, &mut document.pieces);
+                    heading = Some(Heading {
+                        level: level as usize,
+                        text: String::new(),
+                        line,
+                    });
+                }
+                Event::End(TagEnd::Heading(_)) => {
+                    flush(&mut piece, &mut document.pieces);
+                    document.headings.extend(heading.take());
+                }
+                Event::Start(Tag::TableRow | Tag::TableHead) => first_cell = true,
+                Event::Start(Tag::TableCell) => {
+                    flush(&mut piece, &mut document.pieces);
+                    if first_cell {
+                        cell = Some((line, String::new()));
+                    }
+                }
+                Event::End(TagEnd::TableCell) => {
+                    flush(&mut piece, &mut document.pieces);
+                    if first_cell {
+                        document.rows.extend(cell.take());
+                        first_cell = false;
+                    }
+                }
+                Event::Start(
+                    Tag::Link {
+                        link_type,
+                        dest_url,
+                        id,
+                        ..
+                    }
+                    | Tag::Image {
+                        link_type,
+                        dest_url,
+                        id,
+                        ..
+                    },
+                ) => {
+                    if !matches!(link_type, LinkType::Autolink | LinkType::Email) {
+                        document.links.push((line, dest_url.into_string()));
+                    }
+                    if !id.is_empty() {
+                        used.push(id.into_string());
+                    }
+                }
+                Event::Start(tag) => {
+                    if is_block(&end_of(&tag)) {
+                        flush(&mut piece, &mut document.pieces);
+                    }
+                }
+                Event::End(tag) => {
+                    if is_block(&tag) {
+                        flush(&mut piece, &mut document.pieces);
+                    }
+                }
+                Event::Text(content) => {
+                    for (index, part) in content.split_inclusive('\n').enumerate() {
+                        piece.push(part, line + index);
+                    }
+                    heading
+                        .iter_mut()
+                        .for_each(|open| open.text.push_str(&content));
+                    cell.iter_mut()
+                        .for_each(|(_, open)| open.push_str(&content));
+                }
+                Event::Code(content) => {
+                    // A span that wraps keeps each part on its own line.
+                    let raw = &text[range.clone()];
+                    let parts: Vec<&str> = raw.trim_matches('`').split('\n').collect();
+                    if parts.len() > 1 {
+                        let last = parts.len() - 1;
+                        for (index, part) in parts.into_iter().enumerate() {
+                            let open = if index == 0 { "`" } else { " " };
+                            let close = if index == last { "`" } else { "" };
+                            piece.push(&format!("{open}{}{close}", part.trim()), line + index);
+                        }
+                    } else {
+                        piece.push(&format!("`{content}`"), line);
+                    }
+                    heading
+                        .iter_mut()
+                        .for_each(|open| open.text.push_str(&content));
+                    cell.iter_mut()
+                        .for_each(|(_, open)| open.push_str(&content));
+                }
+                Event::Html(content) => {
+                    // An HTML block's lines read as one run, like a paragraph's.
+                    for (index, part) in content.split_inclusive('\n').enumerate() {
+                        let part = part
+                            .strip_suffix('\n')
+                            .map_or(part.to_owned(), |part| format!("{} ", part.trim_end()));
+                        piece.push(&part, line + index);
+                    }
+                }
+                Event::InlineHtml(content) => {
+                    // A tag (`<br>`, `<span>`) parts the text on either side.
+                    piece.push(" ", line);
+                    for (index, part) in content.split_inclusive('\n').enumerate() {
+                        piece.push(part, line + index);
+                    }
+                    piece.push(" ", line + content.matches('\n').count());
+                }
+                Event::SoftBreak | Event::HardBreak | Event::FootnoteReference(_) => {
+                    piece.push(" ", line);
+                }
+                _ => {}
+            }
+        }
+        flush(&mut piece, &mut document.pieces);
+        // A definition no link uses is still a target a reader may follow.
+        let definitions = events.reference_definitions();
+        let used: HashSet<usize> = used
+            .iter()
+            .filter_map(|label| definitions.get(label))
+            .map(|definition| definition.span.start)
+            .collect();
+        let mut unused: Vec<(usize, String)> = definitions
+            .iter()
+            .filter(|(_, definition)| !used.contains(&definition.span.start))
+            .map(|(_, definition)| {
+                let line = line_of(definition.span.start);
+                (line, definition.dest.to_string())
+            })
+            .collect();
+        unused.sort();
+        document.links.extend(unused);
+        document.links.sort_by_key(|(line, _)| *line);
+        document
+    }
+
+    /// Every anchor the headings define, a repeated slug numbered `-1`,
+    /// `-2`, ... in document order.
+    pub fn slugs(&self) -> HashSet<String> {
+        let mut seen: HashMap<String, usize> = HashMap::new();
+        let mut slugs = HashSet::new();
+        for heading in &self.headings {
+            let slug = slugify(&heading.text);
+            if slug.is_empty() {
+                continue;
+            }
+            let slug = match seen.get_mut(&slug) {
+                Some(count) => {
+                    *count += 1;
+                    format!("{slug}-{count}")
+                }
+                None => {
+                    seen.insert(slug.clone(), 0);
+                    slug
+                }
+            };
+            slugs.insert(slug);
+        }
+        slugs
+    }
 }
 
 /// The language an info string names, lowercase; empty for a bare block.
 pub fn fence_language(info: &str) -> String {
     info.split_whitespace().next().unwrap_or("").to_lowercase()
-}
-
-/// A heading line's level and text, trailing blanks dropped: up to three
-/// spaces, one to six `#`, then a blank or the line's end.
-pub fn heading(text: &str) -> Option<(usize, &str)> {
-    let body = after_indent(text)?;
-    let hashes = body.len() - body.trim_start_matches('#').len();
-    if hashes == 0 || hashes > 6 {
-        return None;
-    }
-    let rest = &body[hashes..];
-    if rest.trim_matches([' ', '\t']).is_empty() {
-        return Some((hashes, ""));
-    }
-    rest.starts_with([' ', '\t'])
-        .then(|| (hashes, rest.trim_matches([' ', '\t'])))
-}
-
-/// A heading's text without its closing `#` sequence.
-fn without_closing_hashes(text: &str) -> &str {
-    let trimmed = text.trim_end_matches([' ', '\t']);
-    let unhashed = trimmed.trim_end_matches('#');
-    if unhashed.len() == trimmed.len() || !unhashed.ends_with([' ', '\t']) {
-        return text;
-    }
-    unhashed.trim_end_matches([' ', '\t'])
 }
 
 /// GitHub's anchor slug for one heading's rendered text: lowercase, every
@@ -127,165 +321,142 @@ pub fn slugify(text: &str) -> String {
         .collect()
 }
 
-/// Every anchor a file's headings define, a repeated slug numbered `-1`,
-/// `-2`, ... in document order.
-pub fn heading_slugs(lines: &[&str]) -> HashSet<String> {
-    let mut seen: HashMap<String, usize> = HashMap::new();
-    let mut slugs = HashSet::new();
-    for line in fenced_lines(lines) {
-        if line.info.is_some() {
-            continue;
-        }
-        let Some((_, text)) = heading(line.text) else {
-            continue;
-        };
-        let slug = slugify(without_closing_hashes(text));
-        if slug.is_empty() {
-            continue;
-        }
-        let slug = match seen.get_mut(&slug) {
-            Some(count) => {
-                *count += 1;
-                format!("{slug}-{count}")
-            }
-            None => {
-                seen.insert(slug.clone(), 0);
-                slug
-            }
-        };
-        slugs.insert(slug);
-    }
-    slugs
-}
-
-/// `text` with every code span blanked out, so its content is not read. A
-/// span opens with a run of backticks and closes at the next run of as many,
-/// after at least one character; a shorter opening is tried when the whole
-/// run finds no close.
-pub fn strip_inline_code(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = String::with_capacity(text.len());
-    let mut copied = 0;
-    let mut start = 0;
-    while start < bytes.len() {
-        if bytes[start] != b'`' {
-            start += 1;
-            continue;
-        }
-        let run = bytes[start..]
-            .iter()
-            .take_while(|byte| **byte == b'`')
-            .count();
-        let span = (1..=run).rev().find_map(|ticks| {
-            let body = start + ticks;
-            let first = text[body..].chars().next()?;
-            let search = body + first.len_utf8();
-            let close = "`".repeat(ticks);
-            text[search..].find(&close).map(|at| search + at + ticks)
-        });
-        match span {
-            Some(end) => {
-                out.push_str(&text[copied..start]);
-                out.push_str(&blank(&text[start..end]));
-                copied = end;
-                start = end;
-            }
-            None => start += 1,
-        }
-    }
-    out.push_str(&text[copied..]);
-    out
-}
-
-/// The raw targets of every inline `[text](target)` link on one line.
-pub fn link_targets(text: &str) -> Vec<&str> {
-    find_all(&LINK_RE, text)
-        .into_iter()
-        .map(|found| {
-            let target = &found.as_str()[found.as_str().find("](").map_or(0, |at| at + 2)..];
-            &target[..target.len() - 1]
-        })
-        .collect()
-}
-
-/// `text` with each inline link cut to its text, `[text` (the target and
-/// the closing bracket dropped), so a link target is not read as prose.
-pub fn without_link_targets(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut copied = 0;
-    for found in find_all(&LINK_RE, text) {
-        out.push_str(&text[copied..found.start()]);
-        let link = found.as_str();
-        out.push_str(link.split("](").next().unwrap_or(link));
-        copied = found.end();
-    }
-    out.push_str(&text[copied..]);
-    out
+/// Every anchor the headings of the Markdown `text` define.
+pub fn heading_slugs(text: &str) -> HashSet<String> {
+    Document::parse(text).slugs()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn set(items: &[&str]) -> HashSet<String> {
+        items.iter().map(|item| (*item).to_owned()).collect()
+    }
+
     #[test]
     fn headings_and_their_slugs() {
-        assert_eq!(heading("## Notes ##  "), Some((2, "Notes ##")));
-        assert_eq!(heading("####### seven"), None);
-        assert_eq!(heading("#tag"), None);
-        assert_eq!(heading("    # code"), None);
-        assert_eq!(heading("#"), Some((1, "")));
-        let slugs = heading_slugs(&[
-            "# Notes",
-            "## Notes",
-            "```",
-            "# Notes",
-            "```",
-            "## Notes ##",
-            "## 2. How a shop opens",
-        ]);
-        let expected: HashSet<String> = ["notes", "notes-1", "notes-2", "2-how-a-shop-opens"]
-            .into_iter()
-            .map(String::from)
+        let text = "# Notes\n## Notes\n```\n# Notes\n```\n## Notes ##\n## 2. How a `shop` [opens](x.md)\nSetext\n---\n    # code\n#tag\n";
+        let document = Document::parse(text);
+        let levels: Vec<(usize, &str, usize)> = document
+            .headings
+            .iter()
+            .map(|heading| (heading.level, heading.text.as_str(), heading.line))
             .collect();
-        assert_eq!(slugs, expected);
+        assert_eq!(
+            levels,
+            [
+                (1, "Notes", 1),
+                (2, "Notes", 2),
+                (2, "Notes", 6),
+                (2, "2. How a shop opens", 7),
+                (2, "Setext", 8),
+            ]
+        );
+        assert_eq!(
+            document.slugs(),
+            set(&[
+                "notes",
+                "notes-1",
+                "notes-2",
+                "2-how-a-shop-opens",
+                "setext"
+            ])
+        );
     }
 
     #[test]
     fn fences_open_and_close_like_commonmark() {
-        let lines = fenced_lines(&["~~~~ yaml", "a", "~~~", "b", "~~~~~", "``` x`y", "c"]);
-        let info: Vec<Option<&str>> = lines.iter().map(|line| line.info).collect();
+        let text = "~~~~ yaml\na\n~~~\nb\n~~~~~\n``` x`y\nc\n";
+        let document = Document::parse(text);
         assert_eq!(
-            info,
+            document.fences,
+            [Fence {
+                info: "yaml".to_owned(),
+                line: 1,
+                body: vec![
+                    (2, "a".to_owned()),
+                    (3, "~~~".to_owned()),
+                    (4, "b".to_owned())
+                ],
+            }]
+        );
+        assert_eq!(document.fenced, (1..=5).collect());
+    }
+
+    #[test]
+    fn links_skip_code_and_autolinks() {
+        // A label matches its definition whatever its case; a definition no
+        // link uses is read at its own line.
+        let text = "[a](b.md#c) and `[x](y)` and [d](<e f.md> \"t\")\n![i](p.png) <https://x.org> [R]\n\n[r]: ref.md\n[u]: x.md\n";
+        let document = Document::parse(text);
+        let links: Vec<(usize, &str)> = document
+            .links
+            .iter()
+            .map(|(line, target)| (*line, target.as_str()))
+            .collect();
+        assert_eq!(
+            links,
             [
-                Some("yaml"),
-                Some("yaml"),
-                Some("yaml"),
-                Some("yaml"),
-                Some("yaml"),
-                None,
-                None
+                (1, "b.md#c"),
+                (1, "e f.md"),
+                (2, "p.png"),
+                (2, "ref.md"),
+                (5, "x.md")
             ]
         );
-        assert!(lines[4].delimiter && !lines[2].delimiter);
     }
 
     #[test]
-    fn inline_code_is_blanked() {
+    fn inline_html_and_footnote_references_part_the_text() {
+        let text = "| b.md<br>docs/a.md | <span>x.md</span>[^n] |\n| --- | --- |\n\n[^n]: t.md\n";
+        let pieces: Vec<String> = Document::parse(text)
+            .pieces
+            .iter()
+            .map(|piece| piece.text.split_whitespace().collect::<Vec<_>>().join(" "))
+            .collect();
         assert_eq!(
-            strip_inline_code("a `[x](y)` b"),
-            format!("a {} b", " ".repeat(8))
+            pieces,
+            ["b.md <br> docs/a.md", "<span> x.md </span>", "t.md"]
         );
-        assert_eq!(strip_inline_code("``a``b`"), "     b`");
-        assert_eq!(strip_inline_code("`a``b`"), " ".repeat(6));
-        assert_eq!(strip_inline_code("``"), "``");
     }
 
     #[test]
-    fn link_targets_and_their_removal() {
+    fn prose_pieces_join_wrapped_lines_and_keep_html() {
+        let text = "See `docs/a.md` \"Post-Rika northern\ncrossing\" [link](t.md) `git\nshow x` text.\n\n<!-- house/x.md's\n\"Run checks\" -->\n\n```sh\nignored/path\n```\n";
+        let pieces: Vec<(String, usize)> = Document::parse(text)
+            .pieces
+            .iter()
+            .map(|piece| {
+                (
+                    piece.text.trim().to_owned(),
+                    piece.line_at(piece.text.len() - 1),
+                )
+            })
+            .collect();
         assert_eq!(
-            link_targets("[a](b.md#c) and [d](e (f))"),
-            ["b.md#c", "e (f)"]
+            pieces,
+            [
+                (
+                    "See `docs/a.md` \"Post-Rika northern crossing\" link `git show x` text."
+                        .to_owned(),
+                    3
+                ),
+                ("<!-- house/x.md's \"Run checks\" -->".to_owned(), 6),
+            ]
         );
-        assert_eq!(without_link_targets("see [a](b.md) now"), "see [a now");
+    }
+
+    #[test]
+    fn table_rows_carry_their_first_cell() {
+        let text = "| Date | What |\n| --- | --- |\n| 2026-01-02 | a |\n| `x` | b |\n";
+        assert_eq!(
+            Document::parse(text).rows,
+            [
+                (1, "Date".to_owned()),
+                (3, "2026-01-02".to_owned()),
+                (4, "x".to_owned())
+            ]
+        );
     }
 }

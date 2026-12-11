@@ -477,6 +477,22 @@ fn a_block_comment_is_followed_across_lines_without_the_word() {
     assert!(!run.has("b.rs"), "{}", run.out);
 }
 
+/// Issue #888: the hand-rolled quote reader took a quote inside a raw
+/// string for its end and read the rest of the line as a comment.
+#[test]
+fn a_quote_inside_a_raw_string_ends_nothing() {
+    let run = docs(&[
+        ("README.md", "# R\n"),
+        (
+            "a.rs",
+            &lines(&["let s = r#\"a \" // lane A5\"#; // lane A6"]),
+        ),
+    ]);
+    assert_eq!(run.code, 1, "{}", run.out);
+    assert!(run.has("a.rs:1: lane name (lane A6)"), "{}", run.out);
+    assert!(!run.has("lane A5"), "{}", run.out);
+}
+
 #[test]
 fn a_python_docstring_and_comment_are_read_and_a_string_is_not() {
     let run = docs(&[
@@ -576,6 +592,24 @@ fn other_versions_and_pointers_pass() {
     ]);
     let run = docs(&[PINS[0], PINS[1], ("README.md", &readme)]);
     assert_eq!(run.code, 0, "{}", run.out);
+}
+
+/// Issue #888: a pin file is parsed, so one that does not read is a problem,
+/// not a version the check quietly picks out of it or goes without.
+#[test]
+fn an_unreadable_pin_file() {
+    let run = docs(&[
+        (".godot-version", "4.7.1 beta\n"),
+        ("rust-toolchain.toml", "[toolchain\nchannel = \"1.97.1\"\n"),
+        ("README.md", &lines(&["# Game"])),
+    ]);
+    assert_eq!(run.code, 1, "{}", run.out);
+    for found in [
+        ".godot-version:1: pinned version unreadable",
+        "rust-toolchain.toml:1: pinned version unreadable",
+    ] {
+        assert!(run.has(found), "{found}: {}", run.out);
+    }
 }
 
 #[test]

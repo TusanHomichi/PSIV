@@ -280,6 +280,26 @@ fn a_stale_exempt_entry() {
     );
 }
 
+/// A token still in its file is stale too once it suppresses no problem:
+/// the path it covered resolves, or the file no longer names it.
+#[test]
+fn an_exempt_token_that_suppresses_nothing() {
+    let repo = repo();
+    repo.write(
+        "tests/test_x.py",
+        "# writes scratch.md\n# reads docs/a.md\n",
+    );
+    repo.add();
+    let table: [Exempt; 1] = [("tests/test_x.py", Some(&["scratch.md", "docs/a.md"]))];
+    let (problems, _) = check(&repo.root, &repo.files(), Some(&table[..]), false);
+    assert_eq!(
+        problems,
+        [format!(
+            "{SOURCE}: EXEMPT token suppresses no problem in tests/test_x.py: docs/a.md"
+        )]
+    );
+}
+
 #[test]
 fn existing_files_directories_and_crate_relative_paths() {
     assert_passes(&[
@@ -294,6 +314,138 @@ fn existing_files_directories_and_crate_relative_paths() {
 #[test]
 fn templates_check_their_directory() {
     assert_passes(&[("tool.py", "OUT = 'docs/{name}.md'  # and docs/*.md\n")]);
+}
+
+/// Issue #888: the line scanner read a name-prefix glob as the missing path
+/// `rust/kit`, in a doc comment, in Markdown prose and in a code span alike,
+/// whether or not a crate the glob names exists yet.
+#[test]
+fn a_name_prefix_glob_checks_its_directory() {
+    assert_passes(&[
+        ("rust/kit-a/Cargo.toml", "[package]\n"),
+        (
+            "rust/kit-a/src/lib.rs",
+            "//! One of the rust/kit-* crates; see `rust/kit-*`.\n",
+        ),
+        (
+            "docs/kit.md",
+            "# Kit\n\nThe rust/kit-* crates and `rust/kit-*/src/` share one seam.\n",
+        ),
+    ]);
+    assert_passes(&[
+        ("rust/core/Cargo.toml", "[package]\n"),
+        (
+            "rust/core/src/lib.rs",
+            "//! Future rust/kit-* crates join here.\n",
+        ),
+    ]);
+}
+
+/// A whole file name before a template or a trailing `-` is checked as
+/// written: the template grammar read these as their directory, or dropped
+/// a bare name or dotfile, so each passed whatever it named.
+#[test]
+fn a_whole_file_name_before_a_template_or_dash() {
+    let lib = concat!(
+        "// gone891.gd[1]\n",
+        "// gone891.rs*\n",
+        "// gone891.rs?x\n",
+        "// gone891.rs{x}\n",
+        "// .gone-version[1]\n",
+        "// docs/gone891.md?plain=1\n",
+        "// docs/gone891.md?x\n",
+        "// docs/gone891.md-\n",
+        "// res://gone891.tscn?x\n",
+        "// rust/gone891-\n",
+        "// gone891.rs$x gone891.rs%s gone891.rs<x>\n",
+        "// **docs/gone891.md.** **gone891.rs-**\n",
+    );
+    let mut messages = vec![
+        "lib.rs:1: file name matches no file: gone891.gd",
+        "lib.rs:2: file name matches no file: gone891.rs",
+        "lib.rs:3: file name matches no file: gone891.rs",
+        "lib.rs:4: file name matches no file: gone891.rs",
+        "lib.rs:5: file name matches no file: .gone-version",
+        "lib.rs:6: path not found: docs/gone891.md",
+        "lib.rs:7: path not found: docs/gone891.md",
+        "lib.rs:8: path not found: docs/gone891.md",
+        "lib.rs:9: path not found: godot/gone891.tscn",
+        "lib.rs:10: path not found: rust/gone891-",
+    ];
+    let run = repo().check(&[("lib.rs", lib)], &["paths"]);
+    assert_eq!(run.code, 1, "{}", run.out);
+    for message in &messages {
+        assert!(run.has(message), "{message}: {}", run.out);
+    }
+    messages.extend(["lib.rs:11: file name matches no file: gone891.rs"; 3]);
+    messages.push("lib.rs:12: path not found: docs/gone891.md");
+    messages.push("lib.rs:12: file name matches no file: gone891.rs");
+    for extra in &messages[messages.len() - 2..] {
+        assert!(run.has(extra), "{extra}: {}", run.out);
+    }
+    assert!(
+        run.has(&format!("; {} problem(s)", messages.len())),
+        "{}",
+        run.out
+    );
+    // The globs and templates around them still read to their directory.
+    assert_passes(&[
+        ("rust/kit-a/Cargo.toml", "[package]\n"),
+        ("tools/native/a.gd", "extends Node\n"),
+        (
+            "lib.rs",
+            "// rust/kit-* and tools/native/*.gd and docs/{name}.md and tools/godot-4.7* and .x-y/*\n",
+        ),
+    ]);
+}
+
+/// An inline HTML tag parts the text around it, as a blank would: a table
+/// cell's `<br>` merged its neighbours into one dropped template token.
+#[test]
+fn inline_html_parts_the_paths_beside_it() {
+    assert_fails(
+        &[(
+            "docs/b.md",
+            "# B\n\n| What | Where |\n| --- | --- |\n| GONE_LOG891.md<br>tools/x | a |\n| <span>docs/gone891.md</span><br/>b | c |\n",
+        )],
+        &[
+            "docs/b.md:5: file name matches no file: GONE_LOG891.md",
+            "docs/b.md:5: path not found: tools/x",
+            "docs/b.md:6: path not found: docs/gone891.md",
+            "; 3 problem(s)",
+        ],
+    );
+}
+
+#[test]
+fn a_glob_under_a_missing_directory() {
+    assert_fails(
+        &[("src/lib.rs", "//! See rust/nokit/x-* for the crates.\n")],
+        &["src/lib.rs:1: path not found: rust/nokit"],
+    );
+}
+
+/// Issue #888: a field access in code and a file name with more after its
+/// suffix are not references; the line scanner flagged `self.md`, `foo.rs`
+/// and `x.rs`. A name that ends a sentence still is one.
+#[test]
+fn code_and_longer_names_are_not_file_names() {
+    let lib = "pub struct S { md: u8 }\n\
+               impl S { pub fn f(&self) -> u8 { self.md } }\n\
+               // a foo.rs-like name and the x.rs.bak copy\n";
+    assert_passes(&[("src/lib.rs", lib)]);
+    assert_fails(
+        &[("src/lib.rs", &format!("{lib}// see gone.rs.\n"))],
+        &["src/lib.rs:4: file name matches no file: gone.rs"],
+    );
+}
+
+#[test]
+fn a_source_that_does_not_lex_fails() {
+    assert_fails(
+        &[("src/lib.rs", "pub const P: &str = \"docs/a.md;\n")],
+        &["src/lib.rs: does not lex, so its paths are unread"],
+    );
 }
 
 #[test]

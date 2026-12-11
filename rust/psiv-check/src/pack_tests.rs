@@ -9,51 +9,41 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
-use std::sync::LazyLock;
 
-use fancy_regex::Regex;
+use ra_ap_rustc_lexer::TokenKind;
 
 use crate::Report;
-use crate::regex::{captures_all, compile};
+use crate::lex::{nix, rust};
 
 /// The file that owns the list.
 pub const SOURCE: &str = "flake.nix";
 
-static LIST: LazyLock<Regex> = LazyLock::new(|| compile(r"(?s)packTests\s*=\s*\[(.*?)\];"));
-static ENTRY: LazyLock<Regex> = LazyLock::new(|| compile(r#""([^"]+)""#));
-static FUNCTION: LazyLock<Regex> = LazyLock::new(|| compile(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)"));
-
-/// The test names `flake.nix`'s `packTests` list holds, comments left out.
-pub fn names(flake: &str) -> Vec<String> {
-    let Some(list) = captures_all(&LIST, flake)
-        .first()
-        .and_then(|caps| caps.get(1))
-    else {
-        return Vec::new();
-    };
-    let entries = list
-        .as_str()
-        .lines()
-        .map(|line| line.split('#').next().unwrap_or_default())
-        .collect::<Vec<_>>()
-        .join("\n");
-    captures_all(&ENTRY, &entries)
-        .iter()
-        .filter_map(|caps| caps.get(1).map(|entry| entry.as_str().to_owned()))
-        .collect()
+/// The test names `flake.nix`'s `packTests` list holds, read by the Nix
+/// lexer (comments are not entries); an error when the flake does not lex.
+pub fn names(flake: &str) -> Result<Vec<String>, String> {
+    let tokens = nix::tokens(flake)?;
+    Ok(nix::string_list(&tokens, "packTests")
+        .unwrap_or_default()
+        .into_iter()
+        .map(str::to_owned)
+        .collect())
 }
 
-/// The `fn` names every Rust source in `sources` defines.
+/// The `fn` names every Rust source in `sources` defines, read by the Rust
+/// lexer: `fn` then a name in code, never in a comment or a string.
 pub fn functions<'a>(sources: impl IntoIterator<Item = &'a str>) -> BTreeSet<String> {
-    sources
-        .into_iter()
-        .flat_map(|source| {
-            captures_all(&FUNCTION, source)
-                .into_iter()
-                .filter_map(|caps| caps.get(1).map(|name| name.as_str().to_owned()))
-                .collect::<Vec<_>>()
-        })
-        .collect()
+    let mut found = BTreeSet::new();
+    for source in sources {
+        let code = rust::code_tokens(&rust::tokens(source));
+        for pair in code.windows(2) {
+            let is_ident =
+                |token: &rust::Token| matches!(token.kind, TokenKind::Ident | TokenKind::RawIdent);
+            if pair[0].kind == TokenKind::Ident && pair[0].text == "fn" && is_ident(&pair[1]) {
+                found.insert(rust::ident(&pair[1]).to_owned());
+            }
+        }
+    }
+    found
 }
 
 /// The entries whose function (the last `::` segment) `functions` lacks.
@@ -76,7 +66,17 @@ pub fn check(root: &Path, files: &[String]) -> Report {
             summary: vec!["pack tests: skipped (no flake.nix)".to_owned()],
         };
     };
-    let names = names(&flake);
+    let names = match names(&flake) {
+        Ok(names) => names,
+        Err(error) => {
+            return Report {
+                problems: vec![format!(
+                    "{SOURCE}: does not lex, so packTests is unread: {error}"
+                )],
+                summary: vec!["pack tests: flake.nix unread".to_owned()],
+            };
+        }
+    };
     let sources: Vec<String> = files
         .iter()
         .filter(|file| file.ends_with(".rs"))
@@ -112,9 +112,12 @@ mod tests {
 
     #[test]
     fn a_stale_pack_test_is_named_and_a_defined_one_is_not() {
-        let names = names(FLAKE);
+        let names = names(FLAKE).unwrap_or_default();
         assert_eq!(names, ["a::b::real_one", "gone_test"]);
-        let defined = functions(["#[test]\nfn real_one() {}\n"]);
+        // A name in a comment or a string defines nothing.
+        let defined = functions([
+            "#[test]\nfn real_one() {}\n// fn gone_test\nconst S: &str = \"fn gone_test\";\n",
+        ]);
         assert_eq!(stale(&names, &defined), ["gone_test"]);
         // The positive control: nothing stale once both exist.
         let defined = functions(["fn real_one() {}\nfn gone_test() {}\n"]);
@@ -123,6 +126,7 @@ mod tests {
 
     #[test]
     fn a_flake_without_the_list_has_no_entries() {
-        assert!(names("packages = [ ];").is_empty());
+        assert_eq!(names("packages = [ ];"), Ok(Vec::new()));
+        assert!(names("packTests = [ \"open ];").is_err());
     }
 }

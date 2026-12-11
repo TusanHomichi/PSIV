@@ -323,6 +323,26 @@ fn the_asm_of_a_citation_is_not_its_label() {
     assert!(found.contains("1 unverified"), "{found}");
 }
 
+/// Issue #888: the line scanner read the first word of a path before the
+/// disassembly's name as the citation's label.
+#[test]
+fn a_path_before_the_disassembly_is_not_a_label() {
+    let (mismatches, found) = check_with("my-dir/{asm}:4\n", &format!("{DISASM}my:\n\trts\n"));
+    assert!(mismatches.is_empty(), "{mismatches:?}");
+    assert!(found.contains("1 unverified"), "{found}");
+}
+
+/// A digit of another script is no line number: the grammar reads its
+/// token as malformed rather than skipping it.
+#[test]
+fn a_numeral_of_another_script_fails() {
+    let (mismatches, _) = check("`Other`, {asm}:\u{665}\n");
+    assert_eq!(
+        reasons(&mismatches),
+        [fill("{asm}:\u{665} is not a line citation")]
+    );
+}
+
 #[test]
 fn every_text_file_is_read_whatever_its_suffix() {
     // A C comment and a tape comment are citations too; a binary file and a

@@ -19,15 +19,13 @@ use std::path::Path;
 use yaml_rust2::{Yaml, YamlLoader};
 
 use crate::lanes::{LANE_NAME_EXEMPT, lane_name_problems};
-use crate::markdown::{
-    Fenced, fence_language, fenced_lines, heading_slugs, link_targets, strip_inline_code,
-};
+use crate::markdown::{Document, fence_language, heading_slugs};
 use crate::parallel;
+use crate::prose::{date_at, evidence_paths, lane_names};
 use crate::records::{
-    DATED_ROW_RE, DATED_ROWS_LIMIT, EVIDENCE_PATH_RE, LANE_NAME_RE, Pin, host_home_paths,
-    pinned_versions, record_name_problem, record_title_problem,
+    DATED_ROWS_LIMIT, Pin, host_home_paths, pinned_versions, record_name_problem,
+    record_title_problem,
 };
-use crate::regex::{find_all, search};
 use crate::repo_files::{ignored_paths, select};
 use crate::shell::shell_words;
 use crate::text::{dirname, exists, fnmatch, join, normpath, read_text, splitlines, unquote};
@@ -61,16 +59,10 @@ enum Finding {
     UnlessIgnored { path: String, problem: String },
 }
 
-/// `(path, fragment)` of a link target, or None when it is not repository
-/// content: a target with a scheme, a host or a leading slash.
-fn split_link_target(raw: &str) -> Option<(String, String)> {
-    let mut target = raw.trim();
-    let bracketed = target.starts_with('<') && target.ends_with('>') && target.len() >= 2;
-    if bracketed {
-        target = target[1..target.len() - 1].trim();
-    } else if target.split_whitespace().count() > 1 {
-        target = target.split_whitespace().next().unwrap_or("");
-    }
+/// `(path, fragment)` of a link's destination, or None when it is not
+/// repository content: a destination with a scheme, a host or a leading
+/// slash.
+fn split_link_target(target: &str) -> Option<(String, String)> {
     let scheme = target.split_once(':').is_some_and(|(scheme, _)| {
         scheme.starts_with(|c: char| c.is_ascii_alphabetic())
             && scheme
@@ -262,11 +254,11 @@ impl Tree<'_> {
     fn line_rules(
         &self,
         name: &str,
-        line: &Fenced,
+        number: usize,
+        text: &str,
         home: &mut Vec<Finding>,
         evidence: &mut Vec<Finding>,
     ) {
-        let (number, text) = (line.index + 1, line.text);
         for path in host_home_paths(text) {
             home.push(Finding::Problem(format!(
                 "{name}:{number}: host-absolute home path: {path}"
@@ -281,78 +273,77 @@ impl Tree<'_> {
             }
         }
         if text.contains("build/") {
-            for found in find_all(&EVIDENCE_PATH_RE, text) {
+            for found in evidence_paths(text) {
                 evidence.push(Finding::Problem(format!(
-                    "{name}:{number}: run evidence path ({}): receipts belong in commits, issues and pull requests",
-                    found.as_str()
+                    "{name}:{number}: run evidence path ({found}): receipts belong in commits, issues and pull requests"
                 )));
             }
         }
         if text.contains("lane") || text.contains("Lane") {
-            for found in find_all(&LANE_NAME_RE, text) {
+            for (_, found) in lane_names(text) {
                 evidence.push(Finding::Problem(format!(
-                    "{name}:{number}: lane name ({}): say what was found and how to reproduce it; who found it is in the Git log",
-                    found.as_str()
+                    "{name}:{number}: lane name ({found}): say what was found and how to reproduce it; who found it is in the Git log"
                 )));
             }
         }
     }
 
-    /// One Markdown file's findings and counts, read in one pass over its lines.
+    /// One Markdown file's findings and counts.
     fn markdown(&self, name: &str, text: &str) -> (Vec<Finding>, Counts) {
         let lines = splitlines(text);
+        let document = Document::parse(text);
         let mut counts = Counts {
             files: 1,
             ..Counts::default()
         };
         let mut findings: Vec<Finding> = [
             record_name_problem(name),
-            record_title_problem(name, &lines),
+            record_title_problem(name, text, &document),
         ]
         .into_iter()
         .flatten()
         .map(Finding::Problem)
         .collect();
-        let (mut home, mut evidence, mut fenced, mut dated) =
-            (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        let mut block: Option<(usize, Vec<&str>)> = None;
-        for line in fenced_lines(&lines) {
-            let number = line.index + 1;
-            self.line_rules(name, &line, &mut home, &mut evidence);
-            let language = line.info.map(fence_language);
-            match language.as_deref() {
-                Some(lang) if YAML_FENCE_LANGS.contains(&lang) => {
-                    if !line.delimiter {
-                        if let Some((_, body)) = block.as_mut() {
-                            body.push(line.text);
-                        }
-                    } else if let Some((opened, body)) = block.take() {
-                        counts.yaml_blocks += 1;
-                        fenced.extend(check_yaml(name, opened, &body).map(Finding::Problem));
-                    } else {
-                        block = Some((number, Vec::new()));
-                    }
-                }
-                None => {
-                    if search(&DATED_ROW_RE, line.text).is_some() {
-                        dated.push(number);
-                    }
-                    for raw in link_targets(&strip_inline_code(line.text)) {
-                        let (found, links, anchors) = self.check_link(name, number, raw);
-                        fenced.extend(found);
-                        counts.links += links;
-                        counts.anchors += anchors;
-                    }
-                }
-                Some(lang) if COMMAND_FENCE_LANGS.contains(&lang) => {
-                    for path in command_paths(line.text) {
+        let (mut home, mut evidence) = (Vec::new(), Vec::new());
+        for (index, line) in lines.iter().enumerate() {
+            self.line_rules(name, index + 1, line, &mut home, &mut evidence);
+        }
+        // Links, yaml blocks and command paths, in line order.
+        let mut placed: Vec<(usize, Finding)> = Vec::new();
+        for (line, raw) in &document.links {
+            let (found, links, anchors) = self.check_link(name, *line, raw);
+            placed.extend(found.map(|finding| (*line, finding)));
+            counts.links += links;
+            counts.anchors += anchors;
+        }
+        for fence in &document.fences {
+            let language = fence_language(&fence.info);
+            if YAML_FENCE_LANGS.contains(&language.as_str()) {
+                counts.yaml_blocks += 1;
+                let body: Vec<&str> = fence.body.iter().map(|(_, line)| line.as_str()).collect();
+                placed.extend(
+                    check_yaml(name, fence.line, &body)
+                        .map(|problem| (fence.line, Finding::Problem(problem))),
+                );
+            } else if COMMAND_FENCE_LANGS.contains(&language.as_str()) {
+                for (line, command) in &fence.body {
+                    for path in command_paths(command) {
                         counts.command_paths += 1;
-                        fenced.extend(self.check_command_path(name, number, path));
+                        placed.extend(
+                            self.check_command_path(name, *line, path)
+                                .map(|finding| (*line, finding)),
+                        );
                     }
                 }
-                Some(_) => {}
             }
         }
+        placed.sort_by_key(|(line, _)| *line);
+        let dated: Vec<usize> = document
+            .rows
+            .iter()
+            .filter(|(_, cell)| date_at(cell.trim_start(), 0).is_some())
+            .map(|(line, _)| *line)
+            .collect();
         if dated.len() >= DATED_ROWS_LIMIT {
             evidence.push(Finding::Problem(format!(
                 "{name}:{}: dated receipt ledger ({} table rows open with a date): runs and receipts belong in commits, issues and pull requests",
@@ -362,7 +353,7 @@ impl Tree<'_> {
         }
         findings.extend(home);
         findings.extend(evidence);
-        findings.extend(fenced);
+        findings.extend(placed.into_iter().map(|(_, finding)| finding));
         (findings, counts)
     }
 }
@@ -378,12 +369,11 @@ pub fn check_tree(root: &Path, files: &[String], verify: bool) -> (Vec<String>, 
     .into_iter()
     .flatten()
     .collect();
-    let slugs: HashMap<String, HashSet<String>> = parallel::map(&texts, |(name, text)| {
-        (name.clone(), heading_slugs(&splitlines(text)))
-    })
-    .into_iter()
-    .collect();
-    let pins = pinned_versions(root);
+    let slugs: HashMap<String, HashSet<String>> =
+        parallel::map(&texts, |(name, text)| (name.clone(), heading_slugs(text)))
+            .into_iter()
+            .collect();
+    let (pins, pin_problems) = pinned_versions(root);
     let tree = Tree {
         root,
         files,
@@ -402,7 +392,7 @@ pub fn check_tree(root: &Path, files: &[String], verify: bool) -> (Vec<String>, 
         .collect();
     let ignored = ignored_paths(pending, root);
     let mut counts = Counts::default();
-    let mut problems = Vec::new();
+    let mut problems = pin_problems;
     for (findings, found) in scanned {
         counts.files += found.files;
         counts.links += found.links;
@@ -429,12 +419,13 @@ mod tests {
 
     #[test]
     fn link_targets_split_and_skip() {
+        // The parser has already taken a title and angle brackets off.
         assert_eq!(
-            split_link_target(" a.md#b \"title\""),
+            split_link_target("a.md#b"),
             Some(("a.md".into(), "b".into()))
         );
         assert_eq!(
-            split_link_target("<a b.md>"),
+            split_link_target("a b.md"),
             Some(("a b.md".into(), "".into()))
         );
         assert_eq!(

@@ -84,7 +84,7 @@ paths, `yaml` blocks, the code paths each source file names, and `flake.nix`'s
 `packTests` entries against the Rust functions that exist — the
 [file-size rule](../DEVELOPMENT.md#file-size), and the float guard. With the
 disassembly present the documentation check also reads every `ps4.asm:N`
-citation against it (`rust/psiv-check/src/citations.rs`) and prints
+citation against it (`rust/psiv-check/src/citations/`) and prints
 `citations: skipped` without it. With the runtime pack present it fails a file
 that copies the pack's battle tables (`rust/psiv-check/src/rom_tables.rs`,
 [#149](https://github.com/TusanHomichi/PSIV/issues/149)), and says its record
