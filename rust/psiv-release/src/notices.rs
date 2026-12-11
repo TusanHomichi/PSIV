@@ -11,16 +11,9 @@ use serde::Deserialize;
 use crate::{CmdSpec, ReleaseError, Runner, godot, system_capture};
 
 pub const NOTICES: &str = "THIRD-PARTY-NOTICES.txt";
-pub const NUKED_DIRECTORY: &str = "nuked-opn2";
-pub const NUKED_NAMES: [&str; 2] = ["ym3438.c", "ym3438.h"];
-pub const FILES: [&str; 3] = [
-    "THIRD-PARTY-NOTICES.txt",
-    "nuked-opn2/ym3438.c",
-    "nuked-opn2/ym3438.h",
-];
+/// Every file [`write_notices`] writes, relative to its output directory.
+pub const FILES: [&str; 1] = [NOTICES];
 
-pub const NUKED_LICENSE: &str = "LGPL-2.1-or-later";
-pub const GPGX_REPOSITORY: &str = "https://github.com/libretro/Genesis-Plus-GX";
 pub const PSIV_REPOSITORY: &str = "https://github.com/TusanHomichi/PSIV";
 pub const CRATES_IO: &str = "registry+https://github.com/rust-lang/crates.io-index";
 pub const RULE: &str =
@@ -192,80 +185,6 @@ pub fn godot_section(
         .collect();
     lines.push(format!("Godot's licenses: {}.", cited.join("; ")));
     Ok(lines.join("\n"))
-}
-
-/// Extract the pinned `COMMIT=<sha1>` from `oracle/build_core.sh`.
-pub fn pinned_gpgx(script: &Path) -> Result<String, NoticeError> {
-    let text = fs::read_to_string(script)?;
-    for line in text.lines() {
-        if let Some(rest) = line.strip_prefix("COMMIT=")
-            && rest.len() == 40
-            && rest.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'))
-        {
-            return Ok(rest.to_owned());
-        }
-    }
-    Err(NoticeError(format!("{} pins no COMMIT", script.display())))
-}
-
-/// Nuked OPN2's notice, source link, and LGPL citation.
-pub fn nuked_section(
-    sound: &Path,
-    commit: &str,
-    psiv_commit: &str,
-    kept_licenses: &Path,
-    texts: &mut Texts,
-) -> Result<String, NoticeError> {
-    let source = sound.join(NUKED_NAMES[0]);
-    if !source.is_file() {
-        return Err(NoticeError(format!(
-            "no {}; run oracle/build_core.sh --sources first",
-            source.display()
-        )));
-    }
-    let raw = fs::read_to_string(&source)?;
-    let header = raw.find("/*").and_then(|start| {
-        raw[start..]
-            .find("*/")
-            .map(|end| &raw[start..start + end + 2])
-    });
-    let Some(header) = header.filter(|h| h.contains("Nuked OPN2")) else {
-        return Err(NoticeError(format!(
-            "{} does not open with Nuked OPN2's notice",
-            source.display()
-        )));
-    };
-    let license_text = fs::read_to_string(kept_licenses.join(format!("{NUKED_LICENSE}.txt")))?;
-    let cite = cites([texts.cite(NUKED_LICENSE, &license_text)]);
-    Ok([
-        "Nuked OPN2, the Yamaha YM3438 emulation, is compiled into the game's".to_owned(),
-        format!("extension unchanged, from Genesis Plus GX commit {commit}"),
-        format!("({GPGX_REPOSITORY}/tree/{commit}/core/sound). Its notice:"),
-        String::new(),
-        header.to_owned(),
-        String::new(),
-        format!(
-            "License: {NUKED_LICENSE} {cite}. Its source, {}, is in",
-            NUKED_NAMES.join(", ")
-        ),
-        format!("this archive's {NUKED_DIRECTORY} folder. To use a changed copy: PSIV's"),
-        format!("complete source for this build is PSIV commit {psiv_commit}:"),
-        format!("{PSIV_REPOSITORY}/tree/{psiv_commit}"),
-        "Check out that revision and follow its docs/DEVELOPMENT.md to build".to_owned(),
-        "the extension (including oracle/build_core.sh --sources), which compiles".to_owned(),
-        "oracle/gpgx-src/core/sound/ym3438.c. Put your copy there, build, and".to_owned(),
-        "replace this archive's extension with the one built.".to_owned(),
-    ]
-    .join("\n"))
-}
-
-pub fn copy_nuked(sound: &Path, out: &Path) -> Result<(), NoticeError> {
-    let dir = out.join(NUKED_DIRECTORY);
-    fs::create_dir_all(&dir)?;
-    for name in NUKED_NAMES {
-        fs::copy(sound.join(name), dir.join(name))?;
-    }
-    Ok(())
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -678,7 +597,7 @@ pub fn toolchain(rust_dir: &Path, runner: Runner<'_>) -> Result<(String, PathBuf
 }
 
 #[must_use]
-pub fn render(sections: &[(&str, String)], texts: &Texts) -> String {
+pub fn render(psiv_commit: &str, sections: &[(&str, String)], texts: &Texts) -> String {
     let mut lines = vec![
         "PSIV third-party notices".to_owned(),
         String::new(),
@@ -686,6 +605,9 @@ pub fn render(sections: &[(&str, String)], texts: &Texts) -> String {
         "its pack builder, psiv-pack, also contain the third-party software".to_owned(),
         "below, each under its own license. Bracketed numbers cite the license".to_owned(),
         "texts at the end.".to_owned(),
+        String::new(),
+        format!("This build's complete source is PSIV commit {psiv_commit}:"),
+        format!("{PSIV_REPOSITORY}/tree/{psiv_commit}"),
         String::new(),
     ];
     for (idx, (title, body)) in sections.iter().enumerate() {
@@ -717,14 +639,11 @@ pub struct WriteNoticesOptions<'a> {
     pub pinned: &'a str,
     pub metadata: Option<CargoMetadata>,
     pub rust_toolchain: Option<(String, PathBuf)>,
-    pub sound: Option<&'a Path>,
-    pub commit: Option<&'a str>,
     pub psiv_commit: Option<&'a str>,
-    pub gpgx_script: Option<&'a Path>,
     pub kept_licenses: Option<&'a Path>,
 }
 
-/// Write `THIRD-PARTY-NOTICES.txt` and `nuked-opn2/{ym3438.c,ym3438.h}` into `out`.
+/// Write [`FILES`] (`THIRD-PARTY-NOTICES.txt`) into `out`.
 pub fn write_notices(
     godot_json: &Path,
     out: &Path,
@@ -764,13 +683,6 @@ pub fn write_notices(
 
     let kept_owned = kept_licenses_dir();
     let kept = opts.kept_licenses.unwrap_or(&kept_owned);
-    let sound_owned = root.join("oracle/gpgx-src/core/sound");
-    let sound = opts.sound.unwrap_or(&sound_owned);
-    let script_owned = root.join("oracle/build_core.sh");
-    let gpgx_commit = match opts.commit {
-        Some(c) => c.to_owned(),
-        None => pinned_gpgx(opts.gpgx_script.unwrap_or(&script_owned))?,
-    };
     let metadata = match opts.metadata {
         Some(m) => m,
         None => cargo_metadata(
@@ -786,20 +698,15 @@ pub fn write_notices(
 
     let mut texts = Texts::new();
     let godot_sec = godot_section(&records, opts.pinned, &mut texts)?;
-    let nuked_sec = nuked_section(sound, &gpgx_commit, &psiv_commit, kept, &mut texts)?;
     let rust_sec = rust_section(&metadata, opts.roots, &rustc, &sysroot, kept, &mut texts)?;
 
     let body = render(
-        &[
-            ("Godot Engine", godot_sec),
-            ("Nuked OPN2", nuked_sec),
-            ("Rust", rust_sec),
-        ],
+        &psiv_commit,
+        &[("Godot Engine", godot_sec), ("Rust", rust_sec)],
         &texts,
     );
     fs::create_dir_all(out)?;
     fs::write(out.join(NOTICES), body)?;
-    copy_nuked(sound, out)?;
     Ok(FILES.iter().map(|name| out.join(name)).collect())
 }
 

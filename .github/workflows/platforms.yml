@@ -6,7 +6,6 @@ on:
     paths:
       - "rust/**"
       - "rust-toolchain.toml"
-      - "oracle/build_core.sh"
       - ".gitattributes"
       - ".github/workflows/platforms.yml"
   push:
@@ -14,7 +13,6 @@ on:
     paths:
       - "rust/**"
       - "rust-toolchain.toml"
-      - "oracle/build_core.sh"
       - ".gitattributes"
       - ".github/workflows/platforms.yml"
 defaults:
@@ -34,7 +32,5 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: "PSIV (portabilité)"
-      - name: Fetch the pinned Nuked OPN2 C source
-        run: ./oracle/build_core.sh --sources
-      - name: ROM-free Rust tests (MSVC / Apple clang included)
+      - name: ROM-free Rust tests
         run: cargo test --locked --manifest-path rust/Cargo.toml --workspace

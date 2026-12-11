@@ -1,0 +1,16 @@
+[package]
+name = "opn2"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Clean-room Yamaha YM2612 / YM3438 (OPN2) FM synthesizer, derived from public hardware documentation"
+
+# No dependencies: the chip model is std-only, so it builds anywhere the
+# workspace does and nothing it links can change its output.
+[dependencies]
+
+[lints]
+workspace = true

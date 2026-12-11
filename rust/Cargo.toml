@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["psiv-data", "psiv-core", "psiv-runtime", "psiv-sound", "psiv-godot", "psiv-campaign", "psiv-pack", "psiv-compare", "psiv-exit-leaks", "psiv-native-verify", "psiv-check", "psiv-testkit", "psiv-release"]
+members = ["opn2", "psiv-data", "psiv-core", "psiv-runtime", "psiv-sound", "psiv-godot", "psiv-campaign", "psiv-pack", "psiv-compare", "psiv-exit-leaks", "psiv-native-verify", "psiv-check", "psiv-testkit", "psiv-release"]
 
 [workspace.package]
 version = "0.1.0"
@@ -13,6 +13,7 @@ publish = false
 [workspace.dependencies]
 flate2 = "1"
 notify = "9"
+opn2 = { path = "opn2" }
 psiv-core = { path = "psiv-core" }
 psiv-data = { path = "psiv-data" }
 psiv-pack = { path = "psiv-pack" }
@@ -72,12 +73,18 @@ opt-level = 0
 opt-level = 0
 
 # The sound machine renders every frame, debug builds included (certify and the
-# native tape driver load the dev-profile extension). cc reads this opt level
-# for the Nuked OPN2 C core (-O3 instead of -O0); the PCM is bit-identical.
+# native tape driver load the dev-profile extension), so the driver and the
+# opn2 chip model it clocks are optimized in both profiles.
 [profile.dev.package.psiv-sound]
 opt-level = 3
 
 [profile.test.package.psiv-sound]
+opt-level = 3
+
+[profile.dev.package.opn2]
+opt-level = 3
+
+[profile.test.package.opn2]
 opt-level = 3
 
 # psiv-check runs in every gate through `cargo run`, a dev build: its

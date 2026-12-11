@@ -14,7 +14,8 @@ interpreter against:
 - the extracted FM voices and exact volume-envelope byte streams;
 - FM, PSG, and shared-subroutine track bytes;
 - the extracted DAC bank/sample bytes;
-- the Nuked-OPN2 YM2612 and SN76489 PSG cores.
+- the YM2612 and SN76489 PSG cores: the workspace's clean-room
+  [`opn2`](../../rust/opn2/src/lib.rs) crate and `psg.rs`.
 
 DAC playback is live. `EE` sample commands select the extracted sample bank;
 the driver renders PCM through YM `$2A`, enables DAC mode through `$2B`, and

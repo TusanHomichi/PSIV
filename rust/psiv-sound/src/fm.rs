@@ -1,73 +1,52 @@
-//! Safe wrapper around the Nuked OPN2 YM2612-compatible core.
+//! The YM2612 the driver writes to: the workspace's clean-room `opn2` model
+//! of the discrete YM2612, resampled to the output rate.
 //!
-//! The translation unit is already present in the repository's Genesis Plus
-//! GX oracle source. `build.rs` compiles that upstream source with its
-//! YM2612 mode enabled and links only this small ownership/rendering wrapper.
-//! The Rust driver therefore emits the same register contract that a future
-//! oracle trace will compare, while the oscillator itself is not a hand-wavy
-//! sine approximation.
+//! `opn2` takes every write on a native sample boundary and renders frames
+//! scaled so ±2048 native is ±1.0. [`FM_GAIN`] then sets the level the
+//! mixer gets, and each side is clamped to signed 16-bit full scale.
 
-#![expect(unsafe_code, reason = "Nuked OPN2 C FFI bindings")]
+/// `opn2`'s `f32` output is native / 2048. The previous core gave a
+/// channel level `L` as `33 × L` out of 32768, so this gain keeps that
+/// loudness: `L / 2048 × 33 / 16 = 33 × L / 32768`.
+pub(crate) const FM_GAIN: f32 = 33.0 / 16.0;
 
-use std::sync::Once;
+/// Signed 16-bit full scale, as an `f32` sample.
+const FULL_SCALE_LOW: f32 = -1.0;
+const FULL_SCALE_HIGH: f32 = 32_767.0 / 32_768.0;
 
-#[repr(C)]
-struct PsivYm {
-    _private: [u8; 0],
-}
-
-unsafe extern "C" {
-    fn psiv_ym_init_chip_type();
-    fn psiv_ym_new(sample_rate: u32) -> *mut PsivYm;
-    fn psiv_ym_free(ym: *mut PsivYm);
-    fn psiv_ym_reset(ym: *mut PsivYm);
-    fn psiv_ym_write_register(ym: *mut PsivYm, port: u8, register: u8, value: u8);
-    fn psiv_ym_render_sample(ym: *mut PsivYm, out: *mut i16);
-}
-
-/// Selects the core's YM2612 mode exactly once per process.
-///
-/// Nuked OPN2 keeps the chip type in a file-scope global that every chip
-/// reads while it clocks. Setting it from each constructor raced with a chip
-/// rendering on another thread (the Godot audio thread and a test or loader
-/// thread can both own a machine), a C11 data race even though every call
-/// stored the same value.
-static CHIP_TYPE: Once = Once::new();
-
-/// A YM2612 register surface backed by Nuked OPN2 in YM2612 mode.
+/// A YM2612 register surface backed by `opn2` in its discrete-DAC mode.
 pub(crate) struct Ym2612 {
-    chip: *mut PsivYm,
+    chip: opn2::Opn2,
+    sample_rate: u32,
 }
 
 impl Ym2612 {
+    /// A chip at the NTSC clock rendering at `sample_rate` hertz, or at
+    /// 44.1 kHz for 0.
     pub(crate) fn new(sample_rate: u32) -> Self {
-        CHIP_TYPE.call_once(|| unsafe { psiv_ym_init_chip_type() });
-        let chip = unsafe { psiv_ym_new(sample_rate) };
-        assert!(!chip.is_null(), "Nuked OPN2 allocation failed");
-        Self { chip }
+        Self {
+            chip: opn2::Opn2::new(opn2::ChipVariant::Ym2612Discrete),
+            sample_rate: if sample_rate == 0 {
+                44_100
+            } else {
+                sample_rate
+            },
+        }
     }
 
     pub(crate) fn reset(&mut self) {
-        unsafe { psiv_ym_reset(self.chip) };
+        self.chip.reset();
     }
 
+    /// Writes `value` to `register` of bank `port & 1`.
     pub(crate) fn write(&mut self, port: u8, register: u8, value: u8) {
-        unsafe { psiv_ym_write_register(self.chip, port, register, value) };
+        self.chip.write_register(port & 1, register, value);
     }
 
     pub(crate) fn render_sample(&mut self) -> [f32; 2] {
-        let mut sample = [0_i16; 2];
-        unsafe { psiv_ym_render_sample(self.chip, sample.as_mut_ptr()) };
-        [
-            f32::from(sample[0]) / 32_768.0,
-            f32::from(sample[1]) / 32_768.0,
-        ]
-    }
-}
-
-impl Drop for Ym2612 {
-    fn drop(&mut self) {
-        unsafe { psiv_ym_free(self.chip) };
+        let mut frame = [[0.0_f32; 2]];
+        self.chip.render_stereo_f32(self.sample_rate, &mut frame);
+        frame[0].map(|side| (side * FM_GAIN).clamp(FULL_SCALE_LOW, FULL_SCALE_HIGH))
     }
 }
 
@@ -76,7 +55,7 @@ mod tests {
     use super::Ym2612;
 
     #[test]
-    fn nuked_core_produces_a_signal_after_key_on() {
+    fn opn2_core_produces_a_signal_after_key_on() {
         let mut ym = Ym2612::new(44_100);
         ym.write(0, 0xb0, 0x32);
         ym.write(0, 0xb4, 0xc0);
@@ -89,5 +68,20 @@ mod tests {
             peak = peak.max(left.abs()).max(right.abs());
         }
         assert!(peak > 0.001);
+    }
+
+    #[test]
+    fn a_silent_chip_sits_on_the_ladder_offset_at_the_calibrated_gain() {
+        // Six channels at level 0 each output the discrete ladder's +4:
+        // 24 native, 24 × 33 / 32768 after the gain.
+        let mut ym = Ym2612::new(44_100);
+        for _ in 0..64 {
+            assert_eq!(ym.render_sample(), [792.0 / 32_768.0; 2]);
+        }
+    }
+
+    #[test]
+    fn a_zero_rate_renders_at_44_1_khz() {
+        assert_eq!(Ym2612::new(0).sample_rate, 44_100);
     }
 }

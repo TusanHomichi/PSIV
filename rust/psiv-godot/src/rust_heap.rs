@@ -9,9 +9,9 @@
 //! counters instead.
 //!
 //! Not counted: Godot's own allocator (reported by Godot's static-memory
-//! monitor), and C code calling `malloc` directly. psiv-sound's Nuked OPN2
-//! bridge makes one `calloc` for its chip state when the sound machine is
-//! built (`psiv_ym_new`, once per process) and none while it runs.
+//! monitor), and C code calling `malloc` directly. The extension links no C
+//! of its own: psiv-sound's YM2612 is the Rust `opn2` crate, its chip state
+//! held inline in the sound machine.
 //!
 //! Always on, so the measured binary is the shipped one.
 
