@@ -82,6 +82,7 @@ release archive, you need:
 | Python | 3.10 or newer | standard library only, for the checkout launcher (`tools/godot.py`) |
 | Rust | the toolchain in [`rust-toolchain.toml`](rust-toolchain.toml) | install [rustup](https://rustup.rs/); it fetches the pinned toolchain on first use |
 | Godot | the version in [`.godot-version`](.godot-version), standard build | from the [Godot download archive](https://godotengine.org/download/archive/) |
+| git, a system linker | any recent | git clones the repository; Rust links through `cc` (gcc or clang) on Linux, the Xcode Command Line Tools on macOS, or the Visual Studio Build Tools on Windows |
 
 From a directory of your choice:
 

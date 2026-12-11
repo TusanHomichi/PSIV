@@ -729,10 +729,12 @@ agility and dexterity, and enemy paralysis clearing each turn.
     120 audible records are bit-exact and none is below 20 dB SNR (lowest
     44.3 dB). On the path PSIV ships, each tick's writes at that tick's
     sample, RMS level differs by +0.01 dB median and −1.20 dB at worst.
-    No record panics or clamps, and with the ×2.0625 gain the median
-    record's level is 0.00 dB from the previous core's.
-  - Differences left from that comparison: effect `$CA` on the shipped
-    path at the native rate (spectral correlation 0.705 against an
+    No record panics or clamps. These figures use the ×2.0625 gain, which
+    the lane's first report derived: `opn2` alone sits 6.29 dB below the
+    previous core.
+  - Under its registered criteria the comparison's verdict was "needs
+    further tuning", on two misses the cutover keeps: effect `$CA` on the
+    shipped path at the native rate (spectral correlation 0.705 against an
     earlier `opn2`'s 0.741), and `$98` and `$EB` with writes aligned (88.2
     and 67.5 dB: one envelope step after a channel is keyed off and on
     again 4 samples apart, on a slot with SL 15 and D2R above 0).
