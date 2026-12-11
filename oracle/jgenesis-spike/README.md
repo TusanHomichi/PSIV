@@ -16,7 +16,7 @@ Measured against the E7 pass mark:
 
 | Pass mark | Result |
 |---|---|
-| Zero unexplained RAM differences on deterministic tapes | **Met**, once both cores are compared per game frame. On the title, field, NPC, cutscene and save tapes, the only outside-stack difference is `$FFFFEF23`, the saved VDP status byte. It differs in the sprite-collision bit, which the game never reads. Before the battle, tape 07 adds the sound driver's RAM, which runs per V-interrupt rather than per game frame. Traced per emulator frame, it matches gpgx byte for byte one or two V-ints later. Battle RNG is the known risk, and state diverges right after the first battle's RNG reads, as the plan predicted. |
+| Zero unexplained RAM differences on deterministic tapes | **Met**, once both cores are compared per game frame. On the title, field, NPC, cutscene and save tapes, the only outside-stack difference is `$FFFFEF23`, the saved VDP status byte. It differs in the sprite-collision bit, which the game never reads. Before the battle, tape 07 adds the sound driver's RAM, which runs per V-interrupt rather than per game frame. Traced per emulator frame over all 768 driver bytes, every byte equals gpgx's value 0 to 2 frames later on 28998 of 28999 frames. The one exception is a single-frame excursion in two music counters on the title, which no game-frame sample sees ([details](#work-ram)). Battle RNG is the known risk, and state diverges right after the first battle's RNG reads, as the plan predicted. |
 | A written list of the upstream changes needed | **Done**: [U1 to U7](#upstream-proposals). All were prototyped locally against the pinned revision except U5 and U7, and none has been submitted. |
 | Real-cartridge WRAM and frame capture for Pendulum | **Met with U3 and U4.** Chrono Trigger boots in `snes-core` with identical frames on every run. WRAM is readable only with U3, and repeatable only with U4's seed, because the pristine core fills power-on RAM from the OS. Tecmo Super Bowl behaves the same in `nes-core`. |
 
@@ -221,19 +221,33 @@ differed on a game-frame sample.
   from game frame 13123. `UpdateSound` runs from every V-int, lag or not,
   through `JumpTo_UpdateSound` (`ps4.asm:633`). So the driver advances per
   emulator frame, while the comparator samples per game frame.
-  A diagnostic run traced 12 of the differing driver bytes per emulator
-  frame (`out/final/ctl/sound-07.csv`, local):
-  - At the same emulator frame the two drivers never match (0 of 16000
-    frames from 13000 to 29000).
-  - Shifted, jgenesis's state equals gpgx's from one or two emulator frames
-    later on all 16000. From 6500 to 13000 the shift is exactly one frame
-    on all 6500.
+  A diagnostic run traced all 768 driver bytes on every emulator frame up
+  to 29000, before the battle (`out/final/ctl/sound768-07.csv`, local):
+  - At the same emulator frame the whole driver state matches on 607 of
+    28999 frames, only 6 of them after frame 6500.
+  - On 28998 of 28999 frames, every byte equals gpgx's value from 0 to 2
+    emulator frames later. The whole state matches gpgx at a single shift
+    on 28875: within one frame on all 6500 frames from 6500 to 13000, and
+    one or two frames later from 13000 to 29000.
+  - 122 of the remaining 123 frames fall in three sound-effect spans
+    (emulator frames 17543 to 17600, 18973 to 18991 and 23759 to 23803).
+    The game posts the effect request (`$FFFF500A`) on its own game frame,
+    which lands two emulator frames apart on the two cores (17543 against
+    17545) while the music runs one apart. The effect's slot (from
+    `$FFFF5280`) then runs at that two-frame offset (read byte by byte for
+    the first span). On every frame of all three spans, each byte matches
+    gpgx at a shift of 0 to 2 frames.
+  - One frame, 435 on the title, is not explained. Two music tracks' tick
+    counters (`$FFFF51CE`, `$FFFF51FE`) hold a value that gpgx never shows
+    at a frame end: gpgx holds them for one frame and then steps twice.
+    That fits one V-int landing after gpgx's frame boundary, but this is
+    not proven. The next frame is back in phase, and no game-frame sample
+    sees it.
 
-  The drivers are therefore identical, out of phase by the V-ints between
-  the two cores' song starts. The game-frame sample shows a difference only
-  when its emulator-frame offset (2 at game frame 13123: jgenesis frame
-  13782, gpgx 13784) differs from that phase (1). This is a sampling
-  artifact, not a disagreement.
+  The game-frame sample shows a difference whenever its emulator-frame
+  offset (2 at game frame 13123: jgenesis frame 13782, gpgx 13784) differs
+  from the driver's phase (1). That is a sampling artifact, not a
+  disagreement.
 - **Tape 07's battle** is where game state first differs. The first named
   fields to differ are the turn order (`turn_01` and on) and the enemy
   command targets (`ecmd0_target` to `ecmd2_target`), at game-frame sample
@@ -306,7 +320,8 @@ Tape 07, game clock. gpgx traces through patch 0001, jgenesis through U2.
 
 - Every HV read on this tape is `UpdateRNGSeed2`'s (`ps4.asm:86097`).
 - **Paired by sequence**: of 136 pairs, 53 fall in the same game frame on
-  both cores, and **none has equal values**. Within a game frame the deltas
+  both cores (the first 52, then one later coincidence), and **none has
+  equal values**. Within a game frame the deltas
   (jgenesis minus gpgx) spread over H -3 to +2 and V -156 to +201, with 43
   distinct deltas. There is no constant offset to calibrate away.
 - **The two pre-battle reads** (game frames 23932 and 23950, as the patrol
@@ -317,7 +332,7 @@ Tape 07, game clock. gpgx traces through patch 0001, jgenesis through U2.
   comparator samples the state that frame leaves, so a read's effect shows
   one ordinal later ([frame alignment](#frame-alignment)). That is a direct
   alignment: the HV values are the first cause.
-- From the 53rd pair on, the reads fall in different game frames
+- From the 53rd pair on, the reads drift into different game frames
   (jgenesis 28749, gpgx 28815). The battles have taken different turns by
   then, and jgenesis ends with 17 more reads.
 
@@ -402,8 +417,9 @@ and tape 07 twice; ranges are min to max.
 - **The debug tick costs about 6%** on tape 07 (273 against 290 fps) and is
   within noise on tape 25. Plain and debug runs end with identical work RAM
   and frame hashes on both tapes (25: `f7b3bd7a...`, `a6fed0e3...`; 07:
-  `269c43b0...`, `b7735c31...`). The V-blank boundary ends the last frame
-  at a different point, so its hashes differ, as expected.
+  `269c43b0...`, `b7735c31...`). The V-blank runs end the last frame at a
+  different point, so their work-RAM hash differs on both tapes, and their
+  frame hash on tape 07, as expected.
 - **The proposals build** (HV and PC trace compiled in but off, V-blank
   boundary) is 3% slower on tape 07 (281 against 290 fps at best). On tape
   25 it is within the run-to-run spread.
