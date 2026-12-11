@@ -1,0 +1,33 @@
+# Standalone design-spike workspace (E2/E3/E6/E9) for the future reborn-kit.
+# Deliberately not part of rust/Cargo.toml.
+[workspace]
+resolver = "3"
+members = [
+    "reborn-kit",
+    "consumers/psiv",
+    "consumers/pendulum",
+    "consumers/synth",
+]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+reborn-kit = { path = "reborn-kit" }
+semver = { version = "1.0.28", features = ["serde"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+tempfile = "3.27.0"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"

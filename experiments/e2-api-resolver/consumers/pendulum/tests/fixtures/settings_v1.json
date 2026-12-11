@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "graphics": { "fullscreen": true, "aspect_mode": "stretch" },
+  "audio": { "master_volume": 70 },
+  "pack_order": ["base_sim", "packs/lantern-quest", "night-market"],
+  "launcher_seen": true
+}

@@ -1,0 +1,10 @@
+{
+  "format_version": 2,
+  "graphics": { "aspect_mode": "original", "window_scale": 3, "ui_scale_pct": 125 },
+  "audio": { "master_pct": 90, "muted": true, "mute_on_unfocus": true },
+  "mods": {
+    "enabled": [],
+    "disabled": ["loud-bells"],
+    "load_order": ["loud-bells", "bigger-shops"]
+  }
+}

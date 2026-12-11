@@ -1,0 +1,10 @@
+{
+  "format_version": 1,
+  "graphics": { "aspect_mode": "widescreen", "window_scale": 4 },
+  "audio": { "master_pct": 65, "muted": false },
+  "mods": {
+    "enabled": ["quiet-start"],
+    "disabled": ["loud-bells"],
+    "load_order": ["bigger-shops", "quiet-start"]
+  }
+}

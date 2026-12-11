@@ -1,0 +1,19 @@
+[package]
+name = "consumer-psiv"
+version = "0.0.0"
+description = "Design spike: psiv consumer of reborn-kit, built against the kit's public API only."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+reborn-kit.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+semver.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

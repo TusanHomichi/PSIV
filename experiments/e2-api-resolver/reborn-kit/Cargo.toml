@@ -1,0 +1,18 @@
+[package]
+name = "reborn-kit"
+version = "0.0.0"
+description = "Design spike: generic modding kit seams (manifest, tables, loader, resolver, saves, settings)."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
