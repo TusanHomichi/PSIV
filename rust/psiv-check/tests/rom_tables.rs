@@ -497,6 +497,16 @@ fn raw_signature_constants_fail() {
         rom_signatures_in("rust/psiv-pack/src/rom.rs", rust_const).len(),
         1
     );
+    for raw_byte in [
+        "const B_SIGNATURE: &[u8] = br\"NuNq\";\n",
+        "const C_SIGNATURE: &[u8] = br#\"NuNq\"#;\n",
+    ] {
+        assert_eq!(
+            rom_signatures_in("rust/psiv-pack/src/rom.rs", raw_byte).len(),
+            1,
+            "{raw_byte}"
+        );
+    }
     for sample in [
         "FOO_SIGNATURE = bytes.fromhex(\"deadbeef\")\n",
         "FOO_SIGNATURE = bytes([0x01, 0x02, 0x03, 0x04])\n",
@@ -549,7 +559,9 @@ fn find_exactly_named_in_a_comment_or_string_is_no_call() {
 }
 
 /// Only a Rust source must lex as Rust: another file under the guarded tree
-/// is still read for hex literals, never reported as Rust that does not lex.
+/// is tokenized per line so an unbalanced quote cannot hide a later
+/// signature or `find_exactly(` call, and is never rejected as Rust that
+/// does not lex.
 #[test]
 fn a_file_that_is_not_rust_is_not_lexed_as_rust() {
     let notes = "An \"open quote and a 'tick.\n";
@@ -565,6 +577,24 @@ fn a_file_that_is_not_rust_is_not_lexed_as_rust() {
             .all(|(line, reason)| *line == 2 && reason.contains("hex literal")),
         "{found:?}"
     );
+    let sneaky =
+        "# it's an \"open quote\nROM_SIGNATURE = [0x4E, 0x75]\nhit = find_exactly(rom, sig)\n";
+    for path in ["rust/psiv-pack/src/notes.md", "rust/psiv-pack/src/notes.py"] {
+        let caught = rom_signatures_in(path, sneaky);
+        assert_eq!(caught.len(), 2, "{path}: {caught:?}");
+        assert!(
+            caught
+                .iter()
+                .any(|(line, reason)| *line == 2 && reason.contains("SIGNATURE")),
+            "{path}: {caught:?}"
+        );
+        assert!(
+            caught
+                .iter()
+                .any(|(line, reason)| *line == 3 && reason.contains("find_exactly")),
+            "{path}: {caught:?}"
+        );
+    }
     assert!(!rom_signatures_in("rust/psiv-pack/src/rom.rs", notes).is_empty());
 }
 

@@ -106,6 +106,7 @@ impl<'t> Lexer<'t> {
                         .next()
                         .map_or(0, char::len_utf8)
                 }
+                '$' if self.rest().starts_with("$$") => self.at += 2,
                 '$' if self.rest().starts_with("${") => {
                     self.at += 2;
                     self.interpolation()?;
@@ -128,6 +129,8 @@ impl<'t> Lexer<'t> {
             } else if rest.starts_with("''") {
                 self.at += 2;
                 return Ok(&self.text[start..self.at - 2]);
+            } else if rest.starts_with("$$") {
+                self.at += 2;
             } else if rest.starts_with("${") {
                 self.at += 2;
                 self.interpolation()?;
@@ -189,6 +192,9 @@ mod tests {
             "probeI = ''a ${ # {\n b } c'';",
             "probeJ = \"${ a'' }\";",
             "probeK = \"${ { b = \"}\"; }.b }\";",
+            "escA = \"$${\";",
+            "escB = ''$${'';",
+            "escC = \"$$${\"a\"}\";",
         ] {
             let tokens = tokens(text).unwrap_or_else(|error| panic!("{text}: {error}"));
             assert_eq!(tokens.len(), 4, "{text}: {tokens:?}");
@@ -198,6 +204,7 @@ mod tests {
             "x = \"${ ''open }\";",
             "x = \"${ y \";",
             "x = \"${ \"open }\";",
+            "x = \"$$${ y \";",
         ] {
             assert!(tokens(text).is_err(), "{text}");
         }

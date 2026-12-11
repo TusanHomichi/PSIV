@@ -142,7 +142,7 @@ fn template_dir(token: &str) -> Option<&str> {
 /// else the token as written.
 fn checked(token: &str, template: bool, whole: fn(&str) -> bool) -> Option<&str> {
     if template {
-        let head = before_template(token);
+        let head = before_template(token).trim_end_matches(['.', '-']);
         return if whole(head) {
             Some(head)
         } else {
@@ -306,7 +306,7 @@ fn classify<'t>(text: &'t str, at: usize, end: usize, template: bool) -> Option<
     // A bare name reads only to the whole name before its template: it has
     // no directory to fall back to.
     let name = if template {
-        Some(before_template(token))
+        Some(before_template(token).trim_end_matches(['.', '-']))
     } else {
         checked(token, false, is_bare_or_dotfile)
     };

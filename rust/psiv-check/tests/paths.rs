@@ -358,6 +358,7 @@ fn a_whole_file_name_before_a_template_or_dash() {
         "// res://gone891.tscn?x\n",
         "// rust/gone891-\n",
         "// gone891.rs$x gone891.rs%s gone891.rs<x>\n",
+        "// **docs/gone891.md.** **gone891.rs-**\n",
     );
     let mut messages = vec![
         "lib.rs:1: file name matches no file: gone891.gd",
@@ -377,6 +378,11 @@ fn a_whole_file_name_before_a_template_or_dash() {
         assert!(run.has(message), "{message}: {}", run.out);
     }
     messages.extend(["lib.rs:11: file name matches no file: gone891.rs"; 3]);
+    messages.push("lib.rs:12: path not found: docs/gone891.md");
+    messages.push("lib.rs:12: file name matches no file: gone891.rs");
+    for extra in &messages[messages.len() - 2..] {
+        assert!(run.has(extra), "{extra}: {}", run.out);
+    }
     assert!(
         run.has(&format!("; {} problem(s)", messages.len())),
         "{}",
@@ -388,7 +394,7 @@ fn a_whole_file_name_before_a_template_or_dash() {
         ("tools/native/a.gd", "extends Node\n"),
         (
             "lib.rs",
-            "// rust/kit-* and tools/native/*.gd and docs/{name}.md\n",
+            "// rust/kit-* and tools/native/*.gd and docs/{name}.md and tools/godot-4.7* and .x-y/*\n",
         ),
     ]);
 }

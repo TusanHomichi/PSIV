@@ -34,8 +34,9 @@
 //!   constants, `find_exactly(` opcode searches, and non-digest hex
 //!   byte-sequence literals of five or more bytes fail; pin retail regions by
 //!   `(offset, length, SHA-256)` instead. Constants and calls are read from
-//!   the code tokens of the Rust lexer, so a Rust source that does not lex
-//!   fails unread. This needs no local input.
+//!   code tokens (a `.rs` source that does not lex fails unread; any other
+//!   file is tokenized one line at a time so an unmatched quote cannot hide
+//!   later lines). This needs no local input.
 //!
 //! Only paths and counts are printed; the pack's names and values never leave
 //! the process.
@@ -45,7 +46,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use ra_ap_rustc_lexer::TokenKind;
+use ra_ap_rustc_lexer::{LiteralKind, TokenKind};
 use serde_json::Value;
 use sha1::{Digest, Sha1};
 use sha2::Sha256;
@@ -229,15 +230,22 @@ fn raw_bytes_value(code: &[rust::Token], value: usize, python: bool) -> bool {
         .is_some_and(|content| {
             !content.is_empty() && content.bytes().all(|b| b.is_ascii_hexdigit() || b == b' ')
         });
-    let open = match text(value) {
-        "[" => true,
-        "&" => !python && text(value + 1) == "[",
-        "(" => python,
-        "bytes" if python => {
+    let open = match (code.get(value).map(|token| token.kind), text(value)) {
+        (_, "[") => true,
+        (_, "&") => !python && text(value + 1) == "[",
+        (_, "(") => python,
+        (_, "bytes") if python => {
             text(value + 1) == "(" || (text(value + 1) == "." && text(value + 2) == "fromhex")
         }
-        "bytearray" if python => text(value + 1) == "(",
-        literal => literal.starts_with("b\"") || (python && literal.starts_with("b'")),
+        (_, "bytearray") if python => text(value + 1) == "(",
+        (
+            Some(TokenKind::Literal {
+                kind: LiteralKind::ByteStr { .. } | LiteralKind::RawByteStr { .. },
+                ..
+            }),
+            _,
+        ) => true,
+        (_, literal) => python && literal.starts_with("b'"),
     };
     open || hex_string
 }
@@ -490,6 +498,32 @@ pub fn tiles_in(text: &str, allowed: &[&str]) -> Vec<usize> {
     found
 }
 
+/// Code tokens of `text` under the signature guard. A `.rs` file lexes as
+/// one unit and fails unread if broken; any other file is tokenized one line
+/// at a time so an unclosed quote cannot swallow later lines.
+fn guarded_code_tokens<'a>(name: &str, text: &'a str) -> Result<Vec<rust::Token<'a>>, String> {
+    if name.ends_with(".rs") {
+        let tokens = rust::tokens(text);
+        if let Some(error) = tokens.iter().find_map(rust::error) {
+            return Err(format!(
+                "does not lex, so its signatures are unread: {error}"
+            ));
+        }
+        return Ok(rust::code_tokens(&tokens));
+    }
+    let mut code = Vec::new();
+    let mut offset = 0;
+    for (index, line_text) in text.split_inclusive('\n').enumerate() {
+        for mut token in rust::code_tokens(&rust::tokens(line_text)) {
+            token.offset += offset;
+            token.line = index + 1;
+            code.push(token);
+        }
+        offset += line_text.len();
+    }
+    Ok(code)
+}
+
 /// `(line, reason)` for committed ROM byte signatures in extractor source (#461).
 pub fn rom_signatures_in(name: &str, text: &str) -> BTreeSet<(usize, String)> {
     let mut found = BTreeSet::new();
@@ -501,19 +535,13 @@ pub fn rom_signatures_in(name: &str, text: &str) -> BTreeSet<(usize, String)> {
         return found;
     }
     let line = |at: usize| text[..at].matches('\n').count() + 1;
-    // Read once by the Rust lexer, which reads any text; only a Rust source
-    // must lex as Rust.
-    let tokens = rust::tokens(text);
-    if name.ends_with(".rs")
-        && let Some(error) = tokens.iter().find_map(rust::error)
-    {
-        found.insert((
-            1,
-            format!("does not lex, so its signatures are unread: {error}"),
-        ));
-        return found;
-    }
-    let code = rust::code_tokens(&tokens);
+    let code = match guarded_code_tokens(name, text) {
+        Ok(code) => code,
+        Err(reason) => {
+            found.insert((1, reason));
+            return found;
+        }
+    };
     for at in signature_constants(text, &code) {
         let reason = "raw byte/hex SIGNATURE constant (pin by offset, length and SHA-256, #461)";
         found.insert((line(at), reason.to_owned()));

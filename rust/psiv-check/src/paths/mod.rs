@@ -144,10 +144,10 @@ pub const EXEMPT: &[Exempt] = &[
         ]),
     ),
     ("rust/psiv-check/src/lanes.rs", Some(&["a.rs"])),
-    // The signature guard reads a file it is only told the name of.
+    // The signature guard reads files it is only told the names of.
     (
         "rust/psiv-check/tests/rom_tables.rs",
-        Some(&["rust/psiv-pack/src/notes.md"]),
+        Some(&["rust/psiv-pack/src/notes.md", "rust/psiv-pack/src/notes.py"]),
     ),
     (
         "rust/psiv-check/src/markdown.rs",
