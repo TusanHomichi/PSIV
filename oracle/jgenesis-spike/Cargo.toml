@@ -7,6 +7,8 @@
 [workspace]
 resolver = "3"
 members = ["oracle-kit", "backend-jgenesis", "backend-libretro", "lockstep"]
+# The prototype checkout of jgenesis (README.md, "Prototype patches") is its own workspace.
+exclude = ["upstream-checkout"]
 
 [workspace.package]
 version = "0.0.0"

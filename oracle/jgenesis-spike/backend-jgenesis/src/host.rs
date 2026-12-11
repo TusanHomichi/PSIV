@@ -27,7 +27,9 @@ impl Renderer for FrameSink<'_> {
         self.0.width = frame_size.width;
         self.0.height = frame_size.height;
         self.0.rgb.clear();
-        self.0.rgb.extend(frame_buffer[..len].iter().map(|c| [c.r, c.g, c.b]));
+        self.0
+            .rgb
+            .extend(frame_buffer[..len].iter().map(|c| [c.r, c.g, c.b]));
         Ok(())
     }
 }
@@ -100,7 +102,10 @@ impl SaveWriter for MemorySaves {
     type Err = SaveError;
 
     fn load_bytes(&mut self, extension: &str) -> Result<Vec<u8>, SaveError> {
-        self.files.get(extension).cloned().ok_or_else(|| SaveError::Absent(extension.to_string()))
+        self.files
+            .get(extension)
+            .cloned()
+            .ok_or_else(|| SaveError::Absent(extension.to_string()))
     }
 
     fn persist_bytes(&mut self, extension: &str, bytes: &[u8]) -> Result<(), SaveError> {
@@ -147,7 +152,12 @@ pub fn run_until_frame<E: jgenesis_common::frontend::EmulatorTrait>(
 ) -> Result<(), oracle_kit::BackendError> {
     loop {
         let effect = emulator
-            .tick(&mut FrameSink(frame), &mut NullAudio, &mut HeldInputs(inputs), saves)
+            .tick(
+                &mut FrameSink(frame),
+                &mut NullAudio,
+                &mut HeldInputs(inputs),
+                saves,
+            )
             .map_err(|e| oracle_kit::BackendError::Core(e.to_string()))?;
         if effect == jgenesis_common::frontend::TickEffect::FrameRendered {
             return Ok(());

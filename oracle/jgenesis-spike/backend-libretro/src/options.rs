@@ -36,16 +36,28 @@ pub struct Options {
 ///
 /// `ptr` is null or a NUL-terminated string valid for the call.
 unsafe fn string(ptr: *const c_char) -> Option<String> {
-    (!ptr.is_null()).then(|| unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned())
+    (!ptr.is_null()).then(|| {
+        unsafe { CStr::from_ptr(ptr) }
+            .to_string_lossy()
+            .into_owned()
+    })
 }
 
 impl Options {
     pub fn new() -> Self {
         let pinned = PINNED
             .iter()
-            .map(|&(k, v)| (k.to_string(), CString::new(v).expect("pinned values have no NUL")))
+            .map(|&(k, v)| {
+                (
+                    k.to_string(),
+                    CString::new(v).expect("pinned values have no NUL"),
+                )
+            })
             .collect();
-        Self { declared: HashMap::new(), pinned }
+        Self {
+            declared: HashMap::new(),
+            pinned,
+        }
     }
 
     /// # Safety
@@ -57,7 +69,9 @@ impl Options {
         key: *const c_char,
         values: &[CoreOptionValue; NUM_CORE_OPTION_VALUES_MAX],
     ) {
-        let Some(key) = (unsafe { string(key) }) else { return };
+        let Some(key) = (unsafe { string(key) }) else {
+            return;
+        };
         let values = values
             .iter()
             .map_while(|v| unsafe { string(v.value) })
@@ -67,7 +81,9 @@ impl Options {
 
     /// The value the core reads for `key`, or null to leave its default.
     pub fn value(&self, key: &str) -> *const c_char {
-        self.pinned.get(key).map_or(std::ptr::null(), |v| v.as_ptr())
+        self.pinned
+            .get(key)
+            .map_or(std::ptr::null(), |v| v.as_ptr())
     }
 
     /// # Errors
@@ -80,13 +96,19 @@ impl Options {
         let problems: Vec<String> = PINNED
             .iter()
             .filter_map(|&(key, value)| match self.declared.get(key) {
-                None => Some(format!("pinned option '{key}' is not declared by this core")),
-                Some(values) if !values.iter().any(|v| v == value) => {
-                    Some(format!("pinned option '{key}' value '{value}' is not one of {values:?}"))
-                }
+                None => Some(format!(
+                    "pinned option '{key}' is not declared by this core"
+                )),
+                Some(values) if !values.iter().any(|v| v == value) => Some(format!(
+                    "pinned option '{key}' value '{value}' is not one of {values:?}"
+                )),
                 Some(_) => None,
             })
             .collect();
-        if problems.is_empty() { Ok(()) } else { Err(problems.join("\n")) }
+        if problems.is_empty() {
+            Ok(())
+        } else {
+            Err(problems.join("\n"))
+        }
     }
 }

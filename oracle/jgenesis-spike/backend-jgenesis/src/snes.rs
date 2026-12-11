@@ -18,20 +18,45 @@ pub struct Snes {
     frames: u64,
 }
 
+#[cfg(feature = "upstream-proposals")]
+fn snes_config(ram_seed: Option<u64>) -> Result<SnesEmulatorConfig, BackendError> {
+    Ok(SnesEmulatorConfig {
+        power_on_ram_seed: ram_seed,
+        ..SnesEmulatorConfig::default()
+    })
+}
+
+#[cfg(not(feature = "upstream-proposals"))]
+fn snes_config(ram_seed: Option<u64>) -> Result<SnesEmulatorConfig, BackendError> {
+    match ram_seed {
+        None => Ok(SnesEmulatorConfig::default()),
+        Some(_) => Err(BackendError::Unsupported(
+            "seeded power-on RAM (needs upstream change U4)",
+        )),
+    }
+}
+
 impl Snes {
     /// # Errors
     ///
     /// The core's refusal of the ROM.
-    pub fn power_on(media: BootMedia) -> Result<Self, BackendError> {
+    /// `ram_seed` fills power-on work RAM from a seeded generator (upstream
+    /// change U4); without it the core randomizes it from the OS.
+    pub fn power_on(media: BootMedia, ram_seed: Option<u64>) -> Result<Self, BackendError> {
         let mut saves = MemorySaves::with_sram(media.save_ram);
         let emulator = SnesEmulator::create(
             media.rom,
-            SnesEmulatorConfig::default(),
+            snes_config(ram_seed)?,
             CoprocessorRoms::none(),
             &mut saves,
         )
         .map_err(|e| BackendError::Core(e.to_string()))?;
-        Ok(Self { emulator, saves, frame: Frame::default(), frames: 0 })
+        Ok(Self {
+            emulator,
+            saves,
+            frame: Frame::default(),
+            frames: 0,
+        })
     }
 
     fn inputs(pad: Pad) -> Inputs {
@@ -65,7 +90,12 @@ impl EmulatorBackend for Snes {
 
     fn run_frame(&mut self, pad: Pad) -> Result<(), BackendError> {
         let inputs = Self::inputs(pad);
-        run_until_frame(&mut self.emulator, &mut self.frame, &inputs, &mut self.saves)?;
+        run_until_frame(
+            &mut self.emulator,
+            &mut self.frame,
+            &inputs,
+            &mut self.saves,
+        )?;
         self.frames += 1;
         Ok(())
     }
@@ -76,9 +106,12 @@ impl EmulatorBackend for Snes {
 
     #[cfg(not(feature = "upstream-proposals"))]
     fn work_ram(&mut self, _out: &mut Vec<u8>) -> Result<(), BackendError> {
-        // `Memory::read_wram` is public on a private field (`memory.rs:120`);
+        // `Memory::read_wram` is public on a private field
+        // (`oracle/jgenesis-spike/upstream-checkout/backend/snes-core/src/memory.rs:120`);
         // `SnesEmulator` exposes no path to it. Upstream change U3.
-        Err(BackendError::Unsupported("SNES work RAM (needs upstream change U3)"))
+        Err(BackendError::Unsupported(
+            "SNES work RAM (needs upstream change U3)",
+        ))
     }
 
     #[cfg(feature = "upstream-proposals")]
@@ -89,11 +122,17 @@ impl EmulatorBackend for Snes {
     }
 
     fn poke_work_ram(&mut self, _offset: usize, _bytes: &[u8]) -> Result<(), BackendError> {
-        Err(BackendError::Unsupported("SNES work-RAM writes (no debugger in snes-core)"))
+        Err(BackendError::Unsupported(
+            "SNES work-RAM writes (no debugger in snes-core)",
+        ))
     }
 
     fn save_ram(&mut self) -> Result<Vec<u8>, BackendError> {
-        Ok(self.saves.get("sav").map(<[u8]>::to_vec).unwrap_or_default())
+        Ok(self
+            .saves
+            .get("sav")
+            .map(<[u8]>::to_vec)
+            .unwrap_or_default())
     }
 
     fn frame(&self) -> &Frame {

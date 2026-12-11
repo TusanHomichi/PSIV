@@ -19,10 +19,16 @@ pub struct Nes {
 }
 
 /// nes-core has no `Default` config; these are the frontend's defaults
-/// (`frontend/jgenesis-native-driver/src/config.rs:497`) with every
+/// (`oracle/jgenesis-spike/upstream-checkout/frontend/jgenesis-native-driver/src/config.rs:497`) with every
 /// presentation option off.
-fn oracle_config() -> NesEmulatorConfig {
-    NesEmulatorConfig {
+fn oracle_config(ram_seed: Option<u64>) -> Result<NesEmulatorConfig, BackendError> {
+    #[cfg(not(feature = "upstream-proposals"))]
+    if ram_seed.is_some() {
+        return Err(BackendError::Unsupported(
+            "seeded power-on RAM (needs upstream change U4)",
+        ));
+    }
+    Ok(NesEmulatorConfig {
         forced_timing_mode: None,
         aspect_ratio: NesAspectRatio::default(),
         palette: NesPalette::default(),
@@ -36,18 +42,27 @@ fn oracle_config() -> NesEmulatorConfig {
         audio_refresh_rate_adjustment: false,
         allow_opposing_joypad_directions: false,
         dma_dummy_joy_reads: true,
-    }
+        #[cfg(feature = "upstream-proposals")]
+        power_on_ram_seed: ram_seed,
+    })
 }
 
 impl Nes {
     /// # Errors
     ///
     /// The core's refusal of the ROM.
-    pub fn power_on(media: BootMedia) -> Result<Self, BackendError> {
+    /// `ram_seed` fills power-on work RAM from a seeded generator (upstream
+    /// change U4); without it the core randomizes it from the OS.
+    pub fn power_on(media: BootMedia, ram_seed: Option<u64>) -> Result<Self, BackendError> {
         let mut saves = MemorySaves::with_sram(media.save_ram);
-        let emulator = NesEmulator::create(media.rom, oracle_config(), &mut saves)
+        let emulator = NesEmulator::create(media.rom, oracle_config(ram_seed)?, &mut saves)
             .map_err(|e| BackendError::Core(e.to_string()))?;
-        Ok(Self { emulator, saves, frame: Frame::default(), frames: 0 })
+        Ok(Self {
+            emulator,
+            saves,
+            frame: Frame::default(),
+            frames: 0,
+        })
     }
 
     fn inputs(pad: Pad) -> Inputs {
@@ -77,7 +92,12 @@ impl EmulatorBackend for Nes {
 
     fn run_frame(&mut self, pad: Pad) -> Result<(), BackendError> {
         let inputs = Self::inputs(pad);
-        run_until_frame(&mut self.emulator, &mut self.frame, &inputs, &mut self.saves)?;
+        run_until_frame(
+            &mut self.emulator,
+            &mut self.frame,
+            &inputs,
+            &mut self.saves,
+        )?;
         self.frames += 1;
         Ok(())
     }
@@ -88,9 +108,12 @@ impl EmulatorBackend for Nes {
 
     #[cfg(not(feature = "upstream-proposals"))]
     fn work_ram(&mut self, _out: &mut Vec<u8>) -> Result<(), BackendError> {
-        // `Bus::cpu_internal_ram` is private (`bus.rs:795`) and `NesEmulator`
+        // `Bus::cpu_internal_ram` is private
+        // (`oracle/jgenesis-spike/upstream-checkout/backend/nes-core/src/bus.rs:795`) and `NesEmulator`
         // exposes no path to it. Upstream change U3.
-        Err(BackendError::Unsupported("NES work RAM (needs upstream change U3)"))
+        Err(BackendError::Unsupported(
+            "NES work RAM (needs upstream change U3)",
+        ))
     }
 
     #[cfg(feature = "upstream-proposals")]
@@ -101,11 +124,17 @@ impl EmulatorBackend for Nes {
     }
 
     fn poke_work_ram(&mut self, _offset: usize, _bytes: &[u8]) -> Result<(), BackendError> {
-        Err(BackendError::Unsupported("NES work-RAM writes (no debugger in nes-core)"))
+        Err(BackendError::Unsupported(
+            "NES work-RAM writes (no debugger in nes-core)",
+        ))
     }
 
     fn save_ram(&mut self) -> Result<Vec<u8>, BackendError> {
-        Ok(self.saves.get("sav").map(<[u8]>::to_vec).unwrap_or_default())
+        Ok(self
+            .saves
+            .get("sav")
+            .map(<[u8]>::to_vec)
+            .unwrap_or_default())
     }
 
     fn frame(&self) -> &Frame {

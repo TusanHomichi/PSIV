@@ -10,7 +10,7 @@ mod host;
 mod nes;
 mod snes;
 
-pub use genesis::{Genesis, TickPath};
+pub use genesis::{FrameBoundary, Genesis, TickPath};
 pub use nes::Nes;
 pub use snes::Snes;
 

@@ -22,8 +22,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use libloading::Library;
 use object::{Object, ObjectSymbol};
 use oracle_kit::genesis::{
-    CRAM_LEN, DacLadder, GenesisVideo, LADDER_LEVELS, Pad, REGISTER_COUNT, VRAM_LEN, VSRAM_LEN,
-    VdpState, WORK_RAM_LEN,
+    CRAM_LEN, DacLadder, GenesisVideo, LADDER_LEVELS, Pad, REGISTER_COUNT, SramLayout, VRAM_LEN,
+    VSRAM_LEN, VdpState, WORK_RAM_LEN,
 };
 use oracle_kit::{
     BackendError, BootMedia, EmulatorBackend, EventTrace, Frame, TraceEvent, TraceSet, VideoInspect,
@@ -177,7 +177,12 @@ unsafe fn declare_v1(options: &mut Options, mut def: *const CoreOptionDefinition
     }
 }
 
-unsafe extern "C" fn video_refresh(data: *const c_void, width: c_uint, height: c_uint, pitch: usize) {
+unsafe extern "C" fn video_refresh(
+    data: *const c_void,
+    width: c_uint,
+    height: c_uint,
+    pitch: usize,
+) {
     if data.is_null() {
         return; // a dupe: the previous frame stands
     }
@@ -209,7 +214,11 @@ const fn rgb565_to_rgb888(p: u16) -> [u8; 3] {
     let r = ((p >> 11) & 0x1F) as u8;
     let g = ((p >> 5) & 0x3F) as u8;
     let b = (p & 0x1F) as u8;
-    [(r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2)]
+    [
+        (r << 3) | (r >> 2),
+        (g << 2) | (g >> 4),
+        (b << 3) | (b >> 2),
+    ]
 }
 
 unsafe extern "C" fn audio_sample(_l: i16, _r: i16) {}
@@ -279,10 +288,44 @@ pub struct GenesisPlusGx {
     api: Api,
     hv: Option<HvTrace>,
     vdp: VdpSymbols,
+    sram: Option<SramLayout>,
     _rom: Vec<u8>,
     _rom_path: CString,
     frames: u64,
     frame: Frame,
+}
+
+/// Genesis Plus GX's backup-RAM image: the fixed `uint8 sram[0x10000]`
+/// (`core/cart_hw/sram.h:59`), indexed by bus address `& 0xFFFF`
+/// (`sram_read_byte`, `core/cart_hw/sram.c:262`).
+const GPGX_SRAM_LEN: usize = 0x1_0000;
+
+/// The header's span inside the core's backup-RAM image. The pointer comes
+/// from `retro_get_memory_data` (`libretro/libretro.c:3751`); its *size* is
+/// not used, because `retro_get_memory_size` is a heuristic: 64 KiB before
+/// the first frame, then the index of the last byte that is not `0xFF`, plus
+/// one (`libretro/libretro.c:3771-3783`), so a save ending in `0xFF` bytes
+/// would be cut short.
+///
+/// # Safety
+///
+/// The core must be loaded; the slice aliases core memory and must not be
+/// held across a call into the core.
+unsafe fn core_sram<'a>(api: &Api, layout: &SramLayout) -> Result<&'a mut [u8], BackendError> {
+    let first = layout.span_start() as usize & (GPGX_SRAM_LEN - 1);
+    let window = first..first + layout.span_len();
+    if window.end > GPGX_SRAM_LEN {
+        return Err(core_error(format!(
+            "save RAM span {window:?} is outside the core's 64 KiB image"
+        )));
+    }
+    let data = unsafe { (api.get_memory_data)(RETRO_MEMORY_SAVE_RAM).cast::<u8>() };
+    if data.is_null() {
+        return Err(core_error(
+            "core has save RAM off for a ROM whose header declares it",
+        ));
+    }
+    Ok(unsafe { &mut std::slice::from_raw_parts_mut(data, GPGX_SRAM_LEN)[window] })
 }
 
 fn core_error(message: impl Into<String>) -> BackendError {
@@ -300,19 +343,29 @@ unsafe fn symbol<T: Copy>(library: &Library, name: &str) -> Result<T, BackendErr
 
 /// Resolves local (non-exported) data symbols the way `core_vdp.c` does: the
 /// ELF symbol table of the file, rebased on where the loader mapped it.
-fn local_symbols(core_path: &Path, anchor: *const c_void, names: &[&str]) -> Result<Vec<*const u8>, BackendError> {
+fn local_symbols(
+    core_path: &Path,
+    anchor: *const c_void,
+    names: &[&str],
+) -> Result<Vec<*const u8>, BackendError> {
     let mut info: libc::Dl_info = unsafe { std::mem::zeroed() };
     if unsafe { libc::dladdr(anchor, &mut info) } == 0 || info.dli_fbase.is_null() {
         return Err(core_error("cannot locate the loaded core for VDP symbols"));
     }
     let bytes = std::fs::read(core_path).map_err(|e| core_error(format!("read core ELF: {e}")))?;
-    let file = object::File::parse(&*bytes).map_err(|e| core_error(format!("parse core ELF: {e}")))?;
+    let file =
+        object::File::parse(&*bytes).map_err(|e| core_error(format!("parse core ELF: {e}")))?;
     names
         .iter()
         .map(|&name| {
             file.symbols()
                 .find(|s| s.name() == Ok(name) && s.is_definition())
-                .map(|s| info.dli_fbase.cast::<u8>().wrapping_add(s.address() as usize).cast_const())
+                .map(|s| {
+                    info.dli_fbase
+                        .cast::<u8>()
+                        .wrapping_add(s.address() as usize)
+                        .cast_const()
+                })
                 .ok_or_else(|| core_error(format!("the core ELF has no symbol {name}")))
         })
         .collect()
@@ -331,7 +384,8 @@ impl GenesisPlusGx {
     /// A second instance in this process, a core that refuses the pinned
     /// options or the ROM, or a missing symbol.
     pub fn load(core_path: &Path, rom_path: &Path, media: BootMedia) -> Result<Self, BackendError> {
-        let on_disk = std::fs::read(rom_path).map_err(|e| core_error(format!("read {}: {e}", rom_path.display())))?;
+        let on_disk = std::fs::read(rom_path)
+            .map_err(|e| core_error(format!("read {}: {e}", rom_path.display())))?;
         if on_disk != media.rom {
             return Err(core_error("the ROM file differs from the boot media"));
         }
@@ -352,7 +406,8 @@ impl GenesisPlusGx {
             });
         });
         unsafe {
-            let api_version: unsafe extern "C" fn() -> c_uint = symbol(&library, "retro_api_version")?;
+            let api_version: unsafe extern "C" fn() -> c_uint =
+                symbol(&library, "retro_api_version")?;
             if api_version() != RETRO_API_VERSION {
                 return Err(core_error("core reports another libretro API version"));
             }
@@ -361,16 +416,28 @@ impl GenesisPlusGx {
             let mut info: SystemInfo = std::mem::zeroed();
             get_system_info(&mut info);
             let text = |p: *const c_char| CStr::from_ptr(p).to_string_lossy().into_owned();
-            let (library_name, library_version) = (text(info.library_name), text(info.library_version));
+            let (library_name, library_version) =
+                (text(info.library_name), text(info.library_version));
 
-            symbol::<unsafe extern "C" fn(EnvironmentFn)>(&library, "retro_set_environment")?(environment);
-            symbol::<unsafe extern "C" fn(VideoRefreshFn)>(&library, "retro_set_video_refresh")?(video_refresh);
-            symbol::<unsafe extern "C" fn(AudioSampleFn)>(&library, "retro_set_audio_sample")?(audio_sample);
-            symbol::<unsafe extern "C" fn(AudioSampleBatchFn)>(&library, "retro_set_audio_sample_batch")?(
-                audio_sample_batch,
+            symbol::<unsafe extern "C" fn(EnvironmentFn)>(&library, "retro_set_environment")?(
+                environment,
             );
-            symbol::<unsafe extern "C" fn(InputPollFn)>(&library, "retro_set_input_poll")?(input_poll);
-            symbol::<unsafe extern "C" fn(InputStateFn)>(&library, "retro_set_input_state")?(input_state);
+            symbol::<unsafe extern "C" fn(VideoRefreshFn)>(&library, "retro_set_video_refresh")?(
+                video_refresh,
+            );
+            symbol::<unsafe extern "C" fn(AudioSampleFn)>(&library, "retro_set_audio_sample")?(
+                audio_sample,
+            );
+            symbol::<unsafe extern "C" fn(AudioSampleBatchFn)>(
+                &library,
+                "retro_set_audio_sample_batch",
+            )?(audio_sample_batch);
+            symbol::<unsafe extern "C" fn(InputPollFn)>(&library, "retro_set_input_poll")?(
+                input_poll,
+            );
+            symbol::<unsafe extern "C" fn(InputStateFn)>(&library, "retro_set_input_state")?(
+                input_state,
+            );
             with_callbacks(|cb| cb.options.validate())
                 .expect("callbacks installed above")
                 .map_err(core_error)?;
@@ -385,7 +452,11 @@ impl GenesisPlusGx {
                 size: rom.len(),
                 meta: std::ptr::null(),
             };
-            if !symbol::<unsafe extern "C" fn(*const GameInfo) -> bool>(&library, "retro_load_game")?(&game) {
+            if !symbol::<unsafe extern "C" fn(*const GameInfo) -> bool>(
+                &library,
+                "retro_load_game",
+            )?(&game)
+            {
                 return Err(core_error("core refused the ROM"));
             }
             let api = Api {
@@ -397,13 +468,13 @@ impl GenesisPlusGx {
                 library_name,
                 library_version,
             };
-            if let Some(sram) = media.save_ram {
-                let data = (api.get_memory_data)(RETRO_MEMORY_SAVE_RAM).cast::<u8>();
-                let size = (api.get_memory_size)(RETRO_MEMORY_SAVE_RAM);
-                if data.is_null() || sram.len() > size {
-                    return Err(core_error(format!("SRAM is {} bytes, core buffer {size}", sram.len())));
-                }
-                std::ptr::copy_nonoverlapping(sram.as_ptr(), data, sram.len());
+            let sram = SramLayout::from_header(&rom);
+            if let Some(packed) = media.save_ram {
+                let layout = sram.ok_or_else(|| {
+                    core_error("save RAM given, but the ROM header declares none")
+                })?;
+                // The core maps the header's whole word-aligned span, both lanes.
+                layout.unpack_into(&packed, core_sram(&api, &layout)?)?;
             }
             let set_port: unsafe extern "C" fn(c_uint, c_uint) =
                 symbol(&library, "retro_set_controller_port_device")?;
@@ -423,10 +494,28 @@ impl GenesisPlusGx {
                 })
             })()
             .ok();
-            let addresses =
-                local_symbols(core_path, api.run as *const c_void, &["reg", "vram", "cram", "vsram"])?;
-            let vdp = VdpSymbols { reg: addresses[0], vram: addresses[1], cram: addresses[2], vsram: addresses[3] };
-            Ok(Self { _library: library, api, hv, vdp, _rom: rom, _rom_path: rom_path, frames: 0, frame: Frame::default() })
+            let addresses = local_symbols(
+                core_path,
+                api.run as *const c_void,
+                &["reg", "vram", "cram", "vsram"],
+            )?;
+            let vdp = VdpSymbols {
+                reg: addresses[0],
+                vram: addresses[1],
+                cram: addresses[2],
+                vsram: addresses[3],
+            };
+            Ok(Self {
+                _library: library,
+                api,
+                hv,
+                vdp,
+                sram,
+                _rom: rom,
+                _rom_path: rom_path,
+                frames: 0,
+                frame: Frame::default(),
+            })
         }
     }
 
@@ -455,7 +544,10 @@ impl EmulatorBackend for GenesisPlusGx {
     type Pad = Pad;
 
     fn identity(&self) -> String {
-        format!("{} {} (libretro)", self.api.library_name, self.api.library_version)
+        format!(
+            "{} {} (libretro)",
+            self.api.library_name, self.api.library_version
+        )
     }
 
     fn run_frame(&mut self, pad: Pad) -> Result<(), BackendError> {
@@ -485,7 +577,11 @@ impl EmulatorBackend for GenesisPlusGx {
 
     fn poke_work_ram(&mut self, offset: usize, bytes: &[u8]) -> Result<(), BackendError> {
         if offset + bytes.len() > WORK_RAM_LEN {
-            return Err(BackendError::OutOfRange { offset, len: bytes.len(), size: WORK_RAM_LEN });
+            return Err(BackendError::OutOfRange {
+                offset,
+                len: bytes.len(),
+                size: WORK_RAM_LEN,
+            });
         }
         let ram = unsafe { (self.api.get_memory_data)(RETRO_MEMORY_SYSTEM_RAM).cast::<u8>() };
         for (i, &value) in bytes.iter().enumerate() {
@@ -495,11 +591,12 @@ impl EmulatorBackend for GenesisPlusGx {
     }
 
     fn save_ram(&mut self) -> Result<Vec<u8>, BackendError> {
-        unsafe {
-            let data = (self.api.get_memory_data)(RETRO_MEMORY_SAVE_RAM).cast::<u8>();
-            let size = (self.api.get_memory_size)(RETRO_MEMORY_SAVE_RAM);
-            Ok(if data.is_null() { Vec::new() } else { std::slice::from_raw_parts(data, size).to_vec() })
-        }
+        let layout = self.sram.ok_or(BackendError::Unsupported(
+            "save RAM: the ROM header declares none",
+        ))?;
+        // SAFETY: the buffer is the core's, valid while the core is loaded,
+        // and nothing else touches it between frames.
+        layout.pack(unsafe { core_sram(&self.api, &layout) }?)
     }
 
     fn frame(&self) -> &Frame {
@@ -519,10 +616,16 @@ impl VideoInspect for GenesisPlusGx {
             }
             let word = |base: *const u8, i: usize| base.cast::<u16>().add(i).read_unaligned();
             let cram = core::array::from_fn::<u16, CRAM_LEN, _>(|i| word(self.vdp.cram, i) & 0x1FF);
-            let vsram = core::array::from_fn::<u16, VSRAM_LEN, _>(|i| word(self.vdp.vsram, i) & 0x7FF);
+            let vsram =
+                core::array::from_fn::<u16, VSRAM_LEN, _>(|i| word(self.vdp.vsram, i) & 0x7FF);
             let mut registers = [0u8; REGISTER_COUNT];
             registers.copy_from_slice(std::slice::from_raw_parts(self.vdp.reg, REGISTER_COUNT));
-            Ok(VdpState { registers: Some(registers), vram, cram, vsram })
+            Ok(VdpState {
+                registers: Some(registers),
+                vram,
+                cram,
+                vsram,
+            })
         }
     }
 }
@@ -535,17 +638,27 @@ impl GenesisVideo for GenesisPlusGx {
             let p = (h << 12) | ((h >> 3) << 11) | (h << 7) | ((h >> 2) << 5) | (h << 1) | (h >> 3);
             rgb565_to_rgb888(p)
         };
-        let ladder = |channel: usize| core::array::from_fn::<u8, LADDER_LEVELS, _>(|h| level(h as u16)[channel]);
-        DacLadder { r: ladder(0), g: ladder(1), b: ladder(2) }
+        let ladder = |channel: usize| {
+            core::array::from_fn::<u8, LADDER_LEVELS, _>(|h| level(h as u16)[channel])
+        };
+        DacLadder {
+            r: ladder(0),
+            g: ladder(1),
+            b: ladder(2),
+        }
     }
 }
 
 impl EventTrace for GenesisPlusGx {
     fn set_trace(&mut self, set: &TraceSet) -> Result<(), BackendError> {
         if !set.pc_watch.is_empty() {
-            return Err(BackendError::Unsupported("PC watch (this core build lacks patch 0002)"));
+            return Err(BackendError::Unsupported(
+                "PC watch (this core build lacks patch 0002)",
+            ));
         }
-        let hv = self.hv.as_ref().ok_or(BackendError::Unsupported("HV trace (core lacks patch 0001)"))?;
+        let hv = self.hv.as_ref().ok_or(BackendError::Unsupported(
+            "HV trace (core lacks patch 0001)",
+        ))?;
         unsafe {
             (hv.reset)();
             (hv.enable)(i32::from(set.beam_counter_reads));
@@ -554,18 +667,25 @@ impl EventTrace for GenesisPlusGx {
     }
 
     fn drain_trace(&mut self, out: &mut Vec<TraceEvent>) -> Result<(), BackendError> {
-        let Some(hv) = self.hv.as_ref() else { return Ok(()) };
+        let Some(hv) = self.hv.as_ref() else {
+            return Ok(());
+        };
         unsafe {
             let dropped = (hv.dropped)();
             if dropped != 0 {
-                return Err(BackendError::TraceDropped { dropped: u64::from(dropped) });
+                return Err(BackendError::TraceDropped {
+                    dropped: u64::from(dropped),
+                });
             }
             for i in 0..(hv.count)() {
                 let (mut pc, mut value) = (0, 0);
                 if (hv.get)(i, &mut pc, &mut value) == 0 {
                     return Err(core_error("HV trace record vanished"));
                 }
-                out.push(TraceEvent::BeamCounterRead { pc, value: value as u16 });
+                out.push(TraceEvent::BeamCounterRead {
+                    pc,
+                    value: value as u16,
+                });
             }
             (hv.reset)();
         }

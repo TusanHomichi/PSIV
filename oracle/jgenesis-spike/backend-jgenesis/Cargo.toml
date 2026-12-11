@@ -11,10 +11,10 @@ rust-version.workspace = true
 publish.workspace = true
 
 [features]
-# Code that needs the upstream changes README.md proposes. Off by default, so
-# the default build is the pristine pinned revision; on, it builds against a
-# checkout of that revision with `upstream/*.patch` applied (README.md,
-# "Prototype patches").
+# Code that needs the upstream changes oracle/jgenesis-spike/README.md
+# proposes. Off by default, so the default build is the pristine pinned
+# revision; on, it builds against a local checkout of that revision with the
+# prototype patch applied (that README, "Prototype patches").
 upstream-proposals = []
 
 [dependencies]

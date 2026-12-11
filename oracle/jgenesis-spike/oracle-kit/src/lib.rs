@@ -10,7 +10,8 @@
 //! The crate is MIT and has no dependencies, so a GPL backend (jgenesis) and a
 //! dlopened libretro core (Genesis Plus GX) implement the same seam without
 //! the seam inheriting either licence. This is a design probe, not the final
-//! API; README.md lists what it leaves open, including a DOS backend.
+//! API; `oracle/jgenesis-spike/README.md` lists what it leaves open,
+//! including a DOS backend.
 
 pub mod genesis;
 pub mod nes;
@@ -45,7 +46,11 @@ pub enum BackendError {
     /// A trace buffer overflowed: the capture is incomplete and must not be used.
     TraceDropped { dropped: u64 },
     /// A work-RAM access fell outside the console's work RAM.
-    OutOfRange { offset: usize, len: usize, size: usize },
+    OutOfRange {
+        offset: usize,
+        len: usize,
+        size: usize,
+    },
 }
 
 impl fmt::Display for BackendError {
@@ -55,7 +60,10 @@ impl fmt::Display for BackendError {
             Self::Core(message) => write!(f, "core error: {message}"),
             Self::TraceDropped { dropped } => write!(f, "trace dropped {dropped} records"),
             Self::OutOfRange { offset, len, size } => {
-                write!(f, "work-RAM access {offset:#x}+{len} is outside {size:#x} bytes")
+                write!(
+                    f,
+                    "work-RAM access {offset:#x}+{len} is outside {size:#x} bytes"
+                )
             }
         }
     }
@@ -68,7 +76,7 @@ impl std::error::Error for BackendError {}
 /// Frame `n` (1-based, as the oracle tapes count it) is the `n`-th call to
 /// [`run_frame`](Self::run_frame) after power-on; where a backend ends a frame
 /// relative to V-blank is its own definition, which a lockstep runner must
-/// measure rather than assume (README.md, "Frame alignment").
+/// measure rather than assume (`oracle/jgenesis-spike/README.md`, "Frame alignment").
 pub trait EmulatorBackend {
     /// The console's controller state for one frame.
     type Pad: Copy + Default;
@@ -90,7 +98,9 @@ pub trait EmulatorBackend {
     /// `--ram-patch`).
     fn poke_work_ram(&mut self, offset: usize, bytes: &[u8]) -> Result<(), BackendError>;
 
-    /// Battery-backed cartridge RAM as the core holds it now.
+    /// Battery-backed cartridge RAM now, in the console's canonical form
+    /// (Genesis: packed per [`genesis::SramLayout`]), so saves move between
+    /// backends. [`BootMedia::save_ram`] takes the same form.
     fn save_ram(&mut self) -> Result<Vec<u8>, BackendError>;
 
     /// The last completed frame.

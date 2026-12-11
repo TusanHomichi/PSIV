@@ -18,6 +18,9 @@ struct RawField {
 #[derive(Debug, Clone)]
 pub struct Field {
     pub name: String,
+    /// Offset into work RAM (`$FF0000`-relative) and width in bytes.
+    pub offset: usize,
+    pub size: usize,
 }
 
 pub struct RamMap {
@@ -35,19 +38,36 @@ impl RamMap {
         let mut covering = vec![Vec::new(); 0x1_0000];
         let mut fields = Vec::with_capacity(raw.fields.len());
         for field in raw.fields {
-            let addr = u32::from_str_radix(&field.addr, 16)
-                .map_err(|e| format!("ram_map.json field {}: address {}: {e}", field.name, field.addr))?;
+            let addr = u32::from_str_radix(&field.addr, 16).map_err(|e| {
+                format!(
+                    "ram_map.json field {}: address {}: {e}",
+                    field.name, field.addr
+                )
+            })?;
             if addr < 0xFF_0000 {
-                return Err(format!("ram_map.json field {} is outside work RAM", field.name));
+                return Err(format!(
+                    "ram_map.json field {} is outside work RAM",
+                    field.name
+                ));
             }
             let offset = (addr & 0xFFFF) as usize;
             let index = fields.len();
-            for o in offset..(offset + field.size as usize).min(0x1_0000) {
-                covering[o].push(index);
+            let end = (offset + field.size as usize).min(0x1_0000);
+            for covered in &mut covering[offset..end] {
+                covered.push(index);
             }
-            fields.push(Field { name: field.name });
+            fields.push(Field {
+                name: field.name,
+                offset,
+                size: field.size as usize,
+            });
         }
         Ok(Self { covering, fields })
+    }
+
+    /// The field the map calls `name`.
+    pub fn field(&self, name: &str) -> Option<&Field> {
+        self.fields.iter().find(|f| f.name == name)
     }
 
     /// The fields covering `offset`, or empty when the map names none.
