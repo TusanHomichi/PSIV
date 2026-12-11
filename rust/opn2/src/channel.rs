@@ -39,9 +39,10 @@
 //!
 //! **Write latency (black-box measurement).** Register writes landing on a
 //! sample boundary were timed to the first native sample they change: TL 1,
-//! MUL 2, FB 2, F-number 3, key-on 4 on S2-S4 and 5 on S1, key-off 3 to 5
-//! by where the write falls in the envelope's 3-sample update cycle. Three
-//! pieces of state give those numbers:
+//! MUL 2, FB 2, F-number 3, key-on 4 on S2-S4 and 5 on S1, key-off 5. The
+//! key-off also depends on where the write falls in the envelope's 3-sample
+//! update cycle (see [Timing](crate#timing)). Three pieces of state give
+//! those numbers:
 //!
 //! - The channel's FM sample goes through a one-sample output latch: a
 //!   sample computed now is heard on the next. TL, read as the operators

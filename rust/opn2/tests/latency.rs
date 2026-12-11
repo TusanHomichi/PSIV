@@ -140,11 +140,12 @@ fn s1_keys_on_a_sample_after_the_others() {
 }
 
 #[test]
-fn key_off_reaches_every_operator_together() {
+fn key_off_is_heard_after_5_samples_on_every_operator() {
     // A key-off reaches the envelope 2 samples after its write and is heard
     // at the first envelope update from there, one sample later through the
-    // output latch. Updates fall on every third sample from reset, so the
-    // latency is 3, 4 or 5 samples by where the write falls in that cycle.
+    // output latch. Updates fall on samples 2, 5, 8 and on from reset, so the
+    // latency is 3, 5 or 4 for a write before samples 42, 43 and 44. The
+    // measurement's write fell one sample past a multiple of 3, like 43.
     for operator in 0..4 {
         let latencies: Vec<Option<usize>> = (0..3)
             .map(|offset| {
@@ -153,7 +154,7 @@ fn key_off_reaches_every_operator_together() {
                 latency(&held, |chip| key(chip, 0, 0))
             })
             .collect();
-        assert_eq!(latencies, [Some(4), Some(3), Some(5)], "S{}", operator + 1);
+        assert_eq!(latencies, [Some(3), Some(5), Some(4)], "S{}", operator + 1);
     }
 }
 

@@ -1,7 +1,7 @@
 //! SSG-EG: the envelope modes that loop, alternate or hold the decay.
 //!
 //! The manual draws the eight shapes `$08..=$0F` and requires AR = 31 with
-//! them. Nemesis's hardware notes give the mechanism:
+//! them. Nemesis's hardware notes give most of the mechanism:
 //!
 //! - While SSG-EG is on, decay, sustain and release add 4 times the usual
 //!   step. Attack is unchanged. A cycle runs from attenuation 0 to 0x200.
@@ -14,11 +14,18 @@
 //!   - in release, it jumps to 0x3FF;
 //!   - otherwise, with ALT, the toggle flag flips; with HOLD as well, it
 //!     flips only once;
-//!   - outside attack, with HOLD, the level freezes, and a non-inverted
-//!     output is forced to 0x3FF;
-//!   - outside attack, without HOLD, the envelope re-enters attack, which
-//!     AR 31 completes at once; without ALT as well, the phase counter
-//!     restarts.
+//!   - without HOLD, the envelope re-enters attack, which AR 31 completes at
+//!     once; without ALT as well, the phase counter restarts.
+//!
+//! The notes consulted give the rest only as emulator code, which this
+//! crate does not use, so the following are this model's reading:
+//!
+//! - With HOLD, the level freezes, and a non-inverted output is forced to
+//!   0x3FF. That gives the manual's drawn hold shapes, which end silent when
+//!   the held output is not inverted and at full level when it is.
+//! - Hold and the loop restart act only outside attack (see below).
+//! - Nothing else happens at or past 0x200: the phase counter runs on, and
+//!   a loop starts its attack from the level it reached, unclamped.
 //! - At key-off, an inverted output is converted to the plain attenuation
 //!   it shows, so release starts from the level being heard.
 //!
@@ -30,14 +37,13 @@
 //! toggling while a slow attack holds the level above 0x200. The sample the
 //! level drops under 0x200 fixes the inversion for that repetition, so the
 //! outcome varies from run to run. The notes give the exact hold and loop
-//! conditions only as emulator code, which this crate does not use. This
-//! model's rule is the one above: with ALT, the flag toggles in any phase,
-//! while hold and the loop restart wait until the attack has brought the
-//! level under 0x200. That reproduces black-box measurements at AR 20: `$09`
-//! and `$0F` both attack smoothly to the peak and then decay to silence.
-//! Under the old reading, where hold also acted during attack, both stayed
-//! silent, because a key-on from silence starts at 0x3FF. With AR 31 the
-//! attack ends the sample it starts, and none of this applies.
+//! conditions only as emulator code. This model's rule: with ALT, the flag
+//! toggles in any phase, while hold and the loop restart wait until the
+//! attack has brought the level under 0x200. That reproduces black-box
+//! measurements at AR 20: `$09` and `$0F` both attack smoothly to the peak
+//! and then decay to silence. Were hold to act during attack as well, both
+//! would stay silent, because a key-on from silence starts at 0x3FF. With
+//! AR 31 the attack ends the sample it starts, and none of this applies.
 //!
 //! **Turnaround (open).** At AR 31 the alternating shapes `$0A` and `$0E`
 //! toggle and restart the attack in the same sample, so their output turns

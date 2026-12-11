@@ -189,9 +189,9 @@ const fn build_pm_steps() -> [[u8; PM_QUARTER_STEPS]; 8] {
 ///
 /// The die-shot reading gives the shape: F-number bits 4-10 feed the
 /// vibrato multiplier, which yields a 12-bit result, and the key code is
-/// taken from the F-number before vibrato. That supersedes Nemesis's 2009
-/// notes, which had the top 6 bits and an 11-bit result from a test he
-/// reopened and left unfinished.
+/// taken from the F-number before vibrato. Nemesis's 2009 notes had the top
+/// 6 bits and an 11-bit result, from a test he reopened and left
+/// unfinished. This model follows the die-shot reading.
 ///
 /// Step 0 is no offset, which a disabled LFO, held at step 0, needs. Step 7
 /// is the full depth of [`PM_PEAK`]. The sources consulted give the chip's

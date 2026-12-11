@@ -69,12 +69,18 @@
 //! | F-number `$A4`, `$A0` | 3 | from `$A4` with `$A0` a sample later, then the MUL path |
 //! | key-on `$28`, S2-S4 | 4 | a 2-sample key path, phase 0, then the FM latch |
 //! | key-on `$28`, S1 | 5 | a 3-sample key path, phase 0, then the FM latch |
-//! | key-off `$28` | 3-5 | a 2-sample key path, the next envelope update, the latch |
+//! | key-off `$28` | 5 | a 2-sample key path, the next envelope update, the latch |
 //!
 //! See the `channel` and `key` modules for each path. A key-off is heard at
 //! the first envelope update after it reaches the envelope, so its latency
-//! is 3, 4 or 5 samples by where the write falls in the 3-sample update
-//! cycle.
+//! also depends on where the write falls in the 3-sample update cycle: 3, 4
+//! or 5 samples here. Where that cycle sits after reset is a choice no
+//! source consulted fixes. The measured write fell one sample past a
+//! multiple of 3 from reset: the same stimulus, on a model with updates on
+//! samples 0, 3, 6 and on, read a key-off latency that model gives only
+//! there. This model puts its updates on samples 2, 5, 8 and on, so that
+//! write is heard after the measured 5. The other rows, a key-on at AR 31
+//! included, do not depend on the cycle.
 //!
 //! On the chip, a write can also land at any of the 24 slots within a
 //! sample, and the operators computed before that slot miss it until the
@@ -131,6 +137,11 @@ const CHANNEL_6: usize = 5;
 const MODE_CSM: u8 = 0b10;
 /// Native samples per envelope update.
 const EG_DIVIDER: u8 = 3;
+/// Native samples from reset to the first envelope update, so the updates
+/// fall on samples 2, 5, 8 and on, counted from 0. No source consulted fixes
+/// this phase. Black-box measurement does, through the key-off latency (see
+/// [Timing](crate#timing)).
+const EG_RESET_DIVIDER: u8 = 2;
 /// The 9-bit channel output keeps the top bits of the 14-bit sum.
 const DAC_SHIFT: u32 = 5;
 /// The native-to-i16 scale: ±1554 to ±24864.
@@ -229,7 +240,7 @@ impl Opn2 {
             dac_enabled: false,
             dac_sample: 0,
             address: Address::default(),
-            eg_divider: 0,
+            eg_divider: EG_RESET_DIVIDER,
             eg_counter: 0,
             resampler: Resampler::default(),
         };
@@ -309,7 +320,7 @@ impl Opn2 {
     ///
     /// Within a sample: the timers count, and a timer A overflow in CSM mode
     /// keys channel 3 on for this sample alone. The LFO output is read and
-    /// then the LFO counts. Every third sample, starting with the first, is
+    /// then the LFO counts. Every third sample, starting with the third, is
     /// an envelope update. Each channel then takes the key edges arriving
     /// from `$28`, runs SSG-EG and the envelope update, computes its
     /// operators into its output latch, and advances their phase counters.
@@ -323,8 +334,10 @@ impl Opn2 {
         let eg_counter = (self.eg_divider == 0).then_some(self.eg_counter);
         if eg_counter.is_some() {
             self.eg_counter = (self.eg_counter + 1) & EG_COUNTER_MASK;
+            self.eg_divider = EG_DIVIDER - 1;
+        } else {
+            self.eg_divider -= 1;
         }
-        self.eg_divider = (self.eg_divider + 1) % EG_DIVIDER;
 
         let mut output = [0; 2];
         for index in 0..CHANNELS {
@@ -452,8 +465,9 @@ mod tests {
     #[test]
     fn envelopes_update_on_every_third_sample() {
         // S4 with AR 31 and D1R 31: rate 62 or more, 8 steps per update.
-        // The key-on reaches the envelope on sample 2, and the updates fall
-        // on every third sample from the first: 3, 6, 9 and on.
+        // The updates fall on every third sample from the third: 2, 5, 8
+        // and on. The key-on reaches the envelope on sample 2, where AR 31
+        // attacks at once and that sample's update takes the first step.
         let mut chip = Opn2::new(ChipVariant::Ym3438Cmos);
         chip.write_register(0, 0x5C, 0x1F);
         chip.write_register(0, 0x6C, 0x1F);
@@ -468,7 +482,7 @@ mod tests {
         let expected: Vec<u16> = (0..30)
             .map(|sample| match sample {
                 0..=1 => 0x3FF,
-                sample => 8 * (sample / 3),
+                sample => 8 * ((sample + 1) / 3),
             })
             .collect();
         assert_eq!(levels, expected);
