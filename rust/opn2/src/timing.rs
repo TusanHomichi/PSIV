@@ -35,15 +35,38 @@
 //! write the first slot of its input whatever else was written with it.
 //! DT is on slot 6 though MUL, in the same register, is on 14: the
 //! black-box comparison found DT's latencies unchanged where MUL's moved.
-//! The envelope's rates are on slot 6 for the same reason.
+//! D1R, D2R, RR, SL and KS are on slot 6 for the same reason.
+//!
+//! AR is not. Writes of AR 24, 26 or 28 timed during an AR 14 attack at
+//! key code 18, landing on each of 240 consecutive samples, fit TL's
+//! slot rule applied to the value written a sample earlier: slots 14 and on
+//! take a write up on the sample after the boundary it lands on, and the
+//! others a sample later still. A write shows that delay where it holds
+//! back an update the write would otherwise reach: on slots 14 and on when
+//! it lands on an update sample, on slots 0-5 the sample before one, and on
+//! slots 6-13 on either. So a key-on that reaches the envelope on the
+//! sample an AR write lands on finds the old AR on every slot, as measured
+//! with the key-on written two samples before the AR on channels 1 and 2,
+//! whose key path takes those two samples.
+//!
+//! Nothing measured an AR written on its key-on's own boundary, which a
+//! writer waiting out the busy flag never does. There the rule has S3 of
+//! channels 3-6 (slots 8-11), whose key edge comes a sample before their
+//! AR, find the old AR: a patch with an instant attack written with its
+//! key-on leaves them at full attenuation until the next key-on, as an
+//! attack raised to rate 62 or 63 stalls. Written a sample earlier, every
+//! slot finds the new AR.
 
 /// The inputs an operator takes up, by the first slot that hears a write
 /// within the sample it lands before (see the module notes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Input {
     /// `$28` key edges, the CSM key, FB, DT and the envelope's registers
-    /// but TL: slot 6.
+    /// but AR and TL: slot 6.
     Control,
+    /// AR: slot 14, as written a sample before the boundary, so a write
+    /// reaches each slot a sample after TL's would.
+    Attack,
     /// TL and MUL: slot 14.
     Scale,
     /// The F-number and block from an `$A0` written without its `$A4`:
@@ -61,7 +84,7 @@ impl Input {
         match self {
             Input::Control => 6,
             Input::Pitch => 8,
-            Input::Scale => 14,
+            Input::Attack | Input::Scale => 14,
             Input::PairedPitch => 16,
         }
     }

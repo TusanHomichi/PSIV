@@ -5,7 +5,7 @@ mod common;
 
 use common::{
     Operator, bin_amplitude, key, latencies_of, render, render_left, set_algorithm, set_operator,
-    set_pitch,
+    set_pitch, settle,
 };
 use opn2::Opn2;
 
@@ -26,7 +26,8 @@ fn amplitude(operator: usize) -> f64 {
 
 /// Channel 3 with four carriers at [`LEVELS`] and its own pitch at
 /// F-number 1000. The special registers give S1 400, S2 600 and S3 800,
-/// following the manual's Table 2-2.
+/// following the manual's Table 2-2. The registers have settled, so a
+/// key-on written next finds AR 31 on every operator.
 fn channel3(mode: u8) -> Opn2 {
     let mut chip = common::chip();
     set_algorithm(&mut chip, 2, 7, 0);
@@ -46,6 +47,7 @@ fn channel3(mode: u8) -> Opn2 {
         chip.write_register(0, low, lsb);
     }
     chip.write_register(0, 0x27, mode);
+    settle(&mut chip);
     chip
 }
 
@@ -114,6 +116,7 @@ fn only_channel_3_has_special_pitches() {
     set_pitch(&mut chip, 5, BLOCK, 1000);
     chip.write_register(1, 0xAD, BLOCK << 3);
     chip.write_register(1, 0xA9, 0x90);
+    settle(&mut chip);
     key(&mut chip, 5, 0xF);
     let [s1, s2, s3, s4] = spectrum(&mut chip);
     assert!(s1.max(s2).max(s3) < 1.0);
@@ -130,6 +133,7 @@ fn csm(mode: u8, timer_a: u16) -> Opn2 {
         };
         set_operator(&mut chip, 2, operator, fast_release);
     }
+    settle(&mut chip);
     chip.write_register(0, 0x24, u8::try_from(timer_a >> 2).expect("NA"));
     chip.write_register(0, 0x25, u8::try_from(timer_a & 3).expect("NA"));
     chip.write_register(0, 0x27, mode | 0x01);

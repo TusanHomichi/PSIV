@@ -10,7 +10,7 @@ mod common;
 
 use common::{
     LATENCY_LIMIT, Operator, at_writes, chip, every_write, first_change, first_difference, key,
-    latencies, latencies_of, render, set_algorithm, set_operator, set_pitch,
+    latencies, latencies_of, render, set_algorithm, set_operator, set_pitch, settle,
     write_channel_register, write_operator_register,
 };
 use opn2::Opn2;
@@ -501,11 +501,13 @@ fn key_on_then_off_between_samples_leaves_no_note() {
 fn csm_keys_channel_3_through_the_same_output_latch() {
     // NA 1023 overflows on the first sample; the CSM key reaches S4's
     // envelope at once, and the tone is heard two samples later, like a
-    // key-on edge past the key path.
+    // key-on edge past the key path. The patch settles first, so the CSM
+    // key-on finds AR 31.
     let mut csm = chip();
     set_algorithm(&mut csm, 2, 7, 0);
     set_operator(&mut csm, 2, S4, Operator::SINE);
     set_pitch(&mut csm, 2, BLOCK, FNUM);
+    settle(&mut csm);
     csm.write_register(0, 0x24, 0xFF);
     csm.write_register(0, 0x25, 0x03);
     let heard = first_change(&csm, LATENCY_LIMIT, |chip, sample| {

@@ -186,6 +186,17 @@ pub fn render(chip: &mut Opn2, samples: usize) -> Vec<[i32; 2]> {
     (0..samples).map(|_| chip.clock_native_sample()).collect()
 }
 
+/// The samples an AR write takes to reach every operator: channel 3-6's
+/// S3 takes it up two samples after its write, a sample after a key-on
+/// written with it reaches that slot.
+pub const SETTLE: usize = 2;
+
+/// Lets the registers written so far reach every operator before the next
+/// write, as a writer waiting out the busy flag between writes does.
+pub fn settle(chip: &mut Opn2) {
+    render(chip, SETTLE);
+}
+
 /// The first native sample, counted from 0, at which `write` changes the
 /// output: two copies of `chip` run side by side, and only one takes the
 /// write. `write` gets the copy and the sample number, and runs before every

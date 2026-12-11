@@ -116,6 +116,9 @@ pub(crate) struct Operator {
     /// (see [`crate::channel`]).
     registers: OperatorRegisters,
     pub(crate) envelope: Envelope,
+    /// AR as written at the end of the previous sample: what
+    /// [`Input::Attack`] takes up, a sample behind the other inputs.
+    attack_rate_line: u8,
     /// The 20-bit phase counter.
     phase: u32,
     /// The key state the envelope last saw: `$28` or the CSM key. Edges
@@ -131,20 +134,35 @@ impl Operator {
         self.written.write(group, value);
     }
 
-    /// Starts computing with the register groups, as last written, of the
-    /// inputs `taken` picks.
+    /// Starts computing with the registers of the inputs `taken` picks: as
+    /// last written, but AR as written a sample earlier.
     pub(crate) fn take_up(&mut self, taken: impl Fn(Input) -> bool) {
         if taken(Input::Control) {
+            let attack_rate = self.registers.control.envelope.attack_rate;
             self.registers.control = self.written.control;
+            self.registers.control.envelope.attack_rate = attack_rate;
+        }
+        if taken(Input::Attack) {
+            self.registers.control.envelope.attack_rate = self.attack_rate_line;
         }
         if taken(Input::Scale) {
             self.registers.scale = self.written.scale;
         }
     }
 
-    /// Starts computing with every register as last written.
+    /// Ends a sample: every input takes up its registers, and AR as written
+    /// now starts on its way to the next sample's [`Input::Attack`].
+    pub(crate) fn end_sample(&mut self) {
+        self.take_up(|_| true);
+        self.attack_rate_line = self.written.control.envelope.attack_rate;
+    }
+
+    /// Starts computing with every register as last written, as long
+    /// after the writes as their latency allows.
+    #[cfg(test)]
     pub(crate) fn take_up_all(&mut self) {
-        self.registers = self.written;
+        self.end_sample();
+        self.end_sample();
     }
 
     /// The per-sample envelope work, in hardware order: the SSG-EG step, the
@@ -169,11 +187,13 @@ impl Operator {
         }
         let states = keys.edges.states().chain([keys.level]);
         let states = states.map(|state| state || extra_key);
-        let eg_counter = eg_counter.filter(|_| !self.keys_on(states.clone()));
-        self.envelope.clock(&registers, key_code, eg_counter);
+        let key_on = self.keys_on(states.clone());
+        self.envelope
+            .before_keys(&registers, key_code, eg_counter, key_on);
         for state in states {
             self.set_key(state, key_code);
         }
+        self.envelope.after_keys(&registers, eg_counter.is_some());
     }
 
     /// Whether the key states, applied in order, key the operator on.
@@ -402,32 +422,50 @@ mod tests {
     }
 
     #[test]
-    fn an_ar_31_note_turns_to_decay_on_the_sample_after_its_key_on() {
-        // D1R 31 decays 8 steps an update. The key-on drops its own
-        // sample's update, and the one on the next sample still finds the
-        // attack: the turn to decay follows it.
+    fn an_ar_31_note_turns_to_decay_after_its_key_on_or_with_its_update() {
+        // D1R 31 decays 8 steps an update, SL 15 keeps it decaying, and
+        // updates come every third sample. A key-on between updates turns
+        // to decay on the next sample. A key-on on an update sample drops
+        // that update but turns at once, after its edge.
         use crate::envelope::Phase;
-        let mut operator = Operator::default();
-        operator.write(0x5, 0x1F);
-        operator.write(0x6, 0x1F);
-        operator.write(0x8, 0xF0);
-        operator.take_up_all();
         let key_on = KeyInput {
             edges: crate::key::Edges::One(true),
             level: true,
         };
-        let mut states = Vec::new();
-        for (sample, keys) in [key_on, KeyInput::held(true), KeyInput::held(true)]
-            .into_iter()
-            .enumerate()
-        {
-            let counter = u16::try_from(sample).expect("counter");
-            operator.clock_envelope(keys, false, 0, Some(counter));
-            states.push((operator.envelope.phase, operator.envelope.attenuation));
-        }
+        let held = KeyInput::held(true);
+        let run = |samples: [(KeyInput, Option<u16>); 4]| {
+            let mut operator = Operator::default();
+            operator.write(0x5, 0x1F);
+            operator.write(0x6, 0x1F);
+            operator.write(0x8, 0xF0);
+            operator.take_up_all();
+            samples.map(|(keys, counter)| {
+                operator.clock_envelope(keys, false, 0, counter);
+                (operator.envelope.phase, operator.envelope.attenuation)
+            })
+        };
         assert_eq!(
-            states,
-            [(Phase::Attack, 0), (Phase::Decay, 0), (Phase::Decay, 8)]
+            run([(key_on, None), (held, None), (held, Some(1)), (held, None)]),
+            [
+                (Phase::Attack, 0),
+                (Phase::Decay, 0),
+                (Phase::Decay, 8),
+                (Phase::Decay, 8)
+            ]
+        );
+        assert_eq!(
+            run([
+                (key_on, Some(0)),
+                (held, None),
+                (held, None),
+                (held, Some(1))
+            ]),
+            [
+                (Phase::Decay, 0),
+                (Phase::Decay, 0),
+                (Phase::Decay, 0),
+                (Phase::Decay, 8)
+            ]
         );
     }
 

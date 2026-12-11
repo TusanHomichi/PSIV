@@ -117,11 +117,19 @@ const EG_PATTERNS_SLOW: [[u8; 8]; 4] = [
 /// D1R 24 decay at key code 16 (rate 50) takes its larger step on the
 /// even-numbered updates. That is when its first step is heard 6, 7 and 7
 /// samples after a key-on written on three consecutive samples, on channel
-/// 1 (see [`crate::channel`]). The other fast rates keep the same phase,
-/// which no measurement covers.
+/// 1 (see [`crate::channel`]). Rates 49, 53 and 57 take their two larger
+/// steps on updates 0 and 4, among rate 50's. Measured attacks from key-on,
+/// on channel 1's S4 at every AR, KS and block at F-numbers 1083 and 683,
+/// keyed before samples 200, 201 and 202, fit those places. Of the 28 ways
+/// to place two larger steps among the 8 updates, only these give the
+/// measured first difference from steps on updates 2 and 6, and its
+/// largest, at AR 17 to 23 with KS 2 on blocks 5 to 7: +32, +31 and +43
+/// samples at rate 49, +11, +19 and +19 at rate 53, and +7 at rate 57,
+/// keyed before sample 200. Every other rate from 25 up matched the
+/// measurement already, so the other rows stand.
 const EG_PATTERNS_FAST: [[u8; 8]; 4] = [
     [1, 1, 1, 1, 1, 1, 1, 1],
-    [1, 1, 2, 1, 1, 1, 2, 1],
+    [2, 1, 1, 1, 2, 1, 1, 1],
     [2, 1, 2, 1, 2, 1, 2, 1],
     [2, 2, 2, 1, 2, 2, 2, 1],
 ];
@@ -131,6 +139,21 @@ const EG_PATTERNS_FAST: [[u8; 8]; 4] = [
 /// This makes rates 2 and 3, 4 and 5, and 6 and 7 behave identically, as
 /// Nemesis's notes report from hardware.
 pub(crate) const EG_COUNTER_MASK: u16 = 0xFFF;
+
+/// The global update counter after `counter`. It counts up from its reset
+/// value of 0, and on overflow it skips 0, going from 0xFFF to 1, so after
+/// its first pass each cycle takes 4,095 updates rather than 4,096. Black-box
+/// measurement fixes this: every slow envelope step falls on its sample until
+/// the first overflow, 12,288 samples from reset, and from there each one
+/// comes 3 samples sooner per cycle, one update, every 12,285 samples. That
+/// holds for decay, release and attack alike, on every slot measured.
+pub(crate) const fn next_eg_counter(counter: u16) -> u16 {
+    if counter >= EG_COUNTER_MASK {
+        1
+    } else {
+        counter + 1
+    }
+}
 
 /// The attenuation step an envelope of the given 6-bit `rate` takes on the
 /// envelope update numbered `counter`, or 0 when this update skips it.
@@ -333,6 +356,57 @@ mod tests {
                 rate + 1
             );
         }
+    }
+
+    #[test]
+    fn rates_49_53_and_57_take_their_larger_steps_on_updates_0_and_4() {
+        let steps = |rate: u8| -> [u8; 8] { std::array::from_fn(|c| eg_increment(rate, c as u16)) };
+        for (rate, base) in [(49u8, 1u8), (53, 2), (57, 4)] {
+            assert_eq!(
+                steps(rate),
+                [2, 1, 1, 1, 2, 1, 1, 1].map(|step| step * base)
+            );
+        }
+        // The fast rates the measurement found right keep their patterns.
+        let kept: [(u8, [u8; 8]); 9] = [
+            (48, [1; 8]),
+            (50, [2, 1, 2, 1, 2, 1, 2, 1]),
+            (51, [2, 2, 2, 1, 2, 2, 2, 1]),
+            (52, [2; 8]),
+            (54, [4, 2, 4, 2, 4, 2, 4, 2]),
+            (55, [4, 4, 4, 2, 4, 4, 4, 2]),
+            (56, [4; 8]),
+            (58, [8, 4, 8, 4, 8, 4, 8, 4]),
+            (59, [8, 8, 8, 4, 8, 8, 8, 4]),
+        ];
+        for (rate, pattern) in kept {
+            assert_eq!(steps(rate), pattern, "rate {rate}");
+        }
+        for rate in 48..60u8 {
+            for counter in 0..=EG_COUNTER_MASK {
+                let step = steps(rate)[usize::from(counter & 7)];
+                assert_eq!(eg_increment(rate, counter), step, "rate {rate}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_update_counter_skips_zero_when_it_overflows() {
+        assert_eq!(next_eg_counter(0), 1);
+        assert_eq!(next_eg_counter(0xFFE), 0xFFF);
+        assert_eq!(next_eg_counter(0xFFF), 1);
+        // From reset: 4,096 updates to the first overflow, 4,095 to each
+        // one after.
+        let mut counter = 0;
+        let mut overflows = Vec::new();
+        for update in 1..=4 * 4096u32 {
+            let next = next_eg_counter(counter);
+            if next < counter {
+                overflows.push(update);
+            }
+            counter = next;
+        }
+        assert_eq!(overflows, [4096, 8191, 12_286, 16_381]);
     }
 
     #[test]

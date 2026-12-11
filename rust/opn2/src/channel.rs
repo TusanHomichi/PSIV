@@ -66,7 +66,8 @@
 //!   `$B0`, which only S1 takes, its `$28` key edges, key-on and key-off
 //!   alike, and the CSM key. S4 takes every input at once. S2 and S3 take
 //!   the key edges and most registers at once, and TL, MUL and the F-number
-//!   late on some channels. No measurement covers the CSM key: this model
+//!   late on some channels. AR reaches every slot a sample after TL's slot
+//!   rule says, from the value written a sample before. No measurement covers the CSM key: this model
 //!   takes it with the key edges, so a CSM key-on never meets registers S1
 //!   has not taken up yet. The algorithm in `$B0` is not delayed; no
 //!   measurement covers it either.
@@ -350,7 +351,7 @@ impl Channel {
         }
 
         for operator in &mut self.operators {
-            operator.take_up_all();
+            operator.end_sample();
         }
         self.previous_pitches = pitches.map(|registers| registers.pitch());
         self.previous_feedback = self.feedback;
@@ -536,6 +537,7 @@ mod tests {
     fn s1_takes_every_input_a_sample_late_and_s4_none() {
         let inputs = [
             Input::Control,
+            Input::Attack,
             Input::Scale,
             Input::Pitch,
             Input::PairedPitch,
@@ -544,6 +546,48 @@ mod tests {
             for input in inputs {
                 assert!(!input.reaches_at_once(slot(channel, 0)), "{input:?}");
                 assert!(input.reaches_at_once(slot(channel, 3)), "{input:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn ar_reaches_slots_14_and_on_a_sample_after_its_write_and_the_others_two() {
+        // AR 31 written before sample 0, then a key-on edge delivered
+        // straight to each operator's envelope on sample `at`: the key-on
+        // is instant once the operator has taken AR up.
+        for index in 0..CHANNELS {
+            for operator in 0..OPERATORS {
+                let instant_from = if slot(index, operator) >= 14 { 1 } else { 2 };
+                for at in 0..4 {
+                    let mut channel = Channel::new(index);
+                    channel.operators[operator].write(0x5, 0x1F);
+                    for _ in 0..at {
+                        channel.clock(
+                            [PitchRegisters::default(); OPERATORS],
+                            LfoOutput::default(),
+                            None,
+                            false,
+                        );
+                    }
+                    let mut operator_now = channel.operators[operator];
+                    operator_now.take_up(|input| input.reaches_at_once(slot(index, operator)));
+                    operator_now.clock_envelope(
+                        crate::key::KeyInput {
+                            edges: crate::key::Edges::One(true),
+                            level: true,
+                        },
+                        false,
+                        0,
+                        None,
+                    );
+                    assert_eq!(
+                        operator_now.envelope.attenuation == 0,
+                        at >= instant_from,
+                        "channel {} S{}, key-on on sample {at}",
+                        index + 1,
+                        operator + 1
+                    );
+                }
             }
         }
     }

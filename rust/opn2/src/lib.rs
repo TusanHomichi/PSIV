@@ -23,9 +23,9 @@
 //!   port layout.
 //! - Black-box measurement of a chip's output against register stimuli: the
 //!   write latencies on every channel (see [Timing](#timing)), the envelope
-//!   update's order within a sample and its step patterns' phase, the
-//!   discrete DAC ladder's step sizes, and the 9-bit cut and clipping order
-//!   of the carriers' sum.
+//!   update's order within a sample, its step patterns' phase and its
+//!   counter's overflow, the discrete DAC ladder's step sizes, and the 9-bit
+//!   cut and clipping order of the carriers' sum.
 //!
 //! Where none of these settles a detail, the model's choice is named where
 //! it is made, such as the vibrato steps between zero and full depth. Each
@@ -78,7 +78,10 @@
 //! The slot each operator computes in decides which inputs it takes up a
 //! sample late (see the `timing` module): S1 every one, S4 none, and S2 and
 //! S3 TL, MUL and the F-number on some channels, the F-number on more of
-//! them when its `$A0` lands right behind its `$A4`. On S1 and S4, against
+//! them when its `$A0` lands right behind its `$A4`. AR comes a sample later
+//! still, on every slot: its slot rule is TL's, from the value written a
+//! sample before. So a key-on reaching the envelope on the sample AR is
+//! written still finds the old AR, on every channel and slot. On S1 and S4, against
 //! channel 1, channel 2 hears every write a sample later. Channels 3 and 5
 //! hear a key-on a sample sooner and every other write the same. Channel 4
 //! hears a key-on the same, pan the same, and TL, MUL, the F-number, FB and
@@ -89,7 +92,8 @@
 //! Envelope steps land on updates, every third sample: samples 2, 5, 8 and
 //! on, counted from reset. Within a sample the update comes before the key
 //! edges arriving that sample, and the envelope's turns from attack to decay
-//! and from decay to sustain come between them. The key-off row was measured
+//! and from decay to sustain come after them on an update sample (see the
+//! `envelope` module for the turns between updates). The key-off row was measured
 //! with writes before samples 4000, 4001 and 4002 from reset, one sample past
 //! a multiple of 3 and the two after, and its three latencies on S2-S4 fix
 //! both the cycle's place after reset and that order: no other place or
@@ -98,19 +102,27 @@
 //! first steps fall on the measured updates of the global counter: D1R 16
 //! heard 11, 10 and 9 samples after those three writes, D1R 13 83, 82 and 81,
 //! RR 7 11, 10 and 9, and RR 3 227, 226 and 225. After an AR 31 key-on, the
-//! envelope turns to decay on the next sample, so the first decay step comes
-//! with the first update at least two samples after the key-on reaches the
-//! envelope. At D1R 24 on key code 16 that step is heard 6, 7 and 7 samples
+//! envelope turns to decay on the next sample, or at once on an update
+//! sample, so the first decay step comes with the first update at least two
+//! samples after the key-on reaches the envelope. The counter's overflow,
+//! which skips 0, brings every slow step 3 samples sooner each 12,285
+//! samples from the first, 12,288 samples after reset (see the `tables`
+//! module). At D1R 24 on key code 16 that step is heard 6, 7 and 7 samples
 //! after a key-on written before those three samples, which also fixes the
 //! phase of the fast rates' step patterns (see the `tables` module). An
 //! AR 20 key-on's attack likewise starts at the first update after the key
 //! edge, and is first heard 66, 66 and 67 samples after the same three
 //! writes at F-number 0x430.
 //!
-//! Two more measurements settle the rest of that order. The turns chain: an
-//! AR 30 or 31 key-on at SL 0 holds full level at every D1R, written at
-//! each of the three places, so the attack turns to decay and on to sustain
-//! in one sample, before any decay step. And a key-on edge takes the place
+//! More measurements settle the rest of that order. The turns chain on an
+//! update: an AR 30 or 31 key-on at SL 0 holds full level at every D1R,
+//! written at each of the three places, so the attack turns to decay and on
+//! to sustain before any decay step. The turn to sustain waits for an
+//! update and takes its place, so such a note's first D2R step comes with
+//! the second update from the key edge, counting one on the edge's own
+//! sample: at D2R 28 or 31 on channel 1's S4, it is heard 7, 6 and 8
+//! samples after key-ons written before samples 200, 201 and 202, and on
+//! channel 4's S2 and channel 6's S3 8, 7 and 6. And a key-on edge takes the place
 //! of its sample's update: an RR 15 note keyed off, then on again at AR 0
 //! 2, 3, 4, 5, 8 or 12 samples later, so that the new attack stands still,
 //! keeps exactly the release steps of the updates strictly between the two
@@ -155,7 +167,7 @@ use channel::Channel;
 use lfo::Lfo;
 use registers::SpecialPitches;
 use resample::Resampler;
-use tables::EG_COUNTER_MASK;
+use tables::next_eg_counter;
 use timer::Timers;
 
 /// The NTSC Mega Drive's FM clock: 53.693175 MHz divided by 7.
@@ -246,7 +258,7 @@ pub struct Opn2 {
     address: Address,
     /// Native samples until the next envelope update.
     eg_divider: u8,
-    /// The 12-bit envelope update counter.
+    /// The 12-bit envelope update counter, which skips 0 on overflow.
     eg_counter: u16,
     resampler: Resampler,
 }
@@ -373,7 +385,7 @@ impl Opn2 {
         self.lfo.clock();
         let eg_counter = (self.eg_divider == 0).then_some(self.eg_counter);
         if eg_counter.is_some() {
-            self.eg_counter = (self.eg_counter + 1) & EG_COUNTER_MASK;
+            self.eg_counter = next_eg_counter(self.eg_counter);
             self.eg_divider = EG_DIVIDER - 1;
         } else {
             self.eg_divider -= 1;
