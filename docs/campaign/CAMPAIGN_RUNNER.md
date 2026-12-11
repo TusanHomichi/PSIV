@@ -378,9 +378,10 @@ add up to the tape, but no check replays one alone.
 
 **The extension build.** The plain debug extension replays chapter one
 (32,308 frames) in 359.7 s, 90 frames/s, which would take about nineteen hours
-for the current 84-chapter route (6,260,544 frames). Sampling the process shows the time in the YM2612 core
-(`ym3438.c`, which `cc` compiles at -O0 in a dev profile) and in godot-rust's
-strict safeguards, not in the session. The same chapter takes 30.5 s, 1,059
+for the current 84-chapter route (6,260,544 frames). Sampling the process showed the time in the YM2612 core
+(then Nuked OPN2's `ym3438.c`, compiled at -O0 in a dev profile, since
+replaced by the `opn2` crate) and in godot-rust's strict safeguards, not in
+the session. The same chapter takes 30.5 s, 1,059
 frames/s, with `CARGO_PROFILE_DEV_OPT_LEVEL=3` and debug assertions off. The
 library lands at the path the `.gdextension` names, so a later plain
 `cargo build -p psiv-godot` replaces it with the slow one again. The replay

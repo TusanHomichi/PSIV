@@ -1,0 +1,43 @@
+# What the workspace may depend on (`cargo deny check licenses sources`,
+# the flake's rust-deny check). Only the licences below: no GPL, LGPL or
+# AGPL crate can reach the game or its tools, a crate with no licence
+# fails, and crates come from crates.io alone. Every target is checked, so
+# Windows- and macOS-only crates count too. Copyleft emulator code stays
+# dev-only under oracle/, outside this graph and out of every release.
+
+[graph]
+all-features = true
+
+[licenses]
+# The licences the graph needs; an entry no crate's licence names fails,
+# so the list cannot grow stale. A crate under `MIT OR Apache-2.0` is
+# taken under MIT, so Apache-2.0 needs no entry.
+allow = [
+    # The workspace's own crates, opn2 included, and most dependencies.
+    "MIT",
+    # The godot crates (psiv-godot's GDExtension binding). MPL-2.0's
+    # copyleft covers only those crates' own files, linked unchanged.
+    "MPL-2.0",
+    # unicode-ident and unicode-properties, alongside MIT.
+    "Unicode-3.0",
+    # foldhash.
+    "Zlib",
+    # inotify and inotify-sys (notify on Linux).
+    "ISC",
+    # notify.
+    "CC0-1.0",
+    # xxhash-rust.
+    "BSL-1.0",
+]
+unused-allowed-license = "deny"
+confidence-threshold = 0.93
+
+[licenses.private]
+# Workspace crates are `publish = false`; they are checked like any other.
+ignore = false
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

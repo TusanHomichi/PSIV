@@ -141,7 +141,7 @@ How to read a row:
 
 | Feature | Owning paths | Player reach | Focused test | Ledger |
 | --- | --- | --- | --- | --- |
-| Sound driver, sequence playback and chip output | `rust/psiv-sound/src/lib.rs`, `rust/psiv-sound/src/driver.rs`, `rust/psiv-sound/src/sequence.rs`, `rust/psiv-sound/src/commands.rs`, `rust/psiv-sound/src/fm.rs`, `rust/psiv-sound/src/psg.rs`, `rust/psiv-sound/src/dac.rs`, `rust/psiv-sound/src/trace.rs`, `rust/psiv-sound/build.rs` | Music and effects play through the ported driver with `AudioMix` master/FM/PSG balance, mute, and mono fold controls as screens and commands change | `cargo test --manifest-path rust/Cargo.toml -p psiv-sound --lib` | [The sound driver](sound/SOUND_DRIVER.md) |
+| Sound driver, sequence playback and chip output | `rust/psiv-sound/src/lib.rs`, `rust/psiv-sound/src/driver.rs`, `rust/psiv-sound/src/sequence.rs`, `rust/psiv-sound/src/commands.rs`, `rust/psiv-sound/src/fm.rs`, `rust/psiv-sound/src/psg.rs`, `rust/psiv-sound/src/dac.rs`, `rust/psiv-sound/src/trace.rs`, `rust/opn2/src/lib.rs` | Music and effects play through the ported driver with `AudioMix` master/FM/PSG balance, mute, and mono fold controls as screens and commands change | `cargo test --manifest-path rust/Cargo.toml -p psiv-sound -p opn2` | [The sound driver](sound/SOUND_DRIVER.md) |
 | Sound extraction and pack records | `rust/psiv-pack/src/sound/`, `rust/psiv-pack/src/sound_defs.rs`, `rust/psiv-data/src/sound.rs`, `rust/psiv-data/src/sound/schema.rs` | The music and effects in the native build come from the extracted cartridge records | `cargo test --manifest-path rust/Cargo.toml -p psiv-pack --lib sound::` | [Sound extraction](sound/SOUND_EXTRACTION.md) |
 
 ## data and extraction — ROM readers, pack and pack validation

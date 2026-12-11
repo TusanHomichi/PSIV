@@ -115,6 +115,33 @@ fn a_missing_file_is_refused() {
 }
 
 #[test]
+fn an_archive_carrying_a_c_sound_core_is_refused() {
+    // The FM synthesizer is the MIT `opn2` crate compiled into the
+    // extension; no release carries the old LGPL Nuked OPN2 sources.
+    for platform in PLATFORMS {
+        let dir = scratch_dir("chk-sound-core");
+        let folder = platform.archive_name(VERSION);
+        assert!(
+            platform.files().iter().all(|name| !name.contains("nuked")),
+            "{}",
+            platform.name
+        );
+        let mut files = release_files(&platform);
+        for name in ["ym3438.c", "ym3438.h"] {
+            files.insert(format!("{folder}/nuked-opn2/{name}"), false);
+        }
+        let arc = write_synthetic_archive(dir.path(), &platform, &files);
+        assert_eq!(
+            assemble::check(&arc, &platform).expect("check"),
+            vec![
+                format!("unexpected: {folder}/nuked-opn2/ym3438.c"),
+                format!("unexpected: {folder}/nuked-opn2/ym3438.h"),
+            ]
+        );
+    }
+}
+
+#[test]
 fn another_platforms_archive_is_refused_by_name() {
     let dir = scratch_dir("chk-wrong-name");
     let win_arc = write_synthetic_archive(dir.path(), &WINDOWS, &release_files(&WINDOWS));

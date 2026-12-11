@@ -167,9 +167,11 @@ and tapes), `godot-gl` (the shell's Godot opening both a software OpenGL/GLX
 context and a software OpenGL ES/EGL context under the shell's Xvfb, so a
 nixpkgs bump that breaks either display path fails at its PR:
 [#538](https://github.com/TusanHomichi/PSIV/issues/538),
-[#770](https://github.com/TusanHomichi/PSIV/issues/770)), plus ruff's syntax and
-undefined-name rules over the Python; the Rust build fetches the Genesis Plus GX
-sound core at the commit `oracle/build_core.sh` pins. The rest of the Python
+[#770](https://github.com/TusanHomichi/PSIV/issues/770)), `cargo deny check
+licenses sources` against [`rust/deny.toml`](../../rust/deny.toml)'s licence and
+source allowlist, plus ruff's syntax and undefined-name rules over the Python.
+The Rust build fetches no third-party C: the YM2612 is the workspace's
+[`opn2`](../../rust/opn2/src/lib.rs) crate. The rest of the Python
 suite, much of which reads the ROM, the disassembly, and the pack, does not run
 there, so a test in it cannot show it fails on a PR's base (the negative check);
 no ROM or derived asset reaches the runner. When the pack builder changes,

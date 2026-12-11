@@ -32,17 +32,17 @@ times a second, so an always-on trace grew without bound for the life of the pro
 
 ## YM core decision
 
-`build.rs` compiles the repository's existing Nuked OPN2 translation unit at
-`oracle/gpgx-src/core/sound/ym3438.c` with YM2612 mode enabled. A small C
-wrapper hides the large chip state, converts register writes to the OPN2
-address/data port protocol, clocks the 24 internal cycles per native 53.267
-kHz chip sample, and linearly resamples that stream to the requested 44.1 kHz
-output. This is cleaner and safer than a partial Rust rewrite of the
-accuracy-critical envelope/phase core, and it keeps the oracle's existing
-source and license provenance in one place. The source's LGPL notice remains
-authoritative for any distributable build. Nuked keeps the chip type in a
-process-wide global, so `Ym2612::new` sets it once through a `std::sync::Once`
-rather than on every construction, which raced between threads.
+The YM2612 is the workspace's [`opn2`](../opn2/src/lib.rs) crate: a
+clean-room, std-only, MIT model of the chip built from public hardware
+documentation and black-box measurement, with no unsafe code and no C. `fm.rs`
+holds one `opn2::Opn2` in its discrete YM2612 mode. It writes registers by bank
+and number, which land on a native 53.267 kHz sample boundary, and renders
+through `opn2`'s exact linear resampler at 44.1 kHz. `FM_GAIN` (33/16) keeps
+the loudness of the C core it replaced, and each side is clamped to signed
+16-bit full scale. `tests/fm_pcm.rs` pins the PCM of synthetic sequences bit
+for bit, and the cutover's evidence is in
+[the source notes](../../docs/source-notes/README.md#other-recorded-deviations).
+Each machine owns its chip outright, so no state is shared between threads.
 
 The SN76489 is implemented directly in `psg.rs`: latch/data writes, three
 tone counters, attenuation, noise control, and the 15-bit LFSR are all native

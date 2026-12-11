@@ -230,8 +230,7 @@ save slot info, and system details to file the report for you.
 ## License
 
 PSIV's own code is under the MIT License (`LICENSE.txt`).
-`THIRD-PARTY-NOTICES.txt` lists the software it includes and their licenses,
-and `nuked-opn2` holds the source of its sound chip emulation. Phantasy Star
-IV is Sega's, and PSIV is not affiliated with Sega. What PSIV carries from the
+`THIRD-PARTY-NOTICES.txt` lists the software it includes and their licenses.
+Phantasy Star IV is Sega's, and PSIV is not affiliated with Sega. What PSIV carries from the
 game is listed in its
 [license section](https://github.com/TusanHomichi/PSIV#license-and-third-party-code).

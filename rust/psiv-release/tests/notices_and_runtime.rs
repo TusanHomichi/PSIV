@@ -310,19 +310,8 @@ fn identical_texts_are_written_once() {
     assert_eq!(texts.entries.len(), 2);
 }
 
-const NUKED_SOURCE: &str = "\
-#ifdef HAVE_YM3438_CORE
-/*
- * Copyright (C) 2017-2022 Alexey Khokholov (Nuke.YKT)
- *
- * This file is part of Nuked OPN2.
- */
-#include \"ym3438.h\"
-";
-
 struct NoticesFixture {
     dir: psiv_testkit::TempDir,
-    sound: PathBuf,
     sysroot: PathBuf,
     godot_json: PathBuf,
     metadata: CargoMetadata,
@@ -330,10 +319,6 @@ struct NoticesFixture {
 
 fn setup_notices_fixture() -> NoticesFixture {
     let dir = scratch_dir("ntc-fix");
-    let sound = dir.join("sound");
-    fs::create_dir_all(&sound).unwrap();
-    fs::write(sound.join("ym3438.c"), NUKED_SOURCE).unwrap();
-    fs::write(sound.join("ym3438.h"), "/* header */\n").unwrap();
     let sysroot = dir.join("sysroot");
     let licenses = sysroot.join("share/doc/rust/licenses");
     fs::create_dir_all(&licenses).unwrap();
@@ -407,7 +392,6 @@ fn setup_notices_fixture() -> NoticesFixture {
     fs::write(&godot_json, serde_json::to_string(&godot_val).unwrap()).unwrap();
     NoticesFixture {
         dir,
-        sound,
         sysroot,
         godot_json,
         metadata,
@@ -419,7 +403,6 @@ fn write_with_fix(
     pinned: &str,
     psiv_commit: &str,
 ) -> Result<Vec<PathBuf>, NoticeError> {
-    let commit = "c".repeat(40);
     notices::write_notices(
         &fix.godot_json,
         &fix.dir.join("out"),
@@ -429,8 +412,6 @@ fn write_with_fix(
             pinned,
             metadata: Some(fix.metadata.clone()),
             rust_toolchain: Some(("rustc 9.9.9".to_owned(), fix.sysroot.clone())),
-            sound: Some(&fix.sound),
-            commit: Some(&commit),
             psiv_commit: Some(psiv_commit),
             ..WriteNoticesOptions::default()
         },
@@ -441,33 +422,51 @@ fn write_with_fix(
 fn every_file_is_written_and_names_its_parts() {
     let fix = setup_notices_fixture();
     let d40 = "d".repeat(40);
-    let c40 = "c".repeat(40);
     let written = write_with_fix(&fix, "4.7.1", &d40).expect("write notices");
-    let expected: Vec<PathBuf> = notices::FILES
-        .iter()
-        .map(|n| fix.dir.join("out").join(n))
-        .collect();
-    assert_eq!(written, expected);
+    let out = fix.dir.join("out");
+    assert_eq!(written, vec![out.join("THIRD-PARTY-NOTICES.txt")]);
     let text = fs::read_to_string(&written[0]).unwrap();
     for part in [
         "Godot Engine 4.7.1-stable (official)",
         "Expat text",
-        "Nuked OPN2",
-        c40.as_str(),
-        "Alexey Khokholov",
         "serde 1.0.0",
         "https://crates.io/crates/serde/1.0.0",
         "crate MIT text",
         "rustc 9.9.9",
-        "GNU LESSER GENERAL PUBLIC LICENSE",
+        &format!("This build's complete source is PSIV commit {d40}"),
         &format!("https://github.com/TusanHomichi/PSIV/tree/{d40}"),
-        "oracle/build_core.sh --sources",
     ] {
         assert!(text.contains(part), "missing {part}");
     }
-    assert_eq!(
-        fs::read_to_string(fix.dir.join("out/nuked-opn2/ym3438.c")).unwrap(),
-        NUKED_SOURCE
+}
+
+#[test]
+fn the_notices_ship_no_copyleft_sound_core() {
+    // The FM synthesizer is PSIV's own MIT `opn2` crate: no C sound core,
+    // its LGPL text or its sources travel with a release.
+    let fix = setup_notices_fixture();
+    write_with_fix(&fix, "4.7.1", &"d".repeat(40)).expect("write notices");
+    let out = fix.dir.join("out");
+    let names: Vec<String> = fs::read_dir(&out)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, ["THIRD-PARTY-NOTICES.txt"]);
+    let text = fs::read_to_string(out.join("THIRD-PARTY-NOTICES.txt")).unwrap();
+    for absent in [
+        "Nuked",
+        "ym3438",
+        "nuked-opn2",
+        "LESSER GENERAL PUBLIC",
+        "LGPL",
+    ] {
+        assert!(!text.contains(absent), "the notices mention {absent}");
+    }
+    assert!(
+        !notices::kept_licenses_dir()
+            .join("LGPL-2.1-or-later.txt")
+            .exists(),
+        "no shipped component is under the LGPL"
     );
 }
 
@@ -483,24 +482,6 @@ fn a_moving_source_reference_is_refused() {
     let fix = setup_notices_fixture();
     let err = write_with_fix(&fix, "4.7.1", "main").expect_err("moving ref");
     assert!(err.0.contains("full commit hash"), "{}", err.0);
-}
-
-#[test]
-fn a_missing_or_foreign_sound_source_is_refused() {
-    let fix = setup_notices_fixture();
-    fs::write(fix.sound.join("ym3438.c"), "/* something else */\n").unwrap();
-    let err1 = write_with_fix(&fix, "4.7.1", &"d".repeat(40)).expect_err("foreign source");
-    assert!(err1.0.contains("Nuked OPN2's notice"), "{}", err1.0);
-    fs::remove_file(fix.sound.join("ym3438.c")).unwrap();
-    let err2 = write_with_fix(&fix, "4.7.1", &"d".repeat(40)).expect_err("missing source");
-    assert!(err2.0.contains("build_core.sh --sources"), "{}", err2.0);
-}
-
-#[test]
-fn the_commit_is_the_one_build_core_pins() {
-    let script = fs::read_to_string(repo_root().join("oracle/build_core.sh")).unwrap();
-    let commit = notices::pinned_gpgx(&repo_root().join("oracle/build_core.sh")).unwrap();
-    assert!(script.contains(&format!("\nCOMMIT={commit}\n")));
 }
 
 #[test]

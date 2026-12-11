@@ -707,6 +707,36 @@ agility and dexterity, and enemy paralysis clearing each turn.
     Retail reads samples through the 68k bank window, and the bus waits
     that adds are not counted, so the port's rates are slightly high.
 
+- **YM2612: the clean-room `opn2` model (2026-12-11).** `psiv-sound`'s FM
+  chip is [`opn2`](../../rust/opn2/src/lib.rs), PSIV's own std-only MIT
+  model of the discrete YM2612. It replaced Nuked OPN2, the LGPL C core the
+  build compiled from the Genesis Plus GX checkout. `opn2` is written from
+  public sources only: the YM2608 (OPNA) Application Manual's FM section,
+  Nemesis's and Sauraen's YM2612 hardware notes, Mega Drive hardware notes,
+  and black-box measurement of a chip's output. No emulator source was
+  consulted. Its crate docs name the source of each table and choice, and
+  what it leaves out (the busy flag, writes landing inside a sample, the
+  LSI test registers, a console's analog filter).
+  - Each register write lands on a native sample boundary, at the
+    write's tick. The C bridge clocked its core 2 to 26 internal cycles
+    past each write.
+  - `FM_GAIN` ([`fm.rs`](../../rust/psiv-sound/src/fm.rs)) scales `opn2`'s
+    ±2048 full scale by 33/16, so a channel level `L` sounds as
+    `33 × L / 32768`, the previous core's level, clamped to signed 16-bit.
+  - A black-box comparison ran both cores over PSIV's music and effects
+    before the cutover (the verification lane's reports; not in the
+    repository). With every write on a sample boundary for both, 107 of
+    120 audible records are bit-exact and none is below 20 dB SNR (lowest
+    44.3 dB). On the path PSIV ships, each tick's writes at that tick's
+    sample, RMS level differs by +0.01 dB median and −1.20 dB at worst.
+    No record panics or clamps, and with the ×2.0625 gain the median
+    record's level is 0.00 dB from the previous core's.
+  - Differences left from that comparison: effect `$CA` on the shipped
+    path at the native rate (spectral correlation 0.705 against an
+    earlier `opn2`'s 0.741), and `$98` and `$EB` with writes aligned (88.2
+    and 67.5 dB: one envelope step after a channel is keyed off and on
+    again 4 samples apart, on a slot with SL 15 and D2R above 0).
+
 ## Public reverse-engineering references used
 
 - `squidfeatures/ps4disasm` (`ps4.asm`, `ps4.constants.asm`), including the documented record layouts and stable symbolic IDs.

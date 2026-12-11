@@ -135,6 +135,7 @@ Add a row here when a new rule gets an owner.
 | Toolchain and Godot version; build, pack and launch commands | [Development guide](DEVELOPMENT.md#current-environment) |
 | Gate commands, the heavy-run lock, coverage and repository-owned checks | [Development guide](DEVELOPMENT.md#gate-and-coverage) |
 | File size | [Development guide](DEVELOPMENT.md#file-size) |
+| Licenses and sources a Rust dependency may have | [rust/deny.toml](../rust/deny.toml) |
 | Bug reporting format and agent-assisted filing | [Bug reporting guide](REPORTING.md) |
 | External contributor and fork PR guide | [Contributing](../CONTRIBUTING.md) |
 | Cartridge comparison method and lanes | [Oracle guide](../oracle/README.md) |

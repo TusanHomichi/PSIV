@@ -58,9 +58,9 @@ can live anywhere.
 `./oracle/build_core.sh` fetches Genesis Plus GX at its pinned commit
 `2d7131c5efa606f649d36e1685a8ca47c24f31b3` into the ignored `oracle/gpgx-src/`,
 applies `oracle/patches/`, and builds the oracle's core (it needs `git`, GNU
-`patch`, `make`, and a C toolchain). `psiv-sound`'s build script compiles the
-core's sound-chip sources from there, so every Rust build that includes
-`psiv-godot` or the whole workspace needs it first.
+`patch`, `make`, and a C toolchain). Only the oracle uses it: the game's Rust
+build compiles no C, and its YM2612 is the workspace's own
+[`opn2`](../../rust/opn2/src/lib.rs) crate.
 
 The oracle host is separate and needs no preparation step: `./oracle/verify.sh`
 and every entry point that runs the host compile `oracle/host/` themselves
@@ -144,7 +144,6 @@ and started headless, as a first run, on its own system. It runs on every pull
 request that touches the packaging, and pushing a version tag (for example
 `v1.1.0`) publishes the archives as that tag's GitHub release.
 
-The notices identify the exact PSIV source revision and pinned Nuked OPN2
-source, include the license texts and sound sources, and link the matching
-rebuild instructions. Pull-request and manual workflow runs validate archives
+The notices identify the exact PSIV source revision, list Godot's and every
+linked Rust crate's license, and include the license texts. Pull-request and manual workflow runs validate archives
 without publishing a release; never send private ROM inputs to those runners.

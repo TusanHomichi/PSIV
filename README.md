@@ -82,14 +82,12 @@ release archive, you need:
 | Python | 3.10 or newer | standard library only, for the checkout launcher (`tools/godot.py`) |
 | Rust | the toolchain in [`rust-toolchain.toml`](rust-toolchain.toml) | install [rustup](https://rustup.rs/); it fetches the pinned toolchain on first use |
 | Godot | the version in [`.godot-version`](.godot-version), standard build | from the [Godot download archive](https://godotengine.org/download/archive/) |
-| git, GNU `patch`, `make`, a C compiler | any recent | fetch and compile the sound chip's sources |
 
 From a directory of your choice:
 
 ```bash
 git clone https://github.com/TusanHomichi/PSIV.git
 cd PSIV
-./oracle/build_core.sh
 cargo run --release --manifest-path rust/Cargo.toml -p psiv-pack -- "/path/to/Phantasy Star IV (USA).md" runtime-pack
 cargo build --manifest-path rust/Cargo.toml -p psiv-godot
 export PSIV_GODOT=/path/to/godot
@@ -97,17 +95,14 @@ python3 tools/godot.py prepare
 PSIV_SAVE_DIR="$PWD/saves" python3 tools/godot.py run
 ```
 
-1. `./oracle/build_core.sh` fetches the pinned Genesis Plus GX sources into
-   `oracle/gpgx-src/`. The game compiles one file of them, the sound chip
-   emulation, into itself.
-2. `psiv-pack` builds the data pack from your ROM into `runtime-pack/` in a
+1. `psiv-pack` builds the data pack from your ROM into `runtime-pack/` in a
    few seconds. The ROM can live anywhere.
-3. `cargo build` compiles the GDExtension library for Godot.
-4. `PSIV_GODOT` names your Godot executable (or put it on `PATH` as `godot` and
+2. `cargo build` compiles the GDExtension library for Godot.
+3. `PSIV_GODOT` names your Godot executable (or put it on `PATH` as `godot` and
    skip that line). `python3 tools/godot.py prepare` verifies the Godot build
    and writes `godot/.godot/`, which a fresh clone needs before the game's
    classes load.
-5. `python3 tools/godot.py run` starts the game from an isolated run root.
+4. `python3 tools/godot.py run` starts the game from an isolated run root.
    Godot arguments go after `--` (`python3 tools/godot.py run -- --help`), and
    saves go to `PSIV_SAVE_DIR`. To try the built-in zero-ROM MIT starter pack
    instead of building `runtime-pack/`, run:
@@ -195,11 +190,10 @@ Third-party code is fetched at build time, never committed:
 - **Genesis Plus GX** (`oracle/build_core.sh`, pinned commit
   `2d7131c5efa606f649d36e1685a8ca47c24f31b3`) is under a non-commercial license.
   Its emulator core is test tooling for the oracle and is never part of the
-  game, with one exception:
-- **Nuked OPN2** (`ym3438.c`, from the same checkout) is compiled into the game's
-  library for the sound chip. It is under the LGPL-2.1-or-later; its notice is
-  in the source, and each release download carries its license in
-  `THIRD-PARTY-NOTICES.txt` and its source in `nuked-opn2/`.
+  game. The game's sound chip is PSIV's own MIT
+  [`opn2`](rust/opn2/src/lib.rs) crate, a clean-room YM2612 model.
+  [`rust/deny.toml`](rust/deny.toml) lists the only licenses a Rust
+  dependency may carry, and none of them is the GPL, LGPL or AGPL.
 - **The `ps4disasm` disassembly**
   ([alechenninger/ps4disasm](https://github.com/alechenninger/ps4disasm)) is a
   research reference for developers; the game does not use it.

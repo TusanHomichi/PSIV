@@ -97,19 +97,6 @@
         let spec = (builtins.fromTOML (builtins.readFile ./rust-toolchain.toml)).toolchain; in
         pkgs.rust-bin.fromRustupToolchain (spec // { components = (spec.components or [ ]) ++ extra; });
 
-      # psiv-sound compiles the Nuked OPN2 core from the Genesis Plus GX tree
-      # oracle/build_core.sh checks out (rust/psiv-sound/build.rs). The tree is
-      # third-party and not committed, so the checks fetch the same commit,
-      # read from that script.
-      gpgxCommit = builtins.head (builtins.match ".*\nCOMMIT=([0-9a-f]{40})\n.*"
-        (builtins.readFile ./oracle/build_core.sh));
-      gpgxFor = pkgs: pkgs.fetchFromGitHub {
-        owner = "libretro";
-        repo = "Genesis-Plus-GX";
-        rev = gpgxCommit;
-        hash = "sha256-tu/FTJDP+auXCDQ5DUbSLrRyCRdlD3dhPv2/PeBqeAc=";
-      };
-
       # The Rust tests that load the ROM-derived runtime-pack, which CI never
       # has: they panic without it instead of skipping (#15). The rest of the
       # workspace runs. Names are exact, so a renamed test runs again and fails
@@ -194,13 +181,14 @@
           strictDeps = true;
         };
 
-      # burrow.lib.project's Rust checks build a workspace from its own
-      # directory, and psiv-sound's build script reads ../../oracle, outside
-      # rust/. These are the same three checks (fmt, clippy on all targets
-      # with warnings as errors, the workspace tests) over the whole tree.
-      # The tests run in the test profile, as `cargo test` builds them
-      # (rust/Cargo.toml states its overflow checks and debug assertions).
-      # psiv-check's tests make throwaway Git repositories, so git is there.
+      # The Rust checks over the whole tree: fmt, clippy on all targets with
+      # warnings as errors, the workspace tests, and cargo-deny's licence and
+      # source allowlist (rust/deny.toml) over the dependency graph, read
+      # offline from the vendored crates. The tests run in the test profile,
+      # as `cargo test` builds them (rust/Cargo.toml states its overflow
+      # checks and debug assertions), from the whole tree because some read
+      # files outside rust/. psiv-check's tests make throwaway Git
+      # repositories, so git is there.
       rustChecks = pkgs:
         let
           craneLib = (burrow.inputs.crane.mkLib pkgs).overrideToolchain (toolchainFor pkgs [ ]);
@@ -212,10 +200,6 @@
             cargoToml = ./rust/Cargo.toml;
             cargoLock = ./rust/Cargo.lock;
             postUnpack = "cd $sourceRoot/rust && sourceRoot=.";
-            preBuild = ''
-              mkdir -p ../oracle/gpgx-src/core/sound
-              cp ${gpgxFor pkgs}/core/sound/ym3438.{c,h} ../oracle/gpgx-src/core/sound/
-            '';
             cargoExtraArgs = "--locked --workspace";
             CARGO_PROFILE = "";
           };
@@ -234,6 +218,13 @@
             passthru.testFiles = [ "rust/**" ];
             cargoTestExtraArgs = "--no-fail-fast -- --exact "
               + lib.concatMapStringsSep " " (name: "--skip ${name}") packTests;
+          });
+          # crane puts cargoExtraArgs before `deny`, where cargo takes only
+          # its global flags.
+          rust-deny = craneLib.cargoDeny (common // {
+            cargoExtraArgs = "--locked";
+            cargoDenyChecks = "licenses sources";
+            passthru.testFiles = [ ];
           });
         };
 
@@ -413,6 +404,7 @@
             (toolchainFor pkgs [ "rust-src" "rust-analyzer" ])
             g.godot
             g.xvfb
+            pkgs.cargo-deny
             pkgs.shellcheck
             pkgs.strace
             pkgs.git
