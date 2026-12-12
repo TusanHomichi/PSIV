@@ -472,6 +472,29 @@ fn links_in_the_seed_are_never_followed_or_copied() {
     }
 }
 
+#[test]
+fn failed_launch_restores_the_run_and_releases_both_logs() {
+    let dir = fixture();
+    let run = dir.join("runs/same");
+    fs::create_dir_all(&run).unwrap();
+    fs::write(run.join("out.log"), "previous output").unwrap();
+    fs::write(run.join("err.log"), "previous errors").unwrap();
+    let failed = sweep(&dir)
+        .args(["same", "--replace", "--binary"])
+        .arg(dir.join("missing"))
+        .output()
+        .unwrap();
+    assert_eq!(failed.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&failed.stderr).contains("cannot run"),
+        "{failed:?}"
+    );
+    assert_eq!(read(&run, "out.log"), "previous output");
+    assert_eq!(read(&run, "err.log"), "previous errors");
+    assert_eq!(fs::read_dir(run).unwrap().count(), 2);
+    assert_eq!(fs::read_dir(dir.join("runs")).unwrap().count(), 1);
+}
+
 #[cfg(unix)]
 #[test]
 fn an_earlier_run_is_kept_unless_replaced() {

@@ -112,20 +112,19 @@ fn check_target(out: &Path, args: &Args, command: &Command) -> io::Result<bool> 
     Ok(true)
 }
 
-fn prepare(
-    stage: &Path,
-    route: &Value,
-    seed: Option<(&Path, &str)>,
-    command: &mut Command,
-) -> io::Result<()> {
-    if let Some((seed, previous)) = seed {
-        copy_tree(&seed.join(previous), &stage.join(previous))?;
-    }
-    fs::write(stage.join("route.json"), format!("{route:#}\n"))?;
+// Windows can refuse a directory rename while files inside it are open.
+// Open the logs only after publishing the directory. Owning the command here
+// also closes both handles before a failed launch rolls the directory back.
+fn spawn(out: &Path, mut command: Command) -> io::Result<Child> {
     command
-        .stdout(File::create_new(stage.join("out.log"))?)
-        .stderr(File::create_new(stage.join("err.log"))?);
-    Ok(())
+        .stdout(File::create_new(out.join("out.log"))?)
+        .stderr(File::create_new(out.join("err.log"))?);
+    command.spawn().map_err(|e| {
+        Error::other(format!(
+            "cannot run {}: {e}",
+            Path::new(command.get_program()).display()
+        ))
+    })
 }
 
 pub(super) fn launch(
@@ -133,9 +132,9 @@ pub(super) fn launch(
     route: &Value,
     seed: Option<(&Path, &str)>,
     args: &Args,
-    command: &mut Command,
+    command: Command,
 ) -> io::Result<Child> {
-    let existing = check_target(out, args, command)?;
+    let existing = check_target(out, args, &command)?;
     if let Some((seed, previous)) = seed {
         check_seed(out, seed, previous)?;
     }
@@ -150,18 +149,18 @@ pub(super) fn launch(
     let old = scratch.join("old");
     let result = (|| {
         fs::create_dir(&stage)?;
-        prepare(&stage, route, seed, command)?;
+        if let Some((seed, previous)) = seed {
+            copy_tree(&seed.join(previous), &stage.join(previous))?;
+        }
+        fs::write(stage.join("route.json"), format!("{route:#}\n"))?;
         if existing {
             fs::rename(out, &old)?;
         }
-        let start = fs::rename(&stage, out).and_then(|()| match command.spawn() {
+        let start = fs::rename(&stage, out).and_then(|()| match spawn(out, command) {
             Ok(child) => Ok(child),
-            Err(e) => {
+            Err(error) => {
                 fs::rename(out, &stage)?;
-                Err(Error::other(format!(
-                    "cannot run {}: {e}",
-                    Path::new(command.get_program()).display()
-                )))
+                Err(error)
             }
         });
         if existing && start.is_err() {

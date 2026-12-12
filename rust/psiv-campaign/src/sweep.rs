@@ -227,7 +227,7 @@ fn sweep(argv: &[String]) -> Result<ExitCode, String> {
         &route,
         seed.as_deref().zip(previous.as_deref()),
         &args,
-        &mut command,
+        command,
     ) {
         Ok(child) => child,
         Err(e) if e.kind() == std::io::ErrorKind::InvalidInput => return Err(e.to_string()),
