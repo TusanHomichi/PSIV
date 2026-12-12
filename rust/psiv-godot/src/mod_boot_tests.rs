@@ -202,6 +202,48 @@ fn only_an_enabled_mod_of_the_folder_is_offered_for_disabling() {
 }
 
 #[test]
+fn skipping_mods_keeps_sandbox_saves_out_of_retail_slots() {
+    use psiv_data::mods::SavePlacement;
+
+    let (scratch, install, base, mods) = sandbox_with_mods("sandbox-saves", &[]);
+    let saves = scratch.join("saves");
+    let saved = ModSettings::default();
+    let folder = resolve_mod_source(None, false, &install);
+    let normal = boot_with(&install, &base, folder.clone(), &saved).unwrap();
+    let expected = SavePlacement::of(&normal.overlay, &saves);
+    assert_eq!(expected.dir, saves.join("mods/sandbox"));
+
+    install_mod_with(&mods, "broken", &json!({"requires": {"absent": "*"}}), &[]);
+    assert!(boot_with(&install, &base, folder, &saved).is_err());
+    for source in [
+        resolve_mod_source(None, true, &install),
+        resolve_mod_source(Some(OsStr::new("none")), false, &install),
+    ] {
+        let run = boot_with(&install, &base, source, &saved).unwrap();
+        assert!(loaded(&run).is_empty());
+        assert_eq!(SavePlacement::of(&run.overlay, &saves), expected);
+    }
+}
+
+#[test]
+fn a_current_pack_with_a_broken_descriptor_goes_to_setup_before_using_saves() {
+    let (_scratch, install, base, _) = sandbox_with_mods("broken-descriptor", &[]);
+    let file = base.join("mod.json");
+    for broken in [None, Some("{broken")] {
+        match broken {
+            None => fs::remove_file(&file).unwrap(),
+            Some(contents) => fs::write(&file, contents).unwrap(),
+        }
+        let source = resolve_mod_source(None, false, &install);
+        let run = boot_with(&install, &base, source, &ModSettings::default()).unwrap();
+        let problem = StartupPack::load(&run.overlay, run.validated)
+            .err()
+            .expect("a root with unknown save placement must not reach the title");
+        assert_eq!(problem.path(), Some(file.as_path()));
+    }
+}
+
+#[test]
 fn a_root_the_game_cannot_read_boots_unmodified_from_every_source() {
     let (scratch, install, sandbox, mods) = sandbox_with_mods("boot-root-states", &[]);
     let mod_a = install_mod(&mods, "a", &[]);

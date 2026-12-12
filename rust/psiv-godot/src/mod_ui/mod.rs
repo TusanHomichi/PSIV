@@ -416,10 +416,7 @@ impl Field {
             }
             Err(failure) => {
                 godot_error!("mod load failed: {}", failure.error);
-                let view = ModErrorView::from_failure(
-                    &failure,
-                    !self.settings_store.is_verification_neutral(),
-                );
+                let view = ModErrorView::from_failure(&failure, self.settings_store.can_save());
                 let screen = ModErrorScreen::create(view, self.mod_ui_scale_pct());
                 self.base_mut().add_child(&screen);
                 self.mod_error_screen = Some(screen);

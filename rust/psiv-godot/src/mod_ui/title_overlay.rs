@@ -337,6 +337,10 @@ impl TitleModsOverlay {
         self.last_glyphs = family;
         let scale = self.current_layout().scale;
         let hints: &[(PromptAction, &str)] = match family {
+            _ if !self.state.settings_writable => &[
+                (PromptAction::Navigate, "Move"),
+                (PromptAction::Cancel, "Close"),
+            ],
             ControllerGlyphs::Auto | ControllerGlyphs::Keyboard => &[
                 (PromptAction::Mods, "Toggle Mods"),
                 (PromptAction::Navigate, "Move"),
@@ -476,7 +480,7 @@ impl TitleModsOverlay {
     fn on_apply_and_reload(&mut self) {
         if !self.state.settings_writable {
             self.set_modal_status(
-                "This run never writes settings.json (a verification run): mod changes are not saved.",
+                "Settings are read-only this session. Mod changes cannot be saved.",
                 TEXT_ERROR,
             );
             return;

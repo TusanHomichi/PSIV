@@ -138,7 +138,10 @@ release folder) to create a mod:
 - `schema_version`: `1`, the version of `mod.json` itself.
 - `id`: 1–64 lowercase ASCII letters, digits, `.`, `-` or `_`, starting with a
   letter or digit (excluding reserved Windows device names such as `con` or
-  `nul`).
+  `nul`). The game reserves `psiv` and `sandbox` on both installations.
+  If an older mod ID starts with `-` or `_`, give the mod a new ID and
+  check its position and switch in **Mods**. Settings upgrades skip those
+  IDs and keep the original file as a backup on the first save.
 - `version`: a semantic version (`1.0.0`, `2.0.0-beta.1`).
 - `kind`: `overlay` for a mod that patches the game; `total_conversion` for a
   complete pack that replaces the game's data (it carries whole tables at

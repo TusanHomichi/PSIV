@@ -197,6 +197,12 @@ pub(crate) const ANNOTATIONS: &[Annotation] = &[
         "label",
         false,
     ),
+    keyed(
+        "battle/formations.json",
+        &["inline_formations", "*", "enemies"],
+        "slot",
+        false,
+    ),
     grid(
         "battle/formations.json",
         &["position_grids", "*", "cells"],

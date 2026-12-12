@@ -85,21 +85,27 @@ pub(crate) fn boot(
     saved: &ModSettings,
 ) -> Result<ModBoot, Box<ModBootFailure>> {
     let catalog = match &source {
-        ModSourceMode::DisabledByEnv { .. } | ModSourceMode::IgnoredForSession { .. } => {
-            return Ok(unmodified(source, base_pack));
-        }
-        ModSourceMode::Directory { .. } => folder,
+        ModSourceMode::DisabledByEnv { .. }
+        | ModSourceMode::IgnoredForSession { .. }
+        | ModSourceMode::Directory { .. } => folder,
         ModSourceMode::ExplicitPaths { paths } => {
             ModCatalog::scan(base_pack, &Selection::Paths(paths.clone()))
         }
     };
     let Ok(catalog) = catalog else {
         // The root itself: `StartupPack` reports it and `PackSetup` rebuilds.
-        return Ok(unmodified(source, base_pack));
+        return Ok(unmodified(source, PackOverlay::base(base_pack)));
     };
+    let root = catalog.unmodified();
+    if matches!(
+        source,
+        ModSourceMode::DisabledByEnv { .. } | ModSourceMode::IgnoredForSession { .. }
+    ) {
+        return Ok(unmodified(source, root));
+    }
     let fail = |source, error, plan: Option<&ResolvedPlan>| {
-        if base_pack_broken(base_pack) {
-            return Ok(unmodified(source, base_pack));
+        if StartupPack::load(&root, None).is_err() {
+            return Ok(unmodified(source, root.clone()));
         }
         Err(Box::new(failure(source, error, plan, saved)))
     };
@@ -125,8 +131,8 @@ pub(crate) fn boot(
         Ok(loaded) => loaded,
         Err(error) => return fail(source, error, Some(&plan)),
     };
-    if validated.command_ui_art.is_none() && base_pack_broken(base_pack) {
-        return Ok(unmodified(source, base_pack));
+    if validated.command_ui_art.is_none() && StartupPack::load(&root, None).is_err() {
+        return Ok(unmodified(source, root));
     }
     if let Err(error) = compile_scenes(&overlay, &validated) {
         return fail(source, error, Some(&plan));
@@ -140,19 +146,13 @@ pub(crate) fn boot(
 }
 
 /// The unmodified pack, read directly.
-fn unmodified(source: ModSourceMode, base_pack: &Path) -> ModBoot {
+fn unmodified(source: ModSourceMode, overlay: PackOverlay) -> ModBoot {
     ModBoot {
         source,
-        overlay: PackOverlay::base(base_pack),
+        overlay,
         validated: None,
         skipped: Vec::new(),
     }
-}
-
-/// Whether the unmodified pack itself fails to load, so the failure is the
-/// pack's, not a mod's.
-fn base_pack_broken(base_pack: &Path) -> bool {
-    StartupPack::load(&PackOverlay::base(base_pack), None).is_err()
 }
 
 /// Compiles every mod scene against the composed data, as the session will.

@@ -159,19 +159,27 @@ impl PackOverlay {
         Ok((overlay, validated))
     }
 
+    /// Direct reads still need the root's identity and save policy.
+    pub(super) fn root_only(root: &Found) -> Self {
+        let info = ActivePack::of(root);
+        Self {
+            save_plan: root_only_plan(&info),
+            root: Some(info),
+            ..Self::base(&root.dir)
+        }
+    }
+
     fn compose(packs: &[Found], sources: &mut SourceMap) -> Result<Self, ModError> {
         let Some((root, overlays)) = packs.split_first() else {
             return Err(ModError::new("mods", "mod.json", "no root pack to load"));
         };
-        let root_info = ActivePack::of(root);
+        let root_info = &root.pack.manifest;
+        if overlays.is_empty() && matches!(root_info.kind, PackKind::Base | PackKind::Sandbox) {
+            return Ok(Self::root_only(root));
+        }
         let mut overlay = Self::base(&root.dir);
         overlay.active = overlays.iter().map(ActivePack::of).collect();
-        overlay.root = Some(root_info.clone());
-        let trusted = matches!(root_info.kind, PackKind::Base | PackKind::Sandbox);
-        if trusted && overlays.is_empty() {
-            overlay.save_plan = root_only_plan(&root_info);
-            return Ok(overlay);
-        }
+        overlay.root = Some(ActivePack::of(root));
         let opened: Vec<&kit_pack::OpenPack<PsivExt>> = packs.iter().map(|f| &f.pack).collect();
         let options = LoadOptions {
             provenance: Provenance::On,
@@ -282,6 +290,20 @@ impl PackOverlay {
     #[must_use]
     pub fn root(&self) -> Option<&ActivePack> {
         self.root.as_ref()
+    }
+
+    /// A playable session needs a known root before it can choose save slots.
+    ///
+    /// # Errors
+    ///
+    /// A raw pack opened for setup diagnostics has no valid descriptor.
+    pub fn require_root(&self) -> Result<&ActivePack, DataError> {
+        self.root().ok_or_else(|| {
+            DataError::invalid_table(
+                self.base_pack.join(super::MOD_MANIFEST_FILE),
+                "missing or invalid root pack descriptor",
+            )
+        })
     }
 
     /// Active overlays in exact load order (empty for an unmodified pack).

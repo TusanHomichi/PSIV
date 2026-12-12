@@ -164,6 +164,11 @@ impl SettingsStore {
         matches!(self.backing, Backing::Neutral(_))
     }
 
+    /// Only offer mod actions that persist a new list when the store can save.
+    pub(crate) fn can_save(&self) -> bool {
+        matches!(self.backing, Backing::File(Store::Writable(_)))
+    }
+
     /// What loading told the player once (a migration, a damaged file set
     /// aside, a newer file left untouched), if anything.
     pub(crate) fn load_notice(&self) -> Option<String> {
@@ -315,6 +320,7 @@ mod tests {
         assert!(!loc.verification_neutral);
 
         let mut store = SettingsStore::open(loc.clone(), &no_packs());
+        assert!(store.can_save());
         let mut updated = store.settings().clone();
         updated.gameplay.turbo_multiplier = 4;
         store.replace_game(updated).expect("save");
@@ -345,6 +351,7 @@ mod tests {
             verification_neutral: false,
         };
         let mut store = SettingsStore::open(loc, &no_packs());
+        assert!(!store.can_save());
         let mut updated = store.settings().clone();
         updated.audio.muted = true;
         let err = store
@@ -371,6 +378,7 @@ mod tests {
         };
         let unscanned = MigrationScan::unscanned("the game's pack could not be read");
         let mut store = SettingsStore::open(loc, &unscanned);
+        assert!(!store.can_save());
         let mut updated = store.settings().clone();
         updated.audio.muted = true;
         store

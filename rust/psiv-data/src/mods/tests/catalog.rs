@@ -200,6 +200,27 @@ fn the_root_must_be_a_root_pack_with_a_descriptor() {
 }
 
 #[test]
+fn both_shipped_root_ids_are_reserved_even_when_the_other_root_is_installed() {
+    for (kind, id) in [(PackKind::Base, "sandbox"), (PackKind::Sandbox, "psiv")] {
+        let (_scratch, base, mods) = synthetic("reserved-root");
+        write_json(&base, MOD_MANIFEST_FILE, &root_manifest(kind));
+        let candidate = init_mod(&mods, id, &json!({}));
+        for selection in [Selection::Folder(mods), Selection::Paths(vec![candidate])] {
+            let catalog = ModCatalog::scan(&base, &selection).unwrap();
+            let plan = catalog.plan(&ModSettings::default());
+            assert!(
+                plan.errors.iter().any(|error| matches!(error,
+                    kit_pack::resolver::PlanError::DuplicateId { id: duplicate, .. }
+                        if duplicate.as_str() == id
+                )),
+                "{plan:?}"
+            );
+            assert!(catalog.activate(&plan).is_err());
+        }
+    }
+}
+
+#[test]
 fn a_missing_mods_folder_is_an_empty_one_that_saves_normally() {
     let (_scratch, base, mods) = synthetic("catalog-missing");
     fs::remove_dir_all(&mods).unwrap();

@@ -118,6 +118,36 @@ fn a_version_1_file_migrates_its_options_and_mod_choices() {
 }
 
 #[test]
+fn legacy_mod_ids_with_leading_punctuation_leave_options_and_valid_choices_intact() {
+    for version in [1, 2] {
+        let (_dir, path) = settings_path("settings-legacy-mod-id");
+        let old = serde_json::json!({
+            "format_version": version,
+            "audio": {"muted": true},
+            "mods": {
+                "enabled": ["_wip", "alpha"],
+                "disabled": ["-hard", "beta"],
+                "load_order": ["-hard", "beta", "_wip", "alpha"]
+            }
+        })
+        .to_string();
+        fs::write(&path, &old).unwrap();
+        let mut store = open(&path);
+        assert!(store.settings().game.audio.muted);
+        assert_eq!(
+            store.settings().mods.entries,
+            [entry("beta", false), entry("alpha", true)]
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), old);
+        store.edit(|s| s.game.graphics.ui_scale_pct = 125);
+        assert!(matches!(store.save_if_dirty(), SaveOutcome::Saved));
+        let backup = path.with_file_name(format!("settings.json.v{version}.bak"));
+        assert_eq!(fs::read_to_string(backup).unwrap(), old);
+        assert_eq!(open(&path).settings(), store.settings());
+    }
+}
+
+#[test]
 fn a_version_2_file_without_a_mods_block_migrates() {
     let (_dir, path) = settings_path("settings-v2");
     fs::write(

@@ -1346,34 +1346,102 @@
                               "type": "integer"
                             },
                             "enemies": {
-                              "items": {
-                                "additionalProperties": false,
-                                "properties": {
-                                  "enemy_id": {
-                                    "maximum": 65535,
-                                    "minimum": 0,
-                                    "type": "integer"
+                              "anyOf": [
+                                {
+                                  "additionalProperties": false,
+                                  "patternProperties": {
+                                    "^(0|[1-9][0-9]{0,2})$": {
+                                      "anyOf": [
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "enemy_id": {
+                                              "maximum": 65535,
+                                              "minimum": 0,
+                                              "type": "integer"
+                                            },
+                                            "position": {
+                                              "maximum": 255,
+                                              "minimum": 0,
+                                              "type": "integer"
+                                            }
+                                          },
+                                          "type": "object"
+                                        },
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "$replace": {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "enemy_id": {
+                                                  "maximum": 65535,
+                                                  "minimum": 0,
+                                                  "type": "integer"
+                                                },
+                                                "position": {
+                                                  "maximum": 255,
+                                                  "minimum": 0,
+                                                  "type": "integer"
+                                                }
+                                              },
+                                              "required": [
+                                                "enemy_id",
+                                                "position"
+                                              ],
+                                              "type": "object"
+                                            }
+                                          },
+                                          "required": [
+                                            "$replace"
+                                          ],
+                                          "type": "object"
+                                        }
+                                      ]
+                                    }
                                   },
-                                  "position": {
-                                    "maximum": 255,
-                                    "minimum": 0,
-                                    "type": "integer"
-                                  },
-                                  "slot": {
-                                    "maximum": 255,
-                                    "minimum": 0,
-                                    "type": "integer"
-                                  }
+                                  "properties": {},
+                                  "type": "object"
                                 },
-                                "required": [
-                                  "enemy_id",
-                                  "position",
-                                  "slot"
-                                ],
-                                "type": "object"
-                              },
-                              "maxItems": 4294967295,
-                              "type": "array"
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "$replace": {
+                                      "items": {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "enemy_id": {
+                                            "maximum": 65535,
+                                            "minimum": 0,
+                                            "type": "integer"
+                                          },
+                                          "position": {
+                                            "maximum": 255,
+                                            "minimum": 0,
+                                            "type": "integer"
+                                          },
+                                          "slot": {
+                                            "maximum": 999,
+                                            "minimum": 0,
+                                            "type": "integer"
+                                          }
+                                        },
+                                        "required": [
+                                          "enemy_id",
+                                          "position",
+                                          "slot"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    }
+                                  },
+                                  "required": [
+                                    "$replace"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
                             },
                             "event_battle_index": {
                               "anyOf": [
@@ -1501,7 +1569,7 @@
                                         "type": "integer"
                                       },
                                       "slot": {
-                                        "maximum": 255,
+                                        "maximum": 999,
                                         "minimum": 0,
                                         "type": "integer"
                                       }
@@ -1513,7 +1581,6 @@
                                     ],
                                     "type": "object"
                                   },
-                                  "maxItems": 4294967295,
                                   "type": "array"
                                 },
                                 "event_battle_index": {
@@ -1634,7 +1701,7 @@
                                   "type": "integer"
                                 },
                                 "slot": {
-                                  "maximum": 255,
+                                  "maximum": 999,
                                   "minimum": 0,
                                   "type": "integer"
                                 }
@@ -1646,7 +1713,6 @@
                               ],
                               "type": "object"
                             },
-                            "maxItems": 4294967295,
                             "type": "array"
                           },
                           "event_battle_index": {
@@ -3092,7 +3158,7 @@
                           "type": "integer"
                         },
                         "slot": {
-                          "maximum": 255,
+                          "maximum": 999,
                           "minimum": 0,
                           "type": "integer"
                         }
@@ -3104,7 +3170,6 @@
                       ],
                       "type": "object"
                     },
-                    "maxItems": 4294967295,
                     "type": "array"
                   },
                   "event_battle_index": {

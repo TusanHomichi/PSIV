@@ -747,6 +747,8 @@ agility and dexterity, and enemy paralysis clearing each turn.
   ([modding guide](../MODDING.md)):
   - Every pack carries a `mod.json`, so the pack format went from 4 to 5. A
     format-4 pack is refused at startup and the setup screen rebuilds it.
+    A missing or invalid root descriptor also returns to setup. The game
+    reserves both root IDs, `psiv` and `sandbox`, to avoid save collisions.
   - `mod.json` is the kit's descriptor (`schema_version`, `kind`, `requires`,
     `load_after`, `load_before`, `conflicts`, `game.psiv`). The old
     `format_version`, `pack_format_version`, `order`, `enabled`,
@@ -769,13 +771,17 @@ agility and dexterity, and enemy paralysis clearing each turn.
     where it wrote the `lines` shorthand.
   - Overlays that only replace art or audio share the vanilla `saves/`. The
     sandbox root saves in `saves/mods/sandbox/`, where it used `saves/`; its
-    old files are not moved. A folder an older release used for the same
+    old files are not moved. Skipping mods keeps the root's save folder.
+    A folder an older release used for the same
     mods is reported once and gets a `SAVES_MOVED.txt` note naming the new one.
   - A `settings.json` older than the oldest migration is opened read-only
     with defaults and left as it is, where it was moved aside as damaged.
     An older file that would migrate while a pack or the mods folder cannot
     be read is kept as it is and saving is locked for that session, so a
-    pack the scan missed never loses its place or switch.
+    pack the scan missed never loses its place or switch. The Mods screen
+    disables edits while settings are locked. Legacy IDs starting with
+    `-` or `_` are logged and skipped during migration. The original IDs
+    remain in the settings backup.
 
 ## Public reverse-engineering references used
 

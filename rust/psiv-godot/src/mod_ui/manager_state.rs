@@ -116,9 +116,11 @@ impl ManagerModel {
         }
     }
 
-    /// Whether the player may edit the list: the folder's, every pack read.
+    /// Editing requires the folder list, writable settings and a complete scan.
     fn editable(&self, plan: &ResolvedPlan) -> bool {
-        edits_settings(&self.state.source) && !has_unreadable_packs(plan)
+        self.state.settings_writable
+            && edits_settings(&self.state.source)
+            && !has_unreadable_packs(plan)
     }
 
     /// Switches `id` on or off in the draft.
@@ -167,6 +169,13 @@ impl ManagerModel {
     pub(crate) fn prevalidate(&self) -> Result<ModsRequest, ModError> {
         if !edits_settings(&self.state.source) {
             return Ok(ModsRequest::Reload);
+        }
+        if !self.state.settings_writable {
+            return Err(ModError::new(
+                "mods",
+                "settings.json",
+                "settings are read-only this session",
+            ));
         }
         let Some((_, plan)) = self.plan() else {
             return Err(self.scan_error());
@@ -228,13 +237,19 @@ impl ManagerModel {
             read_only_note: self.read_only_note(&plan),
             problem: plan_problem(&plan).map(|e| e.to_string()),
             rows,
-            can_reload: (editable && changed) || bypassed(&self.state.source),
+            can_reload: self.state.settings_writable
+                && ((editable && changed) || bypassed(&self.state.source)),
             can_suggest: editable && plan.suggestion.is_some(),
             can_rescan: true,
         }
     }
 
     fn read_only_note(&self, plan: &ResolvedPlan) -> Option<String> {
+        if !self.state.settings_writable {
+            return Some(
+                "Settings are read-only this session. Mod changes cannot be saved.".to_owned(),
+            );
+        }
         if !edits_settings(&self.state.source) {
             return Some(if bypassed(&self.state.source) {
                 "Loaded from PSIV_MODS (read-only). Fix the listed paths or unset PSIV_MODS, then reload."

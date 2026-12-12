@@ -234,6 +234,20 @@ fn active_mods_banner_formats_load_order_and_truncates_gracefully() {
 }
 
 #[test]
+fn locked_settings_keep_the_mod_list_read_only() {
+    let (_scratch, install, base, mods) = sandbox_with_mods("mod-ui-locked", &[]);
+    install_mod(&mods, "alpha", &[]);
+    let state =
+        booted(&install, &base, &mods, &ModSettings::default()).with_settings_writable(false);
+    let model = ManagerModel::scan(&state);
+    let view = model.view();
+    assert!(view.read_only_note.is_some());
+    assert!(row(&view, "alpha").toggle.is_none());
+    assert!(!view.can_reload && !view.can_suggest);
+    assert!(model.prevalidate().is_err());
+}
+
+#[test]
 fn the_mods_screen_edits_a_draft_of_the_folder_and_lists_read_only_overrides() {
     let (_scratch, install, base, mods) = sandbox_with_mods("mod-ui-list-toggle", &[]);
     install_mod(&mods, "alpha", &[]);

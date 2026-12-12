@@ -598,7 +598,7 @@ impl INode2D for Field {
                 store.as_ref().map(|s| s.directory().to_path_buf()),
                 resolved_save.notice,
             )
-            .with_settings_writable(!self.settings_store.is_verification_neutral()),
+            .with_settings_writable(self.settings_store.can_save()),
         );
         let battle_rng = self.core_battle_rng();
         let starts_at_title = !title_bypassed();

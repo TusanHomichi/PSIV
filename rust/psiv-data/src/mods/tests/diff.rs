@@ -69,6 +69,43 @@ fn an_edited_copy_exports_a_sparse_mod_that_loads_back_to_the_edit() {
 }
 
 #[test]
+fn inline_formation_enemies_export_and_reload_by_slot() {
+    let (_scratch, base, edited, out) = edited("diff-inline-slot");
+    let file = "battle/formations.json";
+    for root in [&base, &edited] {
+        edit_json(root, file, |v| {
+            let mut formation = v["formations"][0].clone();
+            formation.as_object_mut().unwrap().remove("id");
+            formation["label"] = json!("custom");
+            formation["rom_offset"] = json!("0x0");
+            formation["loaded_by"] = json!("test");
+            v["inline_formations"] = json!([formation]);
+        });
+    }
+    edit_json(&edited, file, |v| {
+        v["inline_formations"][0]["enemies"][0]["position"] = json!(20);
+    });
+    diff_packs(
+        &base,
+        &edited,
+        &out,
+        &export_manifest(),
+        DiffOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        read_json(&out.join("patches").join(file)),
+        json!({"inline_formations":{"custom":{"enemies":{"1":{"position":20}}}}})
+    );
+    let (overlay, _) = boot(&base, out.parent().unwrap(), &all_on(&["export"])).unwrap();
+    let reloaded: Value = serde_json::from_str(&overlay.read_text(file).unwrap()).unwrap();
+    assert_eq!(
+        reloaded["inline_formations"],
+        read_json(&edited.join(file))["inline_formations"]
+    );
+}
+
+#[test]
 fn a_re_export_replaces_the_previous_files_and_keeps_the_descriptor() {
     let (_scratch, base, edited, out) = edited("diff-re-export");
     edit_json(&edited, "battle/enemies.json", |v| {

@@ -9,8 +9,8 @@
 //! Version 3 keeps the options under `game` and replaces the three lists
 //! with the kit's ordered entries ([`ModSettings`]): the ids `load_order`
 //! named, in that order, then every other id the file or this machine
-//! knows, by id. An entry is enabled unless `disabled` named it; a pack the
-//! file did not mention keeps what its descriptor asks for.
+//! knows, by id. Unlisted overlays start enabled. The pre-kit descriptor's
+//! `enabled` and `order` are not part of the settings file.
 
 use super::{
     AudioSettings, GameplaySettings, GraphicsSettings, InputSettings, ModSettings, PlayerSettings,
@@ -76,6 +76,17 @@ fn ids(list: &[String], key: &str) -> Result<Vec<PackId>, MigrationError> {
     for (i, raw) in list.iter().enumerate() {
         let raw = raw.trim();
         if raw.is_empty() {
+            continue;
+        }
+        // 1.0.x allowed a leading dash or underscore. No kit pack can have
+        // that id. Leave it in the migration backup without guessing a rename.
+        if raw.starts_with(['-', '_'])
+            && raw.len() <= 64
+            && raw
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_'))
+        {
+            eprintln!("settings: skipping obsolete mod id `{raw}` at /mods/{key}/{i}");
             continue;
         }
         let id = PackId::new(raw).map_err(|_| {

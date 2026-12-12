@@ -25,7 +25,22 @@ use kit_pack::{
 };
 use kit_settings::{KnownPack, MigrationContext, MigrationInput, ModSettings};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
+
+/// The resolver reserves every shipped root id, including the other
+/// installation's save profile. Derive them from the builder's descriptors.
+static SHIPPED_ROOTS: LazyLock<[ModInfo; 2]> = LazyLock::new(|| {
+    [super::PackKind::Base, super::PackKind::Sandbox].map(|kind| {
+        let m = super::parse_manifest(&super::root_manifest(kind)).expect("built-in descriptor");
+        ModInfo {
+            id: m.id,
+            version: m.version,
+            kind,
+            relations: m.relations,
+            source: m.name,
+        }
+    })
+});
 
 /// Where a run's mods come from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -214,6 +229,12 @@ impl ModCatalog {
         &self.root.pack.manifest
     }
 
+    /// Launch without overlays, retaining the installed root's save profile.
+    #[must_use]
+    pub fn unmodified(&self) -> super::PackOverlay {
+        super::PackOverlay::root_only(&self.root)
+    }
+
     /// Every mod that opened, in discovery order.
     pub fn mods(&self) -> impl Iterator<Item = &Found> {
         self.mods.iter()
@@ -271,7 +292,14 @@ impl ModCatalog {
                 explicit.as_slice()
             }
         };
-        let roots = [ModInfo::of(&self.root.pack)];
+        let installed = self.root();
+        let mut roots = vec![ModInfo::of(&self.root.pack)];
+        roots.extend(
+            SHIPPED_ROOTS
+                .iter()
+                .filter(|r| r.id != installed.id)
+                .cloned(),
+        );
         let mut candidates: Vec<Candidate> = self
             .mods
             .iter()

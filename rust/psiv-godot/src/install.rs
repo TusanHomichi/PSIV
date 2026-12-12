@@ -361,11 +361,15 @@ impl StartupPack {
         validated: Option<psiv_data::ValidatedPack>,
     ) -> Result<Self, psiv_data::DataError> {
         let Some(validated) = validated else {
-            return Ok(Self {
+            let pack = Self {
                 data: psiv_data::GameData::load_overlay(overlay)?,
                 battle: None,
                 command_art: psiv_data::CommandUiArt::load_overlay(overlay)?,
-            });
+            };
+            // Report missing, old or incomplete data first. Even with valid
+            // data, a broken descriptor leaves the save directory unknown.
+            overlay.require_root()?;
+            return Ok(pack);
         };
         let command_art = match validated.command_ui_art {
             Some(art) => art,
