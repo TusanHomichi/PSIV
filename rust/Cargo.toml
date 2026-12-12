@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["opn2", "psiv-data", "psiv-core", "psiv-runtime", "psiv-sound", "psiv-godot", "psiv-campaign", "psiv-pack", "psiv-compare", "psiv-exit-leaks", "psiv-native-verify", "psiv-check", "psiv-testkit", "psiv-release"]
+members = ["opn2", "psiv-data", "psiv-core", "psiv-runtime", "psiv-sound", "psiv-godot", "psiv-campaign", "psiv-pack", "psiv-compare", "psiv-frame", "psiv-exit-leaks", "psiv-native-verify", "psiv-check", "psiv-testkit", "psiv-release"]
 
 [workspace.package]
 version = "0.1.0"
@@ -22,7 +22,9 @@ notify = "9"
 proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }
 opn2 = { path = "opn2" }
 psiv-core = { path = "psiv-core" }
+psiv-compare = { path = "psiv-compare" }
 psiv-data = { path = "psiv-data" }
+psiv-frame = { path = "psiv-frame" }
 psiv-pack = { path = "psiv-pack" }
 psiv-runtime = { path = "psiv-runtime" }
 psiv-sound = { path = "psiv-sound" }

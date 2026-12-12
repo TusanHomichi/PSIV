@@ -962,6 +962,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "psiv-frame"
+version = "0.1.0"
+dependencies = [
+ "psiv-compare",
+ "psiv-core",
+ "psiv-data",
+ "psiv-pack",
+ "psiv-runtime",
+ "psiv-testkit",
+ "sha2",
+]
+
+[[package]]
 name = "psiv-godot"
 version = "0.1.0"
 dependencies = [
@@ -972,6 +985,7 @@ dependencies = [
  "notify",
  "psiv-core",
  "psiv-data",
+ "psiv-frame",
  "psiv-pack",
  "psiv-runtime",
  "psiv-sound",

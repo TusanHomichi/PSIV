@@ -722,9 +722,11 @@ fn build_window_json(version: u32) -> Value {
             "glyph_height": 16,
             "interior": { "x_cell": 4, "y_cell": 21, "width_cells": 32, "height_cells": 4 }
         },
+        // The portrait art's own place and size (`build_portraits_json`'s
+        // geometry), as retail's window is its portrait's.
         "portrait_window": {
             "window": 1,
-            "rect": { "x": 32, "y": 96, "width": 64, "height": 64 }
+            "rect": { "x": 40, "y": 104, "width": 48, "height": 48 }
         },
         "roles": roles,
         "windows": [],

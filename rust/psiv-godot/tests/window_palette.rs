@@ -5,10 +5,6 @@
 //! collected and closed rows. Imports the production module without starting
 //! Godot; the pack-backed checks skip without a local pack.
 
-#[expect(
-    dead_code,
-    reason = "imports production window_palette source without starting Godot"
-)]
 #[path = "../src/window_palette.rs"]
 mod window_palette;
 

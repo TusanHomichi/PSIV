@@ -123,6 +123,7 @@ mod game_over;
 mod job_board;
 mod menu_scene;
 mod notices;
+mod retail_pace;
 mod route;
 mod saves;
 mod shop;
@@ -145,6 +146,7 @@ pub use flight::FlightView;
 pub use game_over::{GAME_OVER_FADE_FRAMES, GameOverFrame};
 pub use job_board::JobBoardView;
 pub use notices::FieldNoticeOpened;
+pub use retail_pace::{RETAIL_DISMISS_HOLD_FRAMES, RetailPace};
 pub use start::{FALLBACK_SPAWN, Start};
 pub use title::{
     TitleEntry, TitleErase, TitleFailure, TitleFrame, TitlePhase, TitleView, TitleWindow,

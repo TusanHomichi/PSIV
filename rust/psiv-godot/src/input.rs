@@ -8,7 +8,7 @@ use godot::classes::Input;
 use godot::prelude::*;
 use psiv_runtime::{Button, Pad};
 
-use crate::{Field, RETAIL_DISMISS_HOLD_FRAMES, retail_pace_enabled};
+use crate::{Field, retail_pace_enabled};
 
 /// This frame's joypad byte, from the engine's actions.
 ///
@@ -80,26 +80,18 @@ impl Field {
     /// the retail-pace debug harness's synthetic Speak press.
     ///
     /// Retail pacing holds a completed page for the oracle tapes' four frames
-    /// and then dismisses it; that press is an ordinary Speak press in the pad,
-    /// so the runtime's own edge and swallow rules decide it. The dialogue view
-    /// is read here either way — for the pace's dismiss hold, and for the
-    /// `PSIV_DEBUG_INPUT` page trace, which must see the page *before* the
-    /// frame spends the press that dismisses it.
+    /// and then dismisses it ([`psiv_runtime::RetailPace`]); that press is an
+    /// ordinary Speak press in the pad, so the runtime's own edge and swallow
+    /// rules decide it. The dialogue view is read before the frame either way:
+    /// for the pace's dismiss hold, and for the `PSIV_DEBUG_INPUT` page trace,
+    /// which must see the page *before* the frame spends the press that
+    /// dismisses it.
     pub(crate) fn frame_pad(&mut self) -> Pad {
-        let dismissable = self.session.as_ref().is_some_and(|session| {
-            session
-                .runtime()
-                .dialogue_view()
-                .is_some_and(|view| view.dismissable)
-        });
         let synthetic_speak = retail_pace_enabled()
-            && dismissable
-            && self.retail_dialogue_wait >= RETAIL_DISMISS_HOLD_FRAMES;
-        if retail_pace_enabled() && dismissable {
-            self.retail_dialogue_wait = self.retail_dialogue_wait.saturating_add(1);
-        } else if !dismissable {
-            self.retail_dialogue_wait = 0;
-        }
+            && self
+                .session
+                .as_ref()
+                .is_some_and(|session| self.retail_pace.press(session.runtime()));
         let pad = read_pad(synthetic_speak);
         if debug_config::is_one(DebugVar::Input)
             && pad
@@ -114,9 +106,6 @@ impl Field {
             godot_print!("dialogue page {:?}: {:?}", view.page_end, view.lines);
         }
         self.dialogue_pad = pad;
-        if synthetic_speak {
-            self.retail_dialogue_wait = 0;
-        }
         pad
     }
 }

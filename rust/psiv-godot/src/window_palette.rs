@@ -10,7 +10,8 @@
 //! `Event_HuntersGuild` writes a collected job's name with `$A000` and a job
 //! that is not open with `$E000` ([retired guild_pack](https://github.com/TusanHomichi/PSIV/blob/902868b517fd6b8eb0aee15b5dd500623cc7954c/psiv_tools/guild_pack.py)).
 //!
-//! [`WindowLine`] binds a window's art to the line its indices are drawn on:
+//! [`WindowLine`] (the engine-free renderer's, `psiv_frame::window`) binds a
+//! window's art to the line its indices are drawn on:
 //! the sixteen words the art is baked in and the sixteen it draws with this
 //! frame. The window shader (`cram_art::window_line_material`) finds each
 //! pixel's index among the baked colours and draws the live word at that
@@ -22,12 +23,7 @@
 //! This module touches no Godot type, so the binding is tested without the
 //! engine (`rust/psiv-godot/tests/window_palette.rs`).
 
-/// The CRAM line the window art is baked on.
-pub(crate) const WINDOW_LINE: usize = 2;
-
-/// `Pal_Init_Line_3` (`$296300`): the line-2 words the window art is baked
-/// in (`dialogue/window.json`'s palette).
-pub(crate) const WINDOW_LINE_ROM: u32 = 0x0029_6300;
+pub(crate) use psiv_frame::window::{WINDOW_LINE, WINDOW_LINE_ROM, WindowLine};
 
 /// A native window whose art is baked in line 2's colours.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,47 +141,5 @@ pub(crate) fn unlit_line(line: usize, guild: Option<&psiv_data::GuildBoard>) -> 
         1 => cram_words(&guild.done_line),
         3 => cram_words(&guild.closed_line),
         _ => None,
-    }
-}
-
-/// The words one window node draws its art with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct WindowLine {
-    /// The words the art is baked in.
-    pub(crate) baked: [u16; 16],
-    /// The words it draws with.
-    pub(crate) live: [u16; 16],
-}
-
-impl WindowLine {
-    /// Art baked in `baked` whose indices are drawn on CRAM `line`: that
-    /// line of `words` (`Palette_Table_Buffer`) when the palette is `live`;
-    /// `unlit` when it is not, or the baked words, unchanged, when no
-    /// `unlit` is given. `None` when fewer than sixteen baked words are
-    /// known or `line` is not 0-3.
-    pub(crate) fn new(
-        line: usize,
-        words: &[u16; 64],
-        live: bool,
-        baked: &[u16],
-        unlit: Option<[u16; 16]>,
-    ) -> Option<Self> {
-        let baked: [u16; 16] = baked.get(..16)?.try_into().ok()?;
-        let start = line.checked_mul(16).filter(|&start| start < 64)?;
-        let live = if live {
-            words[start..start + 16].try_into().ok()?
-        } else {
-            unlit.unwrap_or(baked)
-        };
-        Some(Self { baked, live })
-    }
-
-    /// The same baked words drawn with `live` instead: the debug override's
-    /// controlled change (`Field::debug_window_line`).
-    pub(crate) const fn with_live(self, live: [u16; 16]) -> Self {
-        Self {
-            baked: self.baked,
-            live,
-        }
     }
 }

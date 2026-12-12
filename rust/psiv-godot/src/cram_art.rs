@@ -337,7 +337,8 @@ impl IndexedArt {
 /// each pixel one of its sixteen. The shader finds a pixel's colour among
 /// `baked` (indices 1-15; 0 is the transparent colour) and draws the live
 /// word at that index instead, so the window follows line 2 of the CRAM
-/// (`WindowLine::colour` is the same rule as data). Line 2's baked colours
+/// (the software frame draws the same rule from the art's indices,
+/// `psiv_frame::software`). Line 2's baked colours
 /// are distinct apart from index 0's black, which index 1 shares; no window
 /// pixel is an opaque index 0.
 const WINDOW_LINE_SHADER: &str = r#"
