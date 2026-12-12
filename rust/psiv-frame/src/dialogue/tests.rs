@@ -35,11 +35,18 @@ fn of(blits: &[Blit], art: impl Fn(Art) -> bool) -> Vec<Blit> {
 }
 
 #[test]
-fn the_box_sits_at_the_text_window_rect() {
-    let set = sandbox();
+fn the_box_is_centred_at_the_row_in_the_pack() {
+    let mut set = sandbox();
+    let original = DialogueLayout::new(&set).unwrap();
+    let rect = set.window.text_window.rect;
+    assert_eq!(original.origin(), (rect.x, rect.y));
+    assert_eq!(original.size(), (rect.width, rect.height));
+
+    set.window.text_window.rect.x = 8;
+    set.window.text_window.rect.y = 144;
     let layout = DialogueLayout::new(&set).unwrap();
     let rect = set.window.text_window.rect;
-    assert_eq!(layout.origin(), (rect.x, rect.y));
+    assert_eq!(layout.origin(), (24, 144));
     assert_eq!(layout.size(), (rect.width, rect.height));
 }
 
@@ -131,7 +138,7 @@ fn the_portrait_follows_the_frame_and_the_text_and_the_arrow_draws_last() {
 
 #[test]
 fn a_choice_draws_only_where_the_pack_has_its_window() {
-    let layout = DialogueLayout::new(&sandbox()).unwrap();
+    let mut layout = DialogueLayout::new(&sandbox()).unwrap();
     assert!(
         !layout.has_choice(),
         "the sandbox pack has no YES/NO record"
@@ -147,6 +154,30 @@ fn a_choice_draws_only_where_the_pack_has_its_window() {
             .iter()
             .all(|blit| !matches!(blit.art, Art::MenuFont | Art::ChoiceCursor))
     );
+    assert_eq!(
+        layout.load_choice(|| panic!("unexpected choice load")),
+        None::<()>
+    );
+}
+
+#[test]
+fn missing_choice_art_omits_the_border_too() {
+    let mut layout = DialogueLayout::new(&sandbox()).unwrap();
+    let mut asking = view(&["AB"], 2);
+    asking.choice = Some(DialogueChoiceView {
+        cursor: 1,
+        ready: true,
+    });
+    let plain = layout.draw_list(&asking);
+    layout.choice = Some(super::ChoiceLayout {
+        origin: (200, -48),
+        cells: (7, 6),
+    });
+    assert_eq!(layout.load_choice(|| Some(())), Some(()));
+    let prompt = layout.draw_list(&asking);
+    assert!(prompt.blits.iter().any(|b| b.art == Art::ChoiceCursor));
+    assert_eq!(layout.load_choice(|| None::<()>), None);
+    assert_eq!(layout.draw_list(&asking), plain);
 }
 
 #[test]

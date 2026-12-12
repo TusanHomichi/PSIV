@@ -11,10 +11,9 @@
 //! (`psiv-godot/src/dialogue.rs`); the software frame draws it from the pack's
 //! indexed art ([`crate::software`]).
 //!
-//! Nothing here invents presentation: the box sits where `text_window.rect`
-//! says (272x48 at (24, 160) of the 320x224 frame), and the scene-dialogue
-//! portrait applies the runtime's measured event-mode delta
-//! ([`DialogueView::portrait_offset`]) rather than a second coordinate system.
+//! The box is centred horizontally at the row in `text_window.rect`. Art
+//! offsets are relative to the pack's original rectangle. Scene portraits
+//! also apply the runtime's [`DialogueView::portrait_offset`].
 
 use std::collections::HashMap;
 use std::fmt;
@@ -209,10 +208,22 @@ impl DialogueLayout {
         (self.cells.0 * self.cell, self.cells.1 * self.cell)
     }
 
-    /// Whether the pack carries the YES/NO window.
+    /// Whether the layout includes the YES/NO window.
     #[must_use]
     pub const fn has_choice(&self) -> bool {
         self.choice.is_some()
+    }
+
+    /// Load the optional YES/NO art only for packs with a choice window.
+    /// A client that cannot load the font or cursor omits the entire prompt,
+    /// including the border drawn from the ordinary window tiles.
+    pub fn load_choice<T>(&mut self, load: impl FnOnce() -> Option<T>) -> Option<T> {
+        self.choice?;
+        let art = load();
+        if art.is_none() {
+            self.choice = None;
+        }
+        art
     }
 
     /// What the box draws for `view`, in drawing order, relative to

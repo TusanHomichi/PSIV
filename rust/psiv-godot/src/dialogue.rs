@@ -35,6 +35,7 @@ mod choice;
 /// same shape as `SpriteStrip` in `view.rs`.
 struct WindowView {
     layout: DialogueLayout,
+    choice: Option<choice::ChoiceView>,
     /// The nine frame roles, pre-flipped.
     tiles: WindowTiles,
     font: Gd<ImageTexture>,
@@ -46,7 +47,7 @@ struct WindowView {
 
 impl WindowView {
     fn build(assets: &PackAssets, set: &DialogueSet) -> Option<WindowView> {
-        let layout = match DialogueLayout::new(set) {
+        let mut layout = match DialogueLayout::new(set) {
             Ok(layout) => layout,
             Err(error) => {
                 godot_error!("dialogue: {error}");
@@ -54,8 +55,10 @@ impl WindowView {
             }
         };
         let strip = assets.load_image(&set.window.png)?;
+        let choice = layout.load_choice(|| choice::ChoiceView::build(assets, &strip));
         Some(WindowView {
             layout,
+            choice,
             tiles: WindowTiles::cut(&strip, set)?,
             font: assets.load_texture(&set.font.png)?,
             arrow: assets.load_texture(&set.trees.window.scroll_arrow.png)?,
@@ -84,7 +87,6 @@ pub(crate) struct DialogueWindow {
     pack_assets: PackAssets,
     /// What the runtime says to draw this frame; `None` with no window up.
     snapshot: Option<DialogueView>,
-    choice_view: Option<choice::ChoiceView>,
 }
 
 #[godot_api]
@@ -96,7 +98,6 @@ impl INode2D for DialogueWindow {
             portraits: HashMap::new(),
             pack_assets: PackAssets::default(),
             snapshot: None,
-            choice_view: None,
         }
     }
 
@@ -125,7 +126,6 @@ impl DialogueWindow {
     /// complain.
     pub(crate) fn configure(&mut self, assets: &PackAssets, set: &DialogueSet) {
         self.pack_assets = assets.clone();
-        self.choice_view = choice::ChoiceView::build(assets, set);
         match WindowView::build(assets, set) {
             Some(view) => {
                 self.view = Some(view);
@@ -207,8 +207,8 @@ impl DialogueWindow {
             Art::Font => view.font.clone(),
             Art::Portrait(id) => self.portraits.get(&id)?.clone(),
             Art::ScrollArrow => view.arrow.clone(),
-            Art::MenuFont => self.choice_view.as_ref()?.font().clone(),
-            Art::ChoiceCursor => self.choice_view.as_ref()?.cursor().clone(),
+            Art::MenuFont => view.choice.as_ref()?.font().clone(),
+            Art::ChoiceCursor => view.choice.as_ref()?.cursor().clone(),
         };
         Some(Quad {
             texture,

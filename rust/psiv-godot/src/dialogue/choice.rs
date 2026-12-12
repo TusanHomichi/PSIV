@@ -7,9 +7,8 @@
 //! (`psiv_frame::dialogue`). This module only holds the textures.
 use crate::pack_assets::PackAssets;
 use crate::window_chrome::cut_word;
-use godot::classes::ImageTexture;
+use godot::classes::{Image, ImageTexture};
 use godot::prelude::*;
-use psiv_data::DialogueSet;
 use psiv_frame::dialogue::{CHOICE_CURSOR_PATTERN, MENU_FONT_PNG};
 
 pub(super) struct ChoiceView {
@@ -18,11 +17,10 @@ pub(super) struct ChoiceView {
 }
 
 impl ChoiceView {
-    pub(super) fn build(assets: &PackAssets, set: &DialogueSet) -> Option<Self> {
-        let strip = assets.load_image(&set.window.png)?;
+    pub(super) fn build(assets: &PackAssets, strip: &Gd<Image>) -> Option<Self> {
         Some(Self {
             font: assets.load_texture(MENU_FONT_PNG)?,
-            cursor: cut_word(&strip, CHOICE_CURSOR_PATTERN, false, false)?,
+            cursor: cut_word(strip, CHOICE_CURSOR_PATTERN, false, false)?,
         })
     }
 
