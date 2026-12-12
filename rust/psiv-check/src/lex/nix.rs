@@ -265,16 +265,31 @@ fn lex(text: &str, interpolations: bool) -> Result<Vec<(usize, Token<'_>)>, Stri
     Ok(found)
 }
 
-/// The strings of the list bound to `name` (`name = [ "a" "b" ];`), the
+/// The strings of the list bound to the attribute path `path`
+/// (`name = [ "a" "b" ];` for `["name"]`, `passthru.testFiles = [ ... ];`
+/// for `["passthru", "testFiles"]`, never the end of a longer path), the
 /// first such binding; None when there is none.
-pub fn string_list<'t>(tokens: &[(usize, Token<'t>)], name: &str) -> Option<Vec<&'t str>> {
-    let start = tokens.windows(3).position(|window| {
-        window[0].1 == Token::Ident(name)
-            && window[1].1 == Token::Punct('=')
-            && window[2].1 == Token::Punct('[')
+pub fn string_list<'t>(tokens: &[(usize, Token<'t>)], path: &[&str]) -> Option<Vec<&'t str>> {
+    if path.is_empty() {
+        return None;
+    }
+    let binding = 2 * path.len() + 1;
+    let start = (0..=tokens.len().checked_sub(binding)?).find(|&start| {
+        if start > 0 && tokens[start - 1].1 == Token::Punct('.') {
+            return false;
+        }
+        let (selection, opening) = tokens[start..start + binding].split_at(binding - 2);
+        selection.iter().enumerate().all(|(at, (_, token))| {
+            if at % 2 == 0 {
+                *token == Token::Ident(path[at / 2])
+            } else {
+                *token == Token::Punct('.')
+            }
+        }) && opening[0].1 == Token::Punct('=')
+            && opening[1].1 == Token::Punct('[')
     })?;
     let mut items = Vec::new();
-    for (_, token) in &tokens[start + 3..] {
+    for (_, token) in &tokens[start + binding..] {
         match token {
             Token::Punct(']') => return Some(items),
             Token::Str(content) => items.push(*content),
@@ -292,8 +307,21 @@ mod tests {
     fn a_list_of_strings_with_comments_and_interpolations() {
         let text = "{ x = \"a ${b \"]\"} c\"; packTests = [\n  # \"not\" an entry\n  \"one\" /* \"no\" */ ''two''\n]; y = [ \"z\" ]; }";
         let tokens = tokens(text).unwrap_or_else(|error| panic!("{error}"));
-        assert_eq!(string_list(&tokens, "packTests"), Some(vec!["one", "two"]));
-        assert_eq!(string_list(&tokens, "absent"), None);
+        assert_eq!(
+            string_list(&tokens, &["packTests"]),
+            Some(vec!["one", "two"])
+        );
+        assert_eq!(string_list(&tokens, &["absent"]), None);
+        let text =
+            "{ passthru.testFiles = [ \"a\" ]; testFiles = [ \"top\" ]; passthru = [ \"b\" ]; }";
+        let nested = super::tokens(text).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(
+            string_list(&nested, &["passthru", "testFiles"]),
+            Some(vec!["a"])
+        );
+        assert_eq!(string_list(&nested, &["testFiles"]), Some(vec!["top"]));
+        assert_eq!(string_list(&nested, &["passthru", "absent"]), None);
+        assert_eq!(string_list(&nested, &[]), None);
         assert!(super::tokens("x = \"open").is_err());
     }
 
