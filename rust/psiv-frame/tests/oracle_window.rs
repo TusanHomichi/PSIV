@@ -86,10 +86,29 @@ fn rgb(frame: &Frame) -> Rgb {
     }
 }
 
+/// An absent capture is normal in a source-only checkout. Any other read
+/// failure means we could not verify the evidence.
+fn read_capture(path: &std::path::Path) -> std::io::Result<Option<Vec<u8>>> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+#[test]
+fn a_read_error_is_not_a_missing_capture() {
+    let dir = psiv_testkit::scratch_dir("frame-evidence");
+    assert!(read_capture(&dir).is_err());
+    assert!(read_capture(&dir.join("absent.png")).unwrap().is_none());
+}
+
 /// The pinned oracle frame, or `None` (a skip) when this checkout has none.
 fn oracle() -> Option<Rgb> {
     let path = psiv_testkit::repo_root().join(ORACLE_FRAME);
-    let Ok(bytes) = std::fs::read(&path) else {
+    let Some(bytes) =
+        read_capture(&path).unwrap_or_else(|error| panic!("cannot read {ORACLE_FRAME}: {error}"))
+    else {
         eprintln!("oracle frame {ORACLE_FRAME} not present; skipping");
         return None;
     };
@@ -159,4 +178,5 @@ fn the_software_window_matches_the_oracle_frame() {
         assert_eq!((mismatch.left, mismatch.right), (flipped, colour));
         assert!(region_rmse(&rgb(&perturbed), &oracle, region(rect)).expect("comparable") > 0.0);
     }
+    eprintln!("software window and portrait matched oracle frame 7797 exactly");
 }

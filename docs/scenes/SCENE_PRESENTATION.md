@@ -305,10 +305,10 @@ x,y,width,height`; the identity-path check is `rmse=0.000000`.
 ### The software frame
 
 `psiv-frame` ([#886](https://github.com/TusanHomichi/PSIV/issues/886)) draws
-the field's dialogue window from a `Session` and the pack alone: the window,
-font, portrait and arrow art, the runtime's `dialogue_view`, and CRAM line 2.
-Godot draws the same draw list, so the two layouts cannot drift. No Godot capture or
-reference pixel is an input.
+the field dialogue window from the native session and the pack. It uses
+the window, font, portrait and arrow art, the runtime’s `dialogue_view`
+and CRAM line 2. Godot consumes the same draw list. The comparison reads
+the reference image separately from the software renderer.
 
 `rust/psiv-frame/tests/oracle_window.rs` plays the `retained-window-page`
 fixture headless: the event starts before session frame 30, `RetailPace`
@@ -318,10 +318,18 @@ state dump's at that tick. It then compares two regions of frame 7797,
 through `psiv-compare`'s `region_rmse` and `first_mismatch`: the window
 `(24,160)` 272x48 and the portrait `(40,104)` 48x48. Both are `rmse=0`, and a
 pixel perturbed in each region is reported as the first mismatch at that
-pixel. The test skips without the local pack and oracle frame. With its
-shot tick moved, the regions matched from 509 to 514. At 505 the text was
+pixel. The test skips if the local pack or frame is missing. Other errors
+reading the frame fail the test.
+
+The regions matched at ticks 509 through 514. At tick 505 the text was
 still typing and the regions differed. At 515, the battle entry band's
 first pass (`event-battle-band-first`), the slice drew no window.
+
+On a fresh checkout the workspace tests can run before certification
+generates the reference frame. After certification, run
+`cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test oracle_window -- --nocapture`
+from the repository root. Look for `software window and portrait matched
+oracle frame 7797 exactly` to confirm that the comparison ran.
 
 `software_frame.rs` runs on the MIT sandbox pack, so hosted CI runs it. It
 checks the following:
