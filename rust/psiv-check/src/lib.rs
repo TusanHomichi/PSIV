@@ -4,6 +4,8 @@
 //! download pins and the flake's reading of them, the paths tracked code
 //! names, retail citations against the local disassembly, cartridge tables
 //! and tiles, the event census against the local ROM, and the file-size rule.
+//! Its tests also hold flake.nix's Python checks to the test files they
+//! execute (`flake_coverage`).
 //!
 //! Each check reads the files of the change (`repo_files`) and reports one
 //! problem per line, `path:line: message`, in a deterministic order however
@@ -15,6 +17,7 @@ pub mod citations;
 pub mod docs;
 pub mod event_census;
 pub mod feature_map;
+pub mod flake_coverage;
 pub mod float_guard;
 pub mod godot_pins;
 pub mod issues;

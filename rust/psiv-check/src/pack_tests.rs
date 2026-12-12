@@ -22,7 +22,7 @@ pub const SOURCE: &str = "flake.nix";
 /// lexer (comments are not entries); an error when the flake does not lex.
 pub fn names(flake: &str) -> Result<Vec<String>, String> {
     let tokens = nix::tokens(flake)?;
-    Ok(nix::string_list(&tokens, "packTests")
+    Ok(nix::string_list(&tokens, &["packTests"])
         .unwrap_or_default()
         .into_iter()
         .map(str::to_owned)
