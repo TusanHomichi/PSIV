@@ -121,6 +121,24 @@ active scene and 500 meseta; a process that exits successfully is not by itself
 a pass. Dialogue is auto-acknowledged and audio is the dummy driver, so the run
 says nothing about dialogue pacing, sound or controller hardware.
 
+## Engine-specific checks
+
+At `d46c095a` the 29 tracked `native_*.gd` drivers total 3,759 lines.
+Four of them exercise the client directly even when the game state is
+already covered. Keep them while those rendering paths ship.
+
+| Driver | Observation a replacement needs |
+|---|---|
+| `native_battle_load.gd` | Stage and enemy visibility, camera framing and scene bars throughout battle loading and the roll |
+| `native_temporary_palette.gd` | A temporary sprite retains the colours of line 3 while line 1 cycles |
+| `native_vehicle_palette.gd` | The mounted vehicle follows changes to line 3 while line 2 holds steady |
+| `native_window_palette.gd` | Hiding or changing one material affects only windows using that palette line |
+
+The shared camp driver also provides the harness for eight other drivers.
+Move those callers before retiring it. Keep the generic tape driver until
+ordinary input and fresh-process CONTINUE reproduce the saves and named
+captures described in the [campaign runner](CAMPAIGN_RUNNER.md#native-tape-replay).
+
 ## What the retirement leaves uncovered
 
 The remaining limits of the retirement are:
