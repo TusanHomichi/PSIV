@@ -302,6 +302,48 @@ surface from `PSIV_DEBUG_SHOT`, normalizes it to 320x224, and reports RGB RMSE
 against an oracle frame, over the whole frame or one `--region
 x,y,width,height`; the identity-path check is `rmse=0.000000`.
 
+### The software frame
+
+`psiv-frame` ([#886](https://github.com/TusanHomichi/PSIV/issues/886)) draws
+the field's dialogue window from a `Session` and the pack alone: the window,
+font, portrait and arrow art, the runtime's `dialogue_view`, and CRAM line 2.
+Godot draws the same draw list, so the two layouts cannot drift. No Godot capture or
+reference pixel is an input.
+
+`rust/psiv-frame/tests/oracle_window.rs` plays the `retained-window-page`
+fixture headless: the event starts before session frame 30, `RetailPace`
+dismisses pages as `PSIV_DEBUG_RETAIL_PACE` does, and the session stops where
+certify's tick 511 shows it: its `main_frame_count` is pinned to the native
+state dump's at that tick. It then compares two regions of frame 7797,
+through `psiv-compare`'s `region_rmse` and `first_mismatch`: the window
+`(24,160)` 272x48 and the portrait `(40,104)` 48x48. Both are `rmse=0`, and a
+pixel perturbed in each region is reported as the first mismatch at that
+pixel. The test skips without the local pack and oracle frame. With its
+shot tick moved, the regions matched from 509 to 514. At 505 the text was
+still typing and the regions differed. At 515, the battle entry band's
+first pass (`event-battle-band-first`), the slice drew no window.
+
+`software_frame.rs` runs on the MIT sandbox pack, so hosted CI runs it. It
+checks the following:
+
+- Drawing twice changes neither the frame nor the session.
+- A skipped draw loses nothing.
+- A perturbed pixel, or one more revealed glyph, is located.
+- A pixel or mode the slice does not draw is refused.
+
+The slice draws no field plane, sprite, priority overlay, panel, transition
+or other window. Those pixels stay uncovered, and `Renderer::render` refuses
+the title, battle, menus, map and panel scenes. Three things block a
+full-frame comparison:
+
+- The sprite animation phase lives in the Godot shell.
+- The shell's own presentation is not in the runtime snapshot: fades,
+  cutscene cover and letterbox, and the VRAM blank.
+- The frame's wandering NPC is pinned by neither fixture.
+
+The choice window has no oracle pair. Its menu font draws an opaque colour
+0, which the slice refuses on a lit window line.
+
 ## Placement findings
 
 - **CRAM widening** is the GPGX ramp, centralized in
@@ -315,7 +357,7 @@ x,y,width,height`; the identity-path check is `rmse=0.000000`.
   packed talk portrait.
 - **Text origin.** `TextBufferToPlane` writes screen tile `(4,$15)`
   (`ps4.asm:143409`), a 32x4 map of 8x16 glyphs: an 8-pixel text origin and a
-  16-pixel line pitch (`dialogue.rs`).
+  16-pixel line pitch (`rust/psiv-frame/src/dialogue.rs`).
 - **The plane scroll.** The `--dump-state` receipt of the MeetingRika fixture at retail frame 7250
 gives the scroll. The host resolves the
 Genesis Plus GX local VDP symbols from the loaded ELF; it does not change the
@@ -790,8 +832,8 @@ overlay, layout variant and patch atlas pictures included, draws its baked
 colours. The windows' art is baked in
 `Pal_Init_Line_3`'s colours, which are distinct apart from index 0's black
 (index 1 shares it, and no window pixel is an opaque index 0), so their
-shader finds each pixel's index by colour (`WindowLine::colour` is the same
-rule as data). The red fades are the CRAM model's too: the
+shader finds each pixel's index by colour (the software frame,
+`psiv_frame::software`, draws the same rule from the art's indices). The red fades are the CRAM model's too: the
 screen-space red effect that stood in for them is gone, since it would now
 apply twice.
 

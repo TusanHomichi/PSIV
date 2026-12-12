@@ -15,6 +15,7 @@ kit-pack.workspace = true
 kit-settings.workspace = true
 psiv-core.workspace = true
 psiv-data.workspace = true
+psiv-frame.workspace = true
 psiv-pack.workspace = true
 psiv-runtime.workspace = true
 psiv-sound.workspace = true

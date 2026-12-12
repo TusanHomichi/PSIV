@@ -3,40 +3,24 @@
 //! The node draws and nothing else. Every rule — the byte walk, the open
 //! animation's frame count, the typewriter clock, the choices, the flags —
 //! lives in `psiv-runtime`'s dialogue runner, which hands this node a
-//! [`DialogueView`] once per frame. The node keeps the art: nine frame tiles
-//! laid out by `window.json`'s geometry rule, the pack's glyph strip at 32
-//! characters on two lines, the portrait each entry asks for, and the
-//! byte-verified retail scroll-arrow sprite (not a guessed triangle; its
-//! screen position is the text-side `scroll_arrow` record).
-//!
-//! Nothing here invents presentation either: the box sits where
-//! `text_window.rect` says (272x48 at (24, 160) of the Genesis's 320x224
-//! frame), and the scene-dialogue portrait applies the measured event-mode
-//! delta rather than a second coordinate system.
+//! [`DialogueView`] once per frame, and what the box draws where for that view
+//! is the engine-free renderer's draw list (`psiv_frame::dialogue`). The node
+//! keeps the art as textures: the nine frame tiles, the pack's glyph strip,
+//! the portraits each entry asks for, the byte-verified retail scroll-arrow
+//! sprite and the YES/NO window's font and cursor.
 
 use std::collections::{BTreeMap, HashMap};
 
 use godot::classes::{INode2D, ImageTexture, Node2D};
 use godot::prelude::*;
 
-use psiv_data::{CHARS_PER_LINE, DialogueSet, LINES_PER_WINDOW};
+use psiv_data::DialogueSet;
+use psiv_frame::dialogue::{Art, Blit, DialogueLayout};
 use psiv_runtime::DialogueView;
 
 use crate::pack_assets::PackAssets;
-use crate::window_chrome::{
-    OVERLAY_Z_INDEX, Quad, WindowTiles, draw_quads, init_overlay_node, nine_slice,
-};
+use crate::window_chrome::{OVERLAY_Z_INDEX, Quad, WindowTiles, draw_quads, init_overlay_node};
 
-/// The Genesis's visible frame. The pack states window positions in it, so a
-/// wider viewport keeps the box's margins rather than its coordinates.
-const SCREEN: (f32, f32) = (
-    crate::retail_surface::SURFACE.x,
-    crate::retail_surface::SURFACE.y,
-);
-
-/// `TextBufferToPlane` writes the 32x4 text map at screen tile (4,21).
-const RETAIL_TEXT_ORIGIN: Vector2 = Vector2::new(8.0, 8.0);
-const RETAIL_TEXT_LINE_PITCH: f32 = 16.0;
 /// Above the field, above the party, above anything a later overlay adds.
 /// The field window surface; opaque screen covers sit above it.
 pub(crate) const Z_INDEX: i32 = OVERLAY_Z_INDEX;
@@ -46,78 +30,35 @@ mod choice;
 // The pack, made drawable
 // ---------------------------------------------------------------------------
 
-/// The dialogue pack's art and metrics, copied out of [`DialogueSet`] so the
-/// node never borrows it -- the same shape as `SpriteStrip` in `view.rs`.
+/// The dialogue pack's art as textures, and the layout that says where it
+/// goes, copied out of [`DialogueSet`] so the node never borrows it -- the
+/// same shape as `SpriteStrip` in `view.rs`.
 struct WindowView {
+    layout: DialogueLayout,
     /// The nine frame roles, pre-flipped.
     tiles: WindowTiles,
     font: Gd<ImageTexture>,
-    /// Character -> the top-left of its cell in the strip.
-    glyph_at: HashMap<char, Vector2>,
-    glyph: Vector2,
-    cell: f32,
-    /// The whole message box, frame included.
-    box_size: Vector2,
-    /// Retail `TextBufferToPlane` origin and the two 8x16 glyph row pitch.
-    text_origin: Vector2,
-    text_line_pitch: f32,
-    /// Where the portrait goes, relative to the box's top-left corner.
-    portrait_offset: Vector2,
-    portrait_size: Vector2,
-    /// Where the scroll arrow goes, relative to the box's top-left corner.
-    arrow_offset: Vector2,
     /// The extracted 2x1 hardware sprite.
     arrow: Gd<ImageTexture>,
-    arrow_size: Vector2,
-    /// Margins of the box inside the Genesis frame, kept when the viewport is
-    /// wider or taller than 320x224.
-    bottom_margin: f32,
     /// Portrait id -> its PNG, pack-root-relative.
     portrait_pngs: BTreeMap<u8, String>,
 }
 
 impl WindowView {
     fn build(assets: &PackAssets, set: &DialogueSet) -> Option<WindowView> {
+        let layout = match DialogueLayout::new(set) {
+            Ok(layout) => layout,
+            Err(error) => {
+                godot_error!("dialogue: {error}");
+                return None;
+            }
+        };
         let strip = assets.load_image(&set.window.png)?;
-        let tiles = WindowTiles::cut(&strip, set)?;
-
-        let font = assets.load_texture(&set.font.png)?;
-        let glyph_at = set
-            .font
-            .by_char
-            .iter()
-            .filter_map(|(ch, byte)| {
-                let glyph = set.font.glyphs.iter().find(|g| g.byte == *byte)?;
-                Some((*ch, Vector2::new(glyph.x as f32, glyph.y as f32)))
-            })
-            .collect();
-
-        let text = &set.window.text_window;
-        let portrait = &set.window.portrait_window;
-        let arrow = &set.trees.window.scroll_arrow;
-        let arrow_texture = assets.load_texture(&arrow.png)?;
-
         Some(WindowView {
-            tiles,
-            font,
-            glyph_at,
-            glyph: Vector2::new(text.glyph_width as f32, text.glyph_height as f32),
-            cell: set.window.geometry.cell_pixels as f32,
-            box_size: Vector2::new(text.rect.width as f32, text.rect.height as f32),
-            text_origin: RETAIL_TEXT_ORIGIN,
-            text_line_pitch: RETAIL_TEXT_LINE_PITCH,
-            portrait_offset: Vector2::new(
-                (portrait.rect.x - text.rect.x) as f32,
-                (portrait.rect.y - text.rect.y) as f32,
-            ),
-            portrait_size: Vector2::new(portrait.rect.width as f32, portrait.rect.height as f32),
-            arrow_offset: Vector2::new(
-                (arrow.screen_x - text.rect.x) as f32,
-                (arrow.screen_y - text.rect.y) as f32,
-            ),
-            arrow: arrow_texture,
-            arrow_size: Vector2::new(arrow.width as f32, arrow.height as f32),
-            bottom_margin: SCREEN.1 - (text.rect.y + text.rect.height) as f32,
+            layout,
+            tiles: WindowTiles::cut(&strip, set)?,
+            font: assets.load_texture(&set.font.png)?,
+            arrow: assets.load_texture(&set.trees.window.scroll_arrow.png)?,
             portrait_pngs: set
                 .portraits
                 .portraits
@@ -126,24 +67,6 @@ impl WindowView {
                 .collect(),
         })
     }
-
-    /// The box in cells, frame included.
-    fn cells(&self) -> (i32, i32) {
-        (
-            (self.box_size.x / self.cell) as i32,
-            (self.box_size.y / self.cell) as i32,
-        )
-    }
-}
-
-/// One frame of the window, in local coordinates with (0, 0) at the box's
-/// top-left corner. Built before anything touches the base node, because gdext
-/// will not lend out the base while `self` is borrowed.
-struct DrawList {
-    /// Fill and frame cells from the packed window atlas, then glyphs, then the portrait.
-    quads: Vec<Quad>,
-    /// The retail scroll-arrow sprite, when the page is waiting.
-    arrow: Option<Quad>,
 }
 
 // ---------------------------------------------------------------------------
@@ -190,10 +113,10 @@ impl INode2D for DialogueWindow {
     }
 
     fn draw(&mut self) {
-        let Some(list) = self.draw_list() else {
+        let Some(quads) = self.draw_list() else {
             return;
         };
-        draw_quads(&mut self.base_mut(), list.quads.iter().chain(&list.arrow));
+        draw_quads(&mut self.base_mut(), &quads);
     }
 }
 
@@ -231,127 +154,67 @@ impl DialogueWindow {
         }
     }
 
-    /// Puts the node where the box belongs on screen: the pack's position in
-    /// the Genesis frame. The 320x224 retail surface is centred in whatever
-    /// viewport the renderer has (the same rule the cutscene panel layer
-    /// uses), and the box sits at its retail coordinates inside that surface
-    /// — anchoring to the viewport instead drifts the box downward whenever
-    /// the viewport is taller than the 3x surface, which the oracle pairs
-    /// caught as a ~21-pixel error.
+    /// Puts the node where the box belongs on screen: its place in the
+    /// Genesis frame (`DialogueLayout::origin`). The 320x224 retail surface is
+    /// centred in whatever viewport the renderer has (the same rule the
+    /// cutscene panel layer uses), and the box sits at its retail coordinates
+    /// inside that surface — anchoring to the viewport instead drifts the box
+    /// downward whenever the viewport is taller than the 3x surface, which the
+    /// oracle pairs caught as a ~21-pixel error.
     fn place(&mut self) {
-        let Some(size) = self.view.as_ref().map(|view| view.box_size) else {
+        let Some((x, y)) = self.view.as_ref().map(|view| view.layout.origin()) else {
             return;
         };
-        let margin = self.view.as_ref().map_or(0.0, |view| view.bottom_margin);
         let origin = crate::retail_surface::surface_origin(
             self.base().get_canvas_transform().affine_inverse(),
             self.base().get_viewport_rect(),
         );
-        let position = origin
-            + Vector2::new(
-                ((SCREEN.0 - size.x) / 2.0).floor(),
-                (SCREEN.1 - margin - size.y).floor(),
-            );
+        let position = origin + Vector2::new(x as f32, y as f32);
         self.base_mut().set_position(position);
     }
 
-    /// Everything to draw this frame.
-    fn draw_list(&self) -> Option<DrawList> {
+    /// Everything to draw this frame: the engine-free draw list, each blit
+    /// on its texture.
+    fn draw_list(&self) -> Option<Vec<Quad>> {
         let view = self.view.as_ref()?;
         let snapshot = self.snapshot.as_ref()?;
-        let (full_cells, height_cells) = view.cells();
-        let width_cells = snapshot.open_cells.clamp(0, full_cells);
-        if width_cells < 2 {
-            return None;
+        let list = view.layout.draw_list(snapshot);
+        for ch in &list.missing_glyphs {
+            // Load-time validation proves every retail character has a
+            // glyph, so this is a pack defect if it happens.
+            godot_error!("dialogue: no glyph for {ch:?}");
         }
-        let cell = view.cell;
-        // The frame grows from the centre, so a partial box is inset by half
-        // the cells it is still missing.
-        let left = ((full_cells - width_cells) as f32 / 2.0).floor() * cell;
+        Some(
+            list.blits
+                .iter()
+                .filter_map(|blit| self.quad(view, blit))
+                .collect(),
+        )
+    }
 
-        let mut quads = Vec::new();
-        // Fill first, then edges and corners — all from the single packed atlas.
-        for (role, column, row) in nine_slice(width_cells, height_cells) {
-            let dest = Rect2::new(
-                Vector2::new(left + column as f32 * cell, row as f32 * cell),
-                Vector2::new(cell, cell),
-            );
-            quads.push(view.tiles.quad(role, dest));
-        }
-
-        let mut arrow = None;
-        if width_cells == full_cells {
-            // These are the retail `TextBufferToPlane` coordinates, not a
-            // generic centre-in-window guess: screen tile (4,21), 8x16
-            // glyphs, and a 16-pixel line pitch.
-            let origin = view.text_origin;
-            let mut budget = snapshot.revealed;
-            'lines: for (row, line) in snapshot.lines.iter().enumerate().take(LINES_PER_WINDOW) {
-                for (column, ch) in line.chars().enumerate().take(CHARS_PER_LINE) {
-                    if budget == 0 {
-                        break 'lines;
-                    }
-                    budget -= 1;
-                    let Some(at) = view.glyph_at.get(&ch) else {
-                        // Load-time validation proves every retail character
-                        // has a glyph, so this is a pack defect if it happens.
-                        godot_error!("dialogue: no glyph for {ch:?}");
-                        continue;
-                    };
-                    quads.push(Quad {
-                        texture: view.font.clone(),
-                        dest: Rect2::new(
-                            origin
-                                + Vector2::new(
-                                    column as f32 * view.glyph.x,
-                                    row as f32 * view.text_line_pitch,
-                                ),
-                            view.glyph,
-                        ),
-                        src: Rect2::new(*at, view.glyph),
-                    });
-                }
-            }
-
-            if let Some(id) = snapshot.portrait
-                && let Some(texture) = self.portraits.get(&id)
-            {
-                // The portrait art covers its own frame completely: the PNGs
-                // carry the border, so no chrome is drawn under them.
-                // The portrait rides the window plane: the node position
-                // places it with the box.
-                quads.push(Quad {
-                    texture: texture.clone(),
-                    dest: Rect2::new(
-                        view.portrait_offset + {
-                            let (x, y) = snapshot.portrait_offset();
-                            Vector2::new(x as f32, y as f32)
-                        },
-                        view.portrait_size,
-                    ),
-                    src: Rect2::new(Vector2::ZERO, view.portrait_size),
-                });
-            }
-
-            if snapshot.waiting && snapshot.revealed >= snapshot.total {
-                arrow = Some(Quad {
-                    texture: view.arrow.clone(),
-                    dest: Rect2::new(view.arrow_offset, view.arrow_size),
-                    src: Rect2::new(Vector2::ZERO, view.arrow_size),
-                });
-            }
-        }
-
-        if let Some(cursor) = snapshot
-            .choice
-            .as_ref()
-            .filter(|choice| choice.ready)
-            .map(|choice| choice.cursor)
-            && let Some(choice) = self.choice_view.as_ref()
-        {
-            quads.extend(choice.quads(view, cursor));
-        }
-        Some(DrawList { quads, arrow })
+    /// `blit` on its texture, or `None` for art the node does not hold (a
+    /// portrait that failed to load, a YES/NO window the pack lacks).
+    fn quad(&self, view: &WindowView, blit: &Blit) -> Option<Quad> {
+        let rect = |r: psiv_frame::Rect| {
+            Rect2::new(
+                Vector2::new(r.x as f32, r.y as f32),
+                Vector2::new(r.width as f32, r.height as f32),
+            )
+        };
+        let dest = rect(blit.dest());
+        let texture = match blit.art {
+            Art::Window(role) => return Some(view.tiles.quad(role, dest)),
+            Art::Font => view.font.clone(),
+            Art::Portrait(id) => self.portraits.get(&id)?.clone(),
+            Art::ScrollArrow => view.arrow.clone(),
+            Art::MenuFont => self.choice_view.as_ref()?.font().clone(),
+            Art::ChoiceCursor => self.choice_view.as_ref()?.cursor().clone(),
+        };
+        Some(Quad {
+            texture,
+            dest,
+            src: rect(blit.src),
+        })
     }
 
     /// The portraits shown so far (#92), at most every portrait in the pack.

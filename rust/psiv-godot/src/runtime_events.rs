@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use crate::input::debug_trace;
 use crate::transitions::TransitionKind;
 use crate::view::{NpcNode, sequence_name};
-use crate::{Field, RETAIL_DISMISS_HOLD_FRAMES, retail_pace_enabled};
+use crate::{Field, retail_pace_enabled};
 use godot::prelude::*;
 use psiv_core::WarpTrigger;
 use psiv_runtime::{
@@ -309,6 +309,7 @@ impl Field {
     /// is the shell's share: the diagnostics, the retail-pace harness's hold
     /// counter, and the sprite sequence a talk turns an object to.
     pub(super) fn present_routed(&mut self, routed: &[Routed]) {
+        self.retail_pace.observe(routed);
         for item in routed {
             match *item {
                 Routed::Talk {
@@ -340,14 +341,12 @@ impl Field {
                 Routed::SceneChoice => godot_print!("scene awaits a dialogue choice"),
                 Routed::SceneDialogue { entry, outcome } => {
                     godot_print!("scene dialogue open: entry {entry:#04x}");
-                    if retail_pace_enabled() {
-                        if !self.retail_pace_logged {
-                            godot_print!(
-                                "debug: retail-paced scene dialogue enabled (3f/char, dismiss hold {RETAIL_DISMISS_HOLD_FRAMES}f)"
-                            );
-                            self.retail_pace_logged = true;
-                        }
-                        self.retail_dialogue_wait = 0;
+                    if retail_pace_enabled() && !self.retail_pace_logged {
+                        godot_print!(
+                            "debug: retail-paced scene dialogue enabled (3f/char, dismiss hold {}f)",
+                            psiv_runtime::RETAIL_DISMISS_HOLD_FRAMES
+                        );
+                        self.retail_pace_logged = true;
                     }
                     if outcome == SceneDialogueOpen::UnknownTree {
                         godot_error!("scene dialogue tree is absent from the loaded pack");
@@ -359,7 +358,6 @@ impl Field {
                 }
                 Routed::SceneDialogueResume { .. } => {
                     godot_print!("scene dialogue resume (t{})", self.anim_tick);
-                    self.retail_dialogue_wait = 0;
                 }
                 Routed::SceneSystemLine { line, opened } => {
                     godot_print!("scene system line {line:?}: opened {opened}");

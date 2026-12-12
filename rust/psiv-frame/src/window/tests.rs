@@ -1,0 +1,172 @@
+//! The window chrome's pure half: the role atlas, its flips and the cell order.
+
+use std::collections::BTreeSet;
+
+use psiv_data::Role;
+
+use super::{ROLES, TileSpec, nine_slice, pack_window_atlas};
+
+#[test]
+fn packed_atlas_places_every_role_at_expected_region_with_flips() {
+    // 32x8 strip with 4 distinct 8x8 source tiles; every pixel uniquely
+    // encodes (tile_index, local_x, local_y, 255).
+    let (strip_w, strip_h) = (32u32, 8u32);
+    let mut strip = vec![0u8; (strip_w * strip_h * 4) as usize];
+    for y in 0..strip_h {
+        for x in 0..strip_w {
+            let idx = ((y * strip_w + x) * 4) as usize;
+            strip[idx] = (x / 8) as u8;
+            strip[idx + 1] = (x % 8) as u8;
+            strip[idx + 2] = y as u8;
+            strip[idx + 3] = 255;
+        }
+    }
+    let specs = [
+        // CornerTopLeft: tile 1, unflipped
+        TileSpec {
+            x: 8,
+            y: 0,
+            width: 8,
+            height: 8,
+            flip_h: false,
+            flip_v: false,
+        },
+        // CornerTopRight: tile 1, H-flipped
+        TileSpec {
+            x: 8,
+            y: 0,
+            width: 8,
+            height: 8,
+            flip_h: true,
+            flip_v: false,
+        },
+        // CornerBottomLeft: tile 1, V-flipped
+        TileSpec {
+            x: 8,
+            y: 0,
+            width: 8,
+            height: 8,
+            flip_h: false,
+            flip_v: true,
+        },
+        // CornerBottomRight: tile 1, H+V-flipped
+        TileSpec {
+            x: 8,
+            y: 0,
+            width: 8,
+            height: 8,
+            flip_h: true,
+            flip_v: true,
+        },
+        // EdgeTop: tile 2, unflipped
+        TileSpec {
+            x: 16,
+            y: 0,
+            width: 8,
+            height: 8,
+            flip_h: false,
+            flip_v: false,
+        },
+        // EdgeBottom: tile 2, V-flipped
+        TileSpec {
+            x: 16,
+            y: 0,
+            width: 8,
+            height: 8,
+            flip_h: false,
+            flip_v: true,
+        },
+        // EdgeLeft: tile 3, unflipped
+        TileSpec {
+            x: 24,
+            y: 0,
+            width: 8,
+            height: 8,
+            flip_h: false,
+            flip_v: false,
+        },
+        // EdgeRight: tile 3, H-flipped
+        TileSpec {
+            x: 24,
+            y: 0,
+            width: 8,
+            height: 8,
+            flip_h: true,
+            flip_v: false,
+        },
+        // Fill: tile 0, unflipped
+        TileSpec {
+            x: 0,
+            y: 0,
+            width: 8,
+            height: 8,
+            flip_h: false,
+            flip_v: false,
+        },
+    ];
+    let packed = pack_window_atlas(&strip, strip_w, strip_h, &specs).expect("packs cleanly");
+    assert_eq!((packed.width, packed.height), (72, 8));
+    for (i, role) in ROLES.into_iter().enumerate() {
+        assert_eq!(
+            packed.regions[role as usize],
+            ((i * 8) as u32, 0, 8, 8),
+            "{role:?} region"
+        );
+        let spec = specs[i];
+        let expected_tile = (spec.x / 8) as u8;
+        for row in 0..8u32 {
+            for col in 0..8u32 {
+                let ax = (i as u32) * 8 + col;
+                let idx = ((row * packed.width + ax) * 4) as usize;
+                let expected_x = if spec.flip_h { 7 - col } else { col } as u8;
+                let expected_y = if spec.flip_v { 7 - row } else { row } as u8;
+                assert_eq!(
+                    &packed.pixels[idx..idx + 4],
+                    &[expected_tile, expected_x, expected_y, 255],
+                    "{role:?} at ({col}, {row})"
+                );
+            }
+        }
+    }
+    // Out-of-bounds crop is rejected.
+    let mut bad = specs;
+    bad[0].x = 28;
+    assert_eq!(pack_window_atlas(&strip, strip_w, strip_h, &bad), None);
+}
+
+#[test]
+fn every_role_sits_at_its_own_index() {
+    for (index, role) in ROLES.into_iter().enumerate() {
+        assert_eq!(role as usize, index, "{role:?}");
+    }
+    assert_eq!(ROLES.len(), Role::ALL.len());
+    for role in Role::ALL {
+        assert!(ROLES.contains(&role), "{role:?}");
+    }
+}
+
+#[test]
+fn a_frame_covers_each_cell_once_with_its_role() {
+    let (cols, rows) = (5, 4);
+    let cells: Vec<(Role, i32, i32)> = nine_slice(cols, rows).collect();
+    assert_eq!(cells.len(), (cols * rows) as usize);
+    let at: BTreeSet<(i32, i32)> = cells.iter().map(|&(_, x, y)| (x, y)).collect();
+    assert_eq!(at.len(), cells.len(), "no cell twice");
+    for &(role, x, y) in &cells {
+        let expected = match (x, y) {
+            (0, 0) => Role::CornerTopLeft,
+            (4, 0) => Role::CornerTopRight,
+            (0, 3) => Role::CornerBottomLeft,
+            (4, 3) => Role::CornerBottomRight,
+            (_, 0) => Role::EdgeTop,
+            (_, 3) => Role::EdgeBottom,
+            (0, _) => Role::EdgeLeft,
+            (4, _) => Role::EdgeRight,
+            _ => Role::Fill,
+        };
+        assert_eq!(role, expected, "({x}, {y})");
+    }
+    // The fill first, the corners last: the order every window draws.
+    assert_eq!(cells[0], (Role::Fill, 1, 1));
+    assert_eq!(cells[cells.len() - 1], (Role::CornerBottomRight, 4, 3));
+}

@@ -1,0 +1,223 @@
+//! What every native window is cut from, as data: the nine frame roles of the
+//! dialogue pack's window strip (`DialogueSet::window`), the one order a
+//! window lays its cells in, and the palette line its art draws with.
+//!
+//! The camp, shop, job board, destination, world map, dialogue, choice, scene
+//! and title windows and the battle plane all draw `Window_Draw`'s frame.
+//! [`role_specs`] cuts its nine roles with each plane word's flips,
+//! [`pack_window_atlas`] packs them pre-flipped into one atlas, and
+//! [`nine_slice`] is the one order their cells are laid in. Godot uploads the
+//! atlas as a texture (`psiv-godot/src/window_chrome.rs`); the software frame
+//! draws from it directly ([`crate::software`]).
+
+use psiv_data::{DialogueSet, Role};
+
+/// The window strip's first cell is VRAM pattern `$680`.
+pub const WINDOW_BASE_TILE: u16 = 0x680;
+
+/// The CRAM line the window art is baked on.
+pub const WINDOW_LINE: usize = 2;
+
+/// `Pal_Init_Line_3` (`$296300`): the line-2 words the window art is baked
+/// in (`dialogue/window.json`'s palette).
+pub const WINDOW_LINE_ROM: u32 = 0x0029_6300;
+
+/// The roles in their discriminant order: [`PackedAtlas::regions`]' index.
+pub const ROLES: [Role; 9] = [
+    Role::CornerTopLeft,
+    Role::CornerTopRight,
+    Role::CornerBottomLeft,
+    Role::CornerBottomRight,
+    Role::EdgeTop,
+    Role::EdgeBottom,
+    Role::EdgeLeft,
+    Role::EdgeRight,
+    Role::Fill,
+];
+
+/// One window role's crop of the strip and its flip flags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TileSpec {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub flip_h: bool,
+    pub flip_v: bool,
+}
+
+/// The nine roles' crops in [`ROLES`] order, or `None` when the pack lacks one.
+#[must_use]
+pub fn role_specs(set: &DialogueSet) -> Option<[TileSpec; 9]> {
+    ROLES
+        .into_iter()
+        .map(|role| {
+            let tile = set.window.role(role)?;
+            Some(TileSpec {
+                x: tile.x,
+                y: tile.y,
+                width: tile.width,
+                height: tile.height,
+                flip_h: tile.flip_h,
+                flip_v: tile.flip_v,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?
+        .try_into()
+        .ok()
+}
+
+/// A packed atlas of four-byte pixels (`72×8` for retail's nine `8×8`
+/// roles) and each role's `(x, y, width, height)` source rectangle inside it.
+#[derive(Debug, PartialEq)]
+pub struct PackedAtlas {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+    pub regions: [(u32, u32, u32, u32); 9],
+}
+
+/// Packs the nine pre-flipped role tiles side by side into one atlas of
+/// four-byte pixels: RGBA for Godot's texture, index and alpha for the
+/// software frame. `None` when a crop leaves the strip or the strip is short.
+#[must_use]
+pub fn pack_window_atlas(
+    strip: &[u8],
+    strip_width: u32,
+    strip_height: u32,
+    specs: &[TileSpec; 9],
+) -> Option<PackedAtlas> {
+    let strip_bytes = usize::try_from(strip_width)
+        .ok()?
+        .checked_mul(usize::try_from(strip_height).ok()?)?
+        .checked_mul(4)?;
+    if strip.len() < strip_bytes {
+        return None;
+    }
+    let mut atlas_width = 0u32;
+    let mut atlas_height = 0u32;
+    for spec in specs {
+        if spec.x < 0 || spec.y < 0 || spec.width == 0 || spec.height == 0 {
+            return None;
+        }
+        let x = u32::try_from(spec.x).ok()?;
+        let y = u32::try_from(spec.y).ok()?;
+        if x.checked_add(spec.width)? > strip_width || y.checked_add(spec.height)? > strip_height {
+            return None;
+        }
+        atlas_width = atlas_width.checked_add(spec.width)?;
+        atlas_height = atlas_height.max(spec.height);
+    }
+    let total_bytes = usize::try_from(atlas_width)
+        .ok()?
+        .checked_mul(usize::try_from(atlas_height).ok()?)?
+        .checked_mul(4)?;
+    let mut pixels = vec![0u8; total_bytes];
+    let mut regions = [(0, 0, 0, 0); 9];
+    let mut dst_x = 0u32;
+    for (index, spec) in specs.iter().enumerate() {
+        regions[index] = (dst_x, 0, spec.width, spec.height);
+        let base_x = spec.x as u32;
+        let base_y = spec.y as u32;
+        for row in 0..spec.height {
+            let src_row = if spec.flip_v {
+                spec.height - 1 - row
+            } else {
+                row
+            };
+            let sy = base_y + src_row;
+            for col in 0..spec.width {
+                let src_col = if spec.flip_h {
+                    spec.width - 1 - col
+                } else {
+                    col
+                };
+                let sx = base_x + src_col;
+                let src_idx = ((sy * strip_width + sx) * 4) as usize;
+                let dst_idx = ((row * atlas_width + dst_x + col) * 4) as usize;
+                pixels[dst_idx..dst_idx + 4].copy_from_slice(&strip[src_idx..src_idx + 4]);
+            }
+        }
+        dst_x += spec.width;
+    }
+    Some(PackedAtlas {
+        width: atlas_width,
+        height: atlas_height,
+        pixels,
+        regions,
+    })
+}
+
+/// Every cell of a `cols` by `rows` frame and the role it draws, in the
+/// order the windows lay them: the fill row by row, the top and bottom
+/// edges column by column, the left and right edges row by row, then the
+/// four corners.
+pub fn nine_slice(cols: i32, rows: i32) -> impl Iterator<Item = (Role, i32, i32)> {
+    let (right, bottom) = (cols - 1, rows - 1);
+    let fill = (1..bottom).flat_map(move |y| (1..right).map(move |x| (Role::Fill, x, y)));
+    let across =
+        (1..right).flat_map(move |x| [(Role::EdgeTop, x, 0), (Role::EdgeBottom, x, bottom)]);
+    let down = (1..bottom).flat_map(move |y| [(Role::EdgeLeft, 0, y), (Role::EdgeRight, right, y)]);
+    let corners = [
+        (Role::CornerTopLeft, 0, 0),
+        (Role::CornerTopRight, right, 0),
+        (Role::CornerBottomLeft, 0, bottom),
+        (Role::CornerBottomRight, right, bottom),
+    ];
+    fill.chain(across).chain(down).chain(corners)
+}
+
+/// Where the window strip holds pattern `pattern`'s 8x8 cell, as
+/// `(x, y, width, height)`, or `None` below the strip's first pattern.
+#[must_use]
+pub fn strip_cell(pattern: u16) -> Option<(i32, i32, i32, i32)> {
+    let index = i32::from(pattern.checked_sub(WINDOW_BASE_TILE)?);
+    Some((index * 8, 0, 8, 8))
+}
+
+/// The words one window's art draws with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowLine {
+    /// The words the art is baked in.
+    pub baked: [u16; 16],
+    /// The words it draws with.
+    pub live: [u16; 16],
+}
+
+impl WindowLine {
+    /// Art baked in `baked` whose indices are drawn on CRAM `line`: that
+    /// line of `words` (`Palette_Table_Buffer`) when the palette is `live`;
+    /// `unlit` when it is not, or the baked words, unchanged, when no
+    /// `unlit` is given. `None` when fewer than sixteen baked words are
+    /// known or `line` is not 0-3.
+    #[must_use]
+    pub fn new(
+        line: usize,
+        words: &[u16; 64],
+        live: bool,
+        baked: &[u16],
+        unlit: Option<[u16; 16]>,
+    ) -> Option<Self> {
+        let baked: [u16; 16] = baked.get(..16)?.try_into().ok()?;
+        let start = line.checked_mul(16).filter(|&start| start < 64)?;
+        let live = if live {
+            words[start..start + 16].try_into().ok()?
+        } else {
+            unlit.unwrap_or(baked)
+        };
+        Some(Self { baked, live })
+    }
+
+    /// The same baked words drawn with `live` instead: the debug override's
+    /// controlled change (`Field::debug_window_line`).
+    #[must_use]
+    pub const fn with_live(self, live: [u16; 16]) -> Self {
+        Self {
+            baked: self.baked,
+            live,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

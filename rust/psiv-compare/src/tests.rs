@@ -293,3 +293,44 @@ fn sampling_the_decoded_image_matches_converting_all_of_it() {
     assert_eq!(region_rmse(&godot, &oracle, REGION).unwrap(), cropped);
     assert!(cropped > 0.0);
 }
+
+#[test]
+fn the_first_mismatch_is_the_first_differing_pixel_in_reading_order() {
+    let base = frame();
+    assert_eq!(first_mismatch(&base, &base, REGION).unwrap(), None);
+    // A later row's difference does not hide an earlier one; a pixel outside
+    // the region is not read.
+    let outside = paint(&base, REGION.x - 1, REGION.y, [9, 9, 9]);
+    let later = paint(&outside, REGION.x, REGION.y + 5, [1, 2, 3]);
+    let first = paint(&later, REGION.x + 7, REGION.y + 2, [4, 5, 6]);
+    assert_eq!(
+        first_mismatch(&first, &base, REGION).unwrap(),
+        Some(Mismatch {
+            x: REGION.x + 7,
+            y: REGION.y + 2,
+            left: [4, 5, 6],
+            right: [0, 0, 0],
+        })
+    );
+    assert_eq!(
+        first_mismatch(&outside, &base, REGION).unwrap(),
+        None,
+        "outside the region"
+    );
+}
+
+#[test]
+fn the_region_rmse_reads_only_the_region() {
+    let base = frame();
+    let outside = paint(&base, REGION.x + REGION.width, REGION.y, [255, 255, 255]);
+    assert_eq!(region_rmse(&outside, &base, REGION).unwrap(), 0.0);
+    let inside = paint(&base, REGION.x, REGION.y, [255, 255, 255]);
+    let expected = ((3.0 * 255.0 * 255.0) / (REGION.width * REGION.height * 3) as f64).sqrt();
+    assert_eq!(region_rmse(&inside, &base, REGION).unwrap(), expected);
+    let short = Rgb {
+        width: 10,
+        height: 10,
+        pixels: vec![0; 300],
+    };
+    assert!(region_rmse(&short, &base, REGION).is_err());
+}

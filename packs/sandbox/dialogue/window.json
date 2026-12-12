@@ -36,10 +36,10 @@
   "png": "dialogue/window.png",
   "portrait_window": {
     "rect": {
-      "height": 64,
-      "width": 64,
-      "x": 32,
-      "y": 96
+      "height": 48,
+      "width": 48,
+      "x": 40,
+      "y": 104
     },
     "window": 1
   },

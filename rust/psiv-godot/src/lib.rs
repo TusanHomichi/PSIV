@@ -198,11 +198,6 @@ fn title_autostart() -> bool {
     debug_config::is_one(DebugVar::TitleAutostart)
 }
 
-/// Oracle tapes hold Speak for four frames for a dismissal edge.  Retail
-/// pacing deliberately waits those frames after the typewriter reports a
-/// complete page; it does not use the compressed debug autoclose path.
-pub(crate) const RETAIL_DISMISS_HOLD_FRAMES: u16 = 4;
-
 pub(crate) fn retail_pace_enabled() -> bool {
     debug_config::is_one(DebugVar::AutocloseScene) && debug_config::is_one(DebugVar::RetailPace)
 }
@@ -340,9 +335,9 @@ struct Field {
     field_reload_presented: bool,
     /// The character id whose sheet the leader sprite currently uses.
     leader_char: u8,
-    /// Auto-paced scene dialogue hold counter.  This is only used when the
-    /// debug autoclose harness is explicitly put back on retail cadence.
-    retail_dialogue_wait: u16,
+    /// The retail pace's dismiss hold: used only when the debug autoclose
+    /// harness is explicitly put back on retail cadence.
+    retail_pace: psiv_runtime::RetailPace,
     retail_pace_logged: bool,
     /// Last frame's pad, for the `PSIV_DEBUG_INPUT` page trace, which logs the
     /// pages a Speak press dismissed and so has to read the view before the
@@ -476,7 +471,7 @@ impl INode2D for Field {
             cutscene_layer: None,
             presentation: PresentationState::default(),
             anim_tick: 0,
-            retail_dialogue_wait: 0,
+            retail_pace: psiv_runtime::RetailPace::default(),
             retail_pace_logged: false,
             dialogue_pad: Pad::NEUTRAL,
             letterbox: Vec::new(),
@@ -914,7 +909,7 @@ impl Field {
             .is_some_and(|session| session.runtime().dialogue_open());
         let pad = self.frame_pad();
         if !window_open {
-            self.retail_dialogue_wait = 0;
+            self.retail_pace.window_closed();
         }
         let Some(frame) = self.session_frame(pad, true) else {
             return;

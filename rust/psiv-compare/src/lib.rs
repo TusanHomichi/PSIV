@@ -309,13 +309,67 @@ fn root_mean(squared: u64, count: usize) -> f64 {
     (squared as f64 / count as f64).sqrt()
 }
 
-/// [`rmse`] of the two frames' `region` crops, without copying them out.
-fn region_rmse(left: &Rgb, right: &Rgb, region: Region) -> Result<f64, CompareError> {
+/// [`rmse`] of the two 320x224 frames' `region` crops, without copying them
+/// out.
+///
+/// # Errors
+///
+/// Either frame is not a whole 320x224 RGB image, or the region leaves it.
+pub fn region_rmse(left: &Rgb, right: &Rgb, region: Region) -> Result<f64, CompareError> {
     let total = region_rows(left, region)?
         .zip(region_rows(right, region)?)
         .map(|(a, b)| squared(a, b))
         .sum();
     Ok(root_mean(total, region.width * region.height * 3))
+}
+
+/// The first pixel of a region, in reading order, where two frames differ.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Mismatch {
+    pub x: usize,
+    pub y: usize,
+    pub left: [u8; 3],
+    pub right: [u8; 3],
+}
+
+impl fmt::Display for Mismatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let [lr, lg, lb] = self.left;
+        let [rr, rg, rb] = self.right;
+        write!(
+            f,
+            "first mismatch at ({}, {}): #{lr:02x}{lg:02x}{lb:02x} against #{rr:02x}{rg:02x}{rb:02x}",
+            self.x, self.y
+        )
+    }
+}
+
+/// Where two 320x224 frames first differ inside `region`, reading row by row,
+/// or `None` when every pixel there is equal.
+///
+/// # Errors
+///
+/// Either frame is not a whole 320x224 RGB image, or the region leaves it.
+pub fn first_mismatch(
+    left: &Rgb,
+    right: &Rgb,
+    region: Region,
+) -> Result<Option<Mismatch>, CompareError> {
+    for (row, (a, b)) in region_rows(left, region)?
+        .zip(region_rows(right, region)?)
+        .enumerate()
+    {
+        let pixels = a.as_chunks::<3>().0.iter().zip(b.as_chunks::<3>().0);
+        if let Some((column, (&left, &right))) = pixels.enumerate().find(|(_, (a, b))| a != b) {
+            return Ok(Some(Mismatch {
+                x: region.x + column,
+                y: region.y + row,
+                left,
+                right,
+            }));
+        }
+    }
+    Ok(None)
 }
 
 /// One comparison's report line, as `tools/certify.py` reads it:
