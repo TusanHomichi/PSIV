@@ -35,7 +35,7 @@ in [DEVELOPMENT.md](DEVELOPMENT.md#run-checks), and oracle lanes are in
 | Camp / persistence | Relevant `psiv-runtime/tests/` target | Ordinary input, SAVE, fresh process, CONTINUE |
 | Godot UI / scenes | Build extension, shell unit modules (`settings_store::`, `viewport::`, `post_process::`, `audio_router::`, `input_remap::`, `options_model::`), run affected interaction | Inspected original/native captures (name viewport and region) |
 | Sound | Relevant `psiv-sound` tests (`AudioMix`), `psiv-godot --lib audio_router::` | Register/timing and playback checks |
-| Documentation | `cargo run --manifest-path rust/Cargo.toml -p psiv-check -- docs` and `git diff --check` | `tests.test_feature_map`, `psiv-pack mod schema docs/schemas --check`, and code tests if source also changes |
+| Documentation | `cargo run --manifest-path rust/Cargo.toml -p psiv-check -- docs` and `git diff --check` | `psiv-pack mod schema docs/schemas --check` and code tests if source also changes |
 
 ```bash
 cargo test --manifest-path rust/Cargo.toml -p psiv-pack --lib rom::

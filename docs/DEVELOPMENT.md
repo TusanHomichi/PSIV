@@ -253,8 +253,8 @@ which owns the rule; this document names the same globs.
 its first 8 KiB) and fails on a non-exempt file over the limit. The change is
 what a commit made with `git add -A` would contain - a new unstaged file
 included - as `rust/psiv-check/src/repo_files.rs` lists it for every check of
-`psiv-check` (`tools/repo_files.py` gives the same answer to the Python tools
-and the feature map's checks). The gate's first step (`psiv-check all`) and
+`psiv-check` (`tools/repo_files.py` gives the same answer to the Python tools).
+The gate's first step (`psiv-check all`) and
 hosted CI's `size` check run the rule, so the limit is a gate check rather than
 a reviewer's memory.
 

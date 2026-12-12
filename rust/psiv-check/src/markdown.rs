@@ -1,7 +1,7 @@
 //! Markdown as the checks read it, parsed by `pulldown-cmark` (CommonMark
 //! with GitHub's tables, footnotes, strikethrough and task lists): headings
-//! and their GitHub anchors, links, fenced blocks, table rows, and the prose
-//! a reader sees.
+//! and their GitHub anchors, links, fenced blocks, tables, inline code, and
+//! the prose a reader sees.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -51,6 +51,35 @@ pub struct Heading {
     pub line: usize,
 }
 
+/// One table cell: its rendered text (inline code without its backticks),
+/// its inline code spans and the destinations of its links, in order.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Cell {
+    pub text: String,
+    pub code: Vec<String>,
+    pub links: Vec<String>,
+}
+
+/// One table row, the header row included, as its source writes it.
+///
+/// GitHub renders a row with the header's number of cells: it pads a short
+/// row with empty cells and drops the cells past the header's count. `cells`
+/// holds only the cells the source writes, so a short row is short here, and
+/// `excess` says the source writes cells GitHub drops.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Row {
+    pub line: usize,
+    pub cells: Vec<Cell>,
+    pub excess: bool,
+}
+
+/// A table: its header row, then its body rows.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Table {
+    pub head: Row,
+    pub rows: Vec<Row>,
+}
+
 /// What a Markdown file holds, in document order.
 #[derive(Debug, Default)]
 pub struct Document {
@@ -59,8 +88,9 @@ pub struct Document {
     /// definition no link uses (at the definition's line), in line order.
     pub links: Vec<(usize, String)>,
     pub fences: Vec<Fence>,
-    /// The line of every table row and the text of its first cell.
-    pub rows: Vec<(usize, String)>,
+    pub tables: Vec<Table>,
+    /// `(line, content)` of every inline code span, outside fenced blocks.
+    pub code: Vec<(usize, String)>,
     /// The prose a reader sees, one piece per block: text, inline code (in
     /// its backticks) and HTML, outside fenced blocks and link targets. An
     /// inline HTML tag and a footnote reference part the text around them,
@@ -108,8 +138,10 @@ impl Document {
         let mut piece = Piece::default();
         let mut heading: Option<Heading> = None;
         let mut fence: Option<(Fence, Range<usize>)> = None;
-        let mut cell: Option<(usize, String)> = None;
-        let mut first_cell = false;
+        let mut table: Option<Table> = None;
+        // The open row with its source range, and where its last cell ended.
+        let mut row: Option<(Row, Range<usize>, usize)> = None;
+        let mut cell: Option<(Cell, Range<usize>)> = None;
         // The labels reference links use, resolved once every event is read.
         let mut used: Vec<String> = Vec::new();
         let flush = |piece: &mut Piece, pieces: &mut Vec<Piece>| {
@@ -159,18 +191,58 @@ impl Document {
                     flush(&mut piece, &mut document.pieces);
                     document.headings.extend(heading.take());
                 }
-                Event::Start(Tag::TableRow | Tag::TableHead) => first_cell = true,
+                Event::Start(Tag::Table(_)) => {
+                    flush(&mut piece, &mut document.pieces);
+                    table = Some(Table::default());
+                }
+                Event::End(TagEnd::Table) => {
+                    flush(&mut piece, &mut document.pieces);
+                    document.tables.extend(table.take());
+                }
+                Event::Start(Tag::TableRow | Tag::TableHead) => {
+                    let start = range.start;
+                    row = Some((
+                        Row {
+                            line,
+                            ..Row::default()
+                        },
+                        range,
+                        start,
+                    ));
+                }
+                Event::End(end @ (TagEnd::TableRow | TagEnd::TableHead)) => {
+                    flush(&mut piece, &mut document.pieces);
+                    if let (Some((mut done, range, last)), Some(open)) =
+                        (row.take(), table.as_mut())
+                    {
+                        // Past the last cell kept, one closing pipe and
+                        // blanks, unless the source writes cells GitHub
+                        // drops: text, or a second pipe (an empty cell).
+                        let rest = &text[last..range.end];
+                        done.excess = rest.matches('|').count() > 1
+                            || rest.chars().any(|c| c != '|' && !c.is_whitespace());
+                        if end == TagEnd::TableHead {
+                            open.head = done;
+                        } else {
+                            open.rows.push(done);
+                        }
+                    }
+                }
                 Event::Start(Tag::TableCell) => {
                     flush(&mut piece, &mut document.pieces);
-                    if first_cell {
-                        cell = Some((line, String::new()));
-                    }
+                    cell = Some((Cell::default(), range));
                 }
                 Event::End(TagEnd::TableCell) => {
                     flush(&mut piece, &mut document.pieces);
-                    if first_cell {
-                        document.rows.extend(cell.take());
-                        first_cell = false;
+                    if let (Some((done, range)), Some((open, row_range, last))) =
+                        (cell.take(), row.as_mut())
+                    {
+                        // A cell GitHub pads a short row with starts where
+                        // the row ends; every written cell starts before.
+                        if range.start < row_range.end {
+                            open.cells.push(done);
+                            *last = range.end;
+                        }
                     }
                 }
                 Event::Start(
@@ -187,6 +259,9 @@ impl Document {
                         ..
                     },
                 ) => {
+                    if let Some((open, _)) = cell.as_mut() {
+                        open.links.push(dest_url.to_string());
+                    }
                     if !matches!(link_type, LinkType::Autolink | LinkType::Email) {
                         document.links.push((line, dest_url.into_string()));
                     }
@@ -212,7 +287,7 @@ impl Document {
                         .iter_mut()
                         .for_each(|open| open.text.push_str(&content));
                     cell.iter_mut()
-                        .for_each(|(_, open)| open.push_str(&content));
+                        .for_each(|(open, _)| open.text.push_str(&content));
                 }
                 Event::Code(content) => {
                     // A span that wraps keeps each part on its own line.
@@ -231,8 +306,11 @@ impl Document {
                     heading
                         .iter_mut()
                         .for_each(|open| open.text.push_str(&content));
-                    cell.iter_mut()
-                        .for_each(|(_, open)| open.push_str(&content));
+                    if let Some((open, _)) = cell.as_mut() {
+                        open.text.push_str(&content);
+                        open.code.push(content.to_string());
+                    }
+                    document.code.push((line, content.into_string()));
                 }
                 Event::Html(content) => {
                     // An HTML block's lines read as one run, like a paragraph's.
@@ -277,6 +355,15 @@ impl Document {
         document.links.extend(unused);
         document.links.sort_by_key(|(line, _)| *line);
         document
+    }
+
+    /// The line of every table row, header rows included, and the text of
+    /// its first cell.
+    pub fn first_cells(&self) -> impl Iterator<Item = (usize, &str)> {
+        self.tables
+            .iter()
+            .flat_map(|table| std::iter::once(&table.head).chain(&table.rows))
+            .map(|row| (row.line, row.cells.first().map_or("", |cell| &cell.text)))
     }
 
     /// Every anchor the headings define, a repeated slug numbered `-1`,
@@ -451,11 +538,71 @@ mod tests {
     fn table_rows_carry_their_first_cell() {
         let text = "| Date | What |\n| --- | --- |\n| 2026-01-02 | a |\n| `x` | b |\n";
         assert_eq!(
-            Document::parse(text).rows,
+            Document::parse(text).first_cells().collect::<Vec<_>>(),
+            [(1, "Date"), (3, "2026-01-02"), (4, "x")]
+        );
+    }
+
+    fn cell(text: &str, code: &[&str], links: &[&str]) -> Cell {
+        Cell {
+            text: text.to_owned(),
+            code: code.iter().map(|item| (*item).to_owned()).collect(),
+            links: links.iter().map(|item| (*item).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn table_cells_carry_their_code_and_links() {
+        let text = "Intro `a`.\n\n| A | B |\n| --- | :-: |\n| `x`, `y` z | [l](d.md#h) and [m][r] |\n\n[r]: e.md\n";
+        let document = Document::parse(text);
+        assert_eq!(
+            document.tables,
+            [Table {
+                head: Row {
+                    line: 3,
+                    cells: vec![cell("A", &[], &[]), cell("B", &[], &[])],
+                    excess: false,
+                },
+                rows: vec![Row {
+                    line: 5,
+                    cells: vec![
+                        cell("x, y z", &["x", "y"], &[]),
+                        cell("l and m", &[], &["d.md#h", "e.md"]),
+                    ],
+                    excess: false,
+                }],
+            }]
+        );
+        assert_eq!(
+            document.code,
             [
-                (1, "Date".to_owned()),
-                (3, "2026-01-02".to_owned()),
-                (4, "x".to_owned())
+                (1, "a".to_owned()),
+                (5, "x".to_owned()),
+                (5, "y".to_owned())
+            ]
+        );
+    }
+
+    #[test]
+    fn a_short_row_keeps_its_cells_and_a_long_one_says_so() {
+        // GitHub pads the short row and drops the long rows' third cells,
+        // the empty one too; an empty cell the source writes, `||`
+        // included, is still a cell.
+        let text = "| A | B |\n| --- | --- |\n| a |\n| a | b | c |\n| a | b |   \n|| b |\n| a | b | |\n| a | b";
+        let rows: Vec<(usize, usize, bool)> = Document::parse(text).tables[0]
+            .rows
+            .iter()
+            .map(|row| (row.line, row.cells.len(), row.excess))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (3, 1, false),
+                (4, 2, true),
+                (5, 2, false),
+                (6, 2, false),
+                (7, 2, true),
+                (8, 2, false)
             ]
         );
     }
