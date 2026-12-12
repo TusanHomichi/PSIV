@@ -395,5 +395,39 @@ class OnePlace(unittest.TestCase):
         self.assertEqual(hits, [])
 
 
+class PinFromTheReleaseSums(unittest.TestCase):
+    """`pin` writes `tools/godot-downloads.json` from a release's published
+    `SHA512-SUMS.txt`; psiv-check (`rust/psiv-check/src/godot_pins.rs`) holds
+    the committed file to what it writes."""
+
+    #: A release's names for what PSIV downloads, and its SHA512-SUMS.txt as
+    #: Godot publishes it, in part: another download's line between them.
+    EDITOR = godot.DOWNLOAD_FILES["editor"].format(version="9.9.9")
+    TEMPLATES = godot.DOWNLOAD_FILES["templates"].format(version="9.9.9")
+    SUMS = (f"{'a' * 128}  {EDITOR}\n"
+            f"{'b' * 128}  {EDITOR.replace('linux.x86_64', 'mono_linux_x86_64')}\n"
+            f"{'c' * 128}  {TEMPLATES}\n")
+
+    def test_pin_writes_the_editor_and_templates_from_the_published_sums(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / "pins.json"
+            path.write_text(json.dumps({"1.0": {}}), encoding="utf-8")
+            asked = []
+            godot.pin("9.9.9", path, fetch=lambda url: asked.append(url) or self.SUMS)
+            self.assertEqual(asked, ["https://github.com/godotengine/godot/releases/download/"
+                                     "9.9.9-stable/SHA512-SUMS.txt"])
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {"9.9.9": {
+                "editor": {"file": self.EDITOR, "sha512": "a" * 128},
+                "templates": {"file": self.TEMPLATES, "sha512": "c" * 128}}})
+
+    def test_negative_control_sums_missing_a_file_or_with_a_bad_sum_pin_nothing(self):
+        for sums in (self.SUMS.replace(self.TEMPLATES, self.TEMPLATES + ".old"),
+                     self.SUMS.replace("a" * 128, "a" * 127),
+                     ""):
+            with self.subTest(sums=sums[:40]):
+                with self.assertRaises(godot.GodotError):
+                    godot.pins_from_sums("9.9.9", sums)
+
+
 if __name__ == "__main__":
     unittest.main()

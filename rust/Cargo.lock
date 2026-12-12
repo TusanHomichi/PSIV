@@ -908,6 +908,7 @@ dependencies = [
 name = "psiv-check"
 version = "0.1.0"
 dependencies = [
+ "psiv-release",
  "psiv-testkit",
  "pulldown-cmark",
  "ra-ap-rustc_lexer",

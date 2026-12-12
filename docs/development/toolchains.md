@@ -22,7 +22,8 @@ Renovate opens a PR when Godot releases, held until the checks
 [#133](https://github.com/TusanHomichi/PSIV/issues/133) sets for a bump pass on
 it ([`renovate.json`](../../renovate.json)); a bump of `.godot-version` also
 runs `python3 tools/godot.py pin`, which writes the new version's downloads
-there (`tests/test_flake.py` fails until it has). The shell's Python links stock
+there (`psiv-check docs` fails until it has:
+[`godot_pins.rs`](../../rust/psiv-check/src/godot_pins.rs)). The shell's Python links stock
 zlib, whose PNG bytes differ from zlib-ng's for the same pixels. That changes
 no digest: every hash that names an image, in the tests and in the pack's
 `png_sha256` fields, is `image_sha256` from

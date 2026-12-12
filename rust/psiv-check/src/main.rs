@@ -13,8 +13,8 @@ use std::thread;
 
 use psiv_check::repo_files::{repo_files, repository_root};
 use psiv_check::{
-    Report, citations, docs_report, feature_map, float_guard, float_report, issues, paths,
-    rom_tables, size_report,
+    Report, citations, docs_report, feature_map, float_guard, float_report, godot_pins, issues,
+    paths, rom_tables, size_report,
 };
 
 const USAGE: &str = "\
@@ -27,6 +27,7 @@ commands:
   all [--disasm PATH] [--pack DIR]                docs, size, and the float guard
   paths                                           the paths tracked code names
   feature-map                                     docs/FEATURE_MAP.md and the guides' serial form
+  godot-pins                                      the Godot download pins and flake.nix's reading of them
   citations [--disasm PATH]                       retail citations against the disassembly
   rom-tables [--pack DIR]                         cartridge tables and tiles in the change
   size                                            the file-size rule (takes no options)
@@ -49,6 +50,7 @@ enum Command {
     All,
     Paths,
     FeatureMap,
+    GodotPins,
     Citations,
     RomTables,
     Size,
@@ -63,6 +65,7 @@ impl Command {
             "all" => Command::All,
             "paths" => Command::Paths,
             "feature-map" => Command::FeatureMap,
+            "godot-pins" => Command::GodotPins,
             "citations" => Command::Citations,
             "rom-tables" => Command::RomTables,
             "size" => Command::Size,
@@ -182,6 +185,7 @@ fn run(command: Command, options: &Options) -> Result<bool, String> {
             &files,
             psiv_check::is_own_tree(&root),
         )],
+        Command::GodotPins => vec![godot_pins::report(&root, psiv_check::is_own_tree(&root))],
         Command::Citations => {
             let (problems, summary) = citations::run(&root, disasm, &files);
             vec![Report {
@@ -289,6 +293,8 @@ mod tests {
             "size --json",
             "paths --disasm a",
             "feature-map --pack b",
+            "godot-pins --disasm a",
+            "godot-pins x",
             "citations --pack b",
             "docs --disasm",
             "float --pack b",
