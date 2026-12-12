@@ -129,9 +129,9 @@ already covered. Keep them while those rendering paths ship.
 
 | Driver | Observation a replacement needs |
 |---|---|
-| `native_battle_load.gd` | Stage and enemy visibility, camera framing and scene bars throughout battle loading and the roll |
+| `native_battle_load.gd` | Stage, enemy visibility and camera framing through 20 loading frames and the first frame after loading. Fixtures with `PSIV_LOAD_REQUIRE_BARS=1` also require scene bars |
 | `native_temporary_palette.gd` | A temporary sprite retains the colours of line 3 while line 1 cycles |
-| `native_vehicle_palette.gd` | The mounted vehicle follows changes to line 3 while line 2 holds steady |
+| `native_vehicle_palette.gd` | Vehicle sheet pixels and line 3 change together while line 2, transparency and position stay fixed |
 | `native_window_palette.gd` | Hiding or changing one material affects only windows using that palette line |
 
 The shared camp driver also provides the harness for eight other drivers.
