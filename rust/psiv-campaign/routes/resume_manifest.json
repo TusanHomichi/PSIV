@@ -1,7 +1,7 @@
 {
  "format": 1,
  "route": "rust/psiv-campaign/routes/main.json",
- "about": "Every resume of the route from a chapter save finishes, except these halts (tools/resume_check.py; docs/campaign/CAMPAIGN_RUNNER.md#the-runner). Each entry is one halt, where and how it stops (chapter, objective index, objective kind, halt kind, and for a lost battle the battle: event:N or random), the chapters whose resume reaches it, the issue that owns it and the date it was recorded. An unlisted halt fails the check, and so does a listed resume that no longer halts there.",
+ "about": "Every resume of the route from a chapter save finishes, except these halts (psiv-campaign resume-check; docs/campaign/CAMPAIGN_RUNNER.md#the-runner). Each entry is one halt, where and how it stops (chapter, objective index, objective kind, halt kind, and for a lost battle the battle: event:N or random), the chapters whose resume reaches it, the issue that owns it and the date it was recorded. An unlisted halt fails the check, and so does a listed resume that no longer halts there.",
  "halts": [
   {
    "chapter": "edge-training",

@@ -100,7 +100,6 @@ SCHEDULE_SECONDS = {
     "test_tree_rss": 4.4,
     "test_local_inputs": 4.4,
     "test_gate_lock_reads": 3.4,
-    "test_resume_check": 3.3,
 }
 
 #: The most worker processes the suite runs: the measured fastest count (#166,

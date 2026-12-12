@@ -270,7 +270,7 @@ An integration candidate is verified as a whole by
 `python3 tools/verify_candidate.py --expect-digest <hex> --expect-chapters <n>`
 on a clean tree:
 1. the release campaign route against the expected digest and chapter count;
-2. the resume check, `python3 tools/resume_check.py --run <that run>`, which
+2. the resume check, `psiv-campaign resume-check --run <that run>`, which
    resumes the route from every chapter save and fails on any halt
    `rust/psiv-campaign/routes/resume_manifest.json` does not list (each entry an
    issue link and a date) and on a listed halt that no longer occurs
@@ -289,7 +289,7 @@ on a clean tree:
 5. `gate.py --wait`, certify included, with one receipt under `build/candidate/`.
 
 A route change that moves a halt changes the manifest in the same commit:
-`python3 tools/resume_check.py --evaluate <check dir>` re-judges a finished
+`psiv-campaign resume-check --evaluate <check dir>` re-judges a finished
 check against an edited manifest without running it again. Reporting a gate
 result means those commands, at the gate's jobs and threads; a subset, another
 `CARGO_BUILD_JOBS` or test-thread count, or a per-crate run is a focused check

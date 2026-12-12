@@ -12,8 +12,8 @@ time and in this order:
 2. the campaign route, `psiv-campaign run rust/psiv-campaign/routes/main.json`,
    into the receipt directory, and reads its `report.json`: the result must be
    `completed`, and `--expect-digest` / `--expect-chapters` must hold when given;
-3. `python3 tools/resume_check.py` on that run: the route resumed from every
-   chapter save finishes, or halts only where
+3. `psiv-campaign resume-check` (the binary step 1 built) on that run: the
+   route resumed from every chapter save finishes, or halts only where
    `rust/psiv-campaign/routes/resume_manifest.json` lists; its resumes are
    headless runs of about 40 MB, run in parallel, and take no heavy lock;
 4. `cargo run --manifest-path rust/Cargo.toml --locked -q -p psiv-check -- issues`
@@ -82,7 +82,7 @@ def steps(out: Path) -> list[tuple[str, str, str | None]]:
                   "rust/Cargo.toml -p psiv-campaign", BUILD),
         ("route", f"{CAMPAIGN} run {ROUTE} --save-dir {route} --tape {route}/run.tape "
                   f"--report {route}/report.json", None),
-        ("resume", f"python3 tools/resume_check.py --run {route} --out {out / 'resume'}", None),
+        ("resume", f"{CAMPAIGN} resume-check --run {route} --out {out / 'resume'}", None),
         (
             "issue-refs",
             "cargo run --manifest-path rust/Cargo.toml --locked -q -p psiv-check -- issues "

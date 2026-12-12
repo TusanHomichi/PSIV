@@ -187,11 +187,13 @@ and the report carries them (`event_battles`, or `battles` for a halted run).
 the cartridge's random stream again, so the route must finish from every
 chapter save, except the halts `rust/psiv-campaign/routes/resume_manifest.json`
 lists, each with its issue and date (the entry format is in the file's `about`
-and in `tools/resume_check.py`). `python3 tools/resume_check.py --run <completed
-run>` resumes the route from every chapter save of the run and fails on an
-unlisted halt or a stale entry; `--evaluate <check dir>` re-judges a finished
-check against an edited manifest. `tools/verify_candidate.py` runs it for every
-integration candidate ([DEVELOPMENT.md](../DEVELOPMENT.md#gate-and-coverage)).
+and in `rust/psiv-campaign/src/resume_check/manifest.rs`).
+`psiv-campaign resume-check --run <completed run>` resumes the route from every
+chapter save of the run, each a fresh `run` process of the same binary, and
+fails on an unlisted halt or a stale entry; `--evaluate <check dir>` re-judges a
+finished check against an edited manifest. `tools/verify_candidate.py` runs it
+for every integration candidate
+([DEVELOPMENT.md](../DEVELOPMENT.md#gate-and-coverage)).
 The training chapters keep their earlier levels (owner decision,
 2026-10-07); the manifest lists the halts the route still has.
 
