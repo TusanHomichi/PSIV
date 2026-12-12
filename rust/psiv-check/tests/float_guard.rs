@@ -1,12 +1,9 @@
 //! Regression controls and CLI coverage for the source-level float guard
-//! (`psiv-check float` / `psiv-check float --json`).
+//! (`psiv-check float`).
 
 mod common;
 
-use std::io::Write as _;
-use std::process::{Command, Stdio};
-
-use psiv_check::float_guard::{CRATES, examples, float_sites, scan};
+use psiv_check::float_guard::{CRATES, Violation, examples, float_sites, report, scan};
 
 fn doc_sites(source: &str) -> Vec<(usize, String)> {
     examples(source)
@@ -48,11 +45,16 @@ fn assert_contexts(repo_label: &str, code: &str, expected_per_file: usize) {
         }
     }
     let found = scan(&repo.root).expect("scan succeeds");
-    assert_eq!(found.len(), CRATES.len() * 4 * expected_per_file);
+    assert_eq!(
+        found.len(),
+        CRATES.len() * 4 * expected_per_file,
+        "{code}: {found:?}"
+    );
 }
 
 #[test]
 fn retail_crates_and_cli_pass_float_guard() {
+    assert_eq!(CRATES, ["psiv-core", "psiv-data", "psiv-runtime"]);
     let root = psiv_testkit::repo_root();
     for crate_name in CRATES {
         assert!(
@@ -90,6 +92,72 @@ fn negative_controls_catch_all_float_token_forms() {
              let x = (pair.0.1, 0..5, 1..=8, 0x1E3, 1.count_ones(), 3_u32);"
         )
         .is_empty()
+    );
+}
+
+#[test]
+fn scans_unit_integration_and_doctest_negative_controls() {
+    let repo = common::Repo::plain("float-all-contexts");
+    let mut expected = Vec::new();
+    for crate_name in CRATES {
+        for (dir, stem, source, token) in [
+            (
+                "src",
+                "lib",
+                "#[test]\nfn expected() { let x = 1.5; }",
+                "1.5",
+            ),
+            (
+                "tests",
+                "new",
+                "#[test]\nfn expected() { let x = 2 as f64; }",
+                "f64",
+            ),
+            (
+                "src",
+                "docs",
+                "/// ```rust\n/// let x = 1e3;\n/// ```",
+                "1e3",
+            ),
+        ] {
+            let rel = format!("rust/{crate_name}/{dir}/{stem}.rs");
+            repo.write(&rel, source);
+            expected.push(format!("{rel}:2: float syntax {token}"));
+        }
+    }
+    let mut actual = report(&repo.root).expect("report succeeds").problems;
+    expected.sort();
+    actual.sort();
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn doc_fences_and_block_docs() {
+    let repo = common::Repo::plain("float-doc-fences");
+    for crate_name in CRATES {
+        repo.write(&format!("rust/{crate_name}/src/lib.rs"), "");
+    }
+    let target = format!("rust/{}/src/lib.rs", CRATES[0]);
+    repo.write(
+        &target,
+        "/// ```text\n\
+         /// 1.5 f64\n\
+         /// ```\n\
+         /// prose 1.5\n\
+         /**\n\
+          * ```rust\n\
+          * let x = 1.5;\n\
+          * ```\n\
+          */\n",
+    );
+    let found = scan(&repo.root).expect("scan succeeds");
+    assert_eq!(
+        found,
+        vec![Violation {
+            path: target,
+            line: 7,
+            token: "1.5".to_owned(),
+        }]
     );
 }
 
@@ -166,11 +234,50 @@ fn strings_ranges_and_dotted_macro_literals_keep_token_boundaries() {
         );
     }
     assert_contexts("macro-pat", "macro_rules! value { () => { . 1.5 }; }", 1);
+    assert_contexts(
+        "macro-receiver-dot",
+        "macro_rules! value { ($a:ident . $x:literal) => { $x }; }\n\
+         let x = value!(receiver . 1.5);",
+        1,
+    );
     assert_contexts("macro-tuple", "assert_eq!((pair.0).1, 0);", 0);
+    assert_contexts(
+        "tuple-chains",
+        "let x = (pair.0.1, (pair).0.1, values[0].0.1);",
+        0,
+    );
 }
 
 #[test]
-fn rustdoc_forms_containers_and_conditional_attrs() {
+fn attribute_literals_and_tuple_receivers() {
+    for marker in ["#", "#!"] {
+        for attribute in ["value", "r#value", "helper"] {
+            for literal in ["1.5", "1e3", "1_f64"] {
+                assert_contexts(
+                    "attr-lit",
+                    &format!("{marker}[{attribute}(receiver . {literal})] fn item() {{}}"),
+                    1,
+                );
+            }
+        }
+    }
+    for keyword in [
+        "return", "let", "if", "match", "loop", "true", "async", "gen",
+    ] {
+        assert_contexts("kw-dot", &format!("fn item() {{ {keyword} . 1.5; }}"), 1);
+    }
+    assert_contexts("block-tuple", "let value = { ((1, 2), 3) }.0.1;", 0);
+    assert_contexts("self-tuple", "let value = self.0.1;", 0);
+    assert_contexts("raw-ident-tuple", "let value = r#type.0.1;", 0);
+    assert_contexts(
+        "attr-paren-tuple",
+        "#[value((receiver.0).1)] fn item() {}",
+        0,
+    );
+}
+
+#[test]
+fn rustdoc_forms_and_attributes() {
     for prefix in ["/// ", "//! "] {
         for (fence, close) in [
             ("```", "```"),
@@ -184,9 +291,17 @@ fn rustdoc_forms_containers_and_conditional_attrs() {
         ] {
             for code in ["let x = 1.5;", "# let x = 1.5;"] {
                 let source = line_doc(code, fence, close, prefix);
-                assert_eq!(doc_sites(&source), vec![(2, "1.5".to_owned())]);
+                assert_eq!(
+                    doc_sites(&source),
+                    vec![(2, "1.5".to_owned())],
+                    "{prefix:?} {fence:?} {code:?}"
+                );
                 let block = format!("/**\n * {fence}\n * {code}\n * {close}\n */");
-                assert_eq!(doc_sites(&block), vec![(3, "1.5".to_owned())]);
+                assert_eq!(
+                    doc_sites(&block),
+                    vec![(3, "1.5".to_owned())],
+                    "block {fence:?} {code:?}"
+                );
             }
         }
     }
@@ -202,76 +317,251 @@ fn rustdoc_forms_containers_and_conditional_attrs() {
         let fenced = line_doc("f64 1.5", &format!("~~~{lang}"), "~~~", "/// ");
         assert!(doc_sites(&fenced).is_empty(), "{lang}");
     }
-    assert!(doc_sites("/**\n * ```rust\n * let x = 1.5;\n */").len() == 1);
+}
+
+#[test]
+fn real_doc_boundaries_and_locations() {
+    assert_eq!(
+        doc_sites("/**\n * ```rust\n * /* nested */\n * let x = 1.5;\n * ```\n */"),
+        vec![(4, "1.5".to_owned())]
+    );
+    assert_eq!(
+        doc_sites("/**\n * ```rust\n * let x = 1.5;\n */"),
+        vec![(3, "1.5".to_owned())]
+    );
+    for prefix in ["/**", "/*!"] {
+        let nested =
+            format!("{prefix}\n```rust\n/* nested /* comment */ */\nlet x = 1.5;\n```\n*/");
+        assert_eq!(doc_sites(&nested), vec![(4, "1.5".to_owned())], "{prefix}");
+    }
+    let fake = line_doc("let x = 1.5;", "```rust", "```", "/// ");
+    for container in [
+        format!("r###\"{fake}\"###"),
+        format!("/*\n{fake}\n*/"),
+        format!("/*\n/**\n{fake}\n*/\n*/"),
+    ] {
+        assert!(doc_sites(&container).is_empty(), "{container}");
+    }
     for attr in [
         "#[doc = r\"```rust\nlet x = 1.5;\n```\"]",
         "#![doc = r###\"```rust\nlet x = 1.5;\n```\"###]",
         r#"#[doc = "```rust\nlet x = 1.5;\n```"]"#,
+        r#"#[doc = "```rust\nlet x = 1\u{2e}5;\n```"]"#,
     ] {
         assert_eq!(doc_sites(attr).len(), 1, "{attr}");
     }
-    let cond = r####"#[cfg_attr(all(), allow(dead_code), doc = "```rust\nlet x = 1.5;\n```", cfg_attr(any(), doc = r"```rust
-let y = 2f64;
-```"))]"####;
+    // Escaped newlines in a cooked attribute map to its physical source line.
     assert_eq!(
-        doc_sites(cond),
-        vec![(1, "1.5".to_owned()), (2, "2f64".to_owned())]
+        doc_sites(r#"#[doc = "```rust\nlet x = 1.5;\n```"]"#),
+        vec![(1, "1.5".to_owned())]
     );
-    let overflow = (0..9)
-        .map(|i| format!(r#"#[cfg_attr(feature = "f{i}", doc = "prose")]"#))
-        .collect::<Vec<_>>()
-        .join("\n")
-        + "\nfn item() {}";
-    let err = examples(&overflow).err().expect("exceeds 256 alternatives");
-    assert!(
-        err.contains("256 conditional documentation alternatives"),
-        "{err}"
+    assert_eq!(
+        doc_sites(r#"#[doc = "```rust\nlet x = 1\u{2e}5;\n```"]"#),
+        vec![(1, "1.5".to_owned())]
     );
+}
+
+#[test]
+fn independent_examples_and_items() {
+    for malformed in ["/*", "\"unterminated", "r#\"unterminated"] {
+        let first = line_doc(malformed, "```compile_fail", "```", "/// ");
+        let second = line_doc("let x = 1.5;", "```rust", "```", "/// ");
+        assert_eq!(
+            doc_sites(&format!("{first}\n{second}")),
+            vec![(5, "1.5".to_owned())],
+            "{malformed}"
+        );
+        assert_eq!(
+            doc_sites(&format!("{first}\nfn first() {{}}\n{second}")),
+            vec![(6, "1.5".to_owned())],
+            "{malformed}"
+        );
+    }
+    // An unclosed fence ends at the documented item, never the following one.
+    let first = "/// ```text\n/// some text\nfn first() {}\n";
+    assert_eq!(
+        doc_sites(&format!(
+            "{first}{}",
+            line_doc("let x = 1.5;", "```rust", "```", "/// ")
+        )),
+        vec![(5, "1.5".to_owned())]
+    );
+    // A shorter fence cannot close the surrounding non-Rust block.
+    assert!(doc_sites(&line_doc("```\nf64 1.5", "````text", "````", "/// ")).is_empty());
+}
+
+#[test]
+fn mixed_documentation_forms() {
+    for middle in ["/** let x = 1.5; */", r#"#[doc = "let x = 1.5;"]"#] {
+        let source = format!("/// ```rust\n{middle}\n/// ```\nfn item() {{}}");
+        assert_eq!(doc_sites(&source), vec![(2, "1.5".to_owned())], "{middle}");
+    }
+    assert_eq!(
+        doc_sites("/// ```rust\n/**/\n/// let x = 1.5;\n/* ordinary */\n/// ```\nfn item() {}"),
+        vec![(3, "1.5".to_owned())]
+    );
+    assert_eq!(
+        doc_sites("//! ```rust\n/*! let x = 1.5; */\n//! ```"),
+        vec![(2, "1.5".to_owned())]
+    );
+    assert_eq!(
+        doc_sites("/// ```text\nfn first() {}\n/** ```rust\nlet x = 1.5;\n``` */\nfn second() {}"),
+        vec![(4, "1.5".to_owned())]
+    );
+}
+
+#[test]
+fn commonmark_containers_and_info_strings() {
+    for (rows, expected_line) in [
+        (&["> ```rust", "> let x = 1.5;", "> ```"][..], 2),
+        (&["- ```rust", "  let x = 1.5;", "  ```"][..], 2),
+        (
+            &[
+                "- outer",
+                "  - inner",
+                "",
+                "    > ~~~~rust",
+                "    > let x = 1.5;",
+                "    > ~~~~",
+            ][..],
+            5,
+        ),
+        (&["> prose", ">", ">     let x = 1.5;"][..], 3),
+    ] {
+        let source = rows
+            .iter()
+            .map(|row| format!("/// {row}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(
+            doc_sites(&source),
+            vec![(expected_line, "1.5".to_owned())],
+            "{rows:?}"
+        );
+    }
     for info in [
-        "no_run (demonstration)",
-        "rust (a custom demonstration)",
-        "rust,text,compile_fail",
+        "{class=example}",
+        "{.example}",
+        "{class=\"hello world\"}",
+        "rust,{class=\"custom, text\"}",
+        "\"rust\",{.example}",
+        "no_run,{class=\"example, custom\"}",
     ] {
         let doc = line_doc("let x = 1.5;", &format!("```{info}"), "```", "/// ");
         assert_eq!(doc_sites(&doc), vec![(2, "1.5".to_owned())], "{info}");
     }
-    for info in ["text (a rust demonstration)", "rust,text,no_run"] {
+    for info in [
+        "custom,{class=rust}",
+        "custom,rust",
+        "custom,{.rust}",
+        "\"not rust\" {.\"hello everyone\"}",
+        "text,{class=rust}",
+    ] {
         let doc = line_doc("let x = 1.5;", &format!("```{info}"), "```", "/// ");
         assert!(doc_sites(&doc).is_empty(), "{info}");
     }
 }
 
 #[test]
-fn cli_json_bridge_serves_requests_and_rejects_bad_input() {
-    fn invoke(payload: &str) -> common::Run {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_psiv-check"))
-            .args(["float", "--json"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("spawn psiv-check");
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(payload.as_bytes())
-            .unwrap();
-        child.wait_with_output().unwrap().into()
+fn conditional_literal_doc_attributes() {
+    for spelling in ["cfg_attr", "r#cfg_attr"] {
+        for doc in ["doc", "r#doc"] {
+            for marker in ["#", "#!"] {
+                let source = format!(
+                    r####"{marker}[{spelling}(all(), allow(dead_code), {doc} = "```rust\nlet x = 1.5;\n```", cfg_attr(any(), doc = r"```rust
+let y = 2f64;
+```"))]"####
+                );
+                assert_eq!(
+                    doc_sites(&source),
+                    vec![(1, "1.5".to_owned()), (2, "2f64".to_owned())],
+                    "{source}"
+                );
+            }
+        }
     }
+    let mixed = "/// ```rust\n#[cfg_attr(all(), doc = \"let x = 1.5;\")]\n/// ```\nfn item() {}";
+    assert_eq!(doc_sites(mixed), vec![(2, "1.5".to_owned())]);
+    assert!(
+        doc_sites(r#"#[cfg_attr(all(), deprecated(note = "```rust\nlet x = 1.5;\n```"))]"#)
+            .is_empty()
+    );
+}
 
-    let ok = invoke(r#"{"operation":"float","source":"let x = 1.5;"}"#);
-    assert_eq!(ok.code, 0, "{}", ok.out);
-    assert_eq!(ok.out.trim(), r#"[[1,"1.5"]]"#);
+#[test]
+fn conditional_docs_cannot_hide_other_branches() {
+    let hidden = "#[cfg_attr(any(), doc = \"```text\")]\n\
+                  #[doc = \"```rust\\nlet x = 1.5;\\n```\"]\n\
+                  fn item() {}";
+    assert_eq!(doc_sites(hidden), vec![(2, "1.5".to_owned())]);
 
-    let root = psiv_testkit::repo_root();
-    let scan_ok = invoke(&serde_json::json!({"operation":"scan","root":root}).to_string());
-    assert_eq!(scan_ok.code, 0, "{}", scan_ok.out);
-    assert_eq!(scan_ok.out.trim(), "[]");
+    // Same predicates select all their fragments together. Fences assembled
+    // across attributes must not be split into independent examples.
+    let correlated_rust = "#[cfg_attr(feature = \"a\", doc = \"```rust\")]\n\
+                           #[cfg_attr(feature = \"a\", doc = \"let x = 1.5;\")]\n\
+                           #[cfg_attr(feature = \"a\", doc = \"```\")]\n\
+                           fn item() {}";
+    assert_eq!(doc_sites(correlated_rust), vec![(2, "1.5".to_owned())]);
 
-    for bad in ["{", r#"{"operation":"bogus"}"#] {
-        let failed = invoke(bad);
-        assert_eq!(failed.code, 2, "{bad}: {}", failed.out);
-        assert!(failed.has("float guard:"), "{}", failed.out);
+    let nested_cfg = "#[cfg_attr(all(), cfg_attr(any(), doc = \"```text\"))]\n\
+                      /// ```rust\n\
+                      /// let x = 1.5;\n\
+                      /// ```\n\
+                      fn item() {}";
+    assert_eq!(doc_sites(nested_cfg), vec![(3, "1.5".to_owned())]);
+
+    // A compile_fail string in one conditional example cannot consume the
+    // independent unconditional example that follows it.
+    let compile_fail = concat!(
+        r#"#[cfg_attr(all(), doc = "```compile_fail\n\"open\n```")]"#,
+        "\n/// ```rust\n/// let x = 1.5;\n/// ```\nfn item() {}",
+    );
+    assert_eq!(doc_sites(compile_fail), vec![(3, "1.5".to_owned())]);
+
+    // Correlated non-Rust fragments must remain excluded in both branches.
+    let correlated_text = "#[cfg_attr(feature = \"a\", doc = \"```text\")]\n\
+                           #[cfg_attr(feature = \"a\", doc = \"f64 1.5\")]\n\
+                           #[cfg_attr(feature = \"a\", doc = \"```\")]\n\
+                           fn item() {}";
+    assert!(doc_sites(correlated_text).is_empty());
+}
+
+#[test]
+fn conditional_doc_complexity_fails_closed() {
+    let overflow = (0..9)
+        .map(|i| format!(r#"#[cfg_attr(feature = "f{i}", doc = "prose")]"#))
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\nfn item() {}";
+    let err = examples(&overflow).expect_err("exceeds 256 alternatives");
+    assert!(
+        err.contains("256 conditional documentation alternatives"),
+        "{err}"
+    );
+}
+
+#[test]
+fn rustdoc_info_comments_and_tag_order() {
+    for info in [
+        "no_run (demonstration)",
+        "rust (a custom demonstration)",
+        "rust (\"custom\"),{class=\"text\"}",
+        "(custom),rust",
+        "text,no_run,rust",
+        "rust,text,compile_fail",
+        "\"rust\" (text)",
+    ] {
+        let doc = line_doc("let x = 1.5;", &format!("```{info}"), "```", "/// ");
+        assert_eq!(doc_sites(&doc), vec![(2, "1.5".to_owned())], "{info}");
+    }
+    for info in [
+        "text (a rust demonstration)",
+        "custom (rust),no_run",
+        "rust,text,no_run",
+        "\"not rust\" (rust custom)",
+        "custom,{class=rust} (no_run)",
+    ] {
+        let doc = line_doc("let x = 1.5;", &format!("```{info}"), "```", "/// ");
+        assert!(doc_sites(&doc).is_empty(), "{info}");
     }
 }

@@ -1,7 +1,6 @@
 //! Extract real Rust docs, then let CommonMark own code-block boundaries.
 use super::{DocStyle, LiteralKind, Token, TokenKind, ident, tokens, trivia};
 use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
-use serde::Serialize;
 
 type Mapped = Vec<(char, usize)>;
 struct Fragment {
@@ -13,7 +12,7 @@ struct LiteralDoc<'a> {
     guards: Vec<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Example {
     pub source: String,
     pub lines: Vec<usize>,

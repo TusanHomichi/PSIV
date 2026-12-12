@@ -6,7 +6,6 @@
 //! does not take.
 
 use std::env;
-use std::io::{self, Read as _};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::thread;
@@ -33,7 +32,7 @@ commands:
   citations [--disasm PATH]                       retail citations against the disassembly
   rom-tables [--pack DIR]                         cartridge tables and tiles in the change
   size                                            the file-size rule (takes no options)
-  float [--json]                                  source-level float guard (or JSON bridge with --json)
+  float                                           source-level float guard (takes no options)
   issues [--repo R] [--cache F] [--states F]      stale deferrals to closed GitHub issues
 
 options:
@@ -43,7 +42,6 @@ options:
   --doc          print the coverage document's tables (event-census only)
   --rust         print the core test's census rows (event-census only)
   --pack DIR     the runtime pack (default $PSIV_RUNTIME_PACK, else runtime-pack/)
-  --json         read one JSON float-guard request on stdin (float only)
   --repo OWNER/NAME  GitHub repo slug for `issues` (default from origin remote)
   --cache FILE   written issue-states JSON cache path (default build/issue-states.json)
   --states FILE  JSON {N: OPEN|CLOSED} map instead of gh, for tests and offline runs
@@ -91,7 +89,6 @@ impl Command {
             ),
             "--rom" | "--write" | "--doc" | "--rust" => matches!(self, Command::EventCensus),
             "--pack" => matches!(self, Command::Docs | Command::All | Command::RomTables),
-            "--json" => matches!(self, Command::Float),
             "--repo" | "--cache" | "--states" => matches!(self, Command::Issues),
             _ => false,
         }
@@ -102,7 +99,6 @@ impl Command {
 struct Options {
     disasm: Option<PathBuf>,
     pack: Option<PathBuf>,
-    json: bool,
     rom: Option<PathBuf>,
     census: event_census::Mode,
     repo: Option<String>,
@@ -137,17 +133,14 @@ fn parse(args: &[String]) -> Result<Parsed, String> {
             "--rust" => Some(event_census::Mode::Rust),
             _ => None,
         };
-        if option == "--json" || mode.is_some() {
+        if let Some(mode) = mode {
             if inline.is_some() {
                 return Err(format!("{option} takes no value"));
             }
-            match mode {
-                None => options.json = true,
-                Some(_) if options.census != event_census::Mode::Check => {
-                    return Err("--write, --doc and --rust exclude each other".to_owned());
-                }
-                Some(mode) => options.census = mode,
+            if options.census != event_census::Mode::Check {
+                return Err("--write, --doc and --rust exclude each other".to_owned());
             }
+            options.census = mode;
             continue;
         }
         let value = match inline {
@@ -274,23 +267,6 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    if matches!((command, options.json), (Command::Float, true)) {
-        let mut input = String::new();
-        let result = io::stdin()
-            .read_to_string(&mut input)
-            .map_err(|error| error.to_string())
-            .and_then(|_| float_guard::run_json(&input));
-        return match result {
-            Ok(value) => {
-                println!("{value}");
-                ExitCode::SUCCESS
-            }
-            Err(error) => {
-                eprintln!("float guard: {error}");
-                ExitCode::from(2)
-            }
-        };
-    }
     match run(command, &options) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::from(1),
@@ -319,11 +295,7 @@ mod tests {
         ));
         assert!(matches!(
             parse(&args("float")),
-            Ok(Parsed::Run(Command::Float, Options { json: false, .. }))
-        ));
-        assert!(matches!(
-            parse(&args("float --json")),
-            Ok(Parsed::Run(Command::Float, Options { json: true, .. }))
+            Ok(Parsed::Run(Command::Float, _))
         ));
         assert!(matches!(parse(&args("size -h")), Ok(Parsed::Help)));
         for refused in [
@@ -338,7 +310,9 @@ mod tests {
             "godot-pins x",
             "citations --pack b",
             "docs --disasm",
+            "float x",
             "float --pack b",
+            "float --json",
             "float --json=1",
             "docs --rom r",
             "citations --write",
