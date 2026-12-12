@@ -487,6 +487,21 @@ pub fn crate_licenses(
         let p = directory.join(lic_file);
         files.insert(p.canonicalize().unwrap_or(p));
     }
+    // The pinned kit crates inherit MIT from their workspace. Keep its actual
+    // copyright notice scoped to that checkout, never a generic MIT fallback.
+    if files.is_empty()
+        && package
+            .source
+            .as_deref()
+            .and_then(|s| s.split(['?', '#']).next())
+            == Some("git+https://github.com/TusanHomichi/reborn-kit")
+        && package.license.as_deref() == Some("MIT")
+        && let Some(crates) = directory.parent()
+        && crates.ends_with("crates")
+        && let Some(root) = crates.parent()
+    {
+        files.insert(root.join("LICENSE"));
+    }
     if !files.is_empty() {
         let mut out = Vec::with_capacity(files.len());
         for path in files {

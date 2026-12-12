@@ -204,9 +204,13 @@ Press **F1** (or controller Select/Back) at any point to open the four-tab
 
 To install a mod, drop its folder (containing `mod.json`) into the `mods`
 directory inside your [user data folder](#where-your-pack-and-saves-live) and
-start the game. Modded runs automatically isolate saves under
-`saves/mods/<profile>/` so your vanilla saves stay untouched; set
-`PSIV_MODS=none` to launch without mods. Each release archive also includes
+start the game. Set `PSIV_MODS=none` to launch without mods.
+
+Mods that only replace art or audio share the regular game's save slots.
+Mods that can change game state use separate slots in `saves/mods/<profile>/`.
+The sandbox uses `saves/mods/sandbox/`. Older sandbox saves stay in `saves/`.
+
+Each release archive also includes
 `psiv-pack` (`psiv-pack mod init`, `check`, and `diff`) for creating and
 validating mods — see the
 [Modding Guide](https://github.com/TusanHomichi/PSIV/blob/main/docs/MODDING.md)

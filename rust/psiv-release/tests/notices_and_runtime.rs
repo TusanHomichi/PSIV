@@ -240,6 +240,28 @@ fn a_crates_own_files_come_first() {
 }
 
 #[test]
+fn kit_crates_use_the_pinned_checkouts_license_only() {
+    let dir = scratch_dir("lic-workspace");
+    let crates = dir.path().join("crates");
+    let mut pkg = make_crate_dir(&crates, "kit-pack", "MIT", &[]);
+    let kept = notices::kept_licenses_dir();
+    fs::write(dir.path().join("LICENSE"), "workspace terms").unwrap();
+
+    // A registry crate with the same name must never pick up a parent's license.
+    assert!(notices::crate_licenses(&pkg, &kept).is_err());
+    pkg.source = Some("git+https://github.com/TusanHomichi/reborn-kit?rev=abc#abc".into());
+    assert_eq!(
+        notices::crate_licenses(&pkg, &kept).unwrap(),
+        [("LICENSE".to_owned(), "workspace terms".to_owned())]
+    );
+    fs::write(crates.join("kit-pack/LICENSE"), "crate terms").unwrap();
+    assert_eq!(
+        notices::crate_licenses(&pkg, &kept).unwrap(),
+        [("LICENSE".to_owned(), "crate terms".to_owned())]
+    );
+}
+
+#[test]
 fn a_crate_with_no_file_gets_the_kept_text_for_its_license() {
     let dir = scratch_dir("lic-kept");
     let pkg = make_crate_dir(dir.path(), "mpl", "MPL-2.0", &[]);
