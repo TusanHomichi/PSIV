@@ -9,11 +9,11 @@ and native comparison rules referenced from
 
 ## Rust helper provisioning
 
-Both gate tiers start the Python suite by provisioning its four Rust helpers
-together (`psiv-native-verify`, `psiv-check`, `psiv-exit-leaks`, and
+Both gate tiers start the Python suite by provisioning its three Rust helpers
+together (`psiv-native-verify`, `psiv-exit-leaks`, and
 `psiv-compare`'s `psiv-scene-loads`, through `tools/rust_helper.py`) under a
 build-class reservation (nested under the gate's exclusive hold), before any
-worker starts, and handing every worker the same four binaries. Cold or stale
+worker starts, and handing every worker the same three binaries. Cold or stale
 Cargo targets need no manual warm-up. A helper with an identity handshake reuses
 a build that answers with its current inputs; the rest go to one Cargo run,
 which is their freshness check. If only stale handshake executables exist,
@@ -22,7 +22,7 @@ otherwise retain the stale file. Preparation builds and cleans only in
 `rust-helpers/` under the Cargo target directory, so it never waits on the
 workspace target's lock and keeps workspace test executables safe while the
 gate's Rust lane runs. A prebuilt helper named by its `PSIV_*_BINARY` variable
-(`PSIV_NATIVE_VERIFY_BINARY`, `PSIV_CHECK_BINARY`, `PSIV_EXIT_LEAKS_BINARY`,
+(`PSIV_NATIVE_VERIFY_BINARY`, `PSIV_EXIT_LEAKS_BINARY`,
 `PSIV_SCENE_LOADS_BINARY`) is used as given and skips its build; direct native
 verification still requires a current artifact
 ([native replay](../campaign/CAMPAIGN_RUNNER.md#native-tape-replay)).
@@ -297,35 +297,29 @@ and is reported as one.
 
 ## Float source guard
 
-The Python suite and the flake's `gate-tests` discovery include
-`tests/test_gate_float_guard.py`: a source guard rejects float types and
-literals throughout `psiv-core`, `psiv-data`, and `psiv-runtime`, including test
-bodies and Rustdoc examples that Clippy does not lint. Documentation comments
-and literal doc attributes use the same Rust token boundaries as code;
-CommonMark fenced and indented examples are scanned independently. Literal docs
-in `cfg_attr` are checked as alternatives, including their absence, so a
-conditional fence cannot hide another branch. Equal predicates select their
-fragments together; an item exceeding 256 alternatives fails the check rather
-than silently skipping configurations. Within macro token trees, write chained
-tuple fields as `(pair.0).1`: the token `0.1` could instead match a floating
-literal in a macro matcher. There are no allowed float sites. The guard ignores
-strings and non-code comments; it does not infer types or inspect external macro
-expansions or examples included from other files.
+`psiv-check float` (run by `psiv-check all` in the gate and by the flake's
+`float` check) rejects float types and literals throughout `psiv-core`,
+`psiv-data`, and `psiv-runtime`, including test bodies and Rustdoc examples
+that Clippy does not lint. Documentation comments and literal doc attributes
+use the same Rust token boundaries as code. CommonMark fenced and indented
+examples are scanned independently. Literal docs in `cfg_attr` are checked as
+alternatives, including their absence, so a conditional fence cannot hide
+another branch. Equal predicates select their fragments together. The check
+fails if an item exceeds 256 alternatives.
+Within macro token trees, write chained tuple fields as `(pair.0).1` because
+the token `0.1` could match a floating literal in a macro matcher.
+There are no allowed float sites. The guard ignores strings and
+non-code comments. It does not infer types or inspect external macro expansions
+or examples included from other files.
 
-Run it and its regression controls with:
+Run the guard and its Rust tests under the build reservation. The tests
+include a comparison with the pinned Rustdoc in
+`rust/psiv-check/tests/float_guard_rustdoc_info.rs`.
 
 ```bash
-PYTHONPATH=. python3 -m unittest discover -s tests -p 'test_gate_float_guard*.py'
+cargo run --manifest-path rust/Cargo.toml -p psiv-check -- float
+cargo test --manifest-path rust/Cargo.toml -p psiv-check --test float_guard --test float_guard_doc_edges --test float_guard_rustdoc_info
 ```
-
-The Python suite provisions `psiv-check` with the other helpers before its
-workers start; a focused run builds it once per process into `rust-helpers/`
-under the build reservation. Nix injects its immutable binary through
-`PSIV_CHECK_BINARY`, which can also select a prebuilt binary for a focused run
-inside a narrower reservation. The crate's Rust tests compare the info-string
-fixture with the pinned Rustdoc; run
-`cargo test --manifest-path rust/Cargo.toml -p psiv-check` under the build
-reservation for this independent grammar check.
 
 ## What the gate does not cover and promotion rule
 

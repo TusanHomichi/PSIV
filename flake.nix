@@ -267,7 +267,6 @@
             "tests/test_heavy_lock_runner_wait.py"
           ];
           nativeBuildInputs = [ (pythonFor pkgs) pkgs.git ];
-          PSIV_CHECK_BINARY = "${helpersFor pkgs}/bin/psiv-check";
         } ''
           cp -r --no-preserve=mode ${self} tree
           cd tree

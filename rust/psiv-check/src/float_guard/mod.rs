@@ -5,8 +5,6 @@ mod docs;
 use crate::lex::rust::{Token, code_tokens, ident, tokens, trivia};
 pub use docs::{Example, examples};
 use ra_ap_rustc_lexer::{DocStyle, LiteralKind, TokenKind};
-use serde::Serialize;
-use serde_json::{Value, json};
 use std::{fs, path::Path};
 
 pub const CRATES: [&str; 3] = ["psiv-core", "psiv-data", "psiv-runtime"];
@@ -130,7 +128,7 @@ fn sites_in(stream: &[Token<'_>]) -> Vec<Site> {
     sites
 }
 
-#[derive(Serialize)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Violation {
     pub path: String,
     pub line: usize,
@@ -201,21 +199,4 @@ pub fn report(root: &Path) -> Result<crate::Report, String> {
         problems.len()
     )];
     Ok(crate::Report { problems, summary })
-}
-
-/// Executes one JSON float-guard request (`float`, `docs`, `scan`).
-pub fn run_json(input: &str) -> Result<Value, String> {
-    let request: Value = serde_json::from_str(input).map_err(|e| e.to_string())?;
-    match request["operation"].as_str() {
-        Some("float") => Ok(json!(float_sites(
-            request["source"].as_str().ok_or("missing source")?
-        ))),
-        Some("docs") => Ok(json!(examples(
-            request["source"].as_str().ok_or("missing source")?
-        )?)),
-        Some("scan") => Ok(json!(scan(Path::new(
-            request["root"].as_str().ok_or("missing root")?
-        ))?)),
-        _ => Err("unknown float guard operation".into()),
-    }
 }
