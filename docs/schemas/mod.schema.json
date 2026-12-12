@@ -1,161 +1,162 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "Schema for `<mod-dir>/mod.json`, generated directly from `psiv_data::mods::ModManifest`.",
+  "description": "A pack's descriptor: id, version, kind, relations, and PSIV's `game.psiv` block.",
   "properties": {
-    "author": {
-      "description": "Optional author attribution.",
-      "type": [
-        "string",
-        "null"
-      ]
-    },
-    "dependencies": {
-      "description": "Optional prerequisite mod IDs that must be enabled and loaded before this mod.",
+    "authors": {
       "items": {
-        "maxLength": 64,
-        "minLength": 1,
-        "not": {
-          "enum": [
-            "con",
-            "prn",
-            "aux",
-            "nul",
-            "com1",
-            "com2",
-            "com3",
-            "com4",
-            "com5",
-            "com6",
-            "com7",
-            "com8",
-            "com9",
-            "lpt1",
-            "lpt2",
-            "lpt3",
-            "lpt4",
-            "lpt5",
-            "lpt6",
-            "lpt7",
-            "lpt8",
-            "lpt9"
-          ]
-        },
-        "pattern": "^[a-z0-9_-]+$",
         "type": "string"
       },
       "type": "array"
     },
+    "capabilities": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "conflicts": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "propertyNames": {
+        "not": {
+          "pattern": "^(con|prn|aux|nul|com1|com2|com3|com4|com5|com6|com7|com8|com9|lpt1|lpt2|lpt3|lpt4|lpt5|lpt6|lpt7|lpt8|lpt9)(\\.|$)"
+        },
+        "pattern": "^[a-z0-9][a-z0-9._\\-]{0,63}$",
+        "type": "string"
+      },
+      "type": "object"
+    },
     "description": {
-      "description": "Optional short summary of what the mod changes.",
       "type": [
         "string",
         "null"
       ]
     },
-    "enabled": {
-      "default": true,
-      "description": "Whether directory discovery loads this mod automatically.",
-      "type": "boolean"
+    "game": {
+      "additionalProperties": false,
+      "properties": {
+        "psiv": {
+          "additionalProperties": false,
+          "description": "`\"game\": {\"psiv\": {...}}` in `mod.json`. Decoding refuses a spawn\nwithout a map, so a pack that opens always has a coherent entry.",
+          "if": {
+            "properties": {
+              "entry_spawn": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "entry_spawn"
+            ]
+          },
+          "properties": {
+            "entry_map": {
+              "default": null,
+              "description": "Map a new game starts on while this pack is active.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "entry_spawn": {
+              "default": null,
+              "description": "Entrance index on `entry_map` (needs `entry_map`; default 0).",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "then": {
+            "properties": {
+              "entry_map": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "entry_map"
+            ]
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
     },
-    "entry_map": {
-      "description": "Optional starting map ID override when starting a new game with this mod active.",
-      "format": "uint16",
-      "maximum": 65535,
-      "minimum": 0,
-      "type": [
-        "integer",
-        "null"
+    "id": {
+      "not": {
+        "pattern": "^(con|prn|aux|nul|com1|com2|com3|com4|com5|com6|com7|com8|com9|lpt1|lpt2|lpt3|lpt4|lpt5|lpt6|lpt7|lpt8|lpt9)(\\.|$)"
+      },
+      "pattern": "^[a-z0-9][a-z0-9._\\-]{0,63}$",
+      "type": "string"
+    },
+    "kind": {
+      "enum": [
+        "base",
+        "sandbox",
+        "total_conversion",
+        "overlay"
       ]
     },
-    "entry_spawn": {
-      "description": "Optional starting entrance/spawn index paired with `entry_map`.",
-      "format": "uint16",
-      "maximum": 65535,
-      "minimum": 0,
-      "type": [
-        "integer",
-        "null"
-      ]
+    "load_after": {
+      "items": {
+        "not": {
+          "pattern": "^(con|prn|aux|nul|com1|com2|com3|com4|com5|com6|com7|com8|com9|lpt1|lpt2|lpt3|lpt4|lpt5|lpt6|lpt7|lpt8|lpt9)(\\.|$)"
+        },
+        "pattern": "^[a-z0-9][a-z0-9._\\-]{0,63}$",
+        "type": "string"
+      },
+      "type": "array"
     },
-    "format_version": {
-      "default": 1,
-      "description": "Mod manifest format version; checked against [`MOD_FORMAT_COMPATIBILITY`].",
-      "format": "uint32",
+    "load_before": {
+      "items": {
+        "not": {
+          "pattern": "^(con|prn|aux|nul|com1|com2|com3|com4|com5|com6|com7|com8|com9|lpt1|lpt2|lpt3|lpt4|lpt5|lpt6|lpt7|lpt8|lpt9)(\\.|$)"
+        },
+        "pattern": "^[a-z0-9][a-z0-9._\\-]{0,63}$",
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "name": {
+      "type": "string"
+    },
+    "requires": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "propertyNames": {
+        "not": {
+          "pattern": "^(con|prn|aux|nul|com1|com2|com3|com4|com5|com6|com7|com8|com9|lpt1|lpt2|lpt3|lpt4|lpt5|lpt6|lpt7|lpt8|lpt9)(\\.|$)"
+        },
+        "pattern": "^[a-z0-9][a-z0-9._\\-]{0,63}$",
+        "type": "string"
+      },
+      "type": "object"
+    },
+    "schema_version": {
       "maximum": 1,
       "minimum": 1,
       "type": "integer"
     },
-    "id": {
-      "description": "Stable slug (`[a-z0-9_-]`), used for load ordering and error reporting.",
-      "maxLength": 64,
-      "minLength": 1,
-      "not": {
-        "enum": [
-          "con",
-          "prn",
-          "aux",
-          "nul",
-          "com1",
-          "com2",
-          "com3",
-          "com4",
-          "com5",
-          "com6",
-          "com7",
-          "com8",
-          "com9",
-          "lpt1",
-          "lpt2",
-          "lpt3",
-          "lpt4",
-          "lpt5",
-          "lpt6",
-          "lpt7",
-          "lpt8",
-          "lpt9"
-        ]
-      },
-      "pattern": "^[a-z0-9_-]+$",
-      "type": "string"
-    },
-    "name": {
-      "description": "Human-readable display name.",
-      "minLength": 1,
-      "pattern": "\\S",
-      "type": "string"
-    },
-    "order": {
-      "default": 100,
-      "description": "Sort key relative to other mods (lower loads earlier; ties break by `id`).",
-      "format": "int32",
-      "type": "integer"
-    },
-    "pack_format_version": {
-      "default": 4,
-      "description": "Target runtime pack format version; checked against [`PACK_FORMAT_COMPATIBILITY`].",
-      "format": "uint32",
-      "maximum": 4,
-      "minimum": 2,
-      "type": "integer"
-    },
-    "replaces_base": {
-      "description": "Whether this mod acts as a total conversion replacing the retail base adventure flow.",
-      "type": "boolean"
-    },
     "version": {
-      "description": "Mod version string (for display and sharing).",
-      "minLength": 1,
-      "pattern": "\\S",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-((?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?$",
       "type": "string"
     }
   },
   "required": [
-    "format_version",
+    "schema_version",
     "id",
     "name",
-    "version"
+    "version",
+    "kind"
   ],
-  "title": "PSIV Mod Manifest (mod.json)",
+  "title": "PSIV mod.json",
   "type": "object"
 }

@@ -70,7 +70,7 @@
     "timed_frame_sequences": 0
   },
   "count": 2,
-  "format_version": 4,
+  "format_version": 5,
   "source": {
     "grand_cross": 0,
     "label": "SandboxEnemyAnims",

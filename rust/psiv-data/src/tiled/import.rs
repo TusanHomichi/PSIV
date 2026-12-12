@@ -1,7 +1,7 @@
 //! Importing edited Tiled `.tmj` 1.10 maps back into shareable zero-ROM PSIV sparse patches.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -11,7 +11,8 @@ use crate::collision::CollisionType;
 use crate::ids::MapId;
 use crate::manifest::Manifest;
 use crate::map::{COLLISION_CELL_PIXELS, InteractionArea, MapRecord, Npc, Treasure, Warp};
-use crate::mods::{MOD_PATCHES_DIR, apply_json_patch, diff_json};
+use crate::mods::MOD_PATCHES_DIR;
+use crate::mods::patching::{apply_doc_json, diff_doc_json};
 
 use super::objects::{
     parse_interactions_layer, parse_npcs_layer, parse_treasures_layer, parse_warps_layer,
@@ -45,8 +46,10 @@ pub struct ImportedMapPatch {
 }
 
 /// Validates a parsed [`TiledMap`] against `base_pack` and computes a shareable
-/// zero-ROM sparse delta patch (`collision.rows.cells` + ID-keyed object diffs /
-/// `"$add"` / `"$delete"`).
+/// zero-ROM sparse patch: the Tiled edits are applied to the base map's JSON,
+/// and the kit diffs the result against the base
+/// ([`crate::mods::patching::diff_doc_json`]), so the patch is exactly the
+/// form the mod loader composes.
 pub fn import_tmj_to_patch(
     base_pack: &Path,
     tiled: &TiledMap,
@@ -124,13 +127,18 @@ pub fn import_tmj_to_patch(
         }
     }
 
-    let mut patch_root = Map::new();
+    let mut edited_json = base_json.clone();
 
-    // 1. Sparse collision cell delta.
+    // 1. Collision cells.
     let mut collision_edits = 0_usize;
     if let Some(new_codes) = collision_cells {
         let width = tiled.width as usize;
-        let mut cell_tuples = Vec::new();
+        let rows = edited_json
+            .pointer_mut("/collision/rows")
+            .and_then(Value::as_array_mut)
+            .ok_or_else(|| {
+                TiledError::Patch(format!("{rel_path}: base map has no collision rows"))
+            })?;
         for (idx, (&base_cell, &new_code)) in base_record
             .collision
             .grid
@@ -140,121 +148,88 @@ pub fn import_tmj_to_patch(
             .enumerate()
         {
             if base_cell.code() != new_code {
-                let row = idx / width;
-                let col = idx % width;
-                cell_tuples.push(json!([row, col, new_code]));
+                let cell = rows
+                    .get_mut(idx / width)
+                    .and_then(|row| row.get_mut(idx % width))
+                    .ok_or_else(|| {
+                        TiledError::Patch(format!(
+                            "{rel_path}: collision cell {idx} is outside the base rows"
+                        ))
+                    })?;
+                *cell = json!(new_code);
+                collision_edits += 1;
             }
         }
-        collision_edits = cell_tuples.len();
-        if !cell_tuples.is_empty() {
-            patch_root.insert(
-                "collision".to_owned(),
-                json!({ "rows": { "cells": cell_tuples } }),
-            );
-        }
     }
 
-    // 2. Sparse keyed object diffs ($add / $delete / field edits).
-    let mut npc_edits = 0_usize;
-    if let Some(layer) = npcs_layer {
-        let parsed = parse_npcs_layer(layer, &base_record)?;
-        let spec = TablePatchTarget {
-            table_name: "npcs",
-            rel_path: &rel_path,
-            base_json_arr: base_json.get("npcs").and_then(Value::as_array),
-            allow_add_delete: true,
-        };
-        let (table_patch, count) = build_keyed_table_patch(
-            &spec,
+    // 2. Object tables, keyed by their dense `index`.
+    let npc_edits = match npcs_layer {
+        Some(layer) => edit_table(
+            &mut edited_json,
+            TableTarget {
+                name: "npcs",
+                add_delete: true,
+            },
             &base_record.npcs,
-            &parsed,
+            &parse_npcs_layer(layer, &base_record)?,
             |n| n.index,
             update_npc_json,
-        )?;
-        npc_edits = count;
-        if let Some(p) = table_patch {
-            patch_root.insert("npcs".to_owned(), p);
-        }
-    }
-
-    let mut warp_edits = 0_usize;
-    if let Some(layer) = warps_layer {
-        let parsed = parse_warps_layer(layer, &base_record)?;
-        let spec = TablePatchTarget {
-            table_name: "warps",
-            rel_path: &rel_path,
-            base_json_arr: base_json.get("warps").and_then(Value::as_array),
-            allow_add_delete: true,
-        };
-        let (table_patch, count) = build_keyed_table_patch(
-            &spec,
+        )?,
+        None => 0,
+    };
+    let warp_edits = match warps_layer {
+        Some(layer) => edit_table(
+            &mut edited_json,
+            TableTarget {
+                name: "warps",
+                add_delete: true,
+            },
             &base_record.warps,
-            &parsed,
+            &parse_warps_layer(layer, &base_record)?,
             |w| w.index,
             update_warp_json,
-        )?;
-        warp_edits = count;
-        if let Some(p) = table_patch {
-            patch_root.insert("warps".to_owned(), p);
-        }
-    }
-
-    let mut treasure_edits = 0_usize;
-    if let Some(layer) = chests_layer {
-        let parsed = parse_treasures_layer(layer, &base_record)?;
-        let spec = TablePatchTarget {
-            table_name: "treasure_chests",
-            rel_path: &rel_path,
-            base_json_arr: base_json.get("treasure_chests").and_then(Value::as_array),
-            allow_add_delete: true,
-        };
-        let (table_patch, count) = build_keyed_table_patch(
-            &spec,
+        )?,
+        None => 0,
+    };
+    let treasure_edits = match chests_layer {
+        Some(layer) => edit_table(
+            &mut edited_json,
+            TableTarget {
+                name: "treasure_chests",
+                add_delete: true,
+            },
             &base_record.treasure_chests,
-            &parsed,
+            &parse_treasures_layer(layer, &base_record)?,
             |t| t.index,
             update_treasure_json,
-        )?;
-        treasure_edits = count;
-        if let Some(p) = table_patch {
-            patch_root.insert("treasure_chests".to_owned(), p);
-        }
-    }
-
-    let mut interaction_edits = 0_usize;
-    if let Some(layer) = interactions_layer {
-        let parsed = parse_interactions_layer(layer, &base_record)?;
-        let spec = TablePatchTarget {
-            table_name: "interaction_areas",
-            rel_path: &rel_path,
-            base_json_arr: base_json.get("interaction_areas").and_then(Value::as_array),
-            allow_add_delete: false,
-        };
-        let (table_patch, count) = build_keyed_table_patch(
-            &spec,
+        )?,
+        None => 0,
+    };
+    let interaction_edits = match interactions_layer {
+        Some(layer) => edit_table(
+            &mut edited_json,
+            TableTarget {
+                name: "interaction_areas",
+                add_delete: false,
+            },
             &base_record.interaction_areas,
-            &parsed,
+            &parse_interactions_layer(layer, &base_record)?,
             |a| a.index,
             update_interaction_json,
-        )?;
-        interaction_edits = count;
-        if let Some(p) = table_patch {
-            patch_root.insert("interaction_areas".to_owned(), p);
-        }
-    }
-
-    let patch = if patch_root.is_empty() {
-        None
-    } else {
-        let patch_value = Value::Object(patch_root);
-        // Self-check: verify the emitted sparse patch applies cleanly via `psiv_data::mods`
-        // and deserializes back to a valid `MapRecord`.
-        let mut verify_json = base_json;
-        apply_json_patch(&mut verify_json, &patch_value, &rel_path).map_err(TiledError::Patch)?;
-        let _: MapRecord = serde_json::from_value(verify_json)
-            .map_err(|e| TiledError::Patch(format!("patched map record invalid: {e}")))?;
-        Some(patch_value)
+        )?,
+        None => 0,
     };
+
+    let patch = diff_doc_json(&rel_path, &base_json, &edited_json, 1, &BTreeMap::new())
+        .map_err(|e| TiledError::Patch(e.detail))?;
+    if let Some(patch) = &patch {
+        // Self-check: the patch composes through the kit and the result is
+        // still a valid `MapRecord`.
+        let applied = apply_doc_json(&rel_path, &base_json, patch)
+            .map_err(|e| TiledError::Patch(e.detail))?;
+        let _: MapRecord = serde_json::from_value(applied)
+            .map_err(|e| TiledError::Patch(format!("patched map record invalid: {e}")))?;
+    }
 
     Ok(ImportedMapPatch {
         map_id: entry.id,
@@ -539,129 +514,110 @@ fn parse_collision_layer(
     Ok(codes)
 }
 
-struct TablePatchTarget<'a> {
-    table_name: &'a str,
-    rel_path: &'a str,
-    base_json_arr: Option<&'a Vec<Value>>,
-    allow_add_delete: bool,
+/// One object table of a map and whether Tiled may add or delete its rows.
+#[derive(Clone, Copy)]
+struct TableTarget {
+    name: &'static str,
+    add_delete: bool,
 }
 
-fn build_keyed_table_patch<T, FKey, FUpdate>(
-    target: &TablePatchTarget<'_>,
+/// Writes the Tiled layer's records into `edited_json`'s `target` table:
+/// edited rows in place (keeping fields Tiled does not model), deleted rows
+/// only from the tail and added rows only at the next dense indices, so
+/// every surviving row keeps its index. Returns the number of rows edited,
+/// added, or deleted.
+fn edit_table<T, FKey, FUpdate>(
+    edited_json: &mut Value,
+    target: TableTarget,
     base_typed: &[T],
     edited_typed: &[T],
     key_of: FKey,
     update_existing: FUpdate,
-) -> Result<(Option<Value>, usize), TiledError>
+) -> Result<usize, TiledError>
 where
     T: serde::Serialize + PartialEq,
     FKey: Fn(&T) -> u32,
     FUpdate: Fn(&mut Value, &T, &T) -> Result<(), TiledError>,
 {
-    let table_name = target.table_name;
-    let base_arr = target.base_json_arr.map(Vec::as_slice).unwrap_or(&[]);
-    let mut base_pos_by_key: BTreeMap<u32, usize> = BTreeMap::new();
-    for (pos, rec) in base_typed.iter().enumerate() {
-        base_pos_by_key.insert(key_of(rec), pos);
-    }
-
-    let mut patch_map = Map::new();
-    let mut seen_base_keys = BTreeSet::new();
-    let mut added = Vec::new();
-    let mut edit_count = 0_usize;
-
-    for edited in edited_typed {
-        let key = key_of(edited);
-        if let Some(&pos) = base_pos_by_key.get(&key) {
-            seen_base_keys.insert(key);
-            let base_rec = &base_typed[pos];
-            if base_rec != edited {
-                let base_entry_json = base_arr.get(pos).ok_or_else(|| {
-                    TiledError::Patch(format!(
-                        "{table_name}: base JSON missing position {pos} for index {key}"
-                    ))
-                })?;
-                let mut edited_entry_json = base_entry_json.clone();
-                update_existing(&mut edited_entry_json, base_rec, edited)?;
-                if let Some(entry_diff) =
-                    diff_json(base_entry_json, &edited_entry_json, target.rel_path)
-                        .map_err(TiledError::Patch)?
-                {
-                    patch_map.insert(key.to_string(), entry_diff);
-                    edit_count += 1;
-                }
-            }
-        } else {
-            if !target.allow_add_delete {
-                return Err(TiledError::Patch(format!(
-                    "{table_name}: adding new record index {key} is not supported for this table"
-                )));
-            }
-            added.push(edited);
-        }
-    }
-
-    let mut deleted_positions = Vec::new();
-    let mut deleted_keys = Vec::new();
-    for (pos, rec) in base_typed.iter().enumerate() {
-        let key = key_of(rec);
-        if !seen_base_keys.contains(&key) {
-            if !target.allow_add_delete {
-                return Err(TiledError::Patch(format!(
-                    "{table_name}: deleting record index {key} is not supported for this table"
-                )));
-            }
-            deleted_positions.push(pos);
-            deleted_keys.push(key);
-        }
-    }
-
-    if !deleted_positions.is_empty() {
-        let tail_start = base_typed.len() - deleted_positions.len();
-        deleted_positions.sort_unstable();
-        if !deleted_positions
-            .iter()
-            .copied()
-            .eq(tail_start..base_typed.len())
-        {
+    let name = target.name;
+    let base_rows = edited_json
+        .get(name)
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut edited_by_key = BTreeMap::new();
+    for rec in edited_typed {
+        if edited_by_key.insert(key_of(rec), rec).is_some() {
             return Err(TiledError::Patch(format!(
-                "{table_name}: deleting non-tail indices {deleted_keys:?} is unsupported; \
+                "{name}: two objects carry index {}",
+                key_of(rec)
+            )));
+        }
+    }
+    let mut rows = Vec::with_capacity(edited_typed.len());
+    let mut edits = 0_usize;
+    let mut deleted = Vec::new();
+    for (pos, base_rec) in base_typed.iter().enumerate() {
+        let key = key_of(base_rec);
+        let base_row = base_rows.get(pos).ok_or_else(|| {
+            TiledError::Patch(format!(
+                "{name}: base JSON missing position {pos} for index {key}"
+            ))
+        })?;
+        match edited_by_key.remove(&key) {
+            Some(edited) => {
+                let mut row = base_row.clone();
+                if base_rec != edited {
+                    update_existing(&mut row, base_rec, edited)?;
+                    edits += usize::from(row != *base_row);
+                }
+                rows.push(row);
+            }
+            None => deleted.push((pos, key)),
+        }
+    }
+    if let Some(&(_, key)) = deleted.first() {
+        if !target.add_delete {
+            return Err(TiledError::Patch(format!(
+                "{name}: deleting record index {key} is not supported for this table"
+            )));
+        }
+        let tail = base_typed.len() - deleted.len();
+        if !deleted
+            .iter()
+            .map(|&(pos, _)| pos)
+            .eq(tail..base_typed.len())
+        {
+            let keys: Vec<u32> = deleted.iter().map(|&(_, k)| k).collect();
+            return Err(TiledError::Patch(format!(
+                "{name}: deleting non-tail indices {keys:?} is unsupported; \
                  only contiguous tail deletions ending at index {} preserve dense record indices",
                 base_typed.len() - 1
             )));
         }
-        edit_count += deleted_keys.len();
-        patch_map.insert(
-            "$delete".to_owned(),
-            Value::Array(deleted_keys.into_iter().map(Value::from).collect()),
-        );
+        edits += deleted.len();
     }
-
-    if !added.is_empty() {
-        let surviving_len = base_typed.len() - deleted_positions.len();
-        added.sort_by_key(|rec| key_of(rec));
-        let mut add_values = Vec::with_capacity(added.len());
-        for (offset, rec) in added.into_iter().enumerate() {
-            let expected = (surviving_len + offset) as u32;
-            let actual = key_of(rec);
-            if actual != expected {
-                return Err(TiledError::Patch(format!(
-                    "{table_name}: newly added record must carry dense positional index={expected}, got index={actual}"
-                )));
-            }
-            let val = serde_json::to_value(rec)
-                .map_err(|e| TiledError::json(format!("{table_name}[{actual}]"), e))?;
-            add_values.push(val);
-            edit_count += 1;
+    for (key, rec) in edited_by_key {
+        if !target.add_delete {
+            return Err(TiledError::Patch(format!(
+                "{name}: adding new record index {key} is not supported for this table"
+            )));
         }
-        patch_map.insert("$add".to_owned(), Value::Array(add_values));
+        let expected = rows.len() as u32;
+        if key != expected {
+            return Err(TiledError::Patch(format!(
+                "{name}: newly added record must carry dense positional index={expected}, got index={key}"
+            )));
+        }
+        rows.push(
+            serde_json::to_value(rec).map_err(|e| TiledError::json(format!("{name}[{key}]"), e))?,
+        );
+        edits += 1;
     }
-
-    if patch_map.is_empty() {
-        Ok((None, 0))
-    } else {
-        Ok((Some(Value::Object(patch_map)), edit_count))
+    if edits > 0 {
+        edited_json[name] = Value::Array(rows);
     }
+    Ok(edits)
 }
 
 fn set_opt_field<T: serde::Serialize>(

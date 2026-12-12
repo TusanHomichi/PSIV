@@ -1,70 +1,189 @@
 {
   "$defs": {
-    "CommandUiTilePatch": {
-      "additionalProperties": false,
-      "description": "One 8x8 pattern, keyed by the VRAM tile the cartridge loads it to.",
-      "properties": {
-        "rows": {
-          "description": "Eight rows of eight hex digits, one CRAM index per pixel.",
+    "any": {
+      "anyOf": [
+        {
+          "type": [
+            "null",
+            "boolean",
+            "string",
+            "integer"
+          ]
+        },
+        {
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/any"
           },
           "type": "array"
         },
-        "vram_tile": {
-          "description": "The VRAM tile index (`$15E..$17B` icons, `$17C..$183` cursor).",
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "type": "object"
-    }
-  },
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "additionalProperties": false,
-  "description": "Sparse JSON patch schema for `patches/battle/art/damage_digits.json`, generated from `psiv-data` Rust types with strict unknown-field rejection (`additionalProperties: false`).",
-  "properties": {
-    "format_version": {
-      "const": 4,
-      "description": "The pack format that wrote it.",
-      "format": "uint32",
-      "minimum": 0,
-      "type": "integer"
-    },
-    "tile_count": {
-      "description": "The declared tile count.",
-      "format": "uint",
-      "minimum": 0,
-      "type": "integer"
-    },
-    "tiles": {
-      "description": "The tiles, in VRAM order.",
-      "oneOf": [
         {
           "additionalProperties": {
-            "$ref": "#/$defs/CommandUiTilePatch"
+            "$ref": "#/$defs/any"
           },
-          "description": "Sparse ID-keyed patch map keyed by `vram_tile`.",
           "propertyNames": {
-            "pattern": "^(0|[1-9][0-9]*)$"
+            "not": {
+              "pattern": "^\\$"
+            }
           },
           "type": "object"
-        },
-        {
-          "description": "Array of partial record patches, each carrying `vram_tile`.",
-          "items": {
-            "$ref": "#/$defs/CommandUiTilePatch",
-            "required": [
-              "vram_tile"
-            ]
-          },
-          "type": "array"
         }
       ]
     }
   },
-  "title": "PSIV Mod Patch Schema (battle/art/damage_digits.json)",
-  "type": "object"
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {
+      "additionalProperties": false,
+      "properties": {
+        "tile_count": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tiles": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^(0|[1-9][0-9]{0,4})$": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "rows": {
+                          "items": {
+                            "maxLength": 4294967295,
+                            "type": "string"
+                          },
+                          "maxItems": 4294967295,
+                          "type": "array"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "$replace": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "rows": {
+                              "items": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "maxItems": 4294967295,
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "rows"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "$replace"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              },
+              "properties": {},
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$replace": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "rows": {
+                        "items": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        },
+                        "maxItems": 4294967295,
+                        "type": "array"
+                      },
+                      "vram_tile": {
+                        "maximum": 99999,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "rows",
+                      "vram_tile"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "$replace"
+              ],
+              "type": "object"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "$replace": {
+          "additionalProperties": false,
+          "properties": {
+            "tile_count": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "tiles": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "rows": {
+                    "items": {
+                      "maxLength": 4294967295,
+                      "type": "string"
+                    },
+                    "maxItems": 4294967295,
+                    "type": "array"
+                  },
+                  "vram_tile": {
+                    "maximum": 99999,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "rows",
+                  "vram_tile"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "tile_count",
+            "tiles"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "$replace"
+      ],
+      "type": "object"
+    }
+  ],
+  "description": "`patches/battle/art/damage_digits.json` in an overlay: a sparse patch the kit composes over the root's `battle/art/damage_digits.json`.",
+  "title": "PSIV patch: battle/art/damage_digits.json"
 }

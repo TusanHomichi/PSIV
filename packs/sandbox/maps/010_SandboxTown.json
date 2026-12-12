@@ -37,7 +37,7 @@
     "random_battles": 0,
     "town_teleport": 0
   },
-  "format_version": 4,
+  "format_version": 5,
   "id": 16,
   "id_hex": "0x010",
   "music": {

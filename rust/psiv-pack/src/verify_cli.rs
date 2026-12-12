@@ -15,10 +15,10 @@ use std::fs;
 use std::path::{Component, Path};
 use std::process::ExitCode;
 
-use psiv_data::mods::{PACK_FORMAT_COMPATIBILITY, VersionKind, check_version_compatibility};
+use psiv_data::mods::catalog::root_manifest_at;
 use psiv_data::{
     BattleFiles, COMMAND_UI_ART_PATH, CommandUiArt, DAMAGE_DIGIT_ART_PATH, DamageDigitArt,
-    FUSION_ART_PATH, FusionArt, GameData, Manifest,
+    FUSION_ART_PATH, FusionArt, GameData, Manifest, PACK_FORMAT_VERSION,
 };
 use psiv_pack::PackError;
 use sha2::{Digest as _, Sha256};
@@ -86,12 +86,13 @@ pub fn run_verify(args: &[String]) -> Result<ExitCode, PackError> {
         .map_err(|e| PackError(format!("could not read {}: {e}", manifest_path.display())))?;
     let manifest: Manifest = serde_json::from_str(&manifest_text)
         .map_err(|e| PackError(format!("invalid {}: {e}", manifest_path.display())))?;
-    check_version_compatibility(
-        VersionKind::PackFormat,
-        manifest.format_version,
-        PACK_FORMAT_COMPATIBILITY,
-    )
-    .map_err(PackError)?;
+    if manifest.format_version != PACK_FORMAT_VERSION {
+        return Err(PackError(format!(
+            "pack format {} is not this build's {PACK_FORMAT_VERSION}; rebuild the pack with this psiv-pack",
+            manifest.format_version
+        )));
+    }
+    root_manifest_at(pack_dir).map_err(|e| PackError(e.to_string()))?;
 
     // 2. Full fail-closed schema loaders (zero ROM needed).
     let game_data = GameData::load(pack_dir).map_err(|e| PackError(e.to_string()))?;

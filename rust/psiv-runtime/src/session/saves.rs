@@ -568,12 +568,14 @@ mod tests {
         );
 
         let modded_dir = psiv_testkit::scratch_dir("modded-sidecar");
-        let profile =
-            psiv_data::mods::ModProfile::from_manifests(&[psiv_data::mods::ModManifest::new(
-                "hard-mode",
-                "Hard Mode",
-                "1.0.0",
-            )]);
+        let profile = psiv_data::mods::ModProfile {
+            format_version: psiv_data::mods::MOD_PROFILE_FORMAT_VERSION,
+            mods: vec![psiv_data::mods::ModProfileEntry {
+                id: "hard-mode".to_owned(),
+                name: "Hard Mode".to_owned(),
+                version: "1.0.0".to_owned(),
+            }],
+        };
         Session::start(data)
             .with_saves(SaveStore::new(&modded_dir).with_mod_profile(profile.clone()))
             .field()

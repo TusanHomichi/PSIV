@@ -14,14 +14,12 @@ use godot::classes::{
 };
 use godot::global::HorizontalAlignment;
 use godot::prelude::*;
-use psiv_data::ModUserSettings;
-use psiv_data::mods::{ModError, set_mod_enabled};
+use psiv_data::ModSettings;
 use psiv_data::settings::ControllerGlyphs;
 
 use crate::input_remap::{active_controller_glyphs, record_joypad_input, record_keyboard_input};
-use crate::install::{Install, ModSourceMode, set_session_ignore_mods};
-use crate::mod_ui::{ModErrorView, apply_mod_toggle_to_user_settings};
-use crate::settings_store::SettingsStore;
+use crate::install::set_session_ignore_mods;
+use crate::mod_ui::ModErrorView;
 use crate::shell_ui::{
     BORDER_GLASS, GLASS_SURFACE, PromptAction, SetupBackdrop, TEXT_BODY, TEXT_CYAN, TEXT_ERROR,
     TEXT_GOLD, TEXT_MUTED, TEXT_WHITE, apply_window_style, build_prompt_footer, clear_children,
@@ -101,16 +99,12 @@ pub(crate) struct ModErrorScreen {
     last_glyphs: ControllerGlyphs,
     frames: u32,
     shot_taken: bool,
+    /// Entries a fix asks `Field` to save before it reloads.
+    request: Option<ModSettings>,
 }
 
 impl ModErrorScreen {
-    pub(crate) fn create(
-        source: ModSourceMode,
-        error: ModError,
-        user_mods: &ModUserSettings,
-        ui_scale_pct: u8,
-    ) -> Gd<Self> {
-        let view = ModErrorView::from_error_with_settings(&source, &error, user_mods);
+    pub(crate) fn create(view: ModErrorView, ui_scale_pct: u8) -> Gd<Self> {
         Gd::from_init_fn(|base| Self {
             base,
             view,
@@ -121,7 +115,13 @@ impl ModErrorScreen {
             last_glyphs: ControllerGlyphs::Keyboard,
             frames: 0,
             shot_taken: false,
+            request: None,
         })
+    }
+
+    /// The entries a fix asked to save, once.
+    pub(crate) fn take_request(&mut self) -> Option<ModSettings> {
+        self.request.take()
     }
 
     fn viewport_size(&self) -> Vector2 {
@@ -229,41 +229,22 @@ impl ModErrorScreen {
     }
 
     fn on_disable_and_retry(&mut self) {
-        let Some(target) = self.view.disable_target.clone() else {
+        let Some((_, entries)) = self.view.disable.clone() else {
             return;
         };
-        let saved_in_settings = match SettingsStore::update_mods(&Install::current(), |mods| {
-            apply_mod_toggle_to_user_settings(mods, &target.mod_id, false);
-        }) {
-            Ok(saved) => saved,
-            Err(error) => {
-                self.show_status(&format!("Could not update settings.json: {error}"));
-                return;
-            }
-        };
-        if saved_in_settings {
-            godot_print!(
-                "mod error screen: disabled `{}` in settings.json; reloading",
-                target.mod_id
-            );
-            set_session_ignore_mods(false);
-            self.reload_scene();
+        godot_print!(
+            "mod error screen: disabling `{}`; saving and reloading",
+            self.view.mod_label
+        );
+        self.request = Some(entries);
+    }
+
+    fn on_apply_suggestion(&mut self) {
+        let Some(entries) = self.view.suggestion.clone() else {
             return;
-        }
-        match set_mod_enabled(&target.mod_dir, false) {
-            Ok(_) => {
-                godot_print!(
-                    "mod error screen: disabled `{}` at {}; reloading",
-                    target.mod_id,
-                    target.mod_dir.display()
-                );
-                set_session_ignore_mods(false);
-                self.reload_scene();
-            }
-            Err(error) => {
-                self.show_status(&format!("Could not disable mod: {error}"));
-            }
-        }
+        };
+        godot_print!("mod error screen: applying the suggested order; saving and reloading");
+        self.request = Some(entries);
     }
 
     fn on_retry(&mut self) {
@@ -283,7 +264,7 @@ impl ModErrorScreen {
         base.get_tree().reload_current_scene();
     }
 
-    fn show_status(&mut self, text: &str) {
+    pub(crate) fn show_status(&mut self, text: &str) {
         if let Some(status) = self.nodes.status.as_mut() {
             status.set_text(text);
             status.set_visible(!text.is_empty());
@@ -408,7 +389,19 @@ impl ICanvasLayer for ModErrorScreen {
 
         let mut action_buttons = Vec::new();
         let mut first_button: Option<Gd<Button>> = None;
-        if let Some(label) = &self.view.disable_button_label {
+        if self.view.suggestion.is_some() {
+            let mut suggest = Button::new_alloc();
+            suggest.set_text("Apply Suggested Order & Retry");
+            style_primary_button_scaled(&mut suggest, s);
+            suggest
+                .signals()
+                .pressed()
+                .connect_other(&self.to_gd(), Self::on_apply_suggestion);
+            buttons.add_child(&suggest);
+            first_button = Some(suggest.clone());
+            action_buttons.push(suggest);
+        }
+        if let Some((label, _)) = &self.view.disable {
             let mut disable = Button::new_alloc();
             disable.set_text(label);
             style_primary_button_scaled(&mut disable, s);
@@ -417,7 +410,7 @@ impl ICanvasLayer for ModErrorScreen {
                 .pressed()
                 .connect_other(&self.to_gd(), Self::on_disable_and_retry);
             buttons.add_child(&disable);
-            first_button = Some(disable.clone());
+            first_button.get_or_insert_with(|| disable.clone());
             action_buttons.push(disable);
         }
 

@@ -1,91 +1,183 @@
 {
   "$defs": {
-    "FifthRowRecord": {
-      "additionalProperties": false,
-      "description": "One row of `loc_72182`, without its art byte.",
-      "properties": {
-        "character": {
-          "description": "The character id.",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
+    "any": {
+      "anyOf": [
+        {
+          "type": [
+            "null",
+            "boolean",
+            "string",
+            "integer"
+          ]
         },
-        "first_line": {
-          "description": "The first of the friend's dialogue lines.",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
+        {
+          "items": {
+            "$ref": "#/$defs/any"
+          },
+          "type": "array"
         },
-        "picked_flag": {
-          "description": "The `EventFlag_*Picked` set while this friend is the fifth.",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "x": {
-          "description": "Where the friend stands: X in pixels.",
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "y": {
-          "description": "Y in pixels.",
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/any"
+          },
+          "propertyNames": {
+            "not": {
+              "pattern": "^\\$"
+            }
+          },
+          "type": "object"
         }
-      },
-      "required": [
-        "x",
-        "y",
-        "character",
-        "first_line",
-        "picked_flag"
-      ],
-      "type": "object"
+      ]
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "additionalProperties": false,
-  "description": "Sparse JSON patch schema for `patches/fifth/fifth.json`, generated from `psiv-data` Rust types with strict unknown-field rejection (`additionalProperties: false`).",
-  "properties": {
-    "format_version": {
-      "const": 1,
-      "format": "uint32",
-      "minimum": 0,
-      "type": "integer"
-    },
-    "kind": {
-      "type": "string"
-    },
-    "records": {
-      "items": {
-        "format": "uint8",
-        "maximum": 255,
-        "minimum": 0,
-        "type": "integer"
+  "anyOf": [
+    {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "maxLength": 4294967295,
+          "type": "string"
+        },
+        "records": {
+          "items": {
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "rom_sha256": {
+          "maxLength": 4294967295,
+          "type": "string"
+        },
+        "rows": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "character": {
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "first_line": {
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "picked_flag": {
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "x": {
+                "maximum": 65535,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "y": {
+                "maximum": 65535,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "character",
+              "first_line",
+              "picked_flag",
+              "x",
+              "y"
+            ],
+            "type": "object"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        }
       },
-      "type": "array"
+      "type": "object"
     },
-    "rom_sha256": {
-      "description": "SHA-256 digest as 64 hexadecimal characters.",
-      "maxLength": 64,
-      "minLength": 64,
-      "pattern": "^[0-9a-fA-F]{64}$",
-      "type": "string"
-    },
-    "rows": {
-      "items": {
-        "$ref": "#/$defs/FifthRowRecord"
+    {
+      "additionalProperties": false,
+      "properties": {
+        "$replace": {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "maxLength": 4294967295,
+              "type": "string"
+            },
+            "records": {
+              "items": {
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            },
+            "rom_sha256": {
+              "maxLength": 4294967295,
+              "type": "string"
+            },
+            "rows": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "character": {
+                    "maximum": 255,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "first_line": {
+                    "maximum": 255,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "picked_flag": {
+                    "maximum": 255,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "x": {
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "y": {
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "character",
+                  "first_line",
+                  "picked_flag",
+                  "x",
+                  "y"
+                ],
+                "type": "object"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "records",
+            "rom_sha256",
+            "rows"
+          ],
+          "type": "object"
+        }
       },
-      "type": "array"
+      "required": [
+        "$replace"
+      ],
+      "type": "object"
     }
-  },
-  "title": "PSIV Mod Patch Schema (fifth/fifth.json)",
-  "type": "object"
+  ],
+  "description": "`patches/fifth/fifth.json` in an overlay: a sparse patch the kit composes over the root's `fifth/fifth.json`.",
+  "title": "PSIV patch: fifth/fifth.json"
 }

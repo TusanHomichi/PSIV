@@ -2,8 +2,6 @@
 //! extracted from [`super::title_overlay`] so both modules stay concise and fit
 //! viewports from `640x448` through `3840x2160`.
 
-use std::path::PathBuf;
-
 use godot::classes::box_container::AlignmentMode;
 use godot::classes::control::SizeFlags;
 use godot::classes::{
@@ -13,7 +11,6 @@ use godot::classes::{
 use godot::global::HorizontalAlignment;
 use godot::prelude::*;
 
-use crate::mod_ui::manager_state::format_advisory_badge;
 use crate::mod_ui::{ModListRow, ModRowStatus};
 use crate::shell_ui::{
     BORDER_FOCUS, BORDER_GLASS, BlurBackdrop, GLASS_SURFACE, OverlayBounds, TEXT_CYAN, TEXT_ERROR,
@@ -80,7 +77,8 @@ pub(super) struct ModRowEntry {
     pub(super) up_btn: Option<Gd<Button>>,
     pub(super) dn_btn: Option<Gd<Button>>,
     pub(super) toggle_btn: Option<Gd<Button>>,
-    pub(super) toggle_target: Option<(PathBuf, bool)>,
+    /// The `enabled` value the row's switch sets.
+    pub(super) toggle_target: Option<bool>,
 }
 
 impl ModRowEntry {
@@ -118,7 +116,7 @@ pub(super) struct OverlayNodes {
     pub(super) modal_status: Option<Gd<Label>>,
     pub(super) modal_footer: Option<Gd<HBoxContainer>>,
     pub(super) rescan_button: Option<Gd<Button>>,
-    pub(super) auto_sort_button: Option<Gd<Button>>,
+    pub(super) suggest_button: Option<Gd<Button>>,
     pub(super) reload_button: Option<Gd<Button>>,
     pub(super) close_button: Option<Gd<Button>>,
     pub(super) footer_prompts: Option<Gd<HBoxContainer>>,
@@ -205,8 +203,8 @@ impl OverlayNodes {
         if let Some(rescan) = self.rescan_button.as_mut() {
             style_compact_button(rescan, s);
         }
-        if let Some(auto_sort) = self.auto_sort_button.as_mut() {
-            style_compact_button(auto_sort, s);
+        if let Some(suggest) = self.suggest_button.as_mut() {
+            style_compact_button(suggest, s);
         }
         if let Some(reload) = self.reload_button.as_mut() {
             style_primary_button_scaled(reload, s);
@@ -282,15 +280,12 @@ pub(super) fn format_row_title(row: &ModListRow) -> String {
     } else {
         format!(" v{}", row.version)
     };
-    let ord = row
-        .order
-        .map_or(String::new(), |o| format!("  (order {o})"));
-    let tc = if row.replaces_base {
+    let tc = if row.total_conversion {
         "  [TOTAL CONVERSION]"
     } else {
         ""
     };
-    format!("{prefix}  {}{ver}  [{}]{ord}{tc}", row.name, row.id)
+    format!("{prefix}  {}{ver}  [{}]{tc}", row.name, row.id)
 }
 
 /// Builds one scaled mod row card inside the Installed Mods modal list.
@@ -299,48 +294,44 @@ pub(super) fn build_mod_row_card(
     selected: bool,
     scale: f32,
     mut make_move: impl FnMut(bool, &str, &str, isize) -> Option<Gd<Button>>,
-    mut make_toggle: impl FnMut(PathBuf, String, bool) -> Gd<Button>,
+    mut make_toggle: impl FnMut(String, bool) -> Gd<Button>,
 ) -> ModRowEntry {
     let mut hbox = make_hbox((10.0 * scale).round() as i32, false);
     hbox.set_h_size_flags(SizeFlags::EXPAND_FILL);
     let mut info = make_vbox((2.0 * scale).round().max(1.0) as i32, true);
 
     let title = format_row_title(&row);
-    let title_col = if row.replaces_base {
+    let title_col = if row.total_conversion {
         TEXT_GOLD
     } else {
         TEXT_WHITE
     };
     info.add_child(&left_label(&title, scaled_font(15, scale), title_col));
-    if !row.dependencies.is_empty() {
-        let req = format!("Requires: {}", row.dependencies.join(", "));
+    if !row.requires.is_empty() {
+        let req = format!("Requires: {}", row.requires.join(", "));
         info.add_child(&left_label(&req, scaled_font(12, scale), TEXT_CYAN));
     }
     if let Some(desc) = &row.description {
-        let c = if row.status == ModRowStatus::Invalid {
+        let c = if matches!(
+            row.status,
+            ModRowStatus::Invalid | ModRowStatus::Duplicate | ModRowStatus::Misplaced
+        ) {
             TEXT_ERROR
         } else {
             TEXT_MUTED
         };
         info.add_child(&left_label(desc, scaled_font(13, scale), c));
     }
-    const MAX_ROW_ADVISORIES: usize = 3;
-    for advisory in row.advisories.iter().take(MAX_ROW_ADVISORIES) {
-        let badge = format_advisory_badge(advisory.kind);
-        let color = if advisory.kind.is_blocking() {
-            TEXT_ERROR
-        } else {
-            TEXT_GOLD
-        };
-        let text = format!("{badge} {}", advisory.detail);
-        info.add_child(&left_label(&text, scaled_font(12, scale), color));
+    const MAX_ROW_PROBLEMS: usize = 3;
+    for problem in row.problems.iter().take(MAX_ROW_PROBLEMS) {
+        info.add_child(&left_label(problem, scaled_font(12, scale), TEXT_ERROR));
     }
-    if row.advisories.len() > MAX_ROW_ADVISORIES {
-        let extra = row.advisories.len() - MAX_ROW_ADVISORIES;
+    if row.problems.len() > MAX_ROW_PROBLEMS {
+        let extra = row.problems.len() - MAX_ROW_PROBLEMS;
         info.add_child(&left_label(
-            &format!("(+{extra} more advisory note(s))"),
+            &format!("(+{extra} more problem(s))"),
             scaled_font(12, scale),
-            TEXT_GOLD,
+            TEXT_ERROR,
         ));
     }
     hbox.add_child(&info);
@@ -348,10 +339,10 @@ pub(super) fn build_mod_row_card(
     let status_col = match row.status {
         ModRowStatus::Active => TEXT_GREEN,
         ModRowStatus::EnabledPendingReload => TEXT_CYAN,
-        ModRowStatus::ReorderedPendingReload => TEXT_GOLD,
+        ModRowStatus::ReorderedPendingReload | ModRowStatus::Waiting => TEXT_GOLD,
         ModRowStatus::Disabled | ModRowStatus::DisabledPendingReload => TEXT_MUTED,
         ModRowStatus::Bypassed => TEXT_GOLD,
-        ModRowStatus::Invalid => TEXT_ERROR,
+        ModRowStatus::Invalid | ModRowStatus::Duplicate | ModRowStatus::Misplaced => TEXT_ERROR,
     };
     hbox.add_child(&styled_label(
         row.status.badge_text(),
@@ -368,9 +359,9 @@ pub(super) fn build_mod_row_card(
     if let Some(btn) = dn_btn.as_ref() {
         hbox.add_child(btn);
     }
-    let toggle_target = row.toggle_dir.zip(row.next_enabled);
-    let toggle_btn = toggle_target.clone().map(|(dir, next)| {
-        let btn = make_toggle(dir, row.id.clone(), next);
+    let toggle_target = row.toggle;
+    let toggle_btn = toggle_target.map(|next| {
+        let btn = make_toggle(row.id.clone(), next);
         hbox.add_child(&btn);
         btn
     });

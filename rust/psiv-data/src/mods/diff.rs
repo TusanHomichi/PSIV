@@ -1,449 +1,417 @@
-//! Extracting a shareable mod folder by diffing an edited pack against a base
-//! pack (`psiv-pack mod diff`), plus shareability auditing for `mod check`.
+//! Exporting a shareable overlay by diffing an edited pack against the root
+//! it was edited from (`psiv-pack mod diff`), and the shareability audit
+//! `psiv-pack mod check` prints.
+//!
+//! Both are the kit's: a changed document becomes its sparse patch
+//! ([`super::patching`]), a new family member (a new map) its whole file
+//! under `patches/`, any other new or changed file an asset. The export is
+//! then loaded over the root and run through [`ensure_shareable`] before a
+//! byte is written, so a refused or unloadable export never replaces an
+//! earlier one.
 
+use super::catalog::open_root;
+use super::ext::PsivExt;
+use super::patching::{added_doc_json, diff_doc_json};
+use super::spec::content_spec;
 use super::{
-    DiscoveredMod, MOD_ASSETS_DIR, MOD_MANIFEST_FILE, MOD_PATCHES_DIR, ModError, ModManifest,
-    collect_relative_files,
-    map_art::strip_reconciled_map_update_removals,
-    normalize_rel,
-    patch::{collect_whole_base_array_patches, diff_json_tracked},
+    MOD_ASSETS_DIR, MOD_MANIFEST_FILE, MOD_PATCHES_DIR, ModError, PsivManifest,
     reject_overlapping_output,
 };
+use crate::manifest::MANIFEST_NAME;
+use kit_diag::SourceMap;
+use kit_pack::share::{Derived, ShareError, ShareNotice, audit_shareability, ensure_shareable};
+use kit_pack::{
+    DirectorySource, LoadOptions, MemorySource, OpenPack, PackKind, PackSource, RelPath, load,
+    open_pack,
+};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 
-/// Policy controlling whether [`diff_packs_with_options`] and
-/// [`super::diff_json_with_options`] may export non-delta base-pack copies.
+/// Whether [`diff_packs`] may export content derived from the root.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DiffOptions {
-    /// When `false` (the default), exports fail closed if they would copy a
-    /// whole non-empty unkeyed base JSON array or copy a modified binary asset
-    /// at a path that already exists in `base_pack`.
-    ///
-    /// Set `true` (`--allow-derived`) only for private local edits or when
-    /// explicitly attesting that a replaced base-path asset is original work
-    /// rather than edited cartridge data.
+    /// When `false` (the default) the export is refused if it would carry
+    /// a replaced root asset, a whole non-empty root list or table, or a
+    /// resized root grid. Set `true` (`--allow-derived`) only for private
+    /// local edits, or to attest the replaced content is original work.
     pub allow_derived: bool,
 }
 
-/// Report returned by [`diff_packs`] and [`diff_packs_with_options`].
+/// What [`diff_packs`] wrote.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiffSummary {
-    /// Relative paths written under `patches/`.
+    /// Pack paths written under `patches/`.
     pub patches: Vec<String>,
-    /// Relative paths copied under `assets/`.
+    /// Pack paths written under `assets/`.
     pub assets: Vec<String>,
-    /// Non-delta base-pack items exported because `allow_derived` was enabled
-    /// (always empty for default strict shareable exports).
+    /// Root-derived content exported under `allow_derived` (always empty
+    /// for a strict export).
     pub derived_items: Vec<String>,
 }
 
-/// Advisory or warning produced when auditing a mod folder's shareability
-/// against a base pack ([`audit_mod_shareability`]).
+/// One shareability finding about an overlay, worded for its author.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ShareabilityNotice {
-    /// `assets/<path>` is byte-for-byte identical to the base pack file.
-    IdenticalBaseAsset {
-        /// Pack-relative asset path.
-        path: String,
-    },
-    /// `assets/<path>` replaces an existing base pack file with modified bytes.
-    ReplacedBaseAsset {
-        /// Pack-relative asset path.
-        path: String,
-    },
-    /// `patches/<file>` replaces a whole non-empty unkeyed base JSON array or
-    /// raw full 2D grid array.
-    WholeBaseArray {
-        /// Pack-relative JSON path.
-        file: String,
-        /// Dot-separated field path inside the JSON file.
-        field: String,
-    },
-}
+pub struct ShareabilityNotice(pub ShareNotice);
 
 impl ShareabilityNotice {
-    /// Whether this notice indicates an unambiguously leaked unmodified base
-    /// file (warning) vs. an item requiring author attestation (note).
+    /// Whether the finding is an unmodified copy of the root's content
+    /// (always refused on export) rather than content to attest.
     #[must_use]
-    pub fn is_warning(&self) -> bool {
-        matches!(self, Self::IdenticalBaseAsset { .. })
+    pub const fn is_warning(&self) -> bool {
+        self.0.is_leak()
     }
+}
+
+fn at(path: &[kit_pack::error::Seg]) -> String {
+    path.iter().map(ToString::to_string).collect()
 }
 
 impl fmt::Display for ShareabilityNotice {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::IdenticalBaseAsset { path } => write!(
+        match &self.0 {
+            ShareNotice::IdenticalRootAsset { path } => write!(
                 f,
-                "assets/{path} is byte-for-byte identical to the base pack; remove untouched base files before sharing"
+                "{MOD_ASSETS_DIR}/{path} is byte for byte the root's file; remove untouched root files before sharing"
             ),
-            Self::ReplacedBaseAsset { path } => write!(
+            ShareNotice::CopiedRootMember { path, of } => write!(
                 f,
-                "assets/{path} replaces a base pack asset; only share if it is original art/audio (not edited cartridge data)"
+                "{MOD_PATCHES_DIR}/{path} copies the root's {of}; add original content under a new name"
             ),
-            Self::WholeBaseArray { file, field } => write!(
+            ShareNotice::ReplacedRootAsset { path } => write!(
                 f,
-                "patches/{file} replaces whole base array `{field}`; use a sparse patch or keep private unless entirely original"
+                "{MOD_ASSETS_DIR}/{path} replaces a root asset; share it only if it is original art or audio"
             ),
+            ShareNotice::WholeRootList { file, path } => write!(
+                f,
+                "{file} replaces the whole root list {}; use a sparse patch, or keep it private unless it is entirely original",
+                at(path)
+            ),
+            ShareNotice::WholeRootTable { file, path } => write!(
+                f,
+                "{file} replaces the whole root table {}; patch rows by key, or keep it private unless it is entirely original",
+                at(path)
+            ),
+            ShareNotice::ResizedRootGrid { file, path } => write!(
+                f,
+                "{file} resizes the root grid {}; keep it private unless it is entirely original",
+                at(path)
+            ),
+            other => write!(f, "{other:?}"),
         }
     }
 }
 
-/// Diffs `edited_pack` against `base_pack` and writes a shareable mod folder
-/// to `out_mod` with strict shareability enabled by default
-/// (`DiffOptions::default()`).
+fn open_dir(
+    dir: &Path,
+    owner: &str,
+    sources: &mut SourceMap,
+) -> Result<OpenPack<PsivExt>, ModError> {
+    open_pack::<PsivExt>(Arc::new(DirectorySource::new(dir)), sources)
+        .map_err(|e| ModError::from_kit(&e, owner, sources))
+}
+
+fn list(dir: &Path, owner: &str) -> Result<Vec<RelPath>, ModError> {
+    DirectorySource::new(dir)
+        .list()
+        .map_err(|e| ModError::new(owner, dir.display().to_string(), e.to_string()))
+}
+
+/// The pack's index (`manifest.json`) and descriptor (`mod.json`) are the
+/// builder's; a load derives them again, so an export never carries them.
+fn builder_owned(path: &RelPath) -> bool {
+    matches!(path.as_str(), MANIFEST_NAME | MOD_MANIFEST_FILE)
+}
+
+/// `manifest` with what it leaves unset taken from the `mod.json` an
+/// earlier export wrote to `out_mod`, so re-exporting keeps relations,
+/// credits and the entry point.
+fn merged(manifest: &PsivManifest, out_mod: &Path) -> PsivManifest {
+    let mut merged = manifest.clone();
+    let mut sources = SourceMap::new();
+    let Ok(existing) = open_dir(out_mod, manifest.id.as_str(), &mut sources) else {
+        return merged;
+    };
+    let existing = existing.manifest;
+    if merged.relations == kit_pack::manifest::Relations::default() {
+        merged.relations = existing.relations;
+    }
+    if merged.authors.is_empty() {
+        merged.authors = existing.authors;
+    }
+    if merged.description.is_none() {
+        merged.description = existing.description;
+    }
+    if merged.capabilities.is_empty() {
+        merged.capabilities = existing.capabilities;
+    }
+    let (new, old) = (&merged.game, existing.game);
+    if new.entry_map().is_none() {
+        merged.game = old;
+    } else if new.entry_map() == old.entry_map()
+        && new.entry_spawn().is_none()
+        && let Ok(kept) = PsivExt::new(new.entry_map(), old.entry_spawn())
+    {
+        merged.game = kept;
+    }
+    merged
+}
+
+fn read(dir: &Path, path: &RelPath, owner: &str) -> Result<Vec<u8>, ModError> {
+    fs::read(dir.join(path.as_str()))
+        .map_err(|e| ModError::new(owner, path.as_str(), format!("read failed: {e}")))
+}
+
+fn json(bytes: &[u8], path: &RelPath, owner: &str, which: &str) -> Result<Value, ModError> {
+    serde_json::from_slice(bytes)
+        .map_err(|e| ModError::new(owner, path.as_str(), format!("{which} JSON invalid: {e}")))
+}
+
+fn pretty(value: &impl serde::Serialize, path: &str, owner: &str) -> Result<Vec<u8>, ModError> {
+    let mut text = serde_json::to_string_pretty(value)
+        .map_err(|e| ModError::new(owner, path, format!("encode failed: {e}")))?;
+    text.push('\n');
+    Ok(text.into_bytes())
+}
+
+/// The overlay's files, staged in memory.
+struct Staged {
+    patches: Vec<(RelPath, Vec<u8>)>,
+    assets: Vec<(RelPath, Vec<u8>)>,
+}
+
+fn stage(base: &Path, edited: &Path, owner: &str) -> Result<Staged, ModError> {
+    let base_files: BTreeSet<RelPath> = list(base, owner)?.into_iter().collect();
+    let edited_files = list(edited, owner)?;
+    let kept: BTreeSet<&RelPath> = edited_files.iter().collect();
+    if let Some(gone) = base_files
+        .iter()
+        .find(|p| !builder_owned(p) && !kept.contains(p))
+    {
+        return Err(ModError::new(
+            owner,
+            gone.as_str(),
+            "an export cannot delete a root file; remove the row or entry that uses it instead",
+        ));
+    }
+    let mut staged = Staged {
+        patches: Vec::new(),
+        assets: Vec::new(),
+    };
+    // Assets first: a document's shorthand may depend on which art the
+    // export replaces (a live palette needs its index image).
+    let mut documents = Vec::new();
+    for path in edited_files.iter().filter(|p| !builder_owned(p)) {
+        let bytes = read(edited, path, owner)?;
+        let base_bytes = if base_files.contains(path) {
+            Some(read(base, path, owner)?)
+        } else {
+            None
+        };
+        if base_bytes.as_ref() == Some(&bytes) {
+            continue;
+        }
+        if content_spec().owner(path).is_some() {
+            documents.push((path, bytes, base_bytes));
+        } else {
+            staged.assets.push((path.clone(), bytes));
+        }
+    }
+    // The export is layer 1 over the root's layer 0, as a load of it sees
+    // the assets.
+    let assets: BTreeMap<RelPath, usize> = base_files
+        .iter()
+        .filter(|p| content_spec().owner(p).is_none())
+        .map(|p| (p.clone(), 0))
+        .chain(staged.assets.iter().map(|(p, _)| (p.clone(), 1)))
+        .collect();
+    for (path, bytes, base_bytes) in documents {
+        let edited_value = json(&bytes, path, owner, "edited")?;
+        let Some(base_bytes) = base_bytes else {
+            // A new family member: the file whole, as a mod writes it.
+            let added = added_doc_json(path.as_str(), &edited_value)
+                .map_err(|e| ModError::new(owner, path.as_str(), e.detail))?;
+            staged
+                .patches
+                .push((path.clone(), pretty(&added, path.as_str(), owner)?));
+            continue;
+        };
+        let base_value = json(&base_bytes, path, owner, "base")?;
+        let patch = diff_doc_json(path.as_str(), &base_value, &edited_value, 1, &assets)
+            .map_err(|e| ModError::new(owner, path.as_str(), e.detail))?;
+        if let Some(patch) = patch {
+            staged
+                .patches
+                .push((path.clone(), pretty(&patch, path.as_str(), owner)?));
+        }
+    }
+    Ok(staged)
+}
+
+/// Diffs `edited_pack` against the root pack `base_pack` and writes the
+/// overlay `manifest` describes to `out_mod`: sparse patches for changed
+/// documents, new maps and assets whole, nothing unchanged.
 ///
-/// Unchanged files are never copied. Changed JSON tables become sparse ID-keyed
-/// or cell-level patches under `patches/`, and brand-new assets are copied
-/// under `assets/`. Whole unkeyed base JSON array copies and modified base-path
-/// binary assets are refused unless [`diff_packs_with_options`] is called with
-/// `allow_derived: true`.
+/// Fields `manifest` leaves unset keep the values of the `mod.json` an
+/// earlier export wrote to `out_mod`. The previous `patches/` and
+/// `assets/` are replaced only once the new export loads over the root
+/// and passes the shareability guard.
+///
+/// # Errors
+///
+/// The manifest is not an overlay's, a pack does not open, a file cannot
+/// be read, diffed or written, the export does not load over the root, or
+/// the guard refuses it.
 pub fn diff_packs(
     base_pack: &Path,
     edited_pack: &Path,
     out_mod: &Path,
-    manifest: &ModManifest,
-) -> Result<DiffSummary, ModError> {
-    diff_packs_with_options(
-        base_pack,
-        edited_pack,
-        out_mod,
-        manifest,
-        DiffOptions::default(),
-    )
-}
-
-/// Like [`diff_packs`], with explicit [`DiffOptions`] controlling whether
-/// whole unkeyed base arrays and modified base-path binary assets are allowed.
-pub fn diff_packs_with_options(
-    base_pack: &Path,
-    edited_pack: &Path,
-    out_mod: &Path,
-    manifest: &ModManifest,
+    manifest: &PsivManifest,
     options: DiffOptions,
 ) -> Result<DiffSummary, ModError> {
-    let mut merged_manifest = manifest.clone();
-    if out_mod.join(MOD_MANIFEST_FILE).is_file()
-        && let Ok(existing) = super::inventory::read_manifest_unchecked(out_mod)
-    {
-        if merged_manifest.dependencies.is_empty() {
-            merged_manifest.dependencies = existing.dependencies;
-        }
-        if !merged_manifest.replaces_base {
-            merged_manifest.replaces_base = existing.replaces_base;
-        }
-        if merged_manifest.entry_map.is_none() {
-            merged_manifest.entry_map = existing.entry_map;
-            if merged_manifest.entry_spawn.is_none() {
-                merged_manifest.entry_spawn = existing.entry_spawn;
-            }
-        } else if merged_manifest.entry_map == existing.entry_map
-            && merged_manifest.entry_spawn.is_none()
-        {
-            merged_manifest.entry_spawn = existing.entry_spawn;
-        }
-    }
-    merged_manifest.validate(&out_mod.join(MOD_MANIFEST_FILE))?;
-    if !base_pack.join("manifest.json").is_file() {
+    let owner = manifest.id.as_str();
+    if manifest.kind != PackKind::Overlay {
         return Err(ModError::new(
-            &manifest.id,
-            "manifest.json",
-            format!("base pack `{}` has no manifest.json", base_pack.display()),
-        ));
-    }
-    if !edited_pack.join("manifest.json").is_file() {
-        return Err(ModError::new(
-            &manifest.id,
-            "manifest.json",
+            owner,
+            MOD_MANIFEST_FILE,
             format!(
-                "edited pack `{}` has no manifest.json",
-                edited_pack.display()
+                "an export is an overlay, not a {} pack",
+                manifest.kind.as_str()
             ),
         ));
     }
-    reject_overlapping_output(out_mod, base_pack, "base pack", &manifest.id)?;
-    reject_overlapping_output(out_mod, edited_pack, "edited pack", &manifest.id)?;
+    let manifest = merged(manifest, out_mod);
+    reject_overlapping_output(out_mod, base_pack, "base pack", owner)?;
+    reject_overlapping_output(out_mod, edited_pack, "edited pack", owner)?;
 
-    let base_files = collect_relative_files(base_pack, &manifest.id, "base-pack")?;
-    let edited_files = collect_relative_files(edited_pack, &manifest.id, "edited-pack")?;
-    let mut edited_set = std::collections::BTreeSet::new();
-    let mut changed_assets = std::collections::BTreeSet::new();
-    let mut raw_patches: Vec<(
-        std::path::PathBuf,
-        String,
-        serde_json::Value,
-        serde_json::Value,
-    )> = Vec::new();
-    let mut staged_assets: Vec<(std::path::PathBuf, String, Vec<u8>)> = Vec::new();
-    let mut derived_items: Vec<String> = Vec::new();
+    let mut sources = SourceMap::new();
+    let root = open_root(base_pack, &mut sources)?;
+    let staged = stage(base_pack, edited_pack, owner)?;
+    let manifest_bytes = pretty(&manifest, MOD_MANIFEST_FILE, owner)?;
 
-    for rel in edited_files {
-        let rel_str = normalize_rel(&rel, &manifest.id, "edited-pack")?;
-        edited_set.insert(rel_str.clone());
-        if rel_str == "manifest.json" {
-            continue;
-        }
-        let edited_path = edited_pack.join(&rel);
-        let base_path = base_pack.join(&rel);
-        let edited_bytes = fs::read(&edited_path).map_err(|error| {
-            ModError::new(&manifest.id, &rel_str, format!("read failed: {error}"))
-        })?;
-        if base_path.is_file() {
-            let base_bytes = fs::read(&base_path).map_err(|error| {
-                ModError::new(&manifest.id, &rel_str, format!("read base failed: {error}"))
-            })?;
-            if base_bytes == edited_bytes {
-                continue;
-            }
-            if rel_str.ends_with(".json") {
-                let base_json: serde_json::Value =
-                    serde_json::from_slice(&base_bytes).map_err(|error| {
-                        ModError::new(
-                            &manifest.id,
-                            &rel_str,
-                            format!("base JSON invalid: {error}"),
-                        )
-                    })?;
-                let edited_json: serde_json::Value = serde_json::from_slice(&edited_bytes)
-                    .map_err(|error| {
-                        ModError::new(
-                            &manifest.id,
-                            &rel_str,
-                            format!("edited JSON invalid: {error}"),
-                        )
-                    })?;
-                let mut copied_arrays = Vec::new();
-                let patch_opt = diff_json_tracked(
-                    &base_json,
-                    &edited_json,
-                    &rel_str,
-                    options,
-                    &mut copied_arrays,
-                )
-                .map_err(|detail| ModError::new(&manifest.id, &rel_str, detail))?;
-                for field in copied_arrays {
-                    derived_items.push(format!("{MOD_PATCHES_DIR}/{rel_str}#{field}"));
-                }
-                if let Some(patch_val) = patch_opt {
-                    raw_patches.push((rel, rel_str, base_json, patch_val));
-                }
-                continue;
-            }
-            if !options.allow_derived {
-                return Err(ModError::new(
-                    &manifest.id,
-                    &rel_str,
-                    format!(
-                        "refusing to copy modified base binary asset `{rel_str}` into `{MOD_ASSETS_DIR}/`: `mod diff` cannot verify that a modified base-pack file contains no cartridge-derived data (place original art directly in `{MOD_ASSETS_DIR}/` or re-run with `--allow-derived` for private local edits / explicit original-art attestation)"
-                    ),
-                ));
-            }
-            derived_items.push(format!("{MOD_ASSETS_DIR}/{rel_str}"));
-        }
-
-        // A new file becomes an asset; refuse here the ones the overlay would
-        // refuse to load, rather than export a mod that cannot be enabled.
-        if let Some(detail) = super::overlay::json_asset_conflict(base_pack, &rel_str) {
-            return Err(ModError::new(
-                &manifest.id,
-                &rel_str,
-                format!("cannot export this new file as an asset: {detail}"),
-            ));
-        }
-        changed_assets.insert(rel_str.clone());
-        staged_assets.push((rel, rel_str, edited_bytes));
+    let mut memory = MemorySource::new(out_mod.display().to_string());
+    memory.insert(MOD_MANIFEST_FILE, manifest_bytes.clone());
+    for (path, bytes) in &staged.patches {
+        memory.insert(path.under(MOD_PATCHES_DIR).as_str(), bytes.clone());
     }
-
-    let mut staged_patches: Vec<(std::path::PathBuf, String, String)> =
-        Vec::with_capacity(raw_patches.len());
-    for (rel, rel_str, base_json, mut patch_val) in raw_patches {
-        if !strip_reconciled_map_update_removals(
-            &rel_str,
-            &base_json,
-            &mut patch_val,
-            &changed_assets,
-        ) {
-            continue;
-        }
-        let mut pretty = serde_json::to_string_pretty(&patch_val).map_err(|error| {
-            ModError::new(&manifest.id, &rel_str, format!("encode failed: {error}"))
-        })?;
-        pretty.push('\n');
-        staged_patches.push((rel, rel_str, pretty));
+    for (path, bytes) in &staged.assets {
+        memory.insert(path.under(MOD_ASSETS_DIR).as_str(), bytes.clone());
     }
+    let overlay = open_pack::<PsivExt>(Arc::new(memory), &mut sources)
+        .map_err(|e| ModError::from_kit(&e, owner, &sources))?;
 
-    for rel in base_files {
-        let rel_str = normalize_rel(&rel, &manifest.id, "base-pack")?;
-        if !edited_set.contains(&rel_str) {
-            return Err(ModError::new(
-                &manifest.id,
-                &rel_str,
-                "deleting base pack files is not supported in shareable mod folders",
-            ));
-        }
-    }
+    let spec = content_spec();
+    let options_off = LoadOptions::default();
+    load(spec, &[&root, &overlay], &options_off, &mut sources)
+        .map_err(|report| ModError::from_report(&report, owner, &sources))?;
+    let mut root_content = load(spec, &[&root], &options_off, &mut sources)
+        .map_err(|report| ModError::from_report(&report, owner, &sources))?;
+    let derived = if options.allow_derived {
+        Derived::Allow
+    } else {
+        Derived::Refuse
+    };
+    let notes = ensure_shareable(
+        spec,
+        &overlay,
+        &root,
+        &mut root_content,
+        derived,
+        &mut sources,
+    )
+    .map_err(|error| share_error(&error, owner, &sources))?;
 
-    // Clear previous exported patches/assets only after all diffs validate, so
-    // a failed diff never wipes an earlier export and a clean re-export leaves
-    // no stale files behind from reverted edits.
-    fs::create_dir_all(out_mod).map_err(|error| {
-        ModError::new(
-            &manifest.id,
-            out_mod.display().to_string(),
-            format!("mkdir failed: {error}"),
-        )
-    })?;
-    for subdir in [MOD_PATCHES_DIR, MOD_ASSETS_DIR] {
-        let dir = out_mod.join(subdir);
-        if dir.exists() {
-            fs::remove_dir_all(&dir).map_err(|error| {
-                ModError::new(
-                    &manifest.id,
-                    subdir,
-                    format!("could not clear previous export: {error}"),
-                )
-            })?;
-        }
-        fs::create_dir_all(&dir).map_err(|error| {
-            ModError::new(&manifest.id, subdir, format!("mkdir failed: {error}"))
-        })?;
-    }
-
-    let mut patches = Vec::with_capacity(staged_patches.len());
-    for (rel, rel_str, pretty) in staged_patches {
-        let dst = out_mod.join(MOD_PATCHES_DIR).join(&rel);
-        if let Some(parent) = dst.parent() {
-            fs::create_dir_all(parent).map_err(|error| {
-                ModError::new(&manifest.id, &rel_str, format!("mkdir failed: {error}"))
-            })?;
-        }
-        fs::write(&dst, pretty).map_err(|error| {
-            ModError::new(&manifest.id, &rel_str, format!("write failed: {error}"))
-        })?;
-        patches.push(rel_str);
-    }
-
-    let mut assets = Vec::with_capacity(staged_assets.len());
-    for (rel, rel_str, edited_bytes) in staged_assets {
-        let dst = out_mod.join(MOD_ASSETS_DIR).join(&rel);
-        if let Some(parent) = dst.parent() {
-            fs::create_dir_all(parent).map_err(|error| {
-                ModError::new(&manifest.id, &rel_str, format!("mkdir failed: {error}"))
-            })?;
-        }
-        fs::write(&dst, edited_bytes).map_err(|error| {
-            ModError::new(
-                &manifest.id,
-                &rel_str,
-                format!("write asset failed: {error}"),
-            )
-        })?;
-        assets.push(rel_str);
-    }
-
-    let mut manifest_text = serde_json::to_string_pretty(&merged_manifest).map_err(|error| {
-        ModError::new(
-            &merged_manifest.id,
-            MOD_MANIFEST_FILE,
-            format!("encode failed: {error}"),
-        )
-    })?;
-    manifest_text.push('\n');
-    fs::write(out_mod.join(MOD_MANIFEST_FILE), manifest_text).map_err(|error| {
-        ModError::new(
-            &merged_manifest.id,
-            MOD_MANIFEST_FILE,
-            format!("write failed: {error}"),
-        )
-    })?;
-
+    write(out_mod, owner, &staged, &manifest_bytes)?;
     Ok(DiffSummary {
-        patches,
-        assets,
-        derived_items,
+        patches: staged
+            .patches
+            .iter()
+            .map(|(p, _)| p.as_str().to_owned())
+            .collect(),
+        assets: staged
+            .assets
+            .iter()
+            .map(|(p, _)| p.as_str().to_owned())
+            .collect(),
+        derived_items: notes
+            .into_iter()
+            .filter(ShareNotice::is_derived)
+            .map(|n| ShareabilityNotice(n).to_string())
+            .collect(),
     })
 }
 
-/// Audits a mod folder against `base_pack` for shareability notices:
-/// - unmodified base-pack files copied verbatim under `assets/`
-/// - replacement files under `assets/` at existing base-pack paths
-/// - whole non-empty base JSON array replacements under `patches/`
+fn share_error(error: &ShareError, owner: &str, sources: &SourceMap) -> ModError {
+    match error {
+        ShareError::Refused { notices, .. } => {
+            let mut detail = String::from("refusing to export content derived from the root:");
+            for notice in notices {
+                detail.push_str("\n  - ");
+                detail.push_str(&ShareabilityNotice(notice.clone()).to_string());
+            }
+            if notices.iter().any(ShareNotice::is_derived) {
+                detail.push_str(
+                    "\n  help: pass `--allow-derived` only for a private export, or to attest the content is original",
+                );
+            }
+            ModError::new(owner, MOD_PATCHES_DIR, detail)
+        }
+        ShareError::Read(error) => ModError::from_kit(error, owner, sources),
+        other => ModError::new(owner, MOD_MANIFEST_FILE, format!("{other:?}")),
+    }
+}
+
+fn write(out_mod: &Path, owner: &str, staged: &Staged, manifest: &[u8]) -> Result<(), ModError> {
+    let fail = |file: &str, what: &str, e: std::io::Error| {
+        ModError::new(owner, file, format!("{what}: {e}"))
+    };
+    fs::create_dir_all(out_mod)
+        .map_err(|e| fail(&out_mod.display().to_string(), "mkdir failed", e))?;
+    for (dir, files) in [
+        (MOD_PATCHES_DIR, &staged.patches),
+        (MOD_ASSETS_DIR, &staged.assets),
+    ] {
+        let root = out_mod.join(dir);
+        if root.exists() {
+            fs::remove_dir_all(&root)
+                .map_err(|e| fail(dir, "could not clear the previous export", e))?;
+        }
+        fs::create_dir_all(&root).map_err(|e| fail(dir, "mkdir failed", e))?;
+        for (path, bytes) in files {
+            let dst = root.join(path.as_str());
+            if let Some(parent) = dst.parent() {
+                fs::create_dir_all(parent).map_err(|e| fail(path.as_str(), "mkdir failed", e))?;
+            }
+            fs::write(&dst, bytes).map_err(|e| fail(path.as_str(), "write failed", e))?;
+        }
+    }
+    fs::write(out_mod.join(MOD_MANIFEST_FILE), manifest)
+        .map_err(|e| fail(MOD_MANIFEST_FILE, "write failed", e))
+}
+
+/// Audits the overlay at `mod_dir` against the root pack at `base_pack`
+/// (`psiv-pack mod check`): unmodified root copies are warnings, content
+/// derived from the root is a note. Never refuses a mod.
 ///
-/// Never fails a valid mod; returns structured notices so callers such as
-/// `psiv-pack mod check` can inform the author without rejecting original
-/// hand-drawn replacement art or private local mods.
+/// # Errors
+///
+/// A pack does not open, the root does not load, or a patch does not parse.
 pub fn audit_mod_shareability(
     base_pack: &Path,
-    discovered: &DiscoveredMod,
+    mod_dir: &Path,
 ) -> Result<Vec<ShareabilityNotice>, ModError> {
-    let mod_id = &discovered.manifest.id;
-    let mut notices = Vec::new();
-
-    let patches_root = discovered.root.join(MOD_PATCHES_DIR);
-    if patches_root.is_dir() {
-        let files = collect_relative_files(&patches_root, mod_id, MOD_PATCHES_DIR)?;
-        for rel in files {
-            let rel_str = normalize_rel(&rel, mod_id, MOD_PATCHES_DIR)?;
-            if !rel_str.ends_with(".json") {
-                continue;
-            }
-            let base_path = base_pack.join(&rel);
-            if !base_path.is_file() {
-                continue;
-            }
-            let Ok(base_text) = fs::read_to_string(&base_path) else {
-                continue;
-            };
-            let Ok(patch_text) = fs::read_to_string(patches_root.join(&rel)) else {
-                continue;
-            };
-            let (Ok(base_json), Ok(patch_json)) = (
-                serde_json::from_str::<serde_json::Value>(&base_text),
-                serde_json::from_str::<serde_json::Value>(&patch_text),
-            ) else {
-                continue;
-            };
-            for field in collect_whole_base_array_patches(&base_json, &patch_json, &rel_str) {
-                notices.push(ShareabilityNotice::WholeBaseArray {
-                    file: rel_str.clone(),
-                    field,
-                });
-            }
-        }
-    }
-
-    let assets_root = discovered.root.join(MOD_ASSETS_DIR);
-    if assets_root.is_dir() {
-        let files = collect_relative_files(&assets_root, mod_id, MOD_ASSETS_DIR)?;
-        for rel in files {
-            let rel_str = normalize_rel(&rel, mod_id, MOD_ASSETS_DIR)?;
-            let base_path = base_pack.join(&rel);
-            if !base_path.is_file() {
-                continue;
-            }
-            let mod_bytes = fs::read(assets_root.join(&rel)).map_err(|error| {
-                ModError::new(
-                    mod_id,
-                    format!("{MOD_ASSETS_DIR}/{rel_str}"),
-                    format!("could not read asset: {error}"),
-                )
-            })?;
-            let base_bytes = fs::read(&base_path).map_err(|error| {
-                ModError::new(
-                    mod_id,
-                    &rel_str,
-                    format!("could not read base asset: {error}"),
-                )
-            })?;
-            if mod_bytes == base_bytes {
-                notices.push(ShareabilityNotice::IdenticalBaseAsset { path: rel_str });
-            } else {
-                notices.push(ShareabilityNotice::ReplacedBaseAsset { path: rel_str });
-            }
-        }
-    }
-
-    Ok(notices)
+    let owner = mod_dir.display().to_string();
+    let mut sources = SourceMap::new();
+    let root = open_root(base_pack, &mut sources)?;
+    let overlay = open_dir(mod_dir, &owner, &mut sources)?;
+    let owner = overlay.manifest.id.as_str();
+    let spec = content_spec();
+    let mut root_content = load(spec, &[&root], &LoadOptions::default(), &mut sources)
+        .map_err(|report| ModError::from_report(&report, owner, &sources))?;
+    let notices = audit_shareability(spec, &overlay, &root, &mut root_content, &mut sources)
+        .map_err(|e| ModError::from_kit(&e, owner, &sources))?;
+    Ok(notices.into_iter().map(ShareabilityNotice).collect())
 }

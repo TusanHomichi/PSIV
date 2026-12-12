@@ -33,7 +33,7 @@
     "random_battles": 1,
     "town_teleport": 0
   },
-  "format_version": 4,
+  "format_version": 5,
   "id": 17,
   "id_hex": "0x011",
   "music": {
@@ -73,7 +73,7 @@
     {
       "chest_flag": 1,
       "contents_type": "meseta",
-      "index": 1,
+      "index": 0,
       "item_id": null,
       "item_symbol": null,
       "meseta": 250,

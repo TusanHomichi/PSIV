@@ -12,7 +12,7 @@ these crates:
 
 | Component | Role |
 | --- | --- |
-| [psiv-data](../rust/psiv-data/) | Serde types, `PlayerSettings` & schema ([settings.rs](../rust/psiv-data/src/settings.rs)), pack loading and validation, in-memory mod overlays (`PackOverlay` with dependencies, total conversions, `$add`/`$delete`), `.script` scene DSL ([scene_script/](../rust/psiv-data/src/scene_script/)), JSON Schema generation (`docs/schemas/`), and internal data-driven scene DTOs ([modding](MODDING.md)) |
+| [psiv-data](../rust/psiv-data/) | Serde types, `PlayerSettings` & schema ([settings.rs](../rust/psiv-data/src/settings.rs)), pack loading and validation, in-memory mod overlays on [reborn-kit](https://github.com/TusanHomichi/reborn-kit) (`ModCatalog` load order, `PackOverlay` with requirements, total conversions, `$add`/`$delete`; [mods/](../rust/psiv-data/src/mods/)), `.script` scene DSL ([scene_script/](../rust/psiv-data/src/scene_script/)), JSON Schema generation (`docs/schemas/`), and internal data-driven scene DTOs ([modding](MODDING.md)) |
 | [psiv-pack](../rust/psiv-pack/) | The sole runtime pack builder (`psiv-pack <rom> <pack>`), MIT zero-ROM starter pack generator (`psiv-pack sandbox <out-dir>`, [sandbox/](../rust/psiv-pack/src/sandbox/)), and mod CLI (`psiv-pack mod init/check/diff/schema`): the setup screen, release packages, and repository tools all run it |
 | [psiv-core](../rust/psiv-core/) | Deterministic field, battle (`BattleRngMode`), event, party and save rules; no dependencies or engine types |
 | [psiv-runtime](../rust/psiv-runtime/) | Pack-to-core conversion, game orchestration, persistence integration and presentation snapshots |
@@ -231,9 +231,10 @@ require validation against the retail bytes. See [scene research](scenes/README.
 
 Save serialization uses the retail SRAM layout with three local slot files, and
 every slot operation (the title's slot list, CONTINUE, ERASE DATA and the camp's
-STATE > SAVE) runs inside the session's `SaveStore`. Modded runs isolate saves
-under `saves/mods/<profile>/` with a `mod_profile.json` sidecar without altering
-`.sram` bytes ([modding](MODDING.md)). See [save format](camp/SAVE_FORMAT.md),
+STATE > SAVE) runs inside the session's `SaveStore`. Runs whose mods can change
+game state isolate saves under `saves/mods/<profile>/` with a `mod_profile.json`
+sidecar without altering `.sram` bytes; the kit's save plan decides which
+([saves.rs](../rust/psiv-data/src/mods/saves.rs), [modding](MODDING.md)). See [save format](camp/SAVE_FORMAT.md),
 [field state](field/FIELD_STATE.md) and [party ORDER](camp/PARTY_ORDER.md).
 
 ## RNG design

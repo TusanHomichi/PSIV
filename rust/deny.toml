@@ -1,9 +1,10 @@
 # What the workspace may depend on (`cargo deny check licenses sources`,
 # the flake's rust-deny check). Only the licences below: no GPL, LGPL or
 # AGPL crate can reach the game or its tools, a crate with no licence
-# fails, and crates come from crates.io alone. Every target is checked, so
-# Windows- and macOS-only crates count too. Copyleft emulator code stays
-# dev-only under oracle/, outside this graph and out of every release.
+# fails, and crates come from crates.io alone, except reborn-kit, pinned
+# by commit in Cargo.toml. Every target is checked, so Windows- and
+# macOS-only crates count too. Copyleft emulator code stays dev-only under
+# oracle/, outside this graph and out of every release.
 
 [graph]
 all-features = true
@@ -40,4 +41,4 @@ ignore = false
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-allow-git = []
+allow-git = ["https://github.com/TusanHomichi/reborn-kit"]

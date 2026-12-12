@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use psiv_data::GameData;
-use psiv_data::mods::{ModManifest, init_mod_dir};
+use psiv_data::mods::init_mod_dir;
 
 use crate::install::Install;
 
@@ -27,18 +27,37 @@ pub(crate) fn retail_game_data() -> Option<&'static GameData> {
         .as_ref()
 }
 
-/// Creates a mod folder with default metadata except `order`, then writes `files`
-/// relative to that mod directory.
-pub(crate) fn install_mod(
+/// The `mod.json` of overlay `id`, with `extra` members (relations, a
+/// description) merged in.
+pub(crate) fn overlay_manifest(id: &str, extra: &serde_json::Value) -> serde_json::Value {
+    let mut manifest = serde_json::json!({
+        "schema_version": 1,
+        "id": id,
+        "name": id,
+        "version": "1.0.0",
+        "kind": "overlay",
+    });
+    if let (Some(out), Some(more)) = (manifest.as_object_mut(), extra.as_object()) {
+        out.extend(more.clone());
+    }
+    manifest
+}
+
+/// Creates overlay `id` under `mods_dir`, then writes `files` relative to
+/// its folder.
+pub(crate) fn install_mod(mods_dir: &Path, id: &str, files: &[(&str, &[u8])]) -> PathBuf {
+    install_mod_with(mods_dir, id, &serde_json::json!({}), files)
+}
+
+/// [`install_mod`] with `extra` `mod.json` members.
+pub(crate) fn install_mod_with(
     mods_dir: &Path,
     id: &str,
-    order: i32,
+    extra: &serde_json::Value,
     files: &[(&str, &[u8])],
 ) -> PathBuf {
     let dir = mods_dir.join(id);
-    let mut manifest = ModManifest::new(id, id, "1.0.0");
-    manifest.order = order;
-    init_mod_dir(&dir, &manifest).unwrap();
+    init_mod_dir(&dir, &overlay_manifest(id, extra)).unwrap();
     for (rel, bytes) in files {
         let path = dir.join(rel);
         if let Some(parent) = path.parent() {
@@ -49,10 +68,10 @@ pub(crate) fn install_mod(
     dir
 }
 
-pub(crate) type ModSpec<'a> = (&'a str, i32, &'a [(&'a str, &'a [u8])]);
+pub(crate) type ModSpec<'a> = (&'a str, &'a [(&'a str, &'a [u8])]);
 
 /// Builds a disposable sandbox base pack under `<scratch>/runtime-pack` and
-/// installs each `(id, order, files)` mod into `<scratch>/mods`.
+/// installs each `(id, files)` mod into `<scratch>/mods`.
 pub(crate) fn sandbox_with_mods(
     name: &str,
     mods: &[ModSpec<'_>],
@@ -64,8 +83,8 @@ pub(crate) fn sandbox_with_mods(
         root: scratch.to_path_buf(),
     };
     let mods_dir = install.mods_dir();
-    for (id, order, files) in mods {
-        install_mod(&mods_dir, id, *order, files);
+    for (id, files) in mods {
+        install_mod(&mods_dir, id, files);
     }
     (scratch, install, base, mods_dir)
 }

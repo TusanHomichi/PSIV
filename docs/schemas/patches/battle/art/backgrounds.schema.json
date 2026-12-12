@@ -1,90 +1,564 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "additionalProperties": false,
-  "description": "Sparse JSON patch schema for `patches/battle/art/backgrounds.json`, generated from `psiv-data` Rust types with strict unknown-field rejection (`additionalProperties: false`).",
-  "properties": {
-    "format_version": {
-      "const": 4,
-      "format": "uint32",
-      "minimum": 0,
-      "type": "integer"
-    },
-    "selection": {
-      "additionalProperties": false,
-      "properties": {
-        "dark_force_2_swap": {
-          "additionalProperties": false,
-          "properties": {
-            "from": {
-              "format": "uint8",
-              "maximum": 255,
-              "minimum": 0,
-              "type": "integer"
-            },
-            "to": {
-              "format": "uint8",
-              "maximum": 255,
-              "minimum": 0,
-              "type": "integer"
-            }
-          },
-          "type": "object"
+  "$defs": {
+    "any": {
+      "anyOf": [
+        {
+          "type": [
+            "null",
+            "boolean",
+            "string",
+            "integer"
+          ]
         },
-        "event_battle": {
-          "additionalProperties": false,
-          "properties": {
-            "indexes": {
-              "items": {
-                "format": "uint8",
-                "maximum": 255,
-                "minimum": 0,
-                "type": "integer"
-              },
-              "type": "array"
-            }
+        {
+          "items": {
+            "$ref": "#/$defs/any"
           },
-          "type": "object"
+          "type": "array"
         },
-        "field_map": {
-          "additionalProperties": false,
-          "properties": {
-            "indexes": {
-              "items": {
-                "format": "uint8",
-                "maximum": 255,
-                "minimum": 0,
-                "type": "integer"
-              },
-              "type": "array"
-            },
-            "none": {
-              "format": "uint8",
-              "maximum": 255,
-              "minimum": 0,
-              "type": "integer"
-            }
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/any"
           },
-          "type": "object"
-        },
-        "motavia_terrain": {
-          "additionalProperties": false,
-          "properties": {
-            "indexes": {
-              "items": {
-                "format": "uint8",
-                "maximum": 255,
-                "minimum": 0,
-                "type": "integer"
-              },
-              "type": "array"
+          "propertyNames": {
+            "not": {
+              "pattern": "^\\$"
             }
           },
           "type": "object"
         }
-      },
-      "type": "object"
+      ]
     }
   },
-  "title": "PSIV Mod Patch Schema (battle/art/backgrounds.json)",
-  "type": "object"
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {
+      "additionalProperties": false,
+      "properties": {
+        "backgrounds": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^(0|[1-9][0-9]{0,2})$": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "png": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "$replace": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "png": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "png"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "$replace"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              },
+              "properties": {},
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$replace": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "index": {
+                        "maximum": 999,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "png": {
+                        "maxLength": 4294967295,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "png",
+                      "index"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "$replace"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "selection": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "dark_force_2_swap": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "from": {
+                          "maximum": 255,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "to": {
+                          "maximum": 255,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "$replace": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "from": {
+                              "maximum": 255,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "to": {
+                              "maximum": 255,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "from",
+                            "to"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "$replace"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "event_battle": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "indexes": {
+                          "items": {
+                            "maximum": 255,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "maxItems": 4294967295,
+                          "type": "array"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "$replace": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "indexes": {
+                              "items": {
+                                "maximum": 255,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "maxItems": 4294967295,
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "indexes"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "$replace"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "field_map": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "indexes": {
+                          "items": {
+                            "maximum": 255,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "maxItems": 4294967295,
+                          "type": "array"
+                        },
+                        "none": {
+                          "maximum": 255,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "$replace": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "indexes": {
+                              "items": {
+                                "maximum": 255,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "maxItems": 4294967295,
+                              "type": "array"
+                            },
+                            "none": {
+                              "maximum": 255,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "indexes",
+                            "none"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "$replace"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "motavia_terrain": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "indexes": {
+                          "items": {
+                            "maximum": 255,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "maxItems": 4294967295,
+                          "type": "array"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "$replace": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "indexes": {
+                              "items": {
+                                "maximum": 255,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "maxItems": 4294967295,
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "indexes"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "$replace"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              },
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$replace": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "dark_force_2_swap": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "from": {
+                          "maximum": 255,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "to": {
+                          "maximum": 255,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "from",
+                        "to"
+                      ],
+                      "type": "object"
+                    },
+                    "event_battle": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "indexes": {
+                          "items": {
+                            "maximum": 255,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "maxItems": 4294967295,
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "indexes"
+                      ],
+                      "type": "object"
+                    },
+                    "field_map": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "indexes": {
+                          "items": {
+                            "maximum": 255,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "maxItems": 4294967295,
+                          "type": "array"
+                        },
+                        "none": {
+                          "maximum": 255,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "indexes",
+                        "none"
+                      ],
+                      "type": "object"
+                    },
+                    "motavia_terrain": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "indexes": {
+                          "items": {
+                            "maximum": 255,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "maxItems": 4294967295,
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "indexes"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "dark_force_2_swap",
+                    "event_battle",
+                    "field_map",
+                    "motavia_terrain"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "$replace"
+              ],
+              "type": "object"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "$replace": {
+          "additionalProperties": false,
+          "properties": {
+            "backgrounds": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "index": {
+                    "maximum": 999,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "png": {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "png",
+                  "index"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "selection": {
+              "additionalProperties": false,
+              "properties": {
+                "dark_force_2_swap": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "from": {
+                      "maximum": 255,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "to": {
+                      "maximum": 255,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "from",
+                    "to"
+                  ],
+                  "type": "object"
+                },
+                "event_battle": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "indexes": {
+                      "items": {
+                        "maximum": 255,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "maxItems": 4294967295,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "indexes"
+                  ],
+                  "type": "object"
+                },
+                "field_map": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "indexes": {
+                      "items": {
+                        "maximum": 255,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "maxItems": 4294967295,
+                      "type": "array"
+                    },
+                    "none": {
+                      "maximum": 255,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "indexes",
+                    "none"
+                  ],
+                  "type": "object"
+                },
+                "motavia_terrain": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "indexes": {
+                      "items": {
+                        "maximum": 255,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "maxItems": 4294967295,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "indexes"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "dark_force_2_swap",
+                "event_battle",
+                "field_map",
+                "motavia_terrain"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "backgrounds",
+            "selection"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "$replace"
+      ],
+      "type": "object"
+    }
+  ],
+  "description": "`patches/battle/art/backgrounds.json` in an overlay: a sparse patch the kit composes over the root's `battle/art/backgrounds.json`.",
+  "title": "PSIV patch: battle/art/backgrounds.json"
 }

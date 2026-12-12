@@ -13,8 +13,9 @@ use std::path::{Path, PathBuf};
 
 use godot::classes::Os;
 use godot::obj::Singleton;
-use godot::prelude::godot_warn;
-use psiv_data::{ModUserSettings, PlayerSettings, SETTINGS_FILE};
+use kit_settings::{SaveOutcome, Store};
+use psiv_data::mods::MigrationScan;
+use psiv_data::{ModSettings, PlayerSettings, PsivSettings, SETTINGS_FILE};
 
 use crate::debug_config::{self, DebugVar};
 use crate::install::Install;
@@ -88,103 +89,148 @@ fn current_location(install: &Install) -> SettingsLocation {
     )
 }
 
-#[derive(Clone, Debug)]
+/// Where a run's settings live.
+#[derive(Debug)]
+enum Backing {
+    /// Scripted or capture runs: defaults in memory, and the player's file
+    /// is never opened.
+    Neutral(PsivSettings),
+    /// The player's `settings.json`, as the kit loaded it (migrated, or
+    /// locked when a newer or too-old release wrote it).
+    File(Store<PlayerSettings>),
+}
+
+/// The run's one settings store, owned by `Field` (or, after a failed mod
+/// boot, by the error screen it hands it to): every read and every save
+/// goes through it, so no screen re-reads or overwrites the file behind it.
+#[derive(Debug)]
 pub(crate) struct SettingsStore {
-    path: Option<PathBuf>,
-    settings: PlayerSettings,
-    verification_neutral: bool,
+    backing: Backing,
 }
 
 impl Default for SettingsStore {
     fn default() -> Self {
         Self {
-            path: None,
-            settings: PlayerSettings::default(),
-            verification_neutral: true,
+            backing: Backing::Neutral(PsivSettings::default()),
         }
     }
 }
 
 impl SettingsStore {
-    /// Load user settings for the active install (or neutral ephemeral
-    /// defaults under scripted / capture verification).
-    pub(crate) fn load(install: &Install) -> Self {
-        let loc = current_location(install);
-        Self::load_from_location(loc)
+    /// The settings for the active install, read with `scan` (the packs a
+    /// migration of an older file may consult, and whether the scan missed
+    /// any), or neutral defaults under scripted / capture verification.
+    pub(crate) fn load(install: &Install, scan: &MigrationScan) -> Self {
+        Self::open(current_location(install), scan)
     }
 
-    pub(crate) fn load_from_location(loc: SettingsLocation) -> Self {
-        if loc.verification_neutral {
-            return Self {
-                path: None,
-                settings: PlayerSettings::default(),
-                verification_neutral: true,
-            };
-        }
-        let settings = match &loc.path {
-            Some(path) => match PlayerSettings::load_or_default(path) {
-                Ok(parsed) => parsed,
-                Err(error) => {
-                    godot_warn!(
-                        "settings: failed to read {}; using defaults ({error})",
-                        path.display()
-                    );
-                    PlayerSettings::default()
-                }
-            },
-            None => PlayerSettings::default(),
+    pub(crate) fn open(loc: SettingsLocation, scan: &MigrationScan) -> Self {
+        let backing = match loc.path {
+            Some(path) if !loc.verification_neutral => {
+                Backing::File(Store::open(&path, scan.input()))
+            }
+            _ => Backing::Neutral(PsivSettings::default()),
         };
-        Self {
-            path: loc.path,
-            settings,
-            verification_neutral: false,
+        Self { backing }
+    }
+
+    /// The whole file: the mod list and the game's block.
+    pub(crate) fn all(&self) -> &PsivSettings {
+        match &self.backing {
+            Backing::Neutral(settings) => settings,
+            Backing::File(store) => store.settings(),
         }
     }
 
+    /// PSIV's own block.
     pub(crate) fn settings(&self) -> &PlayerSettings {
-        &self.settings
+        &self.all().game
     }
 
-    pub(crate) fn settings_mut(&mut self) -> &mut PlayerSettings {
-        &mut self.settings
+    /// The saved mod list.
+    pub(crate) fn mods(&self) -> &ModSettings {
+        &self.all().mods
     }
 
     pub(crate) fn path(&self) -> Option<&Path> {
-        self.path.as_deref()
+        match &self.backing {
+            Backing::Neutral(_) => None,
+            Backing::File(Store::Writable(store)) => Some(store.path()),
+            Backing::File(Store::Locked(store)) => Some(store.path()),
+        }
     }
 
     pub(crate) fn is_verification_neutral(&self) -> bool {
-        self.verification_neutral
+        matches!(self.backing, Backing::Neutral(_))
     }
 
-    /// Persist `self.settings` when backed by a writable path (no-op in
-    /// verification-neutral mode).
-    pub(crate) fn save(&self) -> Result<(), String> {
-        if self.verification_neutral {
-            return Ok(());
-        }
-        let Some(path) = &self.path else {
-            return Ok(());
-        };
-        self.settings
-            .save_to_path(path)
-            .map_err(|error| error.to_string())
+    /// Only offer mod actions that persist a new list when the store can save.
+    pub(crate) fn can_save(&self) -> bool {
+        matches!(self.backing, Backing::File(Store::Writable(_)))
     }
 
-    /// Update just the `mods` section in persisted `settings.json`, if writable.
-    /// Returns `Ok(true)` if persisted to `settings.json`, `Ok(false)` when
-    /// running in verification-neutral mode (caller may fall back to `mod.json`).
-    pub(crate) fn update_mods<F>(install: &Install, mutate: F) -> Result<bool, String>
-    where
-        F: FnOnce(&mut ModUserSettings),
-    {
-        let mut store = Self::load(install);
-        if store.is_verification_neutral() || store.path().is_none() {
-            return Ok(false);
+    /// What loading told the player once (a migration, a damaged file set
+    /// aside, a newer file left untouched), if anything.
+    pub(crate) fn load_notice(&self) -> Option<String> {
+        match &self.backing {
+            Backing::Neutral(_) => None,
+            Backing::File(store) => store.load_notice(),
         }
-        mutate(&mut store.settings.mods);
-        store.save()?;
-        Ok(true)
+    }
+
+    /// The standing note for the settings screen: why saving is locked, or
+    /// why the last save failed.
+    pub(crate) fn status_note(&self) -> Option<String> {
+        match &self.backing {
+            Backing::Neutral(_) => None,
+            Backing::File(store) => store.status_note(),
+        }
+    }
+
+    /// Replaces PSIV's block (sanitized) and saves it.
+    ///
+    /// # Errors
+    ///
+    /// Saving is locked this session, or the write failed; the change stays
+    /// in memory either way.
+    pub(crate) fn replace_game(&mut self, updated: PlayerSettings) -> Result<(), String> {
+        let updated = updated.sanitized();
+        self.edit(|settings| settings.game = updated)
+    }
+
+    /// Replaces the saved mod list and saves it. Callers pass what
+    /// `psiv_data::mods::entries_to_save` allowed, never a plan's entries
+    /// unasked.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::replace_game`].
+    pub(crate) fn replace_mods(&mut self, mods: ModSettings) -> Result<(), String> {
+        self.edit(|settings| settings.mods = mods)
+    }
+
+    fn edit(&mut self, f: impl FnOnce(&mut PsivSettings)) -> Result<(), String> {
+        match &mut self.backing {
+            Backing::Neutral(settings) => {
+                f(settings);
+                Ok(())
+            }
+            Backing::File(store) => {
+                store.edit(f);
+                saved(store.save_if_dirty())
+            }
+        }
+    }
+}
+
+fn saved(outcome: SaveOutcome) -> Result<(), String> {
+    match outcome {
+        SaveOutcome::Locked(reason) => {
+            Err(format!("{reason}; changes this session will not be saved"))
+        }
+        SaveOutcome::Failed(error) => Err(error.to_string()),
+        // Written (a directory that would not sync still counts as saved).
+        _ => Ok(()),
     }
 }
 
@@ -219,13 +265,25 @@ mod tests {
         assert!(!loc.verification_neutral);
     }
 
+    fn no_packs() -> MigrationScan {
+        MigrationScan::default()
+    }
+
     #[test]
     fn scripted_and_verification_runs_stay_neutral_and_never_touch_disk() {
         let scratch = psiv_testkit::scratch_dir("settings-neutral");
         let disk_path = scratch.join(SETTINGS_FILE);
-        let mut custom = PlayerSettings::default();
-        custom.audio.muted = true;
-        custom.save_to_path(&disk_path).expect("seed disk settings");
+        let mut seeded = SettingsStore::open(
+            SettingsLocation {
+                path: Some(disk_path.clone()),
+                verification_neutral: false,
+            },
+            &no_packs(),
+        );
+        let mut muted = seeded.settings().clone();
+        muted.audio.muted = true;
+        seeded.replace_game(muted).expect("seed disk settings");
+        let on_disk = std::fs::read(&disk_path).unwrap();
 
         let scripted = resolve_settings_location(
             &["--script", "/repo/tools/native/native_continue.gd"],
@@ -235,9 +293,17 @@ mod tests {
         );
         assert_eq!(scripted.path, None);
         assert!(scripted.verification_neutral);
-        let store = SettingsStore::load_from_location(scripted);
+        let mut store = SettingsStore::open(scripted, &no_packs());
         assert!(store.is_verification_neutral());
         assert!(!store.settings().audio.muted);
+        let mut turbo = store.settings().clone();
+        turbo.gameplay.turbo_multiplier = 4;
+        store.replace_game(turbo).unwrap();
+        assert_eq!(
+            std::fs::read(&disk_path).unwrap(),
+            on_disk,
+            "a neutral run never writes"
+        );
 
         let shot = resolve_settings_location::<&str>(&[], None, true, &installed(&scratch));
         assert!(shot.verification_neutral);
@@ -253,11 +319,13 @@ mod tests {
         );
         assert!(!loc.verification_neutral);
 
-        let mut store = SettingsStore::load_from_location(loc.clone());
-        store.settings_mut().gameplay.turbo_multiplier = 4;
-        store.save().expect("save");
+        let mut store = SettingsStore::open(loc.clone(), &no_packs());
+        assert!(store.can_save());
+        let mut updated = store.settings().clone();
+        updated.gameplay.turbo_multiplier = 4;
+        store.replace_game(updated).expect("save");
 
-        let reloaded = SettingsStore::load_from_location(loc);
+        let reloaded = SettingsStore::open(loc, &no_packs());
         assert_eq!(reloaded.settings().gameplay.turbo_multiplier, 4);
 
         let inst_loc = resolve_settings_location::<&str>(
@@ -270,6 +338,55 @@ mod tests {
             inst_loc.path.as_deref(),
             Some(scratch.join(SETTINGS_FILE).as_path())
         );
+    }
+
+    #[test]
+    fn a_file_from_a_newer_release_is_never_written_and_says_why() {
+        let scratch = psiv_testkit::scratch_dir("settings-newer");
+        let path = scratch.join(SETTINGS_FILE);
+        let newer = br#"{"format_version": 99, "mods": {}, "game": {}}"#;
+        std::fs::write(&path, newer).unwrap();
+        let loc = SettingsLocation {
+            path: Some(path.clone()),
+            verification_neutral: false,
+        };
+        let mut store = SettingsStore::open(loc, &no_packs());
+        assert!(!store.can_save());
+        let mut updated = store.settings().clone();
+        updated.audio.muted = true;
+        let err = store
+            .replace_game(updated)
+            .expect_err("a locked file refuses the save");
+        assert!(err.contains("will not be saved"), "{err}");
+        assert!(store.settings().audio.muted, "the change stays in memory");
+        assert!(store.status_note().is_some());
+        assert_eq!(std::fs::read(&path).unwrap(), newer);
+    }
+
+    /// The game's pack could not be read, so there was no scan for an older
+    /// file to migrate against: it is kept as it is, and the settings screen
+    /// says why changes are not saved.
+    #[test]
+    fn an_older_file_met_without_a_pack_scan_is_kept_and_says_why() {
+        let scratch = psiv_testkit::scratch_dir("settings-unscanned");
+        let path = scratch.join(SETTINGS_FILE);
+        let legacy = br#"{"format_version": 2, "mods": {"enabled": ["zeta"]}}"#;
+        std::fs::write(&path, legacy).unwrap();
+        let loc = SettingsLocation {
+            path: Some(path.clone()),
+            verification_neutral: false,
+        };
+        let unscanned = MigrationScan::unscanned("the game's pack could not be read");
+        let mut store = SettingsStore::open(loc, &unscanned);
+        assert!(!store.can_save());
+        let mut updated = store.settings().clone();
+        updated.audio.muted = true;
+        store
+            .replace_game(updated)
+            .expect_err("a locked file refuses the save");
+        let note = store.status_note().expect("the screen says why");
+        assert!(note.contains("could not be read"), "{note}");
+        assert_eq!(std::fs::read(&path).unwrap(), legacy);
     }
 
     #[test]

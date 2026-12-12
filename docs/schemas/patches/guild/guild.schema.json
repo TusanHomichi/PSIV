@@ -1,141 +1,353 @@
 {
+  "$defs": {
+    "any": {
+      "anyOf": [
+        {
+          "type": [
+            "null",
+            "boolean",
+            "string",
+            "integer"
+          ]
+        },
+        {
+          "items": {
+            "$ref": "#/$defs/any"
+          },
+          "type": "array"
+        },
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/any"
+          },
+          "propertyNames": {
+            "not": {
+              "pattern": "^\\$"
+            }
+          },
+          "type": "object"
+        }
+      ]
+    }
+  },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "additionalProperties": false,
-  "description": "Sparse JSON patch schema for `patches/guild/guild.json`, generated from `psiv-data` Rust types with strict unknown-field rejection (`additionalProperties: false`).",
-  "properties": {
-    "closed_line": {
-      "items": {
-        "items": {
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "maxItems": 3,
-        "minItems": 3,
-        "type": "array"
-      },
-      "type": "array"
-    },
-    "done_line": {
-      "items": {
-        "items": {
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "maxItems": 3,
-        "minItems": 3,
-        "type": "array"
-      },
-      "type": "array"
-    },
-    "font_line": {
-      "items": {
-        "items": {
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "maxItems": 3,
-        "minItems": 3,
-        "type": "array"
-      },
-      "type": "array"
-    },
-    "format_version": {
-      "const": 1,
-      "format": "uint32",
-      "minimum": 0,
-      "type": "integer"
-    },
-    "kind": {
-      "type": "string"
-    },
-    "money": {
-      "items": {
-        "format": "uint8",
-        "maximum": 255,
-        "minimum": 0,
-        "type": "integer"
-      },
-      "type": "array"
-    },
-    "names": {
-      "items": {
-        "type": "string"
-      },
-      "type": "array"
-    },
-    "pending": {
-      "type": "string"
-    },
-    "rom_sha256": {
-      "description": "SHA-256 digest as 64 hexadecimal characters.",
-      "maxLength": 64,
-      "minLength": 64,
-      "pattern": "^[0-9a-fA-F]{64}$",
-      "type": "string"
-    },
-    "rows": {
-      "items": {
-        "items": {
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "maxItems": 8,
-        "minItems": 8,
-        "type": "array"
-      },
-      "type": "array"
-    },
-    "window": {
+  "anyOf": [
+    {
       "additionalProperties": false,
-      "description": "One `WinGroup_Event` record: a window's size and position in cells.",
       "properties": {
-        "height": {
-          "description": "Height in cells, frame included.",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
+        "closed_line": {
+          "items": {
+            "items": {
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "type": "array"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
         },
-        "id": {
-          "description": "The window id `Window_Create` is called with.",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
+        "done_line": {
+          "items": {
+            "items": {
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "type": "array"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
         },
-        "width": {
-          "description": "Width in cells, frame included.",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
+        "font_line": {
+          "items": {
+            "items": {
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "type": "array"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
         },
-        "x": {
-          "description": "Left cell.",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
+        "kind": {
+          "maxLength": 4294967295,
+          "type": "string"
         },
-        "y": {
-          "description": "Top cell.",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
+        "money": {
+          "items": {
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "names": {
+          "items": {
+            "maxLength": 4294967295,
+            "type": "string"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "pending": {
+          "maxLength": 4294967295,
+          "type": "string"
+        },
+        "rom_sha256": {
+          "maxLength": 4294967295,
+          "type": "string"
+        },
+        "rows": {
+          "items": {
+            "items": {
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxItems": 8,
+            "type": "array"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "window": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "height": {
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "id": {
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "width": {
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "x": {
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "y": {
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$replace": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "height": {
+                      "maximum": 255,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "id": {
+                      "maximum": 255,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "width": {
+                      "maximum": 255,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "x": {
+                      "maximum": 255,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "y": {
+                      "maximum": 255,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "height",
+                    "id",
+                    "width",
+                    "x",
+                    "y"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "$replace"
+              ],
+              "type": "object"
+            }
+          ]
         }
       },
       "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "$replace": {
+          "additionalProperties": false,
+          "properties": {
+            "closed_line": {
+              "items": {
+                "items": {
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "maxItems": 3,
+                "type": "array"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            },
+            "done_line": {
+              "items": {
+                "items": {
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "maxItems": 3,
+                "type": "array"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            },
+            "font_line": {
+              "items": {
+                "items": {
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "maxItems": 3,
+                "type": "array"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            },
+            "kind": {
+              "maxLength": 4294967295,
+              "type": "string"
+            },
+            "money": {
+              "items": {
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            },
+            "names": {
+              "items": {
+                "maxLength": 4294967295,
+                "type": "string"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            },
+            "pending": {
+              "maxLength": 4294967295,
+              "type": "string"
+            },
+            "rom_sha256": {
+              "maxLength": 4294967295,
+              "type": "string"
+            },
+            "rows": {
+              "items": {
+                "items": {
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "maxItems": 8,
+                "type": "array"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            },
+            "window": {
+              "additionalProperties": false,
+              "properties": {
+                "height": {
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "id": {
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "width": {
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "x": {
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "y": {
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "height",
+                "id",
+                "width",
+                "x",
+                "y"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "closed_line",
+            "done_line",
+            "font_line",
+            "kind",
+            "money",
+            "names",
+            "pending",
+            "rom_sha256",
+            "rows",
+            "window"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "$replace"
+      ],
+      "type": "object"
     }
-  },
-  "title": "PSIV Mod Patch Schema (guild/guild.json)",
-  "type": "object"
+  ],
+  "description": "`patches/guild/guild.json` in an overlay: a sparse patch the kit composes over the root's `guild/guild.json`.",
+  "title": "PSIV patch: guild/guild.json"
 }

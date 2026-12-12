@@ -1,184 +1,414 @@
 {
   "$defs": {
-    "PortraitNew": {
-      "additionalProperties": false,
-      "description": "One portrait.",
-      "properties": {
-        "duplicate_of": {
-          "default": null,
-          "description": "The portrait this one duplicates, when the ROM stores the art twice.",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
+    "any": {
+      "anyOf": [
+        {
           "type": [
-            "integer",
-            "null"
+            "null",
+            "boolean",
+            "string",
+            "integer"
           ]
         },
-        "id": {
-          "description": "`$F4` id.",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "png": {
-          "description": "The PNG, pack-root-relative.",
-          "type": "string"
-        },
-        "symbol": {
-          "description": "Who it is, from the art label: `Chaz`, `Alys`, ...",
-          "type": "string"
-        }
-      },
-      "required": [
-        "id",
-        "symbol",
-        "png"
-      ],
-      "type": "object"
-    },
-    "PortraitPatch": {
-      "additionalProperties": false,
-      "description": "One portrait.",
-      "properties": {
-        "duplicate_of": {
-          "default": null,
-          "description": "The portrait this one duplicates, when the ROM stores the art twice.",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "id": {
-          "description": "`$F4` id.",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "png": {
-          "description": "The PNG, pack-root-relative.",
-          "type": "string"
-        },
-        "symbol": {
-          "description": "Who it is, from the art label: `Chaz`, `Alys`, ...",
-          "type": "string"
-        }
-      },
-      "type": "object"
-    }
-  },
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "additionalProperties": false,
-  "description": "Sparse JSON patch schema for `patches/dialogue/portraits.json`, generated from `psiv-data` Rust types with strict unknown-field rejection (`additionalProperties: false`).",
-  "properties": {
-    "count": {
-      "description": "Declared portrait count, validated against `portraits.len()`.",
-      "format": "uint32",
-      "minimum": 0,
-      "type": "integer"
-    },
-    "format_version": {
-      "const": 4,
-      "description": "Pack format; checked against [`DIALOGUE_FORMAT_VERSION`].",
-      "format": "uint32",
-      "minimum": 0,
-      "type": "integer"
-    },
-    "geometry": {
-      "additionalProperties": false,
-      "description": "Where the picture goes and how big it is.",
-      "properties": {
-        "height": {
-          "description": "48.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "screen_x": {
-          "description": "Screen x in Genesis pixels: 40.",
-          "format": "int32",
-          "type": "integer"
-        },
-        "screen_y": {
-          "description": "Screen y in Genesis pixels: 104.",
-          "format": "int32",
-          "type": "integer"
-        },
-        "talk_slot_stride_tiles": {
-          "description": "In talk mode, `$F4`'s second operand shifts the portrait right by this\nmany tiles per slot.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "width": {
-          "description": "48.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "type": "object"
-    },
-    "portraits": {
-      "description": "The portraits, id 1 upward. Id 0 is the table's null entry and is not\nlisted: `$F4` id 0 hides the window.",
-      "oneOf": [
         {
-          "additionalProperties": {
-            "$ref": "#/$defs/PortraitPatch"
-          },
-          "description": "Sparse ID-keyed patch map keyed by `id`, plus optional `$add` / `$delete` lists.",
-          "properties": {
-            "$add": {
-              "description": "Explicit list of complete new records to append (each must carry a unique `id`).",
-              "items": {
-                "$ref": "#/$defs/PortraitNew"
-              },
-              "minItems": 1,
-              "type": "array"
-            },
-            "$delete": {
-              "description": "Explicit list of existing `id` keys to delete from this table.",
-              "items": {
-                "minimum": 0,
-                "type": "integer"
-              },
-              "minItems": 1,
-              "type": "array"
-            }
-          },
-          "propertyNames": {
-            "anyOf": [
-              {
-                "const": "$add"
-              },
-              {
-                "const": "$delete"
-              },
-              {
-                "pattern": "^(0|[1-9][0-9]*)$"
-              }
-            ]
-          },
-          "type": "object"
-        },
-        {
-          "description": "Array of partial record patches, each carrying `id`.",
           "items": {
-            "$ref": "#/$defs/PortraitPatch",
-            "required": [
-              "id"
-            ]
+            "$ref": "#/$defs/any"
           },
           "type": "array"
+        },
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/any"
+          },
+          "propertyNames": {
+            "not": {
+              "pattern": "^\\$"
+            }
+          },
+          "type": "object"
         }
       ]
     }
   },
-  "title": "PSIV Mod Patch Schema (dialogue/portraits.json)",
-  "type": "object"
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {
+      "additionalProperties": false,
+      "properties": {
+        "geometry": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "height": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "screen_x": {
+                  "maximum": 2147483647,
+                  "minimum": -2147483648,
+                  "type": "integer"
+                },
+                "screen_y": {
+                  "maximum": 2147483647,
+                  "minimum": -2147483648,
+                  "type": "integer"
+                },
+                "talk_slot_stride_tiles": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "width": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$replace": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "height": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "screen_x": {
+                      "maximum": 2147483647,
+                      "minimum": -2147483648,
+                      "type": "integer"
+                    },
+                    "screen_y": {
+                      "maximum": 2147483647,
+                      "minimum": -2147483648,
+                      "type": "integer"
+                    },
+                    "talk_slot_stride_tiles": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "width": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "height",
+                    "screen_x",
+                    "screen_y",
+                    "talk_slot_stride_tiles",
+                    "width"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "$replace"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "portraits": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^(0|[1-9][0-9]{0,2})$": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "duplicate_of": {
+                          "anyOf": [
+                            {
+                              "anyOf": [
+                                {
+                                  "type": "null"
+                                },
+                                {
+                                  "maximum": 255,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                }
+                              ]
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "$unset": {
+                                  "const": true
+                                }
+                              },
+                              "required": [
+                                "$unset"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "png": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        },
+                        "symbol": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "$replace": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "duplicate_of": {
+                              "anyOf": [
+                                {
+                                  "type": "null"
+                                },
+                                {
+                                  "maximum": 255,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                }
+                              ]
+                            },
+                            "png": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            },
+                            "symbol": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "png",
+                            "symbol"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "$replace"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              },
+              "properties": {
+                "$add": {
+                  "additionalProperties": false,
+                  "minProperties": 1,
+                  "patternProperties": {
+                    "^(0|[1-9][0-9]{0,2})$": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "duplicate_of": {
+                          "anyOf": [
+                            {
+                              "type": "null"
+                            },
+                            {
+                              "maximum": 255,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          ]
+                        },
+                        "png": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        },
+                        "symbol": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "png",
+                        "symbol"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                },
+                "$delete": {
+                  "items": {
+                    "maximum": 999,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "minItems": 1,
+                  "type": "array",
+                  "uniqueItems": true
+                }
+              },
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$replace": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "duplicate_of": {
+                        "anyOf": [
+                          {
+                            "type": "null"
+                          },
+                          {
+                            "maximum": 255,
+                            "minimum": 0,
+                            "type": "integer"
+                          }
+                        ]
+                      },
+                      "id": {
+                        "maximum": 999,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "png": {
+                        "maxLength": 4294967295,
+                        "type": "string"
+                      },
+                      "symbol": {
+                        "maxLength": 4294967295,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "png",
+                      "symbol",
+                      "id"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "$replace"
+              ],
+              "type": "object"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "$replace": {
+          "additionalProperties": false,
+          "properties": {
+            "geometry": {
+              "additionalProperties": false,
+              "properties": {
+                "height": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "screen_x": {
+                  "maximum": 2147483647,
+                  "minimum": -2147483648,
+                  "type": "integer"
+                },
+                "screen_y": {
+                  "maximum": 2147483647,
+                  "minimum": -2147483648,
+                  "type": "integer"
+                },
+                "talk_slot_stride_tiles": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "width": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "height",
+                "screen_x",
+                "screen_y",
+                "talk_slot_stride_tiles",
+                "width"
+              ],
+              "type": "object"
+            },
+            "portraits": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "duplicate_of": {
+                    "anyOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "maximum": 255,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    ]
+                  },
+                  "id": {
+                    "maximum": 999,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "png": {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  },
+                  "symbol": {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "png",
+                  "symbol",
+                  "id"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "geometry",
+            "portraits"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "$replace"
+      ],
+      "type": "object"
+    }
+  ],
+  "description": "`patches/dialogue/portraits.json` in an overlay: a sparse patch the kit composes over the root's `dialogue/portraits.json`.",
+  "title": "PSIV patch: dialogue/portraits.json"
 }

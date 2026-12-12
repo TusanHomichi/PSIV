@@ -1,550 +1,1500 @@
 {
   "$defs": {
-    "EnemyAi": {
-      "additionalProperties": false,
-      "description": "`$50`..`$5F` of the in-battle stats struct.",
-      "properties": {
-        "condition_ids": {
-          "description": "Four condition ids, `0` terminating.",
-          "items": {
-            "format": "uint8",
-            "maximum": 255,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "type": "array"
-        },
-        "conditional_ability_ids": {
-          "description": "The ability each condition substitutes when it fires.",
-          "items": {
-            "format": "uint8",
-            "maximum": 255,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "type": "array"
-        },
-        "regular_ability_ids": {
-          "description": "The eight the per-turn roll picks between.",
-          "items": {
-            "format": "uint8",
-            "maximum": 255,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "condition_ids",
-        "conditional_ability_ids",
-        "regular_ability_ids"
-      ],
-      "type": "object"
-    },
-    "EnemyAttack": {
-      "additionalProperties": false,
-      "description": "The two bytes `Battle_SetupEnemyData` reuses the TP slots for.",
-      "properties": {
-        "element": {
-          "$ref": "#/$defs/NamedId",
-          "description": "What element a plain attack carries."
-        },
-        "status_effect": {
-          "$ref": "#/$defs/NamedId",
-          "description": "What status it inflicts, `0` for none."
-        }
-      },
-      "required": [
-        "element",
-        "status_effect"
-      ],
-      "type": "object"
-    },
-    "EnemyNew": {
-      "additionalProperties": false,
-      "description": "One 48-byte `EnemyData` record.",
-      "properties": {
-        "ai": {
-          "$ref": "#/$defs/EnemyAi",
-          "description": "The AI's ability lists."
-        },
-        "attack": {
-          "$ref": "#/$defs/EnemyAttack",
-          "description": "What a plain attack from this enemy carries and inflicts."
-        },
-        "display_name": {
-          "default": null,
-          "description": "The cartridge's own name, when it has one.",
+    "any": {
+      "anyOf": [
+        {
           "type": [
+            "null",
+            "boolean",
             "string",
-            "null"
+            "integer"
           ]
         },
-        "hp": {
-          "description": "Starting and maximum HP.",
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
+        {
+          "items": {
+            "$ref": "#/$defs/any"
+          },
+          "type": "array"
         },
-        "id": {
-          "description": "Index into `EnemyData`.",
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "properties": {
+        {
           "additionalProperties": {
-            "$ref": "#/$defs/Property"
+            "$ref": "#/$defs/any"
           },
-          "description": "Resistance to each element, keyed by slot name. Values are 0 (immune)\nthrough 4 (very weak); the damage pipeline multiplies by this and\ndivides by four.",
-          "type": "object"
-        },
-        "rewards": {
-          "$ref": "#/$defs/Rewards",
-          "description": "What it leaves behind."
-        },
-        "stats": {
-          "$ref": "#/$defs/EnemyStats",
-          "description": "The seven combat stats."
-        },
-        "symbol": {
-          "description": "The disassembly's identifier, which disambiguates duplicate display\nnames.",
-          "type": "string"
-        }
-      },
-      "required": [
-        "id",
-        "symbol",
-        "hp",
-        "stats",
-        "attack",
-        "properties",
-        "ai",
-        "rewards"
-      ],
-      "type": "object"
-    },
-    "EnemyPatch": {
-      "additionalProperties": false,
-      "description": "One 48-byte `EnemyData` record.",
-      "properties": {
-        "ai": {
-          "additionalProperties": false,
-          "description": "The AI's ability lists.",
-          "properties": {
-            "condition_ids": {
-              "description": "Four condition ids, `0` terminating.",
-              "items": {
-                "format": "uint8",
-                "maximum": 255,
-                "minimum": 0,
-                "type": "integer"
-              },
-              "type": "array"
-            },
-            "conditional_ability_ids": {
-              "description": "The ability each condition substitutes when it fires.",
-              "items": {
-                "format": "uint8",
-                "maximum": 255,
-                "minimum": 0,
-                "type": "integer"
-              },
-              "type": "array"
-            },
-            "regular_ability_ids": {
-              "description": "The eight the per-turn roll picks between.",
-              "items": {
-                "format": "uint8",
-                "maximum": 255,
-                "minimum": 0,
-                "type": "integer"
-              },
-              "type": "array"
+          "propertyNames": {
+            "not": {
+              "pattern": "^\\$"
             }
           },
           "type": "object"
-        },
-        "attack": {
-          "additionalProperties": false,
-          "description": "What a plain attack from this enemy carries and inflicts.",
-          "properties": {
-            "element": {
-              "additionalProperties": false,
-              "description": "What element a plain attack carries.",
-              "properties": {
-                "id": {
-                  "description": "The raw id.",
-                  "format": "uint16",
-                  "maximum": 65535,
-                  "minimum": 0,
-                  "type": "integer"
-                },
-                "name": {
-                  "default": null,
-                  "description": "What it is called, when it is called anything.",
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                }
-              },
-              "type": "object"
-            },
-            "status_effect": {
-              "additionalProperties": false,
-              "description": "What status it inflicts, `0` for none.",
-              "properties": {
-                "id": {
-                  "description": "The raw id.",
-                  "format": "uint16",
-                  "maximum": 65535,
-                  "minimum": 0,
-                  "type": "integer"
-                },
-                "name": {
-                  "default": null,
-                  "description": "What it is called, when it is called anything.",
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                }
-              },
-              "type": "object"
-            }
-          },
-          "type": "object"
-        },
-        "display_name": {
-          "default": null,
-          "description": "The cartridge's own name, when it has one.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "hp": {
-          "description": "Starting and maximum HP.",
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "id": {
-          "description": "Index into `EnemyData`.",
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "properties": {
-          "additionalProperties": {
-            "additionalProperties": false,
-            "description": "One element resistance.",
-            "properties": {
-              "value": {
-                "description": "The raw byte, 0..=4.",
-                "format": "uint8",
-                "maximum": 255,
-                "minimum": 0,
-                "type": "integer"
-              }
-            },
-            "type": "object"
-          },
-          "description": "Resistance to each element, keyed by slot name. Values are 0 (immune)\nthrough 4 (very weak); the damage pipeline multiplies by this and\ndivides by four.",
-          "type": "object"
-        },
-        "rewards": {
-          "additionalProperties": false,
-          "description": "What it leaves behind.",
-          "properties": {
-            "experience": {
-              "description": "Added to `$FFFF41CE`.",
-              "format": "uint16",
-              "maximum": 65535,
-              "minimum": 0,
-              "type": "integer"
-            },
-            "meseta": {
-              "description": "Added to `$FFFF41D0`.",
-              "format": "uint16",
-              "maximum": 65535,
-              "minimum": 0,
-              "type": "integer"
-            }
-          },
-          "type": "object"
-        },
-        "stats": {
-          "additionalProperties": false,
-          "description": "The seven combat stats.",
-          "properties": {
-            "agility": {
-              "format": "uint8",
-              "maximum": 255,
-              "minimum": 0,
-              "type": "integer"
-            },
-            "attack": {
-              "format": "uint16",
-              "maximum": 65535,
-              "minimum": 0,
-              "type": "integer"
-            },
-            "defense": {
-              "format": "uint16",
-              "maximum": 65535,
-              "minimum": 0,
-              "type": "integer"
-            },
-            "dexterity": {
-              "format": "uint8",
-              "maximum": 255,
-              "minimum": 0,
-              "type": "integer"
-            },
-            "magic_defense": {
-              "format": "uint16",
-              "maximum": 65535,
-              "minimum": 0,
-              "type": "integer"
-            },
-            "mental": {
-              "format": "uint8",
-              "maximum": 255,
-              "minimum": 0,
-              "type": "integer"
-            },
-            "strength": {
-              "format": "uint8",
-              "maximum": 255,
-              "minimum": 0,
-              "type": "integer"
-            }
-          },
-          "type": "object"
-        },
-        "symbol": {
-          "description": "The disassembly's identifier, which disambiguates duplicate display\nnames.",
-          "type": "string"
         }
-      },
-      "type": "object"
-    },
-    "EnemyStats": {
-      "additionalProperties": false,
-      "description": "An enemy's combat stats. `defense` and `magic_defense` keep the pack's\nspelling.",
-      "properties": {
-        "agility": {
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "attack": {
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "defense": {
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "dexterity": {
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "magic_defense": {
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "mental": {
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "strength": {
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "strength",
-        "mental",
-        "agility",
-        "dexterity",
-        "attack",
-        "defense",
-        "magic_defense"
-      ],
-      "type": "object"
-    },
-    "NamedId": {
-      "additionalProperties": false,
-      "description": "An id with the extractor's name beside it.",
-      "properties": {
-        "id": {
-          "description": "The raw id.",
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "name": {
-          "default": null,
-          "description": "What it is called, when it is called anything.",
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "id"
-      ],
-      "type": "object"
-    },
-    "Property": {
-      "additionalProperties": false,
-      "description": "One element resistance.",
-      "properties": {
-        "value": {
-          "description": "The raw byte, 0..=4.",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "value"
-      ],
-      "type": "object"
-    },
-    "Rewards": {
-      "additionalProperties": false,
-      "description": "What an enemy contributes to the victory pools.",
-      "properties": {
-        "experience": {
-          "description": "Added to `$FFFF41CE`.",
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "meseta": {
-          "description": "Added to `$FFFF41D0`.",
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "experience",
-        "meseta"
-      ],
-      "type": "object"
+      ]
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "additionalProperties": false,
-  "description": "Sparse JSON patch schema for `patches/battle/enemies.json`, generated from `psiv-data` Rust types with strict unknown-field rejection (`additionalProperties: false`).",
-  "properties": {
-    "count": {
-      "description": "How many records the file declares.",
-      "format": "uint32",
-      "minimum": 0,
-      "type": "integer"
-    },
-    "enemies": {
-      "description": "The records, in id order.",
-      "oneOf": [
-        {
-          "additionalProperties": {
-            "$ref": "#/$defs/EnemyPatch"
-          },
-          "description": "Sparse ID-keyed patch map keyed by `id`, plus optional `$add` / `$delete` lists.",
-          "properties": {
-            "$add": {
-              "description": "Explicit list of complete new records to append (each must carry a unique `id`).",
-              "items": {
-                "$ref": "#/$defs/EnemyNew"
+  "anyOf": [
+    {
+      "additionalProperties": false,
+      "properties": {
+        "enemies": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^(0|[1-9][0-9]{0,4})$": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "ai": {
+                          "anyOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "condition_ids": {
+                                  "items": {
+                                    "maximum": 255,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "maxItems": 4294967295,
+                                  "type": "array"
+                                },
+                                "conditional_ability_ids": {
+                                  "items": {
+                                    "maximum": 255,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "maxItems": 4294967295,
+                                  "type": "array"
+                                },
+                                "regular_ability_ids": {
+                                  "items": {
+                                    "maximum": 255,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "maxItems": 4294967295,
+                                  "type": "array"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "$replace": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "condition_ids": {
+                                      "items": {
+                                        "maximum": 255,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "maxItems": 4294967295,
+                                      "type": "array"
+                                    },
+                                    "conditional_ability_ids": {
+                                      "items": {
+                                        "maximum": 255,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "maxItems": 4294967295,
+                                      "type": "array"
+                                    },
+                                    "regular_ability_ids": {
+                                      "items": {
+                                        "maximum": 255,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "maxItems": 4294967295,
+                                      "type": "array"
+                                    }
+                                  },
+                                  "required": [
+                                    "condition_ids",
+                                    "conditional_ability_ids",
+                                    "regular_ability_ids"
+                                  ],
+                                  "type": "object"
+                                }
+                              },
+                              "required": [
+                                "$replace"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "attack": {
+                          "anyOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "element": {
+                                  "anyOf": [
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "id": {
+                                          "maximum": 65535,
+                                          "minimum": 0,
+                                          "type": "integer"
+                                        },
+                                        "name": {
+                                          "anyOf": [
+                                            {
+                                              "anyOf": [
+                                                {
+                                                  "type": "null"
+                                                },
+                                                {
+                                                  "maxLength": 4294967295,
+                                                  "type": "string"
+                                                }
+                                              ]
+                                            },
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "$unset": {
+                                                  "const": true
+                                                }
+                                              },
+                                              "required": [
+                                                "$unset"
+                                              ],
+                                              "type": "object"
+                                            }
+                                          ]
+                                        }
+                                      },
+                                      "type": "object"
+                                    },
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "$replace": {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "id": {
+                                              "maximum": 65535,
+                                              "minimum": 0,
+                                              "type": "integer"
+                                            },
+                                            "name": {
+                                              "anyOf": [
+                                                {
+                                                  "type": "null"
+                                                },
+                                                {
+                                                  "maxLength": 4294967295,
+                                                  "type": "string"
+                                                }
+                                              ]
+                                            }
+                                          },
+                                          "required": [
+                                            "id"
+                                          ],
+                                          "type": "object"
+                                        }
+                                      },
+                                      "required": [
+                                        "$replace"
+                                      ],
+                                      "type": "object"
+                                    }
+                                  ]
+                                },
+                                "status_effect": {
+                                  "anyOf": [
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "id": {
+                                          "maximum": 65535,
+                                          "minimum": 0,
+                                          "type": "integer"
+                                        },
+                                        "name": {
+                                          "anyOf": [
+                                            {
+                                              "anyOf": [
+                                                {
+                                                  "type": "null"
+                                                },
+                                                {
+                                                  "maxLength": 4294967295,
+                                                  "type": "string"
+                                                }
+                                              ]
+                                            },
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "$unset": {
+                                                  "const": true
+                                                }
+                                              },
+                                              "required": [
+                                                "$unset"
+                                              ],
+                                              "type": "object"
+                                            }
+                                          ]
+                                        }
+                                      },
+                                      "type": "object"
+                                    },
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "$replace": {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "id": {
+                                              "maximum": 65535,
+                                              "minimum": 0,
+                                              "type": "integer"
+                                            },
+                                            "name": {
+                                              "anyOf": [
+                                                {
+                                                  "type": "null"
+                                                },
+                                                {
+                                                  "maxLength": 4294967295,
+                                                  "type": "string"
+                                                }
+                                              ]
+                                            }
+                                          },
+                                          "required": [
+                                            "id"
+                                          ],
+                                          "type": "object"
+                                        }
+                                      },
+                                      "required": [
+                                        "$replace"
+                                      ],
+                                      "type": "object"
+                                    }
+                                  ]
+                                }
+                              },
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "$replace": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "element": {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "id": {
+                                          "maximum": 65535,
+                                          "minimum": 0,
+                                          "type": "integer"
+                                        },
+                                        "name": {
+                                          "anyOf": [
+                                            {
+                                              "type": "null"
+                                            },
+                                            {
+                                              "maxLength": 4294967295,
+                                              "type": "string"
+                                            }
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "id"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "status_effect": {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "id": {
+                                          "maximum": 65535,
+                                          "minimum": 0,
+                                          "type": "integer"
+                                        },
+                                        "name": {
+                                          "anyOf": [
+                                            {
+                                              "type": "null"
+                                            },
+                                            {
+                                              "maxLength": 4294967295,
+                                              "type": "string"
+                                            }
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "id"
+                                      ],
+                                      "type": "object"
+                                    }
+                                  },
+                                  "required": [
+                                    "element",
+                                    "status_effect"
+                                  ],
+                                  "type": "object"
+                                }
+                              },
+                              "required": [
+                                "$replace"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "display_name": {
+                          "anyOf": [
+                            {
+                              "anyOf": [
+                                {
+                                  "type": "null"
+                                },
+                                {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                }
+                              ]
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "$unset": {
+                                  "const": true
+                                }
+                              },
+                              "required": [
+                                "$unset"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "hp": {
+                          "maximum": 65535,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "properties": {
+                          "$ref": "#/$defs/any"
+                        },
+                        "rewards": {
+                          "anyOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "experience": {
+                                  "maximum": 65535,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "meseta": {
+                                  "maximum": 65535,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "$replace": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "experience": {
+                                      "maximum": 65535,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "meseta": {
+                                      "maximum": 65535,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    }
+                                  },
+                                  "required": [
+                                    "experience",
+                                    "meseta"
+                                  ],
+                                  "type": "object"
+                                }
+                              },
+                              "required": [
+                                "$replace"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "stats": {
+                          "anyOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "agility": {
+                                  "maximum": 255,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "attack": {
+                                  "maximum": 65535,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "defense": {
+                                  "maximum": 65535,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "dexterity": {
+                                  "maximum": 255,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "magic_defense": {
+                                  "maximum": 65535,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "mental": {
+                                  "maximum": 255,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "strength": {
+                                  "maximum": 255,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "$replace": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "agility": {
+                                      "maximum": 255,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "attack": {
+                                      "maximum": 65535,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "defense": {
+                                      "maximum": 65535,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "dexterity": {
+                                      "maximum": 255,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "magic_defense": {
+                                      "maximum": 65535,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "mental": {
+                                      "maximum": 255,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "strength": {
+                                      "maximum": 255,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    }
+                                  },
+                                  "required": [
+                                    "agility",
+                                    "attack",
+                                    "defense",
+                                    "dexterity",
+                                    "magic_defense",
+                                    "mental",
+                                    "strength"
+                                  ],
+                                  "type": "object"
+                                }
+                              },
+                              "required": [
+                                "$replace"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "symbol": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "$replace": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "ai": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "condition_ids": {
+                                  "items": {
+                                    "maximum": 255,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "maxItems": 4294967295,
+                                  "type": "array"
+                                },
+                                "conditional_ability_ids": {
+                                  "items": {
+                                    "maximum": 255,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "maxItems": 4294967295,
+                                  "type": "array"
+                                },
+                                "regular_ability_ids": {
+                                  "items": {
+                                    "maximum": 255,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "maxItems": 4294967295,
+                                  "type": "array"
+                                }
+                              },
+                              "required": [
+                                "condition_ids",
+                                "conditional_ability_ids",
+                                "regular_ability_ids"
+                              ],
+                              "type": "object"
+                            },
+                            "attack": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "element": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "id": {
+                                      "maximum": 65535,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "name": {
+                                      "anyOf": [
+                                        {
+                                          "type": "null"
+                                        },
+                                        {
+                                          "maxLength": 4294967295,
+                                          "type": "string"
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "id"
+                                  ],
+                                  "type": "object"
+                                },
+                                "status_effect": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "id": {
+                                      "maximum": 65535,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "name": {
+                                      "anyOf": [
+                                        {
+                                          "type": "null"
+                                        },
+                                        {
+                                          "maxLength": 4294967295,
+                                          "type": "string"
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "id"
+                                  ],
+                                  "type": "object"
+                                }
+                              },
+                              "required": [
+                                "element",
+                                "status_effect"
+                              ],
+                              "type": "object"
+                            },
+                            "display_name": {
+                              "anyOf": [
+                                {
+                                  "type": "null"
+                                },
+                                {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                }
+                              ]
+                            },
+                            "hp": {
+                              "maximum": 65535,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "properties": {
+                              "$ref": "#/$defs/any"
+                            },
+                            "rewards": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "experience": {
+                                  "maximum": 65535,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "meseta": {
+                                  "maximum": 65535,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "experience",
+                                "meseta"
+                              ],
+                              "type": "object"
+                            },
+                            "stats": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "agility": {
+                                  "maximum": 255,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "attack": {
+                                  "maximum": 65535,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "defense": {
+                                  "maximum": 65535,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "dexterity": {
+                                  "maximum": 255,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "magic_defense": {
+                                  "maximum": 65535,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "mental": {
+                                  "maximum": 255,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "strength": {
+                                  "maximum": 255,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "agility",
+                                "attack",
+                                "defense",
+                                "dexterity",
+                                "magic_defense",
+                                "mental",
+                                "strength"
+                              ],
+                              "type": "object"
+                            },
+                            "symbol": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "ai",
+                            "attack",
+                            "hp",
+                            "properties",
+                            "rewards",
+                            "stats",
+                            "symbol"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "$replace"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
               },
-              "minItems": 1,
+              "properties": {
+                "$add": {
+                  "additionalProperties": false,
+                  "minProperties": 1,
+                  "patternProperties": {
+                    "^(0|[1-9][0-9]{0,4})$": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "ai": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "condition_ids": {
+                              "items": {
+                                "maximum": 255,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "maxItems": 4294967295,
+                              "type": "array"
+                            },
+                            "conditional_ability_ids": {
+                              "items": {
+                                "maximum": 255,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "maxItems": 4294967295,
+                              "type": "array"
+                            },
+                            "regular_ability_ids": {
+                              "items": {
+                                "maximum": 255,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "maxItems": 4294967295,
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "condition_ids",
+                            "conditional_ability_ids",
+                            "regular_ability_ids"
+                          ],
+                          "type": "object"
+                        },
+                        "attack": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "element": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "id": {
+                                  "maximum": 65535,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "name": {
+                                  "anyOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "id"
+                              ],
+                              "type": "object"
+                            },
+                            "status_effect": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "id": {
+                                  "maximum": 65535,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "name": {
+                                  "anyOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "id"
+                              ],
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "element",
+                            "status_effect"
+                          ],
+                          "type": "object"
+                        },
+                        "display_name": {
+                          "anyOf": [
+                            {
+                              "type": "null"
+                            },
+                            {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            }
+                          ]
+                        },
+                        "hp": {
+                          "maximum": 65535,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "properties": {
+                          "$ref": "#/$defs/any"
+                        },
+                        "rewards": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "experience": {
+                              "maximum": 65535,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "meseta": {
+                              "maximum": 65535,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "experience",
+                            "meseta"
+                          ],
+                          "type": "object"
+                        },
+                        "stats": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "agility": {
+                              "maximum": 255,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "attack": {
+                              "maximum": 65535,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "defense": {
+                              "maximum": 65535,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "dexterity": {
+                              "maximum": 255,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "magic_defense": {
+                              "maximum": 65535,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "mental": {
+                              "maximum": 255,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "strength": {
+                              "maximum": 255,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "agility",
+                            "attack",
+                            "defense",
+                            "dexterity",
+                            "magic_defense",
+                            "mental",
+                            "strength"
+                          ],
+                          "type": "object"
+                        },
+                        "symbol": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "ai",
+                        "attack",
+                        "hp",
+                        "properties",
+                        "rewards",
+                        "stats",
+                        "symbol"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                },
+                "$delete": {
+                  "items": {
+                    "maximum": 99999,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "minItems": 1,
+                  "type": "array",
+                  "uniqueItems": true
+                }
+              },
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$replace": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "ai": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "condition_ids": {
+                            "items": {
+                              "maximum": 255,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "maxItems": 4294967295,
+                            "type": "array"
+                          },
+                          "conditional_ability_ids": {
+                            "items": {
+                              "maximum": 255,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "maxItems": 4294967295,
+                            "type": "array"
+                          },
+                          "regular_ability_ids": {
+                            "items": {
+                              "maximum": 255,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "maxItems": 4294967295,
+                            "type": "array"
+                          }
+                        },
+                        "required": [
+                          "condition_ids",
+                          "conditional_ability_ids",
+                          "regular_ability_ids"
+                        ],
+                        "type": "object"
+                      },
+                      "attack": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "element": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "id": {
+                                "maximum": 65535,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "name": {
+                                "anyOf": [
+                                  {
+                                    "type": "null"
+                                  },
+                                  {
+                                    "maxLength": 4294967295,
+                                    "type": "string"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "id"
+                            ],
+                            "type": "object"
+                          },
+                          "status_effect": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "id": {
+                                "maximum": 65535,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "name": {
+                                "anyOf": [
+                                  {
+                                    "type": "null"
+                                  },
+                                  {
+                                    "maxLength": 4294967295,
+                                    "type": "string"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "id"
+                            ],
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "element",
+                          "status_effect"
+                        ],
+                        "type": "object"
+                      },
+                      "display_name": {
+                        "anyOf": [
+                          {
+                            "type": "null"
+                          },
+                          {
+                            "maxLength": 4294967295,
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "hp": {
+                        "maximum": 65535,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "id": {
+                        "maximum": 99999,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "properties": {
+                        "$ref": "#/$defs/any"
+                      },
+                      "rewards": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "experience": {
+                            "maximum": 65535,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "meseta": {
+                            "maximum": 65535,
+                            "minimum": 0,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "experience",
+                          "meseta"
+                        ],
+                        "type": "object"
+                      },
+                      "stats": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "agility": {
+                            "maximum": 255,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "attack": {
+                            "maximum": 65535,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "defense": {
+                            "maximum": 65535,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "dexterity": {
+                            "maximum": 255,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "magic_defense": {
+                            "maximum": 65535,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "mental": {
+                            "maximum": 255,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "strength": {
+                            "maximum": 255,
+                            "minimum": 0,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "agility",
+                          "attack",
+                          "defense",
+                          "dexterity",
+                          "magic_defense",
+                          "mental",
+                          "strength"
+                        ],
+                        "type": "object"
+                      },
+                      "symbol": {
+                        "maxLength": 4294967295,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "ai",
+                      "attack",
+                      "hp",
+                      "properties",
+                      "rewards",
+                      "stats",
+                      "symbol",
+                      "id"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "$replace"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "properties": {
+          "anyOf": [
+            {
+              "items": {
+                "maxLength": 4294967295,
+                "type": "string"
+              },
+              "maxItems": 4294967295,
               "type": "array"
             },
-            "$delete": {
-              "description": "Explicit list of existing `id` keys to delete from this table.",
-              "items": {
-                "minimum": 0,
-                "type": "integer"
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$unset": {
+                  "const": true
+                }
               },
-              "minItems": 1,
+              "required": [
+                "$unset"
+              ],
+              "type": "object"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "$replace": {
+          "additionalProperties": false,
+          "properties": {
+            "enemies": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "ai": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "condition_ids": {
+                        "items": {
+                          "maximum": 255,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "maxItems": 4294967295,
+                        "type": "array"
+                      },
+                      "conditional_ability_ids": {
+                        "items": {
+                          "maximum": 255,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "maxItems": 4294967295,
+                        "type": "array"
+                      },
+                      "regular_ability_ids": {
+                        "items": {
+                          "maximum": 255,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "maxItems": 4294967295,
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "condition_ids",
+                      "conditional_ability_ids",
+                      "regular_ability_ids"
+                    ],
+                    "type": "object"
+                  },
+                  "attack": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "element": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "maximum": 65535,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "name": {
+                            "anyOf": [
+                              {
+                                "type": "null"
+                              },
+                              {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id"
+                        ],
+                        "type": "object"
+                      },
+                      "status_effect": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "maximum": 65535,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "name": {
+                            "anyOf": [
+                              {
+                                "type": "null"
+                              },
+                              {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id"
+                        ],
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "element",
+                      "status_effect"
+                    ],
+                    "type": "object"
+                  },
+                  "display_name": {
+                    "anyOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "maxLength": 4294967295,
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  "hp": {
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "id": {
+                    "maximum": 99999,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "properties": {
+                    "$ref": "#/$defs/any"
+                  },
+                  "rewards": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "experience": {
+                        "maximum": 65535,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "meseta": {
+                        "maximum": 65535,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "experience",
+                      "meseta"
+                    ],
+                    "type": "object"
+                  },
+                  "stats": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "agility": {
+                        "maximum": 255,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "attack": {
+                        "maximum": 65535,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "defense": {
+                        "maximum": 65535,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "dexterity": {
+                        "maximum": 255,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "magic_defense": {
+                        "maximum": 65535,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "mental": {
+                        "maximum": 255,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "strength": {
+                        "maximum": 255,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "agility",
+                      "attack",
+                      "defense",
+                      "dexterity",
+                      "magic_defense",
+                      "mental",
+                      "strength"
+                    ],
+                    "type": "object"
+                  },
+                  "symbol": {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "ai",
+                  "attack",
+                  "hp",
+                  "properties",
+                  "rewards",
+                  "stats",
+                  "symbol",
+                  "id"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "properties": {
+              "items": {
+                "maxLength": 4294967295,
+                "type": "string"
+              },
+              "maxItems": 4294967295,
               "type": "array"
             }
           },
-          "propertyNames": {
-            "anyOf": [
-              {
-                "const": "$add"
-              },
-              {
-                "const": "$delete"
-              },
-              {
-                "pattern": "^(0|[1-9][0-9]*)$"
-              }
-            ]
-          },
+          "required": [
+            "enemies"
+          ],
           "type": "object"
-        },
-        {
-          "description": "Array of partial record patches, each carrying `id`.",
-          "items": {
-            "$ref": "#/$defs/EnemyPatch",
-            "required": [
-              "id"
-            ]
-          },
-          "type": "array"
         }
-      ]
-    },
-    "format_version": {
-      "const": 4,
-      "description": "The pack format that wrote this.",
-      "format": "uint32",
-      "minimum": 0,
-      "type": "integer"
-    },
-    "properties": {
-      "default": [],
-      "description": "Census of element-property names (alphabetical in extracted packs).\nThis list is not the cartridge's element-id order.",
-      "items": {
-        "type": "string"
       },
-      "type": [
-        "array",
-        "null"
-      ]
+      "required": [
+        "$replace"
+      ],
+      "type": "object"
     }
-  },
-  "title": "PSIV Mod Patch Schema (battle/enemies.json)",
-  "type": "object"
+  ],
+  "description": "`patches/battle/enemies.json` in an overlay: a sparse patch the kit composes over the root's `battle/enemies.json`.",
+  "title": "PSIV patch: battle/enemies.json"
 }

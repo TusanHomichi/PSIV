@@ -40,7 +40,13 @@ impl GameData {
         let mut records = Vec::with_capacity(manifest.maps.len());
         for entry in &manifest.maps {
             let path = overlay.logical_path(&entry.json);
-            let record: MapRecord = overlay.read_json_data(&entry.json)?;
+            let mut record: MapRecord = overlay.read_json_data(&entry.json)?;
+            // A pack that replaced map art without a newer index image leaves
+            // the redirect naming pixels of the old art: draw the new art
+            // (`palette` "live" refuses to write such a redirect).
+            record
+                .map_update_images
+                .retain(|image, index| !overlay.map_redirect_is_stale(image, index));
 
             check_version(record.format_version)?;
             if record.id != entry.id {

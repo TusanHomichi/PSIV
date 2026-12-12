@@ -739,6 +739,50 @@ agility and dexterity, and enemy paralysis clearing each turn.
     and 67.5 dB: one envelope step after a channel is keyed off and on
     again 4 samples apart, on a slot with SL 15 and D2R above 0).
 
+- **Mods on reborn-kit, pack format 5 (2026-12-11, #885).** Mod loading, the
+  load order, where saves go and `settings.json` persistence run on
+  [reborn-kit](https://github.com/TusanHomichi/reborn-kit)
+  ([`mods/`](../../rust/psiv-data/src/mods/)). No cartridge rule changed; these
+  are the deliberate changes players and mod authors see
+  ([modding guide](../MODDING.md)):
+  - Every pack carries a `mod.json`, so the pack format went from 4 to 5. A
+    format-4 pack is refused at startup and the setup screen rebuilds it.
+    A missing or invalid root descriptor also returns to setup. The game
+    reserves both root IDs, `psiv` and `sandbox`, to avoid save collisions.
+  - `mod.json` is the kit's descriptor (`schema_version`, `kind`, `requires`,
+    `load_after`, `load_before`, `conflicts`, `game.psiv`). The old
+    `format_version`, `pack_format_version`, `order`, `enabled`,
+    `dependencies`, `replaces_base` and `author` are refused with the change
+    each needs, and `psiv-pack mod init` takes `--requires` and `--load-after`
+    where it took `--dependency` and `--order`.
+  - The load order and which mods are on live only in `settings.json`. An
+    order that breaks a mod's rules starts no mods and offers the kit's
+    suggested order. **Disable & Retry** writes `settings.json`, never the
+    mod's `mod.json`.
+  - Keyed tables take only the keyed-object form (`{"10": {...}}`), `$add` is
+    an object keyed by the new key where it was a list, and grid cells are
+    `[row, col, value]` triples only.
+  - Two overlays that write the same field or asset with no `requires`,
+    `load_after` or `load_before` between them are refused. Before, the later
+    one won and `psiv-pack mod check` printed an overwrite advisory.
+  - A reference left dangling by a deleted record names the mod that deleted
+    it, found before the composed pack loads.
+  - `psiv-pack mod diff` exports an added dialogue entry whole under `$add`,
+    where it wrote the `lines` shorthand.
+  - Overlays that only replace art or audio share the vanilla `saves/`. The
+    sandbox root saves in `saves/mods/sandbox/`, where it used `saves/`; its
+    old files are not moved. Skipping mods keeps the root's save folder.
+    A folder an older release used for the same
+    mods is reported once and gets a `SAVES_MOVED.txt` note naming the new one.
+  - A `settings.json` older than the oldest migration is opened read-only
+    with defaults and left as it is, where it was moved aside as damaged.
+    An older file that would migrate while a pack or the mods folder cannot
+    be read is kept as it is and saving is locked for that session, so a
+    pack the scan missed never loses its place or switch. The Mods screen
+    disables edits while settings are locked. Migration skips legacy mod IDs the
+    kit cannot load, including those starting with `-` or `_`. The log
+    names each skipped entry's location. The settings backup keeps the IDs.
+
 ## Public reverse-engineering references used
 
 - `squidfeatures/ps4disasm` (`ps4.asm`, `ps4.constants.asm`), including the documented record layouts and stable symbolic IDs.

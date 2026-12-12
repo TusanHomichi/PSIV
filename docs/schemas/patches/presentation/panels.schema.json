@@ -1,175 +1,980 @@
 {
   "$defs": {
-    "PaletteRecord": {
-      "additionalProperties": false,
-      "properties": {
-        "raw_hex": {
-          "type": "string"
-        },
-        "rom_addr": {
-          "type": "string"
-        },
-        "words": {
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "rom_addr",
-        "words",
-        "raw_hex"
-      ],
-      "type": "object"
-    },
-    "PanelRecordNew": {
-      "additionalProperties": false,
-      "properties": {
-        "art_tile_a": {
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "art_tile_b": {
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "id": {
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "palette_a": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "palette_b": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "id",
-        "art_tile_a",
-        "art_tile_b"
-      ],
-      "type": "object"
-    },
-    "PanelRecordPatch": {
-      "additionalProperties": false,
-      "properties": {
-        "art_tile_a": {
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "art_tile_b": {
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "id": {
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "palette_a": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "palette_b": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "type": "object"
-    }
-  },
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "additionalProperties": false,
-  "description": "Sparse JSON patch schema for `patches/presentation/panels.json`, generated from `psiv-data` Rust types with strict unknown-field rejection (`additionalProperties: false`).",
-  "properties": {
-    "palettes": {
-      "items": {
-        "$ref": "#/$defs/PaletteRecord"
-      },
-      "type": [
-        "array",
-        "null"
-      ]
-    },
-    "panels": {
-      "oneOf": [
+    "any": {
+      "anyOf": [
         {
-          "additionalProperties": {
-            "$ref": "#/$defs/PanelRecordPatch"
-          },
-          "description": "Sparse ID-keyed patch map keyed by `id`, plus optional `$add` / `$delete` lists.",
-          "properties": {
-            "$add": {
-              "description": "Explicit list of complete new records to append (each must carry a unique `id`).",
-              "items": {
-                "$ref": "#/$defs/PanelRecordNew"
-              },
-              "minItems": 1,
-              "type": "array"
-            },
-            "$delete": {
-              "description": "Explicit list of existing `id` keys to delete from this table.",
-              "items": {
-                "minimum": 0,
-                "type": "integer"
-              },
-              "minItems": 1,
-              "type": "array"
-            }
-          },
-          "propertyNames": {
-            "anyOf": [
-              {
-                "const": "$add"
-              },
-              {
-                "const": "$delete"
-              },
-              {
-                "pattern": "^(0|[1-9][0-9]*)$"
-              }
-            ]
-          },
-          "type": "object"
+          "type": [
+            "null",
+            "boolean",
+            "string",
+            "integer"
+          ]
         },
         {
-          "description": "Array of partial record patches, each carrying `id`.",
           "items": {
-            "$ref": "#/$defs/PanelRecordPatch",
-            "required": [
-              "id"
-            ]
+            "$ref": "#/$defs/any"
           },
           "type": "array"
         },
         {
-          "type": "null"
+          "additionalProperties": {
+            "$ref": "#/$defs/any"
+          },
+          "propertyNames": {
+            "not": {
+              "pattern": "^\\$"
+            }
+          },
+          "type": "object"
         }
       ]
     }
   },
-  "title": "PSIV Mod Patch Schema (presentation/panels.json)",
-  "type": "object"
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {
+      "additionalProperties": false,
+      "properties": {
+        "opening_background": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "screen_y": {
+                          "maximum": 2147483647,
+                          "minimum": -2147483648,
+                          "type": "integer"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "$replace": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "screen_y": {
+                              "maximum": 2147483647,
+                              "minimum": -2147483648,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "screen_y"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "$replace"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$unset": {
+                  "const": true
+                }
+              },
+              "required": [
+                "$unset"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "palettes": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "raw_hex": {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  },
+                  "rom_addr": {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  },
+                  "words": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "raw_hex",
+                  "rom_addr",
+                  "words"
+                ],
+                "type": "object"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$unset": {
+                  "const": true
+                }
+              },
+              "required": [
+                "$unset"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "panels": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "patternProperties": {
+                    "^(0|[1-9][0-9]{0,4})$": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "art_tile_a": {
+                              "maximum": 65535,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "art_tile_b": {
+                              "maximum": 65535,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "palette_a": {
+                              "anyOf": [
+                                {
+                                  "anyOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "$unset": {
+                                      "const": true
+                                    }
+                                  },
+                                  "required": [
+                                    "$unset"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            "palette_b": {
+                              "anyOf": [
+                                {
+                                  "anyOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "$unset": {
+                                      "const": true
+                                    }
+                                  },
+                                  "required": [
+                                    "$unset"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            "png": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "$replace": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "art_tile_a": {
+                                  "maximum": 65535,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "art_tile_b": {
+                                  "maximum": 65535,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "palette_a": {
+                                  "anyOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                "palette_b": {
+                                  "anyOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                "png": {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "art_tile_a",
+                                "art_tile_b",
+                                "png"
+                              ],
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "$replace"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    }
+                  },
+                  "properties": {
+                    "$add": {
+                      "additionalProperties": false,
+                      "minProperties": 1,
+                      "patternProperties": {
+                        "^(0|[1-9][0-9]{0,4})$": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "art_tile_a": {
+                              "maximum": 65535,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "art_tile_b": {
+                              "maximum": 65535,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "palette_a": {
+                              "anyOf": [
+                                {
+                                  "type": "null"
+                                },
+                                {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                }
+                              ]
+                            },
+                            "palette_b": {
+                              "anyOf": [
+                                {
+                                  "type": "null"
+                                },
+                                {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                }
+                              ]
+                            },
+                            "png": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "art_tile_a",
+                            "art_tile_b",
+                            "png"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "$delete": {
+                      "items": {
+                        "maximum": 99999,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "minItems": 1,
+                      "type": "array",
+                      "uniqueItems": true
+                    }
+                  },
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "$replace": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "art_tile_a": {
+                            "maximum": 65535,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "art_tile_b": {
+                            "maximum": 65535,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "id": {
+                            "maximum": 99999,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "palette_a": {
+                            "anyOf": [
+                              {
+                                "type": "null"
+                              },
+                              {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              }
+                            ]
+                          },
+                          "palette_b": {
+                            "anyOf": [
+                              {
+                                "type": "null"
+                              },
+                              {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              }
+                            ]
+                          },
+                          "png": {
+                            "maxLength": 4294967295,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "art_tile_a",
+                          "art_tile_b",
+                          "png",
+                          "id"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "$replace"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$unset": {
+                  "const": true
+                }
+              },
+              "required": [
+                "$unset"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "portraits": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  },
+                  "png": {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "png"
+                ],
+                "type": "object"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$unset": {
+                  "const": true
+                }
+              },
+              "required": [
+                "$unset"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "scene_pictures": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "art": {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  },
+                  "art_tile": {
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "png": {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  },
+                  "screen_x": {
+                    "maximum": 2147483647,
+                    "minimum": -2147483648,
+                    "type": "integer"
+                  },
+                  "screen_y": {
+                    "maximum": 2147483647,
+                    "minimum": -2147483648,
+                    "type": "integer"
+                  },
+                  "source_rom_addr": {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "art",
+                  "art_tile",
+                  "png",
+                  "source_rom_addr"
+                ],
+                "type": "object"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$unset": {
+                  "const": true
+                }
+              },
+              "required": [
+                "$unset"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "temporary_objects": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "art_tile": {
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "frame_height": {
+                    "maximum": 2147483647,
+                    "minimum": -2147483648,
+                    "type": "integer"
+                  },
+                  "frame_width": {
+                    "maximum": 2147483647,
+                    "minimum": -2147483648,
+                    "type": "integer"
+                  },
+                  "load_art": {
+                    "anyOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "destination_tile": {
+                            "maxLength": 4294967295,
+                            "type": "string"
+                          },
+                          "source_rom_addr": {
+                            "maxLength": 4294967295,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "destination_tile",
+                          "source_rom_addr"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "object_id": {
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "origin_x": {
+                    "maximum": 2147483647,
+                    "minimum": -2147483648,
+                    "type": "integer"
+                  },
+                  "origin_y": {
+                    "maximum": 2147483647,
+                    "minimum": -2147483648,
+                    "type": "integer"
+                  },
+                  "palette": {
+                    "anyOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "cram_line": {
+                            "anyOf": [
+                              {
+                                "type": "null"
+                              },
+                              {
+                                "maximum": 255,
+                                "minimum": 0,
+                                "type": "integer"
+                              }
+                            ]
+                          }
+                        },
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "playback_once": {
+                    "type": "boolean"
+                  },
+                  "playback_sequence": {
+                    "anyOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "maxLength": 4294967295,
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  "png": {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  },
+                  "sequences": {
+                    "$ref": "#/$defs/any"
+                  }
+                },
+                "required": [
+                  "art_tile",
+                  "frame_height",
+                  "frame_width",
+                  "object_id",
+                  "origin_x",
+                  "origin_y",
+                  "png",
+                  "sequences"
+                ],
+                "type": "object"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$unset": {
+                  "const": true
+                }
+              },
+              "required": [
+                "$unset"
+              ],
+              "type": "object"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "$replace": {
+          "additionalProperties": false,
+          "properties": {
+            "opening_background": {
+              "anyOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "screen_y": {
+                      "maximum": 2147483647,
+                      "minimum": -2147483648,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "screen_y"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "palettes": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "raw_hex": {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  },
+                  "rom_addr": {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  },
+                  "words": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "raw_hex",
+                  "rom_addr",
+                  "words"
+                ],
+                "type": "object"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            },
+            "panels": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "art_tile_a": {
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "art_tile_b": {
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "id": {
+                    "maximum": 99999,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "palette_a": {
+                    "anyOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "maxLength": 4294967295,
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  "palette_b": {
+                    "anyOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "maxLength": 4294967295,
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  "png": {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "art_tile_a",
+                  "art_tile_b",
+                  "png",
+                  "id"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "portraits": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  },
+                  "png": {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "png"
+                ],
+                "type": "object"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            },
+            "scene_pictures": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "art": {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  },
+                  "art_tile": {
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "png": {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  },
+                  "screen_x": {
+                    "maximum": 2147483647,
+                    "minimum": -2147483648,
+                    "type": "integer"
+                  },
+                  "screen_y": {
+                    "maximum": 2147483647,
+                    "minimum": -2147483648,
+                    "type": "integer"
+                  },
+                  "source_rom_addr": {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "art",
+                  "art_tile",
+                  "png",
+                  "source_rom_addr"
+                ],
+                "type": "object"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            },
+            "temporary_objects": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "art_tile": {
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "frame_height": {
+                    "maximum": 2147483647,
+                    "minimum": -2147483648,
+                    "type": "integer"
+                  },
+                  "frame_width": {
+                    "maximum": 2147483647,
+                    "minimum": -2147483648,
+                    "type": "integer"
+                  },
+                  "load_art": {
+                    "anyOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "destination_tile": {
+                            "maxLength": 4294967295,
+                            "type": "string"
+                          },
+                          "source_rom_addr": {
+                            "maxLength": 4294967295,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "destination_tile",
+                          "source_rom_addr"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "object_id": {
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "origin_x": {
+                    "maximum": 2147483647,
+                    "minimum": -2147483648,
+                    "type": "integer"
+                  },
+                  "origin_y": {
+                    "maximum": 2147483647,
+                    "minimum": -2147483648,
+                    "type": "integer"
+                  },
+                  "palette": {
+                    "anyOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "cram_line": {
+                            "anyOf": [
+                              {
+                                "type": "null"
+                              },
+                              {
+                                "maximum": 255,
+                                "minimum": 0,
+                                "type": "integer"
+                              }
+                            ]
+                          }
+                        },
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "playback_once": {
+                    "type": "boolean"
+                  },
+                  "playback_sequence": {
+                    "anyOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "maxLength": 4294967295,
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  "png": {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  },
+                  "sequences": {
+                    "$ref": "#/$defs/any"
+                  }
+                },
+                "required": [
+                  "art_tile",
+                  "frame_height",
+                  "frame_width",
+                  "object_id",
+                  "origin_x",
+                  "origin_y",
+                  "png",
+                  "sequences"
+                ],
+                "type": "object"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "$replace"
+      ],
+      "type": "object"
+    }
+  ],
+  "description": "`patches/presentation/panels.json` in an overlay: a sparse patch the kit composes over the root's `presentation/panels.json`.",
+  "title": "PSIV patch: presentation/panels.json"
 }

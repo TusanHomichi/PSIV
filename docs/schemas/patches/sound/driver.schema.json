@@ -1,428 +1,1761 @@
 {
   "$defs": {
-    "DacBank": {
-      "additionalProperties": false,
-      "description": "One DAC bank.",
-      "properties": {
-        "bank": {
-          "description": "Bank number.",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
+    "any": {
+      "anyOf": [
+        {
+          "type": [
+            "null",
+            "boolean",
+            "string",
+            "integer"
+          ]
         },
-        "entry_count": {
-          "description": "Samples in the bank.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "rom_base": {
-          "description": "ROM base, `0xNNNNNN`.",
-          "type": "string"
-        },
-        "samples": {
-          "description": "The bank's samples.",
+        {
           "items": {
-            "$ref": "#/$defs/DacSample"
+            "$ref": "#/$defs/any"
           },
           "type": "array"
         },
-        "table_raw_file": {
-          "description": "Raw copy of the bank's sample table, relative to `sound/`.",
-          "type": "string"
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/any"
+          },
+          "propertyNames": {
+            "not": {
+              "pattern": "^\\$"
+            }
+          },
+          "type": "object"
         }
-      },
-      "required": [
-        "bank",
-        "rom_base",
-        "entry_count",
-        "table_raw_file",
-        "samples"
-      ],
-      "type": "object"
-    },
-    "DacSample": {
-      "additionalProperties": false,
-      "description": "One DAC sample.",
-      "properties": {
-        "bank": {
-          "description": "Bank number.",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "length_bytes": {
-          "description": "Length.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "raw_file": {
-          "description": "Raw copy, relative to `sound/`.",
-          "type": "string"
-        },
-        "raw_sha256": {
-          "description": "SHA-256 of the raw copy.",
-          "type": "string"
-        },
-        "rom_offset": {
-          "description": "Start, `0xNNNNNN`.",
-          "type": "string"
-        },
-        "sample": {
-          "description": "Sample number within the bank.",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "sound_id": {
-          "description": "The DAC sound id that plays it.",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "table_rom_offset": {
-          "description": "Its sample-table entry, `0xNNNNNN`.",
-          "type": "string"
-        },
-        "z80_start": {
-          "description": "Z80 start address, `0xNNNN`.",
-          "type": "string"
-        }
-      },
-      "required": [
-        "sound_id",
-        "bank",
-        "sample",
-        "table_rom_offset",
-        "z80_start",
-        "length_bytes",
-        "rom_offset",
-        "raw_file",
-        "raw_sha256"
-      ],
-      "type": "object"
-    },
-    "DacTableEntry": {
-      "additionalProperties": false,
-      "description": "One `zBankTbl` entry.",
-      "properties": {
-        "bank": {
-          "description": "Bank number.",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "sample": {
-          "description": "Sample number within the bank.",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "sound_id": {
-          "description": "The DAC sound id it serves.",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "sound_id",
-        "bank",
-        "sample"
-      ],
-      "type": "object"
-    },
-    "Envelope": {
-      "additionalProperties": false,
-      "description": "One envelope stream, through its terminal control byte.",
-      "properties": {
-        "index": {
-          "description": "Table index.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "raw_file": {
-          "description": "Raw copy, relative to `sound/`.",
-          "type": "string"
-        },
-        "raw_hex": {
-          "description": "The bytes, as lowercase hex.",
-          "type": "string"
-        },
-        "raw_sha256": {
-          "description": "SHA-256 of the raw copy.",
-          "type": "string"
-        },
-        "rom_offset": {
-          "description": "Start, `0xNNNNNN`.",
-          "type": "string"
-        },
-        "size_bytes": {
-          "description": "Length, the terminal byte included.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "terminal": {
-          "description": "The terminal control byte, `0xNN`.",
-          "type": "string"
-        }
-      },
-      "required": [
-        "index",
-        "rom_offset",
-        "size_bytes",
-        "terminal",
-        "raw_file",
-        "raw_sha256",
-        "raw_hex"
-      ],
-      "type": "object"
+      ]
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "additionalProperties": false,
-  "description": "Sparse JSON patch schema for `patches/sound/driver.json`, generated from `psiv-data` Rust types with strict unknown-field rejection (`additionalProperties: false`).",
-  "properties": {
-    "driver": {
+  "anyOf": [
+    {
       "additionalProperties": false,
-      "description": "The driver's tables.",
       "properties": {
-        "command_vocabulary": {
-          "description": "The documented command set (research)."
-        },
-        "dac": {
-          "additionalProperties": false,
-          "description": "The Z80 DAC driver and its sample banks.",
-          "properties": {
-            "bank_rom_bases": {
-              "description": "Each bank's ROM base, `0xNNNNNN`.",
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            "bank_table": {
+        "driver": {
+          "anyOf": [
+            {
               "additionalProperties": false,
-              "description": "`zBankTbl`.",
               "properties": {
-                "raw_file": {
-                  "description": "Raw copy, relative to `sound/`.",
-                  "type": "string"
+                "command_vocabulary": {
+                  "$ref": "#/$defs/any"
                 },
-                "raw_hex": {
-                  "description": "The bytes, as lowercase hex.",
-                  "type": "string"
+                "dac": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "bank_rom_bases": {
+                          "items": {
+                            "maxLength": 4294967295,
+                            "type": "string"
+                          },
+                          "maxItems": 4294967295,
+                          "type": "array"
+                        },
+                        "bank_table": {
+                          "anyOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "raw_file": {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                },
+                                "raw_hex": {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                },
+                                "raw_sha256": {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                },
+                                "rom_offset": {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                },
+                                "size_bytes": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "source_label": {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "$replace": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "raw_file": {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    },
+                                    "raw_hex": {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    },
+                                    "raw_sha256": {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    },
+                                    "rom_offset": {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    },
+                                    "size_bytes": {
+                                      "maximum": 9007199254740991,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "source_label": {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "raw_file",
+                                    "raw_hex",
+                                    "raw_sha256",
+                                    "rom_offset",
+                                    "size_bytes",
+                                    "source_label"
+                                  ],
+                                  "type": "object"
+                                }
+                              },
+                              "required": [
+                                "$replace"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "bank_table_entries": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "bank": {
+                                "maximum": 255,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "sample": {
+                                "maximum": 255,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "sound_id": {
+                                "maximum": 255,
+                                "minimum": 0,
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "bank",
+                              "sample",
+                              "sound_id"
+                            ],
+                            "type": "object"
+                          },
+                          "maxItems": 4294967295,
+                          "type": "array"
+                        },
+                        "banks": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "bank": {
+                                "maximum": 255,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "entry_count": {
+                                "maximum": 4294967295,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "rom_base": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "samples": {
+                                "items": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "bank": {
+                                      "maximum": 255,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "length_bytes": {
+                                      "maximum": 4294967295,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "raw_file": {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    },
+                                    "raw_sha256": {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    },
+                                    "rom_offset": {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    },
+                                    "sample": {
+                                      "maximum": 255,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "sound_id": {
+                                      "maximum": 255,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "table_rom_offset": {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    },
+                                    "z80_start": {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "bank",
+                                    "length_bytes",
+                                    "raw_file",
+                                    "raw_sha256",
+                                    "rom_offset",
+                                    "sample",
+                                    "sound_id",
+                                    "table_rom_offset",
+                                    "z80_start"
+                                  ],
+                                  "type": "object"
+                                },
+                                "maxItems": 4294967295,
+                                "type": "array"
+                              },
+                              "table_raw_file": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "bank",
+                              "entry_count",
+                              "rom_base",
+                              "samples",
+                              "table_raw_file"
+                            ],
+                            "type": "object"
+                          },
+                          "maxItems": 4294967295,
+                          "type": "array"
+                        },
+                        "table_entry_size_bytes": {
+                          "maximum": 4294967295,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "table_word_encoding": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        },
+                        "z80_driver": {
+                          "anyOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "raw_file": {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                },
+                                "raw_hex": {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                },
+                                "raw_sha256": {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                },
+                                "rom_offset": {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                },
+                                "size_bytes": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "source_label": {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "$replace": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "raw_file": {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    },
+                                    "raw_hex": {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    },
+                                    "raw_sha256": {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    },
+                                    "rom_offset": {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    },
+                                    "size_bytes": {
+                                      "maximum": 9007199254740991,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "source_label": {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "raw_file",
+                                    "raw_hex",
+                                    "raw_sha256",
+                                    "rom_offset",
+                                    "size_bytes",
+                                    "source_label"
+                                  ],
+                                  "type": "object"
+                                }
+                              },
+                              "required": [
+                                "$replace"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "$replace": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "bank_rom_bases": {
+                              "items": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "maxItems": 4294967295,
+                              "type": "array"
+                            },
+                            "bank_table": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "raw_file": {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                },
+                                "raw_hex": {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                },
+                                "raw_sha256": {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                },
+                                "rom_offset": {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                },
+                                "size_bytes": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "source_label": {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "raw_file",
+                                "raw_hex",
+                                "raw_sha256",
+                                "rom_offset",
+                                "size_bytes",
+                                "source_label"
+                              ],
+                              "type": "object"
+                            },
+                            "bank_table_entries": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "bank": {
+                                    "maximum": 255,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "sample": {
+                                    "maximum": 255,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "sound_id": {
+                                    "maximum": 255,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "bank",
+                                  "sample",
+                                  "sound_id"
+                                ],
+                                "type": "object"
+                              },
+                              "maxItems": 4294967295,
+                              "type": "array"
+                            },
+                            "banks": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "bank": {
+                                    "maximum": 255,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "entry_count": {
+                                    "maximum": 4294967295,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "rom_base": {
+                                    "maxLength": 4294967295,
+                                    "type": "string"
+                                  },
+                                  "samples": {
+                                    "items": {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "bank": {
+                                          "maximum": 255,
+                                          "minimum": 0,
+                                          "type": "integer"
+                                        },
+                                        "length_bytes": {
+                                          "maximum": 4294967295,
+                                          "minimum": 0,
+                                          "type": "integer"
+                                        },
+                                        "raw_file": {
+                                          "maxLength": 4294967295,
+                                          "type": "string"
+                                        },
+                                        "raw_sha256": {
+                                          "maxLength": 4294967295,
+                                          "type": "string"
+                                        },
+                                        "rom_offset": {
+                                          "maxLength": 4294967295,
+                                          "type": "string"
+                                        },
+                                        "sample": {
+                                          "maximum": 255,
+                                          "minimum": 0,
+                                          "type": "integer"
+                                        },
+                                        "sound_id": {
+                                          "maximum": 255,
+                                          "minimum": 0,
+                                          "type": "integer"
+                                        },
+                                        "table_rom_offset": {
+                                          "maxLength": 4294967295,
+                                          "type": "string"
+                                        },
+                                        "z80_start": {
+                                          "maxLength": 4294967295,
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "bank",
+                                        "length_bytes",
+                                        "raw_file",
+                                        "raw_sha256",
+                                        "rom_offset",
+                                        "sample",
+                                        "sound_id",
+                                        "table_rom_offset",
+                                        "z80_start"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "maxItems": 4294967295,
+                                    "type": "array"
+                                  },
+                                  "table_raw_file": {
+                                    "maxLength": 4294967295,
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "bank",
+                                  "entry_count",
+                                  "rom_base",
+                                  "samples",
+                                  "table_raw_file"
+                                ],
+                                "type": "object"
+                              },
+                              "maxItems": 4294967295,
+                              "type": "array"
+                            },
+                            "table_entry_size_bytes": {
+                              "maximum": 4294967295,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "table_word_encoding": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            },
+                            "z80_driver": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "raw_file": {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                },
+                                "raw_hex": {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                },
+                                "raw_sha256": {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                },
+                                "rom_offset": {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                },
+                                "size_bytes": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "source_label": {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "raw_file",
+                                "raw_hex",
+                                "raw_sha256",
+                                "rom_offset",
+                                "size_bytes",
+                                "source_label"
+                              ],
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "bank_rom_bases",
+                            "bank_table",
+                            "bank_table_entries",
+                            "banks",
+                            "table_entry_size_bytes",
+                            "table_word_encoding",
+                            "z80_driver"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "$replace"
+                      ],
+                      "type": "object"
+                    }
+                  ]
                 },
-                "raw_sha256": {
-                  "description": "SHA-256 of the raw copy.",
-                  "type": "string"
+                "envelopes": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "modulation": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "index": {
+                                "maximum": 4294967295,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "raw_file": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "raw_hex": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "raw_sha256": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "rom_offset": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "size_bytes": {
+                                "maximum": 9007199254740991,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "terminal": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "index",
+                              "raw_file",
+                              "raw_hex",
+                              "raw_sha256",
+                              "rom_offset",
+                              "size_bytes",
+                              "terminal"
+                            ],
+                            "type": "object"
+                          },
+                          "maxItems": 4294967295,
+                          "type": "array"
+                        },
+                        "modulation_control_bytes": {
+                          "$ref": "#/$defs/any"
+                        },
+                        "volume": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "index": {
+                                "maximum": 4294967295,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "raw_file": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "raw_hex": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "raw_sha256": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "rom_offset": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "size_bytes": {
+                                "maximum": 9007199254740991,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "terminal": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "index",
+                              "raw_file",
+                              "raw_hex",
+                              "raw_sha256",
+                              "rom_offset",
+                              "size_bytes",
+                              "terminal"
+                            ],
+                            "type": "object"
+                          },
+                          "maxItems": 4294967295,
+                          "type": "array"
+                        },
+                        "volume_control_bytes": {
+                          "$ref": "#/$defs/any"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "$replace": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "modulation": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "index": {
+                                    "maximum": 4294967295,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "raw_file": {
+                                    "maxLength": 4294967295,
+                                    "type": "string"
+                                  },
+                                  "raw_hex": {
+                                    "maxLength": 4294967295,
+                                    "type": "string"
+                                  },
+                                  "raw_sha256": {
+                                    "maxLength": 4294967295,
+                                    "type": "string"
+                                  },
+                                  "rom_offset": {
+                                    "maxLength": 4294967295,
+                                    "type": "string"
+                                  },
+                                  "size_bytes": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "terminal": {
+                                    "maxLength": 4294967295,
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "index",
+                                  "raw_file",
+                                  "raw_hex",
+                                  "raw_sha256",
+                                  "rom_offset",
+                                  "size_bytes",
+                                  "terminal"
+                                ],
+                                "type": "object"
+                              },
+                              "maxItems": 4294967295,
+                              "type": "array"
+                            },
+                            "modulation_control_bytes": {
+                              "$ref": "#/$defs/any"
+                            },
+                            "volume": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "index": {
+                                    "maximum": 4294967295,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "raw_file": {
+                                    "maxLength": 4294967295,
+                                    "type": "string"
+                                  },
+                                  "raw_hex": {
+                                    "maxLength": 4294967295,
+                                    "type": "string"
+                                  },
+                                  "raw_sha256": {
+                                    "maxLength": 4294967295,
+                                    "type": "string"
+                                  },
+                                  "rom_offset": {
+                                    "maxLength": 4294967295,
+                                    "type": "string"
+                                  },
+                                  "size_bytes": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "terminal": {
+                                    "maxLength": 4294967295,
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "index",
+                                  "raw_file",
+                                  "raw_hex",
+                                  "raw_sha256",
+                                  "rom_offset",
+                                  "size_bytes",
+                                  "terminal"
+                                ],
+                                "type": "object"
+                              },
+                              "maxItems": 4294967295,
+                              "type": "array"
+                            },
+                            "volume_control_bytes": {
+                              "$ref": "#/$defs/any"
+                            }
+                          },
+                          "required": [
+                            "modulation",
+                            "modulation_control_bytes",
+                            "volume",
+                            "volume_control_bytes"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "$replace"
+                      ],
+                      "type": "object"
+                    }
+                  ]
                 },
-                "rom_offset": {
-                  "description": "Start, `0xNNNNNN`.",
-                  "type": "string"
+                "fixed_constants": {
+                  "$ref": "#/$defs/any"
                 },
-                "size_bytes": {
-                  "description": "Length.",
-                  "format": "uint64",
-                  "minimum": 0,
-                  "type": "integer"
+                "loop_commands": {
+                  "$ref": "#/$defs/any"
                 },
-                "source_label": {
-                  "description": "Disassembly label.",
-                  "type": "string"
+                "pointer_tables": {
+                  "$ref": "#/$defs/any"
+                },
+                "provenance": {
+                  "$ref": "#/$defs/any"
+                },
+                "regions": {
+                  "$ref": "#/$defs/any"
+                },
+                "timing": {
+                  "$ref": "#/$defs/any"
                 }
               },
               "type": "object"
             },
-            "bank_table_entries": {
-              "description": "`zBankTbl`, entry by entry.",
-              "items": {
-                "$ref": "#/$defs/DacTableEntry"
-              },
-              "type": "array"
-            },
-            "banks": {
-              "description": "The banks and their samples.",
-              "items": {
-                "$ref": "#/$defs/DacBank"
-              },
-              "type": "array"
-            },
-            "table_entry_size_bytes": {
-              "description": "Size of one sample-table entry.",
-              "format": "uint32",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "table_word_encoding": {
-              "description": "How the table's Z80 words are stored.",
-              "type": "string"
-            },
-            "z80_driver": {
+            {
               "additionalProperties": false,
-              "description": "The Z80 driver program.",
               "properties": {
-                "raw_file": {
-                  "description": "Raw copy, relative to `sound/`.",
-                  "type": "string"
-                },
-                "raw_hex": {
-                  "description": "The bytes, as lowercase hex.",
-                  "type": "string"
-                },
-                "raw_sha256": {
-                  "description": "SHA-256 of the raw copy.",
-                  "type": "string"
-                },
-                "rom_offset": {
-                  "description": "Start, `0xNNNNNN`.",
-                  "type": "string"
-                },
-                "size_bytes": {
-                  "description": "Length.",
-                  "format": "uint64",
-                  "minimum": 0,
-                  "type": "integer"
-                },
-                "source_label": {
-                  "description": "Disassembly label.",
-                  "type": "string"
+                "$replace": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "command_vocabulary": {
+                      "$ref": "#/$defs/any"
+                    },
+                    "dac": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "bank_rom_bases": {
+                          "items": {
+                            "maxLength": 4294967295,
+                            "type": "string"
+                          },
+                          "maxItems": 4294967295,
+                          "type": "array"
+                        },
+                        "bank_table": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "raw_file": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            },
+                            "raw_hex": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            },
+                            "raw_sha256": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            },
+                            "rom_offset": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            },
+                            "size_bytes": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "source_label": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "raw_file",
+                            "raw_hex",
+                            "raw_sha256",
+                            "rom_offset",
+                            "size_bytes",
+                            "source_label"
+                          ],
+                          "type": "object"
+                        },
+                        "bank_table_entries": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "bank": {
+                                "maximum": 255,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "sample": {
+                                "maximum": 255,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "sound_id": {
+                                "maximum": 255,
+                                "minimum": 0,
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "bank",
+                              "sample",
+                              "sound_id"
+                            ],
+                            "type": "object"
+                          },
+                          "maxItems": 4294967295,
+                          "type": "array"
+                        },
+                        "banks": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "bank": {
+                                "maximum": 255,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "entry_count": {
+                                "maximum": 4294967295,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "rom_base": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "samples": {
+                                "items": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "bank": {
+                                      "maximum": 255,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "length_bytes": {
+                                      "maximum": 4294967295,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "raw_file": {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    },
+                                    "raw_sha256": {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    },
+                                    "rom_offset": {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    },
+                                    "sample": {
+                                      "maximum": 255,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "sound_id": {
+                                      "maximum": 255,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "table_rom_offset": {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    },
+                                    "z80_start": {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "bank",
+                                    "length_bytes",
+                                    "raw_file",
+                                    "raw_sha256",
+                                    "rom_offset",
+                                    "sample",
+                                    "sound_id",
+                                    "table_rom_offset",
+                                    "z80_start"
+                                  ],
+                                  "type": "object"
+                                },
+                                "maxItems": 4294967295,
+                                "type": "array"
+                              },
+                              "table_raw_file": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "bank",
+                              "entry_count",
+                              "rom_base",
+                              "samples",
+                              "table_raw_file"
+                            ],
+                            "type": "object"
+                          },
+                          "maxItems": 4294967295,
+                          "type": "array"
+                        },
+                        "table_entry_size_bytes": {
+                          "maximum": 4294967295,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "table_word_encoding": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        },
+                        "z80_driver": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "raw_file": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            },
+                            "raw_hex": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            },
+                            "raw_sha256": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            },
+                            "rom_offset": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            },
+                            "size_bytes": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "source_label": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "raw_file",
+                            "raw_hex",
+                            "raw_sha256",
+                            "rom_offset",
+                            "size_bytes",
+                            "source_label"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "bank_rom_bases",
+                        "bank_table",
+                        "bank_table_entries",
+                        "banks",
+                        "table_entry_size_bytes",
+                        "table_word_encoding",
+                        "z80_driver"
+                      ],
+                      "type": "object"
+                    },
+                    "envelopes": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "modulation": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "index": {
+                                "maximum": 4294967295,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "raw_file": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "raw_hex": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "raw_sha256": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "rom_offset": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "size_bytes": {
+                                "maximum": 9007199254740991,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "terminal": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "index",
+                              "raw_file",
+                              "raw_hex",
+                              "raw_sha256",
+                              "rom_offset",
+                              "size_bytes",
+                              "terminal"
+                            ],
+                            "type": "object"
+                          },
+                          "maxItems": 4294967295,
+                          "type": "array"
+                        },
+                        "modulation_control_bytes": {
+                          "$ref": "#/$defs/any"
+                        },
+                        "volume": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "index": {
+                                "maximum": 4294967295,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "raw_file": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "raw_hex": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "raw_sha256": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "rom_offset": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "size_bytes": {
+                                "maximum": 9007199254740991,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "terminal": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "index",
+                              "raw_file",
+                              "raw_hex",
+                              "raw_sha256",
+                              "rom_offset",
+                              "size_bytes",
+                              "terminal"
+                            ],
+                            "type": "object"
+                          },
+                          "maxItems": 4294967295,
+                          "type": "array"
+                        },
+                        "volume_control_bytes": {
+                          "$ref": "#/$defs/any"
+                        }
+                      },
+                      "required": [
+                        "modulation",
+                        "modulation_control_bytes",
+                        "volume",
+                        "volume_control_bytes"
+                      ],
+                      "type": "object"
+                    },
+                    "fixed_constants": {
+                      "$ref": "#/$defs/any"
+                    },
+                    "loop_commands": {
+                      "$ref": "#/$defs/any"
+                    },
+                    "pointer_tables": {
+                      "$ref": "#/$defs/any"
+                    },
+                    "provenance": {
+                      "$ref": "#/$defs/any"
+                    },
+                    "regions": {
+                      "$ref": "#/$defs/any"
+                    },
+                    "timing": {
+                      "$ref": "#/$defs/any"
+                    }
+                  },
+                  "required": [
+                    "command_vocabulary",
+                    "dac",
+                    "envelopes",
+                    "fixed_constants",
+                    "loop_commands",
+                    "pointer_tables",
+                    "provenance",
+                    "regions",
+                    "timing"
+                  ],
+                  "type": "object"
                 }
               },
+              "required": [
+                "$replace"
+              ],
               "type": "object"
             }
-          },
-          "type": "object"
+          ]
         },
-        "envelopes": {
-          "additionalProperties": false,
-          "description": "Modulation and volume envelopes.",
-          "properties": {
-            "modulation": {
-              "description": "Modulation envelopes, by `ModEnvPtrs` index.",
-              "items": {
-                "$ref": "#/$defs/Envelope"
-              },
-              "type": "array"
-            },
-            "modulation_control_bytes": {
-              "additionalProperties": {
-                "type": "string"
-              },
-              "description": "What each modulation control byte does, keyed by `0xNN`.",
-              "type": "object"
-            },
-            "volume": {
-              "description": "Volume envelopes, by `VolEnvPtrs` index.",
-              "items": {
-                "$ref": "#/$defs/Envelope"
-              },
-              "type": "array"
-            },
-            "volume_control_bytes": {
-              "additionalProperties": {
-                "type": "string"
-              },
-              "description": "What each volume control byte does, keyed by `0xNN`.",
-              "type": "object"
-            }
-          },
-          "type": "object"
-        },
-        "fixed_constants": {
-          "description": "Fixed driver constants (research)."
-        },
-        "loop_commands": {
-          "description": "Loop and call command layouts (research)."
-        },
-        "pointer_tables": {
-          "description": "The driver's pointer tables (research)."
-        },
-        "provenance": {
-          "description": "Where the extraction's facts come from (research)."
-        },
-        "regions": {
-          "additionalProperties": {
-            "additionalProperties": false,
-            "description": "A verified ROM region and its raw copy.",
-            "properties": {
-              "raw_file": {
-                "description": "Raw copy, relative to `sound/`.",
-                "type": "string"
-              },
-              "raw_hex": {
-                "description": "The bytes, as lowercase hex.",
-                "type": "string"
-              },
-              "raw_sha256": {
-                "description": "SHA-256 of the raw copy.",
-                "type": "string"
-              },
-              "rom_offset": {
-                "description": "Start, `0xNNNNNN`.",
-                "type": "string"
-              },
-              "size_bytes": {
-                "description": "Length.",
-                "format": "uint64",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "source_label": {
-                "description": "Disassembly label.",
-                "type": "string"
-              }
-            },
-            "type": "object"
-          },
-          "description": "Verified driver regions by name.",
-          "type": "object"
-        },
-        "timing": {
-          "description": "Tempo and tick notes (research)."
-        }
-      },
-      "type": "object"
-    },
-    "format_version": {
-      "const": 1,
-      "description": "[`SOUND_FORMAT_VERSION`].",
-      "format": "uint32",
-      "minimum": 0,
-      "type": "integer"
-    },
-    "kind": {
-      "description": "`\"sound_driver\"`.",
-      "type": "string"
-    },
-    "rom": {
-      "additionalProperties": false,
-      "description": "The source ROM.",
-      "properties": {
-        "sha256": {
-          "description": "Lowercase SHA-256 of the image.",
+        "kind": {
+          "maxLength": 4294967295,
           "type": "string"
         },
-        "size_bytes": {
-          "description": "Image size.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
+        "rom": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "sha256": {
+                  "maxLength": 4294967295,
+                  "type": "string"
+                },
+                "size_bytes": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$replace": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "sha256": {
+                      "maxLength": 4294967295,
+                      "type": "string"
+                    },
+                    "size_bytes": {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "sha256",
+                    "size_bytes"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "$replace"
+              ],
+              "type": "object"
+            }
+          ]
         }
       },
       "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "$replace": {
+          "additionalProperties": false,
+          "properties": {
+            "driver": {
+              "additionalProperties": false,
+              "properties": {
+                "command_vocabulary": {
+                  "$ref": "#/$defs/any"
+                },
+                "dac": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "bank_rom_bases": {
+                      "items": {
+                        "maxLength": 4294967295,
+                        "type": "string"
+                      },
+                      "maxItems": 4294967295,
+                      "type": "array"
+                    },
+                    "bank_table": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "raw_file": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        },
+                        "raw_hex": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        },
+                        "raw_sha256": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        },
+                        "rom_offset": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        },
+                        "size_bytes": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "source_label": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "raw_file",
+                        "raw_hex",
+                        "raw_sha256",
+                        "rom_offset",
+                        "size_bytes",
+                        "source_label"
+                      ],
+                      "type": "object"
+                    },
+                    "bank_table_entries": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "bank": {
+                            "maximum": 255,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "sample": {
+                            "maximum": 255,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "sound_id": {
+                            "maximum": 255,
+                            "minimum": 0,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "bank",
+                          "sample",
+                          "sound_id"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 4294967295,
+                      "type": "array"
+                    },
+                    "banks": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "bank": {
+                            "maximum": 255,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "entry_count": {
+                            "maximum": 4294967295,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "rom_base": {
+                            "maxLength": 4294967295,
+                            "type": "string"
+                          },
+                          "samples": {
+                            "items": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "bank": {
+                                  "maximum": 255,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "length_bytes": {
+                                  "maximum": 4294967295,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "raw_file": {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                },
+                                "raw_sha256": {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                },
+                                "rom_offset": {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                },
+                                "sample": {
+                                  "maximum": 255,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "sound_id": {
+                                  "maximum": 255,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "table_rom_offset": {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                },
+                                "z80_start": {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "bank",
+                                "length_bytes",
+                                "raw_file",
+                                "raw_sha256",
+                                "rom_offset",
+                                "sample",
+                                "sound_id",
+                                "table_rom_offset",
+                                "z80_start"
+                              ],
+                              "type": "object"
+                            },
+                            "maxItems": 4294967295,
+                            "type": "array"
+                          },
+                          "table_raw_file": {
+                            "maxLength": 4294967295,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "bank",
+                          "entry_count",
+                          "rom_base",
+                          "samples",
+                          "table_raw_file"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 4294967295,
+                      "type": "array"
+                    },
+                    "table_entry_size_bytes": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "table_word_encoding": {
+                      "maxLength": 4294967295,
+                      "type": "string"
+                    },
+                    "z80_driver": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "raw_file": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        },
+                        "raw_hex": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        },
+                        "raw_sha256": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        },
+                        "rom_offset": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        },
+                        "size_bytes": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "source_label": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "raw_file",
+                        "raw_hex",
+                        "raw_sha256",
+                        "rom_offset",
+                        "size_bytes",
+                        "source_label"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "bank_rom_bases",
+                    "bank_table",
+                    "bank_table_entries",
+                    "banks",
+                    "table_entry_size_bytes",
+                    "table_word_encoding",
+                    "z80_driver"
+                  ],
+                  "type": "object"
+                },
+                "envelopes": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "modulation": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "index": {
+                            "maximum": 4294967295,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "raw_file": {
+                            "maxLength": 4294967295,
+                            "type": "string"
+                          },
+                          "raw_hex": {
+                            "maxLength": 4294967295,
+                            "type": "string"
+                          },
+                          "raw_sha256": {
+                            "maxLength": 4294967295,
+                            "type": "string"
+                          },
+                          "rom_offset": {
+                            "maxLength": 4294967295,
+                            "type": "string"
+                          },
+                          "size_bytes": {
+                            "maximum": 9007199254740991,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "terminal": {
+                            "maxLength": 4294967295,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "index",
+                          "raw_file",
+                          "raw_hex",
+                          "raw_sha256",
+                          "rom_offset",
+                          "size_bytes",
+                          "terminal"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 4294967295,
+                      "type": "array"
+                    },
+                    "modulation_control_bytes": {
+                      "$ref": "#/$defs/any"
+                    },
+                    "volume": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "index": {
+                            "maximum": 4294967295,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "raw_file": {
+                            "maxLength": 4294967295,
+                            "type": "string"
+                          },
+                          "raw_hex": {
+                            "maxLength": 4294967295,
+                            "type": "string"
+                          },
+                          "raw_sha256": {
+                            "maxLength": 4294967295,
+                            "type": "string"
+                          },
+                          "rom_offset": {
+                            "maxLength": 4294967295,
+                            "type": "string"
+                          },
+                          "size_bytes": {
+                            "maximum": 9007199254740991,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "terminal": {
+                            "maxLength": 4294967295,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "index",
+                          "raw_file",
+                          "raw_hex",
+                          "raw_sha256",
+                          "rom_offset",
+                          "size_bytes",
+                          "terminal"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 4294967295,
+                      "type": "array"
+                    },
+                    "volume_control_bytes": {
+                      "$ref": "#/$defs/any"
+                    }
+                  },
+                  "required": [
+                    "modulation",
+                    "modulation_control_bytes",
+                    "volume",
+                    "volume_control_bytes"
+                  ],
+                  "type": "object"
+                },
+                "fixed_constants": {
+                  "$ref": "#/$defs/any"
+                },
+                "loop_commands": {
+                  "$ref": "#/$defs/any"
+                },
+                "pointer_tables": {
+                  "$ref": "#/$defs/any"
+                },
+                "provenance": {
+                  "$ref": "#/$defs/any"
+                },
+                "regions": {
+                  "$ref": "#/$defs/any"
+                },
+                "timing": {
+                  "$ref": "#/$defs/any"
+                }
+              },
+              "required": [
+                "command_vocabulary",
+                "dac",
+                "envelopes",
+                "fixed_constants",
+                "loop_commands",
+                "pointer_tables",
+                "provenance",
+                "regions",
+                "timing"
+              ],
+              "type": "object"
+            },
+            "kind": {
+              "maxLength": 4294967295,
+              "type": "string"
+            },
+            "rom": {
+              "additionalProperties": false,
+              "properties": {
+                "sha256": {
+                  "maxLength": 4294967295,
+                  "type": "string"
+                },
+                "size_bytes": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "sha256",
+                "size_bytes"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "driver",
+            "kind",
+            "rom"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "$replace"
+      ],
+      "type": "object"
     }
-  },
-  "title": "PSIV Mod Patch Schema (sound/driver.json)",
-  "type": "object"
+  ],
+  "description": "`patches/sound/driver.json` in an overlay: a sparse patch the kit composes over the root's `sound/driver.json`.",
+  "title": "PSIV patch: sound/driver.json"
 }

@@ -1,676 +1,1614 @@
 {
   "$defs": {
-    "InnRecordNew": {
-      "additionalProperties": false,
-      "description": "One inn's rate word.",
-      "properties": {
-        "index": {
-          "description": "The rate's index; also the inn selector (`Inn_Index`).",
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "rate_per_character": {
-          "description": "Meseta per occupied party slot.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "text_variant": {
-          "default": 0,
-          "description": "The rate word's high byte, the inn's text variant (`$FFFFE3EE`).",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "index",
-        "rate_per_character"
-      ],
-      "type": "object"
-    },
-    "InnRecordPatch": {
-      "additionalProperties": false,
-      "description": "One inn's rate word.",
-      "properties": {
-        "index": {
-          "description": "The rate's index; also the inn selector (`Inn_Index`).",
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "rate_per_character": {
-          "description": "Meseta per occupied party slot.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "text_variant": {
-          "default": 0,
-          "description": "The rate word's high byte, the inn's text variant (`$FFFFE3EE`).",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
+    "any": {
+      "anyOf": [
+        {
           "type": [
-            "integer",
-            "null"
-          ]
-        }
-      },
-      "type": "object"
-    },
-    "ShopCounterNew": {
-      "additionalProperties": false,
-      "description": "One row of the cartridge's counter table.",
-      "properties": {
-        "greeting": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ShopGreeting"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The shop's greeting selector. An inn has none, and writes no key."
-        },
-        "group": {
-          "$ref": "#/$defs/ShopGroup",
-          "default": {
-            "id": 0,
-            "name": null
-          },
-          "description": "The selector's group (`$FFFFECD0`'s high byte): `0` inn, `1` shop,\n`2` a shop with its own dialogue."
-        },
-        "id": {
-          "description": "The row's index in `ShopCounters`.",
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "inn_index": {
-          "default": null,
-          "description": "The inn this row is, for an inn.",
-          "format": "uint",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "kind": {
-          "description": "`\"inn\"` or `\"shop\"`.",
-          "type": "string"
-        },
-        "live": {
-          "default": true,
-          "description": "Whether the row is reachable in the game. Three Tonoe rows are dead.",
-          "type": "boolean"
-        },
-        "map_id": {
-          "description": "The map the counter stands on.",
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "portrait": {
-          "description": "The shopkeeper's portrait art address.",
-          "type": "string"
-        },
-        "shop_inventory_index": {
-          "default": null,
-          "description": "The `ShopInventories` list this row sells, for a shop.",
-          "format": "uint",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "x_cell": {
-          "description": "The shopkeeper's cell.",
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "y_cell": {
-          "description": "The shopkeeper's cell.",
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "id",
-        "map_id",
-        "kind",
-        "x_cell",
-        "y_cell",
-        "portrait"
-      ],
-      "type": "object"
-    },
-    "ShopCounterPatch": {
-      "additionalProperties": false,
-      "description": "One row of the cartridge's counter table.",
-      "properties": {
-        "greeting": {
-          "additionalProperties": false,
-          "description": "A shop's greeting word: which noun names its trade.",
-          "properties": {
-            "index": {
-              "default": 0,
-              "description": "The greeting word's index: the shop's index in its group\n(`$FFFFECD1`).",
-              "format": "uint",
-              "minimum": 0,
-              "type": [
-                "integer",
-                "null"
-              ]
-            },
-            "text_variant": {
-              "default": 0,
-              "description": "The word's high byte, the shop's text variant (`$FFFFE3EE`).",
-              "format": "uint8",
-              "maximum": 255,
-              "minimum": 0,
-              "type": [
-                "integer",
-                "null"
-              ]
-            },
-            "trade_fragment": {
-              "default": 0,
-              "description": "`0` weapons, `1` armor, anything else items.",
-              "format": "uint8",
-              "maximum": 255,
-              "minimum": 0,
-              "type": [
-                "integer",
-                "null"
-              ]
-            }
-          },
-          "type": [
-            "object",
-            "null"
-          ]
-        },
-        "group": {
-          "additionalProperties": false,
-          "default": {
-            "id": 0,
-            "name": null
-          },
-          "description": "The selector's group (`$FFFFECD0`'s high byte): `0` inn, `1` shop,\n`2` a shop with its own dialogue.",
-          "properties": {
-            "id": {
-              "description": "`0` inn, `1` shop, `2` a shop with its own dialogue.",
-              "format": "uint8",
-              "maximum": 255,
-              "minimum": 0,
-              "type": "integer"
-            },
-            "name": {
-              "description": "The pack's name for it; `None` for a group the table does not name.",
-              "type": [
-                "string",
-                "null"
-              ]
-            }
-          },
-          "type": [
-            "object",
-            "null"
-          ]
-        },
-        "id": {
-          "description": "The row's index in `ShopCounters`.",
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "inn_index": {
-          "default": null,
-          "description": "The inn this row is, for an inn.",
-          "format": "uint",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "kind": {
-          "description": "`\"inn\"` or `\"shop\"`.",
-          "type": "string"
-        },
-        "live": {
-          "default": true,
-          "description": "Whether the row is reachable in the game. Three Tonoe rows are dead.",
-          "type": [
+            "null",
             "boolean",
-            "null"
-          ]
-        },
-        "map_id": {
-          "description": "The map the counter stands on.",
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "portrait": {
-          "description": "The shopkeeper's portrait art address.",
-          "type": "string"
-        },
-        "shop_inventory_index": {
-          "default": null,
-          "description": "The `ShopInventories` list this row sells, for a shop.",
-          "format": "uint",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "x_cell": {
-          "description": "The shopkeeper's cell.",
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "y_cell": {
-          "description": "The shopkeeper's cell.",
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "type": "object"
-    },
-    "ShopGreeting": {
-      "additionalProperties": false,
-      "description": "A shop's greeting word: which noun names its trade.",
-      "properties": {
-        "index": {
-          "default": 0,
-          "description": "The greeting word's index: the shop's index in its group\n(`$FFFFECD1`).",
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "text_variant": {
-          "default": 0,
-          "description": "The word's high byte, the shop's text variant (`$FFFFE3EE`).",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "trade_fragment": {
-          "default": 0,
-          "description": "`0` weapons, `1` armor, anything else items.",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "type": "object"
-    },
-    "ShopGroup": {
-      "additionalProperties": false,
-      "description": "A counter's selector group.",
-      "properties": {
-        "id": {
-          "description": "`0` inn, `1` shop, `2` a shop with its own dialogue.",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "name": {
-          "description": "The pack's name for it; `None` for a group the table does not name.",
-          "type": [
             "string",
-            "null"
+            "integer"
           ]
-        }
-      },
-      "required": [
-        "id"
-      ],
-      "type": "object"
-    },
-    "ShopInventoryNew": {
-      "additionalProperties": false,
-      "description": "One `ShopInventories` list.",
-      "properties": {
-        "index": {
-          "description": "The list's index.",
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
         },
-        "items": {
-          "description": "The items it sells, in menu order. Stock is unlimited.",
+        {
           "items": {
-            "$ref": "#/$defs/ShopItem"
+            "$ref": "#/$defs/any"
           },
           "type": "array"
-        }
-      },
-      "required": [
-        "index",
-        "items"
-      ],
-      "type": "object"
-    },
-    "ShopInventoryPatch": {
-      "additionalProperties": false,
-      "description": "One `ShopInventories` list.",
-      "properties": {
-        "index": {
-          "description": "The list's index.",
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
         },
-        "items": {
-          "description": "The items it sells, in menu order. Stock is unlimited.",
-          "items": {
-            "$ref": "#/$defs/ShopItem"
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/any"
           },
-          "type": "array"
+          "propertyNames": {
+            "not": {
+              "pattern": "^\\$"
+            }
+          },
+          "type": "object"
         }
-      },
-      "type": "object"
-    },
-    "ShopItem": {
-      "additionalProperties": false,
-      "description": "One item a shop sells.",
-      "properties": {
-        "buy_price": {
-          "description": "The record's price word, spent unchanged (`ps4.asm:135153`).",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "description": {
-          "default": "",
-          "description": "What the buy list says of the item under its cursor: the item's\n`InventoryDescriptions` line (`ps4.asm:344143`), which `loc_65BCC`\nfinds by the item id less one (`ps4.asm:135947-135957`).",
-          "type": "string"
-        },
-        "display_name": {
-          "description": "The cartridge's name for the item.",
-          "type": "string"
-        },
-        "item_id": {
-          "description": "The `InventoryData` index.",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "symbol": {
-          "description": "The disassembly's symbol.",
-          "type": "string"
-        }
-      },
-      "required": [
-        "item_id",
-        "buy_price",
-        "display_name",
-        "symbol"
-      ],
-      "type": "object"
-    },
-    "ShopPortraitPatch": {
-      "additionalProperties": false,
-      "description": "A shopkeeper portrait the counters point at by ROM art address.",
-      "properties": {
-        "art": {
-          "description": "The ROM address of the portrait's art, as the counters spell it.",
-          "type": "string"
-        },
-        "png": {
-          "description": "The extracted PNG, relative to the pack directory.",
-          "type": "string"
-        }
-      },
-      "type": "object"
+      ]
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "additionalProperties": false,
-  "description": "Sparse JSON patch schema for `patches/shops.json`, generated from `psiv-data` Rust types with strict unknown-field rejection (`additionalProperties: false`).",
-  "properties": {
-    "counters": {
-      "description": "Every counter row, in table order.",
-      "oneOf": [
-        {
-          "additionalProperties": {
-            "$ref": "#/$defs/ShopCounterPatch"
-          },
-          "description": "Sparse ID-keyed patch map keyed by `id`, plus optional `$add` / `$delete` lists.",
-          "properties": {
-            "$add": {
-              "description": "Explicit list of complete new records to append (each must carry a unique `id`).",
-              "items": {
-                "$ref": "#/$defs/ShopCounterNew"
-              },
-              "minItems": 1,
-              "type": "array"
-            },
-            "$delete": {
-              "description": "Explicit list of existing `id` keys to delete from this table.",
-              "items": {
-                "minimum": 0,
-                "type": "integer"
-              },
-              "minItems": 1,
-              "type": "array"
-            }
-          },
-          "propertyNames": {
-            "anyOf": [
-              {
-                "const": "$add"
-              },
-              {
-                "const": "$delete"
-              },
-              {
-                "pattern": "^(0|[1-9][0-9]*)$"
-              }
-            ]
-          },
-          "type": "object"
-        },
-        {
-          "description": "Array of partial record patches, each carrying `id`.",
-          "items": {
-            "$ref": "#/$defs/ShopCounterPatch",
-            "required": [
-              "id"
-            ]
-          },
-          "type": "array"
-        }
-      ]
-    },
-    "inns": {
-      "description": "The inn rate words, in table order.",
-      "oneOf": [
-        {
-          "additionalProperties": {
-            "$ref": "#/$defs/InnRecordPatch"
-          },
-          "description": "Sparse ID-keyed patch map keyed by `index`, plus optional `$add` / `$delete` lists.",
-          "properties": {
-            "$add": {
-              "description": "Explicit list of complete new records to append (each must carry a unique `index`).",
-              "items": {
-                "$ref": "#/$defs/InnRecordNew"
-              },
-              "minItems": 1,
-              "type": "array"
-            },
-            "$delete": {
-              "description": "Explicit list of existing `index` keys to delete from this table.",
-              "items": {
-                "minimum": 0,
-                "type": "integer"
-              },
-              "minItems": 1,
-              "type": "array"
-            }
-          },
-          "propertyNames": {
-            "anyOf": [
-              {
-                "const": "$add"
-              },
-              {
-                "const": "$delete"
-              },
-              {
-                "pattern": "^(0|[1-9][0-9]*)$"
-              }
-            ]
-          },
-          "type": "object"
-        },
-        {
-          "description": "Array of partial record patches, each carrying `index`.",
-          "items": {
-            "$ref": "#/$defs/InnRecordPatch",
-            "required": [
-              "index"
-            ]
-          },
-          "type": "array"
-        }
-      ]
-    },
-    "inventories": {
-      "description": "The `ShopInventories` lists, in table order.",
-      "oneOf": [
-        {
-          "additionalProperties": {
-            "$ref": "#/$defs/ShopInventoryPatch"
-          },
-          "description": "Sparse ID-keyed patch map keyed by `index`, plus optional `$add` / `$delete` lists.",
-          "properties": {
-            "$add": {
-              "description": "Explicit list of complete new records to append (each must carry a unique `index`).",
-              "items": {
-                "$ref": "#/$defs/ShopInventoryNew"
-              },
-              "minItems": 1,
-              "type": "array"
-            },
-            "$delete": {
-              "description": "Explicit list of existing `index` keys to delete from this table.",
-              "items": {
-                "minimum": 0,
-                "type": "integer"
-              },
-              "minItems": 1,
-              "type": "array"
-            }
-          },
-          "propertyNames": {
-            "anyOf": [
-              {
-                "const": "$add"
-              },
-              {
-                "const": "$delete"
-              },
-              {
-                "pattern": "^(0|[1-9][0-9]*)$"
-              }
-            ]
-          },
-          "type": "object"
-        },
-        {
-          "description": "Array of partial record patches, each carrying `index`.",
-          "items": {
-            "$ref": "#/$defs/ShopInventoryPatch",
-            "required": [
-              "index"
-            ]
-          },
-          "type": "array"
-        }
-      ]
-    },
-    "lines": {
+  "anyOf": [
+    {
       "additionalProperties": false,
-      "default": {
-        "farewell": [],
-        "inn_farewell": []
-      },
-      "description": "The window's own lines, decoded from the cartridge.",
       "properties": {
-        "farewell": {
-          "description": "The shopkeeper's farewell when Cancel leaves the BUY/SELL menu,\n`loc_682A4`'s four lines by text variant (`$FFFFE3EE`).",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
+        "counters": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^(0|[1-9][0-9]{0,14})$": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "greeting": {
+                          "anyOf": [
+                            {
+                              "anyOf": [
+                                {
+                                  "type": "null"
+                                },
+                                {
+                                  "anyOf": [
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "index": {
+                                          "anyOf": [
+                                            {
+                                              "maximum": 9007199254740991,
+                                              "minimum": 0,
+                                              "type": "integer"
+                                            },
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "$unset": {
+                                                  "const": true
+                                                }
+                                              },
+                                              "required": [
+                                                "$unset"
+                                              ],
+                                              "type": "object"
+                                            }
+                                          ]
+                                        },
+                                        "text_variant": {
+                                          "anyOf": [
+                                            {
+                                              "maximum": 255,
+                                              "minimum": 0,
+                                              "type": "integer"
+                                            },
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "$unset": {
+                                                  "const": true
+                                                }
+                                              },
+                                              "required": [
+                                                "$unset"
+                                              ],
+                                              "type": "object"
+                                            }
+                                          ]
+                                        },
+                                        "trade_fragment": {
+                                          "anyOf": [
+                                            {
+                                              "maximum": 255,
+                                              "minimum": 0,
+                                              "type": "integer"
+                                            },
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "$unset": {
+                                                  "const": true
+                                                }
+                                              },
+                                              "required": [
+                                                "$unset"
+                                              ],
+                                              "type": "object"
+                                            }
+                                          ]
+                                        }
+                                      },
+                                      "type": "object"
+                                    },
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "$replace": {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "index": {
+                                              "maximum": 9007199254740991,
+                                              "minimum": 0,
+                                              "type": "integer"
+                                            },
+                                            "text_variant": {
+                                              "maximum": 255,
+                                              "minimum": 0,
+                                              "type": "integer"
+                                            },
+                                            "trade_fragment": {
+                                              "maximum": 255,
+                                              "minimum": 0,
+                                              "type": "integer"
+                                            }
+                                          },
+                                          "type": "object"
+                                        }
+                                      },
+                                      "required": [
+                                        "$replace"
+                                      ],
+                                      "type": "object"
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "$unset": {
+                                  "const": true
+                                }
+                              },
+                              "required": [
+                                "$unset"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "group": {
+                          "anyOf": [
+                            {
+                              "anyOf": [
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "id": {
+                                      "maximum": 255,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "name": {
+                                      "anyOf": [
+                                        {
+                                          "anyOf": [
+                                            {
+                                              "type": "null"
+                                            },
+                                            {
+                                              "maxLength": 4294967295,
+                                              "type": "string"
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "$unset": {
+                                              "const": true
+                                            }
+                                          },
+                                          "required": [
+                                            "$unset"
+                                          ],
+                                          "type": "object"
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "type": "object"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "$replace": {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "id": {
+                                          "maximum": 255,
+                                          "minimum": 0,
+                                          "type": "integer"
+                                        },
+                                        "name": {
+                                          "anyOf": [
+                                            {
+                                              "type": "null"
+                                            },
+                                            {
+                                              "maxLength": 4294967295,
+                                              "type": "string"
+                                            }
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "id"
+                                      ],
+                                      "type": "object"
+                                    }
+                                  },
+                                  "required": [
+                                    "$replace"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "$unset": {
+                                  "const": true
+                                }
+                              },
+                              "required": [
+                                "$unset"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "inn_index": {
+                          "anyOf": [
+                            {
+                              "anyOf": [
+                                {
+                                  "type": "null"
+                                },
+                                {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                }
+                              ]
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "$unset": {
+                                  "const": true
+                                }
+                              },
+                              "required": [
+                                "$unset"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "kind": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        },
+                        "live": {
+                          "anyOf": [
+                            {
+                              "type": "boolean"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "$unset": {
+                                  "const": true
+                                }
+                              },
+                              "required": [
+                                "$unset"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "map_id": {
+                          "maximum": 65535,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "portrait": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        },
+                        "shop_inventory_index": {
+                          "anyOf": [
+                            {
+                              "anyOf": [
+                                {
+                                  "type": "null"
+                                },
+                                {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                }
+                              ]
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "$unset": {
+                                  "const": true
+                                }
+                              },
+                              "required": [
+                                "$unset"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "x_cell": {
+                          "maximum": 65535,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "y_cell": {
+                          "maximum": 65535,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "$replace": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "greeting": {
+                              "anyOf": [
+                                {
+                                  "type": "null"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "index": {
+                                      "maximum": 9007199254740991,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "text_variant": {
+                                      "maximum": 255,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "trade_fragment": {
+                                      "maximum": 255,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    }
+                                  },
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            "group": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "id": {
+                                  "maximum": 255,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "name": {
+                                  "anyOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "id"
+                              ],
+                              "type": "object"
+                            },
+                            "inn_index": {
+                              "anyOf": [
+                                {
+                                  "type": "null"
+                                },
+                                {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                }
+                              ]
+                            },
+                            "kind": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            },
+                            "live": {
+                              "type": "boolean"
+                            },
+                            "map_id": {
+                              "maximum": 65535,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "portrait": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            },
+                            "shop_inventory_index": {
+                              "anyOf": [
+                                {
+                                  "type": "null"
+                                },
+                                {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                }
+                              ]
+                            },
+                            "x_cell": {
+                              "maximum": 65535,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "y_cell": {
+                              "maximum": 65535,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "map_id",
+                            "portrait",
+                            "x_cell",
+                            "y_cell"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "$replace"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              },
+              "properties": {
+                "$add": {
+                  "additionalProperties": false,
+                  "minProperties": 1,
+                  "patternProperties": {
+                    "^(0|[1-9][0-9]{0,14})$": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "greeting": {
+                          "anyOf": [
+                            {
+                              "type": "null"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "index": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "text_variant": {
+                                  "maximum": 255,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "trade_fragment": {
+                                  "maximum": 255,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                }
+                              },
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "group": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "id": {
+                              "maximum": 255,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "name": {
+                              "anyOf": [
+                                {
+                                  "type": "null"
+                                },
+                                {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "id"
+                          ],
+                          "type": "object"
+                        },
+                        "inn_index": {
+                          "anyOf": [
+                            {
+                              "type": "null"
+                            },
+                            {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          ]
+                        },
+                        "kind": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        },
+                        "live": {
+                          "type": "boolean"
+                        },
+                        "map_id": {
+                          "maximum": 65535,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "portrait": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        },
+                        "shop_inventory_index": {
+                          "anyOf": [
+                            {
+                              "type": "null"
+                            },
+                            {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          ]
+                        },
+                        "x_cell": {
+                          "maximum": 65535,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "y_cell": {
+                          "maximum": 65535,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "map_id",
+                        "portrait",
+                        "x_cell",
+                        "y_cell"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                },
+                "$delete": {
+                  "items": {
+                    "maximum": 999999999999999,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "minItems": 1,
+                  "type": "array",
+                  "uniqueItems": true
+                }
+              },
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$replace": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "greeting": {
+                        "anyOf": [
+                          {
+                            "type": "null"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "index": {
+                                "maximum": 9007199254740991,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "text_variant": {
+                                "maximum": 255,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "trade_fragment": {
+                                "maximum": 255,
+                                "minimum": 0,
+                                "type": "integer"
+                              }
+                            },
+                            "type": "object"
+                          }
+                        ]
+                      },
+                      "group": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "maximum": 255,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "name": {
+                            "anyOf": [
+                              {
+                                "type": "null"
+                              },
+                              {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id"
+                        ],
+                        "type": "object"
+                      },
+                      "id": {
+                        "maximum": 999999999999999,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "inn_index": {
+                        "anyOf": [
+                          {
+                            "type": "null"
+                          },
+                          {
+                            "maximum": 9007199254740991,
+                            "minimum": 0,
+                            "type": "integer"
+                          }
+                        ]
+                      },
+                      "kind": {
+                        "maxLength": 4294967295,
+                        "type": "string"
+                      },
+                      "live": {
+                        "type": "boolean"
+                      },
+                      "map_id": {
+                        "maximum": 65535,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "portrait": {
+                        "maxLength": 4294967295,
+                        "type": "string"
+                      },
+                      "shop_inventory_index": {
+                        "anyOf": [
+                          {
+                            "type": "null"
+                          },
+                          {
+                            "maximum": 9007199254740991,
+                            "minimum": 0,
+                            "type": "integer"
+                          }
+                        ]
+                      },
+                      "x_cell": {
+                        "maximum": 65535,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "y_cell": {
+                        "maximum": 65535,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "map_id",
+                      "portrait",
+                      "x_cell",
+                      "y_cell",
+                      "id"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "$replace"
+              ],
+              "type": "object"
+            }
+          ]
         },
-        "inn_farewell": {
-          "description": "The innkeeper's when Cancel or NO refuses the bill, by inn text\nvariant.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
+        "inns": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^(0|[1-9][0-9]{0,14})$": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "rate_per_character": {
+                          "maximum": 4294967295,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "text_variant": {
+                          "anyOf": [
+                            {
+                              "maximum": 255,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "$unset": {
+                                  "const": true
+                                }
+                              },
+                              "required": [
+                                "$unset"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "$replace": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "rate_per_character": {
+                              "maximum": 4294967295,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "text_variant": {
+                              "maximum": 255,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "rate_per_character"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "$replace"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              },
+              "properties": {
+                "$add": {
+                  "additionalProperties": false,
+                  "minProperties": 1,
+                  "patternProperties": {
+                    "^(0|[1-9][0-9]{0,14})$": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "rate_per_character": {
+                          "maximum": 4294967295,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "text_variant": {
+                          "maximum": 255,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "rate_per_character"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                },
+                "$delete": {
+                  "items": {
+                    "maximum": 999999999999999,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "minItems": 1,
+                  "type": "array",
+                  "uniqueItems": true
+                }
+              },
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$replace": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "index": {
+                        "maximum": 999999999999999,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "rate_per_character": {
+                        "maximum": 4294967295,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "text_variant": {
+                        "maximum": 255,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "rate_per_character",
+                      "index"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "$replace"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "inventories": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^(0|[1-9][0-9]{0,14})$": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "items": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "buy_price": {
+                                "maximum": 4294967295,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "description": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "display_name": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "item_id": {
+                                "maximum": 255,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "symbol": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "buy_price",
+                              "display_name",
+                              "item_id",
+                              "symbol"
+                            ],
+                            "type": "object"
+                          },
+                          "maxItems": 4294967295,
+                          "type": "array"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "$replace": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "items": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "buy_price": {
+                                    "maximum": 4294967295,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "description": {
+                                    "maxLength": 4294967295,
+                                    "type": "string"
+                                  },
+                                  "display_name": {
+                                    "maxLength": 4294967295,
+                                    "type": "string"
+                                  },
+                                  "item_id": {
+                                    "maximum": 255,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "symbol": {
+                                    "maxLength": 4294967295,
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "buy_price",
+                                  "display_name",
+                                  "item_id",
+                                  "symbol"
+                                ],
+                                "type": "object"
+                              },
+                              "maxItems": 4294967295,
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "items"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "$replace"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              },
+              "properties": {
+                "$add": {
+                  "additionalProperties": false,
+                  "minProperties": 1,
+                  "patternProperties": {
+                    "^(0|[1-9][0-9]{0,14})$": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "items": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "buy_price": {
+                                "maximum": 4294967295,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "description": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "display_name": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "item_id": {
+                                "maximum": 255,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "symbol": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "buy_price",
+                              "display_name",
+                              "item_id",
+                              "symbol"
+                            ],
+                            "type": "object"
+                          },
+                          "maxItems": 4294967295,
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "items"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                },
+                "$delete": {
+                  "items": {
+                    "maximum": 999999999999999,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "minItems": 1,
+                  "type": "array",
+                  "uniqueItems": true
+                }
+              },
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$replace": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "index": {
+                        "maximum": 999999999999999,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "items": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "buy_price": {
+                              "maximum": 4294967295,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "description": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            },
+                            "display_name": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            },
+                            "item_id": {
+                              "maximum": 255,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "symbol": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "buy_price",
+                            "display_name",
+                            "item_id",
+                            "symbol"
+                          ],
+                          "type": "object"
+                        },
+                        "maxItems": 4294967295,
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "items",
+                      "index"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "$replace"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "lines": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "farewell": {
+                      "items": {
+                        "maxLength": 4294967295,
+                        "type": "string"
+                      },
+                      "maxItems": 4294967295,
+                      "type": "array"
+                    },
+                    "inn_farewell": {
+                      "items": {
+                        "maxLength": 4294967295,
+                        "type": "string"
+                      },
+                      "maxItems": 4294967295,
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "$replace": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "farewell": {
+                          "items": {
+                            "maxLength": 4294967295,
+                            "type": "string"
+                          },
+                          "maxItems": 4294967295,
+                          "type": "array"
+                        },
+                        "inn_farewell": {
+                          "items": {
+                            "maxLength": 4294967295,
+                            "type": "string"
+                          },
+                          "maxItems": 4294967295,
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "farewell",
+                        "inn_farewell"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "$replace"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$unset": {
+                  "const": true
+                }
+              },
+              "required": [
+                "$unset"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "portraits": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "patternProperties": {
+                    "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "art": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "$replace": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "art": {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "art"
+                              ],
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "$replace"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    }
+                  },
+                  "properties": {},
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "$replace": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "art": {
+                            "maxLength": 4294967295,
+                            "type": "string"
+                          },
+                          "png": {
+                            "pattern": "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "art",
+                          "png"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "$replace"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$unset": {
+                  "const": true
+                }
+              },
+              "required": [
+                "$unset"
+              ],
+              "type": "object"
+            }
+          ]
         }
       },
-      "type": [
-        "object",
-        "null"
-      ]
+      "type": "object"
     },
-    "portraits": {
-      "description": "The shopkeeper portraits, by art address.",
-      "oneOf": [
-        {
-          "additionalProperties": {
-            "$ref": "#/$defs/ShopPortraitPatch"
+    {
+      "additionalProperties": false,
+      "properties": {
+        "$replace": {
+          "additionalProperties": false,
+          "properties": {
+            "counters": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "greeting": {
+                    "anyOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "index": {
+                            "maximum": 9007199254740991,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "text_variant": {
+                            "maximum": 255,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "trade_fragment": {
+                            "maximum": 255,
+                            "minimum": 0,
+                            "type": "integer"
+                          }
+                        },
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "group": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "maximum": 255,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "name": {
+                        "anyOf": [
+                          {
+                            "type": "null"
+                          },
+                          {
+                            "maxLength": 4294967295,
+                            "type": "string"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id"
+                    ],
+                    "type": "object"
+                  },
+                  "id": {
+                    "maximum": 999999999999999,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "inn_index": {
+                    "anyOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "maximum": 9007199254740991,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    ]
+                  },
+                  "kind": {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  },
+                  "live": {
+                    "type": "boolean"
+                  },
+                  "map_id": {
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "portrait": {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  },
+                  "shop_inventory_index": {
+                    "anyOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "maximum": 9007199254740991,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    ]
+                  },
+                  "x_cell": {
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "y_cell": {
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "map_id",
+                  "portrait",
+                  "x_cell",
+                  "y_cell",
+                  "id"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "inns": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "index": {
+                    "maximum": 999999999999999,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "rate_per_character": {
+                    "maximum": 4294967295,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "text_variant": {
+                    "maximum": 255,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "rate_per_character",
+                  "index"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "inventories": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "index": {
+                    "maximum": 999999999999999,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "items": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "buy_price": {
+                          "maximum": 4294967295,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "description": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        },
+                        "display_name": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        },
+                        "item_id": {
+                          "maximum": 255,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "symbol": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "buy_price",
+                        "display_name",
+                        "item_id",
+                        "symbol"
+                      ],
+                      "type": "object"
+                    },
+                    "maxItems": 4294967295,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "items",
+                  "index"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "lines": {
+              "additionalProperties": false,
+              "properties": {
+                "farewell": {
+                  "items": {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  },
+                  "maxItems": 4294967295,
+                  "type": "array"
+                },
+                "inn_farewell": {
+                  "items": {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  },
+                  "maxItems": 4294967295,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "farewell",
+                "inn_farewell"
+              ],
+              "type": "object"
+            },
+            "portraits": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "art": {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  },
+                  "png": {
+                    "pattern": "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "art",
+                  "png"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
           },
-          "description": "Sparse ID-keyed patch map keyed by `png`.",
-          "propertyNames": {
-            "minLength": 1
-          },
+          "required": [
+            "counters",
+            "inns",
+            "inventories"
+          ],
           "type": "object"
-        },
-        {
-          "description": "Array of partial record patches, each carrying `png`.",
-          "items": {
-            "$ref": "#/$defs/ShopPortraitPatch",
-            "required": [
-              "png"
-            ]
-          },
-          "type": "array"
-        },
-        {
-          "type": "null"
         }
-      ]
+      },
+      "required": [
+        "$replace"
+      ],
+      "type": "object"
     }
-  },
-  "title": "PSIV Mod Patch Schema (shops.json)",
-  "type": "object"
+  ],
+  "description": "`patches/shops.json` in an overlay: a sparse patch the kit composes over the root's `shops.json`.",
+  "title": "PSIV patch: shops.json"
 }

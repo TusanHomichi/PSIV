@@ -1,5 +1,5 @@
 //! Zero-ROM CLI integration tests for Wave 4A mod tools & pack self-check:
-//! - `psiv-pack mod init` (templates, `--dependency`, `--total-conversion`, `--entry-map`,
+//! - `psiv-pack mod init` (templates, `--requires`, `--total-conversion`, `--entry-map`,
 //!   `--entry-spawn`, `--example`, `--schemas-dir`, `.vscode/settings.json`)
 //! - `psiv-pack mod check --strict`
 //! - `psiv-pack mod map-export` / `psiv-pack mod map-import`
@@ -49,7 +49,7 @@ fn mod_init_templates_vscode_schemas_and_example_pass_strict_check() {
     let pack = sandbox_pack();
     let scratch = psiv_testkit::scratch_dir("mod-tools-init");
 
-    // 1. Prerequisite mod so we can test `--dependency`.
+    // 1. Prerequisite mod so we can test `--requires`.
     let base_mod = scratch.join("core-lib");
     let out = run_psiv_pack([
         "mod",
@@ -59,8 +59,6 @@ fn mod_init_templates_vscode_schemas_and_example_pass_strict_check() {
         "core-lib",
         "--name",
         "Core Lib",
-        "--order",
-        "10",
     ]);
     assert!(
         out.status.success(),
@@ -70,7 +68,7 @@ fn mod_init_templates_vscode_schemas_and_example_pass_strict_check() {
     assert!(base_mod.join("scenes").is_dir());
     assert!(base_mod.join(".vscode/settings.json").is_file());
 
-    // 2. Full-featured mod init with `--dependency`, `--entry-map`, `--entry-spawn`,
+    // 2. Full-featured mod init with `--requires`, `--entry-map`, `--entry-spawn`,
     //    `--example`, and `--schemas-dir`.
     let schemas_dir = scratch.join("schemas");
     fs::create_dir_all(&schemas_dir).unwrap();
@@ -89,7 +87,7 @@ fn mod_init_templates_vscode_schemas_and_example_pass_strict_check() {
         "0.2.0",
         "--author",
         "Fieldmouse",
-        "--dependency",
+        "--requires",
         "core-lib",
         "--entry-map",
         "0x010",
@@ -108,10 +106,10 @@ fn mod_init_templates_vscode_schemas_and_example_pass_strict_check() {
     let manifest: Value =
         serde_json::from_str(&fs::read_to_string(campaign_mod.join("mod.json")).unwrap()).unwrap();
     assert_eq!(manifest["id"], "starlight");
-    assert_eq!(manifest["dependencies"], json!(["core-lib"]));
-    assert!(manifest.get("replaces_base").is_none_or(|v| v == false));
-    assert_eq!(manifest["entry_map"], 16);
-    assert_eq!(manifest["entry_spawn"], 0);
+    assert_eq!(manifest["requires"], json!({"core-lib": "*"}));
+    assert_eq!(manifest["kind"], "overlay");
+    assert_eq!(manifest["game"]["psiv"]["entry_map"], 16);
+    assert_eq!(manifest["game"]["psiv"]["entry_spawn"], 0);
 
     let expected_schemas = ["..", "..", "schemas"].join("/");
     let vscode: Value = serde_json::from_str(
@@ -153,7 +151,8 @@ fn mod_init_templates_vscode_schemas_and_example_pass_strict_check() {
     assert!(stdout.contains("ok: 2 mod(s)"), "{stdout}");
     assert!(stdout.contains("1 mod scene(s)"), "{stdout}");
 
-    // 4. `--total-conversion` writes `replaces_base: true` and enforces standalone pack isolation.
+    // 4. `--total-conversion` writes `kind: total_conversion`, a root that must
+    //    carry the whole game: a folder of edits alone is refused.
     let tc_mod = scratch.join("mods/standalone-tc");
     let tc_init = run_psiv_pack([
         "mod",
@@ -174,9 +173,9 @@ fn mod_init_templates_vscode_schemas_and_example_pass_strict_check() {
     );
     let tc_manifest: Value =
         serde_json::from_str(&fs::read_to_string(tc_mod.join("mod.json")).unwrap()).unwrap();
-    assert_eq!(tc_manifest["replaces_base"], true);
-    assert_eq!(tc_manifest["entry_map"], 16);
-    assert_eq!(tc_manifest["entry_spawn"], 0);
+    assert_eq!(tc_manifest["kind"], "total_conversion");
+    assert_eq!(tc_manifest["game"]["psiv"]["entry_map"], 16);
+    assert_eq!(tc_manifest["game"]["psiv"]["entry_spawn"], 0);
 
     let tc_check = run_psiv_pack([
         "mod",
@@ -373,7 +372,13 @@ fn verify_passes_on_sandbox_pack_and_fails_on_corrupted_copy() {
     );
     let out1 = String::from_utf8_lossy(&run1.stdout);
     assert!(out1.contains("verify ok:"), "{out1}");
-    assert!(out1.contains("format_version: 4"), "{out1}");
+    assert!(
+        out1.contains(&format!(
+            "format_version: {}",
+            psiv_data::PACK_FORMAT_VERSION
+        )),
+        "{out1}"
+    );
     assert!(out1.contains("maps:           2"), "{out1}");
     assert!(out1.contains("dialogue_trees: 1"), "{out1}");
     assert!(out1.contains("battle:         2 enemies"), "{out1}");

@@ -4,8 +4,6 @@
 //! Only constructed when [`ModTitleState::needs_title_overlay`] is true, so
 //! vanilla runs allocate zero nodes and preserve 100% retail title parity.
 
-use std::path::PathBuf;
-
 use godot::classes::box_container::AlignmentMode;
 use godot::classes::control::{LayoutPreset, MouseFilter, SizeFlags};
 use godot::classes::{
@@ -15,25 +13,22 @@ use godot::classes::{
 };
 use godot::global::{HorizontalAlignment, JoyAxis, JoyButton, Key};
 use godot::prelude::*;
-use psiv_data::ModUserSettings;
+use kit_pack::PackId;
 use psiv_data::settings::ControllerGlyphs;
 use psiv_runtime::TitlePhase;
 
 use crate::input_remap::{active_controller_glyphs, record_joypad_input, record_keyboard_input};
-use crate::install::{self, Install, PackPaths, set_session_ignore_mods};
-use crate::mod_ui::manager_state::{auto_sort_draft_settings, prevalidate_and_persist_draft};
+use crate::mod_ui::manager_state::{ManagerModel, ModsRequest};
 use crate::mod_ui::title_overlay_layout::{
     ModModalLayout, ModRowEntry, OverlayNodes, build_mod_row_card, left_label, make_hbox,
     make_row_btn, make_vbox, set_margins, set_vis,
 };
 use crate::mod_ui::{
-    ModRowStatus, ModTitleState, apply_mod_move_to_user_settings,
-    apply_mod_toggle_to_user_settings, build_mod_list_with_profile, count_discovered_mods,
-    format_active_mods_banner, format_mods_button_label, format_save_profile_notice,
-    title_hud_visibility, toggle_mod_in_source,
+    ModTitleState, format_active_mods_banner, format_mods_button_label, format_save_profile_notice,
+    title_hud_visibility,
 };
 use crate::options_ui::StickAxisState;
-use crate::settings_store::SettingsStore;
+use crate::save_dir::SaveProfileNotice;
 use crate::shell_ui::{
     BORDER_FOCUS, BORDER_GLASS, BlurBackdrop, LAYER_TITLE_MODS, OverlayBounds, PanelTransition,
     PromptAction, TEXT_BODY, TEXT_CYAN, TEXT_ERROR, TEXT_GOLD, TEXT_MUTED, ToastTone,
@@ -135,8 +130,8 @@ pub(crate) fn mod_modal_joy_command(
 }
 
 enum PendingAction {
-    Toggle(PathBuf, String, bool),
-    MoveOrder(Vec<String>, String, isize),
+    Toggle(PackId, bool),
+    MoveOrder(PackId, isize),
 }
 
 #[derive(Default)]
@@ -144,15 +139,16 @@ struct ModalState {
     notice_dismissed: bool,
     modal_open: bool,
     on_demand_open: bool,
-    pending_reload: bool,
     can_reload: bool,
-    draft_user_mods: ModUserSettings,
+    /// The open screen's model, scanned when it opens.
+    model: Option<ManagerModel>,
     pending_toast: Option<(ToastTone, String, String)>,
+    /// What Apply asks `Field` to do.
+    request: Option<ModsRequest>,
     pending_action: Option<PendingAction>,
     nav: ModListNav,
     stick: StickAxisState,
     row_entries: Vec<ModRowEntry>,
-    ordered_ids: Vec<String>,
     m_key_down: bool,
     esc_key_down: bool,
 }
@@ -191,7 +187,6 @@ pub(crate) struct TitleModsOverlay {
 
 impl TitleModsOverlay {
     pub(crate) fn create(state: ModTitleState) -> Gd<Self> {
-        let draft_user_mods = state.user_mods.clone();
         Gd::from_init_fn(|base| Self {
             base,
             state,
@@ -200,16 +195,17 @@ impl TitleModsOverlay {
             last_glyphs: ControllerGlyphs::Keyboard,
             ui_scale_pct: 100,
             last_viewport: Vector2::new(1280.0, 800.0),
-            modal: ModalState {
-                draft_user_mods,
-                ..ModalState::default()
-            },
+            modal: ModalState::default(),
             ui: OverlayNodes::default(),
         })
     }
 
     pub(crate) fn take_pending_toast(&mut self) -> Option<(ToastTone, String, String)> {
         self.modal.pending_toast.take()
+    }
+
+    pub(crate) fn take_request(&mut self) -> Option<ModsRequest> {
+        self.modal.request.take()
     }
 
     pub(crate) fn set_ui_scale_pct(&mut self, ui_scale_pct: u8) {
@@ -241,7 +237,7 @@ impl TitleModsOverlay {
     fn hud_visibility(&self) -> crate::mod_ui::TitleHudVisibility {
         title_hud_visibility(
             self.phase,
-            &self.state.active_mods,
+            &self.state.active,
             self.state.discovered_count,
             &self.state.source,
             self.state.save_notice.as_ref(),
@@ -261,8 +257,7 @@ impl TitleModsOverlay {
 
     fn show_modal(&mut self) {
         self.modal.modal_open = true;
-        self.modal.draft_user_mods = self.state.user_mods.clone();
-        self.modal.pending_reload = false;
+        self.modal.model = Some(ManagerModel::scan(&self.state));
         self.modal.stick.clear();
         self.set_modal_status("", TEXT_CYAN);
         self.sync_modal_geometry();
@@ -342,6 +337,10 @@ impl TitleModsOverlay {
         self.last_glyphs = family;
         let scale = self.current_layout().scale;
         let hints: &[(PromptAction, &str)] = match family {
+            _ if !self.state.settings_writable => &[
+                (PromptAction::Navigate, "Move"),
+                (PromptAction::Cancel, "Close"),
+            ],
             ControllerGlyphs::Auto | ControllerGlyphs::Keyboard => &[
                 (PromptAction::Mods, "Toggle Mods"),
                 (PromptAction::Navigate, "Move"),
@@ -420,9 +419,9 @@ impl TitleModsOverlay {
             }
             ModModalCommand::ToggleSelected => {
                 if let Some(entry) = self.modal.row_entries.get(self.modal.nav.selected_index())
-                    && let Some((mod_dir, next_enabled)) = entry.toggle_target.clone()
+                    && let Some(next_enabled) = entry.toggle_target
                 {
-                    self.queue_toggle(mod_dir, entry.id.clone(), next_enabled);
+                    self.queue_toggle(entry.id.clone(), next_enabled);
                 }
             }
             ModModalCommand::MoveOrder(delta) => {
@@ -430,8 +429,7 @@ impl TitleModsOverlay {
                     && ((delta < 0 && entry.up_btn.is_some())
                         || (delta > 0 && entry.dn_btn.is_some()))
                 {
-                    let ids = self.modal.ordered_ids.clone();
-                    self.queue_move(ids, entry.id.clone(), delta);
+                    self.queue_move(entry.id.clone(), delta);
                 }
             }
             ModModalCommand::ApplyAndReload if self.modal.can_reload => self.on_apply_and_reload(),
@@ -441,11 +439,21 @@ impl TitleModsOverlay {
 
     fn on_dismiss_notice(&mut self) {
         self.modal.notice_dismissed = true;
+        if let Some(SaveProfileNotice::Moved(legacy)) = &self.state.save_notice
+            && let Err(error) = legacy.acknowledge()
+        {
+            godot_warn!("title mods: could not record the moved-saves notice: {error}");
+        }
         self.refresh_visibility();
     }
 
     fn on_rescan(&mut self) {
-        self.state.discovered_count = count_discovered_mods(&self.state.source);
+        let mut model = ManagerModel::scan(&self.state);
+        if let Some(old) = self.modal.model.take() {
+            model.rebase(old.draft);
+        }
+        self.state.discovered_count = model.discovered_count();
+        self.modal.model = Some(model);
         self.rebuild_modal_rows();
         let count = self.state.discovered_count;
         self.set_modal_status(
@@ -454,55 +462,32 @@ impl TitleModsOverlay {
         );
     }
 
-    fn on_auto_sort(&mut self) {
-        match auto_sort_draft_settings(&self.state.source, &mut self.modal.draft_user_mods) {
-            Ok(_) => {
-                self.set_modal_status(
-                    "Auto-sorted load order by dependencies. Choose Apply & Reload to apply.",
-                    TEXT_CYAN,
-                );
-                self.rebuild_modal_rows();
-            }
-            Err(err) => {
-                self.set_modal_status(&err, TEXT_ERROR);
-                self.modal.pending_toast =
-                    Some((ToastTone::Warning, "Auto-Sort Failed".to_owned(), err));
-            }
+    fn on_apply_suggestion(&mut self) {
+        if self
+            .modal
+            .model
+            .as_mut()
+            .is_some_and(ManagerModel::apply_suggestion)
+        {
+            self.set_modal_status(
+                "Applied the suggested load order. Choose Apply & Reload to apply.",
+                TEXT_CYAN,
+            );
+            self.rebuild_modal_rows();
         }
     }
 
     fn on_apply_and_reload(&mut self) {
-        let install = Install::current();
-        let (selected, _) = install::pack_directory(&install);
-        let base_pack = PackPaths::of(selected).read;
-        let settings_store = SettingsStore::load(&install);
-        let draft = self.modal.draft_user_mods.sanitized();
-
-        match prevalidate_and_persist_draft(
-            &base_pack,
-            &self.state.source,
-            &draft,
-            settings_store.path(),
-        ) {
-            Ok(saved_in_settings) => {
-                if !saved_in_settings {
-                    for entry in &self.modal.row_entries {
-                        if let Some((dir, next_enabled)) = entry.toggle_target.as_ref() {
-                            let desired = !*next_enabled;
-                            if let Err(err) = toggle_mod_in_source(&self.state.source, dir, desired)
-                            {
-                                self.set_modal_status(&err, TEXT_ERROR);
-                                return;
-                            }
-                        }
-                    }
-                }
-                self.state.user_mods = draft;
-                godot_print!("title mods: pre-validated mod changes; reloading");
-                set_session_ignore_mods(false);
-                self.base_mut().get_tree().reload_current_scene();
+        let Some(model) = self.modal.model.as_ref() else {
+            return;
+        };
+        match model.prevalidate() {
+            Ok(request) => {
+                godot_print!("title mods: pre-validated mod changes; asking to save and reload");
+                self.modal.request = Some(request);
             }
             Err(err) => {
+                let err = err.to_string();
                 godot_error!("title mods: pre-validation failed (settings kept intact): {err}");
                 self.set_modal_status(&err, TEXT_ERROR);
                 self.modal.pending_toast =
@@ -511,57 +496,51 @@ impl TitleModsOverlay {
         }
     }
 
-    fn queue_toggle(&mut self, mod_dir: PathBuf, mod_id: String, enabled: bool) {
+    fn queue_toggle(&mut self, mod_id: String, enabled: bool) {
+        let Ok(id) = PackId::new(&mod_id) else {
+            return;
+        };
         self.modal.nav.track_action(&mod_id, RowFocusKind::Toggle);
-        self.modal.pending_action = Some(PendingAction::Toggle(mod_dir, mod_id, enabled));
+        self.modal.pending_action = Some(PendingAction::Toggle(id, enabled));
     }
 
-    fn queue_move(&mut self, ordered_ids: Vec<String>, mod_id: String, delta: isize) {
+    fn queue_move(&mut self, mod_id: String, delta: isize) {
+        let Ok(id) = PackId::new(&mod_id) else {
+            return;
+        };
         let kind = if delta < 0 {
             RowFocusKind::MoveUp
         } else {
             RowFocusKind::MoveDown
         };
         self.modal.nav.track_action(&mod_id, kind);
-        self.modal.pending_action = Some(PendingAction::MoveOrder(ordered_ids, mod_id, delta));
+        self.modal.pending_action = Some(PendingAction::MoveOrder(id, delta));
     }
 
     fn apply_pending_action(&mut self) {
         let Some(action) = self.modal.pending_action.take() else {
             return;
         };
-        match action {
-            PendingAction::Toggle(_mod_dir, mod_id, enabled) => {
+        let Some(model) = self.modal.model.as_mut() else {
+            return;
+        };
+        let status = match action {
+            PendingAction::Toggle(id, enabled) => {
+                model.toggle(&id, enabled);
                 let verb = if enabled { "Enabled" } else { "Disabled" };
-                apply_mod_toggle_to_user_settings(
-                    &mut self.modal.draft_user_mods,
-                    &mod_id,
-                    enabled,
-                );
-                self.set_modal_status(
-                    &format!(
-                        "{verb} `{mod_id}` in draft. Choose Apply & Reload to validate and apply."
-                    ),
-                    TEXT_CYAN,
-                );
-                self.rebuild_modal_rows();
+                format!("{verb} `{id}` in draft. Choose Apply & Reload to validate and apply.")
             }
-            PendingAction::MoveOrder(ordered_ids, mod_id, delta) => {
-                if !apply_mod_move_to_user_settings(
-                    &mut self.modal.draft_user_mods,
-                    &ordered_ids,
-                    &mod_id,
-                    delta,
-                ) {
+            PendingAction::MoveOrder(id, delta) => {
+                if !model.move_entry(&id, delta) {
                     return;
                 }
-                self.set_modal_status(
-                    &format!("Staged load order for `{mod_id}`. Choose Apply & Reload to validate and apply."),
-                    TEXT_CYAN,
-                );
-                self.rebuild_modal_rows();
+                format!(
+                    "Staged load order for `{id}`. Choose Apply & Reload to validate and apply."
+                )
             }
-        }
+        };
+        self.set_modal_status(&status, TEXT_CYAN);
+        self.rebuild_modal_rows();
     }
 
     fn set_modal_status(&mut self, text: &str, color: Color) {
@@ -574,22 +553,11 @@ impl TitleModsOverlay {
 
     fn rebuild_modal_rows(&mut self) {
         let scale = self.current_layout().scale;
-        let list_view = build_mod_list_with_profile(
-            &self.state.source,
-            &self.state.active_mods,
-            &self.modal.draft_user_mods,
-            self.modal.pending_reload,
-            self.state.save_dir.as_deref(),
-        );
-        let ordered_ids: Vec<String> = list_view
-            .rows
-            .iter()
-            .filter(|r| r.status != ModRowStatus::Invalid)
-            .map(|r| r.id.clone())
-            .collect();
+        let Some(list_view) = self.modal.model.as_ref().map(ManagerModel::view) else {
+            return;
+        };
         let row_ids: Vec<String> = list_view.rows.iter().map(|r| r.id.clone()).collect();
         let selected_idx = self.modal.nav.sync_rows(&row_ids);
-        self.modal.ordered_ids = ordered_ids.clone();
         self.modal.can_reload = list_view.can_reload;
         self.modal.row_entries.clear();
         let owner = self.to_gd();
@@ -605,13 +573,8 @@ impl TitleModsOverlay {
                 scaled_font(13, scale),
                 TEXT_GOLD,
             ));
-            if let Some(summary) = &list_view.advisory_summary {
-                let col = if list_view.has_blocking_advisories {
-                    TEXT_ERROR
-                } else {
-                    TEXT_GOLD
-                };
-                rows_box.add_child(&left_label(summary, scaled_font(13, scale), col));
+            if let Some(problem) = &list_view.problem {
+                rows_box.add_child(&left_label(problem, scaled_font(13, scale), TEXT_ERROR));
             }
             if let Some(note) = &list_view.read_only_note {
                 rows_box.add_child(&left_label(note, scaled_font(14, scale), TEXT_MUTED));
@@ -631,18 +594,17 @@ impl TitleModsOverlay {
                     scale,
                     |enabled, lbl, id, delta| {
                         enabled.then(|| {
-                            let (mut o, ids, id_own) =
-                                (owner.clone(), ordered_ids.clone(), id.to_owned());
+                            let (mut o, id_own) = (owner.clone(), id.to_owned());
                             make_row_btn(lbl, scale, move || {
-                                o.bind_mut().queue_move(ids.clone(), id_own.clone(), delta);
+                                o.bind_mut().queue_move(id_own.clone(), delta);
                             })
                         })
                     },
-                    |dir, id, next| {
+                    |id, next| {
                         let mut o = owner.clone();
                         let lbl = if next { "Enable" } else { "Disable" };
                         make_row_btn(lbl, scale, move || {
-                            o.bind_mut().queue_toggle(dir.clone(), id.clone(), next);
+                            o.bind_mut().queue_toggle(id.clone(), next);
                         })
                     },
                 );
@@ -653,8 +615,8 @@ impl TitleModsOverlay {
         if let Some(rescan) = self.ui.rescan_button.as_mut() {
             rescan.set_visible(list_view.can_rescan);
         }
-        if let Some(auto_sort) = self.ui.auto_sort_button.as_mut() {
-            auto_sort.set_visible(list_view.can_auto_sort);
+        if let Some(suggest) = self.ui.suggest_button.as_mut() {
+            suggest.set_visible(list_view.can_suggest);
         }
         if let Some(reload) = self.ui.reload_button.as_mut() {
             reload.set_visible(list_view.can_reload);
@@ -677,14 +639,14 @@ impl TitleModsOverlay {
         row.add_theme_constant_override("separation", (10.0 * s).round() as i32);
 
         let label = format_mods_button_label(
-            &self.state.active_mods,
+            &self.state.active,
             self.state.discovered_count,
             &self.state.source,
         );
         let mods_btn = make_bound_btn(&label, false, s, &self.to_gd(), Self::on_open_mods);
         row.add_child(&mods_btn);
 
-        if let Some(text) = format_active_mods_banner(&self.state.active_mods) {
+        if let Some(text) = format_active_mods_banner(&self.state.active) {
             let lbl = styled_label_aligned(
                 &text,
                 scaled_font(14, s),
@@ -783,14 +745,20 @@ impl TitleModsOverlay {
         let mut footer = make_hbox((12.0 * s).round() as i32, true);
         let owner = self.to_gd();
         let rescan = make_bound_btn("Rescan", false, s, &owner, Self::on_rescan);
-        let mut auto_sort = make_bound_btn("Auto-Sort", false, s, &owner, Self::on_auto_sort);
-        auto_sort.set_visible(false);
+        let mut suggest = make_bound_btn(
+            "Apply Suggested Order",
+            false,
+            s,
+            &owner,
+            Self::on_apply_suggestion,
+        );
+        suggest.set_visible(false);
         let mut reload =
             make_bound_btn("Apply & Reload", true, s, &owner, Self::on_apply_and_reload);
         reload.set_visible(false);
         let close = make_bound_btn("Close", true, s, &owner, Self::close_modal);
         footer.add_child(&rescan);
-        footer.add_child(&auto_sort);
+        footer.add_child(&suggest);
         footer.add_child(&reload);
         footer.add_child(&close);
         col.add_child(&footer);
@@ -821,7 +789,7 @@ impl TitleModsOverlay {
         self.ui.modal_status = Some(status);
         self.ui.modal_footer = Some(footer);
         self.ui.rescan_button = Some(rescan);
-        self.ui.auto_sort_button = Some(auto_sort);
+        self.ui.suggest_button = Some(suggest);
         self.ui.reload_button = Some(reload);
         self.ui.close_button = Some(close);
         self.ui.footer_prompts = Some(footer_prompts);

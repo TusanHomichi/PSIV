@@ -7,12 +7,19 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/TusanHomichi/PSIV"
-rust-version = "1.100"
+rust-version = "1.100.1"
 publish = false
 
 [workspace.dependencies]
 flate2 = "1"
+jsonschema = { version = "0.61", default-features = false }
+# reborn-kit is pinned by commit: Renovate moves `rev` (and Cargo.lock) for all
+# three crates together. The URL matches deny.toml's allow-git entry exactly.
+kit-diag = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "18f9606beaf034689a1e6891d8b1bd4c81bf2aaa" }
+kit-pack = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "18f9606beaf034689a1e6891d8b1bd4c81bf2aaa" }
+kit-settings = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "18f9606beaf034689a1e6891d8b1bd4c81bf2aaa" }
 notify = "9"
+proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }
 opn2 = { path = "opn2" }
 psiv-core = { path = "psiv-core" }
 psiv-data = { path = "psiv-data" }

@@ -6,11 +6,6 @@ use crate::game_data::tests::fixtures::{DIGEST, MapJson, SKIPPED_MOTAVIA, manife
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-pub(crate) fn real_pack() -> Option<PathBuf> {
-    let pack = psiv_testkit::runtime_pack_dir();
-    pack.join("manifest.json").is_file().then_some(pack)
-}
-
 pub(crate) fn docs_modding_md() -> PathBuf {
     psiv_testkit::repo_root().join("docs/MODDING.md")
 }
@@ -35,11 +30,25 @@ pub(crate) fn write_json(root: &Path, rel: &str, value: &Value) {
     );
 }
 
-pub(crate) fn init_mod(mods_dir: &Path, id: &str, order: i32) -> PathBuf {
+/// The `mod.json` of overlay `id`, version 1.0.0, with `extra` members.
+pub(crate) fn overlay_json(id: &str, extra: &Value) -> Value {
+    let mut manifest = json!({
+        "schema_version": 1,
+        "id": id,
+        "name": id,
+        "version": "1.0.0",
+        "kind": "overlay",
+    });
+    if let (Some(out), Some(more)) = (manifest.as_object_mut(), extra.as_object()) {
+        out.extend(more.clone());
+    }
+    manifest
+}
+
+/// A new overlay `id` under `mods_dir`, with `extra` `mod.json` members.
+pub(crate) fn init_mod(mods_dir: &Path, id: &str, extra: &Value) -> PathBuf {
     let dir = mods_dir.join(id);
-    let mut manifest = ModManifest::new(id, id, "1.0.0");
-    manifest.order = order;
-    init_mod_dir(&dir, &manifest).unwrap();
+    init_mod_dir(&dir, &overlay_json(id, extra)).unwrap();
     dir
 }
 
@@ -56,6 +65,7 @@ pub(crate) fn write_mod_asset(mod_dir: &Path, rel: &str, bytes: &[u8]) {
 /// and enemy battle tables.
 pub(crate) fn write_synthetic_pack(base: &Path) {
     let version = PACK_FORMAT_VERSION;
+    write_json(base, MOD_MANIFEST_FILE, &root_manifest(PackKind::Base));
     let piata = MapJson::default();
     let academy = MapJson::academy();
     write_file(

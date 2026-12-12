@@ -72,8 +72,8 @@ The open items are the
   toggles and load-order overrides, `[TOTAL CONVERSION]` and `Requires:` badges)
   and error screens, published JSON Schemas (`docs/schemas/`), `psiv-pack mod`
   (`init`/`check`/`diff`/`schema`), sparse map cell patches, `"$add"` and
-  `"$delete"` record edits, `dependencies`, `replaces_base` + `entry_map` /
-  `entry_spawn`, public `.script` / `.json` mod scenes (`scenes/*.script`), and
+  `"$delete"` record edits, `requires` / `load_after` / `load_before`, total
+  conversions + `entry_map` / `entry_spawn`, public `.script` / `.json` mod scenes (`scenes/*.script`), and
   external `.ogg`/`.wav` mod audio (`assets/audio/{bgm,sfx}/`)
   ([modding guide](MODDING.md)).
 - **Player options & zero-ROM sandbox:**

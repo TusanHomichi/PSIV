@@ -127,25 +127,21 @@ pub(crate) fn pct_to_db(pct: u8, muted: bool) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psiv_data::mods::discover_mods;
+    use psiv_data::mods::load_paths;
 
     #[test]
     fn external_audio_prefers_higher_priority_mod_over_filename_extension() {
         let (_scratch, _install, base, mods) = crate::test_support::sandbox_with_mods(
             "audio-router-prio",
             &[
-                ("mod-low", 10, &[("assets/audio/bgm/Title.ogg", b"ogg-low")]),
-                (
-                    "mod-high",
-                    20,
-                    &[("assets/audio/bgm/0x81.wav", b"wav-high")],
-                ),
+                ("mod-high", &[("assets/audio/bgm/0x81.wav", b"wav-high")]),
+                ("mod-low", &[("assets/audio/bgm/Title.ogg", b"ogg-low")]),
             ],
         );
         let mod_high = mods.join("mod-high");
 
-        let active = discover_mods(&mods).unwrap();
-        let overlay = PackOverlay::load(&base, &active).unwrap();
+        let in_order = [mods.join("mod-low"), mod_high.clone()];
+        let (overlay, _) = load_paths(&base, &in_order).unwrap();
 
         let mut settings = AudioSettings {
             source_mode: AudioSourceMode::ModThenChip,

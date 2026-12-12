@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use psiv_data::mods::MOD_MANIFEST_FILE;
 use psiv_data::{
     COMMAND_UI_ART_PATH, CREDITS_FILE, CREDITS_VERSION, CreditsArt, CreditsCommands,
     CreditsFontUpload, CreditsMapping, CreditsPalette, CreditsText, DAMAGE_DIGIT_ART_PATH,
@@ -280,6 +281,8 @@ pub(super) fn generate_all_tables(
         }
     });
     out.push(("manifest.json".to_owned(), serialize_typed(&manifest)));
+    let descriptor = psiv_data::mods::root_manifest(psiv_data::mods::PackKind::Sandbox);
+    out.push((MOD_MANIFEST_FILE.to_owned(), serialize_typed(&descriptor)));
     out
 }
 
@@ -434,7 +437,7 @@ fn build_hall_map_json(version: u32) -> Value {
             "sprite_reason": null
         })],
         treasure_chests: vec![json!({
-            "index": 1, "record_offset": "0x000000",
+            "index": 0, "record_offset": "0x000000",
             "x_cell": 8, "y_cell": 4, "x_pixels": 128, "y_pixels": 48,
             "white_chest": false, "object_symbol": "TreasureChest",
             "contents_type": "meseta", "item_id": null, "item_symbol": null,

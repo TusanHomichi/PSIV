@@ -1,49 +1,251 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "additionalProperties": false,
-  "description": "Sparse JSON patch schema for `patches/title/palette_cycle.json`, generated from `psiv-data` Rust types with strict unknown-field rejection (`additionalProperties: false`).",
-  "properties": {
-    "frames": {
-      "additionalProperties": true,
-      "description": "Replay keyframes by title frame number: `title/replay/frame_<n>/`\nholds the surfaces re-encoded for frame `n`.",
-      "propertyNames": {
-        "pattern": "^(0|[1-9][0-9]*)$"
-      },
-      "type": "object"
-    },
-    "press_start": {
-      "additionalProperties": false,
-      "description": "Derived Press Start prompt CRAM cycling schedule (`DoPressStartButtonCyclingPal`).",
-      "properties": {
-        "cram_words": {
-          "description": "Sequence of Genesis CRAM words cycled into palette line 2 entry 5.",
+  "$defs": {
+    "any": {
+      "anyOf": [
+        {
+          "type": [
+            "null",
+            "boolean",
+            "string",
+            "integer"
+          ]
+        },
+        {
           "items": {
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
-            "type": "integer"
+            "$ref": "#/$defs/any"
           },
           "type": "array"
         },
-        "main_frame_offset": {
-          "description": "Delay frames before the title main loop begins relative to `elapsed`.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "step_frames": {
-          "description": "Main frames between consecutive CRAM words (`subq.w #1`, reload `3` => 4 frames).",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/any"
+          },
+          "propertyNames": {
+            "not": {
+              "pattern": "^\\$"
+            }
+          },
+          "type": "object"
         }
-      },
-      "type": [
-        "object",
-        "null"
       ]
     }
   },
-  "title": "PSIV Mod Patch Schema (title/palette_cycle.json)",
-  "type": "object"
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {
+      "additionalProperties": false,
+      "properties": {
+        "frames": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                  "$ref": "#/$defs/any"
+                }
+              },
+              "properties": {
+                "$add": {
+                  "additionalProperties": false,
+                  "minProperties": 1,
+                  "patternProperties": {
+                    "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                      "$ref": "#/$defs/any"
+                    }
+                  },
+                  "type": "object"
+                },
+                "$delete": {
+                  "items": {
+                    "pattern": "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$",
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array",
+                  "uniqueItems": true
+                }
+              },
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$replace": {
+                  "additionalProperties": false,
+                  "patternProperties": {
+                    "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                      "$ref": "#/$defs/any"
+                    }
+                  },
+                  "type": "object"
+                }
+              },
+              "required": [
+                "$replace"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "press_start": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "cram_words": {
+                          "items": {
+                            "maximum": 65535,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "maxItems": 4294967295,
+                          "type": "array"
+                        },
+                        "main_frame_offset": {
+                          "maximum": 4294967295,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "step_frames": {
+                          "maximum": 4294967295,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "$replace": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "cram_words": {
+                              "items": {
+                                "maximum": 65535,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "maxItems": 4294967295,
+                              "type": "array"
+                            },
+                            "main_frame_offset": {
+                              "maximum": 4294967295,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "step_frames": {
+                              "maximum": 4294967295,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "cram_words",
+                            "main_frame_offset",
+                            "step_frames"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "$replace"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$unset": {
+                  "const": true
+                }
+              },
+              "required": [
+                "$unset"
+              ],
+              "type": "object"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "$replace": {
+          "additionalProperties": false,
+          "properties": {
+            "frames": {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                  "$ref": "#/$defs/any"
+                }
+              },
+              "type": "object"
+            },
+            "press_start": {
+              "anyOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "cram_words": {
+                      "items": {
+                        "maximum": 65535,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "maxItems": 4294967295,
+                      "type": "array"
+                    },
+                    "main_frame_offset": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "step_frames": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "cram_words",
+                    "main_frame_offset",
+                    "step_frames"
+                  ],
+                  "type": "object"
+                }
+              ]
+            }
+          },
+          "required": [
+            "frames"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "$replace"
+      ],
+      "type": "object"
+    }
+  ],
+  "description": "`patches/title/palette_cycle.json` in an overlay: a sparse patch the kit composes over the root's `title/palette_cycle.json`.",
+  "title": "PSIV patch: title/palette_cycle.json"
 }

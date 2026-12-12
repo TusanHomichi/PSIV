@@ -7,7 +7,7 @@
     "path": "fifth/fifth.json",
     "sha256": "83fdc27f94e38809c8099c2c10bc892505e831a7e81ea7cb243d0972da723031"
   },
-  "format_version": 4,
+  "format_version": 5,
   "game_start": {
     "chest_flags_set": [],
     "event_flags_set": [],
@@ -42,7 +42,7 @@
       "id": 16,
       "id_hex": "0x010",
       "json": "maps/010_SandboxTown.json",
-      "json_sha256": "f0b7aa321a46a5f74882abcd90dbc4e7082bfbb3a7f9445d86b3863bee8dfb48",
+      "json_sha256": "2ef37eb342ad6cb352b7028bcae73d3ac98f17da567e288e7c9952a7de94f008",
       "png": "maps/010_SandboxTown.png",
       "png_sha256": "87b99ed7e3dbb269920b34d9f640a2c92e65301b03a978ac8768c4a16f20071d",
       "symbol": "SandboxTown",
@@ -55,7 +55,7 @@
       "id": 17,
       "id_hex": "0x011",
       "json": "maps/011_SandboxHall.json",
-      "json_sha256": "995d8b4755db22d88585ffd52a767982a30b4b2e00decad878ad29f364f71f6d",
+      "json_sha256": "d633dce5330f3ccf39c93af83b80b99ec2addaf7ceaebc202bf897458380248c",
       "png": "maps/011_SandboxHall.png",
       "png_sha256": "e087f56ae00053523bbc3479359e2de9d74bacb26d5242da3fc51e4f5b1a7a08",
       "symbol": "SandboxHall",

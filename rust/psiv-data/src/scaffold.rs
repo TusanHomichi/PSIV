@@ -1,8 +1,9 @@
 //! Mod folder scaffolding, starter templates, and VS Code JSON Schema wiring.
 //!
 //! Creates a ready-to-edit PSIV mod directory with `mod.json`, `patches/`,
-//! `assets/`, `scenes/`, `.vscode/settings.json` (mapping every patchable pack
-//! table and scene JSON path to its generated `*.schema.json`), and optional
+//! `assets/`, `scenes/`, `.vscode/settings.json` (mapping every patch file
+//! and scene JSON path to its generated `*.schema.json`,
+//! [`crate::mods::schema_gen::editor_schema_mappings`]), and optional
 //! `--example` starter scene script + sparse enemy patch.
 
 use std::fs;
@@ -10,149 +11,21 @@ use std::path::{Component, Path, PathBuf};
 
 use serde_json::json;
 
+use crate::mods::schema_gen::editor_schema_mappings;
 use crate::mods::{
     MOD_ASSETS_DIR, MOD_MANIFEST_FILE, MOD_PATCHES_DIR, MOD_SCENES_DIR, MOD_SCHEMA_FILE, ModError,
-    ModManifest,
+    PsivManifest,
 };
 
 /// Default fallback relative path to PSIV's generated schemas when no ancestor
 /// `docs/schemas/` or `schemas/` directory is found.
 pub const DEFAULT_SCHEMAS_REL_PATH: &str = "../../docs/schemas";
 
-/// Mapping from `(schema_rel_path, vscode_file_match)` written into
-/// `<mod-dir>/.vscode/settings.json`.
-pub const VSCODE_SCHEMA_MAPPINGS: &[(&str, &str)] = &[
-    (MOD_SCHEMA_FILE, "/mod.json"),
-    ("patches/map.schema.json", "/patches/maps/*.json"),
-    ("patches/sprite.schema.json", "/patches/sprites/*.json"),
-    ("scene.schema.json", "/scenes/*.json"),
-    (
-        "patches/battle/enemies.schema.json",
-        "/patches/battle/enemies.json",
-    ),
-    (
-        "patches/battle/equipment.schema.json",
-        "/patches/battle/equipment.json",
-    ),
-    (
-        "patches/battle/characters.schema.json",
-        "/patches/battle/characters.json",
-    ),
-    (
-        "patches/battle/abilities.schema.json",
-        "/patches/battle/abilities.json",
-    ),
-    (
-        "patches/battle/formations.schema.json",
-        "/patches/battle/formations.json",
-    ),
-    (
-        "patches/battle/levels.schema.json",
-        "/patches/battle/levels.json",
-    ),
-    (
-        "patches/battle/enemy_animations.schema.json",
-        "/patches/battle/enemy_animations.json",
-    ),
-    (
-        "patches/battle/art/backgrounds.schema.json",
-        "/patches/battle/art/backgrounds.json",
-    ),
-    (
-        "patches/battle/art/characters.schema.json",
-        "/patches/battle/art/characters.json",
-    ),
-    (
-        "patches/battle/art/command_ui.schema.json",
-        "/patches/battle/art/command_ui.json",
-    ),
-    (
-        "patches/battle/art/damage_digits.schema.json",
-        "/patches/battle/art/damage_digits.json",
-    ),
-    (
-        "patches/battle/art/enemies.schema.json",
-        "/patches/battle/art/enemies.json",
-    ),
-    (
-        "patches/battle/art/enemy_attacks.schema.json",
-        "/patches/battle/art/enemy_attacks.json",
-    ),
-    (
-        "patches/battle/art/enemy_overlays.schema.json",
-        "/patches/battle/art/enemy_overlays.json",
-    ),
-    (
-        "patches/battle/art/fusion.schema.json",
-        "/patches/battle/art/fusion.json",
-    ),
-    (
-        "patches/dialogue/trees.schema.json",
-        "/patches/dialogue/trees.json",
-    ),
-    (
-        "patches/dialogue/font.schema.json",
-        "/patches/dialogue/font.json",
-    ),
-    (
-        "patches/dialogue/portraits.schema.json",
-        "/patches/dialogue/portraits.json",
-    ),
-    (
-        "patches/dialogue/window.schema.json",
-        "/patches/dialogue/window.json",
-    ),
-    ("patches/shops.schema.json", "/patches/shops.json"),
-    (
-        "patches/sound/index.schema.json",
-        "/patches/sound/index.json",
-    ),
-    (
-        "patches/sound/driver.schema.json",
-        "/patches/sound/driver.json",
-    ),
-    (
-        "patches/sound/music.schema.json",
-        "/patches/sound/music.json",
-    ),
-    ("patches/sound/sfx.schema.json", "/patches/sound/sfx.json"),
-    ("patches/game_start.schema.json", "/patches/game_start.json"),
-    (
-        "patches/guild/guild.schema.json",
-        "/patches/guild/guild.json",
-    ),
-    (
-        "patches/fifth/fifth.schema.json",
-        "/patches/fifth/fifth.json",
-    ),
-    ("patches/travel.schema.json", "/patches/travel.json"),
-    (
-        "patches/ship_menu/ship_menu.schema.json",
-        "/patches/ship_menu/ship_menu.json",
-    ),
-    (
-        "patches/title/sound_test.schema.json",
-        "/patches/title/sound_test.json",
-    ),
-    (
-        "patches/title/palette_cycle.schema.json",
-        "/patches/title/palette_cycle.json",
-    ),
-    (
-        "patches/presentation/panels.schema.json",
-        "/patches/presentation/panels.json",
-    ),
-    (
-        "patches/presentation/credits.schema.json",
-        "/patches/presentation/credits.json",
-    ),
-];
-
 /// Options controlling [`scaffold_mod_dir`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModScaffoldOptions {
     /// Validated manifest written to `<out-dir>/mod.json`.
-    pub manifest: ModManifest,
+    pub manifest: PsivManifest,
     /// When `true`, writes a runnable `scenes/welcome.script` and starter
     /// sparse patch `patches/battle/enemies.json`.
     pub example: bool,
@@ -177,8 +50,7 @@ pub fn scaffold_mod_dir(
     out_dir: &Path,
     opts: &ModScaffoldOptions,
 ) -> Result<ModScaffoldOutcome, ModError> {
-    let mod_id = &opts.manifest.id;
-    opts.manifest.validate(&out_dir.join(MOD_MANIFEST_FILE))?;
+    let mod_id = opts.manifest.id.as_str();
 
     for subdir in [MOD_PATCHES_DIR, MOD_ASSETS_DIR, MOD_SCENES_DIR, ".vscode"] {
         fs::create_dir_all(out_dir.join(subdir))
@@ -210,7 +82,7 @@ pub fn scaffold_mod_dir(
     )?;
 
     if opts.example {
-        let target_map = opts.manifest.entry_map.unwrap_or(0x0010);
+        let target_map = opts.manifest.game.entry_map().unwrap_or(0x0010);
         let script = starter_welcome_script(&opts.manifest.name, target_map);
         write_file(
             &out_dir.join(MOD_SCENES_DIR).join("welcome.script"),
@@ -243,8 +115,8 @@ pub fn scaffold_mod_dir(
 #[must_use]
 pub fn vscode_settings_json(schemas_rel_path: &str) -> String {
     let base = schemas_rel_path.trim_end_matches(['/', '\\']);
-    let entries: Vec<serde_json::Value> = VSCODE_SCHEMA_MAPPINGS
-        .iter()
+    let entries: Vec<serde_json::Value> = editor_schema_mappings()
+        .into_iter()
         .map(|(schema, pattern)| {
             json!({
                 "fileMatch": [pattern],
@@ -379,16 +251,20 @@ fn write_file(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mods::{PackOverlay, audit_mod_shareability, generate_mod_schemas, load_mod};
+    use crate::mods::test_fixtures::overlay_json;
+    use crate::mods::{audit_mod_shareability, generate_mod_schemas, load_paths, parse_manifest};
     use crate::scene_script::parse_scene_script;
+
+    fn manifest(id: &str, extra: &serde_json::Value) -> PsivManifest {
+        parse_manifest(&overlay_json(id, extra)).expect("valid manifest")
+    }
 
     #[test]
     fn vscode_settings_covers_every_generated_patch_schema() {
         let generated = generate_mod_schemas();
-        let mapped: std::collections::BTreeSet<&str> = VSCODE_SCHEMA_MAPPINGS
-            .iter()
-            .map(|(schema, _)| *schema)
-            .collect();
+        let mappings = editor_schema_mappings();
+        let mapped: std::collections::BTreeSet<&str> =
+            mappings.iter().map(|(schema, _)| schema.as_str()).collect();
 
         assert!(mapped.contains(MOD_SCHEMA_FILE));
         assert!(mapped.contains("scene.schema.json"));
@@ -396,7 +272,7 @@ mod tests {
             if schema_rel.starts_with("patches/") {
                 assert!(
                     mapped.contains(schema_rel.as_str()),
-                    "VSCODE_SCHEMA_MAPPINGS is missing generated schema `{schema_rel}`"
+                    "the editor mappings miss generated schema `{schema_rel}`"
                 );
             }
         }
@@ -404,7 +280,7 @@ mod tests {
         let settings: serde_json::Value =
             serde_json::from_str(&vscode_settings_json("../../docs/schemas")).unwrap();
         let schemas = settings["json.schemas"].as_array().unwrap();
-        assert_eq!(schemas.len(), VSCODE_SCHEMA_MAPPINGS.len());
+        assert_eq!(schemas.len(), mappings.len());
         assert_eq!(schemas[0]["fileMatch"], json!(["/mod.json"]));
         assert_eq!(
             schemas[0]["url"],
@@ -417,9 +293,10 @@ mod tests {
         let scratch = psiv_testkit::scratch_dir("scaffold-example");
         let mod_dir = scratch.join("my-campaign");
 
-        let mut manifest = ModManifest::new("my-campaign", "My Campaign", "0.1.0");
-        manifest.entry_map = Some(0x0010);
-        manifest.entry_spawn = Some(0);
+        let manifest = manifest(
+            "my-campaign",
+            &json!({"game": {"psiv": {"entry_map": 0x0010, "entry_spawn": 0}}}),
+        );
 
         let outcome = scaffold_mod_dir(
             &mod_dir,
@@ -448,14 +325,10 @@ mod tests {
 
         // Full overlay validation + zero shareability warnings on sandbox pack.
         let sandbox = psiv_testkit::sandbox_pack();
-        let loaded = load_mod(&mod_dir).expect("load scaffolded mod");
-        assert!(!loaded.manifest.replaces_base);
-        assert_eq!(loaded.manifest.entry_map, Some(0x0010));
-        assert_eq!(loaded.manifest.entry_spawn, Some(0));
-
         let (overlay, validated) =
-            PackOverlay::load_validated(&sandbox, std::slice::from_ref(&loaded))
-                .expect("overlay validates");
+            load_paths(&sandbox, std::slice::from_ref(&mod_dir)).expect("overlay validates");
+        assert_eq!(overlay.active_packs().len(), 1);
+        assert_eq!(overlay.entry_override(), Some((0x0010, 0)));
         assert_eq!(overlay.mod_scenes().len(), 1);
         let battle = validated.battle_files.expect("sandbox has battle files");
         let enemy10 = battle
@@ -466,19 +339,19 @@ mod tests {
             .expect("enemy 10");
         assert_eq!(enemy10.hp, 30);
 
-        let notices = audit_mod_shareability(&sandbox, &loaded).expect("audit shareability");
+        let notices = audit_mod_shareability(&sandbox, &mod_dir).expect("audit shareability");
         assert!(notices.is_empty(), "expected zero notices, got {notices:?}");
     }
 
     #[test]
-    fn scaffold_total_conversion_sets_replaces_base_and_enforces_isolation() {
+    fn a_scaffolded_total_conversion_must_supply_complete_documents() {
         let scratch = psiv_testkit::scratch_dir("scaffold-tc");
         let mod_dir = scratch.join("standalone-tc");
 
-        let mut manifest = ModManifest::new("standalone-tc", "Standalone TC", "0.1.0");
-        manifest.replaces_base = true;
-        manifest.entry_map = Some(0x0010);
-        manifest.entry_spawn = Some(0);
+        let manifest = manifest(
+            "standalone-tc",
+            &json!({"kind": "total_conversion", "game": {"psiv": {"entry_map": 0x0010}}}),
+        );
 
         scaffold_mod_dir(
             &mod_dir,
@@ -491,13 +364,10 @@ mod tests {
         .expect("scaffold TC mod dir");
 
         let sandbox = psiv_testkit::sandbox_pack();
-        let loaded = load_mod(&mod_dir).expect("load scaffolded TC mod");
-        assert!(loaded.manifest.replaces_base);
-        assert_eq!(loaded.manifest.entry_map, Some(0x0010));
-        assert_eq!(loaded.manifest.entry_spawn, Some(0));
-
-        let err = PackOverlay::load_validated(&sandbox, std::slice::from_ref(&loaded))
-            .expect_err("isolated TC without standalone manifest.json must be rejected");
+        // The conversion replaces the sandbox as the root, so it must ship
+        // every document itself; an empty one names what it lacks.
+        let err = load_paths(&sandbox, std::slice::from_ref(&mod_dir))
+            .expect_err("an empty total conversion cannot load");
         assert!(err.detail.contains("manifest.json"), "{err:?}");
     }
 
@@ -512,7 +382,7 @@ mod tests {
         let outcome = scaffold_mod_dir(
             &mod_dir,
             &ModScaffoldOptions {
-                manifest: ModManifest::new("demo", "Demo", "1.0.0"),
+                manifest: manifest("demo", &json!({})),
                 example: false,
                 schemas_dir: Some(schemas),
             },
@@ -532,22 +402,14 @@ mod tests {
     }
 
     #[test]
-    fn invalid_manifest_writes_nothing() {
-        let scratch = psiv_testkit::scratch_dir("scaffold-invalid");
-        let mod_dir = scratch.join("bad-mod");
-        let mut manifest = ModManifest::new("bad-mod", "Bad Mod", "1.0.0");
-        manifest.entry_spawn = Some(0); // invalid without entry_map
-
-        let err = scaffold_mod_dir(
-            &mod_dir,
-            &ModScaffoldOptions {
-                manifest,
-                example: true,
-                schemas_dir: None,
-            },
-        )
-        .expect_err("must reject entry_spawn without entry_map");
-        assert!(err.to_string().contains("entry_spawn"), "{err}");
-        assert!(!mod_dir.exists(), "invalid scaffold must not create dir");
+    fn a_spawn_without_a_map_is_refused_before_anything_is_written() {
+        assert!(crate::mods::PsivExt::new(None, Some(0)).is_err());
+        let err = parse_manifest(&overlay_json(
+            "bad-mod",
+            &json!({"game": {"psiv": {"entry_spawn": 0}}}),
+        ))
+        .expect_err("a spawn needs a map");
+        assert!(err.detail.contains("entry_spawn"), "{err}");
+        assert!(err.detail.contains("/game/psiv"), "{err}");
     }
 }

@@ -1,174 +1,796 @@
 {
   "$defs": {
-    "Slot": {
-      "additionalProperties": false,
-      "description": "One party slot.",
-      "properties": {
-        "empty": {
-          "description": "Whether the slot is empty.",
-          "type": "boolean"
-        },
-        "id": {
-          "description": "The character id, when it isn't.",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
+    "any": {
+      "anyOf": [
+        {
           "type": [
-            "integer",
-            "null"
+            "null",
+            "boolean",
+            "string",
+            "integer"
           ]
+        },
+        {
+          "items": {
+            "$ref": "#/$defs/any"
+          },
+          "type": "array"
+        },
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/any"
+          },
+          "propertyNames": {
+            "not": {
+              "pattern": "^\\$"
+            }
+          },
+          "type": "object"
         }
-      },
-      "required": [
-        "empty"
-      ],
-      "type": "object"
+      ]
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "additionalProperties": false,
-  "description": "Sparse JSON patch schema for `patches/game_start.json`, generated from `psiv-data` Rust types with strict unknown-field rejection (`additionalProperties: false`).",
-  "properties": {
-    "format_version": {
-      "const": 4,
-      "description": "The pack format version.",
-      "format": "uint32",
-      "minimum": 0,
-      "type": "integer"
-    },
-    "kind": {
-      "description": "`game_start`.",
-      "type": "string"
-    },
-    "new_game_init": {
+  "anyOf": [
+    {
       "additionalProperties": false,
-      "description": "What `loc_44414` writes.",
       "properties": {
-        "flags": {
-          "additionalProperties": false,
-          "description": "The flag banks.",
-          "properties": {
-            "extended_event_flags": {
+        "kind": {
+          "maxLength": 4294967295,
+          "type": "string"
+        },
+        "new_game_init": {
+          "anyOf": [
+            {
               "additionalProperties": false,
-              "description": "The extended event flags.",
               "properties": {
-                "set": {
-                  "description": "Set flags, as `0x` hex.",
+                "flags": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "extended_event_flags": {
+                          "anyOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "set": {
+                                  "items": {
+                                    "maxLength": 4294967295,
+                                    "type": "string"
+                                  },
+                                  "maxItems": 4294967295,
+                                  "type": "array"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "$replace": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "set": {
+                                      "items": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "maxItems": 4294967295,
+                                      "type": "array"
+                                    }
+                                  },
+                                  "required": [
+                                    "set"
+                                  ],
+                                  "type": "object"
+                                }
+                              },
+                              "required": [
+                                "$replace"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "town_flags": {
+                          "anyOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "set": {
+                                  "items": {
+                                    "maxLength": 4294967295,
+                                    "type": "string"
+                                  },
+                                  "maxItems": 4294967295,
+                                  "type": "array"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "$replace": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "set": {
+                                      "items": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "maxItems": 4294967295,
+                                      "type": "array"
+                                    }
+                                  },
+                                  "required": [
+                                    "set"
+                                  ],
+                                  "type": "object"
+                                }
+                              },
+                              "required": [
+                                "$replace"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "$replace": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "extended_event_flags": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "set": {
+                                  "items": {
+                                    "maxLength": 4294967295,
+                                    "type": "string"
+                                  },
+                                  "maxItems": 4294967295,
+                                  "type": "array"
+                                }
+                              },
+                              "required": [
+                                "set"
+                              ],
+                              "type": "object"
+                            },
+                            "town_flags": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "set": {
+                                  "items": {
+                                    "maxLength": 4294967295,
+                                    "type": "string"
+                                  },
+                                  "maxItems": 4294967295,
+                                  "type": "array"
+                                }
+                              },
+                              "required": [
+                                "set"
+                              ],
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "extended_event_flags",
+                            "town_flags"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "$replace"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "money": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "party_slots": {
                   "items": {
-                    "type": "string"
+                    "additionalProperties": false,
+                    "properties": {
+                      "empty": {
+                        "type": "boolean"
+                      },
+                      "id": {
+                        "anyOf": [
+                          {
+                            "type": "null"
+                          },
+                          {
+                            "maximum": 255,
+                            "minimum": 0,
+                            "type": "integer"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "empty"
+                    ],
+                    "type": "object"
                   },
+                  "maxItems": 6,
                   "type": "array"
+                },
+                "settings": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "battle_speed": {
+                          "maximum": 65535,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "message_speed": {
+                          "maximum": 65535,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "world_index": {
+                          "maximum": 65535,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "$replace": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "battle_speed": {
+                              "maximum": 65535,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "message_speed": {
+                              "maximum": 65535,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "world_index": {
+                              "maximum": 65535,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "battle_speed",
+                            "message_speed",
+                            "world_index"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "$replace"
+                      ],
+                      "type": "object"
+                    }
+                  ]
                 }
               },
               "type": "object"
             },
-            "town_flags": {
+            {
               "additionalProperties": false,
-              "description": "The town flags.",
               "properties": {
-                "set": {
-                  "description": "Set flags, as `0x` hex.",
-                  "items": {
-                    "type": "string"
+                "$replace": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "flags": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "extended_event_flags": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "set": {
+                              "items": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "maxItems": 4294967295,
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "set"
+                          ],
+                          "type": "object"
+                        },
+                        "town_flags": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "set": {
+                              "items": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "maxItems": 4294967295,
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "set"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "extended_event_flags",
+                        "town_flags"
+                      ],
+                      "type": "object"
+                    },
+                    "money": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "party_slots": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "empty": {
+                            "type": "boolean"
+                          },
+                          "id": {
+                            "anyOf": [
+                              {
+                                "type": "null"
+                              },
+                              {
+                                "maximum": 255,
+                                "minimum": 0,
+                                "type": "integer"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "empty"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 6,
+                      "type": "array"
+                    },
+                    "settings": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "battle_speed": {
+                          "maximum": 65535,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "message_speed": {
+                          "maximum": 65535,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "world_index": {
+                          "maximum": 65535,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "battle_speed",
+                        "message_speed",
+                        "world_index"
+                      ],
+                      "type": "object"
+                    }
                   },
-                  "type": "array"
+                  "required": [
+                    "flags",
+                    "money",
+                    "party_slots",
+                    "settings"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "$replace"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "title_handoff": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "event_index": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "value": {
+                          "maximum": 65535,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "$replace": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "value": {
+                              "maximum": 65535,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "value"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "$replace"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "scene_map": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "maximum": 65535,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "symbol": {
+                          "anyOf": [
+                            {
+                              "anyOf": [
+                                {
+                                  "type": "null"
+                                },
+                                {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                }
+                              ]
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "$unset": {
+                                  "const": true
+                                }
+                              },
+                              "required": [
+                                "$unset"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "$replace": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "id": {
+                              "maximum": 65535,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "symbol": {
+                              "anyOf": [
+                                {
+                                  "type": "null"
+                                },
+                                {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "id"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "$replace"
+                      ],
+                      "type": "object"
+                    }
+                  ]
                 }
               },
               "type": "object"
-            }
-          },
-          "type": "object"
-        },
-        "money": {
-          "description": "Initial meseta.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "party_slots": {
-          "description": "The six party slots.",
-          "items": {
-            "$ref": "#/$defs/Slot"
-          },
-          "maxItems": 6,
-          "minItems": 6,
-          "type": "array"
-        },
-        "settings": {
-          "additionalProperties": false,
-          "description": "The settings.",
-          "properties": {
-            "battle_speed": {
-              "description": "Battle speed.",
-              "format": "uint16",
-              "maximum": 65535,
-              "minimum": 0,
-              "type": "integer"
             },
-            "message_speed": {
-              "description": "Text speed.",
-              "format": "uint16",
-              "maximum": 65535,
-              "minimum": 0,
-              "type": "integer"
-            },
-            "world_index": {
-              "description": "Planet selector.",
-              "format": "uint16",
-              "maximum": 65535,
-              "minimum": 0,
-              "type": "integer"
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$replace": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "event_index": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "value": {
+                          "maximum": 65535,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "value"
+                      ],
+                      "type": "object"
+                    },
+                    "scene_map": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "maximum": 65535,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "symbol": {
+                          "anyOf": [
+                            {
+                              "type": "null"
+                            },
+                            {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "event_index",
+                    "scene_map"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "$replace"
+              ],
+              "type": "object"
             }
-          },
-          "type": "object"
+          ]
         }
       },
       "type": "object"
     },
-    "title_handoff": {
+    {
       "additionalProperties": false,
-      "description": "What the title screen leaves behind.",
       "properties": {
-        "event_index": {
+        "$replace": {
           "additionalProperties": false,
-          "description": "The event START dispatches.",
           "properties": {
-            "value": {
-              "description": "The index.",
-              "format": "uint16",
-              "maximum": 65535,
-              "minimum": 0,
-              "type": "integer"
-            }
-          },
-          "type": "object"
-        },
-        "scene_map": {
-          "additionalProperties": false,
-          "description": "The map the opening scene plays on.",
-          "properties": {
-            "id": {
-              "description": "Map id.",
-              "format": "uint16",
-              "maximum": 65535,
-              "minimum": 0,
-              "type": "integer"
+            "kind": {
+              "maxLength": 4294967295,
+              "type": "string"
             },
-            "symbol": {
-              "default": null,
-              "description": "The `MapID_*` symbol.",
-              "type": [
-                "string",
-                "null"
-              ]
+            "new_game_init": {
+              "additionalProperties": false,
+              "properties": {
+                "flags": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "extended_event_flags": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "set": {
+                          "items": {
+                            "maxLength": 4294967295,
+                            "type": "string"
+                          },
+                          "maxItems": 4294967295,
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "set"
+                      ],
+                      "type": "object"
+                    },
+                    "town_flags": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "set": {
+                          "items": {
+                            "maxLength": 4294967295,
+                            "type": "string"
+                          },
+                          "maxItems": 4294967295,
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "set"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "extended_event_flags",
+                    "town_flags"
+                  ],
+                  "type": "object"
+                },
+                "money": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "party_slots": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "empty": {
+                        "type": "boolean"
+                      },
+                      "id": {
+                        "anyOf": [
+                          {
+                            "type": "null"
+                          },
+                          {
+                            "maximum": 255,
+                            "minimum": 0,
+                            "type": "integer"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "empty"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 6,
+                  "type": "array"
+                },
+                "settings": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "battle_speed": {
+                      "maximum": 65535,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "message_speed": {
+                      "maximum": 65535,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "world_index": {
+                      "maximum": 65535,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "battle_speed",
+                    "message_speed",
+                    "world_index"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "flags",
+                "money",
+                "party_slots",
+                "settings"
+              ],
+              "type": "object"
+            },
+            "title_handoff": {
+              "additionalProperties": false,
+              "properties": {
+                "event_index": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "value": {
+                      "maximum": 65535,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "value"
+                  ],
+                  "type": "object"
+                },
+                "scene_map": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "maximum": 65535,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "symbol": {
+                      "anyOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "event_index",
+                "scene_map"
+              ],
+              "type": "object"
             }
           },
+          "required": [
+            "kind",
+            "new_game_init",
+            "title_handoff"
+          ],
           "type": "object"
         }
       },
+      "required": [
+        "$replace"
+      ],
       "type": "object"
     }
-  },
-  "title": "PSIV Mod Patch Schema (game_start.json)",
-  "type": "object"
+  ],
+  "description": "`patches/game_start.json` in an overlay: a sparse patch the kit composes over the root's `game_start.json`.",
+  "title": "PSIV patch: game_start.json"
 }

@@ -1,282 +1,860 @@
 {
   "$defs": {
-    "FileEntry": {
-      "additionalProperties": false,
-      "description": "One entry of the index's file inventory.",
-      "properties": {
-        "file": {
-          "description": "Pack-relative path.",
-          "type": "string"
+    "any": {
+      "anyOf": [
+        {
+          "type": [
+            "null",
+            "boolean",
+            "string",
+            "integer"
+          ]
         },
-        "sha256": {
-          "description": "SHA-256 of the file's bytes.",
-          "type": "string"
-        },
-        "size_bytes": {
-          "description": "File size.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "file",
-        "size_bytes",
-        "sha256"
-      ],
-      "type": "object"
-    },
-    "TrackInstruments": {
-      "additionalProperties": false,
-      "description": "One track's instrument use, in the census.",
-      "properties": {
-        "instruments_used": {
-          "description": "FM voices selected by `EF`, ascending.",
+        {
           "items": {
-            "format": "uint8",
-            "maximum": 255,
-            "minimum": 0,
-            "type": "integer"
+            "$ref": "#/$defs/any"
           },
           "type": "array"
         },
-        "psg_instruments_used": {
-          "description": "PSG envelopes selected by `F5`, ascending.",
-          "items": {
-            "format": "uint8",
-            "maximum": 255,
-            "minimum": 0,
-            "type": "integer"
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/any"
           },
-          "type": "array"
-        },
-        "track_id": {
-          "description": "The track's id, as in [`Track::track_id`].",
-          "type": "string"
+          "propertyNames": {
+            "not": {
+              "pattern": "^\\$"
+            }
+          },
+          "type": "object"
         }
-      },
-      "required": [
-        "track_id",
-        "instruments_used",
-        "psg_instruments_used"
-      ],
-      "type": "object"
+      ]
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "additionalProperties": false,
-  "description": "Sparse JSON patch schema for `patches/sound/index.json`, generated from `psiv-data` Rust types with strict unknown-field rejection (`additionalProperties: false`).",
-  "properties": {
-    "census": {
+  "anyOf": [
+    {
       "additionalProperties": false,
-      "description": "Totals over every decoded track.",
       "properties": {
-        "command_counts": {
-          "additionalProperties": {
-            "format": "uint32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "description": "Primary command counts keyed by `NN`.",
-          "type": "object"
+        "census": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "command_counts": {
+                  "$ref": "#/$defs/any"
+                },
+                "command_opcodes_seen": {
+                  "items": {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  },
+                  "maxItems": 4294967295,
+                  "type": "array"
+                },
+                "command_vocabulary_size": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "documented_primary_command_count": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "instruments_used_per_track": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "instruments_used": {
+                        "items": {
+                          "maximum": 255,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "maxItems": 4294967295,
+                        "type": "array"
+                      },
+                      "psg_instruments_used": {
+                        "items": {
+                          "maximum": 255,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "maxItems": 4294967295,
+                        "type": "array"
+                      },
+                      "track_id": {
+                        "maxLength": 4294967295,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "instruments_used",
+                      "psg_instruments_used",
+                      "track_id"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 4294967295,
+                  "type": "array"
+                },
+                "max_gosub_call_depth": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "meta_counts": {
+                  "$ref": "#/$defs/any"
+                },
+                "meta_opcodes_seen": {
+                  "items": {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  },
+                  "maxItems": 4294967295,
+                  "type": "array"
+                },
+                "music_record_count": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "music_track_count": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "regular_sfx_record_count": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "regular_sfx_track_count": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "sequence_byte_values_seen": {
+                  "items": {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  },
+                  "maxItems": 4294967295,
+                  "type": "array"
+                },
+                "special_sfx_record_count": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "special_sfx_track_count": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "track_count": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "tracks_without_static_track_end": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "unresolved": {
+                  "items": {
+                    "$ref": "#/$defs/any"
+                  },
+                  "maxItems": 4294967295,
+                  "type": "array"
+                }
+              },
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$replace": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "command_counts": {
+                      "$ref": "#/$defs/any"
+                    },
+                    "command_opcodes_seen": {
+                      "items": {
+                        "maxLength": 4294967295,
+                        "type": "string"
+                      },
+                      "maxItems": 4294967295,
+                      "type": "array"
+                    },
+                    "command_vocabulary_size": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "documented_primary_command_count": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "instruments_used_per_track": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "instruments_used": {
+                            "items": {
+                              "maximum": 255,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "maxItems": 4294967295,
+                            "type": "array"
+                          },
+                          "psg_instruments_used": {
+                            "items": {
+                              "maximum": 255,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "maxItems": 4294967295,
+                            "type": "array"
+                          },
+                          "track_id": {
+                            "maxLength": 4294967295,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "instruments_used",
+                          "psg_instruments_used",
+                          "track_id"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 4294967295,
+                      "type": "array"
+                    },
+                    "max_gosub_call_depth": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "meta_counts": {
+                      "$ref": "#/$defs/any"
+                    },
+                    "meta_opcodes_seen": {
+                      "items": {
+                        "maxLength": 4294967295,
+                        "type": "string"
+                      },
+                      "maxItems": 4294967295,
+                      "type": "array"
+                    },
+                    "music_record_count": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "music_track_count": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "regular_sfx_record_count": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "regular_sfx_track_count": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "sequence_byte_values_seen": {
+                      "items": {
+                        "maxLength": 4294967295,
+                        "type": "string"
+                      },
+                      "maxItems": 4294967295,
+                      "type": "array"
+                    },
+                    "special_sfx_record_count": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "special_sfx_track_count": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "track_count": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "tracks_without_static_track_end": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "unresolved": {
+                      "items": {
+                        "$ref": "#/$defs/any"
+                      },
+                      "maxItems": 4294967295,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "command_counts",
+                    "command_opcodes_seen",
+                    "command_vocabulary_size",
+                    "documented_primary_command_count",
+                    "instruments_used_per_track",
+                    "max_gosub_call_depth",
+                    "meta_counts",
+                    "meta_opcodes_seen",
+                    "music_record_count",
+                    "music_track_count",
+                    "regular_sfx_record_count",
+                    "regular_sfx_track_count",
+                    "sequence_byte_values_seen",
+                    "special_sfx_record_count",
+                    "special_sfx_track_count",
+                    "track_count",
+                    "tracks_without_static_track_end",
+                    "unresolved"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "$replace"
+              ],
+              "type": "object"
+            }
+          ]
         },
-        "command_opcodes_seen": {
-          "description": "Primary command opcodes met, as `0xNN`, ascending.",
+        "driver": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "file": {
+                  "maxLength": 4294967295,
+                  "type": "string"
+                },
+                "sha256": {
+                  "maxLength": 4294967295,
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$replace": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "file": {
+                      "maxLength": 4294967295,
+                      "type": "string"
+                    },
+                    "sha256": {
+                      "maxLength": 4294967295,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "file",
+                    "sha256"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "$replace"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "files": {
           "items": {
-            "type": "string"
+            "additionalProperties": false,
+            "properties": {
+              "file": {
+                "maxLength": 4294967295,
+                "type": "string"
+              },
+              "sha256": {
+                "maxLength": 4294967295,
+                "type": "string"
+              },
+              "size_bytes": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "file",
+              "sha256",
+              "size_bytes"
+            ],
+            "type": "object"
           },
+          "maxItems": 4294967295,
           "type": "array"
         },
-        "command_vocabulary_size": {
-          "description": "How many distinct primary commands were met.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
+        "kind": {
+          "maxLength": 4294967295,
+          "type": "string"
         },
-        "documented_primary_command_count": {
-          "description": "How many primary commands the vocabulary documents.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
+        "music": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "file": {
+                  "maxLength": 4294967295,
+                  "type": "string"
+                },
+                "sha256": {
+                  "maxLength": 4294967295,
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$replace": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "file": {
+                      "maxLength": 4294967295,
+                      "type": "string"
+                    },
+                    "sha256": {
+                      "maxLength": 4294967295,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "file",
+                    "sha256"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "$replace"
+              ],
+              "type": "object"
+            }
+          ]
         },
-        "instruments_used_per_track": {
-          "description": "The FM and PSG instruments each track selects.",
-          "items": {
-            "$ref": "#/$defs/TrackInstruments"
-          },
-          "type": "array"
+        "rom": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "sha256": {
+                  "maxLength": 4294967295,
+                  "type": "string"
+                },
+                "size_bytes": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$replace": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "sha256": {
+                      "maxLength": 4294967295,
+                      "type": "string"
+                    },
+                    "size_bytes": {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "sha256",
+                    "size_bytes"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "$replace"
+              ],
+              "type": "object"
+            }
+          ]
         },
-        "max_gosub_call_depth": {
-          "description": "Deepest `F8` nesting.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "meta_counts": {
-          "additionalProperties": {
-            "format": "uint32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "description": "Meta command counts keyed by `NN`.",
-          "type": "object"
-        },
-        "meta_opcodes_seen": {
-          "description": "`FF` meta opcodes met, as `0xNN`, ascending.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "music_record_count": {
-          "description": "Music records.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "music_track_count": {
-          "description": "Tracks in music records.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "regular_sfx_record_count": {
-          "description": "Regular SFX records.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "regular_sfx_track_count": {
-          "description": "Tracks in regular SFX records.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "sequence_byte_values_seen": {
-          "description": "Every byte value on a reachable path, as `0xNN`, ascending.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "special_sfx_record_count": {
-          "description": "Special SFX records.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "special_sfx_track_count": {
-          "description": "Tracks in special SFX records.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "track_count": {
-          "description": "All tracks.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "tracks_without_static_track_end": {
-          "description": "Tracks with no reachable `F2`.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
+        "sfx": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "file": {
+                  "maxLength": 4294967295,
+                  "type": "string"
+                },
+                "sha256": {
+                  "maxLength": 4294967295,
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$replace": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "file": {
+                      "maxLength": 4294967295,
+                      "type": "string"
+                    },
+                    "sha256": {
+                      "maxLength": 4294967295,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "file",
+                    "sha256"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "$replace"
+              ],
+              "type": "object"
+            }
+          ]
         },
         "unresolved": {
-          "description": "Open questions; empty for the retail image.",
-          "items": true,
+          "items": {
+            "$ref": "#/$defs/any"
+          },
+          "maxItems": 4294967295,
           "type": "array"
         }
       },
       "type": "object"
     },
-    "driver": {
+    {
       "additionalProperties": false,
-      "description": "`sound/driver.json`.",
       "properties": {
-        "file": {
-          "description": "Pack-relative path.",
-          "type": "string"
-        },
-        "sha256": {
-          "description": "SHA-256 of the file's bytes.",
-          "type": "string"
+        "$replace": {
+          "additionalProperties": false,
+          "properties": {
+            "census": {
+              "additionalProperties": false,
+              "properties": {
+                "command_counts": {
+                  "$ref": "#/$defs/any"
+                },
+                "command_opcodes_seen": {
+                  "items": {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  },
+                  "maxItems": 4294967295,
+                  "type": "array"
+                },
+                "command_vocabulary_size": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "documented_primary_command_count": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "instruments_used_per_track": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "instruments_used": {
+                        "items": {
+                          "maximum": 255,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "maxItems": 4294967295,
+                        "type": "array"
+                      },
+                      "psg_instruments_used": {
+                        "items": {
+                          "maximum": 255,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "maxItems": 4294967295,
+                        "type": "array"
+                      },
+                      "track_id": {
+                        "maxLength": 4294967295,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "instruments_used",
+                      "psg_instruments_used",
+                      "track_id"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 4294967295,
+                  "type": "array"
+                },
+                "max_gosub_call_depth": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "meta_counts": {
+                  "$ref": "#/$defs/any"
+                },
+                "meta_opcodes_seen": {
+                  "items": {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  },
+                  "maxItems": 4294967295,
+                  "type": "array"
+                },
+                "music_record_count": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "music_track_count": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "regular_sfx_record_count": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "regular_sfx_track_count": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "sequence_byte_values_seen": {
+                  "items": {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  },
+                  "maxItems": 4294967295,
+                  "type": "array"
+                },
+                "special_sfx_record_count": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "special_sfx_track_count": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "track_count": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "tracks_without_static_track_end": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "unresolved": {
+                  "items": {
+                    "$ref": "#/$defs/any"
+                  },
+                  "maxItems": 4294967295,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "command_counts",
+                "command_opcodes_seen",
+                "command_vocabulary_size",
+                "documented_primary_command_count",
+                "instruments_used_per_track",
+                "max_gosub_call_depth",
+                "meta_counts",
+                "meta_opcodes_seen",
+                "music_record_count",
+                "music_track_count",
+                "regular_sfx_record_count",
+                "regular_sfx_track_count",
+                "sequence_byte_values_seen",
+                "special_sfx_record_count",
+                "special_sfx_track_count",
+                "track_count",
+                "tracks_without_static_track_end",
+                "unresolved"
+              ],
+              "type": "object"
+            },
+            "driver": {
+              "additionalProperties": false,
+              "properties": {
+                "file": {
+                  "maxLength": 4294967295,
+                  "type": "string"
+                },
+                "sha256": {
+                  "maxLength": 4294967295,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "file",
+                "sha256"
+              ],
+              "type": "object"
+            },
+            "files": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "file": {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  },
+                  "sha256": {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  },
+                  "size_bytes": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "file",
+                  "sha256",
+                  "size_bytes"
+                ],
+                "type": "object"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            },
+            "kind": {
+              "maxLength": 4294967295,
+              "type": "string"
+            },
+            "music": {
+              "additionalProperties": false,
+              "properties": {
+                "file": {
+                  "maxLength": 4294967295,
+                  "type": "string"
+                },
+                "sha256": {
+                  "maxLength": 4294967295,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "file",
+                "sha256"
+              ],
+              "type": "object"
+            },
+            "rom": {
+              "additionalProperties": false,
+              "properties": {
+                "sha256": {
+                  "maxLength": 4294967295,
+                  "type": "string"
+                },
+                "size_bytes": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "sha256",
+                "size_bytes"
+              ],
+              "type": "object"
+            },
+            "sfx": {
+              "additionalProperties": false,
+              "properties": {
+                "file": {
+                  "maxLength": 4294967295,
+                  "type": "string"
+                },
+                "sha256": {
+                  "maxLength": 4294967295,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "file",
+                "sha256"
+              ],
+              "type": "object"
+            },
+            "unresolved": {
+              "items": {
+                "$ref": "#/$defs/any"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            }
+          },
+          "required": [
+            "census",
+            "driver",
+            "files",
+            "kind",
+            "music",
+            "rom",
+            "sfx",
+            "unresolved"
+          ],
+          "type": "object"
         }
       },
+      "required": [
+        "$replace"
+      ],
       "type": "object"
-    },
-    "files": {
-      "description": "Every raw file and the three record files, sorted by path.",
-      "items": {
-        "$ref": "#/$defs/FileEntry"
-      },
-      "type": "array"
-    },
-    "format_version": {
-      "const": 1,
-      "description": "[`SOUND_FORMAT_VERSION`].",
-      "format": "uint32",
-      "minimum": 0,
-      "type": "integer"
-    },
-    "kind": {
-      "description": "`\"sound_index\"`.",
-      "type": "string"
-    },
-    "music": {
-      "additionalProperties": false,
-      "description": "`sound/music.json`.",
-      "properties": {
-        "file": {
-          "description": "Pack-relative path.",
-          "type": "string"
-        },
-        "sha256": {
-          "description": "SHA-256 of the file's bytes.",
-          "type": "string"
-        }
-      },
-      "type": "object"
-    },
-    "rom": {
-      "additionalProperties": false,
-      "description": "The source ROM.",
-      "properties": {
-        "sha256": {
-          "description": "Lowercase SHA-256 of the image.",
-          "type": "string"
-        },
-        "size_bytes": {
-          "description": "Image size.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "type": "object"
-    },
-    "sfx": {
-      "additionalProperties": false,
-      "description": "`sound/sfx.json`.",
-      "properties": {
-        "file": {
-          "description": "Pack-relative path.",
-          "type": "string"
-        },
-        "sha256": {
-          "description": "SHA-256 of the file's bytes.",
-          "type": "string"
-        }
-      },
-      "type": "object"
-    },
-    "unresolved": {
-      "description": "Open questions; empty for the retail image.",
-      "items": true,
-      "type": "array"
     }
-  },
-  "title": "PSIV Mod Patch Schema (sound/index.json)",
-  "type": "object"
+  ],
+  "description": "`patches/sound/index.json` in an overlay: a sparse patch the kit composes over the root's `sound/index.json`.",
+  "title": "PSIV patch: sound/index.json"
 }

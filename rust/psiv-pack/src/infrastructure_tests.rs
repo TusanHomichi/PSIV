@@ -112,6 +112,7 @@ fn whole_pack_manifest_inventory_and_serial_parallel_builds_agree() {
     assert!(
         inventory(&manifest, &first).unwrap() >= manifest["maps"].as_array().unwrap().len() * 2
     );
+    assert!(first.contains_key(MOD_MANIFEST_FILE));
     for (name, bytes) in &first {
         let prefix = name.split('/').next().unwrap();
         if name.contains('/') {
@@ -122,7 +123,13 @@ fn whole_pack_manifest_inventory_and_serial_parallel_builds_agree() {
         }
         if name.ends_with(".json") {
             let value: Value = serde_json::from_slice(bytes).unwrap();
-            if name == "travel.json" {
+            if name == MOD_MANIFEST_FILE {
+                // The kit versions its descriptor separately from the pack data.
+                let descriptor = psiv_data::mods::parse_manifest(&value).unwrap();
+                assert_eq!(descriptor.schema_version, 1);
+                assert_eq!(descriptor.kind, psiv_data::mods::PackKind::Base);
+                assert_eq!(descriptor.id.as_str(), "psiv");
+            } else if name == "travel.json" {
                 assert_eq!(value["format_version"], psiv_data::TRAVEL_FORMAT_VERSION);
             } else if matches!(prefix, "maps" | "sprites" | "battle" | "dialogue")
                 || !name.contains('/')

@@ -38,6 +38,7 @@ mod input_remap;
 mod install;
 mod job_board;
 mod menu_font;
+mod mod_boot;
 mod mod_ui;
 mod named_caches;
 mod options_model;
@@ -311,6 +312,7 @@ struct Field {
     title_build_failed: bool,
     mod_title_state: Option<mod_ui::ModTitleState>,
     title_mods: Option<Gd<mod_ui::TitleModsOverlay>>,
+    mod_error_screen: Option<Gd<mod_ui::ModErrorScreen>>,
     title_slot_details: Option<title_bridge::TitleSlotDetailPanel>,
     smooth_camera: smooth_camera::SmoothCamera,
     battle_screen: Option<Gd<BattleScreen>>,
@@ -465,6 +467,7 @@ impl INode2D for Field {
             title_build_failed: false,
             mod_title_state: None,
             title_mods: None,
+            mod_error_screen: None,
             title_slot_details: None,
             smooth_camera: smooth_camera::SmoothCamera::default(),
             battle_screen: None,
@@ -539,15 +542,17 @@ impl INode2D for Field {
         if overridden {
             godot_print!("runtime pack override: {}", base_pack.display());
         }
-        self.settings_store = settings_store::SettingsStore::load(&install);
+        let source = install::current_mod_source(&install);
+        let folder = mod_boot::folder_catalog(&install, &base_pack);
+        let scan = mod_boot::migration_scan(&folder);
+        self.settings_store = settings_store::SettingsStore::load(&install, &scan);
         input_remap::sync_input_map(
             &self.settings_store.settings().input,
             self.settings_store.is_verification_neutral(),
         );
-        let Some(mut mod_boot) = self.apply_mods_or_show_error(&install, &base_pack) else {
+        let Some(mut mod_boot) = self.apply_mods_or_show_error(source, folder, &base_pack) else {
             return;
         };
-        let active_mods = mod_boot.overlay.active_mods().to_vec();
         // Everything the run needs from its pack loads here, before the
         // title: a pack an older release built goes to setup, not to a
         // failure at the first battle (`install::StartupPack`).
@@ -580,16 +585,19 @@ impl INode2D for Field {
         // runtime's fallback for a pack that predates game-start extraction.
         // The run's directory policy, resolved once: every session below gets
         // the store the policy answered with.
-        let resolved_save = session_store(&active_mods);
+        let resolved_save = session_store(&mod_boot.overlay);
         let store = resolved_save.store;
         self.mod_title_state = Some(
-            mod_ui::ModTitleState::with_user_mods(
-                mod_boot.source,
-                active_mods,
-                resolved_save.notice,
-                self.settings_store.settings().mods.clone(),
+            mod_ui::ModTitleState::from_store(
+                mod_boot.source.clone(),
+                &base_pack,
+                &mod_boot.overlay,
+                &self.settings_store,
             )
-            .with_save_dir(store.as_ref().map(|s| s.directory().to_path_buf())),
+            .with_saves(
+                store.as_ref().map(|s| s.directory().to_path_buf()),
+                resolved_save.notice,
+            ),
         );
         let battle_rng = self.core_battle_rng();
         let starts_at_title = !title_bypassed();
@@ -767,6 +775,7 @@ impl INode2D for Field {
             .set_suppressed(self.settings_store.is_verification_neutral());
         self.base_mut().add_child(&toast);
         self.toast_layer = Some(toast);
+        self.announce_settings_status();
 
         if debug_audio {
             godot_print!("debug: audio override started at {SAMPLE_RATE} Hz");

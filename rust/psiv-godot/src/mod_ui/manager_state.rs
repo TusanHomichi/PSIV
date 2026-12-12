@@ -1,241 +1,440 @@
-//! Pure Mod Manager draft-order, advisory, auto-sort, save-profile, and
-//! pre-validation helpers extracted from `mod_ui` so every UI file stays well
-//! under the repository's 1,000-line limit.
+//! The Mods screen's model: the packs its source holds, resolved by the kit
+//! against the player's draft entries ([`ModCatalog::plan`]), as the rows
+//! and actions the overlay draws.
+//!
+//! Pure (no Godot), so tests cover it directly. Nothing here writes: Apply
+//! validates the draft exactly as the next boot will ([`crate::mod_boot::boot`])
+//! and hands `Field` the entries to save in `settings.json`.
 
 use std::path::Path;
 
+use kit_pack::resolver::{PlanRow, ResolvedPlan, RowState};
+use kit_pack::{PackId, PackKind};
+use psiv_data::ModSettings;
 use psiv_data::mods::{
-    DiscoveredMod, ModAdvisory, ModAdvisoryKind, ModError, ModInventoryEntry, ModManifest,
-    auto_sort_mod_order, discover_enabled_mods_with_settings, inspect_mods_dir, load_mod,
-    mod_save_profile_slug, validate_mod_dependencies,
+    ModCatalog, ModError, Selection, effective_entries, entries_to_save, has_unreadable_packs,
+    plan_problem,
 };
-use psiv_data::{ModUserSettings, PackOverlay, PlayerSettings};
 
 use crate::install::{IgnoredModSource, ModSourceMode};
+use crate::mod_ui::{ModListRow, ModListView, ModRowStatus, ModTitleState};
 
-/// Resolves a mod's effective enabled flag after applying `user_mods` overrides.
-pub(crate) fn effective_mod_enabled(manifest: &ModManifest, user_mods: &ModUserSettings) -> bool {
-    if user_mods.disabled.iter().any(|id| id == &manifest.id) {
-        false
-    } else if user_mods.enabled.iter().any(|id| id == &manifest.id) {
-        true
-    } else {
-        manifest.enabled
-    }
+/// What Apply asks `Field` to do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ModsRequest {
+    /// Save these entries, then reload with mods on.
+    Save(ModSettings),
+    /// Reload with mods on, saving nothing (lifting a session bypass of a
+    /// read-only `PSIV_MODS` list).
+    Reload,
 }
 
-/// Sorts discovered valid mods by `user_mods.load_order` first, then `(order, id, root)`.
-pub(crate) fn sort_discovered_for_draft(
-    entries: &mut [DiscoveredMod],
-    user_mods: &ModUserSettings,
-) {
-    entries.sort_by(|a, b| {
-        let rank_a = user_mods
-            .load_order
-            .iter()
-            .position(|id| id == &a.manifest.id);
-        let rank_b = user_mods
-            .load_order
-            .iter()
-            .position(|id| id == &b.manifest.id);
-        match (rank_a, rank_b) {
-            (Some(ia), Some(ib)) => ia.cmp(&ib),
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            (None, None) => a
-                .manifest
-                .order
-                .cmp(&b.manifest.order)
-                .then_with(|| a.manifest.id.cmp(&b.manifest.id))
-                .then_with(|| a.root.cmp(&b.root)),
-        }
-    });
-}
-
-/// Inspects `source` and materializes a draft-ordered [`ModInventoryEntry`]
-/// list with each valid mod's `manifest.enabled` reflecting `user_mods`.
-pub(crate) fn build_draft_inventory_entries(
-    source: &ModSourceMode,
-    user_mods: &ModUserSettings,
-) -> Result<Vec<ModInventoryEntry>, ModError> {
-    let sanitized = user_mods.sanitized();
+/// Where the Mods screen reads packs from: the folder or the `PSIV_MODS`
+/// list the run uses (or bypasses); nothing when `PSIV_MODS` disables mods.
+pub(crate) fn ui_selection(source: &ModSourceMode) -> Option<Selection> {
     match source {
         ModSourceMode::Directory { mods_dir }
         | ModSourceMode::IgnoredForSession {
             underlying: IgnoredModSource::Directory { mods_dir },
-        } => {
-            let entries = inspect_mods_dir(mods_dir)?;
-            let mut valid = Vec::new();
-            let mut invalid = Vec::new();
-            for entry in entries {
-                match entry {
-                    ModInventoryEntry::Valid(mut discovered) => {
-                        discovered.manifest.enabled =
-                            effective_mod_enabled(&discovered.manifest, &sanitized);
-                        valid.push(discovered);
-                    }
-                    inv @ ModInventoryEntry::Invalid { .. } => invalid.push(inv),
-                }
-            }
-            sort_discovered_for_draft(&mut valid, &sanitized);
-            let mut out: Vec<ModInventoryEntry> =
-                valid.into_iter().map(ModInventoryEntry::Valid).collect();
-            out.extend(invalid);
-            Ok(out)
-        }
+        } => Some(Selection::Folder(mods_dir.clone())),
         ModSourceMode::ExplicitPaths { paths }
         | ModSourceMode::IgnoredForSession {
             underlying: IgnoredModSource::ExplicitPaths { paths },
-        } => {
-            let mut out = Vec::with_capacity(paths.len());
-            for path in paths {
-                match load_mod(path) {
-                    Ok(mut discovered) => {
-                        discovered.manifest.enabled = true;
-                        out.push(ModInventoryEntry::Valid(discovered));
-                    }
-                    Err(error) => out.push(ModInventoryEntry::Invalid {
-                        root: path.clone(),
-                        error,
-                    }),
-                }
+        } => Some(Selection::Paths(paths.clone())),
+        ModSourceMode::DisabledByEnv { .. } => None,
+    }
+}
+
+/// Whether the player's entries in `settings.json` decide the list.
+fn edits_settings(source: &ModSourceMode) -> bool {
+    matches!(ui_selection(source), Some(Selection::Folder(_)))
+}
+
+fn bypassed(source: &ModSourceMode) -> bool {
+    matches!(source, ModSourceMode::IgnoredForSession { .. })
+}
+
+/// How many mods the source holds, readable or not.
+pub(crate) fn count_discovered_mods(source: &ModSourceMode, base_pack: &Path) -> usize {
+    match ui_selection(source) {
+        Some(Selection::Paths(paths)) => paths.len(),
+        Some(selection) => ModCatalog::scan(base_pack, &selection)
+            .map_or(0, |c| c.mods().count() + c.unreadable().len()),
+        None => 0,
+    }
+}
+
+/// The Mods screen's state while it is open.
+#[derive(Debug)]
+pub(crate) struct ManagerModel {
+    state: ModTitleState,
+    catalog: Option<Result<ModCatalog, ModError>>,
+    /// The saved entries as the resolver keeps them: what loads now.
+    baseline: ModSettings,
+    /// The entries the player is editing.
+    pub(crate) draft: ModSettings,
+}
+
+impl ManagerModel {
+    /// Scans `state`'s source and starts the draft from the saved entries
+    /// as the resolver keeps them (new mods added, stale ones dropped).
+    pub(crate) fn scan(state: &ModTitleState) -> Self {
+        let catalog = ui_selection(&state.source)
+            .map(|selection| ModCatalog::scan(&state.base_pack, &selection));
+        let draft = match &catalog {
+            Some(Ok(catalog)) => effective_entries(&state.saved, &catalog.plan(&state.saved)),
+            _ => state.saved.clone(),
+        };
+        Self {
+            state: state.clone(),
+            catalog,
+            baseline: draft.clone(),
+            draft,
+        }
+    }
+
+    /// Carries `draft` (the entries edited before a rescan) over to what
+    /// the new scan found.
+    pub(crate) fn rebase(&mut self, draft: ModSettings) {
+        if let Some(Ok(catalog)) = &self.catalog {
+            self.draft = effective_entries(&draft, &catalog.plan(&draft));
+        }
+    }
+
+    /// How many mods the scan found, readable or not.
+    pub(crate) fn discovered_count(&self) -> usize {
+        match &self.catalog {
+            Some(Ok(catalog)) => catalog.mods().count() + catalog.unreadable().len(),
+            _ => 0,
+        }
+    }
+
+    fn plan(&self) -> Option<(&ModCatalog, ResolvedPlan)> {
+        match &self.catalog {
+            Some(Ok(catalog)) => Some((catalog, catalog.plan(&self.draft))),
+            _ => None,
+        }
+    }
+
+    /// Editing requires the folder list, writable settings and a complete scan.
+    fn editable(&self, plan: &ResolvedPlan) -> bool {
+        self.state.settings_writable
+            && edits_settings(&self.state.source)
+            && !has_unreadable_packs(plan)
+    }
+
+    /// Switches `id` on or off in the draft.
+    pub(crate) fn toggle(&mut self, id: &PackId, enabled: bool) {
+        match self.draft.entries.iter_mut().find(|e| &e.id == id) {
+            Some(entry) => entry.enabled = enabled,
+            None => self.draft.entries.push(kit_pack::ModEntry {
+                id: id.clone(),
+                enabled,
+            }),
+        }
+    }
+
+    /// Moves `id` one place up (`-1`) or down (`+1`) among the draft entries.
+    pub(crate) fn move_entry(&mut self, id: &PackId, delta: isize) -> bool {
+        let entries = &mut self.draft.entries;
+        let Some(at) = entries.iter().position(|e| &e.id == id) else {
+            return false;
+        };
+        let Some(to) = at
+            .checked_add_signed(delta)
+            .filter(|&to| to < entries.len())
+        else {
+            return false;
+        };
+        entries.swap(at, to);
+        true
+    }
+
+    /// Replaces the draft with the resolver's one-click order.
+    pub(crate) fn apply_suggestion(&mut self) -> bool {
+        let Some(suggestion) = self.plan().and_then(|(_, plan)| plan.suggestion) else {
+            return false;
+        };
+        self.draft.entries = suggestion.entries;
+        true
+    }
+
+    /// What Apply asks for, once the draft loads exactly as the next boot
+    /// will load it (a fresh scan, the same checks).
+    ///
+    /// # Errors
+    ///
+    /// The draft cannot be saved (a pack could not be read) or would not
+    /// load; the error names the first problem.
+    pub(crate) fn prevalidate(&self) -> Result<ModsRequest, ModError> {
+        if !edits_settings(&self.state.source) {
+            return Ok(ModsRequest::Reload);
+        }
+        if !self.state.settings_writable {
+            return Err(ModError::new(
+                "mods",
+                "settings.json",
+                "settings are read-only this session",
+            ));
+        }
+        let Some((_, plan)) = self.plan() else {
+            return Err(self.scan_error());
+        };
+        let entries = entries_to_save(&plan, &self.draft)?;
+        let Some(Selection::Folder(mods_dir)) = ui_selection(&self.state.source) else {
+            return Ok(ModsRequest::Reload);
+        };
+        let folder = ModCatalog::scan(&self.state.base_pack, &Selection::Folder(mods_dir.clone()));
+        let source = ModSourceMode::Directory { mods_dir };
+        crate::mod_boot::boot(source, folder, &self.state.base_pack, &entries)
+            .map_err(|failure| failure.error)?;
+        Ok(ModsRequest::Save(entries))
+    }
+
+    fn scan_error(&self) -> ModError {
+        match &self.catalog {
+            Some(Err(error)) => error.clone(),
+            _ => ModError::new("mods", "mods", "this run loads no mods"),
+        }
+    }
+
+    /// The rows and actions to draw.
+    pub(crate) fn view(&self) -> ModListView {
+        let source_summary = source_summary(&self.state.source);
+        let save_profile_label = self.save_label();
+        let Some((catalog, plan)) = self.plan() else {
+            let read_only_note = match &self.catalog {
+                Some(Err(error)) => Some(format!("The mods could not be listed: {error}")),
+                _ => Some(
+                    "Unset PSIV_MODS to discover and switch mods from your mods/ folder."
+                        .to_owned(),
+                ),
+            };
+            return ModListView {
+                source_summary,
+                save_profile_label,
+                read_only_note,
+                problem: None,
+                rows: Vec::new(),
+                can_reload: false,
+                can_suggest: false,
+                can_rescan: self.catalog.is_some(),
+            };
+        };
+        let editable = self.editable(&plan);
+        let rows: Vec<ModListRow> = plan
+            .rows
+            .iter()
+            .filter(|row| !is_game_root(row))
+            .map(|row| self.row(catalog, &plan, row, editable))
+            .collect();
+        let rows = with_moves(rows, editable);
+        let changed = self.draft != self.baseline
+            || (plan.load_order != self.state.loaded && !plan.load_order.is_empty());
+        ModListView {
+            source_summary,
+            save_profile_label,
+            read_only_note: self.read_only_note(&plan),
+            problem: plan_problem(&plan).map(|e| e.to_string()),
+            rows,
+            can_reload: (editable && changed)
+                || (bypassed(&self.state.source)
+                    && (self.state.settings_writable || !edits_settings(&self.state.source))),
+            can_suggest: editable && plan.suggestion.is_some(),
+            can_rescan: true,
+        }
+    }
+
+    fn read_only_note(&self, plan: &ResolvedPlan) -> Option<String> {
+        if !self.state.settings_writable {
+            return Some(
+                "Settings are read-only this session. Mod changes cannot be saved.".to_owned(),
+            );
+        }
+        if !edits_settings(&self.state.source) {
+            return Some(if bypassed(&self.state.source) {
+                "Loaded from PSIV_MODS (read-only). Fix the listed paths or unset PSIV_MODS, then reload."
+                    .to_owned()
+            } else {
+                "Loaded from PSIV_MODS (read-only). Unset PSIV_MODS to switch mods in-game."
+                    .to_owned()
+            });
+        }
+        has_unreadable_packs(plan).then(|| {
+            "A mod could not be read and was skipped, so the list stays as saved until it can be read."
+                .to_owned()
+        })
+    }
+
+    fn save_label(&self) -> String {
+        let place = self.state.save_dir.as_ref().map_or_else(
+            || "none (this run names no save folder)".to_owned(),
+            |d| d.display().to_string(),
+        );
+        format!("Saves: {place}  (mods that change game data keep their own; may change on reload)")
+    }
+
+    fn row(
+        &self,
+        catalog: &ModCatalog,
+        plan: &ResolvedPlan,
+        row: &PlanRow,
+        editable: bool,
+    ) -> ModListRow {
+        let manifest = row
+            .id
+            .as_ref()
+            .and_then(|id| catalog.mods().find(|f| &f.pack.manifest.id == id))
+            .map(|f| &f.pack.manifest);
+        let id = row
+            .id
+            .as_ref()
+            .map_or_else(|| row.source.clone(), ToString::to_string);
+        let status = self.status(row);
+        let invalid = catalog
+            .unreadable()
+            .iter()
+            .find(|u| u.source == row.source)
+            .map(|u| u.error.detail.clone());
+        let togglable = editable
+            && row.id.is_some()
+            && matches!(
+                row.state,
+                RowState::Root | RowState::Active { .. } | RowState::Disabled | RowState::Waiting
+            );
+        ModListRow {
+            load_slot: match row.state {
+                RowState::Active { position } => Some(position),
+                RowState::Root => Some(0),
+                _ => None,
+            },
+            id,
+            name: manifest.map_or_else(|| folder_name(&row.source), |m| m.name.clone()),
+            version: row
+                .version
+                .as_ref()
+                .map(ToString::to_string)
+                .unwrap_or_default(),
+            description: invalid.or_else(|| manifest.and_then(|m| m.description.clone())),
+            total_conversion: row.kind == Some(PackKind::TotalConversion),
+            requires: manifest
+                .map(|m| {
+                    m.relations
+                        .requires
+                        .keys()
+                        .map(ToString::to_string)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            problems: row
+                .id
+                .as_ref()
+                .map(|id| problems(plan, id))
+                .unwrap_or_default(),
+            status,
+            toggle: togglable.then_some(!row.enabled),
+            can_move_up: false,
+            can_move_down: false,
+        }
+    }
+
+    fn status(&self, row: &PlanRow) -> ModRowStatus {
+        let loaded = &self.state.loaded;
+        let loads_now = row.id.as_ref().is_some_and(|id| loaded.contains(id));
+        let enabled_status = |position: usize| {
+            let id = row.id.as_ref();
+            if bypassed(&self.state.source) {
+                ModRowStatus::Bypassed
+            } else if loaded.get(position) == id {
+                ModRowStatus::Active
+            } else if loads_now {
+                ModRowStatus::ReorderedPendingReload
+            } else {
+                ModRowStatus::EnabledPendingReload
             }
-            Ok(out)
+        };
+        match row.state {
+            RowState::Active { position } => enabled_status(position),
+            RowState::Root => enabled_status(0),
+            RowState::Disabled if loads_now => ModRowStatus::DisabledPendingReload,
+            RowState::Disabled | RowState::Replaced => ModRowStatus::Disabled,
+            RowState::Waiting => ModRowStatus::Waiting,
+            RowState::Duplicate => ModRowStatus::Duplicate,
+            RowState::Misplaced => ModRowStatus::Misplaced,
+            RowState::Invalid => ModRowStatus::Invalid,
         }
-        ModSourceMode::DisabledByEnv { .. } => Ok(Vec::new()),
     }
 }
 
-/// Computes a dependency-respecting topological load order for `source` and
-/// updates `user_mods.load_order` in memory.
-pub(crate) fn auto_sort_draft_settings(
-    source: &ModSourceMode,
-    user_mods: &mut ModUserSettings,
-) -> Result<Vec<String>, String> {
-    let entries = build_draft_inventory_entries(source, user_mods).map_err(|e| e.to_string())?;
-    let sorted = auto_sort_mod_order(&entries)?;
-    user_mods.load_order = sorted.clone();
-    Ok(sorted)
+/// The game's own root (base or sandbox), never a row of the Mods screen.
+fn is_game_root(row: &PlanRow) -> bool {
+    matches!(row.state, RowState::Root | RowState::Replaced)
+        && matches!(row.kind, Some(PackKind::Base | PackKind::Sandbox))
 }
 
-/// Short tag prefix for one advisory rendered inside a mod row card.
-pub(crate) const fn format_advisory_badge(kind: ModAdvisoryKind) -> &'static str {
-    match kind {
-        ModAdvisoryKind::MissingDependency => "[MISSING DEP]",
-        ModAdvisoryKind::OutOfOrderDependency => "[ORDER]",
-        ModAdvisoryKind::FileOverwrite => "[OVERWRITE]",
-        ModAdvisoryKind::DuplicateId => "[DUPLICATE ID]",
-        ModAdvisoryKind::LoadError => "[ERROR]",
+/// Marks which rows can move: those that can be switched, among each other.
+fn with_moves(mut rows: Vec<ModListRow>, editable: bool) -> Vec<ModListRow> {
+    if !editable {
+        return rows;
     }
-}
-
-/// Concise summary line aggregating live blocking errors and file overwrite warnings.
-pub(crate) fn format_advisory_summary(advisories: &[ModAdvisory]) -> Option<String> {
-    if advisories.is_empty() {
-        return None;
+    let movable: Vec<usize> = (0..rows.len())
+        .filter(|&i| rows[i].toggle.is_some())
+        .collect();
+    for (n, &i) in movable.iter().enumerate() {
+        rows[i].can_move_up = n > 0;
+        rows[i].can_move_down = n + 1 < movable.len();
     }
-    let blocking = advisories.iter().filter(|a| a.kind.is_blocking()).count();
-    let overwrites = advisories
-        .iter()
-        .filter(|a| a.kind == ModAdvisoryKind::FileOverwrite)
-        .count();
-    let summary = match (blocking, overwrites) {
-        (b, o) if b > 0 && o > 0 => format!(
-            "{b} blocking issue(s), {o} file overwrite warning(s) — fix or Auto-Sort before applying"
-        ),
-        (b, _) if b > 0 => {
-            format!("{b} blocking issue(s) — fix or Auto-Sort before applying")
-        }
-        (_, o) => {
-            format!("{o} file overwrite warning(s) — later mod in load order wins")
-        }
-    };
-    Some(summary)
+    rows
 }
 
-/// Formats the active (and pending-reload, if changed) save profile slug and path.
-pub(crate) fn format_save_profile_label(
-    active_mods: &[ModManifest],
-    draft_enabled_mods: &[ModManifest],
-    save_dir: Option<&Path>,
-) -> String {
-    let active_slug = mod_save_profile_slug(active_mods).unwrap_or_else(|| "vanilla".to_owned());
-    let draft_slug =
-        mod_save_profile_slug(draft_enabled_mods).unwrap_or_else(|| "vanilla".to_owned());
-    let mut out = match save_dir {
-        Some(path) => format!("Save Profile: {active_slug}  ({})", path.display()),
-        None => format!("Save Profile: {active_slug}"),
-    };
-    if draft_slug != active_slug {
-        out.push_str(&format!("  ->  {draft_slug} (on reload)"));
+/// What the plan says is wrong with `id`.
+fn problems(plan: &ResolvedPlan, id: &PackId) -> Vec<String> {
+    let mut out = Vec::new();
+    for edge in plan.violations.iter().flatten() {
+        if &edge.from == id || &edge.to == id {
+            out.push(format!("Order: {edge}"));
+        }
+    }
+    for missing in plan.missing.iter().filter(|m| &m.dependent == id) {
+        out.push(format!(
+            "Requires `{}` {}",
+            missing.dependency, missing.range
+        ));
+    }
+    for conflict in &plan.conflicts {
+        if &conflict.declared_by == id {
+            out.push(format!(
+                "Conflicts with `{}` {}",
+                conflict.other, conflict.range
+            ));
+        } else if &conflict.other == id {
+            out.push(format!("`{}` conflicts with it", conflict.declared_by));
+        }
     }
     out
 }
 
-/// Pre-validates `draft` in memory against `base_pack` using full
-/// [`PackOverlay::load_validated`] and data-scene compilation before touching
-/// `settings.json` or replacing the active session.
-pub(crate) fn prevalidate_mod_draft(
-    base_pack: &Path,
-    source: &ModSourceMode,
-    draft: &ModUserSettings,
-) -> Result<Vec<DiscoveredMod>, ModError> {
-    let sanitized = draft.sanitized();
-    let mods = match source {
-        ModSourceMode::Directory { mods_dir }
-        | ModSourceMode::IgnoredForSession {
-            underlying: IgnoredModSource::Directory { mods_dir },
-        } => discover_enabled_mods_with_settings(mods_dir, &sanitized)?,
-        ModSourceMode::ExplicitPaths { paths }
-        | ModSourceMode::IgnoredForSession {
-            underlying: IgnoredModSource::ExplicitPaths { paths },
-        } => {
-            let mut loaded = Vec::with_capacity(paths.len());
-            for dir in paths {
-                loaded.push(load_mod(dir)?);
-            }
-            validate_mod_dependencies(&loaded)?;
-            loaded
-        }
-        ModSourceMode::DisabledByEnv { .. } => Vec::new(),
-    };
-    if mods.is_empty() {
-        return Ok(mods);
-    }
-    let (overlay, validated) = PackOverlay::load_validated(base_pack, &mods)?;
-    for (&event_id, program) in overlay.mod_scenes() {
-        if let Err(err) = psiv_runtime::compile_data_scene(program, &validated.game_data) {
-            let (mod_id, file) = overlay
-                .mod_scene_source(event_id)
-                .unwrap_or(("unknown", "scenes"));
-            return Err(ModError::new(
-                mod_id,
-                file,
-                format!("scene 0x{event_id:04X} ({}): {err}", program.name),
-            ));
-        }
-    }
-    Ok(mods)
+fn folder_name(source: &str) -> String {
+    Path::new(source)
+        .file_name()
+        .map_or_else(|| source.to_owned(), |n| n.to_string_lossy().into_owned())
 }
 
-/// Pre-validates `draft` in memory and persists it to `settings_path` ONLY if
-/// validation passes.
-///
-/// Returns `Ok(true)` when persisted to `settings_path`, `Ok(false)` when no
-/// writable `settings.json` path is active, and `Err` (leaving disk untouched)
-/// if validation or saving fails.
-pub(crate) fn prevalidate_and_persist_draft(
-    base_pack: &Path,
-    source: &ModSourceMode,
-    draft: &ModUserSettings,
-    settings_path: Option<&Path>,
-) -> Result<bool, String> {
-    prevalidate_mod_draft(base_pack, source, draft).map_err(|err| err.to_string())?;
-    let Some(path) = settings_path else {
-        return Ok(false);
-    };
-    let mut settings = PlayerSettings::load_or_default(path).unwrap_or_default();
-    settings.mods = draft.sanitized();
-    settings.save_to_path(path).map_err(|err| err.to_string())?;
-    Ok(true)
+fn source_summary(source: &ModSourceMode) -> String {
+    match source {
+        ModSourceMode::Directory { mods_dir } => format!("Folder: {}", mods_dir.display()),
+        ModSourceMode::IgnoredForSession {
+            underlying: IgnoredModSource::Directory { mods_dir },
+        } => format!("Mods bypassed for this session  ·  {}", mods_dir.display()),
+        ModSourceMode::ExplicitPaths { paths } => {
+            format!("PSIV_MODS override ({} path(s))", paths.len())
+        }
+        ModSourceMode::IgnoredForSession {
+            underlying: IgnoredModSource::ExplicitPaths { paths },
+        } => format!(
+            "PSIV_MODS override bypassed for this session ({} path(s))",
+            paths.len()
+        ),
+        ModSourceMode::DisabledByEnv { raw } => format!("Mods disabled by PSIV_MODS={raw}"),
+    }
 }
