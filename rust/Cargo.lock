@@ -909,6 +909,7 @@ name = "psiv-check"
 version = "0.1.0"
 dependencies = [
  "psiv-core",
+ "psiv-data",
  "psiv-pack",
  "psiv-release",
  "psiv-testkit",

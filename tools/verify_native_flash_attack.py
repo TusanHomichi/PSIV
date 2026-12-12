@@ -7,8 +7,8 @@
 body instead of drawing a sheet layer when an enemy's attack art is deferred:
 the flash-only branch, which once leaked one unparented Sprite2D per attack
 (#92). Since #214 exactly the enemies `oracle/fixtures/battle_animation_remainder.json`
-names take it (tests/test_flash_only_attack_census.py pins that set). This
-drives the branch in Godot. Each case starts a real battle on a formation
+names take it (rust/psiv-check/tests/flash_only_attack_census.rs pins that set).
+This drives the branch in Godot. Each case starts a real battle on a formation
 through the battle-window fixture (`PSIV_DEBUG_BATTLE_WINDOW=top`,
 `PSIV_DEBUG_BATTLE_FORMATION`; rust/psiv-runtime/src/session/battle/fixture.rs),
 whose tape 07 party of three survives the rounds where the title-bypass
