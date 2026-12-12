@@ -134,12 +134,13 @@ drops. `rust/clippy.toml` bans `std::env::temp_dir` everywhere else
 (`disallowed-methods`), so a hand-named path fails Clippy.
 
 `rust/Cargo.toml`'s `[profile.test]` builds tests at `opt-level = 1` with
-overflow checks and debug assertions kept on (`psiv-core/tests/build_profile.rs`
-fails if either is turned off; `tests/test_build_profiles.py` holds the dev
-profile to the same). The dev profile, which builds the extension certify and
-the native drivers load, is set the same, `godot-core` and `godot-ffi` at
-`opt-level = 0` in both, so the two profiles share dependency builds rather than
-compiling every crate at two optimization levels. The built workspace suite took
+overflow checks and debug assertions kept on. `psiv-core/tests/build_profile.rs`
+exercises both checks at runtime. `psiv-check/tests/build_profiles.rs` requires
+both settings in dev and test and rejects any profile or package override that
+disables either. The dev profile builds the extension that certify and the
+native drivers load. Both profiles default to `opt-level = 1` and set
+`opt-level = 0` for `godot-core` and `godot-ffi` so they can share dependency
+builds. The built workspace suite took
 47 s on 8 threads against 133 s on one (2026-10-18, mean clock 2.7 and 2.5 GHz);
 cargo runs its 57 test binaries one after another, and the `psiv-runtime` unit
 tests (16 s) and `psiv-campaign`'s `validator` (11 s) are most of what is left.
