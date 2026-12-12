@@ -2,6 +2,10 @@
 //! arguments, exit codes and messages. What a load or an export means is
 //! `psiv_data::mods`'s own tests.
 
+#[path = "support/editable_pack.rs"]
+mod editable_pack;
+
+use editable_pack::copy_tree;
 use serde_json::{Value, json};
 use std::ffi::OsStr;
 use std::fs;
@@ -42,16 +46,26 @@ fn write_json(path: &Path, value: &Value) {
     fs::write(path, serde_json::to_vec_pretty(value).unwrap()).unwrap();
 }
 
-fn copy_tree(from: &Path, to: &Path) {
-    fs::create_dir_all(to).unwrap();
-    for entry in fs::read_dir(from).unwrap().flatten() {
-        let (src, dst) = (entry.path(), to.join(entry.file_name()));
-        if src.is_dir() {
-            copy_tree(&src, &dst);
-        } else {
-            fs::copy(&src, &dst).unwrap();
-        }
-    }
+#[test]
+fn the_scratch_copy_of_a_read_only_pack_is_editable() {
+    let scratch = psiv_testkit::scratch_dir("pack-mod-read-only");
+    let source = scratch.join("source");
+    let edited = scratch.join("edited");
+    let file = source.join("battle/enemies.json");
+    write_json(&file, &json!({"hp": 1}));
+    let original = fs::metadata(&file).unwrap().permissions();
+    let mut permissions = original.clone();
+    permissions.set_readonly(true);
+    fs::set_permissions(&file, permissions).unwrap();
+
+    copy_tree(&source, &edited);
+    let copy = edited.join("battle/enemies.json");
+    assert!(!fs::metadata(&copy).unwrap().permissions().readonly());
+    write_json(&copy, &json!({"hp": 2}));
+    assert_eq!(read_json(&copy)["hp"], 2);
+    assert_eq!(read_json(&file)["hp"], 1);
+    assert!(fs::metadata(&file).unwrap().permissions().readonly());
+    fs::set_permissions(file, original).unwrap();
 }
 
 fn os(s: &str) -> &OsStr {

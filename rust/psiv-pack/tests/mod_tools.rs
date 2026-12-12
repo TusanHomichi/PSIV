@@ -5,8 +5,12 @@
 //! - `psiv-pack mod map-export` / `psiv-pack mod map-import`
 //! - `psiv-pack verify <pack-dir>` (positive + negative controls on `packs/sandbox`)
 
+#[path = "support/editable_pack.rs"]
+mod editable_pack;
+
+use editable_pack::copy_tree;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Output};
 
 use serde_json::{Value, json};
@@ -28,20 +32,6 @@ where
         .args(args)
         .output()
         .expect("spawn psiv-pack")
-}
-
-fn copy_dir_recursive(src: &Path, dst: &Path) {
-    fs::create_dir_all(dst).unwrap();
-    for entry in fs::read_dir(src).unwrap() {
-        let entry = entry.unwrap();
-        let path = entry.path();
-        let target = dst.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_dir_recursive(&path, &target);
-        } else {
-            fs::copy(&path, &target).unwrap();
-        }
-    }
 }
 
 #[test]
@@ -391,7 +381,7 @@ fn verify_passes_on_sandbox_pack_and_fails_on_corrupted_copy() {
 
     // 2. Negative control A: truncated/corrupted manifest.json fails non-zero.
     let truncated = scratch.join("truncated-manifest");
-    copy_dir_recursive(&pack, &truncated);
+    copy_tree(&pack, &truncated);
     fs::write(truncated.join("manifest.json"), "{\"format_version\": 4,").unwrap();
     let bad_manifest = run_psiv_pack(["verify", truncated.to_str().unwrap()]);
     assert!(
@@ -401,7 +391,7 @@ fn verify_passes_on_sandbox_pack_and_fails_on_corrupted_copy() {
 
     // 3. Negative control B: unsupported format_version fails non-zero.
     let bad_ver = scratch.join("bad-version");
-    copy_dir_recursive(&pack, &bad_ver);
+    copy_tree(&pack, &bad_ver);
     let mut m: Value =
         serde_json::from_str(&fs::read_to_string(bad_ver.join("manifest.json")).unwrap()).unwrap();
     m["format_version"] = json!(99);
@@ -418,7 +408,7 @@ fn verify_passes_on_sandbox_pack_and_fails_on_corrupted_copy() {
 
     // 4. Negative control C: missing referenced asset PNG fails non-zero.
     let missing_png = scratch.join("missing-png");
-    copy_dir_recursive(&pack, &missing_png);
+    copy_tree(&pack, &missing_png);
     fs::remove_file(missing_png.join("maps/010_SandboxTown.png")).unwrap();
     let missing_out = run_psiv_pack(["verify", missing_png.to_str().unwrap()]);
     assert!(
