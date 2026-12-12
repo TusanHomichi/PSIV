@@ -19,8 +19,9 @@ writes `tools/godot-downloads.json` for the version `.godot-version` pins: the
 official Linux editor zip and export templates, with the SHA-512 sums from the
 release's `SHA512-SUMS.txt`. `flake.nix` downloads the editor from it, and a
 release build the templates (`rust/psiv-release`). Renovate bumps
-`.godot-version` when Godot releases (`renovate.json`); `tests/test_flake.py`
-fails until `pin` has run for the new version. It needs no Godot.
+`.godot-version` when Godot releases (`renovate.json`); `psiv-check docs`
+(`rust/psiv-check/src/godot_pins.rs`) fails until `pin` has run for the new
+version. It needs no Godot.
 
     python3 tools/godot.py prepare
 
@@ -118,7 +119,6 @@ RELEASE_URL = "https://github.com/godotengine/godot/releases/download/{version}-
 #: by their names in a release.
 DOWNLOAD_FILES = {"editor": "Godot_v{version}-stable_linux.x86_64.zip",
                   "templates": "Godot_v{version}-stable_export_templates.tpz"}
-DOWNLOAD_KINDS = tuple(DOWNLOAD_FILES)
 #: The release file that lists every other file's SHA-512.
 SUMS_FILE = "SHA512-SUMS.txt"
 #: Seconds a download may take.
@@ -162,34 +162,6 @@ def required_version(path: Path = VERSION_FILE) -> str:
     if not _VERSION_RE.match(text):
         raise GodotError(f"{path} must hold one version such as 4.7.1, not {text!r}")
     return text
-
-
-@dataclass(frozen=True)
-class Download:
-    """One pinned Godot download."""
-
-    url: str
-    file: str
-    sha512: str
-
-
-def download(kind: str, version: str | None = None, path: Path = DOWNLOADS_FILE) -> Download:
-    """The pinned `kind` download (one of `DOWNLOAD_KINDS`) of `version`,
-    default the version `.godot-version` pins. Raises `GodotError` when
-    `path` pins none, or pins one without a well-formed SHA-512."""
-    version = required_version() if version is None else version
-    try:
-        pins = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as error:
-        raise GodotError(f"cannot read {path}: {error}") from error
-    release = pins.get(version) if isinstance(pins, dict) else None
-    entry = release.get(kind) if isinstance(release, dict) else None
-    if not (isinstance(entry, dict) and isinstance(entry.get("file"), str)
-            and isinstance(entry.get("sha512"), str) and _SHA512_RE.match(entry["sha512"])):
-        raise GodotError(f"{path.name} pins no {kind} download with a SHA-512 for Godot "
-                         f"{version}; run python3 tools/godot.py pin")
-    return Download(RELEASE_URL.format(version=version, file=entry["file"]),
-                    entry["file"], entry["sha512"])
 
 
 def pins_from_sums(version: str, sums: str) -> dict[str, dict[str, str]]:

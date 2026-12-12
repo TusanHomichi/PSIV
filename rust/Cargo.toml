@@ -26,6 +26,7 @@ psiv-compare = { path = "psiv-compare" }
 psiv-data = { path = "psiv-data" }
 psiv-frame = { path = "psiv-frame" }
 psiv-pack = { path = "psiv-pack" }
+psiv-release = { path = "psiv-release" }
 psiv-runtime = { path = "psiv-runtime" }
 psiv-sound = { path = "psiv-sound" }
 psiv-testkit = { path = "psiv-testkit" }

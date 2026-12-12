@@ -728,7 +728,7 @@ pub fn write_notices(
 /// High-level `psiv-release notices` wrapper reading `.godot-version`.
 pub fn notices_cmd(godot_json: &Path, out: &Path) -> Result<Vec<PathBuf>, ReleaseError> {
     let root = psiv_testkit::repo_root();
-    let pinned = godot::required_version(&root.join(".godot-version"))?;
+    let pinned = godot::required_version(&root.join(godot::VERSION_FILE))?;
     let targets: Vec<&str> = crate::PLATFORMS
         .iter()
         .flat_map(|p| p.targets.iter().copied())

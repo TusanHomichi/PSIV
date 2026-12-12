@@ -3,7 +3,7 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "The Godot release .godot-version pins. A bump also needs `python3 tools/godot.py pin`, which tests/test_flake.py asks for.",
+      "description": "The Godot release .godot-version pins. A bump also needs `python3 tools/godot.py pin`, which psiv-check docs asks for.",
       "managerFilePatterns": ["/(^|/)\\.godot-version$/"],
       "matchStrings": ["^(?<currentValue>\\d+\\.\\d+(\\.\\d+)?)\\s*$"],
       "depNameTemplate": "godot",

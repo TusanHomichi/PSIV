@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 pulldown-cmark = { version = "0.13", default-features = false }
+psiv-release.workspace = true
 ra-ap-rustc_lexer = "0.185"
 serde.workspace = true
 serde_json.workspace = true

@@ -24,8 +24,8 @@
       # SHA-512 sums: the editor zip here, the export templates for the
       # release workflow (rust/psiv-release). A version bump in
       # .godot-version fails here until its downloads are added, so the shell
-      # never runs a Godot nobody checked (tests/test_flake.py keeps the two
-      # in step).
+      # never runs a Godot nobody checked (rust/psiv-check/src/godot_pins.rs
+      # keeps the two in step).
       godotDownloads = (builtins.fromJSON (builtins.readFile ./tools/godot-downloads.json)).${godotVersion}
         or (throw "flake.nix: add Godot ${godotVersion}'s downloads to tools/godot-downloads.json");
 

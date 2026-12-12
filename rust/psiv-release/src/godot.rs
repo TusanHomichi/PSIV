@@ -21,6 +21,15 @@ pub const LIBRARY_NAME: &str = "libpsiv_godot.so";
 pub const RUN_ROOT_RECORD: &str = "run-root.json";
 pub const RUN_ROOT_PACK: &str = "runtime-pack";
 pub const VERSION_TIMEOUT_SECS: u64 = 30;
+/// The pinned Godot version, one line such as `4.7.1`, at the repository root.
+pub const VERSION_FILE: &str = ".godot-version";
+/// Godot's official downloads PSIV uses, per version, with the SHA-512 sums
+/// Godot publishes for them; `python3 tools/godot.py pin` writes it, and
+/// `flake.nix` reads it for the Nix shell's Godot.
+pub const DOWNLOADS_FILE: &str = "tools/godot-downloads.json";
+/// What each pinned version needs: the Linux editor zip (the Nix shell's
+/// Godot, and the one a release build exports with) and the export templates.
+pub const DOWNLOAD_KINDS: [&str; 2] = ["editor", "templates"];
 
 #[derive(Debug, Clone)]
 pub struct GodotError(pub String);
@@ -150,10 +159,7 @@ pub fn pinned_godot_info(
 
 pub fn pinned_info_from_repo() -> Result<PinnedGodotInfo, ReleaseError> {
     let root = psiv_testkit::repo_root();
-    pinned_godot_info(
-        &root.join(".godot-version"),
-        &root.join("tools/godot-downloads.json"),
-    )
+    pinned_godot_info(&root.join(VERSION_FILE), &root.join(DOWNLOADS_FILE))
 }
 
 fn find_on_path(program: &str, path_var: Option<&str>) -> Option<PathBuf> {
@@ -277,7 +283,7 @@ pub fn check(path: Option<&Path>, version_file: &Path) -> Result<PathBuf, GodotE
 
 pub fn resolve() -> Result<PathBuf, GodotError> {
     let env: BTreeMap<String, String> = std::env::vars().collect();
-    let version_file = psiv_testkit::repo_root().join(".godot-version");
+    let version_file = psiv_testkit::repo_root().join(VERSION_FILE);
     check(find(&env).as_deref(), &version_file)
 }
 
@@ -612,8 +618,8 @@ pub fn install_godot(directory: &Path, cache: &Path) -> Result<PathBuf, ReleaseE
         ));
     }
     let root = psiv_testkit::repo_root();
-    let version = required_version(&root.join(".godot-version"))?;
-    let downloads = root.join("tools/godot-downloads.json");
+    let version = required_version(&root.join(VERSION_FILE))?;
+    let downloads = root.join(DOWNLOADS_FILE);
     let editor = download("editor", &version, &downloads)?;
     let templates = download("templates", &version, &downloads)?;
 
