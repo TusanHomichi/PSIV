@@ -3,7 +3,7 @@
 //! versions), the feature map and the guides' serial form, the Godot
 //! download pins and the flake's reading of them, the paths tracked code
 //! names, retail citations against the local disassembly, cartridge tables
-//! and tiles, and the file-size rule.
+//! and tiles, the event census against the local ROM, and the file-size rule.
 //!
 //! Each check reads the files of the change (`repo_files`) and reports one
 //! problem per line, `path:line: message`, in a deterministic order however
@@ -13,6 +13,7 @@ use std::path::Path;
 
 pub mod citations;
 pub mod docs;
+pub mod event_census;
 pub mod feature_map;
 pub mod float_guard;
 pub mod godot_pins;
@@ -62,8 +63,9 @@ impl Report {
 /// The documentation check at `root` over `files`: the Markdown and lane-name
 /// rules, the code paths, the citations (against `disasm`, default the local
 /// disassembly), the cartridge tables (against `pack`, default the local
-/// runtime pack), the feature map with the guides' serial form, and the Godot
-/// download pins. Err when the pack's enemy table cannot be read.
+/// runtime pack), the feature map with the guides' serial form, the Godot
+/// download pins, and the event census (against the local ROM). Err when the
+/// pack's enemy table cannot be read.
 pub fn docs_report(
     root: &Path,
     files: &[String],
@@ -84,6 +86,8 @@ pub fn docs_report(
     problems.extend(map_report.problems);
     let pins_report = godot_pins::report(root, own);
     problems.extend(pins_report.problems);
+    let census = event_census::report(root, &event_census::Paths::new(root, None, disasm), own);
+    problems.extend(census.problems);
     let checked = format!(
         "checked {} files, {} links, {} anchors, {} command paths, {} yaml blocks, {code_paths} code paths; {} problem(s)",
         counts.files,
@@ -97,6 +101,7 @@ pub fn docs_report(
     summary.extend(pack_report.summary);
     summary.extend(map_report.summary);
     summary.extend(pins_report.summary);
+    summary.extend(census.summary);
     summary.push(checked);
     Ok(Report { problems, summary })
 }

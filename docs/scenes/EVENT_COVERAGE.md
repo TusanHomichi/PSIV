@@ -7,17 +7,23 @@ doors, the penguin feed, `$2A` Canceller reminder, four
 `Event_GetAndRunDialogue2` callers, then `$43` on every arrival outside
 Raja Temple), each found one at a time by a halt.
 
-**The guard.** [`tests/test_event_coverage.py`](../../tests/test_event_coverage.py)
-(derivation in [`tests/event_census.py`](../../tests/event_census.py)) and the
-paired Rust test `rust/psiv-core/tests/event_census.rs` (`cargo test -p
-psiv-core --test event_census`). Every fired event must be a registered scene,
-a null routine, only called from inside a registered scene, or in the
-allowlist with a tracking issue. The allowlist only shrinks: a scene for an
-allowlisted event fails both tests until its entry is removed, and the entry
+**The guard.** `psiv-check event-census`
+([`rust/psiv-check/src/event_census/`](../../rust/psiv-check/src/event_census/mod.rs)),
+which `psiv-check docs` and `psiv-check all` run, with its tests
+`rust/psiv-check/tests/event_census.rs` (`cargo test -p psiv-check --test
+event_census`), and the paired core test `rust/psiv-core/tests/event_census.rs`
+(`cargo test -p psiv-core --test event_census`). Every fired event must be a
+registered scene, a null routine, only called from inside a registered scene,
+or in the allowlist with a tracking issue. The allowlist only shrinks: a scene
+for an allowlisted event fails both until its entry is removed, and the entry
 count may never exceed `ALLOWLIST_CEILING` (lowered by hand when a scene
-lands). Negative controls in both languages: unregister a scene and the guard
-fails naming it. Regenerate the tables below with
-`python3 -m tests.event_census --write`.
+lands). Negative controls in both test files: unregister a scene and the guard
+fails naming it. The census reads the local ROM, so the full local gate runs
+all of it. Without the ROM (hosted CI) the guard checks the generated issue
+and ceiling block and the counts below. The disassembly supplies routine
+names. Coverage still runs without it, but regeneration needs a label for
+every fired event. Regenerate both tables with
+`cargo run --manifest-path rust/Cargo.toml -p psiv-check -- event-census --write`.
 
 ## How each source is read
 
@@ -31,9 +37,9 @@ lists, which the retail pointer tables at `$05A2B4` (161 entries) and `$05A580`
 | Source | How it is read |
 |---|---|
 | **All writers** | every operand `$ECA8` below `$80000` is classified by the instruction before it: `move.w #imm` (`31FC`), the two register writers (`31C4` at `$058A5C` in `Interaction_GetEvent`, `31C0` at `$058CA8` in `GetEventFromDialogue`), or a read (`3038`, `btst #7`). Any other shape, and any long-form `$FFFFECA8`, fails the census naming its address, so a writer cannot hide. 140 operands below `$80000`. |
-| **Map triggers** | the immediates inside the 128 `RunEventsJmpTbl` routines (table at `$0560E8`, `bra.w` entries, located through the `lea` at `$0560CA`; `run_events_jmp_tbl` in `rust/psiv-pack/src/game_start/chain.rs`). A routine counts when some map's event list (`psiv-pack event-inputs` / `extract_maps` in `rust/psiv-pack/src/maps/mod.rs`, the per-map `$FF`-terminated id list) names a slot that reaches it. Slots no map lists (`$01`, `$02`, `$05`, `$4D`, ...) fire nothing and are not rows. The custom triggers (`RidingElevator`, the conveyors, the sandworm, the penguin feed, `EnterGrbkTwDoor`) are routines in the same table, so their writes are the same scan. |
-| **Interaction areas** | `InteractionRoutines[2]` (`$058836`+4) is `Interaction_GetEvent` (`$058A4C`); its first instruction is the `lea` that names `Interaction_EventIndexes`, and it writes `table[d4]`. `d4` is byte 9 of a map interaction area whose routine byte is 2 (`psiv-pack event-inputs` / `rust/psiv-pack/src/maps/mod.rs` interaction areas). The table is read from the image. |
-| **Dialogue** | `GetEventFromDialogue` (`$058C9C`) writes the big-endian word after a `$F6` control byte. Every `$F6` in every entry of the 43 decoded trees (`psiv-pack event-inputs` / `dialogue_event_refs` in `rust/psiv-pack/src/dialogue/trees.rs`). `$F6 $00 $00` fires `Event_NoEvent`, a null routine. |
+| **Map triggers** | the immediates inside the 128 `RunEventsJmpTbl` routines (table at `$0560E8`, `bra.w` entries, located through the `lea` at `$0560CA`; `run_events_jmp_tbl` in `rust/psiv-pack/src/game_start/chain.rs`). A routine counts when some map's event list (`psiv_pack::event_inputs` / `extract_maps` in `rust/psiv-pack/src/maps/mod.rs`, the per-map `$FF`-terminated id list) names a slot that reaches it. Slots no map lists (`$01`, `$02`, `$05`, `$4D`, ...) fire nothing and are not rows. The custom triggers (`RidingElevator`, the conveyors, the sandworm, the penguin feed, `EnterGrbkTwDoor`) are routines in the same table, so their writes are the same scan. |
+| **Interaction areas** | `InteractionRoutines[2]` (`$058836`+4) is `Interaction_GetEvent` (`$058A4C`); its first instruction is the `lea` that names `Interaction_EventIndexes`, and it writes `table[d4]`. `d4` is byte 9 of a map interaction area whose routine byte is 2 (`psiv_pack::event_inputs` / `rust/psiv-pack/src/maps/mod.rs` interaction areas). The table is read from the image. |
+| **Dialogue** | `GetEventFromDialogue` (`$058C9C`) writes the big-endian word after a `$F6` control byte. Every `$F6` in every entry of the 43 decoded trees (`psiv_pack::event_inputs` / `dialogue_event_refs` in `rust/psiv-pack/src/dialogue/trees.rs`). `$F6 $00 $00` fires `Event_NoEvent`, a null routine. |
 | **Field input and item actions** | the remaining immediate sites, named in `OTHER_SITES`: the title screen's Start (`$9F`), leaving a vehicle (`$10`, `loc_56084`) and the ITEM-menu actions (Land Rover, Ice Digger and Hydrofoil `$09..$0B`; Pennant and Wood Carving `$97`, `$98`). |
 | **Direct calls** | an absolute `jsr`/`jmp`, a `bsr`/`bra` or a PC-relative `jsr`/`jmp` landing exactly on an `EventPtrs`/`CutscenePtrs` routine start. From inside another event's byte range it is a *chain* (`$07` `Event_MotaSpaceportAppearing` from `Cutscene_ZioDefeated`, `$11` `Event_DezoSpaceportAppearing` from `Cutscene_Landale`, `$21` `Event_Recovery` from `Event_RuneHealingChaz`, the `Cutscene_InsideSpaceship` tail jumps): the callee is part of the caller's scene. Elsewhere it is named in `DIRECT_SITES`: the Aiedo inn (`$23`, #39) and the ship-arrival tail jump to `Cutscene_Rykros`. A new call anywhere else fails the census. |
 | **Null** | a routine whose first word is `rts` (`4E75`): firing it does nothing, so it needs no scene. |
@@ -245,9 +251,9 @@ cartridge keeps no other route to the field event dispatcher.
 
 Each allowlisted event has exactly one of these five issues, so work that
 reaches an area has its own worklist. A scene that lands removes its
-entry and lowers `ALLOWLIST_CEILING` in `tests/event_census.py`;
-`python3 -m tests.event_census --write` copies it into
-`rust/psiv-core/tests/event_census.rs`.
+entry and lowers `ALLOWLIST_CEILING` in
+`rust/psiv-check/src/event_census/allowlist.rs`; `psiv-check event-census
+--write` copies it into `rust/psiv-core/tests/event_census.rs`.
 
 <!-- counts:begin -->
 | Issue | Area | Allowlisted events |

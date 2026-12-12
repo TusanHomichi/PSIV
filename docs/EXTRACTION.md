@@ -58,8 +58,8 @@ cargo run --release --manifest-path rust/Cargo.toml -p psiv-pack -- "/path/to/Ph
 `psiv-pack` verifies the ROM's SHA-256 and refuses any other image. Other
 subcommands in the same binary (`rust/psiv-pack/src/main.rs`) generate the
 zero-ROM starter pack (`sandbox <out-dir>`), inspect declared section claims
-(`--claims`), extract event input tables (`event-inputs <rom>`), compare packs
-(`diff`), and manage community mods (`mod <init|diff|check|schema>`).
+(`--claims`), compare packs (`diff`), and manage community mods
+(`mod <init|diff|check|schema>`).
 
 ## Research outputs
 

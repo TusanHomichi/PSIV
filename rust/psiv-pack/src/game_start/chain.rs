@@ -13,7 +13,10 @@ use crate::json::Json;
 use crate::maps::records::MapRecord;
 use crate::png::hex;
 
-pub(super) fn run_events_jmp_tbl(rom: &[u8]) -> Result<usize, PackError> {
+/// `RunEventsJmpTbl`, from the `lea (d16,PC),a2` in `RunEvents` that names
+/// it: PC-relative, so the site is pinned and the table computed from its
+/// displacement. The event census (`psiv-check event-census`) reads it too.
+pub fn run_events_jmp_tbl(rom: &[u8]) -> Result<usize, PackError> {
     let site = RUN_EVENTS_JMP_TBL_SITE;
     if rom.get(site..site + 2) != Some(&[0x45, 0xFA]) {
         return refuse(format!(

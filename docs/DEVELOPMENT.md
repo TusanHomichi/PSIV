@@ -147,8 +147,8 @@ contracts ported before Python retirement. The full gate runs these as part of
 The legacy Python `psiv_tools/` package, Python extractor facades, emitters,
 installer, and duplicate Python extractor test suites are retired;
 `rust/psiv-pack/` owns all runtime extraction, contract tests, and retail
-checks, while `tests/test_event_coverage.py` reads `psiv-pack event-inputs`
-through `tools/rust_helper.py`. Live run-root selection remains covered by
+checks, and the event census (`psiv-check event-census`) reads its map and
+dialogue inputs through `psiv_pack::event_inputs`. Live run-root selection remains covered by
 `tests/test_godot.py`, and pack version/staging ignore checks live in
 `tests/test_gitignore_inputs.py`.
 

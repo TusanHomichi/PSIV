@@ -91,10 +91,15 @@ citation against it (`rust/psiv-check/src/citations/`) and prints
 `citations: skipped` without it. With the runtime pack present it fails a file
 that copies the pack's battle tables (`rust/psiv-check/src/rom_tables.rs`,
 [#149](https://github.com/TusanHomichi/PSIV/issues/149)), and says its record
-scan was skipped without one. Each part also runs alone, as
+scan was skipped without one. With the ROM present it runs the
+[event census](../scenes/EVENT_COVERAGE.md) (`rust/psiv-check/src/event_census/`)
+against the compiled scene registry, and without it checks only the census's
+generated issue and ceiling block and counts. Each part also runs alone, as
 `cargo run --manifest-path rust/Cargo.toml -p psiv-check -- docs` (or `paths`,
-`feature-map`, `godot-pins`, `citations`, `rom-tables`, `size`, `float`); `--disasm` and `--pack` (or
-`PSIV_RUNTIME_PACK`) point at inputs kept elsewhere. The gate builds it in a
+`feature-map`, `godot-pins`, `event-census`, `citations`, `rom-tables`, `size`,
+`float`). Use `--disasm`, `--rom` (`event-census` only) and `--pack` (or
+`PSIV_RUNTIME_PACK`) for inputs kept elsewhere. The census command requires
+files named explicitly with `--rom` or `--disasm`. The gate builds it in a
 target directory of its own, so it never waits on the workspace build. The
 battle replay tests read their records from the same pack and skip without it.
 
@@ -159,7 +164,7 @@ isolated warm measurement).
 Hosted CI (`.github/workflows/flake.yml`) runs `nix flake check` on every pull
 request and push to `main`: the part of the gate that needs no local input, in
 the Nix sandbox from the tracked tree alone. That is `psiv-check docs`
-(citations and the table comparison skipped), `psiv-check size`,
+(citations, the table comparison and the event census's coverage skipped), `psiv-check size`,
 `psiv-check float`, `cargo fmt --check`, strict Clippy, and the Rust workspace
 tests except those that load `runtime-pack` (listed by name in `packTests` in
 `flake.nix`), the gate's own tests (every `tests/test_gate*.py`: fake commands

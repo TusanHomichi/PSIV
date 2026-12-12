@@ -12,6 +12,7 @@
 
 use std::path::Path;
 
+pub use chain::run_events_jmp_tbl;
 use chain::{event_routine_bounds, read_first_control};
 use psiv_data::{
     FlagList, GameStartFile, GameStartMap, HandoffEvent, NewGameFlags, NewGameInit,
