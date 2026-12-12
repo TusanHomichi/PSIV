@@ -1,7 +1,8 @@
 //! Scratch directories for the workspace's tests, the campaign runner's
 //! replay save store, [`EvidenceDir`] (a run's directory at a fixed path,
-//! kept as evidence unless the run passes), and (on Unix) `mirror_files`,
-//! which keeps a build tree equal to the repository's files by content.
+//! kept as evidence unless the run passes), [`editable_copy`] (a test's own
+//! copy of a pack to edit), and (on Unix) `mirror_files`, which keeps a build
+//! tree equal to the repository's files by content.
 //!
 //! The tests in one binary run on parallel threads, and several `cargo test`
 //! processes (other checkouts' suites) share the system temp directory. So a
@@ -151,6 +152,39 @@ fn sanitize(label: &str) -> String {
         "scratch".to_owned()
     } else {
         kept
+    }
+}
+
+/// Copies the tree at `from` into `to` by content alone: each file is new,
+/// with the process's default permissions. The input may be read-only (the
+/// gate freezes the shared pack cache) and `std::fs::copy` would carry that
+/// into the copy a test means to edit; the input itself is never touched.
+///
+/// # Panics
+///
+/// If `from` cannot be read, or a file under `to` cannot be created or
+/// already exists.
+pub fn editable_copy(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to)
+        .unwrap_or_else(|error| panic!("cannot create {}: {error}", to.display()));
+    let entries = std::fs::read_dir(from)
+        .unwrap_or_else(|error| panic!("cannot read {}: {error}", from.display()));
+    for entry in entries {
+        let entry = entry.unwrap_or_else(|error| panic!("cannot read {}: {error}", from.display()));
+        let (source, target) = (entry.path(), to.join(entry.file_name()));
+        let kind = entry
+            .file_type()
+            .unwrap_or_else(|error| panic!("cannot stat {}: {error}", source.display()));
+        if kind.is_dir() {
+            editable_copy(&source, &target);
+            continue;
+        }
+        let mut input = std::fs::File::open(&source)
+            .unwrap_or_else(|error| panic!("cannot open {}: {error}", source.display()));
+        let mut output = std::fs::File::create_new(&target)
+            .unwrap_or_else(|error| panic!("cannot create {}: {error}", target.display()));
+        std::io::copy(&mut input, &mut output)
+            .unwrap_or_else(|error| panic!("cannot copy {}: {error}", source.display()));
     }
 }
 

@@ -2,10 +2,6 @@
 //! arguments, exit codes and messages. What a load or an export means is
 //! `psiv_data::mods`'s own tests.
 
-#[path = "support/editable_pack.rs"]
-mod editable_pack;
-
-use editable_pack::copy_tree;
 use serde_json::{Value, json};
 use std::ffi::OsStr;
 use std::fs;
@@ -44,28 +40,6 @@ fn read_json(path: &Path) -> Value {
 fn write_json(path: &Path, value: &Value) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, serde_json::to_vec_pretty(value).unwrap()).unwrap();
-}
-
-#[test]
-fn the_scratch_copy_of_a_read_only_pack_is_editable() {
-    let scratch = psiv_testkit::scratch_dir("pack-mod-read-only");
-    let source = scratch.join("source");
-    let edited = scratch.join("edited");
-    let file = source.join("battle/enemies.json");
-    write_json(&file, &json!({"hp": 1}));
-    let original = fs::metadata(&file).unwrap().permissions();
-    let mut permissions = original.clone();
-    permissions.set_readonly(true);
-    fs::set_permissions(&file, permissions).unwrap();
-
-    copy_tree(&source, &edited);
-    let copy = edited.join("battle/enemies.json");
-    assert!(!fs::metadata(&copy).unwrap().permissions().readonly());
-    write_json(&copy, &json!({"hp": 2}));
-    assert_eq!(read_json(&copy)["hp"], 2);
-    assert_eq!(read_json(&file)["hp"], 1);
-    assert!(fs::metadata(&file).unwrap().permissions().readonly());
-    fs::set_permissions(file, original).unwrap();
 }
 
 fn os(s: &str) -> &OsStr {
@@ -118,7 +92,7 @@ fn round_trip(pack: &Path, scratch: &Path, enemy: u32, map_rel: &str) {
 
     // The same edits made to a copy of the pack export to a mod that checks.
     let edited = scratch.join("edited");
-    copy_tree(pack, &edited);
+    psiv_testkit::editable_copy(pack, &edited);
     let mut enemies = enemies;
     enemies["enemies"][row]["hp"] = json!(77);
     write_json(&edited.join("battle/enemies.json"), &enemies);
@@ -200,7 +174,7 @@ fn mod_diff_refuses_replaced_root_art_unless_allowed() {
     let scratch = psiv_testkit::scratch_dir("pack-mod-diff-derived");
     let pack = psiv_testkit::sandbox_pack();
     let edited = scratch.join("edited");
-    copy_tree(&pack, &edited);
+    psiv_testkit::editable_copy(&pack, &edited);
     let art = edited.join("title/background.png");
     let mut bytes = fs::read(&art).unwrap();
     bytes.push(0);

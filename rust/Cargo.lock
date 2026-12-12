@@ -971,6 +971,7 @@ dependencies = [
  "psiv-pack",
  "psiv-runtime",
  "psiv-testkit",
+ "serde_json",
  "sha2",
 ]
 

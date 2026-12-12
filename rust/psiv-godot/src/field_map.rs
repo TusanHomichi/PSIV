@@ -10,6 +10,8 @@ use godot::classes::image::Format;
 use godot::classes::{Image, ImageTexture, Material, Shader, ShaderMaterial, Sprite2D};
 use godot::prelude::*;
 
+use psiv_frame::map::{MAP_COLOURS, MapImageSource, map_image_source, map_palette};
+
 use super::pack_assets::PackAssets;
 use super::view::{
     NpcNode, SpriteStrip, StripNode, camp_receipt_frame, camp_receipt_sheet, npc_pixel_position,
@@ -537,51 +539,31 @@ fn build_art_cycle_textures(
         .collect()
 }
 
-// Indexed textures are an additive pack input. Timing, gates and color writes
-// have already been decided by the runtime; this shader only looks up a slot.
-const MAP_PALETTE_SHADER: &str = r#"
+/// The map shader. Indexed textures are an additive pack input. Timing,
+/// gates and colour writes have already been decided by the runtime; the
+/// shader only looks up a slot among the map's [`MAP_COLOURS`]
+/// ([`map_palette`], the software map layer's rule too).
+fn map_palette_shader() -> String {
+    format!(
+        r#"
 shader_type canvas_item;
 render_mode unshaded;
-uniform vec4 palette[32];
-void fragment() {
+uniform vec4 palette[{MAP_COLOURS}];
+void fragment() {{
     vec4 pixel = texture(TEXTURE, UV);
-    int slot = clamp(int(round(pixel.r * 255.0)), 0, 31);
+    int slot = clamp(int(round(pixel.r * 255.0)), 0, {last});
     COLOR = vec4(palette[slot].rgb, pixel.a);
-}
-"#;
-
-/// Where a map picture's pixels come from.
-#[derive(Debug, PartialEq, Eq)]
-enum MapImageSource<'a> {
-    /// The pack's own index image for it, by file name.
-    PackIndex(&'a str),
-    /// The picture itself, rewritten to indices at load
-    /// ([`crate::cram_art::load_index_image`]).
-    Rewrite,
-    /// The picture's baked colours: the palette is not live.
-    Baked,
+}}
+"#,
+        last = MAP_COLOURS - 1
+    )
 }
 
-/// How a map picture `name` (base, overlay, layout variant or patch atlas)
-/// is drawn: from the live CRAM, through the map shader, only while `live`
-/// (the record carries the 64-word shadow the shader's palette comes from).
-fn map_image_source<'a>(
-    live: bool,
-    images: Option<&'a std::collections::BTreeMap<String, String>>,
-    name: &str,
-) -> MapImageSource<'a> {
-    if !live {
-        return MapImageSource::Baked;
-    }
-    match images.and_then(|images| images.get(name)) {
-        Some(indexed) => MapImageSource::PackIndex(indexed),
-        None => MapImageSource::Rewrite,
-    }
-}
-
-/// The picture `name` from `source`, with whether its pixels are palette
-/// indices for the map shader. A picture that is not an indexed PNG falls
-/// back to its baked colours.
+/// The picture `name` from `source` ([`map_image_source`]; a
+/// [`MapImageSource::Rewrite`] reads its indices through
+/// [`crate::cram_art::load_index_image`]), with whether its pixels are
+/// palette indices for the map shader. A picture that is not an indexed PNG
+/// falls back to its baked colours.
 fn load_map_image(
     assets: &PackAssets,
     source: MapImageSource<'_>,
@@ -615,7 +597,7 @@ impl MapPaletteMaterial {
         self.material
             .get_or_insert_with(|| {
                 let mut shader = Shader::new_gd();
-                shader.set_code(MAP_PALETTE_SHADER);
+                shader.set_code(&map_palette_shader());
                 let mut material = ShaderMaterial::new_gd();
                 material.set_shader(&shader);
                 material
@@ -657,92 +639,11 @@ impl MapPaletteMaterial {
     }
 }
 
-/// The map shader's palette: lines 0 and 1 of `words`.
+/// The map shader's palette: lines 0 and 1 of `words` ([`map_palette`]).
 fn map_palette_colors(words: &[u16; 64]) -> PackedColorArray {
     let mut colors = PackedColorArray::new();
-    for &word in &words[..32] {
-        let [r, g, b] = psiv_data::color::cram_rgb(word);
+    for [r, g, b] in map_palette(words) {
         colors.push(Color::from_rgba8(r, g, b, 255));
     }
     colors
-}
-
-#[cfg(test)]
-mod tests {
-    use std::collections::BTreeMap;
-
-    use super::{MapImageSource, map_image_source};
-
-    /// Indexed pictures only with a live palette, for every picture of the
-    /// map alike; the pack's index image wins over the load-time rewrite.
-    #[test]
-    fn map_pictures_are_indexed_only_with_a_live_palette() {
-        let images: BTreeMap<String, String> =
-            [("map.png".to_owned(), "map_indices.png".to_owned())].into();
-        for name in ["map.png", "map_over.png", "atlas.png"] {
-            assert_eq!(
-                map_image_source(false, Some(&images), name),
-                MapImageSource::Baked
-            );
-            assert_eq!(map_image_source(false, None, name), MapImageSource::Baked);
-            assert_eq!(map_image_source(true, None, name), MapImageSource::Rewrite);
-        }
-        assert_eq!(
-            map_image_source(true, Some(&images), "map.png"),
-            MapImageSource::PackIndex("map_indices.png")
-        );
-        assert_eq!(
-            map_image_source(true, Some(&images), "atlas.png"),
-            MapImageSource::Rewrite
-        );
-    }
-
-    /// Replacing `assets/maps/010_Piata.png` without `_indices.png` makes the
-    /// map load (`GameData::load_overlay`) drop the `map_update_images`
-    /// redirect for that PNG so
-    /// the renderer routes through `Rewrite` (live CRAM if indexed, baked if
-    /// RGB/RGBA) instead of loading the base `_indices.png`; patch atlases then
-    /// follow the map's actual `indexed` state (`false` -> `Baked`).
-    #[test]
-    fn reconciled_mod_map_png_routes_to_rewrite_and_baked_atlas_follows() {
-        let mut images: BTreeMap<String, String> = [
-            (
-                "maps/010_Piata.png".to_owned(),
-                "maps/010_Piata_indices.png".to_owned(),
-            ),
-            (
-                "maps/010_Piata_over.png".to_owned(),
-                "maps/010_Piata_over_indices.png".to_owned(),
-            ),
-            (
-                "maps/010_Piata_patch.png".to_owned(),
-                "maps/010_Piata_patch_indices.png".to_owned(),
-            ),
-        ]
-        .into();
-
-        // Unmodded (or mod that explicitly replaced `_indices.png`): PackIndex wins.
-        assert_eq!(
-            map_image_source(true, Some(&images), "maps/010_Piata.png"),
-            MapImageSource::PackIndex("maps/010_Piata_indices.png")
-        );
-
-        // After the map load drops the stale redirect for a replaced `.png`:
-        images.remove("maps/010_Piata.png");
-        assert_eq!(
-            map_image_source(true, Some(&images), "maps/010_Piata.png"),
-            MapImageSource::Rewrite
-        );
-        // Untouched overlay keeps its live-palette index image.
-        assert_eq!(
-            map_image_source(true, Some(&images), "maps/010_Piata_over.png"),
-            MapImageSource::PackIndex("maps/010_Piata_over_indices.png")
-        );
-        // If the mod's `.png` was baked RGB/RGBA (`indexed == false`), the
-        // patch atlas resolves to `Baked` so `blit_rect` matches colour spaces.
-        assert_eq!(
-            map_image_source(false, Some(&images), "maps/010_Piata_patch.png"),
-            MapImageSource::Baked
-        );
-    }
 }
