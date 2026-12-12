@@ -118,16 +118,16 @@ fn a_version_1_file_migrates_its_options_and_mod_choices() {
 }
 
 #[test]
-fn legacy_mod_ids_with_leading_punctuation_leave_options_and_valid_choices_intact() {
+fn legacy_mod_ids_unusable_by_the_kit_leave_options_and_valid_choices_intact() {
     for version in [1, 2] {
         let (_dir, path) = settings_path("settings-legacy-mod-id");
         let old = serde_json::json!({
             "format_version": version,
             "audio": {"muted": true},
             "mods": {
-                "enabled": ["_wip", "alpha"],
-                "disabled": ["-hard", "beta"],
-                "load_order": ["-hard", "beta", "_wip", "alpha"]
+                "enabled": ["_wip", "Not An Id", "alpha"],
+                "disabled": ["-hard", "Bad", "beta"],
+                "load_order": ["-hard", "beta", "bad/path", "_wip", "alpha"]
             }
         })
         .to_string();
@@ -230,7 +230,7 @@ fn a_damaged_file_is_kept_aside_and_defaults_load() {
         ),
         (
             "bad-id",
-            r#"{ "format_version": 1, "mods": { "enabled": ["Not An Id"] } }"#,
+            r#"{ "format_version": 3, "mods": { "entries": [{"id":"Not An Id","enabled":true}] }, "game": {} }"#,
         ),
         (
             "unified-range",

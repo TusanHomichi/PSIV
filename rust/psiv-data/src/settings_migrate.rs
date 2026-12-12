@@ -69,8 +69,8 @@ fn unify(v2: Legacy, cx: &MigrationContext) -> Result<Settings<PlayerSettings>, 
     Ok(Settings::new(legacy_mods(&v2.mods, cx)?, game))
 }
 
-/// One legacy list's ids, trimmed, blanks and repeats dropped.
-fn ids(list: &[String], key: &str) -> Result<Vec<PackId>, MigrationError> {
+/// One legacy list's ids, trimmed, dropping blanks, invalid ids and repeats.
+fn ids(list: &[String], key: &str) -> Vec<PackId> {
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     for (i, raw) in list.iter().enumerate() {
@@ -78,34 +78,24 @@ fn ids(list: &[String], key: &str) -> Result<Vec<PackId>, MigrationError> {
         if raw.is_empty() {
             continue;
         }
-        // 1.0.x allowed a leading dash or underscore. No kit pack can have
-        // that id. Leave it in the migration backup without guessing a rename.
-        if raw.starts_with(['-', '_'])
-            && raw.len() <= 64
-            && raw
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_'))
-        {
-            eprintln!("settings: skipping obsolete mod id `{raw}` at /mods/{key}/{i}");
+        // A legacy list could contain an id no kit pack can claim. Keep
+        // the original in the backup without guessing a rename or losing
+        // unrelated options. Log the location, never arbitrary file text.
+        let Ok(id) = PackId::new(raw) else {
+            eprintln!("settings: skipping invalid legacy mod id at /mods/{key}/{i}");
             continue;
-        }
-        let id = PackId::new(raw).map_err(|_| {
-            invalid(
-                JsonPointer::from_tokens(["mods", key, &i.to_string()]),
-                "not a valid mod id",
-            )
-        })?;
+        };
         if seen.insert(id.clone()) {
             out.push(id);
         }
     }
-    Ok(out)
+    out
 }
 
 fn legacy_mods(mods: &LegacyMods, cx: &MigrationContext) -> Result<ModSettings, MigrationError> {
-    let enabled = ids(&mods.enabled, "enabled")?;
-    let disabled = ids(&mods.disabled, "disabled")?;
-    let load_order = ids(&mods.load_order, "load_order")?;
+    let enabled = ids(&mods.enabled, "enabled");
+    let disabled = ids(&mods.disabled, "disabled");
+    let load_order = ids(&mods.load_order, "load_order");
     if let Some(i) = disabled.iter().position(|id| enabled.contains(id)) {
         return Err(invalid(
             JsonPointer::from_tokens(["mods", "disabled", &i.to_string()]),

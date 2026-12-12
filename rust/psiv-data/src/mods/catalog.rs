@@ -492,7 +492,7 @@ fn missing_text(problem: &kit_pack::resolver::MissingProblem) -> String {
     use kit_pack::resolver::MissingProblem;
     match problem {
         MissingProblem::Absent => "is not installed".to_owned(),
-        MissingProblem::Disabled => "is installed but not enabled".to_owned(),
+        MissingProblem::Disabled => "is not enabled for this run".to_owned(),
         MissingProblem::Incompatible { found } => format!("is installed at version {found}"),
         MissingProblem::RootCannotRequire => "a root pack cannot require".to_owned(),
         MissingProblem::Invalid => "only a pack whose mod.json failed claims".to_owned(),

@@ -237,8 +237,9 @@ impl ManagerModel {
             read_only_note: self.read_only_note(&plan),
             problem: plan_problem(&plan).map(|e| e.to_string()),
             rows,
-            can_reload: self.state.settings_writable
-                && ((editable && changed) || bypassed(&self.state.source)),
+            can_reload: (editable && changed)
+                || (bypassed(&self.state.source)
+                    && (self.state.settings_writable || !edits_settings(&self.state.source))),
             can_suggest: editable && plan.suggestion.is_some(),
             can_rescan: true,
         }

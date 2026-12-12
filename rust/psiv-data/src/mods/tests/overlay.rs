@@ -261,6 +261,7 @@ fn a_total_conversion_replaces_the_root_and_an_addon_layers_on_it() {
     assert_eq!(enemy.attack.element.id, 2);
 }
 
+#[cfg(unix)]
 #[test]
 fn a_symlink_inside_a_mod_never_loads() {
     let (_scratch, base, mods) = synthetic("overlay-symlink");

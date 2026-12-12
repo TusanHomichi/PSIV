@@ -246,6 +246,7 @@ fn a_missing_mods_folder_is_an_empty_one_that_saves_normally() {
 /// legacy `settings.json` is kept as it is. A folder that is truly absent,
 /// under a real parent or a working link, is the control: empty, saved
 /// normally, and the legacy file migrates.
+#[cfg(unix)]
 #[test]
 fn a_mods_folder_behind_a_broken_link_is_unreadable_and_a_missing_one_is_empty() {
     use kit_settings::{LockReason, Store};
@@ -340,6 +341,7 @@ fn with_mode_000<T>(path: &Path, f: impl FnOnce() -> T) -> Option<T> {
     out
 }
 
+#[cfg(unix)]
 #[test]
 fn an_unreadable_mods_folder_keeps_saved_entries_and_refuses_a_new_list() {
     let (_scratch, base, mods) = synthetic("catalog-unreadable");
@@ -374,6 +376,7 @@ fn an_unreadable_mods_folder_keeps_saved_entries_and_refuses_a_new_list() {
     assert!(err.detail.contains("stays as saved"), "{err}");
 }
 
+#[cfg(unix)]
 #[test]
 fn an_unreadable_mod_json_keeps_a_disabled_mod_off_and_refuses_a_new_list() {
     let (_scratch, base, mods) = synthetic("catalog-unreadable-json");
@@ -413,6 +416,7 @@ fn an_unreadable_mod_json_keeps_a_disabled_mod_off_and_refuses_a_new_list() {
     assert_eq!(ids(&plan.load_order), ["psiv", "on"]);
 }
 
+#[cfg(unix)]
 #[test]
 fn an_unreadable_mod_folder_is_reported_and_keeps_saved_entries() {
     let (_scratch, base, mods) = synthetic("catalog-unreadable-folder");
@@ -448,6 +452,7 @@ fn an_unreadable_mod_folder_is_reported_and_keeps_saved_entries() {
 /// against the packs the scan did see would drop the unseen ones' places
 /// for good. The file is kept as it is and saving is locked until a scan
 /// sees every pack; then it migrates as it would have.
+#[cfg(unix)]
 #[test]
 fn a_legacy_settings_file_waits_for_a_complete_scan_to_migrate() {
     use kit_settings::{LockReason, Store};
@@ -501,6 +506,7 @@ fn a_legacy_settings_file_waits_for_a_complete_scan_to_migrate() {
 /// A link in the mods folder whose target is gone may have been a pack the
 /// saved list names: the scan is incomplete, as for a folder it could not
 /// read.
+#[cfg(unix)]
 #[test]
 fn a_dangling_link_in_the_mods_folder_is_unreadable_and_keeps_saved_entries() {
     let (_scratch, base, mods) = synthetic("catalog-dangling-pack");
@@ -533,24 +539,28 @@ fn a_malformed_or_linked_mod_json_is_an_invalid_pack_not_an_unreadable_one() {
     let broken = mods.join("broken");
     fs::create_dir_all(&broken).unwrap();
     fs::write(broken.join(MOD_MANIFEST_FILE), b"{ not json").unwrap();
-    let linked = mods.join("linked");
-    fs::create_dir_all(&linked).unwrap();
-    std::os::unix::fs::symlink(
-        mods.join("on").join(MOD_MANIFEST_FILE),
-        linked.join(MOD_MANIFEST_FILE),
-    )
-    .unwrap();
-    // A descriptor link is refused as a link even when its target is gone.
-    let dangling = mods.join("dangling");
-    fs::create_dir_all(&dangling).unwrap();
-    std::os::unix::fs::symlink(
-        mods.join("nowhere").join(MOD_MANIFEST_FILE),
-        dangling.join(MOD_MANIFEST_FILE),
-    )
-    .unwrap();
+    #[cfg(unix)]
+    {
+        let linked = mods.join("linked");
+        fs::create_dir_all(&linked).unwrap();
+        std::os::unix::fs::symlink(
+            mods.join("on").join(MOD_MANIFEST_FILE),
+            linked.join(MOD_MANIFEST_FILE),
+        )
+        .unwrap();
+        // A descriptor link is refused as a link even when its target is gone.
+        let dangling = mods.join("dangling");
+        fs::create_dir_all(&dangling).unwrap();
+        std::os::unix::fs::symlink(
+            mods.join("nowhere").join(MOD_MANIFEST_FILE),
+            dangling.join(MOD_MANIFEST_FILE),
+        )
+        .unwrap();
+    }
+    let links = if cfg!(unix) { 2 } else { 0 };
     let saved = entries(&[("gone", false), ("on", true)]);
     let catalog = ModCatalog::scan(&base, &Selection::Folder(mods.clone())).unwrap();
-    assert_eq!(catalog.unreadable().len(), 3);
+    assert_eq!(catalog.unreadable().len(), 1 + links);
     for bad in catalog.unreadable() {
         assert!(
             !bad.error.detail.contains("could not be read"),
@@ -564,11 +574,11 @@ fn a_malformed_or_linked_mod_json_is_an_invalid_pack_not_an_unreadable_one() {
             .iter()
             .filter(|u| u.error.detail.contains("symlink"))
             .count(),
-        2,
+        links,
         "{:?}",
         catalog.unreadable()
     );
-    // All three are reported and the list stays editable: an entry no pack
+    // All invalid packs are reported and the list stays editable: an entry no pack
     // claims is dropped as stale.
     assert_eq!(catalog.migration_scan().gap(), None);
     let plan = catalog.plan(&saved);

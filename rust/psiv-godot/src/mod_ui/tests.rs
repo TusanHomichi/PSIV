@@ -47,7 +47,7 @@ fn booted(install: &Install, base: &Path, mods_dir: &Path, saved: &ModSettings) 
     let source = folder(mods_dir);
     let run = boot(source.clone(), folder_catalog(install, base), base, saved)
         .unwrap_or_else(|f| panic!("{}", f.error));
-    ModTitleState::new(source, base, &run.overlay, saved.clone())
+    ModTitleState::new(source, base, &run.overlay, saved.clone(), true)
 }
 
 fn row<'a>(view: &'a ModListView, id: &str) -> &'a ModListRow {
@@ -235,10 +235,20 @@ fn active_mods_banner_formats_load_order_and_truncates_gracefully() {
 
 #[test]
 fn locked_settings_keep_the_mod_list_read_only() {
-    let (_scratch, install, base, mods) = sandbox_with_mods("mod-ui-locked", &[]);
+    let (scratch, install, base, mods) = sandbox_with_mods("mod-ui-locked", &[]);
     install_mod(&mods, "alpha", &[]);
-    let state =
-        booted(&install, &base, &mods, &ModSettings::default()).with_settings_writable(false);
+    let path = scratch.join("settings.json");
+    fs::write(&path, r#"{"format_version": 999}"#).unwrap();
+    let store = store_at(&path);
+    let source = folder(&mods);
+    let run = boot(
+        source.clone(),
+        folder_catalog(&install, &base),
+        &base,
+        store.mods(),
+    )
+    .unwrap_or_else(|f| panic!("{}", f.error));
+    let state = ModTitleState::from_store(source, &base, &run.overlay, &store);
     let model = ManagerModel::scan(&state);
     let view = model.view();
     assert!(view.read_only_note.is_some());
@@ -329,6 +339,12 @@ fn the_mods_screen_edits_a_draft_of_the_folder_and_lists_read_only_overrides() {
     assert_eq!(row(&bypassed_list, "beta").status, ModRowStatus::Bypassed);
     assert!(bypassed_list.rows.iter().all(|r| r.toggle.is_none()));
     assert_eq!(bypassed_model.prevalidate().unwrap(), ModsRequest::Reload);
+    let locked = ManagerModel::scan(&ModTitleState {
+        settings_writable: false,
+        ..bypassed
+    });
+    assert!(locked.view().can_reload);
+    assert_eq!(locked.prevalidate().unwrap(), ModsRequest::Reload);
 }
 
 #[test]

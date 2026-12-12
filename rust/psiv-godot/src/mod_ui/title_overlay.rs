@@ -478,13 +478,6 @@ impl TitleModsOverlay {
     }
 
     fn on_apply_and_reload(&mut self) {
-        if !self.state.settings_writable {
-            self.set_modal_status(
-                "Settings are read-only this session. Mod changes cannot be saved.",
-                TEXT_ERROR,
-            );
-            return;
-        }
         let Some(model) = self.modal.model.as_ref() else {
             return;
         };

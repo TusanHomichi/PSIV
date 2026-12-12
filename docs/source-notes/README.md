@@ -779,9 +779,9 @@ agility and dexterity, and enemy paralysis clearing each turn.
     An older file that would migrate while a pack or the mods folder cannot
     be read is kept as it is and saving is locked for that session, so a
     pack the scan missed never loses its place or switch. The Mods screen
-    disables edits while settings are locked. Legacy IDs starting with
-    `-` or `_` are logged and skipped during migration. The original IDs
-    remain in the settings backup.
+    disables edits while settings are locked. Migration skips legacy mod IDs the
+    kit cannot load, including those starting with `-` or `_`. The log
+    names each skipped entry's location. The settings backup keeps the IDs.
 
 ## Public reverse-engineering references used
 

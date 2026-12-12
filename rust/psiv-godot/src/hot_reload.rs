@@ -433,17 +433,16 @@ impl Field {
 
         // Phase 2: Commit the validated swap to `Field` and rebuild presentation assets.
         let active_count = mod_boot.overlay.active_packs().len();
-        let title_state = ModTitleState::new(
+        let title_state = ModTitleState::from_store(
             mod_boot.source.clone(),
             &base_pack,
             &mod_boot.overlay,
-            saved,
+            &self.settings_store,
         )
         .with_saves(
             store.as_ref().map(|s| s.directory().to_path_buf()),
             resolved_save.notice,
-        )
-        .with_settings_writable(!self.settings_store.is_verification_neutral());
+        );
         let set = new_session.runtime().dialogue_pack().clone();
         let ship_menu = new_session.runtime().data().ship_menu().cloned();
         let guild = new_session.runtime().data().guild().cloned();

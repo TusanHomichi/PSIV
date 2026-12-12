@@ -588,17 +588,16 @@ impl INode2D for Field {
         let resolved_save = session_store(&mod_boot.overlay);
         let store = resolved_save.store;
         self.mod_title_state = Some(
-            mod_ui::ModTitleState::new(
+            mod_ui::ModTitleState::from_store(
                 mod_boot.source.clone(),
                 &base_pack,
                 &mod_boot.overlay,
-                self.settings_store.mods().clone(),
+                &self.settings_store,
             )
             .with_saves(
                 store.as_ref().map(|s| s.directory().to_path_buf()),
                 resolved_save.notice,
-            )
-            .with_settings_writable(self.settings_store.can_save()),
+            ),
         );
         let battle_rng = self.core_battle_rng();
         let starts_at_title = !title_bypassed();

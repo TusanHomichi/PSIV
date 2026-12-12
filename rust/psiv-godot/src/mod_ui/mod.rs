@@ -327,12 +327,28 @@ pub(crate) struct ModTitleState {
 }
 
 impl ModTitleState {
-    /// The state of a run that booted `overlay` from `source`.
-    pub(crate) fn new(
+    /// Initial boot and hot reload use the same list and write policy.
+    pub(crate) fn from_store(
+        source: ModSourceMode,
+        base_pack: &Path,
+        overlay: &PackOverlay,
+        store: &crate::settings_store::SettingsStore,
+    ) -> Self {
+        Self::new(
+            source,
+            base_pack,
+            overlay,
+            store.mods().clone(),
+            store.can_save(),
+        )
+    }
+
+    fn new(
         source: ModSourceMode,
         base_pack: &Path,
         overlay: &PackOverlay,
         saved: ModSettings,
+        settings_writable: bool,
     ) -> Self {
         let game_root = |p: &&ActivePack| matches!(p.kind, PackKind::Base | PackKind::Sandbox);
         let discovered_count = manager_state::count_discovered_mods(&source, base_pack);
@@ -349,7 +365,7 @@ impl ModTitleState {
             save_notice: None,
             saved,
             save_dir: None,
-            settings_writable: true,
+            settings_writable,
         }
     }
 
@@ -361,12 +377,6 @@ impl ModTitleState {
     ) -> Self {
         self.save_dir = save_dir;
         self.save_notice = notice;
-        self
-    }
-
-    /// Whether Apply may write `settings.json`.
-    pub(crate) fn with_settings_writable(mut self, writable: bool) -> Self {
-        self.settings_writable = writable;
         self
     }
 
