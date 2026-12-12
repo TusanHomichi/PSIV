@@ -1,433 +1,1512 @@
 {
   "$defs": {
-    "MenuWindowPatch": {
-      "additionalProperties": false,
-      "description": "One `WinGroup_Menu` record, in screen cells with the frame included.",
-      "properties": {
-        "height_cells": {
-          "description": "Height in cells.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
+    "any": {
+      "anyOf": [
+        {
+          "type": [
+            "null",
+            "boolean",
+            "string",
+            "integer"
+          ]
         },
-        "index": {
-          "description": "Record index in the group.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
+        {
+          "items": {
+            "$ref": "#/$defs/any"
+          },
+          "type": "array"
         },
-        "width_cells": {
-          "description": "Width in cells.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "x_cell": {
-          "description": "Left column.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "y_cell": {
-          "description": "Top row.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "type": "object"
-    },
-    "WindowRecordPatch": {
-      "additionalProperties": false,
-      "description": "One `WinGroup_Dialogue` record.",
-      "properties": {
-        "height_cells": {
-          "description": "Height in cells, frame included.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "index": {
-          "description": "Record index in the group.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "name": {
-          "description": "The pack's name for it: `controls`, `dialogue`, `portrait`, `yes_no`.",
-          "type": "string"
-        },
-        "rect": {
-          "additionalProperties": false,
-          "description": "Its rect in Genesis screen pixels, frame included.",
-          "properties": {
-            "height": {
-              "description": "Height.",
-              "format": "int32",
-              "type": "integer"
-            },
-            "width": {
-              "description": "Width.",
-              "format": "int32",
-              "type": "integer"
-            },
-            "x": {
-              "description": "Left edge.",
-              "format": "int32",
-              "type": "integer"
-            },
-            "y": {
-              "description": "Top edge.",
-              "format": "int32",
-              "type": "integer"
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/any"
+          },
+          "propertyNames": {
+            "not": {
+              "pattern": "^\\$"
             }
           },
           "type": "object"
-        },
-        "width_cells": {
-          "description": "Width in cells, frame included.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
         }
-      },
-      "type": "object"
+      ]
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "additionalProperties": false,
-  "description": "Sparse JSON patch schema for `patches/dialogue/window.json`, generated from `psiv-data` Rust types with strict unknown-field rejection (`additionalProperties: false`).",
-  "properties": {
-    "format_version": {
-      "const": 4,
-      "description": "Pack format; checked against [`DIALOGUE_FORMAT_VERSION`].",
-      "format": "uint32",
-      "minimum": 0,
-      "type": "integer"
-    },
-    "geometry": {
+  "anyOf": [
+    {
       "additionalProperties": false,
-      "description": "Border thickness, cell size, and the open animation.",
       "properties": {
-        "border_cells": {
-          "description": "Border thickness in cells: 1.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
+        "geometry": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "border_cells": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "cell_pixels": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "open_animation": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "axis": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        },
+                        "frames_per_step": {
+                          "maximum": 4294967295,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "from": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        },
+                        "step_cells": {
+                          "maximum": 4294967295,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "$replace": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "axis": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            },
+                            "frames_per_step": {
+                              "maximum": 4294967295,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "from": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            },
+                            "step_cells": {
+                              "maximum": 4294967295,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "axis",
+                            "frames_per_step",
+                            "from",
+                            "step_cells"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "$replace"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "shadow": {
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$replace": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "border_cells": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "cell_pixels": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "open_animation": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "axis": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        },
+                        "frames_per_step": {
+                          "maximum": 4294967295,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "from": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        },
+                        "step_cells": {
+                          "maximum": 4294967295,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "axis",
+                        "frames_per_step",
+                        "from",
+                        "step_cells"
+                      ],
+                      "type": "object"
+                    },
+                    "shadow": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "border_cells",
+                    "cell_pixels",
+                    "open_animation",
+                    "shadow"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "$replace"
+              ],
+              "type": "object"
+            }
+          ]
         },
-        "cell_pixels": {
-          "description": "Cell size in pixels: 8.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
+        "menu_windows": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^(0|[1-9][0-9]{0,9})$": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "height_cells": {
+                          "maximum": 4294967295,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "width_cells": {
+                          "maximum": 4294967295,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "x_cell": {
+                          "maximum": 4294967295,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "y_cell": {
+                          "maximum": 4294967295,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "$replace": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "height_cells": {
+                              "maximum": 4294967295,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "width_cells": {
+                              "maximum": 4294967295,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "x_cell": {
+                              "maximum": 4294967295,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "y_cell": {
+                              "maximum": 4294967295,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "height_cells",
+                            "width_cells",
+                            "x_cell",
+                            "y_cell"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "$replace"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              },
+              "properties": {},
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$replace": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "height_cells": {
+                        "maximum": 4294967295,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "index": {
+                        "maximum": 9999999999,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "width_cells": {
+                        "maximum": 4294967295,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "x_cell": {
+                        "maximum": 4294967295,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "y_cell": {
+                        "maximum": 4294967295,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "height_cells",
+                      "width_cells",
+                      "x_cell",
+                      "y_cell",
+                      "index"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "$replace"
+              ],
+              "type": "object"
+            }
+          ]
         },
-        "open_animation": {
+        "palette": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "colors": {
+                  "items": {
+                    "items": {
+                      "maximum": 255,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "maxItems": 3,
+                    "type": "array"
+                  },
+                  "maxItems": 4294967295,
+                  "type": "array"
+                },
+                "fill_index": {
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$replace": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "colors": {
+                      "items": {
+                        "items": {
+                          "maximum": 255,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "maxItems": 3,
+                        "type": "array"
+                      },
+                      "maxItems": 4294967295,
+                      "type": "array"
+                    },
+                    "fill_index": {
+                      "maximum": 255,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "colors",
+                    "fill_index"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "$replace"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "png": {
+          "maxLength": 4294967295,
+          "type": "string"
+        },
+        "portrait_window": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "rect": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "height": {
+                          "maximum": 2147483647,
+                          "minimum": -2147483648,
+                          "type": "integer"
+                        },
+                        "width": {
+                          "maximum": 2147483647,
+                          "minimum": -2147483648,
+                          "type": "integer"
+                        },
+                        "x": {
+                          "maximum": 2147483647,
+                          "minimum": -2147483648,
+                          "type": "integer"
+                        },
+                        "y": {
+                          "maximum": 2147483647,
+                          "minimum": -2147483648,
+                          "type": "integer"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "$replace": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "height": {
+                              "maximum": 2147483647,
+                              "minimum": -2147483648,
+                              "type": "integer"
+                            },
+                            "width": {
+                              "maximum": 2147483647,
+                              "minimum": -2147483648,
+                              "type": "integer"
+                            },
+                            "x": {
+                              "maximum": 2147483647,
+                              "minimum": -2147483648,
+                              "type": "integer"
+                            },
+                            "y": {
+                              "maximum": 2147483647,
+                              "minimum": -2147483648,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "height",
+                            "width",
+                            "x",
+                            "y"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "$replace"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "window": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$replace": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "rect": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "height": {
+                          "maximum": 2147483647,
+                          "minimum": -2147483648,
+                          "type": "integer"
+                        },
+                        "width": {
+                          "maximum": 2147483647,
+                          "minimum": -2147483648,
+                          "type": "integer"
+                        },
+                        "x": {
+                          "maximum": 2147483647,
+                          "minimum": -2147483648,
+                          "type": "integer"
+                        },
+                        "y": {
+                          "maximum": 2147483647,
+                          "minimum": -2147483648,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "height",
+                        "width",
+                        "x",
+                        "y"
+                      ],
+                      "type": "object"
+                    },
+                    "window": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "rect",
+                    "window"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "$replace"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "roles": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                  "$ref": "#/$defs/any"
+                }
+              },
+              "properties": {
+                "$add": {
+                  "additionalProperties": false,
+                  "minProperties": 1,
+                  "patternProperties": {
+                    "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                      "$ref": "#/$defs/any"
+                    }
+                  },
+                  "type": "object"
+                },
+                "$delete": {
+                  "items": {
+                    "pattern": "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$",
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array",
+                  "uniqueItems": true
+                }
+              },
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$replace": {
+                  "additionalProperties": false,
+                  "patternProperties": {
+                    "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                      "$ref": "#/$defs/any"
+                    }
+                  },
+                  "type": "object"
+                }
+              },
+              "required": [
+                "$replace"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "text_window": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "chars_per_line": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "glyph_height": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "glyph_width": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "interior": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "height_cells": {
+                          "maximum": 4294967295,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "width_cells": {
+                          "maximum": 4294967295,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "x_cell": {
+                          "maximum": 4294967295,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "y_cell": {
+                          "maximum": 4294967295,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "$replace": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "height_cells": {
+                              "maximum": 4294967295,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "width_cells": {
+                              "maximum": 4294967295,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "x_cell": {
+                              "maximum": 4294967295,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "y_cell": {
+                              "maximum": 4294967295,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "height_cells",
+                            "width_cells",
+                            "x_cell",
+                            "y_cell"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "$replace"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "lines_per_window": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "rect": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "height": {
+                          "maximum": 2147483647,
+                          "minimum": -2147483648,
+                          "type": "integer"
+                        },
+                        "width": {
+                          "maximum": 2147483647,
+                          "minimum": -2147483648,
+                          "type": "integer"
+                        },
+                        "x": {
+                          "maximum": 2147483647,
+                          "minimum": -2147483648,
+                          "type": "integer"
+                        },
+                        "y": {
+                          "maximum": 2147483647,
+                          "minimum": -2147483648,
+                          "type": "integer"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "$replace": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "height": {
+                              "maximum": 2147483647,
+                              "minimum": -2147483648,
+                              "type": "integer"
+                            },
+                            "width": {
+                              "maximum": 2147483647,
+                              "minimum": -2147483648,
+                              "type": "integer"
+                            },
+                            "x": {
+                              "maximum": 2147483647,
+                              "minimum": -2147483648,
+                              "type": "integer"
+                            },
+                            "y": {
+                              "maximum": 2147483647,
+                              "minimum": -2147483648,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "height",
+                            "width",
+                            "x",
+                            "y"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "$replace"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "window": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$replace": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "chars_per_line": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "glyph_height": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "glyph_width": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "interior": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "height_cells": {
+                          "maximum": 4294967295,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "width_cells": {
+                          "maximum": 4294967295,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "x_cell": {
+                          "maximum": 4294967295,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "y_cell": {
+                          "maximum": 4294967295,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "height_cells",
+                        "width_cells",
+                        "x_cell",
+                        "y_cell"
+                      ],
+                      "type": "object"
+                    },
+                    "lines_per_window": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "rect": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "height": {
+                          "maximum": 2147483647,
+                          "minimum": -2147483648,
+                          "type": "integer"
+                        },
+                        "width": {
+                          "maximum": 2147483647,
+                          "minimum": -2147483648,
+                          "type": "integer"
+                        },
+                        "x": {
+                          "maximum": 2147483647,
+                          "minimum": -2147483648,
+                          "type": "integer"
+                        },
+                        "y": {
+                          "maximum": 2147483647,
+                          "minimum": -2147483648,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "height",
+                        "width",
+                        "x",
+                        "y"
+                      ],
+                      "type": "object"
+                    },
+                    "window": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "chars_per_line",
+                    "glyph_height",
+                    "glyph_width",
+                    "interior",
+                    "lines_per_window",
+                    "rect",
+                    "window"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "$replace"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "windows": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^(0|[1-9][0-9]{0,9})$": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "height_cells": {
+                          "maximum": 4294967295,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        },
+                        "rect": {
+                          "anyOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "height": {
+                                  "maximum": 2147483647,
+                                  "minimum": -2147483648,
+                                  "type": "integer"
+                                },
+                                "width": {
+                                  "maximum": 2147483647,
+                                  "minimum": -2147483648,
+                                  "type": "integer"
+                                },
+                                "x": {
+                                  "maximum": 2147483647,
+                                  "minimum": -2147483648,
+                                  "type": "integer"
+                                },
+                                "y": {
+                                  "maximum": 2147483647,
+                                  "minimum": -2147483648,
+                                  "type": "integer"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "$replace": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "height": {
+                                      "maximum": 2147483647,
+                                      "minimum": -2147483648,
+                                      "type": "integer"
+                                    },
+                                    "width": {
+                                      "maximum": 2147483647,
+                                      "minimum": -2147483648,
+                                      "type": "integer"
+                                    },
+                                    "x": {
+                                      "maximum": 2147483647,
+                                      "minimum": -2147483648,
+                                      "type": "integer"
+                                    },
+                                    "y": {
+                                      "maximum": 2147483647,
+                                      "minimum": -2147483648,
+                                      "type": "integer"
+                                    }
+                                  },
+                                  "required": [
+                                    "height",
+                                    "width",
+                                    "x",
+                                    "y"
+                                  ],
+                                  "type": "object"
+                                }
+                              },
+                              "required": [
+                                "$replace"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "width_cells": {
+                          "maximum": 4294967295,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "$replace": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "height_cells": {
+                              "maximum": 4294967295,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "name": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            },
+                            "rect": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "height": {
+                                  "maximum": 2147483647,
+                                  "minimum": -2147483648,
+                                  "type": "integer"
+                                },
+                                "width": {
+                                  "maximum": 2147483647,
+                                  "minimum": -2147483648,
+                                  "type": "integer"
+                                },
+                                "x": {
+                                  "maximum": 2147483647,
+                                  "minimum": -2147483648,
+                                  "type": "integer"
+                                },
+                                "y": {
+                                  "maximum": 2147483647,
+                                  "minimum": -2147483648,
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "height",
+                                "width",
+                                "x",
+                                "y"
+                              ],
+                              "type": "object"
+                            },
+                            "width_cells": {
+                              "maximum": 4294967295,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "height_cells",
+                            "name",
+                            "rect",
+                            "width_cells"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "$replace"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              },
+              "properties": {},
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$replace": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "height_cells": {
+                        "maximum": 4294967295,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "index": {
+                        "maximum": 9999999999,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "name": {
+                        "maxLength": 4294967295,
+                        "type": "string"
+                      },
+                      "rect": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "height": {
+                            "maximum": 2147483647,
+                            "minimum": -2147483648,
+                            "type": "integer"
+                          },
+                          "width": {
+                            "maximum": 2147483647,
+                            "minimum": -2147483648,
+                            "type": "integer"
+                          },
+                          "x": {
+                            "maximum": 2147483647,
+                            "minimum": -2147483648,
+                            "type": "integer"
+                          },
+                          "y": {
+                            "maximum": 2147483647,
+                            "minimum": -2147483648,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "height",
+                          "width",
+                          "x",
+                          "y"
+                        ],
+                        "type": "object"
+                      },
+                      "width_cells": {
+                        "maximum": 4294967295,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "height_cells",
+                      "name",
+                      "rect",
+                      "width_cells",
+                      "index"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "$replace"
+              ],
+              "type": "object"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "$replace": {
           "additionalProperties": false,
-          "description": "How the frame grows when it opens.",
           "properties": {
-            "axis": {
-              "description": "`\"horizontal\"`.",
+            "geometry": {
+              "additionalProperties": false,
+              "properties": {
+                "border_cells": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "cell_pixels": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "open_animation": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "axis": {
+                      "maxLength": 4294967295,
+                      "type": "string"
+                    },
+                    "frames_per_step": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "from": {
+                      "maxLength": 4294967295,
+                      "type": "string"
+                    },
+                    "step_cells": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "axis",
+                    "frames_per_step",
+                    "from",
+                    "step_cells"
+                  ],
+                  "type": "object"
+                },
+                "shadow": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "border_cells",
+                "cell_pixels",
+                "open_animation",
+                "shadow"
+              ],
+              "type": "object"
+            },
+            "menu_windows": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "height_cells": {
+                    "maximum": 4294967295,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "index": {
+                    "maximum": 9999999999,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "width_cells": {
+                    "maximum": 4294967295,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "x_cell": {
+                    "maximum": 4294967295,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "y_cell": {
+                    "maximum": 4294967295,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "height_cells",
+                  "width_cells",
+                  "x_cell",
+                  "y_cell",
+                  "index"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "palette": {
+              "additionalProperties": false,
+              "properties": {
+                "colors": {
+                  "items": {
+                    "items": {
+                      "maximum": 255,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "maxItems": 3,
+                    "type": "array"
+                  },
+                  "maxItems": 4294967295,
+                  "type": "array"
+                },
+                "fill_index": {
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "colors",
+                "fill_index"
+              ],
+              "type": "object"
+            },
+            "png": {
+              "maxLength": 4294967295,
               "type": "string"
             },
-            "frames_per_step": {
-              "description": "Frames per step: 1.",
-              "format": "uint32",
-              "minimum": 0,
-              "type": "integer"
+            "portrait_window": {
+              "additionalProperties": false,
+              "properties": {
+                "rect": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "height": {
+                      "maximum": 2147483647,
+                      "minimum": -2147483648,
+                      "type": "integer"
+                    },
+                    "width": {
+                      "maximum": 2147483647,
+                      "minimum": -2147483648,
+                      "type": "integer"
+                    },
+                    "x": {
+                      "maximum": 2147483647,
+                      "minimum": -2147483648,
+                      "type": "integer"
+                    },
+                    "y": {
+                      "maximum": 2147483647,
+                      "minimum": -2147483648,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "height",
+                    "width",
+                    "x",
+                    "y"
+                  ],
+                  "type": "object"
+                },
+                "window": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "rect",
+                "window"
+              ],
+              "type": "object"
             },
-            "from": {
-              "description": "`\"center\"`.",
-              "type": "string"
+            "roles": {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                  "$ref": "#/$defs/any"
+                }
+              },
+              "type": "object"
             },
-            "step_cells": {
-              "description": "Cells added per step: 2.",
-              "format": "uint32",
-              "minimum": 0,
-              "type": "integer"
+            "text_window": {
+              "additionalProperties": false,
+              "properties": {
+                "chars_per_line": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "glyph_height": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "glyph_width": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "interior": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "height_cells": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "width_cells": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "x_cell": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "y_cell": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "height_cells",
+                    "width_cells",
+                    "x_cell",
+                    "y_cell"
+                  ],
+                  "type": "object"
+                },
+                "lines_per_window": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "rect": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "height": {
+                      "maximum": 2147483647,
+                      "minimum": -2147483648,
+                      "type": "integer"
+                    },
+                    "width": {
+                      "maximum": 2147483647,
+                      "minimum": -2147483648,
+                      "type": "integer"
+                    },
+                    "x": {
+                      "maximum": 2147483647,
+                      "minimum": -2147483648,
+                      "type": "integer"
+                    },
+                    "y": {
+                      "maximum": 2147483647,
+                      "minimum": -2147483648,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "height",
+                    "width",
+                    "x",
+                    "y"
+                  ],
+                  "type": "object"
+                },
+                "window": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "chars_per_line",
+                "glyph_height",
+                "glyph_width",
+                "interior",
+                "lines_per_window",
+                "rect",
+                "window"
+              ],
+              "type": "object"
+            },
+            "windows": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "height_cells": {
+                    "maximum": 4294967295,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "index": {
+                    "maximum": 9999999999,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  },
+                  "rect": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "height": {
+                        "maximum": 2147483647,
+                        "minimum": -2147483648,
+                        "type": "integer"
+                      },
+                      "width": {
+                        "maximum": 2147483647,
+                        "minimum": -2147483648,
+                        "type": "integer"
+                      },
+                      "x": {
+                        "maximum": 2147483647,
+                        "minimum": -2147483648,
+                        "type": "integer"
+                      },
+                      "y": {
+                        "maximum": 2147483647,
+                        "minimum": -2147483648,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "height",
+                      "width",
+                      "x",
+                      "y"
+                    ],
+                    "type": "object"
+                  },
+                  "width_cells": {
+                    "maximum": 4294967295,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "height_cells",
+                  "name",
+                  "rect",
+                  "width_cells",
+                  "index"
+                ],
+                "type": "object"
+              },
+              "type": "array"
             }
           },
+          "required": [
+            "geometry",
+            "menu_windows",
+            "palette",
+            "png",
+            "portrait_window",
+            "roles",
+            "text_window",
+            "windows"
+          ],
           "type": "object"
-        },
-        "shadow": {
-          "description": "Whether the frame casts a shadow: it does not.",
-          "type": "boolean"
         }
       },
+      "required": [
+        "$replace"
+      ],
       "type": "object"
-    },
-    "menu_windows": {
-      "description": "Every window in `WinGroup_Menu`, the camp menu's group, in record\norder: the record a routine passes `Window_Create` is its index.",
-      "oneOf": [
-        {
-          "additionalProperties": {
-            "$ref": "#/$defs/MenuWindowPatch"
-          },
-          "description": "Sparse ID-keyed patch map keyed by `index`.",
-          "propertyNames": {
-            "pattern": "^(0|[1-9][0-9]*)$"
-          },
-          "type": "object"
-        },
-        {
-          "description": "Array of partial record patches, each carrying `index`.",
-          "items": {
-            "$ref": "#/$defs/MenuWindowPatch",
-            "required": [
-              "index"
-            ]
-          },
-          "type": "array"
-        }
-      ]
-    },
-    "palette": {
-      "additionalProperties": false,
-      "description": "`Pal_Init_Line_3`, the CRAM line the whole window renders in.",
-      "properties": {
-        "colors": {
-          "description": "Sixteen RGB triples.",
-          "items": {
-            "items": {
-              "format": "uint8",
-              "maximum": 255,
-              "minimum": 0,
-              "type": "integer"
-            },
-            "maxItems": 3,
-            "minItems": 3,
-            "type": "array"
-          },
-          "type": "array"
-        },
-        "fill_index": {
-          "description": "The index the interior is filled with: $E.",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "type": "object"
-    },
-    "png": {
-      "description": "The tile strip, pack-root-relative. Nothing in it is transparent.",
-      "type": "string"
-    },
-    "portrait_window": {
-      "additionalProperties": false,
-      "description": "The portrait box.",
-      "properties": {
-        "rect": {
-          "additionalProperties": false,
-          "description": "Where the 48x48 picture goes, in Genesis screen pixels.",
-          "properties": {
-            "height": {
-              "description": "Height.",
-              "format": "int32",
-              "type": "integer"
-            },
-            "width": {
-              "description": "Width.",
-              "format": "int32",
-              "type": "integer"
-            },
-            "x": {
-              "description": "Left edge.",
-              "format": "int32",
-              "type": "integer"
-            },
-            "y": {
-              "description": "Top edge.",
-              "format": "int32",
-              "type": "integer"
-            }
-          },
-          "type": "object"
-        },
-        "window": {
-          "description": "Index into [`WindowFile::windows`].",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "type": "object"
-    },
-    "roles": {
-      "additionalProperties": {
-        "additionalProperties": false,
-        "description": "One role's tile in the strip, with the flips its plane word carries.",
-        "properties": {
-          "flip_h": {
-            "description": "Whether the plane word flips it horizontally.",
-            "type": "boolean"
-          },
-          "flip_v": {
-            "description": "Whether the plane word flips it vertically.",
-            "type": "boolean"
-          },
-          "height": {
-            "description": "8.",
-            "format": "uint32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "priority": {
-            "description": "Whether the plane word sets priority (all nine do).",
-            "type": "boolean"
-          },
-          "tile": {
-            "description": "Tile index in the blob, which is also the cell index in the strip.",
-            "format": "uint32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "width": {
-            "description": "8.",
-            "format": "uint32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "x": {
-            "description": "X of the cell in the strip, in pixels.",
-            "format": "int32",
-            "type": "integer"
-          },
-          "y": {
-            "description": "Y of the cell in the strip, in pixels.",
-            "format": "int32",
-            "type": "integer"
-          }
-        },
-        "type": [
-          "object",
-          "null"
-        ]
-      },
-      "description": "The nine tile roles, keyed by [`Role::as_str`].",
-      "type": "object"
-    },
-    "text_window": {
-      "additionalProperties": false,
-      "description": "The message box.",
-      "properties": {
-        "chars_per_line": {
-          "description": "32.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "glyph_height": {
-          "description": "16.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "glyph_width": {
-          "description": "8.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "interior": {
-          "additionalProperties": false,
-          "description": "The text area in cells.",
-          "properties": {
-            "height_cells": {
-              "description": "Height in cells.",
-              "format": "uint32",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "width_cells": {
-              "description": "Width in cells.",
-              "format": "uint32",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "x_cell": {
-              "description": "Left edge in cells.",
-              "format": "uint32",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "y_cell": {
-              "description": "Top edge in cells.",
-              "format": "uint32",
-              "minimum": 0,
-              "type": "integer"
-            }
-          },
-          "type": "object"
-        },
-        "lines_per_window": {
-          "description": "2.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "rect": {
-          "additionalProperties": false,
-          "description": "The whole box including its frame, in Genesis screen pixels.",
-          "properties": {
-            "height": {
-              "description": "Height.",
-              "format": "int32",
-              "type": "integer"
-            },
-            "width": {
-              "description": "Width.",
-              "format": "int32",
-              "type": "integer"
-            },
-            "x": {
-              "description": "Left edge.",
-              "format": "int32",
-              "type": "integer"
-            },
-            "y": {
-              "description": "Top edge.",
-              "format": "int32",
-              "type": "integer"
-            }
-          },
-          "type": "object"
-        },
-        "window": {
-          "description": "Index into [`WindowFile::windows`].",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "type": "object"
-    },
-    "windows": {
-      "description": "Every window in `WinGroup_Dialogue`, in record order.",
-      "oneOf": [
-        {
-          "additionalProperties": {
-            "$ref": "#/$defs/WindowRecordPatch"
-          },
-          "description": "Sparse ID-keyed patch map keyed by `index`.",
-          "propertyNames": {
-            "pattern": "^(0|[1-9][0-9]*)$"
-          },
-          "type": "object"
-        },
-        {
-          "description": "Array of partial record patches, each carrying `index`.",
-          "items": {
-            "$ref": "#/$defs/WindowRecordPatch",
-            "required": [
-              "index"
-            ]
-          },
-          "type": "array"
-        }
-      ]
     }
-  },
-  "title": "PSIV Mod Patch Schema (dialogue/window.json)",
-  "type": "object"
+  ],
+  "description": "`patches/dialogue/window.json` in an overlay: a sparse patch the kit composes over the root's `dialogue/window.json`.",
+  "title": "PSIV patch: dialogue/window.json"
 }

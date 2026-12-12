@@ -11,13 +11,12 @@
 //! [`GameData::scene_palettes`]: crate::GameData::scene_palettes
 
 pub mod credits;
+pub mod manifest;
 
 use std::collections::BTreeMap;
 
-use schemars::JsonSchema;
-use serde::Deserialize;
-
 use crate::error::DataError;
+use manifest::PanelManifest;
 
 /// The pack file the scene palettes come from.
 pub const PRESENTATION_FILE: &str = "presentation/panels.json";
@@ -48,30 +47,6 @@ pub struct ScenePalettes {
     panels: BTreeMap<u16, Vec<PanelPalette>>,
 }
 
-#[derive(Deserialize, JsonSchema)]
-pub(crate) struct File {
-    #[serde(default)]
-    palettes: Vec<PaletteRecord>,
-    #[serde(default)]
-    panels: Vec<PanelRecord>,
-}
-
-#[derive(Deserialize, JsonSchema)]
-struct PaletteRecord {
-    rom_addr: String,
-    words: usize,
-    raw_hex: String,
-}
-
-#[derive(Deserialize, JsonSchema)]
-pub(crate) struct PanelRecord {
-    id: u16,
-    art_tile_a: u16,
-    palette_a: Option<String>,
-    art_tile_b: u16,
-    palette_b: Option<String>,
-}
-
 fn decode(hex: &str) -> Option<Vec<u16>> {
     if !hex.len().is_multiple_of(4) {
         return None;
@@ -89,7 +64,7 @@ impl ScenePalettes {
         overlay: &crate::mods::PackOverlay,
     ) -> Result<ScenePalettes, DataError> {
         let path = overlay.logical_path(PRESENTATION_FILE);
-        let file: File = overlay.read_json_data(PRESENTATION_FILE)?;
+        let file: PanelManifest = overlay.read_json_data(PRESENTATION_FILE)?;
         let fail = |message: String| DataError::Presentation {
             path: path.clone(),
             message,
@@ -224,7 +199,7 @@ mod tests {
     fn a_palette_or_panel_listed_twice_is_refused() {
         let words = "0eee".repeat(16);
         let palette = serde_json::json!({"rom_addr": "0x296300", "words": 16, "raw_hex": words});
-        let panel = serde_json::json!({"id": 5, "art_tile_a": 0x8100, "palette_a": "0x296300",
+        let panel = serde_json::json!({"id": 5, "png": "p.png", "art_tile_a": 0x8100, "palette_a": "0x296300",
                                        "art_tile_b": 0xFFFF, "palette_b": null});
         let good = serde_json::json!({"palettes": [palette], "panels": [panel]});
         let loaded = load_value("good", &good).unwrap();

@@ -1,326 +1,740 @@
 {
   "$defs": {
-    "CreditsArt": {
-      "additionalProperties": false,
-      "description": "Decompressed tiles, in upload order. Two colour indices per byte, high first.",
-      "properties": {
-        "compression": {
-          "description": "Retail decompressor used for this stream.",
-          "type": "string"
+    "any": {
+      "anyOf": [
+        {
+          "type": [
+            "null",
+            "boolean",
+            "string",
+            "integer"
+          ]
         },
-        "consumed": {
-          "description": "Compressed bytes consumed, including the stream terminator.",
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "rom_addr": {
-          "description": "Source address in the verified US retail ROM.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "tiles": {
-          "description": "Packed 4bpp bytes, 32 per 8×8 tile, high nibble first.",
+        {
           "items": {
-            "format": "uint8",
-            "maximum": 255,
-            "minimum": 0,
-            "type": "integer"
+            "$ref": "#/$defs/any"
           },
           "type": "array"
         },
-        "vram_destination": {
-          "description": "VRAM byte address where the tiles are uploaded.",
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/any"
+          },
+          "propertyNames": {
+            "not": {
+              "pattern": "^\\$"
+            }
+          },
+          "type": "object"
         }
-      },
-      "required": [
-        "rom_addr",
-        "compression",
-        "consumed",
-        "vram_destination",
-        "tiles"
-      ],
-      "type": "object"
-    },
-    "CreditsCommands": {
-      "additionalProperties": false,
-      "description": "(TextCounter & $3F, opcode) pairs followed by $FF and its alignment byte.",
-      "properties": {
-        "bytes": {
-          "description": "Original record bytes, including terminator and command alignment.",
-          "items": {
-            "format": "uint8",
-            "maximum": 255,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "type": "array"
-        },
-        "rom_addr": {
-          "description": "Source address in the verified US retail ROM.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "rom_addr",
-        "bytes"
-      ],
-      "type": "object"
-    },
-    "CreditsMapping": {
-      "additionalProperties": false,
-      "description": "Enigma's d0 is an additive base tile word, never a length.",
-      "properties": {
-        "base_tile": {
-          "description": "Additive pattern-name base passed in d0 to EniDecomp.",
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "columns": {
-          "description": "Number of tile columns consumed by PlaneMapToRAM.",
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "consumed": {
-          "description": "Compressed bytes consumed, including the stream terminator.",
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "ram_destinations": {
-          "description": "All RAM destinations receiving this decoded stream.",
-          "items": {
-            "format": "uint32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "type": "array"
-        },
-        "rom_addr": {
-          "description": "Source address in the verified US retail ROM.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "rows": {
-          "description": "Number of tile rows in the complete decoded stream.",
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "words": {
-          "description": "Big-endian words, decoded without discarding attribute bits.",
-          "items": {
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "rom_addr",
-        "consumed",
-        "base_tile",
-        "ram_destinations",
-        "columns",
-        "rows",
-        "words"
-      ],
-      "type": "object"
-    },
-    "CreditsPalette": {
-      "additionalProperties": false,
-      "description": "Palette buffer destination is a word index. Fade holds eight five-word rows.",
-      "properties": {
-        "rom_addr": {
-          "description": "Source address in the verified US retail ROM.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "start_word": {
-          "description": "First destination word in Palette_Table_Buffer.",
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "words": {
-          "description": "Big-endian words, decoded without discarding attribute bits.",
-          "items": {
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "rom_addr",
-        "start_word",
-        "words"
-      ],
-      "type": "object"
-    },
-    "CreditsText": {
-      "additionalProperties": false,
-      "description": "An ordinal record, including its $FF terminator. Headers use the credit\ntile charset; names use the normal RunText2 font charset. No lossy string.",
-      "properties": {
-        "bytes": {
-          "description": "Original record bytes, including terminator and command alignment.",
-          "items": {
-            "format": "uint8",
-            "maximum": 255,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "type": "array"
-        },
-        "rom_addr": {
-          "description": "Source address in the verified US retail ROM.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "rom_addr",
-        "bytes"
-      ],
-      "type": "object"
+      ]
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "additionalProperties": false,
-  "description": "Sparse JSON patch schema for `patches/presentation/credits.json`, generated from `psiv-data` Rust types with strict unknown-field rejection (`additionalProperties: false`).",
-  "properties": {
-    "art": {
-      "description": "Small planet, large planet and credit font, in upload order.",
-      "items": {
-        "$ref": "#/$defs/CreditsArt"
-      },
-      "type": "array"
-    },
-    "commands": {
-      "description": "The two stage command tables, including their sentinels.",
-      "items": {
-        "$ref": "#/$defs/CreditsCommands"
-      },
-      "type": "array"
-    },
-    "fade": {
+  "anyOf": [
+    {
       "additionalProperties": false,
-      "description": "Eight five-colour rows selected by CreditsFadeInOut.",
       "properties": {
-        "rom_addr": {
-          "description": "Source address in the verified US retail ROM.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "start_word": {
-          "description": "First destination word in Palette_Table_Buffer.",
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "words": {
-          "description": "Big-endian words, decoded without discarding attribute bits.",
+        "art": {
           "items": {
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
-            "type": "integer"
+            "additionalProperties": false,
+            "properties": {
+              "compression": {
+                "maxLength": 4294967295,
+                "type": "string"
+              },
+              "consumed": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "rom_addr": {
+                "maximum": 4294967295,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "tiles": {
+                "items": {
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "maxItems": 4294967295,
+                "type": "array"
+              },
+              "vram_destination": {
+                "maximum": 65535,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "compression",
+              "consumed",
+              "rom_addr",
+              "tiles",
+              "vram_destination"
+            ],
+            "type": "object"
           },
+          "maxItems": 4294967295,
           "type": "array"
+        },
+        "commands": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "bytes": {
+                "items": {
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "maxItems": 4294967295,
+                "type": "array"
+              },
+              "rom_addr": {
+                "maximum": 4294967295,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "bytes",
+              "rom_addr"
+            ],
+            "type": "object"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "fade": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "rom_addr": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "start_word": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "words": {
+                  "items": {
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "maxItems": 4294967295,
+                  "type": "array"
+                }
+              },
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$replace": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "rom_addr": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "start_word": {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "words": {
+                      "items": {
+                        "maximum": 65535,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "maxItems": 4294967295,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "rom_addr",
+                    "start_word",
+                    "words"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "$replace"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "font_upload": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "art_rom_addr": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "destination_tile": {
+                  "maximum": 65535,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "rom_addr": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "terminator": {
+                  "maximum": 65535,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$replace": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "art_rom_addr": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "destination_tile": {
+                      "maximum": 65535,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "rom_addr": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "terminator": {
+                      "maximum": 65535,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "art_rom_addr",
+                    "destination_tile",
+                    "rom_addr",
+                    "terminator"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "$replace"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "headers": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "bytes": {
+                "items": {
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "maxItems": 4294967295,
+                "type": "array"
+              },
+              "rom_addr": {
+                "maximum": 4294967295,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "bytes",
+              "rom_addr"
+            ],
+            "type": "object"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "mappings": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "base_tile": {
+                "maximum": 65535,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "columns": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "consumed": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "ram_destinations": {
+                "items": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "maxItems": 4294967295,
+                "type": "array"
+              },
+              "rom_addr": {
+                "maximum": 4294967295,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "rows": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "words": {
+                "items": {
+                  "maximum": 65535,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "maxItems": 4294967295,
+                "type": "array"
+              }
+            },
+            "required": [
+              "base_tile",
+              "columns",
+              "consumed",
+              "ram_destinations",
+              "rom_addr",
+              "rows",
+              "words"
+            ],
+            "type": "object"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "names": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "bytes": {
+                "items": {
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "maxItems": 4294967295,
+                "type": "array"
+              },
+              "rom_addr": {
+                "maximum": 4294967295,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "bytes",
+              "rom_addr"
+            ],
+            "type": "object"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "palettes": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "rom_addr": {
+                "maximum": 4294967295,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "start_word": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "words": {
+                "items": {
+                  "maximum": 65535,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "maxItems": 4294967295,
+                "type": "array"
+              }
+            },
+            "required": [
+              "rom_addr",
+              "start_word",
+              "words"
+            ],
+            "type": "object"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "source_rom_sha256": {
+          "maxLength": 4294967295,
+          "type": "string"
+        },
+        "version": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "type": "object"
     },
-    "font_upload": {
+    {
       "additionalProperties": false,
-      "description": "The signed tile upload command and its terminator.",
       "properties": {
-        "art_rom_addr": {
-          "description": "Nemesis source pointer read from the upload command.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "destination_tile": {
-          "description": "Destination tile number passed to the VRAM address helper.",
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "rom_addr": {
-          "description": "Source address in the verified US retail ROM.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "terminator": {
-          "description": "Signed negative upload sentinel.",
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
+        "$replace": {
+          "additionalProperties": false,
+          "properties": {
+            "art": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "compression": {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  },
+                  "consumed": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "rom_addr": {
+                    "maximum": 4294967295,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "tiles": {
+                    "items": {
+                      "maximum": 255,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "maxItems": 4294967295,
+                    "type": "array"
+                  },
+                  "vram_destination": {
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "compression",
+                  "consumed",
+                  "rom_addr",
+                  "tiles",
+                  "vram_destination"
+                ],
+                "type": "object"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            },
+            "commands": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "bytes": {
+                    "items": {
+                      "maximum": 255,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "maxItems": 4294967295,
+                    "type": "array"
+                  },
+                  "rom_addr": {
+                    "maximum": 4294967295,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "bytes",
+                  "rom_addr"
+                ],
+                "type": "object"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            },
+            "fade": {
+              "additionalProperties": false,
+              "properties": {
+                "rom_addr": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "start_word": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "words": {
+                  "items": {
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "maxItems": 4294967295,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "rom_addr",
+                "start_word",
+                "words"
+              ],
+              "type": "object"
+            },
+            "font_upload": {
+              "additionalProperties": false,
+              "properties": {
+                "art_rom_addr": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "destination_tile": {
+                  "maximum": 65535,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "rom_addr": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "terminator": {
+                  "maximum": 65535,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "art_rom_addr",
+                "destination_tile",
+                "rom_addr",
+                "terminator"
+              ],
+              "type": "object"
+            },
+            "headers": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "bytes": {
+                    "items": {
+                      "maximum": 255,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "maxItems": 4294967295,
+                    "type": "array"
+                  },
+                  "rom_addr": {
+                    "maximum": 4294967295,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "bytes",
+                  "rom_addr"
+                ],
+                "type": "object"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            },
+            "mappings": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "base_tile": {
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "columns": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "consumed": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "ram_destinations": {
+                    "items": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "maxItems": 4294967295,
+                    "type": "array"
+                  },
+                  "rom_addr": {
+                    "maximum": 4294967295,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "rows": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "words": {
+                    "items": {
+                      "maximum": 65535,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "maxItems": 4294967295,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "base_tile",
+                  "columns",
+                  "consumed",
+                  "ram_destinations",
+                  "rom_addr",
+                  "rows",
+                  "words"
+                ],
+                "type": "object"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            },
+            "names": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "bytes": {
+                    "items": {
+                      "maximum": 255,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "maxItems": 4294967295,
+                    "type": "array"
+                  },
+                  "rom_addr": {
+                    "maximum": 4294967295,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "bytes",
+                  "rom_addr"
+                ],
+                "type": "object"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            },
+            "palettes": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "rom_addr": {
+                    "maximum": 4294967295,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "start_word": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "words": {
+                    "items": {
+                      "maximum": 65535,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "maxItems": 4294967295,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "rom_addr",
+                  "start_word",
+                  "words"
+                ],
+                "type": "object"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            },
+            "source_rom_sha256": {
+              "maxLength": 4294967295,
+              "type": "string"
+            },
+            "version": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "art",
+            "commands",
+            "fade",
+            "font_upload",
+            "headers",
+            "mappings",
+            "names",
+            "palettes",
+            "source_rom_sha256",
+            "version"
+          ],
+          "type": "object"
         }
       },
+      "required": [
+        "$replace"
+      ],
       "type": "object"
-    },
-    "headers": {
-      "description": "Header records indexed by CredText_A >> 3.",
-      "items": {
-        "$ref": "#/$defs/CreditsText"
-      },
-      "type": "array"
-    },
-    "mappings": {
-      "description": "Five complete pattern-name streams in source-address order.",
-      "items": {
-        "$ref": "#/$defs/CreditsMapping"
-      },
-      "type": "array"
-    },
-    "names": {
-      "description": "Name records indexed by (CredText_B >> 3) * 4 plus line.",
-      "items": {
-        "$ref": "#/$defs/CreditsText"
-      },
-      "type": "array"
-    },
-    "palettes": {
-      "description": "Initial uploads to palette buffer words 0 and 48.",
-      "items": {
-        "$ref": "#/$defs/CreditsPalette"
-      },
-      "type": "array"
-    },
-    "source_rom_sha256": {
-      "description": "ROM identity shared with the enclosing manifest.",
-      "type": "string"
-    },
-    "version": {
-      "description": "Contract version, independent of the pack envelope.",
-      "format": "uint32",
-      "minimum": 0,
-      "type": "integer"
     }
-  },
-  "title": "PSIV Mod Patch Schema (presentation/credits.json)",
-  "type": "object"
+  ],
+  "description": "`patches/presentation/credits.json` in an overlay: a sparse patch the kit composes over the root's `presentation/credits.json`.",
+  "title": "PSIV patch: presentation/credits.json"
 }

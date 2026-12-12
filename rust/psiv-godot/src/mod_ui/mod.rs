@@ -14,24 +14,20 @@ mod tests;
 mod title_overlay;
 mod title_overlay_layout;
 
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use godot::prelude::*;
-use psiv_data::ModUserSettings;
-use psiv_data::mods::{
-    ModAdvisory, ModError, ModInventoryEntry, ModManifest, find_mod_dir_by_id_with_settings,
-    inspect_mods_dir, load_mod, preview_mod_advisories, set_mod_enabled,
-};
+use kit_pack::{PackId, PackKind};
+use psiv_data::mods::{ActivePack, ModCatalog, ModError};
+use psiv_data::{ModSettings, PackOverlay};
 use psiv_runtime::{TitlePhase, TitleView};
 
 use crate::Field;
-use crate::install::{IgnoredModSource, Install, ModBootResult, ModSourceMode};
-use crate::mod_ui::manager_state::{
-    effective_mod_enabled, format_advisory_summary, format_save_profile_label,
-    sort_discovered_for_draft,
-};
+use crate::install::{ModSourceMode, set_session_ignore_mods};
+use crate::mod_boot::{ModBoot, ModBootFailure};
+use crate::mod_ui::manager_state::ModsRequest;
 use crate::save_dir::SaveProfileNotice;
+use crate::shell_ui::ToastTone;
 
 pub(crate) use error_screen::ModErrorScreen;
 pub(crate) use title_overlay::TitleModsOverlay;
@@ -39,13 +35,6 @@ pub(crate) use title_overlay::TitleModsOverlay;
 /// Maximum active mod names listed inline on the title-screen corner badge
 /// before summarizing the rest as `(+N more)`.
 const MAX_INLINE_ACTIVE_MODS: usize = 3;
-
-/// Writable folder target that the error screen can disable in `mod.json`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct DisableTarget {
-    pub(crate) mod_id: String,
-    pub(crate) mod_dir: PathBuf,
-}
 
 /// Pure view model for the on-screen mod load error screen.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,45 +44,27 @@ pub(crate) struct ModErrorView {
     pub(crate) mod_label: String,
     pub(crate) file_label: String,
     pub(crate) detail: String,
-    pub(crate) disable_target: Option<DisableTarget>,
-    pub(crate) disable_button_label: Option<String>,
+    /// The button that switches the named mod off, and the entries it saves.
+    pub(crate) disable: Option<(String, ModSettings)>,
+    /// The resolver's order, when the order alone is the problem.
+    pub(crate) suggestion: Option<ModSettings>,
     pub(crate) recovery_hint: String,
 }
 
 impl ModErrorView {
-    /// Builds the structured error view from a failed mod boot using default
-    /// `ModUserSettings`.
-    #[cfg(test)]
-    pub(crate) fn from_error(source: &ModSourceMode, error: &ModError) -> Self {
-        Self::from_error_with_settings(source, error, &ModUserSettings::default())
-    }
-
-    /// Builds the structured error view from a failed mod boot, honoring
-    /// persisted `settings.mods` overrides when resolving a disable target.
-    pub(crate) fn from_error_with_settings(
-        source: &ModSourceMode,
-        error: &ModError,
-        user_mods: &ModUserSettings,
-    ) -> Self {
-        let disable_target = match source {
-            ModSourceMode::Directory { mods_dir } => {
-                find_mod_dir_by_id_with_settings(mods_dir, &error.mod_id, user_mods).map(
-                    |mod_dir| DisableTarget {
-                        mod_id: error.mod_id.clone(),
-                        mod_dir,
-                    },
-                )
-            }
-            ModSourceMode::ExplicitPaths { .. }
-            | ModSourceMode::DisabledByEnv { .. }
-            | ModSourceMode::IgnoredForSession { .. } => None,
-        };
-        let disable_button_label = disable_target
+    /// The error screen for `failure`; the fixes that save entries are
+    /// offered only when `settings.json` may be written.
+    pub(crate) fn from_failure(failure: &ModBootFailure, settings_writable: bool) -> Self {
+        let error = &failure.error;
+        let disable = failure
+            .disable
             .as_ref()
-            .map(|target| format!("Disable `{}` & Retry", target.mod_id));
-        let recovery_hint = match source {
+            .filter(|_| settings_writable)
+            .map(|(id, entries)| (format!("Disable `{id}` & Retry"), entries.clone()));
+        let suggestion = failure.suggestion.clone().filter(|_| settings_writable);
+        let recovery_hint = match &failure.source {
             ModSourceMode::Directory { mods_dir } => format!(
-                "Fix or remove this mod under {}, set \"enabled\": false in its mod.json, \
+                "Fix or remove this mod under {}, switch it off on the Mods screen, \
                  or launch unmodified with PSIV_MODS=none.",
                 mods_dir.display()
             ),
@@ -112,8 +83,8 @@ impl ModErrorView {
             mod_label: error.mod_id.clone(),
             file_label: error.file.clone(),
             detail: error.detail.clone(),
-            disable_target,
-            disable_button_label,
+            disable,
+            suggestion,
             recovery_hint,
         }
     }
@@ -148,7 +119,7 @@ pub(crate) fn is_interactive_title_phase(phase: TitlePhase) -> bool {
 /// notice, every flag is `false`.
 pub(crate) fn title_hud_visibility(
     phase: TitlePhase,
-    active_mods: &[ModManifest],
+    active_mods: &[ActivePack],
     discovered_count: usize,
     source: &ModSourceMode,
     save_notice: Option<&SaveProfileNotice>,
@@ -178,7 +149,7 @@ pub(crate) fn title_hud_visibility(
 
 /// Concise title-screen active-mod indicator text in load order.
 /// Returns `None` on vanilla runs (`active_mods.is_empty()`).
-pub(crate) fn format_active_mods_banner(active_mods: &[ModManifest]) -> Option<String> {
+pub(crate) fn format_active_mods_banner(active_mods: &[ActivePack]) -> Option<String> {
     if active_mods.is_empty() {
         return None;
     }
@@ -200,7 +171,7 @@ pub(crate) fn format_active_mods_banner(active_mods: &[ModManifest]) -> Option<S
 
 /// Compact label for the title-screen Mods manager button.
 pub(crate) fn format_mods_button_label(
-    active_mods: &[ModManifest],
+    active_mods: &[ActivePack],
     discovered_count: usize,
     source: &ModSourceMode,
 ) -> String {
@@ -254,6 +225,15 @@ pub(crate) fn format_save_profile_notice(notice: &SaveProfileNotice) -> Option<S
             title: "Save mod profile could not be read".to_owned(),
             details: vec![error.clone()],
         }),
+        SaveProfileNotice::Moved(legacy) => Some(SaveNoticeView {
+            title: "Saves for these mods are in a new folder".to_owned(),
+            details: vec![format!(
+                "An older release kept saves for these mods in {}; they are still there. \
+                 This release saves them in {}: copy slot files across to continue them.",
+                legacy.dir.display(),
+                legacy.now.display()
+            )],
+        }),
     }
 }
 
@@ -265,6 +245,12 @@ pub(crate) enum ModRowStatus {
     ReorderedPendingReload,
     Disabled,
     DisabledPendingReload,
+    /// Enabled, but not loading while the list has a problem.
+    Waiting,
+    /// Shares its id with another pack; none of them loads.
+    Duplicate,
+    /// A base or sandbox pack placed in the mods folder.
+    Misplaced,
     Bypassed,
     Invalid,
 }
@@ -277,6 +263,9 @@ impl ModRowStatus {
             Self::ReorderedPendingReload => "REORDERED (reload)",
             Self::Disabled => "DISABLED",
             Self::DisabledPendingReload => "DISABLED (reload)",
+            Self::Waiting => "WAITING",
+            Self::Duplicate => "DUPLICATE ID",
+            Self::Misplaced => "NOT A MOD",
             Self::Bypassed => "BYPASSED",
             Self::Invalid => "INVALID",
         }
@@ -287,19 +276,19 @@ impl ModRowStatus {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ModListRow {
     pub(crate) load_slot: Option<usize>,
+    /// Pack id, or the folder for a pack whose `mod.json` failed.
     pub(crate) id: String,
     pub(crate) name: String,
     pub(crate) version: String,
-    pub(crate) order: Option<i32>,
     pub(crate) description: Option<String>,
-    pub(crate) replaces_base: bool,
-    pub(crate) dependencies: Vec<String>,
-    pub(crate) advisories: Vec<ModAdvisory>,
+    pub(crate) total_conversion: bool,
+    pub(crate) requires: Vec<String>,
+    /// What the resolver says is wrong with this pack.
+    pub(crate) problems: Vec<String>,
     pub(crate) status: ModRowStatus,
-    /// Folder path when this row can be toggled in `mod.json`.
-    pub(crate) toggle_dir: Option<PathBuf>,
-    /// Target `enabled` value if the user clicks the row's toggle button.
-    pub(crate) next_enabled: Option<bool>,
+    /// Target `enabled` value if the player presses the row's switch;
+    /// `None` when the row cannot be switched.
+    pub(crate) toggle: Option<bool>,
     pub(crate) can_move_up: bool,
     pub(crate) can_move_down: bool,
 }
@@ -310,509 +299,74 @@ pub(crate) struct ModListView {
     pub(crate) source_summary: String,
     pub(crate) save_profile_label: String,
     pub(crate) read_only_note: Option<String>,
-    pub(crate) advisories: Vec<ModAdvisory>,
-    pub(crate) advisory_summary: Option<String>,
-    pub(crate) has_blocking_advisories: bool,
+    /// Why the draft cannot load, when it cannot.
+    pub(crate) problem: Option<String>,
     pub(crate) rows: Vec<ModListRow>,
     pub(crate) can_reload: bool,
-    pub(crate) can_auto_sort: bool,
+    pub(crate) can_suggest: bool,
     pub(crate) can_rescan: bool,
-}
-
-/// Builds the in-game Mods panel rows from the active mod source and disk state.
-#[cfg(test)]
-pub(crate) fn build_mod_list(
-    source: &ModSourceMode,
-    active_mods: &[ModManifest],
-    pending_reload: bool,
-) -> ModListView {
-    build_mod_list_with_profile(
-        source,
-        active_mods,
-        &ModUserSettings::default(),
-        pending_reload,
-        None,
-    )
-}
-
-/// Builds the in-game Mods panel rows honoring `user_mods` overrides and order.
-#[cfg(test)]
-pub(crate) fn build_mod_list_with_settings(
-    source: &ModSourceMode,
-    active_mods: &[ModManifest],
-    user_mods: &ModUserSettings,
-    pending_reload: bool,
-) -> ModListView {
-    build_mod_list_with_profile(source, active_mods, user_mods, pending_reload, None)
-}
-
-/// Builds the in-game Mods panel rows honoring `user_mods` overrides, order,
-/// live advisories, and the active save profile path/slug.
-pub(crate) fn build_mod_list_with_profile(
-    source: &ModSourceMode,
-    active_mods: &[ModManifest],
-    user_mods: &ModUserSettings,
-    pending_reload: bool,
-    save_dir: Option<&Path>,
-) -> ModListView {
-    let active_ids: BTreeSet<&str> = active_mods.iter().map(|m| m.id.as_str()).collect();
-    let active_order: Vec<&str> = active_mods.iter().map(|m| m.id.as_str()).collect();
-    let user_mods = user_mods.sanitized();
-    match source {
-        ModSourceMode::Directory { mods_dir }
-        | ModSourceMode::IgnoredForSession {
-            underlying: IgnoredModSource::Directory { mods_dir },
-        } => {
-            let bypassed = matches!(source, ModSourceMode::IgnoredForSession { .. });
-            let source_summary = if bypassed {
-                format!("Mods bypassed for this session  ·  {}", mods_dir.display())
-            } else {
-                format!("Folder: {}", mods_dir.display())
-            };
-            let mut valid_entries = Vec::new();
-            let mut invalid_entries = Vec::new();
-            let mut invalid_rows = Vec::new();
-            match inspect_mods_dir(mods_dir) {
-                Ok(entries) => {
-                    for entry in entries {
-                        match entry {
-                            ModInventoryEntry::Valid(discovered) => valid_entries.push(discovered),
-                            ModInventoryEntry::Invalid { root, error } => {
-                                invalid_entries.push(ModInventoryEntry::Invalid {
-                                    root: root.clone(),
-                                    error: error.clone(),
-                                });
-                                let folder_name = root
-                                    .file_name()
-                                    .map(|n| n.to_string_lossy().into_owned())
-                                    .unwrap_or_else(|| root.display().to_string());
-                                invalid_rows.push(ModListRow {
-                                    load_slot: None,
-                                    id: error.mod_id,
-                                    name: folder_name,
-                                    version: String::new(),
-                                    order: None,
-                                    description: Some(error.detail),
-                                    replaces_base: false,
-                                    dependencies: Vec::new(),
-                                    advisories: Vec::new(),
-                                    status: ModRowStatus::Invalid,
-                                    toggle_dir: None,
-                                    next_enabled: None,
-                                    can_move_up: false,
-                                    can_move_down: false,
-                                });
-                            }
-                        }
-                    }
-                }
-                Err(error) => {
-                    invalid_entries.push(ModInventoryEntry::Invalid {
-                        root: mods_dir.clone(),
-                        error: error.clone(),
-                    });
-                    invalid_rows.push(ModListRow {
-                        load_slot: None,
-                        id: error.mod_id,
-                        name: "mods/".to_owned(),
-                        version: String::new(),
-                        order: None,
-                        description: Some(error.detail),
-                        replaces_base: false,
-                        dependencies: Vec::new(),
-                        advisories: Vec::new(),
-                        status: ModRowStatus::Invalid,
-                        toggle_dir: None,
-                        next_enabled: None,
-                        can_move_up: false,
-                        can_move_down: false,
-                    });
-                }
-            }
-            sort_discovered_for_draft(&mut valid_entries, &user_mods);
-
-            let mut draft_inventory =
-                Vec::with_capacity(valid_entries.len() + invalid_entries.len());
-            let mut draft_enabled_manifests = Vec::new();
-            let mut draft_enabled_order: Vec<String> = Vec::new();
-            for discovered in &valid_entries {
-                let mut draft_entry = discovered.clone();
-                draft_entry.manifest.enabled =
-                    effective_mod_enabled(&draft_entry.manifest, &user_mods);
-                if draft_entry.manifest.enabled {
-                    draft_enabled_order.push(draft_entry.manifest.id.clone());
-                    draft_enabled_manifests.push(draft_entry.manifest.clone());
-                }
-                draft_inventory.push(ModInventoryEntry::Valid(draft_entry));
-            }
-            draft_inventory.extend(invalid_entries);
-            let advisories = preview_mod_advisories(&draft_inventory);
-            let advisory_summary = format_advisory_summary(&advisories);
-            let has_blocking_advisories = advisories.iter().any(|a| a.kind.is_blocking());
-            let save_profile_label =
-                format_save_profile_label(active_mods, &draft_enabled_manifests, save_dir);
-
-            let valid_len = valid_entries.len();
-            let mut next_slot = 1usize;
-            let mut rows = Vec::with_capacity(valid_len + invalid_rows.len());
-            for (idx, discovered) in valid_entries.into_iter().enumerate() {
-                let m = discovered.manifest;
-                let enabled_now = effective_mod_enabled(&m, &user_mods);
-                let is_active = active_ids.contains(m.id.as_str());
-                let load_slot = if enabled_now {
-                    let slot = next_slot;
-                    next_slot += 1;
-                    Some(slot)
-                } else {
-                    None
-                };
-                let status = if bypassed && enabled_now {
-                    ModRowStatus::Bypassed
-                } else if enabled_now && is_active {
-                    let active_pos = active_order.iter().position(|&id| id == m.id);
-                    let draft_pos = draft_enabled_order.iter().position(|id| id == &m.id);
-                    if active_pos != draft_pos {
-                        ModRowStatus::ReorderedPendingReload
-                    } else {
-                        ModRowStatus::Active
-                    }
-                } else if enabled_now {
-                    ModRowStatus::EnabledPendingReload
-                } else if is_active {
-                    ModRowStatus::DisabledPendingReload
-                } else {
-                    ModRowStatus::Disabled
-                };
-                let row_advisories: Vec<ModAdvisory> = advisories
-                    .iter()
-                    .filter(|a| a.mod_id == m.id)
-                    .cloned()
-                    .collect();
-                rows.push(ModListRow {
-                    load_slot,
-                    id: m.id,
-                    name: m.name,
-                    version: m.version,
-                    order: Some(m.order),
-                    description: m.description,
-                    replaces_base: m.replaces_base,
-                    dependencies: m.dependencies,
-                    advisories: row_advisories,
-                    status,
-                    toggle_dir: Some(discovered.root),
-                    next_enabled: Some(!enabled_now),
-                    can_move_up: idx > 0,
-                    can_move_down: idx + 1 < valid_len,
-                });
-            }
-            for mut row in invalid_rows {
-                row.advisories = advisories
-                    .iter()
-                    .filter(|a| a.mod_id == row.id)
-                    .cloned()
-                    .collect();
-                rows.push(row);
-            }
-            let draft_differs = draft_enabled_order
-                .iter()
-                .map(String::as_str)
-                .ne(active_order.iter().copied());
-            ModListView {
-                source_summary,
-                save_profile_label,
-                read_only_note: None,
-                advisories,
-                advisory_summary,
-                has_blocking_advisories,
-                rows,
-                can_reload: pending_reload || bypassed || draft_differs,
-                can_auto_sort: valid_len > 1,
-                can_rescan: true,
-            }
-        }
-        ModSourceMode::ExplicitPaths { paths } => {
-            let draft_entries = paths
-                .iter()
-                .map(|path| match load_mod(path) {
-                    Ok(mut discovered) => {
-                        discovered.manifest.enabled = true;
-                        ModInventoryEntry::Valid(discovered)
-                    }
-                    Err(error) => ModInventoryEntry::Invalid {
-                        root: path.clone(),
-                        error,
-                    },
-                })
-                .collect::<Vec<_>>();
-            let advisories = preview_mod_advisories(&draft_entries);
-            let advisory_summary = format_advisory_summary(&advisories);
-            let has_blocking_advisories = advisories.iter().any(|a| a.kind.is_blocking());
-            let save_profile_label = format_save_profile_label(active_mods, active_mods, save_dir);
-            let rows = active_mods
-                .iter()
-                .enumerate()
-                .map(|(idx, m)| ModListRow {
-                    load_slot: Some(idx + 1),
-                    id: m.id.clone(),
-                    name: m.name.clone(),
-                    version: m.version.clone(),
-                    order: Some(m.order),
-                    description: m.description.clone(),
-                    replaces_base: m.replaces_base,
-                    dependencies: m.dependencies.clone(),
-                    advisories: advisories
-                        .iter()
-                        .filter(|a| a.mod_id == m.id)
-                        .cloned()
-                        .collect(),
-                    status: ModRowStatus::Active,
-                    toggle_dir: None,
-                    next_enabled: None,
-                    can_move_up: false,
-                    can_move_down: false,
-                })
-                .collect();
-            ModListView {
-                source_summary: format!("PSIV_MODS override ({} path(s))", paths.len()),
-                save_profile_label,
-                read_only_note: Some(
-                    "Loaded from PSIV_MODS (read-only). Unset PSIV_MODS to toggle mods in-game."
-                        .to_owned(),
-                ),
-                advisories,
-                advisory_summary,
-                has_blocking_advisories,
-                rows,
-                can_reload: false,
-                can_auto_sort: false,
-                can_rescan: false,
-            }
-        }
-        ModSourceMode::IgnoredForSession {
-            underlying: IgnoredModSource::ExplicitPaths { paths },
-        } => {
-            let mut draft_entries = Vec::with_capacity(paths.len());
-            let mut draft_manifests = Vec::new();
-            let mut rows = Vec::with_capacity(paths.len());
-            for (idx, path) in paths.iter().enumerate() {
-                match load_mod(path) {
-                    Ok(mut discovered) => {
-                        discovered.manifest.enabled = true;
-                        let m = discovered.manifest.clone();
-                        draft_manifests.push(m.clone());
-                        draft_entries.push(ModInventoryEntry::Valid(discovered));
-                        rows.push(ModListRow {
-                            load_slot: Some(idx + 1),
-                            id: m.id,
-                            name: m.name,
-                            version: m.version,
-                            order: Some(m.order),
-                            description: m.description,
-                            replaces_base: m.replaces_base,
-                            dependencies: m.dependencies,
-                            advisories: Vec::new(),
-                            status: ModRowStatus::Bypassed,
-                            toggle_dir: None,
-                            next_enabled: None,
-                            can_move_up: false,
-                            can_move_down: false,
-                        });
-                    }
-                    Err(error) => {
-                        draft_entries.push(ModInventoryEntry::Invalid {
-                            root: path.clone(),
-                            error: error.clone(),
-                        });
-                        let folder_name = path
-                            .file_name()
-                            .map(|n| n.to_string_lossy().into_owned())
-                            .unwrap_or_else(|| path.display().to_string());
-                        rows.push(ModListRow {
-                            load_slot: None,
-                            id: error.mod_id,
-                            name: folder_name,
-                            version: String::new(),
-                            order: None,
-                            description: Some(error.detail),
-                            replaces_base: false,
-                            dependencies: Vec::new(),
-                            advisories: Vec::new(),
-                            status: ModRowStatus::Invalid,
-                            toggle_dir: None,
-                            next_enabled: None,
-                            can_move_up: false,
-                            can_move_down: false,
-                        });
-                    }
-                }
-            }
-            let advisories = preview_mod_advisories(&draft_entries);
-            let advisory_summary = format_advisory_summary(&advisories);
-            let has_blocking_advisories = advisories.iter().any(|a| a.kind.is_blocking());
-            let save_profile_label =
-                format_save_profile_label(active_mods, &draft_manifests, save_dir);
-            for row in &mut rows {
-                row.advisories = advisories
-                    .iter()
-                    .filter(|a| a.mod_id == row.id)
-                    .cloned()
-                    .collect();
-            }
-            ModListView {
-                source_summary: format!(
-                    "PSIV_MODS override bypassed for this session ({} path(s))",
-                    paths.len()
-                ),
-                save_profile_label,
-                read_only_note: Some(
-                    "Loaded from PSIV_MODS (read-only). Fix the listed paths or unset PSIV_MODS, then reload."
-                        .to_owned(),
-                ),
-                advisories,
-                advisory_summary,
-                has_blocking_advisories,
-                rows,
-                can_reload: true,
-                can_auto_sort: false,
-                can_rescan: true,
-            }
-        }
-        ModSourceMode::DisabledByEnv { raw } => ModListView {
-            source_summary: format!("Mods disabled by PSIV_MODS={raw}"),
-            save_profile_label: format_save_profile_label(active_mods, &[], save_dir),
-            read_only_note: Some(
-                "Unset PSIV_MODS to discover and toggle mods from your mods/ folder.".to_owned(),
-            ),
-            advisories: Vec::new(),
-            advisory_summary: None,
-            has_blocking_advisories: false,
-            rows: Vec::new(),
-            can_reload: false,
-            can_auto_sort: false,
-            can_rescan: false,
-        },
-    }
-}
-
-/// Applies an `enabled` toggle to `user_mods` in memory.
-pub(crate) fn apply_mod_toggle_to_user_settings(
-    user_mods: &mut ModUserSettings,
-    mod_id: &str,
-    enabled: bool,
-) {
-    user_mods.enabled.retain(|id| id != mod_id);
-    user_mods.disabled.retain(|id| id != mod_id);
-    if enabled {
-        user_mods.enabled.push(mod_id.to_owned());
-    } else {
-        user_mods.disabled.push(mod_id.to_owned());
-    }
-}
-
-/// Moves `mod_id` by `delta` (`-1` up, `+1` down) within `current_valid_ids`
-/// and stores the resulting load order in `user_mods.load_order`.
-pub(crate) fn apply_mod_move_to_user_settings(
-    user_mods: &mut ModUserSettings,
-    current_valid_ids: &[String],
-    mod_id: &str,
-    delta: isize,
-) -> bool {
-    let mut order: Vec<String> = current_valid_ids.to_vec();
-    let Some(pos) = order.iter().position(|id| id == mod_id) else {
-        return false;
-    };
-    let target = pos as isize + delta;
-    if target < 0 || target as usize >= order.len() {
-        return false;
-    }
-    order.swap(pos, target as usize);
-    user_mods.load_order = order;
-    true
-}
-
-/// Persists an `enabled` toggle for `mod_dir` when the current mod source is
-/// writable (directory mode, including directory session bypass), refusing
-/// read-only `PSIV_MODS` overrides even when bypassed.
-pub(crate) fn toggle_mod_in_source(
-    source: &ModSourceMode,
-    mod_dir: &Path,
-    enabled: bool,
-) -> Result<ModManifest, String> {
-    match source {
-        ModSourceMode::Directory { .. }
-        | ModSourceMode::IgnoredForSession {
-            underlying: IgnoredModSource::Directory { .. },
-        } => set_mod_enabled(mod_dir, enabled).map_err(|err| err.to_string()),
-        ModSourceMode::ExplicitPaths { .. }
-        | ModSourceMode::IgnoredForSession {
-            underlying: IgnoredModSource::ExplicitPaths { .. },
-        } => Err(
-            "Cannot toggle mods while PSIV_MODS specifies explicit paths (read-only override)."
-                .to_owned(),
-        ),
-        ModSourceMode::DisabledByEnv { raw } => {
-            Err(format!("Cannot toggle mods while PSIV_MODS={raw} is set."))
-        }
-    }
-}
-
-/// Counts discovered mod folders under `source` (0 if `mods/` is absent or
-/// disabled via `PSIV_MODS=none`).
-pub(crate) fn count_discovered_mods(source: &ModSourceMode) -> usize {
-    match source {
-        ModSourceMode::Directory { mods_dir }
-        | ModSourceMode::IgnoredForSession {
-            underlying: IgnoredModSource::Directory { mods_dir },
-        } => inspect_mods_dir(mods_dir).map_or(0, |entries| entries.len()),
-        ModSourceMode::ExplicitPaths { paths }
-        | ModSourceMode::IgnoredForSession {
-            underlying: IgnoredModSource::ExplicitPaths { paths },
-        } => paths.len(),
-        ModSourceMode::DisabledByEnv { .. } => 0,
-    }
 }
 
 /// Mod presentation context retained by `Field` for the title screen.
 #[derive(Clone, Debug)]
 pub(crate) struct ModTitleState {
     pub(crate) source: ModSourceMode,
-    pub(crate) active_mods: Vec<ModManifest>,
+    /// The root the run loaded, which the Mods screen scans against.
+    pub(crate) base_pack: PathBuf,
+    /// The mods loading now (a total conversion first), for the banner.
+    pub(crate) active: Vec<ActivePack>,
+    /// Every pack loading now, root first.
+    pub(crate) loaded: Vec<PackId>,
     pub(crate) discovered_count: usize,
     pub(crate) save_notice: Option<SaveProfileNotice>,
-    pub(crate) user_mods: ModUserSettings,
+    /// The player's entries as `settings.json` keeps them.
+    pub(crate) saved: ModSettings,
     pub(crate) save_dir: Option<PathBuf>,
+    /// Whether Apply may write `settings.json` (never in a verification run).
+    pub(crate) settings_writable: bool,
 }
 
 impl ModTitleState {
-    #[cfg(test)]
+    /// The state of a run that booted `overlay` from `source`.
     pub(crate) fn new(
         source: ModSourceMode,
-        active_mods: Vec<ModManifest>,
-        save_notice: Option<SaveProfileNotice>,
+        base_pack: &Path,
+        overlay: &PackOverlay,
+        saved: ModSettings,
     ) -> Self {
-        Self::with_user_mods(source, active_mods, save_notice, ModUserSettings::default())
-    }
-
-    pub(crate) fn with_user_mods(
-        source: ModSourceMode,
-        active_mods: Vec<ModManifest>,
-        save_notice: Option<SaveProfileNotice>,
-        user_mods: ModUserSettings,
-    ) -> Self {
-        let discovered_count = count_discovered_mods(&source);
+        let game_root = |p: &&ActivePack| matches!(p.kind, PackKind::Base | PackKind::Sandbox);
+        let discovered_count = manager_state::count_discovered_mods(&source, base_pack);
         Self {
             source,
-            active_mods,
+            base_pack: base_pack.to_path_buf(),
+            active: overlay
+                .all_packs()
+                .filter(|p| !game_root(p))
+                .cloned()
+                .collect(),
+            loaded: overlay.all_packs().map(|p| p.id.clone()).collect(),
             discovered_count,
-            save_notice,
-            user_mods,
+            save_notice: None,
+            saved,
             save_dir: None,
+            settings_writable: true,
         }
     }
 
-    /// Attaches the resolved active save directory path for display in the Mods modal.
-    pub(crate) fn with_save_dir(mut self, save_dir: Option<PathBuf>) -> Self {
+    /// Attaches where saves go and what the run should be told about them.
+    pub(crate) fn with_saves(
+        mut self,
+        save_dir: Option<PathBuf>,
+        notice: Option<SaveProfileNotice>,
+    ) -> Self {
         self.save_dir = save_dir;
+        self.save_notice = notice;
+        self
+    }
+
+    /// Whether Apply may write `settings.json`.
+    pub(crate) fn with_settings_writable(mut self, writable: bool) -> Self {
+        self.settings_writable = writable;
         self
     }
 
@@ -821,7 +375,7 @@ impl ModTitleState {
     pub(crate) fn needs_title_overlay(&self) -> bool {
         let vis = title_hud_visibility(
             TitlePhase::Menu,
-            &self.active_mods,
+            &self.active,
             self.discovered_count,
             &self.source,
             self.save_notice.as_ref(),
@@ -832,36 +386,43 @@ impl ModTitleState {
 }
 
 impl Field {
-    /// Builds the in-memory mod overlay or mounts [`ModErrorScreen`] on failure
-    /// so a broken mod never leaves a blank screen.
+    fn mod_ui_scale_pct(&self) -> u8 {
+        if self.settings_store.is_verification_neutral() {
+            100
+        } else {
+            self.settings_store.settings().graphics.ui_scale_pct
+        }
+    }
+
+    /// Boots `source`'s mods over `base_pack`, or mounts [`ModErrorScreen`]
+    /// on failure so a broken mod never leaves a blank screen.
     pub(crate) fn apply_mods_or_show_error(
         &mut self,
-        install: &Install,
+        source: ModSourceMode,
+        folder: Result<ModCatalog, ModError>,
         base_pack: &Path,
-    ) -> Option<ModBootResult> {
-        let user_mods = self.settings_store.settings().mods.clone();
-        match crate::install::apply_active_mods_with_settings(install, base_pack, &user_mods) {
+    ) -> Option<ModBoot> {
+        let saved = self.settings_store.mods().clone();
+        match crate::mod_boot::boot(source, folder, base_pack, &saved) {
             Ok(boot) => {
-                for m in boot.overlay.active_mods() {
+                for skipped in &boot.skipped {
+                    godot_warn!("mod skipped: {skipped}");
+                }
+                for m in boot.overlay.active_packs() {
                     godot_print!("loaded mod: {} ({} v{})", m.name, m.id, m.version);
                 }
                 self.pack_assets = crate::pack_assets::PackAssets::new(boot.overlay.clone());
                 Some(boot)
             }
-            Err((source, error)) => {
-                godot_error!("mod load failed: {error}");
-                let ui_scale_pct = if self.settings_store.is_verification_neutral() {
-                    100
-                } else {
-                    self.settings_store.settings().graphics.ui_scale_pct
-                };
-                let screen = ModErrorScreen::create(
-                    source,
-                    error,
-                    &self.settings_store.settings().mods,
-                    ui_scale_pct,
+            Err(failure) => {
+                godot_error!("mod load failed: {}", failure.error);
+                let view = ModErrorView::from_failure(
+                    &failure,
+                    !self.settings_store.is_verification_neutral(),
                 );
+                let screen = ModErrorScreen::create(view, self.mod_ui_scale_pct());
                 self.base_mut().add_child(&screen);
+                self.mod_error_screen = Some(screen);
                 None
             }
         }
@@ -877,11 +438,7 @@ impl Field {
             return;
         }
         if self.title_mods.is_none() {
-            let ui_scale_pct = if self.settings_store.is_verification_neutral() {
-                100
-            } else {
-                self.settings_store.settings().graphics.ui_scale_pct
-            };
+            let ui_scale_pct = self.mod_ui_scale_pct();
             let mut overlay = TitleModsOverlay::create(state.clone());
             overlay.bind_mut().set_ui_scale_pct(ui_scale_pct);
             self.base_mut().add_child(&overlay);
@@ -904,11 +461,7 @@ impl Field {
                 );
                 return;
             };
-            let ui_scale_pct = if self.settings_store.is_verification_neutral() {
-                100
-            } else {
-                self.settings_store.settings().graphics.ui_scale_pct
-            };
+            let ui_scale_pct = self.mod_ui_scale_pct();
             let mut overlay = TitleModsOverlay::create(state.clone());
             overlay.bind_mut().set_ui_scale_pct(ui_scale_pct);
             overlay.bind_mut().sync_phase(TitlePhase::Sega);
@@ -927,15 +480,46 @@ impl Field {
             .is_some_and(|overlay| overlay.bind().is_modal_open())
     }
 
-    /// Forwards any queued Mod Manager validation toast into `Field`'s `ToastLayer`.
-    pub(crate) fn drain_title_mods_toast(&mut self) {
-        let pending = self
-            .title_mods
-            .as_mut()
-            .and_then(|overlay| overlay.bind_mut().take_pending_toast());
-        if let Some((tone, title, detail)) = pending {
+    /// Forwards what the Mods screen and the mod error screen queued: a
+    /// toast, or entries to save before reloading with mods on.
+    pub(crate) fn drain_mod_requests(&mut self) {
+        let (toast, request) = self.title_mods.as_mut().map_or((None, None), |overlay| {
+            let mut overlay = overlay.bind_mut();
+            (overlay.take_pending_toast(), overlay.take_request())
+        });
+        if let Some((tone, title, detail)) = toast {
             self.show_toast(tone, &title, &detail);
         }
+        if let Some(request) = request {
+            if let Err(error) = self.apply_mods_request(request) {
+                godot_error!("title mods: {error}");
+                self.show_toast(ToastTone::Warning, "Mods Not Saved", &error);
+            }
+            return;
+        }
+        let pending = self
+            .mod_error_screen
+            .as_mut()
+            .and_then(|screen| screen.bind_mut().take_request());
+        if let Some(entries) = pending
+            && let Err(error) = self.apply_mods_request(ModsRequest::Save(entries))
+            && let Some(screen) = self.mod_error_screen.as_mut()
+        {
+            screen
+                .bind_mut()
+                .show_status(&format!("Could not update settings.json: {error}"));
+        }
+    }
+
+    /// Saves `request`'s entries (if any) and reloads with mods on.
+    fn apply_mods_request(&mut self, request: ModsRequest) -> Result<(), String> {
+        if let ModsRequest::Save(entries) = request {
+            self.settings_store.replace_mods(entries)?;
+        }
+        godot_print!("mods: applying the saved list; reloading");
+        set_session_ignore_mods(false);
+        self.base_mut().get_tree().reload_current_scene();
+        Ok(())
     }
 
     /// Tears down the title mod overlay when leaving the title for gameplay.

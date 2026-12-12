@@ -1,15 +1,19 @@
 //! The one save-directory resolver.
 //!
 //! Every interactive vanilla launch uses Godot's per-OS user data directory
-//! (`<user_data>/saves`). When one or more mods are active, interactive
-//! launches automatically isolate into `<user_data>/saves/mods/<profile>/`
-//! (keyed by mod IDs in load order, not versions) so modded runs can never
-//! overwrite vanilla saves. A scripted run must explicitly name a separate
-//! directory with `PSIV_SAVE_DIR` before any save access; an explicit
-//! `PSIV_SAVE_DIR` also overrides both vanilla and modded interactive paths.
+//! (`<user_data>/saves`). Where an active pack's saves go is the overlay's
+//! [`SavePlacement`]: packs that only change art or audio keep the vanilla
+//! folder; any pack that changes game data isolates its saves into
+//! `<user_data>/saves/mods/<profile>/` (keyed by the save-affecting pack ids
+//! in load order, not versions) so modded runs can never overwrite vanilla
+//! saves. A scripted run must explicitly name a separate directory with
+//! `PSIV_SAVE_DIR` before any save access; an explicit `PSIV_SAVE_DIR` also
+//! overrides both vanilla and modded interactive paths.
 
 use godot::prelude::{godot_error, godot_print, godot_warn};
-use psiv_data::mods::{ModManifest, ModProfile, ModProfileDiff, mod_save_profile_slug};
+use kit_pack::saves::PROFILES_DIR;
+use psiv_data::PackOverlay;
+use psiv_data::mods::{LegacyProfile, ModProfile, ModProfileDiff, SavePlacement};
 use psiv_runtime::SaveStore;
 
 use std::ffi::{OsStr, OsString};
@@ -44,20 +48,17 @@ impl std::fmt::Display for SaveDirError {
 
 impl std::error::Error for SaveDirError {}
 
-/// The save directory a run with `arguments`, `save_dir`, and `active_mods`
-/// uses; `default_saves` is Godot's user data directory with the `saves`
-/// subdirectory.
+/// The save directory a run with `arguments` and `save_dir` uses; `placed`
+/// is where the active packs' [`SavePlacement`] puts saves under the default
+/// root (`<user_data>/saves`, or its profile folder).
 ///
 /// Pure: no environment or filesystem access, so the rule is directly
 /// testable. An empty `save_dir` counts as unset — `PSIV_SAVE_DIR=` must not
-/// silently become the working directory. When `save_dir` is unset and
-/// `active_mods` is non-empty, returns `<default_saves>/mods/<profile_slug>` so
-/// modded saves stay isolated from vanilla `saves/slot_1..3.sram`.
-pub(crate) fn resolve_save_directory_for_mods<Argument: AsRef<OsStr>>(
+/// silently become the working directory.
+pub(crate) fn resolve_save_directory<Argument: AsRef<OsStr>>(
     arguments: &[Argument],
     save_dir: Option<&OsStr>,
-    default_saves: &Path,
-    active_mods: &[ModManifest],
+    placed: &Path,
 ) -> Result<PathBuf, SaveDirError> {
     if let Some(directory) = save_dir.filter(|value| !value.is_empty()) {
         return Ok(PathBuf::from(directory));
@@ -68,28 +69,18 @@ pub(crate) fn resolve_save_directory_for_mods<Argument: AsRef<OsStr>>(
     if scripted {
         return Err(SaveDirError);
     }
-    if let Some(slug) = mod_save_profile_slug(active_mods) {
-        return Ok(default_saves.join("mods").join(slug));
-    }
-    Ok(default_saves.to_path_buf())
+    Ok(placed.to_path_buf())
 }
 
-/// Vanilla convenience wrapper over [`resolve_save_directory_for_mods`].
-#[cfg(test)]
-pub(crate) fn resolve_save_directory<Argument: AsRef<OsStr>>(
-    arguments: &[Argument],
-    save_dir: Option<&OsStr>,
-    default_saves: &Path,
-) -> Result<PathBuf, SaveDirError> {
-    resolve_save_directory_for_mods(arguments, save_dir, default_saves, &[])
-}
-
-/// In-game notice when a save directory's recorded `mod_profile.json` differs
-/// from the currently active mods or cannot be parsed.
+/// In-game notice about where this run's saves are and what wrote them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum SaveProfileNotice {
+    /// The packs that wrote this folder's saves differ from the active ones.
     Diff(ModProfileDiff),
+    /// The folder's `mod_profile.json` could not be read.
     Unreadable(String),
+    /// An older release kept these packs' saves in another folder.
+    Moved(LegacyProfile),
 }
 
 /// Result of resolving the run's save store and checking `mod_profile.json`.
@@ -98,44 +89,46 @@ pub(crate) struct ResolvedSaveStore {
     pub(crate) notice: Option<SaveProfileNotice>,
 }
 
-/// Compares `active_mods` against `<directory>/mod_profile.json`, or—when
-/// using the default save root (`default_saves: Some(...)`, i.e. no explicit
-/// `PSIV_SAVE_DIR`) and `<directory>` has no sidecar yet—against the most
-/// recent prior profile under `<default_saves>/mods/*/` so adding, removing, or
-/// reordering mods still surfaces a notice even though the active save path
-/// moved to a new profile slug.
+/// Compares `current` (the save-affecting packs; empty for the vanilla
+/// folder) against `<directory>/mod_profile.json`, or—when using the default
+/// save root (`default_saves: Some(...)`, i.e. no explicit `PSIV_SAVE_DIR`)
+/// and `<directory>` has no sidecar yet—against the most recent prior profile
+/// under `<default_saves>/mods/*/`, so adding, removing, or reordering mods
+/// still surfaces a notice even though the active save path moved to a new
+/// profile slug. `art_only` packs never affect saves, so a sidecar an older
+/// release wrote while they were active is read without them.
 pub(crate) fn inspect_save_profile_with_fallback(
     directory: &Path,
     default_saves: Option<&Path>,
-    active_mods: &[ModManifest],
+    current: &ModProfile,
+    art_only: &[&str],
 ) -> Option<SaveProfileNotice> {
+    let diff = |previous: ModProfile| {
+        let mut previous = previous;
+        previous.mods.retain(|m| !art_only.contains(&m.id.as_str()));
+        let diff = current.diff_against(&previous);
+        (!diff.is_empty()).then_some(SaveProfileNotice::Diff(diff))
+    };
     match ModProfile::read_from_dir(directory) {
-        Ok(Some(previous)) => {
-            let current = ModProfile::from_manifests(active_mods);
-            let diff = current.diff_against(&previous);
-            return (!diff.is_empty()).then_some(SaveProfileNotice::Diff(diff));
-        }
+        Ok(Some(previous)) => return diff(previous),
         Err(error) => return Some(SaveProfileNotice::Unreadable(error.to_string())),
         Ok(None) => {}
     }
     let default_saves = default_saves?;
-    if active_mods.is_empty() && has_sram_saves(directory) {
+    if current.mods.is_empty() && has_sram_saves(directory) {
         return None;
     }
-    let mods_root = default_saves.join("mods");
-    let exclude = (!active_mods.is_empty()).then_some(directory);
-    let previous = latest_prior_mod_profile(&mods_root, exclude)?;
-    let current = ModProfile::from_manifests(active_mods);
-    let diff = current.diff_against(&previous);
-    (!diff.is_empty()).then_some(SaveProfileNotice::Diff(diff))
+    let mods_root = default_saves.join(PROFILES_DIR);
+    let exclude = (!current.mods.is_empty()).then_some(directory);
+    diff(latest_prior_mod_profile(&mods_root, exclude)?)
 }
 
 #[cfg(test)]
 pub(crate) fn inspect_save_profile(
     directory: &Path,
-    active_mods: &[ModManifest],
+    current: &ModProfile,
 ) -> Option<SaveProfileNotice> {
-    inspect_save_profile_with_fallback(directory, None, active_mods)
+    inspect_save_profile_with_fallback(directory, None, current, &[])
 }
 
 fn has_sram_saves(dir: &Path) -> bool {
@@ -188,17 +181,71 @@ pub(crate) fn resolve_default_saves_dir(user_data: &Path, portable_root: Option<
     portable_root.unwrap_or(user_data).join("saves")
 }
 
-/// The run's save directory as a store, plus any `mod_profile.json` mismatch
-/// notice to surface in-game.
+/// The notice for a run whose saves go to `directory`: a folder an older
+/// release used for these packs first (default root only), then a sidecar
+/// mismatch.
+pub(crate) fn save_notice(
+    overlay: &PackOverlay,
+    placement: &SavePlacement,
+    directory: &Path,
+    default_saves: Option<&Path>,
+) -> Option<SaveProfileNotice> {
+    if let Some(root) = default_saves
+        && let Some(legacy) = LegacyProfile::find(overlay, placement, root)
+    {
+        return Some(SaveProfileNotice::Moved(legacy));
+    }
+    let current = placement
+        .profile
+        .clone()
+        .unwrap_or_else(|| ModProfile::from_packs(&[]));
+    let art_only: Vec<&str> = placement
+        .plan
+        .art_only
+        .iter()
+        .map(|id| id.as_str())
+        .collect();
+    inspect_save_profile_with_fallback(directory, default_saves, &current, &art_only)
+}
+
+fn log_notice(notice: &SaveProfileNotice) {
+    match notice {
+        SaveProfileNotice::Diff(diff) => {
+            if !diff.added.is_empty() {
+                godot_warn!("mod save profile notice: added mods {:?}", diff.added);
+            }
+            if !diff.removed.is_empty() {
+                godot_warn!("mod save profile notice: removed mods {:?}", diff.removed);
+            }
+            if diff.order_changed {
+                godot_warn!("mod save profile notice: mod load order changed");
+            }
+            for (id, prev, curr) in &diff.version_changes {
+                godot_print!(
+                    "mod save profile notice: mod `{id}` version changed ({prev} -> {curr})"
+                );
+            }
+        }
+        SaveProfileNotice::Unreadable(error) => {
+            godot_warn!("could not read existing mod save profile: {error}");
+        }
+        SaveProfileNotice::Moved(legacy) => {
+            godot_warn!(
+                "saves for these mods moved; an older release kept them in {}",
+                legacy.dir.display()
+            );
+        }
+    }
+}
+
+/// The run's save directory as a store, plus any notice to surface in-game.
 ///
 /// The policy is the shell's (`save_dir.rs`): a scripted run that named no
 /// directory gets no store, and the session refuses every slot operation
-/// instead of falling back to a default path. Modded runs isolate into
-/// `<saves>/mods/<profile>/` unless `PSIV_SAVE_DIR` overrides it, inspect any
-/// existing `mod_profile.json` sidecar (or prior profile under `<saves>/mods/`
-/// when switching profiles on the default root) for version or mod-set changes,
-/// and attach the active [`ModProfile`] so the sidecar stays current on save.
-pub(crate) fn session_store(active_mods: &[ModManifest]) -> ResolvedSaveStore {
+/// instead of falling back to a default path. Otherwise saves go where
+/// `overlay`'s [`SavePlacement`] puts them unless `PSIV_SAVE_DIR` overrides
+/// it, and a save-affecting profile keeps its `mod_profile.json` current.
+pub(crate) fn session_store(overlay: &PackOverlay) -> ResolvedSaveStore {
     let override_dir = std::env::var_os(SAVE_DIR_ENV).filter(|value| !value.is_empty());
     let os = Os::singleton();
     let user_data = PathBuf::from(os.get_user_data_dir().to_string());
@@ -208,48 +255,23 @@ pub(crate) fn session_store(active_mods: &[ModManifest]) -> ResolvedSaveStore {
         crate::install::resolve_portable_data_root(data_dir_env.as_deref(), Some(&executable));
     let default_saves = resolve_default_saves_dir(&user_data, portable_root.as_deref());
     let arguments: Vec<OsString> = std::env::args_os().collect();
-    match resolve_save_directory_for_mods(
-        &arguments,
-        override_dir.as_deref(),
-        &default_saves,
-        active_mods,
-    ) {
+    let placement = SavePlacement::of(overlay, &default_saves);
+    match resolve_save_directory(&arguments, override_dir.as_deref(), &placement.dir) {
         Ok(directory) => {
             let fallback_root = override_dir.is_none().then_some(default_saves.as_path());
-            let notice = inspect_save_profile_with_fallback(&directory, fallback_root, active_mods);
+            let notice = save_notice(overlay, &placement, &directory, fallback_root);
             if let Some(notice) = &notice {
-                match notice {
-                    SaveProfileNotice::Diff(diff) => {
-                        if !diff.added.is_empty() {
-                            godot_warn!("mod save profile notice: added mods {:?}", diff.added);
-                        }
-                        if !diff.removed.is_empty() {
-                            godot_warn!("mod save profile notice: removed mods {:?}", diff.removed);
-                        }
-                        if diff.order_changed {
-                            godot_warn!("mod save profile notice: mod load order changed");
-                        }
-                        for (id, prev, curr) in &diff.version_changes {
-                            godot_print!(
-                                "mod save profile notice: mod `{id}` version changed ({prev} -> {curr})"
-                            );
-                        }
-                    }
-                    SaveProfileNotice::Unreadable(error) => {
-                        godot_warn!("could not read existing mod save profile: {error}");
-                    }
+                log_notice(notice);
+            }
+            let store = match placement.profile {
+                None => SaveStore::new(directory),
+                Some(profile) => {
+                    godot_print!("modded save directory: {}", directory.display());
+                    SaveStore::new(directory).with_mod_profile(profile)
                 }
-            }
-            if active_mods.is_empty() {
-                return ResolvedSaveStore {
-                    store: Some(SaveStore::new(directory)),
-                    notice,
-                };
-            }
-            godot_print!("modded save directory: {}", directory.display());
-            let profile = ModProfile::from_manifests(active_mods);
+            };
             ResolvedSaveStore {
-                store: Some(SaveStore::new(directory).with_mod_profile(profile)),
+                store: Some(store),
                 notice,
             }
         }
@@ -266,6 +288,26 @@ pub(crate) fn session_store(active_mods: &[ModManifest]) -> ResolvedSaveStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use psiv_data::mods::{MOD_PROFILE_FORMAT_VERSION, ModProfileEntry};
+
+    /// The profile of `mods` (`(id, version)`, load order).
+    fn profile(mods: &[(&str, &str)]) -> ModProfile {
+        ModProfile {
+            format_version: MOD_PROFILE_FORMAT_VERSION,
+            mods: mods
+                .iter()
+                .map(|(id, version)| ModProfileEntry {
+                    id: (*id).to_owned(),
+                    name: id.to_uppercase(),
+                    version: (*version).to_owned(),
+                })
+                .collect(),
+        }
+    }
+
+    fn profile_dir(root: &Path, slug: &str) -> PathBuf {
+        root.join(PROFILES_DIR).join(slug)
+    }
 
     const RUN_DIR: &str = "/tmp/psiv-run/saves";
     const INSTALLED: &str = "/home/player/.local/share/PSIV/saves";
@@ -350,80 +392,44 @@ mod tests {
     }
 
     #[test]
-    fn modded_interactive_run_isolates_saves_by_mod_profile() {
-        let single = [ModManifest::new("hard-mode", "Hard Mode", "1.0.0")];
-        let dir = resolve_save_directory_for_mods(
-            &["--main-pack", "psiv.pck"],
-            None,
-            Path::new(INSTALLED),
-            &single,
-        )
-        .expect("isolated");
-        assert_eq!(dir, Path::new(INSTALLED).join("mods").join("hard-mode"));
-
-        let combo = [
-            ModManifest::new("alpha", "Alpha", "1.0.0"),
-            ModManifest::new("hard-mode", "Hard Mode", "1.2.0"),
-        ];
-        let combo_dir = resolve_save_directory_for_mods(
-            &["--main-pack", "psiv.pck"],
-            None,
-            Path::new(INSTALLED),
-            &combo,
-        )
-        .expect("isolated combo");
+    fn a_profile_folder_is_used_unless_a_directory_is_named_and_scripts_must_name_one() {
+        let installed = ["--main-pack", "psiv.pck"];
+        let placed = profile_dir(Path::new(INSTALLED), "hard-mode");
         assert_eq!(
-            combo_dir,
-            Path::new(INSTALLED).join("mods").join("alpha+hard-mode")
+            resolve_save_directory(&installed, None, &placed),
+            Ok(placed.clone())
         );
-    }
-
-    #[test]
-    fn modded_run_still_honours_explicit_save_dir_and_refuses_unconfigured_scripts() {
-        let mods = [ModManifest::new("hard-mode", "Hard Mode", "1.0.0")];
-        let explicit = resolve_save_directory_for_mods(
-            &["--main-pack", "psiv.pck"],
-            Some(OsStr::new(RUN_DIR)),
-            Path::new(INSTALLED),
-            &mods,
-        )
-        .expect("explicit override");
-        assert_eq!(explicit, PathBuf::from(RUN_DIR));
-
-        let refused =
-            resolve_save_directory_for_mods(&scripted(), None, Path::new(INSTALLED), &mods);
-        assert_eq!(refused, Err(SaveDirError));
+        assert_eq!(
+            resolve_save_directory(&installed, Some(OsStr::new(RUN_DIR)), &placed),
+            Ok(PathBuf::from(RUN_DIR))
+        );
+        assert_eq!(
+            resolve_save_directory(&scripted(), None, &placed),
+            Err(SaveDirError)
+        );
     }
 
     #[test]
     fn inspect_save_profile_detects_diffs_and_stays_quiet_when_matching_or_absent() {
         let dir = psiv_testkit::scratch_dir("save-profile");
-
-        let alpha = ModManifest::new("alpha", "Alpha", "1.0.0");
-        let beta = ModManifest::new("beta", "Beta", "1.0.0");
+        let vanilla = profile(&[]);
+        let alpha_beta = profile(&[("alpha", "1.0.0"), ("beta", "1.0.0")]);
 
         // Negative control 1: no mod_profile.json -> no notice (vanilla and first-run modded).
-        assert_eq!(inspect_save_profile(&dir, &[]), None);
+        assert_eq!(inspect_save_profile(&dir, &vanilla), None);
         assert_eq!(
-            inspect_save_profile(&dir, std::slice::from_ref(&alpha)),
+            inspect_save_profile(&dir, &profile(&[("alpha", "1.0.0")])),
             None
         );
 
-        // Write a sidecar for [alpha v1.0.0, beta v1.0.0].
-        ModProfile::from_manifests(&[alpha.clone(), beta.clone()])
-            .write_to_dir(&dir)
-            .unwrap();
+        alpha_beta.write_to_dir(&dir).unwrap();
 
         // Negative control 2: exact match produces no notice.
-        assert_eq!(
-            inspect_save_profile(&dir, &[alpha.clone(), beta.clone()]),
-            None
-        );
+        assert_eq!(inspect_save_profile(&dir, &alpha_beta), None);
 
         // Version change + added + removed.
-        let alpha_v2 = ModManifest::new("alpha", "Alpha", "2.0.0");
-        let gamma = ModManifest::new("gamma", "Gamma", "1.0.0");
-        let notice = inspect_save_profile(&dir, &[alpha_v2, gamma]).expect("diff notice");
+        let changed = profile(&[("alpha", "2.0.0"), ("gamma", "1.0.0")]);
+        let notice = inspect_save_profile(&dir, &changed).expect("diff notice");
         match notice {
             SaveProfileNotice::Diff(diff) => {
                 assert_eq!(diff.added, vec!["gamma"]);
@@ -438,65 +444,67 @@ mod tests {
         }
 
         // Reorder only.
-        let reorder = inspect_save_profile(&dir, &[beta, alpha]).expect("reorder notice");
+        let reordered = profile(&[("beta", "1.0.0"), ("alpha", "1.0.0")]);
+        let reorder = inspect_save_profile(&dir, &reordered).expect("reorder notice");
         assert!(matches!(reorder, SaveProfileNotice::Diff(diff) if diff.order_changed));
 
         // Corrupt JSON sidecar surfaces Unreadable notice.
         std::fs::write(dir.join(psiv_data::mods::MOD_PROFILE_FILE), "{bad-json").unwrap();
-        let corrupt = inspect_save_profile(&dir, &[]).expect("corrupt notice");
+        let corrupt = inspect_save_profile(&dir, &vanilla).expect("corrupt notice");
         assert!(
             matches!(corrupt, SaveProfileNotice::Unreadable(msg) if msg.contains("invalid JSON"))
         );
     }
 
     #[test]
+    fn a_sidecar_written_with_art_only_mods_reads_without_them() {
+        let dir = psiv_testkit::scratch_dir("save-profile-art-only");
+        // An older release recorded every active mod, art included.
+        profile(&[("art", "1.0.0"), ("data", "1.0.0")])
+            .write_to_dir(&dir)
+            .unwrap();
+        let current = profile(&[("data", "1.0.0")]);
+        assert!(
+            inspect_save_profile_with_fallback(&dir, None, &current, &[]).is_some(),
+            "negative control: read as is, `art` looks removed"
+        );
+        assert_eq!(
+            inspect_save_profile_with_fallback(&dir, None, &current, &["art"]),
+            None
+        );
+    }
+
+    #[test]
     fn default_save_path_change_surfaces_prior_profile_mismatch_until_saved() {
         let root = psiv_testkit::scratch_dir("save-profile-fallback");
-        let alpha = ModManifest::new("alpha", "Alpha", "1.0.0");
-        let beta = ModManifest::new("beta", "Beta", "1.0.0");
+        let alpha = profile(&[("alpha", "1.0.0")]);
+        let combo = profile(&[("alpha", "1.0.0"), ("beta", "1.0.0")]);
+        let reordered = profile(&[("beta", "1.0.0"), ("alpha", "1.0.0")]);
+        let inspect = |dir: &Path, current: &ModProfile| {
+            inspect_save_profile_with_fallback(dir, Some(&root), current, &[])
+        };
 
         // Player previously saved with `[alpha]` under `saves/mods/alpha/`.
-        let alpha_dir = resolve_save_directory_for_mods(
-            &["--main-pack", "psiv.pck"],
-            None,
-            &root,
-            std::slice::from_ref(&alpha),
-        )
-        .unwrap();
-        ModProfile::from_manifests(std::slice::from_ref(&alpha))
-            .write_to_dir(&alpha_dir)
-            .unwrap();
+        alpha.write_to_dir(&profile_dir(&root, "alpha")).unwrap();
 
         // Adding `beta` switches the default save directory to `saves/mods/alpha+beta/`
         // (no sidecar yet) and surfaces the Added notice against the prior profile.
-        let combo = [alpha.clone(), beta.clone()];
-        let combo_dir =
-            resolve_save_directory_for_mods(&["--main-pack", "psiv.pck"], None, &root, &combo)
-                .unwrap();
-        let added = inspect_save_profile_with_fallback(&combo_dir, Some(&root), &combo)
-            .expect("adding beta should surface prior profile diff");
+        let combo_dir = profile_dir(&root, "alpha+beta");
+        let added =
+            inspect(&combo_dir, &combo).expect("adding beta should surface prior profile diff");
         assert!(
             matches!(&added, SaveProfileNotice::Diff(diff) if diff.added == vec!["beta"] && diff.removed.is_empty()),
             "{added:?}"
         );
 
         // Once the new profile saves its own sidecar, exact match becomes quiet again.
-        ModProfile::from_manifests(&combo)
-            .write_to_dir(&combo_dir)
-            .unwrap();
-        assert_eq!(
-            inspect_save_profile_with_fallback(&combo_dir, Some(&root), &combo),
-            None
-        );
+        combo.write_to_dir(&combo_dir).unwrap();
+        assert_eq!(inspect(&combo_dir, &combo), None);
 
         // Reordering `[beta, alpha]` switches to `saves/mods/beta+alpha/` and surfaces order_changed.
-        let reordered = [beta.clone(), alpha.clone()];
-        let reordered_dir =
-            resolve_save_directory_for_mods(&["--main-pack", "psiv.pck"], None, &root, &reordered)
-                .unwrap();
+        let reordered_dir = profile_dir(&root, "beta+alpha");
         let order_notice =
-            inspect_save_profile_with_fallback(&reordered_dir, Some(&root), &reordered)
-                .expect("reordering should surface order_changed");
+            inspect(&reordered_dir, &reordered).expect("reordering should surface order_changed");
         assert!(
             matches!(&order_notice, SaveProfileNotice::Diff(diff) if diff.order_changed || !diff.added.is_empty()),
             "{order_notice:?}"
@@ -504,22 +512,71 @@ mod tests {
 
         // Disabling all mods with no vanilla `.sram` saves yet surfaces removal; once a vanilla
         // save exists in `saves/`, vanilla launches stay quiet.
-        let removed_notice = inspect_save_profile_with_fallback(&root, Some(&root), &[])
+        let removed_notice = inspect(&root, &profile(&[]))
             .expect("disabling all mods with no vanilla saves surfaces prior modded profile");
         assert!(
             matches!(&removed_notice, SaveProfileNotice::Diff(diff) if !diff.removed.is_empty()),
             "{removed_notice:?}"
         );
         std::fs::write(root.join("slot_1.sram"), b"vanilla-save").unwrap();
-        assert_eq!(
-            inspect_save_profile_with_fallback(&root, Some(&root), &[]),
-            None
-        );
+        assert_eq!(inspect(&root, &profile(&[])), None);
 
         // Explicit PSIV_SAVE_DIR (`default_saves: None`) never peeks at `<root>/mods/`.
         assert_eq!(
-            inspect_save_profile_with_fallback(&reordered_dir, None, &reordered),
+            inspect_save_profile_with_fallback(&reordered_dir, None, &reordered, &[]),
             None
+        );
+    }
+
+    #[test]
+    fn a_folder_an_older_release_used_is_noticed_first_and_only_on_the_default_root() {
+        use crate::test_support::{install_mod, install_mod_with, sandbox_with_mods};
+        let (scratch, _install, base, mods) = sandbox_with_mods("save-notice-moved", &[]);
+        let art = install_mod(&mods, "art", &[("assets/sprites/hero.png", b"art")]);
+        let start = install_mod_with(
+            &mods,
+            "start",
+            &serde_json::json!({"game": {"psiv": {"entry_map": 0x011}}}),
+            &[],
+        );
+        let (overlay, _) = psiv_data::mods::load_paths(&base, &[art, start]).unwrap();
+        let saves = scratch.join("saves");
+        let placement = SavePlacement::of(&overlay, &saves);
+        // The sandbox is a root of its own, so it keys the profile too.
+        assert_eq!(placement.dir, profile_dir(&saves, "sandbox+start"));
+        let keyed: Vec<&str> = placement
+            .profile
+            .as_ref()
+            .unwrap()
+            .mods
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect();
+        assert_eq!(keyed, ["sandbox", "start"], "art never keys a profile");
+
+        // An older release kept `art+start` saves in their own folder.
+        let old = profile_dir(&saves, "art+start");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("slot_1.sram"), b"save").unwrap();
+        profile(&[("art", "1.0.0"), ("start", "1.0.0")])
+            .write_to_dir(&old)
+            .unwrap();
+
+        let notice = save_notice(&overlay, &placement, &placement.dir, Some(&saves));
+        let Some(SaveProfileNotice::Moved(legacy)) = notice else {
+            panic!("{notice:?}");
+        };
+        assert_eq!(legacy.dir, old);
+        assert_eq!(
+            save_notice(&overlay, &placement, Path::new(RUN_DIR), None),
+            None,
+            "a named directory never looks for older folders"
+        );
+        legacy.acknowledge().unwrap();
+        let after = save_notice(&overlay, &placement, &placement.dir, Some(&saves));
+        assert!(
+            !matches!(after, Some(SaveProfileNotice::Moved(_))),
+            "said once: {after:?}"
         );
     }
 

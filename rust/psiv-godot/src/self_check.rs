@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use godot::classes::{AudioServer, Os};
 use godot::obj::Singleton;
 use godot::prelude::*;
-use psiv_data::{GameData, PlayerSettings};
+use psiv_data::{GameData, PsivSettings};
 use psiv_pack::rom::sha256;
 use psiv_runtime::{Pad, Session};
 use psiv_sound::{SAMPLE_RATE, SoundMachine};
@@ -175,17 +175,17 @@ pub(crate) fn run_simulation_check(
     })
 }
 
-/// Verifies `PlayerSettings` JSON round-trip without mutating disk files.
-pub(crate) fn check_settings_round_trip(settings: &PlayerSettings) -> Result<String, String> {
-    let sanitized = settings.sanitized();
-    let json = sanitized.to_json_pretty().map_err(|e| e.to_string())?;
-    let reparsed = PlayerSettings::from_json(&json).map_err(|e| e.to_string())?;
+/// Verifies the `settings.json` JSON round-trip without mutating disk files.
+pub(crate) fn check_settings_round_trip(settings: &PsivSettings) -> Result<String, String> {
+    let sanitized = PsivSettings::new(settings.mods.clone(), settings.game.sanitized());
+    let json = serde_json::to_string_pretty(&sanitized).map_err(|e| e.to_string())?;
+    let reparsed: PsivSettings = serde_json::from_str(&json).map_err(|e| e.to_string())?;
     if reparsed != sanitized {
         return Err("settings round-trip mismatch".to_owned());
     }
     Ok(format!(
         "format_version={} round-trip ok",
-        reparsed.format_version
+        reparsed.format_version()
     ))
 }
 
@@ -314,8 +314,9 @@ pub(crate) fn run_and_report() -> i32 {
     }
 
     // 3. Settings load and JSON round-trip.
-    let store = SettingsStore::load(&install);
-    match check_settings_round_trip(store.settings()) {
+    let folder = crate::mod_boot::folder_catalog(&install, &selected_pack);
+    let store = SettingsStore::load(&install, &crate::mod_boot::migration_scan(&folder));
+    match check_settings_round_trip(store.all()) {
         Ok(detail) => {
             let origin = store
                 .path()
@@ -342,12 +343,7 @@ pub(crate) fn run_and_report() -> i32 {
     let default_saves = save_dir::resolve_default_saves_dir(&user_data, portable_root.as_deref());
     let save_override = std::env::var_os("PSIV_SAVE_DIR");
     let raw_args: Vec<OsString> = std::env::args_os().collect();
-    match save_dir::resolve_save_directory_for_mods(
-        &raw_args,
-        save_override.as_deref(),
-        &default_saves,
-        &[],
-    ) {
+    match save_dir::resolve_save_directory(&raw_args, save_override.as_deref(), &default_saves) {
         Ok(dir) => match check_save_dir_writable(&dir) {
             Ok(detail) => items.push(CheckItem {
                 name: "save_dir",
@@ -432,7 +428,7 @@ mod tests {
         assert_eq!(first.frames, SELF_CHECK_FRAMES);
         assert_eq!(first.digest.len(), 64);
 
-        let settings_detail = check_settings_round_trip(&PlayerSettings::default()).unwrap();
+        let settings_detail = check_settings_round_trip(&PsivSettings::default()).unwrap();
         assert!(
             settings_detail.contains("round-trip ok"),
             "{settings_detail}"

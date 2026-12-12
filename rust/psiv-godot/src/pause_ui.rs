@@ -772,7 +772,7 @@ impl Field {
             .as_ref()
             .is_some_and(|ui| ui.bind().is_open());
         let mods_open = self.title_mods_modal_open();
-        self.drain_title_mods_toast();
+        self.drain_mod_requests();
         let pause_open = self.pause_drawer_open();
         let listening = self
             .options_ui

@@ -4,18 +4,19 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use psiv_data::mods::{
-    DiffOptions, ModError, ModManifest, PackOverlay, audit_mod_shareability, check_mod_schemas,
-    diff_packs_with_options, load_mod, write_mod_schemas,
+    DiffOptions, ModError, PackKind, PsivExt, PsivManifest, audit_mod_shareability,
+    check_mod_schemas, diff_packs, load_paths, parse_manifest, write_mod_schemas,
 };
 use psiv_data::scaffold::{ModScaffoldOptions, scaffold_mod_dir};
 use psiv_data::tiled::{
     TiledMap, export_pack_map_to_tmj, import_tmj_to_patch, write_imported_map_patch,
 };
 use psiv_pack::PackError;
+use serde_json::json;
 
 pub const MOD_USAGE: &str = "\
 usage:
-  psiv-pack mod init <out-dir> --id <id> [--name <name>] [--version <ver>] [--author <author>] [--description <desc>] [--order <i32>] [--dependency <id>]... [--total-conversion] [--entry-map <u16>] [--entry-spawn <u16>] [--example] [--schemas-dir <path>]
+  psiv-pack mod init <out-dir> --id <id> [--name <name>] [--version <ver>] [--author <author>]... [--description <desc>] [--requires <id>]... [--load-after <id>]... [--total-conversion] [--entry-map <u16>] [--entry-spawn <u16>] [--example] [--schemas-dir <path>]
   psiv-pack mod diff <base-pack> <edited-pack> <out-dir> [--id <id>] [--name <name>] [--version <ver>] [--allow-derived]
   psiv-pack mod check <base-pack> <mod-dir>... [--strict]
   psiv-pack mod map-export <base-pack> <map-id-or-stem> <out.tmj>
@@ -41,10 +42,10 @@ struct ManifestFlags {
     id: Option<String>,
     name: Option<String>,
     version: String,
-    author: Option<String>,
+    authors: Vec<String>,
     description: Option<String>,
-    order: i32,
-    dependencies: Vec<String>,
+    requires: Vec<String>,
+    load_after: Vec<String>,
     total_conversion: bool,
     entry_map: Option<u16>,
     entry_spawn: Option<u16>,
@@ -81,10 +82,10 @@ fn parse_manifest_flags(
         id: None,
         name: None,
         version: "1.0.0".to_owned(),
-        author: None,
+        authors: Vec::new(),
         description: None,
-        order: 100,
-        dependencies: Vec::new(),
+        requires: Vec::new(),
+        load_after: Vec::new(),
         total_conversion: false,
         entry_map: None,
         entry_spawn: None,
@@ -127,13 +128,26 @@ fn parse_manifest_flags(
                     i += 1;
                     continue;
                 }
-                "dependency" | "entry-map" | "entry-spawn" | "schemas-dir"
+                "requires" | "load-after" | "entry-map" | "entry-spawn" | "schemas-dir"
                     if mode != FlagMode::Init =>
                 {
                     return Err(PackError(format!("unknown flag --{flag}\n{MOD_USAGE}")));
                 }
-                "id" | "name" | "version" | "author" | "description" | "order" | "dependency"
-                | "entry-map" | "entry-spawn" | "schemas-dir" => {}
+                "id" | "name" | "version" | "author" | "description" | "requires"
+                | "load-after" | "entry-map" | "entry-spawn" | "schemas-dir" => {}
+                // Pre-kit flags name their replacement.
+                "order" => {
+                    return Err(PackError(
+                        "unknown flag --order: say which mods load first with `--load-after <id>`"
+                            .into(),
+                    ));
+                }
+                "dependency" => {
+                    return Err(PackError(
+                        "unknown flag --dependency: name a required mod with `--requires <id>`"
+                            .into(),
+                    ));
+                }
                 _ => {
                     return Err(PackError(format!("unknown flag --{flag}\n{MOD_USAGE}")));
                 }
@@ -147,14 +161,10 @@ fn parse_manifest_flags(
                 "id" => flags.id = Some(val.clone()),
                 "name" => flags.name = Some(val.clone()),
                 "version" => flags.version = val.clone(),
-                "author" => flags.author = Some(val.clone()),
+                "author" => flags.authors.push(val.clone()),
                 "description" => flags.description = Some(val.clone()),
-                "order" => {
-                    flags.order = val
-                        .parse::<i32>()
-                        .map_err(|e| PackError(format!("invalid --order {val:?}: {e}")))?;
-                }
-                "dependency" => flags.dependencies.push(val.clone()),
+                "requires" => flags.requires.push(val.clone()),
+                "load-after" => flags.load_after.push(val.clone()),
                 "entry-map" => flags.entry_map = Some(parse_u16_flag(flag, val)?),
                 "entry-spawn" => flags.entry_spawn = Some(parse_u16_flag(flag, val)?),
                 "schemas-dir" => flags.schemas_dir = Some(PathBuf::from(val)),
@@ -169,7 +179,9 @@ fn parse_manifest_flags(
     Ok((positional, flags))
 }
 
-fn build_manifest(flags: &ManifestFlags, default_id: &Path) -> Result<ModManifest, PackError> {
+/// The `mod.json` the flags describe, decoded exactly as discovery will.
+fn build_manifest(flags: &ManifestFlags, default_id: &Path) -> Result<PsivManifest, PackError> {
+    use psiv_data::mods::GameExt as _;
     let id = match &flags.id {
         Some(id) => id.clone(),
         None => default_id
@@ -178,16 +190,41 @@ fn build_manifest(flags: &ManifestFlags, default_id: &Path) -> Result<ModManifes
             .map(str::to_ascii_lowercase)
             .ok_or_else(|| PackError("pass --id <mod-id>".into()))?,
     };
-    let name = flags.name.clone().unwrap_or_else(|| id.clone());
-    let mut manifest = ModManifest::new(id, name, flags.version.clone());
-    manifest.author = flags.author.clone();
-    manifest.description = flags.description.clone();
-    manifest.order = flags.order;
-    manifest.dependencies = flags.dependencies.clone();
-    manifest.replaces_base = flags.total_conversion;
-    manifest.entry_map = flags.entry_map;
-    manifest.entry_spawn = flags.entry_spawn;
-    Ok(manifest)
+    let kind = if flags.total_conversion {
+        PackKind::TotalConversion
+    } else {
+        PackKind::Overlay
+    };
+    let mut value = json!({
+        "schema_version": 1,
+        "id": id,
+        "name": flags.name.clone().unwrap_or_else(|| id.clone()),
+        "version": flags.version,
+        "kind": kind,
+    });
+    if !flags.authors.is_empty() {
+        value["authors"] = json!(flags.authors);
+    }
+    if let Some(description) = &flags.description {
+        value["description"] = json!(description);
+    }
+    if !flags.requires.is_empty() {
+        let any: serde_json::Map<String, serde_json::Value> = flags
+            .requires
+            .iter()
+            .map(|id| (id.clone(), json!("*")))
+            .collect();
+        value["requires"] = serde_json::Value::Object(any);
+    }
+    if !flags.load_after.is_empty() {
+        value["load_after"] = json!(flags.load_after);
+    }
+    let game =
+        PsivExt::new(flags.entry_map, flags.entry_spawn).map_err(|e| PackError(e.to_owned()))?;
+    if game != PsivExt::default() {
+        value["game"] = json!({ PsivExt::NAMESPACE: game });
+    }
+    parse_manifest(&value).map_err(|e| PackError(e.to_string()))
 }
 
 fn run_init(args: &[String]) -> Result<(), PackError> {
@@ -197,7 +234,7 @@ fn run_init(args: &[String]) -> Result<(), PackError> {
     };
     let out_path = Path::new(out_dir);
     let manifest = build_manifest(&flags, out_path)?;
-    let mod_id = manifest.id.clone();
+    let mod_id = manifest.id.as_str().to_owned();
     let outcome = scaffold_mod_dir(
         out_path,
         &ModScaffoldOptions {
@@ -222,7 +259,7 @@ fn run_diff(args: &[String]) -> Result<(), PackError> {
     let allow_derived = flags.allow_derived;
     let out_path = Path::new(out_dir);
     let manifest = build_manifest(&flags, out_path)?;
-    let summary = diff_packs_with_options(
+    let summary = diff_packs(
         Path::new(base),
         Path::new(edited),
         out_path,
@@ -270,13 +307,8 @@ fn run_check(args: &[String]) -> Result<(), PackError> {
         return Err(PackError(MOD_USAGE.into()));
     }
     let base = Path::new(base);
-    let mut mods = Vec::with_capacity(mod_args.len());
-    for mod_arg in mod_args {
-        let loaded = load_mod(Path::new(mod_arg)).map_err(|e| PackError(e.to_string()))?;
-        mods.push(loaded);
-    }
-    let (overlay, validated) =
-        PackOverlay::load_validated(base, &mods).map_err(|e| PackError(e.to_string()))?;
+    let mod_dirs: Vec<PathBuf> = mod_args.iter().map(PathBuf::from).collect();
+    let (overlay, validated) = load_paths(base, &mod_dirs).map_err(|e| PackError(e.to_string()))?;
     for (&event_id, program) in overlay.mod_scenes() {
         psiv_runtime::compile_data_scene(program, &validated.game_data).map_err(|err| {
             let (mod_id, file) = overlay
@@ -293,8 +325,8 @@ fn run_check(args: &[String]) -> Result<(), PackError> {
         })?;
     }
     let mut warning_count = 0_usize;
-    for m in &mods {
-        let notices = audit_mod_shareability(base, m).map_err(|e| PackError(e.to_string()))?;
+    for dir in &mod_dirs {
+        let notices = audit_mod_shareability(base, dir).map_err(|e| PackError(e.to_string()))?;
         for notice in notices {
             let level = if notice.is_warning() {
                 warning_count += 1;
@@ -302,7 +334,7 @@ fn run_check(args: &[String]) -> Result<(), PackError> {
             } else {
                 "note"
             };
-            eprintln!("{level}: mod `{}`: {notice}", m.manifest.id);
+            eprintln!("{level}: mod `{}`: {notice}", dir.display());
         }
     }
     if strict && warning_count > 0 {
@@ -312,7 +344,7 @@ fn run_check(args: &[String]) -> Result<(), PackError> {
     }
     println!(
         "ok: {} mod(s), {} patched file(s), {} replaced asset(s), {} mod scene(s)",
-        overlay.active_mods().len(),
+        overlay.active_packs().len(),
         overlay.patched_files().len(),
         overlay.replaced_assets().len(),
         overlay.mod_scenes().len(),

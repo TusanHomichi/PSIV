@@ -4,8 +4,9 @@
 //! `Map_Start_Facing_Dir` defines; a sprite binding carries the same byte as a
 //! spelled-out `SpriteFacing` that tolerates the cartridge's one out-of-set value.
 
-use schemars::JsonSchema;
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 
 /// A facing direction, as `Map_Start_Facing_Dir` encodes it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -39,7 +40,7 @@ pub enum Direction {
 }
 
 /// A sprite facing, tolerating the cartridge's one out-of-set byte.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SpriteFacing {
     /// Facing down.
@@ -53,6 +54,22 @@ pub enum SpriteFacing {
     /// A facing byte outside {0, 4, 8, $C}; drawn as down.
     #[serde(other)]
     Unknown,
+}
+
+/// Any string decodes (`#[serde(other)]`): the builder spells an out-of-set
+/// byte as `facing_0x10`, so the schema states what the decoder accepts.
+impl JsonSchema for SpriteFacing {
+    fn schema_name() -> Cow<'static, str> {
+        Cow::Borrowed("SpriteFacing")
+    }
+
+    fn json_schema(_generator: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "description": "`down`, `up`, `left` or `right`; any other string is a facing byte outside {0, 4, 8, $C}, drawn as down.",
+            "type": "string",
+            "examples": ["down", "up", "left", "right", "facing_0x10"]
+        })
+    }
 }
 
 impl SpriteFacing {

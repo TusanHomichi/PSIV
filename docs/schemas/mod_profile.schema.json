@@ -27,7 +27,7 @@
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "Schema for `saves/mods/<profile>/mod_profile.json`, generated directly from `psiv_data::mods::ModProfile`.",
+  "description": "`saves/mods/<profile>/mod_profile.json`: the packs a modded save folder was written with.",
   "properties": {
     "format_version": {
       "const": 1,
@@ -48,6 +48,6 @@
     "format_version",
     "mods"
   ],
-  "title": "PSIV Save Mod Profile (mod_profile.json)",
+  "title": "PSIV mod_profile.json",
   "type": "object"
 }

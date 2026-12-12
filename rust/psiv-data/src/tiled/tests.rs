@@ -4,7 +4,8 @@ use serde_json::{Value, json};
 
 use crate::collision::CollisionType;
 use crate::map::{CellPos, ContentsType, Direction};
-use crate::mods::{ModManifest, PackOverlay, audit_mod_shareability, init_mod_dir, load_mod};
+use crate::mods::test_fixtures::overlay_json;
+use crate::mods::{audit_mod_shareability, init_mod_dir, load_paths};
 use crate::{GameData, MapId};
 
 use super::{
@@ -218,19 +219,17 @@ fn mutated_sandbox_tmj_preserves_half_cell_npcs_all_collision_codes_and_applies_
     assert!(cells.contains(&json!([3, 4, 7])));
     assert!(cells.contains(&json!([4, 5, 12])));
 
-    // Write into a mod dir and validate via `PackOverlay::load_validated` + shareability audit.
+    // Write into a mod dir and validate through the loader and the shareability audit.
     let mod_dir = scratch.join("tiled-mod");
-    let manifest = ModManifest::new("tiled-mod", "Tiled Mod", "1.0.0");
-    init_mod_dir(&mod_dir, &manifest).expect("init mod dir");
+    init_mod_dir(&mod_dir, &overlay_json("tiled-mod", &json!({}))).expect("init mod dir");
     let written = write_imported_map_patch(&mod_dir, &imported)
         .expect("write map patch")
         .expect("patch file written");
     assert!(written.ends_with("patches/maps/010_SandboxTown.json"));
 
-    let loaded_mod = load_mod(&mod_dir).expect("load mod");
-    let (_, validated) = PackOverlay::load_validated(&pack, std::slice::from_ref(&loaded_mod))
-        .expect("overlay validates");
-    let notices = audit_mod_shareability(&pack, &loaded_mod).expect("audit shareability");
+    let (_, validated) =
+        load_paths(&pack, std::slice::from_ref(&mod_dir)).expect("overlay validates");
+    let notices = audit_mod_shareability(&pack, &mod_dir).expect("audit shareability");
     assert!(
         notices.is_empty(),
         "tiled sparse patch must have zero shareability notices, got {notices:?}"
@@ -314,10 +313,9 @@ fn tail_delete_emits_dollar_delete_and_non_tail_delete_fails_closed() {
     assert_eq!(patch["npcs"]["$delete"], json!([1]));
 
     let mod_dir = scratch.join("tail-del");
-    init_mod_dir(&mod_dir, &ModManifest::new("tail-del", "Tail Del", "1.0.0")).unwrap();
+    init_mod_dir(&mod_dir, &overlay_json("tail-del", &json!({}))).unwrap();
     write_imported_map_patch(&mod_dir, &imported).unwrap();
-    let (_, validated) =
-        PackOverlay::load_validated(&pack, &[load_mod(&mod_dir).unwrap()]).unwrap();
+    let (_, validated) = load_paths(&pack, std::slice::from_ref(&mod_dir)).unwrap();
     assert_eq!(validated.game_data.map(MapId(0x010)).unwrap().npcs.len(), 1);
 
     // Non-tail delete of NPC 0 must fail closed.

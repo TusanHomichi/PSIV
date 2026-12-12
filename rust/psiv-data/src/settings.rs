@@ -1,23 +1,23 @@
 //! Persisted user configuration (`settings.json`) shared across tools and the Godot client.
 //!
+//! The file is the kit's unified layout ([`PsivSettings`]): the shared mod
+//! list beside PSIV's own block, [`PlayerSettings`]. Loading, migration from
+//! the version 1 and 2 layouts ([`migrate`]), locking a newer file and
+//! moving a damaged one aside are `kit_settings`'.
+//!
 //! All numeric settings use integer types and bounded percentages so `psiv-data` remains
 //! deterministic and free of floating-point arithmetic.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
-use std::fs;
-use std::io;
 use std::ops::RangeInclusive;
-use std::path::Path;
 
+use kit_diag::JsonPointer;
+use kit_settings::{Chain, GameSettings, Settings};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// Earliest settings `format_version` accepted when reading existing `settings.json` files.
-pub const MIN_SUPPORTED_SETTINGS_FORMAT_VERSION: u32 = 1;
-
-/// Format version written to `settings.json`.
-pub const SETTINGS_FORMAT_VERSION: u32 = 2;
+pub use kit_settings::{ModSettings, SETTINGS_FILE};
 
 /// Valid inclusive percentage range for audio/shader sliders (`0..=100`).
 pub const PERCENT_RANGE: RangeInclusive<u8> = 0..=100;
@@ -36,9 +36,6 @@ pub const TURBO_MULTIPLIER_RANGE: RangeInclusive<u8> = 2..=4;
 
 /// Valid inclusive analog stick deadzone percentage (`5..=60`).
 pub const DEADZONE_PCT_RANGE: RangeInclusive<u8> = 5..=60;
-
-/// Default filename for persisted user settings inside the workspace / user data directory.
-pub const SETTINGS_FILE: &str = "settings.json";
 
 /// Relative filename of the published `settings.json` JSON Schema under `docs/schemas/`.
 pub const SETTINGS_SCHEMA_FILE: &str = "settings.schema.json";
@@ -292,18 +289,24 @@ pub struct GraphicsSettings {
     /// Pillar-box small interior rooms nicely when using widescreen field mode.
     pub smart_room_pillarbox: bool,
     /// Scanline darkness percentage (`0..=100`).
+    #[schemars(range(min = *PERCENT_RANGE.start(), max = *PERCENT_RANGE.end()))]
     pub scanline_strength_pct: u8,
     /// CRT barrel curvature percentage (`0..=100`).
+    #[schemars(range(min = *PERCENT_RANGE.start(), max = *PERCENT_RANGE.end()))]
     pub curvature_pct: u8,
     /// CRT corner vignette percentage (`0..=100`).
+    #[schemars(range(min = *PERCENT_RANGE.start(), max = *PERCENT_RANGE.end()))]
     pub vignette_pct: u8,
     /// Default integer window multiplier (`1..=8`) over 320x224 when resizing to a preset scale.
+    #[schemars(range(min = *WINDOW_SCALE_RANGE.start(), max = *WINDOW_SCALE_RANGE.end()))]
     pub window_scale: u8,
     /// Optional target OS display index (`None` = Auto / current display, `Some(0..=15)`).
+    #[schemars(range(min = *MONITOR_INDEX_RANGE.start(), max = *MONITOR_INDEX_RANGE.end()))]
     pub monitor_index: Option<u8>,
     /// Soften full-screen battle/event flashes for visual comfort.
     pub reduce_flashes: bool,
     /// Shell overlay UI scale percentage (`100`, `125`, or `150`).
+    #[schemars(extend("enum" = UI_SCALE_PCT_VALUES))]
     pub ui_scale_pct: u8,
     /// Interpolate field camera presentation smoothly between 60 Hz physics ticks.
     #[serde(default)]
@@ -382,14 +385,19 @@ pub struct AudioSettings {
     /// Whether mod-provided `.ogg`/`.wav` replacements take precedence over chip audio.
     pub source_mode: AudioSourceMode,
     /// Master volume percentage (`0..=100`).
+    #[schemars(range(min = *PERCENT_RANGE.start(), max = *PERCENT_RANGE.end()))]
     pub master_pct: u8,
     /// YM2612 FM synthesizer gain percentage (`0..=100`).
+    #[schemars(range(min = *PERCENT_RANGE.start(), max = *PERCENT_RANGE.end()))]
     pub fm_pct: u8,
     /// SN76489 PSG synthesizer gain percentage (`0..=100`).
+    #[schemars(range(min = *PERCENT_RANGE.start(), max = *PERCENT_RANGE.end()))]
     pub psg_pct: u8,
     /// External mod BGM override volume percentage (`0..=100`).
+    #[schemars(range(min = *PERCENT_RANGE.start(), max = *PERCENT_RANGE.end()))]
     pub bgm_pct: u8,
     /// External mod SFX override volume percentage (`0..=100`).
+    #[schemars(range(min = *PERCENT_RANGE.start(), max = *PERCENT_RANGE.end()))]
     pub sfx_pct: u8,
     /// Mute all audio output while keeping chip timing advancing.
     pub muted: bool,
@@ -458,6 +466,7 @@ pub struct GameplaySettings {
     /// Fixed seed used when `battle_rng_mode` is `Seeded`.
     pub battle_rng_seed: u32,
     /// Simulation frame multiplier (`2..=4`) while Turbo is active.
+    #[schemars(range(min = *TURBO_MULTIPLIER_RANGE.start(), max = *TURBO_MULTIPLIER_RANGE.end()))]
     pub turbo_multiplier: u8,
     /// Keep Turbo active continuously without holding the Turbo key.
     pub always_turbo: bool,
@@ -556,8 +565,10 @@ pub struct InputSettings {
     /// Active action-layout preset (`Modern` vs `Genesis A/B/C`).
     pub layout_preset: ControlLayoutPreset,
     /// Analog stick deadzone percentage (`5..=60`).
+    #[schemars(range(min = *DEADZONE_PCT_RANGE.start(), max = *DEADZONE_PCT_RANGE.end()))]
     pub deadzone_pct: u8,
     /// Action name -> bound keyboard keys and joypad controls.
+    #[schemars(extend("propertyNames" = {"enum": KNOWN_INPUT_ACTIONS}))]
     pub bindings: BTreeMap<String, ActionBinding>,
 }
 
@@ -605,67 +616,15 @@ impl InputSettings {
     }
 }
 
-/// Persisted user mod enable/disable overrides and explicit load order.
+/// The game block of `settings.json` (`"game": {...}`): every option the
+/// player sets. The mod list beside it is the kit's ([`ModSettings`]).
+///
+/// Decoding validates (a value out of its documented bounds is an error,
+/// never silently rewritten) and then sanitizes (backfilled bindings), so a
+/// decoded value is always valid.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-#[serde(default)]
-pub struct ModUserSettings {
-    /// Mod IDs explicitly enabled by the user (overrides `mod.json` `enabled: false`).
-    pub enabled: Vec<String>,
-    /// Mod IDs explicitly disabled by the user (overrides `mod.json` `enabled: true`).
-    pub disabled: Vec<String>,
-    /// Explicit mod load order (mod IDs listed here load first in this order).
-    pub load_order: Vec<String>,
-}
-
-impl ModUserSettings {
-    /// Deduplicate lists while preserving order, keeping `enabled` and `disabled` disjoint.
-    #[must_use]
-    pub fn sanitized(&self) -> Self {
-        let disabled = dedup_preserve_order(&self.disabled);
-        let disabled_set: BTreeSet<&str> = disabled.iter().map(String::as_str).collect();
-        let enabled = dedup_preserve_order(&self.enabled)
-            .into_iter()
-            .filter(|id| !disabled_set.contains(id.as_str()))
-            .collect();
-        let load_order = dedup_preserve_order(&self.load_order);
-        Self {
-            enabled,
-            disabled,
-            load_order,
-        }
-    }
-
-    fn validate(&self) -> Result<(), SettingsError> {
-        let enabled: BTreeSet<&str> = self.enabled.iter().map(String::as_str).collect();
-        for id in &self.disabled {
-            if enabled.contains(id.as_str()) {
-                return Err(SettingsError::ModConflict { id: id.clone() });
-            }
-        }
-        Ok(())
-    }
-}
-
-fn dedup_preserve_order(items: &[String]) -> Vec<String> {
-    let mut seen = BTreeSet::new();
-    let mut out = Vec::new();
-    for item in items {
-        let trimmed = item.trim();
-        if !trimmed.is_empty() && seen.insert(trimmed.to_owned()) {
-            out.push(trimmed.to_owned());
-        }
-    }
-    out
-}
-
-/// Root structure persisted to `settings.json`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-#[serde(default)]
+#[serde(try_from = "PlayerSettingsWire")]
 pub struct PlayerSettings {
-    /// Schema format version (`SETTINGS_FORMAT_VERSION`).
-    pub format_version: u32,
     /// Display, viewport, and shader settings.
     pub graphics: GraphicsSettings,
     /// Chip & mod audio mixer settings.
@@ -674,125 +633,88 @@ pub struct PlayerSettings {
     pub gameplay: GameplaySettings,
     /// Keyboard and gamepad remapping settings.
     pub input: InputSettings,
-    /// Mod activation and load-order preferences.
-    pub mods: ModUserSettings,
 }
 
-impl Default for PlayerSettings {
-    fn default() -> Self {
-        Self {
-            format_version: SETTINGS_FORMAT_VERSION,
-            graphics: GraphicsSettings::default(),
-            audio: AudioSettings::default(),
-            gameplay: GameplaySettings::default(),
-            input: InputSettings::default(),
-            mods: ModUserSettings::default(),
-        }
+/// [`PlayerSettings`] as written, before validation.
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+struct PlayerSettingsWire {
+    graphics: GraphicsSettings,
+    audio: AudioSettings,
+    gameplay: GameplaySettings,
+    input: InputSettings,
+}
+
+impl TryFrom<PlayerSettingsWire> for PlayerSettings {
+    type Error = SettingsError;
+
+    fn try_from(wire: PlayerSettingsWire) -> Result<Self, SettingsError> {
+        let settings = Self {
+            graphics: wire.graphics,
+            audio: wire.audio,
+            gameplay: wire.gameplay,
+            input: wire.input,
+        };
+        settings.validate()?;
+        Ok(settings.sanitized())
     }
 }
 
 impl PlayerSettings {
-    /// Parse and validate settings from a JSON string.
-    pub fn from_json(text: &str) -> Result<Self, SettingsError> {
-        let parsed: Self = serde_json::from_str(text)?;
-        parsed.validate()?;
-        Ok(parsed.sanitized())
-    }
-
-    /// Serialize settings as formatted JSON ending with a newline.
-    pub fn to_json_pretty(&self) -> Result<String, SettingsError> {
-        let mut out = serde_json::to_string_pretty(&self.sanitized())?;
-        out.push('\n');
-        Ok(out)
-    }
-
-    /// Read settings from disk, returning `Default` when `path` does not exist.
-    pub fn load_or_default(path: &Path) -> Result<Self, SettingsError> {
-        match fs::read_to_string(path) {
-            Ok(text) => Self::from_json(&text),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(source) => Err(SettingsError::Io {
-                path: path.display().to_string(),
-                source,
-            }),
-        }
-    }
-
-    /// Atomically write settings to `path`.
-    pub fn save_to_path(&self, path: &Path) -> Result<(), SettingsError> {
-        self.validate()?;
-        let body = self.to_json_pretty()?;
-        if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            fs::create_dir_all(parent).map_err(|source| SettingsError::Io {
-                path: parent.display().to_string(),
-                source,
-            })?;
-        }
-        let tmp = path.with_extension("json.tmp");
-        fs::write(&tmp, body.as_bytes()).map_err(|source| SettingsError::Io {
-            path: tmp.display().to_string(),
-            source,
-        })?;
-        fs::rename(&tmp, path).map_err(|source| SettingsError::Io {
-            path: path.display().to_string(),
-            source,
-        })?;
-        Ok(())
-    }
-
     /// Normalize clamped ranges and backfilled default bindings.
     #[must_use]
     pub fn sanitized(&self) -> Self {
         Self {
-            format_version: SETTINGS_FORMAT_VERSION,
             graphics: self.graphics.sanitized(),
             audio: self.audio.sanitized(),
             gameplay: self.gameplay.sanitized(),
             input: self.input.sanitized(),
-            mods: self.mods.sanitized(),
         }
     }
 
     /// Validate invariants without silently rewriting out-of-range values.
+    ///
+    /// # Errors
+    ///
+    /// The first value outside its documented bounds, or an unknown input
+    /// action.
     pub fn validate(&self) -> Result<(), SettingsError> {
-        if !(MIN_SUPPORTED_SETTINGS_FORMAT_VERSION..=SETTINGS_FORMAT_VERSION)
-            .contains(&self.format_version)
-        {
-            return Err(SettingsError::UnsupportedFormatVersion {
-                version: self.format_version,
-                expected: SETTINGS_FORMAT_VERSION,
-            });
-        }
         self.graphics.validate()?;
         self.audio.validate()?;
         self.gameplay.validate()?;
-        self.input.validate()?;
-        self.mods.validate()?;
-        Ok(())
+        self.input.validate()
     }
 }
 
-/// Errors returned when loading, validating, or saving [`PlayerSettings`].
-#[derive(Debug)]
+/// The whole `settings.json`: `{format_version, mods: {root, entries},
+/// game}` ([`PlayerSettings`] is `game`).
+pub type PsivSettings = Settings<PlayerSettings>;
+
+impl GameSettings for PlayerSettings {
+    /// Version 2 and earlier wrote `format_version`, which every layout
+    /// shares. A file with none was read as the version-2 layout.
+    const MISSING_VERSION: Option<u32> = Some(2);
+
+    fn migrations() -> Chain<Settings<Self>> {
+        migrate::chain()
+    }
+
+    fn schema() -> serde_json::Value {
+        let generator = schemars::generate::SchemaSettings::draft2020_12()
+            .with(|s| s.inline_subschemas = true)
+            .into_generator();
+        let mut schema = generator.into_root_schema_for::<Self>().to_value();
+        if let Some(object) = schema.as_object_mut() {
+            object.remove("$schema");
+            object.remove("title");
+        }
+        schema
+    }
+}
+
+/// A [`PlayerSettings`] value outside its documented bounds.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SettingsError {
-    /// I/O error reading or writing `settings.json`.
-    Io {
-        /// Path that failed.
-        path: String,
-        /// Underlying OS error.
-        source: io::Error,
-    },
-    /// JSON syntax or schema error.
-    Json(serde_json::Error),
-    /// Unknown `format_version`.
-    UnsupportedFormatVersion {
-        /// Version found in JSON.
-        version: u32,
-        /// Expected version constant.
-        expected: u32,
-    },
     /// Numeric field exceeded its documented bounds.
     OutOfRange {
         /// Dotted field name.
@@ -805,22 +727,33 @@ pub enum SettingsError {
         /// Unrecognized action key.
         action: String,
     },
-    /// A mod ID appeared in both `mods.enabled` and `mods.disabled`.
-    ModConflict {
-        /// Conflicting mod ID.
-        id: String,
-    },
+}
+
+impl SettingsError {
+    /// Where in the game block the bad value is.
+    #[must_use]
+    pub fn pointer(&self) -> JsonPointer {
+        match self {
+            Self::OutOfRange { field, .. } => JsonPointer::from_tokens(field.split('.')),
+            Self::UnknownInputAction { action } => {
+                JsonPointer::from_tokens(["input", "bindings", action.as_str()])
+            }
+        }
+    }
+
+    /// What is wrong, without the value.
+    #[must_use]
+    pub const fn reason(&self) -> &'static str {
+        match self {
+            Self::OutOfRange { .. } => "value outside its documented range",
+            Self::UnknownInputAction { .. } => "unknown input action",
+        }
+    }
 }
 
 impl fmt::Display for SettingsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Io { path, source } => write!(f, "settings I/O error at {path}: {source}"),
-            Self::Json(err) => write!(f, "invalid settings JSON: {err}"),
-            Self::UnsupportedFormatVersion { version, expected } => write!(
-                f,
-                "unsupported settings format_version {version}; expected {MIN_SUPPORTED_SETTINGS_FORMAT_VERSION}..={expected}"
-            ),
             Self::OutOfRange { field, detail } => {
                 write!(f, "settings field `{field}` out of range: {detail}")
             }
@@ -830,32 +763,17 @@ impl fmt::Display for SettingsError {
                     "unknown input action `{action}` in settings.input.bindings"
                 )
             }
-            Self::ModConflict { id } => write!(
-                f,
-                "mod `{id}` appears in both settings.mods.enabled and settings.mods.disabled"
-            ),
         }
     }
 }
 
-impl std::error::Error for SettingsError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Io { source, .. } => Some(source),
-            Self::Json(err) => Some(err),
-            _ => None,
-        }
-    }
-}
-
-impl From<serde_json::Error> for SettingsError {
-    fn from(value: serde_json::Error) -> Self {
-        Self::Json(value)
-    }
-}
+impl std::error::Error for SettingsError {}
 
 #[path = "settings_presets.rs"]
 mod presets;
+
+#[path = "settings_migrate.rs"]
+mod migrate;
 
 pub use presets::{
     BindingSlot, SettingsPreset, action_bindings_for_preset, default_action_bindings,

@@ -1,232 +1,1243 @@
 {
   "$defs": {
-    "LevelPatch": {
-      "additionalProperties": false,
-      "description": "One 22-byte level record.",
-      "properties": {
-        "experience_required": {
-          "description": "Total experience needed to reach it.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "hp": {
-          "description": "New maximum HP.",
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "level": {
-          "description": "The level this record grants.",
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "new_skill": {
-          "additionalProperties": false,
-          "description": "An id with the extractor's name beside it.",
-          "properties": {
-            "id": {
-              "description": "The raw id.",
-              "format": "uint16",
-              "maximum": 65535,
-              "minimum": 0,
-              "type": "integer"
-            },
-            "name": {
-              "default": null,
-              "description": "What it is called, when it is called anything.",
-              "type": [
-                "string",
-                "null"
-              ]
-            }
-          },
+    "any": {
+      "anyOf": [
+        {
           "type": [
-            "object",
-            "null"
+            "null",
+            "boolean",
+            "string",
+            "integer"
           ]
         },
-        "new_technique": {
-          "additionalProperties": false,
-          "description": "An id with the extractor's name beside it.",
-          "properties": {
-            "id": {
-              "description": "The raw id.",
-              "format": "uint16",
-              "maximum": 65535,
-              "minimum": 0,
-              "type": "integer"
-            },
-            "name": {
-              "default": null,
-              "description": "What it is called, when it is called anything.",
-              "type": [
-                "string",
-                "null"
-              ]
-            }
-          },
-          "type": [
-            "object",
-            "null"
-          ]
-        },
-        "skill_uses": {
-          "description": "Maximum uses for each of the eight learned-skill positions.",
+        {
           "items": {
-            "format": "uint8",
-            "maximum": 255,
-            "minimum": 0,
-            "type": "integer"
+            "$ref": "#/$defs/any"
           },
-          "maxItems": 8,
-          "minItems": 8,
           "type": "array"
         },
-        "stats": {
-          "additionalProperties": false,
-          "description": "New base stats.",
-          "properties": {
-            "agility": {
-              "format": "uint8",
-              "maximum": 255,
-              "minimum": 0,
-              "type": "integer"
-            },
-            "dexterity": {
-              "format": "uint8",
-              "maximum": 255,
-              "minimum": 0,
-              "type": "integer"
-            },
-            "mental": {
-              "format": "uint8",
-              "maximum": 255,
-              "minimum": 0,
-              "type": "integer"
-            },
-            "strength": {
-              "format": "uint8",
-              "maximum": 255,
-              "minimum": 0,
-              "type": "integer"
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/any"
+          },
+          "propertyNames": {
+            "not": {
+              "pattern": "^\\$"
             }
           },
           "type": "object"
-        },
-        "tp": {
-          "description": "New maximum TP.",
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
         }
-      },
-      "type": "object"
-    },
-    "LevelTablePatch": {
-      "additionalProperties": false,
-      "description": "One character's level table.",
-      "properties": {
-        "character": {
-          "description": "The character's name.",
-          "type": "string"
-        },
-        "character_id": {
-          "description": "Index into `Character_Stats`.",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "levels": {
-          "description": "The records, in level order.",
-          "oneOf": [
-            {
-              "additionalProperties": {
-                "$ref": "#/$defs/LevelPatch"
-              },
-              "description": "Sparse ID-keyed patch map keyed by `level`.",
-              "propertyNames": {
-                "pattern": "^(0|[1-9][0-9]*)$"
-              },
-              "type": "object"
-            },
-            {
-              "description": "Array of partial record patches, each carrying `level`.",
-              "items": {
-                "$ref": "#/$defs/LevelPatch",
-                "required": [
-                  "level"
-                ]
-              },
-              "type": "array"
-            }
-          ]
-        },
-        "starting_level": {
-          "description": "The `[starting level .w]` half of the pointer-table entry, subtracted\nfrom the current level before indexing [`LevelTable::levels`].",
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "type": "object"
+      ]
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "additionalProperties": false,
-  "description": "Sparse JSON patch schema for `patches/battle/levels.json`, generated from `psiv-data` Rust types with strict unknown-field rejection (`additionalProperties: false`).",
-  "properties": {
-    "character_count": {
-      "description": "How many characters have tables.",
-      "format": "uint32",
-      "minimum": 0,
-      "type": "integer"
-    },
-    "characters": {
-      "description": "One table per character, in `CharLevelTablePtrs` order.",
-      "oneOf": [
-        {
-          "additionalProperties": {
-            "$ref": "#/$defs/LevelTablePatch"
-          },
-          "description": "Sparse ID-keyed patch map keyed by `character_id`.",
-          "propertyNames": {
-            "pattern": "^(0|[1-9][0-9]*)$"
-          },
-          "type": "object"
+  "anyOf": [
+    {
+      "additionalProperties": false,
+      "properties": {
+        "character_count": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
         },
-        {
-          "description": "Array of partial record patches, each carrying `character_id`.",
-          "items": {
-            "$ref": "#/$defs/LevelTablePatch",
-            "required": [
-              "character_id"
-            ]
-          },
-          "type": "array"
+        "characters": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^(0|[1-9][0-9]{0,2})$": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "character": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        },
+                        "levels": {
+                          "anyOf": [
+                            {
+                              "additionalProperties": false,
+                              "patternProperties": {
+                                "^(0|[1-9][0-9]{0,4})$": {
+                                  "anyOf": [
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "experience_required": {
+                                          "maximum": 4294967295,
+                                          "minimum": 0,
+                                          "type": "integer"
+                                        },
+                                        "hp": {
+                                          "maximum": 65535,
+                                          "minimum": 0,
+                                          "type": "integer"
+                                        },
+                                        "new_skill": {
+                                          "anyOf": [
+                                            {
+                                              "anyOf": [
+                                                {
+                                                  "type": "null"
+                                                },
+                                                {
+                                                  "anyOf": [
+                                                    {
+                                                      "additionalProperties": false,
+                                                      "properties": {
+                                                        "id": {
+                                                          "maximum": 65535,
+                                                          "minimum": 0,
+                                                          "type": "integer"
+                                                        },
+                                                        "name": {
+                                                          "anyOf": [
+                                                            {
+                                                              "anyOf": [
+                                                                {
+                                                                  "type": "null"
+                                                                },
+                                                                {
+                                                                  "maxLength": 4294967295,
+                                                                  "type": "string"
+                                                                }
+                                                              ]
+                                                            },
+                                                            {
+                                                              "additionalProperties": false,
+                                                              "properties": {
+                                                                "$unset": {
+                                                                  "const": true
+                                                                }
+                                                              },
+                                                              "required": [
+                                                                "$unset"
+                                                              ],
+                                                              "type": "object"
+                                                            }
+                                                          ]
+                                                        }
+                                                      },
+                                                      "type": "object"
+                                                    },
+                                                    {
+                                                      "additionalProperties": false,
+                                                      "properties": {
+                                                        "$replace": {
+                                                          "additionalProperties": false,
+                                                          "properties": {
+                                                            "id": {
+                                                              "maximum": 65535,
+                                                              "minimum": 0,
+                                                              "type": "integer"
+                                                            },
+                                                            "name": {
+                                                              "anyOf": [
+                                                                {
+                                                                  "type": "null"
+                                                                },
+                                                                {
+                                                                  "maxLength": 4294967295,
+                                                                  "type": "string"
+                                                                }
+                                                              ]
+                                                            }
+                                                          },
+                                                          "required": [
+                                                            "id"
+                                                          ],
+                                                          "type": "object"
+                                                        }
+                                                      },
+                                                      "required": [
+                                                        "$replace"
+                                                      ],
+                                                      "type": "object"
+                                                    }
+                                                  ]
+                                                }
+                                              ]
+                                            },
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "$unset": {
+                                                  "const": true
+                                                }
+                                              },
+                                              "required": [
+                                                "$unset"
+                                              ],
+                                              "type": "object"
+                                            }
+                                          ]
+                                        },
+                                        "new_technique": {
+                                          "anyOf": [
+                                            {
+                                              "anyOf": [
+                                                {
+                                                  "type": "null"
+                                                },
+                                                {
+                                                  "anyOf": [
+                                                    {
+                                                      "additionalProperties": false,
+                                                      "properties": {
+                                                        "id": {
+                                                          "maximum": 65535,
+                                                          "minimum": 0,
+                                                          "type": "integer"
+                                                        },
+                                                        "name": {
+                                                          "anyOf": [
+                                                            {
+                                                              "anyOf": [
+                                                                {
+                                                                  "type": "null"
+                                                                },
+                                                                {
+                                                                  "maxLength": 4294967295,
+                                                                  "type": "string"
+                                                                }
+                                                              ]
+                                                            },
+                                                            {
+                                                              "additionalProperties": false,
+                                                              "properties": {
+                                                                "$unset": {
+                                                                  "const": true
+                                                                }
+                                                              },
+                                                              "required": [
+                                                                "$unset"
+                                                              ],
+                                                              "type": "object"
+                                                            }
+                                                          ]
+                                                        }
+                                                      },
+                                                      "type": "object"
+                                                    },
+                                                    {
+                                                      "additionalProperties": false,
+                                                      "properties": {
+                                                        "$replace": {
+                                                          "additionalProperties": false,
+                                                          "properties": {
+                                                            "id": {
+                                                              "maximum": 65535,
+                                                              "minimum": 0,
+                                                              "type": "integer"
+                                                            },
+                                                            "name": {
+                                                              "anyOf": [
+                                                                {
+                                                                  "type": "null"
+                                                                },
+                                                                {
+                                                                  "maxLength": 4294967295,
+                                                                  "type": "string"
+                                                                }
+                                                              ]
+                                                            }
+                                                          },
+                                                          "required": [
+                                                            "id"
+                                                          ],
+                                                          "type": "object"
+                                                        }
+                                                      },
+                                                      "required": [
+                                                        "$replace"
+                                                      ],
+                                                      "type": "object"
+                                                    }
+                                                  ]
+                                                }
+                                              ]
+                                            },
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "$unset": {
+                                                  "const": true
+                                                }
+                                              },
+                                              "required": [
+                                                "$unset"
+                                              ],
+                                              "type": "object"
+                                            }
+                                          ]
+                                        },
+                                        "skill_uses": {
+                                          "items": {
+                                            "maximum": 255,
+                                            "minimum": 0,
+                                            "type": "integer"
+                                          },
+                                          "maxItems": 8,
+                                          "type": "array"
+                                        },
+                                        "stats": {
+                                          "anyOf": [
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "agility": {
+                                                  "maximum": 255,
+                                                  "minimum": 0,
+                                                  "type": "integer"
+                                                },
+                                                "dexterity": {
+                                                  "maximum": 255,
+                                                  "minimum": 0,
+                                                  "type": "integer"
+                                                },
+                                                "mental": {
+                                                  "maximum": 255,
+                                                  "minimum": 0,
+                                                  "type": "integer"
+                                                },
+                                                "strength": {
+                                                  "maximum": 255,
+                                                  "minimum": 0,
+                                                  "type": "integer"
+                                                }
+                                              },
+                                              "type": "object"
+                                            },
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "$replace": {
+                                                  "additionalProperties": false,
+                                                  "properties": {
+                                                    "agility": {
+                                                      "maximum": 255,
+                                                      "minimum": 0,
+                                                      "type": "integer"
+                                                    },
+                                                    "dexterity": {
+                                                      "maximum": 255,
+                                                      "minimum": 0,
+                                                      "type": "integer"
+                                                    },
+                                                    "mental": {
+                                                      "maximum": 255,
+                                                      "minimum": 0,
+                                                      "type": "integer"
+                                                    },
+                                                    "strength": {
+                                                      "maximum": 255,
+                                                      "minimum": 0,
+                                                      "type": "integer"
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "agility",
+                                                    "dexterity",
+                                                    "mental",
+                                                    "strength"
+                                                  ],
+                                                  "type": "object"
+                                                }
+                                              },
+                                              "required": [
+                                                "$replace"
+                                              ],
+                                              "type": "object"
+                                            }
+                                          ]
+                                        },
+                                        "tp": {
+                                          "maximum": 65535,
+                                          "minimum": 0,
+                                          "type": "integer"
+                                        }
+                                      },
+                                      "type": "object"
+                                    },
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "$replace": {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "experience_required": {
+                                              "maximum": 4294967295,
+                                              "minimum": 0,
+                                              "type": "integer"
+                                            },
+                                            "hp": {
+                                              "maximum": 65535,
+                                              "minimum": 0,
+                                              "type": "integer"
+                                            },
+                                            "new_skill": {
+                                              "anyOf": [
+                                                {
+                                                  "type": "null"
+                                                },
+                                                {
+                                                  "additionalProperties": false,
+                                                  "properties": {
+                                                    "id": {
+                                                      "maximum": 65535,
+                                                      "minimum": 0,
+                                                      "type": "integer"
+                                                    },
+                                                    "name": {
+                                                      "anyOf": [
+                                                        {
+                                                          "type": "null"
+                                                        },
+                                                        {
+                                                          "maxLength": 4294967295,
+                                                          "type": "string"
+                                                        }
+                                                      ]
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "id"
+                                                  ],
+                                                  "type": "object"
+                                                }
+                                              ]
+                                            },
+                                            "new_technique": {
+                                              "anyOf": [
+                                                {
+                                                  "type": "null"
+                                                },
+                                                {
+                                                  "additionalProperties": false,
+                                                  "properties": {
+                                                    "id": {
+                                                      "maximum": 65535,
+                                                      "minimum": 0,
+                                                      "type": "integer"
+                                                    },
+                                                    "name": {
+                                                      "anyOf": [
+                                                        {
+                                                          "type": "null"
+                                                        },
+                                                        {
+                                                          "maxLength": 4294967295,
+                                                          "type": "string"
+                                                        }
+                                                      ]
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "id"
+                                                  ],
+                                                  "type": "object"
+                                                }
+                                              ]
+                                            },
+                                            "skill_uses": {
+                                              "items": {
+                                                "maximum": 255,
+                                                "minimum": 0,
+                                                "type": "integer"
+                                              },
+                                              "maxItems": 8,
+                                              "type": "array"
+                                            },
+                                            "stats": {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "agility": {
+                                                  "maximum": 255,
+                                                  "minimum": 0,
+                                                  "type": "integer"
+                                                },
+                                                "dexterity": {
+                                                  "maximum": 255,
+                                                  "minimum": 0,
+                                                  "type": "integer"
+                                                },
+                                                "mental": {
+                                                  "maximum": 255,
+                                                  "minimum": 0,
+                                                  "type": "integer"
+                                                },
+                                                "strength": {
+                                                  "maximum": 255,
+                                                  "minimum": 0,
+                                                  "type": "integer"
+                                                }
+                                              },
+                                              "required": [
+                                                "agility",
+                                                "dexterity",
+                                                "mental",
+                                                "strength"
+                                              ],
+                                              "type": "object"
+                                            },
+                                            "tp": {
+                                              "maximum": 65535,
+                                              "minimum": 0,
+                                              "type": "integer"
+                                            }
+                                          },
+                                          "required": [
+                                            "experience_required",
+                                            "hp",
+                                            "skill_uses",
+                                            "stats",
+                                            "tp"
+                                          ],
+                                          "type": "object"
+                                        }
+                                      },
+                                      "required": [
+                                        "$replace"
+                                      ],
+                                      "type": "object"
+                                    }
+                                  ]
+                                }
+                              },
+                              "properties": {},
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "$replace": {
+                                  "items": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "experience_required": {
+                                        "maximum": 4294967295,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "hp": {
+                                        "maximum": 65535,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "level": {
+                                        "maximum": 99999,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "new_skill": {
+                                        "anyOf": [
+                                          {
+                                            "type": "null"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "id": {
+                                                "maximum": 65535,
+                                                "minimum": 0,
+                                                "type": "integer"
+                                              },
+                                              "name": {
+                                                "anyOf": [
+                                                  {
+                                                    "type": "null"
+                                                  },
+                                                  {
+                                                    "maxLength": 4294967295,
+                                                    "type": "string"
+                                                  }
+                                                ]
+                                              }
+                                            },
+                                            "required": [
+                                              "id"
+                                            ],
+                                            "type": "object"
+                                          }
+                                        ]
+                                      },
+                                      "new_technique": {
+                                        "anyOf": [
+                                          {
+                                            "type": "null"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "id": {
+                                                "maximum": 65535,
+                                                "minimum": 0,
+                                                "type": "integer"
+                                              },
+                                              "name": {
+                                                "anyOf": [
+                                                  {
+                                                    "type": "null"
+                                                  },
+                                                  {
+                                                    "maxLength": 4294967295,
+                                                    "type": "string"
+                                                  }
+                                                ]
+                                              }
+                                            },
+                                            "required": [
+                                              "id"
+                                            ],
+                                            "type": "object"
+                                          }
+                                        ]
+                                      },
+                                      "skill_uses": {
+                                        "items": {
+                                          "maximum": 255,
+                                          "minimum": 0,
+                                          "type": "integer"
+                                        },
+                                        "maxItems": 8,
+                                        "type": "array"
+                                      },
+                                      "stats": {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "agility": {
+                                            "maximum": 255,
+                                            "minimum": 0,
+                                            "type": "integer"
+                                          },
+                                          "dexterity": {
+                                            "maximum": 255,
+                                            "minimum": 0,
+                                            "type": "integer"
+                                          },
+                                          "mental": {
+                                            "maximum": 255,
+                                            "minimum": 0,
+                                            "type": "integer"
+                                          },
+                                          "strength": {
+                                            "maximum": 255,
+                                            "minimum": 0,
+                                            "type": "integer"
+                                          }
+                                        },
+                                        "required": [
+                                          "agility",
+                                          "dexterity",
+                                          "mental",
+                                          "strength"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "tp": {
+                                        "maximum": 65535,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      }
+                                    },
+                                    "required": [
+                                      "experience_required",
+                                      "hp",
+                                      "skill_uses",
+                                      "stats",
+                                      "tp",
+                                      "level"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "type": "array"
+                                }
+                              },
+                              "required": [
+                                "$replace"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "starting_level": {
+                          "maximum": 65535,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "$replace": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "character": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            },
+                            "levels": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "experience_required": {
+                                    "maximum": 4294967295,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "hp": {
+                                    "maximum": 65535,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "level": {
+                                    "maximum": 99999,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "new_skill": {
+                                    "anyOf": [
+                                      {
+                                        "type": "null"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "id": {
+                                            "maximum": 65535,
+                                            "minimum": 0,
+                                            "type": "integer"
+                                          },
+                                          "name": {
+                                            "anyOf": [
+                                              {
+                                                "type": "null"
+                                              },
+                                              {
+                                                "maxLength": 4294967295,
+                                                "type": "string"
+                                              }
+                                            ]
+                                          }
+                                        },
+                                        "required": [
+                                          "id"
+                                        ],
+                                        "type": "object"
+                                      }
+                                    ]
+                                  },
+                                  "new_technique": {
+                                    "anyOf": [
+                                      {
+                                        "type": "null"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "id": {
+                                            "maximum": 65535,
+                                            "minimum": 0,
+                                            "type": "integer"
+                                          },
+                                          "name": {
+                                            "anyOf": [
+                                              {
+                                                "type": "null"
+                                              },
+                                              {
+                                                "maxLength": 4294967295,
+                                                "type": "string"
+                                              }
+                                            ]
+                                          }
+                                        },
+                                        "required": [
+                                          "id"
+                                        ],
+                                        "type": "object"
+                                      }
+                                    ]
+                                  },
+                                  "skill_uses": {
+                                    "items": {
+                                      "maximum": 255,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "maxItems": 8,
+                                    "type": "array"
+                                  },
+                                  "stats": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "agility": {
+                                        "maximum": 255,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "dexterity": {
+                                        "maximum": 255,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "mental": {
+                                        "maximum": 255,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "strength": {
+                                        "maximum": 255,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      }
+                                    },
+                                    "required": [
+                                      "agility",
+                                      "dexterity",
+                                      "mental",
+                                      "strength"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "tp": {
+                                    "maximum": 65535,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "experience_required",
+                                  "hp",
+                                  "skill_uses",
+                                  "stats",
+                                  "tp",
+                                  "level"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "starting_level": {
+                              "maximum": 65535,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "character",
+                            "levels",
+                            "starting_level"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "$replace"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              },
+              "properties": {},
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$replace": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "character": {
+                        "maxLength": 4294967295,
+                        "type": "string"
+                      },
+                      "character_id": {
+                        "maximum": 999,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "levels": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "experience_required": {
+                              "maximum": 4294967295,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "hp": {
+                              "maximum": 65535,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "level": {
+                              "maximum": 99999,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "new_skill": {
+                              "anyOf": [
+                                {
+                                  "type": "null"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "id": {
+                                      "maximum": 65535,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "name": {
+                                      "anyOf": [
+                                        {
+                                          "type": "null"
+                                        },
+                                        {
+                                          "maxLength": 4294967295,
+                                          "type": "string"
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "id"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            "new_technique": {
+                              "anyOf": [
+                                {
+                                  "type": "null"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "id": {
+                                      "maximum": 65535,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "name": {
+                                      "anyOf": [
+                                        {
+                                          "type": "null"
+                                        },
+                                        {
+                                          "maxLength": 4294967295,
+                                          "type": "string"
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "id"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            "skill_uses": {
+                              "items": {
+                                "maximum": 255,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "maxItems": 8,
+                              "type": "array"
+                            },
+                            "stats": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "agility": {
+                                  "maximum": 255,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "dexterity": {
+                                  "maximum": 255,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "mental": {
+                                  "maximum": 255,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "strength": {
+                                  "maximum": 255,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "agility",
+                                "dexterity",
+                                "mental",
+                                "strength"
+                              ],
+                              "type": "object"
+                            },
+                            "tp": {
+                              "maximum": 65535,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "experience_required",
+                            "hp",
+                            "skill_uses",
+                            "stats",
+                            "tp",
+                            "level"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "starting_level": {
+                        "maximum": 65535,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "character",
+                      "levels",
+                      "starting_level",
+                      "character_id"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "$replace"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "total_records": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
         }
-      ]
+      },
+      "type": "object"
     },
-    "format_version": {
-      "const": 4,
-      "description": "The pack format that wrote this.",
-      "format": "uint32",
-      "minimum": 0,
-      "type": "integer"
-    },
-    "total_records": {
-      "description": "How many level records there are in total.",
-      "format": "uint32",
-      "minimum": 0,
-      "type": "integer"
+    {
+      "additionalProperties": false,
+      "properties": {
+        "$replace": {
+          "additionalProperties": false,
+          "properties": {
+            "character_count": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "characters": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "character": {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  },
+                  "character_id": {
+                    "maximum": 999,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "levels": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "experience_required": {
+                          "maximum": 4294967295,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "hp": {
+                          "maximum": 65535,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "level": {
+                          "maximum": 99999,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "new_skill": {
+                          "anyOf": [
+                            {
+                              "type": "null"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "id": {
+                                  "maximum": 65535,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "name": {
+                                  "anyOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "id"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "new_technique": {
+                          "anyOf": [
+                            {
+                              "type": "null"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "id": {
+                                  "maximum": 65535,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "name": {
+                                  "anyOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "id"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "skill_uses": {
+                          "items": {
+                            "maximum": 255,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "maxItems": 8,
+                          "type": "array"
+                        },
+                        "stats": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "agility": {
+                              "maximum": 255,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "dexterity": {
+                              "maximum": 255,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "mental": {
+                              "maximum": 255,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "strength": {
+                              "maximum": 255,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "agility",
+                            "dexterity",
+                            "mental",
+                            "strength"
+                          ],
+                          "type": "object"
+                        },
+                        "tp": {
+                          "maximum": 65535,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "experience_required",
+                        "hp",
+                        "skill_uses",
+                        "stats",
+                        "tp",
+                        "level"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "starting_level": {
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "character",
+                  "levels",
+                  "starting_level",
+                  "character_id"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "total_records": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "character_count",
+            "characters",
+            "total_records"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "$replace"
+      ],
+      "type": "object"
     }
-  },
-  "title": "PSIV Mod Patch Schema (battle/levels.json)",
-  "type": "object"
+  ],
+  "description": "`patches/battle/levels.json` in an overlay: a sparse patch the kit composes over the root's `battle/levels.json`.",
+  "title": "PSIV patch: battle/levels.json"
 }

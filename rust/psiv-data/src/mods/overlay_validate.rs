@@ -2,13 +2,11 @@
 //! defect attribution for [`super::PackOverlay`].
 
 use super::overlay::ValidatedPack;
-use super::overlay_tc::validate_tc_required_roots;
-use super::tables::MAPS_JSON;
 use super::{MOD_MANIFEST_FILE, ModError, PackOverlay};
 use crate::data_scene::{DataDialogueSource, DataSceneOp, DataSceneProgram};
 use crate::diagnostics::{Diagnostic, SourceSpan, ValidationReport, suggest_closest};
 use crate::error::DataError;
-use crate::{BattleFiles, ContentsType, GameData, MapId};
+use crate::{BattleFiles, ContentsType, GameData, MapId, MapRecord};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -17,7 +15,9 @@ impl PackOverlay {
     /// checks against this overlay and attributes any defect to the offending
     /// mod, file, and location.
     pub fn validate(&self) -> Result<ValidatedPack, ModError> {
-        validate_tc_required_roots(self)?;
+        // Before the loader, which would find the dangling reference in a
+        // map no overlay wrote and could not say who removed its target.
+        self.validate_deleted_dialogue_refs()?;
         let game_data =
             GameData::load_overlay(self).map_err(|error| self.attribute_data_error(&error))?;
         let battle_files = if self.is_file("battle/enemies.json") {
@@ -31,6 +31,9 @@ impl PackOverlay {
         self.validate_added_map_assets(&game_data)?;
         self.validate_cross_pack_refs(&game_data, battle_files.as_ref())
             .map_err(|error| self.attribute_data_error_with_maps(&error, Some(&game_data)))?;
+        if let Some(battle) = &battle_files {
+            self.validate_deleted_formation_refs(battle)?;
+        }
         self.validate_entry_overrides(&game_data)?;
         self.validate_mod_scenes(&game_data, battle_files.as_ref())?;
         let command_ui_art = if self.is_file(crate::battle::COMMAND_UI_ART_PATH) {
@@ -59,6 +62,7 @@ impl PackOverlay {
 
     fn validate_added_map_assets(&self, game_data: &GameData) -> Result<(), ModError> {
         for (rel_str, mod_id) in &self.added_maps {
+            let rel_str = rel_str.as_str();
             let Some(entry) = game_data
                 .manifest()
                 .maps
@@ -104,13 +108,17 @@ impl PackOverlay {
         battle_files: Option<&BattleFiles>,
     ) -> Result<(), DataError> {
         let feeds_a_reference = |rel: &str| {
-            MAPS_JSON.matches(rel)
+            rel.starts_with("maps/")
                 || rel == "battle/equipment.json"
                 || rel == "shops.json"
                 || rel == "dialogue/trees.json"
                 || rel == "battle/formations.json"
         };
-        if !self.isolated_from_base && !self.patched_files.iter().any(|rel| feeds_a_reference(rel))
+        if !self.has_total_conversion()
+            && !self
+                .patched_files()
+                .iter()
+                .any(|rel| feeds_a_reference(rel))
         {
             return Ok(());
         }
@@ -155,18 +163,9 @@ impl PackOverlay {
                     }
                 }
             }
-            self.validate_deleted_formation_refs(battle)?;
         }
 
-        self.validate_deleted_dialogue_refs(game_data)?;
-
-        let touched_npcs: Vec<(&str, &str)> = self
-            .touched_records
-            .iter()
-            .filter(|(_, table, _)| table == "npcs")
-            .map(|(file, _, key)| (file.as_str(), key.as_str()))
-            .collect();
-        if touched_npcs.is_empty() {
+        if self.touched.npcs.is_empty() {
             return Ok(());
         }
         let Some(dialogue) = game_data.dialogue() else {
@@ -178,15 +177,18 @@ impl PackOverlay {
             .iter()
             .map(|entry| (entry.json.as_str(), entry.id))
             .collect();
-        for (file, key) in touched_npcs {
-            let Some(record) = map_by_file.get(file).and_then(|&id| game_data.map(id)) else {
+        for (file, index) in &self.touched.npcs {
+            let Some(record) = map_by_file
+                .get(file.as_str())
+                .and_then(|&id| game_data.map(id))
+            else {
                 continue;
             };
             let Some((pos, npc)) = record
                 .npcs
                 .iter()
                 .enumerate()
-                .find(|(_, npc)| npc.index.to_string() == key)
+                .find(|(_, npc)| npc.index == *index)
             else {
                 continue;
             };
@@ -210,13 +212,10 @@ impl PackOverlay {
         Ok(())
     }
 
-    fn validate_deleted_formation_refs(&self, battle: &BattleFiles) -> Result<(), DataError> {
-        let deleted: BTreeSet<u16> = self
-            .deleted_records
-            .keys()
-            .filter(|(f, t, _)| f == "battle/formations.json" && t == "formations")
-            .filter_map(|(_, _, k)| k.parse::<u16>().ok())
-            .collect();
+    /// A formation an overlay deleted that an encounter group still
+    /// names, blamed on the deleting pack whoever wrote the group.
+    fn validate_deleted_formation_refs(&self, battle: &BattleFiles) -> Result<(), ModError> {
+        let deleted = &self.touched.deleted_formations;
         if deleted.is_empty() {
             return Ok(());
         }
@@ -232,12 +231,15 @@ impl PackOverlay {
             .iter()
             .flat_map(|g| &g.groups)
         {
-            for (pos, &fid) in group.formation_ids.iter().enumerate() {
-                if deleted.contains(&fid) && !valid.contains(&fid) {
-                    return Err(DataError::invalid_table(
-                        self.logical_path("battle/formations.json"),
+            for (pos, fid) in group.formation_ids.iter().enumerate() {
+                if let Some(deleter) = deleted.get(fid)
+                    && !valid.contains(fid)
+                {
+                    return Err(ModError::new(
+                        deleter,
+                        "battle/formations.json",
                         format!(
-                            "encounter group {} formation_ids[{pos}] references deleted formation_id {fid}",
+                            "deletes formation_id {fid}, which encounter group {} still names (formation_ids[{pos}])",
                             group.group
                         ),
                     ));
@@ -247,40 +249,31 @@ impl PackOverlay {
         Ok(())
     }
 
-    fn validate_deleted_dialogue_refs(&self, game_data: &GameData) -> Result<(), DataError> {
-        let mut deleted_by_tree: BTreeMap<u8, BTreeSet<u16>> = BTreeMap::new();
-        for (file, table, key) in self.deleted_records.keys() {
-            if file == "dialogue/trees.json"
-                && let Some(tree_str) = table
-                    .strip_prefix("trees.")
-                    .and_then(|r| r.strip_suffix(".entries"))
-                && let (Ok(tree_id), Ok(entry_id)) = (tree_str.parse::<u8>(), key.parse::<u16>())
-            {
-                deleted_by_tree.entry(tree_id).or_default().insert(entry_id);
-            }
+    /// A dialogue entry an overlay deleted that a map's NPC or map effect
+    /// still names, blamed on the deleting pack whoever wrote the map. A
+    /// map or manifest that does not decode is left to the loader.
+    fn validate_deleted_dialogue_refs(&self) -> Result<(), ModError> {
+        let deleted = &self.touched.deleted_entries;
+        if deleted.is_empty() {
+            return Ok(());
         }
-        let Some(dialogue) = (!deleted_by_tree.is_empty())
-            .then(|| game_data.dialogue())
-            .flatten()
-        else {
+        let Ok(manifest) = self.read_json_data::<crate::Manifest>("manifest.json") else {
             return Ok(());
         };
-        for (_, record) in game_data.maps() {
-            let Some(deleted_ids) = deleted_by_tree.get(&record.dialogue_tree) else {
+        for entry in &manifest.maps {
+            let Ok(record) = self.read_json_data::<MapRecord>(&entry.json) else {
                 continue;
             };
+            let tree = record.dialogue_tree;
+            let map_id = record.id;
             for (pos, npc) in record.npcs.iter().enumerate() {
-                if deleted_ids.contains(&npc.dialogue_id)
-                    && dialogue
-                        .entry(record.dialogue_tree, npc.dialogue_id)
-                        .is_none()
-                {
-                    return Err(DataError::validation(
-                        record.id,
-                        format!("npcs[{pos}].dialogue_id"),
+                if let Some(deleter) = deleted.get(&(tree, npc.dialogue_id)) {
+                    return Err(ModError::new(
+                        deleter,
+                        "dialogue/trees.json",
                         format!(
-                            "npc index {} references deleted dialogue_id {} in tree {} (dialogue/trees.json)",
-                            npc.index, npc.dialogue_id, record.dialogue_tree
+                            "deletes dialogue_id {} in tree {tree}, which map {map_id} npc index {} still says (npcs[{pos}])",
+                            npc.dialogue_id, npc.index
                         ),
                     ));
                 }
@@ -289,15 +282,14 @@ impl PackOverlay {
                 for write in effect.paths.iter().flat_map(|p| &p.writes) {
                     if write.kind == "object_dialogue"
                         && let Some(id) = write.dialogue_id
-                        && deleted_ids.contains(&id)
-                        && dialogue.entry(record.dialogue_tree, id).is_none()
+                        && let Some(deleter) = deleted.get(&(tree, id))
                     {
-                        return Err(DataError::validation(
-                            record.id,
-                            format!("map_effects[{}].dialogue_id", effect.entry),
+                        return Err(ModError::new(
+                            deleter,
+                            "dialogue/trees.json",
                             format!(
-                                "map effect entry {} references deleted dialogue_id {} in tree {} (dialogue/trees.json)",
-                                effect.entry, id, record.dialogue_tree
+                                "deletes dialogue_id {id} in tree {tree}, which map {map_id} map effect entry {} still writes",
+                                effect.entry
                             ),
                         ));
                     }
@@ -308,18 +300,17 @@ impl PackOverlay {
     }
 
     fn validate_entry_overrides(&self, game_data: &GameData) -> Result<(), ModError> {
-        for m in &self.active {
-            let Some(map_id) = m.entry_map else {
+        for m in self.all_packs() {
+            let Some((map_id, spawn_idx)) = m.ext.entry() else {
                 continue;
             };
             if game_data.map(MapId(map_id)).is_none() {
                 return Err(ModError::new(
-                    &m.id,
+                    m.id.as_str(),
                     MOD_MANIFEST_FILE,
                     format!("entry_map 0x{map_id:04X} does not exist in pack"),
                 ));
             }
-            let spawn_idx = m.entry_spawn.unwrap_or(0);
             let incoming_warps = game_data
                 .maps()
                 .flat_map(|(_, r)| r.warps.iter())
@@ -328,7 +319,7 @@ impl PackOverlay {
             if incoming_warps == 0 {
                 if spawn_idx > 0 {
                     return Err(ModError::new(
-                        &m.id,
+                        m.id.as_str(),
                         MOD_MANIFEST_FILE,
                         format!(
                             "entry_spawn {spawn_idx} is out of range for entry_map 0x{map_id:04X} (no incoming warps; omit entry_spawn or use 0)"
@@ -337,7 +328,7 @@ impl PackOverlay {
                 }
             } else if usize::from(spawn_idx) >= incoming_warps {
                 return Err(ModError::new(
-                    &m.id,
+                    m.id.as_str(),
                     MOD_MANIFEST_FILE,
                     format!(
                         "entry_spawn {spawn_idx} is out of range for entry_map 0x{map_id:04X} (pack has {incoming_warps} incoming warp(s), valid indices 0..{incoming_warps})"
@@ -356,15 +347,16 @@ impl PackOverlay {
         game_data: &GameData,
         battle_files: Option<&BattleFiles>,
     ) -> Result<(), ModError> {
-        for (&event_id, program) in &self.mod_scenes {
-            let spans = self.mod_scene_spans.get(&event_id).map(Vec::as_slice);
+        for (&event_id, program) in &self.scenes.programs {
+            let spans = self.scenes.spans.get(&event_id).map(Vec::as_slice);
             let report = validate_scene_program_refs(program, spans, game_data, battle_files);
             if report.has_errors() {
                 let (mod_id, file) = self
-                    .mod_scene_sources
+                    .scenes
+                    .sources
                     .get(&event_id)
                     .map_or(("overlay", "scenes"), |(m, f)| (m.as_str(), f.as_str()));
-                let raw = self.mod_scene_raw.get(&event_id).map(String::as_str);
+                let raw = self.scenes.raw.get(&event_id).map(String::as_str);
                 return Err(ModError::new(mod_id, file, report.format_with_source(raw)));
             }
         }
@@ -380,41 +372,17 @@ impl PackOverlay {
         error: &DataError,
         game_data: Option<&GameData>,
     ) -> ModError {
-        let message = error.to_string();
-        let rel_file = extract_error_file(error, &self.base_pack)
+        let rel_file = extract_error_file(error, self.base_pack())
             .or_else(|| self.resolve_map_or_sprite_error_file(error, game_data))
-            .unwrap_or_else(|| {
-                self.provenance
-                    .keys()
-                    .find(|rel| message.contains(rel.as_str()))
-                    .cloned()
-                    .unwrap_or_else(|| "pack".to_owned())
-            });
+            .unwrap_or_else(|| "pack".to_owned());
         let mod_id = self
-            .provenance
+            .writers
             .get(&rel_file)
             .cloned()
-            .or_else(|| {
-                if let DataError::Validation { field, .. } = error
-                    && field.contains("dialogue")
-                {
-                    return self.provenance.get("dialogue/trees.json").cloned();
-                }
-                None
-            })
-            .or_else(|| {
-                self.provenance
-                    .iter()
-                    .find(|(rel, _)| message.contains(rel.as_str()))
-                    .map(|(_, id)| id.clone())
-            })
-            .unwrap_or_else(|| {
-                self.active
-                    .last()
-                    .map(|m| m.id.clone())
-                    .unwrap_or_else(|| "unknown".to_owned())
-            });
-        ModError::new(mod_id, rel_file, message)
+            .or_else(|| self.active_packs().last().map(|p| p.id.as_str().to_owned()))
+            .or_else(|| self.root().map(|p| p.id.as_str().to_owned()))
+            .unwrap_or_else(|| "pack".to_owned());
+        ModError::new(mod_id, rel_file, error.to_string())
     }
 
     fn resolve_map_or_sprite_error_file(

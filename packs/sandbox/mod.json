@@ -1,0 +1,8 @@
+{
+  "description": "An original zero-ROM starter pack: two maps, one hero, procedural art.",
+  "id": "sandbox",
+  "kind": "sandbox",
+  "name": "PSIV sandbox",
+  "schema_version": 1,
+  "version": "1.0.0"
+}

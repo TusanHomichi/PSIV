@@ -1,185 +1,540 @@
 {
   "$defs": {
-    "CommandUiTile": {
-      "additionalProperties": false,
-      "description": "One 8x8 pattern, keyed by the VRAM tile the cartridge loads it to.",
-      "properties": {
-        "rows": {
-          "description": "Eight rows of eight hex digits, one CRAM index per pixel.",
+    "any": {
+      "anyOf": [
+        {
+          "type": [
+            "null",
+            "boolean",
+            "string",
+            "integer"
+          ]
+        },
+        {
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/any"
           },
           "type": "array"
         },
-        "vram_tile": {
-          "description": "The VRAM tile index (`$15E..$17B` icons, `$17C..$183` cursor).",
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/any"
+          },
+          "propertyNames": {
+            "not": {
+              "pattern": "^\\$"
+            }
+          },
+          "type": "object"
         }
-      },
-      "required": [
-        "vram_tile",
-        "rows"
-      ],
-      "type": "object"
-    },
-    "CommandUiTilePatch": {
-      "additionalProperties": false,
-      "description": "One 8x8 pattern, keyed by the VRAM tile the cartridge loads it to.",
-      "properties": {
-        "rows": {
-          "description": "Eight rows of eight hex digits, one CRAM index per pixel.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "vram_tile": {
-          "description": "The VRAM tile index (`$15E..$17B` icons, `$17C..$183` cursor).",
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "type": "object"
-    },
-    "VehiclePanelArt": {
-      "additionalProperties": false,
-      "description": "One machine's panel: its art and the plane words that draw it.",
-      "properties": {
-        "tilemap": {
-          "description": "The plane words, 13 rows of 40 from plane row 15, column 0: priority,\nCRAM line 3, the flip bits and a tile of [`Self::tiles`].",
-          "items": {
-            "items": {
-              "format": "uint16",
-              "maximum": 65535,
-              "minimum": 0,
-              "type": "integer"
-            },
-            "type": "array"
-          },
-          "type": "array"
-        },
-        "tiles": {
-          "description": "The art, VRAM tile `$19F` upward, in VRAM order.",
-          "items": {
-            "$ref": "#/$defs/CommandUiTile"
-          },
-          "type": "array"
-        },
-        "vehicle_index": {
-          "description": "The `Vehicle_Index` the panel belongs to (1-3).",
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "vehicle_index",
-        "tiles",
-        "tilemap"
-      ],
-      "type": "object"
+      ]
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "additionalProperties": false,
-  "description": "Sparse JSON patch schema for `patches/battle/art/command_ui.json`, generated from `psiv-data` Rust types with strict unknown-field rejection (`additionalProperties: false`).",
-  "properties": {
-    "format_version": {
-      "const": 4,
-      "description": "The pack format that wrote it.",
-      "format": "uint32",
-      "minimum": 0,
-      "type": "integer"
-    },
-    "mounted_window": {
+  "anyOf": [
+    {
       "additionalProperties": false,
-      "description": "What a mounted battle's windows draw with besides the font and fill.\n\n`Battle_SetupWindow` (`ps4.asm:311176`) frames every window with the\nwords `$E198`/`$E199`/`$E19A` instead of `$E6E9`/`$E6EA`/`$E6F3` while\n`Vehicle_Index` is set, and `Battle_UpdateRedCursor` (`ps4.asm:1567`)\nblinks `$E197`/`$E196`: the tiles `loc_740E` loads. `loc_7634`\n(`ps4.asm:11212`) also gives CRAM line 2 the mounted fill and ink, which a\nspent vehicle skill's `$C000` words draw with.",
       "properties": {
-        "line_2_fill": {
-          "description": "CRAM line 2 index 14 while mounted: the high word of\n`move.l #$046008A0, (Palette_Table_Buffer+$5C).w`.",
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
+        "mounted_window": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "line_2_fill": {
+                          "maximum": 65535,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "line_2_ink": {
+                          "maximum": 65535,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "tiles": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "rows": {
+                                "items": {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                },
+                                "maxItems": 4294967295,
+                                "type": "array"
+                              },
+                              "vram_tile": {
+                                "maximum": 65535,
+                                "minimum": 0,
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "rows",
+                              "vram_tile"
+                            ],
+                            "type": "object"
+                          },
+                          "maxItems": 4294967295,
+                          "type": "array"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "$replace": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "line_2_fill": {
+                              "maximum": 65535,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "line_2_ink": {
+                              "maximum": 65535,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "tiles": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "rows": {
+                                    "items": {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    },
+                                    "maxItems": 4294967295,
+                                    "type": "array"
+                                  },
+                                  "vram_tile": {
+                                    "maximum": 65535,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "rows",
+                                  "vram_tile"
+                                ],
+                                "type": "object"
+                              },
+                              "maxItems": 4294967295,
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "line_2_fill",
+                            "line_2_ink",
+                            "tiles"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "$replace"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$unset": {
+                  "const": true
+                }
+              },
+              "required": [
+                "$unset"
+              ],
+              "type": "object"
+            }
+          ]
         },
-        "line_2_ink": {
-          "description": "CRAM line 2 index 15 while mounted: that instruction's low word.",
-          "format": "uint16",
-          "maximum": 65535,
+        "palette_line_3": {
+          "items": {
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "tile_count": {
+          "maximum": 9007199254740991,
           "minimum": 0,
           "type": "integer"
         },
         "tiles": {
-          "description": "VRAM tiles `$196..$19E`, in VRAM order.",
-          "items": {
-            "$ref": "#/$defs/CommandUiTile"
-          },
-          "type": "array"
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "palette_line_3": {
-      "description": "CRAM line 3, indices 1-15, copied from `loc_76A4` by `loc_7634`.",
-      "items": {
-        "format": "uint16",
-        "maximum": 65535,
-        "minimum": 0,
-        "type": "integer"
-      },
-      "type": "array"
-    },
-    "tile_count": {
-      "description": "The declared tile count.",
-      "format": "uint",
-      "minimum": 0,
-      "type": "integer"
-    },
-    "tiles": {
-      "description": "The tiles, in VRAM order.",
-      "oneOf": [
-        {
-          "additionalProperties": {
-            "$ref": "#/$defs/CommandUiTilePatch"
-          },
-          "description": "Sparse ID-keyed patch map keyed by `vram_tile`.",
-          "propertyNames": {
-            "pattern": "^(0|[1-9][0-9]*)$"
-          },
-          "type": "object"
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^(0|[1-9][0-9]{0,4})$": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "rows": {
+                          "items": {
+                            "maxLength": 4294967295,
+                            "type": "string"
+                          },
+                          "maxItems": 4294967295,
+                          "type": "array"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "$replace": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "rows": {
+                              "items": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "maxItems": 4294967295,
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "rows"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "$replace"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              },
+              "properties": {},
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$replace": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "rows": {
+                        "items": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        },
+                        "maxItems": 4294967295,
+                        "type": "array"
+                      },
+                      "vram_tile": {
+                        "maximum": 99999,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "rows",
+                      "vram_tile"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "$replace"
+              ],
+              "type": "object"
+            }
+          ]
         },
-        {
-          "description": "Array of partial record patches, each carrying `vram_tile`.",
-          "items": {
-            "$ref": "#/$defs/CommandUiTilePatch",
-            "required": [
-              "vram_tile"
-            ]
-          },
-          "type": "array"
+        "vehicle_panels": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "tilemap": {
+                        "items": {
+                          "items": {
+                            "maximum": 65535,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "maxItems": 4294967295,
+                          "type": "array"
+                        },
+                        "maxItems": 4294967295,
+                        "type": "array"
+                      },
+                      "tiles": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "rows": {
+                              "items": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "maxItems": 4294967295,
+                              "type": "array"
+                            },
+                            "vram_tile": {
+                              "maximum": 65535,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "rows",
+                            "vram_tile"
+                          ],
+                          "type": "object"
+                        },
+                        "maxItems": 4294967295,
+                        "type": "array"
+                      },
+                      "vehicle_index": {
+                        "maximum": 65535,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "tilemap",
+                      "tiles",
+                      "vehicle_index"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 4294967295,
+                  "type": "array"
+                }
+              ]
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$unset": {
+                  "const": true
+                }
+              },
+              "required": [
+                "$unset"
+              ],
+              "type": "object"
+            }
+          ]
         }
-      ]
-    },
-    "vehicle_panels": {
-      "description": "Each machine's panel, by `Vehicle_Index`. Optional only so that a pack\nwritten before it can be named and refused ([`CommandUiArt::load`]).",
-      "items": {
-        "$ref": "#/$defs/VehiclePanelArt"
       },
-      "type": [
-        "array",
-        "null"
-      ]
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "$replace": {
+          "additionalProperties": false,
+          "properties": {
+            "mounted_window": {
+              "anyOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "line_2_fill": {
+                      "maximum": 65535,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "line_2_ink": {
+                      "maximum": 65535,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "tiles": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "rows": {
+                            "items": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            },
+                            "maxItems": 4294967295,
+                            "type": "array"
+                          },
+                          "vram_tile": {
+                            "maximum": 65535,
+                            "minimum": 0,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "rows",
+                          "vram_tile"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 4294967295,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "line_2_fill",
+                    "line_2_ink",
+                    "tiles"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "palette_line_3": {
+              "items": {
+                "maximum": 65535,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            },
+            "tile_count": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "tiles": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "rows": {
+                    "items": {
+                      "maxLength": 4294967295,
+                      "type": "string"
+                    },
+                    "maxItems": 4294967295,
+                    "type": "array"
+                  },
+                  "vram_tile": {
+                    "maximum": 99999,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "rows",
+                  "vram_tile"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "vehicle_panels": {
+              "anyOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "tilemap": {
+                        "items": {
+                          "items": {
+                            "maximum": 65535,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "maxItems": 4294967295,
+                          "type": "array"
+                        },
+                        "maxItems": 4294967295,
+                        "type": "array"
+                      },
+                      "tiles": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "rows": {
+                              "items": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "maxItems": 4294967295,
+                              "type": "array"
+                            },
+                            "vram_tile": {
+                              "maximum": 65535,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "rows",
+                            "vram_tile"
+                          ],
+                          "type": "object"
+                        },
+                        "maxItems": 4294967295,
+                        "type": "array"
+                      },
+                      "vehicle_index": {
+                        "maximum": 65535,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "tilemap",
+                      "tiles",
+                      "vehicle_index"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 4294967295,
+                  "type": "array"
+                }
+              ]
+            }
+          },
+          "required": [
+            "palette_line_3",
+            "tile_count",
+            "tiles"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "$replace"
+      ],
+      "type": "object"
     }
-  },
-  "title": "PSIV Mod Patch Schema (battle/art/command_ui.json)",
-  "type": "object"
+  ],
+  "description": "`patches/battle/art/command_ui.json` in an overlay: a sparse patch the kit composes over the root's `battle/art/command_ui.json`.",
+  "title": "PSIV patch: battle/art/command_ui.json"
 }

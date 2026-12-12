@@ -49,8 +49,10 @@ impl std::error::Error for DataSceneError {}
 #[serde(deny_unknown_fields)]
 pub struct DataSceneProgram {
     /// Wire format version; must equal [`DATA_SCENE_FORMAT_VERSION`].
+    #[schemars(extend("const" = DATA_SCENE_FORMAT_VERSION))]
     pub format_version: u32,
     /// Human-readable scene identifier for diagnostics.
+    #[schemars(length(min = 1), pattern(r"\S"))]
     pub name: String,
     /// `Event_Index` value this scene handles (may override an existing event
     /// or register a new custom id).

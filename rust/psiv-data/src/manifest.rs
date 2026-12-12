@@ -12,19 +12,20 @@ use crate::map::MapRef;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+/// The pack index's file name.
+pub const MANIFEST_NAME: &str = "manifest.json";
+
 /// The pack format this build reads. A pack that declares anything else is
 /// refused outright rather than parsed hopefully.
 ///
 /// Kept in step with `psiv-pack`'s `PACK_FORMAT_VERSION`, which moves
 /// whenever an emitted field changes meaning, disappears, or becomes
 /// required, so a pack an older release built is refused at load and the
-/// game offers to rebuild it instead of failing later. Format 4 slims
-/// unconsumed research provenance from `battle/enemy_animations.json`,
-/// `battle/art/enemy_overlays.json`, `battle/art/enemy_attacks.json`, and
-/// `maps/*.json`, and updates manifest `generator` to `"psiv-pack"`. Mods
-/// written for an older format may still load:
-/// [`crate::mods::MIN_SUPPORTED_PACK_FORMAT_VERSION`] owns that range.
-pub const PACK_FORMAT_VERSION: u32 = 4;
+/// game offers to rebuild it instead of failing later. Format 5 adds the
+/// pack's `mod.json` descriptor ([`crate::mods::MOD_MANIFEST_FILE`]), which
+/// every pack now needs. Overlays carry no format version: their patches
+/// are checked against the pack this build reads.
+pub const PACK_FORMAT_VERSION: u32 = 5;
 
 /// The pack index.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

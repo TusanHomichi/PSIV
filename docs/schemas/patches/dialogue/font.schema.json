@@ -1,135 +1,353 @@
 {
   "$defs": {
-    "Glyph": {
-      "additionalProperties": false,
-      "description": "One cell of the glyph strip.",
-      "properties": {
-        "blank": {
-          "description": "Whether every pixel is background.",
-          "type": "boolean"
-        },
-        "byte": {
-          "description": "The font byte, which is the cell index.",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "char": {
-          "default": null,
-          "description": "The character it draws, when the charset maps one.",
-          "maxLength": 1,
-          "minLength": 1,
+    "any": {
+      "anyOf": [
+        {
           "type": [
+            "null",
+            "boolean",
             "string",
-            "null"
+            "integer"
           ]
         },
-        "height": {
-          "description": "Cell height, 16.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
+        {
+          "items": {
+            "$ref": "#/$defs/any"
+          },
+          "type": "array"
         },
-        "width": {
-          "description": "Cell width, 8.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "x": {
-          "description": "X of the cell in the strip, in pixels.",
-          "format": "int32",
-          "type": "integer"
-        },
-        "y": {
-          "description": "Y of the cell in the strip, in pixels (always 0: the strip is one row).",
-          "format": "int32",
-          "type": "integer"
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/any"
+          },
+          "propertyNames": {
+            "not": {
+              "pattern": "^\\$"
+            }
+          },
+          "type": "object"
         }
-      },
-      "required": [
-        "byte",
-        "x",
-        "y",
-        "width",
-        "height",
-        "blank"
-      ],
-      "type": "object"
+      ]
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "additionalProperties": false,
-  "description": "Sparse JSON patch schema for `patches/dialogue/font.json`, generated from `psiv-data` Rust types with strict unknown-field rejection (`additionalProperties: false`).",
-  "properties": {
-    "by_char": {
-      "additionalProperties": {
-        "format": "uint8",
-        "maximum": 255,
-        "minimum": 0,
-        "type": [
-          "integer",
-          "null"
-        ]
-      },
-      "description": "Character to font byte, which is also the cell index in the strip.",
-      "type": "object"
-    },
-    "format_version": {
-      "const": 4,
-      "description": "Pack format; checked against [`DIALOGUE_FORMAT_VERSION`].",
-      "format": "uint32",
-      "minimum": 0,
-      "type": "integer"
-    },
-    "glyph": {
+  "anyOf": [
+    {
       "additionalProperties": false,
-      "description": "Strip metrics.",
       "properties": {
-        "count": {
-          "description": "Cells in the strip.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
+        "by_char": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                  "$ref": "#/$defs/any"
+                }
+              },
+              "properties": {
+                "$add": {
+                  "additionalProperties": false,
+                  "minProperties": 1,
+                  "patternProperties": {
+                    "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                      "$ref": "#/$defs/any"
+                    }
+                  },
+                  "type": "object"
+                },
+                "$delete": {
+                  "items": {
+                    "pattern": "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$",
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array",
+                  "uniqueItems": true
+                }
+              },
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$replace": {
+                  "additionalProperties": false,
+                  "patternProperties": {
+                    "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                      "$ref": "#/$defs/any"
+                    }
+                  },
+                  "type": "object"
+                }
+              },
+              "required": [
+                "$replace"
+              ],
+              "type": "object"
+            }
+          ]
         },
-        "height": {
-          "description": "16.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
+        "glyph": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "count": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "height": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "width": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$replace": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "count": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "height": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "width": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "count",
+                    "height",
+                    "width"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "$replace"
+              ],
+              "type": "object"
+            }
+          ]
         },
-        "width": {
-          "description": "8.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
+        "glyphs": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "blank": {
+                "type": "boolean"
+              },
+              "byte": {
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "char": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  }
+                ]
+              },
+              "height": {
+                "maximum": 4294967295,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "width": {
+                "maximum": 4294967295,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "x": {
+                "maximum": 2147483647,
+                "minimum": -2147483648,
+                "type": "integer"
+              },
+              "y": {
+                "maximum": 2147483647,
+                "minimum": -2147483648,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "blank",
+              "byte",
+              "height",
+              "width",
+              "x",
+              "y"
+            ],
+            "type": "object"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "png": {
+          "maxLength": 4294967295,
+          "type": "string"
+        },
+        "unmapped_glyphs": {
+          "items": {
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
         }
       },
       "type": "object"
     },
-    "glyphs": {
-      "description": "Every cell of the strip, including the blank and the unmapped ones.",
-      "items": {
-        "$ref": "#/$defs/Glyph"
+    {
+      "additionalProperties": false,
+      "properties": {
+        "$replace": {
+          "additionalProperties": false,
+          "properties": {
+            "by_char": {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                  "$ref": "#/$defs/any"
+                }
+              },
+              "type": "object"
+            },
+            "glyph": {
+              "additionalProperties": false,
+              "properties": {
+                "count": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "height": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "width": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "count",
+                "height",
+                "width"
+              ],
+              "type": "object"
+            },
+            "glyphs": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "blank": {
+                    "type": "boolean"
+                  },
+                  "byte": {
+                    "maximum": 255,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "char": {
+                    "anyOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "maxLength": 4294967295,
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  "height": {
+                    "maximum": 4294967295,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "width": {
+                    "maximum": 4294967295,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "x": {
+                    "maximum": 2147483647,
+                    "minimum": -2147483648,
+                    "type": "integer"
+                  },
+                  "y": {
+                    "maximum": 2147483647,
+                    "minimum": -2147483648,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "blank",
+                  "byte",
+                  "height",
+                  "width",
+                  "x",
+                  "y"
+                ],
+                "type": "object"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            },
+            "png": {
+              "maxLength": 4294967295,
+              "type": "string"
+            },
+            "unmapped_glyphs": {
+              "items": {
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            }
+          },
+          "required": [
+            "by_char",
+            "glyph",
+            "glyphs",
+            "png",
+            "unmapped_glyphs"
+          ],
+          "type": "object"
+        }
       },
-      "type": "array"
-    },
-    "png": {
-      "description": "The strip, pack-root-relative. White glyphs on a transparent ground:\nthe cartridge fills the window with colour index $E first and draws the\nglyphs over it, so compositing reproduces it.",
-      "type": "string"
-    },
-    "unmapped_glyphs": {
-      "description": "Font bytes with no character: art the charset does not reach.",
-      "items": {
-        "format": "uint8",
-        "maximum": 255,
-        "minimum": 0,
-        "type": "integer"
-      },
-      "type": "array"
+      "required": [
+        "$replace"
+      ],
+      "type": "object"
     }
-  },
-  "title": "PSIV Mod Patch Schema (dialogue/font.json)",
-  "type": "object"
+  ],
+  "description": "`patches/dialogue/font.json` in an overlay: a sparse patch the kit composes over the root's `dialogue/font.json`.",
+  "title": "PSIV patch: dialogue/font.json"
 }

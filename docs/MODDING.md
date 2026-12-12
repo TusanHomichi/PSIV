@@ -16,8 +16,8 @@ folder.
 > data tables, dialogue edits/additions/deletions, map patches,
 > NPCs/chests/warps, formations, custom scene scripts (`scenes/*.script` /
 > `.json`), custom BGM/SFX audio (`assets/audio/{bgm,sfx}/`), total conversions
-> (`replaces_base` + custom `entry_map`/`entry_spawn`), mod dependencies, and
-> custom art ([roadmap](https://github.com/TusanHomichi/PSIV/issues/814)).
+> (`"kind": "total_conversion"` + custom `entry_map`/`entry_spawn`), mod
+> requirements and load-order rules, and custom art ([roadmap](https://github.com/TusanHomichi/PSIV/issues/814)).
 
 ## Quick start: shareable mod folders
 
@@ -27,7 +27,7 @@ pack files:
 ```text
 mods/
   my-mod/
-    mod.json                      # manifest, dependencies, entry overrides
+    mod.json                      # descriptor: id, version, kind, requirements
     patches/
       battle/enemies.json         # sparse ID-keyed JSON patches
       dialogue/trees.json         # dialogue edits (replace/lines, $add/$delete)
@@ -44,7 +44,8 @@ mods/
    - Set `PSIV_MODS=none` (or `0`) to run the unmodified base pack with all mods
      disabled.
    - Set `PSIV_MODS=/path/to/mod-a:/path/to/mod-b` (use `;` on Windows) to load
-     explicit mod folders in that exact order.
+     explicit mod folders in that exact order (a mod's requirements must come
+     before it).
 2. Otherwise, the install's `mods/` directory (independent of `PSIV_RUNTIME_PACK`,
    so pointing `PSIV_RUNTIME_PACK` at an alternate or read-only base pack still
    uses your writable `mods/` folder):
@@ -52,30 +53,49 @@ mods/
      [where your pack and saves live](PLAYING.md#where-your-pack-and-saves-live)).
    - **Source checkout:** `mods/` at the repository root.
 
-Every enabled mod in `mods/` is sorted by `(order, id)` (lower `order` loads
-first; later mods override earlier ones) and resolved directly in memory over
-the base pack without creating a staging mirror or ever modifying
-`runtime-pack/` or `saves/`. Rebuilding the base pack from your ROM never
-touches `mods/`.
+The load order of `mods/` and which mods are on live in `settings.json`
+(`mods.entries`, first loads first; a later mod overrides an earlier one), kept
+by the **Mods** screen. A mod newly dropped into `mods/` joins the end of the
+order enabled, except a total conversion, which starts disabled so it never
+replaces your game unasked. The order is checked against every mod's
+`requires`, `load_after` and `load_before`; when it breaks one, the game starts
+no mods and offers the order that fixes it
+([When an edit does not fit](#when-an-edit-does-not-fit)). A mod whose folder
+or `mod.json` cannot be read, or a link in `mods/` whose target is gone, is
+skipped and named in `logs/godot.log` (under `PSIV_MODS` it is refused
+instead), and the **Mods** screen keeps the saved list until every mod can be
+read. The same goes for `mods/` itself when it cannot be read, a link whose
+target is gone included; a `mods/` that does not exist is simply empty. Mods
+resolve in memory over the base pack, without a staging mirror and without ever
+modifying `runtime-pack/` or `saves/`. Rebuilding the base pack from your ROM never touches `mods/`.
 
-> **Automatic save isolation:** Modded runs never touch your vanilla
-> `saves/slot_1..3.sram`. Whenever one or more mods are active (and
-> `PSIV_SAVE_DIR` is not set), the game automatically saves into
-> `saves/mods/<profile>/`, where `<profile>` is derived from the active mod
-> IDs in load order (not their version numbers, so updating a mod keeps your
-> progress). A small `mod_profile.json` sidecar is written beside the modded
-> slots without altering `.sram` bytes — so you can still copy a vanilla
+> **Automatic save isolation:** Mods that can change the game never touch your
+> vanilla `saves/slot_1..3.sram`. When an active mod patches a table, adds a
+> scene or map, or sets `entry_map`, or the game runs on a root other than the
+> retail pack (such as the zero-ROM sandbox, which saves in
+> `saves/mods/sandbox/`), and `PSIV_SAVE_DIR` is not set, the game saves into
+> `saves/mods/<profile>/`. `<profile>` is derived from those mods' IDs in load
+> order (not their version numbers, so updating a mod keeps your progress).
+> Mods that only replace art or audio cannot change game state, so they share
+> your vanilla saves. A small `mod_profile.json` sidecar is written beside the
+> modded slots without altering `.sram` bytes — so you can still copy a vanilla
 > `slot_1.sram` into a mod's save folder to test a mod mid-campaign, or set
 > `PSIV_SAVE_DIR` to point anywhere you want. When active mods differ from the
 > save folder's `mod_profile.json` (added, removed, reordered, or version
-> changed), the title screen surfaces an in-game notice.
+> changed), the title screen surfaces an in-game notice. When an older release
+> kept saves for your mods in another folder, the title screen says so once and
+> leaves a `SAVES_MOVED.txt` note there naming the new folder; those saves are
+> never moved or deleted.
 >
 > **In-game Mods indicator and manager:** Whenever one or more mods are active
 > (or discovered under `mods/`), the title screen displays active mods and a
 > **Mods** button (`M`) to inspect load order, view **`[TOTAL CONVERSION]`** and
-> **`Requires:`** badges, toggle mods on/off, and reorder load priority (`Up`/`Dn`)
-> in `settings.json` (read-only when `PSIV_MODS` specifies explicit paths). Vanilla
-> runs with no mods installed keep the retail title screen unchanged.
+> **`Requires:`** badges and each mod's problems, toggle mods on/off, reorder
+> load priority (`Up`/`Dn`), and **Apply Suggested Order** when the current one
+> breaks a mod's rules. **Apply & Reload** checks the new list exactly as the
+> next start will before it writes `settings.json`, and writes nothing if that
+> check fails. The list is read-only when `PSIV_MODS` specifies explicit paths.
+> Vanilla runs with no mods installed keep the retail title screen unchanged.
 
 ## Modding with an AI assistant
 
@@ -100,63 +120,58 @@ release folder) to create a mod:
 
 ## `mod.json` manifest
 
-```json
+```json mod.json
 {
-  "format_version": 1,
+  "schema_version": 1,
   "id": "hard-mode",
   "name": "Hard Mode",
   "version": "1.0.0",
-  "author": "Your Name",
+  "kind": "overlay",
+  "authors": ["Your Name"],
   "description": "Raises early enemy HP and tweaks Hahn's BioPlant greeting",
-  "pack_format_version": 4,
-  "order": 100,
-  "enabled": true
+  "requires": {"base-fixes": "*"},
+  "load_after": ["base-fixes"],
+  "game": {"psiv": {}}
 }
 ```
 
-- `id`: 1–64 lowercase ASCII letters, digits, `-` or `_` (excluding reserved
-  Windows device names such as `con` or `nul`).
-- `order`: optional integer (default `100`); lower loads first, ties break by `id`.
-- `enabled`: optional boolean (default `true`); set `false` to disable without
-  deleting the folder (player toggles and load-order overrides in **Mods** save to
-  `settings.json`).
-- `dependencies`: optional list of prerequisite mod IDs (validated against
-  enabled mods and checked for cycles).
-- `replaces_base`: optional boolean marking a total conversion mod.
-- `entry_map` and `entry_spawn`: optional starting map ID (`u16`) and spawn/entrance
-  index (`u16`, defaults to `0` when omitted; requires `entry_map`) to open New
-  Game directly onto that map instead of the retail opening event (`event 0`).
+- `schema_version`: `1`, the version of `mod.json` itself.
+- `id`: 1–64 lowercase ASCII letters, digits, `.`, `-` or `_`, starting with a
+  letter or digit (excluding reserved Windows device names such as `con` or
+  `nul`).
+- `version`: a semantic version (`1.0.0`, `2.0.0-beta.1`).
+- `kind`: `overlay` for a mod that patches the game; `total_conversion` for a
+  complete pack that replaces the game's data (it carries whole tables at
+  their pack paths rather than `patches/`, and starts disabled when first
+  found).
+- `requires`: mods that must be enabled and load earlier, each with a
+  version range (`"*"` for any, `">=1.2.0"`, `"^1.0"`).
+- `load_after` / `load_before`: mods this one must follow or precede when
+  both are enabled, without requiring them.
+- `conflicts`: mods (and version ranges) this one cannot run with.
+- `game.psiv.entry_map` and `game.psiv.entry_spawn`: optional starting map ID
+  (`u16`) and spawn/entrance index (`u16`, defaults to `0` when omitted;
+  requires `entry_map`) to open New Game directly onto that map instead of
+  the retail opening event (`event 0`).
 - Published JSON Schema: [`docs/schemas/mod.schema.json`](schemas/mod.schema.json)
   (with strict `additionalProperties: false` matching the runtime loader).
 
-### Version compatibility policy
+A mod carries no load position or on/off switch of its own: the **Mods**
+screen keeps both in `settings.json`. A `mod.json` written for an earlier
+release (`format_version`, `pack_format_version`, `order`, `enabled`,
+`dependencies`, `replaces_base`, a single `author`) is refused with the
+change each old field needs.
 
-`mod.json` carries two integer format versions checked against explicit
-inclusive compatibility ranges in
-[`rust/psiv-data/src/mods/compat.rs`](../rust/psiv-data/src/mods/compat.rs):
+### Pack format and compatibility
 
-- **`format_version`** (current `1`, supported `1..=1`): schema version of
-  `mod.json` itself.
-- **`pack_format_version`** (optional, defaults to current `4`, supported
-  `2..=4`): target runtime pack format version. The base pack itself must be
-  the current format: one an older PSIV built is refused at startup, before
-  any mod loads, and the setup screen rebuilds it from your ROM. Mods inside
-  the supported range keep loading over the rebuilt pack.
-
-Additive vs. breaking bumps follow one rule for both versions:
-
-- **Additive bump** (new optional fields or new pack tables that leave existing
-  patches intact): the current/maximum version increments while the minimum
-  supported version stays pinned. Existing mods declaring an older version
-  inside `min..=max` continue to load without edits, and `apply_mods` still
-  validates every patched table fail-closed against the loaded pack.
-- **Breaking bump** (renamed/removed fields, changed patch keys, or
-  incompatible layouts): the minimum supported version advances to the new
-  version. Mods targeting an older version fail closed with an error naming the
-  mod, declared version, supported range, and upgrade step (`psiv-pack mod check`).
-- **Newer-than-build version**: a mod declaring a version above this build's
-  maximum fails closed and directs the player to update PSIV (and rebuild the
-  runtime pack) or lower `pack_format_version` if no newer fields are used.
+The base pack carries its own `mod.json` (`kind` `base`, or `sandbox` for the
+zero-ROM starter pack) and declares the pack format it was built in
+(`manifest.json` `format_version`, now `5`). A base pack an older PSIV built is
+refused at startup, before any mod loads, and the setup screen rebuilds it from
+your ROM. Mods declare no pack format: every patch is checked against the pack
+this build reads, field by field, so a mod keeps loading across releases as
+long as the fields it edits still exist, and a field that was renamed or
+removed fails closed naming the mod, the file and the place.
 
 ## CLI tools (`psiv-pack mod`)
 
@@ -167,8 +182,8 @@ source checkout, replace `psiv-pack` with
 
 | Command | What it does |
 | --- | --- |
-| `psiv-pack mod init <out-dir> --id <id> [--name <name>] [--version <ver>]` | Scaffolds a mod folder (`mod.json`, `patches/`, `assets/`). |
-| `psiv-pack mod check <base-pack> <mod-dir>...` | Layers one or more mods over `<base-pack>`, runs full schema and `scenes/*.script`/`.json` compilation validation (including pack cross-references), and reports shareability notes/warnings (without failing original hand-drawn assets or private local mods). |
+| `psiv-pack mod init <out-dir> --id <id> [--name <name>] [--version <ver>] [--author <author>]... [--description <desc>] [--requires <id>]... [--load-after <id>]... [--total-conversion] [--entry-map <u16>] [--entry-spawn <u16>]` | Scaffolds a mod folder (`mod.json`, `patches/`, `assets/`, `scenes/`). `--requires` adds `"<id>": "*"` to `requires`; edit the range by hand to pin a version. |
+| `psiv-pack mod check <base-pack> <mod-dir>... [--strict]` | Layers one or more mods over `<base-pack>` in the order given, runs full schema and `scenes/*.script`/`.json` compilation validation (including pack cross-references), and reports shareability notes/warnings (without failing original hand-drawn assets or private local mods; `--strict` fails on a warning). |
 | `psiv-pack mod diff <base-pack> <edited-pack> <out-dir> [--id <id>] [--name <name>] [--version <ver>] [--allow-derived]` | Diffs an edited pack copy against `<base-pack>` into sparse JSON patches and brand-new assets; refuses whole unkeyed base arrays and modified base-path binary assets unless `--allow-derived` is passed. |
 | `psiv-pack mod schema <out-dir> [--check]` | Generates Draft 2020-12 JSON Schema files from `psiv-data` into `<out-dir>` (or with `--check`, verifies `<out-dir>` is byte-for-byte in sync with `psiv-data`). |
 
@@ -181,33 +196,45 @@ are what the loader accepts, and the published Draft 2020-12 JSON Schemas under
 in sync by unit tests and `psiv-pack mod schema docs/schemas --check`). Under
 `patches/<file>`:
 
-- **ID-keyed record arrays** accept either an ID-keyed object
-  (`{"10": {"hp": 99}}`) or an array of partial objects carrying that key
-  (`[{"id": 10, "hp": 99}]`), with strict unknown-field rejection
-  (`additionalProperties: false`). Targeting an unknown ID in an edit patch
-  always fails closed so a typo never silently creates a broken record.
-- **Explicit additive record creation (`"$add"`)** is supported in the
-  data-driven tables below:
-  - `dialogue/trees.json` → `trees.*.entries` (keyed by `id`; accepts complete
-    entries or `{"id": <n>, "lines": [...]}` shorthand);
-  - `maps/<id>_<symbol>.json` → `npcs`, `treasure_chests`, `warps` (keyed by
-    `index`);
-  - `battle/formations.json` → `formations` (keyed by `id`).
-  New records live in an explicit `"$add": [ ... ]` list inside the table's
-  object patch, must carry all required fields (enforced by both the published
-  JSON Schemas and the runtime loader), and automatically keep table-level
-  counts (`formation_count`, `entry_count`) consistent. In the same tables, an
-  explicit `"$delete": [ ... ]` list of record keys on the table object (for
-  example `{"formations": {"$delete": [504]}}` or `{"entries": {"$delete": [1]}}`)
-  removes those records during overlay resolution; dense positional tables
-  (`trees.*.entries`, `npcs`, `treasure_chests`, `warps`) only allow contiguous
-  tail deletes so surviving records keep their indices.
+- **Keyed tables** take an object keyed by each record's key
+  (`{"10": {"hp": 99}}`) that edits only the fields you name. Unknown fields
+  are refused (`additionalProperties: false`), and editing a key the table
+  does not have fails closed, so a typo never creates a broken record. A
+  record you write in full replaces it with `{"$replace": {...}}`; an optional
+  field is removed with `{"$unset": true}`; a list that is not a keyed table is
+  written whole.
+- **New records (`"$add"`)** go in an object keyed by the new record's key,
+  inside the table's patch: `{"formations": {"$add": {"504": {...}}}}`. The
+  record leaves out its key field (the object key supplies it) and must carry
+  every other required field. These tables accept additions:
+  - `battle/enemies.json` `enemies`, `battle/enemy_animations.json`
+    `animations`, `battle/equipment.json` `items`, `battle/formations.json`
+    `formations` and `boss_formations`;
+  - `dialogue/trees.json` `trees` and `trees.*.entries` (a new entry may be
+    written as `{"lines": [...]}`), `dialogue/portraits.json` `portraits`;
+  - `maps/<id>_<symbol>.json` `npcs`, `treasure_chests`, `warps`,
+    `interaction_areas`, `custom_triggers`;
+  - `shops.json` `inventories`, `inns`, `counters`; `sprites/*.json` `sheets`;
+    `presentation/panels.json` `panels`.
+
+  Counts the game derives from a table (`count`, `formation_count`,
+  `entry_count`, ...) are kept in step for you; a patch never writes them.
+- **Deleting records (`"$delete"`)**: a list of keys on the table's patch
+  (`{"formations": {"$delete": [504]}}`) removes those records in the same
+  tables. Positional tables (`trees.*.entries`, `npcs`, `treasure_chests`,
+  `warps`) add records only at the next position and delete only from the end,
+  so surviving records keep their indices.
 - **2D tile/cell grids** (`collision.rows`, `vehicle_battle.rows`,
   `layout_variants.*.collision.rows`, `layout_variants.*.vehicle_battle.rows`,
   and `battle/formations.json` `position_grids.*.cells`) accept a sparse cell
-  patch `{"cells": [[row, col, value], ...]}` (or explicit objects
-  `{"row": r, "col": c, "value": v}`), validating bounds, types, value ranges,
-  duplicate targets, and unknown fields fail-closed.
+  patch `{"cells": [[row, col, value], ...]}`, validating bounds, value ranges
+  and duplicate targets fail-closed.
+- **Two mods writing the same field or replacing the same asset** must say
+  which wins: the later one `requires` or `load_after`s the earlier (or the
+  earlier one `load_before`s it). Without that, the game refuses the pair,
+  naming both mods and the place, rather than letting the load order pick
+  silently; it refuses a mod that deletes a record an unrelated mod edits the
+  same way.
 
 | To change | Pack file | Keyed arrays / sparse grids | Published JSON Schema |
 | --- | --- | --- | --- |
@@ -222,7 +249,7 @@ in sync by unit tests and `psiv-pack mod schema docs/schemas --check`). Under
 | Shops and inns | `shops.json` | `inventories` → `index`, `inns` → `index`, `counters` → `id`, `portraits` → `png` | [`shops.schema.json`](schemas/patches/shops.schema.json) |
 | Maps: collision, warps, NPCs, treasures, updates | `maps/<id>_<symbol>.json` (art: `.png`, `_over.png`) | `npcs`, `warps`, `treasure_chests`, `interaction_areas`, `map_updates`, `patch_tiles.tiles` → `index`; `layout_variants` → `png`; `overworld_patches` → `event_flag`; `collision.rows` & `vehicle_battle.rows` sparse cell grids | [`map.schema.json`](schemas/patches/map.schema.json) |
 | Travel, title, ship menu, panels | `travel.json`, `title/sound_test.json`, `title/palette_cycle.json`, `ship_menu/ship_menu.json`, `presentation/panels.json` | `towns` → `town_flag`, `dungeons` → `index`, `world_maps` → `name`, `tracks` → `index`, `frames` → frame number, `windows` / `place_windows` → `id`, `panels` → `id` | [`travel.schema.json`](schemas/patches/travel.schema.json), [`sound_test.schema.json`](schemas/patches/title/sound_test.schema.json), [`palette_cycle.schema.json`](schemas/patches/title/palette_cycle.schema.json), [`ship_menu.schema.json`](schemas/patches/ship_menu/ship_menu.schema.json), [`panels.schema.json`](schemas/patches/presentation/panels.schema.json) |
-| New-game starting state | `game_start.json` | recursive JSON merge | [`game_start.schema.json`](schemas/patches/game_start.schema.json) |
+| New-game starting state | `game_start.json` | sparse field edits | [`game_start.schema.json`](schemas/patches/game_start.schema.json) |
 | Sprites, battle art & sound | `sprites/`, `battle/art/`, `sound/` | `sheets` → `id`, `backgrounds` / `frames` → `index`, `tiles` → `vram_tile`, music/sfx `records` → `id` (`tracks` → `track_id`, `voices` → `index`), plus original assets in `assets/` | [`sprite.schema.json`](schemas/patches/sprite.schema.json), [`sound/`](schemas/patches/sound/) |
 
 ## Example 1: change an enemy's stats
@@ -231,7 +258,7 @@ The first random battle of the game, in the Academy basement, is two Zoran
 Bults (enemy `10`, formation `$8A`) with 25 HP each. Scaffold a mod folder with
 `psiv-pack mod init` and create `patches/battle/enemies.json` inside it:
 
-```json
+```json patches/battle/enemies.json
 {
   "enemies": {
     "10": {
@@ -267,7 +294,7 @@ that update `segments`, `pages`, and `text` in lockstep automatically:
 - **`"replace": [["old", "new"], ...]`** — replaces matching text while keeping
   every portrait, newline, and control code intact:
 
-```json
+```json patches/dialogue/trees.json
 {
   "trees": {
     "34": {
@@ -287,7 +314,9 @@ that update `segments`, `pages`, and `text` in lockstep automatically:
   replaces the entry's text cleanly (keeping any leading portrait unless
   `"keep_portrait": false`).
 
-`"replace"` and `"lines"` cannot both edit the same entry, and an empty
+The same shorthands edit the party's "nothing here" lines
+(`system_messages.messages`, keyed by character slot). `"replace"` and
+`"lines"` cannot both edit the same entry, and an empty
 search string in `"replace"` or an empty page (`[]`) in `"lines"` fails closed.
 Dialogue is checked for lines that fit the window (at most 32 characters, two
 lines a window) and characters present in `dialogue/font.json`.
@@ -298,7 +327,7 @@ To change individual 16×16 collision cells in `maps/010_Piata.json` without
 embedding the retail 64×64 grid, write a sparse cell patch in
 `patches/maps/010_Piata.json`:
 
-```json
+```json patches/maps/010_Piata.json
 {
   "collision": {
     "rows": {
@@ -310,8 +339,7 @@ embedding the retail 64×64 grid, write a sparse cell patch in
 }
 ```
 
-Each entry is `[row, col, value]` (or `{"row": 1, "col": 1, "value": 8}`),
-where `row` is `y` (`0..height_cells`), `col` is `x` (`0..width_cells`), and
+Each entry is `[row, col, value]`, where `row` is `y` (`0..height_cells`), `col` is `x` (`0..width_cells`), and
 `value` is a 4-bit retail collision code (`0` normal walkable, `1` map change,
 `2` recovery, `8` solid wall, `9` water, `10` sand, `11` ice, `12` shop).
 Out-of-bounds coordinates, invalid codes (`> 15`), duplicate `(row, col)`
@@ -319,19 +347,17 @@ targets, and unknown fields are rejected fail-closed.
 
 ## Example 4: add new records (`"$add"`)
 
-To append a new record to an additive-capable ID-keyed table — `trees.*.entries`
-in `dialogue/trees.json`, `npcs` / `treasure_chests` / `warps` in
-`maps/<id>_<symbol>.json`, or `formations` in `battle/formations.json` — place
-complete records under an explicit `"$add"` array inside the table patch. For
-example, `patches/battle/formations.json` can add formation `504` (two Zoran
-Bults) without copying the retail formation list or hardcoding `formation_count`:
+To add a record to a table that accepts additions (listed under
+[What each file holds](#what-each-file-holds-and-its-patch-key)), put it under
+`"$add"` in the table's patch, keyed by its new key. For example,
+`patches/battle/formations.json` can add formation `504` (two Zoran Bults)
+without copying the retail formation list or writing `formation_count`:
 
-```json
+```json patches/battle/formations.json
 {
   "formations": {
-    "$add": [
-      {
-        "id": 504,
+    "$add": {
+      "504": {
         "ambush_chance": 0,
         "run_chance": 0,
         "can_run": true,
@@ -344,30 +370,29 @@ Bults) without copying the retail formation list or hardcoding `formation_count`
           { "slot": 2, "enemy_id": 10, "position": 26 }
         ]
       }
-    ]
+    }
   }
 }
 ```
 
-Additive rules across mods and `psiv-pack mod diff`:
+The new record is written whole, as the pack stores it (its `enemies` list
+carries each `slot`). Additive rules across mods and `psiv-pack mod diff`:
 
 - **Fail-closed edits vs. additions:** editing a nonexistent ID (e.g.
   `{"504": {"run_chance": 8}}`) still fails closed; only `"$add"` creates a new
   record, and every added record must satisfy the full schema and all
   cross-references (existing enemy/item/dialogue/sprite/map IDs and in-bounds
   map coordinates).
-- **Deterministic multi-mod ordering and conflicts:** added records append after
-  base records in `(mod load order, $add array order)`. Positional tables
-  (`trees.*.entries`, `npcs`, `treasure_chests`, `warps`) require sequential
-  dense IDs/indexes matching their resulting list position. A later mod may edit
-  a record added by an earlier mod using normal `"<id>": {...}` syntax, while
-  adding an ID that already exists in the base pack or was already added by
-  another active mod fails closed naming the mod, file, and conflicting ID.
-- **Automatic count reconciliation & diff round-trip:** `formation_count` and
-  dialogue `entry_count` update automatically when records are added, and
-  `psiv-pack mod diff` exports appended records cleanly under `"$add"` (using
-  `lines` shorthand for plain new dialogue entries) so exported mods stay
-  shareable and composable.
+- **Deterministic multi-mod ordering and conflicts:** added records follow the
+  base records in mod load order. Positional tables (`trees.*.entries`, `npcs`,
+  `treasure_chests`, `warps`) take only the next position. A later mod may edit
+  a record an earlier mod added with the normal `"<id>": {...}` syntax, while
+  adding an ID that already exists in the base pack or that another active mod
+  added fails closed naming the mod, file, and conflicting ID.
+- **Automatic counts & diff round-trip:** `formation_count` and dialogue
+  `entry_count` follow the records, and `psiv-pack mod diff` exports added
+  records whole under `"$add"`, so exported mods stay shareable and
+  composable.
 
 ## Custom scenes (`scenes/*.script` and `scenes/*.json`)
 
@@ -422,6 +447,12 @@ example `assets/maps/010_Piata.png`, `assets/maps/010_Piata_over.png`, or
   `assets/maps/<name>.png` (which is rewritten to indices at load) or supply
   `assets/maps/<name>_indices.png` explicitly (where each pixel's red channel
   holds the CRAM slot 0–31 and alpha holds transparency).
+- **Choosing per picture (`palette`):** a map patch can say how each of its
+  pictures draws: `{"palette": {"maps/010_Piata_over.png": "baked"}}` in
+  `patches/maps/010_Piata.json` drops the live-palette redirect, and `"live"`
+  adds it back. `"live"` needs an `_indices.png` at least as new as the art:
+  a mod that replaces the art but not its index image is refused there, since
+  the old index image would draw the old pixels.
 
 - **Brand-new non-table JSONs under `assets/` only:** `.json` files placed
   under `assets/` cannot shadow an existing base-pack file or use a pack-table
@@ -434,14 +465,23 @@ example `assets/maps/010_Piata.png`, `assets/maps/010_Piata_over.png`, or
 
 The loader refuses any mod that violates the schema and names **the mod, the
 file, and the place** — in `psiv-pack mod check`, in `logs/godot.log`, and on
-an in-game startup error screen with **Disable & Retry**, **Retry**, and
-**Launch Unmodified** actions.
-For example, setting `"hp": 70000` (HP is a 16-bit `u16`, at most 65535) fails
-with:
+an in-game startup error screen. Its actions:
+
+- **Disable `<mod>` & Retry** turns the named mod off in `settings.json` and
+  starts again;
+- **Apply Suggested Order & Retry**, when the load order breaks a mod's
+  `requires`, `load_after` or `load_before` and another order satisfies them
+  all, saves that order and starts again;
+- **Retry** starts again after you fix the files;
+- **Launch Unmodified** runs this session without mods, leaving
+  `settings.json` as it was.
+
+The first two are offered only for mods in `mods/`, and only while
+`settings.json` can be written. For example, setting `"hp": 70000` (HP is a 16-bit
+`u16`, at most 65535) fails with:
 
 ```text
-mod `tough-zoran` (battle/enemies.json): could not parse .../battle/enemies.json:
-invalid value: integer `70000`, expected u16 at line 1 column ...
+mod `tough-zoran` (patches/battle/enemies.json): error: [tough-zoran] OutOfRange at `/enemies/10/hp`
 ```
 
 ## Edit-a-copy workflow (`psiv-pack mod diff`) and shareability
@@ -461,10 +501,8 @@ psiv-pack mod check runtime-pack mods/my-mod
 By default, `psiv-pack mod diff` fails closed so exported mods never leak
 cartridge-derived base data:
 
-- **Allowed by default:** sparse ID-keyed table edits, newly appended records in
-  additive-capable tables (`"$add"` in `dialogue/trees.json` `trees.*.entries`,
-  `maps/*.json` `npcs`/`treasure_chests`/`warps`, and `battle/formations.json`
-  `formations`), sparse cell-level grid edits (`collision.rows`,
+- **Allowed by default:** sparse ID-keyed table edits, new records in tables
+  that accept additions (exported under `"$add"`), sparse cell-level grid edits (`collision.rows`,
   `vehicle_battle.rows`, `layout_variants.*.collision.rows`,
   `position_grids.*.cells`), dialogue text edits (exported as `replace` /
   `lines` shorthands), scalar/object field edits, and **brand-new** asset files
@@ -477,6 +515,12 @@ cartridge-derived base data:
      `maps/010_Piata.png` or a base sound file inside `my-edited-pack`) —
      `mod diff` cannot tell whether a modified base file is original hand-drawn
      art or recolored cartridge pixels.
+
+A **new map** in the edited copy (a `maps/<id>_<symbol>.json` the base pack
+does not have) is exported whole under `patches/maps/`, as a mod writes it.
+Leave out what the pack builder records about the cartridge (`id_hex`
+wherever it appears, and `record_offset`) or the export is refused;
+`format_version` is the pack's and is left out for you.
 
 When an edit is refused, `psiv-pack mod diff` exits with an error naming the
 offending file and field without touching the output folder.

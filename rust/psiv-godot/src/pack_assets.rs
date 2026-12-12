@@ -106,7 +106,6 @@ impl PackAssets {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psiv_data::mods::discover_mods;
     use std::fs;
 
     #[test]
@@ -128,7 +127,7 @@ mod tests {
     }
 
     #[test]
-    fn pack_assets_layers_mods_without_staging_dir() {
+    fn an_incomplete_base_pack_defers_to_setup_and_never_stages_mods() {
         let scratch = psiv_testkit::scratch_dir("godot-pack-assets-layered");
         let base = scratch.join("runtime-pack");
         let mods_dir = scratch.join("mods");
@@ -137,23 +136,23 @@ mod tests {
         fs::write(base.join("maps/a.png"), b"base-a").unwrap();
         fs::write(base.join("maps/b.png"), b"base-b").unwrap();
 
-        crate::test_support::install_mod(&mods_dir, "one", 10, &[("assets/maps/a.png", b"one-a")]);
-        crate::test_support::install_mod(&mods_dir, "two", 20, &[("assets/maps/a.png", b"two-a")]);
+        crate::test_support::install_mod(&mods_dir, "one", &[("assets/maps/a.png", b"one-a")]);
+        crate::test_support::install_mod(&mods_dir, "two", &[("assets/maps/a.png", b"two-a")]);
 
-        let discovered = discover_mods(&mods_dir).unwrap();
-        assert_eq!(discovered.len(), 2);
-
-        // Verify install::apply_active_mods does not create `_active_pack` even
-        // when it meets a synthetic minimal pack without full tables. Such a
-        // base is the pack's problem, not the mods': it comes back unmodified,
-        // for `Field::ready` to send to setup.
+        // A base without full tables (or its `mod.json`) is the pack's
+        // problem, not the mods': it comes back unmodified, for
+        // `Field::ready` to send to setup, and nothing is staged on disk.
         let install = crate::install::Install::Checkout {
             root: scratch.to_path_buf(),
         };
-        let boot = crate::install::apply_active_mods(&install, &base)
+        let source = crate::install::ModSourceMode::Directory {
+            mods_dir: mods_dir.clone(),
+        };
+        let folder = crate::mod_boot::folder_catalog(&install, &base);
+        let boot = crate::mod_boot::boot(source, folder, &base, &psiv_data::ModSettings::default())
             .expect("an incomplete base pack defers to setup instead of failing the mods");
         assert!(boot.validated.is_none());
-        assert!(boot.overlay.active_mods().is_empty());
+        assert!(boot.overlay.active_packs().is_empty());
         assert!(
             !mods_dir.join("_active_pack").exists(),
             "mods/_active_pack must never be created"

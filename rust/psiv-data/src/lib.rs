@@ -111,8 +111,8 @@ pub use game_data::GameData;
 pub use guild::{GUILD_JOBS, GuildBoard, GuildFile, GuildLine};
 pub use ids::{MapId, RomHash};
 pub use manifest::{
-    GameStartFacing, GameStartMap, GameStartSummary, Manifest, MapEntry, PACK_FORMAT_VERSION,
-    RomInfo, SkippedMap,
+    GameStartFacing, GameStartMap, GameStartSummary, MANIFEST_NAME, Manifest, MapEntry,
+    PACK_FORMAT_VERSION, RomInfo, SkippedMap,
 };
 pub use map::{
     COLLISION_CELL_PIXELS, Cell, CellPos, CellRect, ChunkDefCopy, ContentsType,
@@ -128,7 +128,7 @@ pub use map::{
     ConveyorGroup, MapUpdate, PaletteCycle, PalettePhase, PaletteWrite, ScrollMode, UpdateBank,
     UpdateGate, UpdateProgram,
 };
-pub use mods::{MOD_SCENES_DIR, PackOverlay, ValidatedPack, discover_enabled_mods_with_settings};
+pub use mods::{MOD_SCENES_DIR, PackOverlay, ValidatedPack};
 pub use new_game::{
     Event as HandoffEvent, File as GameStartFile, FlagList, Flags as NewGameFlags,
     Handoff as TitleHandoff, Init as NewGameInit, NewGame, Settings as NewGameSettings,
@@ -138,6 +138,7 @@ pub use presentation::credits::{
     CREDITS_FILE, CREDITS_VERSION, CreditsArt, CreditsCommands, CreditsFontUpload, CreditsMapping,
     CreditsPalette, CreditsText, EndingCreditsAssets,
 };
+pub use presentation::manifest as panel_manifest;
 pub use presentation::{PRESENTATION_FILE, PanelPalette, ScenePalettes};
 pub use scene_script::{
     SceneScriptError, SceneSymbolTable, SpannedSceneProgram, parse_scene_script,
@@ -148,11 +149,10 @@ pub use settings::{
     ActionBinding, AspectMode, AudioSettings, AudioSourceMode, BattleRngMode, BindingSlot,
     ControlLayoutPreset, ControllerGlyphs, DEADZONE_PCT_RANGE, DEFAULT_BATTLE_RNG_SEED,
     FramePacing, GameplaySettings, GraphicsSettings, InputSettings, JoyAxisBinding,
-    KNOWN_INPUT_ACTIONS, MIN_SUPPORTED_SETTINGS_FORMAT_VERSION, MONITOR_INDEX_RANGE,
-    ModUserSettings, PERCENT_RANGE, PillarboxStyle, PlayerSettings, SETTINGS_FILE,
-    SETTINGS_FORMAT_VERSION, SETTINGS_SCHEMA_FILE, ScalingMode, SettingsError, SettingsPreset,
-    ShaderPreset, TURBO_MULTIPLIER_RANGE, TextSpeed, UI_SCALE_PCT_VALUES, WINDOW_SCALE_RANGE,
-    WindowMode, action_bindings_for_preset, default_action_bindings,
+    KNOWN_INPUT_ACTIONS, MONITOR_INDEX_RANGE, ModSettings, PERCENT_RANGE, PillarboxStyle,
+    PlayerSettings, PsivSettings, SETTINGS_FILE, SETTINGS_SCHEMA_FILE, ScalingMode, SettingsError,
+    SettingsPreset, ShaderPreset, TURBO_MULTIPLIER_RANGE, TextSpeed, UI_SCALE_PCT_VALUES,
+    WINDOW_SCALE_RANGE, WindowMode, action_bindings_for_preset, default_action_bindings,
 };
 pub use ship_menu::{
     BackgroundRecord, COVER_AIR_CASTLE, COVER_KURAN, COVER_RYKROS, Colors, FlightCaption,

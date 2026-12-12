@@ -381,12 +381,13 @@ impl Field {
         let install = Install::current();
         let (selected, _) = install::pack_directory(&install);
         let base_pack = PackPaths::of(selected).read;
-        let user_mods = self.settings_store.settings().mods.clone();
+        let saved = self.settings_store.mods().clone();
 
         // Phase 1: Validate & build everything off to the side before mutating live state.
-        let mut mod_boot =
-            install::apply_active_mods_with_settings(&install, &base_pack, &user_mods)
-                .map_err(|(_, err)| err.to_string())?;
+        let source = install::current_mod_source(&install);
+        let folder = crate::mod_boot::folder_catalog(&install, &base_pack);
+        let mut mod_boot = crate::mod_boot::boot(source, folder, &base_pack, &saved)
+            .map_err(|failure| failure.error.to_string())?;
         let validated = mod_boot.validated.take();
         let startup =
             StartupPack::load(&mod_boot.overlay, validated).map_err(|err| err.to_string())?;
@@ -397,8 +398,7 @@ impl Field {
         };
         let sound_bank = crate::audio::sound_bank_from_data(startup.data.sound())?;
 
-        let active_mods = mod_boot.overlay.active_mods().to_vec();
-        let resolved_save = crate::save_dir::session_store(&active_mods);
+        let resolved_save = crate::save_dir::session_store(&mod_boot.overlay);
         let store = resolved_save.store;
         let battle_rng = self.core_battle_rng();
         let boot_config = crate::boot::BootSessionConfig {
@@ -432,7 +432,18 @@ impl Field {
             .map_err(|err| err.to_string())?;
 
         // Phase 2: Commit the validated swap to `Field` and rebuild presentation assets.
-        let active_count = active_mods.len();
+        let active_count = mod_boot.overlay.active_packs().len();
+        let title_state = ModTitleState::new(
+            mod_boot.source.clone(),
+            &base_pack,
+            &mod_boot.overlay,
+            saved,
+        )
+        .with_saves(
+            store.as_ref().map(|s| s.directory().to_path_buf()),
+            resolved_save.notice,
+        )
+        .with_settings_writable(!self.settings_store.is_verification_neutral());
         let set = new_session.runtime().dialogue_pack().clone();
         let ship_menu = new_session.runtime().data().ship_menu().cloned();
         let guild = new_session.runtime().data().guild().cloned();
@@ -504,15 +515,7 @@ impl Field {
         self.set_letterbox(false);
 
         let watch_roots = watch_roots_for_source(&mod_boot.source);
-        self.mod_title_state = Some(
-            ModTitleState::with_user_mods(
-                mod_boot.source,
-                active_mods,
-                resolved_save.notice,
-                user_mods,
-            )
-            .with_save_dir(store.as_ref().map(|s| s.directory().to_path_buf())),
-        );
+        self.mod_title_state = Some(title_state);
         self.session = Some(new_session);
         let _ = self.hot_reload.sync_watch_roots(&watch_roots);
 

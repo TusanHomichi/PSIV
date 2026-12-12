@@ -697,8 +697,9 @@ mod tests {
         );
     }
 
-    /// Replacing `assets/maps/010_Piata.png` without `_indices.png` causes
-    /// `PackOverlay` to drop the `map_update_images` redirect for that PNG so
+    /// Replacing `assets/maps/010_Piata.png` without `_indices.png` makes the
+    /// map load (`GameData::load_overlay`) drop the `map_update_images`
+    /// redirect for that PNG so
     /// the renderer routes through `Rewrite` (live CRAM if indexed, baked if
     /// RGB/RGBA) instead of loading the base `_indices.png`; patch atlases then
     /// follow the map's actual `indexed` state (`false` -> `Baked`).
@@ -726,7 +727,7 @@ mod tests {
             MapImageSource::PackIndex("maps/010_Piata_indices.png")
         );
 
-        // After `PackOverlay` drops the stale redirect for a replaced `.png`:
+        // After the map load drops the stale redirect for a replaced `.png`:
         images.remove("maps/010_Piata.png");
         assert_eq!(
             map_image_source(true, Some(&images), "maps/010_Piata.png"),

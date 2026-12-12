@@ -346,6 +346,19 @@ impl OptionsOverlay {
 }
 
 impl Field {
+    /// Tells the player what loading `settings.json` found (a migration, a
+    /// damaged file set aside) and, while saving is locked or failing, why.
+    pub(crate) fn announce_settings_status(&mut self) {
+        if let Some(notice) = self.settings_store.load_notice() {
+            godot_warn!("settings: {notice}");
+            self.show_toast(ToastTone::Info, "Settings", &notice);
+        }
+        if let Some(note) = self.settings_store.status_note() {
+            godot_warn!("settings: {note}");
+            self.show_toast(ToastTone::Warning, "Settings Not Saved", &note);
+        }
+    }
+
     pub(crate) fn core_battle_rng(&self) -> psiv_core::BattleRngMode {
         let gp = &self.settings_store.settings().gameplay;
         match gp.battle_rng_mode {
@@ -440,10 +453,9 @@ impl Field {
             .as_mut()
             .and_then(|ui| ui.bind_mut().take_dirty());
         if let Some((flags, updated)) = dirty {
-            *self.settings_store.settings_mut() = updated;
-            if let Err(err) = self.settings_store.save() {
+            if let Err(err) = self.settings_store.replace_game(updated) {
                 godot_warn!("settings save failed: {err}");
-                self.show_toast(ToastTone::Warning, "Settings Not Saved", &err.to_string());
+                self.show_toast(ToastTone::Warning, "Settings Not Saved", &err);
             }
             self.apply_live_settings(flags.window, flags.window_size);
         }

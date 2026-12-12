@@ -11,7 +11,7 @@ use std::rc::Rc;
 use godot::classes::ImageTexture;
 use godot::prelude::*;
 use psiv_data::DialogueSet;
-use serde::Deserialize;
+use psiv_data::panel_manifest::PanelManifest;
 
 use super::picture::PictureAsset;
 use super::temporary_sprite_asset::TemporarySpriteAsset;
@@ -20,118 +20,6 @@ use crate::pack_assets::PackAssets;
 use crate::view::{SpriteStrip, sprite_sequences};
 use crate::window_chrome::WindowTiles;
 use psiv_data::color::IndexLayout;
-
-#[derive(Debug, Deserialize)]
-struct PanelManifest {
-    panels: Vec<PanelRecord>,
-    #[serde(default)]
-    opening_background: Option<OpeningBackgroundRecord>,
-    #[serde(default)]
-    temporary_objects: Vec<TemporaryObjectRecord>,
-    #[serde(default)]
-    portraits: Vec<PortraitRecord>,
-    #[serde(default)]
-    scene_pictures: Vec<ScenePictureRecord>,
-}
-
-/// A plane-A picture a scene draws itself ([retired presentation_pack](https://github.com/TusanHomichi/PSIV/blob/902868b517fd6b8eb0aee15b5dd500623cc7954c/psiv_tools/presentation_pack.py),
-/// `decode_scene_picture`), keyed by the `LoadSceneAsset` source of its cells.
-#[derive(Debug, Deserialize)]
-struct ScenePictureRecord {
-    source_rom_addr: String,
-    png: String,
-    /// The `LoadArt` source its cells index into, and its VRAM tile (including
-    /// any palette/priority bits from the Enigma base word).
-    art: String,
-    art_tile: u16,
-    #[serde(default)]
-    screen_x: i32,
-    #[serde(default)]
-    screen_y: i32,
-}
-
-#[derive(Debug, Deserialize)]
-struct OpeningBackgroundRecord {
-    /// Oracle-measured top of the narration image band in the 320x224 frame.
-    screen_y: f32,
-}
-
-#[derive(Debug, Deserialize)]
-struct PanelRecord {
-    id: u16,
-    png: String,
-    /// Layer A's art tile; its palette select is the line A draws from.
-    #[serde(default = "no_layer")]
-    art_tile_a: u16,
-    /// Layer B's art tile, `$FFFF` when the panel has one layer.
-    #[serde(default = "no_layer")]
-    art_tile_b: u16,
-}
-
-const fn no_layer() -> u16 {
-    0xFFFF
-}
-
-#[derive(Debug, Deserialize)]
-struct TemporaryObjectRecord {
-    object_id: u16,
-    art_tile: u16,
-    png: String,
-    frame_width: i32,
-    frame_height: i32,
-    origin_x: i32,
-    origin_y: i32,
-    sequences: BTreeMap<String, AnimationRecord>,
-    #[serde(default)]
-    playback_sequence: Option<String>,
-    #[serde(default)]
-    playback_once: bool,
-    #[serde(default)]
-    load_art: Option<LoadArtRecord>,
-    #[serde(default)]
-    palette: Option<SheetPaletteRecord>,
-}
-
-/// A sheet's `palette` block ([retired emit](https://github.com/TusanHomichi/PSIV/blob/902868b517fd6b8eb0aee15b5dd500623cc7954c/psiv_tools/sprites/emit.py), `sheet_json`).
-#[derive(Debug, Deserialize)]
-struct SheetPaletteRecord {
-    /// The CRAM line the object's pixels draw from: the line its sprite
-    /// pieces select when the scene builds it.
-    #[serde(default)]
-    cram_line: Option<u8>,
-}
-
-impl TemporaryObjectRecord {
-    /// How the sheet's palette indices reach the CRAM: its pack record's
-    /// line, or `None` (baked colours only) for a record that names none.
-    fn layout(&self) -> Option<IndexLayout> {
-        let line = self.palette.as_ref()?.cram_line?;
-        (line < 4).then_some(IndexLayout::Line(line))
-    }
-}
-
-#[derive(Debug, Deserialize)]
-struct AnimationRecord {
-    frames: Vec<AnimationFrameRecord>,
-}
-
-#[derive(Debug, Deserialize)]
-struct AnimationFrameRecord {
-    index: i32,
-    duration_ticks: u32,
-}
-
-#[derive(Debug, Deserialize)]
-struct LoadArtRecord {
-    source_rom_addr: String,
-    destination_tile: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct PortraitRecord {
-    id: String,
-    png: String,
-}
 
 /// Every table and image `presentation/panels.json` decodes to, in the shape
 /// the layer stores them. `None` and an empty table mean "the pack has no such
@@ -178,7 +66,7 @@ impl SceneAssets {
         match pack.read_json::<PanelManifest>("presentation/panels.json") {
             Ok(manifest) => {
                 if let Some(opening) = &manifest.opening_background {
-                    assets.opening_screen_y = Some(opening.screen_y);
+                    assets.opening_screen_y = Some(opening.screen_y as f32);
                 }
                 for panel in manifest.panels {
                     let layout = IndexLayout::Panel {
@@ -260,9 +148,9 @@ impl SceneAssets {
                     assets.pictures.insert(
                         source,
                         PictureAsset {
-                            path: picture.png,
-                            art: (art, picture.art_tile & 0x07FF),
+                            art: (art, picture.tile_index()),
                             screen_pos: (picture.screen_x, picture.screen_y),
+                            path: picture.png,
                             baked,
                         },
                     );
@@ -313,9 +201,9 @@ fn parse_hex(value: &str) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{PanelManifest, TemporaryObjectRecord};
     use crate::cram_art::{CramState, IndexedPixels};
     use psiv_data::color::IndexLayout;
+    use psiv_data::panel_manifest::{PanelManifest, TemporaryObjectRecord};
 
     fn record(palette: &str) -> TemporaryObjectRecord {
         serde_json::from_str(&format!(
@@ -324,17 +212,6 @@ mod tests {
                 "origin_y": 32, "sequences": {{}} {palette}}}"#
         ))
         .expect("record parses")
-    }
-
-    #[test]
-    fn a_temporary_object_draws_on_its_record_line() {
-        let line = |n| record(&format!(r#", "palette": {{"cram_line": {n}}}"#)).layout();
-        assert_eq!(line(3), Some(IndexLayout::Line(3)));
-        assert_eq!(line(0), Some(IndexLayout::Line(0)));
-        // No line, or one the VDP has no line for: baked colours only.
-        assert_eq!(line(4), None);
-        assert_eq!(record("").layout(), None);
-        assert_eq!(record(r#", "palette": {}"#).layout(), None);
     }
 
     /// What goes wrong when `record` draws a two-colour object whose colours
@@ -443,32 +320,5 @@ mod tests {
             "Igglanova draws the line the scene writes"
         );
         assert_eq!(load, (48, 14));
-    }
-
-    #[test]
-    fn scene_picture_record_masks_enigma_base_word_tile_and_reads_screen_offset() {
-        let pd: super::ScenePictureRecord = serde_json::from_str(
-            r#"{
-                "source_rom_addr": "0x1DE03A",
-                "png": "presentation/scene_pictures/picture_1de03a.png",
-                "art": "0x1DD566",
-                "art_tile": 25102,
-                "screen_x": 96,
-                "screen_y": 24
-            }"#,
-        )
-        .expect("profound darkness record parses");
-        assert_eq!(pd.art_tile & 0x07FF, 0x020E);
-        assert_eq!((pd.screen_x, pd.screen_y), (96, 24));
-        let legacy: super::ScenePictureRecord = serde_json::from_str(
-            r#"{
-                "source_rom_addr": "0x1DDE0A",
-                "png": "presentation/scene_pictures/picture_1dde0a.png",
-                "art": "0x1DB2C8",
-                "art_tile": 608
-            }"#,
-        )
-        .expect("legacy record without screen_x/screen_y parses");
-        assert_eq!((legacy.screen_x, legacy.screen_y), (0, 0));
     }
 }

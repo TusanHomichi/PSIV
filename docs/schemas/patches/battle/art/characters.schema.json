@@ -1,104 +1,265 @@
 {
   "$defs": {
-    "CharacterArtEntry": {
-      "additionalProperties": false,
-      "description": "One character's pose sheet list in `battle/art/characters.json`.",
-      "properties": {
-        "id": {
-          "description": "Art extractor character id (1-based fighter block index in retail, or 0 in sandbox).",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
+    "any": {
+      "anyOf": [
+        {
+          "type": [
+            "null",
+            "boolean",
+            "string",
+            "integer"
+          ]
         },
-        "poses": {
-          "description": "Individual battle pose images for this fighter.",
+        {
           "items": {
-            "$ref": "#/$defs/CharacterPoseEntry"
+            "$ref": "#/$defs/any"
           },
           "type": "array"
-        }
-      },
-      "required": [
-        "id",
-        "poses"
-      ],
-      "type": "object"
-    },
-    "CharacterPaletteVariant": {
-      "additionalProperties": false,
-      "description": "One `Vehicle_Index` palette entry for character/status art.",
-      "properties": {
-        "vehicle_index": {
-          "description": "`Vehicle_Index` value selecting this variant.",
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
         },
-        "words": {
-          "description": "Fifteen hex-encoded CRAM words for indices `1..=15`.",
-          "items": {
-            "type": "string"
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/any"
           },
-          "type": "array"
+          "propertyNames": {
+            "not": {
+              "pattern": "^\\$"
+            }
+          },
+          "type": "object"
         }
-      },
-      "required": [
-        "vehicle_index",
-        "words"
-      ],
-      "type": "object"
-    },
-    "CharacterPoseEntry": {
-      "additionalProperties": false,
-      "description": "One pose PNG entry for a battle character.",
-      "properties": {
-        "png": {
-          "description": "Pack-relative path to the pose PNG.",
-          "type": "string"
-        },
-        "pose": {
-          "description": "Zero-based pose index.",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "pose",
-        "png"
-      ],
-      "type": "object"
+      ]
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "additionalProperties": false,
-  "description": "Sparse JSON patch schema for `patches/battle/art/characters.json`, generated from `psiv-data` Rust types with strict unknown-field rejection (`additionalProperties: false`).",
-  "properties": {
-    "characters": {
-      "description": "Back-pose sprite records per fighter id.",
-      "items": {
-        "$ref": "#/$defs/CharacterArtEntry"
-      },
-      "type": "array"
-    },
-    "palette": {
+  "anyOf": [
+    {
       "additionalProperties": false,
-      "description": "Line-3 CRAM palette tables across on-foot and vehicle states.",
       "properties": {
-        "variants": {
-          "description": "One 15-word variant per `Vehicle_Index` (`0` = on foot).",
+        "characters": {
           "items": {
-            "$ref": "#/$defs/CharacterPaletteVariant"
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "poses": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "png": {
+                      "maxLength": 4294967295,
+                      "type": "string"
+                    },
+                    "pose": {
+                      "maximum": 255,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "png",
+                    "pose"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 4294967295,
+                "type": "array"
+              }
+            },
+            "required": [
+              "id",
+              "poses"
+            ],
+            "type": "object"
           },
+          "maxItems": 4294967295,
           "type": "array"
+        },
+        "palette": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "variants": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "vehicle_index": {
+                        "maximum": 65535,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "words": {
+                        "items": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        },
+                        "maxItems": 4294967295,
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "vehicle_index",
+                      "words"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 4294967295,
+                  "type": "array"
+                }
+              },
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$replace": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "variants": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "vehicle_index": {
+                            "maximum": 65535,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "words": {
+                            "items": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            },
+                            "maxItems": 4294967295,
+                            "type": "array"
+                          }
+                        },
+                        "required": [
+                          "vehicle_index",
+                          "words"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 4294967295,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "variants"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "$replace"
+              ],
+              "type": "object"
+            }
+          ]
         }
       },
       "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "$replace": {
+          "additionalProperties": false,
+          "properties": {
+            "characters": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "maximum": 255,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "poses": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "png": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        },
+                        "pose": {
+                          "maximum": 255,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "png",
+                        "pose"
+                      ],
+                      "type": "object"
+                    },
+                    "maxItems": 4294967295,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "id",
+                  "poses"
+                ],
+                "type": "object"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            },
+            "palette": {
+              "additionalProperties": false,
+              "properties": {
+                "variants": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "vehicle_index": {
+                        "maximum": 65535,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "words": {
+                        "items": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        },
+                        "maxItems": 4294967295,
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "vehicle_index",
+                      "words"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 4294967295,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "variants"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "characters",
+            "palette"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "$replace"
+      ],
+      "type": "object"
     }
-  },
-  "title": "PSIV Mod Patch Schema (battle/art/characters.json)",
-  "type": "object"
+  ],
+  "description": "`patches/battle/art/characters.json` in an overlay: a sparse patch the kit composes over the root's `battle/art/characters.json`.",
+  "title": "PSIV patch: battle/art/characters.json"
 }

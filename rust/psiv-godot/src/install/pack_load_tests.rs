@@ -106,10 +106,11 @@ fn dangling_pack_link_reports_the_original_error() {
 /// and editing a few files, so these run only where it has been built.
 #[cfg(unix)]
 mod stale {
+    use super::boot_folder;
     use super::{DataError, GameData, Path, pack_load_problem};
-    use crate::install::{Install, ModSourceMode, StartupPack, apply_active_mods};
-    use crate::test_support::runtime_pack as real_pack;
-    use psiv_data::mods::{ModManifest, init_mod_dir};
+    use crate::install::{Install, ModSourceMode, StartupPack};
+    use crate::test_support::{overlay_manifest, runtime_pack as real_pack};
+    use psiv_data::mods::init_mod_dir;
 
     type Edit = fn(&mut serde_json::Value);
 
@@ -214,9 +215,9 @@ mod stale {
 
     /// A mod in `install`'s mods folder, as `mod init` writes one, with
     /// `patches` (paths relative to `patches/`) as its edits.
-    fn install_mod(install: &Install, manifest: &ModManifest, patches: &[(&str, &str)]) {
-        let root = install.mods_dir().join(&manifest.id);
-        init_mod_dir(&root, manifest).unwrap();
+    fn install_mod(install: &Install, id: &str, patches: &[(&str, &str)]) {
+        let root = install.mods_dir().join(id);
+        init_mod_dir(&root, &overlay_manifest(id, &serde_json::json!({}))).unwrap();
         for (path, text) in patches {
             let path = root.join("patches").join(path);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -234,17 +235,15 @@ mod stale {
         let install = Install::Checkout {
             root: scratch.to_path_buf(),
         };
-        let mut fine = ModManifest::new("fine", "Fine", "1.0.0");
-        fine.pack_format_version = 2;
-        install_mod(&install, &fine, &[]);
+        install_mod(&install, "fine", &[]);
         for (name, edits) in [("v1.1.0", &V1_1_0[..]), ("partial", &NO_MOUNTED_ART[..])] {
             let base = scratch.join(name);
             edited_copy(&real, &base, edits);
-            let boot = apply_active_mods(&install, &base).unwrap_or_else(|(_, error)| {
-                panic!("{name}: the base, not the mod, is stale: {error}")
+            let boot = boot_folder(&install, &base).unwrap_or_else(|failure| {
+                panic!("{name}: the base, not the mod, is stale: {}", failure.error)
             });
             assert!(boot.validated.is_none(), "{name}");
-            assert!(boot.overlay.active_mods().is_empty(), "{name}");
+            assert!(boot.overlay.active_packs().is_empty(), "{name}");
             assert_eq!(boot.overlay.base_pack(), base.as_path(), "{name}");
             assert_eq!(
                 boot.source,
@@ -262,14 +261,15 @@ mod stale {
         };
         install_mod(
             &install,
-            &ModManifest::new("broken-art", "Broken Art", "1.0.0"),
+            "broken-art",
             &[(
                 "battle/art/command_ui.json",
                 r#"{"mounted_window": {"line_2_fill": 65535}}"#,
             )],
         );
-        let (_, error) = apply_active_mods(&install, &real)
-            .expect_err("a mod breaking a good pack's command art is refused");
+        let error = boot_folder(&install, &real)
+            .expect_err("a mod breaking a good pack's command art is refused")
+            .error;
         assert_eq!(error.mod_id, "broken-art", "{error}");
         assert!(error.to_string().contains("mounted_window"), "{error}");
     }
@@ -288,22 +288,24 @@ mod stale {
         };
         install_mod(
             &install,
-            &ModManifest::new("current-mod", "Current Mod", "1.0.0"),
+            "current-mod",
             &[("battle/enemies.json", r#"{"enemies": {"10": {"hp": 99}}}"#)],
         );
         let partial = scratch.join("partial");
         edited_copy(&real, &partial, &NO_MOUNTED_ART);
-        let boot = apply_active_mods(&install, &partial)
-            .unwrap_or_else(|(_, error)| panic!("stale base must not blame current mod: {error}"));
+        let boot = boot_folder(&install, &partial).unwrap_or_else(|failure| {
+            panic!("stale base must not blame current mod: {}", failure.error)
+        });
         assert!(boot.validated.is_none());
-        assert!(boot.overlay.active_mods().is_empty());
+        assert!(boot.overlay.active_packs().is_empty());
 
         // Same valid mod over the healthy base pack succeeds in a single pass.
-        let ok_boot = apply_active_mods(&install, &real)
-            .unwrap_or_else(|(_, error)| panic!("valid mod over healthy base must load: {error}"));
+        let ok_boot = boot_folder(&install, &real).unwrap_or_else(|failure| {
+            panic!("valid mod over healthy base must load: {}", failure.error)
+        });
         assert!(ok_boot.validated.is_some());
-        assert_eq!(ok_boot.overlay.active_mods().len(), 1);
-        assert_eq!(ok_boot.overlay.active_mods()[0].id, "current-mod");
+        assert_eq!(ok_boot.overlay.active_packs().len(), 1);
+        assert_eq!(ok_boot.overlay.active_packs()[0].id.as_str(), "current-mod");
     }
 }
 
@@ -313,18 +315,29 @@ fn broken_base_pack_attribution_works_without_real_pack() {
     let install = crate::install::Install::Checkout {
         root: scratch.to_path_buf(),
     };
-    let mod_dir = install.mods_dir().join("valid-mod");
-    psiv_data::mods::init_mod_dir(
-        &mod_dir,
-        &psiv_data::mods::ModManifest::new("valid-mod", "Valid Mod", "1.0.0"),
-    )
-    .unwrap();
+    crate::test_support::install_mod(&install.mods_dir(), "valid-mod", &[]);
     let broken_base = scratch.join("broken-base");
     std::fs::create_dir_all(&broken_base).unwrap();
     std::fs::write(broken_base.join("manifest.json"), "{broken").unwrap();
 
-    let boot = crate::install::apply_active_mods(&install, &broken_base)
-        .unwrap_or_else(|(_, err)| panic!("broken base pack must not blame valid mod: {err}"));
+    let boot = boot_folder(&install, &broken_base).unwrap_or_else(|failure| {
+        panic!(
+            "broken base pack must not blame valid mod: {}",
+            failure.error
+        )
+    });
     assert!(boot.validated.is_none());
-    assert!(boot.overlay.active_mods().is_empty());
+    assert!(boot.overlay.active_packs().is_empty());
+}
+
+/// Boots `install`'s mods folder over `base` with no saved entries.
+fn boot_folder(
+    install: &crate::install::Install,
+    base: &Path,
+) -> Result<crate::mod_boot::ModBoot, Box<crate::mod_boot::ModBootFailure>> {
+    let source = crate::install::ModSourceMode::Directory {
+        mods_dir: install.mods_dir(),
+    };
+    let folder = crate::mod_boot::folder_catalog(install, base);
+    crate::mod_boot::boot(source, folder, base, &psiv_data::ModSettings::default())
 }

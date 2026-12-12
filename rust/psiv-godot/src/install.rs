@@ -18,7 +18,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use godot::classes::{Os, ProjectSettings};
 use godot::obj::Singleton;
-use psiv_data::ModUserSettings;
 
 /// The environment variable that names a runtime pack directory.
 const PACK_ENV: &str = "PSIV_RUNTIME_PACK";
@@ -235,7 +234,7 @@ pub(crate) enum IgnoredModSource {
 /// How mods are selected for this run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ModSourceMode {
-    /// Automatic discovery from `<install>/mods/`. In-game toggling writes `mod.json`.
+    /// Automatic discovery from `<install>/mods/`, in the order `settings.json` keeps.
     Directory { mods_dir: PathBuf },
     /// Explicitly disabled via `PSIV_MODS=none` (or `0` / `off` / `false`).
     DisabledByEnv { raw: String },
@@ -244,14 +243,6 @@ pub(crate) enum ModSourceMode {
     /// Temporarily bypassed for this session from the mod load error screen,
     /// preserving the underlying source and its read-only policy.
     IgnoredForSession { underlying: IgnoredModSource },
-}
-
-/// Outcome of resolving and applying mods at startup.
-#[derive(Clone, Debug)]
-pub(crate) struct ModBootResult {
-    pub(crate) source: ModSourceMode,
-    pub(crate) overlay: psiv_data::PackOverlay,
-    pub(crate) validated: Option<psiv_data::ValidatedPack>,
 }
 
 /// Resolves the active mod selection mode from `PSIV_MODS`, the session bypass
@@ -288,155 +279,11 @@ pub(crate) fn resolve_mod_source(
     }
 }
 
-/// Resolves active mods from `PSIV_MODS` (when set) or `install.mods_dir()`
-/// with `user_mods` overrides, returning `(source_mode, mods)`.
-pub(crate) fn resolve_mods_with_settings(
-    override_mods: Option<&OsStr>,
-    session_ignored: bool,
-    install: &Install,
-    user_mods: &ModUserSettings,
-) -> Result<
-    (ModSourceMode, Vec<psiv_data::mods::DiscoveredMod>),
-    (ModSourceMode, psiv_data::mods::ModError),
-> {
-    let source = resolve_mod_source(override_mods, session_ignored, install);
-    match &source {
-        ModSourceMode::DisabledByEnv { .. } | ModSourceMode::IgnoredForSession { .. } => {
-            Ok((source, Vec::new()))
-        }
-        ModSourceMode::ExplicitPaths { paths } => {
-            let mut loaded = Vec::new();
-            for dir in paths {
-                match psiv_data::mods::load_mod(dir) {
-                    Ok(m) => loaded.push(m),
-                    Err(err) => return Err((source, err)),
-                }
-            }
-            if let Err(err) = psiv_data::mods::validate_mod_dependencies(&loaded) {
-                return Err((source, err));
-            }
-            Ok((source, loaded))
-        }
-        ModSourceMode::Directory { mods_dir } => {
-            match psiv_data::mods::discover_enabled_mods_with_settings(mods_dir, user_mods) {
-                Ok(discovered) => Ok((source, discovered)),
-                Err(err) => Err((source, err)),
-            }
-        }
-    }
-}
-
-/// Resolves active mods from `PSIV_MODS` (when set) or `install.mods_dir()`,
-/// returning `(source_mode, mods)`.
-#[cfg(test)]
-pub(crate) fn resolve_mods(
-    override_mods: Option<&OsStr>,
-    session_ignored: bool,
-    install: &Install,
-) -> Result<
-    (ModSourceMode, Vec<psiv_data::mods::DiscoveredMod>),
-    (ModSourceMode, psiv_data::mods::ModError),
-> {
-    resolve_mods_with_settings(
-        override_mods,
-        session_ignored,
-        install,
-        &ModUserSettings::default(),
-    )
-}
-
-/// Builds an in-memory [`psiv_data::PackOverlay`] for active mods (if any) over
-/// `base_pack` using persisted `user_mods` enable/order overrides.
-pub(crate) fn apply_active_mods_with_settings(
-    install: &Install,
-    base_pack: &Path,
-    user_mods: &ModUserSettings,
-) -> Result<ModBootResult, (ModSourceMode, psiv_data::mods::ModError)> {
+/// This run's mod source: `PSIV_MODS`, then the session bypass, then the
+/// install's mods folder.
+pub(crate) fn current_mod_source(install: &Install) -> ModSourceMode {
     let override_mods = std::env::var_os(MODS_ENV);
-    let session_ignored = session_ignore_mods();
-    apply_active_mods_with_inputs(
-        override_mods.as_deref(),
-        session_ignored,
-        install,
-        base_pack,
-        user_mods,
-    )
-}
-
-pub(crate) fn apply_active_mods_with_inputs(
-    override_mods: Option<&OsStr>,
-    session_ignored: bool,
-    install: &Install,
-    base_pack: &Path,
-    user_mods: &ModUserSettings,
-) -> Result<ModBootResult, (ModSourceMode, psiv_data::mods::ModError)> {
-    let unmodified = |source| ModBootResult {
-        source,
-        overlay: psiv_data::PackOverlay::base(base_pack),
-        validated: None,
-    };
-    let base_pack_broken =
-        || StartupPack::load(&psiv_data::PackOverlay::base(base_pack), None).is_err();
-    let (source, mods) =
-        match resolve_mods_with_settings(override_mods, session_ignored, install, user_mods) {
-            Ok((source, mods)) if mods.is_empty() => return Ok(unmodified(source)),
-            Ok((source, mods)) => (source, mods),
-            Err((source, err)) => {
-                if base_pack_broken() {
-                    return Ok(unmodified(source));
-                }
-                return Err((source, err));
-            }
-        };
-    // Validate the overlay first so normal modded boots parse the pack once
-    // instead of twice; probe the unmodified base pack only on failure (or when
-    // command UI art was absent) so PackSetup handles a broken/stale base pack
-    // instead of blaming a mod.
-    match psiv_data::PackOverlay::load_validated(base_pack, &mods) {
-        Ok((overlay, validated)) => {
-            if validated.command_ui_art.is_none() && base_pack_broken() {
-                return Ok(unmodified(source));
-            }
-            for (&event_id, program) in overlay.mod_scenes() {
-                if let Err(err) = psiv_runtime::compile_data_scene(program, &validated.game_data) {
-                    if base_pack_broken() {
-                        return Ok(unmodified(source));
-                    }
-                    let (mod_id, file) = overlay
-                        .mod_scene_source(event_id)
-                        .unwrap_or(("unknown", "scenes"));
-                    return Err((
-                        source,
-                        psiv_data::mods::ModError::new(
-                            mod_id,
-                            file,
-                            format!("scene 0x{event_id:04X} ({}): {err}", program.name),
-                        ),
-                    ));
-                }
-            }
-            Ok(ModBootResult {
-                source,
-                overlay,
-                validated: Some(validated),
-            })
-        }
-        Err(err) => {
-            if base_pack_broken() {
-                return Ok(unmodified(source));
-            }
-            Err((source, err))
-        }
-    }
-}
-
-/// Convenience wrapper with default `ModUserSettings` (used by unit tests).
-#[cfg(test)]
-pub(crate) fn apply_active_mods(
-    install: &Install,
-    base_pack: &Path,
-) -> Result<ModBootResult, (ModSourceMode, psiv_data::mods::ModError)> {
-    apply_active_mods_with_settings(install, base_pack, &ModUserSettings::default())
+    resolve_mod_source(override_mods.as_deref(), session_ignore_mods(), install)
 }
 
 /// The runtime pack a run reads: an explicit in-session choice (such as
@@ -686,83 +533,6 @@ mod tests {
     }
 
     #[test]
-    fn resolve_mods_honours_none_explicit_paths_and_session_ignore() {
-        let scratch = psiv_testkit::scratch_dir("install-mods");
-        let install = Install::Checkout {
-            root: scratch.to_path_buf(),
-        };
-        let (source, none) = resolve_mods(Some(OsStr::new("none")), false, &install).unwrap();
-        assert!(matches!(source, ModSourceMode::DisabledByEnv { .. }));
-        assert!(none.is_empty());
-
-        let mod_a = install.mods_dir().join("explicit-a");
-        psiv_data::mods::init_mod_dir(
-            &mod_a,
-            &psiv_data::mods::ModManifest::new("explicit-a", "Explicit A", "1.0.0"),
-        )
-        .unwrap();
-        let (source, loaded) = resolve_mods(Some(mod_a.as_os_str()), false, &install).unwrap();
-        assert!(matches!(source, ModSourceMode::ExplicitPaths { .. }));
-        assert_eq!(loaded.len(), 1);
-        assert_eq!(loaded[0].manifest.id, "explicit-a");
-
-        // Session bypass preserves the underlying source (explicit paths vs directory).
-        let (ignored_explicit, ignored_mods) =
-            resolve_mods(Some(mod_a.as_os_str()), true, &install).unwrap();
-        assert_eq!(
-            ignored_explicit,
-            ModSourceMode::IgnoredForSession {
-                underlying: IgnoredModSource::ExplicitPaths {
-                    paths: vec![mod_a.clone()],
-                },
-            }
-        );
-        assert!(ignored_mods.is_empty());
-
-        let (ignored_dir, ignored_dir_mods) = resolve_mods(None, true, &install).unwrap();
-        assert_eq!(
-            ignored_dir,
-            ModSourceMode::IgnoredForSession {
-                underlying: IgnoredModSource::Directory {
-                    mods_dir: install.mods_dir(),
-                },
-            }
-        );
-        assert!(ignored_dir_mods.is_empty());
-
-        // Directory mode discovers enabled mods under install.mods_dir().
-        let (dir_source, dir_mods) = resolve_mods(None, false, &install).unwrap();
-        assert_eq!(
-            dir_source,
-            ModSourceMode::Directory {
-                mods_dir: install.mods_dir()
-            }
-        );
-        assert_eq!(dir_mods.len(), 1);
-        assert_eq!(dir_mods[0].manifest.id, "explicit-a");
-
-        // User settings can enable disabled mods and enforce explicit load order.
-        let mod_b = install.mods_dir().join("explicit-b");
-        let mut mb = psiv_data::mods::ModManifest::new("explicit-b", "Explicit B", "1.0.0");
-        mb.enabled = false;
-        mb.order = 5;
-        psiv_data::mods::init_mod_dir(&mod_b, &mb).unwrap();
-        let user_mods = ModUserSettings {
-            enabled: vec!["explicit-b".to_owned()],
-            disabled: Vec::new(),
-            load_order: vec!["explicit-b".to_owned(), "explicit-a".to_owned()],
-        };
-        let (_, ordered) = resolve_mods_with_settings(None, false, &install, &user_mods).unwrap();
-        assert_eq!(
-            ordered
-                .iter()
-                .map(|m| m.manifest.id.as_str())
-                .collect::<Vec<_>>(),
-            vec!["explicit-b", "explicit-a"]
-        );
-    }
-
-    #[test]
     fn session_override_beats_env_and_env_beats_default() {
         let install = checkout();
         let session = PathBuf::from("/sandbox/pack");
@@ -786,71 +556,6 @@ mod tests {
             resolve_pack_directory_with_session(None, None, &install),
             install.default_pack()
         );
-    }
-
-    #[test]
-    fn resolve_mods_explicit_paths_validates_dependencies_and_order() {
-        let scratch = psiv_testkit::scratch_dir("install-explicit-deps");
-        let install = Install::Checkout {
-            root: scratch.to_path_buf(),
-        };
-        let mod_a = scratch.join("base-a");
-        psiv_data::mods::init_mod_dir(
-            &mod_a,
-            &psiv_data::mods::ModManifest::new("base-a", "Base A", "1.0.0"),
-        )
-        .unwrap();
-
-        let mod_b = scratch.join("dep-b");
-        let mut mb = psiv_data::mods::ModManifest::new("dep-b", "Dep B", "1.0.0");
-        mb.dependencies = vec!["base-a".to_owned()];
-        psiv_data::mods::init_mod_dir(&mod_b, &mb).unwrap();
-
-        let (_, missing_err) = resolve_mods(Some(mod_b.as_os_str()), false, &install)
-            .expect_err("explicit PSIV_MODS missing dependency must fail");
-        assert_eq!(missing_err.mod_id, "dep-b");
-        assert!(missing_err.detail.contains("missing required dependency"));
-
-        let reversed = std::env::join_paths([&mod_b, &mod_a]).unwrap();
-        let (_, order_err) = resolve_mods(Some(reversed.as_os_str()), false, &install)
-            .expect_err("explicit PSIV_MODS reversed dependency order must fail");
-        assert_eq!(order_err.mod_id, "dep-b");
-        assert!(order_err.detail.contains("must load before"));
-
-        let ordered = std::env::join_paths([&mod_a, &mod_b]).unwrap();
-        let (_, loaded) = resolve_mods(Some(ordered.as_os_str()), false, &install).unwrap();
-        assert_eq!(loaded.len(), 2);
-    }
-
-    #[test]
-    fn apply_active_mods_rejects_invalid_mod_scene_with_attribution() {
-        let scratch = psiv_testkit::scratch_dir("install-invalid-scene");
-        let install = Install::Checkout {
-            root: scratch.to_path_buf(),
-        };
-        let sandbox_pack = psiv_testkit::sandbox_pack();
-        crate::test_support::install_mod(
-            &install.mods_dir(),
-            "bad-scene",
-            100,
-            &[(
-                "scenes/bad.script",
-                b"scene 0x0001\nname \"bad_npc\"\ntarget_map 0x010\nset_npc_dialogue 99 0\nend\n",
-            )],
-        );
-
-        let (source, err) = apply_active_mods_with_inputs(
-            None,
-            false,
-            &install,
-            &sandbox_pack,
-            &ModUserSettings::default(),
-        )
-        .expect_err("invalid SetNpcDialogue NPC index must fail during mod boot");
-        assert!(matches!(source, ModSourceMode::Directory { .. }));
-        assert_eq!(err.mod_id, "bad-scene");
-        assert_eq!(err.file, "scenes/bad.script");
-        assert!(err.detail.contains("99"), "{err}");
     }
 
     #[test]

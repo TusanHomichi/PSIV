@@ -1,191 +1,378 @@
 {
   "$defs": {
-    "EnemyAttackArtEntry": {
-      "additionalProperties": false,
-      "description": "One enemy's attack sheet and motion contract.",
-      "properties": {
-        "frames": {
-          "default": [],
-          "description": "Exact low/high priority attack animation frames.",
+    "any": {
+      "anyOf": [
+        {
+          "type": [
+            "null",
+            "boolean",
+            "string",
+            "integer"
+          ]
+        },
+        {
           "items": {
-            "$ref": "#/$defs/EnemyAttackFrame"
+            "$ref": "#/$defs/any"
           },
           "type": "array"
         },
-        "id": {
-          "description": "Enemy id owning this attack entry.",
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "movement": {
-          "$ref": "#/$defs/EnemyAttackMovement",
-          "description": "Attack sprite movement contract."
-        },
-        "origin_pixels": {
-          "description": "Attack canvas origin relative to the enemy body top-left, in pixels.",
-          "items": {
-            "format": "int32",
-            "type": "integer"
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/any"
           },
-          "maxItems": 2,
-          "minItems": 2,
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "palette_line": {
-          "description": "Fixed CRAM line override when the attack does not inherit the slot line.",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "palette_overrides": {
-          "additionalProperties": false,
-          "description": "Per-index CRAM word overrides during the attack.",
-          "patternProperties": {
-            "^\\d+$": {
-              "format": "uint16",
-              "maximum": 65535,
-              "minimum": 0,
-              "type": "integer"
+          "propertyNames": {
+            "not": {
+              "pattern": "^\\$"
             }
           },
           "type": "object"
-        },
-        "status": {
-          "description": "Extraction proof status (`\"exact\"`, `\"partial\"`, or `\"deferred\"`).",
-          "type": "string"
         }
-      },
-      "required": [
-        "id",
-        "status",
-        "movement"
-      ],
-      "type": "object"
-    },
-    "EnemyAttackFrame": {
-      "additionalProperties": false,
-      "description": "One rendered frame of an exact enemy attack animation.",
-      "properties": {
-        "duration": {
-          "description": "Frame duration in ticks.",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "high_priority_png": {
-          "description": "Pack-relative path to the high-priority sprite layer PNG.",
-          "type": "string"
-        },
-        "index": {
-          "description": "Zero-based frame index.",
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "low_priority_png": {
-          "description": "Pack-relative path to the low-priority sprite layer PNG.",
-          "type": "string"
-        }
-      },
-      "required": [
-        "index",
-        "low_priority_png",
-        "high_priority_png",
-        "duration"
-      ],
-      "type": "object"
-    },
-    "EnemyAttackMovement": {
-      "additionalProperties": false,
-      "description": "Attack sprite motion track paired with its proof status.",
-      "properties": {
-        "runtime": {
-          "$ref": "#/$defs/EnemyAttackRuntimeMotion",
-          "description": "Normalized pixel offsets and step deltas."
-        },
-        "status": {
-          "description": "Proof status (`\"exact\"` or `\"none\"`/`\"deferred\"`).",
-          "type": "string"
-        }
-      },
-      "required": [
-        "status",
-        "runtime"
-      ],
-      "type": "object"
-    },
-    "EnemyAttackRuntimeMotion": {
-      "additionalProperties": false,
-      "description": "Normalized runtime parameters for an attack sprite's movement.",
-      "properties": {
-        "initial_offset_pixels": {
-          "description": "Initial pixel offset from resting position.",
-          "items": {
-            "format": "int32",
-            "type": "integer"
-          },
-          "maxItems": 2,
-          "minItems": 2,
-          "type": "array"
-        },
-        "kind": {
-          "description": "Motion kind (`\"static\"`, `\"linear\"`, `\"static_offset\"`, ...).",
-          "type": "string"
-        },
-        "limit_offset_pixels": {
-          "description": "Optional stop offset in pixels relative to the body baseline.",
-          "items": {
-            "format": "int32",
-            "type": "integer"
-          },
-          "maxItems": 2,
-          "minItems": 2,
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "step_pixels": {
-          "description": "Per-step pixel velocity.",
-          "items": {
-            "format": "int32",
-            "type": "integer"
-          },
-          "maxItems": 2,
-          "minItems": 2,
-          "type": "array"
-        }
-      },
-      "required": [
-        "kind",
-        "initial_offset_pixels",
-        "step_pixels"
-      ],
-      "type": "object"
+      ]
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "additionalProperties": false,
-  "description": "Sparse JSON patch schema for `patches/battle/art/enemy_attacks.json`, generated from `psiv-data` Rust types with strict unknown-field rejection (`additionalProperties: false`).",
-  "properties": {
-    "enemies": {
-      "description": "Attack art entries ordered by enemy id.",
-      "items": {
-        "$ref": "#/$defs/EnemyAttackArtEntry"
+  "anyOf": [
+    {
+      "additionalProperties": false,
+      "properties": {
+        "enemies": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "frames": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "duration": {
+                      "maximum": 255,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "high_priority_png": {
+                      "maxLength": 4294967295,
+                      "type": "string"
+                    },
+                    "index": {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "low_priority_png": {
+                      "maxLength": 4294967295,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "duration",
+                    "high_priority_png",
+                    "index",
+                    "low_priority_png"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 4294967295,
+                "type": "array"
+              },
+              "id": {
+                "maximum": 65535,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "movement": {
+                "additionalProperties": false,
+                "properties": {
+                  "runtime": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "initial_offset_pixels": {
+                        "items": {
+                          "maximum": 2147483647,
+                          "minimum": -2147483648,
+                          "type": "integer"
+                        },
+                        "maxItems": 2,
+                        "type": "array"
+                      },
+                      "kind": {
+                        "maxLength": 4294967295,
+                        "type": "string"
+                      },
+                      "limit_offset_pixels": {
+                        "anyOf": [
+                          {
+                            "type": "null"
+                          },
+                          {
+                            "items": {
+                              "maximum": 2147483647,
+                              "minimum": -2147483648,
+                              "type": "integer"
+                            },
+                            "maxItems": 2,
+                            "type": "array"
+                          }
+                        ]
+                      },
+                      "step_pixels": {
+                        "items": {
+                          "maximum": 2147483647,
+                          "minimum": -2147483648,
+                          "type": "integer"
+                        },
+                        "maxItems": 2,
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "initial_offset_pixels",
+                      "kind",
+                      "step_pixels"
+                    ],
+                    "type": "object"
+                  },
+                  "status": {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "runtime",
+                  "status"
+                ],
+                "type": "object"
+              },
+              "origin_pixels": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "items": {
+                      "maximum": 2147483647,
+                      "minimum": -2147483648,
+                      "type": "integer"
+                    },
+                    "maxItems": 2,
+                    "type": "array"
+                  }
+                ]
+              },
+              "palette_line": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "maximum": 255,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                ]
+              },
+              "palette_overrides": {
+                "additionalProperties": false,
+                "patternProperties": {
+                  "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                    "$ref": "#/$defs/any"
+                  }
+                },
+                "type": "object"
+              },
+              "status": {
+                "maxLength": 4294967295,
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "movement",
+              "status"
+            ],
+            "type": "object"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        }
       },
-      "type": "array"
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "$replace": {
+          "additionalProperties": false,
+          "properties": {
+            "enemies": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "frames": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "duration": {
+                          "maximum": 255,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "high_priority_png": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        },
+                        "index": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "low_priority_png": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "duration",
+                        "high_priority_png",
+                        "index",
+                        "low_priority_png"
+                      ],
+                      "type": "object"
+                    },
+                    "maxItems": 4294967295,
+                    "type": "array"
+                  },
+                  "id": {
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "movement": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "runtime": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "initial_offset_pixels": {
+                            "items": {
+                              "maximum": 2147483647,
+                              "minimum": -2147483648,
+                              "type": "integer"
+                            },
+                            "maxItems": 2,
+                            "type": "array"
+                          },
+                          "kind": {
+                            "maxLength": 4294967295,
+                            "type": "string"
+                          },
+                          "limit_offset_pixels": {
+                            "anyOf": [
+                              {
+                                "type": "null"
+                              },
+                              {
+                                "items": {
+                                  "maximum": 2147483647,
+                                  "minimum": -2147483648,
+                                  "type": "integer"
+                                },
+                                "maxItems": 2,
+                                "type": "array"
+                              }
+                            ]
+                          },
+                          "step_pixels": {
+                            "items": {
+                              "maximum": 2147483647,
+                              "minimum": -2147483648,
+                              "type": "integer"
+                            },
+                            "maxItems": 2,
+                            "type": "array"
+                          }
+                        },
+                        "required": [
+                          "initial_offset_pixels",
+                          "kind",
+                          "step_pixels"
+                        ],
+                        "type": "object"
+                      },
+                      "status": {
+                        "maxLength": 4294967295,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "runtime",
+                      "status"
+                    ],
+                    "type": "object"
+                  },
+                  "origin_pixels": {
+                    "anyOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "items": {
+                          "maximum": 2147483647,
+                          "minimum": -2147483648,
+                          "type": "integer"
+                        },
+                        "maxItems": 2,
+                        "type": "array"
+                      }
+                    ]
+                  },
+                  "palette_line": {
+                    "anyOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "maximum": 255,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    ]
+                  },
+                  "palette_overrides": {
+                    "additionalProperties": false,
+                    "patternProperties": {
+                      "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                        "$ref": "#/$defs/any"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "status": {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "movement",
+                  "status"
+                ],
+                "type": "object"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            }
+          },
+          "required": [
+            "enemies"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "$replace"
+      ],
+      "type": "object"
     }
-  },
-  "title": "PSIV Mod Patch Schema (battle/art/enemy_attacks.json)",
-  "type": "object"
+  ],
+  "description": "`patches/battle/art/enemy_attacks.json` in an overlay: a sparse patch the kit composes over the root's `battle/art/enemy_attacks.json`.",
+  "title": "PSIV patch: battle/art/enemy_attacks.json"
 }

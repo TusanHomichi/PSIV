@@ -2442,7 +2442,7 @@
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "Schema for `<mod-dir>/scenes/*.json`, generated directly from `psiv_data::DataSceneProgram`.",
+  "description": "`scenes/*.json` in an overlay: one scene program.",
   "properties": {
     "event_id": {
       "description": "`Event_Index` value this scene handles (may override an existing event\nor register a new custom id).",
@@ -2488,6 +2488,6 @@
     "event_id",
     "ops"
   ],
-  "title": "PSIV Mod Scene Program (scenes/*.json)",
+  "title": "PSIV scene program",
   "type": "object"
 }

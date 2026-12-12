@@ -1,109 +1,373 @@
 {
   "$defs": {
-    "EnemyArtEntry": {
-      "additionalProperties": false,
-      "description": "One enemy entry in `battle/art/enemies.json`.",
-      "properties": {
-        "half_width_cells": {
-          "description": "Cartridge half-width cell anchor stored in the enemy art record.",
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
+    "any": {
+      "anyOf": [
+        {
+          "type": [
+            "null",
+            "boolean",
+            "string",
+            "integer"
+          ]
         },
-        "height_cells": {
-          "description": "Body height in 8px cells.",
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "id": {
-          "description": "Retail enemy record id (`0..153`).",
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "palette_words": {
-          "description": "Eleven hex-encoded CRAM colour words (`\"0x....\"`) loaded from ROM.",
+        {
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/any"
           },
           "type": "array"
         },
-        "png": {
-          "description": "Pack-relative path to the enemy body PNG.",
-          "type": "string"
-        },
-        "width_cells": {
-          "description": "Full body width in 8px cells (`2 * half_width_cells`).",
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/any"
+          },
+          "propertyNames": {
+            "not": {
+              "pattern": "^\\$"
+            }
+          },
+          "type": "object"
         }
-      },
-      "required": [
-        "id",
-        "half_width_cells",
-        "width_cells",
-        "height_cells",
-        "png",
-        "palette_words"
-      ],
-      "type": "object"
+      ]
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "additionalProperties": false,
-  "description": "Sparse JSON patch schema for `patches/battle/art/enemies.json`, generated from `psiv-data` Rust types with strict unknown-field rejection (`additionalProperties: false`).",
-  "properties": {
-    "enemies": {
-      "description": "One record per enemy body.",
-      "items": {
-        "$ref": "#/$defs/EnemyArtEntry"
-      },
-      "type": "array"
-    },
-    "palette_layout": {
+  "anyOf": [
+    {
       "additionalProperties": false,
-      "description": "Fixed, table, UI, and line-dependent CRAM slots for enemies.",
       "properties": {
-        "first_table_index": {
-          "description": "First CRAM index filled by the enemy's 11-word table (`3`).",
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "fixed_colors": {
-          "additionalProperties": {
-            "type": [
-              "string",
-              "null"
-            ]
+        "enemies": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "half_width_cells": {
+                "maximum": 65535,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "height_cells": {
+                "maximum": 65535,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "id": {
+                "maximum": 65535,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "palette_words": {
+                "items": {
+                  "maxLength": 4294967295,
+                  "type": "string"
+                },
+                "maxItems": 4294967295,
+                "type": "array"
+              },
+              "png": {
+                "maxLength": 4294967295,
+                "type": "string"
+              },
+              "width_cells": {
+                "maximum": 65535,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "half_width_cells",
+              "height_cells",
+              "id",
+              "palette_words",
+              "png",
+              "width_cells"
+            ],
+            "type": "object"
           },
-          "description": "Fixed CRAM entries keyed by stringified palette index (`\"0\"`, `\"1\"`, ...).",
-          "type": "object"
+          "maxItems": 4294967295,
+          "type": "array"
         },
-        "index_15_by_cram_line": {
-          "additionalProperties": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "description": "Hex-encoded CRAM word at index 15 keyed by CRAM line (`\"1\"`, `\"2\"`).",
-          "type": "object"
-        },
-        "ui_color_14": {
-          "description": "Hex-encoded CRAM word placed at index 14 on enemy lines.",
-          "type": "string"
+        "palette_layout": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "first_table_index": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "fixed_colors": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "patternProperties": {
+                        "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                          "$ref": "#/$defs/any"
+                        }
+                      },
+                      "properties": {
+                        "$add": {
+                          "additionalProperties": false,
+                          "minProperties": 1,
+                          "patternProperties": {
+                            "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                              "$ref": "#/$defs/any"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "$delete": {
+                          "items": {
+                            "pattern": "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$",
+                            "type": "string"
+                          },
+                          "minItems": 1,
+                          "type": "array",
+                          "uniqueItems": true
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "$replace": {
+                          "additionalProperties": false,
+                          "patternProperties": {
+                            "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                              "$ref": "#/$defs/any"
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "$replace"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "index_15_by_cram_line": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "patternProperties": {
+                        "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                          "$ref": "#/$defs/any"
+                        }
+                      },
+                      "properties": {
+                        "$add": {
+                          "additionalProperties": false,
+                          "minProperties": 1,
+                          "patternProperties": {
+                            "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                              "$ref": "#/$defs/any"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "$delete": {
+                          "items": {
+                            "pattern": "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$",
+                            "type": "string"
+                          },
+                          "minItems": 1,
+                          "type": "array",
+                          "uniqueItems": true
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "$replace": {
+                          "additionalProperties": false,
+                          "patternProperties": {
+                            "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                              "$ref": "#/$defs/any"
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "$replace"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "ui_color_14": {
+                  "maxLength": 4294967295,
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$replace": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "first_table_index": {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "fixed_colors": {
+                      "additionalProperties": false,
+                      "patternProperties": {
+                        "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                          "$ref": "#/$defs/any"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "index_15_by_cram_line": {
+                      "additionalProperties": false,
+                      "patternProperties": {
+                        "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                          "$ref": "#/$defs/any"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "ui_color_14": {
+                      "maxLength": 4294967295,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "first_table_index",
+                    "fixed_colors",
+                    "index_15_by_cram_line",
+                    "ui_color_14"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "$replace"
+              ],
+              "type": "object"
+            }
+          ]
         }
       },
       "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "$replace": {
+          "additionalProperties": false,
+          "properties": {
+            "enemies": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "half_width_cells": {
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "height_cells": {
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "id": {
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "palette_words": {
+                    "items": {
+                      "maxLength": 4294967295,
+                      "type": "string"
+                    },
+                    "maxItems": 4294967295,
+                    "type": "array"
+                  },
+                  "png": {
+                    "maxLength": 4294967295,
+                    "type": "string"
+                  },
+                  "width_cells": {
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "half_width_cells",
+                  "height_cells",
+                  "id",
+                  "palette_words",
+                  "png",
+                  "width_cells"
+                ],
+                "type": "object"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            },
+            "palette_layout": {
+              "additionalProperties": false,
+              "properties": {
+                "first_table_index": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "fixed_colors": {
+                  "additionalProperties": false,
+                  "patternProperties": {
+                    "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                      "$ref": "#/$defs/any"
+                    }
+                  },
+                  "type": "object"
+                },
+                "index_15_by_cram_line": {
+                  "additionalProperties": false,
+                  "patternProperties": {
+                    "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                      "$ref": "#/$defs/any"
+                    }
+                  },
+                  "type": "object"
+                },
+                "ui_color_14": {
+                  "maxLength": 4294967295,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "first_table_index",
+                "fixed_colors",
+                "index_15_by_cram_line",
+                "ui_color_14"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "enemies",
+            "palette_layout"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "$replace"
+      ],
+      "type": "object"
     }
-  },
-  "title": "PSIV Mod Patch Schema (battle/art/enemies.json)",
-  "type": "object"
+  ],
+  "description": "`patches/battle/art/enemies.json` in an overlay: a sparse patch the kit composes over the root's `battle/art/enemies.json`.",
+  "title": "PSIV patch: battle/art/enemies.json"
 }

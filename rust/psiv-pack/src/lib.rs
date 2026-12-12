@@ -109,7 +109,10 @@ pub struct Section {
 pub use psiv_data::PACK_FORMAT_VERSION;
 
 /// The manifest, written once every section has finished.
-pub const MANIFEST_NAME: &str = "manifest.json";
+pub use psiv_data::MANIFEST_NAME;
+
+/// The pack's `mod.json` descriptor, written beside the manifest.
+pub use psiv_data::mods::MOD_MANIFEST_FILE;
 
 /// The sections `psiv-pack` builds, in the order #216 ports them.
 pub const SECTIONS: &[Section] = &[
@@ -218,7 +221,7 @@ pub fn claims(sections: &[Section]) -> json::Json {
     listed.push(
         json::Json::object()
             .with("name", MANIFEST_STEP)
-            .with("claims", vec![MANIFEST_NAME]),
+            .with("claims", vec![MANIFEST_NAME, MOD_MANIFEST_FILE]),
     );
     json::Json::object().with("sections", listed)
 }
@@ -401,7 +404,13 @@ pub fn write_manifest(rom: &Rom, root: &Path, parts: json::Json) -> Result<(), P
                 .with("size_bytes", rom.bytes().len()),
         );
     json::overlay(&mut manifest, &parts);
-    write_json(root, MANIFEST_NAME, &manifest).map(drop)
+    write_json(root, MANIFEST_NAME, &manifest)?;
+    let descriptor = psiv_data::mods::root_manifest(psiv_data::mods::PackKind::Base);
+    write_file(
+        root,
+        MOD_MANIFEST_FILE,
+        &json::pack_bytes_serialize(&descriptor)?,
+    )
 }
 
 /// The worker count: one per core the process may use.
@@ -553,7 +562,7 @@ mod tests {
         assert_eq!(std::fs::read(root.join("b.bin")).unwrap(), [1, 2, 3]);
         assert_eq!(
             json::dumps(&claims(&sections), true).replace([' ', '\n'], ""),
-            r#"{"sections":[{"claims":["a"],"name":"a"},{"claims":["b.bin"],"name":"b"},{"claims":["manifest.json"],"name":"manifest"}]}"#
+            r#"{"sections":[{"claims":["a"],"name":"a"},{"claims":["b.bin"],"name":"b"},{"claims":["manifest.json","mod.json"],"name":"manifest"}]}"#
         );
     }
 
