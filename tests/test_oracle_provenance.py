@@ -5,7 +5,7 @@ so everything a fixture records about them has to read the same: the tape is
 recorded by its file name, and the provenance lines a capture's log opens with
 are stored with their path fields cut to the file's own name
 (`oracle/fixture/logs.py`; `oracle/host/provenance.h` is the same rule on the
-host's side, pinned by `tests/test_oracle_force_battle_provenance.py`).
+host's side, pinned by `rust/psiv-check/src/oracle_force_battle_provenance.rs`).
 
 Nothing here starts the emulator: the capture is hand-built, as in
 `tests/test_oracle_battle_fixture_forced.py`.

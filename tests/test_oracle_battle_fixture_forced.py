@@ -8,8 +8,8 @@ windows a round boundary cuts.
 
 Nothing here starts the emulator. `tests/test_oracle_force_battle.py` pins the
 capture side - the tape, the patches, the report - and
-`tests/test_oracle_force_battle_provenance.py` the provenance lines a capture's
-log opens with.
+`rust/psiv-check/src/oracle_force_battle_provenance.rs` checks the provenance
+lines a capture's log opens with.
 """
 import unittest
 

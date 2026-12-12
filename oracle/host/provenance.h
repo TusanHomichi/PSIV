@@ -16,8 +16,8 @@
  * `# rom=` line carries beside the name, not the directory it was read from.
  *
  * tests/test_oracle_rng_trace.py compiles this header into a probe and checks
- * the basenames it returns; tests/test_oracle_force_battle_provenance.py
- * carries the same probe for the ROM and tape paths a capture is taken with. */
+ * the basenames it returns. rust/psiv-check/src/oracle_force_battle_provenance.rs
+ * probes the ROM and tape paths and checks both fprintf calls. */
 static inline const char *path_basename(const char *path)
 {
 	const char *slash = strrchr(path, '/');

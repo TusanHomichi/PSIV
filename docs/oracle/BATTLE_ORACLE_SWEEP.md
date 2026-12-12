@@ -355,7 +355,7 @@ tape's name and stores the header with its path fields cut
 (`oracle/fixture/logs.py`'s `provenance_lines`). Tests:
 `tests/test_oracle_provenance.py` extracts one capture twice, into two
 directories and with two tape spellings, and insists the bytes are equal;
-`tests/test_oracle_force_battle_provenance.py` pins the host's two lines.
+`rust/psiv-check/src/oracle_force_battle_provenance.rs` pins the host's two lines.
 
 ### 4.3 The command cells a retarget needs (a capture-side gap)
 

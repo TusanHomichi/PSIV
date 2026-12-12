@@ -24,6 +24,8 @@ pub mod issues;
 mod lanes;
 mod lex;
 mod markdown;
+#[cfg(test)]
+mod oracle_force_battle_provenance;
 mod pack_tests;
 mod parallel;
 pub mod paths;

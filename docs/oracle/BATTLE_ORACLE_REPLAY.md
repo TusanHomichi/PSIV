@@ -225,9 +225,10 @@ checkouts:
   two cannot drift into the same mistake again.
 - `oracle/host/provenance.h` writes the paths the run *names* as basenames -
   the tape now included, not only `--rng-trace` - so two runs that differ only
-  in their directories are byte-identical. `tests/test_oracle_force_battle_provenance.py`
-  is the control: it reads the `# tape=` call site and compiles
-  `path_basename` into a probe, and the capture measurement is a copy of the
+  in their directories are byte-identical.
+  `rust/psiv-check/src/oracle_force_battle_provenance.rs` checks the `# tape=`
+  and `# rom=` calls and compiles `path_basename` into a probe.
+  The capture measurement is a copy of the
   Helex capture's tape replayed from another directory, whose log and trace come
   back byte-identical (`docs/oracle/BATTLE_ORACLE_FORCED.md` §3a).
 
