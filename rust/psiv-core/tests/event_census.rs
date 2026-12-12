@@ -1,10 +1,11 @@
 //! The event census against the scene registry.
 //!
-//! `tests/event_census.py` derives, from the US image, every event index the
-//! cartridge can fire (`Event_Index` writes, interaction areas, dialogue `$F6`
-//! controls, direct calls) and `tests/test_event_coverage.py` holds the table
-//! below equal to that derivation. This test holds the same table against the
-//! live registry (`scene_for`, `SCENES`), so the three stay one list:
+//! `psiv-check event-census` (`rust/psiv-check/src/event_census/`) derives,
+//! from the US image, every event index the cartridge can fire (`Event_Index`
+//! writes, interaction areas, dialogue `$F6` controls, direct calls) and holds
+//! the table below equal to that derivation. This test holds the same table
+//! against the live registry (`scene_for`, `SCENES`), so the three stay one
+//! list:
 //!
 //! - a `Scene` row must be registered;
 //! - a row with a scene registered may not stay allowlisted (the allowlist
@@ -17,7 +18,7 @@
 //!   not the registry, is the list of what the cartridge can fire.
 //!
 //! The table and the issue and ceiling block are generated:
-//! `python3 -m tests.event_census --write`. See
+//! `cargo run --manifest-path rust/Cargo.toml -p psiv-check -- event-census --write`. See
 //! `docs/scenes/EVENT_COVERAGE.md` for how each source is read.
 
 use psiv_core::{EventIndex, SCENES, scene_for};

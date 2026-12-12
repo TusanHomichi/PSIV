@@ -13,8 +13,8 @@ use std::thread;
 
 use psiv_check::repo_files::{repo_files, repository_root};
 use psiv_check::{
-    Report, citations, docs_report, feature_map, float_guard, float_report, godot_pins, issues,
-    paths, rom_tables, size_report,
+    Report, citations, docs_report, event_census, feature_map, float_guard, float_report,
+    godot_pins, issues, paths, rom_tables, size_report,
 };
 
 const USAGE: &str = "\
@@ -28,6 +28,8 @@ commands:
   paths                                           the paths tracked code names
   feature-map                                     docs/FEATURE_MAP.md and the guides' serial form
   godot-pins                                      the Godot download pins and flake.nix's reading of them
+  event-census [--rom PATH] [--disasm PATH] [--write|--doc|--rust]
+                                                  every event the ROM fires against the scene registry
   citations [--disasm PATH]                       retail citations against the disassembly
   rom-tables [--pack DIR]                         cartridge tables and tiles in the change
   size                                            the file-size rule (takes no options)
@@ -36,6 +38,10 @@ commands:
 
 options:
   --disasm PATH  the disassembly (default reference/ps4disasm/ps4.asm)
+  --rom PATH     the retail ROM (default Phantasy Star IV (USA).md)
+  --write        regenerate the census's generated sections (event-census only)
+  --doc          print the coverage document's tables (event-census only)
+  --rust         print the core test's census rows (event-census only)
   --pack DIR     the runtime pack (default $PSIV_RUNTIME_PACK, else runtime-pack/)
   --json         read one JSON float-guard request on stdin (float only)
   --repo OWNER/NAME  GitHub repo slug for `issues` (default from origin remote)
@@ -51,6 +57,7 @@ enum Command {
     Paths,
     FeatureMap,
     GodotPins,
+    EventCensus,
     Citations,
     RomTables,
     Size,
@@ -66,6 +73,7 @@ impl Command {
             "paths" => Command::Paths,
             "feature-map" => Command::FeatureMap,
             "godot-pins" => Command::GodotPins,
+            "event-census" => Command::EventCensus,
             "citations" => Command::Citations,
             "rom-tables" => Command::RomTables,
             "size" => Command::Size,
@@ -77,7 +85,11 @@ impl Command {
 
     fn takes(self, option: &str) -> bool {
         match option {
-            "--disasm" => matches!(self, Command::Docs | Command::All | Command::Citations),
+            "--disasm" => matches!(
+                self,
+                Command::Docs | Command::All | Command::Citations | Command::EventCensus
+            ),
+            "--rom" | "--write" | "--doc" | "--rust" => matches!(self, Command::EventCensus),
             "--pack" => matches!(self, Command::Docs | Command::All | Command::RomTables),
             "--json" => matches!(self, Command::Float),
             "--repo" | "--cache" | "--states" => matches!(self, Command::Issues),
@@ -91,6 +103,8 @@ struct Options {
     disasm: Option<PathBuf>,
     pack: Option<PathBuf>,
     json: bool,
+    rom: Option<PathBuf>,
+    census: event_census::Mode,
     repo: Option<String>,
     cache: Option<PathBuf>,
     states: Option<PathBuf>,
@@ -117,11 +131,23 @@ fn parse(args: &[String]) -> Result<Parsed, String> {
         if !command.takes(option) {
             return Err(format!("{name} takes no argument {arg}"));
         }
-        if option == "--json" {
+        let mode = match option {
+            "--write" => Some(event_census::Mode::Write),
+            "--doc" => Some(event_census::Mode::Doc),
+            "--rust" => Some(event_census::Mode::Rust),
+            _ => None,
+        };
+        if option == "--json" || mode.is_some() {
             if inline.is_some() {
                 return Err(format!("{option} takes no value"));
             }
-            options.json = true;
+            match mode {
+                None => options.json = true,
+                Some(_) if options.census != event_census::Mode::Check => {
+                    return Err("--write, --doc and --rust exclude each other".to_owned());
+                }
+                Some(mode) => options.census = mode,
+            }
             continue;
         }
         let value = match inline {
@@ -134,6 +160,7 @@ fn parse(args: &[String]) -> Result<Parsed, String> {
         match option {
             "--disasm" => options.disasm = Some(PathBuf::from(value)),
             "--pack" => options.pack = Some(PathBuf::from(value)),
+            "--rom" => options.rom = Some(PathBuf::from(value)),
             "--repo" => options.repo = Some(value),
             "--cache" => options.cache = Some(PathBuf::from(value)),
             "--states" => options.states = Some(PathBuf::from(value)),
@@ -186,6 +213,20 @@ fn run(command: Command, options: &Options) -> Result<bool, String> {
             psiv_check::is_own_tree(&root),
         )],
         Command::GodotPins => vec![godot_pins::report(&root, psiv_check::is_own_tree(&root))],
+        Command::EventCensus => {
+            for path in [options.rom.as_deref(), disasm].into_iter().flatten() {
+                if !path.is_file() {
+                    return Err(format!("expected an input file at {}", path.display()));
+                }
+            }
+            let census = event_census::Paths::new(&root, options.rom.as_deref(), disasm);
+            vec![event_census::run(
+                &root,
+                &census,
+                options.census,
+                psiv_check::is_own_tree(&root),
+            )?]
+        }
         Command::Citations => {
             let (problems, summary) = citations::run(&root, disasm, &files);
             vec![Report {
@@ -299,8 +340,37 @@ mod tests {
             "docs --disasm",
             "float --pack b",
             "float --json=1",
+            "docs --rom r",
+            "citations --write",
+            "event-census --pack b",
+            "event-census --write --doc",
+            "event-census --rust --rust",
+            "event-census --write=1",
+            "event-census --rom",
         ] {
             assert!(parse(&args(refused)).is_err(), "{refused}");
+        }
+    }
+
+    #[test]
+    fn the_census_takes_one_mode_and_its_inputs() {
+        let Ok(Parsed::Run(Command::EventCensus, options)) =
+            parse(&args("event-census --rom=x/rom --disasm y --write"))
+        else {
+            panic!("parse failed")
+        };
+        assert_eq!(options.rom.as_deref(), Some(Path::new("x/rom")));
+        assert_eq!(options.disasm.as_deref(), Some(Path::new("y")));
+        assert_eq!(options.census, event_census::Mode::Write);
+        for (flag, mode) in [
+            ("", event_census::Mode::Check),
+            ("--doc", event_census::Mode::Doc),
+            ("--rust", event_census::Mode::Rust),
+        ] {
+            let Ok(Parsed::Run(_, options)) = parse(&args(&format!("event-census {flag}"))) else {
+                panic!("parse failed: {flag}")
+            };
+            assert_eq!(options.census, mode, "{flag}");
         }
     }
 
