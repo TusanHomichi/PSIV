@@ -80,6 +80,14 @@ fn split(line: &str) -> Option<Vec<String>> {
     Some(words)
 }
 
+/// The `(name, value)` of a `NAME=value` word: a shell variable assignment.
+pub fn assignment(word: &str) -> Option<(&str, &str)> {
+    let (name, value) = word.split_once('=')?;
+    let is_name = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    is_name.then_some((name, value))
+}
+
 /// One command line's words, quotes and comments removed.
 pub fn shell_words(line: &str) -> Vec<String> {
     split(line).unwrap_or_else(|| {
@@ -173,6 +181,15 @@ mod tests {
                 (Class::Code, "x=${#y} $# z\\# w"),
             ]
         );
+    }
+
+    #[test]
+    fn assignments_name_a_variable() {
+        assert_eq!(assignment("PYTHONPATH=."), Some(("PYTHONPATH", ".")));
+        assert_eq!(assignment("_X1="), Some(("_X1", "")));
+        for word in ["--test-threads=1", "1X=a", "a-b=c", "=x", "plain"] {
+            assert_eq!(assignment(word), None, "{word}");
+        }
     }
 
     #[test]

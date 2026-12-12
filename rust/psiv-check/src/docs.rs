@@ -27,7 +27,7 @@ use crate::records::{
     record_title_problem,
 };
 use crate::repo_files::{ignored_paths, select};
-use crate::shell::shell_words;
+use crate::shell::{assignment, shell_words};
 use crate::text::{dirname, exists, fnmatch, join, normpath, read_text, splitlines, unquote};
 
 /// The top-level directories a command path is checked under.
@@ -62,7 +62,7 @@ enum Finding {
 /// `(path, fragment)` of a link's destination, or None when it is not
 /// repository content: a destination with a scheme, a host or a leading
 /// slash.
-fn split_link_target(target: &str) -> Option<(String, String)> {
+pub(crate) fn split_link_target(target: &str) -> Option<(String, String)> {
     let scheme = target.split_once(':').is_some_and(|(scheme, _)| {
         scheme.starts_with(|c: char| c.is_ascii_alphabetic())
             && scheme
@@ -95,10 +95,8 @@ fn command_paths(line: &str) -> Vec<String> {
     let mut found = Vec::new();
     for word in shell_words(line) {
         let mut candidates = vec![word.as_str()];
-        if let Some((name, value)) = word.split_once('=')
+        if let Some((_, value)) = assignment(&word)
             && !value.is_empty()
-            && name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         {
             candidates.push(value);
         }
@@ -339,10 +337,9 @@ impl Tree<'_> {
         }
         placed.sort_by_key(|(line, _)| *line);
         let dated: Vec<usize> = document
-            .rows
-            .iter()
+            .first_cells()
             .filter(|(_, cell)| date_at(cell.trim_start(), 0).is_some())
-            .map(|(line, _)| *line)
+            .map(|(line, _)| line)
             .collect();
         if dated.len() >= DATED_ROWS_LIMIT {
             evidence.push(Finding::Problem(format!(

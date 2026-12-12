@@ -159,7 +159,15 @@ pub const EXEMPT: &[Exempt] = &[
             "docs/a.md",
             "t.md",
             "house/x.md",
+            "d.md",
+            "e.md",
         ]),
+    ),
+    // The focused-test reader's documentation names the shape of a module
+    // path and of a test module, not files.
+    (
+        "rust/psiv-check/src/feature_map/command.rs",
+        Some(&["a/b.rs", "a/b/mod.rs", "tests/test_x.py"]),
     ),
     (
         "rust/psiv-check/src/rom_tables.rs",
@@ -191,11 +199,11 @@ pub const EXEMPT: &[Exempt] = &[
     // These build throwaway repositories and name the files they write there.
     ("rust/psiv-check/tests/docs.rs", None),
     ("rust/psiv-check/tests/docs_records.rs", None),
+    ("rust/psiv-check/tests/feature_map.rs", None),
     ("rust/psiv-check/tests/paths.rs", None),
     ("rust/psiv-check/tests/repo_files.rs", None),
     ("rust/psiv-check/tests/size.rs", None),
     ("tests/test_repo_files.py", None),
-    ("tests/test_feature_map.py", None),
     ("tests/test_gate_worktree.py", None),
     // The orphan guard's negative control builds a throwaway crate.
     (

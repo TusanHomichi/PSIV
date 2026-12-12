@@ -1,7 +1,8 @@
 //! The repository's own checks: documentation (links, anchors, command
 //! paths, YAML blocks, run records, lane names, home paths and pinned
-//! versions), the paths tracked code names, retail citations against the
-//! local disassembly, cartridge tables and tiles, and the file-size rule.
+//! versions), the feature map and the guides' serial form, the paths tracked
+//! code names, retail citations against the local disassembly, cartridge
+//! tables and tiles, and the file-size rule.
 //!
 //! Each check reads the files of the change (`repo_files`) and reports one
 //! problem per line, `path:line: message`, in a deterministic order however
@@ -11,6 +12,7 @@ use std::path::Path;
 
 pub mod citations;
 pub mod docs;
+pub mod feature_map;
 pub mod float_guard;
 pub mod issues;
 mod lanes;
@@ -57,8 +59,9 @@ impl Report {
 
 /// The documentation check at `root` over `files`: the Markdown and lane-name
 /// rules, the code paths, the citations (against `disasm`, default the local
-/// disassembly) and the cartridge tables (against `pack`, default the local
-/// runtime pack). Err when the pack's enemy table cannot be read.
+/// disassembly), the cartridge tables (against `pack`, default the local
+/// runtime pack), and the feature map with the guides' serial form. Err when
+/// the pack's enemy table cannot be read.
 pub fn docs_report(
     root: &Path,
     files: &[String],
@@ -75,6 +78,8 @@ pub fn docs_report(
     problems.extend(table_problems);
     let pack_report = pack_tests::check(root, files);
     problems.extend(pack_report.problems);
+    let map_report = feature_map::report(root, files, own);
+    problems.extend(map_report.problems);
     let checked = format!(
         "checked {} files, {} links, {} anchors, {} command paths, {} yaml blocks, {code_paths} code paths; {} problem(s)",
         counts.files,
@@ -86,6 +91,7 @@ pub fn docs_report(
     );
     let mut summary = vec![citations, tables];
     summary.extend(pack_report.summary);
+    summary.extend(map_report.summary);
     summary.push(checked);
     Ok(Report { problems, summary })
 }
@@ -139,6 +145,10 @@ mod tests {
         assert_eq!(
             std::fs::read(repository().join(lanes::SOURCE)).unwrap_or_default(),
             include_bytes!("lanes.rs")
+        );
+        assert_eq!(
+            std::fs::read(repository().join(feature_map::serial::SOURCE)).unwrap_or_default(),
+            include_bytes!("feature_map/serial.rs")
         );
     }
 }

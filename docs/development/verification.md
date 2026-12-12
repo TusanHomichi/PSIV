@@ -80,8 +80,10 @@ python3 tools/heavy_lock.py run --class build -- cargo test --manifest-path rust
 
 The repository checks need no local inputs. `psiv-check all` (the
 `rust/psiv-check` crate) runs the documentation check — links, anchors, command
-paths, `yaml` blocks, the code paths each source file names, and `flake.nix`'s
-`packTests` entries against the Rust functions that exist — the
+paths, `yaml` blocks, the code paths each source file names, `flake.nix`'s
+`packTests` entries against the Rust functions that exist, and the
+[feature map](../FEATURE_MAP.md) with the guides' serial form
+(`rust/psiv-check/src/feature_map/`) — the
 [file-size rule](../DEVELOPMENT.md#file-size), and the float guard. With the
 disassembly present the documentation check also reads every `ps4.asm:N`
 citation against it (`rust/psiv-check/src/citations/`) and prints
@@ -90,7 +92,7 @@ that copies the pack's battle tables (`rust/psiv-check/src/rom_tables.rs`,
 [#149](https://github.com/TusanHomichi/PSIV/issues/149)), and says its record
 scan was skipped without one. Each part also runs alone, as
 `cargo run --manifest-path rust/Cargo.toml -p psiv-check -- docs` (or `paths`,
-`citations`, `rom-tables`, `size`, `float`); `--disasm` and `--pack` (or
+`feature-map`, `citations`, `rom-tables`, `size`, `float`); `--disasm` and `--pack` (or
 `PSIV_RUNTIME_PACK`) point at inputs kept elsewhere. The gate builds it in a
 target directory of its own, so it never waits on the workspace build. The
 battle replay tests read their records from the same pack and skip without it.

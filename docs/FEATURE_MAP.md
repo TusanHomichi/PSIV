@@ -6,12 +6,14 @@ that owns its retail citations. The [project overview](../README.md) says how
 far the campaign has got; this map says where each feature lives.
 
 **The map is checked, not trusted.**
-`PYTHONPATH=. python3 -m unittest tests.test_feature_map -v` parses these
-tables and fails when an owning path, a test target, a Python module or a
+`cargo run --manifest-path rust/Cargo.toml -p psiv-check -- feature-map` parses
+these tables and fails when an owning path, a test target, a Python module or a
 ledger link stops resolving, and when a new
 `rust/psiv-runtime/tests/*.rs` target or a new `tools/native/` driver has no
-row. Add the row in the change that adds the target, and point the same check
-at a rotted copy to see it fail (`tests/test_feature_map.py`, `NegativeControl`).
+row; the documentation check (`psiv-check docs`) runs it in the gate and in
+hosted CI. Add the row in the change that adds the target. The check's
+negative controls break a copy of the map and see it named
+(`rust/psiv-check/tests/feature_map.rs`).
 
 How to read a row:
 
