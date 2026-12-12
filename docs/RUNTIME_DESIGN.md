@@ -34,6 +34,41 @@ matching extraction and consumer validation; see [extraction](EXTRACTION.md).
 The pack is a local input
 ([AGENTS.md](../AGENTS.md#protect-local-inputs-and-evidence)).
 
+### Where presentation still lives
+
+For [#886](https://github.com/TusanHomichi/PSIV/issues/886), the baseline
+after [#898](https://github.com/TusanHomichi/PSIV/pull/898) is 126 files
+and 42,981 lines under `rust/psiv-godot/src`. Count each file once by
+its main responsibility. The counts include comments, blanks and tests
+in those modules. Retail modules still contain engine plumbing.
+
+| Responsibility | Files | Lines | Module roots |
+|---|---:|---:|---|
+| Battle | 20 | 6,399 | `battle` |
+| Camp | 9 | 2,155 | `camp` |
+| Cutscenes | 15 | 3,310 | `cutscene*`, `eclipse_torch`, `temporary_sprite_asset` |
+| Field map and sprites | 4 | 1,939 | `field_map`, `field_visuals`, `view`, `rewritten_npcs` |
+| Field effects | 4 | 980 | `display`, `field_status`, `field_overlay`, `transitions` |
+| Palettes and windows | 6 | 1,018 | `cram_art*`, `window_*`, `menu_font` |
+| Other screens | 9 | 2,126 | `title`, `shop*`, `world_map`, `job_board`, `destination`, `dialogue*` |
+| Engine bridge | 28 | 9,632 | Input, audio, boot, installation, settings, saves, pack loading, hot reload, viewport, display scaling and diagnostics |
+| Player shell | 28 | 13,518 | `options_*`, `pause_ui*`, `shell_*`, `mod_ui` and `pack_setup*` |
+| Mixed dispatch | 3 | 1,904 | `lib.rs`, `runtime_events.rs` and `title_bridge.rs` |
+
+To reproduce the baseline at `d46c095a`, run
+`wc -l $(git ls-files 'rust/psiv-godot/src/*.rs')` from the repository root.
+The first seven rows cover 17,927 lines of retail presentation. Count
+`sound_hooks` in the bridge. The separate integration tests are outside
+this count.
+
+Keep presentation timing tied to the session. For instance, field sprite
+animation depends on which frames run field objects, and a cutscene can
+hide or replace those objects. Drawing twice must not advance either clock.
+The [software frame](scenes/SCENE_PRESENTATION.md#the-software-frame)
+tracks which pixels can already be checked independently. Keep the
+[native drivers](campaign/NATIVE_DRIVERS.md) until their replacements
+also exercise client input, rendering and persistence.
+
 ## The public runtime API
 
 A game is a `Session` (`rust/psiv-runtime/src/session/mod.rs`), and that is the
