@@ -21,6 +21,7 @@ toml = { version = "1.2", default-features = false, features = ["std", "serde", 
 yaml-rust2 = { version = "0.11", default-features = false }
 
 [dev-dependencies]
+psiv-data.workspace = true
 psiv-testkit.workspace = true
 
 [lints]
