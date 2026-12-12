@@ -10,11 +10,17 @@
 //! - [`dialogue`]: the message box as a draw list (frame, glyphs, portrait,
 //!   YES/NO window, scroll arrow);
 //! - [`software`]: the rasterizer, which draws the dialogue window and refuses
-//!   the screens and overlays it does not draw yet.
+//!   the screens and overlays it does not draw yet;
+//! - [`map`]: the field map layer, the map's pictures at the camera through
+//!   the field's CRAM lines, with the picture and palette rules the shell's
+//!   map shader uses.
 //!
-//! The field planes, sprites, priority tiles, scene panels, transitions and
-//! the other windows are not drawn here yet: a [`Frame`] leaves their pixels
-//! uncovered, and [`Frame::covered`] refuses a comparison that reaches them.
+//! Sprites, scene panels, transitions and the other windows are not drawn
+//! here yet: a [`Frame`] leaves their pixels uncovered, and
+//! [`Frame::covered`] refuses a comparison that reaches them. The map is a
+//! [`Layer`], not part of the frame: anything not drawn may sit above it, so
+//! its coverage is the layer's alone, and a check compares it only where the
+//! oracle's own state shows nothing above the planes.
 //! The shell's own presentation state (its fades in `transitions.rs`, the
 //! cutscene cover and letterbox, the sprite animation clock) is not in the
 //! runtime's snapshot at all, so a software frame stands for a native capture
@@ -22,7 +28,9 @@
 
 pub mod dialogue;
 mod frame;
+mod indexed;
+pub mod map;
 pub mod software;
 pub mod window;
 
-pub use frame::{Coverage, Frame, HEIGHT, Rect, WIDTH};
+pub use frame::{Coverage, Frame, HEIGHT, Layer, Rect, WIDTH};

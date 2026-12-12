@@ -339,10 +339,11 @@ checks the following:
 - A perturbed pixel, or one more revealed glyph, is located.
 - A pixel or mode the slice does not draw is refused.
 
-The slice draws no field plane, sprite, priority overlay, panel, transition
-or other window. Those pixels stay uncovered, and `Renderer::render` refuses
-the title, battle, menus, map and panel scenes. Three things block a
-full-frame comparison:
+`Renderer::render` draws no field plane, sprite, priority overlay, panel,
+transition or other window. Those pixels stay uncovered, and it refuses the
+title, battle, menus, map and panel scenes. The field map is drawn apart, as
+a layer ([below](#the-map-layer)). Three things block a full-frame
+comparison:
 
 - The sprite animation phase lives in the Godot shell.
 - The shell's own presentation is not in the runtime snapshot: fades,
@@ -351,6 +352,59 @@ full-frame comparison:
 
 The choice window has no oracle pair. Its menu font draws an opaque colour
 0, which the slice refuses on a lit window line.
+
+#### The map layer
+
+`psiv_frame::map` draws the field map as a `Layer`, not a frame. It reads the
+map's two pictures (`Runtime::map_png` and the priority overlay,
+`map_png_over`) through the pack overlay and puts picture pixel
+`(camera.x + x, camera.y + y)` at screen `(x, y)`, the overlay over the base.
+With live CRAM, index `i` selects word `i` from lines 0 and 1. A supplied
+index image encodes the slot in its decoded red channel. Without one, the
+picture's PNG palette entry number supplies the slot. With inactive CRAM,
+the picture keeps its own colours. Godot and the software renderer share
+image selection (`map_image_source`) and the 32-colour palette (`map_palette`).
+
+A layer's coverage is only what the map drew. The sprites and windows above
+it are not drawn, so `Renderer::render` still refuses the camp. Pixels past a
+picture's edge stay uncovered. `map_layer` refuses what the pictures cannot
+show: a screen that replaces the field, a running scene (the shell blanks and
+replaces its planes), a blanked display, patch tiles, a layout variant, an
+art-cycle frame, conveyor belts, line scroll, planes scrolled apart, a
+wrapping map, an opaque index past slot 31 on a live palette, and any map
+update or effect entry the runtime reports it cannot apply.
+
+`rust/psiv-frame/tests/oracle_map.rs` plays the `camp-root` fixture headless
+(the camp opens before frame 30; no input) to certify's tick 60. It pins
+`main_frame_count` 59, map `$13` and camera `($258,$E8)` on both planes, then
+compares the band `(0,136)` 320x48 of frame 7675 at `rmse=0`. The band is
+read from the oracle's hash-pinned VDP state at that frame
+(`oracle/states/camp_root_idle_vdp_7675.json`) before the comparison: the
+display uses noninterlaced H40, the window plane and shadow/highlight are
+off, both planes scroll whole with
+the camera, every plane cell under the band is on CRAM line 0 or 1 (the
+camp's windows draw line 2), and no sprite reaches it. The same check refuses
+the rows just outside the band (the root menu window ends at y 135, the
+meseta window starts at y 184), every sprite the oracle draws, the camera one
+pixel off, and the window plane switched on. Moving the camera 1, 8, 16
+or 32 pixels along either axis breaks the match. The test flips the low
+red bit of each palette slot in turn and requires exactly eight slots to
+change the band. It also locates a single perturbed pixel. Its
+`--nocapture` output says `map layer matched oracle frame 7675 exactly`.
+
+`software_map.rs` runs on the sandbox, so hosted CI runs it:
+
+- The unlit town is its picture's own colours at the camera.
+- A copy lit with a 64-word shadow draws the picture's indices, or those of
+  an index image its record redirects to, through the runtime's CRAM.
+- Drawing changes nothing, the camp keeps the layer while the frame refuses
+  the screen, and the title is refused.
+- A perturbed pixel is located.
+
+The oracle band holds no priority-overlay pixel and its map has no index
+image, so the overlay and the redirect are checked on synthetic pictures and
+the sandbox only. The camera's view past a picture's edge, the refused
+effects and the wrapping overworlds have no oracle pair.
 
 ## Placement findings
 

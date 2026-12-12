@@ -17,11 +17,11 @@ use std::fmt;
 
 use psiv_data::color::cram_rgb;
 use psiv_data::{DialogueSet, GameData, PackOverlay};
-use psiv_pack::png;
 use psiv_runtime::{DialogueView, Session};
 
 use crate::dialogue::{Art, CHOICE_CURSOR_PATTERN, DialogueLayout, MENU_FONT_PNG};
 use crate::frame::Frame;
+use crate::indexed::Indexed;
 use crate::window::{
     WINDOW_LINE, WINDOW_LINE_ROM, WindowLine, pack_window_atlas, role_specs, strip_cell,
 };
@@ -50,8 +50,14 @@ pub enum Unsupported {
     Overlay(&'static str),
     /// The window asks for art the slice does not hold or draw: a glyph or
     /// portrait the pack lacks, the YES/NO window, or art drawn on the window
-    /// line with an opaque colour 0.
+    /// line with an opaque colour 0. Or a map picture that will not decode,
+    /// is not indexed, or draws a colour off the field's two lines.
     Art(String),
+    /// A map effect or camera state the map layer does not draw: patch
+    /// tiles, a layout variant, an art-cycle frame, conveyor belts, line
+    /// scroll, planes scrolled apart or a wrapping map, or a map update or
+    /// effect entry the runtime itself reports it cannot apply.
+    Effect(String),
 }
 
 impl fmt::Display for Unsupported {
@@ -60,95 +66,12 @@ impl fmt::Display for Unsupported {
             Unsupported::Mode(mode) => write!(f, "the software frame does not draw the {mode}"),
             Unsupported::Overlay(what) => write!(f, "the software frame does not draw {what}"),
             Unsupported::Art(what) => write!(f, "the software frame cannot draw {what}"),
+            Unsupported::Effect(what) => write!(f, "the map layer does not draw {what}"),
         }
     }
 }
 
 impl std::error::Error for Unsupported {}
-
-/// An indexed picture: one palette index and one opacity per pixel, and the
-/// file's palette.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Indexed {
-    width: usize,
-    height: usize,
-    index: Vec<u8>,
-    opaque: Vec<bool>,
-    palette: Vec<[u8; 3]>,
-}
-
-impl Indexed {
-    /// An 8-bit indexed PNG whose transparency is all or nothing.
-    fn decode(path: &str, data: &[u8]) -> Result<Indexed, ArtError> {
-        let image = png::decode(data).map_err(|error| ArtError(format!("{path}: {}", error.0)))?;
-        if image.colour != 3 {
-            return Err(ArtError(format!(
-                "{path} is colour type {}, not indexed",
-                image.colour
-            )));
-        }
-        if let Some(alpha) = image.trns.iter().find(|&&alpha| alpha != 0 && alpha != 255) {
-            return Err(ArtError(format!(
-                "{path} has a partial alpha {alpha}, which the VDP cannot show"
-            )));
-        }
-        let palette = image.plte.as_chunks::<3>().0.to_vec();
-        if let Some(index) = image
-            .pixels
-            .iter()
-            .find(|&&index| usize::from(index) >= palette.len())
-        {
-            return Err(ArtError(format!(
-                "{path}: index {index} has no palette entry"
-            )));
-        }
-        let opaque = image
-            .pixels
-            .iter()
-            .map(|&index| image.trns.get(usize::from(index)) != Some(&0))
-            .collect();
-        Ok(Indexed {
-            width: image.width,
-            height: image.height,
-            index: image.pixels,
-            opaque,
-            palette,
-        })
-    }
-
-    fn read(pack: &PackOverlay, path: &str) -> Result<Indexed, ArtError> {
-        let data = pack
-            .read_asset_bytes(path)
-            .map_err(|error| ArtError(format!("{path}: {error}")))?;
-        Indexed::decode(path, &data)
-    }
-
-    /// The `(x, y, width, height)` cut of this picture, or `None` when it
-    /// leaves the picture.
-    fn cut(&self, (x, y, width, height): (i32, i32, i32, i32)) -> Option<Indexed> {
-        let x = usize::try_from(x).ok()?;
-        let y = usize::try_from(y).ok()?;
-        let width = usize::try_from(width).ok()?;
-        let height = usize::try_from(height).ok()?;
-        if x + width > self.width || y + height > self.height {
-            return None;
-        }
-        let mut index = Vec::with_capacity(width * height);
-        let mut opaque = Vec::with_capacity(width * height);
-        for row in y..y + height {
-            let start = row * self.width + x;
-            index.extend_from_slice(&self.index[start..start + width]);
-            opaque.extend_from_slice(&self.opaque[start..start + width]);
-        }
-        Some(Indexed {
-            width,
-            height,
-            index,
-            opaque,
-            palette: self.palette.clone(),
-        })
-    }
-}
 
 /// The dialogue window's art, decoded once.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -291,7 +214,7 @@ impl Renderer {
     ///
     /// The session shows something this slice does not draw.
     pub fn render(&self, session: &Session) -> Result<Frame, Unsupported> {
-        refuse_unsupported(session)?;
+        refuse_unsupported(session, false)?;
         let runtime = session.runtime();
         let mut frame = Frame::new();
         if let Some(view) = runtime.dialogue_view() {
@@ -383,15 +306,17 @@ impl Renderer {
     }
 }
 
-/// Refuses a session whose screen this slice does not draw.
-fn refuse_unsupported(session: &Session) -> Result<(), Unsupported> {
+/// Refuses a session whose screen this slice does not draw. With
+/// `camp_allowed`, the camp passes: its windows sit over the field's planes,
+/// which stay up under them (the map layer, [`crate::map`]).
+pub(crate) fn refuse_unsupported(session: &Session, camp_allowed: bool) -> Result<(), Unsupported> {
     let runtime = session.runtime();
     let modes = [
         (session.title().is_some(), "title"),
         (session.game_over_active(), "game over"),
         (session.battle_active(), "battle"),
         (session.shop_view().is_some(), "shop"),
-        (session.camp_view().is_some(), "camp"),
+        (session.camp_view().is_some() && !camp_allowed, "camp"),
         (session.job_board_view().is_some(), "job board"),
         (session.destination_view().is_some(), "destination menu"),
         (session.world_map_view().is_some(), "world map"),

@@ -3,9 +3,31 @@ use std::path::Path;
 use std::sync::atomic::AtomicU64;
 
 use super::{
-    EvidenceDir, LABEL_LIMIT, create_unique, repo_root, runtime_pack, sandbox_pack, sanitize,
-    scratch_dir,
+    EvidenceDir, LABEL_LIMIT, create_unique, editable_copy, repo_root, runtime_pack, sandbox_pack,
+    sanitize, scratch_dir,
 };
+
+#[test]
+fn the_copy_of_a_read_only_pack_is_editable_and_the_pack_untouched() {
+    let scratch = scratch_dir("read-only-copy");
+    let (source, edited) = (scratch.join("source"), scratch.join("edited"));
+    let file = source.join("battle/enemies.json");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "{\"hp\": 1}").unwrap();
+    let original = std::fs::metadata(&file).unwrap().permissions();
+    let mut read_only = original.clone();
+    read_only.set_readonly(true);
+    std::fs::set_permissions(&file, read_only).unwrap();
+
+    editable_copy(&source, &edited);
+    let copy = edited.join("battle/enemies.json");
+    assert!(!std::fs::metadata(&copy).unwrap().permissions().readonly());
+    std::fs::write(&copy, "{\"hp\": 2}").unwrap();
+    assert_eq!(std::fs::read_to_string(&copy).unwrap(), "{\"hp\": 2}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "{\"hp\": 1}");
+    assert!(std::fs::metadata(&file).unwrap().permissions().readonly());
+    std::fs::set_permissions(file, original).unwrap();
+}
 
 #[test]
 fn one_label_twice_is_two_directories() {

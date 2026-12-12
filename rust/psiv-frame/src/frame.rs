@@ -5,6 +5,13 @@
 //! what the cartridge shows there (a field plane, a sprite, a panel this slice
 //! does not draw yet). A comparison asks [`Frame::covered`] for its region
 //! first, so a check can never pass on pixels the renderer did not produce.
+//!
+//! A [`Layer`] is one plane group drawn alone (the field map's pictures,
+//! [`crate::map`]). Its coverage says only which pixels the layer itself
+//! drew: a sprite or a window the renderer does not draw may sit above any
+//! of them, so a layer is not a frame, and the types keep the two apart. A
+//! layer compared against an oracle frame stands for it only where the
+//! oracle's own state shows nothing above the layer.
 
 use std::fmt;
 
@@ -40,13 +47,14 @@ impl fmt::Display for Rect {
     }
 }
 
-/// A region a comparison asked for that the frame cannot answer for.
+/// A region a comparison asked for that the frame or layer cannot answer
+/// for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Coverage {
     /// The region leaves the frame.
     Outside(Rect),
-    /// The first pixel of the region, in reading order, that no supported
-    /// layer drew.
+    /// The first pixel of the region, in reading order, that nothing drew:
+    /// in a [`Frame`], no supported layer; in a [`Layer`], the layer itself.
     Uncovered { x: usize, y: usize },
 }
 
@@ -56,59 +64,43 @@ impl fmt::Display for Coverage {
             Coverage::Outside(rect) => {
                 write!(f, "region {rect} is not inside the {WIDTH}x{HEIGHT} frame")
             }
-            Coverage::Uncovered { x, y } => write!(
-                f,
-                "pixel ({x}, {y}) shows a layer the software frame does not draw"
-            ),
+            Coverage::Uncovered { x, y } => {
+                write!(
+                    f,
+                    "nothing the software renderer drew covers pixel ({x}, {y})"
+                )
+            }
         }
     }
 }
 
 impl std::error::Error for Coverage {}
 
-/// One software frame.
+/// 320x224 RGB pixels and which of them were drawn: the storage a [`Frame`]
+/// and a [`Layer`] share. What "drawn" means is theirs to say.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Frame {
+struct Canvas {
     /// `WIDTH * HEIGHT` RGB triples, row-major.
     rgb: Vec<u8>,
-    /// Whether a supported layer drew each pixel.
     drawn: Vec<bool>,
 }
 
-impl Default for Frame {
-    fn default() -> Self {
-        Frame::new()
-    }
-}
-
-impl Frame {
-    /// A frame nothing has drawn: black and uncovered.
-    #[must_use]
-    pub fn new() -> Frame {
-        Frame {
+impl Canvas {
+    fn new() -> Canvas {
+        Canvas {
             rgb: vec![0; WIDTH * HEIGHT * 3],
             drawn: vec![false; WIDTH * HEIGHT],
         }
     }
 
-    /// The pixels, `WIDTH * HEIGHT` RGB triples, row-major.
-    #[must_use]
-    pub fn rgb(&self) -> &[u8] {
-        &self.rgb
-    }
-
-    /// The pixel at (`x`, `y`), or `None` outside the frame.
-    #[must_use]
-    pub fn pixel(&self, x: usize, y: usize) -> Option<[u8; 3]> {
+    fn pixel(&self, x: usize, y: usize) -> Option<[u8; 3]> {
         (x < WIDTH && y < HEIGHT).then(|| {
             let at = (y * WIDTH + x) * 3;
             [self.rgb[at], self.rgb[at + 1], self.rgb[at + 2]]
         })
     }
 
-    /// Draws `colour` at (`x`, `y`); a pixel outside the frame is clipped, as
-    /// the VDP clips it.
-    pub fn put(&mut self, x: i32, y: i32, colour: [u8; 3]) {
+    fn put(&mut self, x: i32, y: i32, colour: [u8; 3]) {
         let (Ok(x), Ok(y)) = (usize::try_from(x), usize::try_from(y)) else {
             return;
         };
@@ -120,13 +112,7 @@ impl Frame {
         self.drawn[index] = true;
     }
 
-    /// `Ok` when a supported layer drew every pixel of `region`.
-    ///
-    /// # Errors
-    ///
-    /// The region leaves the frame, or names the first pixel no supported
-    /// layer drew.
-    pub fn covered(&self, region: Rect) -> Result<(), Coverage> {
+    fn covered(&self, region: Rect) -> Result<(), Coverage> {
         let inside = |start: i32, length: i32, limit: usize| {
             usize::try_from(start).is_ok_and(|start| {
                 usize::try_from(length).is_ok_and(|length| length > 0 && start + length <= limit)
@@ -144,5 +130,98 @@ impl Frame {
             }
         }
         Ok(())
+    }
+}
+
+/// One software frame.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Frame(Canvas);
+
+impl Default for Frame {
+    fn default() -> Self {
+        Frame::new()
+    }
+}
+
+impl Frame {
+    /// A frame nothing has drawn: black and uncovered.
+    #[must_use]
+    pub fn new() -> Frame {
+        Frame(Canvas::new())
+    }
+
+    /// The pixels, `WIDTH * HEIGHT` RGB triples, row-major.
+    #[must_use]
+    pub fn rgb(&self) -> &[u8] {
+        &self.0.rgb
+    }
+
+    /// The pixel at (`x`, `y`), or `None` outside the frame.
+    #[must_use]
+    pub fn pixel(&self, x: usize, y: usize) -> Option<[u8; 3]> {
+        self.0.pixel(x, y)
+    }
+
+    /// Draws `colour` at (`x`, `y`); a pixel outside the frame is clipped, as
+    /// the VDP clips it.
+    pub fn put(&mut self, x: i32, y: i32, colour: [u8; 3]) {
+        self.0.put(x, y, colour);
+    }
+
+    /// `Ok` when a supported layer drew every pixel of `region`.
+    ///
+    /// # Errors
+    ///
+    /// The region leaves the frame, or names the first pixel no supported
+    /// layer drew.
+    pub fn covered(&self, region: Rect) -> Result<(), Coverage> {
+        self.0.covered(region)
+    }
+}
+
+/// One layer drawn alone, under whatever the renderer does not draw above it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Layer(Canvas);
+
+impl Default for Layer {
+    fn default() -> Self {
+        Layer::new()
+    }
+}
+
+impl Layer {
+    /// A layer that has drawn nothing.
+    #[must_use]
+    pub fn new() -> Layer {
+        Layer(Canvas::new())
+    }
+
+    /// The pixels, `WIDTH * HEIGHT` RGB triples, row-major; black where the
+    /// layer drew nothing.
+    #[must_use]
+    pub fn rgb(&self) -> &[u8] {
+        &self.0.rgb
+    }
+
+    /// The pixel at (`x`, `y`), or `None` outside the frame.
+    #[must_use]
+    pub fn pixel(&self, x: usize, y: usize) -> Option<[u8; 3]> {
+        self.0.pixel(x, y)
+    }
+
+    /// Draws `colour` at (`x`, `y`), clipped to the frame.
+    pub fn put(&mut self, x: i32, y: i32, colour: [u8; 3]) {
+        self.0.put(x, y, colour);
+    }
+
+    /// `Ok` when the layer drew every pixel of `region`. That is the layer's
+    /// coverage, not the frame's: it says nothing of what sits above.
+    ///
+    /// # Errors
+    ///
+    /// The region leaves the frame, or names the first pixel the layer did
+    /// not draw.
+    pub fn covered(&self, region: Rect) -> Result<(), Coverage> {
+        self.0.covered(region)
     }
 }
