@@ -32,7 +32,7 @@ from unittest import mock
 from tests import scratch_git
 from tools.gate import (EXIT_UNEQUIPPED, FAST_COMMANDS, GATE_COMMANDS, GATE_INPUTS,
                         GATE_MEASURED_PARALLELISM, GATE_RUST_PROBES, RECEIPT_ENV, GateRefused,
-                        available_cores, cargo_parallelism, command_slug, cpu_mhz,
+                        available_cores, below, cargo_parallelism, command_slug, cpu_mhz,
                         gate_environment, gate_lock, main, parse_counts, parse_unittest,
                         receipt_dir_for, run_gate, toolchain_missing)
 from tools.heavy_lock import (HEAVY_LOCK_ENV, HELD_CLASS_ENV, HELD_ENV, HELD_SLOTS_ENV,
@@ -329,7 +329,18 @@ class ToolchainCase(unittest.TestCase):
 
 
 class UnitCase(unittest.TestCase):
-    """The module's own units: log names per command."""
+    """The gate's command logs and process-tree cleanup."""
+
+    def test_cleanup_finds_descendants_even_when_their_names_are_not_utf8(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = Path(tmp)
+            for pid, row in [(101, b"101 (work) \xff) R 100 1 1"),
+                             (102, b"102 (child) Z 101 1 1"),
+                             (200, b"200 (other) S 1 1 1")]:
+                entry = proc / str(pid)
+                entry.mkdir()
+                (entry / "stat").write_bytes(row)
+            self.assertEqual(below(100, proc), {101: (100, "R"), 102: (101, "Z")})
 
     def test_command_slugs_name_the_real_commands(self):
         slugs = [command_slug(command) for command in GATE_COMMANDS]

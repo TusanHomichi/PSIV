@@ -99,7 +99,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from flock_holders import WHEN_UNSEEN  # noqa: E402
 from heavy_lock import (EXCLUSIVE, HELD_ENV, RUNNER_WAIT_ENV, gate_lock_path,  # noqa: E402
                         heavy_lock_path, hold_heavy_lock, lock_holders, wait_reporting)
-from tree_rss import below, cpu_mhz, load_1m  # noqa: E402
+from gate_proc import below, cpu_mhz, load_1m  # noqa: E402
 #: The cores this process may run on (what cargo's defaults count), at least 1.
 from py_suite import available_cores  # noqa: E402
 

@@ -185,7 +185,7 @@ documented in [heavy-run lock mechanics](development/heavy-lock.md).
 Measured peaks that size each class (one run each on the 8-core 13.5 GB host;
 2026-10-16 rows capped at 2.3 GHz, `0.1 s` at `4abbbc2`, others `0.2 s` at
 `20a76de`; `#157` rows 2026-10-18 at `0c64b19` uncapped; `#166` rows with
-`tools/tree_rss.py` at `6da25cd`):
+`tree_rss` (commit `6da25cd`, now `psiv-gate tree-rss`):
 
 | Job | Wall | Tree peak RSS | `time -v` max RSS | Pack | Class |
 | --- | ---: | ---: | ---: | --- | --- |
