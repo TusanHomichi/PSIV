@@ -15,6 +15,11 @@ impl Pictures for PackAssets {
             .ok_or_else(|| format!("battle art: cannot load {path}"))
     }
 
+    fn missing_actor(&self, error: String) -> Result<(), String> {
+        godot_error!("battle: {error}");
+        Ok(())
+    }
+
     fn unknown_colour(&self, path: &str) -> Result<(), String> {
         // Keep showing mod pixels outside the palette, as before. The
         // engine-free comparison refuses them rather than certify them.
@@ -53,23 +58,4 @@ pub(super) fn enemy_texture(
     position: u8,
 ) -> Option<Gd<ImageTexture>> {
     texture(&loaded(index.enemy_base(assets, id, position))?)
-}
-
-pub(super) struct FusionFrame {
-    pub(super) texture: Gd<ImageTexture>,
-    pub(super) origin: Vector2i,
-    pub(super) size: Vector2i,
-}
-
-pub(super) fn fusion_frames(index: &BattleArt, assets: &PackAssets) -> Option<Vec<FusionFrame>> {
-    loaded(index.fusion_frames(assets))?
-        .into_iter()
-        .map(|frame| {
-            Some(FusionFrame {
-                texture: texture(&frame.picture)?,
-                origin: Vector2i::new(frame.origin[0], frame.origin[1]),
-                size: Vector2i::new(frame.size[0], frame.size[1]),
-            })
-        })
-        .collect()
 }

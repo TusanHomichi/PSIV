@@ -10,7 +10,7 @@ use crate::debug_config::{self, DebugVar};
 use godot::prelude::*;
 
 use super::{Field, art};
-use psiv_frame::battle::setup::{BattleSetup, ORACLE_ENEMY_PHASE_TICKS, command_idle_fixture};
+use psiv_frame::battle::setup::{BattleSetup, command_idle_fixture};
 use psiv_runtime::BattleStart;
 
 impl Field {
@@ -122,19 +122,13 @@ impl Field {
                 godot_error!("battle window fixture needs battle files and a runtime");
                 return;
             };
-            let Some(mut setup) = art::loaded(BattleSetup::from_start(
-                files,
-                runtime,
-                BattleStart::Encounter(formation),
+            let phase = debug_config::value(DebugVar::BattlePhase)
+                .and_then(|value| value.trim().parse().ok());
+            let Some(setup) = art::loaded(BattleSetup::window_fixture(
+                files, runtime, formation, map, phase,
             )) else {
                 return;
             };
-            let (event, map) = map.map_or((Some(0), 0x17), |map| (None, map));
-            setup.map_id = map;
-            setup.background = runtime.battle_background_on(event, map);
-            setup.enemy_animation_phase_ticks = debug_config::value(DebugVar::BattlePhase)
-                .and_then(|value| value.trim().parse().ok())
-                .unwrap_or(ORACLE_ENEMY_PHASE_TICKS);
             setup
         };
         self.begin_battle_presentation(setup, "tape-07 battle with a command window open");

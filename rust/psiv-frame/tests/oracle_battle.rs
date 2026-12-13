@@ -282,3 +282,85 @@ fn command_idle_draws_both_independent_enemy_bodies_over_the_selected_background
     }
     eprintln!("both 48x48 command-idle bodies matched oracle frame 25000 exactly");
 }
+
+/// Check every pixel, including the spaces between the windows, both
+/// enemy overlays, all three party bodies and the black lower border.
+#[test]
+fn the_complete_command_stage_matches_the_recorded_screen() {
+    use psiv_frame::battle::stage::Stage;
+    let Some(pack) = psiv_testkit::runtime_pack("manifest.json") else {
+        return;
+    };
+    let Some(oracle) = reference() else {
+        return;
+    };
+    let overlay = PackOverlay::base(&pack);
+    let art = BattleArt::load(&overlay).unwrap();
+    let data = GameData::load(&pack).unwrap();
+    let dialogue = data.dialogue().unwrap();
+    let session = psiv_runtime::Session::start(data).field().unwrap();
+    let (setup, mut view) = command_idle_fixture(Some(session.runtime()));
+    let mut stage = Stage::prepare(&overlay, &art, &dialogue, &setup).unwrap();
+    let mut surface = Surface::default();
+    let full = Rect::new(0, 0, 320, 224);
+    let frame = |stage: &Stage, surface: &mut Surface| {
+        stage.draw(surface).unwrap();
+        let layer = surface.layer();
+        layer.covered(full).unwrap();
+        as_rgb(&layer)
+    };
+    let changed = |rgb: &Rgb| {
+        first_mismatch(rgb, &oracle, region(full))
+            .unwrap()
+            .is_some()
+    };
+    assert!(stage.draw(&mut surface).is_err());
+    stage.observe(&view, false).unwrap();
+    assert!(changed(&frame(&stage, &mut surface)));
+    // No intermediate draws. The fixture enters on tick 30 and the
+    // tick-200 capture shows the 170 completed updates through tick 199.
+    for _ in 0..170 {
+        stage.observe(&view, true).unwrap();
+    }
+    let actual = frame(&stage, &mut surface);
+    assert_eq!(
+        first_mismatch(&actual, &oracle, region(full)).unwrap(),
+        None
+    );
+    assert_eq!(region_rmse(&actual, &oracle, region(full)).unwrap(), 0.0);
+    assert!(!changed(&frame(&stage, &mut surface)));
+    stage.observe(&view, false).unwrap();
+    assert!(!changed(&frame(&stage, &mut surface)));
+    let original = view.shown.clone();
+    for missing in &setup.party {
+        view.shown = Some(
+            setup
+                .party
+                .iter()
+                .filter(|p| p.fighter_id != missing.fighter_id)
+                .map(|p| p.fighter_id)
+                .collect(),
+        );
+        stage.observe(&view, false).unwrap();
+        assert!(changed(&frame(&stage, &mut surface)));
+    }
+    view.shown = original;
+    stage.observe(&view, false).unwrap();
+    assert!(!changed(&frame(&stage, &mut surface)));
+    // A malformed cue must neither expose the last accepted picture
+    // nor leave its pixels in a reused surface.
+    let bad = psiv_runtime::FusionPiece {
+        x: 0,
+        y: 0,
+        frame: 0,
+        flipped: false,
+    };
+    view.fusion = vec![bad; 3];
+    assert!(stage.observe(&view, false).is_err());
+    assert!(stage.draw(&mut surface).is_err());
+    assert!(surface.rgba().iter().all(|byte| *byte == 0));
+    view.fusion.clear();
+    stage.observe(&view, false).unwrap();
+    assert!(!changed(&frame(&stage, &mut surface)));
+    eprintln!("matched all 71680 pixels of tape 07 frame 25000");
+}

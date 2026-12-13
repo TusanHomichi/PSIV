@@ -12,7 +12,7 @@ use psiv_core::battle::FighterId;
 use super::super::art;
 use super::super::attack::EnemySprite;
 use super::super::enemy_overlay::EnemyAnimation;
-use super::{BATTLE_CELL_PIXELS, BattleScreen};
+use super::{BattleScreen, PartyPlane, PartyUpload};
 use crate::battle::{BattleSetup, EnemyPlacement};
 use psiv_frame::battle::geometry::{BACKGROUND, enemy_sprite_origin};
 use psiv_frame::battle::layout::{ENEMY_PLANE_Z, PARTY_PLANE_Z};
@@ -36,62 +36,48 @@ impl BattleScreen {
         for mut enemy in self.enemy_nodes.drain(..) {
             enemy.node.queue_free();
         }
-        for mut party in self.party_nodes.drain(..) {
-            party.node.queue_free();
+        self.party = PartyPlane::default();
+        if let Some(mut upload) = self.party_upload.take() {
+            upload.node.queue_free();
         }
-        for mut piece in self.fusion_nodes.drain(..) {
-            piece.queue_free();
-        }
-        self.fusion_frames.clear();
     }
 
-    /// Draws the view's Fusion pieces (`BattleView::fusion`), building the
-    /// two sprites and loading the frames the first time a Fusion plays.
-    pub(super) fn draw_fusion(&mut self, pieces: &[psiv_runtime::FusionPiece]) {
-        if pieces.is_empty() && self.fusion_nodes.is_empty() {
+    pub(super) fn build_party(&mut self, setup: &BattleSetup) {
+        if let Some(art) = &self.art
+            && let Some(party) = art::loaded(PartyPlane::load(art, &self.pack_assets, setup))
+        {
+            self.party = party;
+        }
+    }
+
+    /// Keep a texture only while the battle needs it. A mounted battle
+    /// starts with an empty party plane and needs no node for it.
+    pub(super) fn draw_party(&mut self, view: &psiv_runtime::BattleView) {
+        let Some(art) = &self.art else {
+            return;
+        };
+        let changed = art::loaded(self.party.observe(view, art, &self.pack_assets));
+        if changed != Some(true) {
             return;
         }
-        if self.fusion_frames.is_empty() {
-            let Some(frames) = self
-                .art
-                .as_ref()
-                .and_then(|art| art::fusion_frames(art, &self.pack_assets))
-            else {
-                godot_error!("battle art: the Fusion frames did not load");
-                return;
-            };
-            self.fusion_frames = frames;
-        }
-        while self.fusion_nodes.len() < 2 {
+        if self.party_upload.is_none() {
             let mut node = Sprite2D::new_alloc();
             node.set_centered(false);
-            node.set_z_index(-10);
-            node.set_visible(false);
+            node.set_z_index(PARTY_PLANE_Z);
             self.base_mut().add_child(&node);
-            self.fusion_nodes.push(node);
+            self.party_upload = Some(PartyUpload {
+                node,
+                texture: None,
+                surface: Default::default(),
+            });
         }
-        for (index, node) in self.fusion_nodes.iter_mut().enumerate() {
-            let Some(piece) = pieces.get(index) else {
-                node.set_visible(false);
-                continue;
-            };
-            let Some(frame) = self.fusion_frames.get(usize::from(piece.frame)) else {
-                node.set_visible(false);
-                continue;
-            };
-            // A mirrored sprite keeps its position and mirrors its offsets.
-            let left = if piece.flipped {
-                -frame.origin.x - frame.size.x
-            } else {
-                frame.origin.x
-            };
-            node.set_texture(&frame.texture);
-            node.set_flip_h(piece.flipped);
-            node.set_position(Vector2::new(
-                f32::from(piece.x) + left as f32,
-                f32::from(piece.y) + frame.origin.y as f32,
-            ));
-            node.set_visible(true);
+        let upload = self.party_upload.as_mut().expect("created the party plane");
+        upload.surface.clear();
+        self.party.paint(&mut upload.surface);
+        if let Some(texture) = crate::plane::upload(&upload.surface, &mut upload.texture) {
+            upload.node.set_texture(&texture);
+        } else {
+            godot_error!("battle: cannot upload the party plane");
         }
     }
 
@@ -248,55 +234,5 @@ impl BattleScreen {
         enemy.node.set_texture(&shown);
         enemy.node.set_position(Vector2::new(x as f32, y as f32));
         self.enemy_positions.insert(fighter, position);
-    }
-
-    pub(super) fn build_party(&mut self, setup: &BattleSetup) {
-        // The machine has no body sprite: `loc_740E` draws its panel where
-        // the party bodies go on foot (`super::super::vehicle_panel`).
-        let party = &setup.party;
-        if setup.vehicle_index.is_some() || self.art.is_none() {
-            return;
-        }
-        for member in party {
-            let Some(fighter) = FighterId::new(member.fighter_id) else {
-                godot_error!("battle party has invalid fighter id {}", member.fighter_id);
-                continue;
-            };
-            let texture = |pose| {
-                self.art.as_ref().and_then(|art| {
-                    self.pack_assets
-                        .load_texture(art.character_path(member.character, pose)?)
-                })
-            };
-            let Some(idle) = texture(0) else {
-                godot_error!(
-                    "battle character {} idle pose failed to load for fighter {}",
-                    member.character,
-                    member.fighter_id
-                );
-                continue;
-            };
-            let attack = texture(1);
-            let mut node = Sprite2D::new_alloc();
-            node.set_centered(false);
-            node.set_z_index(PARTY_PLANE_Z);
-            let column = member
-                .fighter_id
-                .checked_sub(1)
-                .and_then(|index| super::PARTY_COLUMNS.get(index as usize).copied())
-                .unwrap_or(0);
-            node.set_position(Vector2::new(
-                column as f32 * BATTLE_CELL_PIXELS as f32,
-                super::PARTY_ROW_Y as f32,
-            ));
-            node.set_texture(&idle);
-            self.base_mut().add_child(&node);
-            self.party_nodes.push(super::PartySprite {
-                fighter,
-                node,
-                idle,
-                attack,
-            });
-        }
     }
 }

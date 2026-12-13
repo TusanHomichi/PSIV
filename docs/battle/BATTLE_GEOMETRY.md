@@ -225,6 +225,11 @@ These are the "MONSTER-FLY ×2" labels, not bodies. Their plane rect comes from
 
 ## 3. Party placement
 
+The client and the [whole-screen software checks](../scenes/SOFTWARE_FRAME.md#whole-battle-screens)
+use `psiv_frame::battle::party::PartyPlane`. A target pivot moves the centre
+of the six-cell pose. The last active object addressing that fighter wins.
+When it releases the fighter, the pose returns to the slot below.
+
 Five fixed slots. `Character_Draw` dispatches on the fighter's object id into
 five routines at **`$008684`**, byte-verified in full:
 

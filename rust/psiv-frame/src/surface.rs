@@ -169,6 +169,31 @@ impl Surface {
     /// Blit at the centres of destination pixels. Returns None on invalid
     /// geometry without writing even a partial row.
     pub fn blit(&mut self, sheet: &Sheet, src: Rect, dest: Rect) -> Option<()> {
+        self.copy(sheet, src, dest, false, None)
+    }
+
+    /// An unscaled sprite, optionally mirrored in its canvas and tinted
+    /// with the four 8-bit modulation channels of an attack flash.
+    pub(crate) fn sprite(
+        &mut self,
+        sheet: &Sheet,
+        [x, y]: [i32; 2],
+        mirror: bool,
+        tint: Option<[u8; 4]>,
+    ) {
+        let src = sheet.bounds();
+        self.copy(sheet, src, Rect { x, y, ..src }, mirror, tint)
+            .expect("a full sheet has nonempty bounds");
+    }
+
+    fn copy(
+        &mut self,
+        sheet: &Sheet,
+        src: Rect,
+        dest: Rect,
+        mirror: bool,
+        tint: Option<[u8; 4]>,
+    ) -> Option<()> {
         if !sheet.contains(src) || dest.width <= 0 || dest.height <= 0 {
             return None;
         }
@@ -185,8 +210,19 @@ impl Surface {
         for y in dest.y.max(0)..bottom {
             let sy = src.y as usize + sample(y - dest.y, src.height, dest.height);
             for x in dest.x.max(0)..right {
-                let sx = src.x as usize + sample(x - dest.x, src.width, dest.width);
-                let pixel = pixels[sy * sheet.width + sx];
+                let col = sample(x - dest.x, src.width, dest.width);
+                let sx = src.x as usize
+                    + if mirror {
+                        src.width as usize - 1 - col
+                    } else {
+                        col
+                    };
+                let mut pixel = pixels[sy * sheet.width + sx];
+                if let Some(tint) = tint {
+                    for (channel, factor) in pixel.iter_mut().zip(tint) {
+                        *channel = ((u16::from(*channel) * u16::from(factor) + 127) / 255) as u8;
+                    }
+                }
                 let out = &mut dst[y as usize * WIDTH + x as usize];
                 over(out, pixel);
             }

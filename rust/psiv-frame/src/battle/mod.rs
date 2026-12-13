@@ -1,8 +1,8 @@
-//! Battle plane A and its cursor, laid out without engine objects.
+//! Battle loading, the stage and plane A without engine objects.
 //!
-//! The runtime supplies the snapshot. The formation supplies the initial
-//! enemy anchors. The caller selects the mounted or on-foot art and draws
-//! the resulting blits in order. The stage and body sprites stay separate.
+//! The runtime supplies the snapshot and the signal to advance the
+//! pieces. A stage can draw the entire screen, or the client can upload
+//! the shared party and window planes between its live enemy nodes.
 
 pub mod art;
 pub mod attack;
@@ -18,8 +18,10 @@ pub mod loading;
 mod menu_draw;
 mod options;
 pub mod palette;
+pub mod party;
 mod pattern;
 pub mod setup;
+pub mod stage;
 mod status;
 #[cfg(test)]
 mod tests;

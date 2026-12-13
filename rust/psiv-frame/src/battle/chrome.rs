@@ -156,6 +156,15 @@ impl BattleChrome {
         screen: &mut Surface,
     ) -> Result<(), super::Blit> {
         screen.clear();
+        self.paint(list, commands, screen)
+    }
+
+    pub(super) fn paint(
+        &self,
+        list: &DrawList,
+        commands: &CommandTiles,
+        screen: &mut Surface,
+    ) -> Result<(), super::Blit> {
         for &blit in &list.blits {
             let picture = self.sheet(blit.art, commands);
             if picture
