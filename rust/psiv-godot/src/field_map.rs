@@ -11,11 +11,10 @@ use godot::classes::{Image, ImageTexture, Material, Shader, ShaderMaterial, Spri
 use godot::prelude::*;
 
 use psiv_frame::map::{MAP_COLOURS, MapImageSource, map_image_source, map_palette};
+use psiv_frame::sprites::{MapObject, map_objects};
 
 use super::pack_assets::PackAssets;
-use super::view::{
-    NpcNode, SpriteStrip, StripNode, camp_receipt_frame, camp_receipt_sheet, npc_pixel_position,
-};
+use super::view::{NpcNode, SpriteStrip, StripNode, camp_receipt_frame};
 use super::{Field, Session};
 
 impl Field {
@@ -176,77 +175,23 @@ impl Field {
         self.npc_nodes.clear();
 
         // Gather NPC draw info first; borrowing data and adding children at
-        // the same time fights the base borrow.
-        struct NpcDraw {
-            index: usize,
-            sheet: String,
-            idle: String,
-            // Object pixel coordinates, not cells: 85 retail objects sit on
-            // half-cells (8px-scaled words), so x/y_pixels are authoritative.
-            x: i32,
-            y: i32,
-        }
-        let mut draws: Vec<NpcDraw> = Vec::new();
-        if let Some(record) = runtime.map_record() {
-            for (index, npc) in record.npcs.iter().enumerate() {
-                // Invisible triggers (sprite_reason set) still block in the
-                // engine, exactly like the cartridge's invisible objects, but
-                // draw nothing. Despawned objects (engine `active` false —
-                // the single source of truth) draw nothing either, which is
-                // what keeps Alys's old self from resurrecting on rebuild.
-                if !runtime.map().npcs().get(index).is_none_or(|n| n.active) {
-                    continue;
-                }
-                let Some(sprite) = &npc.sprite else { continue };
-                let selected = runtime
-                    .map_effects()
-                    .sprite_overrides
-                    .get(&index)
-                    .unwrap_or(&sprite.sheet);
-                let sheet = camp_receipt_sheet(index, selected)
-                    .filter(|receipt| runtime.data().sheet(receipt).is_some())
-                    .map_or_else(|| selected.clone(), str::to_owned);
-                draws.push(NpcDraw {
-                    index,
-                    sheet,
-                    idle: sprite.idle_sequence.clone(),
-                    x: npc.x_pixels as i32,
-                    y: npc.y_pixels as i32,
-                });
-            }
-            for (chest_index, chest) in record.treasure_chests.iter().enumerate() {
-                let index = runtime.map().chest_slot_base() + chest_index;
-                if !runtime
-                    .map()
-                    .npcs()
-                    .get(index)
-                    .is_some_and(|npc| npc.active)
-                {
-                    continue;
-                }
-                let Some(sprite) = &chest.sprite else {
-                    continue;
-                };
-                draws.push(NpcDraw {
-                    index,
-                    sheet: sprite.sheet.clone(),
-                    idle: sprite.idle_sequence.clone(),
-                    x: chest.x_pixels as i32,
-                    y: chest.y_pixels as i32,
-                });
-            }
-            let missing: Vec<String> = draws
-                .iter()
-                .filter(|d| !self.sheet_views.contains_key(&d.sheet))
-                .map(|d| d.sheet.clone())
-                .collect();
-            for sheet_id in missing {
-                if let Some(sheet) = runtime.data().sheet(&sheet_id) {
-                    if let Some(view) = SpriteStrip::from_sheet(&self.pack_assets, sheet) {
-                        self.sheet_views.insert(sheet_id, view);
-                    } else {
-                        godot_error!("sheet {sheet_id} png failed to load");
-                    }
+        // the same time fights the base borrow. Invisible triggers (no
+        // sprite) still block in the engine, exactly like the cartridge's
+        // invisible objects, but draw nothing; despawned objects (engine
+        // `active` false) draw nothing either, which is what keeps Alys's old
+        // self from resurrecting on rebuild (`map_objects`).
+        let draws: Vec<MapObject> = map_objects(runtime);
+        let missing: Vec<String> = draws
+            .iter()
+            .filter(|d| !self.sheet_views.contains_key(&d.sheet))
+            .map(|d| d.sheet.clone())
+            .collect();
+        for sheet_id in missing {
+            if let Some(sheet) = runtime.data().sheet(&sheet_id) {
+                if let Some(view) = SpriteStrip::from_sheet(&self.pack_assets, sheet) {
+                    self.sheet_views.insert(sheet_id, view);
+                } else {
+                    godot_error!("sheet {sheet_id} png failed to load");
                 }
             }
         }
@@ -255,30 +200,18 @@ impl Field {
             let Some(view) = self.sheet_views.get(&draw.sheet) else {
                 continue;
             };
-            let live = self
-                .runtime()
-                .and_then(|rt| rt.map().npcs().get(draw.index))
-                .map(|npc| (npc.cell, (i32::from(npc.offset.x), i32::from(npc.offset.y))));
-            let base = live.map_or((draw.x, draw.y), |(cell, offset)| {
-                npc_pixel_position(cell, offset)
-            });
             let mut node = StripNode::alloc(5);
             let frame = camp_receipt_frame(draw.index, &draw.sheet)
                 .unwrap_or_else(|| view.frame_at(&draw.idle, 0));
             view.apply(&mut node, frame, &self.cram.borrow());
-            // "Draw a frame at (object_x - origin_x, object_y - origin_y) and
-            // it lands exactly where the VDP would put it."
-            node.set_position(Vector2::new(
-                (base.0 - view.origin_x) as f32,
-                (base.1 - view.origin_y + view.frame_height) as f32,
-            ));
+            node.set_position(view.node_position(draw.anchor));
             self.base_mut().add_child(node.node());
             self.npc_nodes.push(NpcNode {
                 node,
                 sheet: draw.sheet,
                 idle: Cow::Owned(draw.idle),
                 index: draw.index,
-                base,
+                base: draw.anchor,
             });
         }
         self.apply_map_art_frame(active_art_frame);

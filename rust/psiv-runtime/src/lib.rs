@@ -176,6 +176,10 @@ pub struct Runtime {
     scene: Option<SceneRunner>,
     scene_input: SceneInput,
     scene_scope: SceneScope,
+    /// The shell can retain created actors after the scene returns.
+    scene_created_field_objects: bool,
+    /// Last direct talk turn, which can differ from a later shop interaction.
+    talk_facings: std::collections::BTreeMap<usize, Direction>,
     scene_event: EventIndex,
     dialogue_answer: Option<bool>,
     /// The message box: the retail text loop, its clock and its signals.

@@ -171,6 +171,8 @@ pub(super) fn construct_runtime(
         scene: None,
         scene_input: SceneInput::None,
         scene_scope: SceneScope::default(),
+        scene_created_field_objects: false,
+        talk_facings: std::collections::BTreeMap::new(),
         scene_event: psiv_core::EventIndex(0),
         dialogue_answer: None,
         dialogue: super::dialogue::DialogueRunner::with_pack(dialogue_pack),

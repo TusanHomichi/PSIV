@@ -241,15 +241,15 @@ pub fn encounter_entry_fixture(data: GameData, step_frames: StepFrames) -> Resul
 }
 
 /// The `PSIV_DEBUG_CAMP=1` fixture: tape 22's camp frame, Chaz alone at map
-/// `$13`, field position `($2F0,$140)`, with 500 MST.
+/// `$13`, `Character_X/Y` `($2F0,$140)`, with 500 MST.
 ///
 /// The state is the retail new-game banks plus the two flags the opening earns
 /// before control (`EventFlag 7` from Event_GameStart,
 /// `EventFlag_PiataChazControl` `$15` from Event_PiataChazAlone) and tape 22's
-/// live object positions. The camera is the receipt's own settled position:
-/// retail's camera at `($258,$E8)`, 16 pixels below the fixture's
-/// player-centred default, reflecting the walk history the fixture does not
-/// replay.
+/// live object positions. Its location is the standing row, `$F408` plus 16
+/// ([`RetailLocation`]'s convention): there the player-centred camera is
+/// retail's `($258,$E8)` and the leader's sprite lands where the receipt's
+/// sprite table puts it, `(152,86)` on screen.
 pub fn camp_fixture(data: GameData, step_frames: StepFrames) -> Result<Session, String> {
     camp_fixture_with(data, step_frames, |_| Ok(()))
 }
@@ -301,7 +301,7 @@ fn camp_fixture_with(
                 map_index_2: 0xFFFF,
                 map_index: 0x13,
                 char_x: 0x2F0,
-                char_y: 0x140,
+                char_y: 0x140 + 16,
             },
         },
         step_frames,
@@ -317,7 +317,6 @@ fn camp_fixture_with(
     // cannot consume another wander step before the receipt-backed state is
     // drawn.
     runtime.set_field_suspended(true);
-    runtime.set_camera(0x258, 0xE8);
     Ok(Session::new(runtime))
 }
 

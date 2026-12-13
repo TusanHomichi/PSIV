@@ -21,7 +21,7 @@ these crates:
 | [psiv-godot](../rust/psiv-godot/) and [godot](../godot/) | Desktop bridge: rendering, viewport/aspect scaling (`viewport.rs`), CRT/shader post-processing (`post_process.rs`), external/chip audio routing (`audio_router.rs`), remappable pad/key input (`input_remap.rs`), `F1` 4-tab Options overlay (`options_ui.rs`) & `settings.json` store (`settings_store.rs`), in-process ROM & MIT sandbox setup (`pack_setup.rs`), per-mod save isolation, and the title Mods manager. The runtime `Session` owns every game mode — field, scenes, dialogue, shops, camp, battle, title and game over |
 | [psiv-campaign](../rust/psiv-campaign/) | The headless campaign runner: plays a route file through `Session::frame(pad)` with ordinary pad input and writes a replayable tape ([campaign runner](campaign/CAMPAIGN_RUNNER.md)) |
 | [psiv-compare](../rust/psiv-compare/) | Presentation comparison (`presentation-rmse`) and cartridge scene-load work/registry analysis (`psiv-scene-loads`) |
-| [psiv-frame](../rust/psiv-frame/) | Engine-free rendering from a `Session` and the pack ([#886](https://github.com/TusanHomichi/PSIV/issues/886)). The [software frame](scenes/SCENE_PRESENTATION.md#the-software-frame) draws field dialogue using shared window chrome, layout and CRAM colours. The separate [map layer](scenes/SCENE_PRESENTATION.md#the-map-layer) crops static pictures at the camera. Its coverage applies only to the map, since actors and windows can obscure it. |
+| [psiv-frame](../rust/psiv-frame/) | Engine-free rendering from a `Session` and the pack ([#886](https://github.com/TusanHomichi/PSIV/issues/886)). The [software frame](scenes/SOFTWARE_FRAME.md) draws field dialogue using shared window chrome, layout and CRAM colours. The separate [map layer](scenes/SOFTWARE_FRAME.md#the-map-layer) crops static pictures at the camera, and the [field layer](scenes/SOFTWARE_FRAME.md#the-field-layer) draws the field sprites the session determines between its base and priority overlay, using the placement rules the Godot bridge shares. Their coverage applies only to what each layer drew, since windows and other actors can obscure it. |
 | [psiv-exit-leaks](../rust/psiv-exit-leaks/) | Godot's leak reports at exit, read from a run's logs: the one check the native verifiers fail a run on ([#123](https://github.com/TusanHomichi/PSIV/issues/123)) |
 | [psiv-check](../rust/psiv-check/) | Repository checks (`docs`, `size`, and source-level `float` guard scanning Rust tokens and CommonMark Rustdoc examples across `psiv-core`, `psiv-data` and `psiv-runtime`) |
 | [psiv-native-verify](../rust/psiv-native-verify/) | Native observation contracts, recorded state validation, file identity checks, and release memory-verdict policy (`memory` bridge) used by the native verifiers |
@@ -64,7 +64,7 @@ this count.
 Keep presentation timing tied to the session. For instance, field sprite
 animation depends on which frames run field objects, and a cutscene can
 hide or replace those objects. Drawing twice must not advance either clock.
-The [software frame](scenes/SCENE_PRESENTATION.md#the-software-frame)
+The [software frame](scenes/SOFTWARE_FRAME.md)
 tracks which pixels can already be checked independently. Keep the
 [native drivers](campaign/NATIVE_DRIVERS.md) until their replacements
 also exercise client input, rendering and persistence.

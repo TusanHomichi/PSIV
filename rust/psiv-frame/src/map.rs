@@ -16,12 +16,14 @@
 //!
 //! The layer is a [`Layer`], not a frame: sprites, the party and the windows
 //! above it are not drawn here, so its coverage says only which pixels the
-//! map drew. Everything the pictures cannot show is refused
-//! ([`Unsupported`]): patch tiles, art-cycle frames, conveyor belts, line
-//! scroll, layout variants, planes scrolled apart or wrapping, and whatever
-//! the runtime itself reports it cannot apply. A scene's planes are the
-//! shell's state (its VRAM blank and pictures), so a running scene is refused
-//! too. Pixels the camera shows past the picture's edge stay uncovered.
+//! map drew. [`crate::field`] draws the field sprites between the two
+//! pictures under the same checks (`field_pictures`). Everything the
+//! pictures cannot show is refused ([`Unsupported`]): patch tiles, art-cycle
+//! frames, conveyor belts, line scroll, layout variants, planes scrolled
+//! apart or wrapping, and whatever the runtime itself reports it cannot
+//! apply. A scene's planes are the shell's state (its VRAM blank and
+//! pictures), so a running scene is refused too. Pixels the camera shows
+//! past the picture's edge stay uncovered.
 
 use std::collections::BTreeMap;
 
@@ -128,43 +130,92 @@ impl MapPictures {
         })
     }
 
+    /// Pictures already decoded: `indexed` when their pixels are CRAM slots.
+    #[cfg(test)]
+    pub(crate) fn from_pictures(base: Indexed, over: Option<Indexed>, indexed: bool) -> Self {
+        MapPictures {
+            base,
+            over,
+            indexed,
+        }
+    }
+
     /// The layer the pictures show with the camera at `camera` (the top-left
     /// picture pixel on screen) and `words` in CRAM. The base picture draws
     /// first and its priority overlay over it; a transparent pixel draws
     /// nothing, and the camera's view past a picture's edge stays uncovered.
     #[must_use]
     pub fn draw(&self, camera: (i32, i32), words: &[u16; PALETTE_WORDS]) -> Layer {
-        let live = map_palette(words);
         let mut layer = Layer::new();
-        for picture in std::iter::once(&self.base).chain(&self.over) {
-            let colours: &[[u8; 3]] = if self.indexed {
-                &live
-            } else {
-                &picture.palette
-            };
-            for y in 0..HEIGHT as i32 {
-                let Some(row) = usize::try_from(i64::from(camera.1) + i64::from(y))
-                    .ok()
-                    .filter(|&row| row < picture.height)
-                else {
-                    continue;
-                };
-                for x in 0..WIDTH as i32 {
-                    let Some(column) = usize::try_from(i64::from(camera.0) + i64::from(x))
-                        .ok()
-                        .filter(|&column| column < picture.width)
-                    else {
-                        continue;
-                    };
-                    let at = row * picture.width + column;
-                    if picture.opaque[at] {
-                        layer.put(x, y, colours[usize::from(picture.index[at])]);
-                    }
+        self.draw_base(&mut layer, camera, words);
+        self.draw_over(&mut layer, camera, words);
+        layer
+    }
+
+    /// Draws the base picture, the planes' low-priority tiles, into `layer`.
+    pub(crate) fn draw_base(
+        &self,
+        layer: &mut Layer,
+        camera: (i32, i32),
+        words: &[u16; PALETTE_WORDS],
+    ) {
+        self.draw_picture(&self.base, layer, camera, words);
+    }
+
+    /// Draws the priority overlay, the tiles the VDP shows above sprites,
+    /// into `layer`, if the map has one.
+    pub(crate) fn draw_over(
+        &self,
+        layer: &mut Layer,
+        camera: (i32, i32),
+        words: &[u16; PALETTE_WORDS],
+    ) {
+        if let Some(over) = &self.over {
+            self.draw_picture(over, layer, camera, words);
+        }
+    }
+
+    /// Whether screen pixel (`x`, `y`) shows the base picture with the
+    /// camera at `camera`, rather than whatever lies past its edge.
+    pub(crate) fn shows(&self, camera: (i32, i32), x: i32, y: i32) -> bool {
+        picture_at(&self.base, camera, x, y).is_some()
+    }
+
+    fn draw_picture(
+        &self,
+        picture: &Indexed,
+        layer: &mut Layer,
+        camera: (i32, i32),
+        words: &[u16; PALETTE_WORDS],
+    ) {
+        let live = map_palette(words);
+        let colours: &[[u8; 3]] = if self.indexed {
+            &live
+        } else {
+            &picture.palette
+        };
+        for y in 0..HEIGHT as i32 {
+            for x in 0..WIDTH as i32 {
+                if let Some(at) = picture_at(picture, camera, x, y)
+                    && picture.opaque[at]
+                {
+                    layer.put(x, y, colours[usize::from(picture.index[at])]);
                 }
             }
         }
-        layer
     }
+}
+
+/// The pixel of `picture` at screen (`x`, `y`) with the camera at `camera`,
+/// or `None` past the picture's edge.
+fn picture_at(picture: &Indexed, camera: (i32, i32), x: i32, y: i32) -> Option<usize> {
+    let row = usize::try_from(i64::from(camera.1) + i64::from(y))
+        .ok()
+        .filter(|&row| row < picture.height)?;
+    let column = usize::try_from(i64::from(camera.0) + i64::from(x))
+        .ok()
+        .filter(|&column| column < picture.width)?;
+    Some(row * picture.width + column)
 }
 
 /// The first opaque index of `picture` past [`MAP_COLOURS`]: one the shell's
@@ -188,6 +239,17 @@ fn index_past_field_lines(picture: &Indexed) -> Option<u8> {
 /// display, or a map effect the pictures cannot show; or the pictures cannot
 /// be drawn ([`MapPictures::load`]).
 pub fn map_layer(session: &Session, pack: &PackOverlay) -> Result<Layer, Unsupported> {
+    let pictures = field_pictures(session, pack)?;
+    let runtime = session.runtime();
+    Ok(pictures.draw(runtime.camera().position(), &runtime.cram().words))
+}
+
+/// The pictures of the field `session` shows, once nothing on it is
+/// something the pictures cannot show ([`map_layer`]'s refusals).
+pub(crate) fn field_pictures(
+    session: &Session,
+    pack: &PackOverlay,
+) -> Result<MapPictures, Unsupported> {
     refuse_unsupported(session, true)?;
     let runtime = session.runtime();
     if runtime.scene_active() {
@@ -195,8 +257,7 @@ pub fn map_layer(session: &Session, pack: &PackOverlay) -> Result<Layer, Unsuppo
             "a scene, whose planes the shell blanks and replaces",
         ));
     }
-    let cram = runtime.cram();
-    if !cram.display {
+    if !runtime.cram().display {
         return Err(Unsupported::Overlay("the backdrop of a blanked display"));
     }
     let programs = runtime
@@ -208,8 +269,7 @@ pub fn map_layer(session: &Session, pack: &PackOverlay) -> Result<Layer, Unsuppo
     {
         return Err(Unsupported::Effect(what));
     }
-    let pictures = MapPictures::load(runtime, pack)?;
-    Ok(pictures.draw(runtime.camera().position(), &cram.words))
+    MapPictures::load(runtime, pack)
 }
 
 /// What of the map's effects and updates the pictures cannot show, if
