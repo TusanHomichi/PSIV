@@ -1,5 +1,5 @@
-//! A scene's own plane-A picture, staged and shown by the scene ops,
-//! independent of Godot (`picture.rs` draws it).
+//! Ordered scene pictures, panel backups and the dialogue flash clock.
+//! Reads never advance a clock or publish staged changes.
 //!
 //! `LoadSceneAsset` of a picture's cells stages it once the `LoadArt` its
 //! cells index has run; `DmaPlanes` shows what is staged; a plane redraw
@@ -9,14 +9,14 @@ use psiv_core::{PresentationOp, SceneOp};
 
 /// Staged and visible picture, keyed by the ROM address of its cells.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct PicturePlane {
-    pub(crate) staged: Option<u32>,
-    pub(crate) visible: Option<u32>,
+pub struct PicturePlane {
+    staged: Option<u32>,
+    visible: Option<u32>,
 }
 
 /// What one scene op did to the picture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PictureChange {
+pub enum PictureChange {
     /// The op does not touch plane A's picture.
     None,
     /// `LoadSceneAsset` of a decoded picture's cells: staged for the next DMA.
@@ -30,10 +30,18 @@ pub(crate) enum PictureChange {
 }
 
 impl PicturePlane {
+    pub fn visible(&self) -> Option<u32> {
+        self.visible
+    }
+
+    pub fn staged(&self) -> Option<u32> {
+        self.staged
+    }
+
     /// Applies `op`. `picture_art` names the `LoadArt` (source, tile) a
     /// decoded picture's cells need, `None` for an asset that is not a
     /// picture; `art_loaded` says whether the scene ran that `LoadArt`.
-    pub(crate) fn consume(
+    pub fn consume(
         &mut self,
         op: &SceneOp,
         picture_art: impl Fn(u32) -> Option<(u32, u16)>,
@@ -70,7 +78,74 @@ impl PicturePlane {
         }
     }
 
-    pub(crate) fn clear(&mut self) {
+    pub fn clear(&mut self) {
         *self = Self::default();
+    }
+}
+
+/// Retail panel backup stack and its DMA-visible snapshot.
+#[derive(Default)]
+pub struct PanelStack {
+    staged: Vec<u16>,
+    visible: Vec<u16>,
+}
+
+impl PanelStack {
+    /// Panels to draw in order, as of the most recent plane transfer.
+    pub fn visible(&self) -> &[u16] {
+        &self.visible
+    }
+
+    pub fn push(&mut self, id: u16) {
+        self.staged.push(id);
+    }
+
+    /// ClearPlanes changes only the buffer. A teardown clears both copies.
+    pub fn stage_clear(&mut self) {
+        self.staged.clear();
+    }
+
+    /// `Panel_Destroy` ($06B168) takes no operand and restores the last backup.
+    /// `None` is an allocator underflow, not an art-ID mismatch.
+    pub fn pop(&mut self) -> Option<u16> {
+        self.staged.pop()
+    }
+
+    pub fn dma(&mut self) {
+        self.visible.clone_from(&self.staged);
+    }
+
+    pub fn clear(&mut self) {
+        self.staged.clear();
+        self.visible.clear();
+    }
+}
+
+/// Duration of the client's dialogue flash overlay. Its tint and the
+/// accessibility setting remain with the client.
+#[derive(Default)]
+pub struct RedFlash {
+    remaining: u8,
+}
+
+impl RedFlash {
+    pub fn active(&self) -> bool {
+        self.remaining != 0
+    }
+
+    pub fn extend(&mut self, frames: u8) {
+        self.remaining = self.remaining.max(frames);
+    }
+
+    /// A redraw is due on every active tick, including the one that
+    /// removes the last visible frame.
+    pub fn tick(&mut self) -> bool {
+        let active = self.active();
+        self.remaining = self.remaining.saturating_sub(1);
+        active
+    }
+
+    pub fn clear(&mut self) {
+        self.remaining = 0;
     }
 }

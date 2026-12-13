@@ -19,7 +19,7 @@ use super::{CutsceneLayer, SCREEN};
 impl CutsceneLayer {
     /// Draws the panels the last `DmaPlanes` made visible.
     pub(super) fn draw_planes(&mut self) {
-        let visible = self.panels.visible.clone();
+        let visible = self.panels.visible().to_vec();
         for id in visible {
             let live = self.live_panel(id);
             if let Some(texture) = live.or_else(|| self.textures.get(&id).cloned()) {
@@ -45,7 +45,7 @@ impl CutsceneLayer {
         if let Some(text) = self.text_layer.as_mut() {
             text.bind_mut().refresh();
         }
-        if !self.panels.visible.is_empty() {
+        if !self.panels.visible().is_empty() {
             self.base_mut().queue_redraw();
         }
         if self.picture_visible() {
@@ -76,7 +76,7 @@ impl CutsceneLayer {
 
     pub(crate) fn panel_create(&mut self, id: u16) {
         if self.textures.contains_key(&id) {
-            self.panels.staged.push(id);
+            self.panels.push(id);
             godot_print!("scene panel staged: {id:#05x}");
         } else {
             godot_error!("scene panel {id:#05x} is not decoded in the runtime pack");
@@ -102,7 +102,7 @@ impl CutsceneLayer {
     /// Small red-palette overlay used by the three retail dialogue effects
     /// whose source writes CRAM synchronously instead of loading a panel.
     pub(crate) fn red_flash(&mut self, frames: u8) {
-        self.red_flash_frames = self.red_flash_frames.max(frames);
+        self.flash.extend(frames);
         let visible = self.shows_anything();
         self.base_mut().set_visible(visible);
         self.base_mut().queue_redraw();
@@ -110,10 +110,10 @@ impl CutsceneLayer {
 
     /// Ends a red flash early: the title a defeat restores takes the screen.
     pub(crate) fn clear_red_flash(&mut self) {
-        if self.red_flash_frames == 0 {
+        if !self.flash.active() {
             return;
         }
-        self.red_flash_frames = 0;
+        self.flash.clear();
         let visible = self.shows_anything();
         self.base_mut().set_visible(visible);
         self.base_mut().queue_redraw();
@@ -128,7 +128,7 @@ impl CutsceneLayer {
     }
 
     pub(crate) fn stage_clear_planes(&mut self) {
-        self.panels.staged.clear();
+        self.panels.stage_clear();
     }
 
     pub(crate) fn dma_planes(&mut self) {
@@ -138,7 +138,7 @@ impl CutsceneLayer {
         self.base_mut().queue_redraw();
         godot_print!(
             "scene DMA planes: {} visible panel(s){}",
-            self.panels.visible.len(),
+            self.panels.visible().len(),
             if self.picture_visible() {
                 ", plane A picture"
             } else {
@@ -156,14 +156,14 @@ impl CutsceneLayer {
             || self.opening_visible
             || self.credits_visible()
             || self.generic_window_visible
-            || !self.panels.visible.is_empty()
+            || !self.panels.visible().is_empty()
             || self.picture_visible()
-            || self.red_flash_frames > 0
+            || self.flash.active()
     }
 
     /// Draws the red-palette overlay while `red_flash` frames remain.
     pub(super) fn draw_red_flash(&mut self) {
-        if self.red_flash_frames > 0 {
+        if self.flash.active() {
             let color = if self.reduce_flashes {
                 Color::from_rgba(0.65, 0.10, 0.14, 0.24)
             } else {
