@@ -733,11 +733,18 @@ agility and dexterity, and enemy paralysis clearing each turn.
     the lane's first report derived: `opn2` alone sits 6.29 dB below the
     previous core.
   - Under its registered criteria the comparison's verdict was "needs
-    further tuning", on two misses the cutover keeps: effect `$CA` on the
+    further tuning". The two misses at cutover involved effect `$CA` on the
     shipped path at the native rate (spectral correlation 0.705 against an
     earlier `opn2`'s 0.741), and `$98` and `$EB` with writes aligned (88.2
     and 67.5 dB: one envelope step after a channel is keyed off and on
     again 4 samples apart, on a slot with SL 15 and D2R above 0).
+  - In the aligned re-key probe (#894), the last 16 attenuation codes
+    reach full silence on the following sample. A key-on on that sample
+    can still use the prior level. The [envelope timing test](../../rust/opn2/tests/envelope_timing.rs)
+    compares the new attack with a key-on from rest at the same clock.
+    The local black-box comparison now matches 110 of 120 audible records
+    in each chip mode, including `$98`, `$9A` and `$EB`. This comparison
+    uses sample-aligned writes. The shipped write timing is unchanged.
 
 - **Mods on reborn-kit, pack format 5 (2026-12-11, #885).** Mod loading, the
   load order, where saves go and `settings.json` persistence run on
