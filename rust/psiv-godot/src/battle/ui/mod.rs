@@ -37,8 +37,6 @@ use psiv_frame::battle::window_lines::WindowLines;
 
 pub(crate) const BATTLE_FRAME_WIDTH: f32 = psiv_frame::WIDTH as f32;
 pub(crate) const BATTLE_FRAME_HEIGHT: f32 = psiv_frame::HEIGHT as f32;
-const BATTLE_BACKGROUND_WIDTH: i32 = 512;
-const BATTLE_BACKGROUND_HEIGHT: i32 = 192;
 
 pub(super) struct PartySprite {
     fighter: FighterId,

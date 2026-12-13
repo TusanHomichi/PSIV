@@ -231,6 +231,24 @@ impl BattleArt {
     pub fn background_path_by_index(&self, index: u8) -> Option<&str> {
         self.backgrounds.get(&index).map(String::as_str)
     }
+
+    /// The background selected by the runtime. No provisional picture
+    /// can certify the selected stage.
+    pub fn background(&self, assets: &impl Pictures, index: Option<u8>) -> Result<Sheet, String> {
+        let index = index.ok_or("battle has no selected background")?;
+        let path = self
+            .background_path_by_index(index)
+            .ok_or_else(|| format!("unknown battle background {index}"))?;
+        let sheet = assets.sheet(path)?;
+        if sheet.bounds() != super::geometry::BACKGROUND {
+            return Err(format!(
+                "battle background {index} has bounds {}, expected {}",
+                sheet.bounds(),
+                super::geometry::BACKGROUND
+            ));
+        }
+        Ok(sheet)
+    }
     /// The enemy records with art.
     pub fn enemy_count(&self) -> usize {
         self.enemies.len()

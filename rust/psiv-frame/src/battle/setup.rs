@@ -1,5 +1,6 @@
 //! Sprite placements and the command-idle verification fixture.
-use psiv_runtime::{BattleView, EnemyStatus, PartyStatus, Runtime};
+use psiv_data::BattleFiles;
+use psiv_runtime::{BattleLoadView, BattleStart, BattleView, EnemyStatus, PartyStatus, Runtime};
 
 /// Data the renderer needs to compose one encounter. These are copied out of
 /// pack/runtime records so the Godot node never borrows either lower layer.
@@ -19,6 +20,87 @@ pub struct BattleSetup {
     pub enemy_animation_phase_ticks: usize,
     pub party: Vec<PartyPlacement>,
     pub enemies: Vec<EnemyPlacement>,
+}
+
+impl BattleSetup {
+    /// The entry upload freezes the first overlay advance for the whole roll.
+    pub fn from_load(
+        files: &BattleFiles,
+        runtime: &Runtime,
+        view: BattleLoadView,
+    ) -> Result<Self, String> {
+        let mut setup = Self::from_start(files, runtime, view.start)?;
+        setup.enemy_animation_phase_ticks = view.enemy_animation_phase_ticks;
+        Ok(setup)
+    }
+
+    /// Resolve the actual location's background, party and formation.
+    /// The script operand of an event battle indexes the boss records.
+    pub fn from_start(
+        files: &BattleFiles,
+        runtime: &Runtime,
+        start: BattleStart,
+    ) -> Result<Self, String> {
+        let (formation, event_battle) = match start {
+            BattleStart::Encounter(id) => (
+                files
+                    .formations
+                    .formations
+                    .iter()
+                    .find(|f| f.id == Some(id))
+                    .ok_or_else(|| format!("encounter rolled unknown formation {id:#05x}"))?,
+                None,
+            ),
+            BattleStart::EventBattle(index) => (
+                files
+                    .formations
+                    .boss_formations
+                    .iter()
+                    .find(|f| f.event_battle_index == Some(index))
+                    .ok_or_else(|| format!("scene requested unknown boss event battle {index}"))?,
+                Some(index),
+            ),
+        };
+        let party = runtime
+            .battle_party()
+            .into_iter()
+            .enumerate()
+            .map(|(index, member)| PartyPlacement {
+                fighter_id: index as u8 + 1,
+                character: member.character,
+                name: member.name,
+                hp: member.stats.curr_hp,
+                tp: member.stats.curr_tp,
+            })
+            .collect();
+        let enemies = formation
+            .enemies
+            .iter()
+            .map(|enemy| {
+                let name = files
+                    .enemies
+                    .enemies
+                    .iter()
+                    .find(|record| record.id == enemy.enemy_id)
+                    .map(|record| record.label().to_owned())
+                    .unwrap_or_else(|| format!("Enemy {}", enemy.enemy_id));
+                EnemyPlacement {
+                    fighter_id: 5 + enemy.slot,
+                    enemy_id: enemy.enemy_id,
+                    position: enemy.position,
+                    name,
+                }
+            })
+            .collect();
+        Ok(Self {
+            map_id: runtime.map_id().0,
+            background: runtime.battle_background(event_battle),
+            vehicle_index: runtime.vehicle_index(),
+            enemy_animation_phase_ticks: 0,
+            party,
+            enemies,
+        })
+    }
 }
 
 #[derive(Default)]

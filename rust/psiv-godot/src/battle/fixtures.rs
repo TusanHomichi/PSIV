@@ -9,8 +9,9 @@
 use crate::debug_config::{self, DebugVar};
 use godot::prelude::*;
 
-use super::{Field, build_setup};
-use psiv_frame::battle::setup::{ORACLE_ENEMY_PHASE_TICKS, command_idle_fixture};
+use super::{Field, art};
+use psiv_frame::battle::setup::{BattleSetup, ORACLE_ENEMY_PHASE_TICKS, command_idle_fixture};
+use psiv_runtime::BattleStart;
 
 impl Field {
     /// Presents the command-idle oracle fixture used by the visual loop.
@@ -44,7 +45,11 @@ impl Field {
                 godot_error!("newly-exact debug battle needs a runtime");
                 return;
             };
-            let Some(mut setup) = build_setup(files, runtime, FORMATION) else {
+            let Some(mut setup) = art::loaded(BattleSetup::from_start(
+                files,
+                runtime,
+                BattleStart::Encounter(FORMATION),
+            )) else {
                 return;
             };
             // Keep the live proof on the already verified Academy battle
@@ -117,7 +122,11 @@ impl Field {
                 godot_error!("battle window fixture needs battle files and a runtime");
                 return;
             };
-            let Some(mut setup) = build_setup(files, runtime, formation) else {
+            let Some(mut setup) = art::loaded(BattleSetup::from_start(
+                files,
+                runtime,
+                BattleStart::Encounter(formation),
+            )) else {
                 return;
             };
             let (event, map) = map.map_or((Some(0), 0x17), |map| (None, map));
