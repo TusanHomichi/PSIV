@@ -718,9 +718,10 @@ agility and dexterity, and enemy paralysis clearing each turn.
   build compiled from the Genesis Plus GX checkout. `opn2` is written from
   public sources only: the YM2608 (OPNA) Application Manual's FM section,
   Nemesis's and Sauraen's YM2612 hardware notes, Mega Drive hardware notes,
-  and black-box measurement of a chip's output. No emulator source was
-  consulted. Its crate docs name the source of each table and choice, and
-  what it leaves out (the busy flag, writes landing inside a sample, the
+  and black-box measurements of the previously shipped Nuked OPN2 core.
+  The probes supply register writes and compare output samples. No emulator
+  source was consulted. Its crate docs name the source of each table and
+  choice, and what it leaves out (the busy flag, writes landing inside a sample, the
   LSI test registers, a console's analog filter).
   - Each register write lands on a native sample boundary, at the
     write's tick. The C bridge clocked its core 2 to 26 internal cycles
@@ -739,10 +740,13 @@ agility and dexterity, and enemy paralysis clearing each turn.
     previous core.
   - Under its registered criteria the comparison's verdict was "needs
     further tuning". The two misses at cutover involved effect `$CA` on the
-    shipped path at the native rate (spectral correlation 0.705 against an
-    earlier `opn2`'s 0.741), and `$98` and `$EB` with writes aligned (88.2
-    and 67.5 dB: one envelope step after a channel is keyed off and on
-    again 4 samples apart, on a slot with SL 15 and D2R above 0).
+    shipped path at the native rate and two effects with writes aligned.
+    For `$CA`, spectral correlation fell from 0.741 to 0.705 and STFT error
+    rose from 8.00 to 9.98 dB relative to the earlier v5 build. With writes
+    aligned to sample boundaries, `$CA` matched exactly. The aligned misses
+    on `$98` and `$EB` (88.2 and 67.5 dB) came from one envelope step after
+    a channel was keyed off and on again four samples apart, on a slot
+    with SL 15 and D2R above 0.
   - In the aligned re-key probe (#894), the last 16 attenuation codes
     reach full silence on the following sample. A key-on on that sample
     can still use the prior level. The
@@ -758,6 +762,14 @@ agility and dexterity, and enemy paralysis clearing each turn.
     With this timing, `$C0` also matches sample for sample, bringing the
     aligned count to 111 of 120 audible records in each mode. The AM
     enable bit in the same register keeps its previous timing.
+  - [Carrier selection](https://github.com/TusanHomichi/opn2/pull/1)
+    uses the algorithm at the channel accumulator, twelve slots after
+    the operator starts. When a write switches to or from algorithm 7,
+    channels 1 and 2 use the previous carrier bit for operator 1 for
+    one more sample. Both chip modes matched all 180 aligned routing
+    probes and 14,364 extended cases. The aligned comparison now matches
+    112 of 120 audible records in each mode, including `$B1`. The shipped
+    timing comparison gave the same results at both sample rates.
 
 - **Mods on reborn-kit, pack format 5 (2026-12-11, #885).** Mod loading, the
   load order, where saves go and `settings.json` persistence run on

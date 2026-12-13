@@ -22,7 +22,7 @@ kit-settings = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "a78e
 kit-viewport = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "a78e55b8764c9fe659becbd29249303722cf3e81" }
 notify = "9"
 proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }
-opn2 = { git = "https://github.com/TusanHomichi/opn2", rev = "d54e248ebec570a5e1364c49858c5b11302b4a60" }
+opn2 = { git = "https://github.com/TusanHomichi/opn2", rev = "4987578edd600c839c6b409d9186a017c25d229f" }
 psiv-core = { path = "psiv-core" }
 psiv-compare = { path = "psiv-compare" }
 psiv-data = { path = "psiv-data" }
