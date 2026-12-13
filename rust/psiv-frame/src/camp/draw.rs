@@ -8,7 +8,7 @@ use psiv_runtime::{
     CampCharacter, CampPage, CampView, ROOT_OPTIONS, SYSTEM_OPTIONS, WindowRecord, WindowTeardown,
 };
 
-use super::chrome::{CampChrome, Quad};
+use super::chrome::CampChrome;
 use super::layout::{
     self, CHARACTER_SUMMARY, CHILD_CURSOR_PATTERN, ITEM_EMPTY_TEXT, ITEM_MESSAGE, MESETA,
     ROOT_CURSOR_CELL, ROOT_MENU, ROOT_TEXT, SAVE_SLOT_TEXT, SAVE_SLOTS_OPTIONS,
@@ -17,6 +17,7 @@ use super::layout::{
 };
 use super::status::{draw_level, draw_status_pair, draw_status_text};
 use super::{CampMenu, DrawList, ITEM_LIST, ITEM_TARGET};
+use crate::window::Quad;
 
 impl CampMenu {
     /// Draw in retail stacking order. The portrait covers the window

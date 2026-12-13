@@ -10,7 +10,7 @@ use godot::classes::{INode2D, Node2D};
 use godot::prelude::*;
 
 use crate::plane::MenuTexture;
-use psiv_frame::camp::Quad;
+use psiv_frame::window::Quad;
 
 /// One line's window quads.
 #[derive(GodotClass)]

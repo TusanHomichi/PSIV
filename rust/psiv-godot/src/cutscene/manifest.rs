@@ -10,7 +10,6 @@ use std::rc::Rc;
 
 use godot::classes::ImageTexture;
 use godot::prelude::*;
-use psiv_data::DialogueSet;
 use psiv_data::panel_manifest::PanelManifest;
 
 use super::picture::PictureAsset;
@@ -18,7 +17,6 @@ use super::temporary_sprite_asset::TemporarySpriteAsset;
 use crate::cram_art::IndexedArt;
 use crate::pack_assets::PackAssets;
 use crate::view::SpriteStrip;
-use crate::window_chrome::WindowTiles;
 use psiv_data::color::IndexLayout;
 use psiv_frame::sprites::sprite_sequences;
 
@@ -38,19 +36,14 @@ pub(super) struct SceneAssets {
     /// The opening background's indexed PNG, drawn in the live palette
     /// (`IndexLayout::Plane`) once one is known.
     pub(super) opening_background_path: Option<String>,
-    pub(super) generic_portrait: Option<Gd<ImageTexture>>,
-    /// `true` when the manifest named the generic portrait at all: the layer
-    /// then takes the load result as its portrait whether or not it decoded.
-    pub(super) generic_portrait_named: bool,
-    pub(super) window_tiles: Option<WindowTiles>,
-    pub(super) generic_window_rect: Option<Rect2>,
+    pub(super) portrait_path: Option<String>,
     /// The plane-A pictures, by the ROM address of their cells.
     pub(super) pictures: BTreeMap<u32, PictureAsset>,
 }
 
 impl SceneAssets {
     /// Loads the manifest and every pack image the layer draws.
-    pub(super) fn load(pack: &PackAssets, set: &DialogueSet) -> SceneAssets {
+    pub(super) fn load(pack: &PackAssets) -> SceneAssets {
         let mut assets = SceneAssets {
             opening_screen_y: None,
             textures: BTreeMap::new(),
@@ -58,10 +51,7 @@ impl SceneAssets {
             temporary_assets: BTreeMap::new(),
             opening_background: None,
             opening_background_path: None,
-            generic_portrait: None,
-            generic_portrait_named: false,
-            window_tiles: None,
-            generic_window_rect: None,
+            portrait_path: None,
             pictures: BTreeMap::new(),
         };
         match pack.read_json::<PanelManifest>("presentation/panels.json") {
@@ -158,8 +148,7 @@ impl SceneAssets {
                 }
                 for portrait in manifest.portraits {
                     if portrait.id == "shopkeeper_2" {
-                        assets.generic_portrait_named = true;
-                        assets.generic_portrait = pack.load_texture(&portrait.png);
+                        assets.portrait_path = Some(portrait.png);
                     }
                 }
             }
@@ -174,23 +163,6 @@ impl SceneAssets {
             godot_error!("opening background failed to load: {background}");
         }
         assets.opening_background_path = Some(background.to_owned());
-
-        if let Some(window) = pack.load_image(&set.window.png) {
-            assets.window_tiles = WindowTiles::cut(&window, set);
-            if assets.window_tiles.is_none() {
-                godot_error!(
-                    "generic scene window tiles failed to cut: {}",
-                    set.window.png
-                );
-            }
-            let rect = set.window.text_window.rect;
-            assets.generic_window_rect = Some(Rect2::new(
-                Vector2::new(rect.x as f32, rect.y as f32),
-                Vector2::new(rect.width as f32, rect.height as f32),
-            ));
-        } else {
-            godot_error!("generic scene window failed to load: {}", set.window.png);
-        }
 
         assets
     }

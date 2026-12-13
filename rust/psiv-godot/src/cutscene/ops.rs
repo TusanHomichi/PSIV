@@ -254,7 +254,7 @@ impl Field {
             }
             PresentationOp::LoadPortrait { asset, .. } => {
                 if let Some(layer) = self.cutscene_layer.as_mut() {
-                    layer.bind_mut().load_portrait(asset);
+                    layer.bind().load_portrait(asset);
                 }
             }
             PresentationOp::DrawPortrait {

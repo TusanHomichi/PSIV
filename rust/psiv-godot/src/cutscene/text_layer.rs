@@ -1,7 +1,7 @@
 //! RunText2 plane text for the opening and staff roll.
 
 use crate::cram_art::{CramState, IndexedArt, SharedCram};
-use crate::window_chrome::frame_rect;
+use crate::plane::frame_rect;
 use godot::classes::{INode2D, ImageTexture, Node2D};
 use godot::prelude::*;
 use psiv_core::SceneOp;

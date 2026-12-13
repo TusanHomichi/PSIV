@@ -170,3 +170,28 @@ fn a_frame_covers_each_cell_once_with_its_role() {
     assert_eq!(cells[0], (Role::Fill, 1, 1));
     assert_eq!(cells[cells.len() - 1], (Role::CornerBottomRight, 4, 3));
 }
+
+#[test]
+fn clipping_preserves_the_original_roles_and_order() {
+    for cols in 2..=8 {
+        for rows in 2..=6 {
+            for x in -2..=cols {
+                for y in -2..=rows {
+                    let xs = x..x + 3;
+                    let ys = y..y + 2;
+                    let expected =
+                        nine_slice(cols, rows).filter(|(_, i, j)| xs.contains(i) && ys.contains(j));
+                    let visible_cols = (0..cols).filter(|i| xs.contains(i)).count();
+                    let visible_rows = (0..rows).filter(|j| ys.contains(j)).count();
+                    let clipped: Vec<_> =
+                        super::nine_slice_in(cols, rows, xs.clone(), ys.clone()).collect();
+                    assert_eq!(clipped.len(), visible_cols * visible_rows);
+                    assert!(
+                        clipped.into_iter().eq(expected),
+                        "{cols}x{rows} from {x},{y}"
+                    );
+                }
+            }
+        }
+    }
+}

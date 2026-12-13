@@ -10,7 +10,7 @@ use psiv_data::GuildBoard;
 use psiv_runtime::JobBoardView;
 
 use crate::Field;
-use crate::window_chrome::init_overlay_node;
+use crate::plane::init_overlay_node;
 use crate::window_layer::WindowLayer;
 use crate::window_palette::WindowNode;
 use psiv_frame::camp::{BoardQuads, CampChrome};

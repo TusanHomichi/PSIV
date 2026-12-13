@@ -7,8 +7,8 @@ use std::sync::Arc;
 use super::layout::{CellRect, TOWN_ARROW_PATTERN};
 use crate::Rect;
 use crate::menu_font::{CELL, retail_glyphs};
-use crate::surface::{Sheet, Surface};
-use crate::window::{cut_word, nine_slice, sheet_atlas};
+use crate::surface::Sheet;
+use crate::window::{Quad, WindowTiles, cut_word};
 use psiv_data::DialogueSet;
 
 /// Retail's HP/TP separator is loaded from the window charset, not the
@@ -29,63 +29,8 @@ const WINDOW_WORDS: [u16; 9] = [
     0x6FA,
 ];
 
-/// A blit holds a reference to its immutable source. Texture identity is
-/// significant when a mod edit replaces art at the same coordinates.
-#[derive(Clone)]
-pub struct Quad {
-    sheet: Arc<Sheet>,
-    src: Rect,
-    dest: Rect,
-}
-impl Quad {
-    pub(super) fn whole(sheet: &Arc<Sheet>, dest: Rect) -> Self {
-        Self {
-            sheet: sheet.clone(),
-            src: sheet.bounds(),
-            dest,
-        }
-    }
-
-    /// Match the tiled texture rectangle used for the inn portrait.
-    /// Source sheets are nonempty. Clip incomplete tiles at the far
-    /// edges, including when a replacement image exceeds the window.
-    pub(super) fn tile(out: &mut Vec<Self>, sheet: &Arc<Sheet>, dest: Rect) {
-        let tile = sheet.bounds();
-        for y in (0..dest.height).step_by(tile.height as usize) {
-            for x in (0..dest.width).step_by(tile.width as usize) {
-                let w = tile.width.min(dest.width - x);
-                let h = tile.height.min(dest.height - y);
-                out.push(Self {
-                    sheet: sheet.clone(),
-                    src: Rect::new(0, 0, w, h),
-                    dest: Rect::new(dest.x + x, dest.y + y, w, h),
-                });
-            }
-        }
-    }
-
-    #[must_use]
-    pub fn same(&self, other: &Self) -> bool {
-        self.src == other.src && self.dest == other.dest && Arc::ptr_eq(&self.sheet, &other.sheet)
-    }
-}
-
-/// Clear the plane and apply its windows in order. A bad source produces
-/// an empty plane and reports the failed source and destination rectangles.
-pub fn rasterize(quads: &[Quad], plane: &mut Surface) -> Result<(), (Rect, Rect)> {
-    plane.clear();
-    for q in quads {
-        if plane.blit(&q.sheet, q.src, q.dest).is_none() {
-            plane.clear();
-            return Err((q.src, q.dest));
-        }
-    }
-    Ok(())
-}
-
 pub struct CampChrome {
-    tiles: Arc<Sheet>,
-    regions: [Rect; 9],
+    tiles: WindowTiles,
     window_words: BTreeMap<u16, Arc<Sheet>>,
     town_arrow_ahead: Arc<Sheet>,
     font: Arc<Sheet>,
@@ -94,14 +39,13 @@ pub struct CampChrome {
 impl CampChrome {
     /// Build from the mounted window strip and menu-font sheets.
     pub fn new(strip: &Sheet, font: Sheet, set: &DialogueSet) -> Option<Self> {
-        let (tiles, regions) = sheet_atlas(strip, set)?;
+        let tiles = WindowTiles::cut(strip, set)?;
         let mut window_words = BTreeMap::new();
         for pattern in WINDOW_WORDS {
             window_words.insert(pattern, Arc::new(cut_word(strip, pattern, false, false)?));
         }
         Some(Self {
-            tiles: Arc::new(tiles),
-            regions,
+            tiles,
             window_words,
             town_arrow_ahead: Arc::new(cut_word(strip, TOWN_ARROW_PATTERN, true, false)?),
             font: Arc::new(font),
@@ -117,11 +61,8 @@ impl CampChrome {
     }
 
     pub(super) fn push_frame(&self, out: &mut Vec<Quad>, rect: CellRect) {
-        out.extend(nine_slice(rect.w, rect.h).map(|(role, x, y)| Quad {
-            sheet: self.tiles.clone(),
-            src: self.regions[role as usize],
-            dest: cell_rect((rect.x + x, rect.y + y)),
-        }));
+        let origin = rect.pixels();
+        self.tiles.append(out, (origin.x, origin.y), rect.w, rect.h);
     }
 
     pub fn window_word(&self, pattern: u16, cell: (i32, i32)) -> Option<Quad> {
@@ -140,11 +81,11 @@ impl CampChrome {
             .glyph_at
             .get(&character)
             .or_else(|| self.glyph_at.get(&'?'))?;
-        Some(Quad {
-            sheet: self.font.clone(),
-            dest: cell_rect(cell),
-            src: Rect::new(source.0, source.1, CELL, CELL),
-        })
+        Some(Quad::region(
+            &self.font,
+            Rect::new(source.0, source.1, CELL, CELL),
+            cell_rect(cell),
+        ))
     }
 
     fn text_quad(&self, character: char, cell: (i32, i32), status_slash: bool) -> Option<Quad> {
@@ -210,11 +151,11 @@ impl CampChrome {
                 continue;
             };
             let index = 36 + digit as i32;
-            quads.push(Quad {
-                sheet: self.font.clone(),
-                dest: cell_rect((cell.0 + column as i32, cell.1)),
-                src: cell_rect((index % columns, index / columns)),
-            });
+            quads.push(Quad::region(
+                &self.font,
+                cell_rect((index % columns, index / columns)),
+                cell_rect((cell.0 + column as i32, cell.1)),
+            ));
         }
         quads
     }

@@ -6,9 +6,12 @@
 //! and title windows and the battle plane all draw `Window_Draw`'s frame.
 //! [`role_specs`] cuts its nine roles with each plane word's flips,
 //! [`pack_window_atlas`] packs them pre-flipped into one atlas, and
-//! [`nine_slice`] is the one order their cells are laid in. Godot uploads the
-//! atlas as a texture (`psiv-godot/src/window_chrome.rs`); the software frame
-//! draws from it directly ([`crate::software`]).
+//! [`nine_slice`] is the one order their cells are laid in. Menu and scene windows
+//! assemble ordered blits here, before uploading a single plane.
+
+mod blit;
+pub(crate) use blit::WindowTiles;
+pub use blit::{Quad, rasterize};
 
 use psiv_data::{DialogueSet, Role};
 
@@ -153,18 +156,37 @@ pub fn pack_window_atlas(
 /// edges column by column, the left and right edges row by row, then the
 /// four corners.
 pub fn nine_slice(cols: i32, rows: i32) -> impl Iterator<Item = (Role, i32, i32)> {
-    let (right, bottom) = (cols - 1, rows - 1);
-    let fill = (1..bottom).flat_map(move |y| (1..right).map(move |x| (Role::Fill, x, y)));
-    let across =
-        (1..right).flat_map(move |x| [(Role::EdgeTop, x, 0), (Role::EdgeBottom, x, bottom)]);
-    let down = (1..bottom).flat_map(move |y| [(Role::EdgeLeft, 0, y), (Role::EdgeRight, right, y)]);
+    nine_slice_in(cols, rows, i32::MIN..i32::MAX, i32::MIN..i32::MAX)
+}
+
+/// Only expand cells that can reach the target. Clip the *indices*, not
+/// the frame dimensions, so an offscreen corner never moves to the edge.
+fn nine_slice_in(
+    cols: i32,
+    rows: i32,
+    xs: std::ops::Range<i32>,
+    ys: std::ops::Range<i32>,
+) -> impl Iterator<Item = (Role, i32, i32)> {
+    let (right, bottom) = (cols.saturating_sub(1), rows.saturating_sub(1));
+    let interior_x = xs.start.max(1)..xs.end.min(right);
+    let interior_y = ys.start.max(1)..ys.end.min(bottom);
+    let across = interior_x
+        .clone()
+        .flat_map(move |x| [(Role::EdgeTop, x, 0), (Role::EdgeBottom, x, bottom)]);
+    let down = interior_y
+        .clone()
+        .flat_map(move |y| [(Role::EdgeLeft, 0, y), (Role::EdgeRight, right, y)]);
+    let fill = interior_y.flat_map(move |y| interior_x.clone().map(move |x| (Role::Fill, x, y)));
     let corners = [
         (Role::CornerTopLeft, 0, 0),
         (Role::CornerTopRight, right, 0),
         (Role::CornerBottomLeft, 0, bottom),
         (Role::CornerBottomRight, right, bottom),
     ];
-    fill.chain(across).chain(down).chain(corners)
+    fill.chain(across)
+        .chain(down)
+        .chain(corners)
+        .filter(move |(_, x, y)| xs.contains(x) && ys.contains(y))
 }
 
 /// Where the window strip holds pattern `pattern`'s 8x8 cell, as

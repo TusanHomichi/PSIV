@@ -70,7 +70,6 @@ mod title_bridge;
 mod transitions;
 mod view;
 mod viewport;
-mod window_chrome;
 mod window_layer;
 mod window_palette;
 mod world_map;

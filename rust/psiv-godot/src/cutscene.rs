@@ -1,5 +1,5 @@
 //! Godot consumer for the scene presentation stream. The runtime supplies
-//! ordered scene operations. The frame crate stages panels and pictures.
+//! ordered scene operations. The frame crate stages panels, pictures and windows.
 //! This node binds their textures, draws the opening and generic window,
 //! and applies the shared scene visuals alongside the music cues.
 
@@ -27,7 +27,8 @@ use psiv_frame::scene::planes::{PanelStack, PicturePlane, RedFlash};
 
 use crate::cram_art::{IndexedArt, SharedCram};
 use crate::pack_assets::PackAssets;
-use crate::window_chrome::WindowTiles;
+use crate::plane::{MenuTexture, sheet};
+use psiv_frame::scene::window::SceneWindow;
 
 use manifest::SceneAssets;
 pub(crate) use temporary_sprite_asset::TemporarySpriteAsset;
@@ -64,11 +65,8 @@ pub(crate) struct CutsceneLayer {
     opening_screen_y: f32,
     opening_visible: bool,
     text_layer: Option<Gd<TextPlaneLayer>>,
-    window_tiles: Option<WindowTiles>,
-    generic_window_rect: Rect2,
-    generic_window_visible: bool,
-    generic_portrait: Option<Gd<ImageTexture>>,
-    generic_portrait_rect: Option<Rect2>,
+    window: SceneWindow,
+    window_texture: MenuTexture,
     flash: RedFlash,
     reduce_flashes: bool,
     /// The plane-A pictures the pack decoded, by the ROM address of their
@@ -100,11 +98,8 @@ impl INode2D for CutsceneLayer {
             opening_screen_y: 40.0,
             opening_visible: false,
             text_layer: None,
-            window_tiles: None,
-            generic_window_rect: Rect2::new(Vector2::new(24.0, 160.0), Vector2::new(272.0, 48.0)),
-            generic_window_visible: false,
-            generic_portrait: None,
-            generic_portrait_rect: None,
+            window: SceneWindow::default(),
+            window_texture: MenuTexture::default(),
             flash: RedFlash::default(),
             reduce_flashes: false,
             pictures: BTreeMap::new(),
@@ -134,7 +129,7 @@ impl CutsceneLayer {
     /// Loads the pack's scene art into the tables this layer draws from.
     pub(crate) fn configure(&mut self, pack_assets: &PackAssets, set: &DialogueSet) {
         self.pack_assets = pack_assets.clone();
-        let assets = SceneAssets::load(pack_assets, set);
+        let assets = SceneAssets::load(pack_assets);
         if let Some(screen_y) = assets.opening_screen_y {
             self.opening_screen_y = screen_y;
         }
@@ -144,14 +139,20 @@ impl CutsceneLayer {
         self.opening_background = assets.opening_background;
         self.opening_background_path = assets.opening_background_path;
         self.opening_art = None;
-        if assets.generic_portrait_named {
-            self.generic_portrait = assets.generic_portrait;
+        if let Some(path) = assets.portrait_path {
+            self.window
+                .load_portrait(pack_assets.load_image(&path).and_then(sheet));
         }
-        if let Some(rect) = assets.generic_window_rect {
-            self.generic_window_rect = rect;
-        }
-        if assets.window_tiles.is_some() {
-            self.window_tiles = assets.window_tiles;
+        let strip = &set.window.png;
+        match pack_assets.load_image(strip).and_then(sheet) {
+            None => {
+                godot_error!("generic scene window failed to load: {strip}");
+            }
+            Some(image) => {
+                if !self.window.load_window(&image, set) {
+                    godot_error!("generic scene window tiles failed to cut: {strip}");
+                }
+            }
         }
         self.pictures.extend(assets.pictures);
 

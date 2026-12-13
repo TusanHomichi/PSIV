@@ -155,7 +155,7 @@ impl CutsceneLayer {
             .is_some_and(|text| text.is_visible())
             || self.opening_visible
             || self.credits_visible()
-            || self.generic_window_visible
+            || self.window.visible()
             || !self.panels.visible().is_empty()
             || self.picture_visible()
             || self.flash.active()
