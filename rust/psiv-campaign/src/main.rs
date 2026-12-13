@@ -7,6 +7,10 @@
 //!                    [--flag bank:id]... [--vehicle N] [--pack DIR]
 //! psiv-campaign run <route.json> [--from-chapter ID] [--until-chapter ID]
 //!                   [--save-dir DIR] [--tape OUT] [--report OUT] [--pack DIR]
+//! psiv-campaign sweep NAME [--level CHAPTER=N]... [--money CHAPTER=N]... [--drop ID]...
+//!                     [--seed RUN --from-chapter ID] [--until-chapter ID] [--route FILE]
+//!                     [--pack DIR] [--binary FILE] [--out-root DIR] [--replace]
+//! psiv-campaign sweep --summarize RUN...
 //! psiv-campaign replay <tape> [--from-save FILE] [--pack DIR] [--map-every N]
 //! psiv-campaign inspect <slot.sram> [--pack DIR]
 //! psiv-campaign save-probe-tape <slot.sram> <out.tape> [neutral-frames]
@@ -22,12 +26,14 @@
 //! Exit status. `validate` and `plan`: 0 success, 1 a failed validation or an
 //! impossible plan, 2 a usage or input error. `run` and `replay`: 0 the run
 //! completed, 2 the run halted (a report was written), 1 a usage or setup
-//! error. `verify-continue`: 0 the resave passes (its report is written), 1 it
+//! error. `sweep` returns the run status, or 2 for a refused sweep.
+//! `verify-continue`: 0 the resave passes (its report is written), 1 it
 //! fails, 2 a usage or input error. The `validate`/`plan` and `run`/`replay`
 //! families differ because `validate` and `plan` shipped first with R0, and a
 //! verified command's statuses are not changed under it.
 
 mod run_cmd;
+mod sweep;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -43,6 +49,8 @@ use psiv_runtime::tape::{Tape, TapeStart, fnv1a64};
 const USAGE: &str = "usage:\n  psiv-campaign validate <route.json> [--pack DIR]\n  \
 psiv-campaign plan (--from-map M --from-cell X,Y | --from-save FILE) --to-map N [--to-cell X,Y] [--flag bank:id]... [--vehicle N] [--pack DIR]\n  \
 psiv-campaign run <route.json> [--from-chapter ID] [--until-chapter ID] [--save-dir DIR] [--tape OUT] [--report OUT] [--pack DIR]\n  \
+psiv-campaign sweep NAME [--level CHAPTER=N]... [--money CHAPTER=N]... [--drop ID]... [--seed RUN --from-chapter ID] [--until-chapter ID] [--route FILE] [--pack DIR] [--binary FILE] [--out-root DIR] [--replace]\n  \
+psiv-campaign sweep --summarize RUN...\n  \
 psiv-campaign replay <tape> [--from-save FILE] [--pack DIR] [--map-every N]\n  \
 psiv-campaign save-probe-tape <slot.sram> <out.tape> [neutral-frames]\n  \
 psiv-campaign split-tape <run.tape> <report.json> <out-dir>\n  \
@@ -54,6 +62,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("run") => run_cmd::cmd_run(&args[1..]),
+        Some("sweep") => sweep::cmd_sweep(&args[1..]),
         Some("replay") => run_cmd::cmd_replay(&args[1..]),
         Some("inspect") => run_cmd::cmd_inspect(&args[1..]),
         Some("save-probe-tape") => cmd_save_probe_tape(&args[1..]),

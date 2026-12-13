@@ -14,7 +14,7 @@
 
 mod common;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use psiv_campaign::driver::Driver;
@@ -542,9 +542,19 @@ fn run_exits_two_when_halted_one_on_setup_errors_and_zero_when_done() {
 #[test]
 fn the_runner_reaches_no_runtime_mutator() {
     let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
-    for entry in std::fs::read_dir(&src).unwrap() {
-        let path = entry.unwrap().path();
-        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+    check_runtime_access(&src, &src);
+}
+
+fn check_runtime_access(src: &Path, dir: &Path) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let entry = entry.unwrap();
+        let path = entry.path();
+        if entry.file_type().unwrap().is_dir() {
+            check_runtime_access(src, &path);
+            continue;
+        }
+        let relative = path.strip_prefix(src).unwrap();
+        let name = relative.display();
         let text = std::fs::read_to_string(&path).unwrap();
         // The needles are assembled so this file does not match itself.
         let runtime_mut = ["runtime", "_mut"].concat();
@@ -552,7 +562,7 @@ fn the_runner_reaches_no_runtime_mutator() {
             !text.contains(&runtime_mut),
             "{name} reaches the session's mutable runtime"
         );
-        if name != "start.rs" {
+        if relative != Path::new("start.rs") {
             for needle in ["enable_battles(", "start_event(", "from_save(", "new_game("] {
                 assert!(
                     !text.contains(needle),
@@ -561,6 +571,16 @@ fn the_runner_reaches_no_runtime_mutator() {
             }
         }
     }
+}
+
+#[test]
+#[should_panic(expected = "start.rs calls new_game(")]
+fn a_nested_start_module_cannot_construct_a_game() {
+    let src = psiv_testkit::scratch_dir("runner-source");
+    let nested = src.join("nested");
+    std::fs::create_dir(&nested).unwrap();
+    std::fs::write(nested.join("start.rs"), "game.new_game()").unwrap();
+    check_runtime_access(&src, &src);
 }
 
 /// Chapter one's save, read back by the `inspect` subcommand: position, party

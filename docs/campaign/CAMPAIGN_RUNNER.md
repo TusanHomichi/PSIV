@@ -194,8 +194,34 @@ check against an edited manifest. `tools/verify_candidate.py` runs it for every
 integration candidate ([DEVELOPMENT.md](../DEVELOPMENT.md#gate-and-coverage)).
 The training chapters keep their earlier levels (owner decision,
 2026-10-07); the manifest lists the halts the route still has.
-`python3 tools/route_sweep.py NAME --level CHAPTER=N` plays a variant of the
-route and summarizes its battle ends.
+
+**Training sweeps.** From the repository root, run
+`rust/target/release/psiv-campaign sweep NAME --level CHAPTER=N`. Repeat
+`--level CHAPTER=N`, `--money CHAPTER=N` or `--drop CHAPTER` to change the
+single patrol in a chapter or remove a chapter. The last value for each
+condition wins. The source defaults to `rust/psiv-campaign/routes/main.json`
+and can be selected with `--route FILE`.
+
+The sweep writes the changed `route.json` in `build/sweep/NAME` (or
+`--out-root DIR` plus `NAME`) and starts a fresh `run` process with the same
+executable or `--binary FILE`. It forwards `--until-chapter ID` and `--pack DIR`.
+To resume, pass `--seed RUN --from-chapter ID` together. The sweep copies the
+preceding chapter's directory by its position in the **changed** route. The
+fresh process starts a different random stream from a full run.
+
+Use plain names and chapter IDs (letters, digits, underscores, dots or hyphens,
+excluding `.` and `..`). Choose a directory separate from the seed. The sweep
+refuses links at the run or seed directory and inside the copied tree.
+With `--replace`, the sweep discards an earlier run of that name once the new
+runner starts, even if it then halts or fails. It refuses to remove the selected
+pack, including one set through `PSIV_PACK` or `PSIV_RUNTIME_PACK`.
+The sweep returns the runner's exit status, or 2 if it refuses the request.
+
+The run directory holds the chapter saves, `run.tape`, `report.json`, `out.log`
+and `err.log`. To print the same summary for archived directories without
+playing, use `psiv-campaign sweep --summarize RUN...`. It reads the training
+chapters and scripted battle ends from `out.log`, plus the last battle from a
+halt report when available.
 
 **Halts and the report.** Each objective has a frame budget. The run stops at
 the first of: a missed `expect` or closing assertion, an exhausted budget, an

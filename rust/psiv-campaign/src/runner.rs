@@ -76,12 +76,18 @@ pub struct RunResult {
     pub game_cleared: bool,
 }
 
+/// The chapter directory name shared by the runner and sweep seed copies.
+#[must_use]
+pub fn chapter_save_name(index: usize, id: &str) -> String {
+    format!("{index:02}-{id}")
+}
+
 /// The directory a chapter's boundary save lives in: `NN-id` under the run's
 /// save directory, the chapter's position in the route first so a listing
 /// sorts in story order.
 #[must_use]
 pub fn chapter_save_dir(save_dir: &Path, index: usize, chapter: &Chapter) -> PathBuf {
-    save_dir.join(format!("{index:02}-{}", chapter.id))
+    save_dir.join(chapter_save_name(index, &chapter.id))
 }
 
 /// The slot file inside a chapter-save directory.
