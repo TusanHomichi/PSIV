@@ -1,8 +1,9 @@
 //! Battle loading, the stage and plane A without engine objects.
 //!
 //! The runtime supplies the snapshot and the signal to advance the
-//! pieces. A stage can draw the entire screen, or the client can upload
-//! the shared party and window planes between its live enemy nodes.
+//! pieces. [`stage::Stage`] owns the reusable battle art and drives both
+//! the entry sweep and the complete 320x224 battle screen for software
+//! comparisons and the shipping shell.
 
 pub mod art;
 pub mod attack;

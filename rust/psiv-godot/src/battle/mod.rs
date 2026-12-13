@@ -83,35 +83,35 @@ impl Field {
     ///
     /// The session decided *that* a battle runs and what it rolls; this method
     /// only selects the pack's art for it — the formation table for an
-    /// encounter, the boss table for a scene-owned event battle.
+    /// encounter, the boss table for a scene-owned event battle — or hands off
+    /// a stage the battle's load already raised.
     pub(crate) fn present_battle_start(&mut self, start: BattleStart) -> bool {
-        // A stage the battle's load already raised (`present_battle_load`)
-        // holds its own setup: the start only ends the load.
-        if let Some(screen) = self
-            .battle_screen
-            .as_mut()
-            .filter(|screen| screen.bind().loading())
-        {
-            screen.bind_mut().finish_loading();
-            return true;
-        }
+        let Some(screen) = self.battle_screen.as_mut() else {
+            godot_error!("battle started without a BattleScreen node");
+            return false;
+        };
         let label = match start {
             BattleStart::Encounter(formation) => format!("formation {formation:#05x}"),
             BattleStart::EventBattle(index) => format!("boss event {index}"),
         };
-        let (Some(files), Some(runtime)) = (self.battle_files.as_ref(), self.runtime()) else {
-            let what = match start {
-                BattleStart::Encounter(formation) => format!("encounter {formation:#05x}"),
-                BattleStart::EventBattle(index) => format!("boss event battle {index}"),
+        let files = self.battle_files.as_ref();
+        let runtime = self.session.as_ref().map(Session::runtime);
+        let Some(started) = screen.bind_mut().start_or_handoff(start, || {
+            let (Some(files), Some(runtime)) = (files, runtime) else {
+                let what = match start {
+                    BattleStart::Encounter(formation) => format!("encounter {formation:#05x}"),
+                    BattleStart::EventBattle(index) => format!("boss event battle {index}"),
+                };
+                return Err(format!("{what} started with no battle pack"));
             };
-            godot_error!("{what} started with no battle pack");
+            BattleSetup::from_start(files, runtime, start)
+        }) else {
             return false;
         };
-        let setup = art::loaded(BattleSetup::from_start(files, runtime, start));
-        let Some(setup) = setup else {
-            return false;
-        };
-        self.begin_battle_presentation(setup, &label)
+        if started {
+            self.enter_battle_viewport(&label);
+        }
+        true
     }
 
     /// Presents what a battle frame produced: its faults, the retail sound
@@ -168,9 +168,14 @@ impl Field {
             godot_error!("battle started without a BattleScreen node");
             return false;
         };
-        if !screen.bind_mut().begin(setup) {
+        if !screen.bind_mut().begin(&setup) {
             return false;
         }
+        self.enter_battle_viewport(label);
+        true
+    }
+
+    fn enter_battle_viewport(&mut self, label: &str) {
         self.hide_field_for_battle();
         // Stage coordinates start at the battle frame's origin. Scene bars
         // must follow this camera change on the first loading frame too.
@@ -182,28 +187,27 @@ impl Field {
         }
         self.place_letterbox();
         godot_print!("battle started: {label}");
-        true
     }
 
     pub(super) fn present_battle_load(&mut self, view: psiv_runtime::BattleLoadView) {
-        if !self
-            .battle_screen
-            .as_ref()
-            .is_some_and(|screen| screen.bind().loading())
-        {
-            let (Some(files), Some(runtime)) = (self.battle_files.as_ref(), self.runtime()) else {
-                return;
-            };
-            let setup = art::loaded(BattleSetup::from_load(files, runtime, view));
-            let Some(setup) = setup else {
-                return;
-            };
-            if !self.begin_battle_presentation(setup, "loading") {
-                return;
-            }
+        let Some(screen) = self.battle_screen.as_mut() else {
+            return;
+        };
+        let files = self.battle_files.as_ref();
+        let runtime = self.session.as_ref().map(Session::runtime);
+        if !screen.bind().loading() && (files.is_none() || runtime.is_none()) {
+            return;
         }
-        if let Some(screen) = self.battle_screen.as_mut() {
-            screen.bind_mut().draw_load(view);
+        let Some(started) = screen.bind_mut().draw_load(view, || {
+            let (Some(files), Some(runtime)) = (files, runtime) else {
+                return Err("battle load started with no battle pack".into());
+            };
+            BattleSetup::from_load(files, runtime, view)
+        }) else {
+            return;
+        };
+        if started {
+            self.enter_battle_viewport("loading");
         }
     }
 

@@ -1,12 +1,12 @@
-//! A prepared battle and its last presentation sample. Only observing a
-//! new loop iteration can advance a body. An upload or a comparison can
-//! read the same frame any number of times.
+//! Reusable battle presentation state and its last observed sample. Only
+//! observing a new loop iteration can advance a body. An upload or a
+//! comparison can read the same frame any number of times.
 
 use std::collections::BTreeMap;
 
 use psiv_core::battle::{FighterId, Side};
 use psiv_data::{CommandUiArt, DamageDigitArt, DialogueSet, PackOverlay};
-use psiv_runtime::{AttackView, BattleFrame, BattleView};
+use psiv_runtime::{AttackView, BattleFrame, BattleLoadView, BattleStart, BattleView};
 
 use super::art::{BattleArt, Pictures as Source};
 use super::attack::{self, Attack, AttackSheets};
@@ -14,6 +14,7 @@ use super::enemy::EnemyBody;
 use super::loading::{Loading, Plane};
 use super::party::PartyPlane;
 use super::setup::BattleSetup;
+use super::window_lines::WindowLines;
 use super::{BattleChrome, CommandTiles, DrawList, Pictures};
 use crate::surface::{Sheet, Surface};
 
@@ -95,10 +96,8 @@ impl Enemy {
     }
 }
 
-/// The parts of a battle that change with the formation or an observed
-/// frame. The client can reuse its window art across encounters and supply
-/// its native image decoder, while tests can open the same pack directly.
-pub struct BattleCanvas {
+/// The parts of a battle that change with the formation or an observed frame.
+struct BattleCanvas {
     background: Option<Sheet>,
     party: PartyPlane,
     enemies: Vec<Enemy>,
@@ -106,66 +105,325 @@ pub struct BattleCanvas {
     windows: Option<DrawList>,
 }
 
-/// The battle stage at 320 by 224, including its window and cursor plane.
-/// The field, the upload interval and the shell's display effects have
-/// separate lifetimes. Use [`super::loading::Loading`] during upload.
-pub struct Stage<'a> {
-    assets: &'a PackOverlay,
-    art: &'a BattleArt,
+struct Encounter {
     canvas: BattleCanvas,
-    chrome: BattleChrome,
-    commands: CommandTiles,
+    vehicle_index: Option<u16>,
+    /// Active entry-sweep state before the first battle view takes over.
+    load: Option<(Loading, BattleLoadView)>,
+    /// Last accepted battle view; cleared before observing a new frame so a
+    /// rejected frame cannot leave a previous view or picture active.
+    view: Option<BattleView>,
 }
 
-impl<'a> Stage<'a> {
-    /// When a stage was already prepared during upload, keep that setup's
-    /// position and phase. A directly started battle uses its own phase.
-    pub fn prepare(
-        assets: &'a PackOverlay,
-        art: &'a BattleArt,
+/// Reusable owned battle presenter at 320 by 224, shared by the engine-free
+/// comparisons and the Godot shell. Pack art, on-foot and mounted window
+/// palettes, and command tiles are prepared once and reused across encounters.
+/// The field and the shell's display effects keep separate lifetimes.
+#[derive(Default)]
+pub struct Stage {
+    art: Option<BattleArt>,
+    chrome: Option<BattleChrome>,
+    /// A mounted battle's windows, by `Vehicle_Index`: the vehicle frame and
+    /// cursor tiles in the vehicle's CRAM lines. Built with the on-foot one.
+    mounted_chromes: BTreeMap<u16, BattleChrome>,
+    commands: Option<CommandTiles>,
+    encounter: Option<Encounter>,
+}
+
+fn load_pictures(
+    overlay: &PackOverlay,
+    assets: &impl Source,
+    dialogue: &DialogueSet,
+) -> Result<Pictures, String> {
+    let damage = DamageDigitArt::load_overlay(overlay)
+        .map_err(|error| format!("damage-number art failed to load: {error}"))?;
+    Ok(Pictures {
+        strip: assets.sheet(&dialogue.window.png)?,
+        font: assets.sheet("dialogue/menu_font.png")?,
+        damage,
+    })
+}
+
+fn chrome_for<'a>(
+    on_foot: Option<&'a BattleChrome>,
+    mounted: &'a BTreeMap<u16, BattleChrome>,
+    vehicle_index: Option<u16>,
+) -> Result<&'a BattleChrome, String> {
+    match vehicle_index {
+        Some(vehicle) => mounted.get(&vehicle),
+        None => on_foot,
+    }
+    .ok_or_else(|| format!("no battle window art for {vehicle_index:?}"))
+}
+
+impl Stage {
+    /// Prepare reusable battle art, window palettes (on-foot and every
+    /// vehicle) and command tiles from a pack overlay using indexed images.
+    pub fn load(overlay: &PackOverlay, dialogue: &DialogueSet) -> Result<Self, String> {
+        let command_art = CommandUiArt::load_overlay(overlay).map_err(|e| e.to_string())?;
+        Self::load_with(overlay, overlay, dialogue, &command_art)
+    }
+
+    /// Prepare reusable battle resources using a caller-supplied image
+    /// decoder and pre-validated command art. Strict sources fail on any
+    /// missing or malformed asset; lenient sources report diagnostics through
+    /// [`Source::invalid_art`] and retain what loaded.
+    pub fn load_with(
+        overlay: &PackOverlay,
+        assets: &impl Source,
         dialogue: &DialogueSet,
-        setup: &BattleSetup,
+        command_art: &CommandUiArt,
     ) -> Result<Self, String> {
-        let pictures = Pictures {
-            strip: assets.sheet(&dialogue.window.png)?,
-            font: assets.sheet("dialogue/menu_font.png")?,
-            damage: DamageDigitArt::load_overlay(assets).map_err(|e| e.to_string())?,
+        let art = match BattleArt::load(overlay) {
+            Ok(art) => Some(art),
+            Err(error) => {
+                assets.invalid_art(format!("battle art failed to load: {error}"))?;
+                None
+            }
         };
-        let command_art = CommandUiArt::load_overlay(assets).map_err(|e| e.to_string())?;
-        let commands = CommandTiles::new(&command_art).ok_or("invalid command art")?;
-        let lines = art.window_lines();
-        let chrome = match setup.vehicle_index {
-            Some(id) => BattleChrome::mounted(
-                &pictures,
-                dialogue,
-                &lines,
-                &command_art,
-                id,
-                art.vehicle_line_3(id)
-                    .ok_or_else(|| format!("no palette for vehicle {id}"))?,
-            ),
-            None => BattleChrome::on_foot(&pictures, dialogue, &lines),
+        // Without the art tables the inks are unknown: lines 0-2 draw black.
+        let lines = art.as_ref().map_or_else(
+            || WindowLines::on_foot(0x0600, [0; 3]),
+            BattleArt::window_lines,
+        );
+        let commands = match CommandTiles::new(command_art) {
+            Some(commands) => Some(commands),
+            None => {
+                assets.invalid_art("invalid command art".into())?;
+                None
+            }
+        };
+        let pictures = match load_pictures(overlay, assets, dialogue) {
+            Ok(pictures) => pictures,
+            Err(error) => {
+                assets.invalid_art(error)?;
+                return Ok(Self {
+                    art,
+                    chrome: None,
+                    mounted_chromes: BTreeMap::new(),
+                    commands,
+                    encounter: None,
+                });
+            }
+        };
+        let chrome = match BattleChrome::on_foot(&pictures, dialogue, &lines) {
+            Some(chrome) => Some(chrome),
+            None => {
+                assets.invalid_art("invalid battle window art".into())?;
+                None
+            }
+        };
+        let mut mounted_chromes = BTreeMap::new();
+        if let Some(art) = &art {
+            for id in art.vehicle_indices() {
+                let mounted = art.vehicle_line_3(id).and_then(|line| {
+                    BattleChrome::mounted(&pictures, dialogue, &lines, command_art, id, line)
+                });
+                match mounted {
+                    Some(chrome) => {
+                        mounted_chromes.insert(id, chrome);
+                    }
+                    None => {
+                        assets.invalid_art(format!(
+                            "window or panel art for Vehicle_Index {id} failed to build"
+                        ))?;
+                    }
+                }
+            }
         }
-        .ok_or("invalid battle window art")?;
         Ok(Self {
-            assets,
             art,
-            canvas: BattleCanvas::prepare(assets, art, setup)?,
             chrome,
+            mounted_chromes,
             commands,
+            encounter: None,
         })
     }
 
-    /// Consume one runtime frame. The returned view can still supply
-    /// diagnostics without allowing another update for the same loop.
-    pub fn observe(&mut self, frame: BattleFrame) -> Result<BattleView, String> {
-        self.canvas
-            .observe(self.assets, self.art, &self.chrome, frame)
+    /// Resolve a fresh encounter from `setup`, dropping any prior encounter.
+    pub fn begin(&mut self, assets: &impl Source, setup: &BattleSetup) -> Result<(), String> {
+        self.reset();
+        let art = self.art.as_ref().ok_or("no battle art")?;
+        let canvas = BattleCanvas::prepare(assets, art, setup)?;
+        self.encounter = Some(Encounter {
+            canvas,
+            vehicle_index: setup.vehicle_index,
+            load: None,
+            view: None,
+        });
+        Ok(())
     }
 
-    /// Repaint the last observed frame without advancing any clock.
+    fn loading_start(&self) -> Option<BattleStart> {
+        let (_, view) = self.encounter.as_ref()?.load.as_ref()?;
+        Some(view.start)
+    }
+
+    /// The first frame snapshots the formation. Further frames of the same
+    /// entry update only its scroll, visibility and palette state. A different
+    /// formation or boss cancels an unfinished entry.
+    pub fn enter_load(
+        &mut self,
+        assets: &impl Source,
+        view: BattleLoadView,
+        setup: impl FnOnce() -> Result<BattleSetup, String>,
+    ) -> Result<bool, String> {
+        let started = self.loading_start() != Some(view.start);
+        if started {
+            self.reset();
+            self.begin(assets, &setup()?)?;
+        }
+        let encounter = self.encounter.as_mut().ok_or("no prepared battle")?;
+        let (_, current) = encounter
+            .load
+            .get_or_insert_with(|| (encounter.canvas.loading(), view));
+        *current = view;
+        Ok(started)
+    }
+
+    /// Keep a matching entry's prepared formation and overlay clocks. Return
+    /// true when a direct start or interrupted entry required fresh setup.
+    pub fn start_or_handoff(
+        &mut self,
+        assets: &impl Source,
+        start: BattleStart,
+        setup: impl FnOnce() -> Result<BattleSetup, String>,
+    ) -> Result<bool, String> {
+        if let Some(encounter) = self.encounter.as_mut()
+            && let Some((_, view)) = encounter.load.take()
+            && view.start == start
+        {
+            return Ok(false);
+        }
+        self.reset();
+        self.begin(assets, &setup()?)?;
+        Ok(true)
+    }
+
+    /// Consume one runtime frame. The returned view can still supply
+    /// diagnostics without allowing another update for the same loop. Clears
+    /// any loading state and previous accepted view first so a rejected frame
+    /// cannot leave an earlier picture drawable.
+    pub fn observe(
+        &mut self,
+        assets: &impl Source,
+        frame: BattleFrame,
+    ) -> Result<BattleView, String> {
+        let encounter = self.encounter.as_mut().ok_or("no prepared battle")?;
+        encounter.load = None;
+        encounter.view = None;
+        encounter.canvas.invalidate();
+        let chrome = chrome_for(
+            self.chrome.as_ref(),
+            &self.mounted_chromes,
+            encounter.vehicle_index,
+        )?;
+        let art = self.art.as_ref().ok_or("no battle art")?;
+        if self.commands.is_none() {
+            return Err("no command sheet".into());
+        }
+        let view = encounter.canvas.observe(assets, art, chrome, frame)?;
+        encounter.view = Some(view.clone());
+        Ok(view)
+    }
+
+    /// Repaint the last observed loading or battle frame without advancing
+    /// any clock. A missing or rejected frame clears `out`.
     pub fn draw(&self, out: &mut Surface) -> Result<(), String> {
-        self.canvas.draw(out, &self.chrome, &self.commands)
+        if let Err(error) = self.paint(out) {
+            out.clear();
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn paint(&self, out: &mut Surface) -> Result<(), String> {
+        let encounter = self.encounter.as_ref().ok_or("no prepared battle")?;
+        if let Some((loader, view)) = &encounter.load {
+            loader.draw(*view, out);
+            return Ok(());
+        }
+        if encounter.view.is_none() {
+            return Err("no accepted battle view".into());
+        }
+        let chrome = chrome_for(
+            self.chrome.as_ref(),
+            &self.mounted_chromes,
+            encounter.vehicle_index,
+        )?;
+        let commands = self.commands.as_ref().ok_or("no command sheet")?;
+        encounter.canvas.draw(out, chrome, commands)
+    }
+
+    /// Observe one runtime frame and draw it into `out`. If either step
+    /// fails, `out` is cleared and no accepted view remains exposed.
+    pub fn present(
+        &mut self,
+        assets: &impl Source,
+        frame: BattleFrame,
+        out: &mut Surface,
+    ) -> Result<(), String> {
+        if let Err(error) = self.observe(assets, frame) {
+            out.clear();
+            return Err(error);
+        }
+        if let Err(error) = self.draw(out) {
+            if let Some(encounter) = self.encounter.as_mut() {
+                encounter.view = None;
+                encounter.canvas.invalidate();
+            }
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    /// Drop the active encounter's poses, attack sheets, overlay clocks,
+    /// loader snapshot and view while retaining the reusable pack resources.
+    pub fn reset(&mut self) {
+        self.encounter = None;
+    }
+
+    #[must_use]
+    pub fn active(&self) -> bool {
+        self.encounter.is_some()
+    }
+
+    #[must_use]
+    pub fn loading(&self) -> bool {
+        self.loading_start().is_some()
+    }
+
+    /// The last accepted battle view, once the runtime has produced one.
+    #[must_use]
+    pub fn view(&self) -> Option<&BattleView> {
+        self.encounter
+            .as_ref()
+            .and_then(|encounter| encounter.view.as_ref())
+    }
+
+    /// Piece clocks on the first enemy, in cartridge order.
+    #[must_use]
+    pub fn overlay_clocks(&self) -> Vec<(usize, u8)> {
+        self.encounter
+            .as_ref()
+            .map_or_else(Vec::new, |encounter| encounter.canvas.overlay_clocks())
+    }
+
+    pub fn enemies(&self) -> impl Iterator<Item = EnemyDraw> + '_ {
+        self.encounter
+            .iter()
+            .flat_map(|encounter| encounter.canvas.enemies())
+    }
+
+    /// Count of enabled enemy bodies, or `None` when no encounter is active.
+    /// During loading, enabled bodies can still be masked by a loader row.
+    #[must_use]
+    pub fn enabled_bodies(&self) -> Option<usize> {
+        let encounter = self.encounter.as_ref()?;
+        if let Some((loader, view)) = &encounter.load {
+            return Some(loader.visible(*view).count());
+        }
+        Some(encounter.canvas.enemies().filter(|e| e.visible).count())
     }
 }
 
@@ -207,11 +465,20 @@ impl Enemy {
 
 impl BattleCanvas {
     /// Resolve the formation once, before the loader or the first direct view.
-    pub fn prepare(
-        assets: &impl Source,
-        art: &BattleArt,
-        setup: &BattleSetup,
-    ) -> Result<Self, String> {
+    fn prepare(assets: &impl Source, art: &BattleArt, setup: &BattleSetup) -> Result<Self, String> {
+        let background_id = if setup
+            .background
+            .and_then(|id| art.background_path_by_index(id))
+            .is_some()
+        {
+            setup.background
+        } else {
+            assets.invalid_art(format!(
+                "battle background selection has no asset for map {:#05x}; using background 0 provisionally",
+                setup.map_id
+            ))?;
+            Some(0)
+        };
         let mut anchors = BTreeMap::new();
         let mut enemies = Vec::with_capacity(setup.enemies.len());
         for actor in &setup.enemies {
@@ -235,7 +502,7 @@ impl BattleCanvas {
             }
         }
         Ok(Self {
-            background: match art.background(assets, setup.background) {
+            background: match art.background(assets, background_id) {
                 Ok(picture) => Some(picture),
                 Err(error) => {
                     assets.invalid_art(error)?;
@@ -249,9 +516,13 @@ impl BattleCanvas {
         })
     }
 
+    fn invalidate(&mut self) {
+        self.windows = None;
+    }
+
     /// Freeze the exact pose about to roll onto the field. No GPU readback
     /// or second decode is needed to choose the first animation frame.
-    pub fn loading(&self) -> Loading {
+    fn loading(&self) -> Loading {
         Loading {
             background: self
                 .background
@@ -265,12 +536,12 @@ impl BattleCanvas {
         }
     }
 
-    pub fn enemies(&self) -> impl Iterator<Item = EnemyDraw> + '_ {
+    fn enemies(&self) -> impl Iterator<Item = EnemyDraw> + '_ {
         self.enemies.iter().map(Enemy::draw_state)
     }
 
     /// Piece clocks on the first enemy, in cartridge order.
-    pub fn overlay_clocks(&self) -> Vec<(usize, u8)> {
+    fn overlay_clocks(&self) -> Vec<(usize, u8)> {
         self.enemies
             .first()
             .map_or_else(Vec::new, |e| e.body.clocks())
@@ -278,7 +549,7 @@ impl BattleCanvas {
 
     /// Advance old pieces before applying the view. A replacement starts
     /// with fresh timers and a new freeze takes effect afterwards.
-    pub fn observe(
+    fn observe(
         &mut self,
         assets: &impl Source,
         art: &BattleArt,
@@ -321,7 +592,7 @@ impl BattleCanvas {
 
     /// Produce the last observed frame without touching any clock. A
     /// rejected view or invalid blit cannot leave a previous result visible.
-    pub fn draw(
+    fn draw(
         &self,
         out: &mut Surface,
         chrome: &BattleChrome,

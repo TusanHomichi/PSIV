@@ -308,6 +308,54 @@ impl CommandTiles {
         }
         Some(Self(tiles))
     }
+
+    #[cfg(test)]
+    pub(super) fn test_icons() -> Self {
+        let tile = Sheet::from_rgba(8, 8, vec![255; 8 * 8 * 4]).unwrap();
+        let tiles = super::command_window::ICON_WORDS
+            .iter()
+            .flatten()
+            .map(|&word| (Pattern::decode(word), tile.clone()))
+            .collect();
+        Self(tiles)
+    }
+}
+
+#[cfg(test)]
+pub(super) fn test_chrome(panel: Option<Sheet>, frame_rgb: [u8; 3]) -> BattleChrome {
+    let solid = |width: i32, height: i32, rgb: [u8; 3]| {
+        let count = (width * height) as usize;
+        let bytes = std::iter::repeat_n([rgb[0], rgb[1], rgb[2], 255], count)
+            .flatten()
+            .collect();
+        Sheet::from_rgba(width, height, bytes).unwrap()
+    };
+    let tile = solid(8, 8, frame_rgb);
+    let mut window_words = std::array::from_fn(|_| {
+        WINDOW_WORDS
+            .into_iter()
+            .map(|pattern| (pattern, tile.clone()))
+            .collect::<BTreeMap<_, _>>()
+    });
+    if panel.is_some() {
+        let cursor = CursorWords::MOUNTED;
+        window_words[3].insert(cursor.red, tile.clone());
+        window_words[3].insert(cursor.blue, tile.clone());
+    }
+    let flipped_words = FlippedWord::ALL
+        .into_iter()
+        .map(|word| (word, tile.clone()))
+        .collect();
+    let font = solid(128, 64, [255, 255, 255]);
+    BattleChrome {
+        panel,
+        frame: std::array::from_fn(|_| tile.clone()),
+        window_words,
+        flipped_words,
+        damage_words: BTreeMap::new(),
+        fonts: std::array::from_fn(|_| font.clone()),
+        layout: Layout::new(8, 128).unwrap(),
+    }
 }
 
 #[cfg(test)]

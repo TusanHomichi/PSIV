@@ -370,6 +370,45 @@ impl BattleArt {
         }
         Ok(sheet)
     }
+
+    #[cfg(test)]
+    pub(super) fn test_fixture(
+        enemy_overlays: BTreeMap<u16, EnemyOverlayEntry>,
+        line_3_by_vehicle: BTreeMap<u16, [u16; 15]>,
+    ) -> Self {
+        let enemy_palette = EnemyPaletteLayout {
+            first_table_index: 3,
+            fixed_colors: BTreeMap::from([(1, 0x0EEE), (2, 0x0000)]),
+            ui_color_14: 0x0600,
+            index_15_by_line: BTreeMap::from([(0, 0x02CE), (1, 0x0CC4), (2, 0x062E)]),
+        };
+        let enemy = EnemyArt {
+            half_width_cells: 1,
+            height_cells: 1,
+            png: "enemy_base".into(),
+            palette_words: vec![
+                0x000E, 0x00E0, 0x0E00, 0x00EE, 0x0EE0, 0x0E0E, 0x0444, 0x0888, 0x0AAA, 0x0222,
+                0x0666,
+            ],
+        };
+        let character = CharacterArt {
+            poses: BTreeMap::from([(0, "party_idle".into())]),
+        };
+        Self {
+            enemies: BTreeMap::from([(10, enemy)]),
+            characters: BTreeMap::from([(1, character)]),
+            backgrounds: BTreeMap::from([(0, "bg0".into()), (1, "bg1".into())]),
+            enemy_overlays,
+            enemy_attacks: BTreeMap::new(),
+            enemy_palette,
+            line_3_by_vehicle,
+            fusion: psiv_data::FusionArt {
+                format_version: 1,
+                palette_enemy_id: 10,
+                frames: Vec::new(),
+            },
+        }
+    }
 }
 
 /// Bit 7 set selects the `$40` palette-table offset, CRAM line 2. Clear is

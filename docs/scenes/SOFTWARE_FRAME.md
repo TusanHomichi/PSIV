@@ -212,9 +212,12 @@ of the windows alone.
 `PartyPlane` selects a pose and the last target pivot for each visible
 fighter, then mirrors the two Fusion pieces around their anchors. A vehicle
 panel replaces the on-foot bodies. Both the client and the software tests
-draw the whole battle with `BattleCanvas`. Godot reuses a single texture
-for the entry sweep and the battle, including the windows and cursor.
-Closing a battle releases its poses, attack sheets and overlay clocks.
+present the whole battle through one reusable owned `battle::stage::Stage`,
+including pack art preparation, mounted window palettes, entry-sweep handoff
+and invalidation. Godot retains image decoding and uploads one reusable
+texture for the entry sweep and the battle, including the windows and cursor.
+Resetting a stage drops its encounter poses, attack sheets, overlay clocks
+and loader snapshot while keeping the prepared pack resources.
 
 `BattleArt` reads the mounted picture tables and assembles the slot's
 CRAM line. `EnemyBody` holds a separate timer for each piece. A tick
@@ -261,13 +264,18 @@ comparison.
 
 ### Whole battle screens
 
-`battle::stage::Stage` prepares an encounter once, retaining the loaded
-enemy phases across the handoff from the entry sweep. Each `observe` takes
-the runtime view and loop signal. It advances the old pieces before
-applying a replacement, a new freeze and the attack age. A draw can
-repeat or be skipped. It combines the background, bodies, low attack
-objects, party and Fusion, high objects, then windows. A rejected view
-cannot leave the preceding frame available for comparison.
+`battle::stage::Stage` loads the pack's battle art, command tiles and both
+on-foot and mounted window palettes once, then reuses them across encounters.
+`enter_load` and `start_or_handoff` retain the loaded formation and enemy
+phases across the handoff from the entry sweep. If the formation or event
+changes during loading, the presenter discards the old setup before trying
+the replacement. Each `observe` clears any
+loader state and prior view before consuming the runtime view and loop
+signal; it advances the old pieces before applying a replacement, a new
+freeze and the attack age. A draw can repeat or be skipped without advancing
+any clock. It combines the background, bodies, low attack objects, party and
+Fusion, high objects, then windows. A rejected view or reset clears a reused
+surface and cannot leave the preceding frame drawable.
 
 The third command also compares all 71,680 pixels of that idle screen.
 Omitting any party member breaks the comparison. The fourth checks the
