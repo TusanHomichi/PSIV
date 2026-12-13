@@ -566,7 +566,7 @@ dependencies = [
 [[package]]
 name = "kit-diag"
 version = "0.4.0"
-source = "git+https://github.com/TusanHomichi/reborn-kit?rev=cc011b7b0b9b6f690226ac4603ff8b7eb390c8f6#cc011b7b0b9b6f690226ac4603ff8b7eb390c8f6"
+source = "git+https://github.com/TusanHomichi/reborn-kit?rev=916330ace6e1c25f04fe9e9ca240d855c6c388a4#916330ace6e1c25f04fe9e9ca240d855c6c388a4"
 dependencies = [
  "serde",
  "serde_json",
@@ -575,7 +575,7 @@ dependencies = [
 [[package]]
 name = "kit-oracle"
 version = "0.4.0"
-source = "git+https://github.com/TusanHomichi/reborn-kit?rev=cc011b7b0b9b6f690226ac4603ff8b7eb390c8f6#cc011b7b0b9b6f690226ac4603ff8b7eb390c8f6"
+source = "git+https://github.com/TusanHomichi/reborn-kit?rev=916330ace6e1c25f04fe9e9ca240d855c6c388a4#916330ace6e1c25f04fe9e9ca240d855c6c388a4"
 dependencies = [
  "schemars",
  "serde",
@@ -585,7 +585,7 @@ dependencies = [
 [[package]]
 name = "kit-pack"
 version = "0.4.0"
-source = "git+https://github.com/TusanHomichi/reborn-kit?rev=cc011b7b0b9b6f690226ac4603ff8b7eb390c8f6#cc011b7b0b9b6f690226ac4603ff8b7eb390c8f6"
+source = "git+https://github.com/TusanHomichi/reborn-kit?rev=916330ace6e1c25f04fe9e9ca240d855c6c388a4#916330ace6e1c25f04fe9e9ca240d855c6c388a4"
 dependencies = [
  "kit-diag",
  "semver",
@@ -596,7 +596,7 @@ dependencies = [
 [[package]]
 name = "kit-settings"
 version = "0.4.0"
-source = "git+https://github.com/TusanHomichi/reborn-kit?rev=cc011b7b0b9b6f690226ac4603ff8b7eb390c8f6#cc011b7b0b9b6f690226ac4603ff8b7eb390c8f6"
+source = "git+https://github.com/TusanHomichi/reborn-kit?rev=916330ace6e1c25f04fe9e9ca240d855c6c388a4#916330ace6e1c25f04fe9e9ca240d855c6c388a4"
 dependencies = [
  "kit-diag",
  "kit-pack",

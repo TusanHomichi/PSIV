@@ -272,9 +272,18 @@ impl ModRowStatus {
     }
 }
 
+/// Follow an editable pack by ID across a reorder. Multiple invalid or
+/// duplicate copies can claim that same ID, so follow each by source.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RowKey {
+    Pack(String),
+    Folder(String),
+}
+
 /// One row shown in the in-game Mods manager panel.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ModListRow {
+    pub(crate) key: RowKey,
     pub(crate) load_slot: Option<usize>,
     /// Pack id, or the folder for a pack whose `mod.json` failed.
     pub(crate) id: String,

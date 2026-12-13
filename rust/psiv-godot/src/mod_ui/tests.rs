@@ -593,3 +593,126 @@ fn an_unreadable_mods_folder_mod_folder_or_descriptor_keeps_the_list_read_only_a
     with_mode_000(&off, || check("an unreadable folder of a disabled mod"));
     assert_eq!(fs::read(&settings_path).unwrap(), original);
 }
+
+#[test]
+fn a_broken_copy_has_its_own_label_and_never_borrows_a_siblings_requirements() {
+    let (_scratch, install, base, mods) = sandbox_with_mods("mod-ui-broken-copy", &[]);
+    install_mod(&mods, "support", &[]);
+    install_mod_with(
+        &mods,
+        "sample",
+        &json!({"name":"Good copy","requires":{"support":"*"}}),
+        &[],
+    );
+    install_mod_with(
+        &mods,
+        "spare",
+        &json!({"id":"sample","unexpected":true}),
+        &[],
+    );
+    let saved = entries(&[("support", true), ("sample", true)]);
+    let state = booted(&install, &base, &mods, &saved);
+    let view = ManagerModel::scan(&state).view();
+    let good = view
+        .rows
+        .iter()
+        .find(|r| r.id == "sample" && r.status == ModRowStatus::Active)
+        .unwrap();
+    assert_eq!(good.name, "Good copy");
+    assert_eq!(good.requires, ["support"]);
+    assert_eq!(good.toggle, Some(false));
+    let bad = view
+        .rows
+        .iter()
+        .find(|r| r.status == ModRowStatus::Invalid)
+        .unwrap();
+    assert_eq!(bad.id, "sample");
+    assert_eq!(bad.name, "spare");
+    assert!(bad.requires.is_empty());
+    assert!(bad.description.is_some());
+    assert_eq!(bad.load_slot, None);
+    assert_eq!(bad.toggle, None);
+
+    let mut nav = title_overlay::ModListNav::default();
+    let mut keys = vec![good.key.clone(), bad.key.clone()];
+    assert_eq!(nav.sync_rows(&keys), Some(0));
+    assert!(nav.move_selection(1, &keys));
+    assert_eq!(nav.sync_rows(&keys), Some(1));
+    keys.reverse();
+    assert_eq!(nav.sync_rows(&keys), Some(0));
+    nav.track_action("sample", title_overlay::RowFocusKind::Toggle);
+    assert_eq!(nav.sync_rows(&keys), Some(1));
+}
+
+#[test]
+fn folders_claiming_a_reserved_id_keep_their_own_records_and_focus() {
+    let (_scratch, install, base, mods) = sandbox_with_mods("mod-ui-duplicates", &[]);
+    let state = booted(&install, &base, &mods, &entries(&[]));
+    install_mod_with(
+        &mods,
+        "psiv",
+        &json!({"name":"Original", "description":"first"}),
+        &[],
+    );
+    install_mod_with(
+        &mods,
+        "sample-copy",
+        &json!({"id":"psiv","name":"Second","description":"copy","requires":{"other":"*"}}),
+        &[],
+    );
+    let view = ManagerModel::scan(&state).view();
+    let [first, other] = view.rows.as_slice() else {
+        panic!("expected duplicate rows, got {:?}", view.rows)
+    };
+    for row in [first, other] {
+        assert_eq!(row.status, ModRowStatus::Duplicate);
+        assert_eq!(row.id, "psiv");
+        assert_eq!(row.toggle, None);
+        assert_eq!(row.load_slot, None);
+    }
+    let (a, b) = if first.name == "Original" {
+        (first, other)
+    } else {
+        (other, first)
+    };
+    assert_eq!(a.name, "Original");
+    assert_eq!(a.description.as_deref(), Some("first"));
+    assert!(a.requires.is_empty());
+    assert_eq!(b.name, "Second");
+    assert_eq!(b.description.as_deref(), Some("copy"));
+    assert_eq!(b.requires, ["other"]);
+    let mut nav = title_overlay::ModListNav::default();
+    let mut keys = vec![a.key.clone(), b.key.clone()];
+    assert_eq!(nav.sync_rows(&keys), Some(0));
+    keys.reverse();
+    assert_eq!(nav.sync_rows(&keys), Some(1));
+}
+
+#[test]
+fn invalid_folder_does_not_inherit_the_valid_packs_dependency_errors() {
+    let (_scratch, install, base, mods) = sandbox_with_mods("mod-ui-problems", &[]);
+    let state = booted(&install, &base, &mods, &entries(&[]));
+    install_mod_with(&mods, "sample", &json!({"requires":{"missing":"*"}}), &[]);
+    install_mod_with(
+        &mods,
+        "broken",
+        &json!({"id":"sample","unexpected":true}),
+        &[],
+    );
+    let view = ManagerModel::scan(&state).view();
+    let bad = view
+        .rows
+        .iter()
+        .find(|r| r.status == ModRowStatus::Invalid)
+        .unwrap();
+    let good = view
+        .rows
+        .iter()
+        .find(|r| r.status != ModRowStatus::Invalid)
+        .unwrap();
+    assert_eq!(good.problems.len(), 1);
+    assert!(
+        bad.problems.is_empty(),
+        "a broken copy inherited a valid copy's dependency error"
+    );
+}

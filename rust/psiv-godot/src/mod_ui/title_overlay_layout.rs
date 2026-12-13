@@ -72,6 +72,7 @@ impl ModModalLayout {
 }
 
 pub(super) struct ModRowEntry {
+    pub(super) key: super::RowKey,
     pub(super) id: String,
     pub(super) panel: Gd<PanelContainer>,
     pub(super) up_btn: Option<Gd<Button>>,
@@ -372,6 +373,7 @@ pub(super) fn build_mod_row_card(
     apply_row_card_style(&mut row_panel, selected, pad_x, pad_y, scale);
 
     ModRowEntry {
+        key: row.key,
         id: row.id,
         panel: row_panel,
         up_btn,
