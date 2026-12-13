@@ -206,24 +206,33 @@ field, arbitrary palette changes or later menu pages.
 
 ## The map layer
 
-`psiv_frame::map` draws the field map as a `Layer`, not a frame. It reads the
-map's two pictures (`Runtime::map_png` and the priority overlay,
-`map_png_over`) through the pack overlay and puts picture pixel
-`(camera.x + x, camera.y + y)` at screen `(x, y)`, the overlay over the base.
+`psiv_frame::map` draws a `Layer` at the runtime camera. `MapPlan` uses
+the variant selected by `Runtime::map_png` and `map_png_over`. Each
+picture names its own art cycle. A plane without a cycle stays on its
+original picture when the other changes. The client preloads the cycle
+textures and software reads only the active frame.
+
+Layout writes replace tiles in order on the base and priority pictures.
+A transparent patch clears old priority ink. The
+[conveyor programs](../field/MAP_UPDATES.md) retain their most recent
+blits between updates. They draw over the patched base, below sprites,
+so their transparent pixels leave the floor visible. Both renderers
+use `TileAtlas` to translate tile IDs and chunk positions into pixels.
+
+Picture pixel `(camera.x + x, camera.y + y)` appears at screen `(x, y)`.
 With live CRAM, index `i` selects word `i` from lines 0 and 1. A supplied
 index image encodes the slot in its decoded red channel. Without one, the
 picture's PNG palette entry number supplies the slot. With inactive CRAM,
-the picture keeps its own colours. Godot and the software renderer share
-image selection (`map_image_source`) and the 32-colour palette (`map_palette`).
+the picture and each patch keep their own colours. Godot and software
+share image selection (`map_image_source`) and the 32-colour palette
+(`map_palette`).
 
-A layer's coverage is only what the map drew. The sprites and windows above
-it are not drawn, so `Renderer::render` still refuses the camp. Pixels past a
-picture's edge stay uncovered. `map_layer` refuses what the pictures cannot
-show: a screen that replaces the field, a running scene (the shell blanks and
-replaces its planes), a blanked display, patch tiles, a layout variant, an
-art-cycle frame, conveyor belts, line scroll, planes scrolled apart, a
-wrapping map, an opaque index past slot 31 on a live palette, and any map
-update or effect entry the runtime reports it cannot apply.
+Only the pixels the map draws count as covered. Pixels past a picture's
+edge stay uncovered. `map_layer` refuses screens that replace the field,
+running scenes, a blanked display, line scroll, planes scrolled apart,
+wrapping maps and unresolved updates or effects. It reports an art error
+for missing active frames, unusable tile references, baked patches that
+need more than 256 colours in one picture or opaque live slots above 31.
 
 `rust/psiv-frame/tests/oracle_map.rs` plays the `camp-root` fixture headless
 (the camp opens before frame 30; no input) to certify's tick 60. It pins
@@ -243,19 +252,23 @@ red bit of each palette slot in turn and requires exactly eight slots to
 change the band. It also locates a single perturbed pixel. Its
 `--nocapture` output says `map layer matched oracle frame 7675 exactly`.
 
-`software_map.rs` runs on the sandbox, so hosted CI runs it:
+Hosted CI runs `software_map.rs` on the sandbox.
 
 - The unlit town is its picture's own colours at the camera.
 - A copy lit with a 64-word shadow draws the picture's indices, or those of
   an index image its record redirects to, through the runtime's CRAM.
-- Drawing changes nothing, the camp keeps the layer while the frame refuses
-  the screen, and the title is refused.
+- A second layout changes the base picture while its independent priority
+  overlay stays still. Two writes compete for one tile. A belt on that tile
+  retains its phase on odd ticks. The tests check pixels in both phases
+  and refuse missing frames, missing tiles and out-of-range copies.
+- Drawing leaves the session unchanged. The camp keeps the map underneath
+  its windows. The title replaces the field.
 - A perturbed pixel is located.
 
 The oracle band holds no priority-overlay pixel and its map has no index
 image, so the overlay and the redirect are checked on synthetic pictures and
-the sandbox only. The camera's view past a picture's edge, the refused
-effects and the wrapping overworlds have no oracle pair.
+the sandbox only. There is no cartridge comparison here for animated
+tiles, layout variants, the picture edge or wrapping overworlds.
 
 ## The field layer
 

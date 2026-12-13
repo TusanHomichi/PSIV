@@ -18,12 +18,15 @@
 //! above it are not drawn here, so its coverage says only which pixels the
 //! map drew. [`crate::field`] draws the field sprites between the two
 //! pictures under the same checks (`field_pictures`). Everything the
-//! pictures cannot show is refused ([`Unsupported`]): patch tiles, art-cycle
-//! frames, conveyor belts, line scroll, layout variants, planes scrolled
-//! apart or wrapping, and whatever the runtime itself reports it cannot
-//! apply. A scene's planes are the shell's state (its VRAM blank and
-//! pictures), so a running scene is refused too. Pixels the camera shows
-//! past the picture's edge stay uncovered.
+//! pictures cannot show is refused ([`Unsupported`]), including line scroll,
+//! planes scrolled apart or wrapping and updates the runtime cannot apply.
+//! [`MapPlan`] selects the layout variant and art cycle, applies patch
+//! tiles and draws conveyors below the actors. A running scene may replace
+//! or blank the planes, so it is refused too. Pixels past the picture's
+//! edge stay uncovered.
+
+mod updates;
+pub use updates::{MapPlan, MapPlane, TileAtlas, TileBlit};
 
 use std::collections::BTreeMap;
 
@@ -35,7 +38,7 @@ use psiv_runtime::{EffectOutcome, MapUpdateView, Runtime, Session};
 
 use crate::frame::{HEIGHT, Layer, WIDTH};
 use crate::indexed::Indexed;
-use crate::software::{Unsupported, refuse_unsupported};
+use crate::software::{ArtError, Unsupported, refuse_unsupported};
 
 /// The colours a map picture draws: CRAM lines 0 and 1. The pack's map
 /// pictures hold 32 palette entries.
@@ -96,9 +99,6 @@ impl MapPictures {
     /// or, drawn from the CRAM, uses a colour past the field's two lines.
     pub fn load(runtime: &Runtime, pack: &PackOverlay) -> Result<MapPictures, Unsupported> {
         let id = runtime.map_id().0;
-        let base = runtime
-            .map_png()
-            .ok_or_else(|| Unsupported::Art(format!("map {id:#05x}, which has no picture")))?;
         let live = runtime.cram().live;
         let images = runtime.map_record().map(|record| &record.map_update_images);
         let read = |name: &str| {
@@ -107,8 +107,7 @@ impl MapPictures {
                 MapImageSource::PackIndex(indexed) => indexed,
                 MapImageSource::Rewrite | MapImageSource::Baked => name,
             };
-            let mut picture =
-                Indexed::read(pack, path).map_err(|error| Unsupported::Art(error.0))?;
+            let mut picture = Indexed::read(pack, path)?;
             if matches!(source, MapImageSource::PackIndex(_)) {
                 // Godot loads a supplied index image directly. Its shader reads
                 // the decoded red channel. Only Rewrite makes red equal the PNG index.
@@ -117,17 +116,20 @@ impl MapPictures {
                 }
             }
             match live.then(|| index_past_field_lines(&picture)).flatten() {
-                Some(index) => Err(Unsupported::Art(format!(
+                Some(index) => Err(ArtError(format!(
                     "{path}: index {index}, past the field's CRAM lines 0 and 1"
                 ))),
                 None => Ok(picture),
             }
         };
-        Ok(MapPictures {
-            base: read(base)?,
-            over: runtime.map_png_over().map(read).transpose()?,
-            indexed: live,
-        })
+        MapPlan::new(runtime)
+            .pictures(
+                runtime.tile_art_frame(),
+                &runtime.map_updates().belt_blits,
+                live,
+                read,
+            )
+            .map_err(|error| Unsupported::Art(format!("map {id:#05x}: {error}")))
     }
 
     /// Pictures already decoded: `indexed` when their pixels are CRAM slots.
@@ -273,9 +275,8 @@ pub(crate) fn field_pictures(
 }
 
 /// What of the map's effects and updates the pictures cannot show, if
-/// anything. `programs` are the map's update programs: conveyor belts and
-/// line scroll are refused by kind, since a program's writes are only those
-/// of its latest call.
+/// anything. Scroll writes report only the latest call, so refuse those
+/// programs by kind. The runtime retains belt blits and the art frame.
 fn effect_refusal(
     effects: &EffectOutcome,
     updates: &MapUpdateView,
@@ -295,15 +296,6 @@ fn effect_refusal(
         (
             effects.undecoded_entries > 0,
             "map effect entries the pack has not decoded",
-        ),
-        (!effects.patch_blits.is_empty(), "patch tiles"),
-        (effects.variant.is_some(), "a layout variant"),
-        (updates.tile_art_frame != 0, "an art-cycle frame"),
-        (
-            programs
-                .iter()
-                .any(|update| matches!(update.program, UpdateProgram::ConveyorBelts { .. })),
-            "conveyor belts",
         ),
         (
             programs.iter().any(|update| {
