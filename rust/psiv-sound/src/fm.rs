@@ -17,20 +17,13 @@ const FULL_SCALE_HIGH: f32 = 32_767.0 / 32_768.0;
 /// A YM2612 register surface backed by `opn2` in its discrete-DAC mode.
 pub(crate) struct Ym2612 {
     chip: opn2::Opn2,
-    sample_rate: u32,
 }
 
 impl Ym2612 {
-    /// A chip at the NTSC clock rendering at `sample_rate` hertz, or at
-    /// 44.1 kHz for 0.
-    pub(crate) fn new(sample_rate: u32) -> Self {
+    /// The FM chip renders at the mixer's fixed output rate.
+    pub(crate) fn new() -> Self {
         Self {
             chip: opn2::Opn2::new(opn2::ChipVariant::Ym2612Discrete),
-            sample_rate: if sample_rate == 0 {
-                44_100
-            } else {
-                sample_rate
-            },
         }
     }
 
@@ -45,7 +38,7 @@ impl Ym2612 {
 
     pub(crate) fn render_sample(&mut self) -> [f32; 2] {
         let mut frame = [[0.0_f32; 2]];
-        self.chip.render_stereo_f32(self.sample_rate, &mut frame);
+        self.chip.render_stereo_f32(crate::SAMPLE_RATE, &mut frame);
         frame[0].map(|side| (side * FM_GAIN).clamp(FULL_SCALE_LOW, FULL_SCALE_HIGH))
     }
 }
@@ -56,7 +49,7 @@ mod tests {
 
     #[test]
     fn opn2_core_produces_a_signal_after_key_on() {
-        let mut ym = Ym2612::new(44_100);
+        let mut ym = Ym2612::new();
         ym.write(0, 0xb0, 0x32);
         ym.write(0, 0xb4, 0xc0);
         ym.write(0, 0xa4, 0x22);
@@ -74,14 +67,32 @@ mod tests {
     fn a_silent_chip_sits_on_the_ladder_offset_at_the_calibrated_gain() {
         // Six channels at level 0 each output the discrete ladder's +4:
         // 24 native, 24 × 33 / 32768 after the gain.
-        let mut ym = Ym2612::new(44_100);
+        let mut ym = Ym2612::new();
         for _ in 0..64 {
             assert_eq!(ym.render_sample(), [792.0 / 32_768.0; 2]);
         }
     }
 
     #[test]
-    fn a_zero_rate_renders_at_44_1_khz() {
-        assert_eq!(Ym2612::new(0).sample_rate, 44_100);
+    fn single_frame_writes_use_the_same_rate_as_the_mixer() {
+        let mut ym = Ym2612::new();
+        let mut chip = opn2::Opn2::new(opn2::ChipVariant::Ym2612Discrete);
+        for (reg, value) in [
+            (0xb0, 0x07),
+            (0xb4, 0xc0),
+            (0x50, 0x1f),
+            (0xa4, 0x22),
+            (0xa0, 0x1a),
+            (0x28, 0x10),
+        ] {
+            ym.write(0, reg, value);
+            chip.write_register(0, reg, value);
+        }
+        let mut block = [[0.0; 2]; 512];
+        chip.render_stereo_f32(crate::SAMPLE_RATE, &mut block);
+        assert!(block.windows(2).any(|pair| pair[0] != pair[1]));
+        for stereo in block {
+            assert_eq!(ym.render_sample(), stereo.map(|s| s * super::FM_GAIN));
+        }
     }
 }
