@@ -490,7 +490,7 @@ That ordering prevents “the WAV sounds close” from masking a broken driver.
 - [Libretro core-development audio callbacks](https://docs.libretro.com/development/cores/developing-cores/).
 - [Nuked OPN2](https://github.com/nukeykt/Nuked-OPN2) — accuracy-oriented
   YM3438/OPN2 reference core (LGPL), which PSIV shipped before the clean-room
-  [`opn2`](../../rust/opn2/src/lib.rs) crate replaced it. PSIV no longer
+  [`opn2`](https://github.com/TusanHomichi/opn2) crate replaced it. PSIV no longer
   builds or ships it.
 - [VGM specification](https://vgmrips.net/wiki/VGM_Specification) — timed
   register-write/log format.

@@ -11,7 +11,7 @@
 # script on a tree that already carries them is safe.
 #
 # Only the oracle uses this checkout: the game and its release builds compile
-# none of it (the FM synthesizer is rust/opn2).
+# none of it (the FM synthesizer comes from the standalone opn2 crate).
 set -euo pipefail
 cd "$(dirname "$(realpath "$0")")"
 

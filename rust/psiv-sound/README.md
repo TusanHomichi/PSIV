@@ -32,9 +32,10 @@ times a second, so an always-on trace grew without bound for the life of the pro
 
 ## YM core decision
 
-The YM2612 is the workspace's [`opn2`](../opn2/src/lib.rs) crate: a
-clean-room, std-only, MIT model of the chip built from public hardware
-documentation and black-box measurement, with no unsafe code and no C. `fm.rs`
+PSIV pins the standalone [`opn2`](https://github.com/TusanHomichi/opn2)
+crate to a Git revision in the [workspace manifest](../Cargo.toml).
+It models the chip using public hardware documentation and black-box
+measurements. It uses only safe Rust and the standard library. `fm.rs`
 holds one `opn2::Opn2` in its discrete YM2612 mode. It writes registers by bank
 and number, which land on a native 53.267 kHz sample boundary, and renders
 through `opn2`'s exact linear resampler at 44.1 kHz. `FM_GAIN` (33/16) keeps

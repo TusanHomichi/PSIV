@@ -60,8 +60,10 @@ can live anywhere.
 `2d7131c5efa606f649d36e1685a8ca47c24f31b3` into the ignored `oracle/gpgx-src/`,
 applies `oracle/patches/`, and builds the oracle's core (it needs `git`, GNU
 `patch`, `make`, and a C toolchain). Only the oracle uses it: the game's Rust
-build compiles no C, and its YM2612 is the workspace's own
-[`opn2`](../../rust/opn2/src/lib.rs) crate.
+build uses the standalone [`opn2`](https://github.com/TusanHomichi/opn2)
+crate for the YM2612. Cargo fetches the pinned Rust source. Chip changes,
+examples and signal tests live [upstream](https://github.com/TusanHomichi/opn2/blob/main/CONTRIBUTING.md).
+Run the [mixer tests](../FEATURE_MAP.md) in PSIV after changing the pin.
 
 The oracle host is separate and needs no preparation step: `./oracle/verify.sh`
 and every entry point that runs the host compile `oracle/host/` themselves

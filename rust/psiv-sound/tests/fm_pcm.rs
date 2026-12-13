@@ -1,6 +1,6 @@
 //! The FM path's PCM, pinned from synthetic sequences: no ROM data.
 //!
-//! `SoundMachine` drives the workspace's clean-room `opn2` YM2612 through
+//! `SoundMachine` drives the standalone `opn2` YM2612 through
 //! the PSIV driver, resamples it to 44.1 kHz and applies the calibrated FM
 //! gain. These tests pin that output bit for bit, so a change to the chip
 //! model, the resampler, the gain or the clamp has to update them on

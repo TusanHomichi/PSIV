@@ -349,6 +349,9 @@ fn setup_notices_fixture() -> NoticesFixture {
     let crate_dir = dir.join("crate");
     fs::create_dir_all(&crate_dir).unwrap();
     fs::write(crate_dir.join("LICENSE-MIT"), "crate MIT text\n").unwrap();
+    let chip_dir = dir.join("chip");
+    fs::create_dir(&chip_dir).unwrap();
+    fs::write(chip_dir.join("LICENSE"), "opn2 MIT text\n").unwrap();
     let metadata = make_metadata(
         vec![
             make_pkg(
@@ -367,9 +370,31 @@ fn setup_notices_fixture() -> NoticesFixture {
                 Some("MIT"),
                 Some("https://github.com/serde-rs/serde"),
             ),
+            make_pkg(
+                "psiv-sound",
+                &["lib"],
+                None,
+                "/sound/Cargo.toml",
+                Some("MIT"),
+                None,
+            ),
+            make_pkg(
+                "opn2",
+                &["lib"],
+                Some("git+https://github.com/TusanHomichi/opn2?rev=abc#abc"),
+                chip_dir.join("Cargo.toml").to_str().unwrap(),
+                Some("MIT"),
+                Some("https://github.com/TusanHomichi/opn2"),
+            ),
         ],
-        &[("psiv-godot", vec![make_dep("serde", &[None])])],
-        &["psiv-godot"],
+        &[
+            (
+                "psiv-godot",
+                vec![make_dep("serde", &[None]), make_dep("psiv-sound", &[None])],
+            ),
+            ("psiv-sound", vec![make_dep("opn2", &[None])]),
+        ],
+        &["psiv-godot", "psiv-sound"],
     );
     let records = GodotRecords {
         version: Some(GodotVersionInfo {
@@ -464,8 +489,8 @@ fn every_file_is_written_and_names_its_parts() {
 
 #[test]
 fn the_notices_ship_no_copyleft_sound_core() {
-    // The FM synthesizer is PSIV's own MIT `opn2` crate: no C sound core,
-    // its LGPL text or its sources travel with a release.
+    // The MIT synthesizer is linked through psiv-sound. Keep its actual
+    // license and Git revision in the notices while excluding the old C core.
     let fix = setup_notices_fixture();
     write_with_fix(&fix, "4.7.1", &"d".repeat(40)).expect("write notices");
     let out = fix.dir.join("out");
@@ -475,6 +500,13 @@ fn the_notices_ship_no_copyleft_sound_core() {
         .collect();
     assert_eq!(names, ["THIRD-PARTY-NOTICES.txt"]);
     let text = fs::read_to_string(out.join("THIRD-PARTY-NOTICES.txt")).unwrap();
+    for present in [
+        "opn2 1.0.0",
+        "git+https://github.com/TusanHomichi/opn2?rev=abc#abc",
+        "opn2 MIT text",
+    ] {
+        assert!(text.contains(present), "missing {present}");
+    }
     for absent in [
         "Nuked",
         "ym3438",
