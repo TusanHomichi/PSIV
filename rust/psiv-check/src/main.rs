@@ -6,14 +6,15 @@
 //! does not take.
 
 use std::env;
+use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::thread;
 
 use psiv_check::repo_files::{repo_files, repository_root};
 use psiv_check::{
-    Report, citations, docs_report, event_census, feature_map, float_guard, float_report,
-    godot_pins, issues, paths, rom_tables, size_report,
+    Report, candidate, citations, docs_report, event_census, feature_map, float_guard,
+    float_report, godot_pins, issues, paths, rom_tables, size_report,
 };
 
 const USAGE: &str = "\
@@ -34,6 +35,8 @@ commands:
   size                                            the file-size rule (takes no options)
   float                                           source-level float guard (takes no options)
   issues [--repo R] [--cache F] [--states F]      stale deferrals to closed GitHub issues
+  candidate [--expect-digest HEX] [--expect-chapters N] [--allow-dirty]
+                                                  verify a frozen integration candidate end to end
 
 options:
   --disasm PATH  the disassembly (default reference/ps4disasm/ps4.asm)
@@ -45,6 +48,9 @@ options:
   --repo OWNER/NAME  GitHub repo slug for `issues` (default from origin remote)
   --cache FILE   written issue-states JSON cache path (default build/issue-states.json)
   --states FILE  JSON {N: OPEN|CLOSED} map instead of gh, for tests and offline runs
+  --expect-digest HEX   route digest the candidate must reproduce (candidate only)
+  --expect-chapters N   route chapter count the candidate must reproduce (candidate only)
+  --allow-dirty         verify a tree with uncommitted changes (candidate only)
   -h, --help     show this message
 ";
 
@@ -61,6 +67,7 @@ enum Command {
     Size,
     Float,
     Issues,
+    Candidate,
 }
 
 impl Command {
@@ -77,6 +84,7 @@ impl Command {
             "size" => Command::Size,
             "float" => Command::Float,
             "issues" => Command::Issues,
+            "candidate" => Command::Candidate,
             _ => return None,
         })
     }
@@ -90,6 +98,9 @@ impl Command {
             "--rom" | "--write" | "--doc" | "--rust" => matches!(self, Command::EventCensus),
             "--pack" => matches!(self, Command::Docs | Command::All | Command::RomTables),
             "--repo" | "--cache" | "--states" => matches!(self, Command::Issues),
+            "--expect-digest" | "--expect-chapters" | "--allow-dirty" => {
+                matches!(self, Command::Candidate)
+            }
             _ => false,
         }
     }
@@ -104,6 +115,9 @@ struct Options {
     repo: Option<String>,
     cache: Option<PathBuf>,
     states: Option<PathBuf>,
+    expect_digest: Option<String>,
+    expect_chapters: Option<usize>,
+    allow_dirty: bool,
 }
 
 enum Parsed {
@@ -143,6 +157,13 @@ fn parse(args: &[String]) -> Result<Parsed, String> {
             options.census = mode;
             continue;
         }
+        if option == "--allow-dirty" {
+            if inline.is_some() {
+                return Err(format!("{option} takes no value"));
+            }
+            options.allow_dirty = true;
+            continue;
+        }
         let value = match inline {
             Some(value) => value,
             None => rest
@@ -157,6 +178,12 @@ fn parse(args: &[String]) -> Result<Parsed, String> {
             "--repo" => options.repo = Some(value),
             "--cache" => options.cache = Some(PathBuf::from(value)),
             "--states" => options.states = Some(PathBuf::from(value)),
+            "--expect-digest" => options.expect_digest = Some(value),
+            "--expect-chapters" => {
+                options.expect_chapters = Some(value.parse::<usize>().map_err(|_| {
+                    format!("--expect-chapters must be a non-negative integer: {value}")
+                })?);
+            }
             _ => return Err(format!("{name} takes no argument {option}")),
         }
     }
@@ -171,6 +198,19 @@ fn print(report: &Report) {
 
 fn run(command: Command, options: &Options) -> Result<bool, String> {
     let root = repository_root().map_err(|error| error.to_string())?;
+    if command == Command::Candidate {
+        let config = candidate::Config::from_env(
+            &root,
+            candidate::Options {
+                expect_digest: options.expect_digest.clone(),
+                expect_chapters: options.expect_chapters,
+                allow_dirty: options.allow_dirty,
+            },
+        )?;
+        let mut stdout = io::stdout().lock();
+        let mut stderr = io::stderr().lock();
+        return candidate::run(&config, &candidate::ProcessRunner, &mut stdout, &mut stderr);
+    }
     let files = repo_files(&root, &[]).map_err(|error| error.to_string())?;
     let (disasm, pack) = (options.disasm.as_deref(), options.pack.as_deref());
     let reports = match command {
@@ -249,6 +289,7 @@ fn run(command: Command, options: &Options) -> Result<bool, String> {
                 options.states.as_deref(),
             )?]
         }
+        Command::Candidate => unreachable!("candidate returns before repo_files"),
     };
     reports.iter().for_each(print);
     Ok(reports.iter().all(|report| report.problems.is_empty()))
@@ -369,5 +410,38 @@ mod tests {
         assert_eq!(options.states.as_deref(), Some(Path::new("build/s.json")));
         assert!(parse(&args("issues --pack b")).is_err());
         assert!(parse(&args("docs --states b")).is_err());
+    }
+
+    #[test]
+    fn candidate_options_parse_and_reject_unknowns() {
+        let Ok(Parsed::Run(Command::Candidate, options)) = parse(&args(
+            "candidate --expect-digest abc123 --expect-chapters=9 --allow-dirty",
+        )) else {
+            panic!("parse failed")
+        };
+        assert_eq!(options.expect_digest.as_deref(), Some("abc123"));
+        assert_eq!(options.expect_chapters, Some(9));
+        assert!(options.allow_dirty);
+
+        let Ok(Parsed::Run(Command::Candidate, plain)) = parse(&args("candidate")) else {
+            panic!("parse failed")
+        };
+        assert_eq!(plain.expect_digest, None);
+        assert_eq!(plain.expect_chapters, None);
+        assert!(!plain.allow_dirty);
+
+        for refused in [
+            "candidate extra",
+            "candidate --pack b",
+            "candidate --expect-digest",
+            "candidate --expect-chapters",
+            "candidate --expect-chapters nope",
+            "candidate --expect-chapters -1",
+            "candidate --allow-dirty=1",
+            "docs --allow-dirty",
+            "docs --expect-digest abc",
+        ] {
+            assert!(parse(&args(refused)).is_err(), "{refused}");
+        }
     }
 }

@@ -52,7 +52,7 @@
 //! when the check cannot run (a usage error, no completed run, a run of another
 //! route, an unreadable manifest, an output directory in use). The resumes are
 //! headless runs of about 40 MB each, so the check takes no heavy lock;
-//! `tools/verify_candidate.py` runs it with the default jobs.
+//! `psiv-check candidate` runs it with the default jobs.
 
 mod files;
 pub mod manifest;
