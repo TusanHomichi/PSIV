@@ -42,6 +42,12 @@ pub struct BattleArt {
 pub trait Pictures {
     fn sheet(&self, path: &str) -> Result<Sheet, String>;
 
+    /// Software coverage requires every declared actor. An interactive
+    /// client may report the broken asset and keep the remaining actors.
+    fn missing_actor(&self, error: String) -> Result<(), String> {
+        Err(error)
+    }
+
     fn unknown_colour(&self, path: &str) -> Result<(), String> {
         Err(format!(
             "battle art: {path} contains a pixel outside its declared CRAM palette"

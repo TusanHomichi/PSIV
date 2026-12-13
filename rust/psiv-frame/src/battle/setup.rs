@@ -34,6 +34,24 @@ impl BattleSetup {
         Ok(setup)
     }
 
+    /// The window fixtures in certify use tape 07's background and
+    /// overlay clock unless the capture names its own map or phase. Both
+    /// the client and the software comparison start from this selection.
+    pub fn window_fixture(
+        files: &BattleFiles,
+        runtime: &Runtime,
+        formation: u16,
+        map: Option<u16>,
+        phase: Option<usize>,
+    ) -> Result<Self, String> {
+        let mut setup = Self::from_start(files, runtime, BattleStart::Encounter(formation))?;
+        let (event, map) = map.map_or((Some(0), 0x17), |id| (None, id));
+        setup.map_id = map;
+        setup.background = runtime.battle_background_on(event, map);
+        setup.enemy_animation_phase_ticks = phase.unwrap_or(ORACLE_ENEMY_PHASE_TICKS);
+        Ok(setup)
+    }
+
     /// Resolve the actual location's background, party and formation.
     /// The script operand of an event battle indexes the boss records.
     pub fn from_start(

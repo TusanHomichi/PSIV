@@ -170,9 +170,15 @@ and the [mounted damage exception](../source-notes/README.md#other-recorded-devi
 `BattleChrome` prepares the sheets and draws the list into one transparent
 320×224 RGBA surface. It starts from a clear plane on each draw. Missing
 art or an invalid source rectangle clears the whole plane and identifies
-the failed draw. The bridge uploads one reusable texture. Godot still
-presents the stage, actors and attack effects. Only opaque plane pixels
-can count toward an independent region comparison.
+the failed draw. Only opaque plane pixels can count toward a comparison
+of the windows alone.
+
+`PartyPlane` selects a pose and the last target pivot for each visible
+fighter, then mirrors the two Fusion pieces around their anchors. A vehicle
+panel replaces the on-foot bodies. Godot uploads the windows and party as
+separate reusable textures. The party texture sits between the low and high
+attack objects. Godot retains the stage background and the enemy nodes,
+including the textures and tint the client probes inspect.
 
 `BattleArt` reads the mounted picture tables and assembles the slot's
 CRAM line. `EnemyBody` holds a separate timer for each piece. A tick
@@ -190,6 +196,7 @@ reported when the animation loads.
 cargo test --manifest-path rust/Cargo.toml -p psiv-frame --lib battle::
 cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test battle
 cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test oracle_battle
+cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test oracle_stage
 ```
 
 The first command includes comparisons with the local decoded layouts when
@@ -202,7 +209,7 @@ It also renders the command-idle fixture and verifies both the PNG and
 full RGB24 hashes of tape 07 frame 25000. The name rectangle at (16,8)
 is 96×24, the command rectangle at (24,40) is 64×56 and the status
 rectangle at (16,168) is 288×48. Each is fully covered and matches at
-zero error. The stage between them stays uncovered. Lowering a party
+zero error. The isolated window plane leaves the stage uncovered. Lowering a party
 member's HP breaks the status comparison. Replaying the original draws
 restores the original bytes.
 
@@ -211,9 +218,37 @@ background. The 48×48 squares start at (88,72) and (184,72), outside the
 windows and above the party row. Both match frame 25000 after 170
 overlay updates from the fixture phase. Omitting either body, using
 its entry phase or changing any one of its three pieces breaks the
-comparison. These regions establish the idle bodies only. The attack
-timing, motion and priority tests use synthetic sheets. The cartridge
-comparisons require local inputs.
+comparison.
+
+### Whole battle screens
+
+`battle::stage::Stage` prepares an encounter once, retaining the loaded
+enemy phases across the handoff from the entry sweep. Each `observe` takes
+the runtime view and loop signal. It advances the old pieces before
+applying a replacement, a new freeze and the attack age. A draw can
+repeat or be skipped. It combines the background, bodies, low attack
+objects, party and Fusion, high objects, then windows. A rejected view
+cannot leave the preceding frame available for comparison.
+
+The third command also compares all 71,680 pixels of that idle screen.
+Omitting any party member breaks the comparison. The fourth checks the
+following 18 complete 320×224 screens with local reference captures.
+Each check pins both file and decoded RGB24 hashes, requires coverage
+and compares a repeated draw. Ticks follow the client's pre-input capture
+convention.
+
+| Fixture | Oracle frame numbers |
+| --- | --- |
+| Two status lineups | 25000 in each run |
+| Command strip and technique list | 25134, 25400 |
+| Attack mapping change and strike | 25370, 25371, 25378 |
+| Replacement after Fusion | 25560 |
+| Preemptive opening | 24842, 24849, 24850, 24886, 24887, 24894, 24897, 24900 |
+| Scene handoff, name and options | 7876, 7891 |
+
+All match at zero error. These are selected moments. Mirroring the moving
+Fusion pieces, the exact overlap order with attack objects and the flash
+tint also have synthetic tests. The client checks remain separate.
 
 ## Camp and field menus
 

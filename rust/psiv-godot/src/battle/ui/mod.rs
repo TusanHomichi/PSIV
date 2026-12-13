@@ -8,7 +8,7 @@
 //!
 //! The split from `psiv-godot/src/battle/`'s single 1,000-line file:
 //!
-//! - `build.rs` builds the background, enemy and party sprites for a setup;
+//! - `build.rs` builds the background, enemy sprites and the party plane;
 //! - `draw.rs` uploads the rasterized battle plane from `psiv-frame`;
 //! - this file owns the node, its art, and the idle overlay clock.
 
@@ -21,7 +21,6 @@ use std::collections::BTreeMap;
 use godot::classes::{INode2D, ImageTexture, Node2D, Sprite2D};
 use godot::prelude::*;
 
-use psiv_core::battle::FighterId;
 use psiv_data::DialogueSet;
 use psiv_runtime::{BattleView, CommandMenuView, MenuView, PartyStatus};
 
@@ -32,17 +31,17 @@ use psiv_frame::battle::art::BattleArt;
 use psiv_frame::battle::{BattleChrome, CommandTiles};
 use psiv_frame::surface::Surface;
 
-use psiv_frame::battle::geometry::{BATTLE_CELL_PIXELS, PARTY_COLUMNS, PARTY_ROW_Y};
+use psiv_frame::battle::party::PartyPlane;
 use psiv_frame::battle::window_lines::WindowLines;
 
 pub(crate) const BATTLE_FRAME_WIDTH: f32 = psiv_frame::WIDTH as f32;
 pub(crate) const BATTLE_FRAME_HEIGHT: f32 = psiv_frame::HEIGHT as f32;
 
-pub(super) struct PartySprite {
-    fighter: FighterId,
+/// A single transparent upload between the two attack priorities.
+struct PartyUpload {
     node: Gd<Sprite2D>,
-    idle: Gd<ImageTexture>,
-    attack: Option<Gd<ImageTexture>>,
+    texture: Option<Gd<ImageTexture>>,
+    surface: Surface,
 }
 
 /// The battle presentation node owned by [`super::super::Field`].
@@ -62,13 +61,10 @@ pub(crate) struct BattleScreen {
     background: Option<Gd<Sprite2D>>,
     load: Option<load::LoadingStage>,
     enemy_nodes: Vec<EnemySprite>,
-    party_nodes: Vec<PartySprite>,
+    party: PartyPlane,
+    party_upload: Option<PartyUpload>,
     enemy_textures: BTreeMap<(u16, u8), Gd<ImageTexture>>,
     enemy_positions: BTreeMap<u8, u8>,
-    /// The Zol slugs' Fusion pieces: the frames and the two sprites that draw
-    /// the view's `fusion` (built with the stage, freed with it).
-    fusion_frames: Vec<super::art::FusionFrame>,
-    fusion_nodes: Vec<Gd<Sprite2D>>,
     vehicle_index: Option<u16>,
     /// What the runtime says this frame; the node draws it and decides nothing.
     view: Option<BattleView>,
@@ -89,11 +85,10 @@ impl INode2D for BattleScreen {
             background: None,
             load: None,
             enemy_nodes: Vec::new(),
-            party_nodes: Vec::new(),
+            party: PartyPlane::default(),
+            party_upload: None,
             enemy_textures: BTreeMap::new(),
             enemy_positions: BTreeMap::new(),
-            fusion_frames: Vec::new(),
-            fusion_nodes: Vec::new(),
             vehicle_index: None,
             view: None,
         }
@@ -195,45 +190,19 @@ impl BattleScreen {
     /// Takes this frame's view: applies the visibility and pose cues it
     /// carries, and hands the node what to draw.
     pub(crate) fn set_view(&mut self, view: BattleView) {
-        for status in &view.enemies {
-            if let Some(position) = status.position
-                && self.enemy_nodes.iter().any(|enemy| {
-                    enemy.fighter.get() == status.fighter && enemy.enemy_id != status.enemy_id
-                })
-            {
-                self.reseat_enemy(status.fighter, status.enemy_id, position);
+        self.draw_party(&view);
+        for index in 0..self.enemy_nodes.len() {
+            let enemy = &self.enemy_nodes[index];
+            let fighter = enemy.fighter;
+            let cue = psiv_frame::battle::stage::enemy_cue(&view, fighter, enemy.enemy_id);
+            if let Some((id, position)) = cue.replacement {
+                self.reseat_enemy(fighter.get(), id, position);
             }
-            if let Some(enemy) = self
-                .enemy_nodes
-                .iter_mut()
-                .find(|enemy| enemy.fighter.get() == status.fighter)
-            {
-                enemy.node.set_visible(status.visible);
+            let enemy = &mut self.enemy_nodes[index];
+            if let Some(visible) = cue.visible {
+                enemy.node.set_visible(visible);
             }
-        }
-        // The party's own sprites are never hidden by a battle, so a revive
-        // needs nothing here: the node was never taken away.
-        // The runtime says which party bodies the plane holds: the cartridge
-        // clears the party rows as a per-character window opens
-        // (`Battle_OpenCharComd`, `ps4.asm:2099-2101`: `loc_E4C` clears,
-        // `loc_E64` restores the saved enemy rows, `loc_EB6` draws one body)
-        // and a body returns as its owner acts.
-        for party in &mut self.party_nodes {
-            party.node.set_visible(
-                view.shown
-                    .as_ref()
-                    .is_none_or(|shown| shown.contains(&party.fighter.get())),
-            );
-        }
-        self.restore_party_pose();
-        for actor in &view.poses {
-            self.set_party_pose(*actor, true);
-        }
-        for enemy in &mut self.enemy_nodes {
-            let attack = view
-                .attacks
-                .iter()
-                .find(|attack| attack.event.actor == enemy.fighter);
+            let attack = cue.attack;
             if let Some(animation) = enemy.animation.as_mut()
                 && let Some(texture) =
                     animation.set_frozen_piece(attack.and_then(|attack| attack.frozen_overlay))
@@ -242,20 +211,6 @@ impl BattleScreen {
             }
             enemy.set_attack(attack);
         }
-        for attack in &view.attacks {
-            if let Some((target, pivot_x)) = attack.target_x
-                && let Some(party) = self
-                    .party_nodes
-                    .iter_mut()
-                    .find(|party| party.fighter == target)
-            {
-                // The party sheet's pivot is its centre (48-pixel canvas).
-                party
-                    .node
-                    .set_position(Vector2::new(f32::from(pivot_x) - 24.0, PARTY_ROW_Y as f32));
-            }
-        }
-        self.draw_fusion(&view.fusion);
         // The plane is drawn from the view alone (`draw::compose`); `begin`
         // redraws for a new stage.
         let changed = self.view.as_ref() != Some(&view);
@@ -335,37 +290,6 @@ impl BattleScreen {
                 .map(EnemySprite::debug_attack)
                 .collect::<Vec<_>>(),
         })
-    }
-
-    fn restore_party_pose(&mut self) {
-        for party in &mut self.party_nodes {
-            party.node.set_texture(&party.idle);
-            let column = PARTY_COLUMNS[usize::from(party.fighter.get() - 1)];
-            party.node.set_position(Vector2::new(
-                column as f32 * BATTLE_CELL_PIXELS as f32,
-                PARTY_ROW_Y as f32,
-            ));
-        }
-    }
-
-    fn set_party_pose(&mut self, fighter: FighterId, attack: bool) {
-        if fighter.side() != psiv_core::battle::Side::Party {
-            return;
-        }
-        let Some(party) = self
-            .party_nodes
-            .iter_mut()
-            .find(|party| party.fighter == fighter)
-        else {
-            return;
-        };
-        if attack {
-            if let Some(texture) = party.attack.as_ref() {
-                party.node.set_texture(texture);
-            }
-        } else {
-            party.node.set_texture(&party.idle);
-        }
     }
 }
 

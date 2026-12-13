@@ -188,12 +188,12 @@ mod tests {
 }
 
 #[cfg(test)]
-mod playback {
+pub(super) mod playback {
     use super::*;
     use psiv_data::{EnemyAttackFrame, EnemyAttackMovement, EnemyAttackRuntimeMotion};
     use psiv_runtime::BattleAnimationEvent;
 
-    fn view() -> AttackView {
+    pub(in super::super) fn view() -> AttackView {
         AttackView {
             id: 17,
             elapsed: 0,
@@ -215,7 +215,7 @@ mod playback {
         }
     }
 
-    fn entry() -> EnemyAttackArtEntry {
+    pub(in super::super) fn entry() -> EnemyAttackArtEntry {
         EnemyAttackArtEntry {
             id: 42,
             status: "exact".into(),
