@@ -124,14 +124,17 @@ fn derived_cycle_shape_and_prompt_offset_and_fail_closed_paths() {
             );
         }
     }
-    let source = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../psiv-godot/src/title.rs"),
-    )
-    .unwrap();
-    assert!(
-        !source.contains("PRESS_START_PALETTE") && !source.contains("TITLE_MAIN_FRAME_OFFSET"),
-        "title.rs must drive the Press Start cycle from title/palette_cycle.json, not literals"
-    );
+    for owner in ["psiv-frame", "psiv-godot"] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join(owner)
+            .join("src/title.rs");
+        let source = std::fs::read_to_string(path).unwrap();
+        assert!(
+            !source.contains("PRESS_START_PALETTE") && !source.contains("TITLE_MAIN_FRAME_OFFSET"),
+            "{owner} must drive the Press Start cycle from the title palette manifest"
+        );
+    }
     let offset = d["press_start"]["main_frame_offset"].as_u64().unwrap() as u32;
     let step_frames = d["press_start"]["step_frames"].as_u64().unwrap() as u32;
     let cram_words: Vec<u64> = d["press_start"]["cram_words"]

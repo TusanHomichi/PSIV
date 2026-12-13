@@ -82,22 +82,12 @@ impl WindowTiles {
         Some(WindowTiles { atlas, regions })
     }
 
-    /// The single packed atlas texture containing all nine pre-flipped roles.
-    pub(crate) fn atlas(&self) -> &Gd<ImageTexture> {
-        &self.atlas
-    }
-
-    /// The source rectangle of `role` within [`Self::atlas`].
-    pub(crate) fn region(&self, role: Role) -> Rect2 {
-        self.regions[role as usize]
-    }
-
     /// Builds a [`Quad`] drawing `role` from the packed atlas onto `dest`.
     pub(crate) fn quad(&self, role: Role, dest: Rect2) -> Quad {
         Quad {
             texture: self.atlas.clone(),
             dest,
-            src: self.region(role),
+            src: self.regions[role as usize],
         }
     }
 }

@@ -14,6 +14,32 @@ before computing the first differing pixel or the regional RMSE. Matching
 the full reference pin verifies the decoder. The software comparison still
 covers only the regions drawn and checked below.
 
+## The title
+
+`Renderer::render` covers the whole 320×224 screen at the title.
+[`TitleArt`](../../rust/psiv-frame/src/title.rs) draws the background
+transfer, logo, subtitle, prompt, copyright and menus at the session's
+phase and cursor. The latest available sample for each picture is a
+function of elapsed time. Skipping a draw or asking twice leaves the
+result unchanged. The prompt uses the mounted cycle, including the
+client's full-range expansion of the three-bit channels.
+
+The software frame includes the solid background behind the title.
+Godot extends that background to the viewport and applies the same
+two fade levels when presenting the plane. Device rounding during a
+fade can differ from a single RGB24 rounding. The slot detail card and
+mod picker belong to the optional shell UI. Replacement images use the
+same screen clip as the retail plane. A malformed mounted replay picture
+fails to decode. An absent sample holds the preceding picture.
+
+Run `cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test oracle_title -- --nocapture`
+with the [title capture](TITLE_BOOT.md#exact-frame-certification).
+The session reaches the hold from power-on without a button press.
+Tick 480 matches every pixel of frame 450. The test rejects the last
+transfer tick and identifies a changed last channel at (319,223).
+The source-only tests exercise the fade, sparse replays, menu cursor,
+Sound Test and prompt with synthetic and sandbox art.
+
 ## The dialogue window
 
 The frame draws the field dialogue window from the native session and the
@@ -64,10 +90,10 @@ checks the following:
 - A perturbed pixel, or one more revealed glyph, is located.
 - A pixel or mode the slice does not draw is refused.
 
-`Renderer::render` draws no field plane, sprite, priority overlay, panel,
-transition or other window. Those pixels stay uncovered, and it refuses the
-title, battle, menus, map and panel scenes. The field map and its sprites
-are drawn apart, as layers ([below](#the-map-layer)). A full frame still
+On the field, `Renderer::render` leaves pixels outside the dialogue
+uncovered. It refuses battles, field menus, the world map and panel
+scenes. The field map and sprites have separate layer checks
+([below](#the-map-layer)). A full field frame still
 needs the shell's active fades, cutscene cover, letterbox and VRAM blank,
 along with sprite ordering and any missing animation history. In particular,
 the camp receipt's wanderer holds a walk frame absent from the session.

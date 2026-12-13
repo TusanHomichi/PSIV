@@ -15,8 +15,9 @@
 //! - [`text_plane`]: opening and staff text, glyph placement and crawl fades;
 //! - [`dialogue`]: the message box as a draw list (frame, glyphs, portrait,
 //!   YES/NO window, scroll arrow);
-//! - [`software`]: the rasterizer, which draws the dialogue window and refuses
-//!   the screens and overlays it does not draw yet;
+//! - [`title`]: the title art, menus, replay keyframes and fade levels,
+//! - [`software`]: the rasterizer for complete title frames and dialogue,
+//!   with explicit coverage for the parts it can draw,
 //! - [`scene`]: temporary actors, scene visibility, art and dialogue selection;
 //! - [`map`]: the field map layer, the map's pictures at the camera through
 //!   the field's CRAM lines, with the picture and palette rules the shell's
@@ -56,6 +57,7 @@ pub mod software;
 pub mod sprites;
 pub mod surface;
 pub mod text_plane;
+pub mod title;
 pub mod transitions;
 pub mod window;
 
