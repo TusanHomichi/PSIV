@@ -160,7 +160,7 @@ with the music branch taken: `field_reload_rows`), black until its
 standing at (61,102) on the overworld outside MILE.
 
 The port draws the list, its pages, arrows and label, and the message lines
-from those records (`rust/psiv-godot/src/camp/abilities.rs`, `layout.rs`); the
+from those records (`rust/psiv-frame/src/camp/abilities.rs`, `layout.rs`); the
 session pages the list as retail does (`session/camp/travel.rs`). The
 acknowledgement starts the camp's `WindowTeardown`
 (`session/camp/teardown.rs`) over the cartridge's stack for the path taken:

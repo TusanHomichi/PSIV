@@ -37,7 +37,6 @@ mod input;
 mod input_remap;
 mod install;
 mod job_board;
-mod menu_font;
 mod mod_boot;
 mod mod_ui;
 mod named_caches;
@@ -47,6 +46,7 @@ mod pack_assets;
 mod pack_setup;
 mod pause_ui;
 mod pillarbox;
+mod plane;
 mod post_process;
 mod resident_memory;
 mod retail_surface;
@@ -77,7 +77,6 @@ mod world_map;
 use battle::BattleScreen;
 use boot::title_bypassed;
 use camp::CampMenu;
-use camp::chrome::CampChrome;
 use cutscene::{CutsceneLayer, PresentationState};
 use debug_config::DebugVar;
 use destination::DestinationScreen;
@@ -648,7 +647,7 @@ impl INode2D for Field {
 
         // One copy of the menu windows' art for the five screens that draw
         // them.
-        let menu_chrome = CampChrome::build(&self.pack_assets, &set).map(Rc::new);
+        let menu_chrome = crate::camp::load_chrome(&self.pack_assets, &set).map(Rc::new);
         let mut shop = ShopWindow::new_alloc();
         shop.bind_mut()
             .configure(&self.pack_assets, menu_chrome.clone());

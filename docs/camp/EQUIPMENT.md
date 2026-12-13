@@ -128,9 +128,9 @@ in the disassembly citations and pack rules; no oracle write was performed.
   unchanged.
 - `psiv-runtime/src/camp.rs` supplies masks from the pack and commits the
   cloned transaction into the persistent roster/inventory only on success.
-- `psiv-godot/src/camp/` now makes only EQUIP interactive: character chooser,
-  stats/equipment slots, filtered item list, unequip/equip result. STATE wiring
-  is unchanged. The screen geometry comes from `WinGroup_Menu` `$93..$C1`
+- `psiv-frame/src/camp/equipment.rs` draws the character chooser,
+  equipment slots, filtered item list and result from the runtime's EQUIP
+  view. The screen geometry comes from `WinGroup_Menu` `$93..$C1`
   (`reference/ps4disasm/ps4.asm:140623-140762`); there is still no oracle
   `camp_equip` capture.
 - Tests pin legal and illegal filters, type-before-mask rejection, immediate

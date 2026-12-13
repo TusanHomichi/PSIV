@@ -40,7 +40,7 @@ camp research pins STATE as a two-row child window with `STATUS` and
 `ORDER` only (`docs/camp/CAMP_MENU_LAYOUT.md`, “STATE chooser”). The native game
 exposes SAVE as a third row under camp STATE. Its title screen and CONTINUE
 flow are implemented; see [TITLE_BOOT.md](../scenes/TITLE_BOOT.md). The retail two-row
-geometry remains oracle-pinned in `camp/layout.rs`; the added row and slot chooser are a
+geometry remains oracle-pinned in `psiv-frame/src/camp/layout.rs`; the added row and slot chooser are a
 documented modern surface, not a claim that retail displayed SAVE there.
 
 ## SRAM device and slot count

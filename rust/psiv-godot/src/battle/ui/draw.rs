@@ -2,23 +2,10 @@
 //! previous window canvas. Transparent pixels expose lower art.
 use super::BattleScreen;
 use crate::pack_assets::PackAssets;
-use godot::classes::{Image, ImageTexture, image::Format};
+use crate::plane::{sheet, upload};
 use godot::prelude::*;
 use psiv_data::{DamageDigitArt, DialogueSet};
 use psiv_frame::battle::Pictures;
-use psiv_frame::surface::Sheet;
-use psiv_frame::{HEIGHT, WIDTH};
-
-/// Keep Godot's file-format support for mod images. Only the decode and
-/// conversion to RGBA8 are engine specific.
-fn sheet(mut image: Gd<Image>) -> Option<Sheet> {
-    image.convert(Format::RGBA8);
-    Sheet::from_rgba(
-        image.get_width(),
-        image.get_height(),
-        image.get_data().to_vec(),
-    )
-}
 
 pub(super) fn pictures(assets: &PackAssets, set: &DialogueSet) -> Option<Pictures> {
     let damage = DamageDigitArt::load_overlay(assets.overlay())
@@ -51,22 +38,7 @@ pub(super) fn compose(screen: &mut BattleScreen) {
         godot_error!("battle: cannot draw {blit:?}");
         return;
     }
-    let Some(image) = Image::create_from_data(
-        WIDTH as i32,
-        HEIGHT as i32,
-        false,
-        Format::RGBA8,
-        &PackedByteArray::from(screen.plane.rgba()),
-    ) else {
-        godot_error!("battle: cannot build the window plane image");
-        return;
-    };
-    if let Some(texture) = &mut screen.plane_texture {
-        texture.update(&image);
-    } else {
-        screen.plane_texture = ImageTexture::create_from_image(&image);
-    }
-    if let Some(texture) = screen.plane_texture.clone() {
+    if let Some(texture) = upload(&screen.plane, &mut screen.plane_texture) {
         screen.base_mut().draw_texture(&texture, Vector2::ZERO);
     } else {
         godot_error!("battle: cannot upload the window plane");

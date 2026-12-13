@@ -42,6 +42,7 @@
 
 pub mod animation;
 pub mod battle;
+pub mod camp;
 pub mod credits;
 pub mod dialogue;
 pub mod field;

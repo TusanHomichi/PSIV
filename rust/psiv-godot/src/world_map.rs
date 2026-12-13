@@ -14,10 +14,10 @@ use psiv_data::{SCREEN_HEIGHT, SCREEN_WIDTH};
 use psiv_runtime::WorldMapView;
 
 use crate::Field;
-use crate::camp::chrome::CampChrome;
 use crate::pack_assets::PackAssets;
 use crate::window_chrome::init_overlay_node;
 use crate::window_layer::WindowLayer;
+use psiv_frame::camp::CampChrome;
 
 #[derive(GodotClass)]
 #[class(base=Node2D)]

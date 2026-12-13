@@ -11,7 +11,7 @@ use super::layout::{
     BUY_LIST, BUY_QUANTITY, BUY_SELL_MENU, CellRect, INN_CONFIRM, MAIN_MESSAGE, MONEY, PORTRAIT,
     SELL_ITEM, SELL_PANE,
 };
-use crate::camp::chrome::{CampChrome, Quad};
+use psiv_frame::camp::{CampChrome, Quad};
 use psiv_runtime::{SHOP_CONFIRM_ROWS, SHOP_MENU_ROWS, ShopPage, ShopView};
 
 use super::ShopWindow;

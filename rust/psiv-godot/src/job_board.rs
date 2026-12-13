@@ -22,10 +22,10 @@ use psiv_data::GuildBoard;
 use psiv_runtime::JobBoardView;
 
 use crate::Field;
-use crate::camp::chrome::{CampChrome, Quad};
 use crate::window_chrome::init_overlay_node;
 use crate::window_layer::WindowLayer;
 use crate::window_palette::WindowNode;
+use psiv_frame::camp::{CampChrome, Quad};
 
 /// `WinTiles_CursorBox`, and the solid pattern `loc_69A32` and the red cursor
 /// draw over it (`destination.rs`).

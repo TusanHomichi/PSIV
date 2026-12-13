@@ -20,9 +20,10 @@ use godot::prelude::*;
 
 use psiv_runtime::ShopView;
 
-use crate::camp::chrome::CampChrome;
 use crate::pack_assets::PackAssets;
-use crate::window_chrome::{draw_quads, init_overlay_node};
+use crate::plane::MenuTexture;
+use crate::window_chrome::init_overlay_node;
+use psiv_frame::camp::CampChrome;
 
 /// A modal shop/inn window owned by the field shell.
 #[derive(GodotClass)]
@@ -31,6 +32,7 @@ pub(crate) struct ShopWindow {
     base: Base<Node2D>,
     pack_assets: PackAssets,
     chrome: Option<Rc<CampChrome>>,
+    plane: MenuTexture,
     /// The session's window, as of the last frame; `None` while closed.
     view: Option<ShopView>,
     portrait: Option<Gd<ImageTexture>>,
@@ -45,6 +47,7 @@ impl INode2D for ShopWindow {
             base,
             pack_assets: PackAssets::default(),
             chrome: None,
+            plane: MenuTexture::default(),
             view: None,
             portrait: None,
             portrait_for: None,
@@ -59,7 +62,9 @@ impl INode2D for ShopWindow {
         let Some(list) = self.draw_list() else {
             return;
         };
-        draw_quads(&mut self.base_mut(), &list.0);
+        if let Some(plane) = self.plane.compose(&list.0) {
+            self.base_mut().draw_texture(&plane, Vector2::ZERO);
+        }
         if let Some((portrait, rect)) = list.1 {
             self.base_mut().draw_texture_rect(&portrait, rect, true);
         }

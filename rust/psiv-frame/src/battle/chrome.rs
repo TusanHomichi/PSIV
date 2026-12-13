@@ -9,9 +9,8 @@ use super::damage::{DAMAGE_INDICES, DamageWord, damage_words_drawn};
 use super::vehicle_panel::{PANEL_COLUMNS, PANEL_ROWS, pixels};
 use super::window_lines::{CursorWords, FrameWords, WindowLines, frame_word, recolor_rgba};
 use super::{Art, DrawList, FlippedWord, Layout, Pattern, tile_rgba};
-use crate::Rect;
 use crate::surface::{Sheet, Surface};
-use crate::window::strip_cell;
+use crate::window::cut_word;
 
 /// The window words the battle planes draw unflipped, on every CRAM line:
 /// the non-role patterns observed in the decoded battle planes, the `$680`
@@ -219,11 +218,6 @@ fn tile_sheet(
     Sheet::from_rgba(8, 8, bytes.to_vec())
 }
 
-fn cut_word(strip: &Sheet, pattern: u16, h: bool, v: bool) -> Option<Sheet> {
-    let (x, y, w, height) = strip_cell(pattern)?;
-    strip.cut(Rect::new(x, y, w, height), h, v)
-}
-
 fn recolored(sheet: &Sheet, table: &[([u8; 3], [u8; 3])]) -> Sheet {
     let mut result = sheet.clone();
     recolor_rgba(result.rgba_mut(), table);
@@ -310,8 +304,8 @@ impl CommandTiles {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Coverage;
     use crate::battle::Blit;
+    use crate::{Coverage, Rect};
 
     fn ink(value: u8) -> Sheet {
         Sheet::from_rgba(1, 1, vec![value, 0, 0, 255]).unwrap()

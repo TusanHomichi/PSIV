@@ -101,6 +101,38 @@ zero error. The stage between them stays uncovered. Lowering a party
 member's HP breaks the status comparison. Replaying the original draws
 restores the original bytes. These comparisons require local inputs.
 
+## Camp and field menus
+
+`psiv_frame::camp::CampMenu` takes the runtime's current menu view and
+the mounted window, font and portrait art. It lays out the active pages,
+keeps the cursor over its window and drops the portrait as teardown
+begins. A draw neither handles input nor advances teardown. The shop,
+destination list, guild board and world map reuse the same window and
+glyph draws. Their page selection and placement still live in the bridge.
+
+The software surface is the same one used by the battle windows. Each
+field menu layer clears and rasterizes its ordered list on redraw.
+Godot decodes the mounted images, uploads a texture per layer and applies
+the live palette material for that layer. The guild board can therefore
+keep its glyphs on a different CRAM line from its fill and separators.
+A bad source rectangle clears the whole affected plane.
+
+```sh
+cargo test --manifest-path rust/Cargo.toml -p psiv-frame --lib camp::
+cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test software_camp
+cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test oracle_field
+```
+
+The sandbox checks include cursor movement, word and glyph selection,
+the flipped page arrow, the status portrait and a failed redraw.
+With local inputs the field test also draws the
+[three root windows](../camp/CAMP_MENU_LAYOUT.md#windows) at the same
+state as the field check below. They cover 15,744 pixels of the pinned
+frame 7675. The comparison checks the unmodified plane before Godot's
+material. It requires zero error, rejects a moved item cursor and finds
+an altered pixel in the money window. It does not certify the uncovered
+field, arbitrary palette changes or later menu pages.
+
 ## The map layer
 
 `psiv_frame::map` draws the field map as a `Layer`, not a frame. It reads the

@@ -66,6 +66,9 @@ The authoritative frame marks and camera fields are in
 
 ### Windows
 
+The [software camp plane](../scenes/SOFTWARE_FRAME.md#camp-and-field-menus)
+checks these rectangles on the same recorded frame as the field sprites.
+
 | window | screen cells `(x,y,w,h)` | pixels `(x,y,w,h)` | retail source |
 |---|---:|---:|---|
 | root options | `(4,2,9,15)` | `(32,16,72,120)` | `WinGroup_Menu[0]`, `$08,$0E,$04,$02` |

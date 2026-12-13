@@ -9,9 +9,6 @@
 #[cfg(test)]
 use serde_json::Value;
 
-/// The retail camp cell size.
-pub(super) const CELL: f32 = 8.0;
-
 /// A rendered outer rectangle in camp cells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct CellRect {
@@ -22,6 +19,11 @@ pub(super) struct CellRect {
 }
 
 impl CellRect {
+    pub(super) const fn pixels(self) -> crate::Rect {
+        use crate::menu_font::CELL;
+        crate::Rect::new(self.x * CELL, self.y * CELL, self.w * CELL, self.h * CELL)
+    }
+
     pub(super) const fn new(x: i32, y: i32, w: i32, h: i32) -> CellRect {
         CellRect { x, y, w, h }
     }
@@ -315,7 +317,8 @@ pub(super) const STATUS_TEXT: &[TextAnchor] = &[
 
 #[cfg(test)]
 fn oracle() -> Option<Value> {
-    crate::test_support::oracle_layout("camp_menu_camera_decode.json")
+    psiv_testkit::oracle_layout("camp_menu_camera_decode.json")
+        .map(|text| serde_json::from_str(&text).expect("decoded layout JSON"))
 }
 
 #[cfg(test)]

@@ -40,16 +40,6 @@ pub(crate) struct Quad {
     pub(crate) src: Rect2,
 }
 
-impl Quad {
-    /// Whether `other` draws the same region of the same texture to the
-    /// same place.
-    pub(crate) fn same(&self, other: &Quad) -> bool {
-        self.texture.instance_id_unchecked() == other.texture.instance_id_unchecked()
-            && self.dest == other.dest
-            && self.src == other.src
-    }
-}
-
 /// The nine frame roles packed side-by-side into a single atlas texture
 /// (`72×8` for retail's nine `8×8` tiles) with each plane word's H/V flips
 /// baked in, so an entire window draws from one texture bind via

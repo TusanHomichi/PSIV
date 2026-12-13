@@ -20,7 +20,6 @@ use notify::event::ModifyKind;
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher, recommended_watcher};
 
 use crate::Field;
-use crate::camp::chrome::CampChrome;
 use crate::cutscene::CutsceneLayer;
 use crate::install::{self, Install, ModSourceMode, PackPaths, StartupPack};
 use crate::mod_ui::ModTitleState;
@@ -461,7 +460,7 @@ impl Field {
         if let Some(dialogue) = self.dialogue.as_mut() {
             dialogue.bind_mut().configure(&self.pack_assets, &set);
         }
-        let menu_chrome = CampChrome::build(&self.pack_assets, &set).map(Rc::new);
+        let menu_chrome = crate::camp::load_chrome(&self.pack_assets, &set).map(Rc::new);
         if let Some(shop) = self.shop.as_mut() {
             shop.bind_mut()
                 .configure(&self.pack_assets, menu_chrome.clone());

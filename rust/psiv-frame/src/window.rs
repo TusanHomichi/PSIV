@@ -175,6 +175,17 @@ pub fn strip_cell(pattern: u16) -> Option<(i32, i32, i32, i32)> {
     Some((index * 8, 0, 8, 8))
 }
 
+/// Cut one word of the window character set, applying the VDP flips.
+pub(crate) fn cut_word(
+    strip: &crate::surface::Sheet,
+    pattern: u16,
+    h: bool,
+    v: bool,
+) -> Option<crate::surface::Sheet> {
+    let (x, y, w, height) = strip_cell(pattern)?;
+    strip.cut(crate::Rect::new(x, y, w, height), h, v)
+}
+
 /// The words one window's art draws with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WindowLine {
