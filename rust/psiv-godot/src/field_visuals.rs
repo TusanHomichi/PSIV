@@ -67,9 +67,10 @@ impl Field {
         let cell = state.cell();
         let offset = state.render_offset_16ths();
         let scene_actors: Vec<psiv_core::ScriptedActor> = runtime.scene_actor_draws();
-        let party_visible = rt_party_visibility(runtime, &self.presentation);
+        let party_visible = rt_party_visibility(runtime, &self.presentation.visuals);
         let scene_sprites_visible = self
             .presentation
+            .visuals
             .sprites_visible(runtime.scene_event(), runtime.panel_dialogue_mode());
         let beams: Vec<_> = runtime
             .bespoke_actors()
@@ -315,7 +316,7 @@ impl Field {
             z_index: i32,
         }
         let mut temporary_draws = Vec::new();
-        for (&slot, object) in self.presentation.temporary_draws() {
+        for (&slot, object) in self.presentation.visuals.temporary_draws() {
             let asset = self.cutscene_layer.as_ref().and_then(|layer| {
                 layer
                     .bind()
@@ -336,7 +337,7 @@ impl Field {
                 }
                 continue;
             };
-            if !asset.art_loaded(&self.presentation) || object.frames_left == 0 {
+            if !asset.art_loaded(&self.presentation.visuals) || object.frames_left == 0 {
                 continue;
             }
             let Some(position) =
@@ -598,7 +599,7 @@ impl Field {
 /// Whether each party slot's character shows; an empty slot shows.
 fn rt_party_visibility(
     runtime: &psiv_runtime::Runtime,
-    presentation: &super::PresentationState,
+    presentation: &psiv_frame::scene::SceneVisuals,
 ) -> [bool; PARTY_SLOTS] {
     let members = runtime.game().party_members();
     std::array::from_fn(|slot| {

@@ -2,8 +2,8 @@
 //!
 //! `psiv-runtime` deliberately stops at typed, ordered `SceneOp`s.  This
 //! module is the other half of that seam: it owns staged panel planes,
-//! opening-image text, sprite visibility, temporary-object bookkeeping, and
-//! the saved-music word.  It does not advance a scene or mutate scene flags.
+//! opening-image text and the music bridge. It applies the shared scene
+//! visuals without advancing a scene or mutating scene flags.
 //!
 //! [`CutsceneLayer`] is the node the field shell drives. This file owns the
 //! node, the assets it holds and the per-frame step; the submodules own one

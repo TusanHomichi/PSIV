@@ -39,7 +39,7 @@ impl Field {
                                 return None;
                             }
                             let art_tile = rewritten_npc_art_tile(
-                                self.presentation.npc_art_tile(slot),
+                                self.presentation.visuals.npc_art_tile(slot),
                                 rec.art_tile,
                             );
                             let pos = npc_pixel_position(
@@ -73,13 +73,15 @@ impl Field {
             else {
                 continue;
             };
-            if !asset.art_loaded(&self.presentation) {
+            if !asset.art_loaded(&self.presentation.visuals) {
                 continue;
             }
             let (seq, age) = match asset.playback_sequence.as_deref() {
                 Some(playback) => (
                     playback,
-                    self.presentation.rewritten_age(slot, self.anim_tick),
+                    self.presentation
+                        .visuals
+                        .rewritten_age(slot, self.anim_tick),
                 ),
                 None => (sequence_name(false, facing), self.anim_tick),
             };

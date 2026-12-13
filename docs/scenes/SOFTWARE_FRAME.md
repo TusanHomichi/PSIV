@@ -147,8 +147,12 @@ meet, those pixels are uncovered. Sprite pixels past the base picture's
 edge stay uncovered too. `field_layer` refuses everything `map_layer` refuses, a scene (the shell
 places its actors), a vehicle, a beam or eclipse-torch actor, an object a
 scene rewrote, and a sheet, frame, line or colour index the pack does not
-hold. The shell can keep scene-created objects after the scene ends
-(`psiv-godot`'s `cutscene/state.rs`). After a field object creation or
+hold. The Godot client keeps a [scene visual state](../../rust/psiv-frame/src/scene.rs)
+alongside its music cues. It advances temporary actors once per tick when
+`Activity::runs_field_objects` permits it. A scene reset clears character hides,
+the VRAM blank and the dialogue selection. Persistent objects and loaded art
+survive until field reload. The software layer sees only the session snapshot,
+which lacks that presentation history. After a field object creation or
 spawn the layer refuses the field until a map change clears that cast.
 This includes objects that may already have despawned.
 

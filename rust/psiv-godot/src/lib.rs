@@ -313,8 +313,7 @@ struct Field {
     battle_field_visibility: Option<battle::FieldVisibility>,
     /// Staged scene planes and the opening cinematic surface.
     cutscene_layer: Option<Gd<CutsceneLayer>>,
-    /// Shell-only scene presentation state; scene control remains in the
-    /// runtime and arrives here as ordered events.
+    /// Scene visuals and shell music cues, driven by ordered runtime events.
     presentation: PresentationState,
     anim_tick: u64,
     /// Cinema-mode bars, shown while a scene or battle owns the authentic

@@ -39,7 +39,7 @@ impl Field {
                         WarpTrigger::NormalGround => "ground",
                     };
                     godot_print!("map change ({kind}) -> {:#05x}", map.id().0);
-                    self.presentation.reload_field_objects();
+                    self.presentation.visuals.reload_field_objects();
                     // RefreshMap replaces the VDP planes; old dialogue
                     // panels, a scene picture or the opening's image and
                     // text cannot remain over the new field (the prologue's
@@ -171,7 +171,7 @@ impl Field {
                     }
                 }
                 RuntimeEvent::NpcsDespawned { first, count } => {
-                    self.presentation.despawn_objects(first, count);
+                    self.presentation.visuals.despawn_objects(first, count);
                     for NpcNode { node, index, .. } in &mut self.npc_nodes {
                         if (first..first + count).contains(index) {
                             node.set_visible(false);

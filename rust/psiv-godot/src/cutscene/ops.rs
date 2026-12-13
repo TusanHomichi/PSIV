@@ -23,7 +23,7 @@ impl Field {
         // Plane A's picture first: the DMA below shows what it staged.
         if let Some(layer) = self.cutscene_layer.as_mut() {
             layer.bind_mut().consume_text_op(&op);
-            let presentation = &self.presentation;
+            let presentation = &self.presentation.visuals;
             layer
                 .bind_mut()
                 .consume_picture_op(&op, |art, tile| presentation.art_loaded(art, tile));
@@ -49,7 +49,7 @@ impl Field {
                 // opening's first dialogue over pure black — no sprites —
                 // before its LoadMap).
                 self.set_field_map_visible(false);
-                self.presentation.set_vram_blanked(true);
+                self.presentation.visuals.set_vram_blanked(true);
             }
             // The runtime's CRAM model applies the words from the pack and
             // lists any palette the pack lacks (`Runtime::cram`).
@@ -57,7 +57,7 @@ impl Field {
                 godot_print!("scene palette: {words} words from {rom_addr:#08x}");
             }
             SceneOp::LoadArt { rom_addr, tile } => {
-                self.presentation.load_art(rom_addr, tile);
+                self.presentation.visuals.load_art(rom_addr, tile);
                 godot_print!("scene art: {rom_addr:#08x} -> VRAM tile {tile:#05x}");
             }
             // Camera ops are consumed by the runtime when it translates the
@@ -79,7 +79,7 @@ impl Field {
                 if let Some(layer) = self.cutscene_layer.as_mut() {
                     layer
                         .bind_mut()
-                        .draw_text(self.presentation.current_dialogue_tree, entry, plane, vram);
+                        .draw_text(self.presentation.visuals.current_dialogue_tree, entry, plane, vram);
                 }
             }
             SceneOp::IntroTextFadeUp => {
@@ -96,7 +96,7 @@ impl Field {
             SceneOp::SetSavedMusic(id) => self.save_scene_music(id),
             SceneOp::SetRenderSpritesInCutscene(_) => {
                 // Apply the byte at this op, not the end of Session::frame.
-                let visible = self.presentation.scene_sprites_visible(panel_dialogue_mode);
+                let visible = self.presentation.visuals.scene_sprites_visible(panel_dialogue_mode);
                 self.apply_scene_sprite_visibility_value(visible);
             }
             SceneOp::WaitFrames(frames) => {
@@ -143,7 +143,7 @@ impl Field {
                 godot_print!(
                     "scene temporary object: slot {slot}, id {object_id:#06x}, art {art_tile:#05x}, frames {frames}"
                 );
-                self.presentation
+                self.presentation.visuals
                     .object_animation(slot, object_id, art_tile, frames);
             }
             SceneOp::CreateFieldObject {
@@ -153,7 +153,7 @@ impl Field {
                 x,
                 y,
             } => {
-                self.presentation
+                self.presentation.visuals
                     .create_field_object(slot, object_id, art_tile, x, y);
             }
             SceneOp::Object(psiv_core::ObjectOp::Spawn {
@@ -163,7 +163,7 @@ impl Field {
                 ..
             }) => {
                 if routine != 0 && art_tile != 0 {
-                    self.presentation.spawn_cast_object(slot, routine, art_tile);
+                    self.presentation.visuals.spawn_cast_object(slot, routine, art_tile);
                 }
             }
             SceneOp::StepFieldObject {
@@ -172,18 +172,18 @@ impl Field {
                 step_y,
                 frames,
             } => {
-                self.presentation
+                self.presentation.visuals
                     .step_field_object(slot, step_x, step_y, frames);
             }
             SceneOp::Presentation(op) => self.consume_presentation_op(op),
             SceneOp::SetArtTile { actor, tile } => {
                 if let psiv_core::ActorRef::Npc(slot) = actor {
-                    self.presentation.set_npc_art_tile(slot, tile);
+                    self.presentation.visuals.set_npc_art_tile(slot, tile);
                 }
                 godot_print!("scene art tile: {actor:?} -> {tile:#05x}");
             }
             SceneOp::SetDialogueTree(rom_addr) => {
-                self.presentation.current_dialogue_tree = Some(rom_addr);
+                self.presentation.visuals.current_dialogue_tree = Some(rom_addr);
             }
             SceneOp::ReloadMapPalette
             | SceneOp::OverlapCharacters
@@ -206,11 +206,9 @@ impl Field {
     fn consume_presentation_op(&mut self, op: PresentationOp) {
         match op {
             PresentationOp::SetCharacterVisible { who, visible } => {
-                if visible {
-                    self.presentation.hidden_characters.remove(&who.0);
-                } else {
-                    self.presentation.hidden_characters.insert(who.0);
-                }
+                self.presentation
+                    .visuals
+                    .set_character_visible(who.0, visible);
             }
             PresentationOp::FieldReload { setup, fade } => self.present_field_reload(setup, fade),
             // The session's flight view carries the arrival name; no other
@@ -283,7 +281,7 @@ impl Field {
                 // `psiv-core` updates `GameState::macros` when the op runs.
             }
             PresentationOp::SetObjectDestination { slot, x, y } => {
-                self.presentation.object_destination(slot, x, y);
+                self.presentation.visuals.object_destination(slot, x, y);
             }
             PresentationOp::WalkObject {
                 slot,
@@ -291,7 +289,7 @@ impl Field {
                 y,
                 y_first,
             } => {
-                self.presentation.walk_object(slot, x, y, y_first);
+                self.presentation.visuals.walk_object(slot, x, y, y_first);
             }
             PresentationOp::DriftObject {
                 slot,
@@ -299,10 +297,13 @@ impl Field {
                 step_y,
             } => {
                 self.presentation
+                    .visuals
                     .step_field_object(slot, step_x, step_y, u16::MAX);
             }
             PresentationOp::SetObjectFacingWord { slot, facing_word } => {
-                self.presentation.set_object_facing_word(slot, facing_word);
+                self.presentation
+                    .visuals
+                    .set_object_facing_word(slot, facing_word);
             }
             // A runtime-owned fade up draws its own reveal from black, so it
             // ends the doorway cover a scene map load started; `FadeIn` used
@@ -355,17 +356,9 @@ impl Field {
     pub(crate) fn tick_cutscene_presentation(&mut self) {
         // The session owns the ending's Start gate: the pad's Start edge is
         // part of the frame it sends, and the shell only draws the result.
-        // The scene's objects move only on a frame the field or a scene owns:
-        // the title, the battle loop and the menus' own loops hold them
-        // (`Activity::runs_field_objects`). A runtime-less fixture has no
-        // owner to ask, and keeps them moving.
-        if self
-            .session
-            .as_ref()
-            .is_none_or(|session| session.activity().runs_field_objects())
-        {
-            self.presentation.advance_objects();
-        }
+        self.presentation
+            .visuals
+            .tick(self.session.as_ref().map(|session| session.activity()));
         if let Some(layer) = self.cutscene_layer.as_mut() {
             layer.bind_mut().tick();
             layer.bind_mut().place();
@@ -379,7 +372,7 @@ impl Field {
     /// blacks out once, for the frames the runtime measured; nothing is drawn
     /// at the scene's `SceneEnded`.
     fn present_field_reload(&mut self, setup: u16, fade: u16) {
-        self.presentation.reload_field_objects();
+        self.presentation.visuals.reload_field_objects();
         self.finish_cutscene_presentation();
         self.set_field_map_visible(true);
         self.load_map_visuals();
@@ -414,7 +407,7 @@ impl Field {
     pub(super) fn apply_scene_sprite_visibility(&mut self) {
         let event = self.runtime().and_then(|rt| rt.scene_event());
         let panel = self.runtime().is_some_and(|rt| rt.panel_dialogue_mode());
-        let visible = self.presentation.sprites_visible(event, panel);
+        let visible = self.presentation.visuals.sprites_visible(event, panel);
         self.apply_scene_sprite_visibility_value(visible);
     }
 
@@ -428,7 +421,7 @@ impl Field {
         for npc in &mut self.npc_nodes {
             npc.node.set_visible(visible);
         }
-        let has_temporary = !self.presentation.temporary_objects.is_empty();
+        let has_temporary = !self.presentation.visuals.temporary_draws().is_empty();
         for node in self.temporary_nodes.values_mut() {
             node.set_visible(visible && has_temporary);
         }

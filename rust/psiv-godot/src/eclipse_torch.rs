@@ -36,7 +36,7 @@ impl Field {
             let Some(asset) = asset else {
                 continue;
             };
-            if !asset.art_loaded(&self.presentation) {
+            if !asset.art_loaded(&self.presentation.visuals) {
                 continue;
             }
             let strip = &asset.strip;
