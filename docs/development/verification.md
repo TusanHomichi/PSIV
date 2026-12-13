@@ -179,8 +179,8 @@ nixpkgs bump that breaks either display path fails at its PR:
 [#770](https://github.com/TusanHomichi/PSIV/issues/770)), `cargo deny check
 licenses sources` against [`rust/deny.toml`](../../rust/deny.toml)'s licence and
 source allowlist, plus ruff's syntax and undefined-name rules over the Python.
-The Rust build fetches no third-party C: the YM2612 is the workspace's
-[`opn2`](../../rust/opn2/src/lib.rs) crate. The rest of the Python
+The Rust build fetches no third-party C: the YM2612 uses the pinned
+[`opn2`](https://github.com/TusanHomichi/opn2) crate. The rest of the Python
 suite, much of which reads the ROM, the disassembly, and the pack, does not run
 there, so a test in it cannot show it fails on a PR's base (the negative check);
 no ROM or derived asset reaches the runner. When the pack builder changes,

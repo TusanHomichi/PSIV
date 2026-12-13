@@ -1,8 +1,8 @@
 # What the workspace may depend on (`cargo deny check licenses sources`,
 # the flake's rust-deny check). Only the licences below: no GPL, LGPL or
 # AGPL crate can reach the game or its tools, a crate with no licence
-# fails, and crates come from crates.io alone, except reborn-kit, pinned
-# by commit in Cargo.toml. Every target is checked, so Windows- and
+# fails, and crates come from crates.io except for reborn-kit and opn2,
+# pinned by commit in Cargo.toml. Every target is checked, so Windows- and
 # macOS-only crates count too. Copyleft emulator code stays dev-only under
 # oracle/, outside this graph and out of every release.
 
@@ -14,7 +14,7 @@ all-features = true
 # so the list cannot grow stale. A crate under `MIT OR Apache-2.0` is
 # taken under MIT, so Apache-2.0 needs no entry.
 allow = [
-    # The workspace's own crates, opn2 included, and most dependencies.
+    # The workspace, opn2 and most other dependencies.
     "MIT",
     # The godot crates (psiv-godot's GDExtension binding). MPL-2.0's
     # copyleft covers only those crates' own files, linked unchanged.
@@ -41,4 +41,7 @@ ignore = false
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-allow-git = ["https://github.com/TusanHomichi/reborn-kit"]
+allow-git = [
+    "https://github.com/TusanHomichi/opn2",
+    "https://github.com/TusanHomichi/reborn-kit",
+]

@@ -713,7 +713,7 @@ agility and dexterity, and enemy paralysis clearing each turn.
     that adds are not counted, so the port's rates are slightly high.
 
 - **YM2612: the clean-room `opn2` model (2026-12-11).** `psiv-sound`'s FM
-  chip is [`opn2`](../../rust/opn2/src/lib.rs), PSIV's own std-only MIT
+  chip is [`opn2`](https://github.com/TusanHomichi/opn2), the standalone MIT
   model of the discrete YM2612. It replaced Nuked OPN2, the LGPL C core the
   build compiled from the Genesis Plus GX checkout. `opn2` is written from
   public sources only: the YM2608 (OPNA) Application Manual's FM section,
@@ -745,7 +745,8 @@ agility and dexterity, and enemy paralysis clearing each turn.
     again 4 samples apart, on a slot with SL 15 and D2R above 0).
   - In the aligned re-key probe (#894), the last 16 attenuation codes
     reach full silence on the following sample. A key-on on that sample
-    can still use the prior level. The [envelope timing test](../../rust/opn2/tests/envelope_timing.rs)
+    can still use the prior level. The
+    [envelope timing test](https://github.com/TusanHomichi/opn2/blob/main/tests/envelope_timing.rs)
     compares the new attack with a key-on from rest at the same clock.
     The local black-box comparison now matches 110 of 120 audible records
     in each chip mode, including `$98`, `$9A` and `$EB`. This comparison

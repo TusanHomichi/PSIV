@@ -1,4 +1,4 @@
-//! The YM2612 the driver writes to: the workspace's clean-room `opn2` model
+//! The YM2612 the driver writes to: the standalone `opn2` model
 //! of the discrete YM2612, resampled to the output rate.
 //!
 //! `opn2` takes every write on a native sample boundary and renders frames
