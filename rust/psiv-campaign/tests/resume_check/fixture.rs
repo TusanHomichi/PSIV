@@ -12,10 +12,10 @@ pub const ISSUE: &str = "https://github.com/TusanHomichi/PSIV/issues/107";
 
 /// A stand-in for `psiv-campaign run`: plays `plan/<chapter>` for the chapter
 /// it is resumed at, after checking the predecessor save it was handed.
-/// `wait-for` holds back until a path in the check's directory exists (another
-/// resume's directory once the check has begun it, its `exit` once it has
-/// ended), so resumes provably overlap or finish out of order; `events.log`
-/// records each start and end for counting how many ran at once.
+/// A resume publishes `started` after logging its start. The check writes
+/// `exit` after the child returns. A plan can wait for one of these events
+/// or require it to have happened already. Creating the output directory
+/// only prepares the inputs and says nothing about when the fake ran.
 const FAKE: &str = r#"#!/bin/sh
 here=$(dirname "$0")
 start=
@@ -31,16 +31,20 @@ while [ "$#" -gt 0 ]; do
 done
 plan="$here/plan/$start"
 echo "$start" >> "$here/calls.log"
-echo "start $start" >> "$here/events.log"
+echo "start $start" >> "$here/events.log" || exit 1
 trap 'echo "end $start" >> "$here/events.log"' EXIT
 seed="$saves/$(cat "$plan/previous")/slot_1.sram"
 [ -f "$seed" ] && [ "$(cat "$seed")" = "$(cat "$plan/expect")" ] || exit 1
+: > "$saves/started" || exit 1
+if [ -f "$plan/require" ]; then
+  [ -e "$(dirname "$saves")/$(cat "$plan/require")" ] || exit 1
+fi
 if [ -f "$plan/wait-for" ]; then
   other="$(dirname "$saves")/$(cat "$plan/wait-for")"
   n=0
   while [ ! -e "$other" ] && [ "$n" -lt 600 ]; do sleep 0.05; n=$((n + 1)); done
+  [ -e "$other" ] || exit 1
 fi
-if [ -f "$plan/sleep" ]; then sleep "$(cat "$plan/sleep")"; fi
 if [ -f "$plan/preempt" ]; then
   target="$(dirname "$saves")/$(cat "$plan/preempt")"
   mkdir -p "$target"
@@ -258,7 +262,7 @@ impl Check {
         }
     }
 
-    /// Adds `name` (`sleep`, `wait-for`, `preempt`) to chapter `id`'s plan.
+    /// Adds `name` (`require`, `wait-for`, `preempt`) to chapter `id`'s plan.
     pub fn plan_extra(&self, id: &str, name: &str, value: &str) {
         write(&self.fake("plan").join(id).join(name), value);
     }
