@@ -31,3 +31,57 @@ pub fn retail_glyphs() -> BTreeMap<char, (i32, i32)> {
         .map(|(index, ch)| (ch, ((index % 16) * CELL, (index / 16) * CELL)))
         .collect()
 }
+
+#[cfg(test)]
+mod glyph_tests {
+    use super::{CELL, retail_glyphs};
+
+    /// A glyph's place on the sheet from its window-charset byte.
+    fn at(byte: u8) -> (i32, i32) {
+        let index = i32::from(byte - 1);
+        ((index % 16) * CELL, (index / 16) * CELL)
+    }
+
+    #[test]
+    fn punctuation_sits_where_the_window_charset_puts_it() {
+        let glyphs = retail_glyphs();
+        for (ch, byte) in [
+            ('-', 0x31),
+            ('!', 0x32),
+            ('?', 0x33),
+            (':', 0x34),
+            ('.', 0x53),
+            ('\'', 0x54),
+            (',', 0x55),
+        ] {
+            let glyph = glyphs[&ch];
+            assert_eq!(glyph, at(byte), "{ch:?}");
+        }
+        assert_eq!(glyphs[&'a'], at(0x39));
+        assert_eq!(glyphs[&'z'], at(0x52));
+    }
+
+    /// Every line a counter's buy list can show draws in this font: the window
+    /// draws a character the font lacks as its `?` (`CampChrome::glyph`).
+    #[test]
+    fn every_stocked_description_draws_in_the_menu_font() {
+        let Some(data) = psiv_testkit::runtime_pack("manifest.json")
+            .map(|dir| psiv_data::GameData::load(&dir).expect("retail pack loads"))
+        else {
+            return;
+        };
+        let shops = data.shops().expect("the pack has shops");
+        let glyphs = retail_glyphs();
+        for inventory in &shops.inventories {
+            for item in &inventory.items {
+                for ch in item
+                    .description
+                    .chars()
+                    .filter(|ch| !matches!(ch, ' ' | '\n'))
+                {
+                    assert!(glyphs.contains_key(&ch), "{ch:?} in item {}", item.item_id);
+                }
+            }
+        }
+    }
+}

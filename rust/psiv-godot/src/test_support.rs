@@ -88,8 +88,3 @@ pub(crate) fn sandbox_with_mods(
     }
     (scratch, install, base, mods_dir)
 }
-
-pub(crate) fn oracle_layout(name: &str) -> Option<serde_json::Value> {
-    psiv_testkit::oracle_layout(name)
-        .map(|text| serde_json::from_str(&text).expect("decoded layout JSON"))
-}

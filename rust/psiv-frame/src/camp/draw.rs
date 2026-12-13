@@ -4,8 +4,6 @@
 //! module only decides which page the current mode shows and which summary
 //! values ride along with it.
 
-use godot::prelude::*;
-
 use psiv_runtime::{
     CampCharacter, CampPage, CampView, ROOT_OPTIONS, SYSTEM_OPTIONS, WindowRecord, WindowTeardown,
 };
@@ -21,9 +19,10 @@ use super::status::{draw_level, draw_status_pair, draw_status_text};
 use super::{CampMenu, DrawList, ITEM_LIST, ITEM_TARGET};
 
 impl CampMenu {
-    pub(super) fn draw_list(&self) -> Option<DrawList> {
-        let chrome = self.chrome.as_ref()?;
-        let view = self.view.as_ref()?;
+    /// Draw in retail stacking order. The portrait covers the window
+    /// behind it, and vanishes on the first step of window teardown.
+    #[must_use]
+    pub fn draw_list(&self, view: &CampView, chrome: &CampChrome) -> Vec<Quad> {
         let mut list = DrawList {
             quads: Vec::new(),
             portrait: None,
@@ -80,7 +79,8 @@ impl CampMenu {
         if let Some(teardown) = view.teardown.as_ref() {
             close_windows(&mut list, teardown, chrome);
         }
-        Some(list)
+        list.quads.extend(list.portrait);
+        list.quads
     }
 
     pub(super) fn draw_root(
@@ -252,10 +252,7 @@ impl CampMenu {
         );
         draw_status_text(chrome, &mut list.quads, character, view.snapshot.money);
         if let Some(portrait) = self.portraits.get(&character.id) {
-            list.portrait = Some((
-                portrait.clone(),
-                Rect2::new(Vector2::new(24.0, 16.0), Vector2::new(80.0, 80.0)),
-            ));
+            list.portrait = Some(Quad::whole(portrait, STATUS_PORTRAIT.pixels()));
         }
     }
 

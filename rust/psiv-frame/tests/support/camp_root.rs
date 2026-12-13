@@ -13,7 +13,7 @@
 use kit_oracle::FrameReceipt;
 use psiv_compare::{Region, Rgb, read_rgb};
 use psiv_core::StepFrames;
-use psiv_data::GameData;
+use psiv_data::{BattleFiles, GameData, PackOverlay};
 use psiv_frame::{HEIGHT, Layer, Rect, WIDTH};
 use psiv_runtime::{Pad, Session, camp_fixture};
 use serde_json::Value;
@@ -43,8 +43,14 @@ pub const SCREEN: Rect = Rect::new(0, 0, WIDTH as i32, HEIGHT as i32);
 /// The session the native capture shows at `SHOT_TICK`: as in
 /// `oracle_window.rs`, the shot at tick `t` shows the session after `t - 1`
 /// frames, the camp opened before the `CAMP_TICK`th. No input reaches it.
-pub fn session_at_shot(data: GameData) -> Session {
+pub fn session_at_shot(data: GameData, overlay: &PackOverlay) -> Session {
     let mut session = camp_fixture(data, StepFrames::default()).expect("the camp fixture builds");
+    // Like the bridge, install the mounted battle data before stepping.
+    // The camp snapshot needs it for the roster and numeric windows.
+    let files = BattleFiles::load_overlay(overlay).expect("the mounted battle records");
+    session
+        .enable_battles(&files)
+        .expect("install the battle records");
     for tick in 1..SHOT_TICK {
         if tick == CAMP_TICK {
             assert!(session.open_camp_menu(), "the camp opens");

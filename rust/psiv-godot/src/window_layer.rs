@@ -9,7 +9,8 @@
 use godot::classes::{INode2D, Node2D};
 use godot::prelude::*;
 
-use crate::window_chrome::{Quad, draw_quads};
+use crate::plane::MenuTexture;
+use psiv_frame::camp::Quad;
 
 /// One line's window quads.
 #[derive(GodotClass)]
@@ -17,6 +18,7 @@ use crate::window_chrome::{Quad, draw_quads};
 pub(crate) struct WindowLayer {
     base: Base<Node2D>,
     quads: Vec<Quad>,
+    plane: MenuTexture,
 }
 
 #[godot_api]
@@ -25,13 +27,14 @@ impl INode2D for WindowLayer {
         WindowLayer {
             base,
             quads: Vec::new(),
+            plane: MenuTexture::default(),
         }
     }
 
     fn draw(&mut self) {
-        let quads = std::mem::take(&mut self.quads);
-        draw_quads(&mut self.base_mut(), &quads);
-        self.quads = quads;
+        if let Some(texture) = self.plane.compose(&self.quads) {
+            self.base_mut().draw_texture(&texture, Vector2::ZERO);
+        }
     }
 }
 

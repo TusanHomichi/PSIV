@@ -17,10 +17,12 @@
 
 use psiv_compare::{first_mismatch, region_rmse};
 use psiv_data::{GameData, PackOverlay};
+use psiv_frame::camp::{CampChrome, CampMenu, rasterize};
 use psiv_frame::field::{
     FieldObject, FieldSprite, SpriteStrips, compose, field_layer, field_sprites,
 };
 use psiv_frame::map::{MapPictures, map_layer};
+use psiv_frame::surface::{Sheet, Surface};
 use psiv_frame::{HEIGHT, Layer, Rect, WIDTH};
 
 #[path = "support/camp_root.rs"]
@@ -78,7 +80,12 @@ fn the_field_layer_matches_the_oracle_s_sprites_and_planes() {
     let vdp = Vdp::parse(&vdp);
     let data = GameData::load(&pack).expect("the pack loads");
     let overlay = PackOverlay::base(&pack);
-    let session = session_at_shot(data);
+    let set = data.dialogue().expect("the window descriptions");
+    let strip = Sheet::read_indexed(&overlay, &set.window.png).expect("the mounted window strip");
+    let font = Sheet::read_indexed(&overlay, "dialogue/menu_font.png").expect("the menu font");
+    let chrome = CampChrome::new(&strip, font, &set).expect("the window art");
+    let session = session_at_shot(data, &overlay);
+    check_camp(session.camp_view().expect("camp root"), &chrome, &oracle);
     let runtime = session.runtime();
     assert_eq!(session.main_frame_count(), NATIVE_MAIN_FRAME_COUNT);
     assert_eq!(runtime.map_id().0, MAP);
@@ -306,4 +313,43 @@ fn after_a_scene_creates_field_objects_the_layer_refuses_unknown_sprites() {
     assert!(
         matches!(field_sprites(&session), Err(Unsupported::Sprite(reason)) if reason.contains("scene-created"))
     );
+}
+
+/// The three window rectangles in CAMP_MENU_LAYOUT at the same tick.
+/// The oracle supplies only the expectation, including the selected cursor.
+fn check_camp(view: &psiv_runtime::CampView, chrome: &CampChrome, oracle: &psiv_compare::Rgb) {
+    let menu = CampMenu::default();
+    let mut surface = Surface::default();
+    let mut draw = |view: &psiv_runtime::CampView| {
+        rasterize(&menu.draw_list(view, chrome), &mut surface).expect("the camp windows draw");
+        surface.layer()
+    };
+    let mut layer = draw(view);
+    let options = Rect::new(32, 16, 72, 120);
+    let summary = Rect::new(208, 8, 96, 48);
+    let money = Rect::new(24, 184, 104, 24);
+    let compare = |layer: &Layer, rect| {
+        first_mismatch(&rgb(layer), oracle, region(rect)).expect("same screen dimensions")
+    };
+    for rect in [options, summary, money] {
+        layer.covered(rect).expect("opaque root window");
+        assert_eq!(compare(&layer, rect), None, "camp {rect}");
+        assert_eq!(
+            region_rmse(&rgb(&layer), oracle, region(rect)).unwrap(),
+            0.0
+        );
+    }
+    assert!(layer.covered(BAND).is_err(), "the field remains separate");
+    assert_eq!(view.root_selection, 0);
+    let mut changed = view.clone();
+    changed.root_selection = 1;
+    let moved = draw(&changed);
+    assert!(compare(&moved, options).is_some());
+    assert_eq!(compare(&moved, summary), None);
+    assert_eq!(draw(view).rgb(), layer.rgb());
+    let [red, green, blue] = layer.pixel(31, 193).unwrap();
+    layer.put(31, 193, [red ^ 1, green, blue]);
+    let diff = compare(&layer, money).expect("one changed pixel");
+    assert_eq!((diff.x, diff.y), (31, 193));
+    eprintln!("matched the three camp windows in {ORACLE_FRAME}, 15744 pixels");
 }

@@ -9,7 +9,7 @@
 //! state the view names.
 //!
 //! The window art, the font and the cursor patterns are the shared window set
-//! the camp draws with (`camp/chrome.rs`): `loc_63BC4` writes the same window
+//! the camp draws with (`rust/psiv-frame/src/camp/chrome.rs`): `loc_63BC4` writes the same window
 //! words (`$C000 + $680 + tile`, `ps4.asm:133556-133575`), so they are CRAM
 //! line 2's. The screen draws them on its `Windows` child, a [`WindowLayer`]
 //! that carries line 2's window material (`window_palette::WindowNode`), and
@@ -26,9 +26,9 @@ use psiv_data::{ShipMenu, ShipPalette};
 use psiv_runtime::{DestinationPhase, DestinationView};
 
 use crate::Field;
-use crate::camp::chrome::{CampChrome, Quad};
 use crate::window_chrome::init_overlay_node;
 use crate::window_layer::WindowLayer;
+use psiv_frame::camp::{CampChrome, Quad};
 
 /// The window the prompt (and then the typed message) sits in: `WinGroup_Event`
 /// record 5 (`ps4.asm:141166`).

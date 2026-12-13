@@ -207,7 +207,7 @@ pub(crate) struct TitleScreen {
 /// the camp, shop and battle windows share).
 struct MenuFont {
     texture: Gd<ImageTexture>,
-    glyphs: BTreeMap<char, Vector2>,
+    glyphs: BTreeMap<char, (i32, i32)>,
 }
 
 impl TitleScreen {
@@ -503,7 +503,7 @@ fn add_menu_art(menus: &mut TitleMenus, assets: &PackAssets, set: &DialogueSet) 
     };
     let font = MenuFont {
         texture,
-        glyphs: crate::menu_font::retail_glyphs(),
+        glyphs: psiv_frame::menu_font::retail_glyphs(),
     };
     menus.add_text(&font, MenuKind::NoSave, "START", (16, 13), 0);
     menus.add_text(&font, MenuKind::SaveOptions, "CONTINUE", (16, 11), 0);
@@ -597,12 +597,12 @@ impl TitleMenus {
     /// leaves its cell empty.
     fn add_glyphs(&mut self, font: &MenuFont, text: &str, cell: (i32, i32), surface: MenuSurface) {
         for (column, character) in text.chars().enumerate() {
-            let Some(&source) = font.glyphs.get(&character) else {
+            let Some(&(x, y)) = font.glyphs.get(&character) else {
                 continue;
             };
             self.glyphs.push(MenuCell {
                 texture: font.texture.clone(),
-                source: Rect2::new(source, Vector2::new(CELL, CELL)),
+                source: Rect2::new(Vector2::new(x as f32, y as f32), Vector2::new(CELL, CELL)),
                 offset: Vector2::new(
                     (cell.0 + column as i32) as f32 * CELL - SCREEN_WIDTH / 2.0,
                     cell.1 as f32 * CELL - SCREEN_HEIGHT / 2.0,

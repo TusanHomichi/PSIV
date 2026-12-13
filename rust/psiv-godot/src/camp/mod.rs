@@ -1,45 +1,21 @@
-//! The field camp menu: retail root, ITEM, STATE, STATUS, and equipment view.
-//!
-//! [`CampMenu`] draws a [`CampView`] and nothing else. Which page is up, where
-//! the cursors are, what a command did and how a chest resolves are the
-//! runtime session's (`psiv-runtime/src/session/camp`); this node keeps the
-//! window art and the STATUS portraits, and the shell hands it the session's
-//! view each frame.
-
-mod abilities;
-pub(crate) mod chrome;
-mod draw;
-mod equipment;
-mod layout;
-mod loot;
-mod order;
-mod status;
-
-use godot::classes::{INode2D, ImageTexture, Node2D};
+//! The session owns the camp menu. The bridge decodes its mounted images,
+//! gives psiv-frame the current view and presents one RGBA plane.
+use crate::Field;
+use crate::plane::{MenuTexture, sheet};
+use crate::window_chrome::init_overlay_node;
+use godot::classes::{INode2D, Node2D};
 use godot::prelude::*;
-use std::collections::BTreeMap;
+use psiv_frame::camp::{CampChrome, CampMenu as CampArt};
+use psiv_runtime::{CampView, Frame, FrameMode};
 use std::rc::Rc;
 
-use psiv_runtime::{CampView, Frame, FrameMode};
-
-use crate::Field;
-use crate::window_chrome::{draw_quads, init_overlay_node};
-
-use self::chrome::{CampChrome, Quad};
-
-/// Tier-1 browse geometry for inventory and target pages. The tape only
-/// decoded the empty ITEM branch; these child surfaces keep live inventory
-/// usable while leaving that documented gap explicit: the cartridge's own
-/// windows are #403.
-const ITEM_LIST: layout::CellRect = layout::CellRect::new(14, 2, 24, 20);
-const ITEM_TARGET: layout::CellRect = layout::CellRect::new(18, 6, 18, 10);
-
-struct DrawList {
-    quads: Vec<Quad>,
-    portrait: Option<(Gd<ImageTexture>, Rect2)>,
-    /// Each window the page drew, in drawing order: its rectangle and its
-    /// first quad. A window's quads run to the next one's first.
-    windows: Vec<(layout::CellRect, usize)>,
+pub(crate) fn load_chrome(
+    assets: &crate::pack_assets::PackAssets,
+    set: &psiv_data::DialogueSet,
+) -> Option<CampChrome> {
+    let strip = sheet(assets.load_image(&set.window.png)?)?;
+    let font = sheet(assets.load_menu_font_image()?)?;
+    CampChrome::new(&strip, font, set)
 }
 
 /// A visible camp menu node. `Field` owns the node and gives it the session's
@@ -49,7 +25,8 @@ struct DrawList {
 pub(crate) struct CampMenu {
     base: Base<Node2D>,
     chrome: Option<Rc<CampChrome>>,
-    portraits: BTreeMap<u8, Gd<ImageTexture>>,
+    art: CampArt,
+    plane: MenuTexture,
     /// The session's menu, as of the last frame; `None` while closed.
     view: Option<CampView>,
 }
@@ -60,7 +37,8 @@ impl INode2D for CampMenu {
         CampMenu {
             base,
             chrome: None,
-            portraits: BTreeMap::new(),
+            art: CampArt::default(),
+            plane: MenuTexture::default(),
             view: None,
         }
     }
@@ -70,12 +48,12 @@ impl INode2D for CampMenu {
     }
 
     fn draw(&mut self) {
-        let Some(list) = self.draw_list() else {
+        let (Some(chrome), Some(view)) = (&self.chrome, &self.view) else {
             return;
         };
-        draw_quads(&mut self.base_mut(), &list.quads);
-        if let Some((portrait, rect)) = list.portrait {
-            self.base_mut().draw_texture_rect(&portrait, rect, false);
+        let quads = self.art.draw_list(view, chrome);
+        if let Some(texture) = self.plane.compose(&quads) {
+            self.base_mut().draw_texture(&texture, Vector2::ZERO);
         }
     }
 }
@@ -91,7 +69,7 @@ impl CampMenu {
         if self.chrome.is_none() {
             godot_error!("camp menu chrome failed to load");
         }
-        self.portraits.clear();
+        self.art = CampArt::default();
         if let Ok(characters) =
             assets.read_json::<psiv_data::CharactersFile>("battle/characters.json")
         {
@@ -99,8 +77,8 @@ impl CampMenu {
                 let Some(portrait) = character.status_portrait else {
                     continue;
                 };
-                if let Some(texture) = assets.load_texture(&portrait.png) {
-                    self.portraits.insert(character.character_id, texture);
+                if let Some(image) = assets.load_image(&portrait.png).and_then(sheet) {
+                    self.art.set_portrait(character.character_id, image);
                 } else {
                     godot_warn!("camp status portrait failed to load: {}", portrait.png);
                 }

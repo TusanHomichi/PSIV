@@ -124,7 +124,7 @@ fn the_map_layer_matches_the_oracle_s_field_band() {
     let data = GameData::load(&pack).expect("the pack loads");
     let overlay = PackOverlay::base(&pack);
     let renderer = Renderer::load(&data, &overlay).expect("the window art loads");
-    let session = session_at_shot(data);
+    let session = session_at_shot(data, &overlay);
     let runtime = session.runtime();
     assert_eq!(session.main_frame_count(), NATIVE_MAIN_FRAME_COUNT);
     assert_eq!(runtime.map_id().0, MAP);
