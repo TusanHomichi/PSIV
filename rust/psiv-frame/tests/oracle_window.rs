@@ -18,13 +18,13 @@
 //! check skips, and with an oracle frame whose bytes are not the pinned ones
 //! it fails.
 
+use kit_oracle::FrameReceipt;
 use psiv_compare::{Region, Rgb, first_mismatch, read_rgb, region_rmse};
 use psiv_core::StepFrames;
 use psiv_data::{GameData, PackOverlay};
 use psiv_frame::software::Renderer;
 use psiv_frame::{Frame, HEIGHT, Rect, WIDTH};
 use psiv_runtime::{RetailPace, Session, scene_fixture};
-use sha2::{Digest, Sha256};
 
 /// `Event_FractOozeFound`, the pair's `PSIV_DEBUG_EVENT`.
 const EVENT: u16 = 0x7D;
@@ -112,15 +112,23 @@ fn oracle() -> Option<Rgb> {
         eprintln!("oracle frame {ORACLE_FRAME} not present; skipping");
         return None;
     };
-    let digest: String = Sha256::digest(&bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let digest = kit_oracle::sha256(&bytes);
     assert_eq!(
         digest, ORACLE_SHA256,
         "{ORACLE_FRAME} is not the certified frame"
     );
-    Some(read_rgb(&bytes).expect("the oracle frame decodes"))
+    let oracle = read_rgb(&bytes).expect("the oracle frame decodes");
+    let pin = FrameReceipt::from_digest(
+        7797,
+        WIDTH,
+        HEIGHT,
+        "e50a302f0e00c16417432258de66a46b277a22ab2b08fca77cb0f0bbb038ef81".into(),
+    )
+    .unwrap();
+    oracle
+        .verify_frame(7797, &pin)
+        .expect("the full RGB frame matches");
+    Some(oracle)
 }
 
 #[test]

@@ -10,6 +10,8 @@
 
 use std::fmt;
 
+use kit_oracle::{FrameReceipt, Rgb24};
+pub use kit_oracle::{Mismatch, Region};
 use psiv_pack::png::{self, Image};
 
 /// The retail frame.
@@ -36,6 +38,12 @@ impl From<png::PngError> for CompareError {
     }
 }
 
+impl From<kit_oracle::Error> for CompareError {
+    fn from(error: kit_oracle::Error) -> Self {
+        Self(error.to_string())
+    }
+}
+
 /// An RGB image, three bytes a pixel, row-major.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rgb {
@@ -44,59 +52,51 @@ pub struct Rgb {
     pub pixels: Vec<u8>,
 }
 
-/// A rectangle of the 320x224 frame, in pixels.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Region {
-    pub x: usize,
-    pub y: usize,
-    pub width: usize,
-    pub height: usize,
-}
+impl Rgb {
+    fn view(&self) -> Result<Rgb24<'_>, CompareError> {
+        Ok(Rgb24::new(self.width, self.height, &self.pixels)?)
+    }
 
-impl Region {
-    /// `x,y,width,height`, refused unless it is a non-empty rectangle inside
-    /// the frame.
-    pub fn parse(text: &str) -> Result<Region, CompareError> {
-        let parts = text
-            .split(',')
-            .map(|part| part.trim().parse::<usize>())
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|_| CompareError(format!("region {text:?} is not x,y,width,height")))?;
-        let [x, y, width, height] = parts[..] else {
+    fn retail(&self) -> Result<Rgb24<'_>, CompareError> {
+        if (self.width, self.height) != (WIDTH, HEIGHT) {
             return Err(CompareError(format!(
-                "region {text:?} is not x,y,width,height"
+                "expected a {WIDTH}x{HEIGHT} frame, got {}x{}",
+                self.width, self.height
             )));
-        };
-        let region = Region {
-            x,
-            y,
-            width,
-            height,
-        };
-        region.check()?;
-        Ok(region)
+        }
+        self.view()
     }
 
-    /// Refused unless a non-empty rectangle inside the frame; edges that
-    /// overflow are outside it.
-    fn check(self) -> Result<(), CompareError> {
-        let fits = |start: usize, length: usize, limit: usize| {
-            length > 0 && start.checked_add(length).is_some_and(|end| end <= limit)
-        };
-        if fits(self.x, self.width, WIDTH) && fits(self.y, self.height, HEIGHT) {
-            Ok(())
-        } else {
-            Err(CompareError(format!(
-                "region {self} is not inside the {WIDTH}x{HEIGHT} frame"
-            )))
-        }
+    /// Check the full decoded oracle image before selecting a comparison region.
+    /// The caller checks the encoded PNG's artifact hash separately.
+    pub fn verify_frame(&self, frame: u64, pin: &FrameReceipt) -> Result<(), CompareError> {
+        Ok(pin.verify(frame, self.retail()?)?)
     }
 }
 
-impl fmt::Display for Region {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{},{},{},{}", self.x, self.y, self.width, self.height)
+/// Parse `x,y,width,height` as a nonempty region of the retail screen.
+pub fn parse_region(text: &str) -> Result<Region, CompareError> {
+    let bad = || CompareError(format!("region {text:?} is not x,y,width,height"));
+    let mut parts = text.split(',');
+    let mut number = || {
+        parts
+            .next()
+            .ok_or_else(bad)?
+            .trim()
+            .parse::<usize>()
+            .map_err(|_| bad())
+    };
+    let region = Region {
+        x: number()?,
+        y: number()?,
+        width: number()?,
+        height: number()?,
+    };
+    if parts.next().is_some() {
+        return Err(bad());
     }
+    region.check(WIDTH, HEIGHT)?;
+    Ok(region)
 }
 
 /// `width * height` pixels of `channels` bytes each, or an error naming the
@@ -249,28 +249,11 @@ fn normalized(
     })
 }
 
-/// The byte rows of `frame` that `region` covers, each `region.width * 3`
-/// bytes, after checking the frame is a whole 320x224 RGB image and the
-/// region lies inside it.
-fn region_rows(frame: &Rgb, region: Region) -> Result<impl Iterator<Item = &[u8]>, CompareError> {
-    if (frame.width, frame.height) != (WIDTH, HEIGHT) {
-        return Err(CompareError(format!(
-            "a region is cut from a {WIDTH}x{HEIGHT} frame, not {}x{}",
-            frame.width, frame.height
-        )));
-    }
-    check_pixels(frame.width, frame.height, 3, frame.pixels.len())?;
-    region.check()?;
-    Ok((region.y..region.y + region.height).map(move |row| {
-        let start = (row * WIDTH + region.x) * 3;
-        &frame.pixels[start..start + region.width * 3]
-    }))
-}
-
 /// The `region` rectangle of a 320x224 frame.
 pub fn crop(frame: &Rgb, region: Region) -> Result<Rgb, CompareError> {
+    let rows = frame.retail()?.rows(region)?;
     let mut pixels = Vec::with_capacity(region.width * region.height * 3);
-    for row in region_rows(frame, region)? {
+    for row in rows {
         pixels.extend_from_slice(row);
     }
     Ok(Rgb {
@@ -280,96 +263,24 @@ pub fn crop(frame: &Rgb, region: Region) -> Result<Rgb, CompareError> {
     })
 }
 
-/// The RGB root-mean-square error over every channel of two equal images.
+/// The RGB root-mean-square error over every channel of two complete images.
 pub fn rmse(left: &Rgb, right: &Rgb) -> Result<f64, CompareError> {
-    if (left.width, left.height) != (right.width, right.height)
-        || left.pixels.len() != right.pixels.len()
-        || left.pixels.is_empty()
-    {
-        return Err(CompareError("images do not have equal RGB sizes".into()));
-    }
-    Ok(root_mean(
-        squared(&left.pixels, &right.pixels),
-        left.pixels.len(),
-    ))
+    let left = left.view()?;
+    Ok(left.rmse(right.view()?, left.bounds())?)
 }
 
-/// The sum of squared differences of two equal-length byte runs.
-fn squared(left: &[u8], right: &[u8]) -> u64 {
-    left.iter()
-        .zip(right)
-        .map(|(&a, &b)| {
-            let difference = u64::from(a.abs_diff(b));
-            difference * difference
-        })
-        .sum()
-}
-
-fn root_mean(squared: u64, count: usize) -> f64 {
-    (squared as f64 / count as f64).sqrt()
-}
-
-/// [`rmse`] of the two 320x224 frames' `region` crops, without copying them
-/// out.
-///
-/// # Errors
-///
-/// Either frame is not a whole 320x224 RGB image, or the region leaves it.
+/// The error on the given rectangle of two 320x224 frames, without copying.
 pub fn region_rmse(left: &Rgb, right: &Rgb, region: Region) -> Result<f64, CompareError> {
-    let total = region_rows(left, region)?
-        .zip(region_rows(right, region)?)
-        .map(|(a, b)| squared(a, b))
-        .sum();
-    Ok(root_mean(total, region.width * region.height * 3))
+    Ok(left.retail()?.rmse(right.retail()?, region)?)
 }
 
-/// The first pixel of a region, in reading order, where two frames differ.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Mismatch {
-    pub x: usize,
-    pub y: usize,
-    pub left: [u8; 3],
-    pub right: [u8; 3],
-}
-
-impl fmt::Display for Mismatch {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let [lr, lg, lb] = self.left;
-        let [rr, rg, rb] = self.right;
-        write!(
-            f,
-            "first mismatch at ({}, {}): #{lr:02x}{lg:02x}{lb:02x} against #{rr:02x}{rg:02x}{rb:02x}",
-            self.x, self.y
-        )
-    }
-}
-
-/// Where two 320x224 frames first differ inside `region`, reading row by row,
-/// or `None` when every pixel there is equal.
-///
-/// # Errors
-///
-/// Either frame is not a whole 320x224 RGB image, or the region leaves it.
+/// First differing pixel in the region, in absolute screen coordinates.
 pub fn first_mismatch(
     left: &Rgb,
     right: &Rgb,
     region: Region,
 ) -> Result<Option<Mismatch>, CompareError> {
-    for (row, (a, b)) in region_rows(left, region)?
-        .zip(region_rows(right, region)?)
-        .enumerate()
-    {
-        let pixels = a.as_chunks::<3>().0.iter().zip(b.as_chunks::<3>().0);
-        if let Some((column, (&left, &right))) = pixels.enumerate().find(|(_, (a, b))| a != b) {
-            return Ok(Some(Mismatch {
-                x: region.x + column,
-                y: region.y + row,
-                left,
-                right,
-            }));
-        }
-    }
-    Ok(None)
+    Ok(left.retail()?.first_mismatch(right.retail()?, region)?)
 }
 
 /// One comparison's report line, as `tools/certify.py` reads it:

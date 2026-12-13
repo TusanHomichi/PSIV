@@ -17,7 +17,7 @@
 //! ROM-derived pack and the oracle files are local inputs; without them the
 //! check skips, and with files whose bytes are not the pinned ones it fails.
 
-use psiv_compare::{first_mismatch, read_rgb, region_rmse};
+use psiv_compare::{first_mismatch, region_rmse};
 use psiv_core::CameraPlane;
 use psiv_data::{GameData, PackOverlay};
 use psiv_frame::map::{MAP_COLOURS, MapPictures, map_layer};
@@ -118,7 +118,7 @@ fn the_map_layer_matches_the_oracle_s_field_band() {
     ) else {
         return;
     };
-    let oracle = read_rgb(&frame).expect("the oracle frame decodes");
+    let oracle = camp_root::oracle_frame(&frame);
     assert_band_is_the_field_s_only(&Vdp::parse(&vdp));
 
     let data = GameData::load(&pack).expect("the pack loads");
