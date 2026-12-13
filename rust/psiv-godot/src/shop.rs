@@ -1,21 +1,14 @@
 //! Retail shop and inn windows.
 //!
-//! The rectangles here are the camera-remapped Piata decode in
-//! `docs/camp/SHOP_LAYOUT_DECODED.md`. The window draws a [`ShopView`]: the
-//! counter, the stock, the cursors and the result line all come from the
-//! runtime's session, which owns the pages, the rules and every transaction.
-//!
-//! [`ShopWindow`] is the node the field shell hands that view to. It draws
-//! with the menu windows' shared art (`camp::chrome`); the retail rectangles
-//! and the pages live in the submodules, one concern each; this file owns
-//! the node's lifecycle and the shell's per-frame hook.
+//! The session supplies the shop view. The window plane in psiv-frame
+//! lays out the counter, portrait, stock and prompts. This node owns the
+//! Godot texture, art loading, visibility and camera placement.
 
-mod draw;
-mod layout;
-
+use psiv_frame::surface::Sheet;
 use std::rc::Rc;
+use std::sync::Arc;
 
-use godot::classes::{INode2D, ImageTexture, Node2D};
+use godot::classes::{INode2D, Node2D};
 use godot::prelude::*;
 
 use psiv_runtime::ShopView;
@@ -35,7 +28,7 @@ pub(crate) struct ShopWindow {
     plane: MenuTexture,
     /// The session's window, as of the last frame; `None` while closed.
     view: Option<ShopView>,
-    portrait: Option<Gd<ImageTexture>>,
+    portrait: Option<Arc<Sheet>>,
     /// The counter the portrait was loaded for.
     portrait_for: Option<usize>,
 }
@@ -59,14 +52,12 @@ impl INode2D for ShopWindow {
     }
 
     fn draw(&mut self) {
-        let Some(list) = self.draw_list() else {
+        let (Some(chrome), Some(view)) = (&self.chrome, &self.view) else {
             return;
         };
-        if let Some(plane) = self.plane.compose(&list.0) {
+        let quads = chrome.shop(view, self.portrait.as_ref());
+        if let Some(plane) = self.plane.compose(&quads) {
             self.base_mut().draw_texture(&plane, Vector2::ZERO);
-        }
-        if let Some((portrait, rect)) = list.1 {
-            self.base_mut().draw_texture_rect(&portrait, rect, true);
         }
     }
 }
@@ -135,8 +126,8 @@ impl ShopWindow {
         }
     }
 
-    fn load_portrait(&self, relative: &str) -> Option<Gd<ImageTexture>> {
-        self.pack_assets.load_texture(relative)
+    fn load_portrait(&self, relative: &str) -> Option<Arc<Sheet>> {
+        crate::plane::sheet(self.pack_assets.load_image(relative)?).map(Arc::new)
     }
 }
 

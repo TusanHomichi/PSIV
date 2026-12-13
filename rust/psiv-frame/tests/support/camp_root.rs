@@ -10,11 +10,10 @@
 //! inputs: without them a check skips, and with files whose bytes are not
 //! the pinned ones it fails.
 
-use kit_oracle::FrameReceipt;
-use psiv_compare::{Region, Rgb, read_rgb};
+use psiv_compare::Rgb;
 use psiv_core::StepFrames;
 use psiv_data::{BattleFiles, GameData, PackOverlay};
-use psiv_frame::{HEIGHT, Layer, Rect, WIDTH};
+use psiv_frame::{HEIGHT, Rect, WIDTH};
 use psiv_runtime::{Pad, Session, camp_fixture};
 use serde_json::Value;
 
@@ -60,54 +59,16 @@ pub fn session_at_shot(data: GameData, overlay: &PackOverlay) -> Session {
     session
 }
 
-pub fn region(rect: Rect) -> Region {
-    let at = |value: i32| usize::try_from(value).expect("a region inside the frame");
-    Region {
-        x: at(rect.x),
-        y: at(rect.y),
-        width: at(rect.width),
-        height: at(rect.height),
-    }
-}
+#[path = "reference.rs"]
+mod reference;
+pub use reference::{pinned, region, rgb};
 
-pub fn rgb(layer: &Layer) -> Rgb {
-    Rgb {
-        width: WIDTH,
-        height: HEIGHT,
-        pixels: layer.rgb().to_vec(),
-    }
-}
-
-/// `path`'s bytes when they are the pinned ones; `None` (a skip) when this
-/// checkout has no such file. Any other read failure, or other bytes, fail.
-pub fn pinned(path: &str, sha256: &str) -> Option<Vec<u8>> {
-    let bytes = match std::fs::read(psiv_testkit::repo_root().join(path)) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            eprintln!("{path} not present; skipping");
-            return None;
-        }
-        Err(error) => panic!("cannot read {path}: {error}"),
-    };
-    let digest = kit_oracle::sha256(&bytes);
-    assert_eq!(digest, sha256, "{path} is not the pinned file");
-    Some(bytes)
-}
-
-/// Pin all decoded RGB24 bytes as well as the original PNG file.
 pub fn oracle_frame(bytes: &[u8]) -> Rgb {
-    let pin = FrameReceipt::from_digest(
+    reference::verify(
+        bytes,
         7675,
-        WIDTH,
-        HEIGHT,
-        "c0ddb501df6eea8b5c93aaba01e190c9640f87118b5a86f521bcea7cff01c097".into(),
+        "c0ddb501df6eea8b5c93aaba01e190c9640f87118b5a86f521bcea7cff01c097",
     )
-    .unwrap();
-    let oracle = read_rgb(bytes).expect("the oracle frame decodes");
-    oracle
-        .verify_frame(7675, &pin)
-        .expect("the full RGB frame matches");
-    oracle
 }
 
 /// One sprite the oracle's VDP draws.

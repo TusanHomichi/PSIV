@@ -46,6 +46,24 @@ impl Quad {
         }
     }
 
+    /// Match the tiled texture rectangle used for the inn portrait.
+    /// Source sheets are nonempty. Clip incomplete tiles at the far
+    /// edges, including when a replacement image exceeds the window.
+    pub(super) fn tile(out: &mut Vec<Self>, sheet: &Arc<Sheet>, dest: Rect) {
+        let tile = sheet.bounds();
+        for y in (0..dest.height).step_by(tile.height as usize) {
+            for x in (0..dest.width).step_by(tile.width as usize) {
+                let w = tile.width.min(dest.width - x);
+                let h = tile.height.min(dest.height - y);
+                out.push(Self {
+                    sheet: sheet.clone(),
+                    src: Rect::new(0, 0, w, h),
+                    dest: Rect::new(dest.x + x, dest.y + y, w, h),
+                });
+            }
+        }
+    }
+
     #[must_use]
     pub fn same(&self, other: &Self) -> bool {
         self.src == other.src && self.dest == other.dest && Arc::ptr_eq(&self.sheet, &other.sheet)
