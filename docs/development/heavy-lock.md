@@ -59,6 +59,19 @@ and no older version is kept.
 `run` requires `--class`: without one it prints the classes with their units and
 exits 2, so no command takes the whole machine by default.
 
+Before creating output, a driver can call `python3 tools/heavy_lock.py check-parent`.
+It checks for a raw shared or exclusive flock on the heavy lock by an ancestor.
+It names that parent on stderr and exits 2, or succeeds silently under a marked
+holder or with no such parent. It neither creates lock files nor joins the queue.
+
+`python3 tools/heavy_lock.py run --class build --log FILE -- <command>` opens
+and truncates `FILE` after the grant for the child's combined stdout and stderr.
+Lock waits and refusals stay live on stderr. Without `--log`, the child inherits
+both streams. Either way, `run` returns the child's exit code or 128 plus the
+terminating signal number. A missing command exits 127 and other failures to
+start the command exit 126. If the log cannot be opened, `run` exits 1 without
+starting the command.
+
 An exclusive holder excludes every shared holder and they exclude it. Under the
 host's budget, a cargo run, two Godot runs, and a Python suite fit together
 (12 units); a second cargo run then waits (19), and two cargo runs fit with one

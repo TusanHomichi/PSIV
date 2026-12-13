@@ -3,7 +3,8 @@
 
     python3 tools/heavy_lock.py [--gate]          # print the lock path
     python3 tools/heavy_lock.py status            # print holders and waiters
-    python3 tools/heavy_lock.py run [--priority] --class CLASS -- <cmd...>
+    python3 tools/heavy_lock.py check-parent      # refuse a raw flock parent without queueing
+    python3 tools/heavy_lock.py run [--priority] --class CLASS [--log FILE] -- <cmd...>
 
 Heavy runs are serialized by project rule across every worktree, so their locks
 must name one file for the whole repository, not one per checkout. Both locks
