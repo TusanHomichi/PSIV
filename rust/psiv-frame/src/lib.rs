@@ -11,6 +11,7 @@
 //!   YES/NO window, scroll arrow);
 //! - [`software`]: the rasterizer, which draws the dialogue window and refuses
 //!   the screens and overlays it does not draw yet;
+//! - [`scene`]: temporary actors, scene visibility, art and dialogue selection;
 //! - [`map`]: the field map layer, the map's pictures at the camera through
 //!   the field's CRAM lines, with the picture and palette rules the shell's
 //!   map shader uses;
@@ -35,6 +36,7 @@ pub mod field;
 mod frame;
 mod indexed;
 pub mod map;
+pub mod scene;
 pub mod software;
 pub mod sprites;
 pub mod window;

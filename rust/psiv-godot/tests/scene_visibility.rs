@@ -1,18 +1,11 @@
 //! Ordered scene visibility uses the op's snapshot after the live scene ends.
 //! Import the production renderer state without starting Godot or loading a ROM.
 
-#[expect(
-    dead_code,
-    reason = "imports production cutscene state without starting Godot"
-)]
-#[path = "../src/cutscene/state.rs"]
-mod state;
-
-use state::PresentationState;
+use psiv_frame::scene::SceneVisuals;
 
 #[test]
 fn an_ordered_panel_op_uses_its_snapshot_even_after_the_scene_ended() {
-    let mut state = PresentationState::default();
+    let mut state = SceneVisuals::default();
     assert!(!state.scene_sprites_visible(true));
     assert!(state.sprites_visible(None, false));
     assert!(state.sprites_visible(None, true));

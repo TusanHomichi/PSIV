@@ -294,7 +294,7 @@ impl Field {
                 self.sync_visuals(false);
                 if event_started {
                     godot_print!("title: START — new game, firing Event_GameStart");
-                    self.presentation.reload_field_objects();
+                    self.presentation.visuals.reload_field_objects();
                     self.presentation.reset_scene();
                     self.set_letterbox(true);
                 } else {
@@ -396,7 +396,7 @@ impl Field {
             screen.bind_mut().release_stage();
         }
         self.battle_field_visibility = None;
-        self.presentation.reload_field_objects();
+        self.presentation.visuals.reload_field_objects();
         self.presentation.reset_scene();
         if let Some(board) = self.job_board.as_mut() {
             board.bind_mut().sync(None, None);

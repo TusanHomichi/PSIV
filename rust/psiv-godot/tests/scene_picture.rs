@@ -10,16 +10,9 @@
 #[path = "../src/cutscene/picture_plane.rs"]
 mod picture_plane;
 
-#[expect(
-    dead_code,
-    reason = "imports production cutscene state without starting Godot"
-)]
-#[path = "../src/cutscene/state.rs"]
-mod state;
-
 use picture_plane::{PictureChange, PicturePlane};
 use psiv_core::{EventIndex, PresentationOp, SceneOp, scene_for};
-use state::PresentationState;
+use psiv_frame::scene::SceneVisuals;
 
 /// `loc_1DDE0A`, the galaxy's cells, and the `LoadArt` they index.
 const GALAXY: u32 = 0x001D_DE0A;
@@ -35,7 +28,7 @@ fn picture_art(source: u32) -> Option<(u32, u16)> {
 /// did and whether a picture showed after it.
 fn run(ops: &[SceneOp]) -> Vec<(PictureChange, Option<u32>)> {
     let mut plane = PicturePlane::default();
-    let mut presentation = PresentationState::default();
+    let mut presentation = SceneVisuals::default();
     ops.iter()
         .map(|op| {
             let change = plane.consume(op, picture_art, |art, tile| {
@@ -172,7 +165,7 @@ fn a_teardown_drops_a_staged_and_a_shown_picture_for_good() {
         source_rom_addr: GALAXY,
         destination_ram: 0xFFFF_0000,
     });
-    let mut presentation = PresentationState::default();
+    let mut presentation = SceneVisuals::default();
     presentation.load_art(GALAXY_ART.0, GALAXY_ART.1);
     let loaded = |art: u32, tile: u16| presentation.art_loaded(art, tile);
     for shown in [false, true] {

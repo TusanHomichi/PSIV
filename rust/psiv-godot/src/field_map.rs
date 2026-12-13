@@ -118,7 +118,7 @@ impl Field {
                     // field; a map redraw is what restores it — the
                     // actor sprites ride the same reload.
                     sprite.set_visible(true);
-                    self.presentation.set_vram_blanked(false);
+                    self.presentation.visuals.set_vram_blanked(false);
                     self.map_art_frames = layer.art_frames;
                 }
             }

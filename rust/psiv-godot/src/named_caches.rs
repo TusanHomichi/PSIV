@@ -89,8 +89,8 @@ impl CacheReport {
 
 /// The scene op that writes a temporary field-object slot, and the slot.
 /// Includes runtime-owned torch draws, which share the shell's node slots.
-/// Every op whose presentation reaches `PresentationState::object_animation`
-/// (cutscene/state.rs, the only insert into the slot map) is listed; the test
+/// Every op whose presentation reaches `SceneVisuals::object_animation`
+/// (the only insert into the slot map) is listed; the test
 /// below keeps the list and the dispatcher in step.
 fn temporary_slot_written(op: &psiv_core::SceneOp) -> Option<usize> {
     match op {
@@ -132,7 +132,7 @@ mod tests {
     /// the slot map's only writers) is one the ceiling counts.
     #[test]
     fn the_ceiling_counts_every_op_that_writes_a_temporary_slot() {
-        let state = include_str!("cutscene/state.rs");
+        let state = include_str!("../../psiv-frame/src/scene.rs");
         assert_eq!(
             state.matches("self.temporary_objects.insert(").count(),
             1,

@@ -1,6 +1,6 @@
 use crate::view::SpriteStrip;
 
-use super::PresentationState;
+use psiv_frame::scene::SceneVisuals;
 
 /// A scene-owned sprite sheet, kept separate from map sheets because it is
 /// keyed by the literal ObjectAnimation pair rather than a placed NPC.
@@ -23,7 +23,7 @@ impl TemporarySpriteAsset {
         self.strip.frame_at_age(sequence, tick, self.playback_once)
     }
 
-    pub(crate) fn art_loaded(&self, state: &PresentationState) -> bool {
+    pub(crate) fn art_loaded(&self, state: &SceneVisuals) -> bool {
         self.load_art
             .is_none_or(|key| state.art_loaded(key.0, key.1))
     }

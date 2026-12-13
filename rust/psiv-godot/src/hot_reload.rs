@@ -509,7 +509,7 @@ impl Field {
 
         self.sheet_views.clear();
         self.party_view = None;
-        self.presentation.reload_field_objects();
+        self.presentation.visuals.reload_field_objects();
         self.presentation.reset_scene();
         self.set_letterbox(false);
 
