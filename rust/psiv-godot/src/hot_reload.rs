@@ -470,7 +470,7 @@ impl Field {
             destination
                 .bind_mut()
                 .configure(&self.pack_assets, menu_chrome.clone(), ship_menu);
-            destination.bind_mut().sync(None, None, None);
+            destination.bind_mut().sync(None, None);
         }
         if let Some(world_map) = self.world_map.as_mut() {
             world_map

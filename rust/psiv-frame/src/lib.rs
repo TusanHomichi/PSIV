@@ -50,6 +50,7 @@ mod frame;
 mod indexed;
 pub mod map;
 pub mod menu_font;
+pub mod overview;
 pub mod scene;
 pub mod software;
 pub mod sprites;

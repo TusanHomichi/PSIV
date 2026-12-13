@@ -2,39 +2,25 @@
 //! Synthetic sheets give each source position an independent colour. Only
 //! the window descriptions and the session come from the sandbox pack.
 use psiv_data::{GameData, PackOverlay};
-use psiv_frame::camp::{CampChrome, CampMenu, Quad, rasterize};
+use psiv_frame::Rect;
+use psiv_frame::camp::{CampChrome, CampMenu, rasterize};
 use psiv_frame::surface::{Sheet, Surface};
-use psiv_frame::{Layer, Rect};
 use psiv_runtime::{Button, CampPage, Pad, Session};
 
-fn sheet(w: i32, h: i32, id: u8) -> Sheet {
-    let bytes = (0..h)
-        .flat_map(|y| (0..w).flat_map(move |x| [id + (x >> 8) as u8, x as u8, y as u8, 255]))
-        .collect();
-    Sheet::from_rgba(w, h, bytes).unwrap()
-}
+#[path = "support/menu.rs"]
+mod menu;
+use menu::{plane, sheet};
 
 fn setup() -> (Session, CampChrome) {
     let pack = psiv_testkit::sandbox_pack();
     let data = GameData::load(&pack).unwrap();
-    let chrome = CampChrome::new(
-        &sheet(1024, 8, 1),
-        sheet(128, 48, 8),
-        &data.dialogue().unwrap(),
-    )
-    .unwrap();
+    let chrome = menu::chrome(&data);
     let mut session = Session::start(data)
         .with_battles(psiv_data::BattleFiles::load(&pack).unwrap())
         .field()
         .unwrap();
     assert!(session.open_camp_menu());
     (session, chrome)
-}
-
-fn plane(quads: &[Quad]) -> Layer {
-    let mut plane = Surface::default();
-    rasterize(quads, &mut plane).expect("all sources fit");
-    plane.layer()
 }
 
 #[test]

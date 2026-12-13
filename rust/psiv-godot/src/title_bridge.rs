@@ -411,7 +411,7 @@ impl Field {
             camp.bind_mut().sync(None);
         }
         if let Some(screen) = self.destination.as_mut() {
-            screen.bind_mut().sync(None, None, None);
+            screen.bind_mut().sync(None, None);
         }
         if let Some(screen) = self.world_map.as_mut() {
             screen.bind_mut().sync(None);

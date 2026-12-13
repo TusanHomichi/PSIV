@@ -108,9 +108,17 @@ the mounted window, font and portrait art. It lays out the active pages,
 keeps the cursor over its window and drops the portrait as teardown
 begins. A draw neither handles input nor advances teardown. The same chrome draws the
 [shop and inn windows](../camp/SHOP_LAYOUT_DECODED.md#reproducing-the-software-comparison)
-from the session's shop view and the mounted keeper portrait. The
-destination list, guild board and world map reuse the window and glyph
-draws with their own layouts in the bridge.
+from the session's shop view and the mounted keeper portrait.
+
+The session supplies the selection, blink and opening widths for each
+field menu. `CampChrome` draws the destination prompt, list and arrival
+label, the guild board and the planet name. `DestinationPicture` binds
+the covered planets to the current palette and takes both live CRAM
+lines during a fade. `overview::world_map` repeats the mounted picture
+and the blinking marker on the axes the view wraps. Its black backing
+and marker colours carry over from the client. The software tests check
+placement and layering with invented pictures and menus. They do not
+establish a cartridge match for the map or the flight.
 
 The software surface is the same one used by the battle windows. Each
 field menu layer clears and rasterizes its ordered list on redraw.
@@ -122,6 +130,7 @@ A bad source rectangle clears the whole affected plane.
 ```sh
 cargo test --manifest-path rust/Cargo.toml -p psiv-frame --lib camp::
 cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test software_camp
+cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test software_places
 cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test oracle_field
 ```
 
