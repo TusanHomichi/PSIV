@@ -260,10 +260,16 @@ terminators before starting a runtime. `rust/psiv-runtime/src/credits.rs` runs
 the retail state machine (`TextCounter`, `$FFFFED92`, `FadeControl`,
 `CredText_A`/`B`, `$FFFFECF2`, fixed-point `Camera_Y_Pos_FG`/`BG`, scratch-RAM
 row copies, `CreditCommands1`/`2`, `LoadWindowTiles` extra `DMAPlane_A_VInt`
-frame, `RunText2` VRAM slots and `CreditsFadeInOut`), and
-`rust/psiv-godot/src/cutscene/credits.rs` composites Plane A over Plane B onto
-the 320×224 surface with Mega Drive priority and VDP `$8B04` 2-cell column
-scroll through live CRAM.
+frame, `RunText2` VRAM slots and `CreditsFadeInOut`).
+
+`CreditsCompositor` in `rust/psiv-frame/src/credits.rs` takes the runtime's
+`EndingCreditsView` and live CRAM words. It composites Plane A over Plane B
+into a 320×224 RGBA8 buffer with Mega Drive priority and VDP `$8B04` 2-cell
+column scroll. Plane A reads the two 8×8 halves of each `RunText2` glyph
+from its assigned slots. Plane B reads the packed art at the same indices.
+`rust/psiv-godot/src/cutscene/credits.rs` decodes the font PNG, refreshes the
+texture on first display or a change in view revision or CRAM generation,
+and draws it on the cutscene layer.
 
 The shortcut and the normal path meet here. The routine is a real tile/plane
 renderer, not a bitmap placeholder:

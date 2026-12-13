@@ -5,8 +5,8 @@
 //! (`Camera_Y_Pos_FG`/`BG`), scratch-RAM mappings (`$FFFF1000..$FFFF2380`),
 //! staged and visible Plane A/B nametables, `RunText2` VRAM glyph assignments,
 //! `CreditCommands1`/`2` execution and `CreditsFadeInOut` CRAM writes. The
-//! Godot shell only draws the visible planes from [`EndingCreditsView`] and
-//! live [`crate::CramView`].
+//! `psiv-frame` compositor draws the visible planes from [`EndingCreditsView`]
+//! and live [`crate::CramView`] for the Godot shell.
 
 use psiv_core::{CreditsPlane, PresentationOp};
 use psiv_data::EndingCreditsAssets;
