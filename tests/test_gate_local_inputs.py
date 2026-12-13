@@ -14,11 +14,26 @@ and a builder that only records what it was asked to build; no ROM, no cargo.
 import os
 import unittest
 
-from tests.test_local_inputs import ScratchCase
+from tests.test_local_inputs import Builds, ScratchCase
 from tools.local_inputs import link
 
 
 class GateInputs(ScratchCase):
+    def test_a_change_to_what_psiv_pack_is_built_from_builds_the_pack(self):
+        for relative in ("rust/psiv-pack/src/lib.rs", "rust/psiv-data/src/lib.rs",
+                         "rust/psiv-core/src/lib.rs", "rust/psiv-runtime/src/lib.rs",
+                         "rust/Cargo.lock", "rust/Cargo.toml"):
+            with self.subTest(relative=relative):
+                builds = Builds()
+                old = self.worktree(f"old-{relative.replace('/', '-')}")
+                link(old, build=builds)
+                self.commit(relative, (self.main / relative).read_text() + "// 2\n")
+                new = self.worktree(f"new-{relative.replace('/', '-')}")
+                link(new, build=builds)
+                self.assertEqual(builds.calls[-1:], [("runtime-pack", new.name)])
+                self.assertNotEqual(self.entry_of(old, "runtime-pack"),
+                                    self.entry_of(new, "runtime-pack"))
+
     def test_the_research_extract_is_neither_built_nor_linked(self):
         (self.main / "generated").mkdir()
         (self.main / "generated" / "enemies.json").write_text("[]\n")

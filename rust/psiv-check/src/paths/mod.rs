@@ -257,12 +257,11 @@ pub const EXEMPT: &[Exempt] = &[
         Some(&[
             "oracle/fixtures/receipt.json",
             "oracle/fixtures/new.json",
-            "rust/psiv-pack/lib.rs",
-            "rust/psiv-data/lib.rs",
-            "rust/psiv-core/lib.rs",
             "rust/psiv-pack/new.rs",
             "a.md",
+            // Sibling path dependencies inside the synthetic Cargo workspace.
             "../psiv-data",
+            "../psiv-runtime",
         ]),
     ),
     // The launcher census's cases: launchers it reads from strings, not files.

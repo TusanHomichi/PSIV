@@ -82,7 +82,7 @@ class Builds:
 
     def __call__(self, entry, worktree, source, output):
         frames = source / FRAMES
-        read = {"extractor": (source / "rust/psiv-pack/lib.rs").read_text(),
+        read = {"extractor": (source / "rust/psiv-pack/src/lib.rs").read_text(),
                 "workspace": sorted(p.name for p in (source / "rust").glob("*")),
                 "rom": (source / ROM_NAME).read_bytes(),
                 "frames": {path.name: path.read_bytes() for path in sorted(frames.glob("*.png"))}}
@@ -126,11 +126,9 @@ class ScratchCase(unittest.TestCase):
         (self.main / ".gitignore").write_text(IGNORED)
         (self.main / "tools").mkdir()
         (self.main / "tools" / "local_inputs.py").write_text("TOOL = 1\n")
-        for crate in ("psiv-pack", "psiv-data", "psiv-core"):
-            (self.main / "rust" / crate).mkdir(parents=True)
-            (self.main / "rust" / crate / "lib.rs").write_text("// 1\n")
-        (self.main / "rust" / "psiv-runtime" / "src").mkdir(parents=True)
-        (self.main / "rust" / "psiv-runtime" / "src" / "lib.rs").write_text("// 1\n")
+        for crate in ("psiv-pack", "psiv-data", "psiv-core", "psiv-runtime", "psiv-frame"):
+            (self.main / "rust" / crate / "src").mkdir(parents=True)
+            (self.main / "rust" / crate / "src" / "lib.rs").write_text("// 1\n")
         (self.main / "rust" / "Cargo.toml").write_text("[workspace]\n")
         (self.main / "rust" / "Cargo.lock").write_text("# lock\n")
         (self.main / "oracle" / "fixtures" / "battle_animation_art").mkdir(parents=True)
@@ -192,25 +190,11 @@ class SharedCacheCase(ScratchCase):
         self.assertEqual(builds.names(), ["runtime-pack"])
         self.assertEqual(self.entry_of(old, "runtime-pack"), self.entry_of(new, "runtime-pack"))
 
-    def test_a_change_to_what_psiv_pack_is_built_from_builds_the_pack(self):
-        for relative in ("rust/psiv-pack/lib.rs", "rust/psiv-data/lib.rs",
-                         "rust/psiv-core/lib.rs", "rust/Cargo.lock", "rust/Cargo.toml"):
-            with self.subTest(relative=relative):
-                builds = Builds()
-                old = self.worktree(f"old-{relative.replace('/', '-')}")
-                link(old, build=builds)
-                self.commit(relative, (self.main / relative).read_text() + "// 2\n")
-                new = self.worktree(f"new-{relative.replace('/', '-')}")
-                link(new, build=builds)
-                self.assertEqual(builds.calls[-1:], [("runtime-pack", new.name)])
-                self.assertNotEqual(self.entry_of(old, "runtime-pack"),
-                                    self.entry_of(new, "runtime-pack"))
-
     def test_negative_control_another_crate_builds_nothing(self):
         builds = Builds()
         old = self.worktree("old")
         link(old, build=builds)
-        self.commit("rust/psiv-runtime/src/lib.rs", "// 2\n")
+        self.commit("rust/psiv-frame/src/lib.rs", "// 2\n")
         new = self.worktree("new")
         link(new, build=builds)
         self.assertEqual(builds.names(), ["runtime-pack"])
@@ -274,7 +258,7 @@ class FailureCase(ScratchCase):
 class RefusalCase(ScratchCase):
     def test_uncommitted_changes_under_a_keyed_path_are_refused(self):
         for relative in ("oracle/fixtures/new.json", "rust/psiv-pack/new.rs",
-                         "rust/Cargo.lock"):
+                         "rust/psiv-runtime/src/lib.rs", "rust/Cargo.lock"):
             with self.subTest(relative=relative):
                 worktree = self.worktree(f"dirty-{relative.replace('/', '-')}")
                 (worktree / relative).write_text("uncommitted\n")
@@ -287,7 +271,7 @@ class RefusalCase(ScratchCase):
         worktree = self.worktree("elsewhere")
         (worktree / "README.md").write_text("edited\n")
         (worktree / "tools" / "local_inputs.py").write_text("TOOL = 3\n")
-        (worktree / "rust" / "psiv-runtime" / "src" / "lib.rs").write_text("// edited\n")
+        (worktree / "rust" / "psiv-frame" / "src" / "lib.rs").write_text("// edited\n")
         link(worktree, build=Builds())
         self.assertTrue((worktree / "runtime-pack").is_symlink())
 
@@ -469,7 +453,7 @@ class SnapshotCase(ScratchCase):
 
         def editing(entry, worktree, source, output):
             edited = [Path(worktree) / "tools" / "local_inputs.py",
-                      Path(worktree) / "rust" / "psiv-pack" / "lib.rs"]
+                      Path(worktree) / "rust" / "psiv-pack" / "src" / "lib.rs"]
             committed = [path.read_text() for path in edited]
             for path in edited:
                 path.write_text("uncommitted\n")
@@ -482,8 +466,8 @@ class SnapshotCase(ScratchCase):
         # all of rust/, not just what keys it, so the workspace loads
         self.assertEqual(builds.inputs(worktree, "runtime-pack"), {
             "extractor": "// 1\n", "workspace": [
-                "Cargo.lock", "Cargo.toml", "psiv-core", "psiv-data", "psiv-pack",
-                "psiv-runtime"],
+                "Cargo.lock", "Cargo.toml", "psiv-core", "psiv-data", "psiv-frame",
+                "psiv-pack", "psiv-runtime"],
             "rom": b"not a cartridge", "frames": {}})
         self.assertEqual(sorted(p.name for p in self.entry_of(worktree, "runtime-pack").iterdir()),
                          sorted(["runtime-pack", "key.json", USED_FILE]))
@@ -494,7 +478,7 @@ class SnapshotCase(ScratchCase):
         trees = pack.trees_at(worktree)
         self.assertEqual(set(local_inputs.snapshot_trees(pack, worktree, trees)),
                          set(pack.copies))
-        moved = self.commit("rust/psiv-pack/lib.rs", "// 2\n")
+        moved = self.commit("rust/psiv-pack/src/lib.rs", "// 2\n")
         git(worktree, "checkout", "-q", "--detach", moved)
         with self.assertRaisesRegex(local_inputs.BuildFailed, "changed while they were copied"):
             local_inputs.snapshot_trees(pack, worktree, trees)
@@ -520,7 +504,7 @@ class WaitCase(ScratchCase):
         builds = Builds()
         first = self.worktree("first")
         link(first, build=builds)
-        newer = self.commit("rust/psiv-pack/lib.rs", "// 2\n")
+        newer = self.commit("rust/psiv-pack/src/lib.rs", "// 2\n")
         second = self.worktree("second", commit=git(first, "rev-parse", "HEAD"))
         self.link_changing_while_waiting(
             second, "runtime-pack", lambda: git(second, "checkout", "-q", "--detach", newer),
@@ -534,7 +518,7 @@ class WaitCase(ScratchCase):
         with self.assertRaisesRegex(Refused, "uncommitted changes"):
             self.link_changing_while_waiting(
                 second, "runtime-pack",
-                lambda: (second / "rust" / "psiv-pack" / "lib.rs").write_text("// 3\n"),
+                lambda: (second / "rust" / "psiv-pack" / "src" / "lib.rs").write_text("// 3\n"),
                 builds)
         self.assertFalse(os.path.lexists(second / "runtime-pack"))
 
@@ -617,23 +601,29 @@ class CargoTargetCase(unittest.TestCase):
         (rust / "psiv-core" / "src").mkdir(parents=True)
         (rust / "psiv-data" / "src").mkdir(parents=True)
         (rust / "psiv-pack" / "src").mkdir(parents=True)
+        (rust / "psiv-runtime" / "src").mkdir(parents=True)
         (repo / "oracle" / "fixtures").mkdir(parents=True)
         (repo / "oracle" / "fixtures" / "receipt.json").write_text("{}\n")
         (rust / "Cargo.toml").write_text(
-            '[workspace]\nmembers = ["psiv-core", "psiv-data", "psiv-pack"]\nresolver = "2"\n')
+            '[workspace]\nmembers = ["psiv-core", "psiv-data", "psiv-pack", "psiv-runtime"]\nresolver = "2"\n')
         (rust / "psiv-core" / "Cargo.toml").write_text(
             '[package]\nname = "psiv-core"\nversion = "0.1.0"\nedition = "2021"\n')
         (rust / "psiv-core" / "src" / "lib.rs").write_text("pub const CORE: u8 = 1;\n")
         (rust / "psiv-data" / "Cargo.toml").write_text(
             '[package]\nname = "psiv-data"\nversion = "0.1.0"\nedition = "2021"\n')
+        (rust / "psiv-runtime" / "Cargo.toml").write_text(
+            '[package]\nname = "psiv-runtime"\nversion = "0.1.0"\nedition = "2021"\n'
+            '[dependencies]\npsiv-data = { path = "../psiv-data" }\n')
+        self.runtime = rust / "psiv-runtime" / "src" / "lib.rs"
+        self.runtime.write_text("pub use psiv_data::REVISION;\n")
         (rust / "psiv-pack" / "Cargo.toml").write_text(
             '[package]\nname = "psiv-pack"\nversion = "0.1.0"\nedition = "2021"\n'
-            '[dependencies]\npsiv-data = { path = "../psiv-data" }\n')
+            '[dependencies]\npsiv-runtime = { path = "../psiv-runtime" }\n')
         (rust / "psiv-pack" / "src" / "main.rs").write_text(
             "fn main() {\n"
             "    let out = std::env::args().nth(2).unwrap();\n"
             "    std::fs::create_dir_all(&out).unwrap();\n"
-            "    std::fs::write(format!(\"{out}/revision\"), psiv_data::REVISION).unwrap();\n"
+            "    std::fs::write(format!(\"{out}/revision\"), psiv_runtime::REVISION).unwrap();\n"
             "}\n")
         self.lib = rust / "psiv-data" / "src" / "lib.rs"
         self.lib.write_text('pub const REVISION: &str = "a";\n')
@@ -678,6 +668,18 @@ class CargoTargetCase(unittest.TestCase):
                 build_with_lock(self.entry, self.repo, source, output)
                 built[revision] = (output / "revision").read_text()
         return built
+
+    def test_changing_only_the_runtime_rebuilds_an_existing_cached_pack(self):
+        (self.repo / ROM_NAME).write_bytes(b"synthetic")
+        with mock.patch.dict(os.environ, {"RUSTC_WRAPPER": ""}):
+            for expected in ("a", "b"):
+                if expected == "b":
+                    self.runtime.write_text('pub const REVISION: &str = "b";\n')
+                    git(self.repo, "commit", "-qam", "edit only the runtime")
+                worktree = self.root / expected
+                git(self.repo, "worktree", "add", "--detach", str(worktree), "HEAD")
+                link(worktree)
+                self.assertEqual((worktree / "runtime-pack" / "revision").read_text(), expected)
 
     def test_each_pack_comes_from_its_own_revision(self):
         self.assertEqual(self.build_both(), {"a": "a", "b": "b"})
@@ -761,9 +763,24 @@ class EmbedCase(unittest.TestCase):
 
     def test_every_embedded_file_is_keyed(self):
         pack = next(entry for entry in ENTRIES if entry.name == "runtime-pack")
-        crates = [tree for tree in pack.trees
-                  if tree.startswith("rust/") and not tree.endswith((".toml", ".lock"))]
-        self.assertEqual(crates, ["rust/psiv-core", "rust/psiv-data", "rust/psiv-pack"])
+        # Follow Cargo's resolved local paths, including inherited, target
+        # and build dependencies. Test helpers do not build release packs.
+        metadata = json.loads(subprocess.check_output(
+            ["cargo", "metadata", "--offline", "--locked", "--format-version", "1",
+             "--no-deps", "--manifest-path", "rust/Cargo.toml"], cwd=self.ROOT))
+        packages = {Path(p["manifest_path"]).parent.resolve(): p for p in metadata["packages"]}
+        pending = [self.ROOT / "rust" / "psiv-pack"]
+        reached = set()
+        while pending:
+            path = pending.pop()
+            if path in reached:
+                continue
+            reached.add(path)
+            pending.extend(Path(dep["path"]).resolve() for dep in packages[path]["dependencies"]
+                           if dep["kind"] != "dev" and "path" in dep)
+        crates = sorted(path.relative_to(self.ROOT).as_posix() for path in reached)
+        self.assertEqual(crates, [tree for tree in pack.trees
+                                  if tree.startswith("rust/") and not tree.endswith((".toml", ".lock"))])
         self.assertEqual(self.outside(self.ROOT, crates, pack.trees), [])
 
     def test_negative_control_an_unkeyed_embed_is_named(self):
