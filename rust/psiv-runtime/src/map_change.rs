@@ -583,6 +583,9 @@ impl Runtime {
         }
         self.saved_map_index_2 = previous_map;
         self.apply_travel_entry();
+        // The shell discards its scene-created actors on MapChanged.
+        self.scene_created_field_objects = false;
+        self.talk_facings.clear();
         Ok(LoadedMap { map: target, music })
     }
 }

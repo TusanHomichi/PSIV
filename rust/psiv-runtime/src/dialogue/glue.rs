@@ -214,6 +214,7 @@ impl Runtime {
         }
         let toward = self.party.leader().facing().opposite();
         self.face_npc(npc_index, toward);
+        self.talk_facings.insert(npc_index, toward);
         NpcDialogueOpen::Opened
     }
 

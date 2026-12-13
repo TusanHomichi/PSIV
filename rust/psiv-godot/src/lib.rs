@@ -100,8 +100,6 @@ struct PsivExtension;
 #[gdextension]
 unsafe impl ExtensionLibrary for PsivExtension {}
 
-pub(crate) const CELL_PIXELS: f32 = 16.0;
-
 /// The cinema letterbox: four bars, made the first time a scene needs them.
 pub(crate) const LETTERBOX_BARS: usize = 4;
 
@@ -957,7 +955,7 @@ impl Field {
             self.leader_char = leader;
             let view = self
                 .runtime()
-                .and_then(|runtime| runtime.data().party_sheet(leader as usize))
+                .and_then(|runtime| psiv_frame::sprites::member_sheet(runtime, 0))
                 .and_then(|sheet| SpriteStrip::from_sheet(&self.pack_assets, sheet));
             self.party_view = view;
             if self.party_view.is_some() {

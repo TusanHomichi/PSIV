@@ -15,14 +15,18 @@
 //!   the screens and overlays it does not draw yet;
 //! - [`map`]: the field map layer, the map's pictures at the camera through
 //!   the field's CRAM lines, with the picture and palette rules the shell's
-//!   map shader uses.
+//!   map shader uses;
+//! - [`sprites`]: which field object the shell draws, with which sheet,
+//!   sequence, frame and screen position;
+//! - [`field`]: the field layer, the map's base picture, the field sprites
+//!   whose frame the session determines, then the priority overlay.
 //!
-//! Sprites, scene panels, transitions and the other windows are not drawn
-//! here yet: a [`Frame`] leaves their pixels uncovered, and
-//! [`Frame::covered`] refuses a comparison that reaches them. The map is a
-//! [`Layer`], not part of the frame: anything not drawn may sit above it, so
-//! its coverage is the layer's alone, and a check compares it only where the
-//! oracle's own state shows nothing above the planes.
+//! Scene panels, transitions and the other windows are not drawn here yet,
+//! nor are sprites in a [`Frame`]: it leaves their pixels uncovered, and
+//! [`Frame::covered`] refuses a comparison that reaches them. The map and
+//! field layers are [`Layer`]s, not part of the frame: anything not drawn may
+//! sit above them, so their coverage is the layer's alone, and a check
+//! compares them only where the oracle's own state shows nothing else there.
 //! The shell's own presentation state (its fades in `transitions.rs`, the
 //! cutscene cover and letterbox, the sprite animation clock) is not in the
 //! runtime's snapshot at all, so a software frame stands for a native capture
@@ -30,10 +34,12 @@
 
 pub mod credits;
 pub mod dialogue;
+pub mod field;
 mod frame;
 mod indexed;
 pub mod map;
 pub mod software;
+pub mod sprites;
 pub mod window;
 
 pub use frame::{Coverage, Frame, HEIGHT, Layer, Rect, WIDTH};

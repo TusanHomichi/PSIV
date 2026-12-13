@@ -26,6 +26,22 @@ pub struct ObjectMotion {
 }
 
 impl Runtime {
+    /// A scene issued a field object creation or spawn since the last map
+    /// change. Even after the scene ends, the shell may still draw that cast.
+    /// This stays true through despawns because the runtime lacks a full
+    /// inventory of those sprites.
+    #[must_use]
+    pub fn scene_created_field_objects(&self) -> bool {
+        self.scene_created_field_objects
+    }
+
+    /// The last turn from a successful talk on this map. A shop window can
+    /// turn the live object without changing the pose on its sprite node.
+    #[must_use]
+    pub fn talk_facing(&self, index: usize) -> Option<Direction> {
+        self.talk_facings.get(&index).copied()
+    }
+
     /// Shared RNG longword, read-only, for source/draw-order receipts.
     #[must_use]
     pub fn rng_seed(&self) -> u32 {

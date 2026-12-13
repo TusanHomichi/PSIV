@@ -48,7 +48,7 @@ fn the_camp_fixture_does_not_replay_piata_chaz_alone() {
                 map_index_2: 0xFFFF,
                 map_index: 0x13,
                 char_x: 0x2F0,
-                char_y: 0x140,
+                char_y: 0x140 + 16,
             },
         },
         StepFrames::default(),
@@ -71,6 +71,13 @@ fn the_camp_fixture_does_not_replay_piata_chaz_alone() {
     );
     assert_eq!(runtime.game().money(), 500);
     assert_eq!(runtime.map_id().0, 0x13);
+    // The standing row puts the player-centred camera where the receipt's
+    // is, with no override: one row off, it sat 16 pixels higher.
+    assert_eq!(
+        runtime.state().cell(),
+        psiv_core::Cell::new(0x2F0 / 16, 0x150 / 16)
+    );
+    assert_eq!(runtime.camera().position(), (0x258, 0xE8));
 }
 
 /// A session on the new-game field with battles armed, the way the shell

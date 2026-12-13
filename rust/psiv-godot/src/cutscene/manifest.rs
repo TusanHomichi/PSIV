@@ -17,9 +17,10 @@ use super::picture::PictureAsset;
 use super::temporary_sprite_asset::TemporarySpriteAsset;
 use crate::cram_art::IndexedArt;
 use crate::pack_assets::PackAssets;
-use crate::view::{SpriteStrip, sprite_sequences};
+use crate::view::SpriteStrip;
 use crate::window_chrome::WindowTiles;
 use psiv_data::color::IndexLayout;
+use psiv_frame::sprites::sprite_sequences;
 
 /// Every table and image `presentation/panels.json` decodes to, in the shape
 /// the layer stores them. `None` and an empty table mean "the pack has no such

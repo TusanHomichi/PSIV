@@ -114,11 +114,6 @@ impl CampMenu {
         self.view.is_some()
     }
 
-    /// Whether the window is a chest's rather than the camp's.
-    pub(crate) fn is_loot(&self) -> bool {
-        self.view.as_ref().is_some_and(CampView::is_loot)
-    }
-
     pub(crate) fn debug_menu(&self) -> serde_json::Value {
         let Some(view) = self.view.as_ref() else {
             return serde_json::Value::Null;

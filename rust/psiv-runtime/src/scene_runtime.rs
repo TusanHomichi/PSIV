@@ -659,6 +659,10 @@ impl Runtime {
                     runner.release_palette(frames);
                 }
                 match &op {
+                    SceneOp::CreateFieldObject { .. }
+                    | SceneOp::Object(psiv_core::ObjectOp::Spawn { .. }) => {
+                        self.scene_created_field_objects = true;
+                    }
                     SceneOp::InitVramAndCram => {
                         self.scene_scope.credits = None;
                     }

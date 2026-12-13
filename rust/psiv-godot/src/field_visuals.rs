@@ -8,9 +8,10 @@ use std::rc::Rc;
 use godot::prelude::*;
 
 use psiv_core::{PARTY_SLOTS, SCREEN_HEIGHT, SCREEN_WIDTH};
+use psiv_frame::sprites::{member_sheet, motion_pixel_position, npc_pixel_position, sequence_name};
 
 use super::cutscene::TemporarySpriteAsset;
-use super::view::{SpriteStrip, StripNode, camp_receipt_frame, sequence_name};
+use super::view::{SpriteStrip, StripNode, camp_receipt_frame};
 use super::window_palette::{WINDOW_LINE_ROM, WindowFamily, WindowLine, WindowNode, unlit_line};
 use super::{Field, Session};
 
@@ -96,10 +97,6 @@ impl Field {
             None => (walking, state.facing(), cell, offset),
         };
         let sequence = sequence_name(party_walking, party_facing);
-        let camp_field_anchor = self
-            .camp_menu
-            .as_ref()
-            .is_some_and(|menu| menu.bind().is_open() && !menu.bind().is_loot());
         // A paralysed or dead member, or one a conveyor belt carries, holds
         // its sequence's first frame (`FieldObj_UpdateStatus`); it starts
         // the sequence over when it thaws.
@@ -113,12 +110,7 @@ impl Field {
         if let (Some(party), Some(view)) = (self.party.as_mut(), self.party_view.as_ref()) {
             let frame = view.frame_at(self.party_sequence, self.anim_tick - self.party_seq_start);
             view.apply(party, frame, &self.cram.borrow());
-            let position = if camp_field_anchor {
-                view.draw_pos_camp(party_cell, party_offset)
-            } else {
-                view.draw_pos(party_cell, party_offset)
-            };
-            party.set_position(position);
+            party.set_position(view.draw_pos(party_cell, party_offset));
         }
 
         // The boarding event replaces the party body before it writes the
@@ -174,13 +166,7 @@ impl Field {
             let cram = self.cram.borrow();
             for (idx, member) in runtime.members().iter().skip(1).enumerate() {
                 let slot = idx + 1;
-                // Sheet by the CHARACTER in the slot, not the slot number.
-                let char_id = runtime
-                    .game()
-                    .party_slot(slot)
-                    .map(|c| c.0 as usize)
-                    .unwrap_or(slot);
-                let Some(sheet) = runtime.data().party_sheet(char_id) else {
+                let Some(sheet) = member_sheet(runtime, slot) else {
                     continue;
                 };
                 if let Some(drawn) = follower_drawn.get_mut(idx) {
@@ -266,12 +252,8 @@ impl Field {
                     let frame = camp_receipt_frame(entry.index, &entry.sheet)
                         .unwrap_or_else(|| view.frame_at(name, self.anim_tick));
                     view.apply(&mut entry.node, frame, &self.cram.borrow());
-                    let (x, y) =
-                        super::view::motion_pixel_position(w.cell, npc_offset, w.offset_16ths);
-                    entry.node.set_position(Vector2::new(
-                        (x - view.origin_x) as f32,
-                        (y - view.origin_y + view.frame_height) as f32,
-                    ));
+                    let anchor = motion_pixel_position(w.cell, npc_offset, w.offset_16ths);
+                    entry.node.set_position(view.node_position(anchor));
                 }
                 None => {
                     let npc = self.session.as_ref().and_then(|session| {
@@ -349,11 +331,8 @@ impl Field {
                 };
                 let frame = view.frame_at("idle_down", self.anim_tick);
                 view.apply(&mut entry.node, frame, &self.cram.borrow());
-                if let Some((x, y)) = object.destination {
-                    entry.node.set_position(Vector2::new(
-                        (x - view.origin_x) as f32,
-                        (y - view.origin_y + view.frame_height) as f32,
-                    ));
+                if let Some(anchor) = object.destination {
+                    entry.node.set_position(view.node_position(anchor));
                 }
                 continue;
             };
@@ -419,10 +398,7 @@ impl Field {
                 let strip = &draw.asset.strip;
                 node.set_z_index(draw.z_index);
                 strip.apply(node, draw.frame, &self.cram.borrow());
-                node.set_position(Vector2::new(
-                    (draw.position.0 - strip.origin_x) as f32,
-                    (draw.position.1 - strip.origin_y + strip.frame_height) as f32,
-                ));
+                node.set_position(strip.node_position(draw.position));
                 node.set_visible(scene_sprites_visible);
                 custom_slots.insert(draw.slot);
             }
@@ -646,10 +622,9 @@ fn temporary_position(
         .iter()
         .find(|a| matches!(a.actor, psiv_core::ActorRef::Npc(index) if index == slot))
     {
-        let (dx, dy) = actor.render_offset_16ths(step_frames);
-        return Some((
-            i32::from(actor.cell.x) * 16 + dx,
-            (i32::from(actor.cell.y) - 1) * 16 + dy,
+        return Some(npc_pixel_position(
+            actor.cell,
+            actor.render_offset_16ths(step_frames),
         ));
     }
     field

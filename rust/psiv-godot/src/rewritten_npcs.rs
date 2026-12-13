@@ -3,10 +3,9 @@
 
 use std::collections::HashSet;
 
-use godot::prelude::*;
+use psiv_frame::sprites::{npc_pixel_position, sequence_name};
 
 use super::Field;
-use super::view::sequence_name;
 
 struct RewrittenNpc {
     slot: usize,
@@ -43,9 +42,9 @@ impl Field {
                                 self.presentation.npc_art_tile(slot),
                                 rec.art_tile,
                             );
-                            let pos = (
-                                i32::from(npc.cell.x) * 16 + i32::from(npc.offset.x),
-                                (i32::from(npc.cell.y) - 1) * 16 + i32::from(npc.offset.y),
+                            let pos = npc_pixel_position(
+                                npc.cell,
+                                (i32::from(npc.offset.x), i32::from(npc.offset.y)),
                             );
                             Some(RewrittenNpc {
                                 slot,
@@ -89,10 +88,7 @@ impl Field {
             if let Some(node) = self.temporary_nodes.get_mut(&slot) {
                 let strip = &asset.strip;
                 strip.apply(node, frame, &self.cram.borrow());
-                node.set_position(Vector2::new(
-                    (pos.0 - strip.origin_x) as f32,
-                    (pos.1 - strip.origin_y + strip.frame_height) as f32,
-                ));
+                node.set_position(strip.node_position(pos));
                 node.set_visible(scene_sprites_visible);
                 custom_slots.insert(slot);
             }
