@@ -1,16 +1,74 @@
 //! Godot layer order and accessibility colours for the shared covers.
 
-use psiv_frame::transitions::TransitionKind;
+use godot::classes::{ColorRect, Material, Shader, ShaderMaterial};
+use godot::prelude::*;
+use psiv_frame::display::CoverPlane;
+use psiv_frame::transitions::{TransitionKind, TransitionVisual};
+
+/// The field's single screen read, below the later post-process canvas.
+/// A vec4 holds four consecutive channel values. Each RGB component reads
+/// its byte from the shared transfer without a hardware alpha blend.
+const COVER: &str = r#"shader_type canvas_item;
+render_mode unshaded, blend_disabled;
+uniform sampler2D game_pixels : hint_screen_texture, filter_nearest, repeat_disable;
+uniform vec4 channels[64];
+
+float remap(float sample_value) {
+    int index = int(round(clamp(sample_value, 0.0, 1.0) * 255.0));
+    return channels[index / 4][index % 4];
+}
+
+void fragment() {
+    vec3 pixel = textureLod(game_pixels, SCREEN_UV, 0.0).rgb;
+    COLOR = vec4(remap(pixel.r), remap(pixel.g), remap(pixel.b), 1.0);
+}"#;
+
+#[derive(Default)]
+pub(super) struct FadeMaterial {
+    shader: Option<Gd<ShaderMaterial>>,
+    level: Option<u8>,
+}
+
+impl FadeMaterial {
+    /// Only the first rectangle draws a partial full-screen black cover.
+    /// Full black, wipes, entry bands and accessibility colours keep the
+    /// ordinary solid material. Hidden rectangles never sample the screen.
+    pub(super) fn apply(&mut self, rect: &mut Gd<ColorRect>, visual: TransitionVisual) {
+        let Some(channels) = visual.black_ramp() else {
+            if self.level.take().is_some() {
+                rect.set_material(Gd::<Material>::null_arg());
+            }
+            return;
+        };
+        if self.level == Some(visual.level) {
+            return;
+        }
+        let material = self.shader.get_or_insert_with(|| {
+            let mut shader = Shader::new_gd();
+            shader.set_code(COVER);
+            let mut mat = ShaderMaterial::new_gd();
+            mat.set_shader(&shader);
+            mat
+        });
+        let mut packed = PackedColorArray::new();
+        for &[r, g, b, a] in channels.as_chunks::<4>().0 {
+            packed.push(Color::from_rgba8(r, g, b, a));
+        }
+        material.set_shader_parameter("channels", &packed.to_variant());
+        if self.level.is_none() {
+            rect.set_material(&*material);
+        }
+        self.level = Some(visual.level);
+    }
+}
 
 /// Scene fades sit below field windows. A uniform screen replaces every
 /// field surface, including a window whose text has already returned.
 pub(crate) fn z_index(kind: TransitionKind) -> i32 {
-    match kind {
-        TransitionKind::Screen(_) | TransitionKind::Band(_) => super::dialogue::Z_INDEX + 100,
-        TransitionKind::GameStart | TransitionKind::SceneFadeIn | TransitionKind::SceneFadeOut => {
-            600
-        }
-        TransitionKind::Doorway | TransitionKind::SceneStart => 25,
+    match kind.plane() {
+        CoverPlane::AboveWindows => super::dialogue::Z_INDEX + 100,
+        CoverPlane::Scene => 600,
+        CoverPlane::Field => 25,
     }
 }
 

@@ -158,6 +158,26 @@ impl Default for Frame {
 }
 
 impl Frame {
+    /// Start composition from a field layer once every higher plane has
+    /// been accounted for. A translucent cover must preserve gaps.
+    pub(crate) fn from_field(field: Layer) -> Self {
+        Self(field.0)
+    }
+
+    pub(crate) fn fill(&mut self, colour: [u8; 3]) {
+        self.0.drawn.fill(true);
+        for pixel in self.0.rgb.as_chunks_mut::<3>().0 {
+            *pixel = colour;
+        }
+    }
+
+    /// Remapping the rendered channels preserves all coverage gaps.
+    pub(crate) fn darken(&mut self, channels: &[u8; 256]) {
+        for byte in &mut self.0.rgb {
+            *byte = channels[usize::from(*byte)];
+        }
+    }
+
     /// A frame nothing has drawn: black and uncovered.
     #[must_use]
     pub fn new() -> Frame {

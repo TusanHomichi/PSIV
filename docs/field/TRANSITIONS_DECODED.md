@@ -46,8 +46,11 @@ is visible as approximately:
 ```
 
 Each changed level is held for two frames. `psiv_frame::transitions` represents the
-seven increments as integer levels `0..=7`; the field renderer maps that to a
-cover alpha only at the final presentation boundary.
+seven increments as integer levels `0..=7`. For a field cover, the client
+and software apply the same table of 256 rounded channel values per level.
+This is the existing approximation of a palette change. Live palette fades
+still use the CRAM model. A black cover darkens the rendered picture. It
+does not reconstruct the original palette.
 
 ## Doorway fade-through-black
 
@@ -69,7 +72,11 @@ At map-index change **N** (the 13079 crossing is the clearest sample):
 
 That is **13 frames out, 54 black-hold frames, and 13 frames in**: 80 frame
 ages from the map-change boundary. The renderer state is `Doorway`, with the
-new map loaded underneath the cover before the fade begins.
+new map loaded underneath the cover before the fade begins. At the six
+partial levels the shader reads the underlying field and looks up each
+channel in the shared table. A fixed-function alpha blend on the
+compatibility driver could differ by one step. The screen read stays on
+the game canvas, below the optional playfield filter.
 
 ## Battle-entry effect
 
@@ -161,15 +168,13 @@ dialogue renderer; it is not mislabeled as a scene-wide fade here.
 
 The title hand-off sample shows the existing title window shrinking for
 **eight frames, 880..887**, followed by a stepped title-image fade for
-**ten frames, 888..897**; the screen is black at **898**. The Godot field does
-not own the title image or its Plane A window, so the renderer preserves the
-measured eight-frame centered-window geometry as a black-to-field startup
-reveal. Its transition state remains alive for **18 frames**, matching the
-full retail hand-off interval; the visual cover is gone after the eight-frame
-window phase because there is no title plane to fade underneath it.
-
-This is deliberately documented as a presentation-surface boundary, not
-claimed as a literal title-screen recreation.
+**ten frames, 888..897**; the screen is black at **898**. At the handoff the client
+releases the title. It uses a black-to-field reveal with the same eight
+centred steps and keeps the transition active for **18 frames**. The field
+has no visible cover during the remaining ten. The
+[deviation](../source-notes/README.md#other-recorded-deviations) applies to
+this boundary. The [title picture](../scenes/SOFTWARE_FRAME.md#the-title)
+has its own comparison before the handoff.
 
 ## Implementation
 
@@ -177,13 +182,18 @@ claimed as a literal title-screen recreation.
   the frame ages, palette levels, doorway takeover and cover geometry. On
   the retail surface each startup tick opens another 40 columns and 28 rows.
   Reading the current visual leaves its age unchanged.
-- The Godot field still ticks the active transition at the start of each
-  step, before processing that step's events. [`field_overlay.rs`](../../rust/psiv-godot/src/field_overlay.rs)
-  supplies the camera bounds for the four wipe pieces and places battle bands
-  on the centered retail surface. [`transitions.rs`](../../rust/psiv-godot/src/transitions.rs)
-  keeps the Godot layer order and flash attenuation.
+- [`FieldDisplay`](../../rust/psiv-frame/src/display.rs) advances with the
+  field animation clock before events. It handles the doorway, teleport,
+  palette takeover, battle entry, defeat and one-step poison flash. A
+  reload replaces the doorway cover in the same event batch.
+- [`field_overlay.rs`](../../rust/psiv-godot/src/field_overlay.rs) places
+  covers in camera space. The wipe opens across the visible game field.
+  Only the widescreen option can extend it. Rounding the outer half-size
+  up before placing the rectangles keeps fractional margins off the
+  aperture at 3× zoom. [`transitions.rs`](../../rust/psiv-godot/src/transitions.rs)
+  maps the shared plane order to client nodes and attenuates flashes.
 
-The shared visual describes the cover. The software renderer does not draw
-it or count it toward frame coverage. Run the shared and shell tests with
-`cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test transitions`
-and `cargo test --manifest-path rust/Cargo.toml -p psiv-godot --lib transition`.
+See the [observed field](../scenes/SOFTWARE_FRAME.md#the-observed-field)
+for pixel coverage and the sandbox comparison. Run
+`cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test transitions --test software_frame`
+and `cargo test --manifest-path rust/Cargo.toml -p psiv-godot --lib field_overlay`.

@@ -115,6 +115,11 @@ agility and dexterity, and enemy paralysis clearing each turn.
 
 ## Other recorded deviations
 
+- **Title handoff.** The client releases the title art on entering the
+  field. It opens a black cover over the field using the eight steps of
+  tape 01's closing window and lets the remaining ten frames elapse
+  without the title-image fade. See the [timing and scope](../field/TRANSITIONS_DECODED.md#game-start-screen-wipe).
+
 - **Opt-in alternate battle RNG modes (`Fair` and `Seeded`).** On the cartridge,
   every battle roll draws from `UpdateRNGSeed2` (`$04239E`) over the shared
   `Lcg41` (`UpdateRNGSeed`, `ps4.asm:86066-86092`), implemented in

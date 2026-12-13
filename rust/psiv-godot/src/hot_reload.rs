@@ -515,7 +515,7 @@ impl Field {
         let watch_roots = watch_roots_for_source(&mod_boot.source);
         self.mod_title_state = Some(title_state);
         if !on_title {
-            self.animation.enter_field(&new_session);
+            self.animation.reload_field(&new_session);
         }
         self.session = Some(new_session);
         let _ = self.hot_reload.sync_watch_roots(&watch_roots);

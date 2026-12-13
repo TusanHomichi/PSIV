@@ -267,3 +267,56 @@ fn repeated_reads_do_not_spend_a_frame_even_when_the_cover_is_gone() {
         assert_eq!(transition.tick(), age >= 17);
     }
 }
+
+#[test]
+fn the_wipe_covers_the_margins_without_opening_them_in_the_field() {
+    let mut t = Transition::new(TransitionKind::GameStart);
+    for step in 1..=7 {
+        t.tick();
+        let TransitionGeometry::Wipe(wipe) = t.visual().unwrap().geometry else {
+            panic!("step {step} should show part of the field");
+        };
+        let open = step as f32;
+        // A 1280x800 client zoomed threefold, plus a wide player view.
+        for (outer, surface) in [
+            ([1280.0 / 3.0, 800.0 / 3.0], [320.0, 224.0]),
+            ([544.0, 260.0], [480.0, 224.0]),
+        ] {
+            let [w, h] = outer;
+            let [top, bottom, left, right] = wipe.rects_over([-w / 2.0, -h / 2.0, w, h], surface);
+            let near = |a: f32, b: f32| assert!((a - b).abs() < 0.0001, "{a} != {b}");
+            near(top[1] + top[3], -14.0 * open);
+            near(bottom[1], 14.0 * open);
+            near(left[0] + left[2], -surface[0] * open / 16.0);
+            near(right[0], surface[0] * open / 16.0);
+            near(right[0] + right[2], w / 2.0);
+            near(left[1], top[1] + top[3]);
+            near(left[1] + left[3], bottom[1]);
+            assert_eq!(top[2], w);
+            assert_eq!(bottom[2], w);
+        }
+    }
+}
+
+#[test]
+fn the_cover_rounds_each_channel_once_and_drops_the_transfer_at_black() {
+    let mut t = Transition::new(TransitionKind::SceneFadeOut);
+    for age in 0u32..14 {
+        let v = t.visual().unwrap();
+        let k = age.div_ceil(2);
+        if k == 0 || k == 7 {
+            assert!(v.black_ramp().is_none());
+        } else {
+            let row = v.black_ramp().expect("a partial fade");
+            for (value, &byte) in row.iter().enumerate() {
+                // Check the interval independently of how the table rounds.
+                let exact = value as u32 * (7 - k);
+                assert!(
+                    exact.abs_diff(u32::from(byte) * 7) <= 3,
+                    "age {age}, input {value}"
+                );
+            }
+        }
+        t.tick();
+    }
+}

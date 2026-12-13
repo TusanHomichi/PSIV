@@ -6,7 +6,6 @@
 
 use godot::prelude::*;
 use psiv_core::{PresentationOp, SceneOp};
-use psiv_frame::transitions::TransitionKind;
 
 use crate::Field;
 
@@ -29,14 +28,8 @@ impl Field {
                 .consume_picture_op(&op, |art, tile| presentation.art_loaded(art, tile));
         }
         match op {
-            // `Pal_FadeIn` and `PalFadeOut_ClrSpriteTbl` step the runtime's
-            // CRAM, which every surface draws from (#637). A palette that is
-            // not live draws baked colours, so the shell's cover stands in.
-            SceneOp::FadeIn if self.cram_live() => self.palette_fade_in_ends_cover(),
-            SceneOp::FadeOut if self.cram_live() => {}
-            SceneOp::FadeIn => self.start_transition(TransitionKind::SceneFadeIn),
-            SceneOp::FlightPlanet | SceneOp::FlightPan => {}
-            SceneOp::FadeOut => self.start_transition(TransitionKind::SceneFadeOut),
+            // The shared field display already sampled this op.
+            SceneOp::FadeIn | SceneOp::FadeOut | SceneOp::FlightPlanet | SceneOp::FlightPan => {}
             // `InitVRAMAndCRAMAfterFadeOut`: the runtime emits the op once
             // its `PalFadeOut_ClrSpriteTbl` has reached black.
             SceneOp::InitVramAndCram => {
@@ -210,7 +203,7 @@ impl Field {
                     .visuals
                     .set_character_visible(who.0, visible);
             }
-            PresentationOp::FieldReload { setup, fade } => self.present_field_reload(setup, fade),
+            PresentationOp::FieldReload { .. } => self.present_field_reload(),
             // The session's flight view carries the arrival name; no other
             // place-name window has a drawable yet.
             PresentationOp::PlaceNameWindow => {}
@@ -305,14 +298,6 @@ impl Field {
                     .visuals
                     .set_object_facing_word(slot, facing_word);
             }
-            // A runtime-owned fade up draws its own reveal from black, so it
-            // ends the doorway cover a scene map load started; `FadeIn` used
-            // to replace that cover (`psiv_frame::transitions::after_palette_fade_in`).
-            PresentationOp::VariablePaletteFade { fade_in: true, .. }
-            | PresentationOp::TwoLinePaletteFade { fade_in: true, .. } => {
-                godot_print!("scene presentation record consumed: {op:?}");
-                self.palette_fade_in_takes_over();
-            }
             // Palette records are applied by the runtime's CRAM model
             // (`Runtime::cram`), and the map, sprites, panels and dialogue
             // window draw from it (`cram_art`); its display bit is drawn by
@@ -366,14 +351,11 @@ impl Field {
     /// and the 16-frame fade are one `SceneFadeIn` of their sum, so the screen
     /// blacks out once, for the frames the runtime measured; nothing is drawn
     /// at the scene's `SceneEnded`.
-    fn present_field_reload(&mut self, setup: u16, fade: u16) {
+    fn present_field_reload(&mut self) {
         self.presentation.visuals.reload_field_objects();
         self.finish_cutscene_presentation();
         self.set_field_map_visible(true);
         self.load_map_visuals();
-        if fade > 0 {
-            self.start_reload_fade_in(setup + fade);
-        }
     }
 
     pub(crate) fn finish_cutscene_presentation(&mut self) {

@@ -8,7 +8,6 @@ use godot::classes::{CanvasLayer, HBoxContainer, Label, MarginContainer, VBoxCon
 use godot::global::HorizontalAlignment;
 use godot::prelude::*;
 
-use psiv_frame::transitions::TransitionKind;
 use psiv_runtime::{
     GameOverFrame, SaveSlotSummary, TitleEntry, TitleFrame, TitleView, TitleWindow,
 };
@@ -316,7 +315,7 @@ impl Field {
                 self.sync_visuals();
             }
         }
-        self.start_transition(TransitionKind::GameStart);
+        self.sync_transition();
         // A later game over builds a new title. Release the old nodes instead
         // of accumulating hidden copies.
         if let Some(screen) = self.title.take() {
@@ -371,10 +370,8 @@ impl Field {
         let Some(fade) = game_over else {
             return;
         };
-        if fade.frames == 0 {
-            self.start_transition(TransitionKind::SceneFadeOut);
-            return;
-        }
+        self.animation.display.game_over(&fade);
+        self.sync_transition();
         if !fade.title_restored {
             return;
         }
@@ -420,7 +417,7 @@ impl Field {
             layer.clear_red_flash();
             layer.window_destroy();
         }
-        self.transition = None;
+        self.animation.display.clear();
         self.sync_transition();
         self.set_letterbox(false);
         self.dispose_title_slot_details();

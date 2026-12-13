@@ -1,8 +1,9 @@
 //! The software rasterizer: the runtime's snapshot drawn into a [`Frame`]
 //! from the pack's indexed art, without an engine.
 //!
-//! The title fills the screen ([`crate::title`]). In the field, only the
-//! dialogue window ([`crate::dialogue`]) has final pixel coverage. Each
+//! The title fills the screen ([`crate::title`]). A bare field snapshot
+//! supplies the dialogue window ([`crate::dialogue`]). A continuously
+//! observed field also supplies the map, sprites and covers. Each
 //! pixel of that window is a palette index of art baked in the
 //! window line ([`crate::window::WindowLine`]), drawn as the live CRAM word at
 //! that index ([`psiv_data::color::cram_rgb`]): the VDP's own rule, which
@@ -54,8 +55,7 @@ pub enum Unsupported {
     /// line with an opaque colour 0. Or a map picture that will not decode,
     /// is not indexed, or draws a colour off the field's two lines.
     Art(String),
-    /// A map effect or camera state the map layer does not draw: patch
-    /// tiles, a layout variant, an art-cycle frame, conveyor belts, line
+    /// A map effect or camera state the map layer does not draw: line
     /// scroll, planes scrolled apart or a wrapping map, or a map update or
     /// effect entry the runtime itself reports it cannot apply.
     Effect(String),
@@ -231,8 +231,60 @@ impl Renderer {
             return Ok(sample.frame(&image));
         }
         refuse_unsupported(session, false)?;
+        self.with_dialogue(session, Frame::new())
+    }
+
+    /// Composes an observed field with live sprite playback, fades, the
+    /// dialogue window and the display state. Drawing never steps the clock.
+    /// Use [`Frame::covered`] even when the draw succeeds. An opaque cover
+    /// resolves the pixels it hides, a partial fade preserves coverage.
+    ///
+    /// # Errors
+    ///
+    /// The field or an overlying plane requires unsupported presentation.
+    pub fn render_field(
+        &self,
+        field: &crate::animation::AnimatedField<'_>,
+        pack: &PackOverlay,
+    ) -> Result<Frame, Unsupported> {
+        use crate::display::{CoverPlane, display_off_colour};
+        let session = field.session;
+        refuse_unsupported(session, false)?;
         let runtime = session.runtime();
-        let mut frame = Frame::new();
+        if runtime.scene_active() || field.animation.faulted || field.animation.scene_window {
+            return Err(Unsupported::Overlay(
+                "active or retained scene presentation",
+            ));
+        }
+        let display = field.animation.display;
+        let cover = display.transition();
+        // An entry cover can draw above even the disabled-display backdrop.
+        if cover.is_some_and(|cover| cover.kind().plane() == CoverPlane::AboveWindows) {
+            return Err(Unsupported::Overlay("a battle entry cover"));
+        }
+        if let Some(rgb) = display_off_colour(runtime.cram()) {
+            let mut frame = Frame::new();
+            frame.fill(rgb);
+            return Ok(frame);
+        }
+        if display.poison_flash() {
+            if runtime.dialogue_view().is_some() {
+                // They share a z-index. Node creation order would decide.
+                return Err(Unsupported::Overlay("a dialogue during a poison flash"));
+            }
+            let mut frame = Frame::new();
+            frame.fill([255, 0, 0]);
+            return Ok(frame);
+        }
+        let mut frame = Frame::from_field(field.field_layer(pack)?);
+        if let Some(visual) = cover.and_then(|cover| cover.visual()) {
+            visual.draw(&mut frame);
+        }
+        self.with_dialogue(session, frame)
+    }
+
+    fn with_dialogue(&self, session: &Session, mut frame: Frame) -> Result<Frame, Unsupported> {
+        let runtime = session.runtime();
         if let Some(view) = runtime.dialogue_view() {
             let cram = runtime.cram();
             let line = self.baked.and_then(|baked| {
