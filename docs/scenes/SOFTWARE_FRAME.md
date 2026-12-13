@@ -46,16 +46,11 @@ checks the following:
 `Renderer::render` draws no field plane, sprite, priority overlay, panel,
 transition or other window. Those pixels stay uncovered, and it refuses the
 title, battle, menus, map and panel scenes. The field map and its sprites
-are drawn apart, as layers ([below](#the-map-layer)). Three things block a
-full-frame comparison:
-
-- The sprite animation clock lives in the Godot shell, so the field layer
-  withholds every sprite whose frame that clock chooses
-  ([the field layer](#the-field-layer)).
-- The shell's own presentation is not in the runtime snapshot: fades,
-  cutscene cover and letterbox, and the VRAM blank.
-- The camp frame's wandering NPC holds a walk frame the runtime does not
-  keep; it is pinned by neither fixture, and the field layer withholds it.
+are drawn apart, as layers ([below](#the-map-layer)). A full frame still
+needs the shell's active fades, cutscene cover, letterbox and VRAM blank,
+along with sprite ordering and any missing animation history. In particular,
+the camp receipt's wanderer holds a walk frame absent from the session.
+The software field layer still withholds it.
 
 The choice window has no oracle pair. Its menu font draws an opaque colour
 0, which the slice refuses on a lit window line.
@@ -129,31 +124,71 @@ bridge's `node_position` places its nodes from. A sprite's pixels draw
 through its sheet's CRAM line while the CRAM is live, colour 0 transparent,
 and its strip's own colours while it is not.
 
-The session does not determine every sprite's frame. `field_sprites` lists
-such a sprite without one, and the layer leaves its whole rectangle
-uncovered below the overlay rather than drawing a guess. That is so for:
+### Animation at session ticks
 
-- a sequence of more than one frame, which runs on the shell's clock;
-- the party outside the camp, whose walk frame follows the pad;
-- an object a routine moves: the runtime keeps where it stands but not its
-  walk phase;
-- a resting object whose record, live facing or last direct talk turn
-  disagree on the idle frame. A talk turns the node, a shop can turn the
-  live object alone, and a refresh or scene end can rebuild the node from
-  its record.
+[`FieldAnimation`](../../rust/psiv-frame/src/animation.rs) owns the presentation
+tick, sequence starts and NPC turns. For a software replay, initialize
+`FieldAnimation` and `SceneVisuals` with `Default`, then call
+`animation.enter_field(&session)` at boot (tick zero). For each unpaused
+step, including each turbo step, advance in this order.
 
-Sprite order is not modelled either: where two drawn sprites' opaque pixels
-meet, those pixels are uncovered. Sprite pixels past the base picture's
+```rust
+animation.begin_tick(&mut scene, Some(session.activity()));
+let frame = session.frame(pad);
+if let Some(field) = animation.observe(&session, &frame) {
+    let sprites = field.field_sprites()?;
+    let layer = field.field_layer(&pack)?;
+}
+```
+
+The two reads are optional and repeatable. Keep observing every frame even
+when skipping a draw. A shell pause runs neither clock. The presentation
+tick advances through title, battle and menus, independently of
+`main_frame_count`. The pre-input activity gates temporary actor movement
+and elapsed playback through `Activity::runs_field_objects`. A sessionless
+debug fixture passes `None` and advances those actors every tick. Native
+pre-input capture at tick `t` sees the last completed draw, after `t - 1`
+session frames in a one-frame-per-tick replay.
+
+Godot interleaves the same model's `event`, `routed` and `sample` calls with
+its other presentation effects. A step in progress walks while the field
+has input. A held direction on `StepCompleted` keeps the stride across a
+landing. Followers share that decision with independent facings and sequence
+starts. A scripted actor displaces its slot. A sequence change or a frozen
+party slot rewinds the sequence. A scripted NPC keeps its last assigned
+anchor until the next node rebuild, including after a zero-return scene.
+A fault can leave party members hidden. Observed draws refuse the field
+until a scene reset or fresh entry clears that history.
+
+Map node rebuilds restore NPC record idles while retaining the presentation
+clock and party phases. Only a successful direct talk records a turn.
+Opening a shop across a counter updates the facing in the runtime and
+leaves that earlier turn on the node. Chests follow their live facing. Ordinary NPC
+sequences use the absolute tick, with routine motion or a scripted pose
+taking precedence. Beams and explicit scene mappings use their own indices.
+
+The snapshot-only functions `field_sprites` and `field_layer` remain useful
+on a field whose sprites have no retained scene state. Use `AnimatedField`
+across scenes. A snapshot alone cannot recover a scripted anchor or
+visibility retained on a fault. Snapshot draws withhold time-dependent
+sequences, the party outside camp, routine-driven objects, and idle frames
+where the record, live facing or last talk disagree. A withheld sprite has
+`frame: None` and leaves its rectangle uncovered below the overlay.
+`AnimatedField` resolves those frames from observed history, except for
+routine-driven objects under camp. The native debug receipt's special
+frame stays confined to Godot.
+
+Where two sprites’ opaque pixels meet, those pixels are uncovered because
+the layer lacks sprite ordering. Sprite pixels past the base picture's
 edge stay uncovered too. `field_layer` refuses everything `map_layer` refuses, a scene (the shell
 places its actors), a vehicle, a beam or eclipse-torch actor, an object a
 scene rewrote, and a sheet, frame, line or colour index the pack does not
 hold. The Godot client keeps a [scene visual state](../../rust/psiv-frame/src/scene.rs)
-alongside its music cues. It advances temporary actors once per tick when
-`Activity::runs_field_objects` permits it. A scene reset clears character hides,
+alongside its music cues. A scene reset clears character hides,
 the VRAM blank and the dialogue selection. Persistent objects and loaded art
-survive until field reload. The software layer sees only the session snapshot,
-which lacks that presentation history. After a field object creation or
-spawn the layer refuses the field until a map change clears that cast.
+survive until field reload. Neither software path draws this temporary cast.
+After a field object creation or spawn the layer refuses the field until a
+map change clears that cast.
 This includes objects that may already have despawned.
 
 `rust/psiv-frame/tests/oracle_field.rs` replays the same `camp-root` session
@@ -182,8 +217,13 @@ exactly`.
 
 `software_field.rs` runs on the sandbox, so hosted CI runs it:
 
-- A resting object draws at its record, and the party is withheld until
-  the camp owns the input.
+- Snapshot-only placement draws the resting object and withholds the party
+  until the camp owns the input.
+- Observed ticks draw the walk through a held landing, release and turn.
+  Skipping and repeating draws preserve playback. Omitting the landing
+  event changes the next step's frame and pixels.
+- A talk turn survives dialogue until a map refresh. A doorway replaces the
+  NPC cast without restarting the presentation clock.
 - A guide a talk turned to another idle frame is withheld, and drawn again
   once a talk turns it back; the other guide stays drawn.
 - In a lit copy whose sheets name their CRAM lines, a sprite draws its line
@@ -192,8 +232,9 @@ exactly`.
 - Drawing changes neither the layer nor the session, and the title is
   refused.
 
-Synthetic tests cover compositing a pre-positioned follower and overlapping
-sprites. The sandbox exercises an unlit palette and a chest without a sprite.
+Synthetic tests cover independent follower phases, freezing and scripted
+overrides, activity gates, direct mappings, temporary sequence selection
+and compositing overlapping sprites. The sandbox exercises an unlit palette and a chest without a sprite.
 Follower placement and visible chests still lack a session comparison.
 `Renderer::render` still refuses the camp, so the field layer is not yet
 part of a whole frame.

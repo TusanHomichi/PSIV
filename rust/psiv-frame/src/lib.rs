@@ -19,10 +19,13 @@
 //!   the field's CRAM lines, with the picture and palette rules the shell's
 //!   map shader uses;
 //! - [`transitions`]: cover timing, quantized levels and geometry;
+//! - [`animation`]: the field clock, sequence starts and NPC turns observed
+//!   between draws;
 //! - [`sprites`]: which field object the shell draws, with which sheet,
 //!   sequence, frame and screen position;
 //! - [`field`]: the field layer, the map's base picture, the field sprites
-//!   whose frame the session determines, then the priority overlay.
+//!   whose frame the session or its observed history determines, then the
+//!   priority overlay.
 //!
 //! Scene panels, transitions and the other windows are not drawn here yet,
 //! nor are sprites in a [`Frame`]: it leaves their pixels uncovered, and
@@ -31,10 +34,10 @@
 //! sit above them, so their coverage is the layer's alone, and a check
 //! compares them only where the oracle's own state shows nothing else there.
 //! The shell's own presentation state (its active [`transitions`], the
-//! cutscene cover and letterbox, the sprite animation clock) is not in the
-//! runtime's snapshot at all, so a software frame stands for a native capture
-//! only where none of it is active.
+//! cutscene cover and letterbox) is absent from the runtime snapshot. A
+//! software frame stands for a native capture only where none of it is active.
 
+pub mod animation;
 pub mod credits;
 pub mod dialogue;
 pub mod field;

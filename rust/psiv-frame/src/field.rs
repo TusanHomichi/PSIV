@@ -6,7 +6,7 @@
 //! then every field sprite, then the priority overlay, which the shell keeps
 //! above all field sprites (the pack's sheets carry no sprite priority bit).
 //! Which object draws, with which sheet, frame and position are the shared
-//! rules of [`crate::sprites`].
+//! rules of [`crate::sprites`] and [`crate::animation`].
 //!
 //! Like the map layer this is a [`Layer`], not a frame: the windows and any
 //! sprite the session's field does not own (a camp cursor, say) may sit
@@ -16,12 +16,12 @@
 //! covered where no sprite may draw. A sprite whose frame the session does
 //! not determine is *withheld* ([`FieldSprite::frame`] is `None`): its whole
 //! frame rectangle is uncovered below the overlay rather than drawn as a
-//! guess. That is so when the frame needs the shell's animation clock (a
-//! sequence of more than one frame), the pad (the party, unless the camp
-//! owns the input), an animation phase the runtime does not keep (an
-//! object a routine moves: tape 22's camp receipt holds a wanderer at rest
-//! on a walk frame), or the shell's history (a resting object's record,
-//! last talk turn and current facing may name different idle frames).
+//! guess. With the session alone this includes changing sequences, the
+//! party outside camp, routine-driven objects and ambiguous talk turns.
+//! Across scenes use [`AnimatedField`]. A snapshot has no record of an
+//! anchor retained on a node or visibility retained on a scene fault.
+//! [`AnimatedField`] adds playback history. It still withholds objects a
+//! routine moves under camp, where a walk frame may survive unseen.
 //! Sprite-over-sprite order is not modelled: where two drawn sprites'
 //! pixels meet, those pixels are uncovered.
 //!
@@ -38,6 +38,7 @@ use psiv_data::color::IndexLayout;
 use psiv_data::{PackOverlay, Sheet};
 use psiv_runtime::{Runtime, Session};
 
+use crate::animation::{AnimatedField, FieldAnimation};
 use crate::frame::{HEIGHT, Layer, Rect, WIDTH};
 use crate::indexed::Indexed;
 use crate::map::{MapPictures, field_pictures};
@@ -80,11 +81,43 @@ pub struct FieldSprite {
 /// vehicle, a beam or eclipse-torch object, or an object a scene rewrote; or
 /// an object whose sheet the pack does not have.
 pub fn field_sprites(session: &Session) -> Result<Vec<FieldSprite>, Unsupported> {
+    sprites(session, None)
+}
+
+impl AnimatedField<'_> {
+    /// Field sprites at this observed tick, including the walk and talk history.
+    ///
+    /// # Errors
+    ///
+    /// As [`field_sprites`].
+    pub fn field_sprites(&self) -> Result<Vec<FieldSprite>, Unsupported> {
+        sprites(self.session, Some(self.animation))
+    }
+
+    /// The field layer at this observed tick. Drawing never advances playback.
+    ///
+    /// # Errors
+    ///
+    /// As [`field_layer`].
+    pub fn field_layer(&self, pack: &PackOverlay) -> Result<Layer, Unsupported> {
+        layer(self.session, pack, Some(self.animation))
+    }
+}
+
+fn sprites(
+    session: &Session,
+    animation: Option<&FieldAnimation>,
+) -> Result<Vec<FieldSprite>, Unsupported> {
     refuse_unsupported(session, true)?;
     let runtime = session.runtime();
     if runtime.scene_active() {
         return Err(Unsupported::Overlay(
             "a scene, whose actors the shell places",
+        ));
+    }
+    if animation.is_some_and(|history| history.faulted) {
+        return Err(Unsupported::Overlay(
+            "a faulted scene with retained visibility",
         ));
     }
     if let Some(what) = object_refusal(runtime) {
@@ -110,36 +143,29 @@ pub fn field_sprites(session: &Session) -> Result<Vec<FieldSprite>, Unsupported>
     // Outside the camp the shell's walk flag reads the pad.
     let at_rest = session.camp_view().is_some();
     let mut sprites = Vec::new();
-    let state = runtime.state();
-    let members = runtime.members();
-    let party = std::iter::once((
-        0,
-        FieldObject::Leader,
-        state.cell(),
-        state.facing(),
-        state.render_offset_16ths(),
-    ))
-    .chain(members.iter().enumerate().skip(1).map(|(slot, member)| {
-        (
-            slot,
-            FieldObject::Follower(slot),
-            member.cell,
-            member.facing,
-            member.render_offset_16ths,
-        )
-    }));
-    for (slot, object, cell, facing, offset) in party {
+    for (slot, member) in runtime.members().into_iter().enumerate() {
+        let object = if slot == 0 {
+            FieldObject::Leader
+        } else {
+            FieldObject::Follower(slot)
+        };
         let sheet = member_sheet(runtime, slot)
             .ok_or_else(|| Unsupported::Art(format!("party slot {slot}'s sheet")))?;
-        let frame = at_rest
-            .then(|| clock_free_frame(&sheet_sequences(sheet), sequence_name(false, facing)))
-            .flatten();
-        sprites.push(place(
-            object,
-            sheet,
-            npc_pixel_position(cell, offset),
-            frame,
-        ));
+        let (anchor, frame) = if let Some(animation) = animation {
+            let pose = &animation.members()[slot];
+            (pose.anchor, Some(pose.frame(&sheet_sequences(sheet))))
+        } else {
+            let frame = at_rest
+                .then(|| {
+                    clock_free_frame(&sheet_sequences(sheet), sequence_name(false, member.facing))
+                })
+                .flatten();
+            (
+                npc_pixel_position(member.cell, member.render_offset_16ths),
+                frame,
+            )
+        };
+        sprites.push(place(object, sheet, anchor, frame));
     }
     let motions = runtime.object_motions();
     for object in map_objects(runtime) {
@@ -147,37 +173,43 @@ pub fn field_sprites(session: &Session) -> Result<Vec<FieldSprite>, Unsupported>
             .data()
             .sheet(&object.sheet)
             .ok_or_else(|| Unsupported::Art(format!("sheet {}", object.sheet)))?;
-        let sprite = match motions
+        let motion = motions
             .iter()
-            .find(|motion| motion.npc_index == object.index)
-        {
-            Some(motion) => {
-                let offset = runtime
-                    .map()
-                    .npcs()
-                    .get(object.index)
-                    .map_or((0, 0), |npc| {
-                        (i32::from(npc.offset.x), i32::from(npc.offset.y))
-                    });
-                let at = motion_pixel_position(motion.cell, offset, motion.offset_16ths);
-                place(FieldObject::Object(object.index), sheet, at, None)
-            }
-            None => {
-                // Rebuilding a node restores the record's idle. Direct talks
-                // turn the node, while a shop can turn just the live object.
-                let frame = resting_frame(
-                    &sheet_sequences(sheet),
-                    &object.idle,
-                    runtime.map().npcs().get(object.index).map(|npc| npc.facing),
-                    runtime.talk_facing(object.index),
-                );
-                place(
-                    FieldObject::Object(object.index),
-                    sheet,
-                    object.anchor,
-                    frame,
-                )
-            }
+            .find(|motion| motion.npc_index == object.index);
+        let id = FieldObject::Object(object.index);
+        let sprite = if let Some(animation) = animation {
+            let pose = animation
+                .npc(object.index)
+                .filter(|pose| pose.object.sheet == object.sheet)
+                .ok_or_else(|| {
+                    Unsupported::Sprite(format!(
+                        "object {} without matching playback",
+                        object.index
+                    ))
+                })?;
+            // The camp receipt holds a walk frame absent from session history.
+            // Never substitute the native debug fixture's pinned frame.
+            let frame =
+                (!(at_rest && motion.is_some())).then(|| pose.frame(&sheet_sequences(sheet), None));
+            place(id, sheet, pose.anchor, frame)
+        } else if let Some(motion) = motion {
+            let offset = runtime
+                .map()
+                .npcs()
+                .get(object.index)
+                .map_or((0, 0), crate::sprites::npc_offset);
+            let at = motion_pixel_position(motion.cell, offset, motion.offset_16ths);
+            place(id, sheet, at, None)
+        } else {
+            // Without playback a talk turn and a map rebuild can leave the
+            // same live facing but different frames on the node.
+            let frame = resting_frame(
+                &sheet_sequences(sheet),
+                &object.idle,
+                runtime.map().npcs().get(object.index).map(|npc| npc.facing),
+                runtime.talk_facing(object.index),
+            );
+            place(id, sheet, object.anchor, frame)
         };
         sprites.push(sprite);
     }
@@ -446,8 +478,16 @@ pub fn compose(
 /// Anything [`crate::map::map_layer`] or [`field_sprites`] refuses, or art
 /// [`SpriteStrips`] cannot draw.
 pub fn field_layer(session: &Session, pack: &PackOverlay) -> Result<Layer, Unsupported> {
+    layer(session, pack, None)
+}
+
+fn layer(
+    session: &Session,
+    pack: &PackOverlay,
+    animation: Option<&FieldAnimation>,
+) -> Result<Layer, Unsupported> {
     let pictures = field_pictures(session, pack)?;
-    let sprites = field_sprites(session)?;
+    let sprites = sprites(session, animation)?;
     let runtime = session.runtime();
     let strips = SpriteStrips::load(runtime, pack, &sprites)?;
     let cram = runtime.cram();

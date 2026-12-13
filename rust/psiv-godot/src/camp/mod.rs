@@ -187,7 +187,8 @@ impl Field {
         self.present_camp();
         self.present_destination();
         self.present_world_map();
-        self.sync_visuals(false);
+        self.sample_field(None);
+        self.sync_visuals();
     }
 
     /// Hands the camp node what the session shows, and places it.

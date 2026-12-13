@@ -4,28 +4,27 @@
 //! extension registration boilerplate. The event loop is deliberately
 //! ordered: `ScenePresentation` is consumed exactly where the runtime put it.
 
-use std::borrow::Cow;
-
 use crate::input::debug_trace;
 use crate::view::NpcNode;
 use crate::{Field, retail_pace_enabled};
 use godot::prelude::*;
 use psiv_core::WarpTrigger;
-use psiv_frame::sprites::sequence_name;
 use psiv_frame::transitions::TransitionKind;
 use psiv_runtime::{
     DialogueAction, DialogueSignal, Frame, NpcDialogueOpen, Routed, RuntimeEvent, SceneDialogueOpen,
 };
 
 impl Field {
-    /// Applies a batch of runtime events to the presentation. Returns whether
-    /// a step completed (the walk-animation bridge needs it).
-    pub(super) fn process_events(&mut self, events: Vec<RuntimeEvent>) -> bool {
-        let mut stepped = false;
+    /// Applies a batch of runtime events in presentation order.
+    pub(super) fn process_events(&mut self, events: Vec<RuntimeEvent>) {
         for event in events {
+            let rebuild = self
+                .session
+                .as_ref()
+                .is_some_and(|session| self.animation.event(session.runtime(), &event));
             match event {
                 RuntimeEvent::FieldPoisonFlash => self.flash_field_poison(),
-                RuntimeEvent::StepCompleted { .. } => stepped = true,
+                RuntimeEvent::StepCompleted { .. } => {}
                 RuntimeEvent::EncounterRolled { formation, music } => {
                     // Entry has begun: its runtime screens precede the battle
                     // view. The runtime names the theme the hand-off requests.
@@ -110,7 +109,7 @@ impl Field {
                     godot_print!("scene ended");
                     // A zero-return cutscene's `FieldReload` op already tore the
                     // scene down and drew the field; every other end does it here.
-                    if !std::mem::take(&mut self.field_reload_presented) {
+                    if rebuild {
                         self.finish_cutscene_presentation();
                         self.load_map_visuals();
                     }
@@ -165,8 +164,8 @@ impl Field {
                 }
                 // The frame's visibility pass shows a node it has; a map that
                 // loaded with this object cleared built none.
-                RuntimeEvent::NpcRestored { index } => {
-                    if !self.npc_nodes.iter().any(|npc| npc.index == index) {
+                RuntimeEvent::NpcRestored { .. } => {
+                    if rebuild {
                         self.load_map_visuals();
                     }
                 }
@@ -191,7 +190,6 @@ impl Field {
                 }
             }
         }
-        stepped
     }
 
     /// Presents what the dialogue did this frame.
@@ -205,7 +203,7 @@ impl Field {
             match signal {
                 DialogueSignal::Closed { .. } => {
                     if self.runtime().is_some_and(|rt| rt.scene_active()) {
-                        godot_print!("scene dialogue closed (t{})", self.anim_tick);
+                        godot_print!("scene dialogue closed (t{})", self.animation.tick());
                     }
                     // Get5/Run5 retain panels through their runtime fade and
                     // emit PanelDestroyAll only once the display is off.
@@ -311,6 +309,9 @@ impl Field {
     /// counter, and the sprite sequence a talk turns an object to.
     pub(super) fn present_routed(&mut self, routed: &[Routed]) {
         self.retail_pace.observe(routed);
+        if let Some(session) = self.session.as_ref() {
+            self.animation.routed(session.runtime(), routed);
+        }
         for item in routed {
             match *item {
                 Routed::Talk {
@@ -318,17 +319,7 @@ impl Field {
                     cell,
                     outcome,
                 } => match outcome {
-                    NpcDialogueOpen::Opened => {
-                        let toward = self.runtime().and_then(|rt| rt.talk_facing(npc_index));
-                        if let Some(toward) = toward {
-                            let name = sequence_name(false, toward);
-                            for entry in &mut self.npc_nodes {
-                                if entry.index == npc_index {
-                                    entry.idle = Cow::Borrowed(name);
-                                }
-                            }
-                        }
-                    }
+                    NpcDialogueOpen::Opened => {}
                     NpcDialogueOpen::NoBinding => {
                         godot_print!("talk: npc {npc_index} at {cell:?} has no dialogue binding");
                     }
@@ -358,13 +349,13 @@ impl Field {
                     godot_print!("debug: auto-closing scene dialogue entry {entry}");
                 }
                 Routed::SceneDialogueResume { .. } => {
-                    godot_print!("scene dialogue resume (t{})", self.anim_tick);
+                    godot_print!("scene dialogue resume (t{})", self.animation.tick());
                 }
                 Routed::SceneSystemLine { line, opened } => {
                     godot_print!("scene system line {line:?}: opened {opened}");
                 }
                 Routed::SceneDialogueResumeSkipped => {
-                    godot_print!("scene dialogue resume (t{})", self.anim_tick);
+                    godot_print!("scene dialogue resume (t{})", self.animation.tick());
                 }
             }
         }
@@ -408,7 +399,7 @@ impl Field {
         }
 
         self.present_routed(&frame.routed);
-        let stepped = self.process_events(frame.events);
+        self.process_events(frame.events);
         self.sync_battle_entry_screen();
         self.present_shop();
         self.present_destination();
@@ -426,19 +417,9 @@ impl Field {
         self.present_dialogue_signals(frame.window_signals);
         self.sync_dialogue_view();
 
-        // A landing tick with the key still held is mid-stride, not rest:
-        // without this, the idle frame flashes for one tick every step (the
-        // cartridge's animation free-runs and never sees such a gap). A frame
-        // the window owned has no field input, and drew no walk.
-        let walking = match frame.field_input {
-            None => false,
-            Some(input) => {
-                self.runtime().is_some_and(|rt| rt.state().is_stepping())
-                    || (stepped && input.direction().is_some())
-            }
-        };
         if !self.battle_presentation_active() {
-            self.sync_visuals(walking);
+            self.sample_field(frame.field_input);
+            self.sync_visuals();
         }
     }
 }

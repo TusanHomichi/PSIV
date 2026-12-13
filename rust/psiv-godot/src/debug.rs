@@ -125,7 +125,7 @@ impl Field {
             phase,
             window,
             title.map_or(-1, |view| view.cursor as i64),
-            self.anim_tick as i64,
+            self.animation.tick() as i64,
         ] {
             values.push(value);
         }
@@ -271,7 +271,7 @@ impl Field {
         let dialogue_view = rt.dialogue_view();
         let cram = self.cram.borrow().clone();
         let mut state = serde_json::json!({
-            "tick": self.anim_tick, "map": rt.map_id().0,
+            "tick": self.animation.tick(), "map": rt.map_id().0,
             "previous_map": rt.previous_map_id(), "world": rt.world_index(),
             "dungeon_exit": rt.dungeon_exit_index(),
             "cell": [rt.state().cell().x, rt.state().cell().y],
@@ -319,7 +319,7 @@ impl Field {
             "leader": self.leader_char,
             "active_npcs": rt.map().npcs().iter().enumerate().filter_map(|(i, npc)| npc.active.then_some(i)).collect::<Vec<_>>(),
             "npc_sheets": self.npc_nodes.iter().map(|npc| serde_json::json!({"index":npc.index,"sheet":npc.sheet})).collect::<Vec<_>>(),
-            "followers": self.follower_nodes.iter().filter(|(node, _, _)| node.is_visible()).count(),
+            "followers": self.follower_nodes.iter().filter(|node| node.is_visible()).count(),
             "inventory": rt.game().inventory().slots().as_slice(),
             "loot": rt.loot_state().map(|loot| format!("{:?}", loot.outcome)),
             "chests": rt.map().chests().iter().map(|chest| serde_json::json!({"flag":chest.flag,"claimed":rt.game().chest_is_open(chest),"cell":[chest.cell.x,chest.cell.y],"open":rt.map().chest_is_open_at_slot(chest.object_slot(rt.map().chest_slot_base()))})).collect::<Vec<_>>(),
@@ -395,7 +395,7 @@ impl Field {
     /// settled receipt observes the same update boundary as the simulation.
     pub(super) fn debug_hooks_tick(&mut self) {
         self.capture_debug_state();
-        if self.anim_tick == 30
+        if self.animation.tick() == 30
             && let Some(formation) = debug_config::hex_u16(DebugVar::EncounterEntry)
             && let Some(session) = self.session.as_mut()
         {
@@ -406,7 +406,7 @@ impl Field {
         let formation = debug_config::value(DebugVar::Battle)
             .or(vehicle_battle)
             .or_else(debug_config::battle_argument);
-        if self.anim_tick == 30
+        if self.animation.tick() == 30
             && let Some(formation) = formation
         {
             match debug_config::parse_hex_u16(formation) {
@@ -426,14 +426,14 @@ impl Field {
                 }
             }
         }
-        if self.anim_tick == 30
+        if self.animation.tick() == 30
             && let Some(spec) = debug_config::value(DebugVar::BattleWindow)
         {
             godot_print!("debug: starting battle with window {spec}");
             self.play_debug_battle_theme();
             self.start_window_debug_battle(spec);
         }
-        if self.anim_tick == 30 && crate::boot::debug_camp_fixture() {
+        if self.animation.tick() == 30 && crate::boot::debug_camp_fixture() {
             if self.runtime().is_some_and(|rt| rt.scene_active()) {
                 godot_error!(
                     "debug camp refused: a map-entry trigger already started a scene; \
@@ -447,7 +447,7 @@ impl Field {
                 self.debug_open_telepipe_towns();
             }
         }
-        if self.anim_tick == 30
+        if self.animation.tick() == 30
             && let Some(value) = debug_config::value(DebugVar::Shop)
             && let Ok(index) = value.parse::<usize>()
         {
@@ -463,10 +463,10 @@ impl Field {
             }
         }
         let event_frame = debug_event_frame(debug_config::value(DebugVar::EventFrame));
-        if event_frame.is_none() && self.anim_tick == 30 {
+        if event_frame.is_none() && self.animation.tick() == 30 {
             godot_error!("PSIV_DEBUG_EVENT_FRAME must be a decimal tick of at least 30");
         }
-        if event_frame == Some(self.anim_tick)
+        if event_frame == Some(self.animation.tick())
             && let Some(value) = debug_config::value(DebugVar::Event)
         {
             match debug_config::parse_hex_u16(value) {
@@ -525,11 +525,11 @@ impl Field {
     /// schedule names for this tick, the report built once for all of them.
     fn capture_debug_state(&self) {
         let paths: Vec<&str> = match debug_config::shot_schedule() {
-            Some(schedule) => debug_config::scheduled_at(schedule, self.anim_tick)
+            Some(schedule) => debug_config::scheduled_at(schedule, self.animation.tick())
                 .filter_map(|entry| entry.state.as_deref())
                 .collect(),
             None => debug_config::value(DebugVar::State)
-                .filter(|_| self.anim_tick == single_shot_frame())
+                .filter(|_| self.animation.tick() == single_shot_frame())
                 .into_iter()
                 .collect(),
         };
@@ -541,7 +541,7 @@ impl Field {
         };
         let state = runtime.game().snapshot();
         let report = serde_json::json!({
-            "tick": self.anim_tick,
+            "tick": self.animation.tick(),
             "main_frame_count": self.session.as_ref().map(Session::main_frame_count),
             "map": runtime.map_id().0,
             "cell": [runtime.state().cell().x, runtime.state().cell().y],
@@ -551,7 +551,7 @@ impl Field {
             "leader_sheet": self.leader_char,
             "beam_draws": runtime.bespoke_actors().iter().filter_map(|actor|
                 actor.beam_draw().map(|(visible, age)| serde_json::json!({"index": actor.npc_index(), "visible": visible, "age": age}))).collect::<Vec<_>>(),
-            "visible_followers": self.follower_nodes.iter().filter(|(node, _, _)| node.is_visible()).count(),
+            "visible_followers": self.follower_nodes.iter().filter(|node| node.is_visible()).count(),
             "characters": state.characters.iter().enumerate().filter_map(|(id, stats)| stats.as_ref().map(|stats| serde_json::json!({
                 "id": id, "hp": stats.curr_hp, "tp": stats.curr_tp, "status": stats.status,
                 "skill_uses": stats.curr_skill_uses,
@@ -584,7 +584,7 @@ impl Field {
     }
 
     pub(super) fn capture_debug_shot(&mut self) {
-        let at = self.anim_tick;
+        let at = self.animation.tick();
         let paths = shot_paths(at, || {
             let path = debug_config::value(DebugVar::Shot)?;
             let last = debug_config::value(DebugVar::ShotLast).and_then(|v| v.parse().ok());

@@ -230,7 +230,7 @@ impl Field {
             self.sync_title_mods(&view);
             self.sync_title_slot_details(&view);
             let ticks = view.ticks;
-            let anim_tick = self.anim_tick;
+            let anim_tick = self.animation.tick();
             title::title_debug_shot(self, anim_tick, ticks);
         }
         if let Some(erased) = frame.erased {
@@ -288,10 +288,13 @@ impl Field {
         self.tape_frames = 0;
         self.tape_last_pad = None;
         self.tape_save_writes = [0; 3];
+        if let Some(session) = self.session.as_ref() {
+            self.animation.enter_field(session);
+        }
         match entry {
             TitleEntry::Started { event_started } => {
                 self.load_map_visuals();
-                self.sync_visuals(false);
+                self.sync_visuals();
                 if event_started {
                     godot_print!("title: START — new game, firing Event_GameStart");
                     self.presentation.visuals.reload_field_objects();
@@ -316,7 +319,7 @@ impl Field {
                 godot_print!("title: CONTINUE loaded slot {}", slot + 1);
                 self.load_map_visuals();
                 self.play_map_music();
-                self.sync_visuals(false);
+                self.sync_visuals();
             }
         }
         self.start_transition(TransitionKind::GameStart);
@@ -423,7 +426,6 @@ impl Field {
             layer.clear_red_flash();
             layer.window_destroy();
         }
-        self.field_reload_presented = false;
         self.transition = None;
         self.sync_transition();
         self.set_letterbox(false);

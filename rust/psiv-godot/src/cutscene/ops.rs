@@ -18,7 +18,7 @@ impl Field {
         // The tick prefix is what lets a debug capture be paired with an
         // oracle tape frame: the op log becomes a timeline, not just an order.
         if crate::debug_config::present(crate::debug_config::DebugVar::SceneTicks) {
-            godot_print!("scene op t{}: {op:?}", self.anim_tick);
+            godot_print!("scene op t{}: {op:?}", self.animation.tick());
         }
         // Plane A's picture first: the DMA below shows what it staged.
         if let Some(layer) = self.cutscene_layer.as_mut() {
@@ -354,11 +354,6 @@ impl Field {
     }
 
     pub(crate) fn tick_cutscene_presentation(&mut self) {
-        // The session owns the ending's Start gate: the pad's Start edge is
-        // part of the frame it sends, and the shell only draws the result.
-        self.presentation
-            .visuals
-            .tick(self.session.as_ref().map(|session| session.activity()));
         if let Some(layer) = self.cutscene_layer.as_mut() {
             layer.bind_mut().tick();
             layer.bind_mut().place();
@@ -376,7 +371,6 @@ impl Field {
         self.finish_cutscene_presentation();
         self.set_field_map_visible(true);
         self.load_map_visuals();
-        self.field_reload_presented = true;
         if fade > 0 {
             self.start_reload_fade_in(setup + fade);
         }
@@ -416,7 +410,7 @@ impl Field {
             party.set_visible(visible);
         }
         for follower in &mut self.follower_nodes {
-            follower.0.set_visible(visible);
+            follower.set_visible(visible);
         }
         for npc in &mut self.npc_nodes {
             npc.node.set_visible(visible);

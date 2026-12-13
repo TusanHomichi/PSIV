@@ -280,8 +280,7 @@ struct Field {
     /// One entry per visible NPC on the current map.
     npc_nodes: Vec<NpcNode>,
     /// Follower sprites (party members after the leader), created on demand.
-    /// (node, active sequence, sequence start tick) per follower.
-    follower_nodes: Vec<(StripNode, &'static str, u64)>,
+    follower_nodes: Vec<StripNode>,
     /// Scene-owned objects have no map NPC index; their nodes live by scene
     /// slot and are hidden as soon as the presentation state expires them.
     temporary_nodes: BTreeMap<usize, StripNode>,
@@ -315,7 +314,7 @@ struct Field {
     cutscene_layer: Option<Gd<CutsceneLayer>>,
     /// Scene visuals and shell music cues, driven by ordered runtime events.
     presentation: PresentationState,
-    anim_tick: u64,
+    animation: psiv_frame::animation::FieldAnimation,
     /// Cinema-mode bars, shown while a scene or battle owns the authentic
     /// 320x224 frame. Four bars are needed in the wide field viewport: the
     /// extra horizontal margins are just as real as the top and bottom ones.
@@ -326,10 +325,6 @@ struct Field {
     transition_nodes: Vec<Gd<ColorRect>>,
     /// The rect drawn while the display bit is off (`display.rs`).
     display_off: Option<Gd<ColorRect>>,
-    /// Set when a zero-return cutscene's `FieldReload` op has already torn the
-    /// scene down and drawn the field; the scene's `SceneEnded` then only
-    /// hands control back. Cleared by that `SceneEnded`.
-    field_reload_presented: bool,
     /// The character id whose sheet the leader sprite currently uses.
     leader_char: u8,
     /// The retail pace's dismiss hold: used only when the debug autoclose
@@ -340,13 +335,6 @@ struct Field {
     /// pages a Speak press dismissed and so has to read the view before the
     /// frame spends the press. The session's own presses are the runtime's.
     dialogue_pad: Pad,
-    /// The party's active sequence and the tick it started, so animation
-    /// phase restarts at frame 0 on a sequence change — matching
-    /// `FieldObj_Move`'s reset-to-frame-0 rather than free-phase modulo.
-    party_sequence: &'static str,
-    party_seq_start: u64,
-    vehicle_sequence: &'static str,
-    vehicle_seq_start: u64,
     audio: Option<audio::AudioOutput>,
     settings_store: settings_store::SettingsStore,
     viewport_mask: Vec<Gd<ColorRect>>,
@@ -467,7 +455,7 @@ impl INode2D for Field {
             battle_field_visibility: None,
             cutscene_layer: None,
             presentation: PresentationState::default(),
-            anim_tick: 0,
+            animation: Default::default(),
             retail_pace: psiv_runtime::RetailPace::default(),
             retail_pace_logged: false,
             dialogue_pad: Pad::NEUTRAL,
@@ -475,12 +463,7 @@ impl INode2D for Field {
             transition: None,
             transition_nodes: Vec::new(),
             display_off: None,
-            field_reload_presented: false,
             leader_char: 0,
-            party_sequence: "",
-            party_seq_start: 0,
-            vehicle_sequence: "",
-            vehicle_seq_start: 0,
             audio: None,
             settings_store: settings_store::SettingsStore::default(),
             viewport_mask: Vec::new(),
@@ -738,6 +721,7 @@ impl INode2D for Field {
             audio.start();
         }
         self.audio = Some(audio);
+        self.animation.enter_field(&session);
         self.session = Some(session);
         self.attach_window_line();
 
@@ -777,7 +761,7 @@ impl INode2D for Field {
         self.sync_qol_settings();
         self.load_map_visuals();
         self.play_map_music();
-        self.sync_visuals(false);
+        self.sync_visuals();
         self.snap_smooth_camera();
         self.sync_viewport();
         self.start_transition(TransitionKind::GameStart);
@@ -811,10 +795,7 @@ impl INode2D for Field {
             .as_ref()
             .is_some_and(|session| session.title().is_some())
         {
-            self.anim_tick += 1;
-            self.clear_poison_flash();
-            self.tick_transition();
-            self.tick_cutscene_presentation();
+            self.begin_presentation_tick();
             self.drive_title_frame();
             self.sync_display(false);
             self.sync_viewport();
@@ -822,10 +803,7 @@ impl INode2D for Field {
         }
         let steps = self.turbo_steps();
         for step in 0..steps {
-            self.anim_tick += 1;
-            self.clear_poison_flash();
-            self.tick_transition();
-            self.tick_cutscene_presentation();
+            self.begin_presentation_tick();
             let battle_was_active = self.battle_presentation_active();
             if step == 0 {
                 self.debug_hooks_tick();
@@ -864,6 +842,17 @@ impl Field {
         if let Some(toast) = self.toast_layer.as_mut() {
             toast.bind_mut().push(tone, title, detail);
         }
+    }
+
+    /// One unpaused step, before debug hooks, session input or display.
+    fn begin_presentation_tick(&mut self) {
+        self.animation.begin_tick(
+            &mut self.presentation.visuals,
+            self.session.as_ref().map(Session::activity),
+        );
+        self.clear_poison_flash();
+        self.tick_transition();
+        self.tick_cutscene_presentation();
     }
 
     /// One observation point around every real session invocation. The title
