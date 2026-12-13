@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use psiv_compare::{CompareError, Region, compare};
+use psiv_compare::{CompareError, compare, parse_region};
 
 const USAGE: &str = "usage: presentation-rmse [--region x,y,width,height] GODOT.png ORACLE.png";
 
@@ -33,7 +33,7 @@ fn main() -> ExitCode {
             eprintln!("presentation-rmse: --region needs x,y,width,height\n{USAGE}");
             return ExitCode::from(2);
         };
-        match Region::parse(&value) {
+        match parse_region(&value) {
             Ok(parsed) => region = Some(parsed),
             Err(error) => {
                 eprintln!("presentation-rmse: {error}\n{USAGE}");

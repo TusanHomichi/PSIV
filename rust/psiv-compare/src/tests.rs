@@ -92,11 +92,11 @@ fn a_region_outside_the_frame_or_malformed_is_refused() {
         "a,b,c,d",
         "",
     ] {
-        assert!(Region::parse(text).is_err(), "{text:?}");
+        assert!(parse_region(text).is_err(), "{text:?}");
     }
-    assert_eq!(Region::parse("144,104,112,96").unwrap(), REGION);
+    assert_eq!(parse_region("144,104,112,96").unwrap(), REGION);
     assert_eq!(
-        Region::parse("0,0,320,224").unwrap().to_string(),
+        parse_region("0,0,320,224").unwrap().to_string(),
         "0,0,320,224"
     );
 }
@@ -216,7 +216,7 @@ fn a_region_whose_edges_overflow_is_refused() {
         format!("1,0,{max},1"),
         format!("0,1,1,{max}"),
     ] {
-        let error = Region::parse(&text).unwrap_err();
+        let error = parse_region(&text).unwrap_err();
         assert!(error.0.contains("not inside"), "{text}: {error}");
     }
 }
@@ -333,4 +333,48 @@ fn the_region_rmse_reads_only_the_region() {
         pixels: vec![0; 300],
     };
     assert!(region_rmse(&short, &base, REGION).is_err());
+}
+
+#[test]
+fn matching_truncated_or_padded_images_cannot_pass_a_full_frame_comparison() {
+    for size in [1, 3, 5, 7, 9] {
+        let wrong = Rgb {
+            width: 2,
+            height: 1,
+            pixels: vec![0; size],
+        };
+        assert!(
+            rmse(&wrong, &wrong).is_err(),
+            "accepted {size} bytes for two pixels"
+        );
+    }
+}
+
+#[test]
+fn an_overflowing_crop_is_refused_before_allocating() {
+    let bad = Region {
+        width: usize::MAX,
+        ..REGION
+    };
+    assert!(crop(&frame(), bad).is_err());
+}
+
+#[test]
+fn a_frame_pin_checks_the_full_decoded_image_at_its_capture_number() {
+    let reference = frame();
+    let pin = FrameReceipt::capture(12, reference.view().unwrap()).unwrap();
+    let decoded = read_rgb(&png(&reference)).unwrap();
+    decoded.verify_frame(12, &pin).unwrap();
+    assert!(decoded.verify_frame(11, &pin).is_err());
+    let changed = paint(&decoded, 0, 0, [0, 0, 1]);
+    assert_eq!(region_rmse(&decoded, &changed, REGION).unwrap(), 0.0);
+    assert!(changed.verify_frame(12, &pin).is_err());
+
+    let wide = Rgb {
+        width: WIDTH * 2,
+        height: HEIGHT / 2,
+        pixels: decoded.pixels,
+    };
+    let other = FrameReceipt::capture(12, wide.view().unwrap()).unwrap();
+    assert!(wide.verify_frame(12, &other).is_err());
 }

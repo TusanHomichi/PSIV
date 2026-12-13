@@ -565,17 +565,27 @@ dependencies = [
 
 [[package]]
 name = "kit-diag"
-version = "0.3.5"
-source = "git+https://github.com/TusanHomichi/reborn-kit?rev=18f9606beaf034689a1e6891d8b1bd4c81bf2aaa#18f9606beaf034689a1e6891d8b1bd4c81bf2aaa"
+version = "0.4.0"
+source = "git+https://github.com/TusanHomichi/reborn-kit?rev=e811d68febc44fe82cc60d9acc0eab5d802e0e7f#e811d68febc44fe82cc60d9acc0eab5d802e0e7f"
 dependencies = [
  "serde",
  "serde_json",
 ]
 
 [[package]]
+name = "kit-oracle"
+version = "0.4.0"
+source = "git+https://github.com/TusanHomichi/reborn-kit?rev=e811d68febc44fe82cc60d9acc0eab5d802e0e7f#e811d68febc44fe82cc60d9acc0eab5d802e0e7f"
+dependencies = [
+ "schemars",
+ "serde",
+ "sha2",
+]
+
+[[package]]
 name = "kit-pack"
-version = "0.3.5"
-source = "git+https://github.com/TusanHomichi/reborn-kit?rev=18f9606beaf034689a1e6891d8b1bd4c81bf2aaa#18f9606beaf034689a1e6891d8b1bd4c81bf2aaa"
+version = "0.4.0"
+source = "git+https://github.com/TusanHomichi/reborn-kit?rev=e811d68febc44fe82cc60d9acc0eab5d802e0e7f#e811d68febc44fe82cc60d9acc0eab5d802e0e7f"
 dependencies = [
  "kit-diag",
  "semver",
@@ -585,8 +595,8 @@ dependencies = [
 
 [[package]]
 name = "kit-settings"
-version = "0.3.5"
-source = "git+https://github.com/TusanHomichi/reborn-kit?rev=18f9606beaf034689a1e6891d8b1bd4c81bf2aaa#18f9606beaf034689a1e6891d8b1bd4c81bf2aaa"
+version = "0.4.0"
+source = "git+https://github.com/TusanHomichi/reborn-kit?rev=e811d68febc44fe82cc60d9acc0eab5d802e0e7f#e811d68febc44fe82cc60d9acc0eab5d802e0e7f"
 dependencies = [
  "kit-diag",
  "kit-pack",
@@ -950,6 +960,7 @@ dependencies = [
 name = "psiv-compare"
 version = "0.1.0"
 dependencies = [
+ "kit-oracle",
  "psiv-pack",
  "psiv-testkit",
  "serde",
@@ -992,6 +1003,7 @@ dependencies = [
 name = "psiv-frame"
 version = "0.1.0"
 dependencies = [
+ "kit-oracle",
  "psiv-compare",
  "psiv-core",
  "psiv-data",
@@ -999,7 +1011,6 @@ dependencies = [
  "psiv-runtime",
  "psiv-testkit",
  "serde_json",
- "sha2",
 ]
 
 [[package]]

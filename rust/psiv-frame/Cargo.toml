@@ -14,10 +14,10 @@ psiv-pack.workspace = true
 psiv-runtime.workspace = true
 
 [dev-dependencies]
+kit-oracle.workspace = true
 psiv-compare.workspace = true
 psiv-testkit.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
 
 [lints]
 workspace = true

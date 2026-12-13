@@ -15,7 +15,7 @@
 //! Nothing here reads a Godot capture or takes pixels from the oracle as
 //! input (`support/camp_root.rs`).
 
-use psiv_compare::{first_mismatch, read_rgb, region_rmse};
+use psiv_compare::{first_mismatch, region_rmse};
 use psiv_data::{GameData, PackOverlay};
 use psiv_frame::field::{
     FieldObject, FieldSprite, SpriteStrips, compose, field_layer, field_sprites,
@@ -74,7 +74,7 @@ fn the_field_layer_matches_the_oracle_s_sprites_and_planes() {
     ) else {
         return;
     };
-    let oracle = read_rgb(&frame).expect("the oracle frame decodes");
+    let oracle = camp_root::oracle_frame(&frame);
     let vdp = Vdp::parse(&vdp);
     let data = GameData::load(&pack).expect("the pack loads");
     let overlay = PackOverlay::base(&pack);

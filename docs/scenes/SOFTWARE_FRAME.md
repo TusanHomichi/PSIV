@@ -6,6 +6,14 @@ and the pack under `cargo test`, and these checks compare them with the
 oracle's frames. [Scene presentation](SCENE_PRESENTATION.md) owns the
 certified pairs and the capture doctrine they reuse.
 
+The frame tests pin the source PNG and, separately, the SHA-256 of the
+full decoded RGB24 image for each oracle frame. The decoded pin uses the
+shared `kit-oracle` receipt. `psiv-compare` owns PNG decoding, normalization
+to the retail screen and region parsing. The kit checks lengths and shapes
+before computing the first differing pixel or the regional RMSE. Matching
+the full reference pin verifies the decoder. The software comparison still
+covers only the regions drawn and checked below.
+
 ## The dialogue window
 
 The frame draws the field dialogue window from the native session and the

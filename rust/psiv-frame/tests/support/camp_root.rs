@@ -10,13 +10,13 @@
 //! inputs: without them a check skips, and with files whose bytes are not
 //! the pinned ones it fails.
 
-use psiv_compare::{Region, Rgb};
+use kit_oracle::FrameReceipt;
+use psiv_compare::{Region, Rgb, read_rgb};
 use psiv_core::StepFrames;
 use psiv_data::GameData;
 use psiv_frame::{HEIGHT, Layer, Rect, WIDTH};
 use psiv_runtime::{Pad, Session, camp_fixture};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 /// The shell opens the camp at tick 30 (`debug_hooks_tick`,
 /// `psiv-godot/src/debug.rs`).
@@ -83,12 +83,25 @@ pub fn pinned(path: &str, sha256: &str) -> Option<Vec<u8>> {
         }
         Err(error) => panic!("cannot read {path}: {error}"),
     };
-    let digest: String = Sha256::digest(&bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let digest = kit_oracle::sha256(&bytes);
     assert_eq!(digest, sha256, "{path} is not the pinned file");
     Some(bytes)
+}
+
+/// Pin all decoded RGB24 bytes as well as the original PNG file.
+pub fn oracle_frame(bytes: &[u8]) -> Rgb {
+    let pin = FrameReceipt::from_digest(
+        7675,
+        WIDTH,
+        HEIGHT,
+        "c0ddb501df6eea8b5c93aaba01e190c9640f87118b5a86f521bcea7cff01c097".into(),
+    )
+    .unwrap();
+    let oracle = read_rgb(bytes).expect("the oracle frame decodes");
+    oracle
+        .verify_frame(7675, &pin)
+        .expect("the full RGB frame matches");
+    oracle
 }
 
 /// One sprite the oracle's VDP draws.
