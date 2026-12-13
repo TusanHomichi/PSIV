@@ -9,6 +9,7 @@
 //!   for the shell to upload, separate from [`software`];
 //! - [`window`]: the window strip's nine roles, their flips, the cell order and
 //!   the palette line window art draws with;
+//! - [`text_plane`]: opening and staff text, glyph placement and crawl fades;
 //! - [`dialogue`]: the message box as a draw list (frame, glyphs, portrait,
 //!   YES/NO window, scroll arrow);
 //! - [`software`]: the rasterizer, which draws the dialogue window and refuses
@@ -43,6 +44,7 @@ pub mod map;
 pub mod scene;
 pub mod software;
 pub mod sprites;
+pub mod text_plane;
 pub mod transitions;
 pub mod window;
 

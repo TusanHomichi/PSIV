@@ -131,3 +131,11 @@ pub(crate) fn cut_word(
     }
     ImageTexture::create_from_image(&cell)
 }
+
+/// Convert an unscaled frame or atlas rectangle into Godot coordinates.
+pub(crate) fn frame_rect(r: psiv_frame::Rect) -> Rect2 {
+    Rect2::new(
+        Vector2::new(r.x as f32, r.y as f32),
+        Vector2::new(r.width as f32, r.height as f32),
+    )
+}

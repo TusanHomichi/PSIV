@@ -1,12 +1,13 @@
 //! RunText2 plane text for the opening and staff roll.
 
-use super::text_plane::TextPlane;
 use crate::cram_art::{CramState, IndexedArt, SharedCram};
+use crate::window_chrome::frame_rect;
 use godot::classes::{INode2D, ImageTexture, Node2D};
 use godot::prelude::*;
 use psiv_core::SceneOp;
 use psiv_data::color::IndexLayout;
 use psiv_data::{DialogueEntry, DialogueSet};
+use psiv_frame::text_plane::{Ink, TextPlane};
 
 /// The opening crawl is a separate drawable child so its CRAM text ramp does
 /// not modulate the opaque black/title image behind it. Its coordinates are
@@ -21,12 +22,7 @@ pub(super) struct TextPlaneLayer {
     /// The font on CRAM lines 0-3, one decode shared by the four.
     live_fonts: Vec<IndexedArt>,
     cram: Option<SharedCram>,
-    intro: bool,
     flight_caption: Option<String>,
-    colour: Color,
-    fade_direction: i8,
-    fade_tick: u8,
-    fade_frames_left: u8,
 }
 
 #[godot_api]
@@ -39,12 +35,7 @@ impl INode2D for TextPlaneLayer {
             plane: TextPlane::default(),
             live_fonts: Vec::new(),
             cram: None,
-            intro: false,
             flight_caption: None,
-            colour: Color::from_rgb(0.0, 0.0, 0.0),
-            fade_direction: 0,
-            fade_tick: 0,
-            fade_frames_left: 0,
         }
     }
 
@@ -58,75 +49,35 @@ impl INode2D for TextPlaneLayer {
         let Some(font) = self.font.clone() else {
             return;
         };
+        let Some(set) = self.set.as_ref() else {
+            return;
+        };
+        let [r, g, b] = self.plane.colour();
+        let crawl = Color::from_rgb(r, g, b);
         let caption = caption_colour(
             self.cram.as_ref().map(|cram| cram.borrow()).as_deref(),
-            self.colour,
+            crawl,
         );
         let mut quads = Vec::new();
-        let mut lines = Vec::new();
-        for y in 0..28 {
-            for x in 0..40 {
-                let Some(cell) = self.plane.cell(x, y) else {
-                    continue;
-                };
-                let Some(glyph) = self.set.as_ref().and_then(|set| set.glyph(cell.ch)) else {
-                    continue;
-                };
-                let texture = if self.intro {
-                    font.clone()
-                } else {
+        for blit in self.plane.glyphs(set, self.flight_caption.as_deref()) {
+            let (texture, colour) = match blit.ink {
+                Ink::Crawl => (font.clone(), crawl),
+                Ink::Caption => (font.clone(), caption),
+                Ink::Line(line) => {
                     let Some(cram) = self.cram.as_ref() else {
                         continue;
                     };
                     let Some(live) = self
                         .live_fonts
-                        .get_mut(usize::from(cell.line))
+                        .get_mut(usize::from(line))
                         .and_then(|art| art.texture(&cram.borrow()))
                     else {
                         continue;
                     };
-                    live
-                };
-                quads.push((
-                    texture,
-                    Rect2::new(
-                        Vector2::new(x as f32 * 8.0, y as f32 * 8.0),
-                        Vector2::new(8.0, 8.0),
-                    ),
-                    Rect2::new(
-                        Vector2::new(glyph.x as f32, glyph.y as f32 + f32::from(cell.half) * 8.0),
-                        Vector2::new(8.0, 8.0),
-                    ),
-                    if self.intro {
-                        self.colour
-                    } else {
-                        Color::WHITE
-                    },
-                ));
-            }
-        }
-        if let Some(caption) = self.flight_caption.as_deref() {
-            // GetPlaneAOffset d3=4,d4=$17 (:134662-134678), 8x16 font.
-            lines.push((caption, 32.0, 184.0));
-        }
-        for (line, x, y) in lines {
-            for (column, ch) in line.chars().enumerate() {
-                let Some(glyph) = self.set.as_ref().and_then(|set| set.glyph(ch)) else {
-                    continue;
-                };
-                quads.push((
-                    font.clone(),
-                    Rect2::new(
-                        Vector2::new(x + column as f32 * 8.0, y),
-                        Vector2::new(8.0, 16.0),
-                    ),
-                    Rect2::new(
-                        Vector2::new(glyph.x as f32, glyph.y as f32),
-                        Vector2::new(8.0, 16.0),
-                    ),
-                    caption,
-                ));
-            }
+                    (live, Color::WHITE)
+                }
+            };
+            quads.push((texture, frame_rect(blit.dest), frame_rect(blit.src), colour));
         }
         for (texture, dest, src, colour) in quads {
             self.base_mut()
@@ -168,13 +119,7 @@ impl TextPlaneLayer {
     }
 
     pub(super) fn draw_entry(&mut self, entry: &DialogueEntry, plane: u32, tile: u32) {
-        let line = entry
-            .pages
-            .first()
-            .and_then(|p| p.lines.first())
-            .map(String::as_str)
-            .unwrap_or_default();
-        if let Err(error) = self.plane.draw(plane, tile, line) {
+        if let Err(error) = self.plane.draw_entry(entry, plane, tile) {
             godot_error!("{error}: {plane:#010x}, {tile:#06x}");
         }
         self.refresh();
@@ -183,7 +128,7 @@ impl TextPlaneLayer {
     pub(super) fn consume(&mut self, op: &SceneOp) {
         self.plane.consume(op);
         if matches!(op, SceneOp::InitVramAndCram | SceneOp::LoadMap { .. }) {
-            self.clear();
+            self.base_mut().set_modulate(Color::WHITE);
         }
         self.refresh();
     }
@@ -200,56 +145,24 @@ impl TextPlaneLayer {
 
     pub(super) fn clear(&mut self) {
         self.plane.clear();
-        self.intro = false;
-        self.fade_direction = 0;
         self.base_mut().set_modulate(Color::WHITE);
         self.refresh();
     }
 
     pub(super) fn set_colour(&mut self, raw: u16) {
-        self.intro = true;
-        self.colour = cram_colour(raw);
+        self.plane.set_colour(raw);
         self.base_mut().queue_redraw();
     }
 
     pub(super) fn set_fade(&mut self, direction: i8) {
-        self.fade_direction = direction;
-        self.fade_tick = 0;
-        self.fade_frames_left = 20;
+        self.plane.set_fade(direction);
     }
 
     pub(super) fn tick(&mut self) {
-        if self.fade_direction == 0 || self.fade_frames_left == 0 {
-            return;
+        if self.plane.tick() {
+            self.base_mut().queue_redraw();
         }
-        self.fade_frames_left = self.fade_frames_left.saturating_sub(1);
-        self.fade_tick = self.fade_tick.wrapping_add(1);
-        if !self.fade_tick.is_multiple_of(4) {
-            return;
-        }
-        let channels = self.colour;
-        let step = 2.0 / 7.0;
-        let next = if self.fade_direction > 0 {
-            Color::from_rgb(
-                (channels.r + step).min(1.0),
-                (channels.g + step).min(1.0),
-                (channels.b + step).min(1.0),
-            )
-        } else {
-            Color::from_rgb(
-                (channels.r - step).max(0.0),
-                (channels.g - step).max(0.0),
-                (channels.b - step).max(0.0),
-            )
-        };
-        self.colour = next;
-        self.base_mut().queue_redraw();
     }
-}
-
-fn cram_colour(raw: u16) -> Color {
-    let channel = |shift: u16| f32::from((raw >> shift) & 0x7) / 7.0;
-    Color::from_rgb(channel(1), channel(5), channel(9))
 }
 
 /// The colour the font's glyphs are baked in: `Pal_Init_Line_3`'s word 15,
@@ -275,7 +188,7 @@ fn caption_colour(cram: Option<&CramState>, crawl: Color) -> Color {
 
 #[cfg(test)]
 mod tests {
-    use super::{CramState, GLYPH_WORD, caption_colour, cram_colour};
+    use super::{CramState, GLYPH_WORD, caption_colour};
 
     fn live(word: u16) -> CramState {
         let mut words = [0; 64];
@@ -296,7 +209,8 @@ mod tests {
     /// level a fade-out pass leaves, black at its end.
     #[test]
     fn the_caption_is_drawn_in_the_live_text_word() {
-        let crawl = cram_colour(0x0EEE);
+        let [r, g, b] = psiv_frame::text_plane::crawl_colour(0x0EEE);
+        let crawl = godot::prelude::Color::from_rgb(r, g, b);
         for word in [0x0EEE, 0x0DDD, 0x0CCC, 0x0864, 0x0222, 0x0000] {
             assert_eq!(
                 glyph(caption_colour(Some(&live(word)), crawl)),
@@ -311,7 +225,8 @@ mod tests {
     /// caption.
     #[test]
     fn a_palette_that_is_not_live_keeps_the_layer_colour() {
-        let crawl = cram_colour(0x0EEE);
+        let [r, g, b] = psiv_frame::text_plane::crawl_colour(0x0EEE);
+        let crawl = godot::prelude::Color::from_rgb(r, g, b);
         let mut cram = live(0);
         let words = *cram.words();
         cram.update(false, &words, cram.revision());
