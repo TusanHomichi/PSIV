@@ -27,7 +27,6 @@ mod window;
 #[path = "temporary_sprite_asset.rs"]
 mod temporary_sprite_asset;
 mod text_layer;
-mod text_plane;
 
 use std::collections::BTreeMap;
 use std::rc::Rc;

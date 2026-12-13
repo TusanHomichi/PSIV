@@ -195,12 +195,7 @@ impl DialogueWindow {
     /// `blit` on its texture, or `None` for art the node does not hold (a
     /// portrait that failed to load, a YES/NO window the pack lacks).
     fn quad(&self, view: &WindowView, blit: &Blit) -> Option<Quad> {
-        let rect = |r: psiv_frame::Rect| {
-            Rect2::new(
-                Vector2::new(r.x as f32, r.y as f32),
-                Vector2::new(r.width as f32, r.height as f32),
-            )
-        };
+        use crate::window_chrome::frame_rect as rect;
         let dest = rect(blit.dest());
         let texture = match blit.art {
             Art::Window(role) => return Some(view.tiles.quad(role, dest)),

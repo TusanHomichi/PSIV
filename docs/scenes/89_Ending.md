@@ -316,7 +316,10 @@ The CRAM model (`rust/psiv-runtime/src/cram/ending.rs`, arithmetic in
   second loop's white.
 
 The four staff entries now use the shared `RunText2` plane-text consumer
-(`psiv-godot/src/cutscene/text_plane.rs` and `text_layer.rs`). Their buffer
+in [psiv-frame](../../rust/psiv-frame/src/text_plane.rs). It selects the glyph
+halves, destinations and palette lines and advances the opening crawl's
+fade. The [Godot layer](../../rust/psiv-godot/src/cutscene/text_layer.rs)
+binds the textures and applies the modulation. The staff entries' buffer
 origins are tile column 3, rows 8/11/14/17: pixels `(24,64)`, `(24,88)`,
 `(24,112)` and `(24,136)` in the 320×224 surface. The `vram` field is
 `RunText2`’s d3 tile/attribute word, not a screen address: `$C100/$C180/$C200/
