@@ -22,6 +22,17 @@ pub struct BattleSetup {
     pub enemies: Vec<EnemyPlacement>,
 }
 
+/// A diagnostic fixture installs a view at an explicitly seeded phase
+/// before the first loop. Advancing here as well would count that loop
+/// twice on the preemptive window fixture. Live battles use the session's
+/// complete frame instead, including its initial update.
+pub fn fixture_frame(view: BattleView) -> psiv_runtime::BattleFrame {
+    psiv_runtime::BattleFrame {
+        view: Some(view),
+        ..psiv_runtime::BattleFrame::default()
+    }
+}
+
 impl BattleSetup {
     /// The entry upload freezes the first overlay advance for the whole roll.
     pub fn from_load(

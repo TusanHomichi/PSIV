@@ -76,7 +76,7 @@ Chapters are the 50 of `routes/main.json` at digest `40c7f505ecc5c357`
 | `native_rimit.gd` | RIMIT on a group, sleep and paralysis, paid TP | No policy casts it | Kept |
 | `native_battle_recovery.gd` | ANTI, RIMPA, REVER and REGEN cast in battle by an injured original-record party | Policies cure with the camp after a fight and with the healing technique they choose | Kept |
 | `native_enemy_attacks.gd` | DEFEND through COMD until Acid Breath runs, then a win | No policy defends | Kept |
-| `native_flash_attack.gd` + `verify_native_flash_attack.py` | Formations `$12` (Locusta) and `$13` (Sand Newt), two enemies each whose attack art #214 defers, against the battle-window fixture's tape 07 party: at least three flash-only attacks under DEFEND until every body is at rest, with no orphan node and no node added to an enemy body (#92) | No policy defends, and the tape reads no orphan count inside a battle | Kept |
+| `native_flash_attack.gd` + `verify_native_flash_attack.py` | Formations `$12` (Locusta) and `$13` (Sand Newt), two enemies each whose attack art #214 defers, against the battle-window fixture's tape 07 party: at least three flash-only attacks under DEFEND until every body is at rest, with no orphan node and no node added to the battle display (#92) | No policy defends, and the tape reads no orphan count inside a battle | Kept |
 | `native_combat.gd` | A real battle from the debug selector: RES, FOI on a second enemy, GELUN, with captures of the technique list and target page | Policy choices only; no capture | Kept (capture observer) |
 | `native_skills.gd` | EARTH, VORTEX and VISION through the skill window, uses re-read after the round, with captures | As above | Kept (capture observer) |
 | `native_items.gd` | Dynamite on an enemy, Monomate on an ally, poison cure, item reservation, with captures | As above | Kept (capture observer) |
@@ -129,7 +129,7 @@ already covered. Keep them while those rendering paths ship.
 
 | Driver | Observation a replacement needs |
 |---|---|
-| `native_battle_load.gd` | Stage, enemy visibility and camera framing through 20 loading frames and the first frame after loading. Fixtures with `PSIV_LOAD_REQUIRE_BARS=1` also require scene bars |
+| `native_battle_load.gd` | Stage, enabled enemies and camera framing through 20 loading frames and the first frame after loading. A live renderer also checks the texture at every frame (`PSIV_LOAD_REQUIRE_UPLOADS=1` requires this). Fixtures with `PSIV_LOAD_REQUIRE_BARS=1` also require scene bars |
 | `native_temporary_palette.gd` | A temporary sprite retains the colours of line 3 while line 1 cycles |
 | `native_vehicle_palette.gd` | Vehicle sheet pixels and line 3 change together while line 2, transparency and position stay fixed |
 | `native_window_palette.gd` | Hiding or changing one material affects only windows using that palette line |

@@ -38,7 +38,7 @@ impl Body {
             Err(error) => {
                 // As in the bridge, an unavailable optional pose leaves
                 // the idle body in place. Comparisons require declared art.
-                assets.missing_actor(error)?;
+                assets.invalid_art(error)?;
                 None
             }
         };
@@ -86,7 +86,7 @@ impl PartyPlane {
             for member in &setup.party {
                 match Body::load(art, assets, member) {
                     Ok(body) => plane.bodies.push(body),
-                    Err(error) => assets.missing_actor(error)?,
+                    Err(error) => assets.invalid_art(error)?,
                 }
             }
         }
@@ -107,12 +107,12 @@ impl PartyPlane {
                 Err(error) => {
                     // The client used to skip just Fusion when a mod
                     // supplied a bad image. Party poses must still update.
-                    assets.missing_actor(error)?;
+                    assets.invalid_art(error)?;
                     return self.select(view, &[], Err);
                 }
             }
         }
-        self.select(view, &view.fusion, |error| assets.missing_actor(error))
+        self.select(view, &view.fusion, |error| assets.invalid_art(error))
     }
 
     pub(super) fn select(

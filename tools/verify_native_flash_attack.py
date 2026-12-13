@@ -3,9 +3,9 @@
 
     python3 tools/verify_native_flash_attack.py [--no-build] [--case NAME=FORMATION ...]
 
-`EnemySprite::begin_attack` (rust/psiv-godot/src/battle/attack.rs) tints the
-body instead of drawing a sheet layer when an enemy's attack art is deferred:
-the flash-only branch, which once leaked one unparented Sprite2D per attack
+The attack sampler (rust/psiv-frame/src/battle/attack.rs) selects a body
+tint for deferred art. This flash-only branch once leaked one unparented
+Sprite2D per attack
 (#92). Since #214 exactly the enemies `oracle/fixtures/battle_animation_remainder.json`
 names take it (rust/psiv-check/tests/flash_only_attack_census.rs pins that set).
 This drives the branch in Godot. Each case starts a real battle on a formation
@@ -20,9 +20,9 @@ and every body is back at rest. A case passes only when (`verdict`):
 - the driver finished and Godot's orphan-node monitor counted a test orphan;
 - at least `ATTACKS` attacks took the flash branch and none drew a sheet layer;
 - every attacker is an enemy the receipts name;
-- each flash attack tinted the body and added no child to it;
+- each flash attack tinted the body and added no child to the display;
 - no orphan node existed at the battle's start, on any tick of it, or after
-  the attacks' cleanup, and every body ends untinted with its idle children.
+  the attacks' cleanup, and every body ends untinted with the display back at its idle child count.
 
 The cases are two receipt routine bodies, two enemies each, so each body
 attacks more than once: Locusta (formation `$12`, routine `0x010C7C`) and Sand

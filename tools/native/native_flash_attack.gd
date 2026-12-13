@@ -3,9 +3,9 @@
 # (PSIV_DEBUG_BATTLE_WINDOW=top, PSIV_DEBUG_BATTLE_FORMATION): the party
 # DEFENDs through COMD every round, so the enemies' ordinary turns play their
 # attacks, until PSIV_FLASH_ATTACKS attacks (sheet or flash: the verifier
-# requires each to be the flash-only branch of `EnemySprite::begin_attack`)
+# requires each to be the flash-only branch of the shared attack sampler)
 # have run and every body is at rest again. Each tick it records the enemy
-# bodies' attack state (`EnemySprite::debug_attack`) and Godot's orphan-node
+# paint state, the display sprite's child count and Godot's orphan-node
 # count. The verdict is the verifier's, from the report written to
 # PSIV_FLASH_REPORT; this script only drives and observes.
 extends SceneTree
@@ -28,6 +28,7 @@ var attacks_seen := 0
 var settle := -1
 var in_battle := false
 var stopped := false
+var stage: Node
 
 func _initialize():
     wanted = int(OS.get_environment("PSIV_FLASH_ATTACKS"))
@@ -77,6 +78,21 @@ func _physics_process(_delta):
             stop("no battle started by tick %d" % NO_BATTLE_TICKS)
         elif in_battle:
             stop("the battle ended before %d attacks" % wanted)
+        return false
+    if stage == null:
+        for child in game.get_children():
+            if child.get_class() == "BattleScreen":
+                stage = child
+                break
+    if stage == null or stage.get_child_count() != 1 or not stage.get_child(0) is Sprite2D:
+        stop("expected a single battle display")
+        return false
+    var display: Sprite2D = stage.get_child(0)
+    if not display.is_visible_in_tree() or display.texture == null or display.get_child_count() != 0:
+        stop("unexpected display visibility, texture or child count")
+        return false
+    if DisplayServer.get_name() != "headless" and not stage.call("debug_upload_matches"):
+        stop("attack texture differs from the prepared frame")
         return false
     if not in_battle:
         in_battle = true

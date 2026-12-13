@@ -23,8 +23,9 @@ impl Field {
     /// the fixture hands the node a static view.
     pub(crate) fn start_oracle_debug_battle(&mut self) {
         let (setup, view) = command_idle_fixture(self.runtime());
-        self.begin_battle_presentation(setup, "oracle tape-07 command idle receipt");
-        self.set_battle_view(view);
+        if self.begin_battle_presentation(setup, "oracle tape-07 command idle receipt") {
+            self.set_fixture_view(view);
+        }
     }
 
     /// Presents real formation `$0F7` with the newly exact Worker Pod attack
@@ -83,11 +84,11 @@ impl Field {
         let Some(view) = frame.view else {
             return;
         };
-        self.begin_battle_presentation(
-            setup,
-            "formation 0x0f7 newly-exact Worker Pod attack probe",
-        );
-        self.set_battle_view(view);
+        if self
+            .begin_battle_presentation(setup, "formation 0x0f7 newly-exact Worker Pod attack probe")
+        {
+            self.set_fixture_view(view);
+        }
     }
 
     /// Presents tape 07's first battle (formation `$8A`) with the command
@@ -131,7 +132,8 @@ impl Field {
             };
             setup
         };
-        self.begin_battle_presentation(setup, "tape-07 battle with a command window open");
-        self.set_battle_view(view);
+        if self.begin_battle_presentation(setup, "tape-07 battle with a command window open") {
+            self.set_fixture_view(view);
+        }
     }
 }
