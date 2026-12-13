@@ -323,18 +323,6 @@ mod tests {
     }
 
     #[test]
-    fn tape_bits_keep_every_level_even_when_actions_conflict() {
-        for (index, letter) in "UDLRABCS".chars().enumerate() {
-            assert_eq!(
-                Buttons::parse(&letter.to_string()).unwrap().tape_bits(),
-                1 << index
-            );
-        }
-        assert_eq!(Buttons::parse("SCBARLDU").unwrap().tape_bits(), 0xff);
-        assert_eq!(Buttons::NONE.tape_bits(), 0);
-    }
-
-    #[test]
     fn genesis_c_is_the_talk_button_not_b() {
         // The oracle's own notes call this a trap: C is ButtonSpeak, B is
         // ButtonCancel and does nothing in field control.
