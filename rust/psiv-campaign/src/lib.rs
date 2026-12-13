@@ -26,7 +26,8 @@
 //!   left an earlier run's chapters alone.
 //!
 //! [`verify_continue`] checks the bytes the native CONTINUE driver's resave
-//! may change.
+//! may change; [`resume_check`] resumes a completed run from every chapter
+//! save and holds the halts to the resume manifest.
 //!
 //! The planner plans; the runner moves the party, with pad presses only.
 
@@ -57,6 +58,7 @@ pub mod prefix;
 pub mod probe;
 pub mod recovery;
 pub mod replay;
+pub mod resume_check;
 pub mod route;
 pub mod runner;
 pub mod ship;

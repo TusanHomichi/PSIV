@@ -170,7 +170,7 @@ gate result from that receipt. Old timestamped receipts under `build/gate/` and
 `cargo run --manifest-path rust/Cargo.toml -p psiv-release -- prune-receipts --dry-run`.
 
 For full hosted-CI coverage, steward worktree isolation (`tools/gate_worktree.py`),
-`verify_candidate.py` / `resume_check.py`, float guard rules, verification
+`verify_candidate.py` / `psiv-campaign resume-check`, float guard rules, verification
 tiers, flaky-test quarantine, and native/original-game comparison policy, see
 [verification and gate coverage](development/verification.md#hosted-ci-steward-gate-and-candidate-verification).
 

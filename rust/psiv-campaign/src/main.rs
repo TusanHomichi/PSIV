@@ -18,6 +18,8 @@
 //! psiv-campaign prefix-check <base.tape> <base-report.json> <run.tape> <run-save-dir>
 //! psiv-campaign verify-continue --source FILE --source-sha256 HEX --resaved FILE
 //!                               --receipt FILE --out FILE
+//! psiv-campaign resume-check (--run DIR | --evaluate DIR) [--route FILE] [--manifest FILE]
+//!                            [--pack DIR] [--binary FILE] [--out DIR] [--jobs N]
 //! ```
 //!
 //! Map ids are decimal or `0x` hex. The pack defaults to `$PSIV_PACK`, then
@@ -27,11 +29,14 @@
 //! impossible plan, 2 a usage or input error. `run` and `replay`: 0 the run
 //! completed, 2 the run halted (a report was written), 1 a usage or setup
 //! error. `sweep` returns the run status, or 2 for a refused sweep.
-//! `verify-continue`: 0 the resave passes (its report is written), 1 it
-//! fails, 2 a usage or input error. The `validate`/`plan` and `run`/`replay`
+//! `verify-continue` returns 0 when the resave passes, 1 when it fails and 2
+//! for usage or input errors. `resume-check` returns 0 when the outcomes match
+//! the manifest, 1 on a mismatch and 2 when the check cannot run
+//! (`psiv_campaign::resume_check`). The `validate`/`plan` and `run`/`replay`
 //! families differ because `validate` and `plan` shipped first with R0, and a
 //! verified command's statuses are not changed under it.
 
+mod resume_cmd;
 mod run_cmd;
 mod sweep;
 
@@ -56,7 +61,8 @@ psiv-campaign save-probe-tape <slot.sram> <out.tape> [neutral-frames]\n  \
 psiv-campaign split-tape <run.tape> <report.json> <out-dir>\n  \
 psiv-campaign prefix-check <base.tape> <base-report.json> <run.tape> <run-save-dir>\n  \
 psiv-campaign probe <route.json> --chapter ID --from-save FILE --trials N [--spacing FRAMES] [--work-dir DIR] [--report OUT] [--pack DIR]\n  \
-psiv-campaign verify-continue --source FILE --source-sha256 HEX --resaved FILE --receipt FILE --out FILE";
+psiv-campaign verify-continue --source FILE --source-sha256 HEX --resaved FILE --receipt FILE --out FILE\n  \
+psiv-campaign resume-check (--run DIR | --evaluate DIR) [--route FILE] [--manifest FILE] [--pack DIR] [--binary FILE] [--out DIR] [--jobs N]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -70,6 +76,7 @@ fn main() -> ExitCode {
         Some("prefix-check") => run_cmd::cmd_prefix_check(&args[1..]),
         Some("probe") => run_cmd::cmd_probe(&args[1..]),
         Some("verify-continue") => cmd_verify_continue(&args[1..]),
+        Some("resume-check") => resume_cmd::cmd_resume_check(&args[1..]),
         _ => run_cli(2, || run(&args)),
     }
 }
