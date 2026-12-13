@@ -30,7 +30,7 @@ pub(crate) use psiv_frame::window::{WINDOW_LINE, WINDOW_LINE_ROM, WindowLine};
 pub(crate) enum WindowFamily {
     /// The message box: frame, glyphs, portrait and scroll arrow.
     Dialogue,
-    /// The YES/NO prompt over the message box (`dialogue/choice.rs`).
+    /// The YES/NO prompt shares the message box texture.
     Choice,
     /// The field camp and chest windows, their text and STATUS portraits.
     Camp,

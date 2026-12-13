@@ -7,13 +7,17 @@
 //! by `window.json`'s geometry rule, the pack's glyph strip at 32 characters
 //! on two lines, the portrait an entry asks for, the YES/NO window and the
 //! byte-verified retail scroll arrow, whose screen position is the text-side
-//! `scroll_arrow` record. Godot draws the list with its textures
-//! (`psiv-godot/src/dialogue.rs`); the software frame draws it from the pack's
-//! indexed art ([`crate::software`]).
+//! `scroll_arrow` record. [`DialoguePlane`] paints the list from mounted
+//! RGBA images. The verifier retains the pack's colour indices through
+//! the same source and destination selection ([`crate::software`]).
 //!
 //! The box is centred horizontally at the row in `text_window.rect`. Art
 //! offsets are relative to the pack's original rectangle. Scene portraits
 //! also apply the runtime's [`DialogueView::portrait_offset`].
+
+mod plane;
+pub use plane::DialoguePlane;
+pub(crate) use plane::Pictures;
 
 use std::collections::HashMap;
 use std::fmt;

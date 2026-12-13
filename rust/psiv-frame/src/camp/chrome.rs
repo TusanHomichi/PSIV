@@ -8,7 +8,7 @@ use super::layout::{CellRect, TOWN_ARROW_PATTERN};
 use crate::Rect;
 use crate::menu_font::{CELL, retail_glyphs};
 use crate::surface::{Sheet, Surface};
-use crate::window::{cut_word, nine_slice, pack_window_atlas, role_specs};
+use crate::window::{cut_word, nine_slice, sheet_atlas};
 use psiv_data::DialogueSet;
 
 /// Retail's HP/TP separator is loaded from the window charset, not the
@@ -94,27 +94,14 @@ pub struct CampChrome {
 impl CampChrome {
     /// Build from the mounted window strip and menu-font sheets.
     pub fn new(strip: &Sheet, font: Sheet, set: &DialogueSet) -> Option<Self> {
-        let bounds = strip.bounds();
-        let atlas = pack_window_atlas(
-            strip.rgba(),
-            bounds.width as u32,
-            bounds.height as u32,
-            &role_specs(set)?,
-        )?;
-        let tiles = Arc::new(Sheet::from_rgba(
-            atlas.width.try_into().ok()?,
-            atlas.height.try_into().ok()?,
-            atlas.pixels,
-        )?);
+        let (tiles, regions) = sheet_atlas(strip, set)?;
         let mut window_words = BTreeMap::new();
         for pattern in WINDOW_WORDS {
             window_words.insert(pattern, Arc::new(cut_word(strip, pattern, false, false)?));
         }
         Some(Self {
-            tiles,
-            regions: atlas
-                .regions
-                .map(|(x, y, w, h)| Rect::new(x as i32, y as i32, w as i32, h as i32)),
+            tiles: Arc::new(tiles),
+            regions,
             window_words,
             town_arrow_ahead: Arc::new(cut_word(strip, TOWN_ARROW_PATTERN, true, false)?),
             font: Arc::new(font),

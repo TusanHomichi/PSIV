@@ -141,16 +141,38 @@ fn the_software_window_matches_the_oracle_frame() {
     };
     let data = GameData::load(&pack).expect("the pack loads");
     let renderer = Renderer::load(&data, &PackOverlay::base(&pack)).expect("the art loads");
+    let overlay = PackOverlay::base(&pack);
+    let load = |path: &str| Some(psiv_frame::surface::Sheet::read_indexed(&overlay, path).unwrap());
+    let mut plane =
+        psiv_frame::dialogue::DialoguePlane::load(&data.dialogue().unwrap(), load).unwrap();
     let session = session_at_shot(data);
     assert_eq!(session.main_frame_count(), NATIVE_MAIN_FRAME_COUNT);
     let frame = renderer
         .render(&session)
         .expect("the slice draws this frame");
+    // The part the shell uploads, before the live window material.
+    // These two regions use the baked colours at this particular hold.
+    let view = session.runtime().dialogue_view().unwrap();
+    plane.cache_portrait(view.portrait.unwrap(), load).unwrap();
+    let (shown, missing) = plane.draw(&view).unwrap();
+    assert!(missing.is_empty());
+    let layer = shown.layer();
+    let mounted = Rgb {
+        width: WIDTH,
+        height: HEIGHT,
+        pixels: layer.rgb().to_vec(),
+    };
     let software = rgb(&frame);
     for (name, rect) in [("window", WINDOW), ("portrait", PORTRAIT)] {
         frame
             .covered(rect)
             .unwrap_or_else(|error| panic!("{name}: {error}"));
+        layer.covered(rect).expect("opaque upload");
+        assert_eq!(
+            first_mismatch(&mounted, &oracle, region(rect)).unwrap(),
+            None,
+            "{name} upload"
+        );
         let mismatch = first_mismatch(&software, &oracle, region(rect)).expect("comparable");
         let error = region_rmse(&software, &oracle, region(rect)).expect("comparable");
         assert_eq!(

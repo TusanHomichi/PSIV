@@ -19,7 +19,7 @@ use psiv_data::color::cram_rgb;
 use psiv_data::{DialogueSet, GameData, PackOverlay};
 use psiv_runtime::{DialogueView, Session};
 
-use crate::dialogue::{Art, CHOICE_CURSOR_PATTERN, DialogueLayout, MENU_FONT_PNG};
+use crate::dialogue::{Art, CHOICE_CURSOR_PATTERN, DialogueLayout, MENU_FONT_PNG, Pictures};
 use crate::frame::Frame;
 use crate::indexed::Indexed;
 use crate::window::{
@@ -78,20 +78,7 @@ impl fmt::Display for Unsupported {
 
 impl std::error::Error for Unsupported {}
 
-/// The dialogue window's art, decoded once.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct DialogueArt {
-    /// The nine roles packed pre-flipped, and each role's cut of it.
-    roles: Indexed,
-    regions: [(i32, i32, i32, i32); 9],
-    font: Indexed,
-    arrow: Indexed,
-    portraits: BTreeMap<u8, Indexed>,
-    /// `None` when the pack has no YES/NO window.
-    choice: Option<(Indexed, Indexed)>,
-}
-
-impl DialogueArt {
+impl Pictures<Indexed> {
     fn load(
         pack: &PackOverlay,
         set: &DialogueSet,
@@ -139,7 +126,7 @@ impl DialogueArt {
         };
         let regions = atlas
             .regions
-            .map(|(x, y, w, h)| (x as i32, y as i32, w as i32, h as i32));
+            .map(|(x, y, w, h)| crate::Rect::new(x as i32, y as i32, w as i32, h as i32));
         let mut portraits = BTreeMap::new();
         for portrait in &set.portraits.portraits {
             portraits.insert(portrait.id, Indexed::read(pack, &portrait.png)?);
@@ -152,7 +139,7 @@ impl DialogueArt {
         } else {
             None
         };
-        Ok(DialogueArt {
+        Ok(Self {
             roles,
             regions,
             font: Indexed::read(pack, &set.font.png)?,
@@ -176,7 +163,7 @@ impl DialogueArt {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Renderer {
     layout: DialogueLayout,
-    art: DialogueArt,
+    art: Pictures<Indexed>,
     /// `Pal_Init_Line_3`, the words the window art is baked in, when the pack
     /// carries them.
     baked: Option<[u16; 16]>,
@@ -194,7 +181,7 @@ impl Renderer {
             .dialogue()
             .ok_or_else(|| ArtError("the pack has no dialogue set".into()))?;
         let layout = DialogueLayout::new(&set).map_err(|error| ArtError(error.0))?;
-        let art = DialogueArt::load(pack, &set, &layout)?;
+        let art = Pictures::load(pack, &set, &layout)?;
         let baked = data
             .scene_palettes()
             .words(WINDOW_LINE_ROM)
@@ -245,40 +232,19 @@ impl Renderer {
                 list.missing_glyphs.len()
             )));
         }
-        let (ox, oy) = self.layout.origin();
         for blit in &list.blits {
-            let (picture, (sx, sy)) = match blit.art {
-                Art::Window(role) => {
-                    let (x, y, _, _) = self.art.regions[role as usize];
-                    (&self.art.roles, (x, y))
-                }
-                Art::Font => (&self.art.font, (0, 0)),
-                Art::ScrollArrow => (&self.art.arrow, (0, 0)),
-                Art::Portrait(id) => (
-                    self.art
-                        .portraits
-                        .get(&id)
-                        .ok_or_else(|| Unsupported::Art(format!("portrait {id}")))?,
-                    (0, 0),
-                ),
-                Art::MenuFont | Art::ChoiceCursor => {
-                    let (font, cursor) = self
-                        .art
-                        .choice
-                        .as_ref()
-                        .ok_or_else(|| Unsupported::Art("the YES/NO window".into()))?;
-                    let picture = if blit.art == Art::MenuFont {
-                        font
-                    } else {
-                        cursor
-                    };
-                    (picture, (0, 0))
-                }
-            };
-            let src = blit.src;
+            let (picture, src, dest) =
+                self.art
+                    .resolve(self.layout.origin(), blit)
+                    .ok_or_else(|| {
+                        Unsupported::Art(match blit.art {
+                            Art::Portrait(id) => format!("portrait {id}"),
+                            _ => "the YES/NO window".into(),
+                        })
+                    })?;
             for dy in 0..src.height {
                 for dx in 0..src.width {
-                    let (px, py) = (sx + src.x + dx, sy + src.y + dy);
+                    let (px, py) = (src.x + dx, src.y + dy);
                     let at = usize::try_from(px)
                         .ok()
                         .zip(usize::try_from(py).ok())
@@ -303,7 +269,7 @@ impl Renderer {
                         }
                         None => picture.palette[index],
                     };
-                    frame.put(ox + blit.x + dx, oy + blit.y + dy, colour);
+                    frame.put(dest.x + dx, dest.y + dy, colour);
                 }
             }
         }
