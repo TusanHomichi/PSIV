@@ -109,7 +109,7 @@
         "audio::tests::every_extracted_record_can_start_three_driver_ticks"
         "audio::tests::real_piata_track_first_ticks_are_deterministic_and_include_dac"
         "audio::tests::the_live_machine_keeps_no_trace_and_tracing_changes_no_pcm"
-        # rust/psiv-godot/src/battle/art.rs
+        # rust/psiv-frame/src/battle/art.rs
         "battle::art::tests::igglanova_boss_uses_pack_positions_palette_and_event_background"
         "battle::art::tests::retail_battle_art_pack_has_the_declared_shape"
         # rust/psiv-runtime/src/effects.rs

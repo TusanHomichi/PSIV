@@ -9,6 +9,7 @@ use godot::prelude::*;
 
 use psiv_core::battle::FighterId;
 
+use super::super::art;
 use super::super::attack::EnemySprite;
 use super::super::enemy_overlay::EnemyAnimation;
 use super::{BATTLE_BACKGROUND_HEIGHT, BATTLE_BACKGROUND_WIDTH, BATTLE_CELL_PIXELS, BattleScreen};
@@ -54,7 +55,7 @@ impl BattleScreen {
             let Some(frames) = self
                 .art
                 .as_ref()
-                .and_then(|art| art.fusion_frames(&self.pack_assets))
+                .and_then(|art| art::fusion_frames(art, &self.pack_assets))
             else {
                 godot_error!("battle art: the Fusion frames did not load");
                 return;
@@ -171,21 +172,22 @@ impl BattleScreen {
             let (x, y) = enemy_sprite_origin(enemy.position, width, height);
             node.set_position(Vector2::new(x as f32, y as f32));
             let mut animation = self.art.as_ref().and_then(|art| {
-                art.enemy_animation(
+                EnemyAnimation::load(
+                    art,
                     &self.pack_assets,
                     enemy.enemy_id,
                     enemy.position,
                     animation_phase_ticks,
                 )
             });
-            let line = super::super::art::enemy_cram_line(enemy.position);
+            let line = psiv_frame::battle::art::enemy_cram_line(enemy.position);
             let key = (enemy.enemy_id, line);
             let texture = if let Some(current) = animation.as_ref().map(EnemyAnimation::texture) {
                 Some(current)
             } else {
                 self.enemy_textures.get(&key).cloned().or_else(|| {
                     let texture = self.art.as_ref().and_then(|art| {
-                        art.enemy_texture(&self.pack_assets, enemy.enemy_id, enemy.position)
+                        art::enemy_texture(art, &self.pack_assets, enemy.enemy_id, enemy.position)
                     });
                     if let Some(texture) = texture.as_ref() {
                         self.enemy_textures.insert(key, texture.clone());
@@ -226,8 +228,8 @@ impl BattleScreen {
         };
         let (width, height) = art.enemy_size(enemy_id).unwrap_or((0, 0));
         let (x, y) = enemy_sprite_origin(position, width, height);
-        let texture = art.enemy_texture(&self.pack_assets, enemy_id, position);
-        let animation = art.enemy_animation(&self.pack_assets, enemy_id, position, 0);
+        let texture = art::enemy_texture(art, &self.pack_assets, enemy_id, position);
+        let animation = EnemyAnimation::load(art, &self.pack_assets, enemy_id, position, 0);
         let shown = animation.as_ref().map(EnemyAnimation::texture).or(texture);
         let Some(enemy) = self
             .enemy_nodes
@@ -262,7 +264,8 @@ impl BattleScreen {
             };
             let texture = |pose| {
                 self.art.as_ref().and_then(|art| {
-                    art.character_texture(&self.pack_assets, member.character, pose)
+                    self.pack_assets
+                        .load_texture(art.character_path(member.character, pose)?)
                 })
             };
             let Some(idle) = texture(0) else {

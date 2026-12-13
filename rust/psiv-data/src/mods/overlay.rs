@@ -515,7 +515,9 @@ impl PackOverlay {
             .map_err(|error| DataError::io(&path, error))
     }
 
-    pub(crate) fn read_json_data<T: serde::de::DeserializeOwned>(
+    /// Read a typed JSON record through the mounted assets and patches.
+    /// Errors carry the logical pack path even for an in-memory patch.
+    pub fn read_json_data<T: serde::de::DeserializeOwned>(
         &self,
         rel_path: &str,
     ) -> Result<T, DataError> {
