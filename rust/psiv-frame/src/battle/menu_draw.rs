@@ -6,55 +6,46 @@
 //! places its cursor at `base + index * 24` pixels). What the window *says*
 //! comes from the runtime's `CommandMenuView`; this file only places it.
 
-use godot::prelude::Rect2;
-use godot::prelude::Vector2;
-
 use psiv_runtime::{CommandMenuView, MenuPage};
 
-use super::chrome::{BattleChrome, Quad, WindowRect};
+use super::Composer;
+use crate::Rect;
 
 /// Draws the window and its rows.
-pub(super) fn draw(chrome: &BattleChrome, menu: &CommandMenuView, quads: &mut Vec<Quad>) {
+pub(super) fn draw(out: &mut Composer, menu: &CommandMenuView) {
     let rows = &menu.rows;
     let page_size = if menu.page == MenuPage::Actions { 5 } else { 4 };
-    let rect = WindowRect {
-        x: 96.0,
-        y: 8.0,
-        w: 208.0,
-        h: 48.0 + 16.0 * rows.len().min(page_size) as f32,
+    let rect = Rect {
+        x: 96,
+        y: 8,
+        width: 208,
+        height: 48 + 16 * rows.len().min(page_size) as i32,
     };
-    if let Some(frame) = chrome.frame(rect) {
-        quads.extend(frame);
-    }
-    quads.extend(chrome.text(
+    out.frame(rect);
+    out.text(
         &menu.title,
-        WindowRect {
-            x: 104.0,
-            y: 16.0,
-            w: 192.0,
-            h: 8.0,
+        Rect {
+            x: 104,
+            y: 16,
+            width: 192,
+            height: 8,
         },
-    ));
+    );
     let first = menu.cursor / page_size * page_size;
     for (i, row) in rows.iter().enumerate().skip(first).take(page_size) {
-        let y = 32.0 + (i - first) as f32 * 16.0;
+        let y = 32 + (i - first) as i32 * 16;
         let pattern = if i == menu.cursor { 0x6e8 } else { 0x6e7 };
-        if let Some(quad) = chrome.window_word(
-            pattern,
-            Rect2::new(Vector2::new(104.0, y), Vector2::new(8.0, 8.0)),
-        ) {
-            quads.push(quad);
-        }
+        out.window_word(pattern, Rect::new(104, y, 8, 8));
         let text = format!("{}{}", if row.enabled { "" } else { "-" }, row.label);
-        quads.extend(chrome.text(
+        out.text(
             &text,
-            WindowRect {
-                x: 120.0,
+            Rect {
+                x: 120,
                 y,
-                w: 176.0,
-                h: 8.0,
+                width: 176,
+                height: 8,
             },
-        ));
+        );
     }
     let footer = if rows.len() > page_size {
         format!(
@@ -65,13 +56,13 @@ pub(super) fn draw(chrome: &BattleChrome, menu: &CommandMenuView, quads: &mut Ve
     } else {
         "CANCEL: BACK".into()
     };
-    quads.extend(chrome.text(
+    out.text(
         &footer,
-        WindowRect {
-            x: 104.0,
-            y: rect.y + rect.h - 16.0,
-            w: 192.0,
-            h: 8.0,
+        Rect {
+            x: 104,
+            y: rect.y + rect.height - 16,
+            width: 192,
+            height: 8,
         },
-    ));
+    );
 }

@@ -13,20 +13,11 @@
 mod art;
 mod attack;
 mod chrome;
-mod command_window;
 mod enemy_overlay;
 mod fixtures;
-mod layout;
-mod menu_draw;
-mod options;
-mod status;
-#[cfg(test)]
-mod tests;
 mod tiles;
 mod ui;
 mod vehicle_panel;
-mod vehicle_ui;
-mod window_lines;
 
 pub(crate) use ui::{BATTLE_FRAME_HEIGHT, BATTLE_FRAME_WIDTH, BattleScreen};
 

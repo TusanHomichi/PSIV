@@ -1,16 +1,17 @@
 //! The per-character command strip and the technique, skill and item windows,
 //! placed the way the cartridge writes them into plane A.
 //!
-//! What the windows *say* comes from the runtime's [`StripView`] and
-//! [`ListView`]; this file only places it. Every position is a routine's
+//! What the windows *say* comes from the runtime's [`psiv_runtime::StripView`] and
+//! [`psiv_runtime::ListView`]; this file only places it. Every position is a routine's
 //! plane-map arithmetic, cited at the constant; `docs/battle/BATTLE_COMMAND_UI.md`
 //! carries the decoded cells next to the oracle frames they were read from.
 
 use psiv_runtime::{CommandMenuView, MenuPage};
 
-use super::chrome::{BattleChrome, FlippedWord, Quad, WindowRect};
 use super::layout::tile_dest;
-use super::tiles::{CURSOR_FIRST_TILE, CommandTiles};
+use super::{Composer, FlippedWord};
+use crate::Rect;
+
 use super::window_lines::CursorWords;
 
 /// First plane column of the strip for each acting slot. `loc_17A4`
@@ -47,6 +48,8 @@ const ICON_LOCAL_COLUMN: [i32; 5] = [1, 4, 7, 10, 13];
 /// (`$2E(a4)`, `ps4.asm:70478`, and the mapping's `$FC`).
 const CURSOR_Y: i32 = 156;
 const CURSOR_STEP: i32 = 24;
+/// VRAM tile of the first cursor sprite tile (`ps4.asm:10985`).
+const CURSOR_FIRST_TILE: u16 = 0x17C;
 /// The cursor's two mapping frames toggle every six ticks
 /// (`Mappings_ComdCursor`, `ps4.asm:70497`): tile `$17C`, then `$180`.
 const CURSOR_TICKS_PER_FRAME: u32 = 6;
@@ -72,25 +75,18 @@ pub(super) const fn entry_line(enabled: bool) -> usize {
 }
 
 /// Draws the strip.
-pub(super) fn draw_strip(
-    chrome: &BattleChrome,
-    tiles: &mut CommandTiles,
-    menu: &CommandMenuView,
-    quads: &mut Vec<Quad>,
-) {
+pub(super) fn draw_strip(out: &mut Composer, menu: &CommandMenuView) {
     let Some(strip) = menu.strip.as_ref() else {
         return;
     };
     let column = STRIP_COLUMNS[usize::from(strip.slot).min(4)];
-    let cell = chrome.cell;
-    if let Some(frame) = chrome.frame(WindowRect {
-        x: column as f32 * cell,
-        y: STRIP_ROW as f32 * cell,
-        w: STRIP_WIDTH as f32 * cell,
-        h: STRIP_HEIGHT as f32 * cell,
-    }) {
-        quads.extend(frame);
-    }
+    let cell = out.layout.cell;
+    out.frame(Rect {
+        x: column * cell,
+        y: STRIP_ROW * cell,
+        width: STRIP_WIDTH * cell,
+        height: STRIP_HEIGHT * cell,
+    });
     for (icon, present) in strip.present.iter().enumerate() {
         if !present {
             continue;
@@ -101,9 +97,7 @@ pub(super) fn draw_strip(
                 first + (index as i32 % 2),
                 STRIP_ROW + 1 + (index as i32 / 2),
             );
-            if let Some(quad) = tiles.word(*word, at) {
-                quads.push(quad);
-            }
+            out.command(*word, at);
         }
     }
 }
@@ -111,12 +105,12 @@ pub(super) fn draw_strip(
 /// The cursor sprite, drawn over the planes. `None` while the window has not
 /// had a frame yet: the object is created on the frame the window finishes
 /// and shows from the next (`ps4.asm:70465`).
-pub(super) fn strip_cursor(tiles: &mut CommandTiles, menu: &CommandMenuView) -> Vec<Quad> {
+pub(super) fn strip_cursor(out: &mut Composer, menu: &CommandMenuView) {
     let Some(strip) = menu.strip.as_ref() else {
-        return Vec::new();
+        return;
     };
     if strip.age == 0 {
-        return Vec::new();
+        return;
     }
     let column = STRIP_COLUMNS[usize::from(strip.slot).min(4)];
     let x = (column + 1) * 8 + CURSOR_STEP * i32::from(strip.cursor);
@@ -125,13 +119,19 @@ pub(super) fn strip_cursor(tiles: &mut CommandTiles, menu: &CommandMenuView) -> 
     // ago (`docs/battle/BATTLE_COMMAND_UI.md`, "The per-character command strip", its
     // cursor-lag row).
     let frame = ((strip.age - 1) / CURSOR_TICKS_PER_FRAME) as usize % 2;
-    tiles.sprite_2x2(CURSOR_FRAME_TILES[frame], x, CURSOR_Y)
+    // A sprite's tiles run down each column (`size $05` is two columns of two).
+    for (index, (dx, dy)) in [(0, 0), (0, 8), (8, 0), (8, 8)].into_iter().enumerate() {
+        out.command(
+            CURSOR_FRAME_TILES[frame] + index as u16,
+            Rect::new(x + dx, CURSOR_Y + dy, 8, 8),
+        );
+    }
 }
 
 /// Draws a strip or list window that is still opening: an empty window of
 /// this frame's width, centred on the full one (`Battle_CreateWindow`,
 /// `ps4.asm:1657`, through `Battle_SetupWindow`).
-pub(super) fn draw_growing(chrome: &BattleChrome, menu: &CommandMenuView, quads: &mut Vec<Quad>) {
+pub(super) fn draw_growing(out: &mut Composer, menu: &CommandMenuView) {
     let Some(growing) = menu.growing else {
         return;
     };
@@ -143,16 +143,14 @@ pub(super) fn draw_growing(chrome: &BattleChrome, menu: &CommandMenuView, quads:
         MenuPage::Actions => (STRIP_COLUMNS[slot], STRIP_ROW, STRIP_HEIGHT),
         _ => (LIST_COLUMNS[slot], LIST_ROW, LIST_HEIGHT),
     };
-    let cell = chrome.cell;
+    let cell = out.layout.cell;
     let left = column + i32::from(growing.left_offset());
-    if let Some(frame) = chrome.frame(WindowRect {
-        x: left as f32 * cell,
-        y: row as f32 * cell,
-        w: f32::from(growing.width) * cell,
-        h: height as f32 * cell,
-    }) {
-        quads.extend(frame);
-    }
+    out.frame(Rect {
+        x: left * cell,
+        y: row * cell,
+        width: i32::from(growing.width) * cell,
+        height: height * cell,
+    });
 }
 
 /// The window width for each list kind: `moveq #$C, d1` (technique,
@@ -166,18 +164,13 @@ fn list_width(window: MenuPage) -> i32 {
 }
 
 /// Draws a technique, skill or item window page.
-pub(super) fn draw_list(
-    chrome: &BattleChrome,
-    menu: &CommandMenuView,
-    red: bool,
-    quads: &mut Vec<Quad>,
-) {
+pub(super) fn draw_list(out: &mut Composer, menu: &CommandMenuView, red: bool) {
     let Some(list) = menu.list.as_ref() else {
         return;
     };
     let width = list_width(list.window);
     let column = LIST_COLUMNS[usize::from(list.slot).min(4)];
-    let cell = chrome.cell;
+    let cell = out.layout.cell;
     // The two page arrows replace the frame's corner cells: `$66E6` (left) in
     // the top-left corner of a window with an earlier page, `$6EE6`
     // (mirrored) in the top-right of one with a later page (`ps4.asm:2519`,
@@ -190,50 +183,42 @@ pub(super) fn draw_list(
     if list.more_after {
         excluded.push((width - 1, 0));
     }
-    if let Some(frame) = chrome.frame_excluding(
-        WindowRect {
-            x: column as f32 * cell,
-            y: LIST_ROW as f32 * cell,
-            w: width as f32 * cell,
-            h: LIST_HEIGHT as f32 * cell,
+    out.frame_excluding(
+        Rect {
+            x: column * cell,
+            y: LIST_ROW * cell,
+            width: width * cell,
+            height: LIST_HEIGHT * cell,
         },
         &excluded,
-    ) {
-        quads.extend(frame);
+    );
+    if list.more_before {
+        out.window_word(ARROW_TILE, tile_dest(column, LIST_ROW));
     }
-    if list.more_before
-        && let Some(quad) = chrome.window_word(ARROW_TILE, tile_dest(column, LIST_ROW))
-    {
-        quads.push(quad);
-    }
-    if list.more_after
-        && let Some(quad) = chrome.flipped_word(
+    if list.more_after {
+        out.flipped_word(
             FlippedWord::ListArrowAhead,
             tile_dest(column + width - 1, LIST_ROW),
-        )
-    {
-        quads.push(quad);
+        );
     }
     for row in 0..4usize {
         let y = ENTRY_FIRST_ROW + ENTRY_PITCH * row as i32;
         let pattern = CursorWords::ON_FOOT.word(row == usize::from(list.cursor), red);
-        if let Some(quad) = chrome.window_word(pattern, tile_dest(column + 1, y)) {
-            quads.push(quad);
-        }
+        out.window_word(pattern, tile_dest(column + 1, y));
         let Some(entry) = list.entries.get(row) else {
             continue;
         };
         let line = entry_line(entry.enabled);
-        quads.extend(chrome.text_on(
+        out.text_on(
             line,
             &entry.name,
-            WindowRect {
-                x: (column + 3) as f32 * cell,
-                y: y as f32 * cell,
-                w: (width - 4) as f32 * cell,
-                h: cell,
+            Rect {
+                x: (column + 3) * cell,
+                y: y * cell,
+                width: (width - 4) * cell,
+                height: cell,
             },
-        ));
+        );
         let Some(value) = entry.value else {
             continue;
         };
@@ -257,13 +242,9 @@ pub(super) fn draw_list(
                 _ => false,
             };
             if list.window == MenuPage::Skills && offset == 0 {
-                if let Some(quad) = chrome.window_word_on(line, 0x6FF, at) {
-                    quads.push(quad);
-                }
-            } else if !leading_blank
-                && let Some(quad) = chrome.font_word_on(line, 0x7DA + u16::from(digit), at)
-            {
-                quads.push(quad);
+                out.window_word_on(line, 0x6FF, at);
+            } else if !leading_blank {
+                out.font_word_on(line, 0x7DA + u16::from(digit), at);
             }
         }
     }

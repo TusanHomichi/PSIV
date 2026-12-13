@@ -1,18 +1,17 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use godot::classes::{Image, ImageTexture, image::Format};
 use godot::prelude::*;
 
 use psiv_data::{CommandUiArt, DamageDigitArt, DialogueSet, Role};
 
-use super::window_lines::{
-    CursorWords, FLIP_H, FLIP_V, FrameWords, WindowLines, frame_word, recolor_rgba,
-};
 use crate::pack_assets::PackAssets;
-pub(super) use crate::window_chrome::Quad;
-use crate::window_chrome::{cut_word, nine_slice};
-
-const FONT_BASE_TILE: u16 = 0x7c0;
+use crate::window_chrome::cut_word;
+use psiv_frame::battle::damage::{DAMAGE_INDICES, DamageWord, damage_words_drawn};
+use psiv_frame::battle::window_lines::{
+    CursorWords, FrameWords, WindowLines, frame_word, recolor_rgba,
+};
+use psiv_frame::battle::{Art, FlippedWord, Layout, Pattern, tile_rgba};
 
 /// The window words the battle planes draw unflipped, on every CRAM line:
 /// the non-role patterns observed in the decoded battle planes, the `$680`
@@ -21,46 +20,6 @@ const FONT_BASE_TILE: u16 = 0x7c0;
 const WINDOW_WORDS: [u16; 10] = [
     0x680, 0x6e6, 0x6e7, 0x6e8, 0x6f4, 0x6f5, 0x6f8, 0x6f9, 0x6fa, 0x6ff,
 ];
-
-/// The only flipped window words the battle planes draw, on line 3.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum FlippedWord {
-    /// `$6E6` mirrored: a command list's arrow to the rows after it.
-    ListArrowAhead,
-    /// `$6F4` upside down: the foot of a status separator column.
-    SeparatorFoot,
-}
-
-impl FlippedWord {
-    const ALL: [FlippedWord; 2] = [FlippedWord::ListArrowAhead, FlippedWord::SeparatorFoot];
-
-    /// The plane word: `(pattern, flip_h, flip_v)`.
-    const fn word(self) -> (u16, bool, bool) {
-        match self {
-            FlippedWord::ListArrowAhead => (0x6e6, true, false),
-            FlippedWord::SeparatorFoot => (0x6f4, false, true),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct WindowRect {
-    pub(super) x: f32,
-    pub(super) y: f32,
-    pub(super) w: f32,
-    pub(super) h: f32,
-}
-
-impl WindowRect {
-    pub(super) fn inset(self, amount: f32) -> WindowRect {
-        WindowRect {
-            x: self.x + amount,
-            y: self.y + amount,
-            w: (self.w - amount * 2.0).max(0.0),
-            h: (self.h - amount * 2.0).max(0.0),
-        }
-    }
-}
 
 /// Which art a battle's windows draw with: on foot, or with `Vehicle_Index`
 /// set, when `Battle_SetupWindow` frames them with `loc_740E`'s tiles and
@@ -85,9 +44,7 @@ pub(super) struct BattleChrome {
     /// (`ps4.asm:11056`, `Battle_DrawCommandIcons`, picks the line from the
     /// status byte).
     fonts: [Gd<ImageTexture>; 4],
-    glyph_at: BTreeMap<char, Vector2>,
-    glyph: Vector2,
-    pub(super) cell: f32,
+    pub(super) layout: Layout,
 }
 
 impl BattleChrome {
@@ -149,408 +106,30 @@ impl BattleChrome {
                 return None;
             }
         };
-        let glyph_at = crate::menu_font::retail_glyphs();
+        let layout = Layout::new(set.window.geometry.cell_pixels, fonts[0].get_width())?;
         Some(BattleChrome {
             frame: frame?,
             window_words,
             flipped_words,
             damage_words,
             fonts,
-            glyph_at,
-            glyph: Vector2::new(8.0, 8.0),
-            cell: set.window.geometry.cell_pixels as f32,
+            layout,
         })
     }
 
-    pub(super) fn frame(&self, rect: WindowRect) -> Option<Vec<Quad>> {
-        self.frame_excluding(rect, &[])
-    }
-
-    /// Rows whose plane words have not reached scanout still show the stage
-    /// behind the window. Row numbers are pixels relative to the rectangle.
-    pub(super) fn uploading_frame(&self, rect: WindowRect, unwritten: &[i32]) -> Option<Vec<Quad>> {
-        let mut visible = Vec::new();
-        for quad in self.frame(rect)? {
-            for row in 0..quad.dest.size.y as i32 {
-                let y = quad.dest.position.y - rect.y + row as f32;
-                if unwritten.contains(&(y as i32)) {
-                    continue;
-                }
-                visible.push(Quad {
-                    texture: quad.texture.clone(),
-                    dest: Rect2::new(
-                        Vector2::new(quad.dest.position.x, quad.dest.position.y + row as f32),
-                        Vector2::new(quad.dest.size.x, 1.0),
-                    ),
-                    src: Rect2::new(
-                        Vector2::new(quad.src.position.x, quad.src.position.y + row as f32),
-                        Vector2::new(quad.src.size.x, 1.0),
-                    ),
-                });
-            }
+    /// The textures cached by this set of windows. The shell supplies the
+    /// command-tile cache and the one panel specific to the mounted machine.
+    pub(super) fn texture(&self, art: Art) -> Option<&Gd<ImageTexture>> {
+        match art {
+            Art::Frame(role) => self.frame.get(role as usize),
+            Art::Font(line) => self.fonts.get(line),
+            Art::Window { line, pattern } => self.window_words.get(line)?.get(&pattern),
+            Art::Flipped(word) => self.flipped_words.get(&word),
+            Art::Damage(word) => self.damage_words.get(&word),
+            Art::Command(_) | Art::Panel => None,
         }
-        Some(visible)
-    }
-
-    /// Draws the retail nine-tile frame, omitting local cells occupied by a
-    /// plane-A special tile. The battle status strip is one 36x6 window with
-    /// four separator columns punched through it; five overlapping windows
-    /// cannot reproduce those decoded cells.
-    pub(super) fn frame_excluding(
-        &self,
-        rect: WindowRect,
-        excluded: &[(i32, i32)],
-    ) -> Option<Vec<Quad>> {
-        let cols = (rect.w / self.cell).round() as i32;
-        let rows = (rect.h / self.cell).round() as i32;
-        if cols < 2 || rows < 2 {
-            return None;
-        }
-        let at = |x: i32, y: i32| {
-            Rect2::new(
-                Vector2::new(rect.x + x as f32 * self.cell, rect.y + y as f32 * self.cell),
-                Vector2::new(self.cell, self.cell),
-            )
-        };
-        let src = Rect2::new(Vector2::ZERO, Vector2::new(self.cell, self.cell));
-        let is_excluded = |x: i32, y: i32| excluded.iter().any(|&(ex, ey)| ex == x && ey == y);
-        Some(
-            nine_slice(cols, rows)
-                .filter(|&(_, x, y)| !is_excluded(x, y))
-                .map(|(role, x, y)| Quad {
-                    texture: self.frame[role as usize].clone(),
-                    dest: at(x, y),
-                    src,
-                })
-                .collect(),
-        )
-    }
-
-    /// A decoded window-plane word, addressed by its retail VRAM pattern.
-    /// Battle cursor and status separator/label cells are window art, not
-    /// font glyphs, so drawing them from the atlas preserves every pixel and
-    /// the plane's flip bits.
-    pub(super) fn window_word(&self, pattern: u16, dest: Rect2) -> Option<Quad> {
-        self.window_word_on(3, pattern, dest)
-    }
-
-    /// [`Self::window_word`] drawn with CRAM line `line`.
-    pub(super) fn window_word_on(&self, line: usize, pattern: u16, dest: Rect2) -> Option<Quad> {
-        Some(self.word_quad(self.window_words[line].get(&pattern)?, dest))
-    }
-
-    /// One of the flipped window words, on line 3.
-    pub(super) fn flipped_word(&self, word: FlippedWord, dest: Rect2) -> Option<Quad> {
-        Some(self.word_quad(self.flipped_words.get(&word)?, dest))
-    }
-
-    fn word_quad(&self, texture: &Gd<ImageTexture>, dest: Rect2) -> Quad {
-        Quad {
-            texture: texture.clone(),
-            dest,
-            src: Rect2::new(Vector2::ZERO, Vector2::new(self.cell, self.cell)),
-        }
-    }
-
-    /// A decoded menu-font word, addressed by the second VRAM load's base
-    /// (`0x7c0`). This is used for the status-strip colon, whose plane word is
-    /// `0x7f3`; regular text still goes through the character map below.
-    pub(super) fn font_word(&self, pattern: u16, dest: Rect2) -> Option<Quad> {
-        self.font_word_on(3, pattern, dest)
-    }
-
-    /// [`Self::font_word`] drawn with CRAM line `line`.
-    pub(super) fn font_word_on(&self, line: usize, pattern: u16, dest: Rect2) -> Option<Quad> {
-        let font = &self.fonts[line];
-        let index = pattern.checked_sub(FONT_BASE_TILE)? as i32;
-        let columns = (font.get_width() / self.cell as i32).max(1);
-        let source = Vector2::new(
-            (index % columns) as f32 * self.cell,
-            (index / columns) as f32 * self.cell,
-        );
-        Some(Quad {
-            texture: font.clone(),
-            dest,
-            src: Rect2::new(source, Vector2::new(self.cell, self.cell)),
-        })
-    }
-
-    pub(super) fn text(&self, text: &str, rect: WindowRect) -> Vec<Quad> {
-        self.text_with_pitch(text, rect, self.glyph.y)
-    }
-
-    /// [`Self::text`] drawn with CRAM line `line`.
-    pub(super) fn text_on(&self, line: usize, text: &str, rect: WindowRect) -> Vec<Quad> {
-        self.text_with_pitch_on(line, text, rect, self.glyph.y)
-    }
-
-    /// The battle status routine uses the second, wider number run in
-    /// `ArtNem_Font`: source cells 36..45, VRAM patterns `0x7e4..0x7ed`.
-    /// It is distinct from the window-charset digit bytes used by ordinary
-    /// menu/name strings. Drawn with CRAM line `line`.
-    pub(super) fn battle_number_on(&self, line: usize, text: &str, rect: WindowRect) -> Vec<Quad> {
-        let font = &self.fonts[line];
-        let mut quads = Vec::new();
-        for (col, ch) in text.chars().enumerate() {
-            let Some(digit) = ch.to_digit(10) else {
-                continue;
-            };
-            let index = 36 + digit as i32;
-            let columns = (font.get_width() / self.cell as i32).max(1);
-            let source = Vector2::new(
-                (index % columns) as f32 * self.cell,
-                (index / columns) as f32 * self.cell,
-            );
-            quads.push(Quad {
-                texture: font.clone(),
-                dest: Rect2::new(
-                    Vector2::new(rect.x + col as f32 * self.glyph.x, rect.y),
-                    self.glyph,
-                ),
-                src: Rect2::new(source, self.glyph),
-            });
-        }
-        quads
-    }
-
-    /// The victory routine uses the active digit patterns at `0x7da..0x7e3`,
-    /// rather than the status strip's widened `0x7e4..0x7ed` run.
-    pub(super) fn victory_number(&self, text: &str, rect: WindowRect) -> Vec<Quad> {
-        let mut quads = Vec::new();
-        for (col, ch) in text.chars().enumerate() {
-            let Some(digit) = ch.to_digit(10) else {
-                continue;
-            };
-            let dest = Rect2::new(
-                Vector2::new(rect.x + col as f32 * self.glyph.x, rect.y),
-                self.glyph,
-            );
-            if let Some(quad) = self.font_word(0x7da + digit as u16, dest) {
-                quads.push(quad);
-            }
-        }
-        quads
-    }
-
-    /// The victory window at `frame_rect`, its reward lines placed from the
-    /// frame's corner so they follow it wherever the battle opens it.
-    pub(super) fn victory_quads(
-        &self,
-        frame_rect: WindowRect,
-        victory_text_rect: WindowRect,
-        rewards: Option<(u16, u16)>,
-    ) -> Vec<Quad> {
-        let Some(mut quads) = self.frame(frame_rect) else {
-            return Vec::new();
-        };
-        let at = |dx: f32, dy: f32, w: f32| WindowRect {
-            x: frame_rect.x + dx,
-            y: frame_rect.y + dy,
-            w,
-            h: 8.0,
-        };
-        if let Some((experience, meseta)) = rewards {
-            quads.extend(self.text("Each got", at(8.0, 8.0, 64.0)));
-            quads.extend(self.victory_number(&experience.to_string(), at(80.0, 8.0, 8.0)));
-            quads.extend(self.text("EXP", at(96.0, 8.0, 24.0)));
-            quads.extend(self.victory_number(&meseta.to_string(), at(8.0, 24.0, 8.0)));
-            quads.extend(self.text("meseta!", at(24.0, 24.0, 56.0)));
-        } else {
-            quads.extend(self.text("Victory!", victory_text_rect));
-        }
-        quads
-    }
-
-    /// `Fighter_OpenDamageWindow` writes a five-by-two tile block from the
-    /// retail `$5e4` damage art, each digit's two words from `loc_25EC`
-    /// (`ps4.asm:3723`, [`damage_digit`]). A pack missing any of those
-    /// patterns falls back to a readable number.
-    pub(super) fn damage_quads(&self, amount: u16, rect: WindowRect) -> Vec<Quad> {
-        let value = amount.min(999);
-        let cells = damage_cells(value);
-        if cells
-            .iter()
-            .any(|cell| !self.damage_words.contains_key(cell))
-        {
-            let mut fallback = self.frame(rect).unwrap_or_default();
-            fallback.extend(self.text(
-                &value.to_string(),
-                WindowRect {
-                    x: rect.x + self.cell,
-                    y: rect.y + 4.0,
-                    w: rect.w - self.cell * 2.0,
-                    h: self.cell,
-                },
-            ));
-            return fallback;
-        }
-
-        cells
-            .into_iter()
-            .enumerate()
-            .filter_map(|(index, cell)| {
-                let texture = self.damage_words.get(&cell)?.clone();
-                let x = index as i32 % 5;
-                let y = index as i32 / 5;
-                Some(Quad {
-                    texture,
-                    dest: Rect2::new(
-                        Vector2::new(rect.x + x as f32 * self.cell, rect.y + y as f32 * self.cell),
-                        Vector2::new(self.cell, self.cell),
-                    ),
-                    src: Rect2::new(Vector2::ZERO, Vector2::new(self.cell, self.cell)),
-                })
-            })
-            .collect()
-    }
-
-    pub(super) fn text_with_pitch(
-        &self,
-        text: &str,
-        rect: WindowRect,
-        line_pitch: f32,
-    ) -> Vec<Quad> {
-        self.text_with_pitch_on(3, text, rect, line_pitch)
-    }
-
-    /// [`Self::text_with_pitch`] drawn with CRAM line `line`.
-    pub(super) fn text_with_pitch_on(
-        &self,
-        line: usize,
-        text: &str,
-        rect: WindowRect,
-        line_pitch: f32,
-    ) -> Vec<Quad> {
-        let cols = (rect.w / self.glyph.x.max(1.0)).floor() as usize;
-        let rows = (rect.h / line_pitch.max(1.0)).floor() as usize;
-        if cols == 0 || rows == 0 {
-            return Vec::new();
-        }
-        let mut quads = Vec::new();
-        let mut col = 0usize;
-        let mut row = 0usize;
-        for ch in text.chars() {
-            if ch == '\n' {
-                col = 0;
-                row += 1;
-                continue;
-            }
-            if col >= cols {
-                col = 0;
-                row += 1;
-            }
-            if row >= rows {
-                break;
-            }
-            let dest = Rect2::new(
-                Vector2::new(
-                    rect.x + col as f32 * self.glyph.x,
-                    rect.y + row as f32 * line_pitch,
-                ),
-                self.glyph,
-            );
-            // `oracle/layouts/battle_command_idle.json` decodes the space in
-            // `ZORAN BULT` as window pattern 0x680, not font cell 0 (A).
-            if ch == ' ' {
-                if let Some(quad) = self.window_word_on(line, 0x680, dest) {
-                    quads.push(quad);
-                }
-                col += 1;
-                continue;
-            }
-            let Some(source) = self.glyph_at.get(&ch).or_else(|| self.glyph_at.get(&'?')) else {
-                col += 1;
-                continue;
-            };
-            quads.push(Quad {
-                texture: self.fonts[line].clone(),
-                dest,
-                src: Rect2::new(*source, self.glyph),
-            });
-            col += 1;
-        }
-        quads
     }
 }
-
-/// A damage-window plane word: `(pattern, flip_h, flip_v)`.
-pub(super) type DamageWord = (u16, bool, bool);
-
-/// `loc_25EC`'s four frame words, `$5E4` in each flip: the block's left and
-/// right columns, top then bottom.
-const DAMAGE_FRAME: [DamageWord; 4] = [
-    (0x5e4, false, false),
-    (0x5e4, true, false),
-    (0x5e4, false, true),
-    (0x5e4, true, true),
-];
-
-/// `loc_25EC`'s blank pair, top and bottom: a leading digit not drawn.
-const DAMAGE_BLANK: (DamageWord, DamageWord) = ((0x5e5, false, true), (0x5e5, false, false));
-
-/// The five-by-two block `Fighter_OpenDamageWindow` writes for `amount`
-/// (capped at 999), row by row: the frame either side of three digit
-/// columns, the leading zeroes blank.
-pub(super) fn damage_cells(amount: u16) -> [DamageWord; 10] {
-    let value = amount.min(999);
-    let mut top = [DAMAGE_BLANK.0; 3];
-    let mut bottom = [DAMAGE_BLANK.1; 3];
-    if value >= 100 {
-        (top[0], bottom[0]) = damage_digit(value / 100 % 10);
-    }
-    if value >= 10 {
-        (top[1], bottom[1]) = damage_digit(value / 10 % 10);
-    }
-    (top[2], bottom[2]) = damage_digit(value % 10);
-    [
-        DAMAGE_FRAME[0],
-        top[0],
-        top[1],
-        top[2],
-        DAMAGE_FRAME[1],
-        DAMAGE_FRAME[2],
-        bottom[0],
-        bottom[1],
-        bottom[2],
-        DAMAGE_FRAME[3],
-    ]
-}
-
-/// A damage digit's top and bottom plane words: `loc_25EC`'s damage half
-/// (`ps4.asm:3723-3725`), the words after its four frame words and the
-/// blank pair, two per digit.
-pub(super) fn damage_digit(digit: u16) -> (DamageWord, DamageWord) {
-    match digit {
-        0 => ((0x5e6, false, false), (0x5e6, false, true)),
-        1 => ((0x5e7, false, false), (0x5e8, false, false)),
-        2 => ((0x5e9, false, false), (0x5ea, false, false)),
-        3 => ((0x5eb, false, false), (0x5e9, false, true)),
-        4 => ((0x5ec, false, false), (0x5ed, false, false)),
-        5 => ((0x5ee, false, false), (0x5e9, false, true)),
-        6 => ((0x5ef, false, false), (0x5e6, false, true)),
-        7 => ((0x5f0, false, false), (0x5f1, false, false)),
-        8 => ((0x5f2, false, false), (0x5e6, false, true)),
-        9 => ((0x5e6, true, false), (0x5ef, true, true)),
-        _ => DAMAGE_BLANK,
-    }
-}
-
-/// Every word a damage window draws: the frame, the blank and each digit's
-/// two ([`damage_digit`]), `$5E4`-`$5F2`. The healing half's `$5F3`-`$5FF`
-/// (ink index 11) is not drawn here.
-pub(super) fn damage_words_drawn() -> BTreeSet<DamageWord> {
-    let mut words: BTreeSet<DamageWord> = DAMAGE_FRAME.into_iter().collect();
-    words.extend([DAMAGE_BLANK.0, DAMAGE_BLANK.1]);
-    for digit in 0..10 {
-        let (top, bottom) = damage_digit(digit);
-        words.extend([top, bottom]);
-    }
-    words
-}
-
-/// The CRAM indices a damage number's patterns draw with: index 14 the
-/// battle window fill, 15 the white ink and 2 the grey rule.
-pub(super) const DAMAGE_INDICES: [u8; 3] = [2, 14, 15];
 
 /// The damage-number words [`damage_words_drawn`] names, each in its own
 /// flip, from the pack's `battle/art/damage_digits.json` (the stream the
@@ -584,20 +163,14 @@ fn tile_texture(
     flip_h: bool,
     flip_v: bool,
 ) -> Option<Gd<ImageTexture>> {
-    let mut bytes = Vec::with_capacity(8 * 8 * 4);
-    for y in 0..8 {
-        let row = rows[if flip_v { 7 - y } else { y }];
-        for x in 0..8 {
-            match usize::from(row[if flip_h { 7 - x } else { x }]) {
-                0 => bytes.extend_from_slice(&[0, 0, 0, 0]),
-                index => {
-                    bytes.extend_from_slice(&colors(index));
-                    bytes.push(255);
-                }
-            }
-        }
-    }
-    let image = Image::create_from_data(8, 8, false, Format::RGBA8, &PackedByteArray::from(bytes))?;
+    let bytes = tile_rgba(rows, |index| Some(colors(index)), flip_h, flip_v)?;
+    let image = Image::create_from_data(
+        8,
+        8,
+        false,
+        Format::RGBA8,
+        &PackedByteArray::from(bytes.as_slice()),
+    )?;
     ImageTexture::create_from_image(&image)
 }
 
@@ -616,7 +189,11 @@ fn frame_textures(
     let mut textures: [Option<Gd<ImageTexture>>; 9] = Default::default();
     for role in Role::ALL {
         let word = frame_word(role, words);
-        let (pattern, flip_h, flip_v) = (word & 0x07FF, word & FLIP_H != 0, word & FLIP_V != 0);
+        let Pattern {
+            tile: pattern,
+            flip_h,
+            flip_v,
+        } = Pattern::decode(word);
         textures[role as usize] = Some(match art {
             WindowArt::Mounted(art) if pattern != 0x680 => {
                 tile_texture(&art.mounted_tile(pattern)?, &line_3, flip_h, flip_v)?

@@ -14,13 +14,14 @@ oracle) are the authority for the battle screen's plane-A geometry;
 [BATTLE_GEOMETRY.md](BATTLE_GEOMETRY.md) is context, and a disagreement is
 resolved in favour of the decoded layout.
 
-`rust/psiv-godot/src/battle/chrome.rs` and `layout.rs` render the retail window
-atlas, menu font, command cursor, the 36x6 status window with its decoded
-separator holes, the HP/TP labels and the decoded number glyph run.
-`rust/psiv-godot/src/battle/ui/mod.rs` holds the enemy-name, command, victory,
-status, message and enemy-anchor constants; its oracle-gated tests read the
-layout files when they are present and assert the decoded rectangles, text
-origins, tile-run spans and visible sprite coordinates.
+[The battle plane](../scenes/SOFTWARE_FRAME.md#the-battle-plane) in
+`rust/psiv-frame/src/battle/` places the retail window atlas, menu font,
+command cursor, 36×6 status window with its separator holes, HP/TP labels
+and number glyphs. Its geometry and layout tests read the decoded files
+when present and check rectangles, text origins, tile runs and sprite
+coordinates. The Godot bridge loads textures in
+`rust/psiv-godot/src/battle/chrome.rs` and submits the ordered draws in
+`rust/psiv-godot/src/battle/ui/draw.rs`.
 
 `PSIV_DEBUG_BATTLE=0x88` is the command-idle fixture: Chaz, Alys and Hahn with
 25/10, 53/40 and 21/25 HP/TP against two Zoran Bults at the decoded body
@@ -289,7 +290,7 @@ the window on the row it left, the other row seeded again
 (`CursorMemory::vehicle_skill_row`). `Battle_VehExitSkills` (`ps4.asm:7485`)
 closes only the skill window. The enemy name window opens with every battle
 (`EnemyGroup_SetupNames`, `ps4.asm:17136`) and stays up over both windows.
-`rust/psiv-godot/src/battle/tests.rs` pins the words, the rectangle, the lines
+`rust/psiv-frame/src/battle/tests.rs` pins the words, the rectangle, the lines
 and the name window; `vehicle_window_tests.rs` in the runtime pins the visited
 rows and the reopening row.
 
@@ -302,12 +303,12 @@ writes `SP:` (`$E7D2`, `$E7CF`, `$E7F3`) and the machine's HP from
 `$FFFF470E` at row 19, column 6, through `loc_27DC62`: three places from
 `$E7E4`, the hundreds blank (`$E680`) at 99 or less and the tens at 9 or less.
 `BattleView::vehicle_hp` carries that HP, following the beats as the strip's
-does, and `rust/psiv-godot/src/battle/vehicle_panel.rs` draws the panel under
+does, and `rust/psiv-frame/src/battle/vehicle_panel.rs` draws the panel under
 the windows and the readout over them. The narration windows open six rows
 higher, clear of the panel: each routine swaps its plane cell for one six rows
 up, `$FFFF8514` for the wide and victory window's `$FFFF8814` and `$FFFF8616`
 for the transient windows' `$FFFF8916` (`MOUNTED_MESSAGE_RISE` in
-`rust/psiv-godot/src/battle/layout.rs` cites each). Where the machine's damage
+`rust/psiv-frame/src/battle/layout.rs` cites each). Where the machine's damage
 block goes is a
 [recorded deviation](../source-notes/README.md#other-recorded-deviations).
 

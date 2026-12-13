@@ -7,13 +7,13 @@ use psiv_data::Role;
 use psiv_data::color::cram_rgb;
 use psiv_runtime::{MenuView, SkillSlotView};
 
-use super::chrome::{DAMAGE_INDICES, WindowRect, damage_cells, damage_words_drawn};
-use super::layout::message_rect;
-use super::options;
-use super::ui::{
+use super::damage::{DAMAGE_INDICES, damage_cells, damage_words_drawn};
+use super::geometry::{
     COMMAND_CURSOR_CELLS, COMMAND_RECT, COMMAND_TEXT_RECT, LONG_TRANSIENT_MESSAGE_RECT,
     MOUNTED_COMMAND_RECT, TRANSIENT_MESSAGE_RECT, VICTORY_RECT, WIDE_MESSAGE_RECT,
 };
+use super::layout::message_rect;
+use super::options;
 use super::vehicle_panel::{PANEL_ROW, READOUT_COLUMN, READOUT_ROW};
 use super::vehicle_ui::{
     CURSOR_COLUMN, Cell, ENTRY_ROWS, NAME_COLUMN, SEED_CURSOR, SKILL_NAMES, SLASH_COLUMN,
@@ -21,6 +21,7 @@ use super::vehicle_ui::{
     uses_word,
 };
 use super::window_lines::{CursorWords, FrameWords, WindowLines, frame_word, recolor_rgba};
+use crate::Rect;
 
 /// Every word a damage number draws is one the chrome builds: a digit whose
 /// patterns were missing fell back to plain text for the whole number
@@ -267,7 +268,7 @@ fn a_mounted_window_frames_with_the_vehicle_words_in_retail_flips() {
 
 /// The local runtime pack, or `None` (and a note) without one.
 fn local_pack() -> Option<PathBuf> {
-    crate::test_support::runtime_pack()
+    psiv_testkit::runtime_pack("manifest.json")
 }
 
 /// On foot the battle frame is the window art it was before: each of
@@ -323,17 +324,15 @@ fn the_mounted_cursor_blinks_e197_and_e196() {
 /// one blinking `$E197`; on foot they stay the 8x7 window and `$6E8`/`$6E7`.
 #[test]
 fn the_mounted_main_options_are_nine_by_seven_with_vehicle_cursors() {
-    let cells = |rect: super::chrome::WindowRect| {
-        ((rect.x / 8.0, rect.y / 8.0), (rect.w / 8.0, rect.h / 8.0))
-    };
+    let cells = |rect: Rect| ((rect.x / 8, rect.y / 8), (rect.width / 8, rect.height / 8));
     let (origin, _) = cells(options::rect(true));
     assert_eq!(origin, {
         let (column, row) = plane_cell(0xFFFF_8286);
-        (column as f32, row as f32)
+        (column, row)
     });
-    assert_eq!(cells(options::rect(true)).1, (9.0, 7.0));
+    assert_eq!(cells(options::rect(true)).1, (9, 7));
     assert_eq!(cells(options::rect(false)), cells(COMMAND_RECT));
-    assert_eq!(cells(options::rect(false)).1, (8.0, 7.0));
+    assert_eq!(cells(options::rect(false)).1, (8, 7));
     assert_eq!(cells(MOUNTED_COMMAND_RECT), cells(options::rect(true)));
     // `$FFFF8308`, `$8408`, `$8508`: the cursor cells, mounted or not.
     assert_eq!(
@@ -349,8 +348,8 @@ fn the_mounted_main_options_are_nine_by_seven_with_vehicle_cursors() {
     // `ATTAC` and `OPTIN` reach only in the mounted ninth column.
     let fits = |mounted: bool, labels: &str| {
         let rect = options::rect(mounted);
-        let text_column = (COMMAND_TEXT_RECT.x / 8.0) as usize;
-        let right_edge = ((rect.x + rect.w) / 8.0) as usize - 1;
+        let text_column = (COMMAND_TEXT_RECT.x / 8) as usize;
+        let right_edge = ((rect.x + rect.width) / 8) as usize - 1;
         let longest = labels.lines().map(str::len).max().unwrap();
         text_column + longest <= right_edge
     };
@@ -378,10 +377,7 @@ fn the_mounted_main_options_stay_under_the_skill_window() {
         assert_eq!(options::whole(Some(&skills), 1, blink), Some((1, true)));
     }
     assert_eq!(options::cursor_words(true, 1, true), [0x196, 0x197, 0x196]);
-    let (column, row) = (
-        (options::rect(true).x / 8.0) as i32,
-        (options::rect(true).y / 8.0) as i32,
-    );
+    let (column, row) = (options::rect(true).x / 8, options::rect(true).y / 8);
     let options_rows = row..row + 7;
     let skill_rows = WINDOW_ROW..WINDOW_ROW + WINDOW_HEIGHT;
     let skill_columns = WINDOW_COLUMN..WINDOW_COLUMN + WINDOW_WIDTH;
@@ -411,16 +407,12 @@ fn the_main_options_draw_whole_only_on_their_own_or_under_the_skill_window() {
     assert_eq!(options::whole(Some(&macros), 1, true), None);
     assert_eq!(options::whole(None, 1, true), None);
 
-    let growing = options::growing_rect(true, 5, 9, 8.0);
+    let growing = options::growing_rect(true, 5, 9, 8);
     let whole = options::rect(true);
-    assert_eq!((growing.y, growing.h), (whole.y, whole.h));
-    assert_eq!(
-        growing.x,
-        whole.x + 16.0,
-        "two cells in: (9 - 5) & !1 bytes"
-    );
-    assert_eq!(growing.w, 40.0);
-    assert_eq!(options::growing_rect(false, 8, 8, 8.0), COMMAND_RECT);
+    assert_eq!((growing.y, growing.height), (whole.y, whole.height));
+    assert_eq!(growing.x, whole.x + 16, "two cells in: (9 - 5) & !1 bytes");
+    assert_eq!(growing.width, 40);
+    assert_eq!(options::growing_rect(false, 8, 8, 8), COMMAND_RECT);
 }
 
 /// The enemy name window opens with every battle, mounted or not
@@ -650,7 +642,7 @@ fn a_vehicle_skill_id_past_the_table_draws_no_name() {
 /// rows put the wide window over the readout's row.
 #[test]
 fn mounted_narration_windows_open_above_the_panel() {
-    let origin = |rect: WindowRect| ((rect.x / 8.0) as i32, (rect.y / 8.0) as i32);
+    let origin = |rect: Rect| (rect.x / 8, rect.y / 8);
     for wide in [WIDE_MESSAGE_RECT, VICTORY_RECT] {
         assert_eq!(origin(wide), plane_cell(0xFFFF_8814));
         assert_eq!(origin(message_rect(wide, false)), plane_cell(0xFFFF_8814));
@@ -663,9 +655,9 @@ fn mounted_narration_windows_open_above_the_panel() {
             plane_cell(0xFFFF_8616)
         );
     }
-    let rows = |rect: WindowRect| {
+    let rows = |rect: Rect| {
         let (_, top) = origin(rect);
-        top..top + (rect.h / 8.0) as i32
+        top..top + rect.height / 8
     };
     for rect in [
         WIDE_MESSAGE_RECT,

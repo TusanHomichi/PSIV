@@ -65,7 +65,7 @@ pub use menu::CursorMemory;
 pub use view::{
     AttackView, BattleBeat, BattleStart, BattleView, BeatView, CommandMenuView, DamageView,
     EnemyStatus, GrowingWindow, MacroEntryView, MacroSlotState, MacroSlotView, MenuPage, MenuRow,
-    MenuView, MessageKind, PaneView, PartyStatus, SkillEntry, SkillSlotView, TargetKind,
+    MenuView, MessageKind, PaneView, PartyStatus, SkillEntry, SkillSlotView, StripView, TargetKind,
     TechniqueEntry,
 };
 pub use view::{Fusion, FusionPiece};
@@ -946,8 +946,8 @@ mod tests {
     use super::*;
 
     /// The retail battle-speed table: `12 * (Battle_Speed + 1)`, clamped to
-    /// `0..=4`. Moved here from `psiv-godot/src/battle/layout.rs` with the
-    /// timing it describes.
+    /// `0..=4`. Moved from the bridge with the timing it describes
+    /// in commit 25701a10.
     #[test]
     fn battle_speed_uses_the_retail_dwell_table() {
         assert_eq!(
