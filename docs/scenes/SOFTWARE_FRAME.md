@@ -155,14 +155,22 @@ its other presentation effects. A step in progress walks while the field
 has input. A held direction on `StepCompleted` keeps the stride across a
 landing. Followers share that decision with independent facings and sequence
 starts. A scripted actor displaces its slot. A sequence change or a frozen
-party slot rewinds the sequence. Map node rebuilds restore NPC record idles
-while retaining the presentation clock and party phases. Only a successful
-direct talk records a turn. Chests follow their live facing. Ordinary NPC
+party slot rewinds the sequence. A scripted NPC keeps its last assigned
+anchor until the next node rebuild, including after a zero-return scene.
+A fault can leave party members hidden. Observed draws refuse the field
+until a scene reset or fresh entry clears that history.
+
+Map node rebuilds restore NPC record idles while retaining the presentation
+clock and party phases. Only a successful direct talk records a turn.
+Opening a shop across a counter updates the facing in the runtime and
+leaves that earlier turn on the node. Chests follow their live facing. Ordinary NPC
 sequences use the absolute tick, with routine motion or a scripted pose
 taking precedence. Beams and explicit scene mappings use their own indices.
 
 The snapshot-only functions `field_sprites` and `field_layer` remain useful
-when the replay history is unavailable. They withhold time-dependent
+on a field whose sprites have no retained scene state. Use `AnimatedField`
+across scenes. A snapshot alone cannot recover a scripted anchor or
+visibility retained on a fault. Snapshot draws withhold time-dependent
 sequences, the party outside camp, routine-driven objects, and idle frames
 where the record, live facing or last talk disagree. A withheld sprite has
 `frame: None` and leaves its rectangle uncovered below the overlay.

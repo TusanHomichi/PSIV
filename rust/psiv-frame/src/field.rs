@@ -18,6 +18,8 @@
 //! frame rectangle is uncovered below the overlay rather than drawn as a
 //! guess. With the session alone this includes changing sequences, the
 //! party outside camp, routine-driven objects and ambiguous talk turns.
+//! Across scenes use [`AnimatedField`]. A snapshot has no record of an
+//! anchor retained on a node or visibility retained on a scene fault.
 //! [`AnimatedField`] adds playback history. It still withholds objects a
 //! routine moves under camp, where a walk frame may survive unseen.
 //! Sprite-over-sprite order is not modelled: where two drawn sprites'
@@ -113,6 +115,11 @@ fn sprites(
             "a scene, whose actors the shell places",
         ));
     }
+    if animation.is_some_and(|history| history.faulted) {
+        return Err(Unsupported::Overlay(
+            "a faulted scene with retained visibility",
+        ));
+    }
     if let Some(what) = object_refusal(runtime) {
         return Err(Unsupported::Sprite(what));
     }
@@ -184,12 +191,7 @@ fn sprites(
             // Never substitute the native debug fixture's pinned frame.
             let frame =
                 (!(at_rest && motion.is_some())).then(|| pose.frame(&sheet_sequences(sheet), None));
-            place(
-                id,
-                sheet,
-                pose.moved_to.unwrap_or(pose.object.anchor),
-                frame,
-            )
+            place(id, sheet, pose.anchor, frame)
         } else if let Some(motion) = motion {
             let offset = runtime
                 .map()

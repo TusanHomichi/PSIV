@@ -620,3 +620,130 @@ fn a_scene_return_rebuilds_once_even_when_the_reload_precedes_the_end() {
     assert!(!animation.event(runtime, &RuntimeEvent::SceneEnded));
     assert!(animation.event(runtime, &RuntimeEvent::SceneEnded));
 }
+
+#[test]
+fn a_fault_retains_unknown_visibility_until_presentation_resets() {
+    use psiv_core::{PresentationOp, SceneFault, SceneOp};
+    use psiv_runtime::RuntimeEvent;
+
+    let pack = psiv_testkit::sandbox_pack();
+    let session = field(&pack);
+    let runtime = session.runtime();
+    let mut animation = FieldAnimation::default();
+    animation.enter_field(&session);
+    let fault = RuntimeEvent::SceneFaulted {
+        fault: SceneFault::BadWrite,
+    };
+    let reload = RuntimeEvent::ScenePresentation {
+        op: SceneOp::Presentation(PresentationOp::FieldReload { setup: 1, fade: 0 }),
+        panel_dialogue_mode: false,
+    };
+    let check = |animation: &mut FieldAnimation| {
+        let observed = animation.sample(&session, None);
+        assert!(matches!(
+            observed.field_sprites(),
+            Err(Unsupported::Overlay(_))
+        ));
+        assert!(matches!(
+            observed.field_layer(&PackOverlay::base(&pack)),
+            Err(Unsupported::Overlay(_))
+        ));
+    };
+    assert!(!animation.event(runtime, &fault));
+    check(&mut animation);
+    // Refreshing nodes alone leaves the party's scene hide in force.
+    assert!(animation.event(runtime, &RuntimeEvent::MapRefreshed));
+    check(&mut animation);
+    assert!(animation.event(runtime, &reload));
+    animation.sample(&session, None).field_sprites().unwrap();
+    assert!(!animation.event(runtime, &fault));
+    assert!(!animation.event(runtime, &RuntimeEvent::SceneEnded));
+    check(&mut animation);
+    assert!(animation.event(runtime, &RuntimeEvent::SceneEnded));
+    animation.sample(&session, None).field_sprites().unwrap();
+}
+
+#[test]
+fn opening_a_counter_does_not_replace_a_direct_talk_turn() {
+    // The second guide can be reached directly from the left or across a
+    // counter from below. Both paths turn the runtime facing. Only a direct
+    // talk updates the shell's retained idle sequence.
+    let pack = psiv_testkit::scratch_dir("field-counter");
+    psiv_testkit::editable_copy(&psiv_testkit::sandbox_pack(), pack.path());
+    let path = pack.join(TOWN_JSON);
+    let mut map: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    map["collision"]["rows"][7][12] = json!(12);
+    std::fs::write(path, serde_json::to_vec(&map).unwrap()).unwrap();
+    let shops = json!({
+        "counters":[{"id":0, "map_id":16, "x_cell":12, "y_cell":6,
+                     "kind":"inn", "inn_index":0, "portrait":"guide"}],
+        "inns":[{"index":0, "rate_per_character":1}],
+        "inventories":[], "portraits":[]
+    });
+    std::fs::write(
+        pack.join(psiv_data::SHOPS_FILE),
+        serde_json::to_vec(&shops).unwrap(),
+    )
+    .unwrap();
+
+    let mut session = field(&pack);
+    let mut history = FieldAnimation::default();
+    let mut scene = SceneVisuals::default();
+    history.enter_field(&session);
+    let mut tick = |session: &mut Session, pad| {
+        history.begin_tick(&mut scene, Some(session.activity()));
+        let frame = session.frame(pad);
+        history.observe(session, &frame).unwrap();
+        frame
+    };
+    for button in [Button::Right, Button::Up] {
+        for _ in 0..8 {
+            tick(&mut session, Pad::new(button));
+        }
+    }
+    tick(&mut session, Pad::new(Button::Right));
+    tick(&mut session, Pad::new(Button::Speak));
+    assert!(session.runtime().dialogue_open());
+    assert_eq!(
+        session.runtime().talk_facing(1),
+        Some(psiv_core::Direction::Left)
+    );
+    for _ in 0..120 {
+        tick(&mut session, Pad::NEUTRAL);
+        if !session.runtime().dialogue_open() {
+            break;
+        }
+        tick(&mut session, Pad::new(Button::Speak));
+    }
+    assert!(!session.runtime().dialogue_open());
+    for button in [Button::Down, Button::Down, Button::Right] {
+        for _ in 0..8 {
+            tick(&mut session, Pad::new(button));
+        }
+    }
+    tick(&mut session, Pad::new(Button::Up));
+    let frame = tick(&mut session, Pad::new(Button::Speak));
+    assert!(matches!(
+        frame.routed.as_slice(),
+        [psiv_runtime::Routed::ShopOpened { counter: 0 }]
+    ));
+    use psiv_runtime::ShopPage;
+    for page in [
+        ShopPage::InnGreeting,
+        ShopPage::InnConfirm,
+        ShopPage::Farewell,
+    ] {
+        assert_eq!(session.shop_view().unwrap().page, page);
+        tick(&mut session, Pad::NEUTRAL);
+        tick(&mut session, Pad::new(Button::Cancel));
+    }
+    assert!(session.shop_view().is_none());
+    assert_eq!(
+        session.runtime().map().npcs()[1].facing,
+        psiv_core::Direction::Down
+    );
+    let guide = FieldObject::Object(1);
+    let observed = history.sample(&session, None).field_sprites().unwrap();
+    assert_eq!(sprite(&observed, guide).frame, Some(4));
+    assert_eq!(sprite(&field_sprites(&session).unwrap(), guide).frame, None);
+}

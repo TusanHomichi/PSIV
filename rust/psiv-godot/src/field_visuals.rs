@@ -157,7 +157,7 @@ impl Field {
                 camp_receipt_frame(entry.index, &entry.sheet),
             );
             view.apply(&mut entry.node, frame, &self.cram.borrow());
-            if let Some(anchor) = pose.moved_to {
+            if let Some(anchor) = pose.moved_to() {
                 entry.node.set_position(view.node_position(anchor));
             }
         }

@@ -82,11 +82,24 @@ pub struct NpcPlayback {
     turned: Option<&'static str>,
     pose: Pose,
     tick: u64,
-    /// A routine or scene moves the node. Otherwise leave its position alone.
-    pub moved_to: Option<(i32, i32)>,
+    /// Last anchor actually assigned to this node, retained until a rebuild.
+    pub anchor: (i32, i32),
 }
 
 impl NpcPlayback {
+    /// Only a cast member or moving routine updates the existing node.
+    /// At rest the assigned anchor survives even after a scene returns.
+    #[must_use]
+    pub fn moved_to(&self) -> Option<(i32, i32)> {
+        matches!(self.pose, Pose::Cast(_) | Pose::Motion(_)).then_some(self.anchor)
+    }
+
+    fn cast(&mut self, actor: &ScriptedActor, frames: psiv_core::StepFrames) {
+        self.turned = Some(sequence_name(actor.is_walking(), actor.facing));
+        self.pose = Pose::Cast(actor.animation.as_ref().map(|a| (a.word, a.index)));
+        self.anchor = npc_pixel_position(actor.cell, actor.render_offset_16ths(frames));
+    }
+
     #[must_use]
     pub fn visible(&self) -> bool {
         !matches!(self.pose, Pose::Beam { visible: false, .. })
@@ -130,6 +143,8 @@ pub struct FieldAnimation {
     npcs: BTreeMap<usize, NpcPlayback>,
     stepped: bool,
     field_reloaded: bool,
+    /// Faults leave the shell's scene visibility in place.
+    pub(crate) faulted: bool,
 }
 
 /// A software draw borrows the session and the history sampled together.
@@ -156,6 +171,7 @@ impl FieldAnimation {
     /// survive a title handoff or hot reload.
     pub fn enter_field<'a>(&'a mut self, session: &'a Session) -> AnimatedField<'a> {
         self.field_reloaded = false;
+        self.faulted = false;
         self.rebuild(session.runtime());
         self.sample(session, None)
     }
@@ -167,11 +183,11 @@ impl FieldAnimation {
                 (
                     object.index,
                     NpcPlayback {
+                        anchor: object.anchor,
                         object,
                         turned: None,
                         tick: self.tick,
                         pose: Pose::Idle,
-                        moved_to: None,
                     },
                 )
             })
@@ -224,13 +240,24 @@ impl FieldAnimation {
             }
             RuntimeEvent::MapChanged { .. } | RuntimeEvent::MapRefreshed => true,
             RuntimeEvent::NpcRestored { index } => !self.npcs.contains_key(index),
-            RuntimeEvent::SceneEnded => !std::mem::take(&mut self.field_reloaded),
+            RuntimeEvent::SceneFaulted { .. } => {
+                self.faulted = true;
+                false
+            }
+            RuntimeEvent::SceneEnded => {
+                let reset = !std::mem::take(&mut self.field_reloaded);
+                if reset {
+                    self.faulted = false;
+                }
+                reset
+            }
             RuntimeEvent::ScenePresentation {
                 op: SceneOp::Presentation(op),
                 ..
             } => match op {
                 PresentationOp::FieldReload { .. } => {
                     self.field_reloaded = true;
+                    self.faulted = false;
                     true
                 }
                 PresentationOp::ReloadMapChunks | PresentationOp::RebuildSprites => true,
@@ -311,7 +338,6 @@ impl FieldAnimation {
         let motions = runtime.object_motions();
         for (&slot, npc) in &mut self.npcs {
             npc.tick = self.tick;
-            npc.moved_to = None;
             if let Some((visible, mapping)) = runtime.bespoke_actors().iter().find_map(|actor| {
                 (actor.npc_index() == slot).then_some(())?;
                 Some((actor.beam_draw()?.0, actor.beam_mapping()?))
@@ -323,11 +349,7 @@ impl FieldAnimation {
                     .npcs()
                     .get(slot)
                     .map_or((0, 0), crate::sprites::npc_offset);
-                npc.moved_to = Some(motion_pixel_position(
-                    motion.cell,
-                    offset,
-                    motion.offset_16ths,
-                ));
+                npc.anchor = motion_pixel_position(motion.cell, offset, motion.offset_16ths);
                 npc.pose = Pose::Motion(sequence_name(motion.stepping, motion.facing));
             } else {
                 if runtime.map().chest_at_slot(slot).is_some()
@@ -344,12 +366,7 @@ impl FieldAnimation {
                 && let Some(npc) = self.npcs.get_mut(&slot)
                 && !matches!(npc.pose, Pose::Beam { .. })
             {
-                npc.turned = Some(sequence_name(actor.is_walking(), actor.facing));
-                npc.pose = Pose::Cast(actor.animation.as_ref().map(|a| (a.word, a.index)));
-                npc.moved_to = Some(npc_pixel_position(
-                    actor.cell,
-                    actor.render_offset_16ths(runtime.step_frames()),
-                ));
+                npc.cast(actor, runtime.step_frames());
             }
         }
     }

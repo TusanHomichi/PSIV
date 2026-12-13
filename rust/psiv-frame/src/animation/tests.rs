@@ -95,7 +95,7 @@ fn ordinary_npcs_use_absolute_ticks_but_direct_mappings_and_receipts_override_th
         },
         turned: None,
         pose: Pose::Idle,
-        moved_to: None,
+        anchor: (0, 0),
         tick: 6,
     };
     assert_eq!(npc.frame(&sequences, None), 2);
@@ -139,4 +139,51 @@ fn temporary_sequences_use_owned_age_only_for_authored_playback() {
     assert_eq!(frame(&object, Some(&actor)), 8);
     object.facing_word = Some(12);
     assert_eq!(frame(&object, Some(&actor)), 6);
+}
+
+#[test]
+fn a_zero_return_keeps_the_last_cast_position_until_the_next_rebuild() {
+    use crate::field::FieldObject;
+    let data = psiv_data::GameData::load(&psiv_testkit::sandbox_pack()).unwrap();
+    let session = Session::start(data).field().unwrap();
+    let runtime = session.runtime();
+    let mut animation = FieldAnimation::default();
+    animation.enter_field(&session);
+    let reload = RuntimeEvent::ScenePresentation {
+        op: SceneOp::Presentation(PresentationOp::FieldReload { setup: 1, fade: 0 }),
+        panel_dialogue_mode: false,
+    };
+    assert!(animation.event(runtime, &reload));
+    let slot = 1;
+    let npc = animation.npcs.get_mut(&slot).unwrap();
+    let original = npc.object.anchor;
+    let target = Cell::new(4, 6);
+    let actor = ScriptedActor::new(ActorRef::Npc(slot), target, Direction::Left);
+    npc.cast(&actor, runtime.step_frames());
+    let anchor = npc.moved_to().unwrap();
+    assert_eq!(anchor, (64, 80));
+    assert_ne!(original, anchor);
+    assert!(!animation.event(runtime, &RuntimeEvent::SceneEnded));
+    let position = |animation: &mut FieldAnimation| {
+        let sprites = animation.sample(&session, None).field_sprites().unwrap();
+        let sprite = sprites
+            .iter()
+            .find(|sprite| sprite.object == FieldObject::Object(slot))
+            .unwrap();
+        let sheet = runtime.data().sheet(&sprite.sheet).unwrap();
+        let camera = runtime.camera().position();
+        (
+            sprite.rect.x + sheet.origin_x + camera.0,
+            sprite.rect.y + sheet.origin_y + camera.1,
+        )
+    };
+    assert_eq!(position(&mut animation), anchor);
+    assert_eq!(
+        animation.npc(slot).unwrap().moved_to(),
+        None,
+        "no new node move"
+    );
+    assert_eq!(position(&mut animation), anchor);
+    assert!(animation.event(runtime, &RuntimeEvent::MapRefreshed));
+    assert_eq!(position(&mut animation), original);
 }
