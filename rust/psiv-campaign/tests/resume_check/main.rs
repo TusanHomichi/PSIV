@@ -451,13 +451,16 @@ fn most_at_once(events: &str) -> usize {
 #[test]
 fn resumes_never_run_more_at_once_than_jobs() {
     let mut check = Check::new();
-    // b holds on until c has begun, so two run together; c then takes long
-    // enough that a third worker would start d beside them.
-    check.plan_extra("b", "wait-for", "02-c");
-    check.plan_extra("c", "sleep", "0.5");
+    // Whichever child runs first, both starts must precede the first
+    // exit. With two jobs, only b can release a worker for d.
+    check.plan_extra("b", "wait-for", "02-c/started");
+    check.plan_extra("c", "wait-for", "01-b/exit");
+    check.plan_extra("d", "require", "01-b/exit");
     let (code, out) = check.check(&["--jobs", "2"]);
-    assert_eq!(code, OK, "{out}");
-    assert_eq!(most_at_once(&read(&check.fake("events.log"))), 2);
+    let events = read(&check.fake("events.log"));
+    assert_eq!(code, OK, "{out}\n{events}");
+    assert_eq!(check.calls(), ["b", "c", "d"]);
+    assert_eq!(most_at_once(&events), 2, "{events}");
 }
 
 #[test]
