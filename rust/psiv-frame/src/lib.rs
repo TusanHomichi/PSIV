@@ -3,8 +3,10 @@
 //! against the oracle's frames, without Godot or a display (#886).
 //!
 //! The extraction is staged. What this crate owns is shared with the Godot
-//! shell, which draws the same lists with its own textures:
+//! shell, which supplies the textures:
 //!
+//! - [`credits`]: the ending credits planes composited into an RGBA8 buffer
+//!   for the shell to upload, separate from [`software`];
 //! - [`window`]: the window strip's nine roles, their flips, the cell order and
 //!   the palette line window art draws with;
 //! - [`dialogue`]: the message box as a draw list (frame, glyphs, portrait,
@@ -26,6 +28,7 @@
 //! runtime's snapshot at all, so a software frame stands for a native capture
 //! only where none of it is active.
 
+pub mod credits;
 pub mod dialogue;
 mod frame;
 mod indexed;
