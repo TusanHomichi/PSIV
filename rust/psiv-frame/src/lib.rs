@@ -14,6 +14,7 @@
 //! - [`map`]: the field map layer, the map's pictures at the camera through
 //!   the field's CRAM lines, with the picture and palette rules the shell's
 //!   map shader uses;
+//! - [`transitions`]: cover timing, quantized levels and geometry;
 //! - [`sprites`]: which field object the shell draws, with which sheet,
 //!   sequence, frame and screen position;
 //! - [`field`]: the field layer, the map's base picture, the field sprites
@@ -25,7 +26,7 @@
 //! field layers are [`Layer`]s, not part of the frame: anything not drawn may
 //! sit above them, so their coverage is the layer's alone, and a check
 //! compares them only where the oracle's own state shows nothing else there.
-//! The shell's own presentation state (its fades in `transitions.rs`, the
+//! The shell's own presentation state (its active [`transitions`], the
 //! cutscene cover and letterbox, the sprite animation clock) is not in the
 //! runtime's snapshot at all, so a software frame stands for a native capture
 //! only where none of it is active.
@@ -37,6 +38,7 @@ mod indexed;
 pub mod map;
 pub mod software;
 pub mod sprites;
+pub mod transitions;
 pub mod window;
 
 pub use frame::{Coverage, Frame, HEIGHT, Layer, Rect, WIDTH};

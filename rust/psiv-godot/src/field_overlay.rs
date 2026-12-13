@@ -5,13 +5,16 @@
 
 use godot::classes::ColorRect;
 use godot::prelude::*;
+use psiv_frame::transitions::{
+    PALETTE_LEVELS, Transition, TransitionColor, TransitionGeometry, TransitionKind,
+    after_palette_fade_in,
+};
 
 use super::battle::{BATTLE_FRAME_HEIGHT, BATTLE_FRAME_WIDTH};
-use super::transitions::{Transition, TransitionKind};
 use super::{Field, LETTERBOX_BARS};
 
 /// The transition overlay: four rects, made on the first transition.
-pub(crate) const TRANSITION_RECTS: usize = 4;
+pub(crate) const TRANSITION_RECTS: usize = psiv_frame::transitions::WIPE_RECTS;
 
 /// Converts a viewport pixel size into world-space dimensions by dividing
 /// component-wise by camera zoom (preserving anisotropic aspect modes like
@@ -22,14 +25,14 @@ pub(crate) fn world_view_size(viewport: Vector2, zoom: Vector2) -> Vector2 {
 
 impl Field {
     /// Starts one retail-timed transition. The caller owns the semantic
-    /// trigger; this layer only owns the cover and its frame cadence.
+    /// trigger. The field ticks the shared cover at the start of each step.
     pub(super) fn start_transition(&mut self, kind: TransitionKind) {
         self.show_transition(Transition::new(kind));
     }
 
-    /// A transition whose length the runtime measured (a teleport's load).
-    pub(super) fn start_transition_frames(&mut self, kind: TransitionKind, frames: u16) {
-        self.show_transition(Transition::with_frames(kind, frames));
+    /// The runtime supplies the length of a teleport or cutscene reload.
+    pub(super) fn start_reload_fade_in(&mut self, frames: u16) {
+        self.show_transition(Transition::reload_fade_in(frames));
     }
 
     fn show_transition(&mut self, transition: Transition) {
@@ -73,9 +76,9 @@ impl Field {
     }
 
     /// A runtime-owned palette fade-in starts: a cover it replaces ends now
-    /// ([`super::transitions::after_palette_fade_in`]).
+    /// ([`after_palette_fade_in`]).
     pub(super) fn palette_fade_in_takes_over(&mut self) {
-        self.transition = super::transitions::after_palette_fade_in(self.transition);
+        self.transition = after_palette_fade_in(self.transition);
         self.sync_transition();
     }
 
@@ -249,10 +252,10 @@ impl Field {
         let Some((top_left, view)) = self.transition_view() else {
             return;
         };
-        let alpha = f32::from(visual.level) / 7.0;
+        let alpha = f32::from(visual.level) / f32::from(PALETTE_LEVELS);
         let color = match visual.color {
-            super::transitions::TransitionColor::Black => Color::from_rgba(0.0, 0.0, 0.0, alpha),
-            super::transitions::TransitionColor::Cram(word) => {
+            TransitionColor::Black => Color::from_rgba(0.0, 0.0, 0.0, alpha),
+            TransitionColor::Cram(word) => {
                 let rgb = psiv_data::color::cram_rgb(word);
                 super::transitions::cram_transition_color(
                     rgb,
@@ -261,7 +264,7 @@ impl Field {
                 )
             }
         };
-        let z = transition.z_index();
+        let z = super::transitions::z_index(transition.kind());
         for node in &mut self.transition_nodes {
             node.set_color(color);
             node.set_z_index(z);
@@ -271,29 +274,28 @@ impl Field {
             return;
         }
 
-        if let Some(band) = transition.band() {
-            let node = &mut self.transition_nodes[0];
-            node.set_position(
-                top_left
-                    + (view - super::retail_surface::SURFACE) / 2.0
-                    + Vector2::new(0.0, f32::from(band.top)),
-            );
-            node.set_size(Vector2::new(
-                super::retail_surface::SURFACE.x,
-                f32::from(band.bottom - band.top),
-            ));
-            node.set_visible(true);
-            return;
-        }
-
-        match visual.opening {
-            None => {
+        match visual.geometry {
+            TransitionGeometry::Full => {
                 let node = &mut self.transition_nodes[0];
                 node.set_position(top_left);
                 node.set_size(view);
                 node.set_visible(true);
             }
-            Some(opening) => self.place_wipe(top_left, view, opening),
+            TransitionGeometry::Band(rect) => {
+                let origin = top_left + (view - super::retail_surface::SURFACE) / 2.0;
+                let node = &mut self.transition_nodes[0];
+                node.set_position(origin + Vector2::new(rect.x as f32, rect.y as f32));
+                node.set_size(Vector2::new(rect.width as f32, rect.height as f32));
+                node.set_visible(true);
+            }
+            TransitionGeometry::Wipe(wipe) => {
+                let rects = wipe.rects_in([top_left.x, top_left.y, view.x, view.y]);
+                for (node, [x, y, width, height]) in self.transition_nodes.iter_mut().zip(rects) {
+                    node.set_position(Vector2::new(x, y));
+                    node.set_size(Vector2::new(width, height));
+                    node.set_visible(true);
+                }
+            }
         }
     }
 
@@ -302,48 +304,6 @@ impl Field {
         let viewport = self.base().get_viewport_rect().size;
         let view = world_view_size(viewport, camera.get_zoom());
         Some((camera.get_position() - view / 2.0, view))
-    }
-
-    fn place_wipe(&mut self, top_left: Vector2, view: Vector2, opening: f32) {
-        let opening = opening.clamp(0.0, 1.0);
-        if opening >= 1.0 {
-            return;
-        }
-        if opening <= 0.0 {
-            let node = &mut self.transition_nodes[0];
-            node.set_position(top_left);
-            node.set_size(view);
-            node.set_visible(true);
-            return;
-        }
-
-        let window = view * opening;
-        let window_pos = top_left + (view - window) / 2.0;
-        let bottom = window_pos.y + window.y;
-        let right = window_pos.x + window.x;
-        let sizes = [
-            (
-                top_left,
-                Vector2::new(view.x, (window_pos.y - top_left.y).max(0.0)),
-            ),
-            (
-                Vector2::new(top_left.x, bottom),
-                Vector2::new(view.x, (top_left.y + view.y - bottom).max(0.0)),
-            ),
-            (
-                Vector2::new(top_left.x, window_pos.y),
-                Vector2::new((window_pos.x - top_left.x).max(0.0), window.y),
-            ),
-            (
-                Vector2::new(right, window_pos.y),
-                Vector2::new((top_left.x + view.x - right).max(0.0), window.y),
-            ),
-        ];
-        for (node, (position, size)) in self.transition_nodes.iter_mut().zip(sizes) {
-            node.set_position(position);
-            node.set_size(size);
-            node.set_visible(true);
-        }
     }
 }
 
