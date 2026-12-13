@@ -47,9 +47,9 @@
 //! | `wait` | `frames`, optional `opens` | press nothing for `frames` frames (1 to 600) while the field runs; `opens` lists the cells objects the field moves by itself (guards a flag sends aside) clear, for planning |
 //! | `answer` | `yes` | answer an open Yes/No prompt |
 //! | `interact` | `cell`, `face`, optional `opens` | stand on `cell`, face `up`/`down`/`left`/`right`, press confirm (doors, elevators, interaction areas); `opens` lists the cells that become walkable, for planning (collision 0, and any object standing on them is taken to move off: Tyler's grave blocks) |
-//! | `open_chest` | `chest` | open chest `chest` of the current map (record index) |
+//! | `open_chest` | `chest`, optional `expendables` | open chest `chest` of the current map (record index); when the pack is full, discard the first held item from `expendables` (in listed order) through the cartridge's discard prompt, or halt when empty or none are held |
 //! | `buy` | `item`, `count`, optional `face` | buy at the shop counter the party faces |
-//! | `sell` | `item`, optional `face` | sell one item |
+//! | `sell` | `item`, optional `all`, optional `face` | sell one item, or with `all: true` every copy the pack currently holds (including zero, without halting when none are held) |
 //! | `rest_inn` | optional `face` | pay for a night at the inn counter the party faces |
 //! | `equip` | `member`, `item` | equip through camp |
 //! | `use_technique` | `caster`, `technique`, `target` | camp technique on a member |
@@ -409,6 +409,12 @@ pub enum Objective {
     OpenChest {
         /// Index in the map's chest list.
         chest: u32,
+        /// Route-defined expendable items, in preference order, that the runner
+        /// may discard through the cartridge's full-pack chest prompt
+        /// (`CampPage::LootItems` -> `CampPage::LootDiscardConfirm`) when the
+        /// pack is full. Empty keeps the strict halt on a full pack.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        expendables: Vec<NameOrId>,
     },
     /// Buy at the shop the party faces.
     Buy {
@@ -420,10 +426,14 @@ pub enum Objective {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         face: Option<Face>,
     },
-    /// Sell one item.
+    /// Sell one item, or (with `all: true`) every copy the pack currently holds.
     Sell {
         /// Item.
         item: NameOrId,
+        /// When true, sell every copy currently in the pack (including zero,
+        /// without halting when none are held) in one counter visit.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        all: bool,
         /// Which way the counter lies from the standing cell.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         face: Option<Face>,

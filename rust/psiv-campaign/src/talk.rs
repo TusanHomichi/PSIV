@@ -14,6 +14,7 @@ use crate::cell_plan::Flood;
 use crate::driver::Driver;
 use crate::field::Settled;
 use crate::halt::{Halt, HaltKind, Res};
+use crate::route::NameOrId;
 
 /// What a Speak press opened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -224,12 +225,25 @@ impl Driver {
     }
 
     /// The `open_chest` objective: chest `chest` of the map is the object in
-    /// the slot after the map's own objects.
+    /// the slot after the map's own objects. Halts if the pack is full.
     ///
     /// # Errors
     ///
-    /// As [`Driver::talk`].
+    /// As [`Driver::open_chest_with_expendables`].
     pub fn open_chest(&mut self, chest: usize) -> Res {
+        self.open_chest_with_expendables(chest, &[])
+    }
+
+    /// Opens chest `chest`, discarding the first held item from `expendables`
+    /// through the cartridge's full-pack prompt (`CampPage::LootItems` ->
+    /// `CampPage::LootDiscardConfirm`) if the pack is full.
+    ///
+    /// # Errors
+    ///
+    /// As [`Driver::talk_to`] and [`Driver::settle`]; halts on a full pack when
+    /// `expendables` is empty, none are held, or the cartridge marks the chosen
+    /// item necessary.
+    pub fn open_chest_with_expendables(&mut self, chest: usize, expendables: &[NameOrId]) -> Res {
         let slot = {
             let map = self.runtime().map();
             if chest >= map.chests().len() {
@@ -244,7 +258,13 @@ impl Driver {
             }
             map.chest_slot_base() + chest
         };
-        self.talk(slot).map(|_| ())
+        if self.talk_to(slot)? == Opened::Shop {
+            return Err(Halt::new(
+                HaltKind::UnexpectedState,
+                format!("object {slot} opened a shop, not a chest"),
+            ));
+        }
+        self.settle_with(true, false, expendables).map(|_| ())
     }
 
     /// The `interact` objective: stand on `cell`, face `face`, press Speak and

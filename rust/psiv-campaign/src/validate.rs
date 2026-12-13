@@ -414,17 +414,24 @@ impl<'a> Run<'a> {
                     cell: b.cell(),
                 })
             }
-            Objective::OpenChest { chest } => {
+            Objective::OpenChest { chest, expendables } => {
                 let here = self.here("open_chest")?;
                 let count = self.record_of(here.map)?.treasure_chests.len();
-                if (*chest as usize) < count {
-                    Ok(())
-                } else {
-                    Err(format!(
+                if (*chest as usize) >= count {
+                    return Err(format!(
                         "map {:#05x} has {count} chests; chest {chest} does not exist",
                         here.map
-                    ))
+                    ));
                 }
+                for (index, item) in expendables.iter().enumerate() {
+                    let record = self
+                        .item_record(item)
+                        .map_err(|why| format!("expendables[{index}]: {why}"))?;
+                    if !psiv_runtime::can_discard_loot(record) {
+                        return Err(format!("expendables[{index}]: {item} cannot be discarded"));
+                    }
+                }
+                Ok(())
             }
             Objective::Buy { item, count, .. } => {
                 if *count == 0 {
@@ -641,18 +648,20 @@ impl<'a> Run<'a> {
     }
 
     fn item(&self, item: &NameOrId) -> Result<u8, String> {
+        self.item_record(item).map(|item| item.id)
+    }
+
+    fn item_record(&self, item: &NameOrId) -> Result<&psiv_data::Equipment, String> {
         let file = &self.battle.equipment;
         match item {
             NameOrId::Id(id) => u8::try_from(*id)
                 .ok()
                 .and_then(|id| file.item(id))
-                .map(|i| i.id)
                 .ok_or_else(|| format!("item #{id} does not exist")),
             NameOrId::Name(name) => file
                 .items
                 .iter()
                 .find(|i| names_match(i.display_name.as_deref(), name))
-                .map(|i| i.id)
                 .ok_or_else(|| format!("no item named {name:?}")),
         }
     }

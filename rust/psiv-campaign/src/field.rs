@@ -12,6 +12,8 @@ use psiv_runtime::{Button, CampPage};
 
 use crate::driver::{Driver, dir_pad};
 use crate::halt::{Halt, HaltKind, Res};
+use crate::menu::{find_named, listing};
+use crate::route::NameOrId;
 
 /// Consecutive quiet frames that count as "the game has handed control back".
 ///
@@ -60,6 +62,22 @@ impl Driver {
     ///
     /// As [`Driver::settle`].
     pub fn settle_at(&mut self, stop_at_choice: bool, stop_at_menu: bool) -> Res<Settled> {
+        self.settle_with(stop_at_choice, stop_at_menu, &[])
+    }
+
+    /// [`Driver::settle_at`], allowing a chest's full-pack discard prompt
+    /// (`CampPage::LootItems` when `!loot.battle_drop`) to discard the first
+    /// held item from `chest_expendables` through ordinary pad input.
+    ///
+    /// When `chest_expendables` is empty, a full-pack chest halts unchanged.
+    /// Full-pack battle drops are always declined and never discard from the
+    /// pack.
+    pub(crate) fn settle_with(
+        &mut self,
+        stop_at_choice: bool,
+        stop_at_menu: bool,
+        chest_expendables: &[NameOrId],
+    ) -> Res<Settled> {
         let mut quiet = 0;
         loop {
             if self.session().battle_active() {
@@ -83,10 +101,7 @@ impl Driver {
                             ));
                             self.tap(Button::Cancel)?;
                         } else {
-                            return Err(Halt::new(
-                                HaltKind::UnexpectedState,
-                                format!("a chest found a full item pack: {}", camp.message),
-                            ));
+                            self.discard_for_chest(chest_expendables)?;
                         }
                     }
                     CampPage::LootReturnConfirm => {
@@ -225,5 +240,88 @@ impl Driver {
             ));
         }
         Ok(())
+    }
+
+    /// Discards the first route-listed expendable held in the pack through the
+    /// cartridge's full-pack chest prompt (`LootItems` -> `LootDiscardConfirm`).
+    fn discard_for_chest(&mut self, expendables: &[NameOrId]) -> Res {
+        let (row, rows, picked_name) = {
+            let camp = self.session().camp_view().ok_or_else(|| {
+                Halt::new(HaltKind::UnexpectedState, "the loot window is not open")
+            })?;
+            if expendables.is_empty() {
+                return Err(Halt::new(
+                    HaltKind::UnexpectedState,
+                    format!("a chest found a full item pack: {}", camp.message),
+                ));
+            }
+            let pack = &camp.snapshot.inventory;
+            let row = expendables
+                .iter()
+                .find_map(|key| find_named(pack, key, |i| i.name.as_str(), |i| u32::from(i.id)))
+                .ok_or_else(|| {
+                    let allowed = expendables
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    Halt::new(
+                        HaltKind::UnexpectedState,
+                        format!(
+                            "a chest found a full item pack and none of the route's expendables \
+                             ({allowed}) are held; it holds: {}",
+                            listing(pack, |i| i.name.as_str())
+                        ),
+                    )
+                })?;
+            (row, pack.len(), pack[row].name.clone())
+        };
+        self.cursor_to(
+            "chest discard",
+            |d| d.session().camp_view().map(|v| v.item_selection),
+            row,
+            Some(rows),
+        )?;
+        self.tap(Button::Speak)?;
+        let confirm = self.session().camp_view().ok_or_else(|| {
+            Halt::new(
+                HaltKind::UnexpectedState,
+                "the loot window closed before confirming discard",
+            )
+        })?;
+        if confirm.page != CampPage::LootDiscardConfirm {
+            return Err(Halt::new(
+                HaltKind::UnexpectedState,
+                format!(
+                    "chest discard landed on {:?}, expected LootDiscardConfirm",
+                    confirm.page
+                ),
+            ));
+        }
+        if confirm.confirm_selection != 0 {
+            self.tap(Button::Up)?;
+        }
+        self.tap(Button::Speak)?;
+        let after = self.session().camp_view().ok_or_else(|| {
+            Halt::new(
+                HaltKind::UnexpectedState,
+                "the loot window closed before reporting discard",
+            )
+        })?;
+        let message = after.message.replace('\n', " / ");
+        match after.page {
+            CampPage::LootMessage => {
+                self.decide(format!("chest discard {picked_name}: {message}"));
+                Ok(())
+            }
+            CampPage::LootBlocked => Err(Halt::new(
+                HaltKind::UnexpectedState,
+                format!("chest discard refused for {picked_name}: {message}"),
+            )),
+            other => Err(Halt::new(
+                HaltKind::UnexpectedState,
+                format!("chest discard landed on unexpected camp page {other:?}: {message}"),
+            )),
+        }
     }
 }

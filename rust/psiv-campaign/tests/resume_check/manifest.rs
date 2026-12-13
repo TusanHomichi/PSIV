@@ -113,7 +113,7 @@ fn the_checked_in_manifest_is_well_formed() {
     .unwrap();
     assert_eq!(manifest.problems, Vec::<String>::new());
     assert!(
-        !manifest.entries.is_empty(),
-        "the manifest lists today's halts"
+        manifest.entries.is_empty(),
+        "all 83 chapter resumes finished without a halt"
     );
 }

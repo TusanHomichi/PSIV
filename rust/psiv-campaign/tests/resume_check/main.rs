@@ -33,6 +33,29 @@ use fixture::{
 };
 
 #[test]
+fn an_empty_manifest_requires_every_resume_to_finish() {
+    let mut check = Check::new();
+    check.write_manifest(&[]);
+    let (code, out) = check.check(&[]);
+    assert_eq!(code, PROBLEMS, "{out}");
+    assert_eq!(
+        check.problems().len(),
+        2,
+        "both synthetic halts are unlisted"
+    );
+
+    check.set_plan(&[
+        ("b", Step::Completed(0)),
+        ("c", Step::Completed(0)),
+        ("d", Step::Completed(0)),
+    ]);
+    let (code, out) = check.check(&[]);
+    assert_eq!(code, OK, "{out}");
+    assert_eq!(check.summary()["completed"], 3);
+    assert!(check.problems().is_empty());
+}
+
+#[test]
 fn outcomes_that_match_the_manifest_pass() {
     let mut check = Check::new();
     let (code, out) = check.check(&[]);

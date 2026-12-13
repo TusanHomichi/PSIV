@@ -81,13 +81,24 @@ pub fn execute(driver: &mut Driver, memory: &mut Memory, objective: &Objective) 
         Objective::Interact { cell, face, .. } => {
             driver.interact(cell.cell(), face.direction()).map(|_| ())
         }
-        Objective::OpenChest { chest } => driver.open_chest(*chest as usize),
+        Objective::OpenChest { chest, expendables } => {
+            driver.open_chest_with_expendables(*chest as usize, expendables)
+        }
         Objective::Buy {
             item,
             count,
             face: f,
         } => driver.buy(item, *count, face(f)),
-        Objective::Sell { item, face: f } => driver.sell(item, face(f)),
+        Objective::Sell {
+            item,
+            all: false,
+            face: f,
+        } => driver.sell(item, face(f)),
+        Objective::Sell {
+            item,
+            all: true,
+            face: f,
+        } => driver.sell_all(item, face(f)),
         Objective::RestInn { face: f } => driver.rest_inn(face(f)),
         Objective::Equip { member, item } => driver.equip(member, item),
         Objective::UseTechnique {
