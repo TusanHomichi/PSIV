@@ -393,14 +393,14 @@ fn commands_name_a_crate_a_target_and_a_module() {
 fn a_lib_filter_names_a_module_the_crate_has() {
     let names = names(&[
         "rust/psiv-godot/src/camp.rs",
-        "rust/psiv-godot/src/battle/tiles.rs",
+        "rust/psiv-godot/src/battle/art.rs",
         "rust/psiv-godot/src/saves/mod.rs",
     ]);
     let members = members(&["psiv-godot"]);
     let base = "cargo test --manifest-path rust/Cargo.toml -p psiv-godot --lib";
     for good in [
         "camp::",
-        "battle::tiles::",
+        "battle::art::",
         "camp::tests::one_test",
         "saves::",
         "nofilter",

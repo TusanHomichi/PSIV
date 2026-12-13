@@ -19,8 +19,9 @@ resolved in favour of the decoded layout.
 command cursor, 36×6 status window with its separator holes, HP/TP labels
 and number glyphs. Its geometry and layout tests read the decoded files
 when present and check rectangles, text origins, tile runs and sprite
-coordinates. The Godot bridge loads textures in
-`rust/psiv-godot/src/battle/chrome.rs` and submits the ordered draws in
+coordinates. The frame crate builds the sheets and draws one transparent
+320×224 plane in `rust/psiv-frame/src/battle/chrome.rs`. The bridge loads
+the pictures and uploads that plane in
 `rust/psiv-godot/src/battle/ui/draw.rs`.
 
 `PSIV_DEBUG_BATTLE=0x88` is the command-idle fixture: Chaz, Alys and Hahn with
@@ -434,7 +435,8 @@ to `$17C`. `loc_7634` copies 15 words from ROM `$76A4` (`loc_76A4`,
 both the CRAM-index rows and that palette into `battle/art/command_ui.json`,
 with a manifest `command_ui` entry and `command_ui_tiles` census. `psiv-data`
 requires all 38 VRAM tiles `$15E..$183` and the 15 valid palette words;
-`rust/psiv-godot/src/battle/tiles.rs` draws from them. For a local native run,
+`CommandTiles` in `rust/psiv-frame/src/battle/chrome.rs` prepares all four flips.
+For a local native run,
 set `PSIV_RUNTIME_PACK` to the absolute path of a real pack copy; `Field::ready`
 uses that path for every loader. It checks the typed file while configuring
 battle, then exits with a rebuild error if it is missing or corrupt. No
@@ -450,7 +452,7 @@ decompresses one Nemesis stream, 28 tiles at ROM `$27D778`, to VRAM `$BC80`
 (tile `$5E4`, `ps4.asm:10007-10009`). The extractor writes their CRAM-index rows
 to `battle/art/damage_digits.json`, with a manifest `damage_digits` entry and
 `damage_digit_tiles` census; `psiv-data`'s `DamageDigitArt` requires all 28
-tiles `$5E4..$5FF`, and `rust/psiv-godot/src/battle/chrome.rs` builds the
+tiles `$5E4..$5FF`, and `rust/psiv-frame/src/battle/chrome.rs` builds the
 damage-number words from them (index 14 the window fill, 15 the white ink, 2
 the grey rule). Without the file the battle chrome does not build and the error
 names it. `test_damage_digit_art_matches_oracle_vram` compares every tile to the
@@ -464,7 +466,7 @@ window's cursor pair `$196`/`$197` and its frame `$198`-`$19A` among them.
 30 bytes per `Vehicle_Index`, and its `move.l` at ROM `$769A` writes line 2's
 indices 14 and 15. The extractor writes the tiles and those two words to
 `command_ui.json` as `mounted_window`; `psiv-data` refuses a pack without them
-and asks for a rebuild, and `rust/psiv-godot/src/battle/chrome.rs` builds one
+and asks for a rebuild, and `rust/psiv-frame/src/battle/chrome.rs` builds one
 window chrome per vehicle when the battle is configured, its line 3 the
 vehicle's palette variant in `battle/art/characters.json`.
 

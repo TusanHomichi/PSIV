@@ -1,0 +1,285 @@
+//! Unfiltered RGBA sheets and a transparent 320×224 plane.
+//!
+//! The sheet owns straight-alpha RGBA8 like the PNG loader. A draw clips
+//! only at the destination. A source rectangle outside its sheet is an art
+//! error, even if the whole destination is outside the viewport.
+
+use crate::indexed::Indexed;
+use crate::software::ArtError;
+use crate::{HEIGHT, Layer, Rect, WIDTH};
+use psiv_data::PackOverlay;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sheet {
+    width: usize,
+    height: usize,
+    bytes: Vec<u8>,
+}
+
+impl Sheet {
+    /// Accept only complete, unpadded rows addressable by a frame rectangle.
+    pub fn from_rgba(width: i32, height: i32, bytes: Vec<u8>) -> Option<Self> {
+        let width = usize::try_from(width).ok()?;
+        let height = usize::try_from(height).ok()?;
+        let size = width.checked_mul(height)?.checked_mul(4)?;
+        (size != 0 && bytes.len() == size).then_some(Self {
+            width,
+            height,
+            bytes,
+        })
+    }
+
+    /// The indexed pictures in an extracted pack. An engine that also
+    /// supports mod-supplied formats can pass its decoded RGBA directly.
+    pub fn read_indexed(pack: &PackOverlay, path: &str) -> Result<Self, ArtError> {
+        let image = Indexed::read(pack, path)?;
+        let bytes = image
+            .index
+            .iter()
+            .zip(&image.opaque)
+            .flat_map(|(&index, &opaque)| {
+                let [r, g, b] = image.palette[usize::from(index)];
+                [r, g, b, if opaque { 255 } else { 0 }]
+            })
+            .collect();
+        Self::from_rgba(image.width as i32, image.height as i32, bytes)
+            .ok_or_else(|| ArtError(format!("invalid dimensions for {path}")))
+    }
+
+    #[must_use]
+    pub fn bounds(&self) -> Rect {
+        Rect::new(0, 0, self.width as i32, self.height as i32)
+    }
+
+    #[must_use]
+    pub fn rgba(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    pub(crate) fn rgba_mut(&mut self) -> &mut [u8] {
+        &mut self.bytes
+    }
+
+    fn contains(&self, src: Rect) -> bool {
+        src.x >= 0
+            && src.y >= 0
+            && src.width > 0
+            && src.height > 0
+            && src
+                .x
+                .checked_add(src.width)
+                .is_some_and(|x| x as usize <= self.width)
+            && src
+                .y
+                .checked_add(src.height)
+                .is_some_and(|y| y as usize <= self.height)
+    }
+
+    /// Cut, then flip within the bounds of the cut.
+    #[must_use]
+    pub fn cut(&self, src: Rect, flip_h: bool, flip_v: bool) -> Option<Self> {
+        if !self.contains(src) {
+            return None;
+        }
+        let mut bytes = Vec::with_capacity(src.width as usize * src.height as usize * 4);
+        for y in 0..src.height {
+            let sy = src.y + if flip_v { src.height - y - 1 } else { y };
+            for x in 0..src.width {
+                let sx = src.x + if flip_h { src.width - x - 1 } else { x };
+                let at = 4 * (sy as usize * self.width + sx as usize);
+                bytes.extend_from_slice(&self.bytes[at..at + 4]);
+            }
+        }
+        Self::from_rgba(src.width, src.height, bytes)
+    }
+}
+
+/// A reusable screen-sized upload. A transparent pixel leaves a lower
+/// plane visible. No colour is treated as a transparency key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Surface {
+    bytes: Vec<u8>,
+}
+
+impl Default for Surface {
+    fn default() -> Self {
+        Self {
+            bytes: vec![0; WIDTH * HEIGHT * 4],
+        }
+    }
+}
+
+impl Surface {
+    pub fn clear(&mut self) {
+        self.bytes.fill(0);
+    }
+
+    #[must_use]
+    pub fn rgba(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// Only fully opaque results establish the visible pixel independent
+    /// of the layers behind this one.
+    #[must_use]
+    pub fn layer(&self) -> Layer {
+        let mut layer = Layer::new();
+        for (i, &[r, g, b, alpha]) in self.bytes.as_chunks::<4>().0.iter().enumerate() {
+            if alpha == 255 {
+                layer.put((i % WIDTH) as i32, (i / WIDTH) as i32, [r, g, b]);
+            }
+        }
+        layer
+    }
+
+    /// Blit at the centres of destination pixels. Returns None on invalid
+    /// geometry without writing even a partial row.
+    pub fn blit(&mut self, sheet: &Sheet, src: Rect, dest: Rect) -> Option<()> {
+        if !sheet.contains(src) || dest.width <= 0 || dest.height <= 0 {
+            return None;
+        }
+        let right = dest.x.saturating_add(dest.width).min(WIDTH as i32);
+        let bottom = dest.y.saturating_add(dest.height).min(HEIGHT as i32);
+        let sample = |d: i32, from: i32, to: i32| {
+            if from == to {
+                return d as usize;
+            }
+            ((2 * d as u64 + 1) * from as u64 / (2 * to as u64)) as usize
+        };
+        let dst = self.bytes.as_chunks_mut::<4>().0;
+        let pixels = sheet.bytes.as_chunks::<4>().0;
+        for y in dest.y.max(0)..bottom {
+            let sy = src.y as usize + sample(y - dest.y, src.height, dest.height);
+            for x in dest.x.max(0)..right {
+                let sx = src.x as usize + sample(x - dest.x, src.width, dest.width);
+                let pixel = pixels[sy * sheet.width + sx];
+                let out = &mut dst[y as usize * WIDTH + x as usize];
+                over(out, pixel);
+            }
+        }
+        Some(())
+    }
+}
+
+// Extracted tiles have binary alpha. Mod images can also have translucent
+// pixels. Combine them in straight alpha, rounding once per output channel.
+fn over(dst: &mut [u8; 4], src: [u8; 4]) {
+    if src[3] == 0 {
+        return;
+    }
+    if src[3] == 255 || dst[3] == 0 {
+        *dst = src;
+        return;
+    }
+    let top = u32::from(src[3]) * 255;
+    let bottom = u32::from(dst[3]) * (255 - u32::from(src[3]));
+    let sum = top + bottom;
+    for i in 0..3 {
+        dst[i] = ((top * u32::from(src[i]) + bottom * u32::from(dst[i]) + sum / 2) / sum) as u8;
+    }
+    dst[3] = ((sum + 127) / 255) as u8;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cut_and_flip_then_clip_in_screen_space() {
+        let pixels = (0..12).flat_map(|v| [v, v, v, 255]).collect();
+        let sheet = Sheet::from_rgba(4, 3, pixels).unwrap();
+        let cut = Rect::new(1, 1, 2, 2);
+        for (h, v, expected) in [
+            (false, false, [5, 6, 9, 10]),
+            (true, false, [6, 5, 10, 9]),
+            (false, true, [9, 10, 5, 6]),
+            (true, true, [10, 9, 6, 5]),
+        ] {
+            let picture = sheet.cut(cut, h, v).unwrap();
+            assert_eq!(
+                picture
+                    .rgba()
+                    .iter()
+                    .step_by(4)
+                    .copied()
+                    .collect::<Vec<_>>(),
+                expected
+            );
+            let mut plane = Surface::default();
+            plane
+                .blit(&picture, picture.bounds(), Rect::new(-1, 222, 2, 2))
+                .unwrap();
+            let layer = plane.layer();
+            assert_eq!(layer.pixel(0, 222), Some([expected[1]; 3]));
+            assert_eq!(layer.pixel(0, 223), Some([expected[3]; 3]));
+            assert_eq!(
+                layer.covered(Rect::new(1, 222, 1, 1)),
+                Err(crate::Coverage::Uncovered { x: 1, y: 222 })
+            );
+        }
+    }
+
+    #[test]
+    fn alpha_coverage_and_nearest_scaling_are_independent_of_clipping() {
+        let sheet =
+            Sheet::from_rgba(3, 1, vec![42, 1, 2, 0, 255, 0, 0, 128, 0, 0, 255, 255]).unwrap();
+        let mut plane = Surface::default();
+        plane
+            .blit(&sheet, sheet.bounds(), Rect::new(0, 0, 6, 1))
+            .unwrap();
+        let layer = plane.layer();
+        for x in 0..4 {
+            assert_eq!(
+                layer.covered(Rect::new(x, 0, 1, 1)),
+                Err(crate::Coverage::Uncovered {
+                    x: x as usize,
+                    y: 0
+                })
+            );
+        }
+        layer.covered(Rect::new(4, 0, 2, 1)).unwrap();
+        for x in 4..6 {
+            assert_eq!(layer.pixel(x, 0), Some([0, 0, 255]));
+        }
+        assert_eq!(&plane.rgba()[8..12], &[255, 0, 0, 128]);
+        plane
+            .blit(&sheet, sheet.bounds(), Rect::new(2, 0, 6, 1))
+            .unwrap();
+        assert_eq!(plane.layer().pixel(4, 0), Some([128, 0, 127]));
+        assert_eq!(&plane.rgba()[8..12], &[255, 0, 0, 128]);
+        plane.clear();
+        plane
+            .blit(&sheet, sheet.bounds(), Rect::new(-1, -1, 6, 2))
+            .unwrap();
+        assert_eq!(plane.layer().pixel(3, 0), Some([0, 0, 255]));
+        assert_eq!(
+            plane.layer().covered(Rect::new(5, 0, 1, 1)),
+            Err(crate::Coverage::Uncovered { x: 5, y: 0 })
+        );
+    }
+
+    #[test]
+    fn malformed_sources_and_empty_destinations_never_partially_draw() {
+        for (w, h) in [(0, 1), (1, -1), (i32::MAX, i32::MAX), (2, 1)] {
+            assert!(Sheet::from_rgba(w, h, vec![1, 2, 3, 255]).is_none());
+        }
+        let picture = Sheet::from_rgba(1, 1, vec![1, 2, 3, 255]).unwrap();
+        let cell = picture.bounds();
+        let mut plane = Surface::default();
+        for src in [
+            Rect::new(-1, 0, 2, 1),
+            Rect::new(0, 0, 2, 1),
+            Rect::new(i32::MAX, 0, 8, 1),
+        ] {
+            assert!(plane.blit(&picture, src, cell).is_none());
+            assert!(picture.cut(src, false, false).is_none());
+        }
+        assert!(plane.blit(&picture, cell, Rect::new(0, 0, 0, 0)).is_none());
+        for x in [i32::MIN, i32::MAX] {
+            plane
+                .blit(&picture, cell, Rect::new(x, 0, i32::MAX, 1))
+                .unwrap();
+        }
+        assert!(plane.rgba().iter().all(|&b| b == 0));
+    }
+}

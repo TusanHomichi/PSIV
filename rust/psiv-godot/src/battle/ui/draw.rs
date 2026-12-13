@@ -1,17 +1,36 @@
-//! Materialize the battle plane in display order. All placement and
-//! window decisions come from the engine-free draw list.
-
+//! Present the complete battle plane at the same z-order as the stage's
+//! previous window canvas. Transparent pixels expose lower art.
 use super::BattleScreen;
-use crate::window_chrome::Quad;
+use crate::pack_assets::PackAssets;
+use godot::classes::{Image, ImageTexture, image::Format};
 use godot::prelude::*;
-use psiv_frame::Rect;
-use psiv_frame::battle::{Art, Blit};
+use psiv_data::{DamageDigitArt, DialogueSet};
+use psiv_frame::battle::Pictures;
+use psiv_frame::surface::Sheet;
+use psiv_frame::{HEIGHT, WIDTH};
 
-fn rect(r: Rect) -> Rect2 {
-    Rect2::new(
-        Vector2::new(r.x as f32, r.y as f32),
-        Vector2::new(r.width as f32, r.height as f32),
+/// Keep Godot's file-format support for mod images. Only the decode and
+/// conversion to RGBA8 are engine specific.
+fn sheet(mut image: Gd<Image>) -> Option<Sheet> {
+    image.convert(Format::RGBA8);
+    Sheet::from_rgba(
+        image.get_width(),
+        image.get_height(),
+        image.get_data().to_vec(),
     )
+}
+
+pub(super) fn pictures(assets: &PackAssets, set: &DialogueSet) -> Option<Pictures> {
+    let damage = DamageDigitArt::load_overlay(assets.overlay())
+        .inspect_err(|error| {
+            godot_error!("battle: damage-number art failed to load: {error}");
+        })
+        .ok()?;
+    Some(Pictures {
+        strip: sheet(assets.load_image(&set.window.png)?)?,
+        font: sheet(assets.load_menu_font_image()?)?,
+        damage,
+    })
 }
 
 pub(super) fn compose(screen: &mut BattleScreen) {
@@ -19,35 +38,37 @@ pub(super) fn compose(screen: &mut BattleScreen) {
         Some(vehicle) => screen.mounted_chromes.get(&vehicle),
         None => screen.chrome.as_ref(),
     };
-    let (Some(chrome), Some(view)) = (windows, screen.view.as_ref()) else {
+    let (Some(chrome), Some(commands), Some(view)) =
+        (windows, screen.commands.as_ref(), screen.view.as_ref())
+    else {
         return;
     };
-    let panel = screen
-        .vehicle_index
-        .and_then(|id| screen.vehicle_panels.get(&id));
-    let list = chrome.layout.draw(
-        view,
-        screen.vehicle_index.is_some(),
-        &screen.enemy_positions,
-    );
-    for id in list.unknown_skills {
+    let list = chrome.draw_list(view, &screen.enemy_positions);
+    for id in &list.unknown_skills {
         godot_error!("vehicle skill id {id} has no VehicleAttackNames entry");
     }
-    let quads: Vec<_> = list
-        .blits
-        .into_iter()
-        .filter_map(|Blit { art, dest, src }| {
-            let texture = match art {
-                Art::Panel => panel?.texture.clone(),
-                Art::Command(pattern) => screen.tiles.texture(pattern)?,
-                _ => chrome.texture(art)?.clone(),
-            };
-            Some(Quad {
-                texture,
-                src: rect(src),
-                dest: rect(dest),
-            })
-        })
-        .collect();
-    crate::window_chrome::draw_quads(&mut screen.base_mut(), &quads);
+    if let Err(blit) = chrome.rasterize(&list, commands, &mut screen.plane) {
+        godot_error!("battle: cannot draw {blit:?}");
+        return;
+    }
+    let Some(image) = Image::create_from_data(
+        WIDTH as i32,
+        HEIGHT as i32,
+        false,
+        Format::RGBA8,
+        &PackedByteArray::from(screen.plane.rgba()),
+    ) else {
+        godot_error!("battle: cannot build the window plane image");
+        return;
+    };
+    if let Some(texture) = &mut screen.plane_texture {
+        texture.update(&image);
+    } else {
+        screen.plane_texture = ImageTexture::create_from_image(&image);
+    }
+    if let Some(texture) = screen.plane_texture.clone() {
+        screen.base_mut().draw_texture(&texture, Vector2::ZERO);
+    } else {
+        godot_error!("battle: cannot upload the window plane");
+    }
 }
