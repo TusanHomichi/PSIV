@@ -12,12 +12,9 @@
 
 mod art;
 mod attack;
-mod chrome;
 mod enemy_overlay;
 mod fixtures;
-mod tiles;
 mod ui;
-mod vehicle_panel;
 
 pub(crate) use ui::{BATTLE_FRAME_HEIGHT, BATTLE_FRAME_WIDTH, BattleScreen};
 
@@ -28,41 +25,7 @@ use psiv_runtime::{BattleStart, BattleView, Runtime, RuntimeEvent, Session};
 
 use super::Field;
 
-/// Data the renderer needs to compose one encounter. These are copied out of
-/// pack/runtime records so the Godot node never borrows either lower layer.
-pub(crate) struct BattleSetup {
-    /// The field map the battle started on, for diagnostics.
-    pub(crate) map_id: u16,
-    /// The background `Battle_SetupBackground` draws, as the runtime chose
-    /// it ([`psiv_runtime::Runtime::battle_background`]). `None` when the
-    /// pack's tables pick none.
-    pub(crate) background: Option<u8>,
-    /// The mounted selector, when this is the one-fighter vehicle surface,
-    /// which draws the machine's panel and no body sprite.
-    pub(crate) vehicle_index: Option<u16>,
-    /// Initial elapsed idle-overlay ticks. The tape-07 command-idle receipt at
-    /// frame 25000 needs a non-zero fixture offset because its three live tile
-    /// pieces have different cadences; normal encounters retain phase zero.
-    pub(crate) enemy_animation_phase_ticks: usize,
-    pub(crate) party: Vec<PartyPlacement>,
-    pub(crate) enemies: Vec<EnemyPlacement>,
-}
-
-#[derive(Default)]
-pub(crate) struct PartyPlacement {
-    pub(crate) fighter_id: u8,
-    pub(crate) character: u8,
-    pub(crate) name: String,
-    pub(crate) hp: u16,
-    pub(crate) tp: u16,
-}
-
-pub(crate) struct EnemyPlacement {
-    pub(crate) fighter_id: u8,
-    pub(crate) enemy_id: u16,
-    pub(crate) position: u8,
-    pub(crate) name: String,
-}
+use psiv_frame::battle::setup::{BattleSetup, EnemyPlacement, PartyPlacement};
 
 pub(super) struct FieldVisibility {
     map: bool,

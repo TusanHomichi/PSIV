@@ -52,6 +52,7 @@ pub mod menu_font;
 pub mod scene;
 pub mod software;
 pub mod sprites;
+pub mod surface;
 pub mod text_plane;
 pub mod transitions;
 pub mod window;

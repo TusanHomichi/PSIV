@@ -9,24 +9,8 @@
 use crate::debug_config::{self, DebugVar};
 use godot::prelude::*;
 
-use psiv_runtime::{BattleView, EnemyStatus, PartyStatus};
-
-use super::{BattleSetup, EnemyPlacement, Field, PartyPlacement, build_setup};
-
-/// Elapsed overlay-clock ticks that align the command-idle debug fixture with
-/// the frame-25000 VDP receipt at the tick-200 screenshot. The captured
-/// viewport texture always shows the previous render, so the pin accounts
-/// for the one update the screenshot never sees: phase 20 plus the 170
-/// rendered advances lands every piece on the receipt tuple (2,2,1) —
-/// verified against the decoded plane/VRAM cells (piece0 frame 2 matches
-/// the receipt 16x16 with zero RGB mismatches). Normal formations use
-/// phase zero and therefore retain their ordinary first-frame behavior.
-const ORACLE_ENEMY_PHASE_TICKS: usize = 20;
-
-/// Tape 07 RAM receipt at frame 25000 (`0x41F0`) carries two Zoran Bults at
-/// positions `$0E` and `$1A`. Their generated art record has half-width 3,
-/// producing the decoded six-cell body runs at columns 11 and 23.
-const ORACLE_ENEMY_POSITIONS: [u8; 2] = [0x0E, 0x1A];
+use super::{Field, build_setup};
+use psiv_frame::battle::setup::{ORACLE_ENEMY_PHASE_TICKS, command_idle_fixture};
 
 impl Field {
     /// Presents the command-idle oracle fixture used by the visual loop.
@@ -37,82 +21,9 @@ impl Field {
     /// No runtime battle is started, so this path cannot mutate game state:
     /// the fixture hands the node a static view.
     pub(crate) fn start_oracle_debug_battle(&mut self) {
-        let setup = BattleSetup {
-            map_id: 0x17,
-            background: self
-                .runtime()
-                .and_then(|runtime| runtime.battle_background_on(Some(0), 0x17)),
-            vehicle_index: None,
-            enemy_animation_phase_ticks: ORACLE_ENEMY_PHASE_TICKS,
-            party: vec![
-                PartyPlacement {
-                    // Tape 07's party is ordered Chaz/Alys/Hahn in the
-                    // status strip, but the retail fighter slots are the
-                    // independent center-out layout: Alys is slot 1 at the
-                    // center, Chaz slot 2 at the left, Hahn slot 3 at the
-                    // right.  Keep the character ids attached to those
-                    // receipt-backed slots rather than the status order.
-                    fighter_id: 2,
-                    character: 0,
-                    name: "Chaz".into(),
-                    hp: 25,
-                    tp: 10,
-                },
-                PartyPlacement {
-                    fighter_id: 1,
-                    character: 1,
-                    name: "Alys".into(),
-                    hp: 53,
-                    tp: 40,
-                },
-                PartyPlacement {
-                    fighter_id: 3,
-                    character: 2,
-                    name: "Hahn".into(),
-                    hp: 21,
-                    tp: 25,
-                },
-            ],
-            enemies: vec![
-                EnemyPlacement {
-                    fighter_id: 6,
-                    enemy_id: 10,
-                    position: ORACLE_ENEMY_POSITIONS[0],
-                    name: "ZORAN BULT".into(),
-                },
-                EnemyPlacement {
-                    fighter_id: 7,
-                    enemy_id: 10,
-                    position: ORACLE_ENEMY_POSITIONS[1],
-                    name: "ZORAN BULT".into(),
-                },
-            ],
-        };
-        let party = setup
-            .party
-            .iter()
-            .map(|member| PartyStatus {
-                fighter: member.fighter_id,
-                name: member.name.as_str().into(),
-                hp: member.hp,
-                max_hp: member.hp,
-                tp: member.tp,
-                status: 0,
-            })
-            .collect();
-        let enemies = setup
-            .enemies
-            .iter()
-            .map(|enemy| EnemyStatus {
-                fighter: enemy.fighter_id,
-                name: enemy.name.as_str().into(),
-                visible: true,
-                enemy_id: enemy.enemy_id,
-                position: None,
-            })
-            .collect();
+        let (setup, view) = command_idle_fixture(self.runtime());
         self.begin_battle_presentation(setup, "oracle tape-07 command idle receipt");
-        self.set_battle_view(BattleView::command_idle(party, enemies));
+        self.set_battle_view(view);
     }
 
     /// Presents real formation `$0F7` with the newly exact Worker Pod attack

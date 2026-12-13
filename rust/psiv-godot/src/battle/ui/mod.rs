@@ -9,7 +9,7 @@
 //! The split from `psiv-godot/src/battle/`'s single 1,000-line file:
 //!
 //! - `build.rs` builds the background, enemy and party sprites for a setup;
-//! - `draw.rs` uploads the battle draw list from `psiv-frame`;
+//! - `draw.rs` uploads the rasterized battle plane from `psiv-frame`;
 //! - this file owns the node, its art, and the idle overlay clock.
 
 mod build;
@@ -28,8 +28,9 @@ use psiv_runtime::{BattleView, CommandMenuView, MenuView, PartyStatus};
 use super::BattleSetup;
 use super::art::BattleArt;
 use super::attack::EnemySprite;
-use super::chrome::{BattleChrome, WindowArt};
 use crate::pack_assets::PackAssets;
+use psiv_frame::battle::{BattleChrome, CommandTiles};
+use psiv_frame::surface::Surface;
 
 use psiv_frame::battle::geometry::{BATTLE_CELL_PIXELS, PARTY_COLUMNS, PARTY_ROW_Y};
 use psiv_frame::battle::window_lines::WindowLines;
@@ -57,10 +58,9 @@ pub(crate) struct BattleScreen {
     /// A mounted battle's windows, by `Vehicle_Index`: the vehicle frame and
     /// cursor tiles in the vehicle's CRAM lines. Built with the on-foot one.
     mounted_chromes: BTreeMap<u16, BattleChrome>,
-    /// Each `Vehicle_Index`'s panel (`loc_740E`), in its line 3.
-    vehicle_panels: BTreeMap<u16, super::vehicle_panel::VehiclePanel>,
-    /// The command icon and cursor art, built as the planes ask for it.
-    tiles: super::tiles::CommandTiles,
+    commands: Option<CommandTiles>,
+    plane: Surface,
+    plane_texture: Option<Gd<ImageTexture>>,
     background: Option<Gd<Sprite2D>>,
     load: Option<load::LoadingStage>,
     enemy_nodes: Vec<EnemySprite>,
@@ -85,8 +85,9 @@ impl INode2D for BattleScreen {
             art: None,
             chrome: None,
             mounted_chromes: BTreeMap::new(),
-            vehicle_panels: BTreeMap::new(),
-            tiles: super::tiles::CommandTiles::default(),
+            commands: None,
+            plane: Surface::default(),
+            plane_texture: None,
             background: None,
             load: None,
             enemy_nodes: Vec::new(),
@@ -145,21 +146,31 @@ impl BattleScreen {
             || WindowLines::on_foot(0x0600, [0; 3]),
             BattleArt::window_lines,
         );
-        self.chrome = BattleChrome::build(assets, set, &lines, WindowArt::OnFoot);
-        if self.chrome.is_none() {
-            godot_error!("battle: dialogue chrome/font art failed to load");
+        self.chrome = None;
+        self.mounted_chromes.clear();
+        self.commands = CommandTiles::new(&command_art);
+        let Some(pictures) = draw::pictures(assets, set) else {
+            godot_error!("battle: window, font or damage pictures failed to load");
+            return;
+        };
+        self.chrome = BattleChrome::on_foot(&pictures, set, &lines);
+        if self.chrome.is_none() || self.commands.is_none() {
+            godot_error!("battle: window, font or command art failed to build");
         }
-        self.mounted_chromes = self
-            .art
-            .as_ref()
-            .map(|art| mounted_chromes(assets, set, art, &lines, &command_art))
-            .unwrap_or_default();
-        self.vehicle_panels = self
-            .art
-            .as_ref()
-            .map(|art| vehicle_panels(art, &command_art))
-            .unwrap_or_default();
-        self.tiles = super::tiles::CommandTiles::new(command_art);
+        if let Some(art) = &self.art {
+            for id in art.vehicle_indices() {
+                let mounted = art.vehicle_line_3(id).and_then(|line| {
+                    BattleChrome::mounted(&pictures, set, &lines, &command_art, id, line)
+                });
+                if let Some(chrome) = mounted {
+                    self.mounted_chromes.insert(id, chrome);
+                } else {
+                    godot_error!(
+                        "battle: window or panel art for Vehicle_Index {id} failed to build"
+                    );
+                }
+            }
+        }
     }
 
     /// Rebuilds the art for one battle and shows the node.
@@ -173,11 +184,6 @@ impl BattleScreen {
             && !self.mounted_chromes.contains_key(&vehicle)
         {
             godot_error!("battle: no mounted window art for Vehicle_Index {vehicle}");
-        }
-        if let Some(vehicle) = setup.vehicle_index
-            && !self.vehicle_panels.contains_key(&vehicle)
-        {
-            godot_error!("battle: no panel art for Vehicle_Index {vehicle}");
         }
         self.vehicle_index = setup.vehicle_index;
         self.view = None;
@@ -275,11 +281,15 @@ impl BattleScreen {
             .unwrap_or_default()
     }
 
-    /// The battle stage's first-use caches (#92): the command tiles and the
+    /// The battle stage's first-use caches (#92): the single window plane and the
     /// enemy bodies, at most one per enemy record and CRAM line (1 or 2).
     pub(crate) fn cache_reports(&self) -> Vec<crate::named_caches::CacheReport> {
         vec![
-            self.tiles.cache_report(),
+            crate::named_caches::CacheReport::textures(
+                "battle_plane",
+                self.plane_texture.iter(),
+                1,
+            ),
             crate::named_caches::CacheReport::textures(
                 "battle_enemy_textures",
                 self.enemy_textures.values(),
@@ -363,54 +373,6 @@ impl BattleScreen {
             party.node.set_texture(&party.idle);
         }
     }
-}
-
-/// The windows of each vehicle `art` has a CRAM line 3 for: `lines` with that
-/// line 3 and `loc_7634`'s mounted line 2, framed with `command_art`'s mounted
-/// tiles. A vehicle whose chrome cannot be built is named and left out.
-fn mounted_chromes(
-    assets: &PackAssets,
-    set: &DialogueSet,
-    art: &BattleArt,
-    lines: &WindowLines,
-    command_art: &psiv_data::CommandUiArt,
-) -> BTreeMap<u16, BattleChrome> {
-    let Some(mounted) = command_art.mounted_window.as_ref() else {
-        godot_error!("battle: the command art has no mounted window art; rebuild the pack");
-        return BTreeMap::new();
-    };
-    art.vehicle_indices()
-        .filter_map(|vehicle| {
-            let line_3 = art.vehicle_line_3(vehicle)?;
-            let lines = lines.mounted(line_3, mounted.line_2_fill, mounted.line_2_ink);
-            let chrome = BattleChrome::build(assets, set, &lines, WindowArt::Mounted(command_art));
-            if chrome.is_none() {
-                godot_error!(
-                    "battle: mounted window art for Vehicle_Index {vehicle} failed to build"
-                );
-            }
-            Some((vehicle, chrome?))
-        })
-        .collect()
-}
-
-/// Each `Vehicle_Index`'s panel from the pack's `vehicle_panels`, drawn in
-/// that vehicle's line 3. `psiv-data` refuses a pack without them.
-fn vehicle_panels(
-    art: &BattleArt,
-    command_art: &psiv_data::CommandUiArt,
-) -> BTreeMap<u16, super::vehicle_panel::VehiclePanel> {
-    art.vehicle_indices()
-        .filter_map(|vehicle| {
-            let panel = command_art.vehicle_panel(vehicle)?;
-            let line_3 = art.vehicle_line_3(vehicle)?;
-            let built = super::vehicle_panel::VehiclePanel::build(panel, &line_3);
-            if built.is_none() {
-                godot_error!("battle: the panel for Vehicle_Index {vehicle} failed to build");
-            }
-            Some((vehicle, built?))
-        })
-        .collect()
 }
 
 /// The debug probe's `menu` object, spelled the way the native drivers parse

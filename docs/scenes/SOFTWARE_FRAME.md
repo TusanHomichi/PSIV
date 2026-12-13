@@ -74,20 +74,32 @@ go over them, damage comes next and the priority cursor draws last.
 See the [decoded placements](../battle/BATTLE_COMMAND_UI.md#the-layout-authority)
 and the [mounted damage exception](../source-notes/README.md#other-recorded-deviations).
 
-The bridge caches textures and submits the list. The frame crate decodes
-the tile number, flips and transparent index for command and mounted art.
-Godot still presents the stage, actors and attack effects. The list alone
-makes no claim about coverage in a composited battle frame.
+`BattleChrome` prepares the sheets and draws the list into one transparent
+320×224 RGBA surface. It starts from a clear plane on each draw. Missing
+art or an invalid source rectangle clears the whole plane and identifies
+the failed draw. The bridge uploads one reusable texture. Godot still
+presents the stage, actors and attack effects. Only opaque plane pixels
+can count toward an independent region comparison.
 
 ```sh
 cargo test --manifest-path rust/Cargo.toml -p psiv-frame --lib battle::
 cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test battle
+cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test oracle_battle
 ```
 
 The first command includes comparisons with the local decoded layouts when
 present. The second uses synthetic runtime views to test first-upload
 scanlines, separator holes, name selection, command and cursor tile order,
 the six-tick cursor delay between poses, damage anchors and panel layering.
+
+The third checks the pack's command words against the saved VDP state.
+It also renders the command-idle fixture and verifies both the PNG and
+full RGB24 hashes of tape 07 frame 25000. The name rectangle at (16,8)
+is 96×24, the command rectangle at (24,40) is 64×56 and the status
+rectangle at (16,168) is 288×48. Each is fully covered and matches at
+zero error. The stage between them stays uncovered. Lowering a party
+member's HP breaks the status comparison. Replaying the original draws
+restores the original bytes. These comparisons require local inputs.
 
 ## The map layer
 
