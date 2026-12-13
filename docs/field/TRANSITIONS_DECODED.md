@@ -119,17 +119,25 @@ rotates during stage setup on 24807 (`6EA56A13 -> B7526A13`); that is not
 selects the formation there. The port still selects the formation on the
 encounter-fire frame, before the entry, and uses the documented [battle RNG surrogate](../RUNTIME_DESIGN.md#rng-design).
 
-`battle_entry.rs` owns both encounter and event entry. The shell submits the
-runtime's uniform CRAM screens as `TransitionKind::Screen`; there is no
-presentation-only `BattleEntry` timer. The `encounter-*` certification pairs
-compare 24794 and 24810 in the white hold, and 24822 and 24824 in the fade's
-first uniform steps, exactly over `1,1,319,223` at 320x224. The field bands
-and tone remain #665's work, and the stage sweep and settled stage before the
-roll remain #679's; the port draws the fading backdrop through those frames.
-Stage-load lag varies with decompression: encounters use tape 07's 23 load-lag
-frames for all formations; event battles use tape 45's 37
-([source notes](../source-notes/README.md)). Event entry's own measurements
-and certified pairs are in
+The runtime drives both encounter and event entry in `battle_entry.rs`.
+The shell presents the uniform CRAM screens as `TransitionKind::Screen`
+and the expanding plane-A band as `TransitionKind::Band`. For event entry,
+#702 implemented the fifteen bands from `loc_58498` (`EventBattleBand`)
+and `Pal_IncreaseTone` (`increase_tone`) described in #665. The path at
+`loc_58482` runs forty tone frames without a band. Random encounters
+(`loc_584EE`) still omit the field bands and tone before the white hold.
+
+Both paths prepare the stage in `PreparedBattle` and expose a
+`BattleLoadView` for the two-plane sweep, nibble-stepped palette and
+settled stage before `loc_B62A` rolls (#679, implemented in #703).
+The drawing code now lives in `psiv_frame::battle::loading` (#935).
+The `encounter-*` pairs certify the white hold at 24794 and 24810 and
+the first uniform fade steps at 24822 and 24824. They cover
+`1,1,319,223` at 320×224. Later sweep frames are outside those pairs.
+Stage-load lag varies with decompression. For all formations the port
+uses tape 07's 23 frames for encounters and tape 45's 37 for event
+battles ([source notes](../source-notes/README.md)).
+Event entry's own measurements and certified pairs are in
 [95_FractOozeFound.md](../scenes/95_FractOozeFound.md#the-battles-entry-663).
 
 ## Scene start and end

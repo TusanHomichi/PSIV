@@ -150,11 +150,12 @@ presentation clock behind static-analysis silence.
 
 ## Census
 
-`battle/enemy_animations.json` records timed frame records, composition and
-movement track as exact for all 153 records, the 32 receipt records through
-their observed clocks. The art index `battle/art/enemy_attacks.json` emits
-960 attack frames for 121 exact records; the 32 receipt records are deferred
-there with no frames (#214).
+`battle/enemy_animations.json` records timing, composition and movement
+for all 153 records. For 32 of them the observed clocks come from shared
+receipts. The art index `battle/art/enemy_attacks.json` emits 960 attack
+frames for the other 121. Each receipt entry carries the status
+`"deferred"` and a reason (#214). Several routines share each capture,
+so its frames cannot stand in for the individual routine's effect objects.
 
 Direct SFX is 153 exact, with no generic fallback. The routine classification
 census is:
