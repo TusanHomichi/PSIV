@@ -50,12 +50,12 @@ record; `title/replay/frame_<N>/` is the runtime surface set for the sampled
 fade and background phases. The Press Start prompt is the exception: retail's
 `DoPressStartButtonCyclingPal` updates its palette entry every four
 `Main_Frame_Count` frames through the 32-word table at
-`ps4.asm:87014-87065`. `title.rs` generates those 32 prompt textures and
-selects the calibrated main-frame phase, so the prompt fades through the
-retail dark/red/orange cycle instead of staying on the last sparse replay
-sample.
+`ps4.asm:87014-87065`. The client and software verifier use the pack's
+`PressStartCycle` at the elapsed title frame. The renderer recolours the
+base prompt before placing it on the transparent plane. Other sampled
+pictures keep their baked colours.
 
-`title_pack.derive_palette_cycle` computes those words from the cartridge, one
+`psiv_pack::title::boot` computes those words from the cartridge, one
 game frame (VInt) at a time from power-on, reading each table, immediate and
 loop count from its US retail instruction (`m68k.expect` pins every opcode):
 `GameMode_Sega`'s blue fill and `$B3`-frame loop, `DoSegaPaletteCycling`
@@ -78,7 +78,7 @@ them per routine from the oracle's per-frame `main_frame_count` on tape 25:
 title art and map loads, 28 across the START reveal and 16 across the menu
 dissolve. The capture samples the prompt too sparsely to pin the title's lag
 to one frame, so the test also checks that the prompt runs 93 frames behind
-the tape, `title.rs`'s `TITLE_MAIN_FRAME_OFFSET`. Against the oracle's
+the tape, the pack's `main_frame_offset`. Against the oracle's
 per-frame log of tape 25 the model reproduces every frame whose game frame
 finished before the next VInt (580 of 688; the rest are mid-routine lag
 frames). On a variant that idles 1,500 frames before START, with START
@@ -129,9 +129,11 @@ physical payload, leaving the 0x200-byte common header untouched; the erased
 row then leaves the title's slot list. The exact retail flow and byte boundary
 are recorded in [`SAVE_FORMAT.md`](../camp/SAVE_FORMAT.md).
 
-`rust/psiv-godot/src/title.rs` is presentation only: it builds the decoded
-assets at the 3x camera scale and applies each frame's `TitleView`, which the
-session returns. `boot.rs` preserves the fast paths for `PSIV_LOAD_SLOT`,
+[`psiv-frame`](SOFTWARE_FRAME.md#the-title) turns each `TitleView` into
+one transparent plane, a backdrop colour and a foreground opacity.
+`rust/psiv-godot/src/title.rs` positions the plane over a wide backdrop,
+applies both levels and reuses the texture until the picture changes.
+`boot.rs` preserves the fast paths for `PSIV_LOAD_SLOT`,
 `PSIV_DEBUG_BATTLE`, `PSIV_DEBUG_CAMP`, `PSIV_DEBUG_SHOP`, and `PSIV_DEBUG_SHOT`;
 those selectors never wait behind the retail front door. For visual QA only,
 `PSIV_DEBUG_TITLE_SHOT=1` opts an existing `PSIV_DEBUG_SHOT` capture into the
@@ -150,25 +152,24 @@ moved that clock into the session and pins it in
 `rust/psiv-runtime/tests/session_title.rs`; `tools/godot.py` resolves the Godot executable, as the [development guide](../DEVELOPMENT.md#launch-the-native-game) says):
 
 ```sh
-xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 PSIV_DEBUG_SCENE_TICKS=1 \
+xvfb-run -a env PSIV_SAVE_DIR="$(mktemp -d)" LIBGL_ALWAYS_SOFTWARE=1 \
+  PSIV_DEBUG_SCENE_TICKS=1 \
   PSIV_DEBUG_TITLE_SHOT=1 \
   PSIV_DEBUG_SHOT=/tmp/psiv-title-xvfb-480.png \
   PSIV_DEBUG_SHOT_FRAME=480 \
   timeout 180s python3 tools/godot.py run -- --log-file /tmp/psiv-title-godot.log \
   --display-driver x11 --rendering-method gl_compatibility --rendering-driver opengl3 --audio-driver Dummy \
-  --quit-after 300000 \
+  --fixed-fps 60 --quit-after 490 \
   > /tmp/psiv-title-xvfb-480.log 2>&1
 cargo run -q --manifest-path rust/Cargo.toml -p psiv-compare -- \
   /tmp/psiv-title-xvfb-480.png oracle/frames/title/frame_450.png
 ```
 
-The existing certified clone pair is tick **480** against frame 450 at RMSE
-**0.000000**. The new Press Start palette-cycle code does not affect that
-pre-prompt frame. A mandated post-change recapture is currently blocked: the
-sandbox's Xvfb cannot bind its X11 socket (`/tmp/.X11-unix` is host-owned by
-`nobody`, and a private namespace is denied `bind(2)`). A previous
-Vulkan/live smoke capture measured **0.01995**, but it is explicitly
-non-certification evidence and does not replace the certified pair.
+Both the software renderer at session tick **480** and the
+1280×800 client capture at the same tick, normalized to 320×224,
+match frame 450 at RMSE **0.000000**. This measures the settled hold
+before the prompt appears. It leaves the prompt cycle and initial
+fade outside the cartridge comparison.
 
 ## Opening cinematic boundary
 

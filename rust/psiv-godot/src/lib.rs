@@ -632,10 +632,8 @@ impl INode2D for Field {
         // selectors keep their fast paths and never pay the front-door delay.
         let set = session.runtime().dialogue_pack().clone();
         if starts_at_title {
-            let assets = self.pack_assets.clone();
-            let title_cycle = session.runtime().data().title_palette_cycle().cloned();
-            self.title =
-                title::TitleScreen::build(&assets, &set, title_cycle.as_ref(), self.base_mut());
+            self.title = title::TitleScreen::load(&self.pack_assets, session.runtime())
+                .and_then(|art| title::TitleScreen::build(art, self.base_mut()));
             self.title_build_failed = self.title.is_none();
         }
 

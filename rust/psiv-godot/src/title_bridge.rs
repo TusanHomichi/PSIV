@@ -265,17 +265,11 @@ impl Field {
     /// lacks the title's art is reported once and never rebuilt: the session
     /// still runs the title's frames, with nothing drawn for them.
     pub(crate) fn build_title(&mut self) {
-        let Some((set, title_cycle)) = self.session.as_ref().map(|s| {
-            (
-                s.runtime().dialogue_pack().clone(),
-                s.runtime().data().title_palette_cycle().cloned(),
-            )
-        }) else {
+        let Some(session) = self.session.as_ref() else {
             return;
         };
-        let assets = self.pack_assets.clone();
-        self.title =
-            title::TitleScreen::build(&assets, &set, title_cycle.as_ref(), self.base_mut());
+        self.title = title::TitleScreen::load(&self.pack_assets, session.runtime())
+            .and_then(|art| title::TitleScreen::build(art, self.base_mut()));
         self.title_build_failed = self.title.is_none();
     }
 

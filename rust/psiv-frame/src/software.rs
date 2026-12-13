@@ -1,8 +1,9 @@
 //! The software rasterizer: the runtime's snapshot drawn into a [`Frame`]
 //! from the pack's indexed art, without an engine.
 //!
-//! This first slice draws the dialogue window ([`crate::dialogue`]) and
-//! nothing else. Every pixel it draws is a palette index of art baked in the
+//! The title fills the screen ([`crate::title`]). In the field, only the
+//! dialogue window ([`crate::dialogue`]) has final pixel coverage. Each
+//! pixel of that window is a palette index of art baked in the
 //! window line ([`crate::window::WindowLine`]), drawn as the live CRAM word at
 //! that index ([`psiv_data::color::cram_rgb`]): the VDP's own rule, which
 //! Godot's window shader reaches by matching the baked colours. With no
@@ -41,7 +42,7 @@ impl std::error::Error for ArtError {}
 /// What the session shows that this slice does not draw.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unsupported {
-    /// A session mode with screens of its own: the title, a battle, a shop,
+    /// A session mode with screens of its own: a battle, a shop,
     /// the camp, the job board, the destination or world map, the flight or
     /// the game over.
     Mode(&'static str),
@@ -162,6 +163,7 @@ impl Pictures<Indexed> {
 /// layers this slice draws.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Renderer {
+    title: Option<Result<Box<crate::title::TitleArt>, ArtError>>,
     layout: DialogueLayout,
     art: Pictures<Indexed>,
     /// `Pal_Init_Line_3`, the words the window art is baked in, when the pack
@@ -170,7 +172,8 @@ pub struct Renderer {
 }
 
 impl Renderer {
-    /// Loads `data`'s dialogue art through `pack`.
+    /// Loads the dialogue and title art through `pack`. A title error is
+    /// reported only when a session enters the title.
     ///
     /// # Errors
     ///
@@ -196,16 +199,37 @@ impl Renderer {
                 }
             }
         }
-        Ok(Renderer { layout, art, baked })
+        let title = data.title_palette_cycle().map(|cycle| {
+            crate::title::TitleArt::indexed(pack, &set, cycle, data.sound_test()).map(Box::new)
+        });
+        Ok(Renderer {
+            title,
+            layout,
+            art,
+            baked,
+        })
     }
 
-    /// The frame `session` shows, as far as this slice draws it: the
-    /// dialogue window over pixels it leaves uncovered.
+    /// The complete retail title when the front door owns the session.
+    /// On the field, only the dialogue window has final pixel coverage.
     ///
     /// # Errors
     ///
     /// The session shows something this slice does not draw.
     pub fn render(&self, session: &Session) -> Result<Frame, Unsupported> {
+        if let Some(view) = session.title() {
+            let art = self
+                .title
+                .as_ref()
+                .ok_or_else(|| Unsupported::Art("title palette cycle missing".into()))?
+                .as_ref()
+                .map_err(|e| Unsupported::Art(e.0.clone()))?;
+            let sample = art.sample(&view);
+            let image = art
+                .draw(sample.picture)
+                .map_err(|e| Unsupported::Art(e.0))?;
+            return Ok(sample.frame(&image));
+        }
         refuse_unsupported(session, false)?;
         let runtime = session.runtime();
         let mut frame = Frame::new();

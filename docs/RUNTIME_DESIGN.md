@@ -193,7 +193,8 @@ The title is a session mode like any other
 (the Sega hold, the reveal transfer, the `#$233` Press Start hold,
 `ps4.asm:86926`), the option window CONTINUE/START/ERASE DATA, the three-row
 slot lists and the ARE YOU SURE? confirmation, all driven by the pad and
-reported as a `TitleView` the shell draws. START builds the retail initializer
+reported as a `TitleView` that [the software renderer](scenes/SOFTWARE_FRAME.md#the-title)
+draws. START builds the retail initializer
 inside the session, CONTINUE loads a slot through the session's `SaveStore`, and
 ERASE DATA zeroes the picked slot's payload — no shell answers a request.
 A defeat is the other boundary (`session/game_over.rs`): the field-status
