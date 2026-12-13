@@ -566,7 +566,7 @@ dependencies = [
 [[package]]
 name = "kit-diag"
 version = "0.4.0"
-source = "git+https://github.com/TusanHomichi/reborn-kit?rev=0acf571de7202ca3a7277ef6ef82809adc0a2925#0acf571de7202ca3a7277ef6ef82809adc0a2925"
+source = "git+https://github.com/TusanHomichi/reborn-kit?rev=a78e55b8764c9fe659becbd29249303722cf3e81#a78e55b8764c9fe659becbd29249303722cf3e81"
 dependencies = [
  "serde",
  "serde_json",
@@ -575,7 +575,7 @@ dependencies = [
 [[package]]
 name = "kit-oracle"
 version = "0.4.0"
-source = "git+https://github.com/TusanHomichi/reborn-kit?rev=0acf571de7202ca3a7277ef6ef82809adc0a2925#0acf571de7202ca3a7277ef6ef82809adc0a2925"
+source = "git+https://github.com/TusanHomichi/reborn-kit?rev=a78e55b8764c9fe659becbd29249303722cf3e81#a78e55b8764c9fe659becbd29249303722cf3e81"
 dependencies = [
  "schemars",
  "serde",
@@ -585,7 +585,7 @@ dependencies = [
 [[package]]
 name = "kit-pack"
 version = "0.4.0"
-source = "git+https://github.com/TusanHomichi/reborn-kit?rev=0acf571de7202ca3a7277ef6ef82809adc0a2925#0acf571de7202ca3a7277ef6ef82809adc0a2925"
+source = "git+https://github.com/TusanHomichi/reborn-kit?rev=a78e55b8764c9fe659becbd29249303722cf3e81#a78e55b8764c9fe659becbd29249303722cf3e81"
 dependencies = [
  "kit-diag",
  "semver",
@@ -596,13 +596,18 @@ dependencies = [
 [[package]]
 name = "kit-settings"
 version = "0.4.0"
-source = "git+https://github.com/TusanHomichi/reborn-kit?rev=0acf571de7202ca3a7277ef6ef82809adc0a2925#0acf571de7202ca3a7277ef6ef82809adc0a2925"
+source = "git+https://github.com/TusanHomichi/reborn-kit?rev=a78e55b8764c9fe659becbd29249303722cf3e81#a78e55b8764c9fe659becbd29249303722cf3e81"
 dependencies = [
  "kit-diag",
  "kit-pack",
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "kit-viewport"
+version = "0.4.0"
+source = "git+https://github.com/TusanHomichi/reborn-kit?rev=a78e55b8764c9fe659becbd29249303722cf3e81#a78e55b8764c9fe659becbd29249303722cf3e81"
 
 [[package]]
 name = "kqueue"
@@ -1032,6 +1037,7 @@ dependencies = [
  "godot",
  "kit-pack",
  "kit-settings",
+ "kit-viewport",
  "memory-stats",
  "notify",
  "psiv-core",

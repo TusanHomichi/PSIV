@@ -1,13 +1,15 @@
 //! Presentation viewport scaling, aspect modes, widescreen field unmasking,
 //! and window/VSync synchronization.
 //!
-//! Pure geometry calculation (`compute_viewport`) stays completely independent of
-//! core game rules: `Runtime::camera()` remains 320x224-semantic at all times.
+//! `kit-viewport` supplies fit and clamp arithmetic. PSIV chooses the
+//! 14:15 pixel aspect and widens only after the fit. The runtime camera
+//! always retains the 320×224 field of view used by game rules.
 
 use godot::classes::display_server::{VSyncMode, WindowMode as GdWindowMode};
 use godot::classes::{ColorRect, DisplayServer};
 use godot::obj::Singleton;
 use godot::prelude::*;
+use kit_viewport::{AxisClamp, Scaling, Size, fit_scale};
 use psiv_data::{
     AspectMode, FramePacing, GraphicsSettings, PillarboxStyle, ScalingMode, WindowMode,
 };
@@ -43,26 +45,27 @@ pub(crate) struct ViewportPlan {
     pub(crate) mask_enabled: bool,
 }
 
-fn fit_scale(window_w: f32, window_h: f32, ref_w: f32, ref_h: f32, scaling: ScalingMode) -> f32 {
-    let sx = window_w / ref_w.max(1.0);
-    let sy = window_h / ref_h.max(1.0);
-    let raw = sx.min(sy);
-    match scaling {
-        ScalingMode::Fit => raw.max(MIN_ZOOM),
-        ScalingMode::Integer => raw.floor().max(1.0),
-    }
-}
-
 /// Computes camera zoom and world-space framing mask dimensions purely from
 /// window size and graphics settings.
 pub(crate) fn compute_viewport(input: ViewportInput) -> ViewportPlan {
     let w = input.window_w.max(1.0);
     let h = input.window_h.max(1.0);
+    let window = Size::new(w, h);
+    let base = Size::new(BASE_WIDTH, BASE_HEIGHT);
+    let scaling = match input.scaling {
+        ScalingMode::Fit => Scaling::Fit {
+            min_scale: MIN_ZOOM,
+        },
+        ScalingMode::Integer => Scaling::Integer,
+    };
 
     match input.aspect {
         AspectMode::Retail4x3 => {
-            let ref_w = BASE_WIDTH * RETAIL_4X3_ZOOM_X_RATIO;
-            let scale = fit_scale(w, h, ref_w, BASE_HEIGHT, input.scaling);
+            let scale = fit_scale(
+                window,
+                base.with_pixel_aspect_x(RETAIL_4X3_ZOOM_X_RATIO),
+                scaling,
+            );
             ViewportPlan {
                 zoom_x: scale * RETAIL_4X3_ZOOM_X_RATIO,
                 zoom_y: scale,
@@ -72,7 +75,7 @@ pub(crate) fn compute_viewport(input: ViewportInput) -> ViewportPlan {
             }
         }
         AspectMode::SquarePixels => {
-            let scale = fit_scale(w, h, BASE_WIDTH, BASE_HEIGHT, input.scaling);
+            let scale = fit_scale(window, base, scaling);
             ViewportPlan {
                 zoom_x: scale,
                 zoom_y: scale,
@@ -89,7 +92,7 @@ pub(crate) fn compute_viewport(input: ViewportInput) -> ViewportPlan {
             mask_enabled: false,
         },
         AspectMode::WidescreenField => {
-            let scale = fit_scale(w, h, BASE_WIDTH, BASE_HEIGHT, input.scaling);
+            let scale = fit_scale(window, base, scaling);
             let small_room = input.smart_room_pillarbox
                 && input.map_pixel_size.is_some_and(|(mw, _)| mw <= BASE_WIDTH);
             if !input.is_full_field || small_room {
@@ -121,12 +124,11 @@ pub(crate) fn compute_viewport(input: ViewportInput) -> ViewportPlan {
 /// wider-than-320 widescreen field view never exposes void past map edges.
 /// Maps narrower than `mask_world_w` are centered horizontally at `map_w / 2.0`.
 pub(crate) fn clamp_widescreen_camera_x(center_x: f32, mask_world_w: f32, map_w: f32) -> f32 {
-    if map_w < mask_world_w {
-        map_w * 0.5
-    } else {
-        let half = mask_world_w * 0.5;
-        center_x.clamp(half, map_w - half)
+    AxisClamp {
+        view_span: mask_world_w,
+        map_span: map_w,
     }
+    .clamp(center_x)
 }
 
 /// Computes windowed pixel dimensions `(width, height)` for an integer
@@ -503,6 +505,34 @@ mod tests {
         let integer = compute_viewport(input(AspectMode::Retail4x3, ScalingMode::Integer));
         assert!((integer.zoom_y - 3.0).abs() < 1e-5);
         assert!((integer.zoom_x - 3.0 * RETAIL_4X3_ZOOM_X_RATIO).abs() < 1e-5);
+    }
+
+    #[test]
+    fn integer_fit_uses_the_display_width_before_rounding() {
+        let mut v = input(AspectMode::Retail4x3, ScalingMode::Integer);
+        v.window_h = 672.0;
+        // Three times the corrected display width is exactly 896 pixels.
+        for (width, expected) in [(895.0, 2.0), (896.0, 3.0), (897.0, 3.0)] {
+            v.window_w = width;
+            let plan = compute_viewport(v);
+            assert_eq!(plan.zoom_y, expected);
+            assert_eq!(plan.mask_world_w, 320.0);
+        }
+    }
+
+    #[test]
+    fn widescreen_keeps_the_native_height_and_limits_the_exposed_world() {
+        let mut v = input(AspectMode::WidescreenField, ScalingMode::Fit);
+        v.window_w = 2048.0;
+        v.window_h = 448.0;
+        v.map_pixel_size = Some((4096.0, 128.0));
+        v.is_full_field = true;
+        let plan = compute_viewport(v);
+        assert_eq!(plan.zoom_y, 2.0);
+        assert_eq!(plan.mask_world_h, 224.0);
+        assert_eq!(plan.mask_world_w, WIDESCREEN_MAX_WORLD_W);
+        v.map_pixel_size = Some((368.0, 128.0));
+        assert_eq!(compute_viewport(v).mask_world_w, 368.0);
     }
 
     #[test]
