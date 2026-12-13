@@ -214,6 +214,30 @@ file-time freshness sound, which a target dir shared between worktrees does not
 partial gate is recorded as a failure: green takes the full tier, on a clean
 tree, with every command exiting 0 and no input missing.
 
+The Linux entry point `tools/gate.py` reads `rust/psiv-gate/commands.json`
+for `--list` without building anything. For either tier it probes the toolchain
+first (exit 126 if missing), then takes the [locks](heavy-lock.md) in order,
+gate first and exclusive heavy second. Refusal exits 2 before the build.
+Under that grant it builds `psiv-gate` with `cargo build --locked` in the
+`psiv-gate` subdirectory of the Cargo target and replaces itself with the
+executable Cargo reported. The PID, caller streams and lock descriptors survive
+this exec. The commands inherit the heavy markers but no lock descriptors.
+
+`rust/psiv-gate/src/gate.rs` validates the lanes against that same inventory
+and writes the receipt. Inside `rust/psiv-gate/src/gate/`, `lanes.rs` runs each
+command through `bash -c`, samples clocks and load, and logs both streams.
+`counts.rs` reads the test summaries. A command failure leaves all later
+commands scheduled and sets the verdict to 1. On a driver error or TERM, INT
+or HUP, `supervise.rs` stops and reaps descendants across process groups and
+sessions before releasing the locks. A stopped run exits 128 plus the signal
+without a receipt.
+
+`tests/test_gate.py` and `tests/test_gate_lanes.py` exercise preflight, lock
+admission and the build and exec boundary without a compiler. The Rust unit
+tests cover lane validation, sampling and counts. `rust/psiv-gate/tests/gate.rs`
+runs the executor against stand-in commands for concurrent execution, receipt
+and log contents, failures, signals and descendant lifetimes.
+
 The full gate (`python3 tools/gate.py`) runs its six commands in three lanes
 side by side (`GATE_LANES`), each running its commands one at a time in order:
 cargo test and clippy in one, the Python checks and the repository checks in
@@ -227,7 +251,7 @@ It writes one log per command plus `receipt.json` under
 names, which is how `tools/pr_gate.py` reads its own run's receipt and no
 other): the candidate SHA, whether the tree was dirty and its
 `git status --porcelain` paths, which inputs were missing (`missing_inputs`, of
-the ROM, the disassembly, and the pack: `GATE_INPUTS` in `tools/gate.py`), the
+the ROM, the disassembly, and the pack: `GATE_INPUTS` in `rust/psiv-gate/src/gate.rs`), the
 cores it could use (`cpu_count`), the `cargo_build_jobs` and
 `rust_test_threads` it set, its lanes (`lanes`, each a list of command indices),
 its length from start to end (`duration_s`), and each command's string, lane,

@@ -284,7 +284,6 @@ pub const EXEMPT: &[Exempt] = &[
     ),
     // Scripts and test modules the test writes and names in captured output.
     ("tests/test_certify.py", Some(&["fake_xvfb.py"])),
-    ("tests/test_gate.py", Some(&["sample_tests.py"])),
     // Scratch files a test or tool writes into its own output directory.
     ("tests/test_player_abilities.py", Some(&["ledger.md"])),
     ("tools/verify_native_route.py", Some(&["summary.md"])),

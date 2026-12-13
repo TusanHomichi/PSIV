@@ -165,8 +165,13 @@ def _cargo_build(args, targets, what: str) -> dict[str, Path]:
     if built.returncode:
         raise ValueError(f"cannot build {what} (cargo exit {built.returncode}): "
                          + built.stderr.strip())
+    return built_executables(built.stdout, targets, what)
+
+
+def built_executables(stdout: str, targets, what: str) -> dict[str, Path]:
+    """The last executable Cargo reported for each requested target."""
     executables = {}
-    for line in built.stdout.splitlines():
+    for line in stdout.splitlines():
         try:
             message = json.loads(line)
         except ValueError as error:

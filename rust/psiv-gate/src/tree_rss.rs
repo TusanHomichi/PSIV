@@ -138,7 +138,7 @@ pub fn format_utc(time: SystemTime) -> String {
 
 /// Convert a child `ExitStatus` into Python `Popen.returncode` semantics:
 /// normal exit code `>= 0`, or `-signal` when terminated by a Unix signal.
-fn status_exit_code(status: ExitStatus) -> i32 {
+pub fn status_exit_code(status: ExitStatus) -> i32 {
     if let Some(code) = status.code() {
         return code;
     }
