@@ -132,6 +132,21 @@ impl Surface {
         layer
     }
 
+    /// Fill the visible part of an opaque rectangle.
+    pub(crate) fn fill(&mut self, rect: Rect, [r, g, b]: [u8; 3]) {
+        let x = rect.x.clamp(0, WIDTH as i32) as usize;
+        let right = rect.x.saturating_add(rect.width).clamp(0, WIDTH as i32) as usize;
+        if x >= right {
+            return;
+        }
+        let bottom = rect.y.saturating_add(rect.height).min(HEIGHT as i32);
+        let pixels = self.bytes.as_chunks_mut::<4>().0;
+        for y in rect.y.max(0)..bottom {
+            let at = y as usize * WIDTH;
+            pixels[at + x..at + right].fill([r, g, b, 255]);
+        }
+    }
+
     /// Blit at the centres of destination pixels. Returns None on invalid
     /// geometry without writing even a partial row.
     pub fn blit(&mut self, sheet: &Sheet, src: Rect, dest: Rect) -> Option<()> {

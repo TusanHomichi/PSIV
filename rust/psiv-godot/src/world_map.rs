@@ -10,7 +10,7 @@ use std::rc::Rc;
 use godot::classes::{INode2D, ImageTexture, Node2D};
 use godot::prelude::*;
 
-use psiv_data::{SCREEN_HEIGHT, SCREEN_WIDTH};
+use psiv_frame::{overview::world_map, surface::Sheet};
 use psiv_runtime::WorldMapView;
 
 use crate::Field;
@@ -26,7 +26,8 @@ pub(crate) struct WorldMapScreen {
     pack_assets: PackAssets,
     chrome: Option<Rc<CampChrome>>,
     windows: Option<Gd<WindowLayer>>,
-    textures: HashMap<String, Gd<ImageTexture>>,
+    pictures: HashMap<String, Sheet>,
+    texture: Option<Gd<ImageTexture>>,
     view: Option<WorldMapView>,
 }
 
@@ -38,7 +39,8 @@ impl INode2D for WorldMapScreen {
             pack_assets: PackAssets::default(),
             chrome: None,
             windows: None,
-            textures: HashMap::new(),
+            pictures: HashMap::new(),
+            texture: None,
             view: None,
         }
     }
@@ -49,64 +51,22 @@ impl INode2D for WorldMapScreen {
     }
 
     fn draw(&mut self) {
-        let Some(view) = self.view.clone() else {
+        let Some(view) = self.view.as_ref() else {
             return;
         };
-        let screen = Rect2::new(
-            Vector2::ZERO,
-            Vector2::new(SCREEN_WIDTH as f32, SCREEN_HEIGHT as f32),
-        );
-        self.base_mut()
-            .draw_rect(screen, Color::from_rgb(0.0, 0.0, 0.0));
-
-        let screen_w = SCREEN_WIDTH as i32;
-        let screen_h = SCREEN_HEIGHT as i32;
-        let texture = self.texture_for(&view.png);
-        if let Some(tex) = texture {
-            let w = i32::from(view.width).max(1);
-            let h = i32::from(view.height).max(1);
-            let ox = -i32::from(view.scroll_x).rem_euclid(w);
-            let mut tx = ox;
-            while tx < screen_w {
-                if view.scroll_y_enabled {
-                    let oy = -i32::from(view.scroll_y).rem_euclid(h);
-                    let mut ty = oy;
-                    while ty < screen_h {
-                        self.base_mut()
-                            .draw_texture(&tex, Vector2::new(tx as f32, ty as f32));
-                        ty += h;
-                    }
-                } else {
-                    let ty = -i32::from(view.scroll_y);
-                    self.base_mut()
-                        .draw_texture(&tex, Vector2::new(tx as f32, ty as f32));
-                }
-                tx += w;
-            }
+        if !self.pictures.contains_key(&view.png)
+            && let Some(sheet) = self
+                .pack_assets
+                .load_image(&view.png)
+                .and_then(crate::plane::sheet)
+        {
+            self.pictures.insert(view.png.clone(), sheet);
         }
-
-        if view.blink_on {
-            let w = i32::from(view.width).max(1);
-            let h = i32::from(view.height).max(1);
-            let mx = (i32::from(view.marker_x) - i32::from(view.scroll_x)).rem_euclid(w);
-            let my = if view.scroll_y_enabled {
-                (i32::from(view.marker_y) - i32::from(view.scroll_y)).rem_euclid(h)
-            } else {
-                i32::from(view.marker_y) - i32::from(view.scroll_y)
-            };
-            let mut sx = mx;
-            while sx < screen_w {
-                if view.scroll_y_enabled {
-                    let mut sy = my;
-                    while sy < screen_h {
-                        self.draw_marker(sx, sy);
-                        sy += h;
-                    }
-                } else if (0..screen_h).contains(&my) {
-                    self.draw_marker(sx, my);
-                }
-                sx += w;
-            }
+        let plane = world_map(view, self.pictures.get(&view.png));
+        if let Some(texture) = crate::plane::upload(&plane, &mut self.texture) {
+            self.base_mut().draw_texture(&texture, Vector2::ZERO);
+        } else {
+            godot_error!("world map: cannot upload overview");
         }
     }
 }
@@ -128,41 +88,12 @@ impl WorldMapScreen {
         }
     }
 
-    fn draw_marker(&mut self, x: i32, y: i32) {
-        self.base_mut().draw_rect(
-            Rect2::new(
-                Vector2::new((x - 1) as f32, (y - 1) as f32),
-                Vector2::new(4.0, 4.0),
-            ),
-            Color::from_rgb(1.0, 1.0, 1.0),
-        );
-        self.base_mut().draw_rect(
-            Rect2::new(Vector2::new(x as f32, y as f32), Vector2::new(2.0, 2.0)),
-            Color::from_rgb(0.95, 0.2, 0.2),
-        );
-    }
-
-    fn texture_for(&mut self, rel: &str) -> Option<Gd<ImageTexture>> {
-        if let Some(cached) = self.textures.get(rel) {
-            return Some(cached.clone());
-        }
-        let texture = self.pack_assets.load_texture(rel)?;
-        self.textures.insert(rel.to_owned(), texture.clone());
-        Some(texture)
-    }
-
     fn sync_label(&mut self) {
         let Some(chrome) = self.chrome.as_ref() else {
             return;
         };
         let quads = match self.view.as_ref() {
-            Some(view) => {
-                let cols = (view.name.chars().count() as i32).max(7) + 2;
-                let mut out = Vec::new();
-                chrome.push_frame_cells(&mut out, 1, 1, cols, 3);
-                chrome.push_text(&mut out, &view.name, (2, 2));
-                out
-            }
+            Some(view) => chrome.world_label(view),
             None => Vec::new(),
         };
         let mut layer = self.windows();
