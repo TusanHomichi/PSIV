@@ -86,6 +86,14 @@ impl Buttons {
         out
     }
 
+    /// All held levels in tape order, UDLRABCS from bit 0 to bit 7.
+    /// Use this when feeding a hardware adapter that reads simultaneous
+    /// presses. The field input conversion below selects just one action.
+    #[must_use]
+    pub const fn tape_bits(self) -> u8 {
+        self.0
+    }
+
     /// The direction held, if any.
     ///
     /// A tape may in principle hold two; the engine takes one per tick, so the
@@ -312,6 +320,18 @@ mod tests {
         assert!(held.talk());
         assert_eq!(held.to_tape(), "DC");
         assert_eq!(Buttons::parse("X"), Err(TapeError::BadButton('X')));
+    }
+
+    #[test]
+    fn tape_bits_keep_every_level_even_when_actions_conflict() {
+        for (index, letter) in "UDLRABCS".chars().enumerate() {
+            assert_eq!(
+                Buttons::parse(&letter.to_string()).unwrap().tape_bits(),
+                1 << index
+            );
+        }
+        assert_eq!(Buttons::parse("SCBARLDU").unwrap().tape_bits(), 0xff);
+        assert_eq!(Buttons::NONE.tape_bits(), 0);
     }
 
     #[test]

@@ -7,6 +7,11 @@ replaying the same inputs.
 Built 2026-08-15. Every number in the reference ledgers is re-derived by
 `./oracle/verify.sh`, which fails loudly rather than drifting.
 
+For the comparison between two emulators see
+[paired cartridge diagnostics](../docs/RUNTIME_DESIGN.md#paired-cartridge-diagnostics).
+That lane ends when either machine reads the beam counter. The battle
+captures described below continue to use Genesis Plus GX.
+
 ## Python surface status
 
 `oracle/**/*.py` is an offline Genesis emulator research and forensic
