@@ -202,3 +202,247 @@ fn a_lit_map_draws_its_indices_through_the_runtime_s_cram() {
         }
     }
 }
+
+/// A variant with its own cycle, an unrelated cycle on the original
+/// picture, two layout writes at the same spot and a conveyor on top.
+/// The complete layout, atlas and palette are synthetic.
+fn updated_town(edit: impl FnOnce(&mut serde_json::Value)) -> psiv_testkit::TempDir {
+    use serde_json::json;
+    use std::fs;
+    let tmp = lit_sandbox("map-updates", false);
+    let path = tmp.join(sandbox::TOWN_JSON);
+    let mut r: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let variant = "maps/variant.png";
+    let next = "maps/next.png";
+    let priority = "maps/over.png";
+    let atlas = "maps/patches.png";
+    let above = "maps/priority.png";
+    let index = "maps/indices.png";
+    r["layout_variants"] = json!([{
+        "png": variant, "png_over": priority,
+        "planes": [{"plane":"fg", "source":"0x1234"}],
+        "collision": r["collision"]
+    }]);
+    let tile = |id| {
+        json!({"kind":"layout_write","patch_tile":id,
+        "cell_x":4,"cell_y":2,"collision_authoritative":false,
+        "cells":[{"x":4,"y":2,"collision":0},{"x":5,"y":2,"collision":0},
+                 {"x":4,"y":3,"collision":0},{"x":5,"y":3,"collision":0}]})
+    };
+    r["map_effects"] = json!([{"entry":1,"decoded":true,"paths":[{
+        "unconditional":true,"writes":[
+            {"kind":"layout_replace","source":"0x1234"},tile(0),tile(1)]
+    }]}]);
+    r["patch_tiles"] = json!({
+        "png":atlas,"png_over":above,"tile_pixels":32,"count":3,
+        "tiles":[{"index":0,"x":64,"chunk_id":4},{"index":1,"x":0,"chunk_id":5},
+                 {"index":2,"x":32,"chunk_id":6}]
+    });
+    let cycle = [4, 4, 6, 6, 4, 4, 6, 6];
+    r["map_updates"] = json!([
+        {"index":1,"routine":"cycle","address":"0x100","program":{
+            "kind":"tile_dma_cycle","frame_count":3,"frame_mask":1,"gates":[]}},
+        {"index":2,"routine":"belts","address":"0x200","program":{
+            "kind":"conveyor_belts","groups":[{"temp_flag":null,
+            "frames_clear":cycle,"frames_set":cycle,"chunks":[[2,1]]}]}}
+    ]);
+    r["art_cycle_images"] = json!({
+        (variant):[variant,next,variant],
+        (sandbox::TOWN_PNG):[sandbox::TOWN_PNG,"maps/absent.png","maps/absent.png"]
+    });
+    r["map_update_images"] = json!({(next):index});
+    edit(&mut r);
+    fs::write(&path, serde_json::to_vec(&r).unwrap()).unwrap();
+    let picture =
+        |name: &str, width: usize, height: usize, ink: &dyn Fn(usize, usize) -> u8, redirect| {
+            let pixels: Vec<_> = (0..width * height)
+                .map(|p| ink(p % width, p / width))
+                .collect();
+            let colours: Vec<_> = (0..32_u8)
+                .map(|i| {
+                    if name == atlas {
+                        [i, 42, 84]
+                    } else {
+                        [if redirect { 31 - i } else { i }, 0, 0]
+                    }
+                })
+                .collect();
+            fs::write(
+                tmp.join(name),
+                png::encode_indexed(width as u32, height as u32, &pixels, &colours, &[0]).unwrap(),
+            )
+            .unwrap();
+        };
+    picture(variant, 320, 224, &|_, _| 1, false);
+    // The animation's alternate frame must honour the index redirect.
+    picture(next, 320, 224, &|_, _| 2, false);
+    picture(index, 320, 224, &|_, _| 3, true);
+    picture(
+        priority,
+        320,
+        224,
+        &|x, y| {
+            if (64..96).contains(&x) && (32..64).contains(&y) {
+                4
+            } else {
+                0
+            }
+        },
+        false,
+    );
+    // Tile 1 replaces the old floor and clears its priority. Both belt
+    // phases leave the first column transparent. Only the last pixel of
+    // tile 1's priority is opaque.
+    picture(
+        atlas,
+        96,
+        32,
+        &|x, _| {
+            if x < 32 {
+                5
+            } else if x % 32 == 0 {
+                0
+            } else if x < 64 {
+                6
+            } else {
+                7
+            }
+        },
+        false,
+    );
+    picture(
+        above,
+        96,
+        32,
+        &|x, y| if x == 31 && y == 31 { 8 } else { 0 },
+        false,
+    );
+    tmp
+}
+
+#[test]
+fn the_current_variant_cycles_below_patches_and_a_belt_on_both_even_and_odd_ticks() {
+    let tmp = updated_town(|_| {});
+    let mut session = lit_field(tmp.path());
+    let pack = PackOverlay::base(tmp.path());
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..16 {
+        session.frame(Pad::NEUTRAL);
+        let rt = session.runtime();
+        assert_eq!(rt.map_effects().variant, Some(0));
+        assert_eq!(rt.map_effects().patch_blits, [(2, 1, 0), (2, 1, 1)]);
+        assert_eq!(rt.camera().position(), (0, 0));
+        let phase = rt.tile_art_frame();
+        let view = rt.map_updates();
+        if view.belt_blits.is_empty() {
+            assert_eq!(view.belt_revision, 0);
+            continue;
+        }
+        let belt = match view.belt_blits.as_slice() {
+            [(2, 1, 0)] => 7,
+            [(2, 1, 2)] => 6,
+            _ => panic!("unexpected conveyor"),
+        };
+        seen.insert((phase, belt, view.last_frame.unwrap() & 1));
+        let layer = map_layer(&session, &pack).unwrap();
+        let ink = |i: usize| Some(cram_rgb(rt.cram().words[i]));
+        layer.covered(SCREEN).unwrap();
+        assert_eq!(layer.pixel(0, 0), ink(if phase == 1 { 28 } else { 1 }));
+        assert_eq!(layer.pixel(64, 32), ink(5));
+        assert_eq!(layer.pixel(65, 32), ink(belt));
+        assert_eq!(layer.pixel(95, 63), ink(8));
+        assert_eq!(layer.pixel(96, 63), ink(if phase == 1 { 28 } else { 1 }));
+        assert_eq!(map_layer(&session, &pack).unwrap(), layer);
+    }
+    for phase in 0..=2 {
+        assert!(seen.iter().any(|&(p, _, _)| p == phase), "{seen:?}");
+    }
+    for belt in [6, 7] {
+        for parity in 0..=1 {
+            assert!(
+                seen.iter().any(|&(_, b, t)| b == belt && t == parity),
+                "{seen:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn missing_or_out_of_range_patch_tiles_cannot_certify_a_layer() {
+    use serde_json::json;
+    for (field_name, invalid, expected) in [
+        ("index", 99, "missing from atlas"),
+        ("x", 94, "outside its picture"),
+        ("x", u32::MAX, "invalid geometry"),
+    ] {
+        let tmp = updated_town(|r| r["patch_tiles"]["tiles"][1][field_name] = json!(invalid));
+        let result = map_layer(&lit_field(tmp.path()), &PackOverlay::base(tmp.path()));
+        let Unsupported::Art(reason) = result.unwrap_err() else {
+            panic!("expected an art error");
+        };
+        assert!(reason.contains(expected), "{reason}");
+    }
+}
+
+#[test]
+fn baked_maps_keep_the_patch_palettes_distinct_and_ignore_slot_redirects() {
+    // Per-frame programs require a live palette. A baked map may still
+    // have a replacement layout and apply load-time patches on both planes.
+    let tmp = updated_town(|r| {
+        r["map_update_palette"] = serde_json::Value::Null;
+        r["map_updates"] = serde_json::Value::Null;
+        r["map_update_images"] = serde_json::json!({"maps/variant.png":"maps/indices.png"});
+    });
+    let session = field(tmp.path());
+    assert!(!session.runtime().cram().live);
+    let layer = map_layer(&session, &PackOverlay::base(tmp.path())).unwrap();
+    assert_eq!(layer.pixel(0, 0), Some([1, 0, 0]));
+    assert_eq!(layer.pixel(64, 32), Some([5, 42, 84]));
+    assert_eq!(layer.pixel(95, 63), Some([8, 0, 0]));
+}
+
+#[test]
+fn the_layer_refuses_incomplete_active_cycles_and_missing_atlases() {
+    use serde_json::json;
+    let check = |edit: fn(&mut serde_json::Value), expected: &str| {
+        let tmp = updated_town(edit);
+        let mut session = lit_field(tmp.path());
+        let pack = PackOverlay::base(tmp.path());
+        for _ in 0..16 {
+            session.frame(Pad::NEUTRAL);
+            if session.runtime().tile_art_frame() != 2 {
+                continue;
+            }
+            let Err(Unsupported::Art(reason)) = map_layer(&session, &pack) else {
+                panic!("unavailable art should prevent coverage");
+            };
+            assert!(reason.contains(expected), "{reason}");
+            return;
+        }
+        panic!("no second DMA frame");
+    };
+    check(
+        |r| r["art_cycle_images"] = json!({}),
+        "no pictures for art frame",
+    );
+    check(
+        |r| {
+            r["art_cycle_images"]["maps/variant.png"]
+                .as_array_mut()
+                .unwrap()
+                .pop();
+        },
+        "missing art frame",
+    );
+    check(|r| r["patch_tiles"] = json!(null), "no patch atlas");
+    check(
+        |r| {
+            r["map_effects"][0]["paths"][0]["writes"]
+                .as_array_mut()
+                .unwrap()
+                .truncate(1);
+            r["patch_tiles"] = json!(null);
+        },
+        "no belt atlas",
+    );
+}

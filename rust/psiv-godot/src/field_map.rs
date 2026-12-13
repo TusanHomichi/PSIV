@@ -8,7 +8,9 @@ use godot::classes::image::Format;
 use godot::classes::{Image, ImageTexture, Material, Shader, ShaderMaterial, Sprite2D};
 use godot::prelude::*;
 
-use psiv_frame::map::{MAP_COLOURS, MapImageSource, map_image_source, map_palette};
+use psiv_frame::map::{
+    MAP_COLOURS, MapImageSource, MapPlan, MapPlane, TileAtlas, map_image_source, map_palette,
+};
 use psiv_frame::sprites::MapObject;
 
 use super::pack_assets::PackAssets;
@@ -31,28 +33,12 @@ impl Field {
         self.belt_tile_nodes.clear();
         self.belt_tile_texture = None;
         self.belt_tile_indexed = false;
-        self.belt_tile_x.clear();
-        self.belt_tile_edge = 0;
+        self.belt_atlas = None;
         self.belt_revision = 0;
         let id = runtime.map_id().0;
         let active_art_frame = usize::from(runtime.tile_art_frame());
         let palette_images = runtime.map_record().map(|r| &r.map_update_images);
-        let art_cycles = runtime
-            .map_record()
-            .map(|r| r.art_cycle_images.clone())
-            .unwrap_or_default();
-        let has_conveyor_belts = runtime
-            .map_record()
-            .and_then(|r| r.map_updates.as_ref())
-            .is_some_and(|updates| {
-                updates
-                    .iter()
-                    .any(|e| matches!(e.program, psiv_data::UpdateProgram::ConveyorBelts { .. }))
-            });
-        let belt_atlas = runtime
-            .map_record()
-            .and_then(|r| r.patch_tiles.clone())
-            .filter(|_| has_conveyor_belts);
+        let plan = MapPlan::new(runtime);
         // Map pictures draw from the live CRAM only once it holds the map's
         // palette; a record without the 64-word shadow keeps its baked
         // colours on every picture (base, overlay, variant, patch atlas).
@@ -85,28 +71,18 @@ impl Field {
             godot_print!("map {id:#05x}: layout variant active");
         }
 
-        // Active layout_writes blit their 32px patch tiles over the baked
-        // PNG — the doors MapDataManager opens have to LOOK open, not just
-        // walk open. Collected before the image loads to keep borrows flat.
-        let blits: Vec<(u32, u32, u32)> = fx.patch_blits.clone();
-        let atlas = runtime
-            .map_record()
-            .and_then(|r| r.patch_tiles.clone())
-            .filter(|_| !blits.is_empty());
-
         let ctx = MapLayerContext {
             assets: &self.pack_assets,
             palette_images,
-            art_cycles: &art_cycles,
-            atlas: atlas.as_ref(),
-            blits: &blits,
+            atlas: plan.atlas.as_ref(),
+            blits: plan.writes,
             live,
             map_id: id,
         };
 
-        match runtime.map_png().map(str::to_owned) {
-            Some(name) => {
-                if let Some(layer) = load_map_layer(&ctx, &name, false)
+        match plan.base {
+            Some(plane) => {
+                if let Some(layer) = load_map_layer(&ctx, plane, false)
                     && let Some(sprite) = self.map_sprite.as_mut()
                 {
                     sprite.set_texture(&layer.texture);
@@ -126,11 +102,10 @@ impl Field {
         }
 
         // The priority overlay: absent on the 22 maps with no priority tiles.
-        let over = runtime.map_png_over().map(str::to_owned);
         if let Some(sprite) = self.overlay_sprite.as_mut() {
-            match over {
-                Some(name) => {
-                    if let Some(layer) = load_map_layer(&ctx, &name, true) {
+            match plan.priority {
+                Some(plane) => {
+                    if let Some(layer) = load_map_layer(&ctx, plane, true) {
                         sprite.set_texture(&layer.texture);
                         self.map_palette.attach(sprite, layer.indexed);
                         any_indexed |= layer.indexed;
@@ -142,21 +117,16 @@ impl Field {
             }
         }
 
-        if let Some(tiles) = &belt_atlas {
-            let source = map_image_source(live, palette_images, &tiles.png);
-            let (loaded, indexed) = load_map_image(&self.pack_assets, source, &tiles.png);
+        if let Some(name) = plan.belt_image {
+            let source = map_image_source(live, palette_images, name);
+            let (loaded, indexed) = load_map_image(&self.pack_assets, source, name);
             if let Some(image) = loaded
                 && let Some(texture) = ImageTexture::create_from_image(&image)
             {
                 self.belt_tile_texture = Some(texture);
                 self.belt_tile_indexed = indexed;
                 any_indexed |= indexed;
-                self.belt_tile_edge = tiles.tile_pixels as i32;
-                self.belt_tile_x = tiles
-                    .tiles
-                    .iter()
-                    .map(|tile| (tile.index, tile.x as i32))
-                    .collect();
+                self.belt_atlas = plan.atlas;
             }
         }
 
@@ -221,20 +191,19 @@ impl Field {
         let Some(texture) = self.belt_tile_texture.clone() else {
             return;
         };
-        let edge = self.belt_tile_edge;
-        if edge <= 0 {
-            return;
-        }
-        let Some((revision, blits)) = self.session.as_ref().map(|session| {
-            let updates = session.runtime().map_updates();
-            (updates.belt_revision, updates.belt_blits.clone())
-        }) else {
+        let (Some(atlas), Some(session)) = (&self.belt_atlas, &self.session) else {
             return;
         };
-        if revision == self.belt_revision {
+        let updates = session.runtime().map_updates();
+        if updates.belt_revision == self.belt_revision {
             return;
         }
-        self.belt_revision = revision;
+        self.belt_revision = updates.belt_revision;
+        let blits: Vec<_> = updates
+            .belt_blits
+            .iter()
+            .map(|&write| atlas.resolve(write))
+            .collect();
         while self.belt_tile_nodes.len() > blits.len() {
             if let Some(mut node) = self.belt_tile_nodes.pop() {
                 node.queue_free();
@@ -252,19 +221,19 @@ impl Field {
             self.base_mut().add_child(&node);
             self.belt_tile_nodes.push(node);
         }
-        let edge_f = edge as f32;
-        for (node, &(cx, cy, tile_index)) in self.belt_tile_nodes.iter_mut().zip(&blits) {
-            let Some(&tile_x) = self.belt_tile_x.get(&tile_index) else {
-                node.set_visible(false);
-                continue;
+        for (node, tile) in self.belt_tile_nodes.iter_mut().zip(blits) {
+            let tile = match tile {
+                Ok(tile) => tile,
+                Err(error) => {
+                    godot_error!("belt: {error}");
+                    node.set_visible(false);
+                    continue;
+                }
             };
-            node.set_position(Vector2::new(
-                (cx as i32 * edge) as f32,
-                (cy as i32 * edge) as f32,
-            ));
+            node.set_position(Vector2::new(tile.x as f32, tile.y as f32));
             node.set_region_rect(Rect2::new(
-                Vector2::new(tile_x as f32, 0.0),
-                Vector2::new(edge_f, edge_f),
+                Vector2::new(tile.source_x as f32, 0.0),
+                Vector2::splat(tile.edge as f32),
             ));
             node.set_visible(true);
         }
@@ -308,7 +277,7 @@ impl Field {
 fn blit_patch_tiles(
     image: &mut Gd<Image>,
     atlas_img: &Gd<Image>,
-    tiles: &psiv_data::PatchTiles,
+    tiles: &TileAtlas,
     blits: &[(u32, u32, u32)],
     log_missing: bool,
 ) {
@@ -321,18 +290,20 @@ fn blit_patch_tiles(
     } else {
         atlas_img
     };
-    let edge = tiles.tile_pixels as i32;
-    for &(cx, cy, index) in blits {
-        let Some(tile) = tiles.tiles.iter().find(|t| t.index == index) else {
-            if log_missing {
-                godot_error!("patch tile {index} missing from atlas");
+    for &write in blits {
+        let tile = match tiles.resolve(write) {
+            Ok(tile) => tile,
+            Err(error) => {
+                if log_missing {
+                    godot_error!("{error}");
+                }
+                continue;
             }
-            continue;
         };
         image.blit_rect(
             src,
-            Rect2i::new(Vector2i::new(tile.x as i32, 0), Vector2i::new(edge, edge)),
-            Vector2i::new(cx as i32 * edge, cy as i32 * edge),
+            Rect2i::new(Vector2i::new(tile.source_x, 0), Vector2i::splat(tile.edge)),
+            Vector2i::new(tile.x, tile.y),
         );
     }
 }
@@ -340,8 +311,7 @@ fn blit_patch_tiles(
 struct MapLayerContext<'a> {
     assets: &'a PackAssets,
     palette_images: Option<&'a std::collections::BTreeMap<String, String>>,
-    art_cycles: &'a std::collections::BTreeMap<String, Vec<String>>,
-    atlas: Option<&'a psiv_data::PatchTiles>,
+    atlas: Option<&'a TileAtlas>,
     blits: &'a [(u32, u32, u32)],
     live: bool,
     map_id: u16,
@@ -353,7 +323,12 @@ struct LoadedMapLayer {
     art_frames: Vec<Gd<ImageTexture>>,
 }
 
-fn load_map_layer(ctx: &MapLayerContext<'_>, name: &str, overlay: bool) -> Option<LoadedMapLayer> {
+fn load_map_layer(
+    ctx: &MapLayerContext<'_>,
+    plane: MapPlane<'_>,
+    overlay: bool,
+) -> Option<LoadedMapLayer> {
+    let name = plane.name;
     let source = map_image_source(ctx.live, ctx.palette_images, name);
     let (loaded, indexed) = load_map_image(ctx.assets, source, name);
     let Some(mut image) = loaded else {
@@ -364,28 +339,13 @@ fn load_map_layer(ctx: &MapLayerContext<'_>, name: &str, overlay: bool) -> Optio
         }
         return None;
     };
-    if let Some(tiles) = ctx.atlas {
-        // Match the map's colour representation: when a mod supplies a baked
-        // RGB/RGBA map PNG on a live-palette map, load the baked patch atlas
-        // so open doors blit cleanly instead of colliding with `_indices.png`.
-        // The overlay atlas mirrors the base one: same indices, above-sprites
-        // pixels only.
-        let atlas_png = if overlay {
-            tiles.png_over.as_deref()
-        } else {
-            Some(tiles.png.as_str())
-        };
-        if let Some(atlas_png) = atlas_png {
+    // Load the atlas once for every picture in this plane's cycle. A
+    // modded RGB map needs its baked atlas even with a live CRAM.
+    let patch = match (ctx.atlas, plane.patches) {
+        (Some(tiles), Some(atlas_png)) => {
             let source = map_image_source(indexed, ctx.palette_images, atlas_png);
             match load_map_image(ctx.assets, source, atlas_png) {
-                (Some(_), atlas_indexed) if atlas_indexed != indexed => {
-                    if overlay {
-                        godot_error!("overlay atlas {atlas_png} does not match the map's colours");
-                    } else {
-                        godot_error!("patch atlas {atlas_png} does not match the map's colours");
-                    }
-                }
-                (Some(atlas_img), _) => {
+                (Some(atlas_img), atlas_indexed) if atlas_indexed == indexed => {
                     blit_patch_tiles(&mut image, &atlas_img, tiles, ctx.blits, !overlay);
                     if !overlay {
                         godot_print!(
@@ -394,29 +354,27 @@ fn load_map_layer(ctx: &MapLayerContext<'_>, name: &str, overlay: bool) -> Optio
                             ctx.blits.len()
                         );
                     }
+                    Some((tiles, atlas_img))
+                }
+                (Some(_), _) => {
+                    godot_error!("patch atlas {atlas_png} does not match the map's colours");
+                    None
                 }
                 (None, _) => {
-                    if overlay {
-                        godot_error!("could not load overlay atlas {atlas_png}");
-                    } else {
-                        godot_error!("could not load patch atlas {atlas_png}");
-                    }
+                    godot_error!("could not load patch atlas {atlas_png}");
+                    None
                 }
             }
         }
-    }
+        _ => None,
+    };
     let Some(texture) = ImageTexture::create_from_image(&image) else {
         if overlay {
             godot_error!("could not texture overlay {name}");
         }
         return None;
     };
-    let art_frames = ctx
-        .art_cycles
-        .get(name)
-        .filter(|f| f.len() > 1)
-        .map(|frames| build_art_cycle_textures(ctx, name, &texture, indexed, frames, overlay))
-        .unwrap_or_default();
+    let art_frames = build_art_cycle_textures(ctx, plane, &texture, indexed, patch);
     Some(LoadedMapLayer {
         texture,
         indexed,
@@ -426,26 +384,16 @@ fn load_map_layer(ctx: &MapLayerContext<'_>, name: &str, overlay: bool) -> Optio
 
 fn build_art_cycle_textures(
     ctx: &MapLayerContext<'_>,
-    base_name: &str,
+    plane: MapPlane<'_>,
     base_texture: &Gd<ImageTexture>,
     base_indexed: bool,
-    frame_names: &[String],
-    overlay: bool,
+    patch: Option<(&TileAtlas, Gd<Image>)>,
 ) -> Vec<Gd<ImageTexture>> {
-    let atlas_img = ctx.atlas.and_then(|tiles| {
-        let atlas_name = if overlay {
-            tiles.png_over.as_deref()?
-        } else {
-            tiles.png.as_str()
-        };
-        let source = map_image_source(base_indexed, ctx.palette_images, atlas_name);
-        let (img, indexed) = load_map_image(ctx.assets, source, atlas_name);
-        (indexed == base_indexed).then_some(img).flatten()
-    });
-    frame_names
+    plane
+        .cycle
         .iter()
         .map(|frame_name| {
-            if frame_name == base_name {
+            if frame_name == plane.name {
                 return base_texture.clone();
             }
             let source = map_image_source(base_indexed, ctx.palette_images, frame_name);
@@ -458,7 +406,7 @@ fn build_art_cycle_textures(
                 godot_error!("could not load art-cycle frame {frame_name}");
                 return base_texture.clone();
             };
-            if let (Some(tiles), Some(atlas_img)) = (ctx.atlas, atlas_img.as_ref()) {
+            if let Some((tiles, atlas_img)) = &patch {
                 blit_patch_tiles(&mut image, atlas_img, tiles, ctx.blits, false);
             }
             ImageTexture::create_from_image(&image).unwrap_or_else(|| {

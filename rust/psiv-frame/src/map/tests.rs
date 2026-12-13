@@ -253,13 +253,12 @@ fn every_effect_the_pictures_cannot_show_is_named() {
         None
     );
 
-    // Programs whose picture changes are refused by kind, whatever their
-    // latest call wrote.
+    // Scroll writes only describe one call. Belt writes are retained.
     let program =
         |program: UpdateProgram| effect_refusal(&effects, &updates, &[update_entry(program)]);
     assert_eq!(
         program(UpdateProgram::ConveyorBelts { groups: Vec::new() }).as_deref(),
-        Some("conveyor belts")
+        None
     );
     assert_eq!(
         program(UpdateProgram::Tunnels).as_deref(),
@@ -287,10 +286,7 @@ fn every_effect_the_pictures_cannot_show_is_named() {
         .as_deref(),
         Some("map update 0x03, which needs a buffer")
     );
-    assert_eq!(
-        update(|u| u.tile_art_frame = 1).as_deref(),
-        Some("an art-cycle frame")
-    );
+    assert_eq!(update(|u| u.tile_art_frame = 1).as_deref(), None);
 
     let refusal = |edit: fn(&mut EffectOutcome)| {
         let mut effects = EffectOutcome::default();
@@ -305,14 +301,8 @@ fn every_effect_the_pictures_cannot_show_is_named() {
         refusal(|e| e.undecoded_entries = 1).as_deref(),
         Some("map effect entries the pack has not decoded")
     );
-    assert_eq!(
-        refusal(|e| e.patch_blits.push((1, 2, 3))).as_deref(),
-        Some("patch tiles")
-    );
-    assert_eq!(
-        refusal(|e| e.variant = Some(0)).as_deref(),
-        Some("a layout variant")
-    );
+    assert_eq!(refusal(|e| e.patch_blits.push((1, 2, 3))).as_deref(), None);
+    assert_eq!(refusal(|e| e.variant = Some(0)).as_deref(), None);
     // Object effects leave the pictures alone.
     assert_eq!(refusal(|e| e.despawns.push(1)), None);
 }
