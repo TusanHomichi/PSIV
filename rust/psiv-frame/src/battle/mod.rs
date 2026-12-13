@@ -14,6 +14,7 @@ pub mod enemy;
 mod flips;
 pub mod geometry;
 pub mod layout;
+pub mod loading;
 mod menu_draw;
 mod options;
 pub mod palette;

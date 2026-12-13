@@ -12,9 +12,9 @@ use psiv_core::battle::FighterId;
 use super::super::art;
 use super::super::attack::EnemySprite;
 use super::super::enemy_overlay::EnemyAnimation;
-use super::{BATTLE_BACKGROUND_HEIGHT, BATTLE_BACKGROUND_WIDTH, BATTLE_CELL_PIXELS, BattleScreen};
+use super::{BATTLE_CELL_PIXELS, BattleScreen};
 use crate::battle::{BattleSetup, EnemyPlacement};
-use psiv_frame::battle::geometry::enemy_sprite_origin;
+use psiv_frame::battle::geometry::{BACKGROUND, enemy_sprite_origin};
 use psiv_frame::battle::layout::{ENEMY_PLANE_Z, PARTY_PLANE_Z};
 
 impl BattleScreen {
@@ -118,15 +118,15 @@ impl BattleScreen {
         if let Some(path) = selected {
             match self.pack_assets.load_image(path) {
                 Some(image) => {
-                    if image.get_width() != BATTLE_BACKGROUND_WIDTH
-                        || image.get_height() != BATTLE_BACKGROUND_HEIGHT
+                    if image.get_width() != BACKGROUND.width
+                        || image.get_height() != BACKGROUND.height
                     {
                         godot_error!(
                             "battle background {path} is {}x{}, expected {}x{}",
                             image.get_width(),
                             image.get_height(),
-                            BATTLE_BACKGROUND_WIDTH,
-                            BATTLE_BACKGROUND_HEIGHT
+                            BACKGROUND.width,
+                            BACKGROUND.height
                         );
                     }
                     match ImageTexture::create_from_image(&image) {

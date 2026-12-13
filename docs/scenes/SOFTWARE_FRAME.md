@@ -102,6 +102,40 @@ The software field layer still withholds it.
 The choice window has no oracle pair. Its menu font draws an opaque colour
 0, which the slice refuses on a lit window line.
 
+## Battle entry
+
+`BattleSetup` resolves either an encounter or a scene's boss formation
+against the mounted records. `Loading` holds the background and each
+body at the [prepared pose](../battle/BATTLE_GEOMETRY.md#the-intro-sweep).
+It wraps the two vertical scrolls independently, tests the uploaded rows
+at those source positions and applies the runtime palette to each visible
+pixel. A transparent pixel in a later body leaves the previous one visible.
+The client reads its existing sprites once and uploads the result through
+one reusable texture. The software check prepares the same planes directly
+from indexed pictures.
+
+```sh
+cargo test --manifest-path rust/Cargo.toml -p psiv-frame --lib battle::loading::
+cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test oracle_loading -- --nocapture
+```
+
+With local inputs, the second command checks the encoded files and RGB
+digests and compares every pixel at 320×224. Each tick shows the previous
+completed update. The session starts the event or requests the encounter
+at tick 30.
+
+| Path | Client ticks | Oracle frames |
+| --- | --- | --- |
+| Scene $7D, tape 45 | 571, 573, 577, 584, 587 | 7857, 7859, 7863, 7870, 7873 |
+| Encounter $8A, tape 07 | 74, 76 | 24822, 24824 |
+
+All seven comparisons have zero error. Only the two early palette levels
+are pinned for the ordinary encounter. The story battle also exercises
+the moving planes, their arrival and the hold before the opening roll.
+Synthetic sheets check overlapping enemies, reserve slots, clipped bodies,
+row limits and palette channels. The native stage checks still exercise
+the client's camera, bars, objects and release of the loading texture.
+
 ## The battle plane
 
 `psiv_frame::battle::Layout` takes the sheet dimensions once. Each

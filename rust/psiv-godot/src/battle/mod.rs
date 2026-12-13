@@ -21,11 +21,11 @@ pub(crate) use ui::{BATTLE_FRAME_HEIGHT, BATTLE_FRAME_WIDTH, BattleScreen};
 use godot::prelude::*;
 
 use psiv_data::{BattleFiles, CommandUiArt};
-use psiv_runtime::{BattleStart, BattleView, Runtime, RuntimeEvent, Session};
+use psiv_runtime::{BattleStart, BattleView, RuntimeEvent, Session};
 
 use super::Field;
 
-use psiv_frame::battle::setup::{BattleSetup, EnemyPlacement, PartyPlacement};
+use psiv_frame::battle::setup::{BattleSetup, EnemyPlacement};
 
 pub(super) struct FieldVisibility {
     map: bool,
@@ -109,10 +109,7 @@ impl Field {
             godot_error!("{what} started with no battle pack");
             return false;
         };
-        let setup = match start {
-            BattleStart::Encounter(formation) => build_setup(files, runtime, formation),
-            BattleStart::EventBattle(index) => build_boss_setup(files, runtime, index),
-        };
+        let setup = art::loaded(BattleSetup::from_start(files, runtime, start));
         let Some(setup) = setup else {
             return false;
         };
@@ -204,14 +201,10 @@ impl Field {
             let (Some(files), Some(runtime)) = (self.battle_files.as_ref(), self.runtime()) else {
                 return;
             };
-            let setup = match view.start {
-                BattleStart::Encounter(id) => build_setup(files, runtime, id),
-                BattleStart::EventBattle(index) => build_boss_setup(files, runtime, index),
-            };
-            let Some(mut setup) = setup else {
+            let setup = art::loaded(BattleSetup::from_load(files, runtime, view));
+            let Some(setup) = setup else {
                 return;
             };
-            setup.enemy_animation_phase_ticks = view.enemy_animation_phase_ticks;
             self.begin_battle_presentation(setup, "loading");
         }
         if let Some(screen) = self.battle_screen.as_mut() {
@@ -443,85 +436,4 @@ fn restore_all<T: VisibilityNode>(nodes: &mut [T], was: Vec<bool>) {
     for (node, was_visible) in nodes.iter_mut().zip(was) {
         node.set_node_visible(was_visible);
     }
-}
-
-pub(super) fn build_setup(
-    files: &BattleFiles,
-    runtime: &Runtime,
-    formation_id: u16,
-) -> Option<BattleSetup> {
-    let Some(formation) = files
-        .formations
-        .formations
-        .iter()
-        .find(|formation| formation.id == Some(formation_id))
-    else {
-        godot_error!("encounter rolled unknown formation {formation_id:#05x}");
-        return None;
-    };
-    build_setup_for_formation(files, runtime, formation, None)
-}
-
-fn build_boss_setup(
-    files: &BattleFiles,
-    runtime: &Runtime,
-    event_battle_index: u16,
-) -> Option<BattleSetup> {
-    let Some(formation) = files
-        .formations
-        .boss_formations
-        .iter()
-        .find(|formation| formation.event_battle_index == Some(event_battle_index))
-    else {
-        godot_error!("scene requested unknown boss event battle {event_battle_index}");
-        return None;
-    };
-    build_setup_for_formation(files, runtime, formation, Some(event_battle_index))
-}
-
-fn build_setup_for_formation(
-    files: &BattleFiles,
-    runtime: &Runtime,
-    formation: &psiv_data::Formation,
-    event_battle: Option<u16>,
-) -> Option<BattleSetup> {
-    let party = runtime
-        .battle_party()
-        .into_iter()
-        .enumerate()
-        .map(|(index, member)| PartyPlacement {
-            fighter_id: index as u8 + 1,
-            character: member.character,
-            name: member.name,
-            hp: member.stats.curr_hp,
-            tp: member.stats.curr_tp,
-        })
-        .collect();
-    let enemies = formation
-        .enemies
-        .iter()
-        .map(|enemy| {
-            let name = files
-                .enemies
-                .enemies
-                .iter()
-                .find(|record| record.id == enemy.enemy_id)
-                .map(|record| record.label().to_owned())
-                .unwrap_or_else(|| format!("Enemy {}", enemy.enemy_id));
-            EnemyPlacement {
-                fighter_id: 5 + enemy.slot,
-                enemy_id: enemy.enemy_id,
-                position: enemy.position,
-                name,
-            }
-        })
-        .collect();
-    Some(BattleSetup {
-        map_id: runtime.map_id().0,
-        background: runtime.battle_background(event_battle),
-        vehicle_index: runtime.vehicle_index(),
-        enemy_animation_phase_ticks: 0,
-        party,
-        enemies,
-    })
 }

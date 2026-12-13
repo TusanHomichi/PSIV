@@ -29,7 +29,10 @@ pub struct BattleLoadView {
 }
 
 impl BattleLoadView {
-    pub(crate) fn new(start: BattleStart, steps: u16, enemies: &[FighterId]) -> Self {
+    /// Snapshot after `steps` uploads, with the slots left present after
+    /// preparation. After the final upload both planes and the palette hold.
+    #[must_use]
+    pub fn new(start: BattleStart, steps: u16, enemies: &[FighterId]) -> Self {
         // `$4104` starts at 14 and is decremented before each queue: fourteen
         // uploads, then the fifteenth VInt checks the unchanged palette.
         let uploads = steps.min(14) as u8;

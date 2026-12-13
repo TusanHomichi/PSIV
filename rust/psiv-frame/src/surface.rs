@@ -134,6 +134,10 @@ impl Surface {
         &self.bytes
     }
 
+    pub(crate) fn pixels_mut(&mut self) -> &mut [[u8; 4]] {
+        self.bytes.as_chunks_mut::<4>().0
+    }
+
     /// Only fully opaque results establish the visible pixel independent
     /// of the layers behind this one.
     #[must_use]

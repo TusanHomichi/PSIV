@@ -3,6 +3,10 @@ use crate::Rect;
 use psiv_core::battle::FighterId;
 use std::collections::BTreeMap;
 
+/// Plane B in the prepared battle, before the screen crops it
+/// (`docs/battle/BATTLE_GEOMETRY.md`, §1).
+pub const BACKGROUND: Rect = Rect::new(0, 0, 512, 192);
+
 /// Plane cells are 8x8 pixels, per `docs/battle/BATTLE_GEOMETRY.md` §1.
 pub const BATTLE_CELL_PIXELS: i32 = 8;
 

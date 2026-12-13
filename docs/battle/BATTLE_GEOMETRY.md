@@ -80,8 +80,9 @@ battle before the fade, while `PreparedBattle::roll` waits for `loc_B62A`'s
 original frame. `Battle_UpdateEnemySprites` runs once before `loc_6B20`
 (`ps4.asm:10028`): its initial zero timer underflows and selects animation
 frame one, which stays parked through the sweep. `BattleLoadView` also carries
-that initial update count. The party art and first command window follow the
-sweep.
+that initial update count. The [software loader](../scenes/SOFTWARE_FRAME.md#battle-entry)
+and the client use the same composition for this sweep. The party art and
+first command window follow it.
 
 ---
 
