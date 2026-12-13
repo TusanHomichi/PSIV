@@ -162,11 +162,11 @@
         "strip_lights_use_the_local_duration_byte_and_park_it_in_a_menu"
       ];
 
-      # The Rust helpers the checks call: the memory and native verdicts the
-      # Python verifiers ask for, and psiv-check, the repository's own
-      # checks and float guard. Nix checks receive the built binaries:
-      # sandboxed tests never fetch dependencies or compile them. Their tests
-      # run in rust-test, with the rest of the workspace.
+      # Build the repository checks, native verdicts and lock helper together.
+      # Pass their paths only into the sandboxes that exercise those clients.
+      # The development shell must keep picking up local edits. In particular,
+      # the local gate cannot inherit a packaged copy of its own executor.
+      # The helpers' Rust tests run in rust-test with the rest of the workspace.
       helpersFor = pkgs:
         let craneLib = (burrow.inputs.crane.mkLib pkgs).overrideToolchain (toolchainFor pkgs [ ]); in
         craneLib.buildPackage {
@@ -176,7 +176,7 @@
           cargoToml = ./rust/Cargo.toml;
           cargoLock = ./rust/Cargo.lock;
           postUnpack = "cd $sourceRoot/rust && sourceRoot=.";
-          cargoExtraArgs = "--locked -p psiv-native-verify -p psiv-check";
+          cargoExtraArgs = "--locked -p psiv-native-verify -p psiv-check -p psiv-gate";
           doCheck = false;
           strictDeps = true;
         };
@@ -267,6 +267,7 @@
             "tests/test_heavy_lock_runner_wait.py"
           ];
           nativeBuildInputs = [ (pythonFor pkgs) pkgs.git ];
+          PSIV_GATE_BINARY = "${helpersFor pkgs}/bin/psiv-gate";
         } ''
           cp -r --no-preserve=mode ${self} tree
           cd tree
@@ -279,6 +280,7 @@
         platform-tests = pkgs.runCommand "psiv-platform-tests" {
           passthru.testFiles = map (name: "${lib.replaceStrings [ "." ] [ "/" ] name}.py") platformTests;
           nativeBuildInputs = [ (pythonFor pkgs) pkgs.git ];
+          PSIV_GATE_BINARY = "${helpersFor pkgs}/bin/psiv-gate";
           PSIV_NATIVE_VERIFY_BINARY = "${helpersFor pkgs}/bin/psiv-native-verify";
         } ''
           cp -r --no-preserve=mode ${self} tree
@@ -307,7 +309,11 @@
         # They run here so a PR that adds or changes a certified pair can
         # show its test edit fails on its base (burrow's negative), which a
         # suite no check runs can't. Found by name, like gate-tests.
-        certify-tests = pkgs.runCommand "psiv-certify-tests" { passthru.testFiles = [ "tests/test_certify*.py" ]; nativeBuildInputs = [ (pythonFor pkgs) pkgs.git ]; } ''
+        certify-tests = pkgs.runCommand "psiv-certify-tests" {
+          passthru.testFiles = [ "tests/test_certify*.py" ];
+          nativeBuildInputs = [ (pythonFor pkgs) pkgs.git ];
+          PSIV_GATE_BINARY = "${helpersFor pkgs}/bin/psiv-gate";
+        } ''
           cp -r --no-preserve=mode ${self} tree
           cd tree
           git init -q
