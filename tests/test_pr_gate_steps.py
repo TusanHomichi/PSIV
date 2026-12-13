@@ -41,7 +41,7 @@ class StepCase(ScratchRepo):
         self.assertIsNone(self.ran())
 
     def test_a_worktree_that_cant_be_prepared_fails_before_the_gate(self):
-        """The main checkout is never the gate's worktree: main's tool refuses it."""
+        """The main checkout is never the gate's worktree: pinned main's psiv-gate worktree refuses it."""
         code, said, _ = self.run_pr_gate(self.gate(missing=[]), directory=self.repo)
         self.assertEqual(code, 1, said)
         self.assertIn("failed before it ran: the gate's worktree couldn't be prepared", said)

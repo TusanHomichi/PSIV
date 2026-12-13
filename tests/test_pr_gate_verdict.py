@@ -7,7 +7,13 @@ import fcntl
 import os
 import subprocess
 
-from tests.pr_gate_support import BROKEN_TOOL, ScratchRepo, git
+from tests.pr_gate_support import (
+    BROKEN_TOOL,
+    MAIN_GATE_SPEC_PATH,
+    POISONED_CANDIDATE_SPEC,
+    ScratchRepo,
+    git,
+)
 
 
 class BehindMainCase(ScratchRepo):
@@ -51,13 +57,13 @@ class BehindMainCase(ScratchRepo):
 
     def main_moves_while_it_waits(self, commit):
         """A run on commit started while the lock is held, then main moves on
-        to a commit whose worktree and input tools both fail: the run uses the
-        main it started with throughout."""
+        to a commit whose synthetic psiv-gate spec and input tool both fail:
+        the run uses the main it started with throughout."""
         with open(self.tmp / "gate.lock", "a") as held:
             fcntl.flock(held, fcntl.LOCK_EX)
             process, printed = self.start_at_lock(self.gate(missing=[]), commit=commit)
-            for tool in ("gate_worktree.py", "local_inputs.py"):
-                self.advance_main(f"tools/{tool}", BROKEN_TOOL)
+            self.advance_main(MAIN_GATE_SPEC_PATH, POISONED_CANDIDATE_SPEC)
+            self.advance_main("tools/local_inputs.py", BROKEN_TOOL)
             fcntl.flock(held, fcntl.LOCK_UN)
             output = printed + process.communicate(timeout=120)[0]
         return process.returncode, self.summary_file.read_text(), output
@@ -66,6 +72,8 @@ class BehindMainCase(ScratchRepo):
         main = self.advance_main("main.txt", "main's own change\n")
         code, said, output = self.main_moves_while_it_waits(self.head)
         self.assertEqual(code, 0, output)
+        self.assertEqual(self.worktree_calls()[-1]["rev"], main)
+        self.assertEqual(self.worktree_calls()[-1]["tag"], "trusted-main-v1")
         self.assertEqual(git(self.gate_dir, "rev-list", "--parents", "-n", "1", self.ran()["head"]).split()[1:],
                          [self.head, main])
         self.assertTrue(said.startswith(f"**Full gate on {self.head[:12]} merged with main at {main[:12]}: "
@@ -74,6 +82,8 @@ class BehindMainCase(ScratchRepo):
     def test_a_head_that_has_main_uses_one_main_though_the_ref_moves_while_it_waits(self):
         code, said, output = self.main_moves_while_it_waits(self.head)
         self.assertEqual(code, 0, output)
+        self.assertEqual(self.worktree_calls()[-1]["rev"], self.main_sha)
+        self.assertEqual(self.worktree_calls()[-1]["tag"], "trusted-main-v1")
         self.assertEqual(self.ran()["head"], self.head)
         self.assertTrue(said.startswith(f"**Full gate on {self.head[:12]}: passed, in "), said)
 

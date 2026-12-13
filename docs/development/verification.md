@@ -202,10 +202,15 @@ request as it would land and main's tools never meet an older tree; one that
 doesn't merge cleanly fails before anything runs; the steward posts the summary
 it gives (each command's exit, time, and test counts) and merges only once it is
 green. It runs in the one worktree the steward keeps for gates, under that
-worktree's lock: main's `tools/gate_worktree.py` moves it to that commit with
+worktree's lock: pinned main's `psiv-gate worktree` (built from the repository's
+Git object database via `nix build` with restricted flake evaluation into an
+isolated `--out-link` GC root kept alive for the scope, ignoring inherited
+`PSIV_*_BINARY` overrides) moves it to that commit with
 every untracked and ignored file gone but `rust/target`, so the gate's Rust
 build starts warm, and the inputs are linked in by main's
 `tools/local_inputs.py` ([worktree local-input cache](toolchains.md#worktree-local-input-cache)).
+The candidate gate runs with inherited `PSIV_*_BINARY` overrides scrubbed so it
+always builds and exercises its own helpers.
 Each of those steps runs in a systemd scope of the user's manager named for the
 worktree, so nothing it starts outlives the lock, and running it by hand needs a
 user manager too (a desktop session has one). Moving one worktree keeps cargo's

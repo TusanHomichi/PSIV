@@ -11,7 +11,11 @@ of the repository that has COMMIT and whose `origin/main` is fetched. Under
 DIR's lock (`DIR.lock`), so two runs never move the one worktree under each
 other:
 
-1. main's `tools/gate_worktree.py` moves the kept worktree DIR to COMMIT;
+1. main's `psiv-gate` package is built from this repository's Git object
+   database via Nix (`git+file://<git-common-dir>?rev=<main>&allRefs=1#psiv-gate`)
+   into an isolated temporary `--out-link` GC root kept alive for the scope,
+   and `psiv-gate worktree` moves the kept worktree DIR to COMMIT (never using
+   the candidate checkout or inherited `PSIV_*_BINARY` overrides);
 2. when COMMIT doesn't have main yet, main is merged into it there, in a
    merge commit that stays in DIR and is never pushed: the gate then proves
    the pull request as it would land, and main's tools never meet a tree
@@ -20,10 +24,11 @@ other:
    cleanly fails here, before anything is built;
 3. main's `tools/local_inputs.py link` links the local inputs into it;
 4. GATE runs there (`python3 tools/gate.py --wait`, or a wrapper around it
-   such as burrow's `flaky run ... --`), its output passing through, told
-   where to write its receipt (`PSIV_GATE_RECEIPT`, tools/gate.py): a
-   directory of this run's own, since every worktree links the main
-   checkout's `build/gate/`, which holds every other run's;
+   such as burrow's `flaky run ... --`), its output passing through, with
+   inherited `PSIV_*_BINARY` overrides scrubbed and told where to write its
+   receipt (`PSIV_GATE_RECEIPT`, tools/gate.py): a directory of this run's own,
+   since every worktree links the main checkout's `build/gate/`, which holds
+   every other run's;
 5. that receipt is read back, and FILE gets a Markdown summary of it: each
    command's exit, duration and test counts.
 
@@ -46,8 +51,8 @@ it as it is. A step that fails before the gate writes a summary saying which,
 and nothing else.
 
 The steward runs main's copy on any commit (`git show
-origin/main:tools/pr_gate.py | python3 - DIR COMMIT ...`), as it does the two
-tools it calls, so this file imports nothing from `tools/`.
+origin/main:tools/pr_gate.py | python3 - DIR COMMIT ...`), as it does
+`tools/local_inputs.py`, so this file imports nothing from `tools/`.
 
 Exit 0 when the full gate passed on COMMIT, or on COMMIT merged with main
 when it didn't have main yet: every command exited 0, on a
@@ -73,6 +78,7 @@ import json
 import os
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -101,6 +107,9 @@ GATE_DIR = Path("build") / "gate"
 
 #: What tells the gate where this run's receipt goes (tools/gate.py `RECEIPT_ENV`).
 RECEIPT_ENV = "PSIV_GATE_RECEIPT"
+
+#: The Nix flake package output providing pinned main's `psiv-gate` executable.
+MAIN_GATE_ATTR = "psiv-gate"
 
 #: The signals that stop a run, its steps first.
 STOPS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
@@ -288,6 +297,70 @@ def run_main_copy(here: Path, main: str, cwd: Path, scope: str, tool: str, *args
     return run_step([sys.executable, "-", *args], cwd, scope, source=main_copy(here, main, tool))
 
 
+def scrubbed_env(base: dict[str, str] | None = None, **extra: str) -> dict[str, str]:
+    """Copy `base` (default `os.environ`) without inherited `PSIV_*_BINARY`
+    overrides, then add `extra`."""
+    source = os.environ if base is None else base
+    cleaned = {key: value for key, value in source.items()
+               if not (key.startswith("PSIV_") and key.endswith("_BINARY"))}
+    cleaned.update(extra)
+    return cleaned
+
+
+def git_common_dir(here: Path) -> Path:
+    """The canonical `.git` directory shared by this checkout and its worktrees."""
+    shown = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                           cwd=here, capture_output=True, text=True, check=False)
+    if shown.returncode != 0 or not shown.stdout.strip():
+        raise Unsupervised("the repository's Git directory couldn't be found")
+    try:
+        return Path(shown.stdout.strip()).resolve(strict=True)
+    except OSError as error:
+        raise Unsupervised("the repository's Git directory couldn't be found") from error
+
+
+def main_gate_installable(common: Path, main: str) -> str:
+    """The Git ODB flake installable for pinned `main`'s `psiv-gate` package."""
+    if not (40 <= len(main) <= 64 and all(ch in "0123456789abcdef" for ch in main)):
+        raise Unsupervised("the pinned main revision isn't a full Git commit SHA")
+    return f"git+{common.as_uri()}?rev={main}&allRefs=1#{MAIN_GATE_ATTR}"
+
+
+def build_main_gate(here: Path, main: str, scope: str, gc_root_dir: Path) -> Path:
+    """Build pinned `main`'s `psiv-gate` from the Git object database into an
+    isolated `--out-link` GC root under `gc_root_dir`, inside `scope`, and
+    return its validated executable."""
+    common = git_common_dir(here)
+    installable = main_gate_installable(common, main)
+    out_link = gc_root_dir / "result"
+    command = [
+        "nix",
+        "--extra-experimental-features", "nix-command flakes",
+        "build",
+        "--out-link", str(out_link),
+        "--no-write-lock-file",
+        "--no-update-lock-file",
+        "--option", "accept-flake-config", "false",
+        "--option", "allow-import-from-derivation", "false",
+        "--option", "pure-eval", "true",
+        installable,
+    ]
+    code = run_step(command, gc_root_dir, scope, env=scrubbed_env())
+    if code != 0:
+        raise Unsupervised(f"trusted main's psiv-gate at {main[:12]} couldn't be built")
+    if not out_link.is_symlink():
+        raise Unsupervised(f"trusted main's psiv-gate at {main[:12]} left no GC root link")
+    binary = out_link / "bin" / "psiv-gate"
+    try:
+        resolved = binary.resolve(strict=True)
+        mode = resolved.stat().st_mode
+    except (OSError, RuntimeError) as error:
+        raise Unsupervised(f"trusted main's psiv-gate at {main[:12]} is missing its executable") from error
+    if not stat.S_ISREG(mode) or not os.access(resolved, os.X_OK):
+        raise Unsupervised(f"trusted main's psiv-gate at {main[:12]} isn't executable")
+    return resolved
+
+
 def read_receipt(path: Path, commit: str) -> dict | None:
     """The receipt at `path` if it is one for commit, else None."""
     try:
@@ -383,25 +456,42 @@ def pr_gate(here: Path, worktree: Path, commit: str, gate: list[str]) -> tuple[i
         try:
             # What a run killed outright left running.
             stop_scope(scope)
+            gc_root_dir = Path(tempfile.mkdtemp(prefix="pr-gate-main-"))
             try:
-                if run_main_copy(here, main, here, scope, "gate_worktree.py", str(worktree), full) != 0:
-                    raise StepFailed("the gate's worktree couldn't be prepared")
-                if behind and run_step(["git", *MERGER, "merge", "--quiet", "--no-ff", "--no-edit", "-m",
-                                        f"pr gate: {full[:12]} merged with main at {main[:12]}", main],
-                                       worktree, scope) != 0:
-                    # Left mid-merge, the worktree would still move (its
-                    # checkout is forced), but nothing need rely on that.
-                    run_step(["git", "merge", "--abort"], worktree, scope)
-                    raise StepFailed(f"it doesn't merge cleanly with main at {main[:12]}; "
-                                     "merge main into the branch")
-                if run_main_copy(here, main, worktree, scope, "local_inputs.py", "link") != 0:
-                    raise StepFailed("the local inputs couldn't be prepared")
-            except StepFailed as error:
-                return EXIT_FAILED, summary(full, None, f"failed before it ran: {error}", behind)
-            candidate = head_of(worktree)
-            stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-            asked = worktree / GATE_DIR / f"{stamp}-{candidate[:7]}-pr-{uuid.uuid4().hex[:12]}"
-            gate_exit = run_step(gate, worktree, scope, env={**os.environ, RECEIPT_ENV: str(asked)})
+                main_bin = build_main_gate(here, main, scope, gc_root_dir)
+                try:
+                    worktree_exit = run_step(
+                        [str(main_bin), "worktree", str(worktree), full],
+                        here,
+                        scope,
+                        env=scrubbed_env(),
+                    )
+                    if worktree_exit >= 126:
+                        raise Unsupervised(f"trusted main's psiv-gate couldn't run (exit {worktree_exit})")
+                    if worktree_exit != 0:
+                        raise StepFailed("the gate's worktree couldn't be prepared")
+                    if behind and run_step(["git", *MERGER, "merge", "--quiet", "--no-ff", "--no-edit", "-m",
+                                            f"pr gate: {full[:12]} merged with main at {main[:12]}", main],
+                                           worktree, scope) != 0:
+                        # Left mid-merge, the worktree would still move (its
+                        # checkout is forced), but nothing need rely on that.
+                        run_step(["git", "merge", "--abort"], worktree, scope)
+                        raise StepFailed(f"it doesn't merge cleanly with main at {main[:12]}; "
+                                         "merge main into the branch")
+                    if run_main_copy(here, main, worktree, scope, "local_inputs.py", "link") != 0:
+                        raise StepFailed("the local inputs couldn't be prepared")
+                except StepFailed as error:
+                    return EXIT_FAILED, summary(full, None, f"failed before it ran: {error}", behind)
+                candidate = head_of(worktree)
+                stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+                asked = worktree / GATE_DIR / f"{stamp}-{candidate[:7]}-pr-{uuid.uuid4().hex[:12]}"
+                gate_exit = run_step(gate, worktree, scope, env=scrubbed_env(os.environ, **{RECEIPT_ENV: str(asked)}))
+            finally:
+                signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)
+                try:
+                    shutil.rmtree(gc_root_dir, ignore_errors=True)
+                finally:
+                    signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS)
         except Unsupervised as error:
             return EXIT_UNSUPERVISED, summary(full, None, f"it couldn't run: {error}", behind)
         receipt = read_receipt(asked, candidate)
@@ -418,7 +508,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python3 tools/pr_gate.py",
         description="Run the full gate on COMMIT in the gate's kept worktree, and summarize its receipt.")
-    parser.add_argument("dir", type=Path, help="the gate's kept worktree (tools/gate_worktree.py)")
+    parser.add_argument("dir", type=Path, help="the gate's kept worktree (psiv-gate worktree)")
     parser.add_argument("commit", help="the commit the gate runs on")
     parser.add_argument("--summary", type=Path, help="where the Markdown summary goes")
     args = parser.parse_args(argv[:split])
