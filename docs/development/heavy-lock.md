@@ -89,10 +89,14 @@ Measure a job, to size a class or to remeasure a row in
 [the measurement table](../DEVELOPMENT.md#heavy-run-lock), with:
 
 ```bash
-python3 tools/heavy_lock.py run --priority --class exclusive -- python3 tools/tree_rss.py --json <file> -- <job>
+python3 tools/heavy_lock.py run --priority --class exclusive -- cargo run --locked --quiet --manifest-path rust/Cargo.toml --target-dir rust/target/psiv-gate -p psiv-gate -- tree-rss --json <file> -- <job>
 ```
 
-`tools/tree_rss.py` samples the job's whole process tree every 0.1 s and reports
+The separate target directory keeps sampler dependencies out of cold build
+measurements. The Linux sampler requires a readable process list in `/proc`.
+If enumeration fails it stops the job and reports the error.
+
+`psiv-gate tree-rss` (`rust/psiv-gate/`) samples the job's whole process tree every 0.1 s and reports
 its peak, the wall time, the mean and fastest-core live clock, and the highest
 1-minute load, and the exclusive hold keeps every other locked job off the
 machine while it runs. `build` is sized by the cold

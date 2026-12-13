@@ -97,7 +97,6 @@ SCHEDULE_SECONDS = {
     "test_gate": 7.3,
     "test_run_root": 6.0,
     "test_pr_gate_scope": 5.9,
-    "test_tree_rss": 4.4,
     "test_local_inputs": 4.4,
     "test_gate_lock_reads": 3.4,
 }
