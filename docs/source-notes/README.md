@@ -745,6 +745,13 @@ agility and dexterity, and enemy paralysis clearing each turn.
     The local black-box comparison now matches 110 of 120 audible records
     in each chip mode, including `$98`, `$9A` and `$EB`. This comparison
     uses sample-aligned writes. The shipped write timing is unchanged.
+  - Sweeping a first decay rate write (D1R 28 to 8) over 12 samples
+    on each of 24 slots puts its first use one sample after landing
+    for slots 14–23 and two samples after landing for slots 0–13.
+    The same test checks which adjacent writes change the waveform.
+    With this timing, `$C0` also matches sample for sample, bringing the
+    aligned count to 111 of 120 audible records in each mode. The AM
+    enable bit in the same register keeps its previous timing.
 
 - **Mods on reborn-kit, pack format 5 (2026-12-11, #885).** Mod loading, the
   load order, where saves go and `settings.json` persistence run on
