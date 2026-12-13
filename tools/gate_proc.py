@@ -54,13 +54,14 @@ def _table(proc):
         if not entry.isdigit():
             continue
         try:
-            stat = (proc / entry / "stat").read_text()
+            stat = (proc / entry / "stat").read_bytes()
         except OSError:  # it exited between the listing and the read
             continue
-        # `pid (comm) state ppid ...`; comm may hold spaces and parentheses.
-        fields = stat[stat.rfind(")") + 2:].split()
+        # comm can contain parentheses and arbitrary bytes, including a
+        # truncated UTF-8 character. Only the fields after it are ASCII.
+        fields = stat.rpartition(b")")[2].split()
         if len(fields) > 1 and fields[1].isdigit():
-            table[int(entry)] = (int(fields[1]), fields[0])
+            table[int(entry)] = (int(fields[1]), fields[0].decode("ascii"))
     return table
 
 

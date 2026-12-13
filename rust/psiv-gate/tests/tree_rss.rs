@@ -432,6 +432,20 @@ fn write_fake_proc_entry(
 }
 
 #[test]
+fn a_non_utf8_process_name_does_not_hide_the_worker_or_its_children() {
+    let tmp = scratch_dir("tree-rss-name-bytes");
+    fs::create_dir(tmp.join("101")).unwrap();
+    fs::write(tmp.join("101/stat"), b"101 (work) \xff) R 100 1 1").unwrap();
+    fs::write(
+        tmp.join("101/status"),
+        b"Name:\twork) \xff\nVmRSS:\t12 kB\n",
+    )
+    .unwrap();
+    write_fake_proc_entry(&tmp, 102, "child", "S", 101, Some(21));
+    assert_eq!(tree_rss_kb(100, &tmp, true).unwrap(), 33);
+}
+
+#[test]
 fn synthetic_proc_tree_handles_comm_parens_descendants_zombies_and_cycles() {
     let tmp = scratch_dir("tree-rss-fake-proc");
     // Non-numeric entry ignored.
