@@ -6,9 +6,9 @@
 
 use godot::prelude::*;
 use psiv_core::{PresentationOp, SceneOp};
+use psiv_frame::transitions::TransitionKind;
 
 use crate::Field;
-use crate::transitions::TransitionKind;
 
 impl Field {
     /// Consume one presentation op in the exact event order the runtime
@@ -306,7 +306,7 @@ impl Field {
             }
             // A runtime-owned fade up draws its own reveal from black, so it
             // ends the doorway cover a scene map load started; `FadeIn` used
-            // to replace that cover (`transitions::after_palette_fade_in`).
+            // to replace that cover (`psiv_frame::transitions::after_palette_fade_in`).
             PresentationOp::VariablePaletteFade { fade_in: true, .. }
             | PresentationOp::TwoLinePaletteFade { fade_in: true, .. } => {
                 godot_print!("scene presentation record consumed: {op:?}");
@@ -385,11 +385,7 @@ impl Field {
         self.load_map_visuals();
         self.field_reload_presented = true;
         if fade > 0 {
-            self.start_transition(TransitionKind::SceneFadeIn);
-            self.transition = Some(crate::transitions::Transition::with_frames(
-                TransitionKind::SceneFadeIn,
-                setup + fade,
-            ));
+            self.start_reload_fade_in(setup + fade);
         }
     }
 

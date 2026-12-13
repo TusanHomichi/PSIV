@@ -8,6 +8,7 @@ use godot::classes::{CanvasLayer, HBoxContainer, Label, MarginContainer, VBoxCon
 use godot::global::HorizontalAlignment;
 use godot::prelude::*;
 
+use psiv_frame::transitions::TransitionKind;
 use psiv_runtime::{
     GameOverFrame, SaveSlotSummary, TitleEntry, TitleFrame, TitleView, TitleWindow,
 };
@@ -16,7 +17,6 @@ use crate::shell_ui::{
     BORDER_GLASS, TEXT_CYAN, TEXT_GOLD, TEXT_MUTED, TEXT_WHITE, compact_card, styled_label_aligned,
 };
 
-use super::transitions::TransitionKind;
 use super::{Field, title};
 
 /// CanvasLayer z-order for the opt-in title save-slot detail card (above HUD,

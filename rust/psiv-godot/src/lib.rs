@@ -86,12 +86,12 @@ use input::requested_save_slot;
 use job_board::JobBoardScreen;
 use save_dir::session_store;
 use shop::ShopWindow;
-use transitions::TransitionKind;
 use view::{NpcNode, SpriteStrip, StripNode};
 use world_map::WorldMapScreen;
 
 use psiv_core::StepFrames;
 use psiv_data::GameData;
+use psiv_frame::transitions::{Transition, TransitionKind};
 use psiv_runtime::{FrameMode, Pad, SaveStore, Session};
 use psiv_sound::SAMPLE_RATE;
 
@@ -322,7 +322,7 @@ struct Field {
     /// extra horizontal margins are just as real as the top and bottom ones.
     letterbox: Vec<Gd<godot::classes::ColorRect>>,
     /// Active palette/cover transition, driven by the field visual seam.
-    transition: Option<transitions::Transition>,
+    transition: Option<Transition>,
     /// ColorRect pieces used by the active transition cover.
     transition_nodes: Vec<Gd<ColorRect>>,
     /// The rect drawn while the display bit is off (`display.rs`).
