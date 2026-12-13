@@ -93,7 +93,7 @@ views to decide the next press.
 ```text
 cargo build --release --manifest-path rust/Cargo.toml -p psiv-campaign -p psiv-native-verify
 rust/target/release/psiv-campaign run rust/psiv-campaign/routes/main.json \
-    --save-dir build/campaign/run1
+    --save-dir build/campaign/run1 --report build/campaign/run1/report.json
 rust/target/release/psiv-campaign replay build/campaign/run1/run.tape
 ```
 
@@ -142,9 +142,9 @@ producing pads from views only:
 | Objective | Module | What it presses |
 | --- | --- | --- |
 | `go_to`, `go_to_map`, `patrol`, `dismount` | `walk.rs` (plans in `cell_plan.rs`, `map_plan.rs`) | a direction for a step, re-planned from the real cell whenever the party comes to rest somewhere the plan did not expect; the planner works over the live map, and a warp graph built from the flags the game holds; a yes/no prompt that a scene opens on the target map (Chaz's house offers a rest on arrival) ends `go_to_map` with the prompt open, for the next `answer`; so does the ship's destination menu; the warp graph is built from the pack's records, so a cell where a record puts an object the game has since moved off (the Esper Mansion's door guards) is opened in it before the chain is planned; mounted, the same plans run on the vehicle's lattice (`Mover::Vehicle`: the standing cell is the vehicle's, a step is two cells, the four-cell footprint decides the terrain and the warp rule, as `VehicleState::tick` does), and `dismount` presses Action on open ground |
-| `talk`, `open_chest`, `interact`, `answer` | `talk.rs` | walks next to the object (or across its counter), turns, presses Speak, and reads what opened; Cancel is retail's direct NO |
+| `talk`, `open_chest`, `interact`, `answer` | `talk.rs` | walks next to the object (or across its counter), turns, presses Speak, and reads what opened; Cancel is retail's direct NO; `open_chest` with optional route-defined `expendables` discards the first held expendable through `CampPage::LootItems` -> `CampPage::LootDiscardConfirm` if the pack is full (and still halts when empty, none are held, or the cartridge marks the item necessary) |
 | `wait`, `board` | `field.rs`, `ship.rs` | `wait` presses nothing; `board` holds a step until the destination menu opens, or waits for the menu a scene opens (`go_to_map` ends with such a menu open, for the next `board`) |
-| `buy`, `sell`, `rest_inn` | `shopping.rs` | the shop view's pages, rows and cursors |
+| `buy`, `sell`, `rest_inn` | `shopping.rs` | the shop view's pages, rows and cursors; `sell` with optional `all: true` sells every copy currently held in one counter visit (including zero, without halting when none are held) |
 | `equip`, `use_technique`, `use_item`, `reorder`, `save` | `camping.rs` | the camp view's pages; SAVE is answered by the driver with the file the runner writes; a boarding item (the Ice Digger, `ItemAction_IceDigger`) closes the menu on the press that accepts it, so `use_item` waits the scene out instead of reading a page |
 | random and scripted battles | `battle.rs`, `policy.rs`, `policy_plan.rs`, `policy_value.rs`, `policy_estimate.rs`, `policy_board.rs`, `policy_board_read.rs`, `policy_opening.rs` | the battle view's menus (ATTACK, TECH, SKILL, ITEM), one press at a time |
 | `press` | `exec.rs` | one pad button on a frame (`start`); the ending's final gate turns it into the scene's continue input |
@@ -195,7 +195,10 @@ finished check against an edited manifest. `psiv-check candidate` runs it
 for every integration candidate
 ([DEVELOPMENT.md](../DEVELOPMENT.md#gate-and-coverage)).
 The training chapters keep their earlier levels (owner decision,
-2026-10-07); the manifest lists the halts the route still has.
+2026-10-07). After the shopping and full-pack changes all 83 chapter
+resumes finished, so the manifest allows no halts. That result covers
+the route and those save points. Other random streams can still lose
+a fight.
 
 **Training sweeps.** From the repository root, run
 `rust/target/release/psiv-campaign sweep NAME --level CHAPTER=N`. Repeat

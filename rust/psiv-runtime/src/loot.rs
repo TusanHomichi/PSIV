@@ -8,6 +8,13 @@ pub(super) struct LootItem {
     necessary: bool,
 }
 
+/// Whether the item can make room for a chest or battle reward (loc_67ABA).
+/// Old packs without the price word remain protected until regenerated.
+#[must_use]
+pub fn can_discard_loot(item: &psiv_data::Equipment) -> bool {
+    item.kind.id != 9 && item.meseta_cost.is_some_and(|price| price != 0)
+}
+
 pub(super) fn catalog(files: &psiv_data::BattleFiles) -> BTreeMap<u8, LootItem> {
     files
         .equipment
@@ -18,9 +25,7 @@ pub(super) fn catalog(files: &psiv_data::BattleFiles) -> BTreeMap<u8, LootItem> 
                 item.id,
                 LootItem {
                     name: item.label().to_owned(),
-                    // loc_67ABA: type 9 or price zero cannot be discarded. Old packs
-                    // without the word remain protected until they are regenerated.
-                    necessary: item.kind.id == 9 || item.meseta_cost.is_none_or(|price| price == 0),
+                    necessary: !can_discard_loot(item),
                 },
             )
         })

@@ -65,12 +65,12 @@ impl Driver {
         ))
     }
 
-    /// Greeting to the BUY/SELL menu with the cursor on `row` (0 BUY, 1 SELL).
-    fn open_trade(&mut self, row: usize) -> Res {
+    /// Stop at the root so a bulk sale can check the pack before choosing SELL.
+    fn open_trade(&mut self, face: Option<Direction>) -> Res {
+        self.open_counter(face)?;
         self.expect_page(ShopPage::Greeting)?;
         self.tap(Button::Speak)?;
-        self.expect_page(ShopPage::Root)?;
-        self.root_row(row)
+        self.expect_page(ShopPage::Root)
     }
 
     fn root_row(&mut self, row: usize) -> Res {
@@ -90,8 +90,8 @@ impl Driver {
     /// [`HaltKind::MenuEntryMissing`] when the counter does not stock the
     /// item, [`HaltKind::UnexpectedState`] when it refuses the sale.
     pub fn buy(&mut self, item: &NameOrId, count: u16, face: Option<Direction>) -> Res {
-        self.open_counter(face)?;
-        self.open_trade(0)?;
+        self.open_trade(face)?;
+        self.root_row(0)?;
         for n in 0..count {
             if n > 0 {
                 self.expect_page(ShopPage::Root)?;
@@ -135,8 +135,8 @@ impl Driver {
     ///
     /// [`HaltKind::MenuEntryMissing`] when the party holds no such item.
     pub fn sell(&mut self, item: &NameOrId, face: Option<Direction>) -> Res {
-        self.open_counter(face)?;
-        self.open_trade(1)?;
+        self.open_trade(face)?;
+        self.root_row(1)?;
         self.expect_page(ShopPage::SellList)?;
         let row = {
             let items = &self.shop()?.items;
@@ -150,6 +150,11 @@ impl Driver {
                 )
             })?
         };
+        self.sell_row(row)?;
+        self.leave_shop()
+    }
+
+    fn sell_row(&mut self, row: usize) -> Res {
         let rows = self.shop()?.items.len();
         self.cursor_to(
             "sell list",
@@ -162,6 +167,39 @@ impl Driver {
         self.tap(Button::Speak)?;
         self.expect_thanks()?;
         self.tap(Button::Speak)?;
+        self.expect_page(ShopPage::Root)
+    }
+
+    /// Sells every copy of `item` currently in the pack at the counter the
+    /// party faces, leaving cleanly when zero copies are held.
+    ///
+    /// # Errors
+    ///
+    /// [`HaltKind::UnexpectedState`] when the counter refuses or is not a trade
+    /// shop; [`HaltKind::Stuck`] if the window does not close or selling
+    /// exceeds the pack capacity.
+    pub fn sell_all(&mut self, item: &NameOrId, face: Option<Direction>) -> Res {
+        self.open_trade(face)?;
+        let mut sold = 0usize;
+        while let Some(row) = {
+            let items = &self.shop()?.items;
+            find_named(items, item, |s| s.name.as_str(), |s| u32::from(s.id))
+        } {
+            if sold >= psiv_core::INVENTORY_SLOTS {
+                return Err(Halt::new(
+                    HaltKind::Stuck,
+                    format!(
+                        "selling all {item} exceeded {} slots",
+                        psiv_core::INVENTORY_SLOTS
+                    ),
+                ));
+            }
+            self.root_row(1)?;
+            self.expect_page(ShopPage::SellList)?;
+            self.sell_row(row)?;
+            sold += 1;
+        }
+        self.decide(format!("shop sell all {item}: sold {sold}"));
         self.leave_shop()
     }
 

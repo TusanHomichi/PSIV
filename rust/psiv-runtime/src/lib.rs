@@ -46,7 +46,7 @@ pub use map_updates::{MapUpdateView, ScrollWrite, UnsupportedMapUpdate};
 #[cfg(test)]
 mod loot_tests;
 pub use field_status::FieldNotice;
-pub use loot::{LootResult, LootState};
+pub use loot::{LootResult, LootState, can_discard_loot};
 #[cfg(test)]
 mod field_status_tests;
 mod geometry;
