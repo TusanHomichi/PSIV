@@ -67,9 +67,14 @@ and the seed and idle-overlay phase relative to video may consequently differ.
 Held frames themselves run neither a counted RNG step nor an enemy-overlay
 update. This is a bounded presentation approximation, not evidence that
 cartridge upload costs depend only on fighter count.
-[#680](https://github.com/TusanHomichi/PSIV/issues/680) owns the remaining
-normal-opening measurements; priority-specific paths remain under
-[#708](https://github.com/TusanHomichi/PSIV/issues/708).
+
+The normal opening work ([#680](https://github.com/TusanHomichi/PSIV/issues/680))
+added the clock in [#705](https://github.com/TusanHomichi/PSIV/pull/705)
+and refreshed the resume record in
+[#734](https://github.com/TusanHomichi/PSIV/pull/734). For signed priorities
+([#708](https://github.com/TusanHomichi/PSIV/issues/708)), the US measurements
+in [#724](https://github.com/TusanHomichi/PSIV/pull/724) informed the
+preemptive opening in [#731](https://github.com/TusanHomichi/PSIV/pull/731).
 
 ## Preemptive opening implementation limits
 
@@ -84,10 +89,11 @@ nine-cell strip adds one counted growth call. The preemptive transient uses
 the measured on-foot rectangle for all rosters. Without a VDP transfer model,
 these extensions can differ in count/seed phase, visible upload boundary or
 placement. They do not establish new retail measurements or alter first-round
-actor eligibility. Remaining priority fidelity stays under
-[#708](https://github.com/TusanHomichi/PSIV/issues/708); the ambush and final
-integrated route/resume tasks are [#722](https://github.com/TusanHomichi/PSIV/issues/722)
-and [#723](https://github.com/TusanHomichi/PSIV/issues/723).
+actor eligibility. In `opening.rs`, `Priority::Ambush` still returns
+`None`, so ambushes use the narration dwell
+([#722](https://github.com/TusanHomichi/PSIV/issues/722)). Integrated route
+and resume verification of the signed-priority openings is still missing
+([#723](https://github.com/TusanHomichi/PSIV/issues/723)).
 
 ## Signed-priority instruction and window basis
 

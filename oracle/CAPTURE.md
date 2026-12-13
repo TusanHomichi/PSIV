@@ -68,12 +68,17 @@ parent; their held-frame counts must not be added to the parent's count.
 The Rust analyzer queries `psiv-pack::presentation::load_work` under the build
 reservation. `work.json` records the raw panel record and dimensions, each
 selected stream's source, consumed/decoded sizes and hashes, and the Nemesis
-decoder's intrinsic **CPU** cycles. Queries include panels whose pictures the
-pack cannot emit yet, such as `$10D`. No pack is built or modified. This
-separates the input-dependent decompressor work from observed elapsed time;
-the report does not convert CPU cycles into frame budgets. That model and
-runtime consumption are tracked in
-[#681](https://github.com/TusanHomichi/PSIV/issues/681).
+decoder's intrinsic **CPU** cycles. Queries can read any valid ROM panel
+record directly without building or modifying a pack. The pack's
+`panel_ids()` also includes every scene-registry `PanelCreate` panel,
+including `$10D` ([#413](https://github.com/TusanHomichi/PSIV/issues/413),
+[#760](https://github.com/TusanHomichi/PSIV/pull/760)).
+
+The measurement harness from [#707](https://github.com/TusanHomichi/PSIV/pull/707)
+separates input-dependent decompression work from elapsed time
+([#681](https://github.com/TusanHomichi/PSIV/issues/681)). It does not convert
+CPU cycles to frame budgets. The runtime still lacks lag scheduling for
+`SceneOp::PanelCreate` and `SceneOp::LoadArt`.
 
 `cargo test --manifest-path rust/Cargo.toml -p psiv-compare` runs the
 ROM-free trace, frame/seed, coverage, stream-attribution and window-identity
