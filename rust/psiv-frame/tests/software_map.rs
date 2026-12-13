@@ -10,8 +10,6 @@
 //!   field is refused;
 //! - a comparison names the first pixel that differs.
 
-use std::path::Path;
-
 use psiv_compare::{Mismatch, Region, Rgb, first_mismatch, region_rmse};
 use psiv_data::color::cram_rgb;
 use psiv_data::{GameData, PackOverlay};
@@ -20,18 +18,13 @@ use psiv_frame::software::{Renderer, Unsupported};
 use psiv_frame::{HEIGHT, Layer, Rect, WIDTH};
 use psiv_pack::png;
 use psiv_runtime::{Button, Pad, Session};
-use serde_json::{Value, json};
 
-const TOWN_JSON: &str = "maps/010_SandboxTown.json";
-const TOWN_PNG: &str = "maps/010_SandboxTown.png";
-const TOWN_INDICES: &str = "maps/010_SandboxTown_indices.png";
+#[path = "support/sandbox.rs"]
+mod sandbox;
+
+use sandbox::{TOWN_INDICES, field, lit_field, lit_sandbox, town_picture, words};
+
 const SCREEN: Rect = Rect::new(0, 0, WIDTH as i32, HEIGHT as i32);
-
-fn field(pack: &Path) -> Session {
-    Session::start(GameData::load(pack).expect("the pack loads"))
-        .field()
-        .expect("the sandbox field boots")
-}
 
 fn rgb(layer: &Layer) -> Rgb {
     Rgb {
@@ -48,15 +41,6 @@ fn whole() -> Region {
         width: WIDTH,
         height: HEIGHT,
     }
-}
-
-/// The town's picture: its indices, row-major, and its own palette.
-fn town_picture(pack: &Path) -> (usize, Vec<u8>, Vec<[u8; 3]>) {
-    let bytes = std::fs::read(pack.join(TOWN_PNG)).expect("the town's picture");
-    let image = png::decode(&bytes).expect("it decodes");
-    assert_eq!(image.colour, 3, "it is indexed");
-    let palette = image.plte.as_chunks::<3>().0.to_vec();
-    (image.width, image.pixels, palette)
 }
 
 #[test]
@@ -173,50 +157,6 @@ fn a_perturbed_pixel_is_the_first_mismatch() {
         })
     );
     assert!(region_rmse(&rgb(&perturbed), &reference, whole()).unwrap() > 0.0);
-}
-
-/// 64 distinct CRAM words for the copied town's shadow.
-fn words() -> Vec<u16> {
-    (0..64u16)
-        .map(|slot| ((slot & 7) << 1) | (((slot >> 3) & 7) << 5))
-        .collect()
-}
-
-/// The sandbox with the town's record given a 64-word CRAM shadow, and,
-/// with `redirect`, an index image for its picture whose indices are not
-/// the picture's own: index `i` becomes `31 - i`.
-fn lit_sandbox(label: &str, redirect: bool) -> psiv_testkit::TempDir {
-    let scratch = psiv_testkit::scratch_dir(label);
-    psiv_testkit::editable_copy(&psiv_testkit::sandbox_pack(), scratch.path());
-    let record_path = scratch.join(TOWN_JSON);
-    let mut record: Value = serde_json::from_slice(&std::fs::read(&record_path).unwrap()).unwrap();
-    record["map_update_palette"] = json!(words());
-    if redirect {
-        record["map_update_images"] = json!({ TOWN_PNG: TOWN_INDICES });
-        let (width, indices, _) = town_picture(scratch.path());
-        let flipped: Vec<u8> = indices.iter().map(|&index| 31 - index).collect();
-        let palette: Vec<[u8; 3]> = (0..32u8).map(|index| [index, 0, 0]).collect();
-        let height = indices.len() / width;
-        let file = png::encode_indexed(width as u32, height as u32, &flipped, &palette, &[])
-            .expect("the index image encodes");
-        std::fs::write(scratch.join(TOWN_INDICES), file).unwrap();
-    }
-    std::fs::write(&record_path, serde_json::to_vec_pretty(&record).unwrap()).unwrap();
-    scratch
-}
-
-/// A lit field whose CRAM holds the shadow: past any fade the field's
-/// entry runs.
-fn lit_field(pack: &Path) -> Session {
-    let mut session = field(pack);
-    let shadow = words();
-    for _ in 0..120 {
-        if session.runtime().cram().words[..] == shadow[..] {
-            return session;
-        }
-        session.frame(Pad::NEUTRAL);
-    }
-    panic!("the field never showed its shadow");
 }
 
 #[test]

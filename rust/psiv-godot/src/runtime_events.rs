@@ -8,10 +8,11 @@ use std::borrow::Cow;
 
 use crate::input::debug_trace;
 use crate::transitions::TransitionKind;
-use crate::view::{NpcNode, sequence_name};
+use crate::view::NpcNode;
 use crate::{Field, retail_pace_enabled};
 use godot::prelude::*;
 use psiv_core::WarpTrigger;
+use psiv_frame::sprites::sequence_name;
 use psiv_runtime::{
     DialogueAction, DialogueSignal, Frame, NpcDialogueOpen, Routed, RuntimeEvent, SceneDialogueOpen,
 };
@@ -318,7 +319,7 @@ impl Field {
                     outcome,
                 } => match outcome {
                     NpcDialogueOpen::Opened => {
-                        let toward = self.runtime().map(|rt| rt.state().facing().opposite());
+                        let toward = self.runtime().and_then(|rt| rt.talk_facing(npc_index));
                         if let Some(toward) = toward {
                             let name = sequence_name(false, toward);
                             for entry in &mut self.npc_nodes {

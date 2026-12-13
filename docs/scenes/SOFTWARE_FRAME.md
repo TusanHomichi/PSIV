@@ -1,0 +1,195 @@
+# The software frame
+
+`psiv-frame` ([#886](https://github.com/TusanHomichi/PSIV/issues/886)) is the
+engine-free renderer: it draws retail 320x224 pixels from the native session
+and the pack under `cargo test`, and these checks compare them with the
+oracle's frames. [Scene presentation](SCENE_PRESENTATION.md) owns the
+certified pairs and the capture doctrine they reuse.
+
+## The dialogue window
+
+The frame draws the field dialogue window from the native session and the
+pack. It uses
+the window, font, portrait and arrow art, the runtime’s `dialogue_view`
+and CRAM line 2. Godot consumes the same draw list. The comparison reads
+the reference image separately from the software renderer.
+
+`rust/psiv-frame/tests/oracle_window.rs` plays the `retained-window-page`
+fixture headless: the event starts before session frame 30, `RetailPace`
+dismisses pages as `PSIV_DEBUG_RETAIL_PACE` does, and the session stops where
+certify's tick 511 shows it: its `main_frame_count` is pinned to the native
+state dump's at that tick. It then compares two regions of frame 7797,
+through `psiv-compare`'s `region_rmse` and `first_mismatch`: the window
+`(24,160)` 272x48 and the portrait `(40,104)` 48x48. Both are `rmse=0`, and a
+pixel perturbed in each region is reported as the first mismatch at that
+pixel. The test skips if the local pack or frame is missing. Other errors
+reading the frame fail the test.
+
+The regions matched at ticks 509 through 514. At tick 505 the text was
+still typing and the regions differed. At 515, the battle entry band's
+first pass (`event-battle-band-first`), the slice drew no window.
+
+On a fresh checkout the workspace tests can run before certification
+generates the reference frame. After certification, run
+`cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test oracle_window -- --nocapture`
+from the repository root. Look for `software window and portrait matched
+oracle frame 7797 exactly` to confirm that the comparison ran.
+
+`software_frame.rs` runs on the MIT sandbox pack, so hosted CI runs it. It
+checks the following:
+
+- Drawing twice changes neither the frame nor the session.
+- A skipped draw loses nothing.
+- A perturbed pixel, or one more revealed glyph, is located.
+- A pixel or mode the slice does not draw is refused.
+
+`Renderer::render` draws no field plane, sprite, priority overlay, panel,
+transition or other window. Those pixels stay uncovered, and it refuses the
+title, battle, menus, map and panel scenes. The field map and its sprites
+are drawn apart, as layers ([below](#the-map-layer)). Three things block a
+full-frame comparison:
+
+- The sprite animation clock lives in the Godot shell, so the field layer
+  withholds every sprite whose frame that clock chooses
+  ([the field layer](#the-field-layer)).
+- The shell's own presentation is not in the runtime snapshot: fades,
+  cutscene cover and letterbox, and the VRAM blank.
+- The camp frame's wandering NPC holds a walk frame the runtime does not
+  keep; it is pinned by neither fixture, and the field layer withholds it.
+
+The choice window has no oracle pair. Its menu font draws an opaque colour
+0, which the slice refuses on a lit window line.
+
+## The map layer
+
+`psiv_frame::map` draws the field map as a `Layer`, not a frame. It reads the
+map's two pictures (`Runtime::map_png` and the priority overlay,
+`map_png_over`) through the pack overlay and puts picture pixel
+`(camera.x + x, camera.y + y)` at screen `(x, y)`, the overlay over the base.
+With live CRAM, index `i` selects word `i` from lines 0 and 1. A supplied
+index image encodes the slot in its decoded red channel. Without one, the
+picture's PNG palette entry number supplies the slot. With inactive CRAM,
+the picture keeps its own colours. Godot and the software renderer share
+image selection (`map_image_source`) and the 32-colour palette (`map_palette`).
+
+A layer's coverage is only what the map drew. The sprites and windows above
+it are not drawn, so `Renderer::render` still refuses the camp. Pixels past a
+picture's edge stay uncovered. `map_layer` refuses what the pictures cannot
+show: a screen that replaces the field, a running scene (the shell blanks and
+replaces its planes), a blanked display, patch tiles, a layout variant, an
+art-cycle frame, conveyor belts, line scroll, planes scrolled apart, a
+wrapping map, an opaque index past slot 31 on a live palette, and any map
+update or effect entry the runtime reports it cannot apply.
+
+`rust/psiv-frame/tests/oracle_map.rs` plays the `camp-root` fixture headless
+(the camp opens before frame 30; no input) to certify's tick 60. It pins
+`main_frame_count` 59, map `$13` and camera `($258,$E8)` on both planes, then
+compares the band `(0,136)` 320x48 of frame 7675 at `rmse=0`. The band is
+read from the oracle's hash-pinned VDP state at that frame
+(`oracle/states/camp_root_idle_vdp_7675.json`) before the comparison: the
+display uses noninterlaced H40, the window plane and shadow/highlight are
+off, both planes scroll whole with
+the camera, every plane cell under the band is on CRAM line 0 or 1 (the
+camp's windows draw line 2), and no sprite reaches it. The same check refuses
+the rows just outside the band (the root menu window ends at y 135, the
+meseta window starts at y 184), every sprite the oracle draws, the camera one
+pixel off, and the window plane switched on. Moving the camera 1, 8, 16
+or 32 pixels along either axis breaks the match. The test flips the low
+red bit of each palette slot in turn and requires exactly eight slots to
+change the band. It also locates a single perturbed pixel. Its
+`--nocapture` output says `map layer matched oracle frame 7675 exactly`.
+
+`software_map.rs` runs on the sandbox, so hosted CI runs it:
+
+- The unlit town is its picture's own colours at the camera.
+- A copy lit with a 64-word shadow draws the picture's indices, or those of
+  an index image its record redirects to, through the runtime's CRAM.
+- Drawing changes nothing, the camp keeps the layer while the frame refuses
+  the screen, and the title is refused.
+- A perturbed pixel is located.
+
+The oracle band holds no priority-overlay pixel and its map has no index
+image, so the overlay and the redirect are checked on synthetic pictures and
+the sandbox only. The camera's view past a picture's edge, the refused
+effects and the wrapping overworlds have no oracle pair.
+
+## The field layer
+
+`psiv_frame::field` draws the field's sprites between the map's base picture
+and its priority overlay, as a `Layer`: the shell's order (`field_map.rs`
+puts the map at z 0, the sprites at z 5 and the overlay at z 20), with every
+field sprite under the overlay because the pack's sheets carry no sprite
+priority bit. `psiv_frame::sprites` holds the placement rules the bridge
+also uses: which party member and map object draws (`map_objects`,
+`member_sheet`), its idle sequence and frame, and its anchor
+(`npc_pixel_position`, the standing cell's foot plus the sub-cell offset, or
+`motion_pixel_position` for an object a routine moves). A frame's top-left
+is the anchor minus the sheet's origin (`frame_top_left`), which the
+bridge's `node_position` places its nodes from. A sprite's pixels draw
+through its sheet's CRAM line while the CRAM is live, colour 0 transparent,
+and its strip's own colours while it is not.
+
+The session does not determine every sprite's frame. `field_sprites` lists
+such a sprite without one, and the layer leaves its whole rectangle
+uncovered below the overlay rather than drawing a guess. That is so for:
+
+- a sequence of more than one frame, which runs on the shell's clock;
+- the party outside the camp, whose walk frame follows the pad;
+- an object a routine moves: the runtime keeps where it stands but not its
+  walk phase;
+- a resting object whose record, live facing or last direct talk turn
+  disagree on the idle frame. A talk turns the node, a shop can turn the
+  live object alone, and a refresh or scene end can rebuild the node from
+  its record.
+
+Sprite order is not modelled either: where two drawn sprites' opaque pixels
+meet, those pixels are uncovered. Sprite pixels past the base picture's
+edge stay uncovered too. `field_layer` refuses everything `map_layer` refuses, a scene (the shell
+places its actors), a vehicle, a beam or eclipse-torch actor, an object a
+scene rewrote, and a sheet, frame, line or colour index the pack does not
+hold. The shell can keep scene-created objects after the scene ends
+(`psiv-godot`'s `cutscene/state.rs`). After a field object creation or
+spawn the layer refuses the field until a map change clears that cast.
+This includes objects that may already have despawned.
+
+`rust/psiv-frame/tests/oracle_field.rs` replays the same `camp-root` session
+as the map check (`rust/psiv-frame/tests/support/camp_root.rs`). Every field sprite on
+screen must stand at the rectangle of exactly one entry of the oracle's
+sprite table at frame 7675: the leader at `(152,86)` and object 7 at
+`(-8,6)` are drawn; object 0, the wanderer at `(136,-8)`, is withheld. Before
+any pixel is compared, the hash-pinned VDP state must show that only the
+field's planes and that entry reach each rectangle, and that the entry is
+below the priority tiles and on the CRAM line the native sheet names. The
+on-screen parts of both drawn rectangles then match at `rmse=0`: all of the
+leader's 16x32 and the 8x32 of object 7 inside the screen's left edge. The withheld rectangle stays
+uncovered (no priority-overlay pixel falls in it), so the layer does not
+cover the screen. The band still matches the map check. The leader's rectangle also checks the layering: drawn there,
+the leader covers base pixels and sits under priority tiles the oracle
+shows. The check fails on each of these:
+
+- the leader omitted, or drawn above the overlay;
+- the leader one pixel off along either axis;
+- each other strip frame that draws differently;
+- a low red bit flipped in each colour of its line that it draws;
+- one perturbed pixel, which it locates.
+
+Its `--nocapture` output says `field layer matched oracle frame 7675
+exactly`.
+
+`software_field.rs` runs on the sandbox, so hosted CI runs it:
+
+- A resting object draws at its record, and the party is withheld until
+  the camp owns the input.
+- A guide a talk turned to another idle frame is withheld, and drawn again
+  once a talk turns it back; the other guide stays drawn.
+- In a lit copy whose sheets name their CRAM lines, a sprite draws its line
+  between the base and a priority overlay; a sheet that names no line is
+  refused on a live palette.
+- Drawing changes neither the layer nor the session, and the title is
+  refused.
+
+Synthetic tests cover compositing a pre-positioned follower and overlapping
+sprites. The sandbox exercises an unlit palette and a chest without a sprite.
+Follower placement and visible chests still lack a session comparison.
+`Renderer::render` still refuses the camp, so the field layer is not yet
+part of a whole frame.

@@ -170,12 +170,13 @@ the visible left NPC is `(-8,6)`, tile `$3E7`; and the visible top NPC is
 The debug map sets those objects in runtime pixel space, so the view layer
 must initialize each NPC node from the live cell plus sub-cell offset rather
 than the packed map record's original spawn. The frozen top type-2 object is
-on walk-down frame 1 in this receipt. The camp field-party anchor likewise
-uses the live pixel position without the ordinary field renderer's one-cell
-standing subtraction; otherwise Chaz lands 16 pixels above the SAT.
-The pack already contains `NPCType2_cb8a59c5` with the map's line-3 palette and
-the fixture now selects that sheet from the live receipt object before drawing;
-no additive sheet is required.
+on walk-down frame 1 in this receipt. The field party needs no camp anchor:
+the fixture stores the standing row (`$F408 + 16`), so the ordinary field
+anchor lands on the SAT entry, as `psiv-frame`'s field layer check confirms
+([the field layer](../scenes/SOFTWARE_FRAME.md#the-field-layer)).
+The pack already contains `NPCType2_cb8a59c5` with the map's line-3 palette,
+and the map record already names it for that object, so no additive sheet or
+sheet override is required.
 
 ## ITEM: empty inventory message
 

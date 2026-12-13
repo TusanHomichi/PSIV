@@ -1,7 +1,6 @@
 //! Draw `$338` from runtime snapshots; no presentation age drives this path.
 
 use crate::Field;
-use godot::prelude::*;
 use psiv_core::{EclipseTorchObject, EclipseTorchSequence};
 use std::collections::HashSet;
 
@@ -47,10 +46,7 @@ impl Field {
             self.ensure_temporary_node(spawn.slot);
             if let Some(node) = self.temporary_nodes.get_mut(&spawn.slot) {
                 strip.apply(node, frame, &self.cram.borrow());
-                node.set_position(Vector2::new(
-                    (position.0 - strip.origin_x) as f32,
-                    (position.1 - strip.origin_y + strip.frame_height) as f32,
-                ));
+                node.set_position(strip.node_position(position));
                 slots.insert(spawn.slot);
             }
         }

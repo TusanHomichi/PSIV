@@ -304,107 +304,8 @@ x,y,width,height`; the identity-path check is `rmse=0.000000`.
 
 ### The software frame
 
-`psiv-frame` ([#886](https://github.com/TusanHomichi/PSIV/issues/886)) draws
-the field dialogue window from the native session and the pack. It uses
-the window, font, portrait and arrow art, the runtime’s `dialogue_view`
-and CRAM line 2. Godot consumes the same draw list. The comparison reads
-the reference image separately from the software renderer.
-
-`rust/psiv-frame/tests/oracle_window.rs` plays the `retained-window-page`
-fixture headless: the event starts before session frame 30, `RetailPace`
-dismisses pages as `PSIV_DEBUG_RETAIL_PACE` does, and the session stops where
-certify's tick 511 shows it: its `main_frame_count` is pinned to the native
-state dump's at that tick. It then compares two regions of frame 7797,
-through `psiv-compare`'s `region_rmse` and `first_mismatch`: the window
-`(24,160)` 272x48 and the portrait `(40,104)` 48x48. Both are `rmse=0`, and a
-pixel perturbed in each region is reported as the first mismatch at that
-pixel. The test skips if the local pack or frame is missing. Other errors
-reading the frame fail the test.
-
-The regions matched at ticks 509 through 514. At tick 505 the text was
-still typing and the regions differed. At 515, the battle entry band's
-first pass (`event-battle-band-first`), the slice drew no window.
-
-On a fresh checkout the workspace tests can run before certification
-generates the reference frame. After certification, run
-`cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test oracle_window -- --nocapture`
-from the repository root. Look for `software window and portrait matched
-oracle frame 7797 exactly` to confirm that the comparison ran.
-
-`software_frame.rs` runs on the MIT sandbox pack, so hosted CI runs it. It
-checks the following:
-
-- Drawing twice changes neither the frame nor the session.
-- A skipped draw loses nothing.
-- A perturbed pixel, or one more revealed glyph, is located.
-- A pixel or mode the slice does not draw is refused.
-
-`Renderer::render` draws no field plane, sprite, priority overlay, panel,
-transition or other window. Those pixels stay uncovered, and it refuses the
-title, battle, menus, map and panel scenes. The field map is drawn apart, as
-a layer ([below](#the-map-layer)). Three things block a full-frame
-comparison:
-
-- The sprite animation phase lives in the Godot shell.
-- The shell's own presentation is not in the runtime snapshot: fades,
-  cutscene cover and letterbox, and the VRAM blank.
-- The frame's wandering NPC is pinned by neither fixture.
-
-The choice window has no oracle pair. Its menu font draws an opaque colour
-0, which the slice refuses on a lit window line.
-
-#### The map layer
-
-`psiv_frame::map` draws the field map as a `Layer`, not a frame. It reads the
-map's two pictures (`Runtime::map_png` and the priority overlay,
-`map_png_over`) through the pack overlay and puts picture pixel
-`(camera.x + x, camera.y + y)` at screen `(x, y)`, the overlay over the base.
-With live CRAM, index `i` selects word `i` from lines 0 and 1. A supplied
-index image encodes the slot in its decoded red channel. Without one, the
-picture's PNG palette entry number supplies the slot. With inactive CRAM,
-the picture keeps its own colours. Godot and the software renderer share
-image selection (`map_image_source`) and the 32-colour palette (`map_palette`).
-
-A layer's coverage is only what the map drew. The sprites and windows above
-it are not drawn, so `Renderer::render` still refuses the camp. Pixels past a
-picture's edge stay uncovered. `map_layer` refuses what the pictures cannot
-show: a screen that replaces the field, a running scene (the shell blanks and
-replaces its planes), a blanked display, patch tiles, a layout variant, an
-art-cycle frame, conveyor belts, line scroll, planes scrolled apart, a
-wrapping map, an opaque index past slot 31 on a live palette, and any map
-update or effect entry the runtime reports it cannot apply.
-
-`rust/psiv-frame/tests/oracle_map.rs` plays the `camp-root` fixture headless
-(the camp opens before frame 30; no input) to certify's tick 60. It pins
-`main_frame_count` 59, map `$13` and camera `($258,$E8)` on both planes, then
-compares the band `(0,136)` 320x48 of frame 7675 at `rmse=0`. The band is
-read from the oracle's hash-pinned VDP state at that frame
-(`oracle/states/camp_root_idle_vdp_7675.json`) before the comparison: the
-display uses noninterlaced H40, the window plane and shadow/highlight are
-off, both planes scroll whole with
-the camera, every plane cell under the band is on CRAM line 0 or 1 (the
-camp's windows draw line 2), and no sprite reaches it. The same check refuses
-the rows just outside the band (the root menu window ends at y 135, the
-meseta window starts at y 184), every sprite the oracle draws, the camera one
-pixel off, and the window plane switched on. Moving the camera 1, 8, 16
-or 32 pixels along either axis breaks the match. The test flips the low
-red bit of each palette slot in turn and requires exactly eight slots to
-change the band. It also locates a single perturbed pixel. Its
-`--nocapture` output says `map layer matched oracle frame 7675 exactly`.
-
-`software_map.rs` runs on the sandbox, so hosted CI runs it:
-
-- The unlit town is its picture's own colours at the camera.
-- A copy lit with a 64-word shadow draws the picture's indices, or those of
-  an index image its record redirects to, through the runtime's CRAM.
-- Drawing changes nothing, the camp keeps the layer while the frame refuses
-  the screen, and the title is refused.
-- A perturbed pixel is located.
-
-The oracle band holds no priority-overlay pixel and its map has no index
-image, so the overlay and the redirect are checked on synthetic pictures and
-the sandbox only. The camera's view past a picture's edge, the refused
-effects and the wrapping overworlds have no oracle pair.
+The engine-free renderer's dialogue window, map layer and field layer, and
+their oracle checks, are in [the software frame](SOFTWARE_FRAME.md).
 
 ## Placement findings
 
@@ -467,7 +368,8 @@ and its portrait sit at their retail coordinates in the surface.
   frame-25000 plane and VRAM cells; the battle chrome carries the
   `$0620 → $0600` fill remap in the strip, the font sheet and `palette[14]`;
   camp's HP/TP colon is menu-font glyph 51 (tile `$6B4`); and the receipt NPC
-  renders walk-down frame 1.
+  renders walk-down frame 1, a bridge-only fixture pin (`camp_receipt_frame`)
+  that the software field layer does not share: it withholds that object.
 
 ### The battle and camp receipts
 
@@ -535,9 +437,13 @@ as follows (8-byte entries, link-walk from index zero):
 The clone's map record is only a spawn fallback: the draw node is initialized
 from the runtime cell plus sub-cell offset, which preserves the receipt's
 `(136,-8)` object after the debug fixture moves it. The suspended type-2
-object retains walk-down frame 1 in this fixture. Chaz's field-party node uses
-the live camp anchor, removing the one-cell standing shift and matching SAT
-`(152,86)`.
+object retains walk-down frame 1 in this fixture. The fixture stores the
+party's standing row, `$F408 + 16` (`$150`), as every native location does,
+so the ordinary standing anchor puts the field-party node at SAT `(152,86)`
+and the camera settles at `($258,$E8)` with no override. The camp has no
+anchor of its own: an earlier fixture stored `$140`, and the bridge drew the
+leader one cell lower while the camp menu was open to cancel it, which also
+moved the leader 16 pixels down whenever a player opened the camp.
 
 Correction, 2026-11-01 ([#269](https://github.com/TusanHomichi/PSIV/issues/269)):
 this fixture once drew slot 0 two pixels up as a "walk bob". There is no bob.

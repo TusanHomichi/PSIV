@@ -33,7 +33,7 @@ impl TemporarySpriteAsset {
 mod tests {
     use std::collections::BTreeMap;
 
-    use crate::view::mapping_frame;
+    use psiv_frame::sprites::mapping_frame;
 
     #[test]
     fn eclipse_torch_draw_uses_each_runtime_mapping_without_a_timer() {

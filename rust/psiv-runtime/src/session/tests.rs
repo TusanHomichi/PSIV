@@ -337,3 +337,38 @@ fn reapplying_same_seeded_rng_preserves_generator_state_and_new_seed_resets() {
         fresh_ref.next_roll()
     );
 }
+
+#[test]
+fn scene_created_field_objects_outlive_scene_scope_until_map_change() {
+    use psiv_core::{ObjectOp, SceneEffect, SceneOp};
+
+    let data = GameData::load(&psiv_testkit::sandbox_pack()).unwrap();
+    let mut session = Session::start(data).field().unwrap();
+    let rt = &mut session.runtime;
+    let map = rt.map_id();
+    let cell = rt.state().cell();
+    for op in [
+        SceneOp::CreateFieldObject {
+            slot: 1,
+            object_id: 1,
+            art_tile: 2,
+            x: 16,
+            y: 32,
+        },
+        SceneOp::Object(ObjectOp::Spawn {
+            slot: 1,
+            routine: 1,
+            art_tile: 2,
+            x: 16,
+            y: 32,
+            solid: false,
+        }),
+    ] {
+        assert!(!rt.scene_created_field_objects());
+        rt.translate_scene_effect(SceneEffect::Presentation { op }, &mut Vec::new());
+        rt.reset_scene_scope();
+        assert!(rt.scene_created_field_objects());
+        rt.change_map(map, cell, Direction::Down).unwrap();
+        assert!(!rt.scene_created_field_objects());
+    }
+}

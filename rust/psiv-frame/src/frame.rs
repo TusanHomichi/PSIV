@@ -112,6 +112,20 @@ impl Canvas {
         self.drawn[index] = true;
     }
 
+    /// Forgets the pixel at (`x`, `y`): black and not drawn. Clipped like
+    /// [`Canvas::put`].
+    fn uncover(&mut self, x: i32, y: i32) {
+        let (Ok(x), Ok(y)) = (usize::try_from(x), usize::try_from(y)) else {
+            return;
+        };
+        if x >= WIDTH || y >= HEIGHT {
+            return;
+        }
+        let index = y * WIDTH + x;
+        self.rgb[index * 3..index * 3 + 3].fill(0);
+        self.drawn[index] = false;
+    }
+
     fn covered(&self, region: Rect) -> Result<(), Coverage> {
         let inside = |start: i32, length: i32, limit: usize| {
             usize::try_from(start).is_ok_and(|start| {
@@ -212,6 +226,12 @@ impl Layer {
     /// Draws `colour` at (`x`, `y`), clipped to the frame.
     pub fn put(&mut self, x: i32, y: i32, colour: [u8; 3]) {
         self.0.put(x, y, colour);
+    }
+
+    /// Takes back the pixel at (`x`, `y`): something the layer does not
+    /// know may show there ([`crate::field`]'s withheld sprites).
+    pub(crate) fn uncover(&mut self, x: i32, y: i32) {
+        self.0.uncover(x, y);
     }
 
     /// `Ok` when the layer drew every pixel of `region`. That is the layer's

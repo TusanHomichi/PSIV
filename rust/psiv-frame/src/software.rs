@@ -58,6 +58,10 @@ pub enum Unsupported {
     /// scroll, planes scrolled apart or a wrapping map, or a map update or
     /// effect entry the runtime itself reports it cannot apply.
     Effect(String),
+    /// A field object the field layer cannot place ([`crate::field`]): a
+    /// vehicle, a beam or eclipse-torch object, or an object a scene
+    /// rewrote.
+    Sprite(String),
 }
 
 impl fmt::Display for Unsupported {
@@ -67,6 +71,7 @@ impl fmt::Display for Unsupported {
             Unsupported::Overlay(what) => write!(f, "the software frame does not draw {what}"),
             Unsupported::Art(what) => write!(f, "the software frame cannot draw {what}"),
             Unsupported::Effect(what) => write!(f, "the map layer does not draw {what}"),
+            Unsupported::Sprite(what) => write!(f, "the field layer does not place {what}"),
         }
     }
 }
