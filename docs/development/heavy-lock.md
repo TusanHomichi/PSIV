@@ -22,7 +22,7 @@ The units, under a budget:
 | Class | Holds | Taken by |
 | --- | --- | --- |
 | `exclusive` | the whole machine | `tools/gate.py` (both tiers, the whole run: its receipt is a timed, reproducible run), and, through `python3 tools/heavy_lock.py run --class exclusive -- <command>`, the opt-level-3 extension build of the [native tape replay](../campaign/CAMPAIGN_RUNNER.md#native-tape-replay) |
-| `build` | 7 units | a cargo invocation that does not compile `psiv-godot` (build, test or clippy, whether or not it loads the pack: compilation is its peak): `verify_candidate`'s release build and `heavy_lock.py run --class build -- cargo ...` |
+| `build` | 7 units | a cargo invocation that does not compile `psiv-godot` (build, test or clippy, whether or not it loads the pack: compilation is its peak): `psiv-check candidate`'s release build and `heavy_lock.py run --class build -- cargo ...` |
 | `extension` | 12 units | a dev cargo invocation that compiles `psiv-godot` (`-p psiv-godot`, `--workspace` build, test or clippy, or no `-p` at the workspace root): certify's build and `heavy_lock.py run --class extension -- cargo ...` |
 | `godot` | 1 unit and one of `PSIV_GODOT_SLOTS` slots (default 3) per run | `tools/certify.py` (one slot per `--jobs` worker), `tools/verify_native_tape.py`, `tools/verify_native_route.py`, and `heavy_lock.py run --class godot -- <command>` for any other single Godot/Xvfb run |
 | `python` | 3 units | the Python suite or part of it: `heavy_lock.py run --class python -- python3 -m unittest ...` |
@@ -162,7 +162,7 @@ nothing new; a request under a shared holder of another class (an exclusive run
 or a build under godot, a godot run under a build) exits 2, since that holder
 excludes nobody and reserved no units for it. A raw `flock(1)` wrapper sets no
 marker: a gate, candidate, certify, or native replay under one exits 2 naming
-the parent instead of waiting forever, and `verify_candidate` refuses it at
+the parent instead of waiting forever, and `psiv-check candidate` refuses it at
 startup, before the build. A waiter checks its own descriptors before it queues,
 and its ancestors beside its wait once queued and every `PARENT_RECHECK_S` after,
 reading `/proc/locks` each time, so a parent fdinfo can't see (another user's,

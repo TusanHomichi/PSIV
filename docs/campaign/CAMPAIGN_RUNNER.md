@@ -191,7 +191,7 @@ and in `rust/psiv-campaign/src/resume_check/manifest.rs`).
 `psiv-campaign resume-check --run <completed run>` resumes the route from every
 chapter save of the run, each a fresh `run` process of the same binary, and
 fails on an unlisted halt or a stale entry; `--evaluate <check dir>` re-judges a
-finished check against an edited manifest. `tools/verify_candidate.py` runs it
+finished check against an edited manifest. `psiv-check candidate` runs it
 for every integration candidate
 ([DEVELOPMENT.md](../DEVELOPMENT.md#gate-and-coverage)).
 The training chapters keep their earlier levels (owner decision,

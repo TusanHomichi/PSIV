@@ -13,6 +13,7 @@
 
 use std::path::Path;
 
+pub mod candidate;
 pub mod citations;
 pub mod docs;
 pub mod event_census;

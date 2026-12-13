@@ -266,27 +266,41 @@ certify ([#269](https://github.com/TusanHomichi/PSIV/issues/269)). Run it alone
 for any change to Godot-visible paths while iterating, and report that apart
 from the gate.
 
-An integration candidate is verified as a whole by
-`python3 tools/verify_candidate.py --expect-digest <hex> --expect-chapters <n>`
-on a clean tree:
-1. the release campaign route against the expected digest and chapter count;
-2. the resume check, `psiv-campaign resume-check --run <that run>`, which
+An integration candidate is verified as a whole by `psiv-check candidate` on a
+clean tree. Bootstrap `psiv-check` into an isolated target directory under the
+`build` heavy lock, then run `psiv-check candidate` without an enclosing lock
+(it calls `python3 tools/heavy_lock.py check-parent` before writing anything,
+wraps only its campaign build step in the `build` lock, and lets the later
+native and gate steps take their own locks):
+
+```bash
+python3 tools/heavy_lock.py run --class build -- \
+  cargo build --manifest-path rust/Cargo.toml --target-dir build/candidate-check -p psiv-check
+build/candidate-check/debug/psiv-check candidate --expect-digest <hex> --expect-chapters <n>
+```
+
+It runs six steps in order:
+1. the release `psiv-campaign` build in `CARGO_TARGET_DIR` (default
+   `rust/target`) under the `build` heavy lock;
+2. the release campaign route against the expected digest and chapter count;
+3. the resume check, `psiv-campaign resume-check --run <that run>`, which
    resumes the route from every chapter save and fails on any halt
    `rust/psiv-campaign/routes/resume_manifest.json` does not list (each entry an
    issue link and a date) and on a listed halt that no longer occurs
    ([the rule](../campaign/CAMPAIGN_RUNNER.md#the-runner); its headless resumes
    run in parallel and take no lock);
-3. the closed-issue deferral check,
-   `cargo run --manifest-path rust/Cargo.toml -p psiv-check -- issues --cache <receipt dir>/issue-states.json`,
-   which asks `gh` for the issue states in one cached call and fails on a
-   statement that still defers to a closed issue (an `until #N` or
-   `tracked in #N` sentence); a history mention (`fixed in #N`, `PR #N merged`)
-   carries no deferral phrase and is not reported, and without `gh` it reports
-   skipped rather than passed;
-4. the flash-only enemy attack driven natively,
+4. the closed-issue deferral check,
+   `psiv-check issues --cache <receipt dir>/issue-states.json` (run via the
+   current `psiv-check` executable), which asks `gh` for the issue states in
+   one cached call and fails on a statement that still defers to a closed issue
+   (an `until #N` or `tracked in #N` sentence); a history mention
+   (`fixed in #N`, `PR #N merged`) carries no deferral phrase and is not
+   reported, and without `gh` it reports skipped rather than passed;
+5. the flash-only enemy attack driven natively,
    `python3 tools/verify_native_flash_attack.py` (#92, #214), which takes the
    heavy lock itself (`PSIV_HEAVY_LOCK` overrides it);
-5. `gate.py --wait`, certify included, with one receipt under `build/candidate/`.
+6. `python3 tools/gate.py --wait`, certify included, with one receipt under
+   `build/candidate/`.
 
 A route change that moves a halt changes the manifest in the same commit:
 `psiv-campaign resume-check --evaluate <check dir>` re-judges a finished
@@ -344,10 +358,10 @@ scratch space is not a repeatable check, and its result is not gate evidence.
 ## Verification tiers
 
 A lane iterates on `python3 tools/gate.py --fast` and the focused checks for its
-change; it does not run the full gate or `verify_candidate.py` on its branch.
+change; it does not run the full gate or `psiv-check candidate` on its branch.
 The full gate runs on its PR's head before the steward merges it
 ([gate and coverage](../DEVELOPMENT.md#gate-and-coverage)).
-`verify_candidate.py` runs once per integration candidate, after every reviewed
+`psiv-check candidate` runs once per integration candidate, after every reviewed
 lane has merged, on the fastest merged process: speedup lanes merge first, so
 the others verify on the faster tools. A failing candidate is bisected by its
 merge commits, each verified on the same process.

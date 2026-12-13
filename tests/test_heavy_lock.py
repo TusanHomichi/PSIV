@@ -35,7 +35,6 @@ from unittest import mock
 
 from tests import scratch_git
 from tools import heavy_lock as heavy_lock_module
-from tools import verify_candidate
 from tools.gate import GateRefused, run_gate
 from tools.heavy_lock import (EXIT_HELD_BY_PARENT, GODOT_SLOTS_ENV, HEAVY_LOCK_ENV, HELD_CLASS_ENV,
                               HELD_ENV, HELD_SLOTS_ENV, PRIORITY_ENV, RUNNER_WAIT_ENV, UNITS_ENV,
@@ -85,7 +84,7 @@ def clean_env():
 
 
 def old_relative_default(start):
-    """verify_candidate's former default: `build/continuation-heavy.lock` under the cwd."""
+    """The former per-checkout default: `build/continuation-heavy.lock` under the cwd."""
     return (Path(start) / "build" / "continuation-heavy.lock").resolve()
 
 
@@ -167,31 +166,9 @@ class SharedLockCase(unittest.TestCase):
                          override)
 
     def test_negative_control_the_old_relative_default_is_per_checkout(self):
-        """The check above, given the default verify_candidate used before, fails."""
+        """The check above, given the former per-checkout default, fails."""
         with self.assertRaises(AssertionError):
             self.assert_one_file(old_relative_default)
-
-    def test_verify_candidate_takes_the_shared_lock(self):
-        """verify_candidate's build step holds the main checkout's heavy lock
-        (certify and the gate take it themselves)."""
-        held = []
-
-        def runner(command, log, lock, lock_class):
-            held.append(lock)
-            return 0
-
-        environ = {key: value for key, value in os.environ.items() if key != HEAVY_LOCK_ENV}
-        cwd = Path.cwd()
-        with mock.patch.dict(os.environ, environ, clear=True), \
-                contextlib.redirect_stdout(io.StringIO()), \
-                contextlib.redirect_stderr(io.StringIO()):
-            os.chdir(self.worktree)
-            try:
-                verify_candidate.main([], runner=runner)
-            finally:
-                os.chdir(cwd)
-        locks = [lock for lock in held if lock is not None]
-        self.assertEqual(locks, [self.main / "build" / "continuation-heavy.lock"])  # build
 
     def test_a_gate_in_the_worktree_refuses_while_the_main_checkouts_gate_runs(self):
         lock_file = gate_lock_path(self.main)

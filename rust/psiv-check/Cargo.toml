@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 psiv-core.workspace = true
+psiv-gate.workspace = true
 psiv-pack.workspace = true
 pulldown-cmark = { version = "0.13", default-features = false }
 psiv-release.workspace = true
