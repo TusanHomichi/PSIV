@@ -7,12 +7,12 @@
 use std::borrow::Cow;
 
 use crate::input::debug_trace;
-use crate::transitions::TransitionKind;
 use crate::view::NpcNode;
 use crate::{Field, retail_pace_enabled};
 use godot::prelude::*;
 use psiv_core::WarpTrigger;
 use psiv_frame::sprites::sequence_name;
+use psiv_frame::transitions::TransitionKind;
 use psiv_runtime::{
     DialogueAction, DialogueSignal, Frame, NpcDialogueOpen, Routed, RuntimeEvent, SceneDialogueOpen,
 };
@@ -75,7 +75,7 @@ impl Field {
                     // The load's rows under black, then its `Pal_FadeIn`: the
                     // ramp a cutscene's field reload draws. It replaces the
                     // doorway the map change before it started.
-                    self.start_transition_frames(TransitionKind::SceneFadeIn, reload_frames);
+                    self.start_reload_fade_in(reload_frames);
                 }
                 RuntimeEvent::MapRefreshed => {
                     godot_print!("field map refreshed");

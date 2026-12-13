@@ -45,7 +45,7 @@ is visible as approximately:
 (  0,  0,  0)  black
 ```
 
-Each changed level is held for two frames. `transitions.rs` represents the
+Each changed level is held for two frames. `psiv_frame::transitions` represents the
 seven increments as integer levels `0..=7`; the field renderer maps that to a
 cover alpha only at the final presentation boundary.
 
@@ -173,11 +173,17 @@ claimed as a literal title-screen recreation.
 
 ## Implementation
 
-- `rust/psiv-godot/src/transitions.rs` contains the integer-frame state machine
-  and tests for every measured ramp.
-- `rust/psiv-godot/src/field_visuals.rs` owns the four cover rectangles and
-  keeps them camera-relative; four pieces are needed for the centered startup
-  wipe.
-- `rust/psiv-godot/src/lib.rs` only routes `MapChanged`, encounter start,
-  high-bit scene boundaries, and boot initialization into that module. No
-  battle, dialogue, camp, or shop code is changed.
+- [`psiv_frame::transitions`](../../rust/psiv-frame/src/transitions.rs) owns
+  the frame ages, palette levels, doorway takeover and cover geometry. On
+  the retail surface each startup tick opens another 40 columns and 28 rows.
+  Reading the current visual leaves its age unchanged.
+- The Godot field still ticks the active transition at the start of each
+  step, before processing that step's events. [`field_overlay.rs`](../../rust/psiv-godot/src/field_overlay.rs)
+  supplies the camera bounds for the four wipe pieces and places battle bands
+  on the centered retail surface. [`transitions.rs`](../../rust/psiv-godot/src/transitions.rs)
+  keeps the Godot layer order and flash attenuation.
+
+The shared visual describes the cover. The software renderer does not draw
+it or count it toward frame coverage. Run the shared and shell tests with
+`cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test transitions`
+and `cargo test --manifest-path rust/Cargo.toml -p psiv-godot --lib transition`.

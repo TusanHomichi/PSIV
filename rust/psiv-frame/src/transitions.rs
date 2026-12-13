@@ -1,0 +1,292 @@
+//! Retail-timed presentation transitions.
+//!
+//! The cartridge does not tween a transparent black layer.  Its palette
+//! helpers rewrite CRAM in seven increments between the full palette and
+//! black, with the visible step held for two frames.  This small state machine
+//! keeps that cadence in integer frames. See `docs/field/TRANSITIONS_DECODED.md`
+//! for tape 07's doorway and scene ages and tape 01's title hand-off.
+//! The caller owns the clock. Reading a visual never advances it or draws
+//! pixels into a [`crate::Frame`].
+
+use crate::{HEIGHT, Rect, WIDTH};
+
+/// Number of steps from transparent to opaque.
+pub const PALETTE_LEVELS: u8 = 7;
+
+/// A transition requested by the field presentation seam.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransitionKind {
+    /// Doorway/map-change fade-through-black: 13 out, 54 black, 13 in.
+    Doorway,
+    /// Cutscene initialization off a palette that is not live: fade to
+    /// black and hold until the scene's first presentation window is ready.
+    /// On a live one the scene's `InitVRAMAndCRAM` fades the CRAM itself.
+    SceneStart,
+    /// The title hand-off's centered screen wipe.  The Godot field has no
+    /// title plane, so this is used as a matching black-to-field reveal.
+    GameStart,
+    /// A field load's black rows and `Pal_FadeIn` ramp: a cutscene's field
+    /// reload, a teleport's destination load, and a scene's `FadeIn` off a
+    /// palette that is not live (on a live one the CRAM model draws it).
+    /// The runtime owns the blocking and the rows; this is the renderer's
+    /// 13-step black ramp at their end.
+    SceneFadeIn,
+    /// `PalFadeOut_ClrSpriteTbl`: a teleport's (`MenuExit_Teleport`) over
+    /// the field being left, and a scene's `FadeOut` off a palette that is
+    /// not live.
+    SceneFadeOut,
+    /// One frame of a uniform screen the runtime chose, as a CRAM word: a
+    /// battle's white hold and fade
+    /// (`psiv_runtime::Runtime::battle_entry_screen`). The shell sets it
+    /// again on every frame the runtime still shows it.
+    Screen(u16),
+    /// Runtime-owned opaque rows on the retail surface, over field windows.
+    Band(psiv_runtime::EventBattleBand),
+}
+
+/// The solid colour used by the current palette ramp.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransitionColor {
+    Black,
+    /// The colour a CRAM word shows, opaque.
+    Cram(u16),
+}
+
+/// What the renderer needs for one frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TransitionVisual {
+    pub color: TransitionColor,
+    /// Quantized CRAM level, 0 = transparent and 7 = opaque.
+    pub level: u8,
+    pub geometry: TransitionGeometry,
+}
+
+/// The area covered by a transition. Only the battle band stays fixed to
+/// the retail surface when the presentation extends beyond it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransitionGeometry {
+    Full,
+    Band(Rect),
+    Wipe(Wipe),
+}
+
+/// The four pieces around the open window, in drawing order.
+pub const WIPE_RECTS: usize = 4;
+
+/// Tape 01, frames 880..887. The field reveals the centre in eighths.
+/// The closed first frame uses [`TransitionGeometry::Full`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Wipe {
+    age: u16,
+}
+
+impl Wipe {
+    const FRAMES: u16 = 8;
+
+    /// Top, bottom, left and right covers on the retail surface. Each
+    /// eighth of 320x224 and both of its margins are whole pixels.
+    #[must_use]
+    pub fn retail_rects(self) -> [Rect; WIPE_RECTS] {
+        self.rects_in([0.0, 0.0, WIDTH as f32, HEIGHT as f32])
+            .map(|[x, y, w, h]| Rect::new(x as i32, y as i32, w as i32, h as i32))
+    }
+
+    /// Top, bottom, left and right covers in the supplied coordinate space.
+    /// Each rectangle is `[x, y, width, height]`. Keep fractional coordinates so
+    /// the shell can use the same edges on a wider, subpixel surface.
+    #[must_use]
+    pub fn rects_in(self, [x, y, width, height]: [f32; 4]) -> [[f32; 4]; WIPE_RECTS] {
+        let opening = f32::from(self.age) / f32::from(Self::FRAMES);
+        let w = width * opening;
+        let h = height * opening;
+        let left = x + (width - w) / 2.0;
+        let top = y + (height - h) / 2.0;
+        let right = left + w;
+        let bottom = top + h;
+        [
+            [x, y, width, (top - y).max(0.0)],
+            [x, bottom, width, (y + height - bottom).max(0.0)],
+            [x, top, (left - x).max(0.0), h],
+            [right, top, (x + width - right).max(0.0), h],
+        ]
+    }
+}
+
+/// Frame counter and retail timing for one active transition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Transition {
+    kind: TransitionKind,
+    age: u16,
+    frames: Option<u16>,
+}
+
+impl Transition {
+    #[must_use]
+    pub fn new(kind: TransitionKind) -> Self {
+        Self {
+            kind,
+            age: 0,
+            frames: None,
+        }
+    }
+
+    /// Fade in after a field reload. Only this cover takes its duration
+    /// from the runtime. A longer load extends the initial black hold.
+    #[must_use]
+    pub fn reload_fade_in(frames: u16) -> Self {
+        Self {
+            kind: TransitionKind::SceneFadeIn,
+            age: 0,
+            frames: Some(frames),
+        }
+    }
+
+    /// Advances one renderer frame. Returns true once the measured sequence
+    /// has completed.
+    pub fn tick(&mut self) -> bool {
+        if !self.finished() {
+            self.age = self.age.saturating_add(1);
+        }
+        self.finished()
+    }
+
+    #[must_use]
+    pub fn finished(self) -> bool {
+        self.age >= self.duration()
+    }
+
+    /// Returns the stepped visual for the current age. A transition can
+    /// remain active without a cover, as at the end of the title hand-off.
+    #[must_use]
+    pub fn visual(self) -> Option<TransitionVisual> {
+        match self.kind {
+            TransitionKind::Doorway => self.doorway_visual(),
+            TransitionKind::SceneStart => self.scene_start_visual(),
+            TransitionKind::GameStart => self.game_start_visual(),
+            TransitionKind::SceneFadeIn => self.scene_fade_in_visual(),
+            TransitionKind::SceneFadeOut => self.scene_fade_out_visual(),
+            TransitionKind::Screen(word) => (!self.finished()).then_some(TransitionVisual {
+                color: TransitionColor::Cram(word),
+                level: PALETTE_LEVELS,
+                geometry: TransitionGeometry::Full,
+            }),
+            // `loc_58498` replaces half-open rows on plane A.
+            TransitionKind::Band(band) => (!self.finished()).then(|| TransitionVisual {
+                color: TransitionColor::Cram(band.word),
+                level: PALETTE_LEVELS,
+                geometry: TransitionGeometry::Band(Rect::new(
+                    0,
+                    i32::from(band.top),
+                    WIDTH as i32,
+                    i32::from(band.bottom - band.top),
+                )),
+            }),
+        }
+    }
+
+    /// The shell uses the kind to place the cover among its other layers.
+    #[must_use]
+    pub fn kind(self) -> TransitionKind {
+        self.kind
+    }
+
+    fn duration(self) -> u16 {
+        if let Some(frames) = self.frames {
+            return frames;
+        }
+        match self.kind {
+            TransitionKind::Doorway => 80,
+            TransitionKind::SceneStart => 37,
+            TransitionKind::GameStart => 18,
+            TransitionKind::SceneFadeIn | TransitionKind::SceneFadeOut => 14,
+            TransitionKind::Screen(_) | TransitionKind::Band(_) => 1,
+        }
+    }
+
+    fn doorway_visual(self) -> Option<TransitionVisual> {
+        if self.finished() {
+            return None;
+        }
+        let level = match self.age {
+            0 => return None,
+            1..=13 => step_up(self.age),
+            14..=67 => PALETTE_LEVELS,
+            68..=79 => step_down(self.age - 67),
+            _ => return None,
+        };
+        Some(black(level))
+    }
+
+    fn scene_start_visual(self) -> Option<TransitionVisual> {
+        if self.finished() {
+            return None;
+        }
+        let level = match self.age {
+            0 => PALETTE_LEVELS,
+            1..=13 => step_up(self.age),
+            14..=36 => PALETTE_LEVELS,
+            _ => return None,
+        };
+        Some(black(level))
+    }
+
+    fn game_start_visual(self) -> Option<TransitionVisual> {
+        if self.finished() || self.age >= Wipe::FRAMES {
+            return None;
+        }
+        Some(TransitionVisual {
+            color: TransitionColor::Black,
+            level: PALETTE_LEVELS,
+            geometry: if self.age == 0 {
+                TransitionGeometry::Full
+            } else {
+                TransitionGeometry::Wipe(Wipe { age: self.age })
+            },
+        })
+    }
+
+    fn scene_fade_in_visual(self) -> Option<TransitionVisual> {
+        if self.finished() {
+            return None;
+        }
+        let display_enable = self.duration().saturating_sub(14);
+        Some(black(PALETTE_LEVELS.saturating_sub(step_up(
+            self.age.saturating_sub(display_enable),
+        ))))
+    }
+
+    fn scene_fade_out_visual(self) -> Option<TransitionVisual> {
+        if self.finished() {
+            return None;
+        }
+        Some(black(step_up(self.age)))
+    }
+}
+
+fn black(level: u8) -> TransitionVisual {
+    TransitionVisual {
+        color: TransitionColor::Black,
+        level,
+        geometry: TransitionGeometry::Full,
+    }
+}
+
+/// Retail holds each palette level for two frames. The first changed frame is
+/// level one; the 13th frame reaches level seven (black/full white).
+fn step_up(frame: u16) -> u8 {
+    (frame.div_ceil(2) as u8).min(PALETTE_LEVELS)
+}
+
+fn step_down(frame: u16) -> u8 {
+    PALETTE_LEVELS.saturating_sub(step_up(frame))
+}
+
+/// The cover left once a runtime-owned palette fade-in
+/// (`VariablePaletteFade` or `TwoLinePaletteFade` up) starts. A scene's
+/// `LoadMap` emits `MapChanged`, which starts the 80-frame doorway cover;
+/// the fade that follows reveals the map from black through the CRAM
+/// itself, so the doorway's hold would mask it. Every other cover stays.
+#[must_use]
+pub fn after_palette_fade_in(cover: Option<Transition>) -> Option<Transition> {
+    cover.filter(|transition| transition.kind != TransitionKind::Doorway)
+}
