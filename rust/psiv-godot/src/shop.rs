@@ -14,8 +14,7 @@ use godot::prelude::*;
 use psiv_runtime::ShopView;
 
 use crate::pack_assets::PackAssets;
-use crate::plane::MenuTexture;
-use crate::window_chrome::init_overlay_node;
+use crate::plane::{MenuTexture, init_overlay_node};
 use psiv_frame::camp::CampChrome;
 
 /// A modal shop/inn window owned by the field shell.

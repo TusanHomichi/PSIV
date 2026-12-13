@@ -13,7 +13,8 @@ mod shop;
 mod status;
 
 use crate::surface::Sheet;
-pub use chrome::{CampChrome, Quad, rasterize};
+use crate::window::Quad;
+pub use chrome::CampChrome;
 pub use places::{BoardQuads, DestinationPicture};
 use std::collections::BTreeMap;
 use std::sync::Arc;

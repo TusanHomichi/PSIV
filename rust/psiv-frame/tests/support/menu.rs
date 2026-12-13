@@ -2,8 +2,9 @@
 //! records its source coordinate and the sheet id.
 use psiv_data::GameData;
 use psiv_frame::Layer;
-use psiv_frame::camp::{CampChrome, Quad, rasterize};
+use psiv_frame::camp::CampChrome;
 use psiv_frame::surface::{Sheet, Surface};
+use psiv_frame::window::{Quad, rasterize};
 
 pub fn sheet(w: i32, h: i32, id: u8) -> Sheet {
     let bytes = (0..h)

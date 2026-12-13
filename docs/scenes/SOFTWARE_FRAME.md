@@ -102,6 +102,26 @@ The software field layer still withholds it.
 The choice window has no oracle pair. Its menu font draws an opaque colour
 0, which the slice refuses on a lit window line.
 
+## The generic scene window
+
+The scene window and the field menus share the frame tiles and the ordered
+blits in `psiv_frame::window`. The client uploads one transparent plane
+for the scene window, after its pictures and before the red flash.
+`SceneWindow` places the frame at the pack's text-window origin. The
+portrait has a separate rectangle in screen cells. A short replacement
+sheet tiles across that rectangle, with incomplete copies cropped at
+its edges. Destroying the window clears the rectangle and keeps the art.
+
+[Girls sneaking out](27_GirlsSneakingOut.md) uses this path. A local
+comparison used an isolated slot at the Aiedo counter and started event
+`$23` at tick 30. All 71 sampled 1280×800 client captures were identical
+across the change. Suppressing both draws left capture 156 unchanged.
+At 157 and the eleven later samples through 500, only the portrait
+`(48,56)` 48×48 and the frame `(24,160)` 272×48 changed on the normalized
+320×224 screen. This checks the client against its previous output.
+There is no cartridge pair for this scene. The small-sheet tiling and
+window lifetime tests use synthetic colours and the sandbox window roles.
+
 ## Battle entry
 
 `BattleSetup` resolves either an encounter or a scene's boss formation

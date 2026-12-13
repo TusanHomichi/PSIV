@@ -3,8 +3,9 @@
 //! the window descriptions and the session come from the sandbox pack.
 use psiv_data::{GameData, PackOverlay};
 use psiv_frame::Rect;
-use psiv_frame::camp::{CampChrome, CampMenu, rasterize};
+use psiv_frame::camp::{CampChrome, CampMenu};
 use psiv_frame::surface::{Sheet, Surface};
+use psiv_frame::window::rasterize;
 use psiv_runtime::{Button, CampPage, Pad, Session};
 
 #[path = "support/menu.rs"]

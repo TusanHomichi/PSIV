@@ -1,8 +1,7 @@
 //! The session owns the camp menu. The bridge decodes its mounted images,
 //! gives psiv-frame the current view and presents one RGBA plane.
 use crate::Field;
-use crate::plane::{MenuTexture, sheet};
-use crate::window_chrome::init_overlay_node;
+use crate::plane::{MenuTexture, init_overlay_node, sheet};
 use godot::classes::{INode2D, Node2D};
 use godot::prelude::*;
 use psiv_frame::camp::{CampChrome, CampMenu as CampArt};

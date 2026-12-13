@@ -2,8 +2,9 @@
 
 use psiv_runtime::CampCharacter;
 
-use super::chrome::{CampChrome, Quad, STATUS_SLASH_PATTERN};
+use super::chrome::{CampChrome, STATUS_SLASH_PATTERN};
 use super::layout::STATUS_TEXT;
+use crate::window::Quad;
 
 // The labels' letter cells are window patterns; the trailing colon is the
 // ordinary menu font's tile $6B4 (glyph index 51) and must render through

@@ -3,6 +3,7 @@
 //! an object never advances its motion.
 
 pub mod planes;
+pub mod window;
 
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -17,12 +17,13 @@
 
 use psiv_compare::{first_mismatch, region_rmse};
 use psiv_data::{GameData, PackOverlay};
-use psiv_frame::camp::{CampChrome, CampMenu, rasterize};
+use psiv_frame::camp::{CampChrome, CampMenu};
 use psiv_frame::field::{
     FieldObject, FieldSprite, SpriteStrips, compose, field_layer, field_sprites,
 };
 use psiv_frame::map::{MapPictures, map_layer};
 use psiv_frame::surface::{Sheet, Surface};
+use psiv_frame::window::rasterize;
 use psiv_frame::{HEIGHT, Layer, Rect, WIDTH};
 
 #[path = "support/camp_root.rs"]

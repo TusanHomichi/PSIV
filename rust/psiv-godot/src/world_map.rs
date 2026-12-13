@@ -15,7 +15,7 @@ use psiv_runtime::WorldMapView;
 
 use crate::Field;
 use crate::pack_assets::PackAssets;
-use crate::window_chrome::init_overlay_node;
+use crate::plane::init_overlay_node;
 use crate::window_layer::WindowLayer;
 use psiv_frame::camp::CampChrome;
 

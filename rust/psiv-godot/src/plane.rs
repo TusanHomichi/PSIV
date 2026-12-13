@@ -1,9 +1,9 @@
 //! The display boundary for transparent 320x224 software planes. Keep
 //! native image decoding for mod formats and reuse the GPU texture.
-use godot::classes::{Image, ImageTexture, image::Format};
+use godot::classes::{Image, ImageTexture, Node2D, image::Format};
 use godot::prelude::*;
-use psiv_frame::camp::{Quad, rasterize};
 use psiv_frame::surface::{Sheet, Surface};
+use psiv_frame::window::{Quad, rasterize};
 use psiv_frame::{HEIGHT, WIDTH};
 
 /// Keep Godot's file-format support for mod images. Only the decode and
@@ -56,4 +56,22 @@ impl MenuTexture {
         }
         texture
     }
+}
+
+/// Shared field-window z-index: above field actors and sprites, below screen transitions.
+pub(crate) const OVERLAY_Z_INDEX: i32 = 1000;
+
+/// Configures an overlay window node's z-layer and initial hidden state.
+pub(crate) fn init_overlay_node(node: &mut Node2D) {
+    node.set_z_index(OVERLAY_Z_INDEX);
+    node.set_z_as_relative(false);
+    node.set_visible(false);
+}
+
+/// Convert an unscaled frame or atlas rectangle into Godot coordinates.
+pub(crate) fn frame_rect(r: psiv_frame::Rect) -> Rect2 {
+    Rect2::new(
+        Vector2::new(r.x as f32, r.y as f32),
+        Vector2::new(r.width as f32, r.height as f32),
+    )
 }
