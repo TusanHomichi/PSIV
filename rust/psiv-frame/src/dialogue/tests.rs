@@ -191,3 +191,138 @@ fn a_character_without_a_glyph_is_reported_and_spends_its_place() {
         .collect();
     assert_eq!(at, [8, 24]);
 }
+
+fn decoded(path: &str) -> Option<crate::surface::Sheet> {
+    let dir = psiv_testkit::sandbox_pack();
+    let pack = psiv_data::PackOverlay::base(&dir);
+    Some(crate::surface::Sheet::read_indexed(&pack, path).unwrap())
+}
+
+#[test]
+fn loaded_portraits_are_bounded_by_the_current_pack_and_draw_at_the_talk_slot() {
+    use crate::surface::Sheet;
+    let set = sandbox();
+    let mut plane = super::DialoguePlane::load(&set, decoded).unwrap();
+    let count = set.portraits.portraits.len();
+    let mut page = view(&["AB"], 2);
+    page.portrait = Some(1);
+    let no_art = plane.draw(&page).unwrap().0;
+    assert_eq!(plane.portrait_cache().0.len(), 0);
+    assert_eq!(plane.portrait_cache().1, count);
+    assert!(plane.cache_portrait(0xff, |_| panic!("unlisted")).is_err());
+    assert!(plane.cache_portrait(1, |_| None).is_err());
+    assert_eq!(plane.portrait_cache().0.len(), 0);
+    assert_eq!(plane.draw(&page).unwrap().0, no_art);
+    let rect = set.window.portrait_window.rect;
+    let texel = [17, 81, 93, 150];
+    plane
+        .cache_portrait(1, |path| {
+            assert_eq!(
+                path,
+                set.portraits
+                    .portraits
+                    .iter()
+                    .find(|p| p.id == 1)
+                    .unwrap()
+                    .png
+            );
+            Sheet::from_rgba(
+                rect.width,
+                rect.height,
+                texel.repeat((rect.width * rect.height) as usize),
+            )
+        })
+        .unwrap();
+    plane.cache_portrait(1, |_| panic!("loaded twice")).unwrap();
+    assert_eq!(plane.portrait_cache().0.len(), 1);
+    let at = |x: i32| (rect.y as usize * crate::WIDTH + x as usize) * 4;
+    for slot in [2, 0, 1, 0] {
+        page.talk_portrait_slot = Some(slot);
+        let (image, missing) = plane.draw(&page).unwrap();
+        assert!(missing.is_empty());
+        for i in 0..3 {
+            let start = at(rect.x + i32::from(i) * 96);
+            let want = if slot == i { texel } else { [0; 4] };
+            assert_eq!(image.rgba()[start..start + 4], want);
+        }
+    }
+    let fresh = super::DialoguePlane::load(&set, decoded).unwrap();
+    assert_eq!(fresh.portrait_cache().0.len(), 0);
+    assert_eq!(fresh.draw(&page).unwrap().0, no_art);
+}
+
+#[test]
+fn the_answer_plane_moves_only_the_cursor_and_requires_both_pictures() {
+    use crate::surface::Sheet;
+    let mut set = sandbox();
+    set.window.windows.push(psiv_data::WindowRecord {
+        index: 3,
+        name: "yes_no".into(),
+        rect: psiv_data::PixelRect {
+            x: 224,
+            y: 112,
+            width: 56,
+            height: 48,
+        },
+        width_cells: 7,
+        height_cells: 6,
+    });
+    let text = view(&["AB"], 2);
+    let ask = |cursor, ready| DialogueView {
+        choice: Some(DialogueChoiceView { cursor, ready }),
+        ..text.clone()
+    };
+    let plane = super::DialoguePlane::load(&set, |path| {
+        let mut image = decoded(path)?;
+        if path == set.window.png {
+            let left = (0x6E8 - 0x680) * 8;
+            let stride = image.bounds().width as usize * 4;
+            for row in image.rgba_mut().chunks_exact_mut(stride) {
+                row[left * 4..(left + 8) * 4].copy_from_slice(&[13, 47, 85, 255].repeat(8));
+            }
+        }
+        Some(image)
+    })
+    .unwrap();
+    let plain = plane.draw(&text).unwrap().0;
+    assert_eq!(plane.draw(&ask(0, false)).unwrap().0, plain);
+    let first = plane.draw(&ask(0, true)).unwrap().0;
+    let second = plane.draw(&ask(1, true)).unwrap().0;
+    first.layer().covered(Rect::new(224, 112, 56, 48)).unwrap();
+    for (offset, (&a, &b)) in first
+        .rgba()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(second.rgba().as_chunks::<4>().0)
+        .enumerate()
+    {
+        let (x, y) = (offset % crate::WIDTH, offset / crate::WIDTH);
+        let on_cursor = (232..240).contains(&x);
+        let yes = on_cursor && (120..128).contains(&y);
+        let no = on_cursor && (136..144).contains(&y);
+        assert_eq!(a != b, yes || no, "({x},{y})");
+        if yes || no {
+            assert_eq!(if yes { a } else { b }, [13, 47, 85, 255]);
+        }
+    }
+    let no_menu = super::DialoguePlane::load(&set, |path| {
+        if path == super::MENU_FONT_PNG {
+            None
+        } else {
+            decoded(path)
+        }
+    })
+    .unwrap();
+    assert_eq!(no_menu.draw(&ask(1, true)).unwrap().0, plain);
+    let truncated = super::DialoguePlane::load(&set, |path| {
+        if path == super::MENU_FONT_PNG {
+            Sheet::from_rgba(1, 1, vec![255; 4])
+        } else {
+            decoded(path)
+        }
+    })
+    .unwrap();
+    assert!(truncated.draw(&ask(1, true)).is_err());
+    assert_eq!(truncated.draw(&text).unwrap().0, plain);
+}

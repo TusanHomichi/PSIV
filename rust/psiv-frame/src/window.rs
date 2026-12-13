@@ -175,6 +175,30 @@ pub fn strip_cell(pattern: u16) -> Option<(i32, i32, i32, i32)> {
     Some((index * 8, 0, 8, 8))
 }
 
+/// Pack the nine RGBA roles from one mounted strip. Menus and dialogue
+/// use the same cuts and flips as the indexed verifier.
+pub(crate) fn sheet_atlas(
+    strip: &crate::surface::Sheet,
+    set: &DialogueSet,
+) -> Option<(crate::surface::Sheet, [crate::Rect; 9])> {
+    let bounds = strip.bounds();
+    let atlas = pack_window_atlas(
+        strip.rgba(),
+        bounds.width as u32,
+        bounds.height as u32,
+        &role_specs(set)?,
+    )?;
+    let sheet = crate::surface::Sheet::from_rgba(
+        atlas.width.try_into().ok()?,
+        atlas.height.try_into().ok()?,
+        atlas.pixels,
+    )?;
+    let regions = atlas
+        .regions
+        .map(|(x, y, w, h)| crate::Rect::new(x as i32, y as i32, w as i32, h as i32));
+    Some((sheet, regions))
+}
+
 /// Cut one word of the window character set, applying the VDP flips.
 pub(crate) fn cut_word(
     strip: &crate::surface::Sheet,

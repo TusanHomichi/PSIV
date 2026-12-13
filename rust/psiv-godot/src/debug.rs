@@ -214,7 +214,7 @@ impl Field {
             reports.extend(screen.bind().cache_reports());
         }
         if let Some(window) = self.dialogue.as_ref() {
-            reports.push(window.bind().cache_report());
+            reports.extend(window.bind().cache_reports());
         }
         use crate::named_caches::CacheReport;
         reports.push(CacheReport::textures(

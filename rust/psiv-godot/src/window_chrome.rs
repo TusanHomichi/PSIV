@@ -14,7 +14,7 @@ use godot::prelude::*;
 
 use psiv_data::{DialogueSet, Role};
 pub(crate) use psiv_frame::window::nine_slice;
-use psiv_frame::window::{pack_window_atlas, role_specs, strip_cell};
+use psiv_frame::window::{pack_window_atlas, role_specs};
 
 /// Shared field-window z-index: above field actors and sprites, below screen transitions.
 pub(crate) const OVERLAY_Z_INDEX: i32 = 1000;
@@ -100,26 +100,6 @@ impl WindowTiles {
             src: self.region(role),
         }
     }
-}
-
-/// The window strip's 8x8 cell for plane word `pattern`, with the word's
-/// flip bits (`$0800` H, `$1000` V) applied.
-pub(crate) fn cut_word(
-    strip: &Gd<Image>,
-    pattern: u16,
-    flip_h: bool,
-    flip_v: bool,
-) -> Option<Gd<ImageTexture>> {
-    let (x, y, width, height) = strip_cell(pattern)?;
-    let region = Rect2i::new(Vector2i::new(x, y), Vector2i::new(width, height));
-    let mut cell = strip.get_region(region)?;
-    if flip_h {
-        cell.flip_x();
-    }
-    if flip_v {
-        cell.flip_y();
-    }
-    ImageTexture::create_from_image(&cell)
 }
 
 /// Convert an unscaled frame or atlas rectangle into Godot coordinates.

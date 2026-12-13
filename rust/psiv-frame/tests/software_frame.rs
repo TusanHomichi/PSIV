@@ -279,3 +279,49 @@ fn a_screen_the_slice_does_not_draw_is_refused() {
         "the camp's windows are not this slice's"
     );
 }
+
+#[test]
+fn the_client_plane_and_the_indexed_verifier_agree_through_reveal() {
+    use psiv_frame::{dialogue::DialoguePlane, surface::Sheet};
+    let (data, renderer) = sandbox();
+    let pack_dir = psiv_testkit::sandbox_pack();
+    let pack = PackOverlay::base(&pack_dir);
+    let load = |path: &str| Some(Sheet::read_indexed(&pack, path).unwrap());
+    let mut plane = DialoguePlane::load(&data.dialogue().unwrap(), load).unwrap();
+    let mut session = talking(data);
+    let mut widths = std::collections::BTreeSet::new();
+    let mut reveals = std::collections::BTreeSet::new();
+    for _ in 0..600 {
+        let view = session.runtime().dialogue_view().unwrap();
+        if let Some(id) = view.portrait {
+            plane.cache_portrait(id, load).unwrap();
+        }
+        widths.insert(view.open_cells);
+        reveals.insert(view.revealed);
+        let before = observed(&session);
+        let (surface, missing) = plane.draw(&view).unwrap();
+        assert!(missing.is_empty());
+        let shown = surface.layer();
+        let indexed = renderer.render(&session).unwrap();
+        assert_eq!(observed(&session), before);
+        assert!(
+            shown.rgb() == indexed.rgb(),
+            "open {} revealed {}",
+            view.open_cells,
+            view.revealed
+        );
+        // Pixels without coverage can look identical to black ink.
+        for (i, rgba) in surface.rgba().as_chunks::<4>().0.iter().enumerate() {
+            let at = Rect::new((i % WIDTH) as i32, (i / WIDTH) as i32, 1, 1);
+            assert_eq!(rgba[3] == 255, indexed.covered(at).is_ok(), "{at}");
+        }
+        if view.open_cells >= 34 && view.revealed == view.total {
+            break;
+        }
+        session.frame(Pad::NEUTRAL);
+    }
+    assert!(widths.len() > 1 && widths.contains(&34));
+    assert!(reveals.len() > 1);
+    let view = session.runtime().dialogue_view().unwrap();
+    assert_eq!(view.revealed, view.total);
+}

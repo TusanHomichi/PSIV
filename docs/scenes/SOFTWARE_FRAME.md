@@ -17,10 +17,21 @@ covers only the regions drawn and checked below.
 ## The dialogue window
 
 The frame draws the field dialogue window from the native session and the
-pack. It uses
-the window, font, portrait and arrow art, the runtime’s `dialogue_view`
-and CRAM line 2. Godot consumes the same draw list. The comparison reads
-the reference image separately from the software renderer.
+pack. It uses the window, font, portrait and arrow art, the runtime’s
+`dialogue_view` and CRAM line 2. `DialoguePlane` draws a transparent
+320×224 surface from the mounted RGBA sheets. The indexed verifier
+and this plane share the drawing order, atlas, offsets and source
+rectangles. The client decodes custom images, uploads one texture and
+applies its live window shader. It can recolour a held page without a
+redraw. A missing portrait leaves its rectangle clear. An invalid
+source rectangle refuses the draw. Translucent replacement art blends
+into the plane in straight alpha before the shader runs. A blend that
+produces a palette colour may therefore recolour differently from the
+old shader applied to individual tiles.
+
+Only the portraits requested by the current pack occupy the growing
+Rust cache. The native memory probe counts those sheets against the
+pack limit and tracks the one reusable Godot texture separately.
 
 `rust/psiv-frame/tests/oracle_window.rs` plays the `retained-window-page`
 fixture headless: the event starts before session frame 30, `RetailPace`
@@ -28,7 +39,9 @@ dismisses pages as `PSIV_DEBUG_RETAIL_PACE` does, and the session stops where
 certify's tick 511 shows it: its `main_frame_count` is pinned to the native
 state dump's at that tick. It then compares two regions of frame 7797,
 through `psiv-compare`'s `region_rmse` and `first_mismatch`: the window
-`(24,160)` 272x48 and the portrait `(40,104)` 48x48. Both are `rmse=0`, and a
+`(24,160)` 272x48 and the portrait `(40,104)` 48x48. At that hold the
+mounted RGBA pixels before the shader also match both regions exactly.
+The indexed comparisons give `rmse=0`, and a
 pixel perturbed in each region is reported as the first mismatch at that
 pixel. The test skips if the local pack or frame is missing. Other errors
 reading the frame fail the test.
