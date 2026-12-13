@@ -4,6 +4,7 @@
 //! enemy anchors. The caller selects the mounted or on-foot art and draws
 //! the resulting blits in order. The stage and body sprites stay separate.
 
+mod chrome;
 mod command_window;
 pub mod damage;
 mod draw;
@@ -12,7 +13,9 @@ pub mod geometry;
 pub mod layout;
 mod menu_draw;
 mod options;
+pub mod palette;
 mod pattern;
+pub mod setup;
 mod status;
 #[cfg(test)]
 mod tests;
@@ -28,6 +31,7 @@ use psiv_runtime::BattleView;
 use crate::Rect;
 use crate::menu_font::{CELL, retail_glyphs};
 use crate::window::nine_slice;
+pub use chrome::{BattleChrome, CommandTiles, Pictures};
 use damage::{DamageWord, damage_cells};
 pub use flips::FlippedWord;
 pub use pattern::{Pattern, tile_rgba};

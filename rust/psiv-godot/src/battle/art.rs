@@ -13,11 +13,12 @@ use godot::classes::{Image, ImageTexture, image::Format};
 use godot::prelude::*;
 use psiv_data::{
     BackgroundArtFile, CharacterArtFile, EnemyArtFile, EnemyAttackArtEntry, EnemyAttackArtFile,
-    EnemyOverlayEntry, EnemyOverlayFile, EnemyPaletteFileLayout,
+    EnemyOverlayEntry, EnemyOverlayFile,
 };
 
 use super::enemy_overlay::{AnimationPiece, AttackAnimation, EnemyAnimation};
 use crate::pack_assets::PackAssets;
+use psiv_frame::battle::palette::{EnemyPaletteLayout, parse_word};
 use psiv_frame::battle::window_lines::WindowLines;
 
 /// Parsed battle art, with no Godot objects retained between battles.
@@ -58,22 +59,6 @@ pub(crate) struct EnemyArt {
 #[derive(Clone)]
 pub(crate) struct CharacterArt {
     pub(crate) poses: BTreeMap<u8, String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct EnemyPaletteLayout {
-    pub(crate) first_table_index: usize,
-    pub(crate) fixed_colors: BTreeMap<usize, u16>,
-    pub(crate) ui_color_14: u16,
-    pub(crate) index_15_by_line: BTreeMap<u8, u16>,
-}
-
-fn parse_word(text: &str) -> Result<u16, String> {
-    let digits = text
-        .strip_prefix("0x")
-        .or_else(|| text.strip_prefix("0X"))
-        .unwrap_or(text);
-    u16::from_str_radix(digits, 16).map_err(|e| format!("invalid CRAM word {text:?}: {e}"))
 }
 
 impl BattleArt {
@@ -170,31 +155,6 @@ impl BattleArt {
             .map(|entry| (entry.id, entry))
             .collect();
 
-        let EnemyPaletteFileLayout {
-            first_table_index,
-            fixed_colors: fixed_color_words,
-            ui_color_14,
-            index_15_by_cram_line: index_15_words,
-        } = enemy_file.palette_layout;
-        let fixed_colors = fixed_color_words
-            .iter()
-            .map(|(index, word)| {
-                let index = index
-                    .parse::<usize>()
-                    .map_err(|e| format!("invalid enemy palette index {index:?}: {e}"))?;
-                Ok((index, parse_word(word)?))
-            })
-            .collect::<Result<BTreeMap<_, _>, String>>()?;
-        let index_15_by_line = index_15_words
-            .iter()
-            .map(|(line, word)| {
-                let line = line
-                    .parse::<u8>()
-                    .map_err(|e| format!("invalid enemy CRAM line {line:?}: {e}"))?;
-                Ok((line, parse_word(word)?))
-            })
-            .collect::<Result<BTreeMap<_, _>, String>>()?;
-
         Ok(BattleArt {
             enemies,
             characters,
@@ -205,12 +165,7 @@ impl BattleArt {
                 .collect(),
             enemy_overlays,
             enemy_attacks,
-            enemy_palette: EnemyPaletteLayout {
-                first_table_index,
-                fixed_colors,
-                ui_color_14: parse_word(&ui_color_14)?,
-                index_15_by_line,
-            },
+            enemy_palette: enemy_file.palette_layout.try_into()?,
             line_3_by_vehicle,
             fusion,
         })
@@ -235,19 +190,8 @@ impl BattleArt {
             .collect()
     }
 
-    /// The on-foot battle's lines for the window and font art: index 14 is
-    /// `UI_COLOR_14` on lines 0 to 2, and index 15 the ink the menu font and
-    /// the HP/TP labels take on each line, the layout's per-line words
-    /// (`ps4.asm:7654`, `loc_7634`).
     pub(crate) fn window_lines(&self) -> WindowLines {
-        let word = |line: u8| {
-            self.enemy_palette
-                .index_15_by_line
-                .get(&line)
-                .copied()
-                .unwrap_or(0x0EEE)
-        };
-        WindowLines::on_foot(self.enemy_palette.ui_color_14, [word(0), word(1), word(2)])
+        self.enemy_palette.window_lines()
     }
 
     /// CRAM line 3 with `Vehicle_Index` `vehicle`, indices 1-15.
