@@ -6,12 +6,12 @@ use std::collections::BTreeMap;
 
 use psiv_core::battle::{FighterId, Side};
 use psiv_data::{CommandUiArt, DamageDigitArt, DialogueSet, PackOverlay};
-use psiv_runtime::{AttackView, BattleView};
+use psiv_runtime::{AttackView, BattleFrame, BattleView};
 
 use super::art::{BattleArt, Pictures as Source};
 use super::attack::{self, Attack, AttackSheets};
 use super::enemy::EnemyBody;
-use super::geometry::enemy_sprite_origin;
+use super::loading::{Loading, Plane};
 use super::party::PartyPlane;
 use super::setup::BattleSetup;
 use super::{BattleChrome, CommandTiles, DrawList, Pictures};
@@ -19,14 +19,14 @@ use crate::surface::{Sheet, Surface};
 
 /// Changes to one slot, including what happens when Fusion or a form
 /// change reloads it. A missing status leaves the current body in place.
-pub struct EnemyCue<'a> {
+struct EnemyCue<'a> {
     pub replacement: Option<(u16, u8)>,
     pub visible: Option<bool>,
     pub attack: Option<&'a AttackView>,
 }
 
 #[must_use]
-pub fn enemy_cue(view: &BattleView, fighter: FighterId, current: u16) -> EnemyCue<'_> {
+fn enemy_cue(view: &BattleView, fighter: FighterId, current: u16) -> EnemyCue<'_> {
     let status = view.enemies.iter().find(|e| e.fighter == fighter.get());
     EnemyCue {
         replacement: status
@@ -50,23 +50,26 @@ struct Enemy {
 impl Enemy {
     fn new(
         art: &BattleArt,
-        assets: &PackOverlay,
+        assets: &impl Source,
         fighter: FighterId,
         id: u16,
         position: u8,
         phase: usize,
     ) -> Result<Self, String> {
-        let (w, h) = art
-            .enemy_size(id)
-            .ok_or_else(|| format!("no size for enemy {id}"))?;
-        let (x, y) = enemy_sprite_origin(position, w, h);
+        let (at, body) = art.placed_enemy(assets, id, position, phase)?;
         Ok(Self {
             fighter,
             id,
-            at: [x, y],
+            at,
             visible: true,
-            body: art.enemy_body(assets, id, position, phase)?,
-            sheets: art.enemy_attack(assets, id, position)?,
+            body,
+            sheets: match art.enemy_attack(assets, id, position) {
+                Ok(sheets) => sheets,
+                Err(error) => {
+                    assets.invalid_art(error)?;
+                    None
+                }
+            },
             attack: None,
         })
     }
@@ -92,19 +95,26 @@ impl Enemy {
     }
 }
 
+/// The parts of a battle that change with the formation or an observed
+/// frame. The client can reuse its window art across encounters and supply
+/// its native image decoder, while tests can open the same pack directly.
+pub struct BattleCanvas {
+    background: Option<Sheet>,
+    party: PartyPlane,
+    enemies: Vec<Enemy>,
+    anchors: BTreeMap<u8, u8>,
+    windows: Option<DrawList>,
+}
+
 /// The battle stage at 320 by 224, including its window and cursor plane.
 /// The field, the upload interval and the shell's display effects have
 /// separate lifetimes. Use [`super::loading::Loading`] during upload.
 pub struct Stage<'a> {
     assets: &'a PackOverlay,
     art: &'a BattleArt,
-    background: Sheet,
-    party: PartyPlane,
-    enemies: Vec<Enemy>,
-    anchors: BTreeMap<u8, u8>,
+    canvas: BattleCanvas,
     chrome: BattleChrome,
     commands: CommandTiles,
-    windows: Option<DrawList>,
 }
 
 impl<'a> Stage<'a> {
@@ -137,6 +147,71 @@ impl<'a> Stage<'a> {
             None => BattleChrome::on_foot(&pictures, dialogue, &lines),
         }
         .ok_or("invalid battle window art")?;
+        Ok(Self {
+            assets,
+            art,
+            canvas: BattleCanvas::prepare(assets, art, setup)?,
+            chrome,
+            commands,
+        })
+    }
+
+    /// Consume one runtime frame. The returned view can still supply
+    /// diagnostics without allowing another update for the same loop.
+    pub fn observe(&mut self, frame: BattleFrame) -> Result<BattleView, String> {
+        self.canvas
+            .observe(self.assets, self.art, &self.chrome, frame)
+    }
+
+    /// Repaint the last observed frame without advancing any clock.
+    pub fn draw(&self, out: &mut Surface) -> Result<(), String> {
+        self.canvas.draw(out, &self.chrome, &self.commands)
+    }
+}
+
+/// One enemy's live paint parameters for native diagnostics. A sheet has
+/// separate high and low priorities. A flash only tints the body.
+pub struct EnemyDraw {
+    pub fighter: FighterId,
+    pub enemy_id: u16,
+    pub visible: bool,
+    pub effect: Option<Effect>,
+    pub elapsed: Option<u16>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Effect {
+    Sheet,
+    Flash([u8; 4]),
+}
+
+impl Enemy {
+    fn draw_state(&self) -> EnemyDraw {
+        let effect = self.sample().map(|sample| match sample {
+            Attack::Sheet { .. } => Effect::Sheet,
+            Attack::Flash(tint) => Effect::Flash(tint),
+        });
+        EnemyDraw {
+            fighter: self.fighter,
+            enemy_id: self.id,
+            visible: self.visible,
+            effect,
+            elapsed: self
+                .attack
+                .as_ref()
+                .filter(|_| effect.is_some())
+                .map(|a| a.elapsed),
+        }
+    }
+}
+
+impl BattleCanvas {
+    /// Resolve the formation once, before the loader or the first direct view.
+    pub fn prepare(
+        assets: &impl Source,
+        art: &BattleArt,
+        setup: &BattleSetup,
+    ) -> Result<Self, String> {
         let mut anchors = BTreeMap::new();
         let mut enemies = Vec::with_capacity(setup.enemies.len());
         for actor in &setup.enemies {
@@ -147,46 +222,82 @@ impl<'a> Stage<'a> {
             if anchors.insert(id, actor.position).is_some() {
                 return Err(format!("duplicate enemy fighter {id}"));
             }
-            enemies.push(Enemy::new(
+            match Enemy::new(
                 art,
                 assets,
                 fighter,
                 actor.enemy_id,
                 actor.position,
                 setup.enemy_animation_phase_ticks,
-            )?);
+            ) {
+                Ok(enemy) => enemies.push(enemy),
+                Err(error) => assets.invalid_art(error)?,
+            }
         }
         Ok(Self {
-            assets,
-            art,
-            background: art.background(assets, setup.background)?,
+            background: match art.background(assets, setup.background) {
+                Ok(picture) => Some(picture),
+                Err(error) => {
+                    assets.invalid_art(error)?;
+                    None
+                }
+            },
             party: PartyPlane::load(art, assets, setup)?,
             enemies,
             anchors,
-            chrome,
-            commands,
             windows: None,
         })
     }
 
-    /// The caller supplies the session's loop signal. Advance the old
-    /// pieces first (`GameMode_Battle`, ps4.asm:947-966). A replacement
-    /// starts with fresh timers and a new freeze takes effect afterwards.
+    /// Freeze the exact pose about to roll onto the field. No GPU readback
+    /// or second decode is needed to choose the first animation frame.
+    pub fn loading(&self) -> Loading {
+        Loading {
+            background: self
+                .background
+                .as_ref()
+                .map(|sheet| Plane::from_sheet(sheet, [0, 0])),
+            enemies: self
+                .enemies
+                .iter()
+                .map(|e| (e.fighter, Plane::from_sheet(e.body.picture(), e.at)))
+                .collect(),
+        }
+    }
+
+    pub fn enemies(&self) -> impl Iterator<Item = EnemyDraw> + '_ {
+        self.enemies.iter().map(Enemy::draw_state)
+    }
+
+    /// Piece clocks on the first enemy, in cartridge order.
+    pub fn overlay_clocks(&self) -> Vec<(usize, u8)> {
+        self.enemies
+            .first()
+            .map_or_else(Vec::new, |e| e.body.clocks())
+    }
+
+    /// Advance old pieces before applying the view. A replacement starts
+    /// with fresh timers and a new freeze takes effect afterwards.
     pub fn observe(
         &mut self,
-        view: &BattleView,
-        advance_enemy_overlays: bool,
-    ) -> Result<(), String> {
+        assets: &impl Source,
+        art: &BattleArt,
+        chrome: &BattleChrome,
+        frame: BattleFrame,
+    ) -> Result<BattleView, String> {
         self.windows = None;
+        let view = super::enemy::observe_loop(frame, self.enemies.iter_mut().map(|e| &mut e.body))?;
         for enemy in &mut self.enemies {
-            if advance_enemy_overlays {
-                enemy.body.advance();
-            }
             let fighter = enemy.fighter;
-            let cue = enemy_cue(view, fighter, enemy.id);
+            let cue = enemy_cue(&view, fighter, enemy.id);
             if let Some((id, position)) = cue.replacement {
-                *enemy = Enemy::new(self.art, self.assets, fighter, id, position, 0)?;
-                self.anchors.insert(fighter.get(), position);
+                match Enemy::new(art, assets, fighter, id, position, 0) {
+                    Ok(next) => {
+                        *enemy = next;
+                        self.anchors.insert(fighter.get(), position);
+                    }
+                    Err(error) => assets.invalid_art(error)?,
+                }
             }
             if let Some(visible) = cue.visible {
                 enemy.visible = visible;
@@ -196,35 +307,47 @@ impl<'a> Stage<'a> {
                 .set_frozen_piece(cue.attack.and_then(|a| a.frozen_overlay));
             enemy.attack = cue.attack.cloned();
         }
-        self.party.observe(view, self.art, self.assets)?;
-        let windows = self.chrome.draw_list(view, &self.anchors);
+        self.party.observe(&view, art, assets)?;
+        let windows = chrome.draw_list(&view, &self.anchors);
         if !windows.unknown_skills.is_empty() {
-            return Err(format!(
+            assets.invalid_art(format!(
                 "unknown vehicle skills {:?}",
                 windows.unknown_skills
-            ));
+            ))?;
         }
         self.windows = Some(windows);
-        Ok(())
+        Ok(view)
     }
 
     /// Produce the last observed frame without touching any clock. A
     /// rejected view or invalid blit cannot leave a previous result visible.
-    pub fn draw(&self, out: &mut Surface) -> Result<(), String> {
-        if let Err(error) = self.paint(out) {
+    pub fn draw(
+        &self,
+        out: &mut Surface,
+        chrome: &BattleChrome,
+        commands: &CommandTiles,
+    ) -> Result<(), String> {
+        if let Err(error) = self.paint(out, chrome, commands) {
             out.clear();
             return Err(error);
         }
         Ok(())
     }
 
-    fn paint(&self, out: &mut Surface) -> Result<(), String> {
+    fn paint(
+        &self,
+        out: &mut Surface,
+        chrome: &BattleChrome,
+        commands: &CommandTiles,
+    ) -> Result<(), String> {
         let windows = self.windows.as_ref().ok_or("no accepted battle view")?;
         out.pixels_mut().fill([0, 0, 0, 255]);
-        out.sprite(&self.background, [0, 0], false, None);
+        if let Some(background) = &self.background {
+            out.sprite(background, [0, 0], false, None);
+        }
         paint_sprites(out, &self.enemies, &self.party)?;
-        self.chrome
-            .paint(windows, &self.commands, out)
+        chrome
+            .paint(windows, commands, out)
             .map_err(|bad| format!("cannot draw battle window {bad:?}"))
     }
 }
@@ -232,8 +355,8 @@ impl<'a> Stage<'a> {
 fn paint_sprites(out: &mut Surface, enemies: &[Enemy], party: &PartyPlane) -> Result<(), String> {
     let visible = || enemies.iter().filter(|e| e.visible);
     for enemy in visible() {
-        let tint = match enemy.sample() {
-            Some(Attack::Flash(tint)) => Some(tint),
+        let tint = match enemy.draw_state().effect {
+            Some(Effect::Flash(tint)) => Some(tint),
             _ => None,
         };
         out.sprite(enemy.body.picture(), enemy.at, false, tint);

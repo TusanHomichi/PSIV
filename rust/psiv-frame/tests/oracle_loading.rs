@@ -10,7 +10,7 @@ use psiv_core::StepFrames;
 use psiv_data::{BattleFiles, GameData, PackOverlay};
 use psiv_frame::{
     Rect,
-    battle::{art::BattleArt, loading::Loading, setup::BattleSetup},
+    battle::{art::BattleArt, loading::Loading, setup::BattleSetup, stage::BattleCanvas},
     surface::Surface,
 };
 use psiv_runtime::{BattleStart, Pad, RetailPace, encounter_entry_fixture, scene_fixture};
@@ -109,6 +109,7 @@ fn check(expected: BattleStart, pins: &[Pin]) {
     let mut pace = RetailPace::default();
     let mut pictures = None;
     let mut surface = Surface::default();
+    let mut client = Surface::default();
     let mut compared = 0;
     let mut seen = 0;
     let mut previous = None;
@@ -131,15 +132,27 @@ fn check(expected: BattleStart, pins: &[Pin]) {
         let prior = std::mem::replace(&mut previous, view);
         if let Some(view) = view {
             assert_eq!(view.start, expected);
-            let stage = pictures.get_or_insert_with(|| {
+            let (stage, from_canvas) = pictures.get_or_insert_with(|| {
                 let setup = BattleSetup::from_load(&files, session.runtime(), view).unwrap();
                 assert_eq!(
                     setup.enemy_animation_phase_ticks,
                     view.enemy_animation_phase_ticks
                 );
-                Loading::prepare(&assets, &art, &setup).unwrap()
+                let canvas = BattleCanvas::prepare(&assets, &art, &setup).unwrap();
+                (
+                    Loading::prepare(&assets, &art, &setup).unwrap(),
+                    canvas.loading(),
+                )
             });
             stage.draw(view, &mut surface);
+            // The client reuses the already-loaded bodies. Keep the direct
+            // loader independent of party and attack art, and check both
+            // paths even on the intermediate rows between reference frames.
+            from_canvas.draw(view, &mut client);
+            assert!(
+                surface.rgba() == client.rgba(),
+                "prepared canvas at tick {tick}"
+            );
         }
         let Some(pin) = pins.iter().find(|p| p.tick == tick) else {
             continue;
@@ -174,7 +187,7 @@ fn check(expected: BattleStart, pins: &[Pin]) {
 
         let differs = |wrong, reason| {
             let mut other = Surface::default();
-            pictures.as_ref().unwrap().draw(wrong, &mut other);
+            pictures.as_ref().unwrap().0.draw(wrong, &mut other);
             let image = reference::rgb(&other.layer());
             assert!(
                 first_mismatch(&image, &oracle, region).unwrap().is_some(),

@@ -153,8 +153,14 @@ All seven comparisons have zero error. Only the two early palette levels
 are pinned for the ordinary encounter. The story battle also exercises
 the moving planes, their arrival and the hold before the opening roll.
 Synthetic sheets check overlapping enemies, reserve slots, clipped bodies,
-row limits and palette channels. The native stage checks still exercise
-the client's camera, bars, objects and release of the loading texture.
+row limits and palette channels. The native stage checks exercise
+the camera, scene bars, enabled enemies and handoff from the loader to
+the first ordinary battle frame. On every sample, the probe checks the
+position and size of the single display sprite. Enabled bodies can still
+be partly or entirely behind the row mask. With a live renderer the probe
+also reads back the texture and compares all 320×224 pixels against the
+prepared surface. Set `PSIV_LOAD_REQUIRE_UPLOADS=1` to require all 21
+readbacks. A headless geometry run records zero in `checked_uploads`.
 
 ## The battle plane
 
@@ -175,10 +181,10 @@ of the windows alone.
 
 `PartyPlane` selects a pose and the last target pivot for each visible
 fighter, then mirrors the two Fusion pieces around their anchors. A vehicle
-panel replaces the on-foot bodies. Godot uploads the windows and party as
-separate reusable textures. The party texture sits between the low and high
-attack objects. Godot retains the stage background and the enemy nodes,
-including the textures and tint the client probes inspect.
+panel replaces the on-foot bodies. Both the client and the software tests
+draw the whole battle with `BattleCanvas`. Godot reuses a single texture
+for the entry sweep and the battle, including the windows and cursor.
+Closing a battle releases its poses, attack sheets and overlay clocks.
 
 `BattleArt` reads the mounted picture tables and assembles the slot's
 CRAM line. `EnemyBody` holds a separate timer for each piece. A tick
@@ -189,8 +195,11 @@ selects its [two priority pictures](../battle/BATTLE_ANIMATIONS.md)
 and one shared position, or a tint for a deferred attack. The bridge
 decodes mod formats and uploads the pixels. It reports unrecognised
 colours and leaves them as supplied. The software comparison rejects
-such a sheet. A replacement rectangle outside its source or body is
-reported when the animation loads.
+such a sheet. If a replacement rectangle leaves its source or body, the
+client reports the error and keeps the base pose. A missing background
+leaves black behind the actors, and a wrong-sized one draws at the origin
+after a diagnostic. The software comparisons require complete art with
+the expected geometry.
 
 ```sh
 cargo test --manifest-path rust/Cargo.toml -p psiv-frame --lib battle::

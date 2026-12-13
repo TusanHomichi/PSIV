@@ -42,9 +42,9 @@ pub struct BattleArt {
 pub trait Pictures {
     fn sheet(&self, path: &str) -> Result<Sheet, String>;
 
-    /// Software coverage requires every declared actor. An interactive
-    /// client may report the broken asset and keep the remaining actors.
-    fn missing_actor(&self, error: String) -> Result<(), String> {
+    /// Software comparisons require complete art. The interactive client
+    /// reports a broken asset and can retain the rest of the scene.
+    fn invalid_art(&self, error: String) -> Result<(), String> {
         Err(error)
     }
 
@@ -247,11 +247,11 @@ impl BattleArt {
             .ok_or_else(|| format!("unknown battle background {index}"))?;
         let sheet = assets.sheet(path)?;
         if sheet.bounds() != super::geometry::BACKGROUND {
-            return Err(format!(
+            assets.invalid_art(format!(
                 "battle background {index} has bounds {}, expected {}",
                 sheet.bounds(),
                 super::geometry::BACKGROUND
-            ));
+            ))?;
         }
         Ok(sheet)
     }
@@ -301,10 +301,27 @@ impl BattleArt {
     ) -> Result<EnemyBody, String> {
         let art = self.record(id)?;
         let base = self.enemy_base(assets, id, position)?;
-        EnemyBody::load(base, self.enemy_overlays.get(&id), phase, |path| {
+        let mut body = EnemyBody::still(base);
+        if let Err(error) = body.install_overlays(self.enemy_overlays.get(&id), phase, |path| {
             self.paint(assets, art, path, position, None)
-        })
-        .map_err(|error| format!("enemy {id}: {error}"))
+        }) {
+            assets.invalid_art(format!("enemy {id}: {error}"))?;
+        }
+        Ok(body)
+    }
+
+    pub(super) fn placed_enemy(
+        &self,
+        assets: &impl Pictures,
+        id: u16,
+        position: u8,
+        phase: usize,
+    ) -> Result<([i32; 2], EnemyBody), String> {
+        let (w, h) = self
+            .enemy_size(id)
+            .ok_or_else(|| format!("no size for enemy {id}"))?;
+        let (x, y) = super::geometry::enemy_sprite_origin(position, w, h);
+        Ok(([x, y], self.enemy_body(assets, id, position, phase)?))
     }
 
     pub fn enemy_attack(

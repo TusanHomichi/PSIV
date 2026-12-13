@@ -3,7 +3,6 @@
 //! A prepared plane is a snapshot, so idle clocks cannot drift mid-roll.
 
 use super::art::{BattleArt, Pictures};
-use super::geometry::enemy_sprite_origin;
 use super::setup::BattleSetup;
 use crate::surface::{Sheet, Surface};
 use crate::{HEIGHT, WIDTH};
@@ -76,17 +75,13 @@ impl Loading {
         for actor in &setup.enemies {
             let id = FighterId::new(actor.fighter_id)
                 .ok_or_else(|| format!("bad enemy slot {}", actor.fighter_id))?;
-            let (w, h) = art
-                .enemy_size(actor.enemy_id)
-                .ok_or_else(|| format!("no size for enemy {}", actor.enemy_id))?;
-            let (x, y) = enemy_sprite_origin(actor.position, w, h);
-            let body = art.enemy_body(
+            let (at, body) = art.placed_enemy(
                 assets,
                 actor.enemy_id,
                 actor.position,
                 setup.enemy_animation_phase_ticks,
             )?;
-            enemies.push((id, Plane::from_sheet(body.picture(), [x, y])));
+            enemies.push((id, Plane::from_sheet(body.picture(), at)));
         }
         Ok(Self {
             background,
@@ -94,16 +89,19 @@ impl Loading {
         })
     }
 
+    /// The bodies enabled for this load frame, including those still
+    /// masked by the upload boundary. Later slots have priority.
+    pub fn visible(&self, view: BattleLoadView) -> impl DoubleEndedIterator<Item = &Plane> {
+        self.enemies
+            .iter()
+            .filter(move |(id, _)| view.enemy_visible(*id))
+            .map(|(_, plane)| plane)
+    }
+
     /// Overwrite a whole frame. The two scroll registers wrap separately
     /// on the 256-pixel planes. Compare row limits *after* scrolling.
     pub fn draw(&self, view: BattleLoadView, surface: &mut Surface) {
-        let front_pixel = |x, y| {
-            self.enemies
-                .iter()
-                .rev()
-                .filter(|(id, _)| view.enemy_visible(*id))
-                .find_map(|(_, plane)| plane.pixel(x, y))
-        };
+        let front_pixel = |x, y| self.visible(view).rev().find_map(|plane| plane.pixel(x, y));
         let pixels = surface.pixels_mut();
         for y in 0..HEIGHT as i32 {
             let by = (y + i32::from(view.background_y)) & 255;

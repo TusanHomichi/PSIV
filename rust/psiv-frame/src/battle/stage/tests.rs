@@ -20,7 +20,7 @@ fn enemy(fighter: u8) -> Enemy {
         })
     })
     .unwrap();
-    let body = EnemyBody::load(strip(&[fighter; 4]), None, 0, |_| unreachable!()).unwrap();
+    let body = EnemyBody::still(strip(&[fighter; 4]));
     Enemy {
         fighter: FighterId::new(fighter).unwrap(),
         id: 42,
@@ -59,13 +59,9 @@ fn attack_children_straddle_the_party_and_hide_with_their_parent() {
 #[test]
 fn a_flash_only_tint_preserves_alpha_and_restores_the_original_body() {
     let mut actor = enemy(6);
-    actor.body = EnemyBody::load(
+    actor.body = EnemyBody::still(
         Sheet::from_rgba(2, 1, vec![35, 255, 128, 255, 210, 210, 210, 0]).unwrap(),
-        None,
-        0,
-        |_| unreachable!(),
-    )
-    .unwrap();
+    );
     let mut attack = playback::view();
     attack.event.sprite_sheet_proven = false;
     actor.attack = Some(attack);

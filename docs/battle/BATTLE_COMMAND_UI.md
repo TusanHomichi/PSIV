@@ -19,10 +19,11 @@ resolved in favour of the decoded layout.
 command cursor, 36×6 status window with its separator holes, HP/TP labels
 and number glyphs. Its geometry and layout tests read the decoded files
 when present and check rectangles, text origins, tile runs and sprite
-coordinates. The frame crate builds the sheets and draws one transparent
-320×224 plane in `rust/psiv-frame/src/battle/chrome.rs`. The bridge loads
-the pictures and uploads that plane in
-`rust/psiv-godot/src/battle/ui/draw.rs`.
+coordinates. The frame crate builds the sheets in
+`rust/psiv-frame/src/battle/chrome.rs` and paints the windows over the
+assembled stage in `rust/psiv-frame/src/battle/stage.rs`. The bridge loads
+the pictures and uploads one 320×224 texture in
+`rust/psiv-godot/src/battle/ui/mod.rs`.
 
 `PSIV_DEBUG_BATTLE=0x88` is the command-idle fixture: Chaz, Alys and Hahn with
 25/10, 53/40 and 21/25 HP/TP against two Zoran Bults at the decoded body

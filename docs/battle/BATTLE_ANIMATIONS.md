@@ -237,10 +237,10 @@ they are not collapsed into ordinary enemy mapping classifications.
 
 `BattleAnimationEvent` carries the full duration vector. Rust playback uses the
 cumulative vector for variable, selector, and oracle-observed clocks, while
-fixed records use a repeated vector. Exact composition uses a child `Sprite2D`
-with frames rendered from the ROM; a record whose art is deferred keeps the
-body flash. Hidden selector frames remain transparent attack frames, not
-flashes.
+fixed records use a repeated vector. The battle painter puts the low and
+high portions of each attack on opposite sides of the party. A record
+whose art is deferred keeps the body flash. A hidden selector frame
+draws nothing and leaves the body untinted.
 
 The unittest fixtures cover newly exact records from distinct decoder paths:
 

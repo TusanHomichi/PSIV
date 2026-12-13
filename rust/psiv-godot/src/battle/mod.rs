@@ -11,8 +11,6 @@
 //! the frame the presentation closes on.
 
 mod art;
-mod attack;
-mod enemy_overlay;
 mod fixtures;
 mod ui;
 
@@ -25,7 +23,7 @@ use psiv_runtime::{BattleStart, BattleView, RuntimeEvent, Session};
 
 use super::Field;
 
-use psiv_frame::battle::setup::{BattleSetup, EnemyPlacement};
+use psiv_frame::battle::setup::{BattleSetup, fixture_frame};
 
 pub(super) struct FieldVisibility {
     map: bool,
@@ -113,8 +111,7 @@ impl Field {
         let Some(setup) = setup else {
             return false;
         };
-        self.begin_battle_presentation(setup, &label);
-        true
+        self.begin_battle_presentation(setup, &label)
     }
 
     /// Presents what a battle frame produced: its faults, the retail sound
@@ -144,17 +141,10 @@ impl Field {
                 session.abort_battle();
             }
         }
-        if let Some(view) = battle.view {
-            // GameMode_Battle runs Battle_UpdateEnemySprites/Battle_RunObjects
-            // once per loop (ps4.asm:947-966). Use the runtime's loop signal,
-            // including the first call, to hold overlays during upload lag.
-            // Apply the view afterwards so a new attack pose starts at age 0.
-            if battle.advance_enemy_overlays
-                && let Some(screen) = self.battle_screen.as_mut()
-            {
-                screen.bind_mut().advance_animation();
-            }
-            self.set_battle_view(view);
+        if battle.view.is_some()
+            && let Some(screen) = self.battle_screen.as_mut()
+        {
+            screen.bind_mut().present(battle);
         }
     }
 
@@ -173,12 +163,14 @@ impl Field {
         self.present_battle_frame(frame);
     }
 
-    fn begin_battle_presentation(&mut self, setup: BattleSetup, label: &str) {
+    fn begin_battle_presentation(&mut self, setup: BattleSetup, label: &str) -> bool {
         let Some(screen) = self.battle_screen.as_mut() else {
             godot_error!("battle started without a BattleScreen node");
-            return;
+            return false;
         };
-        screen.bind_mut().begin(setup);
+        if !screen.bind_mut().begin(setup) {
+            return false;
+        }
         self.hide_field_for_battle();
         // Stage coordinates start at the battle frame's origin. Scene bars
         // must follow this camera change on the first loading frame too.
@@ -190,6 +182,7 @@ impl Field {
         }
         self.place_letterbox();
         godot_print!("battle started: {label}");
+        true
     }
 
     pub(super) fn present_battle_load(&mut self, view: psiv_runtime::BattleLoadView) {
@@ -205,17 +198,19 @@ impl Field {
             let Some(setup) = setup else {
                 return;
             };
-            self.begin_battle_presentation(setup, "loading");
+            if !self.begin_battle_presentation(setup, "loading") {
+                return;
+            }
         }
         if let Some(screen) = self.battle_screen.as_mut() {
             screen.bind_mut().draw_load(view);
         }
     }
 
-    /// Hands the node this frame's view.
-    pub(crate) fn set_battle_view(&mut self, view: BattleView) {
+    /// Install a diagnostic fixture at its seeded phase.
+    fn set_fixture_view(&mut self, view: BattleView) {
         if let Some(screen) = self.battle_screen.as_mut() {
-            screen.bind_mut().set_view(view);
+            screen.bind_mut().present(fixture_frame(view));
         }
     }
 

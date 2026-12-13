@@ -220,7 +220,11 @@ fn window(spec: &str, formation: u16, map: Option<u16>, phase: Option<usize>, pi
     let setup =
         BattleSetup::window_fixture(&files, session.runtime(), formation, map, phase).unwrap();
     let mut stage = Stage::prepare(&assets, &art, &set, &setup).unwrap();
-    stage.observe(&start.view.unwrap(), false).unwrap();
+    stage
+        .observe(psiv_frame::battle::setup::fixture_frame(
+            start.view.unwrap(),
+        ))
+        .unwrap();
     let mut count = 0;
     for step in 30..pins.last().unwrap().tick {
         let frame = session
@@ -228,8 +232,7 @@ fn window(spec: &str, formation: u16, map: Option<u16>, phase: Option<usize>, pi
             .battle
             .expect("fixture still running");
         assert_eq!(frame.fault, None);
-        let view = frame.view.unwrap();
-        stage.observe(&view, frame.advance_enemy_overlays).unwrap();
+        let view = stage.observe(frame).unwrap();
         if let Some(pin) = pins.iter().find(|p| p.tick == step + 1) {
             if pin.folder == "battle-attack" {
                 assert_eq!(
@@ -338,9 +341,7 @@ fn the_scene_battle_keeps_the_loaded_stage() {
         if let Some(battle) = frame.battle {
             assert_eq!(battle.fault, None);
             let stage = stage.as_mut().expect("stage already loaded");
-            stage
-                .observe(&battle.view.unwrap(), battle.advance_enemy_overlays)
-                .unwrap();
+            stage.observe(battle).unwrap();
             if let Some(pin) = OPENING.iter().find(|p| p.tick == step + 1) {
                 pin.compare(stage);
                 compared += 1;

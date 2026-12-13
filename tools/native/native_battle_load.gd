@@ -1,9 +1,11 @@
 # Isolated battle-entry fixtures, launched through tools/godot.py run with
 # PSIV_DEBUG_EVENT or PSIV_DEBUG_ENCOUNTER_ENTRY. Checks the native stage's
 # initialized presence and its framing on every load frame and at the roll.
-# PSIV_LOAD_ENEMIES is the expected visible count; PSIV_LOAD_REQUIRE_BARS=1
+# PSIV_LOAD_ENEMIES is the expected enabled count; PSIV_LOAD_REQUIRE_BARS=1
 # additionally requires scene bars and a preceding field camera away from
 # the battle origin. PSIV_LOAD_REPORT names the JSON receipt.
+# A live renderer also checks every pixel. PSIV_LOAD_REQUIRE_UPLOADS=1
+# makes a geometry-only run an error.
 extends SceneTree
 
 var game: Node
@@ -12,6 +14,7 @@ var load_frames := 0
 var saw_field_camera := false
 var field_camera := Vector2.ZERO
 var checked_bars := 0
+var checked_uploads := 0
 
 func _initialize():
     call_deferred("start_game")
@@ -28,6 +31,7 @@ func start_game():
 func stop(reason: String):
     var report = {"pass": reason.is_empty(), "reason": reason, "tick": tick,
         "load_frames": load_frames, "checked_bars": checked_bars,
+        "checked_uploads": checked_uploads,
         "preceding_field_camera_away_from_battle": saw_field_camera,
         "preceding_field_camera": [field_camera.x, field_camera.y]}
     FileAccess.open(OS.get_environment("PSIV_LOAD_REPORT"), FileAccess.WRITE).store_string(JSON.stringify(report, "  "))
@@ -56,17 +60,29 @@ func _physics_process(_delta):
             field_camera = camera.position
             saw_field_camera = not field_camera.is_equal_approx(Vector2(160, 112))
         return false
-    var loading := false
-    var enemies := 0
-    for child in stage.get_children():
-        if child is Sprite2D:
-            if child.z_index == 20:
-                loading = true
-            if child.z_index == -12 and child.visible:
-                enemies += 1
+    if stage.get_child_count() != 1 or not stage.get_child(0) is Sprite2D:
+        stop("battle stage must have exactly one display sprite")
+        return false
+    var plane: Sprite2D = stage.get_child(0)
+    if not plane.visible or plane.centered or not plane.position.is_zero_approx() or plane.get_child_count() != 0:
+        stop("unexpected display placement, visibility or attachments")
+        return false
+    if plane.texture == null or plane.texture.get_size() != Vector2(320, 224):
+        stop("missing or wrong-sized battle texture")
+        return false
+    var loading: bool = stage.call("debug_loading")
+    if DisplayServer.get_name() != "headless":
+        if not stage.call("debug_upload_matches"):
+            stop("visible battle texture differs from the prepared frame")
+            return false
+        checked_uploads += 1
+    elif OS.get_environment("PSIV_LOAD_REQUIRE_UPLOADS") == "1":
+        stop("texture verification requires a live renderer")
+        return false
+    var enemies: int = stage.call("debug_enabled_bodies")
     var expected := int(OS.get_environment("PSIV_LOAD_ENEMIES"))
-    if enemies != expected:
-        stop("visible enemies: expected %d, got %d" % [expected, enemies])
+    if enemies < 0 or enemies != expected:
+        stop("enabled enemies: expected %d, got %d" % [expected, enemies])
         return false
     if OS.get_environment("PSIV_LOAD_REQUIRE_BARS") == "1" and bars.size() != 4:
         stop("scene's four letterbox bars are missing")
