@@ -22,11 +22,20 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tools import py_suite
-from tools.gate import parse_unittest
 from tools.py_suite import (PYTHON_MEASURED_WORKERS, SCHEDULE_SECONDS, SLOW_PYTHON_MODULES,
                             discover_modules, run_suite, schedule, status_line, worker_count)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def parse_unittest(text):
+    """Compare parallel and serial reports independently of the Rust gate."""
+    ran = re.findall(r"^Ran (\d+) tests? in ", text, re.M)[-1]
+    status, summary = re.findall(r"^(OK|FAILED)(?: \((.*)\))?$", text, re.M)[-1]
+    listed = dict(entry.split("=") for entry in summary.split(", ") if entry)
+    return {"tests_run": int(ran), "status": status,
+            **{name: int(listed.get(name, 0)) for name in ("failures", "errors", "skipped")}}
+
 
 #: Module bodies for the throwaway suites, by what they do.
 PASSING = """

@@ -183,6 +183,8 @@ class Hold:
     lock_class: str
     slots: int
     nested: bool
+    # The owning process may pass these through exec. Nested holds own no files.
+    handles: tuple[int, ...] = ()
 
 
 def main_checkout(start=None):
@@ -903,7 +905,7 @@ def hold_heavy_lock(path=None, environ=None, report=None, lock_class=EXCLUSIVE, 
     previous = {key: environ.get(key) for key in markers}
     try:
         environ.update(markers)
-        yield Hold(path, lock_class, granted, nested=False)
+        yield Hold(path, lock_class, granted, nested=False, handles=tuple(held))
     finally:
         for key, value in previous.items():
             if value is None:

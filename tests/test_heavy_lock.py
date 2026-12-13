@@ -35,7 +35,7 @@ from unittest import mock
 
 from tests import scratch_git
 from tools import heavy_lock as heavy_lock_module
-from tools.gate import GateRefused, run_gate
+from tools.gate import GateRefused, admission
 from tools.heavy_lock import (EXIT_HELD_BY_PARENT, GODOT_SLOTS_ENV, HEAVY_LOCK_ENV, HELD_CLASS_ENV,
                               HELD_ENV, HELD_SLOTS_ENV, PRIORITY_ENV, RUNNER_WAIT_ENV, UNITS_ENV,
                               gate_lock_path, heavy_lock_path, hold_heavy_lock, lock_holders,
@@ -175,12 +175,12 @@ class SharedLockCase(unittest.TestCase):
         lock_file.parent.mkdir(parents=True, exist_ok=True)
         marker = self.worktree / "ran.txt"
         command = f"python3 -c \"open('{marker}', 'w').write('ran')\""
-        receipt_dir = self.worktree / "build" / "gate" / "run"
         with lock_file.open("a") as held:
             fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
             with self.assertRaises(GateRefused) as caught, \
                     contextlib.redirect_stdout(io.StringIO()):
-                run_gate([command], self.worktree, receipt_dir)
+                with admission(self.worktree):
+                    subprocess.run(["bash", "-c", command], check=True)
         self.assertIn(str(lock_file), str(caught.exception))
         self.assertFalse(marker.exists())
 
@@ -196,8 +196,8 @@ class SharedLockCase(unittest.TestCase):
         output, outcome = io.StringIO(), {}
 
         def gate():
-            outcome["receipt"] = run_gate([command], self.worktree,
-                                          self.worktree / "build" / "gate" / "run", wait=True)
+            with admission(self.worktree, wait=True):
+                outcome["exit_code"] = subprocess.run(["bash", "-c", command]).returncode
 
         with contextlib.redirect_stdout(output):
             thread = threading.Thread(target=gate)
@@ -210,7 +210,7 @@ class SharedLockCase(unittest.TestCase):
         self.assertFalse(thread.is_alive())
         self.assertIn(f"gate: waiting for {lock_file}; holder diagnostics pending",
                       output.getvalue())
-        self.assertEqual(outcome["receipt"]["exit_code"], 0)
+        self.assertEqual(outcome["exit_code"], 0)
         self.assertTrue(marker.exists())
 
 

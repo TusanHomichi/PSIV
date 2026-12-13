@@ -99,7 +99,7 @@ Agent-assisted contributions read [AGENTS.md](../AGENTS.md) and the
 The full gate commands, from the repository root:
 
 ```bash
-cargo run --locked --quiet --manifest-path rust/Cargo.toml --target-dir ${CARGO_TARGET_DIR:-rust/target}/psiv-check -p psiv-check -- all
+cargo run --locked --quiet --manifest-path rust/Cargo.toml --target-dir "${CARGO_TARGET_DIR:-rust/target}/psiv-check" -p psiv-check -- all
 PYTHONPATH=. python3 tools/py_suite.py
 cargo fmt --manifest-path rust/Cargo.toml --all --check
 cargo test --manifest-path rust/Cargo.toml --workspace --no-fail-fast
@@ -115,7 +115,7 @@ in order, with the same receipt format (`tier: "fast"`, directory suffix
 `-fast`):
 
 ```bash
-cargo run --locked --quiet --manifest-path rust/Cargo.toml --target-dir ${CARGO_TARGET_DIR:-rust/target}/psiv-check -p psiv-check -- all
+cargo run --locked --quiet --manifest-path rust/Cargo.toml --target-dir "${CARGO_TARGET_DIR:-rust/target}/psiv-check" -p psiv-check -- all
 cargo fmt --manifest-path rust/Cargo.toml --all --check
 cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings
 PYTHONPATH=. python3 tools/py_suite.py --fast

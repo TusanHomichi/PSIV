@@ -2,6 +2,9 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(target_os = "linux")]
+mod gate;
+
 use std::env;
 use std::io;
 use std::process::ExitCode;
@@ -26,6 +29,8 @@ fn main() -> ExitCode {
             println!("{}", usage(program));
             ExitCode::SUCCESS
         }
+        #[cfg(target_os = "linux")]
+        "run-admitted" => gate::run_admitted(&args[2..]),
         "tree-rss" => {
             let mut stdout = io::stdout().lock();
             let mut stderr = io::stderr().lock();

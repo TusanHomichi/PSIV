@@ -1,0 +1,13 @@
+{
+  "commands": {
+    "checks": "cargo run --locked --quiet --manifest-path rust/Cargo.toml --target-dir \"${CARGO_TARGET_DIR:-rust/target}/psiv-check\" -p psiv-check -- all",
+    "suite": "PYTHONPATH=. python3 tools/py_suite.py",
+    "fmt": "cargo fmt --manifest-path rust/Cargo.toml --all --check",
+    "test": "cargo test --manifest-path rust/Cargo.toml --workspace --no-fail-fast",
+    "clippy": "cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings",
+    "certify": "PSIV_GODOT_SLOTS=4 nix develop --command python3 tools/certify.py --jobs 4",
+    "quick": "PYTHONPATH=. python3 tools/py_suite.py --fast"
+  },
+  "full": ["checks", "suite", "fmt", "test", "clippy", "certify"],
+  "fast": ["checks", "fmt", "clippy", "quick", "test"]
+}

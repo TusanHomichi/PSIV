@@ -6,7 +6,7 @@ waiter keeps saying whom it waits on.
 On tests/test_heavy_lock.py's fixtures. `GateRankCase` runs real waiters: one
 holding the lock with `gate=True` is granted before earlier priority and normal
 waiters, and the negative control, the same waiter without it, keeps its place
-in arrival order. `GateTierCase` shows `run_gate` queues the full gate at the
+in arrival order. `GateTierCase` shows `admission` queues the full gate at the
 gate rank and the fast tier below it. `StillWaitingCase` waits in-process with
 a short `WAIT_REPORT_S`: a heavy-lock waiter and a gate waiting for the gate
 lock with `--wait` each print lines saying how long they have waited and the
@@ -37,7 +37,7 @@ from tests.test_heavy_lock import (HOLDER, TIMEOUT, TOOLS, LockProcesses, clean_
                                    stop)
 from tools import gate as gate_module
 from tools import heavy_lock as heavy_lock_module
-from tools.gate import gate_lock, run_gate
+from tools.gate import admission, gate_lock
 from tools.heavy_lock import (ENTRY_RE, GATE_RANK, NORMAL_RANK, gate_lock_path, heavy_lock_path,
                               hold_heavy_lock)
 
@@ -95,7 +95,7 @@ class GateRankCase(LockProcesses):
 
 
 class GateTierCase(unittest.TestCase):
-    """`run_gate` ranks the full gate a gate and the fast tier below it."""
+    """`admission` ranks the full gate a gate and the fast tier below it."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -106,7 +106,7 @@ class GateTierCase(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def queued_rank(self, tier):
-        """The rank `run_gate` at `tier` queues at while a raw holder has the heavy lock."""
+        """The rank `admission` at `tier` queues at while a raw holder has the heavy lock."""
         lock = heavy_lock_path(self.root)
         lock.parent.mkdir(parents=True, exist_ok=True)
         holder = subprocess.Popen([sys.executable, "-c", HOLDER, str(lock)],
@@ -114,9 +114,12 @@ class GateTierCase(unittest.TestCase):
         self.addCleanup(stop, holder)
         self.assertEqual(holder.stdout.readline().strip(), "held")
         queue = Path(f"{lock.resolve()}.queue")
-        receipt_dir = self.root / "build" / "gate" / tier
-        thread = threading.Thread(target=run_gate, args=(["true"], self.root, receipt_dir),
-                                  kwargs={"tier": tier})
+
+        def waiter():
+            with admission(self.root, tier):
+                pass
+
+        thread = threading.Thread(target=waiter)
         with contextlib.redirect_stdout(io.StringIO()):
             thread.start()
             deadline = time.monotonic() + TIMEOUT
