@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["opn2", "psiv-data", "psiv-core", "psiv-runtime", "psiv-sound", "psiv-godot", "psiv-campaign", "psiv-pack", "psiv-compare", "psiv-frame", "psiv-exit-leaks", "psiv-native-verify", "psiv-check", "psiv-testkit", "psiv-release", "psiv-gate"]
+members = ["opn2", "psiv-data", "psiv-core", "psiv-runtime", "psiv-sound", "psiv-godot", "psiv-campaign", "psiv-pack", "psiv-compare", "psiv-oracle", "psiv-frame", "psiv-exit-leaks", "psiv-native-verify", "psiv-check", "psiv-testkit", "psiv-release", "psiv-gate"]
 
 [workspace.package]
 version = "0.1.0"
@@ -15,10 +15,10 @@ flate2 = "1"
 jsonschema = { version = "0.61", default-features = false }
 # Keep all four reborn-kit crates pinned to one commit with Cargo.lock.
 # The URL matches deny.toml's allow-git entry exactly.
-kit-diag = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "e811d68febc44fe82cc60d9acc0eab5d802e0e7f" }
-kit-oracle = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "e811d68febc44fe82cc60d9acc0eab5d802e0e7f" }
-kit-pack = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "e811d68febc44fe82cc60d9acc0eab5d802e0e7f" }
-kit-settings = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "e811d68febc44fe82cc60d9acc0eab5d802e0e7f" }
+kit-diag = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "cc011b7b0b9b6f690226ac4603ff8b7eb390c8f6" }
+kit-oracle = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "cc011b7b0b9b6f690226ac4603ff8b7eb390c8f6" }
+kit-pack = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "cc011b7b0b9b6f690226ac4603ff8b7eb390c8f6" }
+kit-settings = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "cc011b7b0b9b6f690226ac4603ff8b7eb390c8f6" }
 notify = "9"
 proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }
 opn2 = { path = "opn2" }

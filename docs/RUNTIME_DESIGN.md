@@ -21,6 +21,7 @@ these crates:
 | [psiv-godot](../rust/psiv-godot/) and [godot](../godot/) | Desktop bridge: rendering, viewport/aspect scaling (`viewport.rs`), CRT/shader post-processing (`post_process.rs`), external/chip audio routing (`audio_router.rs`), remappable pad/key input (`input_remap.rs`), `F1` 4-tab Options overlay (`options_ui.rs`) & `settings.json` store (`settings_store.rs`), in-process ROM & MIT sandbox setup (`pack_setup.rs`), per-mod save isolation, and the title Mods manager. The runtime `Session` owns every game mode — field, scenes, dialogue, shops, camp, battle, title and game over |
 | [psiv-campaign](../rust/psiv-campaign/) | The headless campaign runner: plays a route file through `Session::frame(pad)` with ordinary pad input and writes a replayable tape ([campaign runner](campaign/CAMPAIGN_RUNNER.md)) |
 | [psiv-compare](../rust/psiv-compare/) | Presentation comparison (`presentation-rmse`) and cartridge scene-load work/registry analysis (`psiv-scene-loads`) |
+| [psiv-oracle](../rust/psiv-oracle/) | Development-only [paired cartridge diagnostics](#paired-cartridge-diagnostics). The game defines the clock, memory layout and stop condition. The shared kit advances each emulator independently. |
 | [psiv-frame](../rust/psiv-frame/) | Engine-free rendering from a `Session` and the pack ([#886](https://github.com/TusanHomichi/PSIV/issues/886)). The [software frame](scenes/SOFTWARE_FRAME.md) draws field dialogue using shared window chrome, layout and CRAM colours. The separate [map layer](scenes/SOFTWARE_FRAME.md#the-map-layer) crops static pictures at the camera, and the [field layer](scenes/SOFTWARE_FRAME.md#the-field-layer) draws the field sprites the session determines between its base and priority overlay, using the placement rules the Godot bridge shares. Their coverage applies only to what each layer drew, since windows and other actors can obscure it. The [battle plane](scenes/SOFTWARE_FRAME.md#the-battle-plane) supplies ordered window, damage and cursor draws to Godot. The [ending credits compositor](scenes/89_Ending.md#credits-renderer-079d0c) supplies RGBA8 pixels to Godot. |
 | [psiv-exit-leaks](../rust/psiv-exit-leaks/) | Godot's leak reports at exit, read from a run's logs: the one check the native verifiers fail a run on ([#123](https://github.com/TusanHomichi/PSIV/issues/123)) |
 | [psiv-check](../rust/psiv-check/) | Repository checks (`docs`, `size`, and source-level `float` guard scanning Rust tokens and CommonMark Rustdoc examples across `psiv-core`, `psiv-data` and `psiv-runtime`) |
@@ -308,6 +309,48 @@ input and SAVE/CONTINUE checks.
 
 Use [DEVELOPMENT.md](DEVELOPMENT.md) for commands; what each kind of evidence
 establishes is owned by [AGENTS.md](../AGENTS.md#verify-the-claim-you-intend-to-make).
+
+### Paired cartridge diagnostics
+
+[`psiv-oracle`](../rust/psiv-oracle/) compares two fresh emulator boots with
+the same cartridge and initial save. The adapters and local media stay
+outside the game workspace. The public tests use two synthetic devices.
+Run them with `cargo test --manifest-path rust/Cargo.toml -p psiv-oracle`.
+
+1. Call `record` with a fresh reference and a normal video-frame tape.
+   VInt reads the pads and increments `Main_Frame_Count` under the same
+   gate (`ps4.asm:615`, `ps4.asm:623`). At each advance of the big-endian
+   word at `$FFFFEF1C`, retain that frame's eight held levels, video frame
+   number and hashes of work RAM immediately before and after the frame.
+   The last observation before the increment includes intervening lag.
+2. Call `compare` with the recording and two fresh devices. Each device
+   holds each consumed input until its own counter advances once. A step
+   limit bounds the wait. Optional fixture writes use one-based game
+   steps and run once before the first attempt, even during lag. The
+   reference must reproduce its original frame numbers and both hashes.
+3. Arm both trace filters for HV reads only. `UpdateRNGSeed2` uses the
+   beam position (`ps4.asm:86097`). A read on either device, including
+   during lag, ends coverage before that step. The stop names the step
+   and its two video boundaries. Keep using Genesis Plus GX for battle
+   timing and the existing fixtures.
+
+The report counts **all** work-RAM differences at each boundary. Diagnostic
+columns distinguish the stack range `$4712..$4FF0` (exclusive end, from
+the end of `Vehicle_Stats` to `System_Stack`), the sound driver pages
+`$5000..$5300` and changes to the collision bit alone in `VDP_Status_Reg`
+(`$EF23`, mask `$20`). See `ps4.constants.asm:2070`,
+`ps4.constants.asm:2339`, `ps4.constants.asm:2342`, `ps4.asm:552` and
+`ps4.asm:633`. These columns help locate a difference. None exempts it.
+
+At each completed step, compare the 64 KiB of VRAM in bus order, 64 packed
+nine-bit CRAM words, 40 eleven-bit VSRAM words and 8,192 packed battery
+bytes. Map each output channel back to its exact position on the active
+device's 15-level DAC ladder. Reject ambiguous ladders, off-ladder values
+and different dimensions. A differing pixel records its coordinates,
+both clocks and whether the video memories agreed. Same-device frame
+receipts still compare the original RGB bytes. `Report::matches` requires
+a complete schedule with every comparison equal, including the initial
+save changes and transient writes.
 
 ## Map-music transition boundary
 

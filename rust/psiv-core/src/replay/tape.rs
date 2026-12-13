@@ -86,6 +86,14 @@ impl Buttons {
         out
     }
 
+    /// All held levels in tape order, UDLRABCS from bit 0 to bit 7.
+    /// Use this when feeding a hardware adapter that reads simultaneous
+    /// presses. The field input conversion below selects just one action.
+    #[must_use]
+    pub const fn tape_bits(self) -> u8 {
+        self.0
+    }
+
     /// The direction held, if any.
     ///
     /// A tape may in principle hold two; the engine takes one per tick, so the

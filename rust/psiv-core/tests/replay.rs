@@ -60,6 +60,32 @@ fn replay(tape_text: &str, from: u32) -> Vec<ReplayRow> {
     rows
 }
 
+/// Adapters receive all held levels, including opposing directions and
+/// simultaneous actions. Both frames of the hold precede the release.
+#[test]
+fn tape_bits_keep_every_level_even_when_actions_conflict() {
+    assert_eq!(Buttons::NONE.tape_bits(), 0);
+    for mask in u8::MIN..=u8::MAX {
+        let chord: String = "UDLRABCS"
+            .chars()
+            .enumerate()
+            .filter_map(|(bit, key)| (mask & (1 << bit) != 0).then_some(key))
+            .collect();
+        let held: String = if chord.is_empty() {
+            ".".into()
+        } else {
+            chord.chars().rev().collect()
+        };
+        let tape = Tape::parse(&format!("2 {held}\n1 .\n")).unwrap();
+        let levels: Vec<_> = tape
+            .frames()
+            .into_iter()
+            .map(|frame| frame.buttons.tape_bits())
+            .collect();
+        assert_eq!(levels, [mask, mask, 0], "{held}");
+    }
+}
+
 #[test]
 fn a_tape_drives_the_engine_and_the_rows_track_the_walk() {
     // Eight frames of RIGHT is exactly one cell at the default step rate.
