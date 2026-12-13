@@ -106,9 +106,11 @@ restores the original bytes. These comparisons require local inputs.
 `psiv_frame::camp::CampMenu` takes the runtime's current menu view and
 the mounted window, font and portrait art. It lays out the active pages,
 keeps the cursor over its window and drops the portrait as teardown
-begins. A draw neither handles input nor advances teardown. The shop,
-destination list, guild board and world map reuse the same window and
-glyph draws. Their page selection and placement still live in the bridge.
+begins. A draw neither handles input nor advances teardown. The same chrome draws the
+[shop and inn windows](../camp/SHOP_LAYOUT_DECODED.md#reproducing-the-software-comparison)
+from the session's shop view and the mounted keeper portrait. The
+destination list, guild board and world map reuse the window and glyph
+draws with their own layouts in the bridge.
 
 The software surface is the same one used by the battle windows. Each
 field menu layer clears and rasterizes its ordered list on redraw.

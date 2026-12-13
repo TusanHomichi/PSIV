@@ -8,6 +8,7 @@ mod equipment;
 mod layout;
 mod loot;
 mod order;
+mod shop;
 mod status;
 
 use crate::surface::Sheet;

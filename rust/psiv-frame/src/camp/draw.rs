@@ -499,7 +499,7 @@ fn draw_root_options(view: &CampView, chrome: &CampChrome, quads: &mut Vec<Quad>
     draw_selectors(chrome, quads, ROOT_CURSOR_CELL, ROOT_OPTIONS.len());
 }
 
-fn draw_selectors(
+pub(super) fn draw_selectors(
     chrome: &CampChrome,
     quads: &mut Vec<Quad>,
     first_cell: (i32, i32),

@@ -167,3 +167,135 @@ fn a_bad_blit_clears_the_whole_plane_including_an_earlier_frame() {
     );
     assert!(plane.rgba().iter().all(|&b| b == 0));
 }
+
+// The sandbox itself has no counters. Add two to a writable test copy
+// so normal session inputs supply the shop view even in a source-only run.
+fn shop_session() -> Session {
+    use serde_json::json;
+    let temp = psiv_testkit::scratch_dir("shop-windows");
+    let pack = temp.join("pack");
+    psiv_testkit::editable_copy(&psiv_testkit::sandbox_pack(), &pack);
+    let counters = json!({
+        "counters":[
+            {"id":0, "kind":"inn","map_id":0,"x_cell":1,"y_cell":1,"inn_index":0,"portrait":"0x100000"},
+            {"id":1, "kind":"shop","map_id":1,"x_cell":2,"y_cell":1,"shop_inventory_index":0,"portrait":"0x200000"}
+        ],
+        "inventories":[{"index":0,"items":[
+            {"item_id":1,"display_name":"A","symbol":"Test","description":"A","buy_price":37}
+        ]}],
+        "inns":[{"index":0,"rate_per_character":3,"text_variant":0}]
+    });
+    std::fs::write(pack.join("shops.json"), counters.to_string()).unwrap();
+    Session::start(GameData::load(&pack).unwrap())
+        .with_battles(psiv_data::BattleFiles::load(&pack).unwrap())
+        .field()
+        .unwrap()
+}
+
+fn press_counter(session: &mut Session, button: Button) {
+    session.frame(Pad::new(button));
+    session.frame(Pad::NEUTRAL);
+}
+
+#[test]
+fn the_counter_portrait_tiles_and_clips_at_the_slot_on_both_pages() {
+    use std::sync::Arc;
+    let (_, chrome) = setup();
+    let mut session = shop_session();
+    for index in [0, 1] {
+        assert!(session.open_shop_counter(index));
+        let view = session.shop_view().unwrap();
+        let fallback = plane(&chrome.shop(view, None));
+        for (w, h) in [(7, 5), (48, 48), (50, 58)] {
+            let picture = Arc::new(sheet(w, h, 60));
+            let list = chrome.shop(view, Some(&picture));
+            let rendered = plane(&list);
+            for (x, y) in [(0, 0), (7, 5), (45, 39), (47, 47)] {
+                assert_eq!(
+                    rendered.pixel(48 + x, 56 + y),
+                    Some([60, (x % w as usize) as u8, (y % h as usize) as u8])
+                );
+            }
+            for (x, y) in [(47, 56), (96, 56), (48, 104)] {
+                assert_eq!(rendered.pixel(x, y), fallback.pixel(x, y));
+            }
+            assert_ne!(rendered.rgb(), fallback.rgb());
+            assert_eq!(plane(&chrome.shop(view, None)).rgb(), fallback.rgb());
+        }
+    }
+}
+
+#[test]
+fn each_pair_has_two_markers_and_only_one_is_selected() {
+    let (_, chrome) = setup();
+    let mut session = shop_session();
+    let red = [4, 64, 0];
+    let hollow = [4, 56, 0];
+    let check = |s: &Session, x: usize, y: usize, second: bool| {
+        let v = s.shop_view().unwrap();
+        let p = plane(&chrome.shop(v, None));
+        assert_eq!(p.pixel(x, y), Some(if second { hollow } else { red }));
+        assert_eq!(p.pixel(x, y + 16), Some(if second { red } else { hollow }));
+    };
+    for index in [0, 1] {
+        assert!(session.open_shop_counter(index));
+        session.frame(Pad::NEUTRAL);
+        press_counter(&mut session, Button::Speak);
+        let x = if index == 0 { 56 } else { 48 };
+        check(&session, x, 120, false);
+        press_counter(&mut session, Button::Down);
+        check(&session, x, 120, true);
+    }
+    press_counter(&mut session, Button::Up);
+    press_counter(&mut session, Button::Speak);
+    let v = session.shop_view().unwrap();
+    assert_eq!(v.page, psiv_runtime::ShopPage::BuyList);
+    let p = plane(&chrome.shop(v, None));
+    assert_eq!(p.pixel(120, 56), Some(red));
+    // The trade confirmation must not obscure the BUY/SELL border yet.
+    let mut border = vec![];
+    chrome.push_frame_cells(&mut border, 5, 14, 8, 5);
+    assert_eq!(p.pixel(64, 112), plane(&border).pixel(64, 112));
+    press_counter(&mut session, Button::Speak);
+    assert_eq!(
+        session.shop_view().unwrap().page,
+        psiv_runtime::ShopPage::BuyConfirm
+    );
+    check(&session, 64, 112, false);
+    press_counter(&mut session, Button::Down);
+    check(&session, 64, 112, true);
+}
+
+#[test]
+fn the_purse_and_stock_price_share_a_fixed_right_edge() {
+    let (_, chrome) = setup();
+    let mut session = shop_session();
+    assert!(session.open_shop_counter(1));
+    let mut view = session.shop_view().unwrap().clone();
+    view.page = psiv_runtime::ShopPage::BuyList;
+    for n in [0, 7, 86, 987, 12_345] {
+        view.money = n;
+        view.stock[0].price = n;
+        let p = plane(&chrome.shop(&view, None));
+        let mut expected = Vec::new();
+        let digits = n.to_string();
+        let len = digits.len() as i32;
+        chrome.push_shop_text(&mut expected, &digits, (10 - len, 3));
+        chrome.push_shop_text(&mut expected, "MST", (11, 3));
+        chrome.push_shop_text(&mut expected, &digits, (33 - len, 7));
+        let reference = plane(&expected);
+        for (left, row, count) in [(10 - len, 3, len), (11, 3, 3), (33 - len, 7, len)] {
+            let rect = Rect::new(left * 8, row * 8, count * 8, 8);
+            reference.covered(rect).unwrap();
+            p.covered(rect).unwrap();
+            for y in row * 8..(row + 1) * 8 {
+                for x in left * 8..(left + count) * 8 {
+                    assert_eq!(
+                        p.pixel(x as usize, y as usize),
+                        reference.pixel(x as usize, y as usize)
+                    );
+                }
+            }
+        }
+    }
+}
