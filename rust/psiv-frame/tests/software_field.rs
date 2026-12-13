@@ -15,8 +15,10 @@ use std::path::Path;
 
 use psiv_data::color::cram_rgb;
 use psiv_data::{GameData, PackOverlay};
+use psiv_frame::animation::FieldAnimation;
 use psiv_frame::field::{FieldObject, FieldSprite, field_layer, field_sprites};
 use psiv_frame::map::map_layer;
+use psiv_frame::scene::SceneVisuals;
 use psiv_frame::software::{Renderer, Unsupported};
 use psiv_frame::{HEIGHT, Layer, Rect, WIDTH};
 use psiv_pack::png;
@@ -431,4 +433,190 @@ fn a_screen_that_replaces_the_field_is_refused() {
         field_layer(&title, &PackOverlay::base(&pack)),
         Err(Unsupported::Mode("title"))
     );
+}
+
+#[test]
+fn held_landing_keeps_the_stride_even_when_draws_are_skipped() {
+    let pack = psiv_testkit::sandbox_pack();
+    let overlay = PackOverlay::base(&pack);
+    let mut session = field(&pack);
+    let mut animation = FieldAnimation::default();
+    animation.enter_field(&session);
+    let mut skipped = animation.clone();
+    let mut perturbed = animation.clone();
+    let mut scene = SceneVisuals::default();
+    let mut skipped_scene = SceneVisuals::default();
+    let mut perturbed_scene = SceneVisuals::default();
+    // Two eight-tick steps. Release during the second step, then turn.
+    for tick in 1..=17 {
+        let pad = match tick {
+            1..=9 => Pad::new(Button::Right),
+            17 => Pad::new(Button::Left),
+            _ => Pad::NEUTRAL,
+        };
+        let activity = Some(session.activity());
+        animation.begin_tick(&mut scene, activity);
+        skipped.begin_tick(&mut skipped_scene, activity);
+        perturbed.begin_tick(&mut perturbed_scene, activity);
+        let frame = session.frame(pad);
+        let before = observed(&session);
+        let draw = animation.observe(&session, &frame).unwrap();
+        let other = skipped.observe(&session, &frame).unwrap();
+        // Negative control: omit just the held landing's StepCompleted.
+        let missing = psiv_runtime::Frame {
+            field_input: frame.field_input,
+            ..Default::default()
+        };
+        let wrong = perturbed
+            .observe(&session, if tick == 8 { &missing } else { &frame })
+            .unwrap();
+        let sprites = draw.field_sprites().unwrap();
+        let leader = sprite(&sprites, FieldObject::Leader);
+        let expected = match tick {
+            9..=15 => 7,
+            17 => 4,
+            _ => 6,
+        };
+        assert_eq!(leader.frame, Some(expected), "tick {tick}");
+        assert_eq!(
+            sprite(&field_sprites(&session).unwrap(), FieldObject::Leader).frame,
+            None
+        );
+        let layer = draw.field_layer(&overlay).unwrap();
+        assert_eq!(draw.field_layer(&overlay).unwrap(), layer);
+        assert_eq!(draw.field_sprites().unwrap(), sprites);
+        assert_eq!(observed(&session), before);
+        if tick == 9 {
+            assert_eq!(other.field_layer(&overlay).unwrap(), layer);
+            let mismatch = wrong.field_layer(&overlay).unwrap();
+            assert_eq!(
+                sprite(&wrong.field_sprites().unwrap(), FieldObject::Leader).frame,
+                Some(6)
+            );
+            assert!(
+                pixels(leader.rect).any(|(x, y)| layer.pixel(x as usize, y as usize)
+                    != mismatch.pixel(x as usize, y as usize))
+            );
+            assert_drawn_unlit(
+                &layer,
+                &map_layer(&session, &overlay).unwrap(),
+                &pack,
+                leader,
+            );
+        }
+        assert_eq!(animation, skipped);
+        assert_eq!(animation.tick(), tick);
+    }
+}
+
+#[test]
+fn talk_history_survives_dialogue_until_the_map_nodes_are_rebuilt() {
+    let pack = psiv_testkit::sandbox_pack();
+    let mut session = field(&pack);
+    let mut animation = FieldAnimation::default();
+    let mut scene = SceneVisuals::default();
+    animation.enter_field(&session);
+    let guide = FieldObject::Object(1);
+    // Stand left of the second guide, face it, then open its dialogue.
+    for tick in 1..=20 {
+        let pad = match tick {
+            1..=8 | 17 => Pad::new(Button::Right),
+            9..=16 => Pad::new(Button::Up),
+            18 => Pad::new(Button::Speak),
+            _ => Pad::NEUTRAL,
+        };
+        animation.begin_tick(&mut scene, Some(session.activity()));
+        let frame = session.frame(pad);
+        let draw = animation.observe(&session, &frame).unwrap();
+        if tick >= 18 {
+            assert!(session.runtime().dialogue_open());
+            assert_eq!(sprite(&draw.field_sprites().unwrap(), guide).frame, Some(4));
+            assert_eq!(sprite(&field_sprites(&session).unwrap(), guide).frame, None);
+        }
+    }
+    let runtime = session.runtime();
+    assert!(!animation.event(
+        runtime,
+        &psiv_runtime::RuntimeEvent::NpcRestored { index: 1 }
+    ));
+    let unchanged = animation.sample(&session, None);
+    assert_eq!(
+        sprite(&unchanged.field_sprites().unwrap(), guide).frame,
+        Some(4)
+    );
+    assert!(animation.event(runtime, &psiv_runtime::RuntimeEvent::MapRefreshed));
+    let rebuilt = animation.sample(&session, None);
+    assert_eq!(
+        sprite(&rebuilt.field_sprites().unwrap(), guide).frame,
+        Some(0)
+    );
+    assert_eq!(runtime.talk_facing(1), Some(psiv_core::Direction::Left));
+    assert_eq!(animation.tick(), 20);
+}
+
+#[test]
+fn a_doorway_rebuilds_the_cast_without_restarting_the_clock() {
+    let pack = psiv_testkit::sandbox_pack();
+    let mut session = field(&pack);
+    let mut animation = FieldAnimation::default();
+    let mut scene = SceneVisuals::default();
+    animation.enter_field(&session);
+    assert_eq!(animation.objects().count(), 2);
+    for tick in 1..=80 {
+        animation.begin_tick(&mut scene, Some(session.activity()));
+        let frame = session.frame(Pad::new(Button::Up));
+        let draw = animation.observe(&session, &frame).unwrap();
+        if session.runtime().map_id().0 != 0x10 {
+            let sprites = draw.field_sprites().unwrap();
+            assert_eq!(sprites.len(), 2);
+            assert_eq!(animation.tick(), tick);
+            assert_eq!(animation.objects().count(), 1);
+            assert!(animation.npc(1).is_none());
+            return;
+        }
+    }
+    panic!("the party never crossed the doorway");
+}
+
+#[test]
+fn the_camp_owns_input_even_if_the_fixture_interrupts_a_step() {
+    let pack = psiv_testkit::sandbox_pack();
+    let mut session = field(&pack);
+    let mut animation = FieldAnimation::default();
+    let mut scene = SceneVisuals::default();
+    animation.enter_field(&session);
+    for _ in 0..9 {
+        animation.begin_tick(&mut scene, Some(session.activity()));
+        let frame = session.frame(Pad::new(Button::Right));
+        animation.observe(&session, &frame).unwrap();
+    }
+    assert!(session.runtime().state().is_stepping());
+    assert!(session.open_camp_menu());
+    animation.begin_tick(&mut scene, Some(session.activity()));
+    let frame = session.frame(Pad::NEUTRAL);
+    assert!(frame.field_input.is_none());
+    assert!(session.runtime().state().is_stepping());
+    let draw = animation.observe(&session, &frame).unwrap();
+    let sprites = draw.field_sprites().unwrap();
+    assert_eq!(sprite(&sprites, FieldObject::Leader).frame, Some(6));
+    assert_eq!(sprites, field_sprites(&session).unwrap());
+    assert_eq!(animation.tick(), 10);
+}
+
+#[test]
+fn a_scene_return_rebuilds_once_even_when_the_reload_precedes_the_end() {
+    use psiv_core::{PresentationOp, SceneOp};
+    use psiv_runtime::RuntimeEvent;
+
+    let session = field(&psiv_testkit::sandbox_pack());
+    let mut animation = FieldAnimation::default();
+    animation.enter_field(&session);
+    let reload = RuntimeEvent::ScenePresentation {
+        op: SceneOp::Presentation(PresentationOp::FieldReload { setup: 1, fade: 0 }),
+        panel_dialogue_mode: false,
+    };
+    let runtime = session.runtime();
+    assert!(animation.event(runtime, &reload));
+    assert!(!animation.event(runtime, &RuntimeEvent::SceneEnded));
+    assert!(animation.event(runtime, &RuntimeEvent::SceneEnded));
 }

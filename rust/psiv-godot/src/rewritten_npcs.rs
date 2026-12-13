@@ -81,9 +81,9 @@ impl Field {
                     playback,
                     self.presentation
                         .visuals
-                        .rewritten_age(slot, self.anim_tick),
+                        .rewritten_age(slot, self.animation.tick()),
                 ),
-                None => (sequence_name(false, facing), self.anim_tick),
+                None => (sequence_name(false, facing), self.animation.tick()),
             };
             let frame = asset.frame_at(seq, age);
             self.ensure_temporary_node(slot);

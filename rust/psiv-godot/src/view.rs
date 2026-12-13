@@ -5,18 +5,15 @@
 //! shows and where a frame lands are `psiv_frame::sprites`', shared with the
 //! software field layer.
 
-use std::borrow::Cow;
 use std::cell::RefCell;
 
 use godot::classes::{ImageTexture, Sprite2D};
 use godot::prelude::*;
 
-use psiv_core::Cell;
 use psiv_data::Sheet;
 use psiv_data::color::IndexLayout;
 use psiv_frame::sprites::{
-    SpriteSequences, frame_top_left, mapping_frame, npc_pixel_position, sequence_frame,
-    sheet_sequences,
+    SpriteSequences, frame_top_left, mapping_frame, sequence_frame, sheet_sequences,
 };
 
 use crate::cram_art::{CramState, IndexedArt};
@@ -30,7 +27,6 @@ use crate::pack_assets::PackAssets;
 pub(crate) struct NpcNode {
     pub(crate) node: StripNode,
     pub(crate) sheet: String,
-    pub(crate) idle: Cow<'static, str>,
     pub(crate) index: usize,
     pub(crate) base: (i32, i32),
 }
@@ -118,10 +114,6 @@ impl SpriteStrip {
         mapping_frame(&self.sequences, sequence, mapping)
     }
 
-    pub(crate) fn has_sequence(&self, sequence: &str) -> bool {
-        self.sequences.contains_key(sequence)
-    }
-
     /// Shows one frame of this strip on `sprite`, in `cram`'s colours when
     /// it is live. The recolour always runs; the node is only touched when
     /// the texture, frame or geometry it shows changes.
@@ -150,13 +142,6 @@ impl SpriteStrip {
         node.set_region_enabled(true);
         node.set_region_rect(shown.region);
         sprite.shown = Some(shown);
-    }
-
-    /// Where the node goes for an entity occupying `cell`, `offset` pixels
-    /// along: its anchor is one cell above that cell (the standing-cell
-    /// shift, [`npc_pixel_position`]).
-    pub(crate) fn draw_pos(&self, cell: Cell, offset: (i32, i32)) -> Vector2 {
-        self.node_position(npc_pixel_position(cell, offset))
     }
 
     /// Where the node goes for an object anchored at `anchor` in map pixels:

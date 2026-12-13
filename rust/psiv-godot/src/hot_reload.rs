@@ -515,6 +515,9 @@ impl Field {
 
         let watch_roots = watch_roots_for_source(&mod_boot.source);
         self.mod_title_state = Some(title_state);
+        if !on_title {
+            self.animation.enter_field(&new_session);
+        }
         self.session = Some(new_session);
         let _ = self.hot_reload.sync_watch_roots(&watch_roots);
 
@@ -528,7 +531,7 @@ impl Field {
         } else {
             self.load_map_visuals();
             self.play_map_music();
-            self.sync_visuals(false);
+            self.sync_visuals();
             self.snap_smooth_camera();
         }
         Ok((active_count, on_title))

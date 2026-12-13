@@ -12,7 +12,7 @@ use psiv_frame::scene::SceneVisuals;
 pub(crate) struct TemporarySpriteAsset {
     pub(crate) strip: SpriteStrip,
     pub(crate) playback_sequence: Option<String>,
-    pub(super) playback_once: bool,
+    pub(crate) playback_once: bool,
     pub(super) load_art: Option<(u32, u16)>,
 }
 

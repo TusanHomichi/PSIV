@@ -4,14 +4,12 @@
 //! one-thousand-line maintenance limit. The party sprite and the per-frame
 //! animation half of the same drawing path stay in `field_visuals.rs`.
 
-use std::borrow::Cow;
-
 use godot::classes::image::Format;
 use godot::classes::{Image, ImageTexture, Material, Shader, ShaderMaterial, Sprite2D};
 use godot::prelude::*;
 
 use psiv_frame::map::{MAP_COLOURS, MapImageSource, map_image_source, map_palette};
-use psiv_frame::sprites::{MapObject, map_objects};
+use psiv_frame::sprites::MapObject;
 
 use super::pack_assets::PackAssets;
 use super::view::{NpcNode, SpriteStrip, StripNode, camp_receipt_frame};
@@ -180,7 +178,7 @@ impl Field {
         // invisible objects, but draw nothing; despawned objects (engine
         // `active` false) draw nothing either, which is what keeps Alys's old
         // self from resurrecting on rebuild (`map_objects`).
-        let draws: Vec<MapObject> = map_objects(runtime);
+        let draws: Vec<MapObject> = self.animation.objects().cloned().collect();
         let missing: Vec<String> = draws
             .iter()
             .filter(|d| !self.sheet_views.contains_key(&d.sheet))
@@ -209,7 +207,6 @@ impl Field {
             self.npc_nodes.push(NpcNode {
                 node,
                 sheet: draw.sheet,
-                idle: Cow::Owned(draw.idle),
                 index: draw.index,
                 base: draw.anchor,
             });

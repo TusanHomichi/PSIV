@@ -5,8 +5,8 @@
 //! Everything here is a pure function of the runtime's state and the pack's
 //! sheet records: which map objects draw and with which sheet, which strip
 //! frame a sequence shows at an animation tick, and where a frame's top-left
-//! lands in map pixels. The animation tick itself is the shell's clock, not
-//! the runtime's; [`clock_free_frame`] says when a sequence does not need it.
+//! lands in map pixels. [`crate::animation`] tracks playback between snapshots.
+//! [`clock_free_frame`] says when a sequence does not need it.
 
 use std::collections::BTreeMap;
 
@@ -96,8 +96,8 @@ pub fn mapping_frame(sequences: &SpriteSequences, sequence: &str, mapping: u8) -
 
 /// The strip frame `sequence` shows at every tick, when that is one frame:
 /// a missing sequence (frame 0, [`sequence_frame`]), or one whose entries
-/// all name the same frame. `None` when the frame depends on the shell's
-/// animation clock.
+/// all name the same frame. `None` when the frame depends on the
+/// presentation clock.
 #[must_use]
 pub fn clock_free_frame(sequences: &SpriteSequences, sequence: &str) -> Option<i32> {
     let Some((frames, _)) = sequences.get(sequence) else {
@@ -207,7 +207,7 @@ pub fn map_objects(runtime: &Runtime) -> Vec<MapObject> {
 }
 
 /// An object's sub-cell offset as pixels.
-fn npc_offset(npc: &psiv_core::Npc) -> (i32, i32) {
+pub(crate) fn npc_offset(npc: &psiv_core::Npc) -> (i32, i32) {
     (i32::from(npc.offset.x), i32::from(npc.offset.y))
 }
 

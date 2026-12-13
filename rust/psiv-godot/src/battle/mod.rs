@@ -407,7 +407,8 @@ impl Field {
         }
         self.set_letterbox(false);
         self.process_events(events);
-        self.sync_visuals(false);
+        self.sample_field(None);
+        self.sync_visuals();
         godot_print!("battle presentation ended");
     }
 }
@@ -456,16 +457,6 @@ impl VisibilityNode for super::view::NpcNode {
 
     fn set_node_visible(&mut self, visible: bool) {
         self.node.set_visible(visible);
-    }
-}
-
-impl VisibilityNode for (crate::view::StripNode, &'static str, u64) {
-    fn is_node_visible(&self) -> bool {
-        self.0.is_visible()
-    }
-
-    fn set_node_visible(&mut self, visible: bool) {
-        self.0.set_visible(visible);
     }
 }
 
