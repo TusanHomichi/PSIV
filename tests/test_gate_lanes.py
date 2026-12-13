@@ -130,6 +130,31 @@ Path("build/started").touch()
                 self.assertIn(reason, errors)
                 self.assertFalse((self.root / "build/mine").exists())
 
+    def test_exec_failure_reaps_a_detached_compiler_before_releasing_locks(self):
+        gate = self.gate(build="""
+import json, subprocess
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+Path("build/child").write_text(str(child.pid))
+print(json.dumps({"reason": "compiler-artifact", "target": {"name": "psiv-gate"},
+                  "executable": str(Path("build/absent").resolve())}))
+""")
+        _, errors = gate.communicate(timeout=15)
+        self.assertEqual(gate.returncode, 1, errors)
+        pid = int((self.root / "build/child").read_text())
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            pass
+        else:
+            os.kill(pid, signal.SIGKILL)
+            self.fail("compiler outlived the failed exec")
+        self.assertFalse((self.root / "build/mine").exists())
+        for path in (gate_lock_path(self.root), heavy_lock_path(self.root)):
+            with path.open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
     def test_raw_parent_refuses_even_before_build(self):
         lock = heavy_lock_path(self.root)
         lock.parent.mkdir(exist_ok=True)

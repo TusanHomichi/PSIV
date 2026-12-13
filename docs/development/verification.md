@@ -221,7 +221,10 @@ gate first and exclusive heavy second. Refusal exits 2 before the build.
 Under that grant it builds `psiv-gate` with `cargo build --locked` in the
 `psiv-gate` subdirectory of the Cargo target and replaces itself with the
 executable Cargo reported. The PID, caller streams and lock descriptors survive
-this exec. The commands inherit the heavy markers but no lock descriptors.
+this exec. The executor checks the exclusive grants against the actual lock
+files by device and inode. A nested run must have an ancestor holding the
+heavy file exclusively. Lane commands inherit the markers. All descriptors
+above standard error close on the next exec, including the caller’s own.
 
 `rust/psiv-gate/src/gate.rs` validates the lanes against that same inventory
 and writes the receipt. Inside `rust/psiv-gate/src/gate/`, `lanes.rs` runs each
@@ -229,8 +232,10 @@ command through `bash -c`, samples clocks and load, and logs both streams.
 `counts.rs` reads the test summaries. A command failure leaves all later
 commands scheduled and sets the verdict to 1. On a driver error or TERM, INT
 or HUP, `supervise.rs` stops and reaps descendants across process groups and
-sessions before releasing the locks. A stopped run exits 128 plus the signal
-without a receipt.
+sessions before releasing the locks. The launcher also reaps detached
+compiler processes if the handoff fails. A stopped run exits 128 plus the
+first signal without a receipt. The executor stages the receipt privately
+and publishes it after the final progress write and cleanup both finish.
 
 `tests/test_gate.py` and `tests/test_gate_lanes.py` exercise preflight, lock
 admission and the build and exec boundary without a compiler. The Rust unit

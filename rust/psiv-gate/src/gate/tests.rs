@@ -37,7 +37,7 @@ fn plans_preserve_document_order_and_the_one_way_cargo_wait() {
     assert!(
         targets[0]
             .command
-            .contains(" --target-dir ${CARGO_TARGET_DIR:-rust/target}/psiv-check ")
+            .contains(r#" --target-dir "${CARGO_TARGET_DIR:-rust/target}/psiv-check" "#)
     );
     let fast = inventory.plan(&Tier::Fast).unwrap();
     assert_eq!(fast.lanes, [vec![0, 1, 2, 3, 4]]);
@@ -168,4 +168,28 @@ fn command_outlives_twenty_samples_and_exhausting_the_sampler_aborts_and_reaps()
         nix::sys::wait::waitpid(None, Some(nix::sys::wait::WaitPidFlag::WNOHANG)),
         Err(nix::errno::Errno::ECHILD)
     );
+}
+
+#[test]
+fn the_first_signal_survives_another_before_any_poll() {
+    const KEY: &str = "PSIV_GATE_SIGNAL_FIXTURE";
+    if std::env::var_os(KEY).is_none() {
+        let run = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "gate::tests::the_first_signal_survives_another_before_any_poll",
+            ])
+            .env(KEY, "1")
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{run:?}");
+        assert!(String::from_utf8_lossy(&run.stdout).contains("1 passed"));
+        return;
+    }
+    use nix::sys::signal::{Signal, raise};
+    supervise::install().unwrap();
+    raise(Signal::SIGTERM).unwrap();
+    raise(Signal::SIGHUP).unwrap();
+    assert_eq!(supervise::stopped().unwrap(), Some(15));
+    assert_eq!(supervise::stopped().unwrap(), Some(15));
 }

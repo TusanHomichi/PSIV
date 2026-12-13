@@ -1,6 +1,7 @@
 //! Execution after tools/gate.py has acquired both locks. This is a private
 //! exec boundary, never a second public way to start a gate.
 
+mod admission;
 mod counts;
 mod lanes;
 mod supervise;
@@ -213,7 +214,34 @@ fn parallelism(key: &str) -> io::Result<usize> {
         .ok_or_else(|| io::Error::other(format!("invalid {key}")))
 }
 
-fn execute(admission: Admission, plan: Plan) -> io::Result<u8> {
+// Do not expose a successful receipt until the final progress write has
+// returned, all children are gone and no stop is pending. A private file
+// also avoids writing through an existing link at the destination.
+struct Pending {
+    scratch: PathBuf,
+    path: PathBuf,
+    code: u8,
+}
+
+impl Pending {
+    fn publish(self) -> io::Result<u8> {
+        supervise::check_stop()?;
+        fs::rename(&self.scratch, &self.path)?;
+        if let Err(stopped) = supervise::check_stop() {
+            fs::remove_file(&self.path)?;
+            return Err(stopped);
+        }
+        Ok(self.code)
+    }
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.scratch);
+    }
+}
+
+fn execute(admission: Admission, plan: Plan) -> io::Result<Pending> {
     let root = std::env::current_dir()?;
     let dir = &admission.receipt_dir;
     let receipt_dir = display_path(dir, &root);
@@ -254,25 +282,32 @@ fn execute(admission: Admission, plan: Plan) -> io::Result<u8> {
     let mut json = serde_json::to_string_pretty(&receipt)?;
     json.push('\n');
     supervise::check_stop()?;
-    let path = dir.join("receipt.json");
-    fs::write(&path, json)?;
-    if let Err(stopped) = supervise::check_stop() {
-        fs::remove_file(path)?;
-        return Err(stopped);
-    }
+    let scratch = dir.join(format!(".receipt-{}.tmp", std::process::id()));
+    let mut file = fs::File::create_new(&scratch)?;
+    let pending = Pending {
+        scratch,
+        path: dir.join("receipt.json"),
+        code: receipt.exit_code,
+    };
+    file.write_all(json.as_bytes())?;
+    drop(file);
+    supervise::check_stop()?;
     progress(format_args!("{}", receipt.summary))?;
-    Ok(receipt.exit_code)
+    Ok(pending)
 }
 
-fn admitted(args: &[String]) -> io::Result<u8> {
+fn admitted(args: &[String]) -> io::Result<Pending> {
     let [fd] = args else {
         return Err(io::Error::other("expected admission from tools/gate.py"));
     };
     let fd: RawFd = fd.parse().map_err(io::Error::other)?;
-    supervise::protect(fd)?;
+    if fd < 3 {
+        return Err(io::Error::other("expected an inherited request descriptor"));
+    }
+    supervise::protect_descriptors()?;
     let admission: Admission =
         serde_json::from_reader(fs::File::open(format!("/proc/self/fd/{fd}"))?)?;
-    supervise::check_locks(&admission.locks)?;
+    admission::check(&admission.locks, &admission.lock_class)?;
     let inventory: Inventory = serde_json::from_str(include_str!("../commands.json"))?;
     let plan = inventory.plan(&admission.tier)?;
     supervise::check_stop()?;
@@ -280,20 +315,19 @@ fn admitted(args: &[String]) -> io::Result<u8> {
 }
 
 pub fn run_admitted(args: &[String]) -> ExitCode {
-    if let Err(error) = supervise::install() {
-        eprintln!("gate: {error}");
-        return ExitCode::FAILURE;
-    }
-    let result = admitted(args);
-    match (result, supervise::stopped()) {
-        (Ok(code), _) => code.into(),
-        (Err(_), Some(signal)) => {
+    let result = supervise::install().and_then(|()| admitted(args));
+    // Covers bootstrap children even when admission or setup failed before
+    // the first lane. The lane guard also reaps on panic or command error.
+    supervise::stop_descendants();
+    match result.and_then(Pending::publish) {
+        Ok(code) => code.into(),
+        Err(_) if let Ok(Some(signal)) = supervise::stopped() => {
             eprintln!(
                 "gate: stopped by signal {signal}; every command it started was stopped, no receipt"
             );
             (128 + signal).into()
         }
-        (Err(error), None) => {
+        Err(error) => {
             eprintln!("gate: {error}");
             ExitCode::FAILURE
         }

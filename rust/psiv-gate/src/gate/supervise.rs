@@ -3,73 +3,89 @@
 
 use nix::errno::Errno;
 use nix::fcntl::{FcntlArg, FdFlag, fcntl};
+use nix::sys::epoll::{Epoll, EpollCreateFlags, EpollEvent, EpollFlags};
 use nix::sys::signal::{SigSet, Signal, kill};
 use nix::sys::wait::{WaitPidFlag, WaitStatus, waitpid};
 use nix::unistd::Pid;
 use psiv_gate::procfs::{PROC_ROOT, below};
 use std::collections::HashSet;
 use std::os::fd::RawFd;
+use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use std::{fs, io, process, thread};
 
-static STOP: AtomicUsize = AtomicUsize::new(0);
+struct Stops {
+    ready: Epoll,
+    // Keep each readiness source alive for the lifetime of its signal hook.
+    _readers: Vec<UnixStream>,
+}
+
+static STOPS: OnceLock<Stops> = OnceLock::new();
 
 pub(super) fn install() -> io::Result<()> {
-    let mut stops = SigSet::empty();
-    for signal in [Signal::SIGTERM, Signal::SIGINT, Signal::SIGHUP] {
-        stops.add(signal);
-        signal_hook::flag::register_usize(signal as i32, &STOP, signal as usize)?;
-    }
-    stops.thread_unblock()?;
     nix::sys::prctl::set_child_subreaper(true)?;
+    let mut signals = SigSet::empty();
+    let ready = Epoll::new(EpollCreateFlags::EPOLL_CLOEXEC)?;
+    let mut readers = Vec::new();
+    // Readiness goes into the kernel's ready list in delivery order.
+    // A single atomic storing the latest signal loses TERM if another
+    // handler runs before the lane loop checks it.
+    for signal in [Signal::SIGTERM, Signal::SIGINT, Signal::SIGHUP] {
+        signals.add(signal);
+        let (reader, writer) = UnixStream::pair()?;
+        ready.add(&reader, EpollEvent::new(EpollFlags::EPOLLIN, signal as u64))?;
+        signal_hook::low_level::pipe::register(signal as i32, writer)?;
+        readers.push(reader);
+    }
+    STOPS
+        .set(Stops {
+            ready,
+            _readers: readers,
+        })
+        .map_err(|_| io::Error::other("gate signal hooks already installed"))?;
+    signals.thread_unblock()?;
     Ok(())
 }
 
-pub(super) fn stopped() -> Option<u8> {
-    // A later signal cannot change the exit status while descendants stop.
+pub(super) fn stopped() -> io::Result<Option<u8>> {
     static FIRST: OnceLock<u8> = OnceLock::new();
-    let signal = STOP.load(Ordering::SeqCst);
-    (signal != 0).then(|| *FIRST.get_or_init(|| signal as u8))
+    if let Some(first) = FIRST.get() {
+        return Ok(Some(*first));
+    }
+    let Some(stops) = STOPS.get() else {
+        return Ok(None);
+    };
+    let mut event = [EpollEvent::empty()];
+    loop {
+        match stops.ready.wait(&mut event, 0u8) {
+            Ok(0) => return Ok(None),
+            Ok(_) => return Ok(Some(*FIRST.get_or_init(|| event[0].data() as u8))),
+            Err(Errno::EINTR) => continue,
+            Err(error) => return Err(error.into()),
+        }
+    }
 }
 
 pub(super) fn check_stop() -> io::Result<()> {
-    if stopped().is_some() {
+    if stopped()?.is_some() {
         return Err(io::ErrorKind::Interrupted.into());
     }
     Ok(())
 }
 
-// The bootstrap's files survive exactly one exec. In particular a command
-// must never be able to unlock the gate through a copy of our descriptor.
-pub(super) fn protect(fd: RawFd) -> io::Result<()> {
-    if fd < 3 {
-        return Err(io::Error::other("expected an inherited descriptor"));
-    }
-    fcntl(fd, FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC))?;
-    Ok(())
-}
-
-pub(super) fn check_locks(locks: &[RawFd]) -> io::Result<()> {
-    if locks.is_empty() || std::env::var_os("PSIV_HEAVY_LOCK_HELD").is_none() {
-        return Err(io::Error::other("missing gate admission"));
-    }
-    for &fd in locks {
-        protect(fd)?;
-        let info = fs::read_to_string(format!("/proc/self/fdinfo/{fd}"))?;
-        if !info.lines().any(|line| {
-            line.starts_with("lock:")
-                && line
-                    .split_whitespace()
-                    .skip(2)
-                    .take(3)
-                    .eq(["FLOCK", "ADVISORY", "WRITE"])
-        }) {
-            return Err(io::Error::other(
-                "expected an exclusive lock from tools/gate.py",
-            ));
+// The bootstrap files and any descriptors inherited from its own caller
+// survive only the first exec. Run before launching even a Git subprocess.
+pub(super) fn protect_descriptors() -> io::Result<()> {
+    for entry in fs::read_dir("/proc/self/fd")? {
+        let fd: RawFd = entry?
+            .file_name()
+            .to_string_lossy()
+            .parse()
+            .map_err(io::Error::other)?;
+        if fd >= 3 {
+            fcntl(fd, FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC))?;
         }
     }
     Ok(())

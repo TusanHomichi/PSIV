@@ -43,10 +43,16 @@ fn child() {
         return;
     };
     if mode == "admit" {
-        let gate = File::create("gate.lock").unwrap();
-        let heavy = File::create("heavy.lock").unwrap();
+        fs::create_dir_all("build/gate").unwrap();
+        let gate = File::create("build/gate/.lock").unwrap();
+        let foreign = File::create("foreign.fd").unwrap();
+        foreign.try_lock().unwrap();
+        inherit(&foreign);
+        let reservation = env::var_os("PSIV_HEAVY_LOCK")
+            .unwrap_or_else(|| "build/continuation-heavy.lock".into());
+        let heavy = File::create(&reservation).unwrap();
         gate.try_lock().unwrap();
-        if !Path::new("unlocked").exists() {
+        if !Path::new("unlocked").exists() && !Path::new("nested").exists() {
             heavy.try_lock().unwrap();
         }
         let root = env::current_dir().unwrap();
@@ -55,8 +61,17 @@ fn child() {
         } else {
             json!({"candidate_sha":"abcdef123","short_sha":"abcdef1","dirty":true,"dirty_paths":["?? scratch"]})
         };
+        let locks = match env::var("LOCKS").as_deref() {
+            Ok("foreign") => vec![inherit(&foreign)],
+            Ok("wrong-gate") => vec![inherit(&foreign), inherit(&heavy)],
+            Ok("wrong-heavy") => vec![inherit(&gate), inherit(&foreign)],
+            Ok("swapped") => vec![inherit(&heavy), inherit(&gate)],
+            Ok("repeated") => vec![inherit(&gate), inherit(&gate)],
+            Ok("nested") => vec![inherit(&gate)],
+            _ => vec![inherit(&gate), inherit(&heavy)],
+        };
         let request = json!({
-            "locks":[inherit(&gate),inherit(&heavy)],"git":git,"receipt_dir":root.join("out"),
+            "locks":locks,"git":git,"receipt_dir":root.join("out"),
             "cpu_count":16,"tier":env::var("TIER").unwrap(),"lock_class":"exclusive"
         });
         fs::write("request", request.to_string()).unwrap();
@@ -64,7 +79,7 @@ fn child() {
         let mut cmd = Command::new(EXE);
         cmd.arg("run-admitted")
             .arg(inherit(&file).to_string())
-            .env("PSIV_HEAVY_LOCK_HELD", root.join("heavy.lock"))
+            .env("PSIV_HEAVY_LOCK_HELD", root.join(&reservation))
             .env("PSIV_HEAVY_LOCK_CLASS", "exclusive")
             .env("CARGO_BUILD_JOBS", "8")
             .env("RUST_TEST_THREADS", "8")
@@ -124,9 +139,15 @@ fn fixture() -> TempDir {
         r#"
 echo "$1" >> order
 echo "$CARGO_BUILD_JOBS $RUST_TEST_THREADS $PSIV_HEAVY_LOCK_CLASS"
-for f in /proc/self/fd/*; do
-    case "$(readlink "$f")" in */heavy.lock|*/gate.lock|*/request) exit 98;; esac
+for f in /proc/$$/fd/*; do
+    for private in "$PSIV_HEAVY_LOCK_HELD" build/gate/.lock request foreign.fd; do
+        if test "$f" -ef "$private"; then echo "leaked $private"; exit 98; fi
+    done
 done
+if test "$1" = run; then
+    while test "$#" -gt 1 && test "$1" != --target-dir; do shift; done
+    test "$2" = "${CARGO_TARGET_DIR:-rust/target}/psiv-check" || exit 97
+fi
 if test "$1" = test; then
     echo "test result: ok. 2 passed; 0 failed; 1 ignored;" >&2
 fi
@@ -161,6 +182,9 @@ fn gate(root: &Path, tier: &str) -> Command {
         .env(HELPER, "admit")
         .env("TIER", tier)
         .env_remove("FAIL")
+        .env_remove("LOCKS")
+        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("PSIV_HEAVY_LOCK")
         .stderr(Stdio::piped())
         .stdout(Stdio::piped());
     cmd
@@ -355,6 +379,54 @@ fn no_admission_no_commands() {
     assert!(!dir.join("out").exists());
 }
 
+#[test]
+fn exclusive_locks_on_unrelated_inodes_never_admit_a_run() {
+    for case in [
+        "foreign",
+        "wrong-gate",
+        "wrong-heavy",
+        "repeated",
+        "swapped",
+    ] {
+        let dir = fixture();
+        let output = gate(&dir, "fast").env("LOCKS", case).output().unwrap();
+        assert_eq!(output.status.code(), Some(1), "{case}: {output:?}");
+        assert!(!dir.join("out").exists(), "{case}");
+        assert!(!dir.join("order").exists(), "{case}");
+    }
+}
+
+#[test]
+fn nested_admission_requires_a_real_exclusive_parent() {
+    let dir = fixture();
+    fs::create_dir_all(dir.join("build")).unwrap();
+    fs::write(dir.join("nested"), "").unwrap();
+    let outer = File::create(dir.join("build/continuation-heavy.lock")).unwrap();
+    let attempt = || gate(&dir, "fast").env("LOCKS", "nested").output().unwrap();
+    for shared in [false, true] {
+        if shared {
+            outer.try_lock_shared().unwrap();
+        }
+        let rejected = attempt();
+        assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
+        assert!(!dir.join("out").exists());
+    }
+    outer.unlock().unwrap();
+    outer.try_lock().unwrap();
+    receipt(&dir, &attempt(), 0);
+}
+
+#[test]
+fn caller_file_descriptors_stay_private_and_target_paths_are_one_argument() {
+    let dir = fixture();
+    let output = gate(&dir, "fast")
+        .env("PSIV_HEAVY_LOCK", "outside reservation.lock")
+        .env("CARGO_TARGET_DIR", dir.join("target (cache)"))
+        .output()
+        .unwrap();
+    receipt(&dir, &output, 0);
+}
+
 const ESCAPES: [&str; 6] = [
     "grouped",
     "timed",
@@ -451,7 +523,7 @@ fn assert_stopped(dir: &Path, mut child: Child, pids: Vec<i32>, code: i32) -> Ou
     for file in ["after", "woke", RECEIPT] {
         assert!(!dir.join(file).exists(), "{file}");
     }
-    for path in ["gate.lock", "heavy.lock"] {
+    for path in ["build/gate/.lock", "build/continuation-heavy.lock"] {
         File::open(dir.join(path)).unwrap().try_lock().unwrap();
     }
     output
@@ -480,7 +552,7 @@ fn repeated_signals_keep_locks_and_original_status_through_kill_grace() {
     kill(pid, Signal::SIGTERM).unwrap();
     thread::sleep(Duration::from_millis(500));
     for signal in [Signal::SIGTERM, Signal::SIGINT, Signal::SIGHUP] {
-        for path in ["gate.lock", "heavy.lock"] {
+        for path in ["build/gate/.lock", "build/continuation-heavy.lock"] {
             assert!(matches!(
                 File::open(dir.join(path)).unwrap().try_lock(),
                 Err(fs::TryLockError::WouldBlock)
@@ -521,4 +593,69 @@ fn second_lane_cannot_open_its_first_log_after_the_first_lane_started() {
     let out = String::from_utf8_lossy(&output.stdout);
     assert!(out.contains("[4/6] cargo test") && out.contains("[1/6] cargo run"));
     assert!(!dir.join(RECEIPT).exists() && !dir.join("after").exists());
+}
+
+#[test]
+fn stopping_while_the_final_summary_is_blocked_never_publishes_success() {
+    use std::io::{BufRead, BufReader, Read, Write, pipe};
+    let dir = fixture();
+    script(
+        &dir,
+        "cargo",
+        r#"
+if test "$1" = test; then
+    for i in $(seq 1 500); do
+        if test -f release; then exit 0; fi
+        sleep .02
+    done
+    exit 83
+fi
+"#,
+    );
+    let (reader, mut writer) = pipe().unwrap();
+    // A single pipe page. Before allowing the last step to finish, leave
+    // room for the exit line and too little for the atomic summary write.
+    let bytes = fcntl(writer.as_raw_fd(), FcntlArg::F_SETPIPE_SZ(4096)).unwrap() as usize;
+    let child = gate(&dir, "fast")
+        .stdout(writer.try_clone().unwrap())
+        .spawn()
+        .unwrap();
+    let mut output = BufReader::new(reader);
+    let mut line = String::new();
+    loop {
+        line.clear();
+        assert_ne!(
+            output.read_line(&mut line).unwrap(),
+            0,
+            "missing final step"
+        );
+        if line.starts_with("[5/5] cargo test") {
+            break;
+        }
+    }
+    let mut reader = output.into_inner();
+    let mut filler = vec![b' '; bytes - 96];
+    writer.write_all(&filler).unwrap();
+    drop(writer);
+    fs::write(dir.join("release"), "").unwrap();
+    // The pending receipt is staged after the exit line and before
+    // publishing the summary. Leave the filler in place until that point.
+    let pending = dir.join(format!("out/.receipt-{}.tmp", child.id()));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !pending.exists() && !dir.join(RECEIPT).exists() {
+        assert!(
+            Instant::now() < deadline,
+            "executor never reached publication"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+    kill(Pid::from_raw(child.id() as i32), Signal::SIGTERM).unwrap();
+    reader.read_exact(&mut filler).unwrap();
+    let mut tail = Vec::new();
+    reader.read_to_end(&mut tail).unwrap();
+    let result = child.wait_with_output().unwrap();
+    assert!(tail.starts_with(b"[5/5] exit"), "unexpected tail {tail:?}");
+    assert_eq!(result.status.code(), Some(143), "{result:?}");
+    assert!(!dir.join(RECEIPT).exists());
+    assert!(!pending.exists());
 }

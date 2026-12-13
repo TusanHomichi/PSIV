@@ -265,35 +265,15 @@ def _raise_stopped(signum, _frame):
 
 def _build(root, env):
     """Build only after admission. Keep Cargo diagnostics live on stderr."""
-    become_subreaper()
     args = ["cargo", "build", "--locked", "--quiet", "--manifest-path", "rust/Cargo.toml",
             "--target-dir", str(target_dir(root) / "psiv-gate"), "-p", "psiv-gate",
             "--message-format=json-render-diagnostics"]
-    # Do not let subprocess.run kill only Cargo and abandon its compilers.
-    # An interrupted build can leave orphans in other sessions. Killing each
-    # direct child makes its children ours until waitpid reports ECHILD.
-    try:
-        process = subprocess.Popen(args, cwd=root, env=env, stdout=subprocess.PIPE,
-                                   text=True, start_new_session=True)
-        output, _ = process.communicate()
-        if process.returncode:
-            raise ValueError(f"cannot build psiv-gate (cargo exit {process.returncode})")
-        return built_executables(output, ["psiv-gate"], "psiv-gate")["psiv-gate"]
-    except BaseException:
-        signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)
-        while True:
-            try:
-                pid, _ = os.waitpid(-1, os.WNOHANG)
-            except ChildProcessError:
-                break
-            if pid == 0:
-                for child in Path("/proc/thread-self/children").read_text().split():
-                    try:
-                        os.kill(int(child), signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                time.sleep(0.01)
-        raise
+    process = subprocess.Popen(args, cwd=root, env=env, stdout=subprocess.PIPE,
+                               text=True, start_new_session=True)
+    output, _ = process.communicate()
+    if process.returncode:
+        raise ValueError(f"cannot build psiv-gate (cargo exit {process.returncode})")
+    return built_executables(output, ["psiv-gate"], "psiv-gate")["psiv-gate"]
 
 
 def _handoff(binary, request, env):
@@ -333,15 +313,34 @@ def run_gate(root, receipt_dir, tier="full", wait=False):
         cores = available_cores()
         env = gate_environment(os.environ, cores)
         info = git_info(root)
-        binary = _build(root, env)
-        return _handoff(binary, {
-            "locks": locks,
-            "git": info,
-            "receipt_dir": str(receipt_dir.resolve()),
-            "tier": tier,
-            "cpu_count": cores,
-            "lock_class": GATE_LOCK_CLASS,
-        }, env)
+        # Cargo can leave orphan compilers behind even on success. Keep
+        # cleanup inside both reservations until the executor takes over.
+        become_subreaper()
+        try:
+            binary = _build(root, env)
+            return _handoff(binary, {
+                "locks": locks,
+                "git": info,
+                "receipt_dir": str(receipt_dir.resolve()),
+                "tier": tier,
+                "cpu_count": cores,
+                "lock_class": GATE_LOCK_CLASS,
+            }, env)
+        except BaseException:
+            signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)
+            while True:
+                try:
+                    pid, _ = os.waitpid(-1, os.WNOHANG)
+                except ChildProcessError:
+                    break
+                if pid == 0:
+                    for child in Path("/proc/thread-self/children").read_text().split():
+                        try:
+                            os.kill(int(child), signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                    time.sleep(0.01)
+            raise
 
 
 def receipt_dir_for(root, fast, environ):

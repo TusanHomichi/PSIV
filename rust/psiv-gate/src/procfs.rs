@@ -117,6 +117,17 @@ fn parse_stat(bytes: &[u8]) -> Option<ProcessInfo> {
     Some(ProcessInfo { ppid, state })
 }
 
+/// Follow the live chain of parents, starting immediately above `pid`.
+/// An unreadable or cyclic chain cannot prove ownership further up.
+pub fn ancestors(mut pid: u32, proc_root: &Path) -> impl Iterator<Item = u32> + '_ {
+    let mut seen = std::collections::HashSet::from([pid]);
+    std::iter::from_fn(move || {
+        let stat = fs::read(proc_root.join(pid.to_string()).join("stat")).ok()?;
+        pid = parse_stat(&stat)?.ppid;
+        (pid != 0 && seen.insert(pid)).then_some(pid)
+    })
+}
+
 /// `{parent_pid: [child_pids]}` built from a process table.
 fn children_map(table: &HashMap<u32, ProcessInfo>) -> HashMap<u32, Vec<u32>> {
     let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
