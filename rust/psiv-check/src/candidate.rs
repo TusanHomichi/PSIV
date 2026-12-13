@@ -930,10 +930,13 @@ mod tests {
             list[0].display_command(),
             "CARGO_BUILD_JOBS=2 CARGO_TARGET_DIR='target dir/with spaces' cargo build --release --manifest-path rust/Cargo.toml -p psiv-campaign"
         );
+        let campaign = Path::new("target dir/with spaces")
+            .join("release")
+            .join(format!("psiv-campaign{}", env::consts::EXE_SUFFIX));
         assert!(
             list[1]
                 .display_command()
-                .starts_with("'target dir/with spaces/release/psiv-campaign")
+                .starts_with(&format!("'{}' run ", campaign.display()))
         );
         assert!(
             list[3]
