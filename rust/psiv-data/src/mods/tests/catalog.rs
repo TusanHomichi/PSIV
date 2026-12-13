@@ -586,3 +586,40 @@ fn a_malformed_or_linked_mod_json_is_an_invalid_pack_not_an_unreadable_one() {
     assert_eq!(effective_entries(&saved, &plan), entries(&[("on", true)]));
     assert!(entries_to_save(&plan, &saved).is_ok());
 }
+
+#[test]
+fn a_broken_copy_keeps_the_saved_choice_without_claiming_an_active_slot() {
+    let (_scratch, base, mods) = synthetic("catalog-broken-copy");
+    let broken = mods.join("spare");
+    let manifest = super::super::test_fixtures::overlay_json("sample", &json!({"unexpected":true}));
+    write_json(&broken, MOD_MANIFEST_FILE, &manifest);
+    for healthy in [false, true] {
+        if healthy {
+            init_mod(&mods, "sample", &json!({}));
+        }
+        let catalog = ModCatalog::scan(&base, &Selection::Folder(mods.clone())).unwrap();
+        assert_eq!(catalog.unreadable().len(), 1);
+        for enabled in [false, true] {
+            let saved = entries(&[("sample", enabled)]);
+            let plan = catalog.plan(&saved);
+            assert_eq!(plan.status, PlanStatus::Ready);
+            assert_eq!(plan.entries, saved.entries);
+            let broken_row = plan
+                .rows
+                .iter()
+                .find(|row| row.state == RowState::Invalid)
+                .unwrap();
+            assert_eq!(broken_row.id.as_ref().unwrap().as_str(), "sample");
+            assert_eq!(Path::new(&broken_row.source), broken);
+            assert_eq!(broken_row.enabled, enabled);
+            let (overlay, _) = boot(&base, &mods, &saved).unwrap();
+            if healthy && enabled {
+                assert_eq!(ids(&plan.load_order), ["psiv", "sample"]);
+                assert_eq!(overlay.active_packs()[0].dir, mods.join("sample"));
+            } else {
+                assert_eq!(ids(&plan.load_order), ["psiv"]);
+                assert!(overlay.active_packs().is_empty());
+            }
+        }
+    }
+}

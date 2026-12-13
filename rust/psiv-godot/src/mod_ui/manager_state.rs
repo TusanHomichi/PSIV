@@ -17,7 +17,7 @@ use psiv_data::mods::{
 };
 
 use crate::install::{IgnoredModSource, ModSourceMode};
-use crate::mod_ui::{ModListRow, ModListView, ModRowStatus, ModTitleState};
+use crate::mod_ui::{ModListRow, ModListView, ModRowStatus, ModTitleState, RowKey};
 
 /// What Apply asks `Field` to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -281,10 +281,11 @@ impl ManagerModel {
         row: &PlanRow,
         editable: bool,
     ) -> ModListRow {
-        let manifest = row
-            .id
-            .as_ref()
-            .and_then(|id| catalog.mods().find(|f| &f.pack.manifest.id == id))
+        // An ID is a setting shared by all copies. The name, description
+        // and dependencies belong to the folder that supplied this row.
+        let manifest = catalog
+            .mods()
+            .find(|f| f.dir == Path::new(&row.source))
             .map(|f| &f.pack.manifest);
         let id = row
             .id
@@ -303,6 +304,10 @@ impl ManagerModel {
                 RowState::Root | RowState::Active { .. } | RowState::Disabled | RowState::Waiting
             );
         ModListRow {
+            key: match row.state {
+                RowState::Invalid | RowState::Duplicate => RowKey::Folder(row.source.clone()),
+                _ => RowKey::Pack(id.clone()),
+            },
             load_slot: match row.state {
                 RowState::Active { position } => Some(position),
                 RowState::Root => Some(0),
@@ -329,6 +334,7 @@ impl ManagerModel {
             problems: row
                 .id
                 .as_ref()
+                .filter(|_| row.state != RowState::Invalid)
                 .map(|id| problems(plan, id))
                 .unwrap_or_default(),
             status,

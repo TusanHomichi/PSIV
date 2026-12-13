@@ -64,9 +64,14 @@ no mods and offers the order that fixes it
 or `mod.json` cannot be read, or a link in `mods/` whose target is gone, is
 skipped and named in `logs/godot.log` (under `PSIV_MODS` it is refused
 instead), and the **Mods** screen keeps the saved list until every mod can be
-read. The same goes for `mods/` itself when it cannot be read, a link whose
-target is gone included; a `mods/` that does not exist is simply empty. Mods
-resolve in memory over the base pack, without a staging mirror and without ever
+read. This also applies if the game cannot read `mods/` itself or its
+link points to a missing folder. An absent `mods/` counts as an empty folder.
+
+If a broken copy still declares a known ID, it keeps that ID's saved
+setting. The screen identifies it by folder and shows its own error even
+when a working copy shares the ID. Only a valid copy can load.
+
+Mods resolve in memory over the base pack, without a staging mirror and without ever
 modifying `runtime-pack/` or `saves/`. Rebuilding the base pack from your ROM never touches `mods/`.
 
 > **Automatic save isolation:** Mods that can change the game never touch your

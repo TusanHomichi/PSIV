@@ -17,6 +17,7 @@ use kit_pack::PackId;
 use psiv_data::settings::ControllerGlyphs;
 use psiv_runtime::TitlePhase;
 
+use super::RowKey;
 use crate::input_remap::{active_controller_glyphs, record_joypad_input, record_keyboard_input};
 use crate::mod_ui::manager_state::{ManagerModel, ModsRequest};
 use crate::mod_ui::title_overlay_layout::{
@@ -44,7 +45,7 @@ pub(crate) use crate::mod_ui::title_overlay_layout::RowFocusKind;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ModListNav {
     selected_index: usize,
-    tracked_mod_id: Option<String>,
+    tracked: Option<RowKey>,
     focus_kind: RowFocusKind,
 }
 
@@ -58,39 +59,39 @@ impl ModListNav {
     }
 
     pub(crate) fn track_action(&mut self, mod_id: &str, focus_kind: RowFocusKind) {
-        self.tracked_mod_id = Some(mod_id.to_owned());
+        self.tracked = Some(RowKey::Pack(mod_id.to_owned()));
         self.focus_kind = focus_kind;
     }
 
-    /// Reconciles selection against rebuilt `row_ids`, following the tracked
-    /// mod ID to its new index when reordered.
-    pub(crate) fn sync_rows(&mut self, row_ids: &[String]) -> Option<usize> {
-        if row_ids.is_empty() {
+    /// Reconciles selection against rebuilt `keys`, following the tracked
+    /// pack or folder to its new index when reordered.
+    pub(crate) fn sync_rows(&mut self, keys: &[RowKey]) -> Option<usize> {
+        if keys.is_empty() {
             self.selected_index = 0;
-            self.tracked_mod_id = None;
+            self.tracked = None;
             return None;
         }
-        if let Some(tracked) = self.tracked_mod_id.as_deref()
-            && let Some(idx) = row_ids.iter().position(|id| id == tracked)
+        if let Some(tracked) = self.tracked.as_ref()
+            && let Some(idx) = keys.iter().position(|key| key == tracked)
         {
             self.selected_index = idx;
             return Some(idx);
         }
-        self.selected_index = self.selected_index.min(row_ids.len() - 1);
-        self.tracked_mod_id = Some(row_ids[self.selected_index].clone());
+        self.selected_index = self.selected_index.min(keys.len() - 1);
+        self.tracked = Some(keys[self.selected_index].clone());
         Some(self.selected_index)
     }
 
-    /// Moves selection up or down with wrap-around across `row_ids`.
-    pub(crate) fn move_selection(&mut self, delta: i32, row_ids: &[String]) -> bool {
-        if row_ids.is_empty() || delta == 0 {
+    /// Moves selection up or down with wrap-around across `keys`.
+    pub(crate) fn move_selection(&mut self, delta: i32, keys: &[RowKey]) -> bool {
+        if keys.is_empty() || delta == 0 {
             return false;
         }
-        let prev = self.selected_index.min(row_ids.len() - 1);
+        let prev = self.selected_index.min(keys.len() - 1);
         let next =
-            (prev as isize + delta.signum() as isize).rem_euclid(row_ids.len() as isize) as usize;
+            (prev as isize + delta.signum() as isize).rem_euclid(keys.len() as isize) as usize;
         self.selected_index = next;
-        self.tracked_mod_id = Some(row_ids[next].clone());
+        self.tracked = Some(keys[next].clone());
         self.focus_kind = RowFocusKind::Toggle;
         next != prev
     }
@@ -407,13 +408,13 @@ impl TitleModsOverlay {
         match cmd {
             ModModalCommand::Close => self.close_modal(),
             ModModalCommand::MoveSelection(delta) => {
-                let ids: Vec<String> = self
+                let keys: Vec<RowKey> = self
                     .modal
                     .row_entries
                     .iter()
-                    .map(|e| e.id.clone())
+                    .map(|e| e.key.clone())
                     .collect();
-                if self.modal.nav.move_selection(delta, &ids) {
+                if self.modal.nav.move_selection(delta, &keys) {
                     self.sync_row_selection_visuals();
                 }
             }
@@ -556,8 +557,8 @@ impl TitleModsOverlay {
         let Some(list_view) = self.modal.model.as_ref().map(ManagerModel::view) else {
             return;
         };
-        let row_ids: Vec<String> = list_view.rows.iter().map(|r| r.id.clone()).collect();
-        let selected_idx = self.modal.nav.sync_rows(&row_ids);
+        let keys: Vec<RowKey> = list_view.rows.iter().map(|r| r.key.clone()).collect();
+        let selected_idx = self.modal.nav.sync_rows(&keys);
         self.modal.can_reload = list_view.can_reload;
         self.modal.row_entries.clear();
         let owner = self.to_gd();
@@ -900,14 +901,15 @@ mod tests {
     #[test]
     fn mod_list_nav_restores_focus_and_follows_reordered_mod_rows() {
         let mut nav = ModListNav::default();
-        let rows = ["alpha", "beta", "gamma"].map(String::from);
+        let pack = |id: &str| RowKey::Pack(id.to_owned());
+        let rows = ["alpha", "beta", "gamma"].map(pack);
         assert_eq!(nav.sync_rows(&rows), Some(0));
         assert!(nav.move_selection(1, &rows) && nav.selected_index() == 1);
         assert!(nav.move_selection(-1, &rows) && nav.selected_index() == 0);
         assert!(nav.move_selection(-1, &rows) && nav.selected_index() == 2);
 
         nav.track_action("gamma", RowFocusKind::MoveUp);
-        let moved = ["alpha", "gamma", "beta"].map(String::from);
+        let moved = ["alpha", "gamma", "beta"].map(pack);
         assert_eq!(nav.sync_rows(&moved), Some(1));
         assert_eq!(nav.focus_kind(), RowFocusKind::MoveUp);
 
@@ -915,7 +917,7 @@ mod tests {
         assert_eq!(nav.sync_rows(&moved), Some(1));
         assert_eq!(nav.focus_kind(), RowFocusKind::Toggle);
 
-        assert_eq!(nav.sync_rows(&["alpha".to_owned()]), Some(0));
+        assert_eq!(nav.sync_rows(&[pack("alpha")]), Some(0));
         assert_eq!(nav.sync_rows(&[]), None);
         assert_eq!(nav.selected_index(), 0);
     }
