@@ -137,6 +137,7 @@ fn fixture() -> TempDir {
         &dir,
         "cargo",
         r#"
+test -z "${PROJ_WAIT_DIR+x}" || exit 99
 echo "$1" >> order
 echo "$CARGO_BUILD_JOBS $RUST_TEST_THREADS $PSIV_HEAVY_LOCK_CLASS"
 for f in /proc/$$/fd/*; do
@@ -181,6 +182,7 @@ fn gate(root: &Path, tier: &str) -> Command {
     cmd.current_dir(root)
         .env(HELPER, "admit")
         .env("TIER", tier)
+        .env("PROJ_WAIT_DIR", root.join("waits"))
         .env_remove("FAIL")
         .env_remove("LOCKS")
         .env_remove("CARGO_TARGET_DIR")

@@ -22,7 +22,7 @@ from tools.gate import (EXIT_UNEQUIPPED, FAST_COMMANDS, GATE_COMMANDS, GATE_MEAS
                         GATE_RUST_PROBES, RECEIPT_ENV, GateRefused, admission, cargo_parallelism,
                         gate_environment, gate_lock, git_info, main, receipt_dir_for, toolchain_missing)
 from tools.heavy_lock import (HEAVY_LOCK_ENV, HELD_CLASS_ENV, HELD_ENV, HELD_SLOTS_ENV,
-                              PRIORITY_ENV, gate_lock_path, heavy_lock_path, lock_holders)
+                              PRIORITY_ENV, gate_lock_path, heavy_lock_path)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEVELOPMENT = REPO_ROOT / "docs" / "DEVELOPMENT.md"
@@ -320,9 +320,8 @@ class GateRunCase(unittest.TestCase):
                       out.getvalue())
         self.assertFalse((self.root / "ran.txt").exists())
 
-    def gate_beside(self, lock_class):
-        """Start a `run --class lock_class` holder of the fixture's heavy lock,
-        then a gate; returns (whether the gate ran while the holder held, exit code)."""
+    def gate_beside(self, lock_class, tier):
+        """Read the actual queue rank between the wait notice and the grant."""
         heavy = heavy_lock_path(self.root)
         heavy.parent.mkdir(parents=True, exist_ok=True)
         holder = subprocess.Popen(
@@ -334,21 +333,40 @@ class GateRunCase(unittest.TestCase):
         self.addCleanup(holder.wait, 30)
         self.addCleanup(holder.stdout.close)
         self.assertEqual(holder.stdout.readline().strip(), "held")
+        announced = threading.Event()
+
+        class WaitNotice(io.StringIO):
+            def write(self, text):
+                result = super().write(text)
+                if f"waiting for {heavy}" in self.getvalue():
+                    announced.set()
+                return result
+
         outcome = {}
         gate = threading.Thread(target=lambda: outcome.update(
-            code=self.probe(heavy_lock=heavy)))
-        with contextlib.redirect_stdout(io.StringIO()):
+            code=self.probe(tier=tier, heavy_lock=heavy)))
+        with contextlib.redirect_stdout(WaitNotice()) as output:
             gate.start()
-            time.sleep(1.5)
-            ran_beside = (self.root / "ran.txt").exists()
-            holder.stdin.close()
-            gate.join(30)
-        return ran_beside, outcome["code"]
+            try:
+                self.assertTrue(announced.wait(30), output.getvalue())
+                self.assertFalse((self.root / "ran.txt").exists(),
+                                 "the gate is exclusive: it waits for every shared holder")
+                entries = list(Path(f"{heavy}.queue").glob("*-exclusive"))
+                self.assertEqual(len(entries), 1, entries)
+                rank = int(entries[0].name.partition("-")[0])
+            finally:
+                holder.stdin.close()
+                gate.join(30)
+        self.assertFalse(gate.is_alive())
+        self.assertEqual(outcome["code"], 0)
+        self.assertTrue((self.root / "ran.txt").is_file())
+        return rank
 
     def test_the_gate_waits_for_a_python_suite_holder(self):
-        ran_beside, code = self.gate_beside("python")
-        self.assertFalse(ran_beside, "the gate is exclusive: it waits for every shared holder")
-        self.assertEqual(code, 0)
+        self.assertEqual(self.gate_beside("python", "full"), 0)
+
+    def test_negative_control_the_fast_tier_queues_below_the_full_gate(self):
+        self.assertEqual(self.gate_beside("python", "fast"), 2)
 
     def test_negative_control_a_build_beside_the_python_holder_does_not_wait(self):
         """The same shape with a shared request instead of the gate proceeds, so
@@ -484,10 +502,13 @@ class GateRunCase(unittest.TestCase):
             self.assertIn("waiting for", output.getvalue())
             holder.stdin.close()
             holder.wait(timeout=30)
-            for _ in range(20):  # give a heavy-first gate 2 s to take the heavy lock
-                if os.getpid() in lock_holders(heavy):
-                    break
-                time.sleep(0.1)
+            # Probe independently. A gate waiting on the old outer
+            # lock must leave the inner one entirely free.
+            with heavy.open("a") as probe:
+                for _ in range(20):
+                    fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    fcntl.flock(probe, fcntl.LOCK_UN)
+                    time.sleep(0.1)
             try:
                 ran, _ = old.communicate("go\n", timeout=30)
             except subprocess.TimeoutExpired:

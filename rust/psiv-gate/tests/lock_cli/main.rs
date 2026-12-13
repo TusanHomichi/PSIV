@@ -1,0 +1,26 @@
+//! Black-box Linux integration tests for the `psiv-gate lock` CLI.
+//!
+//! Covers CLI contracts, queue ordering, Godot slot caps (`run --slots N`),
+//! memory budgets, worktree path resolution, raw-ancestor checks, and
+//! `PROJ_WAIT_DIR` wait notices. Unit and injectable tests for admission,
+//! reporting, metadata, and holder discovery live in their library modules.
+
+#![cfg(target_os = "linux")]
+#![forbid(unsafe_code)]
+
+mod budget;
+mod cli;
+mod harness;
+mod helper;
+mod path_and_parent;
+mod probes;
+mod queue;
+mod runner_wait;
+mod slots;
+
+/// Self-spawned helper entrypoint for child processes in this test binary.
+/// Does nothing when invoked directly by `cargo test`.
+#[test]
+fn helper_process() {
+    helper::run_helper_if_requested();
+}

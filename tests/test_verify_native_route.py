@@ -326,7 +326,7 @@ class ContinueProbes(unittest.TestCase):
         with mock.patch.object(route.verify_native_tape, "main",
                                self.fake_driver(results, libraries, packs)), \
                 mock.patch.object(route, "create_run_root", self.fake_run_root), \
-                mock.patch.object(route.subprocess, "run", cut), \
+                mock.patch.object(route, "subprocess", run=cut), \
                 contextlib.redirect_stdout(io.StringIO()):
             argv = ["--run-dir", str(run), "--out", str(out), "--continue-probes",
                     "--campaign-bin", str(binary)]

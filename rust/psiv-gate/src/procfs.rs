@@ -4,7 +4,7 @@
 //! fixtures on any platform. A failed process listing invalidates a sample.
 //! Individual processes may disappear between the listing and the read.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::{fs, io};
 
@@ -17,12 +17,33 @@ pub const CPUINFO_PATH: &str = "/proc/cpuinfo";
 /// Default Linux load-average file.
 pub const LOADAVG_PATH: &str = "/proc/loadavg";
 
+/// Default Linux system uptime file.
+pub const UPTIME_PATH: &str = "/proc/uptime";
+
+/// ELF auxiliary vector terminator (`AT_NULL`).
+const AT_NULL: usize = 0;
+
+/// ELF auxiliary vector clock ticks per second (`AT_CLKTCK`).
+const AT_CLKTCK: usize = 17;
+
+/// Linux `ESRCH` ("No such process") errno value.
+const ESRCH: i32 = 3;
+
 /// One entry from `/proc/<pid>/stat`: parent pid and single-letter state
 /// (`"Z"` for a zombie, which has exited).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProcessInfo {
     pub ppid: u32,
     pub state: String,
+}
+
+/// Parsed fields from `/proc/<pid>/stat` used by process-tree and lock probes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessStat {
+    pub ppid: u32,
+    pub state: String,
+    /// Process start time in clock ticks since boot (field 22), when present.
+    pub start_ticks: Option<u64>,
 }
 
 /// Every core's current clock in MHz from `cpuinfo`, or empty when absent or
@@ -100,32 +121,172 @@ fn process_table(proc_root: &Path) -> io::Result<HashMap<u32, ProcessInfo>> {
     Ok(table)
 }
 
-/// Parse `/proc/<pid>/stat` (`pid (comm) state ppid ...`).
+/// Parse `/proc/<pid>/stat` (`pid (comm) state ppid ... starttime ...`).
 ///
-/// `comm` may contain spaces and parentheses, so fields are read after the
-/// final `)`.
-fn parse_stat(bytes: &[u8]) -> Option<ProcessInfo> {
+/// `comm` may contain arbitrary non-UTF-8 bytes, spaces, and parentheses, so
+/// numeric fields are read strictly after the final `)`.
+#[must_use]
+pub fn parse_stat_fields(bytes: &[u8]) -> Option<ProcessStat> {
     let close = bytes.iter().rposition(|&b| b == b')')?;
-    let tail = String::from_utf8_lossy(&bytes[close + 1..]);
-    let mut fields = tail.split_whitespace();
+    if !bytes[..close].contains(&b'(') {
+        return None;
+    }
+    let tail = std::str::from_utf8(&bytes[close + 1..]).ok()?;
+    let mut fields = tail.split_ascii_whitespace();
     let state = fields.next()?.to_owned();
     let ppid_str = fields.next()?;
     if ppid_str.is_empty() || !ppid_str.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     let ppid = ppid_str.parse::<u32>().ok()?;
-    Some(ProcessInfo { ppid, state })
+    // Field 3 is `state` (index 0), field 4 is `ppid` (index 1); field 22
+    // (`starttime`) is index 19 after `)`, which is 17 tokens past `ppid`.
+    let start_ticks = fields.nth(17).and_then(|raw| {
+        (!raw.is_empty() && raw.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| raw.parse::<u64>().ok())
+            .flatten()
+    });
+    Some(ProcessStat {
+        ppid,
+        state,
+        start_ticks,
+    })
 }
 
-/// Follow the live chain of parents, starting immediately above `pid`.
-/// An unreadable or cyclic chain cannot prove ownership further up.
-pub fn ancestors(mut pid: u32, proc_root: &Path) -> impl Iterator<Item = u32> + '_ {
-    let mut seen = std::collections::HashSet::from([pid]);
-    std::iter::from_fn(move || {
-        let stat = fs::read(proc_root.join(pid.to_string()).join("stat")).ok()?;
-        pid = parse_stat(&stat)?.ppid;
-        (pid != 0 && seen.insert(pid)).then_some(pid)
+/// Read and parse `<proc_root>/<pid>/stat`.
+pub fn read_stat(pid: u32, proc_root: &Path) -> io::Result<ProcessStat> {
+    let path = proc_root.join(pid.to_string()).join("stat");
+    let bytes = fs::read(&path)?;
+    parse_stat_fields(&bytes).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("malformed procfs stat record: {}", path.display()),
+        )
     })
+}
+
+/// Parse `/proc/<pid>/stat` (`pid (comm) state ppid ...`).
+///
+/// `comm` may contain spaces and parentheses, so fields are read after the
+/// final `)`.
+fn parse_stat(bytes: &[u8]) -> Option<ProcessInfo> {
+    let stat = parse_stat_fields(bytes)?;
+    Some(ProcessInfo {
+        ppid: stat.ppid,
+        state: stat.state,
+    })
+}
+
+/// Return the chain to the root process, nearest first. Missing or cyclic
+/// chains cannot prove admission. Retry from the original process if
+/// an intermediate ancestor disappears during reparenting.
+pub fn ancestor_chain(pid: u32, proc_root: &Path, include_self: bool) -> io::Result<Vec<u32>> {
+    if pid == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "pid must be non-zero",
+        ));
+    }
+    const MAX_ATTEMPTS: usize = 3;
+    let mut attempt = 0;
+    loop {
+        let mut chain = Vec::new();
+        let mut seen = HashSet::new();
+        let mut current = pid;
+        loop {
+            if !seen.insert(current) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("cycle in procfs ancestor chain at pid {current}"),
+                ));
+            }
+            if include_self || current != pid {
+                chain.push(current);
+            }
+            match read_stat(current, proc_root) {
+                Ok(stat) => {
+                    if stat.ppid == 0 {
+                        return Ok(chain);
+                    }
+                    current = stat.ppid;
+                }
+                Err(err)
+                    if current != pid
+                        && attempt + 1 < MAX_ATTEMPTS
+                        && (err.kind() == io::ErrorKind::NotFound
+                            || err.raw_os_error() == Some(ESRCH)) =>
+                {
+                    attempt += 1;
+                    break;
+                }
+                Err(err) => return Err(err),
+            }
+        }
+    }
+}
+
+/// System uptime in seconds from `uptime_path` (`/proc/uptime`), or `None`
+/// when absent or unparseable.
+#[must_use]
+pub fn uptime_secs(uptime_path: &Path) -> Option<f64> {
+    let text = fs::read_to_string(uptime_path).ok()?;
+    let first = text.split_ascii_whitespace().next()?;
+    let value = first.parse::<f64>().ok()?;
+    (value.is_finite() && value >= 0.0).then_some(value)
+}
+
+/// Clock ticks per second (`AT_CLKTCK`) from `<proc_root>/self/auxv`, or
+/// `None` when absent, unreadable, or zero.
+#[must_use]
+pub fn clock_ticks_per_second(proc_root: &Path) -> Option<u64> {
+    let bytes = fs::read(proc_root.join("self").join("auxv")).ok()?;
+    let word = std::mem::size_of::<usize>();
+    let pair = word * 2;
+    for chunk in bytes.chunks_exact(pair) {
+        let key = usize::from_ne_bytes(chunk[..word].try_into().ok()?);
+        let val = usize::from_ne_bytes(chunk[word..pair].try_into().ok()?);
+        if key == AT_NULL {
+            break;
+        }
+        if key == AT_CLKTCK {
+            return (val > 0).then_some(val as u64);
+        }
+    }
+    None
+}
+
+/// Seconds since `pid` started using an explicit `clk_tck`, or `None` when
+/// unavailable or unparseable.
+#[must_use]
+pub fn process_age_with_clk_tck(pid: u32, proc_root: &Path, clk_tck: u64) -> Option<f64> {
+    if clk_tck == 0 {
+        return None;
+    }
+    let start_ticks = read_stat(pid, proc_root).ok()?.start_ticks?;
+    let uptime = uptime_secs(&proc_root.join("uptime"))?;
+    Some((uptime - (start_ticks as f64 / clk_tck as f64)).max(0.0))
+}
+
+/// Seconds since `pid` started (`/proc/<pid>/stat` field 22), or `None`.
+#[must_use]
+pub fn process_age_in(pid: u32, proc_root: &Path) -> Option<f64> {
+    let clk_tck = clock_ticks_per_second(proc_root)?;
+    process_age_with_clk_tck(pid, proc_root, clk_tck)
+}
+
+/// `pid`'s command line from `<proc_root>/<pid>/cmdline`, arguments joined by
+/// single spaces (lossy UTF-8 for non-UTF-8 arguments), or `None` when
+/// unreadable.
+#[must_use]
+pub fn cmdline_in(pid: u32, proc_root: &Path) -> Option<String> {
+    let raw = fs::read(proc_root.join(pid.to_string()).join("cmdline")).ok()?;
+    let joined = raw
+        .split(|&b| b == 0)
+        .filter(|part| !part.is_empty())
+        .map(|part| String::from_utf8_lossy(part))
+        .collect::<Vec<_>>()
+        .join(" ");
+    Some(joined)
 }
 
 /// `{parent_pid: [child_pids]}` built from a process table.

@@ -16,12 +16,13 @@ exits 2, and an unrelated holder is waited for. `QueueCase` runs real
 wrote to a shared file while holding the lock: a priority waiter goes first, the
 godot class shares the machine up to its cap, an exclusive holder excludes it,
 and a killed waiter does not block the queue. The memory budget's cases are
-in tests/test_heavy_lock_budget.py, on the same `LockProcesses` fixture.
+in rust/psiv-gate/tests/lock_cli/budget.rs and the admission unit tests.
 """
 import contextlib
 import fcntl
 import io
 import os
+import re
 import select
 import signal
 import subprocess
@@ -36,10 +37,10 @@ from unittest import mock
 from tests import scratch_git
 from tools import heavy_lock as heavy_lock_module
 from tools.gate import GateRefused, admission
+from tools.gate_binary import GATE_BINARY_ENV, gate_binary
 from tools.heavy_lock import (EXIT_HELD_BY_PARENT, GODOT_SLOTS_ENV, HEAVY_LOCK_ENV, HELD_CLASS_ENV,
                               HELD_ENV, HELD_SLOTS_ENV, PRIORITY_ENV, RUNNER_WAIT_ENV, UNITS_ENV,
-                              gate_lock_path, heavy_lock_path, hold_heavy_lock, lock_holders,
-                              main_checkout, raw_flock_parent)
+                              gate_lock_path, heavy_lock_path, hold_heavy_lock)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TOOLS = REPO_ROOT / "tools"
@@ -78,9 +79,159 @@ LOCK_KEYS = (HEAVY_LOCK_ENV, HELD_ENV, HELD_CLASS_ENV, HELD_SLOTS_ENV, PRIORITY_
 
 
 def clean_env():
-    """os.environ without the lock override, the held markers, priority, a slot
-    cap or a job runner's wait directory (a test's waits aren't its runner's)."""
-    return {key: value for key, value in os.environ.items() if key not in LOCK_KEYS}
+    """os.environ with the resolved `psiv-gate` binary and PATH, without lock
+    overrides, held markers, priority, caps, runner wait dir, or unrelated PSIV
+    variables."""
+    binary = os.fspath(gate_binary())
+    path = os.environ.get("PATH")
+    env = {
+        key: value for key, value in os.environ.items()
+        if key not in LOCK_KEYS and not key.startswith("PSIV_")
+    }
+    env[GATE_BINARY_ENV] = binary
+    if path is not None:
+        env["PATH"] = path
+    return env
+
+
+def helper_env(**extra):
+    """Minimal environment carrying the resolved `psiv-gate` binary and PATH."""
+    env = {GATE_BINARY_ENV: os.fspath(gate_binary())}
+    if "PATH" in os.environ:
+        env["PATH"] = os.environ["PATH"]
+    env.update(extra)
+    return env
+
+
+def flock_state(path):
+    """Independent nonblocking flock(2) state: 'absent', 'free', 'shared', or 'exclusive'."""
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except FileNotFoundError:
+        return "absent"
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return "exclusive"
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            return "shared"
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return "free"
+    finally:
+        os.close(fd)
+
+
+def _fdinfo_flock_modes(fdinfo_path):
+    try:
+        text = Path(fdinfo_path).read_text()
+    except OSError:
+        return set()
+    modes = set()
+    for line in text.splitlines():
+        if line.startswith("lock:"):
+            fields = line[5:].split()
+            if len(fields) >= 4 and fields[1] == "FLOCK" and fields[2] == "ADVISORY":
+                modes.add(fields[3])
+    return modes
+
+
+def pid_flock_modes(pid, path):
+    """Advisory flock(2) modes ('READ', 'WRITE') held by `pid` on `path` via /proc."""
+    try:
+        target = os.stat(path)
+    except FileNotFoundError:
+        return set()
+    fd_dir = Path(f"/proc/{pid}/fd")
+    try:
+        names = os.listdir(fd_dir)
+    except OSError:
+        return set()
+    modes = set()
+    for name in names:
+        try:
+            info = os.stat(fd_dir / name)
+        except OSError:
+            continue
+        if (info.st_dev, info.st_ino) == (target.st_dev, target.st_ino):
+            modes.update(_fdinfo_flock_modes(f"/proc/{pid}/fdinfo/{name}"))
+    return modes
+
+
+def pid_lock_class(pid, lock):
+    """Lock class held by `pid` on `lock` via /proc/<pid>/fd and fdinfo, or None."""
+    resolved = Path(lock).resolve()
+    prefix = str(resolved)
+    fd_dir = Path(f"/proc/{pid}/fd")
+    try:
+        names = os.listdir(fd_dir)
+    except OSError:
+        return None
+    held = {}
+    for name in names:
+        try:
+            target = os.readlink(fd_dir / name)
+        except OSError:
+            continue
+        if target != prefix and not target.startswith(prefix + "."):
+            continue
+        modes = _fdinfo_flock_modes(f"/proc/{pid}/fdinfo/{name}")
+        if modes:
+            held.setdefault(target, set()).update(modes)
+    main_modes = held.get(prefix)
+    if not main_modes:
+        return None
+    if "WRITE" in main_modes:
+        return "exclusive"
+    for target in held:
+        if target.startswith(prefix + ".godot"):
+            return "godot"
+    for target in held:
+        if target.startswith(prefix + ".unit") or target.startswith(prefix + ".class"):
+            try:
+                parts = Path(target).read_text().split()
+            except OSError:
+                continue
+            if len(parts) >= 2:
+                return parts[1]
+    return "shared"
+
+
+def _lock_devices(path):
+    """(major, minor) device pairs /proc/locks can print for `path`."""
+    real = Path(path).resolve()
+    devices = set()
+    for candidate in (real, real.parent):
+        try:
+            dev = os.stat(candidate).st_dev
+            devices.add((os.major(dev), os.minor(dev)))
+        except OSError:
+            pass
+    target = str(real)
+    best_len, best_dev = 0, None
+    try:
+        lines = Path("/proc/self/mountinfo").read_text().splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
+        fields = line.split(" ")
+        if len(fields) < 5:
+            continue
+        mount = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), fields[4])
+        trimmed = mount.rstrip("/")
+        matched = (target == mount
+                   or (not trimmed and target.startswith("/"))
+                   or (trimmed and target.startswith(trimmed + "/")))
+        if matched and len(mount) >= best_len:
+            best_len, best_dev = len(mount), fields[2]
+    if best_dev and ":" in best_dev:
+        maj, min_ = best_dev.split(":", 1)
+        if maj.isdigit() and min_.isdigit():
+            devices.add((int(maj), int(min_)))
+    return devices
 
 
 def old_relative_default(start):
@@ -116,6 +267,41 @@ class SharedLockCase(unittest.TestCase):
     def git(cwd, *args):
         subprocess.run(["git", *args], cwd=cwd, check=True, stdout=subprocess.DEVNULL)
 
+    def test_partial_lock_environment_preserves_tools_but_not_policy(self):
+        lock = self.main / "chosen.lock"
+        with mock.patch.dict(os.environ, {HEAVY_LOCK_ENV: str(lock), GODOT_SLOTS_ENV: "4"}):
+            self.assertEqual(heavy_lock_path(self.worktree, environ={}),
+                             self.main / "build" / "continuation-heavy.lock")
+            self.assertEqual(heavy_lock_module.godot_slots({GODOT_SLOTS_ENV: "2"}), 2)
+            env = {HEAVY_LOCK_ENV: str(lock)}
+            with hold_heavy_lock(environ=env) as owner:
+                self.assertEqual(owner.path, lock)
+                self.assertEqual(flock_state(lock), "exclusive")
+            self.assertEqual(env, {HEAVY_LOCK_ENV: str(lock)})
+
+    def test_script_imports_its_sibling_in_another_checkout(self):
+        (self.nested / "__init__.py").write_text("")
+        (self.nested / "gate_binary.py").write_text("raise AssertionError('other checkout')\n")
+        env = dict(os.environ, PYTHONPATH=".")
+        result = subprocess.run([sys.executable, TOOLS / "heavy_lock.py"],
+                                cwd=self.worktree, text=True, env=env, capture_output=True,
+                                timeout=TIMEOUT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), str(self.main / "build" / "continuation-heavy.lock"))
+
+    def test_shared_grant_refuses_clients_own_raw_lock_without_inheritance(self):
+        lock = self.main / "shared.lock"
+        with lock.open("a") as raw:
+            self.assertFalse(os.get_inheritable(raw.fileno()))
+            fcntl.flock(raw, fcntl.LOCK_SH)
+            with self.assertRaises(SystemExit) as result:
+                with hold_heavy_lock(lock, lock_class="build"):
+                    self.fail("obtained a shared grant under our raw shared lock")
+            self.assertEqual(result.exception.code, EXIT_HELD_BY_PARENT)
+            self.assertEqual(flock_state(lock), "shared")
+        with hold_heavy_lock(lock, lock_class="build"):
+            self.assertEqual(flock_state(lock), "shared")
+
     def assert_one_file(self, resolve):
         """`resolve(start)` names one file from the main checkout, the worktree
         and a directory inside the worktree."""
@@ -124,7 +310,7 @@ class SharedLockCase(unittest.TestCase):
         return paths[self.main]
 
     def test_heavy_lock_is_one_file_for_every_checkout(self):
-        lock = self.assert_one_file(lambda start: heavy_lock_path(start, environ={}))
+        lock = self.assert_one_file(lambda start: heavy_lock_path(start, environ=helper_env()))
         self.assertEqual(lock, self.main / "build" / "continuation-heavy.lock")
 
     def test_check_parent_is_read_only_and_refuses_both_raw_modes_across_worktrees(self):
@@ -143,7 +329,9 @@ class SharedLockCase(unittest.TestCase):
                 fcntl.flock(held, mode | fcntl.LOCK_NB)
                 done = check()
                 self.assertEqual((done.returncode, done.stdout), (EXIT_HELD_BY_PARENT, ""))
-                message = heavy_lock_module.refuse_message(lock, os.getpid())
+                message = (f"heavy lock {lock} is already held by your parent pid {os.getpid()}; "
+                           "use `python3 tools/heavy_lock.py run --class CLASS -- <command>` or "
+                           "run without a wrapper")
                 self.assertEqual(done.stderr.strip(), message)
                 other = check(**{HEAVY_LOCK_ENV: str(self.worktree / "other.lock")})
                 self.assertEqual((other.returncode, other.stdout, other.stderr), (0, "", ""))
@@ -157,13 +345,12 @@ class SharedLockCase(unittest.TestCase):
         lock = self.assert_one_file(gate_lock_path)
         self.assertEqual(lock, self.main / "build" / "gate" / ".lock")
 
-    def test_main_checkout_from_the_worktree(self):
-        self.assertEqual(main_checkout(self.worktree), self.main)
-
     def test_the_environment_overrides_the_heavy_lock(self):
         override = self.worktree / "elsewhere.lock"
-        self.assertEqual(heavy_lock_path(self.worktree, environ={HEAVY_LOCK_ENV: str(override)}),
-                         override)
+        self.assertEqual(
+            heavy_lock_path(self.worktree, environ=helper_env(**{HEAVY_LOCK_ENV: str(override)})),
+            override,
+        )
 
     def test_negative_control_the_old_relative_default_is_per_checkout(self):
         """The check above, given the former per-checkout default, fails."""
@@ -202,14 +389,21 @@ class SharedLockCase(unittest.TestCase):
         with contextlib.redirect_stdout(output):
             thread = threading.Thread(target=gate)
             thread.start()
-            thread.join(timeout=1.0)
+            expected = f"gate: waiting for {lock_file}; holder diagnostics pending"
+            deadline = time.monotonic() + TIMEOUT
+            while expected not in output.getvalue():
+                self.assertTrue(thread.is_alive(),
+                                f"the gate exited before waiting: {output.getvalue()!r}")
+                self.assertLess(time.monotonic(), deadline,
+                                f"timed out waiting for gate notice: {output.getvalue()!r}")
+                time.sleep(0.05)
+            thread.join(timeout=0.5)
             self.assertTrue(thread.is_alive(), "the gate must wait, not refuse")
             self.assertFalse(marker.exists())
             stop(holder)
             thread.join(timeout=TIMEOUT)
         self.assertFalse(thread.is_alive())
-        self.assertIn(f"gate: waiting for {lock_file}; holder diagnostics pending",
-                      output.getvalue())
+        self.assertIn(expected, output.getvalue())
         self.assertEqual(outcome["exit_code"], 0)
         self.assertTrue(marker.exists())
 
@@ -259,7 +453,8 @@ class AcquireCase(unittest.TestCase):
                                   stdout=subprocess.PIPE, text=True, env=self.env)
         self.addCleanup(stop, holder)
         self.assertEqual(holder.stdout.readline().strip(), "held")
-        self.assertEqual(lock_holders(self.lock), [holder.pid])
+        self.assertEqual(flock_state(self.lock), "exclusive")
+        self.assertIn("WRITE", pid_flock_modes(holder.pid, self.lock))
         child = subprocess.Popen([sys.executable, "-c", ACQUIRE_CHILD, str(self.lock)],
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                  text=True, env=self.env)
@@ -274,7 +469,7 @@ class AcquireCase(unittest.TestCase):
         self.assertEqual(out.strip(), "acquired")
 
     def test_the_marker_is_set_only_while_held(self):
-        environ = {}
+        environ = helper_env()
         with contextlib.redirect_stderr(io.StringIO()):
             with hold_heavy_lock(self.lock, environ=environ):
                 self.assertEqual(environ[HELD_ENV], str(self.lock))
@@ -283,7 +478,7 @@ class AcquireCase(unittest.TestCase):
             self.assertNotIn(HELD_ENV, environ)
 
     def test_nested_godot_under_exclusive_honors_raised_slot_cap(self):
-        environ = {}
+        environ = helper_env()
         with contextlib.redirect_stderr(io.StringIO()):
             with hold_heavy_lock(self.lock, lock_class="exclusive", environ=environ) as outer:
                 self.assertEqual(outer.slots, 3)
@@ -295,7 +490,7 @@ class AcquireCase(unittest.TestCase):
                     self.assertEqual(inner.slots, 4)
             # Negative control: a nested godot hold under a shared godot holder
             # stays bounded by the parent's granted slots.
-            godot_env = {}
+            godot_env = helper_env()
             with hold_heavy_lock(self.lock, lock_class="godot", slots=2, environ=godot_env):
                 child_env = {**godot_env, GODOT_SLOTS_ENV: "4"}
                 with hold_heavy_lock(self.lock, lock_class="godot", slots=2,
@@ -390,8 +585,9 @@ class LockProcesses(unittest.TestCase):
 
     def assert_pending_holder(self, waiter, holder, lock_class):
         self.assertIn("holder diagnostics pending", waiter.first_line)
-        self.assertIn((holder.pid, lock_class), heavy_lock_module.lock_modes(
-            self.lock, read=heavy_lock_module.flock_holders.NEVER))
+        self.assertEqual(pid_lock_class(holder.pid, self.lock), lock_class)
+        self.assertEqual(flock_state(self.lock),
+                         "exclusive" if lock_class == "exclusive" else "shared")
 
     @staticmethod
     def release(process):
@@ -429,12 +625,43 @@ class LockCliCase(LockProcesses):
         log = self.lock.with_name("build log")
         log.write_text("previous run")
         probe = f"""
-import os, sys
+import fcntl, os, sys
+from pathlib import Path
 sys.path.insert(0, {str(TOOLS)!r})
-from heavy_lock import HELD_ENV, HELD_CLASS_ENV, lock_modes
+from heavy_lock import HELD_ENV, HELD_CLASS_ENV
 path = os.environ[HELD_ENV]
 print(path, os.environ[HELD_CLASS_ENV], flush=True)
-print(lock_modes(path), file=sys.stderr)
+fd = os.open(path, os.O_RDONLY)
+try:
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        state = "free"
+    except BlockingIOError:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        state = "shared"
+finally:
+    os.close(fd)
+ppid = os.getppid()
+held_main = False
+held_class = None
+for name in os.listdir(f"/proc/{{ppid}}/fd"):
+    try:
+        target = os.readlink(f"/proc/{{ppid}}/fd/{{name}}")
+        fdinfo = Path(f"/proc/{{ppid}}/fdinfo/{{name}}").read_text()
+    except OSError:
+        continue
+    locks = [line[5:].split() for line in fdinfo.splitlines() if line.startswith("lock:")]
+    modes = {{f[3] for f in locks if len(f) >= 4 and f[1] == "FLOCK" and f[2] == "ADVISORY"}}
+    if not modes:
+        continue
+    if target == path and "READ" in modes:
+        held_main = True
+    elif target.startswith(path + ".class") or target.startswith(path + ".unit"):
+        parts = Path(target).read_text().split()
+        if len(parts) >= 2:
+            held_class = parts[1]
+print(ppid, state, held_main, held_class, file=sys.stderr)
 sys.exit(23)
 """
         child = self.spawn([TOOLS / "heavy_lock.py", "run", "--class", "build", "--log",
@@ -444,8 +671,8 @@ sys.exit(23)
         self.release(holder)
         out, err = child.communicate(timeout=TIMEOUT)
         self.assertEqual((child.returncode, out, err), (23, b"", b""))
-        self.assertEqual(log.read_text(), f"{self.lock} build\n[({child.pid}, 'build')]\n")
-        self.assertEqual(lock_holders(self.lock), [])
+        self.assertEqual(log.read_text(), f"{self.lock} build\n{child.pid} shared True build\n")
+        self.assertEqual(flock_state(self.lock), "free")
 
     def test_refused_build_leaves_the_log_untouched(self):
         log = self.lock.with_name("build.log")
@@ -462,7 +689,7 @@ sys.exit(23)
         self.assertIn(str(log), done.stderr)
         self.assertNotIn("Traceback", done.stderr)
         self.assertEqual(self.granted(), [])
-        self.assertEqual(lock_holders(self.lock), [])
+        self.assertEqual(flock_state(self.lock), "free")
 
     def test_without_log_the_child_keeps_both_streams_and_its_exit_code(self):
         done = self.run_build(sys.executable, "-c",
@@ -485,7 +712,7 @@ sys.exit(23)
                     self.assertEqual(done.returncode, code, done.stderr)
                     self.assertIn(str(command), done.stderr)
                     self.assertNotIn("Traceback", done.stderr)
-                    self.assertEqual(lock_holders(self.lock), [])
+                    self.assertEqual(flock_state(self.lock), "free")
 
 
 class QueueCase(LockProcesses):
@@ -579,7 +806,7 @@ class QueueCase(LockProcesses):
         """PIDs blocked in flock(2) on the lock file (`->` lines in /proc/locks),
         matched by device and inode (an inode number repeats across file systems)."""
         inode = os.stat(self.lock).st_ino
-        devices = heavy_lock_module.flock_holders.lock_devices(self.lock)
+        devices = _lock_devices(self.lock)
         pids = []
         for line in Path("/proc/locks").read_text().splitlines():
             fields = line.split()
@@ -627,42 +854,6 @@ class QueueCase(LockProcesses):
         self.assertEqual(self.finish(waiter), ["waiter"])
         self.assertEqual(sorted(path.name for path in queue.iterdir()),
                          ["0-000000000001-1-unknown", "1-abc", "notes.txt"])
-
-    def test_an_entry_removed_during_a_scan_is_not_an_error(self):
-        """A dead waiter's entry that someone else removes between this scan's
-        lock test and its unlink (the race a leave outside the mutex opened)."""
-        queue = heavy_lock_module._Queue(self.lock)
-        (queue.dir / "1-000000000001-999999-exclusive").write_text("")  # dead: unlocked
-        real = os.unlink
-
-        def raced(path, *args, **kwargs):
-            real(path)  # the concurrent remover gets there first
-            return real(path, *args, **kwargs)
-
-        with mock.patch.object(heavy_lock_module.os, "unlink", raced):
-            self.assertEqual(queue.entries(), [])
-
-    def test_an_aborted_wait_leaves_the_queue_under_the_mutex(self):
-        holder = self.holder()
-        queue = heavy_lock_module._Queue(self.lock)
-        under_mutex = []
-        real_leave = heavy_lock_module._Queue.leave
-
-        def leave(this, entry):
-            under_mutex.append(os.getpid() in lock_holders(this.mutex))
-            real_leave(this, entry)
-
-        def boom(*args):
-            raise RuntimeError("interrupted while waiting")
-
-        with mock.patch.object(heavy_lock_module._Queue, "leave", leave), \
-                mock.patch.object(heavy_lock_module, "_wait_line", boom), \
-                self.assertRaises(RuntimeError):
-            with hold_heavy_lock(self.lock, environ={}, report=io.StringIO()):
-                self.fail("the lock is held by another process")
-        self.assertEqual(under_mutex, [True])
-        self.assertEqual(os.listdir(queue.dir), [])
-        self.release(holder)
 
     def test_a_held_slot_beyond_this_cap_is_refused(self):
         """Another process runs with a larger PSIV_GODOT_SLOTS (it holds slot 3)."""
@@ -724,7 +915,8 @@ class QueueCase(LockProcesses):
              sys.executable, "-c", NESTED_REQUEST, str(self.lock), "exclusive"],
             capture_output=True, text=True, timeout=TIMEOUT, env=self.env)
         self.assertEqual(done.returncode, EXIT_HELD_BY_PARENT, done.stdout + done.stderr)
-        self.assertIn("excludes nobody", done.stderr)
+        self.assertIn("an exclusive run was started under a godot-class holder", done.stderr)
+        self.assertIn("run it under an exclusive holder or on its own", done.stderr)
 
     def test_a_godot_request_under_an_exclusive_holder_gets_every_slot(self):
         done = subprocess.run(
@@ -736,18 +928,24 @@ class QueueCase(LockProcesses):
         self.assertEqual(done.stdout.split(), ["exclusive", "4", "True"])
 
     def test_raw_flock_parent_names_only_an_unmarked_ancestor(self):
-        probe = (f"import sys; sys.path.insert(0, {str(TOOLS)!r}); "
-                 "from heavy_lock import raw_flock_parent; print(raw_flock_parent(sys.argv[1]))")
+        probe = (f"import os, sys; os.execv(sys.executable, "
+                 f"[sys.executable, {str(TOOLS / 'heavy_lock.py')!r}, 'check-parent'])")
         raw = subprocess.run([sys.executable, "-c", RAW_FLOCK_PARENT_PRINT, str(self.lock),
                               probe], capture_output=True, text=True, timeout=TIMEOUT,
                              env=self.env)
-        self.assertEqual(raw.stdout.split(), [raw.stdout.split()[0]] * 2, raw.stderr)
+        parent_pid = raw.stdout.strip()
+        self.assertEqual(raw.returncode, EXIT_HELD_BY_PARENT, raw.stdout + raw.stderr)
+        self.assertTrue(parent_pid.isdigit(), raw.stdout)
+        self.assertIn(f"already held by your parent pid {parent_pid}", raw.stderr)
+        self.assertIn(str(self.lock), raw.stderr)
         marked = subprocess.run([sys.executable, str(TOOLS / "heavy_lock.py"), "run",
                                  "--class", "exclusive", "--",
-                                 sys.executable, "-c", probe, str(self.lock)],
+                                 sys.executable, str(TOOLS / "heavy_lock.py"), "check-parent"],
                                 capture_output=True, text=True, timeout=TIMEOUT, env=self.env)
-        self.assertEqual(marked.stdout.strip(), "None")
-        self.assertIsNone(raw_flock_parent(self.lock, environ={}))  # free: nobody
+        self.assertEqual((marked.returncode, marked.stdout, marked.stderr), (0, "", ""))
+        free = subprocess.run([sys.executable, str(TOOLS / "heavy_lock.py"), "check-parent"],
+                              capture_output=True, text=True, timeout=TIMEOUT, env=self.env)
+        self.assertEqual((free.returncode, free.stdout, free.stderr), (0, "", ""))
 
 
 #: Holds the slot file `argv[1]` (as a godot holder would), says `held`,

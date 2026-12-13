@@ -2,15 +2,28 @@
 
 [Build, run and verify](../DEVELOPMENT.md) · [Documentation index](../README.md)
 
-Mechanics, classes, unit budgeting, lock ordering, priority queues, and
-diagnostics for `tools/heavy_lock.py`. The peak-RSS measurement table that sizes
-the classes lives in [DEVELOPMENT.md](../DEVELOPMENT.md#heavy-run-lock).
+The Linux command `psiv-gate lock` owns the paths, admission rules, queue
+and diagnostics. The existing `python3 tools/heavy_lock.py` command starts
+that executable with the same arguments. For build details and the order
+of the two gate locks, see [gate verification](verification.md). The
+[peak-RSS table](../DEVELOPMENT.md#heavy-run-lock) gives the measurements
+behind the classes.
+
+When a Python verifier needs a reservation for part of its run,
+`tools/heavy_lock.py` asks the command for a grant. A private Unix
+`SOCK_SEQPACKET` pair carries the grant record and the locked descriptors
+via `SCM_RIGHTS`. The client checks the record and descriptor count,
+keeps the descriptors open for the scope of the reservation and closes
+them on exit. The helper closes its copies without unlocking the shared
+open file descriptions. Nested requests inherit the outer reservation
+and receive no new descriptors. Only the CLI and the Python verifiers
+use this transport. Lane commands never receive the descriptors.
 
 ## Classes and memory budget
 
 Heavy runs share one machine, so every worktree takes one lock file,
 `<main checkout>/build/continuation-heavy.lock` (`PSIV_HEAVY_LOCK` overrides
-it), owned by `tools/heavy_lock.py`. Its classes are split by peak memory.
+it). Its classes are split by peak memory.
 Shared holders run side by side, and only an exclusive holder holds them apart.
 A machine can set a memory budget, `PSIV_LOCK_UNITS` units of 512 MB: each
 shared holder then takes its class's units, all or none, so they run side by
@@ -89,9 +102,10 @@ A waiter, for the heavy lock or a gate for the gate lock, also tells a job
 runner that sets `PROJ_WAIT_DIR` that it is waiting in line, so the wait doesn't
 count against the job's time limit. That is how a gate proof on the machine can
 wait out a long lane run without being stopped. The steward's proof jobs run
-under burrow's proj, which sets it, and `runner_wait` in `tools/heavy_lock.py`
-owns how. The gate's own commands don't get it: any waiting inside them is the
-gate's work.
+under burrow's proj, which sets the variable. `RunnerWait` in
+`rust/psiv-gate/src/lock_reporting/channels.rs` holds a locked wait file
+until the wait ends. The gate removes `PROJ_WAIT_DIR` from its commands,
+so any waits inside them count against the gate's own time.
 
 ## Sizing rule
 

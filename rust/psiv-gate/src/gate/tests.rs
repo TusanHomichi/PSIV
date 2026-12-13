@@ -116,10 +116,41 @@ fn cargo_sums_every_suite_and_absent_counts_are_null() {
     assert!(Counts::parse("test", overflow).is_err());
 }
 
+// The supervisor signals and reaps *every* child. Run it in a process
+// that owns just its fixture, including when libtest runs cases concurrently.
+fn run_isolated(name: &str, body: impl FnOnce()) {
+    const KEY: &str = "PSIV_GATE_ISOLATED_TEST";
+    if std::env::var(KEY).as_deref() == Ok(name) {
+        body();
+        return;
+    }
+    use crate::lock_cli::test_holder::RealHolderChild;
+    let sibling = scratch_dir("supervisor-sibling");
+    let mut holder = RealHolderChild::spawn(&sibling.join("test.lock"));
+    let child = crate::lock_cli::test_holder::without_fork(|| {
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name])
+            .env(KEY, name)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+    })
+    .unwrap();
+    let run = child.wait_with_output().unwrap();
+    holder.release_ok(Duration::from_secs(5));
+    assert!(run.status.success(), "{run:?}");
+    assert!(String::from_utf8_lossy(&run.stdout).contains("1 passed"));
+}
+
 #[test]
 fn command_outlives_twenty_samples_and_exhausting_the_sampler_aborts_and_reaps() {
-    // All process tests except this one run in a separate integration test
-    // binary. This test owns every child of this test process.
+    run_isolated(
+        "gate::tests::command_outlives_twenty_samples_and_exhausting_the_sampler_aborts_and_reaps",
+        sampler_control,
+    );
+}
+
+fn sampler_control() {
     let root = scratch_dir("gate-samples");
     let release = root.join("sampled");
     let plan = Plan {
@@ -172,24 +203,15 @@ fn command_outlives_twenty_samples_and_exhausting_the_sampler_aborts_and_reaps()
 
 #[test]
 fn the_first_signal_survives_another_before_any_poll() {
-    const KEY: &str = "PSIV_GATE_SIGNAL_FIXTURE";
-    if std::env::var_os(KEY).is_none() {
-        let run = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "gate::tests::the_first_signal_survives_another_before_any_poll",
-            ])
-            .env(KEY, "1")
-            .output()
-            .unwrap();
-        assert!(run.status.success(), "{run:?}");
-        assert!(String::from_utf8_lossy(&run.stdout).contains("1 passed"));
-        return;
-    }
-    use nix::sys::signal::{Signal, raise};
-    supervise::install().unwrap();
-    raise(Signal::SIGTERM).unwrap();
-    raise(Signal::SIGHUP).unwrap();
-    assert_eq!(supervise::stopped().unwrap(), Some(15));
-    assert_eq!(supervise::stopped().unwrap(), Some(15));
+    run_isolated(
+        "gate::tests::the_first_signal_survives_another_before_any_poll",
+        || {
+            use nix::sys::signal::{Signal, raise};
+            supervise::install().unwrap();
+            raise(Signal::SIGTERM).unwrap();
+            raise(Signal::SIGHUP).unwrap();
+            assert_eq!(supervise::stopped().unwrap(), Some(15));
+            assert_eq!(supervise::stopped().unwrap(), Some(15));
+        },
+    );
 }

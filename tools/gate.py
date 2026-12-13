@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Gate admission and exec, shared by local, candidate and steward callers.
 
---list and toolchain probes work before Rust is available. Take the gate lock
-before the heavy lock (never wait for the former under a heavy holder), then
+--list and toolchain probes work before Rust is available. Find or build the
+Rust lock helper. Take the gate lock before the heavy lock (never wait for
+the former under a heavy holder), then
 build the executor under the same exclusive grant. Exec keeps the holder PID,
 the caller's streams and both locks. psiv-gate owns the lanes, process tree,
 logs, progress, receipt and verdict from there.
@@ -11,8 +12,6 @@ logs, progress, receipt and verdict from there.
 from __future__ import annotations
 
 import argparse
-import ctypes
-import fcntl
 import json
 import os
 import shutil
@@ -20,15 +19,17 @@ import signal
 import subprocess
 import sys
 import tempfile
-import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from flock_holders import WHEN_UNSEEN  # noqa: E402
-from heavy_lock import (EXCLUSIVE, HELD_ENV, RUNNER_WAIT_ENV, gate_lock_path,  # noqa: E402
-                        heavy_lock_path, hold_heavy_lock, lock_holders, wait_reporting)
+from gate_binary import (  # noqa: E402
+    GATE_BINARY_ENV, STOPS, become_subreaper, gate_binary, stop_descendants,
+)
+from heavy_lock import (EXCLUSIVE, HELD_ENV, RUNNER_WAIT_ENV, ChildExitError,  # noqa: E402
+                        ProtocolError, acquire_grant, close_handles,
+                        gate_lock_path, heavy_lock_path, hold_heavy_lock, report_stream)
 from rust_helper import built_executables, target_dir  # noqa: E402
 #: The cores this process may run on (what cargo's defaults count), at least 1.
 from py_suite import available_cores  # noqa: E402
@@ -139,37 +140,31 @@ def git_info(root):
 
 @contextmanager
 def gate_lock(lock_file, wait=False):
-    """Hold `lock_file` exclusively for the run.
-
-    When someone else holds it: refuse (GateRefused), or with `wait` print a
-    pending notice and block until it is free. Completed background observations
-    report elapsed time and holder details every `WAIT_REPORT_S` (`wait_reporting`).
-    """
-    lock_file = Path(lock_file)
-    lock_file.parent.mkdir(parents=True, exist_ok=True)
-    handle = os.open(lock_file, os.O_RDWR | os.O_CREAT, 0o644)
+    """Transfer the outer exclusive lock before asking for a heavy grant."""
+    path = Path(lock_file).resolve()
+    args = [gate_binary(), "lock", "gate-lock", "--lock-file", path]
+    if wait:
+        args.append("--wait")
+    grant = None
     try:
-        try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as exc:
-            if not wait:
-                holders = ", ".join(str(pid) for pid in lock_holders(lock_file, read=WHEN_UNSEEN)) \
-                    or "unknown"
-                raise GateRefused(
-                    f"gate refuses to start: another gate (pid {holders}) holds {lock_file} "
-                    f"({exc.strerror or exc}); heavy runs are serialized one at a time"
-                ) from exc
-            # Holder discovery belongs to wait_reporting's advisory snapshot,
-            # so the kernel waiter starts even while /proc is unresponsive.
-            print(f"gate: waiting for {lock_file}; holder diagnostics pending", flush=True)
-            os.close(handle)
-            handle = None
-            handle = wait_reporting(lock_file, fcntl.LOCK_EX, sys.stdout,
-                                    "PSIV's gate lock, while another gate runs")
-        yield handle
+        # Wait notices go to stdout as they happen. Read a refusal only
+        # after the helper exits, without filling a pipe on a long wait.
+        with tempfile.TemporaryFile(mode="w+b") as errors, report_stream(sys.stdout) as out:
+            try:
+                grant = acquire_grant(args, stderr=errors, stdout=out)
+            except ChildExitError as error:
+                if not error.before_grant or error.returncode != EXIT_REFUSED:
+                    raise
+                errors.seek(0)
+                text = errors.read().decode(errors="replace").strip()
+                raise GateRefused(text or f"gate refused {path}") from error
+        if (grant.path != path or grant.lock_class != "gate" or grant.nested
+                or grant.slots or len(grant.handles) != 1):
+            raise ProtocolError(f"invalid gate lock grant for {path}")
+        yield grant.handles[0]
     finally:
-        if handle is not None:
-            os.close(handle)
+        if grant is not None:
+            close_handles(grant.handles)
 
 
 def cargo_parallelism(cores):
@@ -235,22 +230,6 @@ def toolchain_missing(env, root, modules=None, rust=None):
     return missing
 
 
-#: prctl's option that makes this process the reaper of its orphaned descendants.
-PR_SET_CHILD_SUBREAPER = 36
-
-
-def become_subreaper():
-    """Adopt orphaned build processes so an interrupted bootstrap can reap them."""
-    libc = ctypes.CDLL(None, use_errno=True)
-    if libc.prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
-        errno = ctypes.get_errno()
-        raise OSError(errno, f"prctl(PR_SET_CHILD_SUBREAPER): {os.strerror(errno)}")
-
-
-#: The signals that stop a gate run: everything below it is stopped first.
-STOPS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
-
-
 class GateStopped(BaseException):
     """The gate was stopped by `signum` (one of STOPS) while it ran."""
 
@@ -309,15 +288,20 @@ def admission(root, tier="full", wait=False, heavy_lock=None):
 
 def run_gate(root, receipt_dir, tier="full", wait=False):
     """Replace this process with its Rust executor after admission."""
-    with admission(root, tier, wait) as locks:
-        cores = available_cores()
-        env = gate_environment(os.environ, cores)
-        info = git_info(root)
-        # Cargo can leave orphan compilers behind even on success. Keep
-        # cleanup inside both reservations until the executor takes over.
-        become_subreaper()
+    become_subreaper()
+    with ExitStack() as stack:
         try:
+            # Cold boot may compile the lock client before admission. Reap
+            # any detached compilers before releasing the reservations.
+            gate_binary()
+            locks = stack.enter_context(admission(root, tier, wait))
+            cores = available_cores()
+            env = gate_environment(os.environ, cores)
+            info = git_info(root)
             binary = _build(root, env)
+            # All lanes run the admitted build. A nested Nix shell must
+            # never rebuild the helper under another lane's active workers.
+            env[GATE_BINARY_ENV] = str(Path(binary).resolve())
             return _handoff(binary, {
                 "locks": locks,
                 "git": info,
@@ -327,20 +311,9 @@ def run_gate(root, receipt_dir, tier="full", wait=False):
                 "lock_class": GATE_LOCK_CLASS,
             }, env)
         except BaseException:
-            signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)
-            while True:
-                try:
-                    pid, _ = os.waitpid(-1, os.WNOHANG)
-                except ChildProcessError:
-                    break
-                if pid == 0:
-                    for child in Path("/proc/thread-self/children").read_text().split():
-                        try:
-                            os.kill(int(child), signal.SIGKILL)
-                        except ProcessLookupError:
-                            pass
-                    time.sleep(0.01)
+            stop_descendants()
             raise
+
 
 
 def receipt_dir_for(root, fast, environ):
