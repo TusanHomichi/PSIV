@@ -120,6 +120,18 @@ the failed draw. The bridge uploads one reusable texture. Godot still
 presents the stage, actors and attack effects. Only opaque plane pixels
 can count toward an independent region comparison.
 
+`BattleArt` reads the mounted picture tables and assembles the slot's
+CRAM line. `EnemyBody` holds a separate timer for each piece. A tick
+that advances art applies the descriptor rectangles in order, copying
+transparent pixels too. A frozen piece keeps its timer while the
+other pieces advance. Sampling the attack at the runtime's absolute age
+selects its [two priority pictures](../battle/BATTLE_ANIMATIONS.md)
+and one shared position, or a tint for a deferred attack. The bridge
+decodes mod formats and uploads the pixels. It reports unrecognised
+colours and leaves them as supplied. The software comparison rejects
+such a sheet. A replacement rectangle outside its source or body is
+reported when the animation loads.
+
 ```sh
 cargo test --manifest-path rust/Cargo.toml -p psiv-frame --lib battle::
 cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test battle
@@ -138,7 +150,16 @@ is 96×24, the command rectangle at (24,40) is 64×56 and the status
 rectangle at (16,168) is 288×48. Each is fully covered and matches at
 zero error. The stage between them stays uncovered. Lowering a party
 member's HP breaks the status comparison. Replaying the original draws
-restores the original bytes. These comparisons require local inputs.
+restores the original bytes.
+
+A separate comparison draws the two enemy bodies against the selected
+background. The 48×48 squares start at (88,72) and (184,72), outside the
+windows and above the party row. Both match frame 25000 after 170
+overlay updates from the fixture phase. Omitting either body, using
+its entry phase or changing any one of its three pieces breaks the
+comparison. These regions establish the idle bodies only. The attack
+timing, motion and priority tests use synthetic sheets. The cartridge
+comparisons require local inputs.
 
 ## Camp and field menus
 

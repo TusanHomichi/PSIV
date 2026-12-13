@@ -26,9 +26,9 @@ use psiv_data::DialogueSet;
 use psiv_runtime::{BattleView, CommandMenuView, MenuView, PartyStatus};
 
 use super::BattleSetup;
-use super::art::BattleArt;
 use super::attack::EnemySprite;
 use crate::pack_assets::PackAssets;
+use psiv_frame::battle::art::BattleArt;
 use psiv_frame::battle::{BattleChrome, CommandTiles};
 use psiv_frame::surface::Surface;
 
@@ -131,7 +131,7 @@ impl BattleScreen {
         command_art: psiv_data::CommandUiArt,
     ) {
         self.pack_assets = assets.clone();
-        self.art = match BattleArt::load(assets) {
+        self.art = match BattleArt::load(assets.overlay()) {
             Ok(art) => Some(art),
             Err(error) => {
                 godot_error!(
@@ -242,11 +242,7 @@ impl BattleScreen {
             {
                 enemy.node.set_texture(&texture);
             }
-            enemy.set_attack(
-                view.attacks
-                    .iter()
-                    .find(|attack| attack.event.actor == enemy.fighter),
-            );
+            enemy.set_attack(attack);
         }
         for attack in &view.attacks {
             if let Some((target, pivot_x)) = attack.target_x

@@ -60,7 +60,7 @@ impl Sheet {
         &mut self.bytes
     }
 
-    fn contains(&self, src: Rect) -> bool {
+    pub(crate) fn contains(&self, src: Rect) -> bool {
         src.x >= 0
             && src.y >= 0
             && src.width > 0
@@ -73,6 +73,21 @@ impl Sheet {
                 .y
                 .checked_add(src.height)
                 .is_some_and(|y| y as usize <= self.height)
+    }
+
+    /// Overwrite a pattern run at its original coordinates. Unlike a
+    /// surface blit, a transparent source pixel *erases* the old one.
+    pub(crate) fn replace_rect(&mut self, src: &Self, rect: Rect) -> Option<()> {
+        if !self.contains(rect) || !src.contains(rect) {
+            return None;
+        }
+        let length = rect.width as usize * 4;
+        for row in rect.y as usize..(rect.y + rect.height) as usize {
+            let at = |width| (row * width + rect.x as usize) * 4;
+            let (to, from) = (at(self.width), at(src.width));
+            self.bytes[to..to + length].copy_from_slice(&src.bytes[from..from + length]);
+        }
+        Some(())
     }
 
     /// Cut, then flip within the bounds of the cut.

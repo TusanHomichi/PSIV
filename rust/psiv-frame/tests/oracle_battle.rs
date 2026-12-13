@@ -55,9 +55,9 @@ fn command_art_matches_the_oracle_vram() {
 
 use kit_oracle::FrameReceipt;
 use psiv_compare::{Region, Rgb, first_mismatch, read_rgb, region_rmse};
-use psiv_data::{DamageDigitArt, EnemyArtFile, GameData, PackOverlay};
+use psiv_data::{DamageDigitArt, GameData, PackOverlay};
 use psiv_frame::battle::{
-    Art, BattleChrome, CommandTiles, Pictures, palette::EnemyPaletteLayout,
+    Art, BattleChrome, CommandTiles, Pictures, art::BattleArt, geometry::enemy_sprite_origin,
     setup::command_idle_fixture,
 };
 use psiv_frame::surface::{Sheet, Surface};
@@ -122,17 +122,14 @@ fn command_idle_uses_the_uploaded_plane_and_matches_its_three_windows() {
     let data = GameData::load(&pack).unwrap();
     let set = data.dialogue().unwrap();
     let overlay = PackOverlay::base(&pack);
-    let enemy_file: EnemyArtFile =
-        serde_json::from_slice(&overlay.read_asset_bytes("battle/art/enemies.json").unwrap())
-            .unwrap();
-    let palette = EnemyPaletteLayout::try_from(enemy_file.palette_layout).unwrap();
+    let art = BattleArt::load(&overlay).unwrap();
     let commands = CommandTiles::new(&CommandUiArt::load_overlay(&overlay).unwrap()).unwrap();
     let pictures = Pictures {
         strip: Sheet::read_indexed(&overlay, &set.window.png).unwrap(),
         font: Sheet::read_indexed(&overlay, "dialogue/menu_font.png").unwrap(),
         damage: DamageDigitArt::load_overlay(&overlay).unwrap(),
     };
-    let chrome = BattleChrome::on_foot(&pictures, &set, &palette.window_lines()).unwrap();
+    let chrome = BattleChrome::on_foot(&pictures, &set, &art.window_lines()).unwrap();
     let (setup, mut view) = command_idle_fixture(None);
     let anchors = setup
         .enemies
@@ -190,4 +187,98 @@ fn command_idle_uses_the_uploaded_plane_and_matches_its_three_windows() {
     );
     assert!(surface.rgba().iter().all(|&b| b == 0));
     eprintln!("command-idle windows matched oracle frame 25000 exactly at {WIDTH}x{HEIGHT}");
+}
+
+/// Tape 07, frame 25000. The two six-cell squares lie between the command
+/// window's right edge and the party row. Compare every pixel, including
+/// the background exposed when a replacement tile erases an opaque pixel.
+#[test]
+fn command_idle_draws_both_independent_enemy_bodies_over_the_selected_background() {
+    let Some(pack) = psiv_testkit::runtime_pack("manifest.json") else {
+        return;
+    };
+    let Some(oracle) = reference() else {
+        return;
+    };
+    let overlay = PackOverlay::base(&pack);
+    let art = BattleArt::load(&overlay).unwrap();
+    let session = psiv_runtime::Session::start(GameData::load(&pack).unwrap())
+        .field()
+        .unwrap();
+    let (setup, _) = command_idle_fixture(Some(session.runtime()));
+    let name = art
+        .background_path_by_index(setup.background.unwrap())
+        .unwrap();
+    let scene = Sheet::read_indexed(&overlay, name).unwrap();
+    let mut surface = Surface::default();
+    surface
+        .blit(&scene, scene.bounds(), scene.bounds())
+        .unwrap();
+    let rects = [Rect::new(88, 72, 48, 48), Rect::new(184, 72, 48, 48)];
+    assert_eq!(setup.enemies.len(), rects.len());
+    for (actor, rect) in setup.enemies.iter().zip(rects) {
+        let (width, height) = art.enemy_size(actor.enemy_id).unwrap();
+        assert_eq!(
+            enemy_sprite_origin(actor.position, width, height),
+            (rect.x, rect.y)
+        );
+        let mut body = art
+            .enemy_body(
+                &overlay,
+                actor.enemy_id,
+                actor.position,
+                setup.enemy_animation_phase_ticks,
+            )
+            .unwrap();
+        let compose = |sheet: &Sheet| {
+            let mut shown = surface.clone();
+            assert_eq!(sheet.bounds(), Rect::new(0, 0, rect.width, rect.height));
+            shown.blit(sheet, sheet.bounds(), rect).unwrap();
+            let plane = shown.layer();
+            plane.covered(rect).unwrap();
+            as_rgb(&plane)
+        };
+        let observed = |image: &Rgb| first_mismatch(image, &oracle, region(rect)).unwrap();
+        assert!(observed(&as_rgb(&surface.layer())).is_some(), "body absent");
+        assert!(
+            observed(&compose(body.picture())).is_some(),
+            "at fixture entry"
+        );
+        // The tick-200 screenshot is the preceding render, 170 updates
+        // after the tick-30 setup. The pack's three clocks are independent.
+        for _ in 0..170 {
+            body.advance();
+        }
+        assert_eq!(
+            body.clocks().iter().map(|pair| pair.0).collect::<Vec<_>>(),
+            [2, 2, 1]
+        );
+        let rendered = compose(body.picture());
+        assert_eq!(observed(&rendered), None, "{rect}");
+        assert_eq!(region_rmse(&rendered, &oracle, region(rect)).unwrap(), 0.0);
+        let before = body.clocks();
+        assert!(rendered.pixels == compose(body.picture()).pixels);
+        assert_eq!(body.clocks(), before);
+        for (piece, &(frame, _)) in before.iter().enumerate() {
+            assert!(body.set_frozen_piece(Some((piece, 0))));
+            assert!(
+                observed(&compose(body.picture())).is_some(),
+                "piece {piece}"
+            );
+            assert!(body.set_frozen_piece(Some((piece, frame))));
+        }
+        assert!(!body.set_frozen_piece(None));
+        assert_eq!(observed(&compose(body.picture())), None);
+        surface
+            .blit(body.picture(), body.picture().bounds(), rect)
+            .unwrap();
+    }
+    let final_image = as_rgb(&surface.layer());
+    for rect in rects {
+        assert_eq!(
+            first_mismatch(&final_image, &oracle, region(rect)).unwrap(),
+            None
+        );
+    }
+    eprintln!("both 48x48 command-idle bodies matched oracle frame 25000 exactly");
 }

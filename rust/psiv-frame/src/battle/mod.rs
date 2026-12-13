@@ -4,10 +4,13 @@
 //! enemy anchors. The caller selects the mounted or on-foot art and draws
 //! the resulting blits in order. The stage and body sprites stay separate.
 
+pub mod art;
+pub mod attack;
 mod chrome;
 mod command_window;
 pub mod damage;
 mod draw;
+pub mod enemy;
 mod flips;
 pub mod geometry;
 pub mod layout;
