@@ -304,7 +304,6 @@ struct Field {
     title_slot_details: Option<title_bridge::TitleSlotDetailPanel>,
     smooth_camera: smooth_camera::SmoothCamera,
     battle_screen: Option<Gd<BattleScreen>>,
-    battle_files: Option<psiv_data::BattleFiles>,
     battle_field_visibility: Option<battle::FieldVisibility>,
     /// Staged scene planes and the opening cinematic surface.
     cutscene_layer: Option<Gd<CutsceneLayer>>,
@@ -445,7 +444,6 @@ impl INode2D for Field {
             title_slot_details: None,
             smooth_camera: smooth_camera::SmoothCamera::default(),
             battle_screen: None,
-            battle_files: None,
             battle_field_visibility: None,
             cutscene_layer: None,
             presentation: PresentationState::default(),
@@ -801,9 +799,7 @@ impl INode2D for Field {
                 self.debug_hooks_tick();
             }
 
-            let fade_owns_frame = self.session.as_ref().is_some_and(Session::game_over_active);
-            if self.battle_presentation_active() && !fade_owns_frame {
-                self.drive_battle_if_active();
+            if self.drive_battle_if_active() {
                 if step == 0 {
                     self.capture_debug_shot();
                 }

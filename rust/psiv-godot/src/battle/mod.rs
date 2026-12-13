@@ -19,11 +19,11 @@ pub(crate) use ui::{BATTLE_FRAME_HEIGHT, BATTLE_FRAME_WIDTH, BattleScreen};
 use godot::prelude::*;
 
 use psiv_data::{BattleFiles, CommandUiArt};
-use psiv_runtime::{BattleStart, BattleView, RuntimeEvent, Session};
+use psiv_frame::battle::setup::{BattleSetup, fixture_frame};
+use psiv_frame::battle::stage::{BattleDriver, BattleStep};
+use psiv_runtime::{BattleFrame, BattleView, GameOverFrame, RuntimeEvent, Session};
 
 use super::Field;
-
-use psiv_frame::battle::setup::{BattleSetup, fixture_frame};
 
 pub(super) struct FieldVisibility {
     map: bool,
@@ -55,12 +55,11 @@ impl Field {
             .map(Ok)
             .unwrap_or_else(|| BattleFiles::load_overlay(self.pack_assets.overlay()))
         {
-            Ok(files) => match session.enable_battles(&files) {
-                Ok(()) => self.battle_files = Some(files),
-                Err(error) => {
+            Ok(files) => {
+                if let Err(error) = session.enable_battles(&files) {
                     godot_error!("battle pack failed to enable: {error}");
                 }
-            },
+            }
             Err(error) => {
                 godot_error!(
                     "battle pack failed to load from {}: {error}",
@@ -79,49 +78,73 @@ impl Field {
         self.battle_screen = Some(screen);
     }
 
-    /// Presents the battle the session just started.
-    ///
-    /// The session decided *that* a battle runs and what it rolls; this method
-    /// only selects the pack's art for it — the formation table for an
-    /// encounter, the boss table for a scene-owned event battle — or hands off
-    /// a stage the battle's load already raised.
-    pub(crate) fn present_battle_start(&mut self, start: BattleStart) -> bool {
-        let Some(screen) = self.battle_screen.as_mut() else {
-            godot_error!("battle started without a BattleScreen node");
-            return false;
-        };
-        let label = match start {
-            BattleStart::Encounter(formation) => format!("formation {formation:#05x}"),
-            BattleStart::EventBattle(index) => format!("boss event {index}"),
-        };
-        let files = self.battle_files.as_ref();
-        let runtime = self.session.as_ref().map(Session::runtime);
-        let Some(started) = screen.bind_mut().start_or_handoff(start, || {
-            let (Some(files), Some(runtime)) = (files, runtime) else {
-                let what = match start {
-                    BattleStart::Encounter(formation) => format!("encounter {formation:#05x}"),
-                    BattleStart::EventBattle(index) => format!("boss event battle {index}"),
-                };
-                return Err(format!("{what} started with no battle pack"));
-            };
-            BattleSetup::from_start(files, runtime, start)
-        }) else {
-            return false;
-        };
-        if started {
-            self.enter_battle_viewport(&label);
+    /// Applies host-side effects decided by the shared `psiv_frame` battle
+    /// presenter: error logs, retail sound cues, abort on unpresentable start,
+    /// viewport entry and field restore on close.
+    fn apply_battle_step(&mut self, step: BattleStep, events: Vec<RuntimeEvent>) {
+        if let Some(fault) = &step.fault {
+            godot_error!("{fault}");
         }
-        true
+        if let Some(error) = &step.error {
+            godot_error!("battle: {error}");
+        }
+        for id in &step.sounds {
+            godot_print!("battle SFX dispatch: {id:#04x}");
+            self.play_sound(*id);
+        }
+        if step.abort_battle
+            && let Some(session) = self.session.as_mut()
+        {
+            // The shell cannot draw this battle at all, so it must not leave
+            // the fight running unseen: the session ends it the way the
+            // shell's own error paths did, and the field keeps the frame.
+            session.abort_battle();
+        }
+        if let Some(entered) = step.entered {
+            self.enter_battle_viewport(&entered.label());
+        }
+        if step.closed {
+            self.end_battle_presentation(events);
+        }
     }
 
-    /// Presents what a battle frame produced: its faults, the retail sound
-    /// cues it raised, the battle it began, and the view to draw.
+    /// Presents one session step's battle state (entry load, handoff, direct
+    /// start, battle frame, abandoned load or game-over hold).
+    pub(crate) fn present_battle_session(
+        &mut self,
+        battle: Option<BattleFrame>,
+        game_over: Option<GameOverFrame>,
+        events: Vec<RuntimeEvent>,
+    ) {
+        let Some((session, screen)) = self.session.as_ref().zip(self.battle_screen.as_mut()) else {
+            if let Some(battle) = battle {
+                self.report_battle_without_screen(battle);
+            }
+            return;
+        };
+        let step = screen
+            .bind_mut()
+            .observe_session(session, battle, game_over);
+        self.apply_battle_step(step, events);
+    }
+
+    /// Presents what a standalone battle frame produced: its faults, the
+    /// retail sound cues it raised, the battle it began, and the view to draw.
     ///
     /// The transition an encounter's screen entry runs is *not* here: the
     /// field frame that starts one runs it where the shell's own encounter
     /// handler did (`present_frame`), so the debug selectors' tick-30 entry
     /// keeps its single transition from the frame top.
-    pub(crate) fn present_battle_frame(&mut self, battle: psiv_runtime::BattleFrame) {
+    pub(crate) fn present_battle_frame(&mut self, battle: BattleFrame) {
+        let Some((session, screen)) = self.session.as_ref().zip(self.battle_screen.as_mut()) else {
+            self.report_battle_without_screen(battle);
+            return;
+        };
+        let step = screen.bind_mut().observe_battle_frame(session, battle);
+        self.apply_battle_step(step, Vec::new());
+    }
+
+    fn report_battle_without_screen(&mut self, battle: BattleFrame) {
         if let Some(fault) = &battle.fault {
             godot_error!("{fault}");
         }
@@ -131,20 +154,11 @@ impl Field {
                 self.play_sound(*id);
             }
         }
-        if let Some(start) = battle.started
-            && !self.present_battle_start(start)
-        {
-            // The shell cannot draw this battle at all, so it must not leave
-            // the fight running unseen: the session ends it the way the
-            // shell's own error paths did, and the field keeps the frame.
+        if battle.started.is_some() {
+            godot_error!("battle started without a BattleScreen node");
             if let Some(session) = self.session.as_mut() {
                 session.abort_battle();
             }
-        }
-        if battle.view.is_some()
-            && let Some(screen) = self.battle_screen.as_mut()
-        {
-            screen.bind_mut().present(battle);
         }
     }
 
@@ -189,28 +203,6 @@ impl Field {
         godot_print!("battle started: {label}");
     }
 
-    pub(super) fn present_battle_load(&mut self, view: psiv_runtime::BattleLoadView) {
-        let Some(screen) = self.battle_screen.as_mut() else {
-            return;
-        };
-        let files = self.battle_files.as_ref();
-        let runtime = self.session.as_ref().map(Session::runtime);
-        if !screen.bind().loading() && (files.is_none() || runtime.is_none()) {
-            return;
-        }
-        let Some(started) = screen.bind_mut().draw_load(view, || {
-            let (Some(files), Some(runtime)) = (files, runtime) else {
-                return Err("battle load started with no battle pack".into());
-            };
-            BattleSetup::from_load(files, runtime, view)
-        }) else {
-            return;
-        };
-        if started {
-            self.enter_battle_viewport("loading");
-        }
-    }
-
     /// Install a diagnostic fixture at its seeded phase.
     fn set_fixture_view(&mut self, view: BattleView) {
         if let Some(screen) = self.battle_screen.as_mut() {
@@ -218,83 +210,66 @@ impl Field {
         }
     }
 
+    pub(crate) fn battle_driver(&self) -> BattleDriver {
+        self.battle_screen
+            .as_ref()
+            .map_or(BattleDriver::Field, |screen| {
+                screen.bind().driver(self.session.as_ref())
+            })
+    }
+
     /// Drives one presentation frame while a battle owns the field.
     /// Returns `true` when the normal field frame must be skipped.
     ///
     /// The battle's own frame — the RNG tick, the menu, the round, the beats
     /// and the epilogue — runs inside [`Session::frame`], which the field's
-    /// frame path calls while the session is in its battle mode. What is left
-    /// here is the stage: the art clock, the sound cues the frame raised, and
-    /// the frame the presentation closes on.
+    /// frame path calls while the session is in its battle mode. The shared
+    /// `psiv_frame` presenter chooses the driver and handles load/handoff,
+    /// overlay clocks and close/game-over hold.
     pub(crate) fn drive_battle_if_active(&mut self) -> bool {
-        if self
-            .runtime()
-            .is_some_and(|runtime| runtime.battle_load_view().is_some())
-        {
-            // The stage exists while the session still owns the loader in
-            // field mode. Advance that mode, with the idle art clock parked.
-            self.drive_game_frame();
-            self.place_letterbox();
-            return true;
+        match self.battle_driver() {
+            BattleDriver::Field | BattleDriver::GameOverHold => false,
+            BattleDriver::Loading => {
+                // The stage exists while the session still owns the loader in
+                // field mode. Advance that mode, with the idle art clock parked.
+                self.drive_game_frame();
+                self.place_letterbox();
+                true
+            }
+            BattleDriver::Session => {
+                self.drive_battle_frame();
+                self.place_letterbox();
+                true
+            }
+            BattleDriver::Fixture => {
+                if let Some(screen) = self.battle_screen.as_mut() {
+                    let step = screen.bind_mut().advance_fixture();
+                    self.apply_battle_step(step, Vec::new());
+                }
+                self.place_letterbox();
+                true
+            }
         }
-        if !self.battle_presentation_active() {
-            return false;
-        }
-        let mut events = Vec::new();
-        if self.session.as_ref().is_some_and(Session::battle_active) {
-            events = self.drive_battle_frame();
-            // The shell's own fixtures never reach this point: they draw a
-            // static view with no session battle behind it.
-        } else if let Some(view) = self
-            .battle_screen
-            .as_ref()
-            .and_then(|screen| screen.bind().view().cloned())
-        {
-            // The command-idle oracle fixture has no runtime battle. Preserve
-            // its display-clock animation through the same presentation path.
-            self.present_battle_frame(psiv_runtime::BattleFrame {
-                view: Some(view),
-                advance_enemy_overlays: true,
-                ..psiv_runtime::BattleFrame::default()
-            });
-        }
-        self.place_letterbox();
-        if self.battle_close_ready() {
-            self.end_battle_presentation(events);
-        }
-        true
     }
 
     /// One battle frame from the session, presented in the frame's own order.
-    ///
-    /// Returns the field events the frame carried — a finished battle returns
-    /// its map refresh with the frame that closes it.
-    fn drive_battle_frame(&mut self) -> Vec<RuntimeEvent> {
+    fn drive_battle_frame(&mut self) {
         let pad = self.frame_pad();
         let Some(frame) = self.session_frame(pad, true) else {
-            return Vec::new();
+            return;
         };
-        if let Some(battle) = frame.battle {
-            self.present_battle_frame(battle);
-        }
+        self.present_battle_session(frame.battle, frame.game_over, frame.events);
         // The frame a defeat's battle closes on is also the fade's first
         // frame: the same frame the shell's own battle driver began it on.
         if let Some(game_over) = frame.game_over {
             self.present_game_over(Some(game_over));
         }
-        frame.events
-    }
-
-    fn battle_close_ready(&self) -> bool {
-        self.battle_screen
-            .as_ref()
-            .is_some_and(|screen| screen.bind().view().is_some_and(|view| view.close_ready))
     }
 
     pub(crate) fn battle_presentation_active(&self) -> bool {
         self.battle_screen
             .as_ref()
-            .is_some_and(|screen| screen.is_visible())
+            .is_some_and(|screen| screen.bind().active())
     }
 
     fn hide_field_for_battle(&mut self) {
@@ -323,19 +298,11 @@ impl Field {
         self.battle_field_visibility = Some(visibility);
     }
 
-    /// The frame the presentation closes on: the stage goes away and the field
-    /// takes the frame back, with the events the session returned
-    /// `MapRefreshed` through.
+    /// The frame the presentation closes on: the shared presenter already
+    /// dropped the stage, so restore the field nodes, turn off letterbox and
+    /// apply the events the session returned `MapRefreshed` through.
     fn end_battle_presentation(&mut self, events: Vec<RuntimeEvent>) {
-        // A defeat's fade owns the picture from here: the session entered its
-        // game-over mode on the frame the stage closed, and this stage keeps
-        // its last page on screen until the frame the title comes back
-        // (`present_game_over` takes it down there).
-        if self.runtime().is_some_and(|rt| rt.game_over()) {
-            return;
-        }
         if let Some(screen) = self.battle_screen.as_mut() {
-            screen.set_visible(false);
             screen.bind_mut().release_stage();
         }
         if let Some(visibility) = self.battle_field_visibility.take() {

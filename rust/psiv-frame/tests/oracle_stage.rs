@@ -10,7 +10,10 @@ use psiv_core::StepFrames;
 use psiv_data::{BattleFiles, GameData, PackOverlay};
 use psiv_frame::{
     Rect,
-    battle::{setup::BattleSetup, stage::Stage},
+    battle::{
+        setup::BattleSetup,
+        stage::{BattleEntered, Stage},
+    },
     surface::Surface,
 };
 use psiv_runtime::{Pad, RetailPace, Session, scene_fixture};
@@ -331,26 +334,26 @@ fn the_scene_battle_keeps_the_loaded_stage() {
             assert!(session.debug_start_event(0x7d));
         }
         let frame = pace.field_frame(&mut session);
-        if let Some(load) = session.runtime().battle_load_view() {
+        let saw_load = session.runtime().battle_load_view().is_some();
+        let saw_battle = frame.battle.is_some();
+        let outcome = stage.observe_session(&assets, &session, frame.battle, frame.game_over);
+        assert_eq!(outcome.fault, None);
+        assert_eq!(outcome.error, None);
+        assert!(!outcome.abort_battle);
+        assert!(!outcome.closed);
+        if saw_load {
             loads += 1;
-            let started = stage
-                .enter_load(&assets, load, || {
-                    BattleSetup::from_load(&files, session.runtime(), load)
-                })
-                .unwrap();
-            assert_eq!(started, loads == 1);
-        }
-        if let Some(battle) = frame.battle {
-            assert_eq!(battle.fault, None);
-            if let Some(start) = battle.started {
-                let fresh = stage
-                    .start_or_handoff(&assets, start, || {
-                        BattleSetup::from_start(&files, session.runtime(), start)
-                    })
-                    .unwrap();
-                assert!(!fresh, "scene battle must hand off the loaded stage");
-            }
-            stage.observe(&assets, battle).unwrap();
+            assert_eq!(
+                outcome.entered,
+                (loads == 1).then_some(BattleEntered::Loading)
+            );
+            assert!(outcome.updated);
+        } else if saw_battle {
+            assert_eq!(
+                outcome.entered, None,
+                "scene battle must hand off the loaded stage"
+            );
+            assert!(outcome.updated);
             if let Some(pin) = OPENING.iter().find(|p| p.tick == step + 1) {
                 pin.compare(&stage);
                 compared += 1;

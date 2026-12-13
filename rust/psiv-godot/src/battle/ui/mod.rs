@@ -6,9 +6,9 @@ use godot::classes::{INode2D, ImageTexture, Node2D, Sprite2D};
 use godot::prelude::*;
 
 use psiv_data::DialogueSet;
-use psiv_frame::battle::stage::{Effect, Stage};
+use psiv_frame::battle::stage::{BattleDriver, BattleStep, Effect, Stage};
 use psiv_frame::surface::Surface;
-use psiv_runtime::{BattleFrame, BattleStart, BattleView, CommandMenuView, MenuView, PartyStatus};
+use psiv_runtime::{BattleFrame, CommandMenuView, GameOverFrame, MenuView, PartyStatus, Session};
 
 use super::BattleSetup;
 use crate::pack_assets::PackAssets;
@@ -76,26 +76,47 @@ impl BattleScreen {
         if super::art::loaded(self.stage.begin(&self.pack_assets, setup)).is_none() {
             return false;
         }
-        self.base_mut().set_visible(true);
+        self.sync_visibility();
         true
     }
 
-    pub(crate) fn start_or_handoff(
+    pub(crate) fn observe_session(
         &mut self,
-        start: BattleStart,
-        setup: impl FnOnce() -> Result<BattleSetup, String>,
-    ) -> Option<bool> {
-        let Some(started) =
-            super::art::loaded(self.stage.start_or_handoff(&self.pack_assets, start, setup))
-        else {
-            self.hide_plane();
-            return None;
-        };
-        if started {
-            self.hide_plane();
-            self.base_mut().set_visible(true);
-        }
-        Some(started)
+        session: &Session,
+        battle: Option<BattleFrame>,
+        game_over: Option<GameOverFrame>,
+    ) -> BattleStep {
+        let mut step = self
+            .stage
+            .observe_session(&self.pack_assets, session, battle, game_over);
+        self.sync_surface(&mut step);
+        step
+    }
+
+    pub(crate) fn observe_battle_frame(
+        &mut self,
+        session: &Session,
+        battle: BattleFrame,
+    ) -> BattleStep {
+        let mut step = self
+            .stage
+            .observe_battle_frame(&self.pack_assets, session, battle);
+        self.sync_surface(&mut step);
+        step
+    }
+
+    pub(crate) fn advance_fixture(&mut self) -> BattleStep {
+        let mut step = self.stage.advance_fixture(&self.pack_assets);
+        self.sync_surface(&mut step);
+        step
+    }
+
+    pub(crate) fn active(&self) -> bool {
+        self.stage.active()
+    }
+
+    pub(crate) fn driver(&self, session: Option<&Session>) -> BattleDriver {
+        self.stage.driver(session)
     }
 
     /// Keep a single reusable texture, dropping all the outgoing formation's
@@ -103,11 +124,31 @@ impl BattleScreen {
     pub(crate) fn release_stage(&mut self) {
         self.stage.reset();
         self.hide_plane();
+        self.base_mut().set_visible(false);
     }
 
     fn hide_plane(&mut self) {
         if let Some(display) = self.display.as_mut() {
             display.set_visible(false);
+        }
+    }
+
+    fn sync_visibility(&mut self) {
+        let active = self.stage.active();
+        self.base_mut().set_visible(active);
+    }
+
+    fn sync_surface(&mut self, step: &mut BattleStep) {
+        self.sync_visibility();
+        if step.updated {
+            if let Err(error) = self.stage.draw(&mut self.plane) {
+                step.error.get_or_insert(error);
+                self.hide_plane();
+                return;
+            }
+            self.upload();
+        } else if !self.stage.drawable() {
+            self.hide_plane();
         }
     }
 
@@ -124,33 +165,6 @@ impl BattleScreen {
         display.set_visible(true);
     }
 
-    pub(crate) fn loading(&self) -> bool {
-        self.stage.loading()
-    }
-
-    pub(crate) fn draw_load(
-        &mut self,
-        view: psiv_runtime::BattleLoadView,
-        setup: impl FnOnce() -> Result<BattleSetup, String>,
-    ) -> Option<bool> {
-        let Some(started) =
-            super::art::loaded(self.stage.enter_load(&self.pack_assets, view, setup))
-        else {
-            self.hide_plane();
-            return None;
-        };
-        if let Err(error) = self.stage.draw(&mut self.plane) {
-            godot_error!("battle: {error}");
-            self.hide_plane();
-            return None;
-        }
-        if started {
-            self.base_mut().set_visible(true);
-        }
-        self.upload();
-        Some(started)
-    }
-
     pub(crate) fn present(&mut self, frame: BattleFrame) {
         if let Err(error) = self
             .stage
@@ -160,6 +174,7 @@ impl BattleScreen {
             self.hide_plane();
             return;
         }
+        self.sync_visibility();
         self.upload();
     }
 
@@ -173,11 +188,6 @@ impl BattleScreen {
             self.plane_texture.iter(),
             1,
         )]
-    }
-
-    /// The frame's view, once the runtime has produced one.
-    pub(crate) fn view(&self) -> Option<&BattleView> {
-        self.stage.view()
     }
 
     /// Machine-readable summary of the command surface, for the native input

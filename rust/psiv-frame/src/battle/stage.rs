@@ -113,6 +113,9 @@ struct Encounter {
     /// Last accepted battle view; cleared before observing a new frame so a
     /// rejected frame cannot leave a previous view or picture active.
     view: Option<BattleView>,
+    /// Defeat ended the battle while the game-over fade owns the session; keep
+    /// the last accepted view drawable until title restore or reset.
+    holding_game_over: bool,
 }
 
 /// Reusable owned battle presenter at 320 by 224, shared by the engine-free
@@ -250,6 +253,7 @@ impl Stage {
             vehicle_index: setup.vehicle_index,
             load: None,
             view: None,
+            holding_game_over: false,
         });
         Ok(())
     }
@@ -293,6 +297,7 @@ impl Stage {
             && let Some((_, view)) = encounter.load.take()
             && view.start == start
         {
+            encounter.holding_game_over = false;
             return Ok(false);
         }
         self.reset();
@@ -312,6 +317,7 @@ impl Stage {
         let encounter = self.encounter.as_mut().ok_or("no prepared battle")?;
         encounter.load = None;
         encounter.view = None;
+        encounter.holding_game_over = false;
         encounter.canvas.invalidate();
         let chrome = chrome_for(
             self.chrome.as_ref(),
@@ -391,6 +397,37 @@ impl Stage {
     #[must_use]
     pub fn loading(&self) -> bool {
         self.loading_start().is_some()
+    }
+
+    /// Whether [`Self::draw`] currently has a valid loading snapshot or
+    /// accepted battle view to paint.
+    #[must_use]
+    pub fn drawable(&self) -> bool {
+        let Some(encounter) = self.encounter.as_ref() else {
+            return false;
+        };
+        if encounter.load.is_some() {
+            return true;
+        }
+        encounter.view.is_some()
+            && encounter.canvas.has_windows()
+            && chrome_for(
+                self.chrome.as_ref(),
+                &self.mounted_chromes,
+                encounter.vehicle_index,
+            )
+            .is_ok()
+            && self.commands.is_some()
+    }
+
+    /// Whether defeat ended the battle and the stage is holding its final view
+    /// beneath the game-over fade until the title returns or [`Self::reset`]
+    /// clears it.
+    #[must_use]
+    pub fn holding_game_over(&self) -> bool {
+        self.encounter
+            .as_ref()
+            .is_some_and(|encounter| encounter.holding_game_over)
     }
 
     /// The last accepted battle view, once the runtime has produced one.
@@ -520,6 +557,10 @@ impl BattleCanvas {
         self.windows = None;
     }
 
+    fn has_windows(&self) -> bool {
+        self.windows.is_some()
+    }
+
     /// Freeze the exact pose about to roll onto the field. No GPU readback
     /// or second decode is needed to choose the first animation frame.
     fn loading(&self) -> Loading {
@@ -643,6 +684,9 @@ fn paint_sprites(out: &mut Surface, enemies: &[Enemy], party: &PartyPlane) -> Re
     }
     Ok(())
 }
+
+mod session;
+pub use session::{BattleDriver, BattleEntered, BattleStep};
 
 #[cfg(test)]
 mod tests;

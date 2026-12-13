@@ -1,3 +1,5 @@
+mod lifecycle;
+
 use std::cell::RefCell;
 
 use psiv_data::color::cram_rgb;

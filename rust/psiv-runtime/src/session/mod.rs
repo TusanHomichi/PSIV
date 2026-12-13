@@ -768,6 +768,12 @@ impl Session {
         matches!(self.mode, Mode::Battle(_))
     }
 
+    /// The battle pack enabled on this session, when one was supplied.
+    #[must_use]
+    pub fn battle_files(&self) -> Option<&BattleFiles> {
+        self.battle_files.as_ref()
+    }
+
     /// The mode of a frame that may have begun a battle: an encounter that
     /// could not start reports its fault on a frame the field still owns.
     fn frame_mode_after_battle_start(&self) -> FrameMode {
